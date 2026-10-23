@@ -22,6 +22,10 @@ const USAGE = `loep <command> [options]
   contribute --run <run> | --under <folder> [--out <dir>] [--json] [--key <file>]
                                          The sheet of a finished run: what it says about loep and nothing about the site.
                                          It reads a run of any version, writes nothing in it and sends nothing
+  share --run <run> [--usage <file>] [--force] [--mattermost <server>/<team>/<channel> [--send]]
+                                         A fixed message about the run to share, from the run alone; with --mattermost
+                                         (or the setting of share --set-mattermost) posted in that channel with the
+                                         report, after a person confirms. Writes nothing in the run; loep share --help
   session <commando>                     What an agent does in a browser window during the investigation:
                                          open, look, click, speak. loep session --help
   add|run|status|pause|resume|stop|log|doctor The harness: loep over a list of sites, a regie per site, with a person
@@ -449,6 +453,8 @@ async function main(): Promise<void> {
   if (argv[2] === "calibrate") return (await import("./commands/calibrate.ts")).cli(argv.slice(3)); // outside an evaluation: measures the instruments against the ACT test cases
   if (argv[2] === "variant" || argv[2] === "compare-variants") return (await import("./commands/variants.ts")).cli(argv.slice(2)); // outside an evaluation: measures a variant of the code on a frozen sweep
   if (argv[2] === "usage") return (await import("./commands/usage.ts")).cli(argv.slice(3)); // outside an evaluation: tokens per agent from the transcripts, for compare-variants --usage
+  // Reads a run of any version and writes nothing in it; it parses its own options, among them a confirmation that is not an answer or a decision.
+  if (argv[2] === "share") return (await import("./commands/share.ts")).cli(argv.slice(3));
   // A step of an investigation takes the site of the backlog where it takes a run: `loep audit answer
   // voorbeeld.nl` does what `loep audit answer --run <run>` does, with the run of that site at this moment.
   // `loep statement voorbeeld.nl` is the same for the statement, which takes a run without a layer.

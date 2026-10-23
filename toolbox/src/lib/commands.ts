@@ -60,7 +60,7 @@ export const DEV_COMMANDS = ["procedures", "compare", "calibrate", "diff", "vari
 export const HARNESS_COMMANDS = ["add", "run", "status", "pause", "resume", "stop", "log", "doctor"] as const;
 
 /** The commands that keep their own name, because they are one thing and not a step of a chain. */
-export const STANDALONE_COMMANDS = ["quick", "statement", "contribute", "session"] as const;
+export const STANDALONE_COMMANDS = ["quick", "statement", "contribute", "share", "session"] as const;
 
 /**
  * The steps whose first word after them is no site of the backlog: `inventory` takes the address of a new
