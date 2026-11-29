@@ -63,7 +63,7 @@ test("with disruptions each case answers as fixtures/disruptions.ts says, determ
     const tooMany = await fetch(`${origin}${page("too-many-requests")}`);
     assert.equal(tooMany.status, 429);
     assert.equal(tooMany.headers.get("retry-after"), String(RETRY_AFTER_SECONDS));
-    assert.ok(RETRY_AFTER_SECONDS <= SHORT_RETRY_AFTER_SECONDS, "short enough for the sweep to wait it out");
+    assert.ok(RETRY_AFTER_SECONDS <= SHORT_RETRY_AFTER_SECONDS, "short enough that the test can wait out the pause");
     assert.equal(await status(`${origin}${page("too-many-requests")}`), 200, "once");
     assert.equal(await stylesheetFor(origin, page("stylesheet-once")), 502);
     assert.equal(await stylesheetFor(origin, page("stylesheet-once")), 200, "once");

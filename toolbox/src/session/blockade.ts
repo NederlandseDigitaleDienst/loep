@@ -120,13 +120,13 @@ export function refusalNl(entry: BlockadeEntry): string {
   if (end !== null && entry.reason === "failures") return `${why}; het sessieproces vraagt daar niets tot ${new Date(end).toTimeString().slice(0, 8)} en probeert het daarna opnieuw. Meet intussen wat zonder die site kan, en doe dit daarna opnieuw`;
   if (end !== null && entry.reason === "429") return `${why}; het sessieproces vraagt daar niets tot ${new Date(end).toTimeString().slice(0, 8)}, omdat de site om minder verkeer vroeg. Doe dit daarna opnieuw`;
   if (end !== null) return `${why}; het sessieproces vraagt daar niets tot ${new Date(end).toTimeString().slice(0, 8)}. Doe het daarna opnieuw`;
-  return `${why}${entry.reason === "429" ? ", ook nog na de pauzes" : ""}; het sessieproces vraagt daar de rest van de run niets meer (${BLOCKADES_FILE} in de run). Schrijf wat daardoor niet te meten is als open punt: "niet bereikbaar: <adres>, ${entry.origin} weigerde vanaf ${timeOfDay(entry.at)}"`;
+  return `${why}${entry.reason === "429" ? afterPausesNl(entry) : ""}; het sessieproces vraagt daar de rest van de run niets meer (${BLOCKADES_FILE} in de run). Schrijf wat daardoor niet te meten is als open punt: "niet bereikbaar: <adres>, ${entry.origin} weigerde vanaf ${timeOfDay(entry.at)}"`;
 }
 
 /** A page or document that was not asked for, because the site refused the evaluation for the rest of the run or for a pause. */
 export class OriginBlocked extends Error {
   constructor(url: string, entry: BlockadeEntry) {
-    super(isLasting(entry) ? `${url} is niet opgevraagd: ${whyNl(entry)}${entry.reason === "429" ? ", ook nog na de pauzes" : ""}; loep vraagt daar de rest van de run niets meer (${BLOCKADES_FILE} in de run)` : `${url} is niet opgevraagd: ${refusalNl(entry)}`);
+    super(isLasting(entry) ? `${url} is niet opgevraagd: ${whyNl(entry)}${entry.reason === "429" ? afterPausesNl(entry) : ""}; loep vraagt daar de rest van de run niets meer (${BLOCKADES_FILE} in de run)` : `${url} is niet opgevraagd: ${refusalNl(entry)}`);
     this.name = "OriginBlocked";
   }
 }
@@ -143,8 +143,10 @@ export function readBlockades(runDir: string): BlockadeEntry[] {
 }
 
 /** The pauses an origin got before a 429 made loep give it up; nothing for an entry of an older run, which gave up at once. */
-const pausedBeforeNl = (entry: BlockadeEntry): string =>
-  entry.waited ? `, ook nog na pauzes van samen ${entry.waited >= 3600 ? "een uur" : `${Math.round(entry.waited / 60)} minuten`} die steeds langer werden, voor het laatst` : "";
+const afterPausesNl = (entry: BlockadeEntry): string =>
+  entry.waited ? `, ook nog na pauzes van samen ${entry.waited >= 3600 ? "een uur" : `${Math.max(1, Math.round(entry.waited / 60))} minuten`} die steeds langer werden` : "";
+
+const pausedBeforeNl = (entry: BlockadeEntry): string => (entry.waited ? `${afterPausesNl(entry)}, voor het laatst` : "");
 
 /** That an origin refused the evaluation for the rest of the run, and from when: for the evidence gate and the limitations of the evaluation. */
 export const refusedRunNl = (entry: BlockadeEntry): string =>
