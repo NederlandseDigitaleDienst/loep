@@ -20,7 +20,7 @@ const dossierPartsOfFile = (runDir: string, path: string): string => dossierPart
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadAllProcedures, type Procedure } from "../lib/procedures.ts";
 import { readTemplate } from "../lib/templates.ts";
-import { readBlockades, siteOutageNl } from "../session/blockade.ts";
+import { readBlockades, siteOutageNl, sitePauseNl } from "../session/blockade.ts";
 import { loadRun, type RunData } from "../lib/rundata.ts";
 import {
   canonicalCommand,
@@ -1091,6 +1091,8 @@ export interface InstrumentPending {
   skipped: string[];
   /** The site has an outage now (`blockades.json`): no agent starts until it answers. Absent when it answers. */
   siteOutage?: string;
+  /** The site asked for less traffic and its pause is not over yet (`blockades.json`): no agent starts until then. Absent when there is no such pause. */
+  sitePause?: string;
   /** The budget for sending is about to run out, or on this machine without a share kept: has run out. Whoever leads asks the person whether it may be raised (`writes`). */
   sendingLow?: string;
   /** Once the run is done and the site answers again after an outage: the criteria whose final verdict, written before that, is open with a point "niet bereikbaar". `tasks --again` gives each a new finishing round. Absent when there is none. */
@@ -1103,9 +1105,9 @@ export interface InstrumentPending {
  * paths, so the agent that reads it out has nothing long to copy. The workflow derives each path from
  * its id, as `TASK_FILES` does.
  */
-export function briefPending(pending: InstrumentPending): { phase: InstrumentPending["phase"]; siteOutage?: string; sendingLow?: string; again?: string[] } & Record<Phase, { id: string; attempts: number }[]> {
+export function briefPending(pending: InstrumentPending): { phase: InstrumentPending["phase"]; siteOutage?: string; sitePause?: string; sendingLow?: string; again?: string[] } & Record<Phase, { id: string; attempts: number }[]> {
   const brief = (list: { pageType?: string; criterion?: string; attempts: number }[]): { id: string; attempts: number }[] => list.map((entry) => ({ id: entry.pageType ?? entry.criterion!, attempts: entry.attempts }));
-  return { phase: pending.phase, walks: brief(pending.walks), judges: brief(pending.judges), verifiers: brief(pending.verifiers), finishers: brief(pending.finishers), ...(pending.siteOutage ? { siteOutage: pending.siteOutage } : {}), ...(pending.again ? { again: pending.again } : {}), ...(pending.sendingLow ? { sendingLow: pending.sendingLow } : {}) };
+  return { phase: pending.phase, walks: brief(pending.walks), judges: brief(pending.judges), verifiers: brief(pending.verifiers), finishers: brief(pending.finishers), ...(pending.siteOutage ? { siteOutage: pending.siteOutage } : {}), ...(pending.sitePause ? { sitePause: pending.sitePause } : {}), ...(pending.again ? { again: pending.again } : {}), ...(pending.sendingLow ? { sendingLow: pending.sendingLow } : {}) };
 }
 
 /**
@@ -1235,6 +1237,7 @@ export async function instrumentPending(runDir: string): Promise<InstrumentPendi
             : "Alles is beoordeeld en geverifieerd, en niets bleef open door het onderzoek zelf. Ga door met `evaluate`.";
   const bySize = <T extends { criterion: string }>(list: T[], round: string): T[] => longestFirst(list, (entry) => sizeOf(candidatesOf.get(`${round} ${entry.criterion}`) ?? ""));
   const siteOutage = phase === "done" ? null : await siteOutageNl(runDir);
+  const sitePause = phase === "done" || siteOutage ? null : sitePauseNl(runDir);
   const afterOutage = phase === "done" ? await againAfterOutage(runDir, index, observations) : [];
   const handedOver = phase === "done" ? (await againForHandover(runDir, index, observations)).filter((id) => !afterOutage.includes(id)) : [];
   const again = [...afterOutage, ...handedOver];
@@ -1257,7 +1260,7 @@ export async function instrumentPending(runDir: string): Promise<InstrumentPendi
     verifiers: phase === "verifiers" ? bySize(verifiers, "verify") : [],
     finishers: bySize(finishers, "finish"),
     skipped: given,
-    ...(siteOutage ? { siteOutage, noteNl: `${siteOutage}. ${emptyNl}${noteNl}` } : { noteNl: `${emptyNl}${noteNl}${againNl}` }),
+    ...(siteOutage ? { siteOutage, noteNl: `${siteOutage}. ${emptyNl}${noteNl}` } : sitePause ? { sitePause, noteNl: `${sitePause}. ${emptyNl}${noteNl}` } : { noteNl: `${emptyNl}${noteNl}${againNl}` }),
     ...(again.length > 0 ? { again } : {}),
     ...(sendingLow ? { sendingLow } : {}),
   };

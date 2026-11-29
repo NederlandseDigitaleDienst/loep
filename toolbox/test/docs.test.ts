@@ -331,6 +331,8 @@ interface WorkflowState {
   finishers?: string[];
   /** What pending says while the site has an outage. */
   siteOutage?: string;
+  /** What pending says while the site asked for less traffic and its pause is not over. */
+  sitePause?: string;
   /** At done: criteria that can get a new finishing round now that the site answers again. */
   again?: string[];
   /** What pending says when the budget for sending is about to run out, or what a stand made up in its place. */
@@ -394,7 +396,7 @@ async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], 
       for (const key of /audit tasks --run RUN --attempted (\S+)/.exec(prompt)?.[1]?.split(",") ?? []) toolbox.attempts[key] = (toolbox.attempts[key] ?? 0) + 1;
       const state = states[round++] ?? { phase: "done" };
       const open = (phase: WorkflowPhase) => (state[phase] ?? []).filter((id) => !toolbox.skips.includes(`${phase}:${id}`)).map((id) => ({ id, attempts: toolbox.attempts[`${phase}:${id}`] ?? 0 }));
-      return { phase: state.phase, walks: open("walks"), judges: open("judges"), verifiers: open("verifiers"), finishers: open("finishers"), ...(state.siteOutage ? { siteOutage: state.siteOutage } : {}), ...(state.again ? { again: state.again } : {}), ...(state.sendingLow ? { sendingLow: state.sendingLow } : {}), ...(state.voiceover ? { voiceover: state.voiceover } : {}) };
+      return { phase: state.phase, walks: open("walks"), judges: open("judges"), verifiers: open("verifiers"), finishers: open("finishers"), ...(state.siteOutage ? { siteOutage: state.siteOutage } : {}), ...(state.sitePause ? { sitePause: state.sitePause } : {}), ...(state.again ? { again: state.again } : {}), ...(state.sendingLow ? { sendingLow: state.sendingLow } : {}), ...(state.voiceover ? { voiceover: state.voiceover } : {}) };
     }
     const task = /Lees het bestand (\S+)/.exec(prompt)![1]!;
     events.push({ task, what: "start" });
@@ -555,7 +557,7 @@ test("the workflow pauses only on what pending itself says: a field the stand fi
 
   // A stand that fills in the fields with words of its own: the run goes on, and nothing is said about it.
   for (const filler of ["niet van toepassing", "geen", "n.v.t.", "", " "]) {
-    const flow = await runWorkflow(3, [{ phase: "judges", judges, sendingLow: filler, siteOutage: filler, voiceover: filler }, { phase: "done", again: [filler, "geen"] }]);
+    const flow = await runWorkflow(3, [{ phase: "judges", judges, sendingLow: filler, siteOutage: filler, sitePause: filler, voiceover: filler }, { phase: "done", again: [filler, "geen"] }]);
     assert.equal(flow.result.paused, null, `${JSON.stringify(filler)} pauses nothing`);
     assert.equal(flow.result.voiceover, null, `${JSON.stringify(filler)} is no warning about VoiceOver`);
     for (const id of judges) assert.equal(flow.started(taskOf("judges", id)), 1);
@@ -606,6 +608,22 @@ test("an outage of the site pauses the workflow like one of the model: no agent 
   assert.deepEqual(back.result.history.map((entry) => entry.phase), ["done", "finishers", "done"]);
   assert.equal(back.result.last, "done");
   assert.equal(back.result.paused, null);
+});
+
+test("a pause after a 429 pauses the workflow as well: no agent starts while the site is not asked anything", async () => {
+  const said = "de site vroeg om minder verkeer: https://www.example.nl antwoordde met 429 (te veel verzoeken). loep vraagt de site niets tot 20:35 en gaat daarna weer verder";
+  const paused = await runWorkflow(3, [{ phase: "judges", judges: ["1.1.1", "1.4.3"], sitePause: said }, { phase: "done" }]);
+  assert.equal(paused.events.length, 0, "no agent starts");
+  assert.equal(paused.result.paused, `de site vroeg om minder verkeer, run gepauzeerd; start de werkstroom opnieuw als de pauze over is (pending zegt het) (stand 1: ${said})`);
+  assert.equal(paused.result.last, "storing");
+  assert.deepEqual(paused.result.history.map((entry) => entry.phase), ["pauze na een 429"]);
+  assert.match(paused.stands[0]!, /en soms siteOutage, sitePause/);
+  // A stand that fills the field with words of its own pauses nothing, as for an outage.
+  for (const filler of ["niet van toepassing", "geen", "n.v.t.", "429"]) {
+    const flow = await runWorkflow(3, [{ phase: "judges", judges: ["1.1.1"], sitePause: filler }, { phase: "done" }]);
+    assert.equal(flow.result.paused, null, `${JSON.stringify(filler)} pauses nothing`);
+    assert.equal(flow.result.last, "done");
+  }
 });
 
 test("a workflow started again after a pause goes on with the attempts the run holds", async () => {

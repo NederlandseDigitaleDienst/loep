@@ -5,7 +5,7 @@ import { CLOUDFLARE_HEADER, isChallenge } from "../lib/challenge.ts";
 import { confirmLoginOn, LoginExpired, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
 import { addressOf, fixedReadFor, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, type ReadRequest } from "../lib/reads.ts";
 import { claimInTurn, claimLink, isThisMachine, isWriteOrigin, runWrites, SocketFrames, type PassedWrite, type SendDeadline, type WriteAccess } from "../lib/writes.ts";
-import { LONGEST_FAILURE_PAUSE_SECONDS, OriginBlocked, runBlockade } from "../session/blockade.ts";
+import { LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, OriginBlocked, runBlockade } from "../session/blockade.ts";
 import { excludedPageNl, MESSAGE_VALUES, noteRefusedByBlockade, onSite, runScope, secretLeavesRunNl } from "../session/safety.ts";
 import { answerRefusalNl, httpRecordings, httpReplayNl, httpSendOf, keptHeaders, playRecording, socketRecordings, type HttpRecordings, type PassedReplay, type Recorder } from "../lib/recordings.ts";
 import { shieldForRun, type Shield } from "../lib/secrets.ts";
@@ -473,7 +473,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   // The blockade of the run, in a command of the sweep: a site that refused the evaluation is asked nothing, and a 429 it gives ends the asking.
   const blockade = runBlockade();
   context.on("response", (response) => {
-    if (blockade && response.status() === 429 && blockade.ofSite(response.url())) blockade.blockade.tooMany(response.url(), response.headers()["retry-after"]);
+    if (blockade && response.status() === 429 && blockade.ofSite(response.url())) blockade.blockade.tooMany(response.url(), response.headers()["retry-after"], response.request().isNavigationRequest());
     try {
       if (response.headers()[CLOUDFLARE_HEADER]) viaCloudflare.add(new URL(response.url()).hostname);
     } catch {
@@ -624,7 +624,8 @@ export async function loadPage(page: Page, url: string, referer?: string): Promi
   trackRequests(page);
   let response = await gotoEnd(page, url, options);
   if (blockade && response?.status() === 429) {
-    const again = await blockade.pause(url);
+    // What the site asked for, or the first pause of the doubling: the sweep has no agent waiting on it, and waits a page out.
+    const again = await blockade.pause(url, LONGEST_RETRY_AFTER_SECONDS);
     if (again) throw new OriginBlocked(url, again);
     response = await gotoEnd(page, url, options);
   }

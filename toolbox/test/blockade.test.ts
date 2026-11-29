@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
-import { Blockade, BLOCKADES_FILE, blockadesNl, endOf, FAILURE_PAUSE_SECONDS, isLasting, LONGEST_FAILURE_PAUSE_SECONDS, MAX_FAILED_NAVIGATIONS, OriginBlocked, readBlockades, retryAfterSeconds, setRunBlockade, type BlockadeEntry } from "../src/session/blockade.ts";
+import { Blockade, BLOCKADES_FILE, blockadesNl, endOf, FAILURE_PAUSE_SECONDS, isLasting, LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, MAX_FAILED_NAVIGATIONS, OriginBlocked, readBlockades, retryAfterSeconds, setRunBlockade, TOO_MANY_BUDGET_SECONDS, TOO_MANY_PAUSE_SECONDS, type BlockadeEntry } from "../src/session/blockade.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { watchNotLoaded, type NotLoaded } from "../src/session/safety.ts";
 import type { Observation } from "../src/session/observations.ts";
@@ -39,13 +39,17 @@ async function daemonFor(run: string): Promise<{ daemon: Daemon; loep: (command:
 const observation = (run: string, id: string): Observation => JSON.parse(readFileSync(join(run, "observations", "main", `${id.slice(-4)}.json`), "utf8")) as Observation;
 const reached = (path: string): number => site.requests.filter((request) => request.path === path).length;
 
-test("after a 429 the session process asks that origin nothing more for the rest of the run, says so, and a new process keeps to it", async () => {
+test("after the pauses a 429 are spent the session process asks that origin nothing more for the rest of the run, says so, and a new process keeps to it", async () => {
   const run = newRun();
+  // This run already waited out the pauses of an hour after 429s of this origin: the next page that gets 429 gives it up.
+  const start = Date.now() - 7_200_000;
+  const waited: BlockadeEntry[] = [300, 600, 1200, 1500].map((seconds, index) => ({ origin: site.origin, reason: "429", at: new Date(start + index * 1000).toISOString(), until: new Date(start + index * 1000 + seconds * 1000).toISOString(), url: `${site.origin}/x` }));
+  writeFileSync(join(run, BLOCKADES_FILE), JSON.stringify({ origins: waited }));
   const { daemon, loep } = await daemonFor(run);
   try {
     const answered = await loep("open", "/too-many");
     assert.equal(answered.print.status, 429);
-    assert.match(answered.print.blockade as string, new RegExp(`^${site.origin.replace(/[.]/g, "\\.")} antwoordde om \\d\\d:\\d\\d met 429 \\(te veel verzoeken\\); het sessieproces vraagt daar de rest van de run niets meer \\(blockades\\.json in de run\\)\\. Schrijf .*"niet bereikbaar: <adres>, `));
+    assert.match(answered.print.blockade as string, new RegExp(`^${site.origin.replace(/[.]/g, "\\.")} antwoordde om \\d\\d:\\d\\d met 429 \\(te veel verzoeken\\), ook nog na de pauzes; het sessieproces vraagt daar de rest van de run niets meer \\(blockades\\.json in de run\\)\\. Schrijf .*"niet bereikbaar: <adres>, `));
     assert.deepEqual(observation(run, answered.print.id as string).blockades!.map((entry) => [entry.origin, entry.reason, entry.until]), [[site.origin, "429", null]]);
     // The next page of that origin is not asked for at all.
     const before = site.requests.length;
@@ -57,7 +61,7 @@ test("after a 429 the session process asks that origin nothing more for the rest
     // Nor what a page of another origin asks of it.
     assert.equal((await loep("open", `${site.otherOrigin}/`)).ok, true);
     assert.equal(site.requests.length - before, site.requests.slice(before).filter((request) => request.host === "localhost").length, "nothing more reached 127.0.0.1");
-    assert.deepEqual(readBlockades(run).map((entry) => entry.reason), ["429"]);
+    assert.deepEqual(readBlockades(run).map((entry) => [entry.reason, entry.until === null]), [["429", false], ["429", false], ["429", false], ["429", false], ["429", true]]);
   } finally {
     await daemon.close();
   }
@@ -72,7 +76,7 @@ test("after a 429 the session process asks that origin nothing more for the rest
     await again.daemon.close();
   }
   // Evaluate names it among the limitations, and with it the report.
-  assert.match(blockadesNl(run)[0]!, new RegExp(`^${site.origin.replace(/[.]/g, "\\.")} heeft verzoeken van het onderzoek geweigerd: de site antwoordde met 429 \\(te veel verzoeken\\), op \\d{4}-\\d\\d-\\d\\d om \\d\\d:\\d\\d\\. Daarna is daar niets meer gevraagd`));
+  assert.match(blockadesNl(run)[0]!, new RegExp(`^${site.origin.replace(/[.]/g, "\\.")} heeft verzoeken van het onderzoek geweigerd: de site antwoordde met 429 \\(te veel verzoeken\\), ook nog na pauzes van samen een uur die steeds langer werden, voor het laatst op \\d{4}-\\d\\d-\\d\\d om \\d\\d:\\d\\d\\. Daarna is daar niets meer gevraagd`));
 });
 
 test("a short Retry-After is waited out: the origin is refused until then and asked again after", async () => {
@@ -80,11 +84,12 @@ test("a short Retry-After is waited out: the origin is refused until then and as
   const { daemon, loep } = await daemonFor(run);
   try {
     const answered = await loep("open", "/too-many?retry=1");
-    assert.match(answered.print.blockade as string, /het sessieproces vraagt daar niets tot \d\d:\d\d:\d\d, zoals de site vroeg\. Doe het daarna opnieuw$/);
+    // The page is asked once more after the pause the site asked for, and that request is answered with 429 again.
+    assert.match(answered.print.blockade as string, /het sessieproces vraagt daar niets tot \d\d:\d\d:\d\d, omdat de site om minder verkeer vroeg\. Doe dit daarna opnieuw/);
     assert.equal((await loep("open", "/")).ok, false);
     await new Promise((resolve) => setTimeout(resolve, 1200));
     assert.equal((await loep("open", "/")).ok, true);
-    assert.deepEqual(blockadesNl(run), [`${site.origin} vroeg één keer om even te wachten (429 met Retry-After); het onderzoek heeft dat aangehouden.`]);
+    assert.deepEqual(blockadesNl(run), [`${site.origin} antwoordde één keer met 429 (te veel verzoeken); het onderzoek wachtte dan een pauze af en vroeg het daarna opnieuw. Wat in die tijd niet kon worden gemeten, staat bij het criterium als niet bereikbaar.`]);
   } finally {
     await daemon.close();
   }
@@ -216,15 +221,20 @@ test("a navigation that loads resets the count, and Retry-After is read as secon
   assert.equal(retryAfterSeconds(new Date(clock + 45_000).toUTCString(), clock), 45);
   assert.equal(retryAfterSeconds("morgen", clock), null);
   assert.equal(retryAfterSeconds(undefined, clock), null);
-  // A long Retry-After is not waited out: the rest of the run.
+  // A Retry-After of a quarter of a day is not waited out: the doubling starts at five minutes.
   blockade.tooMany("https://api.example.nl/x", "3600");
-  assert.equal(blockade.refuses("https://api.example.nl/y")?.until, null);
+  assert.equal(blockade.refuses("https://api.example.nl/y")?.until, new Date(clock + TOO_MANY_PAUSE_SECONDS * 1000).toISOString());
+  // A quarter of an hour is a pause the run takes as the site asks it; a second more goes through the doubling.
+  blockade.tooMany("https://long.example.nl/x", String(LONGEST_RETRY_AFTER_SECONDS));
+  assert.equal(blockade.refuses("https://long.example.nl/y")?.until, new Date(clock + LONGEST_RETRY_AFTER_SECONDS * 1000).toISOString());
+  blockade.tooMany("https://longer.example.nl/x", String(LONGEST_RETRY_AFTER_SECONDS + 1));
+  assert.equal(blockade.refuses("https://longer.example.nl/y")?.until, new Date(clock + TOO_MANY_PAUSE_SECONDS * 1000).toISOString());
   blockade.tooMany("https://cdn.example.nl/x", "10");
   assert.equal(blockade.refuses("https://cdn.example.nl/y")?.until, new Date(clock + 10_000).toISOString());
   clock += 11_000;
   assert.equal(blockade.refuses("https://cdn.example.nl/y"), null);
   const stored = JSON.parse(readFileSync(join(run, BLOCKADES_FILE), "utf8")) as { origins: BlockadeEntry[] };
-  assert.deepEqual(stored.origins.map((entry) => `${entry.origin} ${entry.reason}`), ["https://www.example.nl failures", "https://api.example.nl 429", "https://cdn.example.nl 429"]);
+  assert.deepEqual(stored.origins.map((entry) => `${entry.origin} ${entry.reason}`), ["https://www.example.nl failures", "https://api.example.nl 429", "https://long.example.nl 429", "https://longer.example.nl 429", "https://cdn.example.nl 429"]);
   // A file that cannot be read blocks nothing.
   writeFileSync(join(run, BLOCKADES_FILE), "{");
   assert.deepEqual(readBlockades(run), []);
@@ -265,9 +275,32 @@ test("failed navigations pause an origin and do not give it up: the pause ends, 
   writeFileSync(join(older, BLOCKADES_FILE), JSON.stringify({ origins: [old] }));
   const later = new Blockade(older, () => Date.parse(old.at) + FAILURE_PAUSE_SECONDS * 1000 + 1);
   assert.equal(later.refuses("https://www.example.nl/"), null);
-  // A 429 without a short Retry-After still ends the asking for the rest of the run.
-  blockade.tooMany("https://api.example.nl/x", undefined);
-  assert.equal(isLasting(blockade.refuses("https://api.example.nl/")!), true);
+});
+
+test("a 429 without a Retry-After pauses and doubles, and gives the origin up only after an hour of pauses, and only when a page gets it", () => {
+  const run = newRun();
+  let clock = Date.parse("2026-11-28T19:53:00Z");
+  const blockade = new Blockade(run, () => clock);
+  // What one 429 does: the entry it leaves, after which the clock is past its pause.
+  const answer = (url: string, navigation = true): BlockadeEntry => {
+    blockade.tooMany(url, undefined, navigation);
+    const entry = blockade.refuses(url)!;
+    assert.equal(entry.reason, "429");
+    if (entry.until !== null) clock = Date.parse(entry.until) + 1;
+    return entry;
+  };
+  const pauseOf = (entry: BlockadeEntry): number | null => (entry.until === null ? null : (Date.parse(entry.until) - Date.parse(entry.at)) / 1000);
+  // Five minutes, ten, twenty, and the rest of the hour; then a page is given up, and not before.
+  const pauses = [0, 0, 0, 0].map(() => pauseOf(answer("https://www.example.nl/x")));
+  assert.deepEqual(pauses, [TOO_MANY_PAUSE_SECONDS, 2 * TOO_MANY_PAUSE_SECONDS, 4 * TOO_MANY_PAUSE_SECONDS, TOO_MANY_BUDGET_SECONDS - 7 * TOO_MANY_PAUSE_SECONDS]);
+  const givenUp = answer("https://www.example.nl/x");
+  assert.equal(isLasting(givenUp), true);
+  assert.match(new OriginBlocked("https://www.example.nl/", givenUp).message, /met 429 \(te veel verzoeken\), ook nog na de pauzes; loep vraagt daar de rest van de run niets meer/);
+  assert.match(blockadesNl(run)[0]!, /^https:\/\/www\.example\.nl heeft verzoeken van het onderzoek geweigerd: de site antwoordde met 429 \(te veel verzoeken\), ook nog na pauzes van samen een uur die steeds langer werden/);
+  // A file of the site that gets it never ends the run: after the hour it keeps pausing, five minutes a time.
+  const file = [0, 0, 0, 0, 0].map(() => pauseOf(answer("https://cdn.example.nl/font.woff", false)));
+  assert.deepEqual(file, [TOO_MANY_PAUSE_SECONDS, 2 * TOO_MANY_PAUSE_SECONDS, 4 * TOO_MANY_PAUSE_SECONDS, TOO_MANY_BUDGET_SECONDS - 7 * TOO_MANY_PAUSE_SECONDS, TOO_MANY_PAUSE_SECONDS]);
+  assert.equal(isLasting(answer("https://cdn.example.nl/font.woff", false)), false, "a file never gives the origin up");
 });
 
 test("an outage pauses longer each time the one request after a pause gets no answer, ends with an answer or a page that loads, and starts short again", async () => {
@@ -328,16 +361,21 @@ test("an outage pauses longer each time the one request after a pause gets no an
 test("the sweep asks a blocked origin nothing, notes a 429 it gets itself, and sees what another process noted", async () => {
   const run = newRun();
   writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${site.origin}/`, origin: site.origin, pages: [] }));
+  // Both origins already waited out the pauses of an hour after 429s: the next 429 on a page gives the origin up.
+  const start = Date.now() - 7_200_000;
+  const spent = (origin: string): BlockadeEntry[] => [300, 600, 1200, 1500].map((seconds, index) => ({ origin, reason: "429", at: new Date(start + index * 1000).toISOString(), until: new Date(start + index * 1000 + seconds * 1000).toISOString(), url: `${origin}/x` }));
+  writeFileSync(join(run, BLOCKADES_FILE), JSON.stringify({ origins: [...spent(site.otherOrigin), ...spent(site.origin)] }));
   setRunBlockade(run);
   const browser = await launchBrowser();
   try {
     const page = await (await newContext(browser, { writes: null })).newPage();
-    // The session process, another process, blocks an origin while the sweep runs: that holds for the sweep at once.
+    // The session process, another process, notes a 429 for an origin of its own that is spent: that holds for the sweep at once.
     new Blockade(run).tooMany(`${site.otherOrigin}/x`, undefined);
     await assert.rejects(loadPage(page, `${site.otherOrigin}/`), OriginBlocked);
-    // A 429 without Retry-After for a page of the site: noted for the rest of the run next to what the other process noted, and the page is not measured.
-    await assert.rejects(loadPage(page, `${site.origin}/too-many`), (error: Error) => error instanceof OriginBlocked && /\/too-many is niet opgevraagd: .*met 429 \(te veel verzoeken\); loep vraagt daar de rest van de run niets meer/.test(error.message));
-    assert.deepEqual(readBlockades(run).map((entry) => [entry.origin, entry.reason, entry.until]), [[site.otherOrigin, "429", null], [site.origin, "429", null]]);
+    // A 429 for a page of the site: noted for the rest of the run next to what the other process noted, and the page is not measured.
+    await assert.rejects(loadPage(page, `${site.origin}/too-many`), (error: Error) => error instanceof OriginBlocked && /\/too-many is niet opgevraagd: .*met 429 \(te veel verzoeken\), ook nog na de pauzes; loep vraagt daar de rest van de run niets meer/.test(error.message));
+    const lasting = readBlockades(run).filter((entry) => entry.until === null);
+    assert.deepEqual(lasting.map((entry) => [entry.origin, entry.reason]), [[site.otherOrigin, "429"], [site.origin, "429"]]);
     // The next page of that origin is not asked for, nor what a page asks of it.
     const count = site.requests.length;
     await assert.rejects(loadPage(page, `${site.origin}/`), OriginBlocked);

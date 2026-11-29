@@ -431,7 +431,7 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
       const url = response.url();
       if (!inScope(scope, url)) return;
       const status = response.status();
-      if (status === 429) return blockade.tooMany(url, response.headers()["retry-after"]);
+      if (status === 429) return blockade.tooMany(url, response.headers()["retry-after"], response.request().isNavigationRequest());
       // A refused navigation is answered here with "no content": that is not the site.
       if (response.request().isNavigationRequest() && response.request().method() === "GET" && status >= 200 && status < 400 && status !== 204) blockade.loaded(url);
     });
@@ -675,7 +675,8 @@ export async function guardedDownload(scope: Scope, guard: Guard, address: strin
       const cookie = inScope(scope, url) ? loginCookieHeader(url) : null;
       // In a run with secrets the answer gets the aliases too: this file goes in the run.
       const response = await shieldedFetch(shieldOf(runOf(scope), url), url, { method: "GET", redirect: "manual", signal: abort.signal, headers: { ...(cookie ? { cookie } : {}), ...((await options.headers?.(url)) ?? {}) } }, { maxBytes: options.maxBytes, runDir: runOf(scope) });
-      if (response.status === 429 && inScope(scope, url)) options.blockade?.tooMany(url, response.headers.get("retry-after") ?? undefined);
+      // A file that is fetched outside the browser is no navigation: a 429 pauses, and never ends the run.
+      if (response.status === 429 && inScope(scope, url)) options.blockade?.tooMany(url, response.headers.get("retry-after") ?? undefined, false);
       const location = response.headers.get("location");
       if (response.status >= 300 && response.status < 400 && location) {
         await response.body?.cancel().catch(() => undefined);

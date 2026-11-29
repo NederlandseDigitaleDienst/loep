@@ -56,6 +56,19 @@ test("pending lists the judges by the size of their candidates file, a missing f
   assert.ok(down.noteNl.startsWith(`${down.siteOutage}. `));
   assert.equal(briefPending(down).siteOutage, down.siteOutage);
   assert.equal(down.phase, "judges", "the work that is open stays open");
+
+  // The site answered 429 and asked for less traffic: pending says how long the pause lasts, and no agent starts either.
+  writeFileSync(join(dir, BLOCKADES_FILE), JSON.stringify({ origins: [{ origin: "https://www.example.nl", reason: "429", at: new Date().toISOString(), until: new Date(Date.now() + 240_000).toISOString(), url: home }] }));
+  const paused = await instrumentPending(dir);
+  assert.match(paused.sitePause!, /^de site vroeg om minder verkeer: https:\/\/www\.example\.nl antwoordde met 429 \(te veel verzoeken\)\. loep vraagt de site niets tot \d\d:\d\d:\d\d en gaat daarna weer verder\. Start geen agents en draai pending na die tijd opnieuw$/);
+  assert.equal(paused.siteOutage, undefined, "a pause is no outage");
+  assert.ok(paused.noteNl.startsWith(`${paused.sitePause}. `));
+  assert.equal(briefPending(paused).sitePause, paused.sitePause);
+  // A pause that is over is no pause: the next question is the one request that asks the site again.
+  writeFileSync(join(dir, BLOCKADES_FILE), JSON.stringify({ origins: [{ origin: "https://www.example.nl", reason: "429", at: new Date(Date.now() - 600_000).toISOString(), until: new Date(Date.now() - 300_000).toISOString(), url: home }] }));
+  const over = await instrumentPending(dir);
+  assert.equal(over.sitePause, undefined);
+  assert.equal(briefPending(over).sitePause, undefined);
 });
 
 test("pending lists the verifiers and the finishers by the size of their candidates file", async () => {
