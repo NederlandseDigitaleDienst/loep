@@ -615,9 +615,11 @@ test("a pause after a 429 pauses the workflow as well: no agent starts while the
   const paused = await runWorkflow(3, [{ phase: "judges", judges: ["1.1.1", "1.4.3"], sitePause: said }, { phase: "done" }]);
   assert.equal(paused.events.length, 0, "no agent starts");
   assert.equal(paused.result.paused, `de site vroeg om minder verkeer, run gepauzeerd; start de werkstroom opnieuw als de pauze over is (pending zegt het) (stand 1: ${said})`);
-  assert.equal(paused.result.last, "storing");
+  assert.equal(paused.result.last, "pauze", "a 429 pause is no outage");
   assert.deepEqual(paused.result.history.map((entry) => entry.phase), ["pauze na een 429"]);
   assert.match(paused.stands[0]!, /en soms siteOutage, sitePause/);
+  // The workflow counts only the words `pending` itself uses: a test holds the two together.
+  assert.match(read("toolbox/src/session/blockade.ts"), /return `de site vroeg om minder verkeer: \$\{/);
   // A stand that fills the field with words of its own pauses nothing, as for an outage.
   for (const filler of ["niet van toepassing", "geen", "n.v.t.", "429"]) {
     const flow = await runWorkflow(3, [{ phase: "judges", judges: ["1.1.1"], sitePause: filler }, { phase: "done" }]);

@@ -19,13 +19,20 @@ export interface BlockadeEntry {
   url: string;
   /** An outage only: when the site answered again. Until then an outage refuses after its pause too, while one request asks whether the site is back. */
   back?: string;
+  /** A 429 only, and only when it is false: the answer came on a file of a page, not on the page itself, so it pauses and never ends the run. */
+  navigation?: boolean;
+  /** A lasting 429 only: the seconds of pauses the origin got before it was given up, so the report does not claim pauses of an entry of an older run, which had none. */
+  waited?: number;
 }
 
 /** In the run, so that a new session process keeps refusing, and evaluate and the report can say it. */
 export const BLOCKADES_FILE = "blockades.json";
 /** Navigations to one origin that may fail in a row before it is left alone: for a pause when another origin of the site loads meanwhile, and as an outage when nothing else does. */
 export const MAX_FAILED_NAVIGATIONS = 3;
-/** A pause of at most this many seconds is waited out inside a command that asks one address, instead of refused with an answer to the agent. */
+/**
+ * The default of `pause()`, and what a file of a page gets after the pauses of an hour are spent: a minute, so a page
+ * still gets the rest of its files without waiting five minutes for one of them.
+ */
 export const SHORT_RETRY_AFTER_SECONDS = 60;
 /**
  * After failed navigations the origin is paused, not given up: a site that is slow for a while under
@@ -135,9 +142,13 @@ export function readBlockades(runDir: string): BlockadeEntry[] {
   }
 }
 
+/** The pauses an origin got before a 429 made loep give it up; nothing for an entry of an older run, which gave up at once. */
+const pausedBeforeNl = (entry: BlockadeEntry): string =>
+  entry.waited ? `, ook nog na pauzes van samen ${entry.waited >= 3600 ? "een uur" : `${Math.round(entry.waited / 60)} minuten`} die steeds langer werden, voor het laatst` : "";
+
 /** That an origin refused the evaluation for the rest of the run, and from when: for the evidence gate and the limitations of the evaluation. */
 export const refusedRunNl = (entry: BlockadeEntry): string =>
-  `${entry.origin} heeft verzoeken van het onderzoek geweigerd: ${entry.reason === "429" ? "de site antwoordde met 429 (te veel verzoeken), ook nog na pauzes van samen een uur die steeds langer werden" : `${MAX_FAILED_NAVIGATIONS} navigaties op rij mislukten terwijl andere adressen wel laadden`}, voor het laatst op ${entry.at.slice(0, 10)} om ${timeOfDay(entry.at)}. Daarna is daar niets meer gevraagd; wat daarna nog gemeten moest worden, is niet gemeten.`;
+  `${entry.origin} heeft verzoeken van het onderzoek geweigerd: ${entry.reason === "429" ? `de site antwoordde met 429 (te veel verzoeken)${pausedBeforeNl(entry)}` : `${MAX_FAILED_NAVIGATIONS} navigaties op rij mislukten terwijl andere adressen wel laadden`} op ${entry.at.slice(0, 10)} om ${timeOfDay(entry.at)}. Daarna is daar niets meer gevraagd; wat daarna nog gemeten moest worden, is niet gemeten.`;
 
 /** One line per origin for the limitations of the evaluation: that the site stopped answering, and from when. */
 export function blockadesNl(runDir: string): string[] {
@@ -179,11 +190,14 @@ export async function siteOutageNl(runDir: string, probe?: Probe): Promise<strin
 
 /**
  * What `pending` says while the site asked for less traffic and the pause is not over: no agent starts
- * until then, because every page of the site would be refused anyway. Null when no such pause is running.
+ * until then, because every page of the site would be refused anyway. A 429 of an embedded window of
+ * another party pauses that window, not the run: only origins of the site count, as for an outage.
+ * Null when no such pause is running.
  */
 export function sitePauseNl(runDir: string, now = Date.now()): string | null {
   if (!existsSync(join(runDir, BLOCKADES_FILE))) return null;
-  const running = readBlockades(runDir).filter((entry) => entry.reason === "429" && !isLasting(entry) && endOf(entry)! > now);
+  const own = originsOfSite(runDir);
+  const running = readBlockades(runDir).filter((entry) => entry.reason === "429" && !isLasting(entry) && endOf(entry)! > now && (own === null || own.has(entry.origin)));
   if (running.length === 0) return null;
   const until = Math.max(...running.map((entry) => endOf(entry)!));
   const origins = [...new Set(running.map((entry) => entry.origin))].join(", ");
@@ -335,22 +349,23 @@ export class Blockade {
    * or with a longer one, the pause doubles from TOO_MANY_PAUSE_SECONDS, as after failed navigations. After a pause
    * the origin is asked again, and one that answers 429 again gets a longer pause; when the pauses together are spent
    * (TOO_MANY_BUDGET_SECONDS), a navigation that still gets 429 gives the origin up for the rest of the run. A
-   * subresource, such as a font, only pauses: it never ends the run.
+   * subresource, such as a font, only pauses: it never ends the run, and after the hour it pauses a minute at a time.
    */
   tooMany(url: string, retryAfter: string | undefined, navigation = true): void {
     const origin = originOf(url);
     if (!origin || this.refuses(url)) return;
     const now = this.now();
     const at = new Date(now).toISOString();
-    const cut = (seconds: number): BlockadeEntry => ({ origin, reason: "429", at, until: new Date(now + seconds * 1000).toISOString(), url: url.slice(0, 300) });
+    const cut = (seconds: number): BlockadeEntry => ({ origin, reason: "429", at, until: new Date(now + seconds * 1000).toISOString(), url: url.slice(0, 300), ...(navigation ? {} : { navigation: false }) });
     const paused = this.entries.filter((entry) => entry.origin === origin && entry.reason === "429" && entry.until !== null);
     const waited = paused.reduce((sum, entry) => sum + Math.max(0, (Date.parse(entry.until!) - Date.parse(entry.at)) / 1000), 0);
     const left = TOO_MANY_BUDGET_SECONDS - waited;
     const asked = retryAfterSeconds(retryAfter, now);
     if (left > 0 && asked !== null && asked > 0 && asked <= LONGEST_RETRY_AFTER_SECONDS) return this.note(cut(Math.min(asked, left)));
     if (left <= 0) {
-      // The pauses are spent. A page that still gets 429 ends the asking for the rest of the run; a subresource only pauses again.
-      this.note(navigation ? { origin, reason: "429", at, until: null, url: url.slice(0, 300) } : cut(TOO_MANY_PAUSE_SECONDS));
+      // The pauses are spent. A page that still gets 429 ends the asking for the rest of the run. A file of a page only pauses,
+      // and then a short while: five minutes a page would make a run of fifty pages take hours without measuring more.
+      this.note(navigation ? { origin, reason: "429", at, until: null, url: url.slice(0, 300), waited: Math.round(waited) } : cut(SHORT_RETRY_AFTER_SECONDS));
       return;
     }
     this.note(cut(Math.min(TOO_MANY_PAUSE_SECONDS * 2 ** paused.length, LONGEST_TOO_MANY_PAUSE_SECONDS, left)));

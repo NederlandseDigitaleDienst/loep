@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
-import { Blockade, BLOCKADES_FILE, blockadesNl, endOf, FAILURE_PAUSE_SECONDS, isLasting, LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, MAX_FAILED_NAVIGATIONS, OriginBlocked, readBlockades, retryAfterSeconds, setRunBlockade, TOO_MANY_BUDGET_SECONDS, TOO_MANY_PAUSE_SECONDS, type BlockadeEntry } from "../src/session/blockade.ts";
+import { Blockade, BLOCKADES_FILE, blockadesNl, endOf, FAILURE_PAUSE_SECONDS, isLasting, LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, MAX_FAILED_NAVIGATIONS, OriginBlocked, readBlockades, refusedRunNl, retryAfterSeconds, setRunBlockade, SHORT_RETRY_AFTER_SECONDS, TOO_MANY_BUDGET_SECONDS, TOO_MANY_PAUSE_SECONDS, type BlockadeEntry } from "../src/session/blockade.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { watchNotLoaded, type NotLoaded } from "../src/session/safety.ts";
 import type { Observation } from "../src/session/observations.ts";
@@ -84,7 +84,7 @@ test("a short Retry-After is waited out: the origin is refused until then and as
   const { daemon, loep } = await daemonFor(run);
   try {
     const answered = await loep("open", "/too-many?retry=1");
-    // The page is asked once more after the pause the site asked for, and that request is answered with 429 again.
+    // The page is asked once, the site says it may come back after a second, and the origin is refused until then.
     assert.match(answered.print.blockade as string, /het sessieproces vraagt daar niets tot \d\d:\d\d:\d\d, omdat de site om minder verkeer vroeg\. Doe dit daarna opnieuw/);
     assert.equal((await loep("open", "/")).ok, false);
     await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -297,10 +297,17 @@ test("a 429 without a Retry-After pauses and doubles, and gives the origin up on
   assert.equal(isLasting(givenUp), true);
   assert.match(new OriginBlocked("https://www.example.nl/", givenUp).message, /met 429 \(te veel verzoeken\), ook nog na de pauzes; loep vraagt daar de rest van de run niets meer/);
   assert.match(blockadesNl(run)[0]!, /^https:\/\/www\.example\.nl heeft verzoeken van het onderzoek geweigerd: de site antwoordde met 429 \(te veel verzoeken\), ook nog na pauzes van samen een uur die steeds langer werden/);
-  // A file of the site that gets it never ends the run: after the hour it keeps pausing, five minutes a time.
+  // A file of the site that gets it never ends the run: after the hour it keeps pausing, a minute a time.
   const file = [0, 0, 0, 0, 0].map(() => pauseOf(answer("https://cdn.example.nl/font.woff", false)));
-  assert.deepEqual(file, [TOO_MANY_PAUSE_SECONDS, 2 * TOO_MANY_PAUSE_SECONDS, 4 * TOO_MANY_PAUSE_SECONDS, TOO_MANY_BUDGET_SECONDS - 7 * TOO_MANY_PAUSE_SECONDS, TOO_MANY_PAUSE_SECONDS]);
-  assert.equal(isLasting(answer("https://cdn.example.nl/font.woff", false)), false, "a file never gives the origin up");
+  assert.deepEqual(file, [TOO_MANY_PAUSE_SECONDS, 2 * TOO_MANY_PAUSE_SECONDS, 4 * TOO_MANY_PAUSE_SECONDS, TOO_MANY_BUDGET_SECONDS - 7 * TOO_MANY_PAUSE_SECONDS, SHORT_RETRY_AFTER_SECONDS]);
+  const again = answer("https://cdn.example.nl/font.woff", false);
+  assert.equal(isLasting(again), false, "a file never gives the origin up");
+  assert.equal(again.navigation, false, "the entry says it was a file, not a page");
+  assert.equal(pauseOf(again), SHORT_RETRY_AFTER_SECONDS);
+  // An entry of an older run, which gave up on the first 429 without a pause, claims no pauses in the report.
+  const old: BlockadeEntry = { origin: "https://www.example.nl", reason: "429", at: "2026-11-28T18:53:00Z", until: null, url: "https://www.example.nl/x" };
+  assert.match(refusedRunNl(old), /^https:\/\/www\.example\.nl heeft verzoeken van het onderzoek geweigerd: de site antwoordde met 429 \(te veel verzoeken\) op 2026-11-28 om \d\d:\d\d\./);
+  assert.match(refusedRunNl(givenUp), /de site antwoordde met 429 \(te veel verzoeken\), ook nog na pauzes van samen een uur die steeds langer werden, voor het laatst op /);
 });
 
 test("an outage pauses longer each time the one request after a pause gets no answer, ends with an answer or a page that loads, and starts short again", async () => {

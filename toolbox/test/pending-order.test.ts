@@ -64,6 +64,11 @@ test("pending lists the judges by the size of their candidates file, a missing f
   assert.equal(paused.siteOutage, undefined, "a pause is no outage");
   assert.ok(paused.noteNl.startsWith(`${paused.sitePause}. `));
   assert.equal(briefPending(paused).sitePause, paused.sitePause);
+  // A 429 of an embedded window of another party pauses that window, not the run.
+  writeFileSync(join(dir, "inventory.json"), JSON.stringify({ origin: "https://www.example.nl", baseUrl: home, pages: [] }));
+  writeFileSync(join(dir, BLOCKADES_FILE), JSON.stringify({ origins: [{ origin: "https://player.example.com", reason: "429", at: new Date().toISOString(), until: new Date(Date.now() + 240_000).toISOString(), url: "https://player.example.com/x" }] }));
+  const frame = await instrumentPending(dir);
+  assert.equal(frame.sitePause, undefined, "another party asking for less traffic stops nothing");
   // A pause that is over is no pause: the next question is the one request that asks the site again.
   writeFileSync(join(dir, BLOCKADES_FILE), JSON.stringify({ origins: [{ origin: "https://www.example.nl", reason: "429", at: new Date(Date.now() - 600_000).toISOString(), until: new Date(Date.now() - 300_000).toISOString(), url: home }] }));
   const over = await instrumentPending(dir);

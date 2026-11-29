@@ -168,6 +168,7 @@ let voiceover = null
 let attempted = []
 let last = null
 let paused = null
+let trafficPaused = false
 let rounds = 0
 // Criteria that get a new finishing round once the site answers again after an outage, or because another finishing round passed them something: once per start of the workflow.
 let again = []
@@ -220,6 +221,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   }
   if (sitePause) {
     paused = `${TRAFFIC_PAUSED_NL} (stand ${round}: ${sitePause})`
+    trafficPaused = true
     history.push({ round, phase: 'pauze na een 429', note: sitePause })
     break
   }
@@ -267,7 +269,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
 // A start after the pause gives each of them at most one attempt more, which errs on the side of trying.
 if (paused) {
   log(paused)
-  last = 'storing'
+  last = trafficPaused ? 'pauze' : 'storing'
 }
 // Twenty rounds without the toolbox saying it is done: the run is not finished, and that is said, not left to be guessed (#318).
 const stopped = !paused && rounds === MAX_ROUNDS && last !== 'done' && last !== 'error' ? `na ${MAX_ROUNDS} rondes nog niet klaar (laatste fase: ${last}); draai pending om te zien wat er nog open staat, en start de werkstroom opnieuw` : null
