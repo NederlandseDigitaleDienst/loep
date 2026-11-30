@@ -107,6 +107,8 @@ export async function contrast(runDir: string, options: { fresh?: boolean; atOnc
           const measureOnce = async (): Promise<PageContrast> => {
             forget();
             const tab = await context.newPage();
+            // Watched before the load: a page that redirects into an excluded path is not opened at all (#739).
+            await scope.watchRedirects(tab);
             try {
               // A page that keeps the browser busy never answers: its tab is closed when the time is up.
               return await withinPageTime(

@@ -756,6 +756,9 @@ async function linkRefused(scope: Scope, guard: Guard, request: Request): Promis
  * the answers to document requests and stop a redirect that leads out of the scope before it is followed.
  */
 export async function guardRedirects(page: Page, scope: Scope, guard: Guard): Promise<void> {
+  // A session and a step of the sweep can both ask for the watch of one page; a second Fetch session would pause every answer twice.
+  if (watchedPages.has(page)) return;
+  watchedPages.add(page);
   const enable = (cdp: CDPSession): Promise<unknown> => cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Response" }] });
   const watch = async (cdp: CDPSession): Promise<void> => {
     cdp.on("Fetch.requestPaused", (event) => {
@@ -798,6 +801,9 @@ export async function guardRedirects(page: Page, scope: Scope, guard: Guard): Pr
  * everything that is not a plain navigation inside the scope to that guard.
  */
 export async function guardRedirectsByRoute(context: BrowserContext, scope: Scope, guard: Guard): Promise<void> {
+  // The watch belongs to the context, so it is installed once, with the guard and the scope of the first caller.
+  if (watchedByRoute.has(context)) return;
+  watchedByRoute.add(context);
   await context.route("**/*", async (route) => {
     const request = route.request();
     if (!request.isNavigationRequest() || request.method() !== "GET" || !/^https?:/.test(request.url()) || !inScope(scope, request.url()) || logsOut(request.url())) return route.fallback();
@@ -823,24 +829,33 @@ export async function guardRedirectsByRoute(context: BrowserContext, scope: Scop
 
 /** Pages that already watch their redirects through Chromium's protocol session. A second watch would pause every answer twice. */
 const watchedPages = new WeakSet<Page>();
-/** Contexts that already watch their redirects through the route, so a second page on one does not register the watch twice. */
+/** Contexts whose redirects the route already watches, so a second page on one does not register the watch twice. */
 const watchedByRoute = new WeakSet<BrowserContext>();
+/** Contexts on which a window that a page opens is closed, so that it is closed once and not on every call (#739). */
+const watchedContexts = new WeakSet<BrowserContext>();
 
 /**
  * Watch the redirects of a page the way a session does, in the browser the run has. A command of
  * the sweep opens a page with the handler of `newContext`, which a step of a redirect does not pass;
  * a click in a recipe that sends the page on to a part the run leaves out would open it anyway.
+ * Call it before the first navigation of the page: the redirect of a load is watched only from then on.
  */
 export async function watchRedirectsOn(page: Page, scope: Scope, guard: Guard): Promise<void> {
   const context = page.context();
-  if (context.browser()?.browserType().name() === "chromium") {
-    if (watchedPages.has(page)) return;
-    watchedPages.add(page);
-    return guardRedirects(page, scope, guard);
+  if (!watchedContexts.has(context)) {
+    watchedContexts.add(context);
+    // A window beside the page is not part of the sweep, and a watch on it comes too late for the redirect of a window
+    // that opens already: close it as soon as it is there, as a session closes what its page opens.
+    context.on("page", (opened) => {
+      void opened
+        .opener()
+        .then((opener) => (opener ? opened.close() : undefined))
+        .catch(() => undefined);
+    });
   }
-  if (watchedByRoute.has(context)) return;
-  watchedByRoute.add(context);
-  await guardRedirectsByRoute(context, scope, guard);
+  if (context.browser()?.browserType().name() === "chromium") return guardRedirects(page, scope, guard);
+  // The route of the context covers every page on it, a popup included.
+  return guardRedirectsByRoute(context, scope, guard);
 }
 
 /** What a person who receives a message from a run reads first: that it is a test by loep and needs no answer. */

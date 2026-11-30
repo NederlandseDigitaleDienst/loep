@@ -198,6 +198,8 @@ async function freshPage(context: BrowserContext, data: PageData): Promise<Page>
     // A try that failed leaves no closed blocker behind.
     if (mark) sweep?.rewind(mark);
     const tab = await context.newPage();
+    // Watched before the load: a page that redirects into an excluded path is not opened at all (#739).
+    await sweep?.watchRedirects(tab);
     try {
       return await loadSampled(tab, data.item, async (loaded) => void (await sweep?.dismiss(context, loaded, "states")));
     } catch (error) {

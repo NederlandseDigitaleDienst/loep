@@ -86,7 +86,9 @@ async function contentNow(browser: Browser, entry: SampleItem, sweep: ModelSweep
     return await withinPageTime(
       CHECK_LIMIT_MS,
       async () => {
-        const { page } = await loadSampled(await context.newPage(), entry, (tab) => sweep.dismiss(context, tab, "collect:check", "light"));
+        const tab = await context.newPage();
+        await sweep.watchRedirects(tab);
+        const { page } = await loadSampled(tab, entry, (loaded) => sweep.dismiss(context, loaded, "collect:check", "light"));
         return await contentOf(page);
       },
       () => context.close(),
@@ -131,7 +133,10 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
   // The tab of the try before is closed first: it would go on asking and sending next to the one that is measured.
   const sampledIn = (context: BrowserContext, where: string, scheme?: ColorScheme) => async () => {
     await Promise.all(context.pages().map((tab) => tab.close().catch(() => undefined)));
-    return loadSampled(await context.newPage(), entry, (tab) => sweep.dismiss(context, tab, where, scheme));
+    const tab = await context.newPage();
+    // Watched before the load: a page that redirects into an excluded path is not opened at all (#739).
+    await sweep.watchRedirects(tab);
+    return loadSampled(tab, entry, (loaded) => sweep.dismiss(context, loaded, where, scheme));
   };
   const dir = join(runDir, "pages", entry.slug);
   const summary: Record<string, unknown> = { url: entry.url, slug: entry.slug };

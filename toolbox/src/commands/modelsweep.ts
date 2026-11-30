@@ -25,7 +25,7 @@ import { writeOriginsOf, writesForRun } from "../lib/writes.ts";
 import { spokenByItself, type SpokenByItself } from "../instruments/methods/speech.ts";
 import type { LastStepSpeech, Recipe } from "../session/daemon.ts";
 import { adoptPage, frameAt, holds, installReplay, loadRecipes, onceMoreAfterTimeout, overlays, replayEnv, replayFromClean, replaySteps, type Overlay } from "../session/recipe.ts";
-import { watchRedirectsOn } from "../session/safety.ts";
+import { watchRedirectsOn, type Guard } from "../session/safety.ts";
 import { openSurface, type Env, type Surface } from "../session/surface.ts";
 
 /** One time a blocker was still on a page of the sweep and had to be closed there. */
@@ -400,6 +400,8 @@ export class ModelSweep {
   readonly model: SiteModel;
   /** Sockets are silenced from the moment a recipe step runs on a page: a click may not send anything. */
   readonly guard: WriteGuard;
+  /** What the boundary of the run refused to a page of the sweep, also when a redirect of its load or of a step led out of it (#739). */
+  readonly boundary: Guard = { blocked: [], outsideScopeLoaded: {} };
   readonly dismissals: Dismissal[] = [];
   private readonly env: Env;
   private readonly runDir: string;
@@ -521,6 +523,11 @@ export class ModelSweep {
     return this.storage.cookies.map(({ name, domain, path }) => ({ name, domain, path }));
   }
 
+  /** Watch a page from its first navigation, so a redirect out of the scope is refused (#739). */
+  watchRedirects(page: Page): Promise<void> {
+    return watchRedirectsOn(page, this.env.scope, this.boundary);
+  }
+
   async install(context: BrowserContext): Promise<void> {
     this.guard.active = false;
     await installReplay(context);
@@ -562,17 +569,21 @@ export class ModelSweep {
       if ((await holds(page, blocker.postcondition)).holds) continue;
       this.guard.active = true;
       // A click of the recipe can send the page on to a part the run leaves out; that step passes no route, so it is watched
-      // as a session watches it. Installed before the first step, and once for the page (#739).
+      // as a session watches it, and once for the page. A page that the caller watched from its first navigation is already covered (#739).
       if (!surface) {
         surface = adoptPage(context, page, scheme);
-        await watchRedirectsOn(page, this.env.scope, surface.guard);
+        await this.watchRedirects(page);
       }
       // A recipe that went on to another page did so after the blocker was closed; only the steps before that belong here.
       const steps = this.recipes[blocker.recipe]!.steps;
       const own = steps.slice(0, steps.findIndex((step) => step.command === "goto") === -1 ? steps.length : steps.findIndex((step) => step.command === "goto"));
+      const refused = this.boundary.blocked.length;
       const replay = await replaySteps(this.env, surface, own, blocker.postcondition);
-      this.dismissals.push({ url: page.url(), where, blocker: blocker.id, dismissed: replay.ok, reasonNl: replay.reasonNl });
-      if (!replay.ok) process.stderr.write(`sitemodel: blokkade ${blocker.id} niet gesloten op ${page.url()} (${where}): ${replay.reasonNl}\n`);
+      // A step that ends outside the scope leaves the blocker closed on a page that is not the page: say so, or the record blames the site (#739, review).
+      const redirect = this.boundary.blocked.slice(refused).find((entry) => entry.redirect);
+      const reasonNl = redirect && !replay.ok ? `${replay.reasonNl} (de afbakening hield de doorverwijzing naar ${redirect.url.split(" ")[0]} tegen)` : replay.reasonNl;
+      this.dismissals.push({ url: page.url(), where, blocker: blocker.id, dismissed: replay.ok, reasonNl });
+      if (!replay.ok) process.stderr.write(`sitemodel: blokkade ${blocker.id} niet gesloten op ${page.url()} (${where}): ${reasonNl}\n`);
     }
     if (!surface) return;
     await page
