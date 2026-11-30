@@ -173,6 +173,18 @@ interface InventoryProgress {
   excludedFound: [string, string[]][];
   privateFrames: string[];
   failedLoadsProbed: number;
+  /**
+   * The counts the walk orders by (see `nextAddress`), with the places where a number is no year. It
+   * cannot be rebuilt from the pages alone: while walking, every candidate marks the places where a
+   * number is no year, and those marks decide how a year is counted afterwards (#775).
+   */
+  visited: [string, number][];
+  /**
+   * True once the inventory itself is written. A run that was interrupted leaves the file of the
+   * earlier walk, and the inventory of an earlier run may still stand in the map: a second call only
+   * trusts an inventory.json that a finished run wrote next to this file (#775).
+   */
+  finished: boolean;
 }
 
 /** The part of the delineation that two inventories differ in, as the option that names it; null when they are the same inventory. */
@@ -193,7 +205,7 @@ async function readProgress(out: string): Promise<InventoryProgress | null> {
   if (!existsSync(path)) return null;
   try {
     const stored = await readJson<InventoryProgress>(path);
-    return stored.format === PROGRESS_FORMAT && Array.isArray(stored.pages) && stored.delineation !== undefined ? stored : null;
+    return stored.format === PROGRESS_FORMAT && Array.isArray(stored.pages) && Array.isArray(stored.visited) && typeof stored.finished === "boolean" && stored.delineation !== undefined ? stored : null;
   } catch {
     return null;
   }
@@ -843,8 +855,10 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
     for (const probe of missingPages) note(probe, "404-probe");
   }
   // An earlier call that came to the end left its inventory: a second call answers with it and asks the site nothing.
-  const visitedAlready = new Set<string>([...(resume?.pages ?? []).map((entry) => entry.url), ...(resume?.skipped ?? []).map((entry) => entry.url), ...(resume?.documents ?? []).map(([url]) => url)]);
-  if (resume !== null && [...foundVia.keys()].every((url) => visitedAlready.has(url)) && existsSync(join(options.out, "inventory.json"))) {
+  // An address below an excluded path was counted and never opened, so it counts as done here as well.
+  const excludedSoFar = [...excludedFound.values()].flatMap((urls) => [...urls]);
+  const visitedAlready = new Set<string>([...(resume?.pages ?? []).map((entry) => entry.url), ...(resume?.skipped ?? []).map((entry) => entry.url), ...(resume?.documents ?? []).map(([url]) => url), ...excludedSoFar]);
+  if (resume !== null && resume.finished && [...foundVia.keys()].every((url) => visitedAlready.has(url)) && existsSync(join(options.out, "inventory.json"))) {
     process.stderr.write("inventory: alle pagina's van deze inventaris stonden er al; er is niets opnieuw opgevraagd. Een nieuwe inventaris begint in een nieuwe map\n");
     return readJson<Inventory>(join(options.out, "inventory.json"));
   }
@@ -880,7 +894,7 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
   const pages: InventoryPage[] = [...(resume?.pages ?? [])];
   const skipped: Inventory["skipped"] = [...(resume?.skipped ?? [])];
   // A page an earlier call already visited or ruled out is no candidate again; a document it found is no page.
-  const done = new Set<string>([...pages.map((entry) => entry.url), ...skipped.map((entry) => entry.url), ...(resume?.documents ?? []).map(([url]) => url)]);
+  const done = new Set<string>([...pages.map((entry) => entry.url), ...skipped.map((entry) => entry.url), ...(resume?.documents ?? []).map(([url]) => url), ...excludedSoFar]);
   // A site on the internet that embeds a window on this machine or a local network points into the network of whoever runs loep: that window is not visited and not in the scope.
   const privateFrames = new Set<string>(resume?.privateFrames ?? []);
   const noteFrame = (url: string, on: string): void => {
@@ -907,36 +921,40 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
   // HEAD requests during the crawl: for an address the browser could not show, or one a link offers as a download.
   let failedLoadsProbed = resume?.failedLoadsProbed ?? 0;
   const logoutLinks = new Set<string>(resume?.logoutLinks ?? []);
+  // Pages visited per part of the site: the next address comes from the part with the fewest (see nextAddress).
+  // The counts of an earlier call are taken over as they were: a candidate marks the places where a number is no
+  // year, and rebuilding them from the pages alone gives another order (#775).
+  const visited = new Map<string, number>(resume?.visited ?? []);
+  // Only a finished inventory may answer a second call: until inventory.json is written, the one in the map may be of an earlier run.
+  let finished = false;
+  /** What the walk holds, as the file a second call reads when this one is interrupted before its end (#775). */
+  const save = async (): Promise<void> => {
+    await writeJson(progressPath, {
+      format: PROGRESS_FORMAT,
+      delineation,
+      sitemapUrls,
+      foundVia: [...foundVia].map(([url, via]) => [url, [...via]]),
+      pages,
+      skipped,
+      documents: [...documents],
+      elsewhere: [...elsewhere],
+      downloads: [...downloads],
+      linksTo: [...linksTo],
+      pageTypes: [...pageTypes],
+      probedAsDocument: [...probedAsDocument],
+      logoutLinks: [...logoutLinks],
+      readsOutside: [...readsOutside].map(([each, known]) => [each, { pages: [...known.pages], requests: known.requests }]),
+      searchTexts,
+      excludedFound: [...excludedFound].map(([path, urls]) => [path, [...urls]]),
+      privateFrames: [...privateFrames],
+      failedLoadsProbed,
+      visited: [...visited],
+      finished,
+    } satisfies InventoryProgress);
+  };
   try {
     await confirmLogin(browser);
-    // Pages visited per part of the site: the next address comes from the part with the fewest (see nextAddress).
-    const visited = new Map<string, number>();
-    // The pages an earlier call visited count in the order as they did then (#775).
-    for (const entry of pages) noteVisited(visited, entry.url, origins);
     let limitReached = false;
-    /** What the walk holds, as the file a second call reads when this one is interrupted before its end (#775). */
-    const save = async (): Promise<void> => {
-      await writeJson(progressPath, {
-        format: PROGRESS_FORMAT,
-        delineation,
-        sitemapUrls,
-        foundVia: [...foundVia].map(([url, via]) => [url, [...via]]),
-        pages,
-        skipped,
-        documents: [...documents],
-        elsewhere: [...elsewhere],
-        downloads: [...downloads],
-        linksTo: [...linksTo],
-        pageTypes: [...pageTypes],
-        probedAsDocument: [...probedAsDocument],
-        logoutLinks: [...logoutLinks],
-        readsOutside: [...readsOutside].map(([each, known]) => [each, { pages: [...known.pages], requests: known.requests }]),
-        searchTexts,
-        excludedFound: [...excludedFound].map(([path, urls]) => [path, [...urls]]),
-        privateFrames: [...privateFrames],
-        failedLoadsProbed,
-      } satisfies InventoryProgress);
-    };
     for (;;) {
       // Before the next page: an interruption costs the page it was on, not the ones before it.
       await save();
@@ -1133,6 +1151,9 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
   if (searchTerm !== undefined) result.searchTerm = searchTerm;
   if (alternatives.length > 0) result.searchTermAlternatives = alternatives;
   await writeJson(join(options.out, "inventory.json"), result);
+  // The inventory is in the map: the file that says how far the walk came may say so from now on.
+  finished = true;
+  await save();
   await writeManifest(options.out, { command: "inventory", startedAt, baseUrl: start, maxPages: options.maxPages, fixedUrls: fixed?.length ?? null, ...(resume !== null ? { resumedPages: resume.pages.length } : {}), ...(origins.length > 1 ? { alsoOrigins: origins.slice(1) } : {}), ...(excludedPaths.length > 0 ? { excludedPaths } : {}), ...(login ? { loggedIn: true } : {}) }, browserVersion);
   return result;
 }

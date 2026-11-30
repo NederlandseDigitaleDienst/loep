@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { delineationDifferenceNl, inventory, PROGRESS_FILE, type Inventory, type InventoryDelineation } from "../src/commands/inventory.ts";
+import { delineationDifferenceNl, inventory, nextAddress, noteVisited, PROGRESS_FILE, type Inventory, type InventoryDelineation } from "../src/commands/inventory.ts";
 
 const delineation = (over: Partial<InventoryDelineation> = {}): InventoryDelineation => ({ baseUrl: "https://example.test/", origins: ["https://example.test"], maxPages: 40, fixedUrls: null, excludePaths: [], navigationDelayMs: null, loggedIn: false, ...over });
 
@@ -29,43 +29,74 @@ const PAGES: Record<string, string> = {
   "/c": html("C", ["/a"]),
 };
 
+/** A second site, in the shape that makes an inventory's order depend on more than its pages: years beside numbers that are no year. */
+const NUMBERED: Record<string, string[]> = {
+  "/": ["/a", "/groep"],
+  "/a": ["/a/2024", "/a/2025", "/a/x", "/groep"],
+  "/groep": ["/groep/2024", "/groep/2025", "/groep/onderdeel", "/groep/1630"],
+};
+/** Where the walk of the numbered site skips an address, as a document or a failed load does: it is a candidate and marks nothing as visited. */
+const NUMBERED_SKIPPED = new Set(["/groep/1630"]);
+
+
 let server: Server;
 let origin: string;
+/** A site with a part under an excluded path, for the call that must ask nothing the second time. */
+let privateServer: Server;
+let privateOrigin: string;
 let scratch: string;
 const asked = [] as string[];
-before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-inventory-resume-"));
-  asked.length = 0;
-  server = createServer((request, response) => {
+const PRIVATE_PAGES: Record<string, string> = {
+  "/": html("Start", ["/prive/geheim", "/a", "/bestand.pdf"]),
+  "/a": html("A", []),
+  "/prive/geheim": html("Geheim", []),
+  "/bestand.pdf": "%PDF-1.4",
+};
+const serve = async (pages: Record<string, string>): Promise<{ server: Server; origin: string }> => {
+  let at = "";
+  const started = createServer((request, response) => {
     const path = new URL(request.url!, "http://x").pathname;
     asked.push(path);
     if (path === "/sitemap.xml") {
       response.writeHead(200, { "content-type": "application/xml" });
-      response.end(`<?xml version="1.0"?><urlset>${Object.keys(PAGES).map((key) => `<url><loc>${origin}${key}</loc></url>`).join("")}</urlset>`);
-    } else if (PAGES[path]) {
-      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      response.end(PAGES[path]);
+      response.end(`<?xml version="1.0"?><urlset>${Object.keys(pages).map((key) => `<url><loc>${at}${key}</loc></url>`).join("")}</urlset>`);
+    } else if (pages[path]) {
+      response.writeHead(200, { "content-type": path.endsWith(".pdf") ? "application/pdf" : "text/html; charset=utf-8" });
+      response.end(pages[path]);
     } else {
       response.writeHead(404, { "content-type": "text/html; charset=utf-8" });
       response.end(html("Niet gevonden", ["/"]));
     }
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  await new Promise<void>((resolve) => started.listen(0, "127.0.0.1", resolve));
+  at = `http://127.0.0.1:${(started.address() as { port: number }).port}`;
+  return { server: started, origin: at };
+};
+before(async () => {
+  scratch = mkdtempSync(join(tmpdir(), "loep-inventory-resume-"));
+  asked.length = 0;
+  ({ server, origin } = await serve(PAGES));
+  ({ server: privateServer, origin: privateOrigin } = await serve(PRIVATE_PAGES));
 });
 after(async () => {
-  await new Promise<void>((resolve) => void server.close(() => resolve()));
+  for (const started of [server, privateServer]) await new Promise<void>((resolve) => void started.close(() => resolve()));
   rmSync(scratch, { recursive: true, force: true });
 });
 
 /** Run the inventory and collect what it says on stderr: the lines a person sees while it walks. */
-async function walk(out: string, over: { maxPages?: number; navigationDelayMs?: number } = {}): Promise<{ found: Inventory; said: string }> {
+async function walk(out: string, over: { maxPages?: number; navigationDelayMs?: number; at?: string; excludePaths?: string[] } = {}): Promise<{ found: Inventory; said: string }> {
   const said: string[] = [];
   const write = process.stderr.write;
   process.stderr.write = ((chunk: string) => (said.push(String(chunk)), true)) as typeof process.stderr.write;
   asked.length = 0;
   try {
-    const found = await inventory({ baseUrl: `${origin}/`, out, maxPages: over.maxPages ?? 40, ...(over.navigationDelayMs !== undefined ? { navigationDelayMs: over.navigationDelayMs } : {}) });
+    const found = await inventory({
+      baseUrl: `${over.at ?? origin}/`,
+      out,
+      maxPages: over.maxPages ?? 40,
+      ...(over.navigationDelayMs !== undefined ? { navigationDelayMs: over.navigationDelayMs } : {}),
+      ...(over.excludePaths !== undefined ? { excludePaths: over.excludePaths } : {}),
+    });
     return { found, said: said.join("") };
   } finally {
     process.stderr.write = write;
@@ -118,4 +149,82 @@ test("an interrupted inventory goes on where it stopped, and a second call asks 
   const pacedAgain = await walk(join(scratch, "paced"), { navigationDelayMs: 1000 });
   assert.match(pacedAgain.said, /\(--navigation-delay\)/);
   assert.ok(asked.includes("/"));
+});
+
+const NUMBERED_ORIGINS = ["https://example.test"];
+const numberedAt = (path: string): string => `${NUMBERED_ORIGINS[0]}${path}`;
+
+/** Walk the numbered site as the inventory does: the next address from the open set, leaving its counts behind. */
+function numberedRun(visited: Map<string, number>, open: Set<string>, length: number): { order: string[]; visited: Map<string, number>; open: Set<string> } {
+  const order: string[] = [];
+  while (order.length < length) {
+    const next = nextAddress(open, visited, NUMBERED_ORIGINS);
+    if (next === undefined) break;
+    open.delete(next);
+    order.push(next);
+    // A skipped address is a candidate that marks nothing as visited, as a document or a failed load is.
+    if (NUMBERED_SKIPPED.has(new URL(next).pathname)) continue;
+    noteVisited(visited, next, NUMBERED_ORIGINS);
+    for (const href of NUMBERED[new URL(next).pathname] ?? []) open.add(numberedAt(href));
+  }
+  return { order, visited, open };
+}
+
+test("a walk that goes on after an interruption orders the same pages as one that was never cut off (#775)", () => {
+  const whole = numberedRun(new Map(), new Set([numberedAt("/")]), 20).order;
+  assert.ok(whole.length >= 8, "the numbered site has enough pages to cut the walk in two");
+  const cut = 5;
+  const before = numberedRun(new Map(), new Set([numberedAt("/")]), cut);
+  // What the file holds at the cut: the counts as they were, with the places where a number is no year.
+  const resumed = numberedRun(new Map(before.visited), new Set(before.open), whole.length - cut).order;
+  assert.deepEqual([...before.order, ...resumed], whole, "the walk goes on where it would have gone without the interruption");
+
+  // Counts rebuilt from the pages alone lose what a candidate that was never visited marked, and order otherwise.
+  const rebuilt = new Map<string, number>();
+  for (const url of before.order) noteVisited(rebuilt, url, NUMBERED_ORIGINS);
+  const after = numberedRun(rebuilt, new Set(before.open), whole.length - cut).order;
+  assert.notDeepEqual([...before.order, ...after], whole, "a walk without the counts of the file would visit other pages, which is why they are in the file");
+});
+
+test("a finished inventory with addresses below an excluded path asks the site nothing on a second call (#775)", async (context) => {
+  const out = join(scratch, "excluded");
+  let first: { found: Inventory; said: string };
+  try {
+    first = await walk(out, { at: privateOrigin, excludePaths: ["/prive"] });
+  } catch (error) {
+    if (/Executable doesn't exist|browserType.launch/.test((error as Error).message)) return context.skip("no browser available");
+    throw error;
+  }
+  assert.equal(first.found.pages.length, 3, "the two pages of the site and the page for a missing address");
+  assert.deepEqual(first.found.excludedPaths, [{ path: `${privateOrigin}/prive`, found: 1 }]);
+  assert.equal(first.found.documents?.length, 1, "the document a page offers");
+
+  const second = await walk(out, { at: privateOrigin, excludePaths: ["/prive"] });
+  assert.deepEqual([...asked], [], "the address below the excluded path counts as done, so the walk asks nothing again, also not for the document");
+  assert.match(second.said, /alle pagina's van deze inventaris stonden er al; er is niets opnieuw opgevraagd/);
+  assert.equal(second.found.pages.length, first.found.pages.length);
+});
+
+test("an inventory.json of an earlier run does not answer a call that was interrupted (#775)", async (context) => {
+  const out = join(scratch, "stale");
+  let whole: { found: Inventory; said: string };
+  try {
+    whole = await walk(out);
+  } catch (error) {
+    if (/Executable doesn't exist|browserType.launch/.test((error as Error).message)) return context.skip("no browser available");
+    throw error;
+  }
+  const earlierInventory = readFileSync(join(out, "inventory.json"), "utf8");
+  const withThree = await walk(out, { maxPages: 3 });
+  assert.equal(withThree.found.pages.length, 3);
+  // The window a crash leaves: the inventory of the run before is still in the map, and the file says the new walk is not finished.
+  writeFileSync(join(out, "inventory.json"), earlierInventory);
+  const progressPath = join(out, PROGRESS_FILE);
+  const left = JSON.parse(readFileSync(progressPath, "utf8")) as { finished: boolean };
+  left.finished = false;
+  writeFileSync(progressPath, JSON.stringify(left));
+
+  const third = await walk(out, { maxPages: 3 });
+  assert.doesNotMatch(third.said, /stonden er al/, "an inventory that no finished run wrote is not the answer");
+  assert.equal(third.found.pages.length, 3, "the walk of three pages answers, not the ten of the run before");
 });
