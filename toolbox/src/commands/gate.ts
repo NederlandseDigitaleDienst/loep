@@ -14,6 +14,7 @@ import { notFoundProbes, siteHosts, siteLabel } from "../lib/origins.ts";
 import { uncoveredOperables, type CountedPage } from "../lib/operables.ts";
 import { cliCall } from "../lib/commands.ts";
 import { loadRun, type PageData, type RunData } from "../lib/rundata.ts";
+import { writeOriginForAddress, writeOriginsNl } from "../lib/writes.ts";
 import { acceptedGapFor, frameAddress, frameEntry, frameStanding, pageTypeOf, REVIEW_STATE_CHECK, type AcceptedGapDecider, type Component } from "../lib/sitemodel.ts";
 import { isLasting, refusedRunNl } from "../session/blockade.ts";
 import { drawMarks } from "../session/marks.ts";
@@ -401,6 +402,11 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
     warnings.push({ check: "step-skipped", page: skipped.page, url: page?.item.url ?? null, state: "default", missingNl: `Een stap van de interactieproef is niet afgemaakt: ${skipped.step}.` });
   }
 
+  // A write request to an origin the run may send to is not held back: a model from a round
+  // without that right names no reason a component cannot be examined (#724).
+  const sendable = (request: { method?: unknown; address?: unknown }): boolean => typeof request.method === "string" && typeof request.address === "string" && !["GET", "HEAD"].includes(request.method.toUpperCase()) && writeOriginForAddress(run.writes, request.address) !== null;
+  const heldBackNl = (): string => (run.writes == null ? "deze run mag niet versturen (inventory zonder --allow-writes of --test-environment)" : `deze run mag naar ${writeOriginsNl(run.writes)} versturen, en dit adres valt daar niet onder`);
+
   // 6. Components: did what the model describes open?
   const componentGaps: Gap[] = [];
   let componentNote = "";
@@ -409,7 +415,7 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
     const label = (url: string | null): string | null => run.pages.find((page) => page.item.url === url)?.label ?? null;
     // A component that needs a request an evaluation does not send cannot be opened by anyone: it is a limitation, not a failure of the model.
     // Nor can the tools operate what stands inside an embedded window: named in the model, it is a limitation too.
-    const notExaminable = new Set(model.components.filter((component) => component.recipe === null && ((component.blockedRequests ?? []).length > 0 || component.frame !== undefined)).map((component) => component.id));
+    const notExaminable = new Set(model.components.filter((component) => component.recipe === null && ((component.blockedRequests ?? []).some((request) => !sendable(request)) || component.frame !== undefined)).map((component) => component.id));
     // A state that the run was refused for the rest of it is not a gap of its own: the site-answered gap covers it.
     const openable = run.siteStates.states.filter((state) => state.kind !== "blocker" && !(state.kind === "component" && notExaminable.has(state.modelId)) && !REFUSED_FOR_RUN.test(state.reasonNl ?? ""));
     // A component that only stands between the measured widths and that the sweep opened there has been looked at: that opening is the evidence.
@@ -450,7 +456,9 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
         const where = { page: null, url: model.pageTypes.find((type) => component.pageTypes.includes(type.id))?.representative ?? null, state: component.recipe ?? `component-${component.id}` };
         // A GET is refused only when it goes to a host outside the run: that is a read, and a choice of what the run covers, not a write.
         if (["GET", "HEAD"].includes(String(request.method).toUpperCase())) limitations.push({ check: "needs-host-outside-run", ...where, missingNl: `Niet onderzoekbaar zonder een adres buiten de run: het onderdeel "${component.id}" heeft ${request.method} ${request.address} nodig, en dat adres hoort niet bij de afbakening (inventory --also-origin).` });
-        else limitations.push({ check: "needs-write-request", ...where, missingNl: `Niet onderzoekbaar zonder schrijfverzoek: het onderdeel "${component.id}" heeft ${request.method} ${request.address} nodig, en dat verzoek wordt tegengehouden.` });
+        // A write to an origin the run may send to is not held back, whatever a model from a round without that right says (#724).
+        else if (sendable(request)) continue;
+        else limitations.push({ check: "needs-write-request", ...where, missingNl: `Niet onderzoekbaar zonder schrijfverzoek: het onderdeel "${component.id}" heeft ${request.method} ${request.address} nodig, en dat verzoek wordt tegengehouden: ${heldBackNl()}.` });
       }
     }
   }

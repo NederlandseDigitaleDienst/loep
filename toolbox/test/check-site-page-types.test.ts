@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -229,6 +229,26 @@ test("check-site replays a part with sendsTo twice, and refuses a pattern that o
   } finally {
     for (const key of Object.keys(chat)) delete (chat as unknown as Record<string, unknown>)[key];
     Object.assign(chat, before);
+    write();
+  }
+});
+
+test("check-site names a blocked request the run may send as a rule that no longer holds (#724)", { timeout: 300_000 }, async () => {
+  const manifestPath = join(run, "manifest.json");
+  const manifest = readFileSync(manifestPath, "utf8");
+  const zoeken = model.components.find((component) => component.id === "zoeken")!;
+  try {
+    // The right to send to its own address, as --allow-writes records it for a site on this machine.
+    const recorded = JSON.parse(manifest) as Record<string, unknown>;
+    writeFileSync(manifestPath, JSON.stringify({ ...recorded, writes: { origin, local: true, declaredBy: null, declaredAt: "2026-11-30T10:00:00.000Z" } }));
+    zoeken.blockedRequests = [{ method: "POST", address: `${new URL(origin).host}/admin-ajax.php` }];
+    write();
+    const check = await checkSite(run, { navigationDelayMs: 20 });
+    assert.equal(check.ok, false);
+    assert.deepEqual(check.problems, [`components[1]: onderdeel "zoeken" noemt POST ${new URL(origin).host}/admin-ajax.php onder blockedRequests, maar deze run mag naar ${origin} versturen; haal het weg uit blockedRequests`]);
+  } finally {
+    delete zoeken.blockedRequests;
+    writeFileSync(manifestPath, manifest);
     write();
   }
 });

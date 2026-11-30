@@ -78,6 +78,30 @@ export const writeOriginsOf = (permission: Pick<WritePermission, "origin" | "als
 /** The origins of a permission for in a sentence. */
 export const writeOriginsNl = (permission: Pick<WritePermission, "origin" | "alsoOrigins" | "alsoGrants">): string => writeOriginsOf(permission).join(" en ");
 
+/**
+ * The origin of the permission that a request address of the site model falls under, or null.
+ * The model names host and path, without a scheme, while an origin is granted as a URL; so the
+ * comparison is on host and port, as the browser sends them. A request to an origin the run may
+ * send to is not held back, whatever a model from a round without that right says (#724).
+ */
+export function writeOriginForAddress(permission: WritePermission | null | undefined, address: string): string | null {
+  if (!permission) return null;
+  let host: string;
+  try {
+    host = new URL(address.includes("://") ? address : `https://${address.replace(/^\/+/, "")}`).host;
+  } catch {
+    return null;
+  }
+  for (const origin of writeOriginsOf(permission)) {
+    try {
+      if (new URL(origin).host === host) return origin;
+    } catch {
+      // An origin of the manifest that is no address covers nothing.
+    }
+  }
+  return null;
+}
+
 /** The origin of an address as a write to it is counted: a socket by its http(s) twin. Null for what is no address. */
 function writeOriginOf(url: string): string | null {
   try {

@@ -15,6 +15,7 @@ import {
   writeAccess,
   writeBudget,
   writeBudgets,
+  writeOriginForAddress,
   writeOriginsOf,
   writesAfterRaises,
   writesAllowedNl,
@@ -59,6 +60,16 @@ test("a site on this machine and a declared chat go in one run, each with the ru
   assert.equal(confirmed.recordedVia, undefined, "the local grant is no declaration");
   assert.equal(confirmed.alsoGrants![0]!.recordedVia, "terminal");
   await assert.rejects(confirmDeclaration(permission, { interactive: false, ask: async () => CHAT }), /interactieve terminal/);
+});
+
+test("a request address of the site model falls under a grant by host and port, whatever the scheme (#724)", () => {
+  const permission = both();
+  assert.equal(writeOriginForAddress(permission, "127.0.0.1:4710/admin-ajax.php"), SITE);
+  assert.equal(writeOriginForAddress(permission, "chat.example.nl/api/bericht"), CHAT);
+  assert.equal(writeOriginForAddress(permission, "127.0.0.1:4711/admin-ajax.php"), null, "another port is another server");
+  assert.equal(writeOriginForAddress(permission, "ander.example.nl/verstuur"), null);
+  assert.equal(writeOriginForAddress(permission, ""), null);
+  assert.equal(writeOriginForAddress(null, "127.0.0.1:4710/admin-ajax.php"), null, "a run without the right sends nowhere");
 });
 
 test("a window on another address on this machine is a second local grant next to the local site, with a budget of its own", () => {

@@ -11,6 +11,7 @@ import { heldBackSearches, heldBackSearchNl, recordReads, type HeldBackSearch } 
 import { makeWorkDir } from "../lib/workdir.ts";
 import { siteLabel } from "../lib/origins.ts";
 import { textHasTerm } from "../lib/searchterm.ts";
+import { writesForRun } from "../lib/writes.ts";
 import { acceptedGapFor, approvedReads, frameAddress, literalSearchTermNl, NOT_OPENED_ON_PAGE_TYPE, POSTCONDITION_NOT_HELD_NL, SEARCH_TERM_PLACEHOLDER, notOpenedAdviceNl, pageTypesToCheck, readSiteModel, REVIEW_MISSING, searchTermForRun, sendsToCandidates, sendsToReplayProblem, SITE_CHECK_FILE, SITE_MODEL_FILE, validateSiteModel, withRunTerms, type ModelContext, type PageType, type Postcondition, type SiteCheck, type SiteModel } from "../lib/sitemodel.ts";
 import { cliCall } from "../lib/commands.ts";
 import { LOOK_COMMANDS } from "../lib/verdict.ts";
@@ -197,6 +198,8 @@ async function modelContext(runDir: string, inventory: Inventory): Promise<Model
     requestsSeen: await requestsSeen(runDir),
     looksSeen: await looksSeen(runDir),
     media: Object.fromEntries(inventory.pages.filter((page) => !isFrame(page)).map((page) => [page.url, { audio: Number(page.counts.audio ?? 0), video: Number(page.counts.video ?? 0) }])),
+    // A blocked request to an origin the run may send to is no rule of the model (#724).
+    writes: writesForRun(runDir),
   };
 }
 

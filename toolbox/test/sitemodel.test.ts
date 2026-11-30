@@ -21,6 +21,7 @@ import { tabWalk } from "../src/instruments/keyboard.ts";
 import { legend, siteStates, targetSize } from "../src/lib/extractors.ts";
 import { loadRun, type PageData, type RunData } from "../src/lib/rundata.ts";
 import { acceptedGapFor, frameStanding, literalSearchTermNl, loadSiteModel, NOT_OPENED_ON_PAGE_TYPE, notOpenedAdviceNl, readSiteModel, REVIEW_MISSING, searchTermForRun, siteDescription, validateSiteModel, type ModelContext, type SiteModel } from "../src/lib/sitemodel.ts";
+import type { WritePermission } from "../src/lib/writes.ts";
 import { Daemon } from "../src/session/daemon.ts";
 
 // A site with the traps a sweep walks into: a banner over the page, a menu behind a
@@ -249,6 +250,19 @@ test("the validator tests a read request: narrow, seen held back in its observat
   assert.match(problems({ ...validModel(), readRequests: {} as never }).join(" | "), /readRequests is een lijst/);
 });
 
+test("a blocked request that the run may send is a stale rule of the model, and one it may not send is not (#724)", () => {
+  const model = validModel();
+  model.components[1] = { ...model.components[1]!, blockedRequests: [{ method: "POST", address: "site.nl/admin-ajax.php" }] };
+  const writes = { origin: "https://site.nl", local: false, declaredBy: { name: "Iemand", role: "beheerder" }, declaredAt: "2026-11-30T10:00:00.000Z" };
+  assert.match(validateSiteModel(model, { ...CONTEXT, writes }).join(" | "), /^components\[1\]: onderdeel "kaart" noemt POST site\.nl\/admin-ajax\.php onder blockedRequests, maar deze run mag naar https:\/\/site\.nl versturen; haal het weg uit blockedRequests$/);
+  assert.deepEqual(validateSiteModel(model, { ...CONTEXT, writes: null }), [], "without the right the rule holds");
+  assert.deepEqual(validateSiteModel(model, { ...CONTEXT, writes: { ...writes, origin: "https://test.example.nl" } }), [], "another origin does not let this request through");
+  assert.deepEqual(validateSiteModel(model, CONTEXT), [], "a caller that does not check the right leaves the rule alone");
+  // A GET is no write: the right to send does not open an address outside the run.
+  model.components[1] = { ...model.components[1]!, blockedRequests: [{ method: "GET", address: "site.nl/api/items" }] };
+  assert.deepEqual(validateSiteModel(model, { ...CONTEXT, writes }), []);
+});
+
 test("a read request for Algolia is shown by a search held back on any host of the same application", () => {
   const read = { id: "algolia-dsn", method: "POST" as const, origin: "https://ab12cd34ef-dsn.algolia.net", path: "/1/indexes/*/queries", service: "algolia" as const, reasonNl: "Het zoekvenster stuurt de zoekvraag naar Algolia, die alleen resultaten teruggeeft.", observation: "verken-0003" };
   const seen = (url: string): ModelContext => ({ ...CONTEXT, requestsSeen: { "verken-0003": [{ method: "POST", url, search: ["algolia"] }] } });
@@ -447,6 +461,28 @@ test("the gate reports missing coverage, and what needs a write request as a lim
   assert.deepEqual(limited.limitations.map((gap) => [gap.check, gap.page]), [["needs-write-request", "P1"]]);
   assert.match(limited.limitations[0]!.missingNl, /Niet onderzoekbaar zonder schrijfverzoek/);
   assert.ok(!limited.limitations[0]!.missingNl.includes("meet.example"), "a refused beacon of a third party takes no content away and is not reported");
+});
+
+test("a write request the run may send gives no limitation, and one it may not send says why (#724)", () => {
+  const model = validModel();
+  model.components[1] = { ...model.components[1]!, blockedRequests: [{ method: "POST", address: "site.nl/admin-ajax.php" }] };
+  const permission = (origin: string): WritePermission => ({ origin, local: false, declaredBy: { name: "Iemand", role: "beheerder" }, declaredAt: "2026-11-30T10:00:00.000Z" });
+  const siteStates = (): SiteStates => ({ siteSha256: "", seeded: { blockers: [], cookies: 0, storedValues: 0 }, dismissals: [], states: [{ id: "component-kaart", kind: "component", modelId: "kaart", pageTypes: ["start"], url: "https://site.nl/", viewport: { width: 1280, height: 800 }, reached: false, reasonNl: "stap 1 (click) vond het element niet terug", stillReachedAfterMeasuring: false, dir: null, files: {}, engineSummary: null, contrast: null, largestOverlayShare: 0 }] });
+  const run = (writes: WritePermission | null): RunData => gateRun([gatePage("P1", "https://site.nl/")], { siteModel: model, siteStates: siteStates(), writes });
+  const limitations = (writes: WritePermission | null): Gap[] => gateChecks(run(writes)).limitations.filter((gap) => gap.check === "needs-write-request");
+  assert.deepEqual(limitations(permission("https://site.nl")), [], "the run may send there itself");
+  const elsewhere = limitations(permission("https://test.example.nl"));
+  assert.equal(elsewhere.length, 1);
+  assert.match(elsewhere[0]!.missingNl, /wordt tegengehouden: deze run mag naar https:\/\/test\.example\.nl versturen, en dit adres valt daar niet onder\.$/);
+  const none = limitations(null);
+  assert.equal(none.length, 1);
+  assert.match(none[0]!.missingNl, /wordt tegengehouden: deze run mag niet versturen \(inventory zonder --allow-writes of --test-environment\)\.$/);
+  // With the right the component is examinable, so not opening it is a gap; without it, no failure of the model.
+  assert.equal(gateChecks(run(permission("https://site.nl"))).gaps.filter((gap) => gap.check === "components-opened").length, 1);
+  assert.equal(gateChecks(run(null)).gaps.filter((gap) => gap.check === "components-opened").length, 0);
+  // The right to send is no right to read an address outside the run.
+  model.components[1] = { ...model.components[1]!, blockedRequests: [{ method: "GET", address: "agenda.site.nl/api/items" }] };
+  assert.deepEqual(gateChecks(run(permission("https://site.nl"))).limitations.map((gap) => gap.check), ["needs-host-outside-run"]);
 });
 
 test("a rule engine without an answer is a limitation of the gate, not a clean result (#143)", () => {
