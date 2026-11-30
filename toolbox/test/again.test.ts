@@ -207,6 +207,9 @@ test("tasks --again writes a new finishing round after done, with a session of i
   // A plain tasks keeps the round as it was asked for.
   await instrumentTasks(dir, options);
   assert.deepEqual((await task(CRITERIA.unreachable)).finish, finish);
+  // The new round starts counting from now: what the session of the round before did does not come back as a stall of this
+  // one, or it would be skipped before an agent began (#751, review).
+  assert.ok((await loadInstrumentIndex(dir)).attemptsFrom?.[`finishers:${CRITERIA.unreachable}`], "een afmaakronde die opnieuw begint telt vanaf dat moment");
 
   // The part loads again: the new round measures it and passes.
   const session = "a-243-2";

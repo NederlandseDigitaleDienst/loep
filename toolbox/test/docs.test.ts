@@ -8,7 +8,7 @@ import { EXPLORE_MAX_COMMANDS, EXPLORE_MAX_MINUTES } from "../src/commands/explo
 import { AUDIT_COMMANDS, HARNESS_COMMANDS, callName, cliCall, DEV_COMMANDS, NAMESPACES, STANDALONE_COMMANDS } from "../src/lib/commands.ts";
 import { MAX_RESWEEPS, MAX_RETURNS_TO_EXPLORER, SHEETS_PER_TASK } from "../src/commands/gate.ts";
 import { genderedLines } from "../src/lib/gender.ts";
-import { briefPending, BUDGETS, INSTRUMENT_FLOW, loadInstrumentIndex, PHASES, pointsToFinish, recordAttempts, skip, skipKindOf, skipped, skippedForOutage, TASK_FILES, unskip } from "../src/commands/instrument-tasks.ts";
+import { briefPending, BUDGETS, FREE_STALLED_SESSIONS, INSTRUMENT_FLOW, loadInstrumentIndex, PHASES, pointsToFinish, recordAttempts, skip, skipKindOf, skipped, skippedForOutage, TASK_FILES, unskip } from "../src/commands/instrument-tasks.ts";
 import { CEILINGS, EXTENSION, MEASURED_USE, REFERENCE_SITE_SIZE, WALK_STATES } from "../src/lib/budget.ts";
 import { FINISH_FACTOR, LOOK_COMMANDS, MEASURE_COMMANDS, NOT_SENT, openPoint, SESSION_COMMANDS } from "../src/lib/verdict.ts";
 import { voiceoverWarningNl } from "../src/lib/voiceover.ts";
@@ -301,6 +301,9 @@ test("the architecture names every directory of the code and every step of the c
   assert.equal(SHEETS_PER_TASK, 8, "docs/architectuur.md zegt: hooguit acht bladen per opdracht");
   assert.equal(MAX_RETURNS_TO_EXPLORER, 2, "docs/architectuur.md zegt: dat mag twee keer");
   assert.equal(MAX_RESWEEPS, 2, "docs/methode.md, docs/architectuur.md en de skill zeggen: na de verkenning hooguit twee keer opnieuw vegen");
+  // The method names the session from which a stalled one counts: the code may not move it without the text (#751, review).
+  const ordinal = ["eerste", "tweede", "derde", "vierde", "vijfde"][FREE_STALLED_SESSIONS] ?? String(FREE_STALLED_SESSIONS + 1);
+  assert.ok(method.includes(`vanaf de ${ordinal} zo'n sessie als poging`), `docs/methode.md zegt niet dat vanaf de ${ordinal} zo'n sessie als poging telt, terwijl FREE_STALLED_SESSIONS ${FREE_STALLED_SESSIONS} is`);
 });
 
 test("the list of look and measure commands in procedures/README.md is the list of the code", () => {
