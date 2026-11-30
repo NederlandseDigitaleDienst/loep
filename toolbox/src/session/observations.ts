@@ -167,6 +167,21 @@ export async function readObservation(runDir: string, id: string): Promise<Obser
   return readJson<Observation>(path);
 }
 
+/** Every observation of the run, each session oldest first. A file that does not parse is left out. */
+export async function readAllObservations(runDir: string): Promise<Observation[]> {
+  const dir = join(runDir, "observations");
+  if (!existsSync(dir)) return [];
+  const observations: Observation[] = [];
+  for (const session of (await readdir(dir)).sort()) {
+    const files = (await readdir(join(dir, session)).catch(() => [] as string[])).filter((name) => /^\d+\.json$/.test(name)).sort();
+    for (const file of files) {
+      const observation = await readJson<Observation>(join(dir, session, file)).catch(() => null);
+      if (observation) observations.push(observation);
+    }
+  }
+  return observations;
+}
+
 /** Collects the image files a command writes, so the record can list each with its hash. */
 export class Images {
   readonly runDir: string;

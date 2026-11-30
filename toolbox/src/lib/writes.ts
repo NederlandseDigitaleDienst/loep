@@ -78,23 +78,33 @@ export const writeOriginsOf = (permission: Pick<WritePermission, "origin" | "als
 /** The origins of a permission for in a sentence. */
 export const writeOriginsNl = (permission: Pick<WritePermission, "origin" | "alsoOrigins" | "alsoGrants">): string => writeOriginsOf(permission).join(" en ");
 
+const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
+
+/** Host and port of an address, without scheme or path, and without the default port of its scheme: `127.0.0.1:80` is `127.0.0.1`. */
+const hostKey = (url: URL): string => url.host.replace(/:(?:80|443)$/, "").toLowerCase();
+
 /**
  * The origin of the permission that a request address of the site model falls under, or null.
- * The model names host and path, without a scheme, while an origin is granted as a URL; so the
- * comparison is on host and port, as the browser sends them. A request to an origin the run may
- * send to is not held back, whatever a model from a round without that right says (#724).
+ * The model names host and path, without a scheme, while an origin is granted as a URL. An
+ * address with a scheme is compared as the browser sends it, origin and all; a scheme-less one
+ * is compared on host and port, with a default port left out. A request to an origin the run
+ * may send to is not held back, whatever a model from a round without that right says (#724).
  */
 export function writeOriginForAddress(permission: WritePermission | null | undefined, address: string): string | null {
   if (!permission) return null;
-  let host: string;
+  const text = address.trim();
+  const withScheme = SCHEME.test(text);
+  let wanted: string;
   try {
-    host = new URL(address.includes("://") ? address : `https://${address.replace(/^\/+/, "")}`).host;
+    const url = new URL(withScheme ? text : `https://${text.replace(/^\/+/, "")}`);
+    wanted = withScheme ? url.origin : hostKey(url);
   } catch {
     return null;
   }
   for (const origin of writeOriginsOf(permission)) {
     try {
-      if (new URL(origin).host === host) return origin;
+      const granted = new URL(origin);
+      if ((withScheme ? granted.origin : hostKey(granted)) === wanted) return origin;
     } catch {
       // An origin of the manifest that is no address covers nothing.
     }

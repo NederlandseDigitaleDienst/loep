@@ -1,6 +1,7 @@
 import type { MediaElement, MediaReport } from "../instruments/media.ts";
 import type { ContentInventory } from "../instruments/overflow.ts";
 import { contrastRatio, floorRatio, type Rgb } from "./contrast.ts";
+import { requestVerdict } from "./sendrefusals.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
 import { enginesWithoutResult, type EngineOutcome } from "./engines.ts";
 import { REGULAR_PATH, type Clickable, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim } from "./rundata.ts";
@@ -83,7 +84,7 @@ function statesOfPage(page: PageData, run: RunData): Record<string, unknown> {
         .map((state) => ({ state: state.id, kind: state.kind, open: openCommand(state, run), capturedOn: labelOf(state.url) ?? state.url, ...(state.frame ? { frame: state.frame.measuredInFrame ? `gemeten in het ingesloten venster ${state.frame.address}, op de pagina waar het staat` : `${state.frame.address}: ${state.frame.reasonNl}` } : {}), viewport: state.viewport ? `${state.viewport.width}x${state.viewport.height}` : null, files: state.dir, coverage: stateCoverage(state, run) })),
     ],
     coverage: pageCoverage(page, run),
-    ...(refusedWrites(page, run).length > 0 ? { refusedWriteRequests: { note: "Deze pagina vroeg zelf om schrijfverzoeken. Die zijn tegengehouden, zoals elk verzoek dat geen GET is. Inhoud die zo laadt, ontbreekt in het bewijs; een laadscherm kan zijn blijven staan.", requests: refusedWrites(page, run) } } : {}),
+    ...(refusedWrites(page, run).length > 0 ? { refusedWriteRequests: { note: "Deze pagina vroeg zelf om schrijfverzoeken. Die zijn tegengehouden. Inhoud die zo laadt, ontbreekt in het bewijs; een laadscherm kan zijn blijven staan.", requests: refusedWrites(page, run) } } : {}),
   };
 }
 
@@ -99,6 +100,20 @@ function openCommand(state: NonNullable<RunData["siteStates"]>["states"][number]
 }
 
 const refusedWrites = (page: PageData, run: RunData): { method: string; address: string; count: number }[] => (run.siteStates?.refusedWrites ?? []).filter((entry) => entry.url === page.item.url).map(({ method, address, count }) => ({ method, address, count }));
+
+/**
+ * The requests of a component that still keep it from being examined, with why: a read to an
+ * address outside the run, a write to an origin the run may not send to, or a write the budget,
+ * the boundary or the site held back. A write to an origin the run may send to whose refusal
+ * names only the method is from before that right, and is left out (#724).
+ */
+const heldBackRequests = (component: { blockedRequests?: { method: string; address: string }[] }, run: RunData): { method: string; address: string; whyNl: string }[] =>
+  (component.blockedRequests ?? []).flatMap((request) => {
+    if (typeof request?.method !== "string" || typeof request?.address !== "string") return [{ method: String(request?.method ?? ""), address: String(request?.address ?? ""), whyNl: "het verzoek staat niet in de vorm { method, address }" }];
+    if (["GET", "HEAD"].includes(request.method.toUpperCase())) return [{ method: request.method, address: request.address, whyNl: "een leesverzoek aan een adres buiten de afbakening van de run" }];
+    const verdict = requestVerdict(run.writes, run.sendRefusals ?? [], request.method, request.address);
+    return verdict.holds ? [{ method: request.method, address: request.address, whyNl: verdict.whyNl }] : [];
+  });
 
 /**
  * Which measurements of the sweep there are for a page. A judge builds on what is here and
@@ -282,10 +297,16 @@ export const siteStates: Extractor = (run, criterion) => {
       notClosed: captured.dismissals.filter((entry) => entry.blocker === blocker.id && !entry.dismissed).map((entry) => ({ page: labelOf(entry.url) ?? entry.url, during: entry.where, reasonNl: entry.reasonNl })),
       capturedWithTheBlockerInPlace: statesFor("blocker", blocker.id),
     })),
-    components: model.components.map((component) => ({ id: component.id, type: component.type, descriptionNl: component.descriptionNl, onlyAtViewport: component.viewport, ...(component.blockedRequests ? { notExaminableWithoutTheseRequests: component.blockedRequests } : {}), ...statesFor("component", component.id)[0] })),
+    components: model.components.map((component) => {
+      const held = heldBackRequests(component, run);
+      return { id: component.id, type: component.type, descriptionNl: component.descriptionNl, onlyAtViewport: component.viewport, ...(held.length > 0 ? { notExaminableWithoutTheseRequests: held } : {}), ...statesFor("component", component.id)[0] };
+    }),
     contentWithoutAction: model.content ?? [],
     notExaminableWithoutWriteRequest: [
-      ...model.components.filter((component) => (component.blockedRequests ?? []).length > 0).map((component) => ({ component: component.id, requests: component.blockedRequests })),
+      ...model.components.flatMap((component) => {
+        const held = heldBackRequests(component, run).filter((request) => !["GET", "HEAD"].includes(request.method.toUpperCase()));
+        return held.length > 0 ? [{ component: component.id, requests: held }] : [];
+      }),
       ...run.pages.filter((page) => refusedWrites(page, run).length > 0).map((page) => ({ page: page.label, requests: refusedWrites(page, run) })),
     ],
     ...(notOpenedAccepted.length > 0

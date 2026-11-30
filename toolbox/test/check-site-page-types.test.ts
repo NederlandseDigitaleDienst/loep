@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -237,17 +237,24 @@ test("check-site names a blocked request the run may send as a rule that no long
   const manifestPath = join(run, "manifest.json");
   const manifest = readFileSync(manifestPath, "utf8");
   const zoeken = model.components.find((component) => component.id === "zoeken")!;
+  const at = model.components.findIndex((component) => component.id === "zoeken");
+  // A refusal that named only the method, from the round before the run had the right.
+  const evidence = join(run, "observations", "verken-724");
+  const refusal = { at: "2026-11-29T09:00:00.000Z", kind: "method", method: "POST", url: `${origin}/admin-ajax.php`, resourceType: "xhr" };
   try {
     // The right to send to its own address, as --allow-writes records it for a site on this machine.
     const recorded = JSON.parse(manifest) as Record<string, unknown>;
     writeFileSync(manifestPath, JSON.stringify({ ...recorded, writes: { origin, local: true, declaredBy: null, declaredAt: "2026-11-30T10:00:00.000Z" } }));
+    mkdirSync(evidence, { recursive: true });
+    writeFileSync(join(evidence, "0001.json"), JSON.stringify({ id: "verken-724-0001", blocked: [refusal] }));
     zoeken.blockedRequests = [{ method: "POST", address: `${new URL(origin).host}/admin-ajax.php` }];
     write();
     const check = await checkSite(run, { navigationDelayMs: 20 });
     assert.equal(check.ok, false);
-    assert.deepEqual(check.problems, [`components[1]: onderdeel "zoeken" noemt POST ${new URL(origin).host}/admin-ajax.php onder blockedRequests, maar deze run mag naar ${origin} versturen; haal het weg uit blockedRequests`]);
+    assert.deepEqual(check.problems, [`components[${at}]: onderdeel "zoeken" noemt POST ${new URL(origin).host}/admin-ajax.php onder blockedRequests, maar deze run mag naar ${origin} versturen, en in de waarnemingen is dit verzoek van voor dat recht tegengehouden; haal het weg uit blockedRequests`]);
   } finally {
     delete zoeken.blockedRequests;
+    rmSync(evidence, { recursive: true, force: true });
     writeFileSync(manifestPath, manifest);
     write();
   }

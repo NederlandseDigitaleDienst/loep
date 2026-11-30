@@ -4,7 +4,8 @@ import { readJson, sha256, sha256File } from "./canonical.ts";
 import { addressOf, readMatches, readRequestProblems, type ReadRequest } from "./reads.ts";
 import { TERM_SERVICES } from "./searchbody.ts";
 import { SEARCH_FALLBACK, SEARCH_NONE, SEARCH_TERM_FORM } from "./searchterm.ts";
-import { writeOriginForAddress, type WritePermission } from "./writes.ts";
+import { requestVerdict, type SendRefusal } from "./sendrefusals.ts";
+import type { WritePermission } from "./writes.ts";
 
 /**
  * The site model: what an exploring agent found out about a site before anything is
@@ -333,9 +334,16 @@ export interface ModelContext {
   /**
    * The right of the run to send, from its manifest; null when it has none. Absent when not
    * checked. A blocked request to an origin the run may send to is not a reason a component
-   * cannot be examined: the model then names a rule that no longer holds (#724).
+   * cannot be examined, unless the observations show it was held back for the budget or the
+   * boundary; then the model names a rule that no longer holds (#724).
    */
   writes?: WritePermission | null;
+  /**
+   * The refusals of writes to an origin the run may send to, from the observations of the run
+   * (see `sendRefusalsOf`). A granted request whose refusal names only the method is from
+   * before the right, and the model may not keep it in `blockedRequests`. Absent when not checked.
+   */
+  sendRefusals?: readonly SendRefusal[];
 }
 
 const ID = /^[a-z0-9][a-z0-9-]{0,40}$/;
@@ -543,13 +551,14 @@ export function validateSiteModel(value: unknown, context: ModelContext): string
       }
     }
     if (component.blockedRequests !== undefined && !(Array.isArray(component.blockedRequests) && component.blockedRequests.every((request) => isRecord(request) && isText(request.method) && isText(request.address)))) problems.push(`${where}: blockedRequests is een lijst van { method, address }`);
-    // A write request to an origin the run may send to is not held back: the rule is from a round without that right (#724).
+    // A write request to an origin the run may send to is no rule of the model, unless the observations
+    // show the budget, the boundary or the site held it back: a plain refusal is from before the right (#724).
     if (context.writes !== undefined && Array.isArray(component.blockedRequests)) {
       for (const request of component.blockedRequests as unknown[]) {
         if (!isRecord(request) || !isText(request.method) || !isText(request.address)) continue;
         if (["GET", "HEAD"].includes(request.method.toUpperCase())) continue;
-        const granted = writeOriginForAddress(context.writes, request.address);
-        if (granted !== null) problems.push(`${where}: onderdeel "${String(component.id)}" noemt ${request.method} ${request.address} onder blockedRequests, maar deze run mag naar ${granted} versturen; haal het weg uit blockedRequests`);
+        const verdict = requestVerdict(context.writes, context.sendRefusals ?? [], request.method, request.address);
+        if (!verdict.holds) problems.push(`${where}: onderdeel "${String(component.id)}" noemt ${request.method} ${request.address} onder blockedRequests, maar ${verdict.whyNl}; haal het weg uit blockedRequests`);
       }
     }
     if (component.frame !== undefined && !(model.frames as unknown[]).some((frame) => isRecord(frame) && frame.address === component.frame)) problems.push(`${where}: frame "${String(component.frame)}" staat niet in frames; neem het adres daar letterlijk over`);

@@ -15,6 +15,7 @@ import type { Placement } from "../browser/session.ts";
 import type { Missed } from "./sweepstamp.ts";
 import { loginForRun, type LoginMark } from "./login.ts";
 import { readsForRun, type ReadRequest } from "./reads.ts";
+import { sendRefusalsForRun, type SendRefusal } from "./sendrefusals.ts";
 import { writesForRun, type WritePermission } from "./writes.ts";
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
@@ -487,6 +488,12 @@ export interface RunData {
    * environment. Null: every such request was held back, so nothing that only appears after submitting was examined.
    */
   writes?: WritePermission | null;
+  /**
+   * Refusals of writes to an origin the run may send to, from the observations of the run: what
+   * tells a request the budget, the boundary or the site held back from one that was held back
+   * before the run had that right (#724). Absent in data built by hand, and when the run may not send.
+   */
+  sendRefusals?: SendRefusal[];
   /** The read requests `check-site` let through, such as a question to a search service. Empty or absent: none. */
   reads?: ReadRequest[];
   /** Set when a person logged in for this run: the role and the pages that tell logged in from logged out. Never the session. */
@@ -597,5 +604,11 @@ export async function loadRun(dir: string): Promise<RunData> {
   if (existsSync(join(dir, "recipes"))) for (const file of (await readdir(join(dir, "recipes"))).filter((name) => name.endsWith(".json")).sort()) recipes[file.slice(0, -5)] = await readJson<RecipeSteps>(join(dir, "recipes", file));
   const watchPath = join(dir, "session-watch.json");
   const sessionWatch = existsSync(watchPath) ? await readJson<WatchState>(watchPath).catch(() => null) : null;
-  return { states, contrast, dir, inventory, sample, pages, sessionWatch, writes: writesForRun(dir), reads: readsForRun(dir), login: loginForRun(dir), siteModel: await readSiteModel(dir), siteStates, stateEvidence, documents: loadDocuments(dir, sample.documents), recipes, collectFailed, blockades: readBlockades(dir) };
+  const writes = writesForRun(dir);
+  const siteModel = await readSiteModel(dir);
+  // Only a run that may send, with a model that names a blocked request, needs to know which of those
+  // refusals came before its right: the observations are read for nothing otherwise.
+  const namesBlocked = Array.isArray(siteModel?.components) && siteModel.components.some((component) => Array.isArray(component.blockedRequests) && component.blockedRequests.length > 0);
+  const sendRefusals = namesBlocked ? { sendRefusals: await sendRefusalsForRun(dir, writes) } : {};
+  return { states, contrast, dir, inventory, sample, pages, sessionWatch, writes, ...sendRefusals, reads: readsForRun(dir), login: loginForRun(dir), siteModel, siteStates, stateEvidence, documents: loadDocuments(dir, sample.documents), recipes, collectFailed, blockades: readBlockades(dir) };
 }

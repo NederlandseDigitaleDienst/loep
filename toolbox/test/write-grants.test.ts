@@ -70,6 +70,16 @@ test("a request address of the site model falls under a grant by host and port, 
   assert.equal(writeOriginForAddress(permission, "ander.example.nl/verstuur"), null);
   assert.equal(writeOriginForAddress(permission, ""), null);
   assert.equal(writeOriginForAddress(null, "127.0.0.1:4710/admin-ajax.php"), null, "a run without the right sends nowhere");
+  // An address with a scheme is compared as the browser sends it: the scheme is part of the origin.
+  assert.equal(writeOriginForAddress(permission, `${SITE}/admin-ajax.php`), SITE);
+  assert.equal(writeOriginForAddress(permission, `${CHAT}/api/bericht`), CHAT);
+  assert.equal(writeOriginForAddress(permission, "https://127.0.0.1:4710/admin-ajax.php"), null, "an https write goes to another origin than the granted http one");
+  assert.equal(writeOriginForAddress(permission, "http://chat.example.nl/api/bericht"), null);
+  // A scheme-less address is compared on host and port, and a default port is the same port.
+  const local = (origin: string): WritePermission => ({ origin, local: true, declaredBy: null, declaredAt: "2026-11-30T10:00:00.000Z" });
+  assert.equal(writeOriginForAddress(local("http://127.0.0.1"), "127.0.0.1:80/verstuur"), "http://127.0.0.1");
+  assert.equal(writeOriginForAddress(local("https://site.nl"), "site.nl:443/verstuur"), "https://site.nl");
+  assert.equal(writeOriginForAddress(local("http://127.0.0.1"), "127.0.0.1:8080/verstuur"), null, "another port stays another server");
 });
 
 test("a window on another address on this machine is a second local grant next to the local site, with a budget of its own", () => {
