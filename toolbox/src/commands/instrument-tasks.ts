@@ -20,7 +20,7 @@ const dossierPartsOfFile = (runDir: string, path: string): string => dossierPart
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadAllProcedures, type Procedure } from "../lib/procedures.ts";
 import { readTemplate } from "../lib/templates.ts";
-import { readBlockades, siteOutageNl, sitePauseNl } from "../session/blockade.ts";
+import { endOf, readBlockades, siteOutageNl, sitePauseNl } from "../session/blockade.ts";
 import { loadRun, type RunData } from "../lib/rundata.ts";
 import {
   canonicalCommand,
@@ -1112,17 +1112,21 @@ export function briefPending(pending: InstrumentPending): { phase: InstrumentPen
 
 /**
  * The criteria a new finishing round can measure now that the site is back: the verdict that counts is
- * open with a point "niet bereikbaar" and was written before the site answered again or before a pause it
- * asked for was over, and `tasks --again` would take it. A verdict written after that is not asked for again.
+ * open with a point "niet bereikbaar", and what it measured is from before the site answered again or
+ * before a pause it asked for was over, and `tasks --again` would take it. A verdict whose measurement
+ * came after that is not asked for again. Nothing is asked for while a pause still runs, nor when an
+ * origin is refused for the rest of the run: a round started then is turned away page by page.
  */
 async function againAfterOutage(runDir: string, index: InstrumentIndex, observations: ReturnType<typeof loadObservations>): Promise<string[]> {
   const now = Date.now();
+  const entries = readBlockades(runDir);
+  // `endOf` is when a pause is over, or null for an origin that is refused for the rest of the run; `back` is when an outage ended.
+  if (entries.some((entry) => !entry.back && (endOf(entry) === null || endOf(entry)! > now))) return [];
   const back = Math.max(
-    ...readBlockades(runDir).map((entry) => {
-      if (entry.reason === "outage") return entry.back ? Date.parse(entry.back) : Number.NEGATIVE_INFINITY;
-      // A 429 pauses the site instead of ending the run (#749): what did not load during the pause is measured
-      // again once it is over. A pause that still runs is no moment to ask for a new round.
-      return entry.reason === "429" && entry.until !== null && Date.parse(entry.until) <= now ? Date.parse(entry.until) : Number.NEGATIVE_INFINITY;
+    ...entries.map((entry) => {
+      if (entry.back) return Date.parse(entry.back);
+      // A 429 pauses the site instead of ending the run (#749): what did not load during the pause is measured again once it is over.
+      return entry.reason === "429" && entry.until !== null ? Date.parse(entry.until) : Number.NEGATIVE_INFINITY;
     }),
   );
   if (!Number.isFinite(back)) return [];
@@ -1130,8 +1134,11 @@ async function againAfterOutage(runDir: string, index: InstrumentIndex, observat
   for (const task of index.tasks) {
     const counting = await countingOf(runDir, task, observations);
     if (counting?.verdict.outcome !== "cantTell" || !(counting.verdict.missingNl ?? []).some((point) => openPoint(point).kind?.prefix === UNREACHABLE)) continue;
-    const stamp = await readJson<{ stampedAt?: string }>(join(runDir, stampOf(partOf(task, counting.round)!.output))).catch(() => null);
-    if (!stamp?.stampedAt || Date.parse(stamp.stampedAt) >= back) continue;
+    // When the measurement happened, not when the verdict about it was written: an agent that was refused during a
+    // short pause writes its verdict after it, and that stamp says nothing about what it measured (#749, review).
+    const measured = Math.max(...(counting.verdict.observations ?? []).flatMap((entry) => entry.evidence).map((ref) => Date.parse(observations.records.get(ref)?.time ?? "")).filter(Number.isFinite));
+    const stamp = Number.isFinite(measured) ? measured : Date.parse((await readJson<{ stampedAt?: string }>(join(runDir, stampOf(partOf(task, counting.round)!.output))).catch(() => null))?.stampedAt ?? "");
+    if (!Number.isFinite(stamp) || stamp >= back) continue;
     if (Array.isArray(await pointsForAgain(runDir, index, task.criterion, observations))) ids.push(task.criterion);
   }
   return ids;
@@ -1245,7 +1252,8 @@ export async function instrumentPending(runDir: string): Promise<InstrumentPendi
             : "Alles is beoordeeld en geverifieerd, en niets bleef open door het onderzoek zelf. Ga door met `evaluate`.";
   const bySize = <T extends { criterion: string }>(list: T[], round: string): T[] => longestFirst(list, (entry) => sizeOf(candidatesOf.get(`${round} ${entry.criterion}`) ?? ""));
   const siteOutage = phase === "done" ? null : await siteOutageNl(runDir);
-  const sitePause = phase === "done" || siteOutage ? null : sitePauseNl(runDir);
+  // Also at done: a pause that still runs then is no moment to ask for the finishing round `again` offers (#749, review).
+  const sitePause = siteOutage ? null : sitePauseNl(runDir);
   const afterOutage = phase === "done" ? await againAfterOutage(runDir, index, observations) : [];
   const handedOver = phase === "done" ? (await againForHandover(runDir, index, observations)).filter((id) => !afterOutage.includes(id)) : [];
   const again = [...afterOutage, ...handedOver];
@@ -1257,7 +1265,7 @@ export async function instrumentPending(runDir: string): Promise<InstrumentPendi
   const sendingLow = low.length > 0 ? writeBudgetsNl(low) : null;
   const empty = budgets.find(({ budget }) => budget.left === 0)?.budget;
   const emptyNl = empty ? `${budgetEmptyNl(empty)}. ` : "";
-  const outageNl = afterOutage.length > 0 ? ` De site antwoordt weer na een storing, en ${afterOutage.join(", ")} ${afterOutage.length === 1 ? "staat" : "staan"} open met een punt "${UNREACHABLE}" van daarvoor.` : "";
+  const outageNl = afterOutage.length > 0 ? ` De site antwoordt weer, en ${afterOutage.join(", ")} ${afterOutage.length === 1 ? "staat" : "staan"} open met een punt "${UNREACHABLE}" van daarvoor.` : "";
   const handedNl = handedOver.length > 0 ? ` Een afmaakronde gaf iets door aan ${handedOver.join(", ")} waarover nog niemand besliste.` : "";
   const againNl = again.length > 0 ? `${outageNl}${handedNl} Zet een nieuwe afmaakronde klaar met tasks --again ${again.join(",")} en draai daarna pending.` : "";
   return {

@@ -500,6 +500,8 @@ export interface ObservationRecordLike {
   id: string;
   command: string;
   error: string | null;
+  /** When the command began: what a pause of the site is compared with, since a verdict may be written long after it. */
+  time?: string;
   state: { start: unknown } | null;
   result: unknown;
 }
