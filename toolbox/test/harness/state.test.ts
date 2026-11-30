@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
+import { lockPath, lockPaths } from "../../src/harness/runner.ts";
 import { acquireLock, isGone, readLock, readState, regieRuns, releaseLock, siteState, standNl, updateSite } from "../../src/harness/state.ts";
 
 const stateFile = (): string => join(mkdtempSync(join(tmpdir(), "backlog-state-")), "state.json");
@@ -110,4 +111,26 @@ test("een slot dat niet leest, is van een proces dat halverwege het schrijven st
   writeFileSync(path, "");
   assert.equal(acquireLock(path, null).ok, true);
   assert.equal(readLock(path)?.pid, process.pid);
+});
+
+test("elke site heeft zijn eigen slot, en een bezet slot geldt niet voor een andere site (#759)", () => {
+  const before = process.env["LOEP_HOME"];
+  process.env["LOEP_HOME"] = mkdtempSync(join(tmpdir(), "backlog-slots-"));
+  try {
+    mkdirSync(join(process.env["LOEP_HOME"]!, ".loep"), { recursive: true });
+    assert.equal(basename(lockPath("een.nl")), "run-een.nl.lock");
+    assert.notEqual(lockPath("een.nl"), lockPath("twee.nl"));
+    assert.equal(acquireLock(lockPath("een.nl"), "een.nl").ok, true);
+    assert.equal(acquireLock(lockPath("twee.nl"), "twee.nl").ok, true, "een tweede site pakt zijn eigen slot");
+    // Een ander proces dat hetzelfde slot houdt: het slot van deze site is bezet, dat van de andere niet.
+    writeFileSync(lockPath("een.nl"), `${JSON.stringify({ pid: process.ppid, host: hostname(), since: new Date().toISOString(), slug: "een.nl" })}\n`);
+    assert.equal(acquireLock(lockPath("een.nl"), "een.nl").ok, false, "hetzelfde slot is bezet");
+    assert.equal(acquireLock(lockPath("twee.nl"), "twee.nl").ok, true, "het slot van de andere site blijft vrij");
+    assert.deepEqual(lockPaths().map((path) => basename(path)).sort(), ["run-een.nl.lock", "run-twee.nl.lock"]);
+  } finally {
+    releaseLock(lockPath("een.nl"));
+    releaseLock(lockPath("twee.nl"));
+    if (before === undefined) delete process.env["LOEP_HOME"];
+    else process.env["LOEP_HOME"] = before;
+  }
 });

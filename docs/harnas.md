@@ -69,14 +69,16 @@ Elke stap die een run vraagt neemt in plaats van `--run <run>` ook de site zelf:
 
 ```
 loep run                  # één site, in de orde van het bestand
-loep run --sites 3        # drie na elkaar
+loep run --sites 3        # drie sites, tot drie tegelijk
 loep run --only voorbeeld.nl
 loep run --only voorbeeld.nl --new
 ```
 
+Elke site heeft zijn eigen run en zijn eigen slot, dus een tweede `loep run` in een ander venster botst alleen als het om dezelfde site gaat. Hoeveel sites er naast elkaar mogen, hangt af van de machine: `LOEP_MAX_SITES` zegt het, standaard drie, want drie browsers tegelijk was in de praktijk het maximum. Is dat aantal bezet, dan zegt `loep run` welke sites het bezet houden en start er niets.
+
 Een tempo zet je ook bij het toevoegen: `loep add <url> --navigation-delay 2`.
 
-loep pakt een slot, start de regie op de gekozen agent en leest de stream voor de voortgang: `inventory`, `gate`, `waves`. Een site die op een mens wacht houdt de rest niet tegen. Elke site krijgt één map voor zijn run: `~/onderzoeken/<slug>/<datum>/`. Een tweede start op dezelfde dag gaat verder in dezelfde map, want de run zelf zegt waar hij staat.
+loep pakt het slot van de site, start de regie op de gekozen agent en leest de stream voor de voortgang: `inventory`, `gate`, `waves`. Een site die op een mens wacht houdt de rest niet tegen. Elke site krijgt één map voor zijn run: `~/onderzoeken/<slug>/<datum>/`. Een tweede start op dezelfde dag gaat verder in dezelfde map, want de run zelf zegt waar hij staat.
 
 Een regie die een subagent start en haar beurt teruggeeft, wacht daarop; zonder ingrijpen stopt `claude -p` zo'n subagent na tien minuten en blijft er een half onderzoek achter. loep zet die grens op zes uur en start, als een beurt toch zonder vraag en zonder zegel eindigt, zelf de volgende beurt, tot twintig keer, alleen zolang de run groeit en alleen zolang er 15 GB vrij is. Hervat je zelf, dan begint die telling opnieuw. Een run telt pas als klaar wanneer `audit verify` zegt dat het zegel klopt met wat er staat: een zegel van voor een antwoord telt niet.
 

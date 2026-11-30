@@ -9,8 +9,8 @@ import { doctor, doctorTextNl, routesCheck } from "./doctor.ts";
 import { FIXTURES, metingHome, prepareBacklog, silent } from "./meting.ts";
 import { backlogPath, cliArgs, reportsDir, siteDir, stateDir, toolboxCli } from "./paths.ts";
 import { lastWords, readTranscript } from "./run.ts";
-import { handOutMissing, lockPath, pauseSite, runSite, statePath, transcriptPath } from "./runner.ts";
-import { acquireLock, isGone, PHASES_NL, readState, regieRuns, releaseLock, siteState, standNl, stillRuns, updateSite, type SiteState } from "./state.ts";
+import { handOutMissing, lockPath, lockPaths, pauseSite, runSite, statePath, transcriptPath } from "./runner.ts";
+import { acquireLock, isGone, PHASES_NL, readLock, readState, regieRuns, releaseLock, siteState, standNl, stillRuns, updateSite, type RunnerLock, type SiteState } from "./state.ts";
 import { versionNl } from "./version.ts";
 
 const USAGE = `loep add|run|status|pause|resume|stop|log|doctor: het harnas, loep over een backlog van sites, met een mens erbij waar dat nodig is
@@ -223,14 +223,31 @@ function afterPerson(slug: string, command: string): void {
   updateSite(statePath(), slug, { humanNl: known.humanNl === null ? said : `${known.humanNl} ${said}` });
 }
 
-/** One loep at a time: a second one would start a second regie in the same run. */
-async function withLock<T>(slug: string | null, body: () => Promise<T>): Promise<T> {
-  const taken = acquireLock(lockPath(), slug);
-  if (!taken.ok) throw new Error(`loep loopt al: proces ${taken.lock.pid} op ${taken.lock.host}${taken.lock.slug ? `, met ${taken.lock.slug}` : ""}, sinds ${momentNl(taken.lock.since)}`);
+/** The sites that run now, from the locks in the state directory: each site has its own lock (#759). */
+function runningSites(): { slug: string; lock: RunnerLock }[] {
+  const found: { slug: string; lock: RunnerLock }[] = [];
+  for (const path of lockPaths()) {
+    const lock = readLock(path);
+    const name = path.slice(path.lastIndexOf("run-") + 4, -".lock".length);
+    if (lock && stillRuns(lock.pid, lock.since)) found.push({ slug: lock.slug ?? name, lock });
+  }
+  return found;
+}
+
+/** How many sites this machine runs beside each other; three browsers at once was what it held in practice (#759). */
+const machineWidth = (): number => {
+  const given = Number(process.env["LOEP_MAX_SITES"] ?? 3);
+  return Number.isInteger(given) && given >= 1 ? given : 3;
+};
+
+/** One regie per site: a second loep on another site may run beside this one, within what the machine holds. */
+async function withSiteLock<T>(slug: string, body: () => Promise<T>): Promise<T> {
+  const taken = acquireLock(lockPath(slug), slug);
+  if (!taken.ok) throw new Error(`${slug} loopt al: proces ${taken.lock.pid} op ${taken.lock.host}, sinds ${momentNl(taken.lock.since)}`);
   try {
     return await body();
   } finally {
-    releaseLock(lockPath());
+    releaseLock(lockPath(slug));
   }
 }
 
@@ -243,48 +260,68 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
     process.exitCode = 1;
     return;
   }
-  await withLock(null, async () => {
-    const backlog = readBacklog(backlogPath());
-    const state = readState(statePath());
-    const waiting = new Set(["klaar", "vraagt", "gepauzeerd"]);
-    const limit = options.sites === undefined ? 1 : Number(options.sites);
-    if (!Number.isInteger(limit) || limit < 1) throw new Error("--sites moet een heel getal van 1 of meer zijn");
-    // --new starts a new run, so also for a site that is done or waits for a person: after a new
-    // version that is exactly the site that needs it.
-    const todo = backlog.sites.filter((entry) => (options.only === undefined || entry.slug === options.only) && (options.newRun === true || !waiting.has(siteState(state, entry.slug).phase)));
-    // A run that was done before loep handed reports out still gets them: no regie, only the copy.
-    for (const entry of backlog.sites) {
-      if (options.only !== undefined && entry.slug !== options.only) continue;
-      const known = siteState(readState(statePath()), entry.slug);
-      for (const file of handOutMissing(entry.slug, known)) process.stdout.write(`rapport: ${file}\n`);
-    }
-    // A site whose regie still runs cannot get a second one, but that is no reason to hold up the rest:
-    // every site has its own run and its own folder, and a sweep of hours would wait hours.
-    const busy = todo.filter((entry) => regieRuns(siteState(state, entry.slug)));
-    for (const entry of busy) {
-      const known = siteState(state, entry.slug);
-      process.stdout.write(`${entry.slug}: de regie loopt nog in proces ${String(known.regiePid)}, ook al is loep zelf weg. Stop hem met: loep stop ${entry.slug}, en ga daarna verder met: loep run --only ${entry.slug}\n`);
-    }
-    const runnable = todo.filter((entry) => !busy.includes(entry));
-    if (runnable.length === 0) {
-      process.stdout.write(`Niets te doen: elke site is klaar, wacht op een mens, of staat stil${options.only === undefined ? "" : ` (--only ${options.only})`}.\n`);
-      return;
-    }
-    for (const entry of runnable.slice(0, limit)) {
-      const result = await runSite({ site: entry, newRun: options.newRun, onStep: progress });
-      report(entry, result);
-      // A regie that stopped because somebody stopped loep is no reason to begin the next site.
-      if (result.phase === "gepauzeerd") {
-        process.exitCode = 130;
-        return;
+  const backlog = readBacklog(backlogPath());
+  const state = readState(statePath());
+  const waiting = new Set(["klaar", "vraagt", "gepauzeerd"]);
+  const asked = options.sites === undefined ? 1 : Number(options.sites);
+  if (!Number.isInteger(asked) || asked < 1) throw new Error("--sites moet een heel getal van 1 of meer zijn");
+  // --new starts a new run, so also for a site that is done or waits for a person: after a new
+  // version that is exactly the site that needs it.
+  const todo = backlog.sites.filter((entry) => (options.only === undefined || entry.slug === options.only) && (options.newRun === true || !waiting.has(siteState(state, entry.slug).phase)));
+  // A run that was done before loep handed reports out still gets them: no regie, only the copy.
+  for (const entry of backlog.sites) {
+    if (options.only !== undefined && entry.slug !== options.only) continue;
+    const known = siteState(readState(statePath()), entry.slug);
+    for (const file of handOutMissing(entry.slug, known)) process.stdout.write(`rapport: ${file}\n`);
+  }
+  // A site whose regie still runs cannot get a second one, but that is no reason to hold up the rest:
+  // every site has its own run and its own folder, and a sweep of hours would wait hours.
+  const busy = todo.filter((entry) => regieRuns(siteState(state, entry.slug)));
+  for (const entry of busy) {
+    const known = siteState(state, entry.slug);
+    process.stdout.write(`${entry.slug}: de regie loopt nog in proces ${String(known.regiePid)}, ook al is loep zelf weg. Stop hem met: loep stop ${entry.slug}, en ga daarna verder met: loep run --only ${entry.slug}\n`);
+  }
+  const runnable = todo.filter((entry) => !busy.includes(entry));
+  if (runnable.length === 0) {
+    process.stdout.write(`Niets te doen: elke site is klaar, wacht op een mens, of staat stil${options.only === undefined ? "" : ` (--only ${options.only})`}.\n`);
+    return;
+  }
+  // The room is what the machine holds, not what the backlog asks: a site that runs already has its lock.
+  const running = runningSites();
+  const room = machineWidth() - running.length;
+  if (room < 1) {
+    const names = running.map(({ slug, lock }) => `${slug} (proces ${lock.pid} op ${lock.host}, sinds ${momentNl(lock.since)})`).join(", ");
+    process.stdout.write(`Er loopt al ${running.length === 1 ? "een site" : `${running.length} sites`} naast elkaar: ${names}. Meer naast elkaar kan met LOEP_MAX_SITES, als de machine het houdt.\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const queue = runnable.slice(0, Math.min(asked, room));
+  let stopped = false;
+  const work = async (): Promise<void> => {
+    for (;;) {
+      const entry = queue.shift();
+      if (entry === undefined || stopped) return;
+      try {
+        const result = await withSiteLock(entry.slug, () => runSite({ site: entry, newRun: options.newRun, onStep: progress }));
+        report(entry, result);
+        // A regie that stopped because somebody stopped loep is no reason to begin the next site.
+        if (result.phase === "gepauzeerd") {
+          stopped = true;
+          process.exitCode = 130;
+          return;
+        }
+      } catch (error) {
+        process.stderr.write(`loep: ${(error as Error).message}\n`);
+        process.exitCode = 1;
       }
     }
-  });
+  };
+  await Promise.all(Array.from({ length: queue.length }, work));
 }
 
 /** Continue a site that stopped, with what the person did since. */
 async function resumeSite(site: Site, what: string | undefined): Promise<void> {
-  await withLock(site.slug, async () => {
+  await withSiteLock(site.slug, async () => {
     const known = siteState(readState(statePath()), site.slug);
     if (known.run === null) throw new Error(`${site.slug} is nog niet begonnen; start hem met: loep run --only ${site.slug}`);
     const asked = known.question !== null ? `De mens voerde het commando uit dat in vraag.md stond${known.question.command ? ` (${known.question.command})` : ""}.` : null;

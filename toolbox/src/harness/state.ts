@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 import { writeAtomic } from "./atomic.ts";
@@ -92,29 +92,42 @@ export function siteState(state: State, slug: string): SiteState {
   return { ...emptySite(slug), ...state.sites[slug], slug };
 }
 
-/** How long a writer waits for the state, in attempts of ten milliseconds: a write is short, and one that never comes free is a defect. */
-const STATE_LOCK_TRIES = 300;
+/** Wait without a timer, for the short lock around the state file. */
+const pauseSync = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /**
- * One writer at a time for the whole file. Every site lives in it, and a writer that read it before
- * another wrote its site would put that write back: `stop` cleans up an orphan while a run starts its
- * next site, and the run would then be without a regie it has (#748, review). A lock of a process that
- * is gone is taken over, as the lock of the runner is.
+ * Hold the state file while one site is changed in it. Two loep that run sites beside each other both
+ * write the whole file back, and without this the second write drops the first (#759). The lock is a file
+ * next to it, so it works between processes; one left by a process that died is ignored after ten seconds.
  */
 function withStateLock<T>(path: string, body: () => T): T {
   const lock = `${path}.lock`;
-  for (let attempt = 0; attempt < STATE_LOCK_TRIES; attempt += 1) {
-    const taken = acquireLock(lock, null);
-    if (taken.ok) {
+  mkdirSync(dirname(lock), { recursive: true });
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try {
+      closeSync(openSync(lock, "wx", 0o600));
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       try {
-        return body();
-      } finally {
-        releaseLock(lock);
+        if (Date.now() - statSync(lock).mtimeMs > 10_000) unlinkSync(lock);
+      } catch {
+        // The lock went away between the failed open and the check; the next attempt takes it.
       }
+      if (Date.now() > deadline) throw new Error(`de staat is vergrendeld (${lock}); een ander loep schrijft er nu in`);
+      pauseSync(50);
     }
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
   }
-  throw new Error(`de staat ${path} is niet te schrijven: ${lock} is al ${STATE_LOCK_TRIES / 100} seconden in gebruik`);
+  try {
+    return body();
+  } finally {
+    try {
+      unlinkSync(lock);
+    } catch {
+      // Somebody else removed a stale lock; there is nothing to release.
+    }
+  }
 }
 
 /** Change what loep knows about one site and write it back. */

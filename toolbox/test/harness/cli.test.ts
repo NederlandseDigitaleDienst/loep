@@ -219,3 +219,27 @@ test("resume zegt de regie wat een mens via de backlog deed", () => {
   assert.match(args, /legde met answer een antwoord vast/);
   assert.equal(readState(join(dir, ".loep", "state.json")).sites["voorbeeld.nl"]?.humanNl, null);
 });
+
+test("een site met een eigen slot houdt een andere site niet tegen (#759)", () => {
+  const { home: dir, call } = home();
+  call("add", "https://www.tweede.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
+  // Een tweede loep houdt het slot van de eerste site, met een proces dat leeft.
+  mkdirSync(join(dir, ".loep"), { recursive: true });
+  writeFileSync(join(dir, ".loep", "run-voorbeeld.nl.lock"), `${JSON.stringify({ pid: process.pid, host: "hier", since: new Date().toISOString(), slug: "voorbeeld.nl" })}\n`);
+  const run = call("run", "--sites", "2");
+  const state = join(dir, ".loep", "state.json");
+  assert.match(String(run.stdout) + String(run.stderr), /voorbeeld\.nl loopt al/);
+  assert.equal(readState(state).sites["tweede.nl"]?.phase, "klaar", "de andere site liep door");
+  assert.notEqual(readState(state).sites["voorbeeld.nl"]?.phase, "klaar", "de bezette site is niet gestart");
+});
+
+test("de machine zegt hoeveel sites er naast elkaar mogen (#759)", () => {
+  const { home: dir } = home();
+  mkdirSync(join(dir, ".loep"), { recursive: true });
+  writeFileSync(join(dir, ".loep", "run-elders.nl.lock"), `${JSON.stringify({ pid: process.pid, host: "hier", since: new Date().toISOString(), slug: "elders.nl" })}\n`);
+  const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0", LOEP_MAX_SITES: "1" };
+  const run = spawnSync("node", [cli, "run"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  assert.equal(run.status, 1, String(run.stderr));
+  assert.match(String(run.stdout), /elders\.nl \(proces \d+/, "de melding noemt de site die het slot houdt");
+  assert.notEqual(readState(join(dir, ".loep", "state.json")).sites["voorbeeld.nl"]?.phase, "klaar");
+});
