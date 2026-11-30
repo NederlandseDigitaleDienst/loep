@@ -173,6 +173,37 @@ test("a signature names the report it is about: a report changed or gone after t
   assert.deepEqual((await checkSeal(dir))!.problems, ["signed/signature.json: het getekende rapport is gewijzigd: report/rapport.md"]);
 });
 
+test("a pdf that typst did not make in this render is not signed", async () => {
+  const dir = run();
+  await writeManifest(dir, { command: "evaluate" });
+  await writeEvaluation(join(dir, "evaluation.json"), { ...exampleEvaluation(), purpose: "verantwoorden" });
+  await render(dir);
+  // An earlier PDF stays on disk when Typst is unavailable; render must not record it as its own.
+  writeFileSync(join(dir, "report", "rapport.pdf"), "%PDF-1.4 van een eerdere render\n");
+  const again = spawnSync(process.execPath, [toolboxCli, "render", "--run", dir], { encoding: "utf8", env: { ...process.env, PATH: "" } });
+  assert.match(String(again.stdout), /Typst is niet geïnstalleerd/, "de test draait de tak zonder PDF");
+  const manifest = JSON.parse(readFileSync(join(dir, "report", "render.json"), "utf8")) as { files: Record<string, string> };
+  assert.ok(!("report/rapport.pdf" in manifest.files), "het pdf dat niet gemaakt is, staat niet in het spoor van render");
+  assert.ok(existsSync(join(dir, "report", "rapport.pdf")), "het oude pdf ligt er nog");
+  await seal(dir);
+  await assert.rejects(sign({ run: dir, ...SIGNER }), /in report\/ staat een bestand dat render niet voor deze evaluatie maakte \(report\/rapport\.pdf(; report\/rapport-kort\.pdf)?\)/);
+});
+
+test("een run van een versie die het spoor van render vastlegt, heeft dat spoor nodig om te tekenen", async () => {
+  const dir = run();
+  await writeManifest(dir, { command: "evaluate" });
+  await writeEvaluation(join(dir, "evaluation.json"), { ...exampleEvaluation(), purpose: "verantwoorden" });
+  await render(dir);
+  // The run names the first version whose render records the report.
+  const path = join(dir, "manifest.json");
+  const manifest = JSON.parse(readFileSync(path, "utf8")) as { toolbox: { version: string } };
+  manifest.toolbox.version = "0.41.0";
+  writeFileSync(path, canonicalJson(manifest));
+  await seal(dir);
+  rmSync(join(dir, "report", "render.json"));
+  await assert.rejects(sign({ run: dir, ...SIGNER }), /heeft geen report\/render\.json, terwijl deze run met loep 0\.41\.0 is gemaakt/);
+});
+
 test("a re-seal keeps the previous evidence map, who approved it, and what each file was", async () => {
   const dir = run();
   await writeManifest(dir, { command: "evaluate" });

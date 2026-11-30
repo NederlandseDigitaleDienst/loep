@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkReading, checkSummary, summarize, summaryLineNl } from "../src/commands/summarize.ts";
+import { seal } from "../src/commands/verify.ts";
+import { writeManifest } from "../src/lib/manifest.ts";
 import { canonicalJson, sha256, sha256File } from "../src/lib/canonical.ts";
 import { mergeFindings } from "../src/lib/defects.ts";
 import type { Evaluation } from "../src/lib/evaluation.ts";
@@ -315,4 +318,38 @@ test("a reading without reading in it is no reading: one line for every sentence
   const rewritten = [...sentences];
   rewritten[1] = "Mensen die niet horen kunnen geen contact opnemen met de gemeente.";
   assert.match(validateReading({ sentences: carried(sentences, report) }, rewritten, report).problems.join(" | "), /zin 2: "sentence" is niet de zin die er nu staat/);
+});
+
+test("a run that an answer took out of its seal gets its summary stamped", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "loep-summary-seal-"));
+  const cli = (...args: string[]): { status: number | null; stdout: string; stderr: string } => {
+    const result = spawnSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), ...args], { encoding: "utf8" });
+    return { status: result.status, stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };
+  };
+  try {
+    const evaluation = example();
+    writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
+    await writeManifest(dir, { command: "evaluate" });
+    await seal(dir);
+    // While the seal covers the run, the check is refused: its stamp would land under the seal.
+    const refused = cli("check-summary", "--run", dir);
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /deze run is verzegeld, en check-summary valt onder het zegel/);
+
+    // An answer of a person takes the run out of its seal. The summary is written for the changed run
+    // and has to be checked before it counts; the check may then write its stamp.
+    mkdirSync(join(dir, "antwoorden"), { recursive: true });
+    writeFileSync(join(dir, "antwoorden", "1.4.3.json"), "{}\n");
+    const written = await summarize(dir);
+    assert.equal(written.summary, "not-run", "zonder voorstel schrijft summarize de opdracht");
+    mkdirSync(join(dir, "verdicts"), { recursive: true });
+    writeFileSync(join(dir, "verdicts", "samenvatting.json"), JSON.stringify({ reportSha256: sha256(summarySourceText(evaluation)), taskSha256: sha256(readTemplate("samenvat")), ...good() }));
+
+    const checked = cli("check-summary", "--run", dir);
+    assert.equal(checked.status, 0, checked.stderr);
+    assert.match(checked.stdout, /OK: de samenvatting houdt zich aan het rapport/);
+    assert.ok(existsSync(join(dir, "verdicts", "samenvatting.stamp.json")), "de stempel staat er, ook al was de run eerder verzegeld");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

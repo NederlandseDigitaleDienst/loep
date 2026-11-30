@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { evaluationHash } from "../lib/evaluation.ts";
 import { writeCutouts } from "../lib/cutout.ts";
 import { loadDecisions } from "../lib/decisions.ts";
@@ -12,7 +12,7 @@ import { deriveReport, renderMarkdown, REPORT_TEXT } from "../lib/report-markdow
 import { makePdf } from "../lib/typst.ts";
 import { loadRechecks } from "./recheck.ts";
 import { readEvaluation, signatureIsCurrent } from "./sign.ts";
-import { reportHashes, REPORT_MANIFEST, type ReportManifest } from "../lib/report-files.ts";
+import { REPORT_FILES, REPORT_MANIFEST, type ReportManifest } from "../lib/report-files.ts";
 import { REPORT_DIR } from "../lib/seal.ts";
 import { SIGNED_DIR } from "./verify.ts";
 
@@ -83,21 +83,24 @@ export async function render(runDir: string): Promise<RenderResult> {
     date: evaluation.evaluatedAt,
   };
   const full = await makePdf({ ...request, output: join(dir, "rapport.pdf"), title });
-  // The concept report records which evaluation it came from and the hash of each file it wrote, so
-  // `sign` can refuse a report that was changed or replaced after the render. The signed report does
-  // not: the signature already names what it is about.
-  const recordReport = async (): Promise<void> => {
+  // The concept report records which evaluation it came from and the hash of each file this call wrote, so
+  // `sign` can refuse a report that was changed or replaced after the render. What was not written here is
+  // not recorded: when Typst is unavailable an earlier PDF stays on disk, and it is not what the person read
+  // for this evaluation. `sign` sees it as a stray file and refuses rather than sign it.
+  const recordReport = async (produced: readonly string[]): Promise<void> => {
     if (signed) return;
-    const manifest: ReportManifest = { evaluationSha256: evaluationHash(evaluation), renderedAt: new Date().toISOString(), files: await reportHashes(runDir) };
+    const files = Object.fromEntries(await Promise.all(produced.map(async (name) => [name, await sha256File(join(runDir, name))] as const)));
+    const manifest: ReportManifest = { evaluationSha256: evaluationHash(evaluation), renderedAt: new Date().toISOString(), files };
     await writeJson(join(runDir, REPORT_MANIFEST), manifest);
   };
+  const markdownAndHtml = [REPORT_FILES[0], REPORT_FILES[1]];
   // Without Typst there is one message about that, not two.
   if (full.pdf === null) {
-    await recordReport();
+    await recordReport(markdownAndHtml);
     return { markdown, html, pdf: null, shortPdf: null, pdfChecks: full.pdfChecks, pdfWarnings: [], cutoutNotes: cutouts.problems, readerNotes };
   }
   const short = await makePdf({ ...request, inputs: { ...request.inputs, part: "short" }, output: join(dir, "rapport-kort.pdf"), title: `${title}, ${REPORT_TEXT.shortVersion}` });
-  await recordReport();
+  await recordReport([...markdownAndHtml, REPORT_FILES[2], ...(short.pdf !== null ? [REPORT_FILES[3]] : [])]);
   return {
     markdown,
     html,
