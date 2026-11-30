@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { writeFileAtomic } from "../lib/canonical.ts";
 import { writeCutouts } from "../lib/cutout.ts";
 import { loadDecisions } from "../lib/decisions.ts";
+import { readerNotesNl } from "../lib/gender.ts";
 import { pageShots } from "../lib/page-shots.ts";
 import { renderHtml } from "../lib/report-html.ts";
 import { deriveReport, renderMarkdown, REPORT_TEXT } from "../lib/report-markdown.ts";
@@ -26,6 +27,8 @@ export interface RenderResult {
   pdfWarnings: string[];
   /** Cutouts that were left out: their picture changed, or the pieces of the report reached their limit. The report is still whole. */
   cutoutNotes: string[];
+  /** Sentences that call a person in general "hij" or "hem": a remark for whoever reads the report next, no refusal (#735). */
+  readerNotes: string[];
 }
 
 /** The directory, next to the report, with a piece of a screenshot for each finding that has one. */
@@ -56,7 +59,10 @@ export async function render(runDir: string): Promise<RenderResult> {
   await rm(join(dir, CUTOUT_DIR), { recursive: true, force: true });
   const cutouts = await writeCutouts(runDir, evaluation, join(dir, CUTOUT_DIR));
   const pictures = Object.fromEntries(Object.entries(cutouts.files).map(([id, file]) => [id, { file: `${CUTOUT_DIR}/${file.file}`, altNl: file.altNl }]));
-  await writeFileAtomic(markdown, renderMarkdown(evaluation, decisions, pictures));
+  const markdownText = renderMarkdown(evaluation, decisions, pictures);
+  await writeFileAtomic(markdown, markdownText);
+  // The text the reader gets, not the data behind it: what is not in the report cannot be read as "hij" there.
+  const readerNotes = readerNotesNl(markdownText);
   // The HTML carries its cutouts inside, so it can be passed on as one file.
   const html = join(dir, "rapport.html");
   const embedded = Object.fromEntries(
@@ -73,7 +79,7 @@ export async function render(runDir: string): Promise<RenderResult> {
   };
   const full = await makePdf({ ...request, output: join(dir, "rapport.pdf"), title });
   // Without Typst there is one message about that, not two.
-  if (full.pdf === null) return { markdown, html, pdf: null, shortPdf: null, pdfChecks: full.pdfChecks, pdfWarnings: [], cutoutNotes: cutouts.problems };
+  if (full.pdf === null) return { markdown, html, pdf: null, shortPdf: null, pdfChecks: full.pdfChecks, pdfWarnings: [], cutoutNotes: cutouts.problems, readerNotes };
   const short = await makePdf({ ...request, inputs: { ...request.inputs, part: "short" }, output: join(dir, "rapport-kort.pdf"), title: `${title}, ${REPORT_TEXT.shortVersion}` });
   return {
     markdown,
@@ -84,6 +90,7 @@ export async function render(runDir: string): Promise<RenderResult> {
     // The short report quotes the same site; a text set as code points is named once.
     pdfWarnings: [...new Set([...full.pdfWarnings, ...short.pdfWarnings])],
     cutoutNotes: cutouts.problems,
+    readerNotes,
   };
 }
 

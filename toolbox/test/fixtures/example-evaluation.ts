@@ -40,7 +40,7 @@ const FAILED: Record<string, Finding[]> = {
     {
       titleNl: "Focus is niet zichtbaar op de kaarten van de startpagina",
       observedNl: "Als een kaart op de startpagina de focus krijgt, verandert er niets zichtbaars. Gemeten verschil met en zonder focus: 0,0% van de pixels.",
-      impactNl: "Wie met het toetsenbord werkt, ziet niet waar hij is en kan de kaarten niet gericht openen.",
+      impactNl: "Wie met het toetsenbord werkt, ziet niet waar de focus staat en kan de kaarten niet gericht openen.",
       fixNl: "Geef de link in de kaart een zichtbare focusstijl, bijvoorbeeld de outline uit het designsysteem via :focus-visible.",
       severity: "hoog",
       owner: "techniek",

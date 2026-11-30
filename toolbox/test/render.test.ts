@@ -9,6 +9,7 @@ import { browserUse, gateLineNl, implementationUse, readVersionAccuracy, repeate
 import { render } from "../src/commands/render.ts";
 import { canonicalJson } from "../src/lib/canonical.ts";
 import { mergeFindings } from "../src/lib/defects.ts";
+import { readerNotesNl } from "../src/lib/gender.ts";
 import { aiGeneratedMark, closeCutQuote, evaluationHash, idsAcrossVersionsNl, madeWith, markVendor, quoteStart, summarise, vendorTagsOf, VERSION_NOT_MEASURED_NL, type Evaluation, type ReportFinding } from "../src/lib/evaluation.ts";
 import { reportedModels } from "../src/lib/models.ts";
 import { deriveReport, renderMarkdown } from "../src/lib/report-markdown.ts";
@@ -31,6 +32,17 @@ const signed = (evaluation: Evaluation): Evaluation => ({
     evaluationSha256: evaluationHash(evaluation),
     sealSha256: "5ea1".repeat(16),
   },
+});
+
+test("the example report calls no person in general hij, and render notes the sentence when one does (#735)", async () => {
+  assert.deepEqual(readerNotesNl(renderMarkdown(exampleEvaluation())), [], "the fixture itself holds the rule");
+  const dir = mkdtempSync(join(tmpdir(), "render-hij-"));
+  const evaluation = exampleEvaluation();
+  evaluation.criteria.find((entry) => entry.outcome === "failed")!.summaryNl = "De bezoeker verliest het overzicht. Hij kan de kaart niet openen.";
+  writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
+  const result = await render(dir);
+  assert.ok(result.readerNotes.some((note) => note.includes("Hij kan de kaart niet openen")), "render says it, and the report is written all the same");
+  assert.ok(existsSync(join(dir, "report", "rapport.md")));
 });
 
 test("the same evaluation gives the same Markdown, byte for byte", () => {

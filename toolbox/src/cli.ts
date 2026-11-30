@@ -1036,6 +1036,7 @@ async function main(): Promise<void> {
       const summary = (await (await import("./commands/sign.ts")).readEvaluation(join(values.run, "evaluation.json"))).executiveSummary;
       process.stdout.write(summary?.status === "applied" ? "met de samenvatting voor de leiding\n" : `zonder samenvatting voor de leiding: het rapport opent met de zin van loep${summary ? "; draai summarize om te zien waarom" : ""}\n`);
       for (const note of result.cutoutNotes) process.stdout.write(`- ${note}\n`);
+      for (const note of result.readerNotes) process.stdout.write(`LET OP: ${note}\n`);
       for (const warning of result.pdfWarnings) process.stdout.write(`LET OP: ${warning}\n`);
       // A report whose PDF fails its own accessibility check is not fit to hand over.
       if (result.pdfChecks.length > 0) process.exitCode = 1;
