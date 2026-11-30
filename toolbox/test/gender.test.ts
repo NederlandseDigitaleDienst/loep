@@ -20,11 +20,15 @@ test("een persoon in het algemeen krijgt geen geslacht in de rapporttekst (#735)
   assert.deepEqual(genderedSentences("De bezoekers van de site zijn tevreden."), []);
   assert.deepEqual(genderedSentences("het kan zijn dat de bezoeker dit niet ziet"), []);
   assert.deepEqual(genderedSentences("De bezoeker ziet dat de stappen nog niet zijn opgelost."), []);
-  assert.deepEqual(genderedSentences("De bezoeker ziet de knop en zijn kleur valt weg."), []);
-  // "Zijn" zonder persoon in dezelfde zin blijft buiten: "Dat zijn aanwijzingen" is dan niet te onderscheiden
-  // van het bezittelijk voornaamwoord, en een valse opmerking kost meer dan een gemiste.
-  assert.deepEqual(genderedSentences("De bezoeker raakt de weg kwijt. Daardoor is zijn aanvraag onduidelijk."), []);
+  // Een woordgroep tussen de persoon en "zijn" laat het bezittelijk voornaamwoord staan: het formulier is
+  // wat de bezoeker invult, en "zijn gegevens" hoort bij hem.
+  assert.deepEqual(genderedSentences("De bezoeker vult het formulier in met zijn gegevens."), ["De bezoeker vult het formulier in met zijn gegevens."]);
+  assert.deepEqual(genderedSentences("De bezoeker opent de pagina en zijn naam staat er niet."), ["De bezoeker opent de pagina en zijn naam staat er niet."]);
+  // "Zijn" zonder persoon in dezelfde zin telt als de zin ermee begint; "Daardoor is zijn aanvraag" en
+  // "Dat zijn aanwijzingen" blijven buiten.
+  assert.deepEqual(genderedSentences("De bezoeker raakt de weg kwijt.\n\nZijn naam staat er niet.", { report: true }), ["Zijn naam staat er niet."]);
   assert.deepEqual(genderedSentences("De bezoeker raakt de weg kwijt.\n\nDat zijn aanwijzingen, geen bevindingen.", { report: true }), []);
+  assert.deepEqual(genderedSentences("De bezoeker raakt de weg kwijt. Daardoor is zijn aanvraag onduidelijk."), []);
   // Een "hij" over een ding blijft staan, en een regel zonder persoon in het algemeen levert niets op.
   assert.deepEqual(genderedSentences("Een knop die hij niet kan bereiken."), []);
   assert.deepEqual(genderedSentences("De knop opent een venster. Hij sluit het weer."), []);

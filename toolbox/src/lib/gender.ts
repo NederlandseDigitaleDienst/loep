@@ -48,14 +48,11 @@ const FIELD = /^(?:Ernst|Eigenaar|Onderdeel|Raakt een element van de leverancier
 
 /** Words after which "zijn" is the verb: "het kan zijn dat", "zijn niet", "er zijn". */
 const VERB_AFTER = /^\W*(?:dat|er|niet|geen|ook|nog|al|wel|zo|nu|te|van|in|op|aan|bij|voor|met|door|uit|over|toe|mee|het|de|een|hier|daar|dan|dus|altijd|nooit|vaak|soms|klaar|bezig|vrij|nodig)\b/i;
-/** Words before which "zijn" belongs to the subject: "er zijn", "deze zijn", "ze zijn", "we zijn". A plural person is caught on its own. */
-const VERB_BEFORE = /\b(?:er|deze|ze|we|jullie)\s*$/i;
-/**
- * A noun group between the person and "zijn": "de bezoeker ziet de knop en zijn kleur" says something about the
- * knop, and "de bezoeker ziet dat de stappen nog niet zijn opgelost" makes "zijn" the verb of "de stappen".
- * Without such a group the person is the subject, as in "nog zijn wachtwoord wijzigen" right after the person.
- */
-const A_NOUN_BETWEEN = /\b(?:de|het|een|deze|dit|die|zo'n)\s+\w/i;
+/** Words right before which "zijn" belongs to the subject: "niet zijn opgelost", "er zijn", "deze zijn", "ze zijn". A plural person is caught on its own. */
+const VERB_BEFORE = /\b(?:er|ze|we|jullie|deze|niet|geen)\s*$/i;
+
+/** A sentence that begins with "Zijn" and a word: after a sentence about a person, that is the possessive ("Zijn naam staat er niet"). */
+const ZIJN_AT_START = /^\s*Zijn\s/;
 
 /** The quote of a sentence as the note gives it: cut at a word, so that a sentence too long for a line still reads as one. */
 export const quoteNl = (sentence: string): string => (sentence.length <= QUOTE ? sentence : `${sentence.slice(0, QUOTE).replace(/\s+\S*$/, "")}…`);
@@ -76,8 +73,8 @@ function personsIn(text: string): { index: number; length: number }[] {
  * The word with which a sentence gives a person a gender, or null. A person of "hij" or "hem" counts when it
  * stands earlier in the sentence or, in a report, in an earlier paragraph of the same finding (`person`).
  * "Zijn" counts only after a singular person in its own sentence: the verb is far more common than the
- * possessive, it comes after a plural person ("de bezoekers zijn"), after "er" or "ze", with another noun as
- * its subject, or at the start of a sentence that follows one about a person ("Dat zijn aanwijzingen").
+ * possessive, it comes after a plural person ("de bezoekers zijn"), after "niet", "er" or "ze", or at the
+ * start of a sentence that follows one about a person ("Dat zijn aanwijzingen").
  */
 function genderedWord(sentence: string, person: boolean): string | null {
   const persons = personsIn(sentence);
@@ -85,14 +82,15 @@ function genderedWord(sentence: string, person: boolean): string | null {
     if (person || persons.some((match) => match.index < pronoun.index)) return pronoun[1]!.toLowerCase();
   }
   for (const zijn of sentence.matchAll(/\bzijn\b/gi)) {
-    const before = persons.filter((match) => match.index < zijn.index);
-    if (before.length === 0) continue;
+    const earlier = persons.some((match) => match.index < zijn.index);
+    // Zonder persoon vóór "zijn" telt alleen een zin die ermee begint: in een alinea na een zin over die
+    // persoon is dat het bezittelijk voornaamwoord ("Zijn naam staat er niet"), terwijl "Dat zijn aanwijzingen"
+    // buiten blijft.
+    if (!earlier && !(person || persons.length > 0)) continue;
+    if (!earlier && !ZIJN_AT_START.test(sentence)) continue;
     if (PLURAL_PERSON.test(sentence)) continue;
     if (VERB_AFTER.test(sentence.slice(zijn.index + zijn[0].length))) continue;
     if (VERB_BEFORE.test(sentence.slice(0, zijn.index))) continue;
-    const last = before.at(-1);
-    const from = last ? last.index + last.length : 0;
-    if (A_NOUN_BETWEEN.test(sentence.slice(from, zijn.index))) continue;
     return "zijn";
   }
   return null;
@@ -134,7 +132,7 @@ export function genderedLines(text: string, options: GenderedOptions = {}): Gend
     if (LABEL.test(raw)) return;
     if (/^\s*\|/.test(raw)) {
       // A table row is prose per cell, and a cell is no paragraph: it starts without a person before it.
-      for (const cell of raw.split("|")) {
+      for (const cell of raw.split(/(?<!\\)\|/)) {
         const sentence = cell.trim();
         const word = sentence === "" ? null : genderedWord(sentence, false);
         if (word !== null) found.push({ word, sentence: quoteNl(sentence), line: index + 1, ...(finding ? { finding } : {}) });
