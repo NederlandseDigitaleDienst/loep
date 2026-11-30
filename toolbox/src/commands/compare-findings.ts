@@ -7,6 +7,7 @@ import { documentDir, documentKind, KIND_NAME_NL, READ_KINDS, type DocumentKind 
 import { OUTCOME_LABEL, type CriterionOutcome, type Evaluation } from "../lib/evaluation.ts";
 import { siteOrigins } from "../lib/origins.ts";
 import { loadAllProcedures, TEMPLATES_DIR } from "../lib/procedures.ts";
+import { refuseUnderSeal } from "../lib/seal.ts";
 import { compareCriterionIds } from "../lib/wcag.ts";
 import { compare, type Comparison, type ReferenceAudit, type ReferenceFinding } from "./compare.ts";
 
@@ -652,6 +653,9 @@ export async function cli(args: string[]): Promise<void> {
     process.stdout.write(USAGE);
     return;
   }
+  // tasks writes the input and both prompts, and check writes a round stamp, all inside the run. The seal guard in
+  // cli.ts sits after the early return for `compare --findings`, so it is repeated here for the steps that write.
+  if ((step === "tasks" || step === "check") && values.run !== undefined) refuseUnderSeal(join(values.run, DIR));
   switch (step) {
     case "tasks": {
       if (!values.run || !values.reference) throw new Error("compare --findings tasks needs --run and --reference");

@@ -98,11 +98,13 @@ test("evaluate, render, seal, verify, sign, verify: signing keeps the seal, and 
     assert.equal(await verify(run), false, name);
     restore();
   }
-  // The concept report is a derivative outside the seal: making it again touches nothing that was sealed.
+  // The concept report is a derivative outside the seal, so it changes nothing that was sealed; but the
+  // signature names the report the person read, so a report that changed after signing is seen.
   const restoreReport = flip("report/rapport.md");
-  assert.deepEqual(await problems(), []);
-  assert.equal(await verify(run), true, "a rewritten concept report leaves the seal whole");
+  assert.deepEqual(await problems(), [`${SIGNATURE_FILE}: het getekende rapport is gewijzigd: report/rapport.md`]);
+  assert.equal(await verify(run), false, "the report the signature names is not the report that is there");
   restoreReport();
+  assert.deepEqual(await problems(), []);
   writeFileSync(join(run, "pages", "start", "extra.json"), "{}\n");
   assert.deepEqual(await problems(), ["niet in het zegel: pages/start/extra.json"]);
 

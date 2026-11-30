@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { render } from "../src/commands/render.ts";
-import { writeEvaluation } from "../src/commands/sign.ts";
+import { sign, writeEvaluation } from "../src/commands/sign.ts";
 import { checkSeal, seal } from "../src/commands/verify.ts";
 import { canonicalJson, sha256 } from "../src/lib/canonical.ts";
 import { writeManifest } from "../src/lib/manifest.ts";
 import { Images, ObservationLog } from "../src/session/observations.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
+import { typesSeal } from "./fixtures/terminal.ts";
 
 /** A run with a step in its manifest and one piece of evidence, as a measured run has when evaluate runs. */
 function run(): string {
@@ -22,10 +23,12 @@ function run(): string {
 
 const sealedFiles = (dir: string): string[] => Object.keys((JSON.parse(readFileSync(join(dir, "evidence-index.json"), "utf8")) as { files: Record<string, string> }).files);
 const toolboxCli = join(import.meta.dirname, "..", "src", "cli.ts");
-function runCli(...args: string[]): { status: number | null; stderr: string } {
+function runCli(...args: string[]): { status: number | null; stdout: string; stderr: string } {
   const result = spawnSync(process.execPath, [toolboxCli, ...args], { encoding: "utf8" });
-  return { status: result.status, stderr: String(result.stderr ?? "") };
+  return { status: result.status, stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };
 }
+
+const SIGNER = { name: "Een ondertekenaar", role: "Directeur", organisation: "Gemeente Voorbeeld", checkedNl: null, terminal: typesSeal() };
 
 test("a report made again after the seal leaves the seal whole, because the report is a derivative outside it", async () => {
   const dir = run();
@@ -125,9 +128,6 @@ test("a measuring step is refused by the command itself, also after an answer to
   const refused = runCli("documents", "--run", dir);
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr, /geweigerd: deze run is verzegeld, en documents valt onder het zegel/);
-  // A check writes its stamp under the seal too.
-  const check = runCli("check-merge", "--run", dir);
-  assert.match(check.stderr, /geweigerd: deze run is verzegeld, en check-merge valt onder het zegel/);
 
   // An answer takes the run out of its seal. documents measures the site again and has no part in
   // finishing the run, so it stays refused; evaluate is the step that finishes it and may go on.
@@ -135,8 +135,6 @@ test("a measuring step is refused by the command itself, also after an answer to
   writeFileSync(join(dir, "antwoorden", "1.4.3.json"), "{}\n");
   const still = runCli("documents", "--run", dir);
   assert.match(still.stderr, /geweigerd: deze run is verzegeld, en documents valt onder het zegel/);
-  const stillCheck = runCli("check-merge", "--run", dir);
-  assert.match(stillCheck.stderr, /geweigerd: deze run is verzegeld, en check-merge valt onder het zegel/);
   const evaluate = runCli("evaluate", "--run", dir);
   assert.doesNotMatch(evaluate.stderr, /valt onder het zegel/, "the step that finishes a changed run may go on");
   const summarize = runCli("summarize", "--run", dir);
@@ -145,4 +143,99 @@ test("a measuring step is refused by the command itself, also after an answer to
   // A note belongs to a new seal, not to opening the seal: saying both is refused, not ignored.
   const both = runCli("seal", "--run", dir, "--open", "--again", "nog een aantekening");
   assert.match(both.stderr, /Kies een van beide/);
+});
+
+test("a signature names the report it is about: a report changed or gone after the render is not signed", async () => {
+  const dir = run();
+  await writeManifest(dir, { command: "evaluate" });
+  await writeEvaluation(join(dir, "evaluation.json"), { ...exampleEvaluation(), purpose: "verantwoorden" });
+  await render(dir);
+  await seal(dir);
+
+  // The report stands outside the seal, so the seal still holds; what is checked is what render made.
+  writeFileSync(join(dir, "report", "rapport.md"), "# een nagemaakt rapport\n");
+  await assert.rejects(sign({ run: dir, ...SIGNER }), /het conceptrapport is niet meer wat render maakte \(gewijzigd: report\/rapport\.md\)/);
+  rmSync(join(dir, "report", "rapport.md"));
+  await assert.rejects(sign({ run: dir, ...SIGNER }), /het conceptrapport is niet meer wat render maakte \(ontbreekt: report\/rapport\.md\)/);
+  rmSync(join(dir, "report"), { recursive: true });
+  await assert.rejects(sign({ run: dir, ...SIGNER }), /er is geen rapport om voor te tekenen/);
+
+  // Made again from the evaluation, the report is the one that is signed, and its hashes go in the signature.
+  await render(dir);
+  const signature = await sign({ run: dir, ...SIGNER });
+  assert.ok(signature.report?.["report/rapport.md"], "the signature names the report the person read");
+  assert.deepEqual((await checkSeal(dir))!.problems, []);
+
+  // A report changed after signing is seen by verify, though the seal itself is whole.
+  writeFileSync(join(dir, "report", "rapport.md"), "# daarna veranderd\n");
+  assert.deepEqual((await checkSeal(dir))!.problems, ["signed/signature.json: het getekende rapport is gewijzigd: report/rapport.md"]);
+});
+
+test("a re-seal keeps the previous evidence map, who approved it, and what each file was", async () => {
+  const dir = run();
+  await writeManifest(dir, { command: "evaluate" });
+  const first = await seal(dir);
+  const facts = join(dir, "pages", "start", "facts.json");
+  const factsHash = (JSON.parse(readFileSync(join(dir, "evidence-index.json"), "utf8")) as { files: Record<string, string> }).files["pages/start/facts.json"]!;
+
+  // A file that changed: the new seal keeps the old map, so the hash it had is still readable.
+  writeFileSync(facts, canonicalJson({ title: "Start", measuredAgain: true }));
+  await assert.rejects(seal(dir), /gewijzigd: pages\/start\/facts\.json/);
+  const changed = await seal(dir, { again: "een pagina werd opnieuw gemeten", approvedBy: { name: "Een onderzochter", role: "Auditor", via: "terminal" } });
+  assert.deepEqual(changed.resealed?.changes, ["gewijzigd: pages/start/facts.json"]);
+  assert.equal(changed.resealed?.from, first.sha256);
+  assert.equal(changed.resealed?.by?.name, "Een onderzochter");
+  assert.equal(changed.resealed?.by?.role, "Auditor");
+  assert.equal(changed.resealed?.by?.via, "terminal");
+  assert.equal(changed.resealed?.sealed?.["pages/start/facts.json"], factsHash, "de vorige bewijsmap blijft bewaard");
+
+  // A file that disappeared, approved through the command line, which names the approver in verify.
+  const secondHash = (JSON.parse(readFileSync(join(dir, "evidence-index.json"), "utf8")) as { files: Record<string, string> }).files["pages/start/facts.json"]!;
+  rmSync(facts);
+  const gone = runCli("seal", "--run", dir, "--again", "een bestand werd buiten loep om verwijderd", "--name", "Een onderzochter", "--role", "Auditor", "--recorded-via", "gesprek");
+  assert.equal(gone.status, 0, gone.stderr);
+  assert.match(gone.stdout, /goedgekeurd door Een onderzochter, Auditor, vastgelegd in een gesprek/);
+
+  const history = (JSON.parse(readFileSync(join(dir, "evidence-index.json"), "utf8")) as { resealed?: { note: string; changes: string[]; by?: { name: string | null; role: string | null; via: string | null }; sealed?: Record<string, string> }[] }).resealed;
+  assert.deepEqual(history?.map((entry) => entry.changes), [["gewijzigd: pages/start/facts.json"], ["ontbreekt: pages/start/facts.json"]], "beide wijzigingen blijven in het zegel staan");
+  assert.equal(history?.[1]?.sealed?.["pages/start/facts.json"], secondHash, "ook de map van het tweede zegel blijft bewaard");
+  const verified = runCli("verify", "--run", dir);
+  assert.equal(verified.status, 0, verified.stderr);
+  assert.match(verified.stdout, /goedgekeurd door Een onderzochter, Auditor, bevestigd in een terminal/);
+  assert.match(verified.stdout, /goedgekeurd door Een onderzochter, Auditor, vastgelegd in een gesprek/);
+
+  // Who approved it cannot be guessed later: a re-seal without a name says so in the seal and in verify.
+  writeFileSync(join(dir, "pages", "start", "later.json"), "{}\n");
+  const unnamed = await seal(dir, { again: "een bestand kwam erbij zonder dat iemand het goedkeurde" });
+  assert.deepEqual(unnamed.resealed?.by, { name: null, role: null, via: null });
+  assert.match(runCli("verify", "--run", dir).stdout, /wie het goedkeurde is niet vastgelegd/);
+
+  // A name without a note is no approval: there is no change to approve.
+  await assert.rejects(seal(dir, { approvedBy: { name: "Een onderzochter" } }), /er is geen wijziging om goed te keuren/);
+  assert.match(runCli("seal", "--run", dir, "--name", "Een onderzochter").stderr, /horen bij --again/);
+});
+
+test("every check command is refused on a sealed run, because each writes a fresh stamp under the seal", async () => {
+  const dir = run();
+  await writeManifest(dir, { command: "evaluate" });
+  await seal(dir);
+  for (const command of ["check-gate", "check-walk", "check-verdict", "check-merge", "check-weigh", "check-summary"]) {
+    const refused = runCli(command, "--run", dir);
+    assert.notEqual(refused.status, 0, command);
+    assert.match(refused.stderr, new RegExp(`geweigerd: deze run is verzegeld, en ${command} valt onder het zegel`), command);
+  }
+  assert.deepEqual((await checkSeal(dir))!.problems, [], "nothing of the attempts is in the run");
+});
+
+test("compare --findings is refused on a sealed run, because its steps write in compare/", async () => {
+  const dir = run();
+  await writeManifest(dir, { command: "evaluate" });
+  await seal(dir);
+  const reference = join(dir, "referentie.json");
+  for (const step of ["tasks", "check"]) {
+    const refused = runCli("compare", "--findings", step, "--run", dir, "--reference", reference, ...(step === "check" ? ["--round", "a"] : []));
+    assert.notEqual(refused.status, 0, step);
+    assert.match(refused.stderr, /geweigerd: deze run is verzegeld, en compare valt onder het zegel/, step);
+  }
+  assert.deepEqual((await checkSeal(dir))!.problems, [], "nothing of the attempts is in the run");
 });

@@ -4,7 +4,8 @@ import { join, relative, sep } from "node:path";
 import { readJson, sha256, sha256File, writeJson } from "../lib/canonical.ts";
 import { checkDecisions } from "../lib/decisions.ts";
 import { evaluationHash, type Evaluation, type Signature } from "../lib/evaluation.ts";
-import { recordedNl } from "../lib/recorded.ts";
+import { recordedNl, type RecordedVia } from "../lib/recorded.ts";
+import { reportHashes } from "../lib/report-files.ts";
 import { DAEMON_POINTER, notHashed, outsideSeal, RECHECKS_DIR, SEAL_INDEX, sealedRunNl, SIGNED_DIR } from "../lib/seal.ts";
 import { registerSessionSecrets } from "../lib/login.ts";
 import { isPacked, openPack, readPackRecord, sizeNl, PACK_ARCHIVE, writeSummary } from "../lib/pack.ts";
@@ -12,6 +13,15 @@ import { leakRefusalNl, scanRun } from "../lib/secrets.ts";
 
 export interface EvidenceIndex {
   files: Record<string, string>;
+}
+
+/** Who approved a change after the seal, as far as it was recorded when the seal was made again. */
+export interface ResealApproval {
+  /** The name the approver gave; null when none was given. */
+  name: string | null;
+  role: string | null;
+  /** How the approval came about; null when it was not recorded. Someone reading the seal knows no more than this. */
+  via: RecordedVia | null;
 }
 
 /** A new seal over a run that no longer matched the seal before it, with what a person said about the change. */
@@ -23,6 +33,10 @@ export interface Resealed {
   from: string;
   /** What differed from that seal: the same lines `checkSeal` reports. */
   changes: string[];
+  /** Who approved it. Absent in a seal made before this was kept. */
+  by?: ResealApproval;
+  /** The evidence map of the seal this one replaced, so a reader can still see what each file was. Absent in a seal made before this was kept. */
+  sealed?: Record<string, string>;
 }
 
 /** What `evidence-index.json` holds: every file with its hash, and the seals that replaced one that no longer matched. */
@@ -129,6 +143,8 @@ export interface SealOptions {
    * change in silence.
    */
   again?: string;
+  /** Who says so: the name and role they gave, and how the approval came about. Kept with the seal. */
+  approvedBy?: { name?: string | undefined; role?: string | undefined; via?: RecordedVia | undefined };
 }
 
 /** Why a run that changed after its seal is not sealed again without a note, and the two ways on. */
@@ -155,9 +171,15 @@ export async function seal(runDir: string, options: SealOptions = {}): Promise<S
   const { files } = await hashRun(runDir);
   const changes = previous ? evidenceProblems(sealedEvidence(previous.files), files) : [];
   const note = (options.again ?? "").trim();
+  // An approval belongs to a change. Without a note there is no change to approve, so a name alone
+  // would be recorded as if it approved something.
+  if (note === "" && Object.keys(options.approvedBy ?? {}).length > 0) throw new Error("er is geen wijziging om goed te keuren: een naam of functie hoort bij seal --again \"<wat er is aangeraakt en waarom>\". Verzegel zonder goedkeuring");
   if (changes.length > 0 && note === "") throw new Error(resealRefusalNl(runDir, changes));
   if (changes.length === 0 && note !== "") throw new Error(previous ? "deze run klopt nog met haar zegel: --again hoort bij een run die na het zegel is veranderd. Verzegel zonder --again" : "deze run is nog niet verzegeld: --again hoort bij een run die na het eerste zegel is veranderd. Verzegel zonder --again");
-  const resealed: Resealed | undefined = previous && changes.length > 0 ? { at: new Date().toISOString(), note, from: await sealHash(runDir) ?? "", changes } : undefined;
+  // Who approved the change is kept with it. What was not given stays visibly empty, so a reader knows
+  // it was not recorded rather than guessing a name.
+  const by: ResealApproval = { name: options.approvedBy?.name?.trim() || null, role: options.approvedBy?.role?.trim() || null, via: options.approvedBy?.via ?? null };
+  const resealed: Resealed | undefined = previous && changes.length > 0 ? { at: new Date().toISOString(), note, from: await sealHash(runDir) ?? "", changes, by, sealed: previous.files } : undefined;
   const history = [...(previous?.resealed ?? []), ...(resealed ? [resealed] : [])];
   const index: EvidenceIndexWithHistory = { files, ...(history.length > 0 ? { resealed: history } : {}) };
   const hash = await writeJson(path, index);
@@ -279,6 +301,15 @@ export async function checkSeal(runDir: string): Promise<SealCheck | null> {
     // An evaluation that is gone or can no longer be read is not the one that was signed either.
     const signedEvaluation = await readJson<Evaluation>(join(runDir, "evaluation.json")).then(evaluationHash, () => null);
     if (signature.evaluationSha256 !== signedEvaluation) problems.push(`${SIGNATURE_FILE}: de handtekening hoort bij een andere evaluatie`);
+    // The report stands outside the seal, so it is checked against the hashes the signature kept:
+    // what the person read is checkable even though the renderer is no part of the measurement.
+    if (signature.report) {
+      const there = await reportHashes(runDir);
+      for (const [name, hash] of Object.entries(signature.report)) {
+        if (!(name in there)) problems.push(`${SIGNATURE_FILE}: het getekende rapport ontbreekt: ${name}`);
+        else if (there[name] !== hash) problems.push(`${SIGNATURE_FILE}: het getekende rapport is gewijzigd: ${name}`);
+      }
+    }
   }
   return { files: Object.keys(sealedEvidence(sealed.files)).length, outside: current.outside, osMetadata: current.osMetadata, problems, resealed: sealed.resealed ?? [], signature };
 }
@@ -301,6 +332,16 @@ async function answersRecorded(runDir: string): Promise<{ answers: number; viaCo
 const waysNl = (total: number, terminal: number, conversation: number): string =>
   [`${terminal} in een terminal bevestigd`, `${conversation} in een gesprek vastgelegd`, ...(total - terminal - conversation > 0 ? [`${total - terminal - conversation} zonder vastgelegde wijze`] : [])].join(", ");
 
+/** Who approved a re-seal, or plainly that nobody recorded it. Never blank: a reader has to know which of the two it is. */
+export const approvedByNl = (by: ResealApproval | undefined): string => {
+  const who = [by?.name ?? null, by?.role ?? null].filter((part): part is string => part !== null && part !== "").join(", ");
+  const how = by?.via === "terminal" ? "bevestigd in een terminal" : by?.via === "gesprek" ? "vastgelegd in een gesprek" : null;
+  if (who !== "" && how !== null) return `goedgekeurd door ${who}, ${how}`;
+  if (who !== "") return `goedgekeurd door ${who}`;
+  if (how !== null) return `de persoon is niet bij naam vastgelegd, wel ${how}`;
+  return "wie het goedkeurde is niet vastgelegd";
+};
+
 /**
  * Recompute every hash and report anything that was changed, added or removed since the run was
  * sealed. The decisions after signing are checked as their own layer: against their index, and
@@ -322,7 +363,7 @@ export async function verify(runDir: string): Promise<boolean> {
   const via = check.signature ? recordedNl(check.signature, check.signature.signedAt) : null;
   process.stdout.write(check.signature ? `afgetekend op ${check.signature.signedAt.slice(0, 10)} voor zegel ${check.signature.sealSha256.slice(0, 12)}${via ? `, ${via}` : ""}\n` : "niet afgetekend\n");
   // A seal laid over a run that had changed keeps what a person said then: it stays visible that the evidence was touched after the first seal.
-  for (const entry of check.resealed) process.stdout.write(`opnieuw verzegeld op ${entry.at.slice(0, 10)} na een wijziging: ${entry.note}; wat verschilde van zegel ${entry.from.slice(0, 12)}: ${entry.changes.slice(0, 3).join("; ")}${entry.changes.length > 3 ? `; en nog ${entry.changes.length - 3}` : ""}\n`);
+  for (const entry of check.resealed) process.stdout.write(`opnieuw verzegeld op ${entry.at.slice(0, 10)} na een wijziging, ${approvedByNl(entry.by)}: ${entry.note}; wat verschilde van zegel ${entry.from.slice(0, 12)}: ${entry.changes.slice(0, 3).join("; ")}${entry.changes.length > 3 ? `; en nog ${entry.changes.length - 3}` : ""}\n`);
   const answers = await answersRecorded(runDir);
   if (answers.answers > 0) process.stdout.write(`antwoorden van een persoon: ${answers.answers} (${waysNl(answers.answers, answers.viaTerminal, answers.viaConversation)})\n`);
   if (decisions) process.stdout.write(`besluiten over gebreken: ${decisions.decisions} (${waysNl(decisions.decisions, decisions.viaTerminal, decisions.viaConversation)}); buiten het zegel, als eigen laag ${decisions.sha256 ? decisions.sha256.slice(0, 12) : "zonder index"}\n`);

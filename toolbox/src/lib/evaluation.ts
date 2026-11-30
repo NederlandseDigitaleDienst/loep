@@ -276,6 +276,12 @@ export interface Signature {
   evaluationSha256: string;
   /** Hash of the seal the signer signed: evidence-index.json, which names the evidence of the run with its hash. */
   sealSha256: string;
+  /**
+   * The report the signature is about: each file under report/ with its hash, as the signer read it.
+   * The report itself stands outside the seal, so this is what makes a changed or missing report
+   * visible to verify. Absent in a signature from before this was kept.
+   */
+  report?: Record<string, string>;
   /** How the signature came about: "terminal", the signer typed the start of the seal back. An agent never signs. Absent in a signature from before this was kept. */
   recordedVia?: RecordedVia;
 }

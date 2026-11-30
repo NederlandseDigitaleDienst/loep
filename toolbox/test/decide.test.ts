@@ -43,20 +43,20 @@ function withDefects(): Evaluation {
   return evaluation;
 }
 
-/** A run as it stands after evaluate, (render) and seal: what the signer reads. */
-async function sealedRun(withReport: boolean, evaluation: Evaluation = withDefects()): Promise<string> {
+/** A run as it stands after evaluate, render and seal: what the signer reads. */
+async function sealedRun(evaluation: Evaluation = withDefects()): Promise<string> {
   const run = mkdtempSync(join(tmpdir(), "decide-"));
   mkdirSync(join(run, "pages", "start"), { recursive: true });
   writeFileSync(join(run, "pages", "start", "facts.json"), canonicalJson({ title: "Start" }));
   await writeEvaluation(join(run, "evaluation.json"), evaluation);
   await writeManifest(run, { command: "evaluate" });
-  if (withReport) await render(run);
+  await render(run);
   await seal(run);
   return run;
 }
 
 test("decisions come after signing, stand outside the seal as a layer of their own, and keep the earlier one", async () => {
-  const run = await sealedRun(true);
+  const run = await sealedRun();
   await assert.rejects(decide({ run }), /besluiten komen na het tekenen/);
   const signature = await sign({ run, ...SIGNER, terminal: typesSeal() });
   assert.equal(signature.recordedVia, "terminal", "a signature says it was confirmed at a terminal");
@@ -130,7 +130,7 @@ test("decisions come after signing, stand outside the seal as a layer of their o
 });
 
 test("verify sees a decision that was changed, added or removed outside decide, one about a defect that is gone, and one that does not say how it came about", async () => {
-  const run = await sealedRun(false);
+  const run = await sealedRun();
   await sign({ run, ...SIGNER, terminal: typesSeal() });
   const [first, second] = (await decide({ run })).defects;
   await decide({ run, defect: first!.id, decision: "onbesloten", ...WHO, terminal: saysYes() });
@@ -240,7 +240,7 @@ test("the part about status B in a signed report counts the decisions and names 
 
 test("the HTML and the PDF of a signed report with a dated measure for every defect say what status B rests on (#678)", async (context) => {
   const { signature: _signature, ...unsigned } = statusB();
-  const run = await sealedRun(true, unsigned as Evaluation);
+  const run = await sealedRun(unsigned as Evaluation);
   await sign({ run, ...SIGNER, terminal: typesSeal() });
   for (const defect of unsigned.defects!) await decide({ run, defect: defect.id, decision: "gepland", what: "Het team past het component aan.", date: "2026-12-01", ...WHO, ...IN_CONVERSATION });
   const result = await render(run);
@@ -337,7 +337,7 @@ function writeRecheck(run: string, finding: string, measuredAt: string, outcome:
 }
 
 test("a defect decided as opgelost whose finding was measured again: the report, decide and the statement say so, the signed report has the rechecks in appendix C, and a finding still there is said too", async () => {
-  const run = await sealedRun(false);
+  const run = await sealedRun();
   await sign({ run, ...SIGNER, terminal: typesSeal() });
   const [first] = (await decide({ run })).defects;
   const finding = withDefects().defects!.find((defect) => defect.id === first!.id)!.findingIds[0]!;
@@ -398,7 +398,7 @@ test("an answer or a decision says how it came about: in the conversation with t
   assert.deepEqual(await recordStatement("answer", {}, "x", saysYes()), { recordedVia: "terminal" });
 
   // decide refuses before it writes anything.
-  const run = await sealedRun(false);
+  const run = await sealedRun();
   await sign({ run, ...SIGNER, terminal: typesSeal() });
   const [first] = (await decide({ run })).defects;
   const asked = { run, defect: first!.id, decision: "onbesloten", ...WHO };
@@ -431,7 +431,7 @@ test("an answer or a decision says how it came about: in the conversation with t
 });
 
 test("only a person at an interactive terminal signs: the seal is typed back, and a conversation or a missing terminal is refused", async () => {
-  const run = await sealedRun(false);
+  const run = await sealedRun();
   await assert.rejects(sign({ run, ...SIGNER, terminal: noTerminal }), /sign legt de assistent nooit vast: het vraagt een bevestiging van een mens in een interactieve terminal.*`! <commando>` in Claude Code/);
   await assert.rejects(sign({ run, ...SIGNER, terminal: playedTerminal(() => "12345678") }), /niet bevestigd: dat is niet de eerste 8 tekens van het zegel/);
   assert.equal(existsSync(join(run, SIGNATURE_FILE)), false, "nothing was signed");
@@ -443,7 +443,7 @@ test("only a person at an interactive terminal signs: the seal is typed back, an
   assert.ok(signer.asked[0]!.endsWith("Typ ter bevestiging de eerste 8 tekens van het zegel: "));
 
   // From the command line: no terminal, or the conversation, is refused, and nothing is signed again.
-  const fresh = await sealedRun(false);
+  const fresh = await sealedRun();
   const args = ["sign", "--run", fresh, "--name", SIGNER.name, "--role", SIGNER.role, "--organisation", SIGNER.organisation];
   const noTty = await cli(...args);
   assert.equal(noTty.code, 1);

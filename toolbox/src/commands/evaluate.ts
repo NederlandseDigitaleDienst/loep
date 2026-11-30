@@ -365,6 +365,9 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     // Only a signed evaluation is named in the report: nobody can look up a concept.
     if (signatureIsCurrent(earlier)) evaluation.followsUp = { evaluatedAt: earlier.evaluatedAt, sha256: evaluationHash(earlier), signedAt: earlier.signature!.signedAt };
   }
+  // The guard at the start of the command saw an unsealed run; the seal may have appeared since. Checked here, before
+  // mergeInto writes the first file into the run, so the race cannot leave half a change behind the seal.
+  await refuseWhileSealed(options.run, "evaluation.json");
   // Findings about the same place become one defect; the findings themselves stay as they are.
   const merged = await mergeInto(options.run, evaluation, earlier);
   process.stderr.write(`${merged.defects} gebreken uit ${merged.findings} bevindingen\n`);
@@ -374,8 +377,6 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   // The summary for the leadership counts only for the report it was written from: after anything changed it is written again.
   const summarized = await summaryInto(options.run, evaluation);
   process.stderr.write(`${summaryLineNl(summarized)}\n`);
-  // The guard at the start of the command saw an unsealed run; the seal may have appeared since.
-  await refuseWhileSealed(options.run, "evaluation.json");
   await writeEvaluation(join(options.run, "evaluation.json"), evaluation);
   const based = (basis: Basis): number => criteria.filter((criterion) => criterion.basis === basis).length;
   process.stdout.write(`zekerheid: ${based("measured")} criteria ${BASIS_NL.measured}, ${based("observed")} ${BASIS_NL.observed}, ${based("person")} ${BASIS_NL.person}, ${based("open")} open\n`);

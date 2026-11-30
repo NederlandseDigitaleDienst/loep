@@ -1,10 +1,40 @@
+import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { DEFAULT_PURPOSE } from "../lib/purpose.ts";
 import { dirname, join } from "node:path";
 import { readJson, writeJson } from "../lib/canonical.ts";
 import { evaluationHash, type Evaluation, type Signature } from "../lib/evaluation.ts";
 import { confirmByTyping, processTerminal, type Terminal } from "../lib/recorded.ts";
+import { REPORT_DIR } from "../lib/seal.ts";
+import { reportHashes, REPORT_MANIFEST, type ReportManifest } from "../lib/report-files.ts";
 import { checkSeal, readSignature, sealHash, SIGNATURE_FILE, SIGNED_DIR } from "./verify.ts";
+
+/**
+ * The concept report the signer is about to stand for, checked against what `render` made from
+ * this evaluation. A report that is gone, that came from another evaluation, or that changed
+ * after it was made is refused: nobody signs a report that is not the one the run produced.
+ * Without the record of a render (a run from a version that did not keep it) the signature still
+ * names what is there now, and says that its origin is not recorded.
+ */
+async function checkedReport(runDir: string, evaluation: Evaluation): Promise<Record<string, string>> {
+  const present = await reportHashes(runDir);
+  if (Object.keys(present).length === 0) throw new Error(`er is geen rapport om voor te tekenen: ${join(runDir, REPORT_DIR, "rapport.pdf")} staat er niet. Draai eerst render, en lees het rapport`);
+  const record = join(runDir, REPORT_MANIFEST);
+  if (!existsSync(record)) {
+    process.stderr.write("het rapport in report/ heeft geen spoor van render: de handtekening legt vast wat er nu staat, maar niet dat het uit deze evaluatie komt. Draai render opnieuw om dat wel vast te leggen\n");
+    return present;
+  }
+  const manifest = await readJson<ReportManifest>(record);
+  if (manifest.evaluationSha256 !== evaluationHash(evaluation)) throw new Error("het rapport in report/ is gemaakt uit een andere evaluatie dan deze: draai render opnieuw, lees het rapport en teken dan");
+  const problems: string[] = [];
+  for (const [name, hash] of Object.entries(manifest.files)) {
+    if (!(name in present)) problems.push(`ontbreekt: ${name}`);
+    else if (present[name] !== hash) problems.push(`gewijzigd: ${name}`);
+  }
+  for (const name of Object.keys(present)) if (!(name in manifest.files)) problems.push(`niet in het spoor van render: ${name}`);
+  if (problems.length > 0) throw new Error(`het conceptrapport is niet meer wat render maakte (${problems.join("; ")}): draai render opnieuw, lees het rapport en teken dan`);
+  return present;
+}
 
 export interface SignOptions {
   run: string;
@@ -41,9 +71,11 @@ export async function writeEvaluation(path: string, evaluation: Evaluation): Pro
 /**
  * Record that a named person stands for this run. What is signed is what was sealed: the
  * signature names the hash of the seal and of the evaluation in it, and is refused when the
- * run has no seal or changed after it. The signature itself stands outside the seal, so
- * signing changes nothing that was sealed. Only a person signs: at an interactive terminal, the
- * signer sees the seal, name and role and types the start of the seal back.
+ * run has no seal or changed after it. It also names the concept report the person read, and is
+ * refused when that report is missing or no longer what `render` made. The signature itself
+ * stands outside the seal, so signing changes nothing that was sealed. Only a person signs: at
+ * an interactive terminal, the signer sees the seal, name and role and types the start of the
+ * seal back.
  */
 export async function sign(options: SignOptions): Promise<Signature> {
   const evaluation = await readJson<Evaluation>(join(options.run, "evaluation.json"));
@@ -62,6 +94,7 @@ export async function sign(options: SignOptions): Promise<Signature> {
   if (changed.length > 0) {
     throw new Error(`er is na het verzegelen iets veranderd (${changed.slice(0, 3).join("; ")}${changed.length > 3 ? `; en nog ${changed.length - 3}` : ""}): maak het rapport opnieuw, verzegel opnieuw en lees het rapport voor je tekent`);
   }
+  const report = await checkedReport(options.run, evaluation);
   const seal = (await sealHash(options.run))!;
   const statementNl = options.checkedNl ? `${SIGNING_STATEMENT} Zelf gecontroleerd: ${options.checkedNl}` : SIGNING_STATEMENT;
   const shownNl = [
@@ -83,6 +116,7 @@ export async function sign(options: SignOptions): Promise<Signature> {
     statementNl,
     evaluationSha256: evaluationHash(evaluation),
     sealSha256: seal,
+    report,
     ...recording,
   };
   // A report made for an earlier signature goes with that signature.

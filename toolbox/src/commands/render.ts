@@ -1,7 +1,8 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { writeFileAtomic } from "../lib/canonical.ts";
+import { writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { evaluationHash } from "../lib/evaluation.ts";
 import { writeCutouts } from "../lib/cutout.ts";
 import { loadDecisions } from "../lib/decisions.ts";
 import { readerNotesNl } from "../lib/gender.ts";
@@ -11,6 +12,7 @@ import { deriveReport, renderMarkdown, REPORT_TEXT } from "../lib/report-markdow
 import { makePdf } from "../lib/typst.ts";
 import { loadRechecks } from "./recheck.ts";
 import { readEvaluation, signatureIsCurrent } from "./sign.ts";
+import { reportHashes, REPORT_MANIFEST, type ReportManifest } from "../lib/report-files.ts";
 import { REPORT_DIR } from "../lib/seal.ts";
 import { SIGNED_DIR } from "./verify.ts";
 
@@ -81,9 +83,21 @@ export async function render(runDir: string): Promise<RenderResult> {
     date: evaluation.evaluatedAt,
   };
   const full = await makePdf({ ...request, output: join(dir, "rapport.pdf"), title });
+  // The concept report records which evaluation it came from and the hash of each file it wrote, so
+  // `sign` can refuse a report that was changed or replaced after the render. The signed report does
+  // not: the signature already names what it is about.
+  const recordReport = async (): Promise<void> => {
+    if (signed) return;
+    const manifest: ReportManifest = { evaluationSha256: evaluationHash(evaluation), renderedAt: new Date().toISOString(), files: await reportHashes(runDir) };
+    await writeJson(join(runDir, REPORT_MANIFEST), manifest);
+  };
   // Without Typst there is one message about that, not two.
-  if (full.pdf === null) return { markdown, html, pdf: null, shortPdf: null, pdfChecks: full.pdfChecks, pdfWarnings: [], cutoutNotes: cutouts.problems, readerNotes };
+  if (full.pdf === null) {
+    await recordReport();
+    return { markdown, html, pdf: null, shortPdf: null, pdfChecks: full.pdfChecks, pdfWarnings: [], cutoutNotes: cutouts.problems, readerNotes };
+  }
   const short = await makePdf({ ...request, inputs: { ...request.inputs, part: "short" }, output: join(dir, "rapport-kort.pdf"), title: `${title}, ${REPORT_TEXT.shortVersion}` });
+  await recordReport();
   return {
     markdown,
     html,

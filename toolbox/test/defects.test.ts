@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkMerge, merge } from "../src/commands/merge.ts";
+import { render } from "../src/commands/render.ts";
 import { readEvaluation, sign, signatureIsCurrent } from "../src/commands/sign.ts";
 import { seal } from "../src/commands/verify.ts";
 import { canonicalJson, readJson } from "../src/lib/canonical.ts";
@@ -383,6 +384,7 @@ test("the merge step runs without the proposal, applies a validated one, and dro
 
   // Defects are part of what is signed.
   assert.notEqual(evaluationHash(applied), evaluationHash(written));
+  await render(dir);
   await seal(dir);
   await sign({ run: dir, name: "Een ondertekenaar", role: "Directeur", organisation: "Gemeente Voorbeeld", checkedNl: null, terminal: typesSeal() });
   assert.ok(signatureIsCurrent(await readEvaluation(path)));

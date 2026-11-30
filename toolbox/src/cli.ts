@@ -210,9 +210,9 @@ const AUDIT_USAGE = `loep audit <stap> [options]
   secrets --run <run>                    What a run knows about its secrets, per source, and what happened around them: never a value
   seal --run <run>                       Record the hash of every file in the run; what is signed afterwards is this seal.
                                          A run that changed after its seal is refused, so a new seal approves nothing in silence
-  seal --run <run> --again "<wat er is aangeraakt en waarom>"
-                                         Seal a run that changed after its seal, on purpose: what changed, and when, stays in
-                                         evidence-index.json, and verify names it
+  seal --run <run> --again "<wat er is aangeraakt en waarom>" [--name <naam>] [--role <functie>] [--recorded-via terminal|gesprek]
+                                         Seal a run that changed after its seal, on purpose: what changed, who approved it,
+                                         and when, stays in evidence-index.json, and verify names it
   seal --run <run> --open                Open the seal on purpose, to measure in the run itself again (tasks --again): the seal
                                          and a signature lapse; seal again afterwards, and read and sign again
   verify --run <run>                     Recompute every hash in the run, also when the run is packed
@@ -542,7 +542,10 @@ async function main(): Promise<void> {
   const recordedVia = parseRecordedVia(values["recorded-via"]);
   const recording = { recordedVia: values["recorded-via"], confirmation: values.confirmation, summary: values.summary };
   if (recordedVia === "gesprek" && (command === "sign" || command === "inventory")) throw new Error(`${command === "sign" ? "tekenen" : "de verklaring dat er verstuurd mag worden"} legt de assistent nooit vast, ook niet na een bevestiging in het gesprek. ${HUMAN_AT_TERMINAL_NL}`);
-  if ((recordedVia !== undefined || values.confirmation !== undefined || values.summary !== undefined) && command !== "answer" && command !== "decide" && command !== "writes") throw new Error("--recorded-via, --confirmation en --summary horen bij answer en decide");
+  // A re-seal records who approved the change, so `seal --again` may say how that approval came about.
+  // The confirmation and summary of a conversation belong to an answer and a decision alone.
+  const recordingAllowed = command === "answer" || command === "decide" || command === "writes" || (command === "seal" && values.confirmation === undefined && values.summary === undefined);
+  if ((recordedVia !== undefined || values.confirmation !== undefined || values.summary !== undefined) && !recordingAllowed) throw new Error("--recorded-via, --confirmation en --summary horen bij answer en decide");
   if (command !== "inventory" && values.mailbox !== undefined) throw new Error("--mailbox hoort bij inventory: daar wordt voor de hele run vastgelegd welke mailbox er is");
   if (values["mail-link-origin"] !== undefined && (command !== "inventory" || values.mailbox === undefined)) throw new Error("--mail-link-origin hoort bij inventory, samen met --mailbox: daar wordt voor de hele run vastgelegd via welke partij links mogen lopen");
   if (command !== "inventory" && values["navigation-delay"] !== undefined) throw new Error("--navigation-delay hoort bij inventory: daar wordt voor de hele run vastgelegd hoeveel tijd er tussen twee navigaties naar de site zit");
@@ -569,7 +572,7 @@ async function main(): Promise<void> {
   // past it. `answer` and `purpose` are not here: a person's answer, and the choice of purpose at
   // the end of a run, arrive after the seal on purpose. They break it, and the seal that follows
   // says what changed (`seal --again`), so nothing is approved in silence.
-  const writesRunEvidence = new Set(["watch-session", "login", "sample", "explore", "check-site", "gate", "sweep", "collect", "contrast", "states", "documents", "tasks", "skip", "unskip", "writes", "merge", "weigh", "waves", "check-gate", "check-merge", "check-walk", "check-verdict", "check-weigh"]);
+  const writesRunEvidence = new Set(["watch-session", "login", "sample", "explore", "check-site", "gate", "sweep", "collect", "contrast", "states", "documents", "tasks", "skip", "unskip", "writes", "merge", "weigh", "waves", "check-gate", "check-merge", "check-walk", "check-verdict", "check-weigh", "check-summary"]);
   // `evaluate` finishes a run after an answer or a changed purpose, and `summarize` rewrites the
   // summary that the answer made stale. They may go on once the run already differs from its
   // seal, and no earlier: while the seal still covers the run, they would add evidence under it.
@@ -1193,7 +1196,7 @@ async function main(): Promise<void> {
     case "seal": {
       if (!values.run) throw new Error("seal needs --run <run>");
       if (values.open && values.again !== undefined) throw new Error("--again hoort bij een nieuw zegel; --open opent het zegel en heeft geen aantekening nodig. Kies een van beide");
-      const { openSeal, seal } = await import("./commands/verify.ts");
+      const { approvedByNl, openSeal, seal } = await import("./commands/verify.ts");
       if (values.open) {
         const opened = await openSeal(values.run);
         process.stdout.write(`zegel ${opened.sha256.slice(0, 12)} geopend: de run is niet meer verzegeld, en sessies en opdrachten mogen weer in de run schrijven\n`);
@@ -1201,9 +1204,14 @@ async function main(): Promise<void> {
         process.stdout.write(`verzegel opnieuw als het meten klaar is: evaluate, render en seal --run ${values.run}${opened.signatureVoided ? ". Laat daarna opnieuw lezen en tekenen" : ""}\n`);
         return;
       }
-      const sealed = await seal(values.run, { ...(values.again !== undefined ? { again: values.again } : {}) });
+      // Who approved a change is said with the note; without a note there is no approval to record.
+      if (values.again === undefined && (values.name !== undefined || values.role !== undefined || values["recorded-via"] !== undefined)) {
+        throw new Error("--name, --role en --recorded-via horen bij --again: ze zeggen wie de wijziging na het zegel goedkeurde. Verzegel zonder --again, of zeg met --again wat er is aangeraakt en waarom");
+      }
+      const approvedBy = { ...(values.name !== undefined ? { name: values.name } : {}), ...(values.role !== undefined ? { role: values.role } : {}), ...(recordedVia !== undefined ? { via: recordedVia } : {}) };
+      const sealed = await seal(values.run, { ...(values.again !== undefined ? { again: values.again } : {}), ...(Object.keys(approvedBy).length > 0 ? { approvedBy } : {}) });
       process.stdout.write(`verzegeld: ${sealed.sha256.slice(0, 12)} (${sealed.files} bestanden)\n`);
-      if (sealed.resealed) process.stdout.write(`opnieuw verzegeld na een wijziging: ${sealed.resealed.note}; wat verschilde van zegel ${sealed.resealed.from.slice(0, 12)} staat in evidence-index.json en verify noemt het\n`);
+      if (sealed.resealed) process.stdout.write(`opnieuw verzegeld na een wijziging, ${approvedByNl(sealed.resealed.by)}: ${sealed.resealed.note}; wat verschilde van zegel ${sealed.resealed.from.slice(0, 12)} staat in evidence-index.json en verify noemt het\n`);
       if (sealed.signatureVoided) process.stdout.write("de handtekening hoorde bij het vorige zegel en is vervallen: lees het rapport en teken opnieuw\n");
       return;
     }
