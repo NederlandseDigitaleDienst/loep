@@ -25,6 +25,7 @@ import { secretLimitationsNl } from "../lib/secrets.ts";
 import { fixedReadsOfSweep, fixedReadsUsed, heldBackSearches, heldBackSearchNl, readsAllowedNl, refusedCoveredReads } from "../lib/reads.ts";
 import { LOCAL_TEST_ENVIRONMENT_NL, WRITES_BLOCKED_NL, writesAllowedNl } from "../lib/writes.ts";
 import { blockadesNl } from "../session/blockade.ts";
+import { slowedAfter429Nl } from "../lib/pace.ts";
 import { METHODS } from "../instruments/methods/registry.ts";
 import type { Gate } from "./gate.ts";
 import { readEvaluation, signatureIsCurrent, writeEvaluation } from "./sign.ts";
@@ -248,6 +249,8 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     ...(run.reads ?? []).map((rule) => ({ method: rule.method, origin: rule.origin, path: rule.path, service: rule.service, reasonNl: rule.reasonNl })),
     ...fixedReadsUsed([...(observations.records.values() as Iterable<{ reads?: { rule: string; fixed?: true }[] }>), fixedReadsOfSweep(options.run)]).map((rule) => ({ method: rule.method, origin: rule.origin, path: rule.path, ...(rule.query ? { query: rule.query } : {}), reasonNl: rule.reasonNl, fixed: true as const, ...(rule.extra ? { extra: true as const } : {}) })),
   ];
+  // A 429 that made the run go slower: the site asked for less traffic, and the run gave it (#749).
+  const slowedNl = slowedAfter429Nl(options.run);
   const limitations = [
     browsersNl,
     screenReader.limitationNl,
@@ -255,6 +258,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     ...(readsAllowedNl(readsOfRun) ? [`Leesverzoeken: ${readsAllowedNl(readsOfRun)}.`] : []),
     // A site that blocked the run: what the sessions could not ask any more is missing.
     ...blockadesNl(options.run),
+    ...(slowedNl ? [slowedNl] : []),
     "De beoordeling per criterium is gedaan door een taalmodel, op basis van bewijs dat scripts hebben verzameld en van eigen waarnemingen met meetinstrumenten. Elke handeling en meting van het model is vastgelegd als waarneming en kan worden nagespeeld.",
     "Metingen zijn gedaan op de pagina's van de steekproef, met meldingen open en gesloten, en met de onderdelen geopend die een verkenner vooraf heeft vastgelegd. Een onderdeel dat de verkenner niet vond of niet open kreeg, is door de scripts niet gemeten. Het model heeft zelf in een steekproef van pagina's en toestanden gekeken en gemeten, niet op elke pagina in elke toestand.",
     run.login ? `${loginNl(run.login)}.` : NOT_LOGGED_IN_NL,

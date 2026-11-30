@@ -931,10 +931,15 @@ export const KEY_PATTERN = /^(?:(?:Shift|Control|Alt|Meta)\+)*(?:Enter|Space|Esc
 /** Spaces navigations to the same host, for every session in the process together. */
 export class Politeness {
   private readonly last = new Map<string, number>();
-  private readonly delayMs: number;
+  private delayMs: number;
 
   constructor(delayMs: number) {
     this.delayMs = delayMs;
+  }
+
+  /** A 429 made the run go slower: space at least this much from now on, never less (#749). */
+  slowTo(delayMs: number): void {
+    this.delayMs = Math.max(this.delayMs, delayMs);
   }
 
   /** Wait until the host may be navigated to again, and claim the slot. */

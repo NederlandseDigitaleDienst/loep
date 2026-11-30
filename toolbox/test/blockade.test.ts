@@ -3,10 +3,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
-import { Blockade, BLOCKADES_FILE, blockadesNl, endOf, FAILURE_PAUSE_SECONDS, isLasting, LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, MAX_FAILED_NAVIGATIONS, OriginBlocked, readBlockades, refusedRunNl, retryAfterSeconds, setRunBlockade, SHORT_RETRY_AFTER_SECONDS, TOO_MANY_BUDGET_SECONDS, TOO_MANY_PAUSE_SECONDS, type BlockadeEntry } from "../src/session/blockade.ts";
+import { launchBrowser, loadPage, newContext, spaceNavigations } from "../src/browser/session.ts";
+import { Blockade, BLOCKADES_FILE, blockadesNl, endOf, FAILURE_PAUSE_SECONDS, isLasting, LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, MAX_FAILED_NAVIGATIONS, OriginBlocked, readBlockades, refusedRunNl, retryAfterSeconds, runBlockade, setRunBlockade, SHORT_RETRY_AFTER_SECONDS, TOO_MANY_BUDGET_SECONDS, TOO_MANY_PAUSE_SECONDS, type BlockadeEntry } from "../src/session/blockade.ts";
+import { writeManifest } from "../src/lib/manifest.ts";
+import { runSlowedBy429, SLOW_AFTER_429_MS, slowedAfter429Nl } from "../src/lib/pace.ts";
 import { Daemon } from "../src/session/daemon.ts";
-import { watchNotLoaded, type NotLoaded } from "../src/session/safety.ts";
+import { Politeness, watchNotLoaded, type NotLoaded } from "../src/session/safety.ts";
 import type { Observation } from "../src/session/observations.ts";
 import { VOICEOVER_FOR_TESTS } from "../src/session/voiceover-command.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
@@ -494,4 +496,65 @@ test("an embedded frame of another party that keeps failing is paused, never an 
   // The site itself still has an outage when nothing of it loads.
   for (let attempt = 0; attempt < MAX_FAILED_NAVIGATIONS; attempt++) blockade.failed(`https://www.example.nl/${attempt}`);
   assert.deepEqual((await new Blockade(run, () => clock, async () => false).outages()).map((entry) => entry.origin), ["https://www.example.nl"]);
+});
+
+test("a 429 of the site makes the run go slower, and a 429 of a window of another party does not (#749)", async () => {
+  const run = newRun();
+  await writeManifest(run, { command: "inventory" });
+  writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: "https://www.example.nl/", origin: "https://www.example.nl", pages: [{ url: "https://www.example.nl/" }, { url: "https://video.example.com/embed/1" }] }));
+  const blockade = new Blockade(run);
+  const politeness = new Politeness(0);
+  blockade.watchPace(politeness);
+  // A window of another party asks nothing of the site: the pace stays as it was.
+  blockade.tooMany("https://video.example.com/embed/1", "1", false);
+  assert.equal(runSlowedBy429(run), null);
+  // A file of the site that gets 429, as the letter type of 28 November: the run goes slower, also because of a subresource.
+  blockade.tooMany("https://www.example.nl/font.woff", "1", false);
+  assert.equal(runSlowedBy429(run)?.delayMs, SLOW_AFTER_429_MS);
+  // The spacing this process already used goes slower too, without a new process.
+  await politeness.before("https://www.example.nl/");
+  assert.ok(politeness.remaining("https://www.example.nl/") >= SLOW_AFTER_429_MS - 500, "the navigation waits at least five seconds");
+  assert.match(slowedAfter429Nl(run)!, /^De site vroeg om minder verkeer: na een 429 op \d{4}-\d\d-\d\d om \d\d:\d\d ging het onderzoek met 5 seconden tussen twee navigaties verder\.$/);
+});
+
+test("a 429 during the sweep makes its spacing go slower for the rest of the run (#749)", async () => {
+  const run = newRun();
+  await writeManifest(run, { command: "inventory" });
+  writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${site.origin}/`, origin: site.origin, pages: [] }));
+  setRunBlockade(run);
+  const politeness = new Politeness(0);
+  try {
+    spaceNavigations(politeness);
+    runBlockade()!.blockade.tooMany(`${site.origin}/too-many`, "1");
+    await politeness.before(`${site.origin}/`);
+    assert.ok(politeness.remaining(`${site.origin}/`) >= SLOW_AFTER_429_MS - 500, "the next page of the sweep waits at least five seconds");
+    assert.equal(runSlowedBy429(run)?.delayMs, SLOW_AFTER_429_MS);
+  } finally {
+    spaceNavigations(null);
+    setRunBlockade(null);
+  }
+});
+
+test("a 429 makes the sessions go slower: the next navigation waits five seconds, and a session started later hears the slower pace (#749)", async () => {
+  const run = newRun();
+  await writeManifest(run, { command: "inventory" });
+  const { daemon, loep } = await daemonFor(run);
+  try {
+    const start = site.requests.length;
+    const answered = await loep("open", "/too-many?retry=1");
+    assert.equal(answered.print.status, 429);
+    assert.equal(runSlowedBy429(run)?.delayMs, SLOW_AFTER_429_MS);
+    // The short pause the site named is over; the page after it still waits the pace the site asked for.
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    assert.equal((await loep("open", "/")).ok, true);
+    const asked = site.requests.slice(start);
+    const first = asked.find((request) => request.path === "/too-many")!;
+    const next = asked.slice(asked.indexOf(first)).find((request) => request.path === "/")!;
+    assert.ok(next.at - first.at >= SLOW_AFTER_429_MS - 100, `the page waited ${next.at - first.at} ms`);
+    const started = await daemon.handle({ op: "start", session: "later" });
+    assert.equal((started.print.limits as { navigationDelayMs: number }).navigationDelayMs, SLOW_AFTER_429_MS);
+  } finally {
+    await daemon.close();
+  }
+  assert.match(slowedAfter429Nl(run)!, /^De site vroeg om minder verkeer: na een 429 op \d{4}-\d\d-\d\d om \d\d:\d\d ging het onderzoek met 5 seconden tussen twee navigaties verder\.$/);
 });

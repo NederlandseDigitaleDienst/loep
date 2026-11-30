@@ -46,13 +46,13 @@ export function sweepAtOnce(runDir: string, asked = 1): SweepAtOnce {
 }
 
 /**
- * Run `work` with the navigations spaced as the sessions space them, when more than one runs at
- * once or the run was given its own delay. Otherwise, with one at a time, nothing changes: the
- * pages follow each other as they always did.
+ * Run `work` with the navigations spaced as the sessions space them. With one page at a time and no
+ * delay of its own, nothing waits; the spacing is there all the same, so that a 429 during the sweep
+ * makes the run go slower from then on (#749).
  */
 export async function withSpacing<T>(settings: Pick<SweepAtOnce, "atOnce" | "navigationDelayMs" | "paced">, work: () => Promise<T>): Promise<T> {
-  if (settings.atOnce <= 1 && !settings.paced) return work();
-  spaceNavigations(new Politeness(settings.navigationDelayMs));
+  // One page at a time needs no spacing of the default pace: only a run with a pace of its own, or a 429, waits.
+  spaceNavigations(new Politeness(settings.atOnce <= 1 && !settings.paced ? 0 : settings.navigationDelayMs));
   try {
     return await work();
   } finally {

@@ -189,7 +189,15 @@ export class Daemon {
   private constructor(runDir: string, browser: Browser, scope: Scope, limits: DaemonLimits) {
     this.runDir = runDir;
     this.limits = limits;
-    this.env = { browser, runDir, scope, limits, politeness: new Politeness(limits.navigationDelayMs), blockade: new Blockade(runDir) };
+    const blockade = new Blockade(runDir);
+    this.env = { browser, runDir, scope, limits, politeness: new Politeness(limits.navigationDelayMs), blockade };
+    // A 429 the run gets makes every session go slower from then on, also the ones already open (#749).
+    blockade.watchPace({
+      slowTo: (delayMs) => {
+        this.env.politeness.slowTo(delayMs);
+        this.limits.navigationDelayMs = Math.max(this.limits.navigationDelayMs, delayMs);
+      },
+    });
     this.second = new SecondBrowsers(this.env, runSteps);
   }
 

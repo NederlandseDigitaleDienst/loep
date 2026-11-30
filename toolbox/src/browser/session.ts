@@ -414,17 +414,23 @@ export function clipboardNote(texts: string[], canWrite: boolean, writes: Clipbo
 /** Something that spaces navigations to the same host: `Politeness` of the session process. */
 export interface NavigationSpacing {
   before(url: string): Promise<void>;
+  /** A 429 made the run go slower: space at least this much from now on (#749). */
+  slowTo?(delayMs: number): void;
 }
 
 let spacing: NavigationSpacing | null = null;
+let stopWatchingPace: (() => void) | null = null;
 
 /**
  * Space every navigation of a top frame in every browser context of this process from here on, or
  * stop doing so with null. The sweep sets this while it measures pages at the same time: the site then
- * gets no more navigations per second than the sessions of the agents may give it.
+ * gets no more navigations per second than the sessions of the agents may give it. A 429 during the
+ * sweep makes the spacing go slower for the rest of the run, also when the sweep had no spacing yet (#749).
  */
 export function spaceNavigations(next: NavigationSpacing | null): void {
   spacing = next;
+  stopWatchingPace?.();
+  stopWatchingPace = next?.slowTo ? (runBlockade()?.blockade.watchPace({ slowTo: (delayMs) => next.slowTo!(delayMs) }) ?? null) : null;
 }
 
 /** Whether a request loads the document of a tab, not of a frame inside it. */

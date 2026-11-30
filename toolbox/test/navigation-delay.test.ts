@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { sweepAtOnce } from "../src/lib/atonce.ts";
 import { writeManifest } from "../src/lib/manifest.ts";
-import { parseNavigationDelay, recordNavigationDelay, runNavigationDelayMs, runPace } from "../src/lib/pace.ts";
+import { parseNavigationDelay, recordNavigationDelay, runNavigationDelayMs, runPace, runSlowedBy429, SLOW_AFTER_429_MS, slowRunAfter429, slowedAfter429Nl } from "../src/lib/pace.ts";
 import { DEFAULT_DAEMON_LIMITS } from "../src/session/safety.ts";
 
 const newRun = (): string => mkdtempSync(join(tmpdir(), "loep-pace-"));
@@ -49,5 +49,39 @@ describe("a navigation delay for the whole run (#424)", () => {
     writeFileSync(join(run, "observations", "verken", "session.json"), JSON.stringify({ session: "verken", startedAt: "2026-10-16T10:00:00.000Z", limits: { maxSessions: 4, navigationDelayMs: 5000 } }));
     assert.equal(sweepAtOnce(run).navigationDelayMs, 5000, "a slower session process stays slower");
 
+  });
+});
+
+describe("a 429 makes the run go slower for the rest of it (#749)", () => {
+  test("the pace doubles and is at least five seconds, and the run and the sweep keep it", async () => {
+    const run = newRun();
+    await recordNavigationDelay(run, 2000);
+    const at = new Date(2026, 10, 28, 19, 53).getTime();
+    assert.equal(slowRunAfter429(run, "https://www.example.nl", at), SLOW_AFTER_429_MS);
+    assert.deepEqual(runSlowedBy429(run), { at: new Date(at).toISOString(), origin: "https://www.example.nl", delayMs: SLOW_AFTER_429_MS });
+    assert.equal(runNavigationDelayMs(run), SLOW_AFTER_429_MS, "the pace the site asked for wins over the one the run was given");
+    assert.deepEqual(runPace(run), { navigationDelayMs: SLOW_AFTER_429_MS });
+    assert.deepEqual({ delay: sweepAtOnce(run).navigationDelayMs, paced: sweepAtOnce(run).paced }, { delay: SLOW_AFTER_429_MS, paced: true }, "even one page at a time is spaced");
+    // The next step keeps it: it belongs to the run, not to the step that got the 429.
+    await writeManifest(run, { command: "collect" });
+    assert.equal(runSlowedBy429(run)?.delayMs, SLOW_AFTER_429_MS);
+  });
+
+  test("twice the pace the run had, and a later 429 does not double it again", async () => {
+    const run = newRun();
+    await recordNavigationDelay(run, 3000);
+    assert.equal(slowRunAfter429(run, "https://www.example.nl"), 6000);
+    assert.equal(slowRunAfter429(run, "https://www.example.nl"), null, "the first 429 decides the pace of the run");
+    assert.equal(runNavigationDelayMs(run), 6000);
+    // No manifest is no run to note it in: nothing changes.
+    assert.equal(slowRunAfter429(newRun(), "https://www.example.nl"), null);
+  });
+
+  test("the report says the site asked for less traffic and how the run went on", async () => {
+    const run = newRun();
+    await recordNavigationDelay(run, 1000);
+    assert.equal(slowedAfter429Nl(run), null, "a run at its own pace says nothing");
+    slowRunAfter429(run, "https://www.example.nl", new Date(2026, 10, 28, 19, 53).getTime());
+    assert.equal(slowedAfter429Nl(run), "De site vroeg om minder verkeer: na een 429 op 2026-11-28 om 19:53 ging het onderzoek met 5 seconden tussen twee navigaties verder.");
   });
 });

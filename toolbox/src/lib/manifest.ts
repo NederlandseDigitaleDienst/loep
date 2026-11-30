@@ -53,6 +53,11 @@ export interface Manifest {
   purpose?: Purpose;
   /** Set at `inventory` with `--navigation-delay`: the time between two navigations to the same host for the whole run (#424). */
   navigationDelayMs?: number;
+  /**
+   * Set when a 429 made the run go slower: when the site asked for less traffic, which origin asked, and the
+   * pace from then on. It holds for the rest of the run, also after the pause, and the report says it (#749).
+   */
+  slowedAfter429?: { at: string; origin: string; delayMs: number };
 }
 
 function git(root: string, ...args: string[]): string | null {
@@ -226,6 +231,7 @@ export async function writeManifest(runDir: string, step: Omit<ManifestStep, "at
     ...(previous?.reads ? { reads: previous.reads } : {}),
     ...(previous?.purpose ? { purpose: previous.purpose } : {}),
     ...(typeof previous?.navigationDelayMs === "number" ? { navigationDelayMs: previous.navigationDelayMs } : {}),
+    ...(previous?.slowedAfter429 ? { slowedAfter429: previous.slowedAfter429 } : {}),
     ...(previous?.seed ? { seed: previous.seed } : step.command === "inventory" ? { seed: randomBytes(16).toString("hex") } : {}),
   };
   await writeJson(path, manifest);

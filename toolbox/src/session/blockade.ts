@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalJson } from "../lib/canonical.ts";
 import { siteOrigins, type OriginSource } from "../lib/origins.ts";
+import { runSlowedBy429, slowRunAfter429, type Slowable } from "../lib/pace.ts";
 import { trialFetch } from "../lib/writes.ts";
 
 /** An origin the session process stopped asking anything, because the site said so or kept failing. */
@@ -234,6 +235,10 @@ export class Blockade {
   private readonly loadedOrigins = new Map<string, number>();
   /** The one request per origin that asks whether the site is back after the pause of an outage. */
   private readonly probing = new Map<string, Promise<void>>();
+  /** What spaces the navigations of this process, so that a 429 can make it go slower (#749). */
+  private readonly slowables = new Set<Slowable>();
+  /** The slower pace already told to them, so the same one is not told twice. */
+  private announcedPace = 0;
   /** When the file in the run last changed, as this process read it. */
   private seen = -1;
   /** The origins of the site, from the inventory; null without one. An embedded frame of another party can fail, but that is no outage of the site. */
@@ -262,6 +267,26 @@ export class Blockade {
       if (!own) this.entries.push(entry);
       else if (entry.back && !own.back) own.back = entry.back;
     }
+    // Another process may have noted the 429 that made the run go slower: it wrote the pace before the entry.
+    this.announcePace();
+  }
+
+  /**
+   * Let this spacing go slower with the run: a 429 makes every navigation of the rest of the run wait longer,
+   * also those of sessions that are already open (#749). The returned function stops it. A run that a 429
+   * slowed before this was called is passed on at once.
+   */
+  watchPace(slowable: Slowable): () => void {
+    this.slowables.add(slowable);
+    this.announcePace(true);
+    return () => this.slowables.delete(slowable);
+  }
+
+  private announcePace(force = false): void {
+    const pace = runSlowedBy429(this.runDir)?.delayMs ?? null;
+    if (pace === null || (!force && pace <= this.announcedPace)) return;
+    this.announcedPace = Math.max(this.announcedPace, pace);
+    for (const slowable of this.slowables) slowable.slowTo(pace);
   }
 
   /** The outage entries of an origin since it last answered again, oldest first. */
@@ -362,6 +387,7 @@ export class Blockade {
    * the origin is asked again, and one that answers 429 again gets a longer pause; when the pauses together are spent
    * (TOO_MANY_BUDGET_SECONDS), a navigation that still gets 429 gives the origin up for the rest of the run. A
    * subresource, such as a font, only pauses: it never ends the run, and after the hour it pauses a minute at a time.
+   * Either way the run goes slower from then on: the site asked for less traffic (#749).
    */
   tooMany(url: string, retryAfter: string | undefined, navigation = true): void {
     const origin = originOf(url);
@@ -374,6 +400,8 @@ export class Blockade {
     const waited = paused.reduce((sum, entry) => sum + Math.max(0, (Date.parse(entry.until!) - Date.parse(entry.at)) / 1000), 0);
     const left = TOO_MANY_BUDGET_SECONDS - waited;
     const asked = retryAfterSeconds(retryAfter, now);
+    // Before the entry of the pause, so that another process that sees the entry already sees the slower pace too.
+    this.slow(origin, now);
     // A site that names no pause at all ("Retry-After: 0", or a date that has passed) asks to be asked again at
     // once; it gets the shortest pause there is, not five minutes.
     if (left > 0 && asked !== null && asked <= LONGEST_RETRY_AFTER_SECONDS) return this.note(cut(Math.min(Math.max(asked, 1), left)));
@@ -384,6 +412,16 @@ export class Blockade {
       return;
     }
     this.note({ ...cut(Math.min(TOO_MANY_PAUSE_SECONDS * 2 ** doubled, LONGEST_TOO_MANY_PAUSE_SECONDS, left)), doubled: true });
+  }
+
+  /**
+   * The site asked for less traffic: the rest of the run goes slower, also after the pause (#749). Only an
+   * origin of the site counts: a window of another party on a page asks nothing of the site.
+   */
+  private slow(origin: string, now: number): void {
+    if (!this.ofSite(origin)) return;
+    if (slowRunAfter429(this.runDir, origin, now) === null) return;
+    this.announcePace(true);
   }
 
   /** A navigation to this address loaded. */
