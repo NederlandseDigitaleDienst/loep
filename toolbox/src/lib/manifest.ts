@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RENDERING } from "../browser/session.ts";
 import { readJson, sha256, writeJson } from "./canonical.ts";
-import { underSeal } from "./seal.ts";
+import { sealedRunNl, underSeal } from "./seal.ts";
 import type { LoginMark } from "./login.ts";
 import type { MailboxMark } from "./mailbox.ts";
 import type { ReadRequest } from "./reads.ts";
@@ -215,6 +215,16 @@ export const stepStart = (): string => new Date().toISOString();
  */
 export async function writeManifest(runDir: string, step: Omit<ManifestStep, "at" | "seconds">, browserVersion: string | null = null): Promise<void> {
   const path = join(runDir, "manifest.json");
+  // The manifest is evidence: a step in a sealed run is refused, also when a command reached this
+  // point without the guard at its start (see `cli.ts`). A run that already differs from its seal
+  // is no longer sealed: the steps that finish it after an answer or a changed purpose may go on,
+  // and the seal they end with names what changed. A recheck writes its own copy, which lies
+  // outside the seal of the run.
+  const sealed = underSeal(path);
+  if (sealed !== null) {
+    const { sealCovers } = await import("../commands/verify.ts");
+    if (await sealCovers(sealed.run)) throw new Error(sealedRunNl(sealed.run, sealed.name));
+  }
   const previous = existsSync(path) ? await readJson<Manifest>(path) : null;
   const at = new Date();
   const began = typeof step.startedAt === "string" ? Date.parse(step.startedAt) : NaN;

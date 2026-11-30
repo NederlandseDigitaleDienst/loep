@@ -17,18 +17,24 @@ export const SEAL_INDEX = "evidence-index.json";
 export const SIGNED_DIR = "signed";
 /** Where the rechecks of findings after the evaluation stand (`recheck`), each in a folder of its own. */
 export const RECHECKS_DIR = "rechecks";
+/** The concept report, and the cutouts of the findings in it: made from `evaluation.json`, and made again whenever a reader needs it. */
+export const REPORT_DIR = "report";
 /** Points at the session process of the run while it runs: no evidence, and gone when the process stops. */
 export const DAEMON_POINTER = "session-daemon.json";
 
 /**
- * What the seal never covers, besides itself: the signature that refers to it, and the documents
- * that are made after signing (the signed report, the decisions about each defect, the statement
- * and what the organisation filled in for it), and the rechecks of findings after the evaluation (`rechecks/`), which
- * measure the site as it is later and change nothing of what was evaluated. The decisions have a hash of their own. Everything else in the run is evidence and is sealed. That includes the work folder
- * of each session (`werk/<session>/`): a helper script there shows how an agent called the
- * toolbox, and so how its observations came about. Nothing writes there after the agents are done.
+ * What the seal never covers, besides itself. Two kinds of files, and both are made from what the
+ * seal does cover. The first kind is made after the seal and refers to it: the signature, and the
+ * signed report that names the signer. The second kind is a derivative: the concept report and its
+ * cutouts come from `evaluation.json`, the decisions about each defect from the evaluation, the
+ * statement and the answer sheet from the evaluation and the decisions, and the rechecks measure
+ * the site as it is later. Making any of them again changes nothing that was evaluated, so none of
+ * them is sealed: `render`, `statement`, `decide`, `sign` and `recheck` may run on a sealed run.
+ * Everything else in the run is evidence and is sealed. That includes the work folder of each
+ * session (`werk/<session>/`): a helper script there shows how an agent called the toolbox, and so
+ * how its observations came about. Nothing writes there after the agents are done.
  */
-export const OUTSIDE_SEAL = { files: ["verklaring-invoer.json"], dirs: [SIGNED_DIR, DECISIONS_DIR, "verklaring", RECHECKS_DIR] };
+export const OUTSIDE_SEAL = { files: ["verklaring-invoer.json"], dirs: [SIGNED_DIR, DECISIONS_DIR, "verklaring", RECHECKS_DIR, REPORT_DIR] };
 export const outsideSeal = (name: string): boolean => OUTSIDE_SEAL.files.includes(name) || OUTSIDE_SEAL.dirs.some((dir) => name.startsWith(`${dir}/`));
 
 /**
@@ -64,10 +70,12 @@ export function underSeal(path: string): { run: string; name: string } | null {
 
 /**
  * Why a write under the seal is refused, and the two ways on: a recheck measures in a folder of
- * its own, and measuring in the run itself again starts with opening the seal on purpose.
+ * its own, and measuring in the run itself again starts with opening the seal on purpose. What is
+ * derived from the sealed evidence (the report, the statement, the decisions) stands outside the
+ * seal and needs none of this.
  */
 export const sealedRunNl = (run: string, name: string): string =>
-  `geweigerd: deze run is verzegeld, en ${name} valt onder het zegel. Wat hier schrijft, maakt het zegel ongeldig (verify meldt een afwijking). Een nameting heeft de run niet nodig: recheck maakt een eigen map (rechecks/<id>/<moment>/) met een eigen sessieproces, buiten het zegel, en de agent start zijn sessie daar, met --run <die map>. Wil je in de run zelf opnieuw meten, zoals een nieuwe afmaakronde met tasks --again, open het zegel dan eerst met: seal --run ${run} --open. Dan vervalt het zegel, en een handtekening ook. Verzegel daarna opnieuw met seal, en laat opnieuw lezen en tekenen`;
+  `geweigerd: deze run is verzegeld, en ${name} valt onder het zegel. Wat hier schrijft, maakt het zegel ongeldig (verify meldt een afwijking). Een nameting heeft de run niet nodig: recheck maakt een eigen map (rechecks/<id>/<moment>/) met een eigen sessieproces, buiten het zegel, en de agent start zijn sessie daar, met --run <die map>. Wil je in de run zelf opnieuw meten, zoals evaluate, documents of een nieuwe afmaakronde met tasks --again, open het zegel dan eerst met: seal --run ${run} --open. Dan vervalt het zegel, en een handtekening ook. Verzegel daarna opnieuw met seal, en laat opnieuw lezen en tekenen`;
 
 /** Throw when a write to this path would land under the seal of a sealed run. */
 export function refuseUnderSeal(path: string): void {

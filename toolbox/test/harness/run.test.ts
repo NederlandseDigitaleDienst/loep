@@ -359,7 +359,7 @@ while [ $# -gt 0 ]; do case "$1" in --add-dir) run="$2"; shift ;; esac; shift; d
 if [ -f hervat ]; then
   n=0; [ -f beurten ] && n=$(cat beurten); n=$((n + 1)); echo $n > beurten
   if [ "$n" = "1" ]; then echo nieuw > "$run/evaluation-nieuw.txt"; fi
-  if [ "$n" = "2" ]; then ${SEAL}; fi
+  if [ "$n" = "2" ]; then ${SEAL} --again "de mens legde een antwoord vast"; fi
 fi
 echo '{"type":"result","result":"klaar"}'`);
   const first = await runSite({ site: site() });

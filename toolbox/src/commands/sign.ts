@@ -53,7 +53,7 @@ export async function sign(options: SignOptions): Promise<Signature> {
   }
   // A report to improve is not signed: it backs no statement (#318). The purpose can change at the end, without a new run.
   if ((evaluation.purpose ?? DEFAULT_PURPOSE) !== "verantwoorden") {
-    throw new Error(`dit onderzoek is voor ${evaluation.purpose ?? DEFAULT_PURPOSE}; een getekend rapport onderbouwt een toegankelijkheidsverklaring. Wil de organisatie het daarvoor gebruiken, kies dan het doel verantwoorden (purpose --run ${options.run} verantwoorden), draai evaluate, render en seal opnieuw, lees het rapport, en teken dan`);
+    throw new Error(`dit onderzoek is voor ${evaluation.purpose ?? DEFAULT_PURPOSE}; een getekend rapport onderbouwt een toegankelijkheidsverklaring. Wil de organisatie het daarvoor gebruiken, kies dan het doel verantwoorden (purpose --run ${options.run} verantwoorden), draai evaluate, render en seal opnieuw (was de run al verzegeld, dan seal --again met een aantekening over het doel), lees het rapport, en teken dan`);
   }
   const check = await checkSeal(options.run);
   if (check === null) throw new Error("het onderzoek is niet verzegeld: draai eerst seal, zodat vastligt waarvoor wordt getekend");

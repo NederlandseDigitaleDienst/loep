@@ -208,7 +208,11 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          end of a run, then run evaluate, render and seal again. Without a value: say it
   mail wait|links|register|cleanup|status --run <run>   The fixed flow around a mailbox; loep audit mail --help
   secrets --run <run>                    What a run knows about its secrets, per source, and what happened around them: never a value
-  seal --run <run>                       Record the hash of every file in the run; what is signed afterwards is this seal
+  seal --run <run>                       Record the hash of every file in the run; what is signed afterwards is this seal.
+                                         A run that changed after its seal is refused, so a new seal approves nothing in silence
+  seal --run <run> --again "<wat er is aangeraakt en waarom>"
+                                         Seal a run that changed after its seal, on purpose: what changed, and when, stays in
+                                         evidence-index.json, and verify names it
   seal --run <run> --open                Open the seal on purpose, to measure in the run itself again (tasks --again): the seal
                                          and a signature lapse; seal again afterwards, and read and sign again
   verify --run <run>                     Recompute every hash in the run, also when the run is packed
@@ -557,6 +561,27 @@ async function main(): Promise<void> {
   // `gaps` and `feedback` read the verdicts and the evaluation of finished runs and nothing else of them: they need no permission to write and no login.
   // A recheck only reads the run and writes in a folder of its own; its session runs in that folder, not here.
   const readsOnly = command === "gaps" || command === "feedback" || command === "contribute" || command === "handout" || command === "recheck" || command === "check-recheck";
+  // A sealed run is final. A step that measures in it or records a step in its manifest refuses
+  // before it starts: no browser, no agent, nothing written. What is derived from the sealed
+  // evidence (render, statement, decide, sign, recheck) and what only reads may go on. One list,
+  // so every step refuses the same way and a second regie cannot get past it. `answer` and
+  // `purpose` are not here: a person's answer, and the choice of purpose at the end of a run,
+  // arrive after the seal on purpose. They break it, and the seal that follows says what changed
+  // (`seal --again`), so nothing is approved in silence.
+  const writesRunEvidence = new Set(["watch-session", "login", "sample", "explore", "check-site", "gate", "sweep", "collect", "contrast", "states", "documents", "tasks", "skip", "unskip", "writes", "evaluate", "merge", "weigh", "summarize", "waves"]);
+  const mailWrites = command === "mail" && target !== "status" && target !== "links";
+  const quickTarget = command === "quick" ? (target !== undefined ? values.out : values.run) : undefined;
+  const runToGuard = command === "inventory" ? values.out : command === "quick" ? quickTarget : writesRunEvidence.has(command) || mailWrites ? values.run : undefined;
+  if (runToGuard !== undefined) {
+    const { sealedRunNl, underSeal } = await import("./lib/seal.ts");
+    // Only a run whose seal still covers it is closed. One that already differs is not sealed
+    // anymore (isSealed is false), and the steps that finish it, such as evaluate after an
+    // answer, may go on; the seal they end with names what changed.
+    if (underSeal(join(runToGuard, "manifest.json")) !== null) {
+      const { sealCovers } = await import("./commands/verify.ts");
+      if (await sealCovers(runToGuard)) throw new Error(sealedRunNl(runToGuard, command));
+    }
+  }
   if (command !== "inventory" && !readsOnly && values.run) {
     const permission = writesForRun(values.run);
     if (permission) setRunWrites(writeAccess(values.run, permission, command));
@@ -945,7 +970,7 @@ async function main(): Promise<void> {
       const { NOT_SENT } = await import("./lib/verdict.ts");
       if (result.written === null && result.points.some((point) => point.kindNl === NOT_SENT && point.answered === null)) process.stdout.write(`Een punt [${NOT_SENT}] heeft geen persoon nodig: een nieuw onderzoek met een testomgeving, verklaard bij inventory (--test-environment <origin> --declared-by "<naam>, <functie>"), meet het met een instrument. Die origin mag die van alleen het ingesloten venster zijn. ${LOCAL_TEST_ENVIRONMENT_NL} Legt een persoon het toch vast, dan zegt --did wat er is verstuurd en waar.\n`);
       if (result.written === null) process.stdout.write(`${result.left} van de ${result.points.length} open punten zonder antwoord. Een antwoord vastleggen: --point <nummer> --did "<wat is gedaan of besloten>" --outcome passed|failed|inapplicable --name "<naam>" --role "<functie>". Let op: ${ANSWER_PRIVACY_NL}.\n`);
-      else process.stdout.write(`antwoord vastgelegd in ${result.written}; nog ${result.left} open ${result.left === 1 ? "punt" : "punten"} bij dit criterium. Draai evaluate, render en seal opnieuw: dan telt het antwoord mee. Let op: ${ANSWER_PRIVACY_NL}.\n`);
+      else process.stdout.write(`antwoord vastgelegd in ${result.written}; nog ${result.left} open ${result.left === 1 ? "punt" : "punten"} bij dit criterium. Draai evaluate en render opnieuw, en daarna seal: was de run al verzegeld, dan met --again "<wat er is aangeraakt en waarom>", zodat het zegel zegt wat er na het eerste zegel bij kwam. Let op: ${ANSWER_PRIVACY_NL}.\n`);
       return;
     }
     case "merge": {
@@ -1158,7 +1183,7 @@ async function main(): Promise<void> {
       if (!values.run) throw new Error("purpose needs --run <run>");
       const { parsePurpose, PURPOSE_NL, purposeForRun, recordPurpose } = await import("./lib/purpose.ts");
       if (target !== undefined) await recordPurpose(values.run, parsePurpose(target));
-      process.stdout.write(`doel van het onderzoek: ${PURPOSE_NL[purposeForRun(values.run)]}${target !== undefined ? "\nhet rapport zegt het pas na evaluate, render en seal" : ""}\n`);
+      process.stdout.write(`doel van het onderzoek: ${PURPOSE_NL[purposeForRun(values.run)]}${target !== undefined ? "\nhet rapport zegt het pas na evaluate, render en seal; was de run al verzegeld, dan seal --again met een aantekening over het doel" : ""}\n`);
       return;
     }
     case "seal": {
@@ -1171,8 +1196,9 @@ async function main(): Promise<void> {
         process.stdout.write(`verzegel opnieuw als het meten klaar is: evaluate, render en seal --run ${values.run}${opened.signatureVoided ? ". Laat daarna opnieuw lezen en tekenen" : ""}\n`);
         return;
       }
-      const sealed = await seal(values.run);
+      const sealed = await seal(values.run, { ...(values.again !== undefined ? { again: values.again } : {}) });
       process.stdout.write(`verzegeld: ${sealed.sha256.slice(0, 12)} (${sealed.files} bestanden)\n`);
+      if (sealed.resealed) process.stdout.write(`opnieuw verzegeld na een wijziging: ${sealed.resealed.note}; wat verschilde van zegel ${sealed.resealed.from.slice(0, 12)} staat in evidence-index.json en verify noemt het\n`);
       if (sealed.signatureVoided) process.stdout.write("de handtekening hoorde bij het vorige zegel en is vervallen: lees het rapport en teken opnieuw\n");
       return;
     }

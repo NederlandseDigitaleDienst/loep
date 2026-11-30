@@ -449,7 +449,7 @@ async function settledAfterRegieStop(slug: string, pid: number, since: string): 
 /** What loep needs after a person did something, said to the regie at the next resume. */
 const AFTER_NL: Record<string, string> = {
   login: "De mens logde in met loep audit login; loep bewaarde de sessie in de run.",
-  answer: "De mens legde met answer een antwoord vast. Draai daarna stap 7 opnieuw, in deze volgorde: evaluate, render en seal, zoals de skill bij stap 9 zegt.",
+  answer: "De mens legde met answer een antwoord vast. Draai daarna stap 7 opnieuw, in deze volgorde: evaluate, render en seal. Was de run al verzegeld, dan legt seal --again met een aantekening vast welk antwoord erbij kwam, zoals de skill bij stap 9 zegt.",
   sign: "De mens tekende met sign. Draai render en verify zoals de skill bij stap 10 zegt.",
   decide: "De mens legde met decide besluiten over gebreken vast. Draai render zoals de skill zegt.",
   statement: "De mens maakte met statement de toegankelijkheidsverklaring. Ga verder met de skill.",

@@ -46,8 +46,9 @@ test("a .DS_Store without Finder's header and any ._ file, AppleDouble or not, a
   assert.deepEqual(check.osMetadata, []);
 
   // Sealed with them, they are in the seal; with Finder's .DS_Store next to them, only that one stays out.
+  // The run changed after its seal, so the new seal says so: no change is approved in silence.
   writeFileSync(join(dir, ".DS_Store"), DS_STORE);
-  await seal(dir);
+  await seal(dir, { again: "test: de bestanden die erbij kwamen horen erbij" });
   const sealed = Object.keys((JSON.parse(readFileSync(join(dir, "evidence-index.json"), "utf8")) as { files: Record<string, string> }).files).sort();
   assert.deepEqual(sealed, ["antwoorden/._1.3.2.json", "evaluation.json", "pages/.DS_Store", "pages/start/.DS_Store", "pages/start/._facts.json", "pages/start/facts.json"]);
 });

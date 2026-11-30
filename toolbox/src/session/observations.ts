@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, sha256File, writeJson } from "../lib/canonical.ts";
+import { refuseUnderSeal } from "../lib/seal.ts";
 import type { FrameRecord } from "../browser/frame.ts";
 import type { PassedWrite } from "../lib/writes.ts";
 import type { PassedReplay } from "../lib/recordings.ts";
@@ -151,6 +152,9 @@ export class ObservationLog {
 
   async write(observation: Observation): Promise<string> {
     const path = this.file(observation.nr, ".json");
+    // A run sealed while this command ran takes no observation: checked here as well as at the
+    // start of the command, so nothing is written after the seal appears in the middle of it.
+    refuseUnderSeal(join(this.runDir, path));
     await writeJson(join(this.runDir, path), observation);
     return path;
   }
@@ -179,6 +183,7 @@ export class Images {
   /** Reserve `<nr><suffix>.png`; returns the absolute path to write to. */
   image(suffix = ""): string {
     const relative = `${this.stem}${suffix}.png`;
+    refuseUnderSeal(join(this.runDir, relative));
     this.files.push(relative);
     return join(this.runDir, relative);
   }
@@ -186,6 +191,7 @@ export class Images {
   /** Reserve `<nr><suffix>` for a file that is not a picture, such as the source of a page; returns the absolute path to write to. */
   file(suffix: string): string {
     const relative = `${this.stem}${suffix}`;
+    refuseUnderSeal(join(this.runDir, relative));
     this.files.push(relative);
     return join(this.runDir, relative);
   }
@@ -193,6 +199,7 @@ export class Images {
   /** Reserve a directory `<nr>-<name>` for a series of images; returns its absolute and relative path. */
   dir(name: string): { absolute: string; relative: string } {
     const relative = `${this.stem}-${name}`;
+    refuseUnderSeal(join(this.runDir, relative));
     this.dirs.push(relative);
     return { absolute: join(this.runDir, relative), relative };
   }

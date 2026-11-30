@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { render } from "../src/commands/render.ts";
 import { readEvaluation, sign, signatureIsCurrent, writeEvaluation } from "../src/commands/sign.ts";
 import { statement } from "../src/commands/statement.ts";
-import { checkSeal, seal, SIGNATURE_FILE, verify } from "../src/commands/verify.ts";
+import { checkSeal, openSeal, seal, SIGNATURE_FILE, verify } from "../src/commands/verify.ts";
 import { canonicalJson } from "../src/lib/canonical.ts";
 import type { Signature } from "../src/lib/evaluation.ts";
 import { writeManifest } from "../src/lib/manifest.ts";
@@ -23,6 +23,8 @@ test("a report to improve is not signed, and the purpose can change at the end o
   await writeEvaluation(join(run, "evaluation.json"), exampleEvaluation());
   await seal(run);
   await assert.rejects(sign({ run, ...SIGNER }), /dit onderzoek is voor verbeteren; .*purpose --run .* verantwoorden.*evaluate, render en seal opnieuw/);
+  // The manifest is evidence: changing the purpose after the seal opens the seal first, on purpose.
+  await openSeal(run);
   await recordPurpose(run, "verantwoorden");
   assert.equal(purposeForRun(run), "verantwoorden");
   await writeManifest(run, { command: "evaluate" });
@@ -62,7 +64,8 @@ test("evaluate, render, seal, verify, sign, verify: signing keeps the seal, and 
   assert.equal(sealed.signatureVoided, false);
   assert.equal(await verify(run), true);
   const sealedFiles = Object.keys(JSON.parse(readFileSync(join(run, "evidence-index.json"), "utf8")).files);
-  assert.ok(["evaluation.json", "manifest.json", "pages/start/facts.json", "report/rapport.md"].every((name) => sealedFiles.includes(name)), sealedFiles.join(", "));
+  assert.ok(["evaluation.json", "manifest.json", "pages/start/facts.json"].every((name) => sealedFiles.includes(name)), sealedFiles.join(", "));
+  assert.ok(!sealedFiles.includes("report/rapport.md"), "the concept report is derived from the evaluation and stands outside the seal");
 
   // The signature names the seal and stands outside it: the run verifies as before.
   const before = { evaluation: readFileSync(join(run, "evaluation.json")), manifest: readFileSync(join(run, "manifest.json")) };
@@ -87,14 +90,19 @@ test("evaluate, render, seal, verify, sign, verify: signing keeps the seal, and 
   assert.equal((await seal(run)).signatureVoided, false, "sealing an unchanged run again gives the same seal");
   assert.equal(await verify(run), true);
 
-  // One byte of the evidence, of the evaluation or of the concept report: each is seen.
-  for (const name of ["pages/start/facts.json", "evaluation.json", "report/rapport.md"]) {
+  // One byte of the evidence, of the evaluation or of the manifest: each is seen.
+  for (const name of ["pages/start/facts.json", "evaluation.json", "manifest.json"]) {
     const restore = flip(name);
     // A changed evaluation is also no longer the evaluation the signature names.
     assert.deepEqual(await problems(), [`gewijzigd: ${name}`, ...(name === "evaluation.json" ? [`${SIGNATURE_FILE}: de handtekening hoort bij een andere evaluatie`] : [])]);
     assert.equal(await verify(run), false, name);
     restore();
   }
+  // The concept report is a derivative outside the seal: making it again touches nothing that was sealed.
+  const restoreReport = flip("report/rapport.md");
+  assert.deepEqual(await problems(), []);
+  assert.equal(await verify(run), true, "a rewritten concept report leaves the seal whole");
+  restoreReport();
   writeFileSync(join(run, "pages", "start", "extra.json"), "{}\n");
   assert.deepEqual(await problems(), ["niet in het zegel: pages/start/extra.json"]);
 
@@ -104,11 +112,16 @@ test("evaluate, render, seal, verify, sign, verify: signing keeps the seal, and 
   assert.deepEqual(await problems(), ["niet in het zegel: pages/start/extra.json", `${SIGNATURE_FILE}: de handtekening hoort bij een ander zegel`]);
   writeFileSync(join(run, SIGNATURE_FILE), canonicalJson(written));
 
-  // Signing a run that changed after the seal is refused; a new seal makes the earlier signature void.
+  // Signing a run that changed after the seal is refused; sealing it again needs a note, which stays in the seal.
   await assert.rejects(sign({ run, ...SIGNER }), /na het verzegelen iets veranderd \(niet in het zegel: pages\/start\/extra\.json\)/);
-  const again = await seal(run);
+  await assert.rejects(seal(run), /deze run is na het zegel veranderd: niet in het zegel: pages\/start\/extra\.json/);
+  const again = await seal(run, { again: "test: een bestand kwam erbij na het eerste zegel" });
   assert.notEqual(again.sha256, sealed.sha256);
   assert.equal(again.signatureVoided, true);
+  assert.equal(again.resealed?.note, "test: een bestand kwam erbij na het eerste zegel");
+  assert.deepEqual(again.resealed?.changes, ["niet in het zegel: pages/start/extra.json"]);
+  const history = (JSON.parse(readFileSync(join(run, "evidence-index.json"), "utf8")) as { resealed?: { note: string; changes: string[] }[] }).resealed;
+  assert.deepEqual(history?.map((entry) => entry.note), ["test: een bestand kwam erbij na het eerste zegel"], "what changed stays in the seal");
   assert.ok(!existsSync(join(run, "signed")), "the signature and the report made with it are gone");
   assert.equal((await readEvaluation(join(run, "evaluation.json"))).signature, null);
   assert.equal((await render(run)).markdown, join(run, "report", "rapport.md"), "the report is a concept again");
