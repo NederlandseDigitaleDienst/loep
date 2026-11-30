@@ -1188,7 +1188,7 @@ async function main(): Promise<void> {
       const { checkSeal } = await import("./commands/verify.ts");
       const { packRun, sizeNl, SUMMARY_FILE } = await import("./lib/pack.ts");
       const { readState, regieRuns, siteState } = await import("./harness/state.ts");
-      const { statePath } = await import("./harness/runner.ts");
+      const { statePath } = await import("./harness/paths.ts");
       const run = resolve(values.run);
       // A run is packed only when it is done: sealed, no question left for a person, and no regie that still writes.
       if (existsSync(join(run, "vraag.md"))) throw new Error("deze run wacht nog op een mens (vraag.md); pak alleen een klaar onderzoek in");

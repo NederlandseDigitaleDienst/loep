@@ -8,7 +8,8 @@ import { handout } from "../src/commands/handout.ts";
 import { checkSeal, seal } from "../src/commands/verify.ts";
 import { isPacked, openPack, PACK_ARCHIVE, packRun, readPackRecord, SUMMARY_FILE, unpackRun } from "../src/lib/pack.ts";
 import type { Site } from "../src/harness/backlog.ts";
-import { runSite, statePath } from "../src/harness/runner.ts";
+import { statePath } from "../src/harness/paths.ts";
+import { runSite } from "../src/harness/runner.ts";
 import { updateSite } from "../src/harness/state.ts";
 
 const cli = join(import.meta.dirname, "..", "src", "cli.ts");
