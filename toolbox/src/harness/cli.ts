@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { HANDED_OVER_COMMANDS } from "../lib/commands.ts";
-import { sizeNl } from "../lib/pack.ts";
+import { readPackRecord, sizeNl } from "../lib/pack.ts";
 import { addSite, readBacklog, type Site } from "./backlog.ts";
 import { doctor, doctorTextNl, routesCheck } from "./doctor.ts";
 import { FIXTURES, metingHome, prepareBacklog, silent } from "./meting.ts";
@@ -124,7 +124,10 @@ function statusTextNl(site: Site, site_: SiteState, words: string[] = []): strin
   field("eigenaar", site.organisation);
   field("doel", site.purpose === "verantwoorden" ? "verantwoorden hoe de site ervoor staat" : "de site beter maken");
   field("run", site_.run);
-  if (site_.packedAt !== null) field("ingepakt", `${momentNl(site_.packedAt)}${site_.packedBytes === null ? "" : `, ${sizeNl(site_.packedBytes)}`}; uitpakken: loep audit uitpak --run ${site_.run ?? "<run>"}`);
+  // Whether a run is packed is read from the run itself, never from the state: a run that a step
+  // unpacked to work on is no longer packed, and the state would still say it is.
+  const pack = site_.run === null ? null : readPackRecord(site_.run);
+  if (pack !== null) field("ingepakt", `${momentNl(pack.packedAt)}, ${sizeNl(pack.archiveBytes)}; uitpakken: loep audit uitpak --run ${site_.run}`);
   field("stap", site_.step);
   field("sinds", site_.startedAt === null ? null : `${momentNl(site_.startedAt)} (${agoNl(site_.startedAt)})`);
   field("versie", site_.version === null ? null : versionNl(site_.version));

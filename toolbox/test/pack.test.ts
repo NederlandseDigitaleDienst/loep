@@ -162,6 +162,23 @@ test("an archive that broke on the disk is refused, and the run stays packed", a
   }
 });
 
+test("a temporary archive of a pack that died is removed, and the one of a running pack is left alone", async () => {
+  const run = makeRun();
+  try {
+    await seal(run);
+    // 999999 is above the highest pid of the machine, so this one belongs to a process that is gone.
+    const dead = join(run, `${PACK_ARCHIVE}.999999-abcdef12.tmp`);
+    const live = join(run, `${PACK_ARCHIVE}.${String(process.pid)}-abcdef12.tmp`);
+    writeFileSync(dead, "half");
+    writeFileSync(live, "half");
+    await packRun(run);
+    assert.equal(existsSync(dead), false, "wat een gestorven pak achterliet gaat weg");
+    assert.ok(existsSync(live), "een pak die nog loopt houdt zijn eigen tijdelijke bestand");
+  } finally {
+    rmSync(run, { recursive: true, force: true });
+  }
+});
+
 test("a step that is not one of the front steps unpacks a packed run before it starts", async () => {
   const run = makeRun();
   try {

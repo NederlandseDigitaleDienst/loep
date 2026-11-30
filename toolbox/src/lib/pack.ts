@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -152,6 +152,48 @@ function sha256OfFile(path: string): string {
   return hash.digest("hex");
 }
 
+/** Write the whole buffer: a single write may be short on a full disk or a signal, and the entries after it would point at the wrong bytes. */
+function writeAll(fd: number, buffer: Buffer, position: number | null = null): void {
+  let done = 0;
+  while (done < buffer.length) {
+    done += writeSync(fd, buffer, done, buffer.length - done, position === null ? null : position + done);
+  }
+}
+
+/** Read the whole buffer: a single read may be short on a network share. Returns how many bytes were read. */
+function readAll(fd: number, buffer: Buffer, position: number): number {
+  let done = 0;
+  while (done < buffer.length) {
+    const read = readSync(fd, buffer, done, buffer.length - done, position + done);
+    if (read <= 0) break;
+    done += read;
+  }
+  return done;
+}
+
+/**
+ * The temporary name of an archive: unique per process, so two packs of the same run cannot rename
+ * each other's half archive into place. It still ends in `.tmp`, which the seal leaves out.
+ */
+function temporaryArchive(archivePath: string): string {
+  return `${archivePath}.${String(process.pid)}-${randomUUID().slice(0, 8)}.tmp`;
+}
+
+/** Remove temporary archives that a process which no longer runs left behind, and only those. */
+function removeStaleTemporaries(runDir: string): void {
+  const prefix = `${PACK_ARCHIVE}.`;
+  for (const name of readdirSync(runDir)) {
+    if (!name.startsWith(prefix) || !name.endsWith(".tmp")) continue;
+    const pid = Number(name.slice(prefix.length).split("-")[0]);
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") rmSync(join(runDir, name), { force: true });
+    }
+  }
+}
+
 /**
  * Pack a sealed run: one archive with every sealed file that a later reader does not need, then
  * remove those files. The caller checks the seal first; this function refuses a run that is not
@@ -167,8 +209,8 @@ export async function packRun(run: string, now: Date = new Date()): Promise<Pack
   const names = Object.keys(files).sort().filter((name) => !staysReadable(name));
   if (names.length === 0) throw new Error("deze run heeft geen bestanden om in te pakken");
   const archivePath = join(runDir, PACK_ARCHIVE);
-  const temporary = `${archivePath}.tmp`;
-  rmSync(temporary, { force: true });
+  removeStaleTemporaries(runDir);
+  const temporary = temporaryArchive(archivePath);
   const entries: Record<string, PackEntry> = {};
   const blobs = new Map<string, PackEntry>();
   let offset = HEADER_BYTES;
@@ -176,7 +218,7 @@ export async function packRun(run: string, now: Date = new Date()): Promise<Pack
   try {
     const fd = openSync(temporary, "wx", 0o600);
     try {
-      writeSync(fd, Buffer.alloc(HEADER_BYTES));
+      writeAll(fd, Buffer.alloc(HEADER_BYTES));
       for (const name of names) {
         const hash = files[name]!;
         // What the file takes now, also when another file already took its bytes: the report of the pack says what it saved.
@@ -192,23 +234,33 @@ export async function packRun(run: string, now: Date = new Date()): Promise<Pack
         const compressed = gzip.length < data.length;
         const stored = compressed ? gzip : data;
         const entry: PackEntry = [hash, offset, stored.length, data.length, compressed ? 1 : 0];
-        writeSync(fd, stored);
+        writeAll(fd, stored);
         offset += stored.length;
         blobs.set(hash, entry);
         entries[name] = entry;
       }
       const index = gzipSync(Buffer.from(JSON.stringify({ version: INDEX_VERSION, files: entries } satisfies PackIndex)), { level: 6 });
       const indexOffset = offset;
-      writeSync(fd, index);
+      writeAll(fd, index);
       const header = Buffer.alloc(HEADER_BYTES);
       header.write(MAGIC, 0, "binary");
       header.writeBigUInt64LE(BigInt(indexOffset), 8);
       header.writeBigUInt64LE(BigInt(index.length), 16);
-      writeSync(fd, header, 0, HEADER_BYTES, 0);
+      writeAll(fd, header, 0);
     } finally {
       closeSync(fd);
     }
     renameSync(temporary, archivePath);
+    // The originals go only after the archive has read itself back: from then on it is the only
+    // copy, and a short write or a slip in the index would otherwise be found too late.
+    const reader = openPack(runDir);
+    if (reader === null) throw new Error(`${PACK_ARCHIVE} staat er niet na het schrijven`);
+    try {
+      if (reader.names().join("\n") !== names.join("\n")) throw new Error(`${PACK_ARCHIVE} noemt niet dezelfde bestanden als het zegel`);
+      for (const name of names) reader.read(name);
+    } finally {
+      reader.close();
+    }
   } catch (error) {
     // A disk that fills up halfway leaves a half archive: it is no run, and its room is needed for a second try.
     rmSync(temporary, { force: true });
@@ -278,11 +330,11 @@ export function openPack(run: string): PackReader | null {
   const fd = openSync(archivePath, "r");
   try {
     const header = Buffer.alloc(HEADER_BYTES);
-    if (readSync(fd, header, 0, HEADER_BYTES, 0) !== HEADER_BYTES || header.toString("binary", 0, 8) !== MAGIC) throw new Error(`${PACK_ARCHIVE} is geen archief van loep`);
+    if (readAll(fd, header, 0) !== HEADER_BYTES || header.toString("binary", 0, 8) !== MAGIC) throw new Error(`${PACK_ARCHIVE} is geen archief van loep`);
     const indexOffset = Number(header.readBigUInt64LE(8));
     const indexLength = Number(header.readBigUInt64LE(16));
     const packed = Buffer.alloc(indexLength);
-    if (readSync(fd, packed, 0, indexLength, indexOffset) !== indexLength) throw new Error(`${PACK_ARCHIVE}: de index staat er niet helemaal`);
+    if (readAll(fd, packed, indexOffset) !== indexLength) throw new Error(`${PACK_ARCHIVE}: de index staat er niet helemaal`);
     const index = JSON.parse(gunzipSync(packed).toString("utf8")) as PackIndex;
     if (index.version !== INDEX_VERSION) throw new Error(`${PACK_ARCHIVE}: versie ${String(index.version)} wordt niet gelezen`);
     return {
@@ -293,7 +345,7 @@ export function openPack(run: string): PackReader | null {
         if (entry === undefined) throw new Error(`${name} staat niet in ${PACK_ARCHIVE}`);
         const [, offset, stored, raw, compressed] = entry;
         const buffer = Buffer.alloc(stored);
-        if (readSync(fd, buffer, 0, stored, offset) !== stored) throw new Error(`${name} staat niet helemaal in ${PACK_ARCHIVE}`);
+        if (readAll(fd, buffer, offset) !== stored) throw new Error(`${name} staat niet helemaal in ${PACK_ARCHIVE}`);
         const data = compressed === 1 ? gunzipSync(buffer) : buffer;
         if (data.length !== raw || sha256(data) !== entry[0]) throw new Error(`${name} in ${PACK_ARCHIVE} klopt niet meer met zijn hash`);
         return data;

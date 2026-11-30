@@ -1185,7 +1185,7 @@ async function main(): Promise<void> {
       if (!values.run) throw new Error("pak vraagt --run <run>, of een site: loep audit pak <site>");
       const { checkSeal } = await import("./commands/verify.ts");
       const { packRun, sizeNl, SUMMARY_FILE } = await import("./lib/pack.ts");
-      const { readState, regieRuns, updateSite } = await import("./harness/state.ts");
+      const { readState, regieRuns } = await import("./harness/state.ts");
       const { statePath } = await import("./harness/runner.ts");
       const run = resolve(values.run);
       // A run is packed only when it is done: sealed, no question left for a person, and no regie that still writes.
@@ -1197,7 +1197,6 @@ async function main(): Promise<void> {
       if (check === null) throw new Error(`deze run is niet verzegeld; alleen een klaar onderzoek wordt ingepakt. Verzegel eerst met: loep audit seal --run ${run}`);
       if (check.problems.length > 0) throw new Error(`het zegel klopt niet, dus een archief zou ook niet kloppen: ${check.problems.slice(0, 3).join("; ")}${check.problems.length > 3 ? `; en nog ${check.problems.length - 3}` : ""}`);
       const record = await packRun(run);
-      if (site !== null) updateSite(statePath(), site.slug, { packedAt: record.packedAt, packedBytes: record.archiveBytes });
       process.stdout.write(`ingepakt: ${record.files} bestanden in ${record.archive}, ${sizeNl(record.archiveBytes)} voor ${sizeNl(record.rawBytes)} aan bewijs${record.files > record.blobs ? `; ${record.files - record.blobs} stonden er al in onder een andere naam` : ""}\n`);
       process.stdout.write(`de beoordeling, de oordelen per criterium, de metingen eronder en het rapport blijven leesbaar, met ${SUMMARY_FILE} ernaast; de rest komt terug met: loep audit uitpak --run ${run}\n`);
       return;
@@ -1205,12 +1204,8 @@ async function main(): Promise<void> {
     case "uitpak": {
       if (!values.run) throw new Error("uitpak vraagt --run <run>, of een site: loep audit uitpak <site>");
       const { unpackRun, sizeNl } = await import("./lib/pack.ts");
-      const { readState, updateSite } = await import("./harness/state.ts");
-      const { statePath } = await import("./harness/runner.ts");
       const run = resolve(values.run);
       const restored = unpackRun(run);
-      const site = Object.values(readState(statePath()).sites).find((entry) => entry.run !== null && resolve(entry.run) === run) ?? null;
-      if (site !== null) updateSite(statePath(), site.slug, { packedAt: null, packedBytes: null });
       process.stdout.write(`uitgepakt: ${restored.files} bestanden, ${sizeNl(restored.bytes)}; het archief is weg\n`);
       return;
     }
