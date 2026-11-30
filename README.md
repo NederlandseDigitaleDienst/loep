@@ -90,7 +90,7 @@ De vijfde skill, `nldd-a11y`, wijst bij een algemene vraag ("hoe laat ik zien da
 
 De stappen 1, 2, 4, 5 en 6 gebruiken geen taalmodel. Waar een agent werkt, handelt en meet die alleen via de instrumenten van de toolbox, met vaste opdrachten onder versiebeheer uit [templates/](templates/) en [procedures/](procedures/README.md). Elke uitspraak wijst naar een vastgelegde waarneming.
 
-Een klaar en verzegeld onderzoek kan in één archief worden bewaard met `audit pak`: het rapport, de evaluatie en de oordelen per criterium blijven leesbaar, met de metingen waar die op rusten, en een kleine samenvatting per onderzoek blijft ernaast staan. De schermafbeeldingen, de paginakopieën en de ruwe waarnemingen gaan erin en komen met `audit uitpak` terug. Een stap die het bewijs nodig heeft pakt het eerst zelf uit.
+Een klaar en verzegeld onderzoek kan in één archief worden bewaard met `audit pack`: het rapport, de evaluatie en de oordelen per criterium blijven leesbaar, met de metingen waar die op rusten, en een kleine samenvatting per onderzoek blijft ernaast staan. De schermafbeeldingen, de paginakopieën en de ruwe waarnemingen gaan erin en komen met `audit unpack` terug. Een stap die het bewijs nodig heeft pakt het eerst zelf uit.
 
 Een tweede keer `audit collect`, `audit contrast` of `audit states` meet alleen wat veranderd is; `--fresh` meet alles opnieuw. Een oordeel waarvan het bewijs, de procedure, de opdracht of een aangehaalde waarneming is veranderd, komt vanzelf terug in `audit pending`; alleen dat wordt opnieuw gedaan.
 

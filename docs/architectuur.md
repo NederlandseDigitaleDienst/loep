@@ -307,8 +307,8 @@ Alles van één onderzoek staat in één map. Elk JSON-bestand wordt geschreven 
 ```
 <run>/
   manifest.json            commit van de toolbox, lockfile-hash, versies, elke stap met begin, einde en duur, toestemming om te versturen met het budget daarvoor, rol en pagina's van een inlog
-  gepakt.loep              alleen na audit pak: elk verzegeld bestand van een klaar onderzoek, één keer per unieke inhoud en gzip, met een index en een offset per bestand; buiten het zegel
-  gepakt.json              alleen na audit pak: welk archief bij welk zegel hoort, hoeveel bestanden erin staan en hoe groot het werd
+  gepakt.loep              alleen na audit pack: elk verzegeld bestand van een klaar onderzoek, één keer per unieke inhoud en gzip, met een index en een offset per bestand; buiten het zegel
+  gepakt.json              alleen na audit pack: welk archief bij welk zegel hoort, hoeveel bestanden erin staan en hoe groot het werd
   samenvatting.json        na audit seal: de site, de datum, de versie van loep en het oordeel per criterium, zonder uitpakken te lezen; buiten het zegel
   session-daemon.json      waar het sessieproces luistert (het pad van de socket)
   login-session.json       alleen na login, buiten het zegel: de sessie van een testaccount, leesbaar voor één gebruiker

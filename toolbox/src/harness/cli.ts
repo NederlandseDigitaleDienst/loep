@@ -135,7 +135,7 @@ function statusTextNl(site: Site, site_: SiteState, words: string[] = []): strin
   // Whether a run is packed is read from the run itself, never from the state: a run that a step
   // unpacked to work on is no longer packed, and the state would still say it is.
   const pack = site_.run === null ? null : readPackRecord(site_.run);
-  if (pack !== null) field("ingepakt", `${momentNl(pack.packedAt)}, ${sizeNl(pack.archiveBytes)}; uitpakken: loep audit uitpak --run ${site_.run}`);
+  if (pack !== null) field("ingepakt", `${momentNl(pack.packedAt)}, ${sizeNl(pack.archiveBytes)}; uitpakken: loep audit unpack --run ${site_.run}`);
   field("stap", site_.step);
   field("sinds", site_.startedAt === null ? null : `${momentNl(site_.startedAt)} (${agoNl(site_.startedAt)})`);
   field("versie", site_.version === null ? null : versionNl(site_.version));

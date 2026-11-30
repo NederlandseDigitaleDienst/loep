@@ -27,7 +27,7 @@ export const PACK_ARCHIVE = "gepakt.loep";
 /** The small summary of a run that stays readable: site, date, version and the outcome per criterion, also after packing. */
 export const SUMMARY_FILE = "samenvatting.json";
 /** The steps that work on what stayed readable in a packed run, or that manage the pack itself. */
-export const PACK_FRONT_COMMANDS = ["handout", "sign", "decide", "statement", "verify", "seal", "pak", "uitpak"] as const;
+export const PACK_FRONT_COMMANDS = ["handout", "sign", "decide", "statement", "verify", "seal", "pack", "unpack"] as const;
 
 const MAGIC = "LOEPPAK1";
 const HEADER_BYTES = 24;
@@ -401,7 +401,7 @@ export function unpackRun(run: string, freeRoom: (path: string) => number | null
   const free = freeRoom(runDir);
   if (free !== null && free < needed) {
     reader.close();
-    throw new Error(`niet genoeg schijfruimte om uit te pakken: ${sizeNl(needed)} nodig, ${sizeNl(free)} vrij. Het archief blijft staan; maak ruimte en probeer opnieuw met: loep audit uitpak --run ${runDir}`);
+    throw new Error(`niet genoeg schijfruimte om uit te pakken: ${sizeNl(needed)} nodig, ${sizeNl(free)} vrij. Het archief blijft staan; maak ruimte en probeer opnieuw met: loep audit unpack --run ${runDir}`);
   }
   let files = 0;
   let bytes = 0;

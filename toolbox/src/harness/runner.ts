@@ -135,7 +135,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   // A packed run holds the same evidence, but in one file: a regie cannot read or add to it. A run
   // that is done is never resumed without unpacking first, and a new run simply goes next to it.
   if (!fresh && isPacked(run)) {
-    throw new Error(`de run van ${site.slug} is ingepakt: ${run}. Pak hem eerst uit met: loep audit uitpak --run ${run}. Een nieuwe run ernaast begint met: loep run --only ${site.slug} --new`);
+    throw new Error(`de run van ${site.slug} is ingepakt: ${run}. Pak hem eerst uit met: loep audit unpack --run ${run}. Een nieuwe run ernaast begint met: loep run --only ${site.slug} --new`);
   }
   mkdirSync(run, { recursive: true });
   archiveQuestion(dir);

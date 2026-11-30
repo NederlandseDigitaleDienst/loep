@@ -217,11 +217,11 @@ const AUDIT_USAGE = `loep audit <stap> [options]
   seal --run <run> --open                Open the seal on purpose, to measure in the run itself again (tasks --again): the seal
                                          and a signature lapse; seal again afterwards, and read and sign again
   verify --run <run>                     Recompute every hash in the run, also when the run is packed
-  pak --run <run>                        Put a finished, sealed run in one file: the screenshots, the copies of pages and
+  pack --run <run>                       Put a finished, sealed run in one file: the screenshots, the copies of pages and
                                          the raw observations go in an archive, the same bytes of two files stored once; the
                                          evaluation, the verdicts, the measurements and the report stay readable, with a
                                          summary beside them. verify names what the archive holds
-  uitpak --run <run>                     Put a packed run back, file for file, and remove the archive. Every step that
+  unpack --run <run>                     Put a packed run back, file for file, and remove the archive. Every step that
                                          reads the evidence unpacks a packed run by itself before it starts
   voiceover start|status|read|stop|setup Optional, outside an evaluation: a real screen reader (VoiceOver in a virtual Mac) as a
                                          second source next to session speak; loep audit voiceover --help
@@ -526,7 +526,7 @@ async function main(): Promise<void> {
     if (isPacked(packed)) {
       values.run = packed;
       if (!(PACK_FRONT_COMMANDS as readonly string[]).includes(command)) {
-        process.stderr.write(`loep: ${packed} is ingepakt; uitgepakt om ${command} erop te laten werken. loep audit pak --run ${packed} pakt hem weer in\n`);
+        process.stderr.write(`loep: ${packed} is ingepakt; uitgepakt om ${command} erop te laten werken. loep audit pack --run ${packed} pakt hem weer in\n`);
         unpackRun(packed);
       }
     }
@@ -1223,8 +1223,8 @@ async function main(): Promise<void> {
       process.exitCode = (await verify(values.run)) ? 0 : 1;
       return;
     }
-    case "pak": {
-      if (!values.run) throw new Error("pak vraagt --run <run>, of een site: loep audit pak <site>");
+    case "pack": {
+      if (!values.run) throw new Error("pack vraagt --run <run>, of een site: loep audit pack <site>");
       const { checkSeal } = await import("./commands/verify.ts");
       const { packRun, sizeNl, SUMMARY_FILE } = await import("./lib/pack.ts");
       const { readState, regieRuns, siteState } = await import("./harness/state.ts");
@@ -1243,11 +1243,11 @@ async function main(): Promise<void> {
       if (check.problems.length > 0) throw new Error(`het zegel klopt niet, dus een archief zou ook niet kloppen: ${check.problems.slice(0, 3).join("; ")}${check.problems.length > 3 ? `; en nog ${check.problems.length - 3}` : ""}`);
       const record = await packRun(run);
       process.stdout.write(`ingepakt: ${record.files} bestanden in ${record.archive}, ${sizeNl(record.archiveBytes)} voor ${sizeNl(record.rawBytes)} aan bewijs${record.files > record.blobs ? `; ${record.files - record.blobs} bestanden hadden dezelfde inhoud en staan er een keer in` : ""}\n`);
-      process.stdout.write(`de beoordeling, de oordelen per criterium, de metingen eronder en het rapport blijven leesbaar, met ${SUMMARY_FILE} ernaast; de rest komt terug met: loep audit uitpak --run ${run}\n`);
+      process.stdout.write(`de beoordeling, de oordelen per criterium, de metingen eronder en het rapport blijven leesbaar, met ${SUMMARY_FILE} ernaast; de rest komt terug met: loep audit unpack --run ${run}\n`);
       return;
     }
-    case "uitpak": {
-      if (!values.run) throw new Error("uitpak vraagt --run <run>, of een site: loep audit uitpak <site>");
+    case "unpack": {
+      if (!values.run) throw new Error("unpack vraagt --run <run>, of een site: loep audit unpack <site>");
       const { unpackRun, sizeNl } = await import("./lib/pack.ts");
       const run = resolve(values.run);
       const restored = unpackRun(run);

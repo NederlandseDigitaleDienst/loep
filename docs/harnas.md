@@ -165,7 +165,7 @@ Naast deze meting met agents is er de regressietoets zonder taalmodel die de pij
 
 `LOEP_HOME` verzet de backlog, de stand en de vragen naar een eigen map. Een meting heeft er altijd een van zichzelf, zodat de testwebsites buiten de backlog van echte eigenaren blijven.
 
-Een klaar onderzoek kan met `loep audit pak <site>` of `loep audit pak --run <run>` in één archief worden bewaard; `loep status` laat zien dat het gebeurde, met de datum en de grootte. Een stap die het bewijs nodig heeft pakt het onderzoek eerst zelf uit en zegt dat, en `loep audit uitpak` doet dat met de hand. Wat leesbaar blijft en wat in het archief gaat, staat in [docs/methode.md](methode.md).
+Een klaar onderzoek kan met `loep audit pack <site>` of `loep audit pack --run <run>` in één archief worden bewaard; `loep status` laat zien dat het gebeurde, met de datum en de grootte. Een stap die het bewijs nodig heeft pakt het onderzoek eerst zelf uit en zegt dat, en `loep audit unpack` doet dat met de hand. Wat leesbaar blijft en wat in het archief gaat, staat in [docs/methode.md](methode.md).
 
 ## Wat het harnas niet doet
 

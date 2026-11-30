@@ -1,0 +1,1 @@
+`audit pak` en `audit uitpak` heten nu `audit pack` en `audit unpack`, zoals de andere stappen van `audit` een Engels werkwoord hebben. Wat ze doen blijft hetzelfde; een script of procedure die nog `pak` gebruikt, moet mee.

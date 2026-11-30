@@ -49,8 +49,8 @@ export const AUDIT_COMMANDS = [
   "secrets",
   "seal",
   "verify",
-  "pak",
-  "uitpak",
+  "pack",
+  "unpack",
   "voiceover",
   "writes",
 ] as const;

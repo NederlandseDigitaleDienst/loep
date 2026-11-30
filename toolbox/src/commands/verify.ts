@@ -162,7 +162,7 @@ export const resealRefusalNl = (run: string, changes: readonly string[]): string
  * so nobody can approve a change in silence.
  */
 export async function seal(runDir: string, options: SealOptions = {}): Promise<Sealed> {
-  if (isPacked(runDir)) throw new Error(`deze run is ingepakt; pak hem eerst uit met: loep audit uitpak --run ${runDir}. Daarna kan het zegel opnieuw`);
+  if (isPacked(runDir)) throw new Error(`deze run is ingepakt; pak hem eerst uit met: loep audit unpack --run ${runDir}. Daarna kan het zegel opnieuw`);
   registerSessionSecrets(runDir);
   const leak = leakRefusalNl(scanRun(runDir));
   if (leak) throw new Error(leak);
@@ -215,7 +215,7 @@ export interface Opened {
  * Afterwards the run has to be sealed again, and read and signed again.
  */
 export async function openSeal(runDir: string): Promise<Opened> {
-  if (isPacked(runDir)) throw new Error(`deze run is ingepakt; pak hem eerst uit met: loep audit uitpak --run ${runDir}. Daarna kan het zegel open en opnieuw`);
+  if (isPacked(runDir)) throw new Error(`deze run is ingepakt; pak hem eerst uit met: loep audit unpack --run ${runDir}. Daarna kan het zegel open en opnieuw`);
   const hash = await sealHash(runDir);
   if (hash === null) throw new Error("deze run is niet verzegeld: er is geen zegel om te openen");
   const signatureVoided = await voidSignature(runDir, null);

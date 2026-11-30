@@ -101,7 +101,7 @@ test("a packed run keeps the report and the evaluation, stores a file that appea
 test("packing refuses a run without a seal, and the toolbox refuses to open a seal of a packed run", async () => {
   const run = makeRun();
   try {
-    const refused = spawnSync("node", [cli, "pak", "--run", run], { encoding: "utf8" });
+    const refused = spawnSync("node", [cli, "pack", "--run", run], { encoding: "utf8" });
     assert.notEqual(refused.status, 0);
     assert.match(refused.stderr, /niet verzegeld/);
     assert.equal(existsSync(join(run, "gepakt.loep")), false);
@@ -113,7 +113,7 @@ test("packing refuses a run without a seal, and the toolbox refuses to open a se
     assert.equal(sealed.status, 0, sealed.stderr);
     assert.match(sealed.stdout, /ingepakt/);
 
-    const again = spawnSync("node", [cli, "pak", "--run", run], { encoding: "utf8" });
+    const again = spawnSync("node", [cli, "pack", "--run", run], { encoding: "utf8" });
     assert.notEqual(again.status, 0);
     assert.match(again.stderr, /al ingepakt/);
 
@@ -156,7 +156,7 @@ test("an archive that broke on the disk is refused, and the run stays packed", a
     // A disk that filled up or broke halfway leaves an archive that ends before its index.
     const whole = readFileSync(archivePath);
     writeFileSync(archivePath, whole.subarray(0, Math.floor(whole.length / 2)));
-    const result = spawnSync("node", [cli, "uitpak", "--run", run], { encoding: "utf8" });
+    const result = spawnSync("node", [cli, "unpack", "--run", run], { encoding: "utf8" });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /gepakt\.loep/);
     assert.equal(isPacked(run), true, "het archief is de enige kopie van wat erin zat; de run blijft ingepakt");
