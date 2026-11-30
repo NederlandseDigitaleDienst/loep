@@ -43,7 +43,7 @@ import {
  */
 
 /** The version of the design system this rendering is written against; package.json pins the same. */
-export const DESIGN_SYSTEM_VERSION = "0.26.2";
+export const DESIGN_SYSTEM_VERSION = "0.28.0";
 
 const require = createRequire(import.meta.url);
 
