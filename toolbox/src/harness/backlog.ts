@@ -79,7 +79,7 @@ export function slugFor(url: string): string {
 }
 
 /** Folders under the home of loep that are no site: a site with that slug would put its runs among them. */
-const RESERVED_SLUGS = ["rapporten", "meting", "secrets"];
+const RESERVED_SLUGS = ["rapporten", "meting", "secrets", "locks", "breedte.json"];
 
 /** What is wrong with a slug as the name of a folder, or null. */
 export function slugProblemNl(slug: string): string | null {

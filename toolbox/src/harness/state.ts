@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 import { writeAtomic } from "./atomic.ts";
@@ -128,9 +128,15 @@ export function withStateLock<T>(path: string, body: () => T): T {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       try {
-        if (Date.now() - statSync(lock).mtimeMs > STATE_LOCK_STALE_MS) unlinkSync(lock);
+        if (Date.now() - statSync(lock).mtimeMs > STATE_LOCK_STALE_MS) {
+          // Move the stale file to a name of our own before removing it: two waiters that both saw it stale
+          // would otherwise both unlink the same path, and the second would remove the fresh lock of the first.
+          const moved = `${lock}.${process.pid}-${randomUUID()}.stale`;
+          renameSync(lock, moved);
+          unlinkSync(moved);
+        }
       } catch {
-        // The lock went away between the failed open and the check; the next attempt takes it.
+        // Another waiter moved the stale lock first, or it went away; the next attempt takes the lock.
       }
       if (Date.now() > deadline) throw new Error(`de staat is vergrendeld (${lock}); een ander loep schrijft er nu in`);
       pauseSync(50);

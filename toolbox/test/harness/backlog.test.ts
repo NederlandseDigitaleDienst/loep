@@ -51,6 +51,9 @@ test("commentaar en volgorde in een met de hand bewerkt bestand blijven staan", 
 test("een slug die geen mapnaam is, of een map van loep zelf, wordt geweigerd", () => {
   const path = backlogFile();
   assert.throws(() => addSite(path, { url: "https://www.voorbeeld.nl/", slug: "rapporten", organisation: "A" }), /map van loep zelf/);
+  // De stand van loep deelt de map met de sitemappen: een site met deze naam zou het schema of de sloten raken.
+  assert.throws(() => addSite(path, { url: "https://www.voorbeeld.nl/", slug: "breedte.json", organisation: "A" }), /map van loep zelf/);
+  assert.throws(() => addSite(path, { url: "https://www.voorbeeld.nl/", slug: "locks", organisation: "A" }), /map van loep zelf/);
   // Met de hand in het bestand gezet: de run zou anders buiten de home van loep komen.
   writeFileSync(path, "- url: https://www.example.org/\n  slug: ../elders\n  organisation: A\n");
   assert.throws(() => readBacklog(path), /regel 1 van de backlog: de slug "..\/elders"/);

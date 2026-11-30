@@ -49,8 +49,9 @@ export const transcriptPath = (site: { slug: string }): string => join(siteDir(s
 export const lockPath = (slug: string): string => join(stateDir(), "locks", `run-${slug}.lock`);
 
 /**
- * Every lock loep knows: the sites that run now, as far as another loep can see. The locks of an older
- * loep sat in the state directory itself, and a run of that version still counts.
+ * Every lock loep knows: the sites that run now, as far as another loep can see. A per-site lock under
+ * the old name in the state directory itself counts too; the single `run.lock` of versions before the
+ * per-site locks is not read.
  */
 export const lockPaths = (): string[] => {
   const dir = stateDir();

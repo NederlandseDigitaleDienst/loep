@@ -89,6 +89,9 @@ function momentNl(iso: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/** "1 site" or "3 sites", for a line a person reads. */
+const sitesNl = (count: number): string => `${count} ${count === 1 ? "site" : "sites"}`;
+
 /** "3 uur geleden", for a moment in the past; the state and the log are read by a person. */
 function agoNl(iso: string | null): string {
   if (iso === null) return "nooit";
@@ -324,8 +327,8 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
   }
   // The room is what the machine holds, not what the backlog asks: a site that runs already has its lock.
   const { width, reasonNl, problemNl } = machineWidth();
-  if (problemNl !== null) process.stdout.write(`Het breedteschema is niet te gebruiken: ${problemNl}. loep rekent met ${width} sites.\n`);
-  process.stdout.write(`Breedte: ${width} ${width === 1 ? "site" : "sites"} (${reasonNl}).\n`);
+  if (problemNl !== null) process.stdout.write(`Het breedteschema is niet te gebruiken: ${problemNl}. loep rekent met ${sitesNl(width)}.\n`);
+  process.stdout.write(`Breedte: ${sitesNl(width)} (${reasonNl}).\n`);
   const running = runningSites();
   const room = width - running.length;
   if (room < 1) {
@@ -362,10 +365,10 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
         }
       } catch (error) {
         if (error instanceof SiteBusyError) {
-          // This site did not start, so its slot goes to the next one in the row.
+          // This site did not start, so its slot goes to the next one in the row. A site that another loep
+          // already runs is no failure of this run: only the message says it was skipped.
           started -= 1;
           process.stderr.write(`loep: ${error.message}\n`);
-          process.exitCode = 1;
           continue;
         }
         process.stderr.write(`loep: ${(error as Error).message}\n`);
@@ -380,12 +383,11 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
 async function resumeSite(site: Site, what: string | undefined): Promise<void> {
   // A resume starts a regie too, so it counts against the same width as a run (#760).
   const machine = machineWidth();
+  if (machine.problemNl !== null) process.stdout.write(`Het breedteschema is niet te gebruiken: ${machine.problemNl}. loep rekent met ${sitesNl(machine.width)}.\n`);
   const others = runningSites().filter(({ slug }) => slug !== site.slug);
   if (others.length >= machine.width) {
     const names = others.map(({ slug, lock }) => `${slug} (proces ${lock.pid} op ${lock.host}, sinds ${momentNl(lock.since)})`).join(", ");
-    throw new Error(
-      `er lopen al ${others.length === 1 ? "een site" : `${others.length} sites`} naast elkaar: ${names}. De machine houdt het bij ${machine.width}; meer kan met LOEP_MAX_SITES, als de machine het houdt`,
-    );
+    throw new Error(`er lopen al ${others.length === 1 ? "een site" : `${others.length} sites`} naast elkaar: ${names}. De machine staat er ${machine.width} toe (${machine.reasonNl})`);
   }
   await withSiteLock(site.slug, async () => {
     const known = siteState(readState(statePath()), site.slug);
@@ -650,6 +652,8 @@ async function main(argv: string[]): Promise<void> {
       const slugs = values.only !== undefined ? [values.only] : FIXTURES.slice(0, wanted).map((fixture) => fixture.slug);
       for (const slug of slugs) {
         await runBacklog({ only: slug, sites: "1", newRun: values.new === true });
+        // A paused run means loep was stopped: the next testwebsite would cost hours and tokens for nothing.
+        if (process.exitCode === 130) break;
       }
       return;
     }

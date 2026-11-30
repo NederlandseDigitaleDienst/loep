@@ -31,8 +31,9 @@ export interface WidthSchedule {
   vensters: WidthWindow[];
 }
 
-/** A time of the day in minutes, or null when the text is no time. */
-const minutes = (text: string): number | null => {
+/** A time of the day in minutes, or null when the value is no time. JSON can put anything here. */
+const minutes = (text: unknown): number | null => {
+  if (typeof text !== "string") return null;
   const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(text.trim());
   return match ? Number(match[1]) * 60 + Number(match[2]) : null;
 };
@@ -82,6 +83,7 @@ export function scheduleProblemNl(schedule: WidthSchedule): string | null {
   if (schedule.standaard !== null && (!Number.isInteger(schedule.standaard) || schedule.standaard < 1)) return `standaard moet een heel getal van 1 of meer zijn, niet ${String(schedule.standaard)}`;
   for (const [index, window] of schedule.vensters.entries()) {
     const where = `venster ${index + 1}`;
+    if (window === null || typeof window !== "object") return `${where} is geen venster`;
     if (minutes(window.van) === null) return `${where}: van is "${String(window.van)}"; dat moet een tijd als 18:00 zijn`;
     if (minutes(window.tot) === null) return `${where}: tot is "${String(window.tot)}"; dat moet een tijd als 08:00 zijn`;
     if (!Number.isInteger(window.sites) || window.sites < 1) return `${where}: sites moet een heel getal van 1 of meer zijn`;
@@ -117,7 +119,14 @@ export const schedulePath = (): string => join(stateDir(), "breedte.json");
 /** The schedule of this machine, or null when there is none. A file that cannot be used is refused, not guessed around. */
 export function readSchedule(path: string = schedulePath()): { schedule: WidthSchedule | null; problemNl: string | null } {
   if (!existsSync(path)) return { schedule: null, problemNl: null };
-  const parsed = parseSchedule(readFileSync(path, "utf8"));
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    // A directory with the name of the schedule cannot be read as a file; that is a problem to report, not a crash.
+    return { schedule: null, problemNl: `${path}: niet te lezen (${(error as Error).message})` };
+  }
+  const parsed = parseSchedule(text);
   if ("problemNl" in parsed) return { schedule: null, problemNl: `${path}: ${parsed.problemNl}` };
   return { schedule: parsed.schedule, problemNl: null };
 }

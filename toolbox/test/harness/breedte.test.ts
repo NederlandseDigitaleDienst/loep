@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { parseSchedule, scheduleProblemNl, widthAt, windowAt, type WidthSchedule, type WidthWindow } from "../../src/harness/breedte.ts";
+import { parseSchedule, readSchedule, scheduleProblemNl, widthAt, windowAt, type WidthSchedule, type WidthWindow } from "../../src/harness/breedte.ts";
 
 /*
  * The schedule says how many sites loep runs beside each other, per time of day (#757). The tests use
@@ -89,4 +92,28 @@ test("parseSchedule weigert kapotte JSON en een schema zonder vensters", () => {
   assert.ok("schedule" in good);
   assert.equal(good.schedule.standaard, 2);
   assert.equal(good.schedule.vensters.length, 1);
+});
+
+test("een waarde die geen tijd is geeft een melding in plaats van een crash (#759)", () => {
+  // JSON laat alles door: een getal, een null of een venster dat er niet is.
+  for (const venster of [
+    { van: 18, tot: "08:00", dagen: "alle", sites: 2 },
+    { tot: "08:00", dagen: "alle", sites: 2 },
+    { van: "18:00", tot: null, dagen: "alle", sites: 2 },
+  ]) {
+    const parsed = parseSchedule(JSON.stringify({ vensters: [venster] }));
+    assert.ok("problemNl" in parsed, JSON.stringify(venster));
+    assert.match(parsed.problemNl, /venster 1: (van|tot) is/);
+  }
+  const noWindow = parseSchedule(JSON.stringify({ vensters: [null] }));
+  assert.ok("problemNl" in noWindow);
+  assert.match(noWindow.problemNl, /venster 1 is geen venster/);
+});
+
+test("een breedte.json dat een map is geeft een melding in plaats van EISDIR (#759)", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "breedte-map-")), "breedte.json");
+  mkdirSync(path);
+  const { schedule, problemNl } = readSchedule(path);
+  assert.equal(schedule, null);
+  assert.match(problemNl!, /breedte\.json: niet te lezen/);
 });
