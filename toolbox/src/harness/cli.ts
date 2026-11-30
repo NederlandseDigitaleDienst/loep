@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
@@ -50,7 +51,7 @@ const METING_USAGE = `loep dev meting [--sites <n>] [--only <site>] [--new]
 Meet loep op zijn eigen testwebsites, met de regie en de skill, in een backlog apart van die van echte
 eigenaren. Vereist een draaiende testsite: just testsite.
 
-  --sites <n>   Hoeveel sites achter elkaar, tot het aantal testwebsites
+  --sites <n>   Hoeveel testwebsites, één voor één
   --only <site> Alleen deze site
   --new         Begin naast de run die er al staat
 `;
@@ -227,10 +228,16 @@ function afterPerson(slug: string, command: string): void {
 /** The sites that run now, from the locks in the state directory: each site has its own lock (#759). */
 function runningSites(): { slug: string; lock: RunnerLock }[] {
   const found: { slug: string; lock: RunnerLock }[] = [];
+  const seen = new Set<string>();
   for (const path of lockPaths()) {
     const lock = readLock(path);
-    const name = path.slice(path.lastIndexOf("run-") + 4, -".lock".length);
-    if (lock && stillRuns(lock.pid, lock.since)) found.push({ slug: lock.slug ?? name, lock });
+    // The file name carries the slug, and the name of a folder in the path must not decide it.
+    const slug = lock?.slug ?? basename(path).slice("run-".length, -".lock".length);
+    // A site has one slot, also when a lock of the previous version and one of this version both name it.
+    if (lock && !seen.has(slug) && stillRuns(lock.pid, lock.since)) {
+      seen.add(slug);
+      found.push({ slug, lock });
+    }
   }
   return found;
 }
@@ -242,24 +249,37 @@ function runningSites(): { slug: string; lock: RunnerLock }[] {
  * a wider window begins.
  */
 function machineWidth(): { width: number; reasonNl: string; problemNl: string | null } {
-  const given = Number(process.env["LOEP_MAX_SITES"] ?? 3);
-  const ceiling = Number.isInteger(given) && given >= 1 ? given : 3;
+  const raw = process.env["LOEP_MAX_SITES"];
+  const given = raw === undefined ? 3 : Number(raw);
+  const valid = Number.isInteger(given) && given >= 1;
+  // A typo or a zero must not loosen the limit: without a usable number the machine holds one site.
+  const ceiling = valid ? given : 1;
+  const ceilingNl = valid ? null : `LOEP_MAX_SITES is "${String(raw)}", dat is geen heel getal van 1 of meer; de machine staat er 1 toe`;
   const { schedule, problemNl } = readSchedule();
-  if (schedule === null) return { width: ceiling, reasonNl: "de standaard; LOEP_MAX_SITES of het breedteschema zet het anders", problemNl };
+  if (schedule === null) {
+    return { width: ceiling, reasonNl: ceilingNl ?? "de standaard; LOEP_MAX_SITES of het breedteschema zet het anders", problemNl };
+  }
   const window = windowAt(schedule, new Date());
   const asked = window?.sites ?? schedule.standaard ?? ceiling;
   const from = window ? `het breedteschema, van ${window.van} tot ${window.tot}` : "het breedteschema, buiten de vensters";
+  const cap = asked > ceiling ? `: dat vraagt ${asked}, de machine staat er ${ceiling} toe` : "";
   return {
     width: Math.min(asked, ceiling),
-    reasonNl: asked > ceiling ? `${from}: dat vraagt ${asked}, de machine staat er ${ceiling} toe` : from,
+    reasonNl: `${from}${cap}${ceilingNl === null ? "" : `; ${ceilingNl}`}`,
     problemNl,
   };
 }
 
+/** The site is held by another loep: this is no failure of the site, and the pool may take the next one. */
+class SiteBusyError extends Error {}
+
 /** One regie per site: a second loep on another site may run beside this one, within what the machine holds. */
 async function withSiteLock<T>(slug: string, body: () => Promise<T>): Promise<T> {
+  // A loep of the previous version kept its lock in the state directory itself, and that run still holds the site.
+  const legacy = readLock(join(stateDir(), `run-${slug}.lock`));
+  if (legacy && stillRuns(legacy.pid, legacy.since)) throw new SiteBusyError(`${slug} loopt al: proces ${legacy.pid} op ${legacy.host}, sinds ${momentNl(legacy.since)}`);
   const taken = acquireLock(lockPath(slug), slug);
-  if (!taken.ok) throw new Error(`${slug} loopt al: proces ${taken.lock.pid} op ${taken.lock.host}, sinds ${momentNl(taken.lock.since)}`);
+  if (!taken.ok) throw new SiteBusyError(`${slug} loopt al: proces ${taken.lock.pid} op ${taken.lock.host}, sinds ${momentNl(taken.lock.since)}`);
   try {
     return await body();
   } finally {
@@ -314,12 +334,22 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
     process.exitCode = 1;
     return;
   }
-  const queue = runnable.slice(0, Math.min(asked, room));
+  // The machine says how many run beside each other, the row says which. A site that another loep holds
+  // does not use up a slot: its worker takes the next site in the row instead (#760).
+  const concurrency = Math.min(asked, room);
+  if (concurrency < asked) {
+    const why = running.length === 0 ? `de machine houdt het bij ${width} naast elkaar` : `de machine houdt het bij ${width} naast elkaar, en er lopen er al ${running.length}`;
+    process.stdout.write(`Er starten ${concurrency} ${concurrency === 1 ? "site" : "sites"}, niet ${asked}: ${why}.\n`);
+  }
+  const pool = runnable;
+  let started = 0;
   let stopped = false;
   const work = async (): Promise<void> => {
     for (;;) {
-      const entry = queue.shift();
-      if (entry === undefined || stopped) return;
+      if (stopped || started >= concurrency) return;
+      const entry = pool.shift();
+      if (entry === undefined) return;
+      started += 1;
       try {
         const result = await withSiteLock(entry.slug, () => runSite({ site: entry, newRun: options.newRun, onStep: progress }));
         report(entry, result);
@@ -330,16 +360,32 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
           return;
         }
       } catch (error) {
+        if (error instanceof SiteBusyError) {
+          // This site did not start, so its slot goes to the next one in the row.
+          started -= 1;
+          process.stderr.write(`loep: ${error.message}\n`);
+          process.exitCode = 1;
+          continue;
+        }
         process.stderr.write(`loep: ${(error as Error).message}\n`);
         process.exitCode = 1;
       }
     }
   };
-  await Promise.all(Array.from({ length: queue.length }, work));
+  await Promise.all(Array.from({ length: concurrency }, work));
 }
 
 /** Continue a site that stopped, with what the person did since. */
 async function resumeSite(site: Site, what: string | undefined): Promise<void> {
+  // A resume starts a regie too, so it counts against the same width as a run (#760).
+  const machine = machineWidth();
+  const others = runningSites().filter(({ slug }) => slug !== site.slug);
+  if (others.length >= machine.width) {
+    const names = others.map(({ slug, lock }) => `${slug} (proces ${lock.pid} op ${lock.host}, sinds ${momentNl(lock.since)})`).join(", ");
+    throw new Error(
+      `er lopen al ${others.length === 1 ? "een site" : `${others.length} sites`} naast elkaar: ${names}. De machine houdt het bij ${machine.width}; meer kan met LOEP_MAX_SITES, als de machine het houdt`,
+    );
+  }
   await withSiteLock(site.slug, async () => {
     const known = siteState(readState(statePath()), site.slug);
     if (known.run === null) throw new Error(`${site.slug} is nog niet begonnen; start hem met: loep run --only ${site.slug}`);
@@ -596,7 +642,14 @@ async function main(argv: string[]): Promise<void> {
       const prepared = prepareBacklog(backlogPath());
       for (const fixture of prepared.added) process.stdout.write(`${fixture.slug} staat vanaf nu in de backlog van de meting.\n`);
       process.stdout.write(`De meting van ${FIXTURES.map((fixture) => fixture.name).join(" en ")} staat in ${metingHome()}.\n`);
-      await runBacklog({ sites: values.sites ?? String(FIXTURES.length), only: values.only, newRun: values.new === true });
+      const wanted = values.sites === undefined ? FIXTURES.length : Number(values.sites);
+      if (!Number.isInteger(wanted) || wanted < 1) throw new Error("--sites moet een heel getal van 1 of meer zijn");
+      // The meting measures loep itself, so it runs one site at a time: two fixtures beside each other
+      // would change what it measures (#760).
+      const slugs = values.only !== undefined ? [values.only] : FIXTURES.slice(0, wanted).map((fixture) => fixture.slug);
+      for (const slug of slugs) {
+        await runBacklog({ only: slug, sites: "1", newRun: values.new === true });
+      }
       return;
     }
     default:

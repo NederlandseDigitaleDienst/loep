@@ -41,16 +41,31 @@ export interface SiteRunOptions {
 
 export const statePath = (): string => join(stateDir(), "state.json");
 export const transcriptPath = (site: { slug: string }): string => join(siteDir(site.slug), "transcript.jsonl");
-/** The lock of one site: two sites have their own run and their own folder, and so their own lock (#759). */
-export const lockPath = (slug: string): string => join(stateDir(), `run-${slug}.lock`);
+/**
+ * The lock of one site: two sites have their own run and their own folder, and so their own lock (#759).
+ * The locks live in a folder of their own, so a site whose slug looks like a lock file (`run-x.lock`)
+ * cannot turn the path of another site into a folder (#760).
+ */
+export const lockPath = (slug: string): string => join(stateDir(), "locks", `run-${slug}.lock`);
 
-/** Every lock in the state directory: the sites that run now, as far as another loep can see. */
+/**
+ * Every lock loep knows: the sites that run now, as far as another loep can see. The locks of an older
+ * loep sat in the state directory itself, and a run of that version still counts.
+ */
 export const lockPaths = (): string[] => {
   const dir = stateDir();
   if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((name) => /^run-.+\.lock$/.test(name))
-    .map((name) => join(dir, name));
+  const locks: string[] = [];
+  const locksDir = join(dir, "locks");
+  if (existsSync(locksDir)) {
+    for (const name of readdirSync(locksDir)) {
+      if (/^run-.+\.lock$/.test(name)) locks.push(join(locksDir, name));
+    }
+  }
+  for (const name of readdirSync(dir)) {
+    if (/^run-.+\.lock$/.test(name)) locks.push(join(dir, name));
+  }
+  return locks;
 };
 
 /** What is wrong with the free space, or null when a run may begin. */

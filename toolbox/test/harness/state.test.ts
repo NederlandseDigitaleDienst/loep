@@ -1,13 +1,26 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { lockPath, lockPaths } from "../../src/harness/runner.ts";
-import { acquireLock, isGone, readLock, readState, regieRuns, releaseLock, siteState, standNl, updateSite } from "../../src/harness/state.ts";
+import { acquireLock, isGone, readLock, readState, regieRuns, releaseLock, releaseStateLock, siteState, standNl, updateSite } from "../../src/harness/state.ts";
 
 const stateFile = (): string => join(mkdtempSync(join(tmpdir(), "backlog-state-")), "state.json");
 const lockFile = (): string => join(mkdtempSync(join(tmpdir(), "backlog-lock-")), "run.lock");
+
+/** A second writer, as its own process, so the lock has to work between processes. */
+function runNode(code: string): Promise<{ code: number; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += String(chunk);
+    });
+    child.on("close", (code) => resolve({ code: code ?? 1, stderr }));
+  });
+}
 
 test("een site die nog niets deed staat op nieuw", () => {
   const state = readState(stateFile());
@@ -119,6 +132,7 @@ test("elke site heeft zijn eigen slot, en een bezet slot geldt niet voor een and
   try {
     mkdirSync(join(process.env["LOEP_HOME"]!, ".loep"), { recursive: true });
     assert.equal(basename(lockPath("een.nl")), "run-een.nl.lock");
+    assert.equal(basename(dirname(lockPath("een.nl"))), "locks", "de sloten staan in een eigen map (#760)");
     assert.notEqual(lockPath("een.nl"), lockPath("twee.nl"));
     assert.equal(acquireLock(lockPath("een.nl"), "een.nl").ok, true);
     assert.equal(acquireLock(lockPath("twee.nl"), "twee.nl").ok, true, "een tweede site pakt zijn eigen slot");
@@ -133,4 +147,52 @@ test("elke site heeft zijn eigen slot, en een bezet slot geldt niet voor een and
     if (before === undefined) delete process.env["LOEP_HOME"];
     else process.env["LOEP_HOME"] = before;
   }
+});
+
+test("een slot van de vorige versie in de hoofdmap telt nog mee (#760)", () => {
+  const before = process.env["LOEP_HOME"];
+  process.env["LOEP_HOME"] = mkdtempSync(join(tmpdir(), "backlog-slots-"));
+  try {
+    mkdirSync(join(process.env["LOEP_HOME"]!, ".loep"), { recursive: true });
+    assert.equal(acquireLock(lockPath("nieuw.nl"), "nieuw.nl").ok, true);
+    // Een loep van voor deze versie liet zijn slot in de hoofdmap staan.
+    writeFileSync(join(process.env["LOEP_HOME"]!, ".loep", "run-oud.nl.lock"), "");
+    assert.deepEqual(lockPaths().map((path) => basename(path)).sort(), ["run-nieuw.nl.lock", "run-oud.nl.lock"]);
+    releaseLock(lockPath("nieuw.nl"));
+  } finally {
+    if (before === undefined) delete process.env["LOEP_HOME"];
+    else process.env["LOEP_HOME"] = before;
+  }
+});
+
+test("twee schrijvers naast elkaar houden elkaars wijzigingen (#759)", async () => {
+  const path = stateFile();
+  const moduleUrl = new URL("../../src/harness/state.ts", import.meta.url).href;
+  const writer = (slug: string): string => `
+import { updateSite } from ${JSON.stringify(moduleUrl)};
+for (let i = 0; i < 80; i += 1) updateSite(${JSON.stringify(path)}, ${JSON.stringify(slug)}, { step: "stap " + i });
+`;
+  const results = await Promise.all([runNode(writer("een.nl")), runNode(writer("twee.nl"))]);
+  for (const result of results) assert.equal(result.code, 0, result.stderr);
+  const state = readState(path);
+  assert.equal(state.sites["een.nl"]?.step, "stap 79", "de ene schrijver hield zijn laatste stap");
+  assert.equal(state.sites["twee.nl"]?.step, "stap 79", "de andere schrijver hield zijn laatste stap");
+});
+
+test("een verouderd slot wordt overgenomen, en de oude houder gooit het nieuwe niet weg (#760)", () => {
+  const path = stateFile();
+  const lock = `${path}.lock`;
+  // Een houder die stilviel: zijn slot is ouder dan de stale-grens, dus de volgende schrijver neemt het over.
+  writeFileSync(lock, "oude-houder\n");
+  const old = new Date(Date.now() - 11_000);
+  utimesSync(lock, old, old);
+  updateSite(path, "voorbeeld.nl", { phase: "loopt" });
+  assert.equal(readState(path).sites["voorbeeld.nl"]?.phase, "loopt");
+  assert.equal(existsSync(lock), false, "de nieuwe houder gaf zijn eigen slot weer vrij");
+  // De oude houder wordt wakker en laat zijn token los; dat van de nieuwe houder blijft staan.
+  writeFileSync(lock, "nieuwe-houder\n");
+  releaseStateLock(lock, "oude-houder");
+  assert.equal(readFileSync(lock, "utf8").trim(), "nieuwe-houder", "een oude houder verwijdert het slot van een ander niet");
+  releaseStateLock(lock, "nieuwe-houder");
+  assert.equal(existsSync(lock), false);
 });

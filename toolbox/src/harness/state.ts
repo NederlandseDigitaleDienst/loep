@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
@@ -95,23 +96,39 @@ export function siteState(state: State, slug: string): SiteState {
 /** Wait without a timer, for the short lock around the state file. */
 const pauseSync = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
+/** A lock older than this belongs to a writer that is gone, or to one that is suspended. */
+const STATE_LOCK_STALE_MS = 10_000;
+/** Longer than the stale threshold, so a writer waits for a takeover instead of giving up before one. */
+const STATE_LOCK_DEADLINE_MS = 30_000;
+
 /**
  * Hold the state file while one site is changed in it. Two loep that run sites beside each other both
  * write the whole file back, and without this the second write drops the first (#759). The lock is a file
- * next to it, so it works between processes; one left by a process that died is ignored after ten seconds.
+ * next to it, so it works between processes; one left by a process that died is taken over after ten seconds.
+ *
+ * The holder writes a token in the file and releases only that token. A holder that fell asleep for longer
+ * than the stale threshold has lost the lock to another writer by the time it wakes, and must not throw
+ * that writer's lock away. Its snapshot can still land over the newer one; the token keeps the lock itself
+ * in the hands of the writer that owns it.
  */
-function withStateLock<T>(path: string, body: () => T): T {
+export function withStateLock<T>(path: string, body: () => T): T {
   const lock = `${path}.lock`;
   mkdirSync(dirname(lock), { recursive: true });
-  const deadline = Date.now() + 5000;
+  const token = `${process.pid}-${randomUUID()}`;
+  const deadline = Date.now() + STATE_LOCK_DEADLINE_MS;
   for (;;) {
     try {
-      closeSync(openSync(lock, "wx", 0o600));
+      const handle = openSync(lock, "wx", 0o600);
+      try {
+        writeSync(handle, `${token}\n`);
+      } finally {
+        closeSync(handle);
+      }
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       try {
-        if (Date.now() - statSync(lock).mtimeMs > 10_000) unlinkSync(lock);
+        if (Date.now() - statSync(lock).mtimeMs > STATE_LOCK_STALE_MS) unlinkSync(lock);
       } catch {
         // The lock went away between the failed open and the check; the next attempt takes it.
       }
@@ -122,11 +139,16 @@ function withStateLock<T>(path: string, body: () => T): T {
   try {
     return body();
   } finally {
-    try {
-      unlinkSync(lock);
-    } catch {
-      // Somebody else removed a stale lock; there is nothing to release.
-    }
+    releaseStateLock(lock, token);
+  }
+}
+
+/** Let go of the state lock, but only when it is still the one this writer took. */
+export function releaseStateLock(lock: string, token: string): void {
+  try {
+    if (readFileSync(lock, "utf8").trim() === token) unlinkSync(lock);
+  } catch {
+    // The lock went away, or another writer took it over as stale; either way it is not ours to remove.
   }
 }
 

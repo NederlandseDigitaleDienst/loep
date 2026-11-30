@@ -76,7 +76,7 @@ loep run --only voorbeeld.nl --new
 
 Elke site heeft zijn eigen run en zijn eigen slot, dus een tweede `loep run` in een ander venster botst alleen als het om dezelfde site gaat. Hoeveel sites er naast elkaar mogen, hangt af van de machine: `LOEP_MAX_SITES` zegt het, standaard drie, want drie browsers tegelijk was in de praktijk het maximum. Is dat aantal bezet, dan zegt `loep run` welke sites het bezet houden en start er niets.
 
-De breedte mag ook van het tijdstip afhangen. Zet daarvoor `~/.loep/breedte.json` neer: per venster hoeveel sites er naast elkaar mogen. `van` en `tot` zijn tijden, `dagen` is `alle`, `werkdagen`, `weekend` of een lijst dagen, en een venster dat opent na het sluiten loopt door middernacht. `standaard` geldt buiten elk venster. De machine blijft de bovengrens: een hoger getal uit het schema wordt door `LOEP_MAX_SITES` afgekapt. Een run leest de breedte één keer bij de start, dus een run die in een smal venster begon groeit niet mee wanneer het brede begint.
+De breedte mag ook van het tijdstip afhangen. Zet daarvoor `~/onderzoeken/.loep/breedte.json` neer: per venster hoeveel sites er naast elkaar mogen. `van` en `tot` zijn tijden, `dagen` is `alle`, `werkdagen`, `weekend` of een lijst dagen, en een venster dat opent na het sluiten loopt door middernacht. `standaard` geldt buiten elk venster. De machine blijft de bovengrens: een hoger getal uit het schema wordt door `LOEP_MAX_SITES` afgekapt. Een run leest de breedte één keer bij de start, dus een run die in een smal venster begon groeit niet mee wanneer het brede begint.
 
 ```json
 {
@@ -151,6 +151,7 @@ Naast deze meting met agents is er de regressietoets zonder taalmodel die de pij
 |---|---|
 | De backlog | `~/onderzoeken/backlog.yaml` |
 | De stand, per site | `~/onderzoeken/.loep/state.json` |
+| De slots van de sites die lopen | `~/onderzoeken/.loep/locks/` |
 | De vraag, het transcript, het log | `~/onderzoeken/.loep/<slug>/` |
 | De run van loep | `~/onderzoeken/<slug>/<datum>/` |
 | De rapporten | `~/onderzoeken/rapporten/` |

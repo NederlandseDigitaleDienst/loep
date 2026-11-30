@@ -112,7 +112,7 @@ De overige commando's:
 | `audit weigh`, `audit check-weigh` | De stap die per bevinding vastlegt welke groepen bezoekers ze hindert, waarna de ernst daaruit volgt |
 | `audit summarize`, `audit check-summary`, `audit check-reading` | De samenvatting voor de leiding waarmee het rapport opent: één agent schrijft haar uit de tekst van het rapport, een controle houdt haar aan het rapport, en een tweede agent legt elke zin naast het rapport |
 | `add` | Zet een site in de backlog: url, organisatie, naam, en wat de skill anders zou moeten vragen. Een wachtwoord vraagt het nooit |
-| `run` | Werkt de backlog af, één site per keer, met één regie per site. `--sites <n>`, `--only <site>`, `--new` |
+| `run` | Werkt de backlog af, met één regie per site, tot `--sites <n>` sites naast elkaar. `--sites <n>`, `--only <site>`, `--new` |
 | `status`, `log`, `pause`, `resume`, `stop` | `status` zegt van elke site in welke stand ze staat, of van één site met de vraag die er ligt; `log` toont wat de regie deed; `pause` zet een site stil en `stop` stopt een regie die nog loopt, zoals Ctrl-C dat doet; `resume` gaat verder waar een mens iets deed |
 | `doctor` | Controleert wat een run nodig heeft: node, de toolbox, de werkstroom, de pluginversie, welke agent de regie wordt en waarom, de VLAM-routes, de vrije schijfruimte en de backlog |
 | `dev diff` | Legt twee evaluaties van dezelfde site naast elkaar: opgelost, gebleven en nieuw, als werkdocument `verschil.md` |
