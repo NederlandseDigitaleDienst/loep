@@ -78,7 +78,9 @@ test("a packed run keeps the report and the evaluation, stores a file that appea
 
     const check = await checkSeal(run);
     assert.equal(check?.problems.length, 0);
-    assert.equal(check?.files, before.size - 2, "de index en de samenvatting tellen niet mee");
+    // Het zegel dekt het bewijs, niet het conceptrapport: die vier bestanden staan er dus buiten.
+    const outsideSeal = ["evidence-index.json", SUMMARY_FILE, "report/rapport.pdf", "report/rapport.html"];
+    assert.equal(check?.files, before.size - outsideSeal.length);
 
     const out = join(run, "..", `uit-${String(Date.now())}`);
     const handed = await handout(run, out);
