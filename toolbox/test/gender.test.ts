@@ -14,15 +14,41 @@ test("een persoon in het algemeen krijgt geen geslacht in de rapporttekst (#735)
   assert.deepEqual(genderedSentences("wie zijn handen moeilijk gebruikt"), ["wie zijn handen moeilijk gebruikt"]);
   // Het bezittelijk voornaamwoord telt ook, en een "zijn" dat werkwoord is niet.
   assert.deepEqual(genderedSentences("de bezoeker verliest zijn plek in het overzicht"), ["de bezoeker verliest zijn plek in het overzicht"]);
+  assert.deepEqual(genderedSentences("De bezoeker moet nog zijn wachtwoord wijzigen."), ["De bezoeker moet nog zijn wachtwoord wijzigen."]);
+  assert.deepEqual(genderedSentences("De bezoeker is hier zijn naam kwijt."), ["De bezoeker is hier zijn naam kwijt."]);
   assert.deepEqual(genderedSentences("de gebruikers zijn tevreden met het formulier"), []);
+  assert.deepEqual(genderedSentences("De bezoekers van de site zijn tevreden."), []);
   assert.deepEqual(genderedSentences("het kan zijn dat de bezoeker dit niet ziet"), []);
+  assert.deepEqual(genderedSentences("De bezoeker ziet dat de stappen nog niet zijn opgelost."), []);
+  assert.deepEqual(genderedSentences("De bezoeker ziet de knop en zijn kleur valt weg."), []);
+  // "Zijn" zonder persoon in dezelfde zin blijft buiten: "Dat zijn aanwijzingen" is dan niet te onderscheiden
+  // van het bezittelijk voornaamwoord, en een valse opmerking kost meer dan een gemiste.
+  assert.deepEqual(genderedSentences("De bezoeker raakt de weg kwijt. Daardoor is zijn aanvraag onduidelijk."), []);
+  assert.deepEqual(genderedSentences("De bezoeker raakt de weg kwijt.\n\nDat zijn aanwijzingen, geen bevindingen.", { report: true }), []);
   // Een "hij" over een ding blijft staan, en een regel zonder persoon in het algemeen levert niets op.
   assert.deepEqual(genderedSentences("Een knop die hij niet kan bereiken."), []);
   assert.deepEqual(genderedSentences("De knop opent een venster. Hij sluit het weer."), []);
-  // Een ding tussen de persoon en het voornaamwoord: de "hij" kan dat ding zijn en telt niet.
-  assert.deepEqual(genderedSentences("De bezoeker ziet de knop niet, want hij is verborgen."), []);
+  // Een "hij" na een ding in dezelfde zin telt wel: de opmerking weigert niets, en een gemiste zin kost meer
+  // dan een zin die de lezer twee keer leest.
+  assert.deepEqual(genderedSentences("De bezoeker ziet de knop niet, want hij is verborgen."), ["De bezoeker ziet de knop niet, want hij is verborgen."]);
   // Een zin die de schrijver zelf al goedkeurt, blijft buiten de opmerkingen.
   assert.deepEqual(genderedSentences("de bezoeker verliest wat hij deed", { allow: (hit) => hit.sentence.includes("bezoeker") }), []);
+});
+
+test("de titel van een kop en de cellen van een tabel zijn tekst van het rapport (#735)", () => {
+  // Een zin in de titel van een kop staat onder die kop, met de bevinding erbij.
+  assert.deepEqual(genderedLines("###### 1.4.3 Bezoeker ziet niet waar hij staat", { report: true }).map((hit) => [hit.word, hit.finding]), [["hij", "1.4.3"]]);
+  assert.deepEqual(genderedLines("##### 1.4.3 Contrast (minimum)", { report: true }), []);
+  // Een tabelrij draagt geen persoon naar de volgende rij of naar de alinea erna.
+  const table = ["| Criterium | Uitkomst | Toelichting |", "| --- | --- | --- |", "| 2.4.7 | Voldoet niet | De bezoeker ziet niet waar hij is. |", "| 2.4.8 | Voldoet niet | De knop staat te hoog. |"].join("\n");
+  assert.deepEqual(genderedLines(table, { report: true }).map((hit) => [hit.word, hit.line]), [["hij", 3]]);
+});
+
+test("een bullet met een dubbele punt in de tekst behoudt zijn zin (#735)", () => {
+  // Alleen de veldnaam van een kaart is geen tekst; een dubbele punt midden in de zin laat de zin staan.
+  assert.deepEqual(genderedSentences("- De bezoeker merkt dit: hij ziet de focus niet.", { report: true }), ["De bezoeker merkt dit: hij ziet de focus niet."]);
+  assert.deepEqual(genderedSentences("- Wat is er mis: De bezoeker merkt het: hij ziet de focus niet.", { report: true }), ["De bezoeker merkt het: hij ziet de focus niet."]);
+  assert.deepEqual(genderedSentences("- Wie heeft er last van: De knop is te klein, hij is 12 pixels hoog.", { report: true }), []);
 });
 
 test("een persoon in het algemeen geldt ook in de alinea erna, tot de volgende kop (#735)", () => {

@@ -715,6 +715,8 @@ const ABOUT_A_THING = [
 
 /** The sentences of a text that call a person in general "hij", "hem" or "zijn", in the recognition that `render` notes with (#735). */
 function genderedPersons(file: string, text: string): string[] {
+  // Per regel, niet als rapport: een bronbestand heeft geen koppen die een alinea afsluiten, dus een persoon
+  // uit een vroege regel zou in de rest van het bestand blijven gelden.
   return genderedLines(text, { allow: (hit) => ABOUT_A_THING.some((thing) => thing.file === file && hit.sentence.includes(thing.sentence)) })
     .map((hit) => `${file}:${hit.line}: ${hit.sentence.slice(0, 160)}`);
 }
