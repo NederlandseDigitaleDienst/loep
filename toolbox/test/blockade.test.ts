@@ -457,6 +457,16 @@ test("a refusal that keeps coming back is paused a few times and then left alone
   assert.match(siteGivenUpNl(run)!, new RegExp(`^de site weigert deze run: https:\\/\\/www\\.example\\.nl weigert sinds \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d de verzoeken van het onderzoek met 403 \\(een firewall of botfilter\\)\\. loep heeft na ${MAX_REFUSAL_PAUSES} pauzes opgegeven: .* de run kan hier niet verder$`));
 });
 
+test("a lasting refusal the site allowed again after a new login is no longer given up, also in the report", () => {
+  const run = newRun();
+  writeFileSync(join(run, BLOCKADES_FILE), JSON.stringify({ origins: [{ origin: "https://www.example.nl", reason: "refused", at: "2026-10-20T10:00:00.000Z", until: null, url: "https://www.example.nl/verboden", status: 403, back: "2026-10-20T11:00:00.000Z" }] }));
+  assert.equal(siteGivenUpNl(run), null, "the site allowed the run again, so nothing was given up");
+  const lines = blockadesNl(run);
+  assert.equal(lines.length, 1);
+  assert.doesNotMatch(lines[0]!, /^de site weigert deze run/);
+  assert.match(lines[0]!, /^https:\/\/www\.example\.nl weigerde één keer de verzoeken van het onderzoek met 403 \(een firewall of botfilter\); de site liet ze om \d\d:\d\d weer toe\. Wat in die tijd niet kon worden gemeten, staat bij het criterium als niet bereikbaar\.$/);
+});
+
 test("a firewall that refuses two navigations mid-run is a blockade: the refused page is not measured, the agent hears it, and the site is asked nothing more", async () => {
   const run = newRun();
   const { daemon, loep } = await daemonFor(run);

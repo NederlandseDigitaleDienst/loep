@@ -248,7 +248,8 @@ export function blockadesNl(runDir: string): string[] {
   const down = new Map<string, BlockadeEntry[]>();
   const refused = new Map<string, BlockadeEntry[]>();
   for (const entry of readBlockades(runDir)) {
-    if (isLasting(entry)) lasting.set(entry.origin, lasting.get(entry.origin) ?? entry);
+    // A lasting refusal that the site allowed again after a new login is no lasting one: it falls in with the refusals below.
+    if (isLasting(entry) && !entry.back) lasting.set(entry.origin, lasting.get(entry.origin) ?? entry);
     else if (entry.reason === "failures") failing.set(entry.origin, (failing.get(entry.origin) ?? 0) + 1);
     else if (entry.reason === "outage") down.set(entry.origin, [...(down.get(entry.origin) ?? []), entry]);
     else if (entry.reason === "refused") refused.set(entry.origin, [...(refused.get(entry.origin) ?? []), entry]);

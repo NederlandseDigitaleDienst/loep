@@ -247,7 +247,7 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
   // An origin that refused the evaluation for the rest of the run, or a firewall that still refuses it: what had to be measured after that is missing.
   add(
     "site-answered",
-    (run.blockades ?? []).filter((entry) => isLasting(entry) || (entry.reason === "refused" && !entry.back)).map((entry) => ({ check: "site-answered", page: null, url: entry.url, state: "default", missingNl: refusedRunNl(entry), measured: { origin: entry.origin, reason: entry.reason, at: entry.at } })),
+    (run.blockades ?? []).filter((entry) => !entry.back && (isLasting(entry) || entry.reason === "refused")).map((entry) => ({ check: "site-answered", page: null, url: entry.url, state: "default", missingNl: refusedRunNl(entry), measured: { origin: entry.origin, reason: entry.reason, at: entry.at } })),
     "geen origin heeft verzoeken van het onderzoek geweigerd",
   );
   // Left under skipped by an inventory from before such downloads were counted as documents, or on an origin outside the run.

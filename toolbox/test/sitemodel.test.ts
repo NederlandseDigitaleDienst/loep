@@ -357,6 +357,9 @@ test("a site that a firewall refused is coverage that was missing; one that allo
   assert.match(checked.gaps[0]!.missingNl, /^de site weigert deze run: https:\/\/site\.nl antwoordde op 2026-10-20 om \d\d:\d\d op 2 navigaties op rij met 403 \(een firewall of botfilter\), nadat de site daar eerder pagina's gaf\. Daarna is daar niets meer gevraagd; wat daarna nog gemeten moest worden, is niet gemeten\.$/);
   const allowed = gateChecks(gateRun([gatePage("P1", "https://site.nl/")], { blockades: [entry("2026-10-20T10:06:00.000Z")] }));
   assert.deepEqual(allowed.gaps, []);
+  // Also a lasting refusal that a new login got the site to allow is no missing coverage any more.
+  const cleared = gateChecks(gateRun([gatePage("P1", "https://site.nl/")], { blockades: [{ ...entry(undefined), until: null, back: "2026-10-20T11:00:00.000Z" }] }));
+  assert.deepEqual(cleared.gaps, []);
 });
 
 test("the gate warns, without a gap, for each tagged pdf whose tag text was not read", () => {
