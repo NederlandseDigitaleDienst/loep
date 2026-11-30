@@ -203,11 +203,17 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
     history.push({ round, phase: 'error', note: state.note || null })
     break
   }
-  // A pause that still runs is no moment to ask for the finishing round that `again` offers, also when the run is done (#749, review).
+  // A pause or an outage that still runs is no moment to ask for the finishing round that `again` offers, also when
+  // the run is done (#749, review).
   if (sitePause) {
     paused = `${TRAFFIC_PAUSED_NL} (stand ${round}: ${sitePause})`
     trafficPaused = true
     history.push({ round, phase: 'pauze na een 429', note: sitePause })
+    break
+  }
+  if (siteOutage) {
+    paused = `${SITE_PAUSED_NL} (stand ${round}: ${siteOutage})`
+    history.push({ round, phase: 'storing van de site', note: siteOutage })
     break
   }
   if (state.phase === 'done' && againNow.length > 0 && !askedAgain) {
@@ -219,11 +225,6 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   }
   if (state.phase === 'done') {
     history.push({ round, phase: 'done' })
-    break
-  }
-  if (siteOutage) {
-    paused = `${SITE_PAUSED_NL} (stand ${round}: ${siteOutage})`
-    history.push({ round, phase: 'storing van de site', note: siteOutage })
     break
   }
   // The virtual Mac is set up but VoiceOver does not read: the run goes on as without, and whoever leads hears it once (#565).

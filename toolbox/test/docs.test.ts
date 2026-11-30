@@ -575,6 +575,11 @@ test("an outage of the site pauses the workflow like one of the model: no agent 
   assert.equal(down.result.last, "storing");
   assert.deepEqual(down.result.skipped, []);
   assert.match(down.stands[0]!, /en soms siteOutage/);
+  // An outage that still runs when the run is done pauses too, instead of ending the run and losing the round (#749, review).
+  const over = await runWorkflow(3, [{ phase: "done", siteOutage: said }]);
+  assert.equal(over.result.paused, down.result.paused);
+  assert.equal(over.result.last, "storing");
+  assert.deepEqual(over.result.history.map((entry) => entry.phase), ["storing van de site"]);
 
   // An agent hears it from its session halfway through a round: no new agent starts after it, and it counts no attempt.
   const judges = Array.from({ length: 6 }, (_, index) => `1.1.${index}`);
@@ -620,6 +625,11 @@ test("a pause after a 429 pauses the workflow as well: no agent starts while the
   assert.match(paused.stands[0]!, /en soms siteOutage, sitePause/);
   // The workflow counts only the words `pending` itself uses: a test holds the two together.
   assert.match(read("toolbox/src/session/blockade.ts"), /return `de site vroeg om minder verkeer: \$\{/);
+  // A pause that still runs when the run is done pauses as well, instead of ending the run and losing the round (#749, review).
+  const finished = await runWorkflow(3, [{ phase: "done", sitePause: said }]);
+  assert.equal(finished.result.paused, paused.result.paused);
+  assert.equal(finished.result.last, "pauze");
+  assert.deepEqual(finished.result.history.map((entry) => entry.phase), ["pauze na een 429"]);
   // A stand that fills the field with words of its own pauses nothing, as for an outage.
   for (const filler of ["niet van toepassing", "geen", "n.v.t.", "429"]) {
     const flow = await runWorkflow(3, [{ phase: "judges", judges: ["1.1.1"], sitePause: filler }, { phase: "done" }]);

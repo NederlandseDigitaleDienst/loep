@@ -101,12 +101,14 @@ test("a part of the site that did not load gets a finishing round, and stays ope
   const pauseEnd = Date.now() - 60_000;
   const look = observe(session, "look", null, new Date(pauseEnd - 120_000).toISOString());
   const failed = observe(session, "open", "page.goto: Timeout 45000ms exceeded", new Date(pauseEnd - 60_000).toISOString());
+  // A look at the rest of the site, after the pause: it is in the verdict, but the open point does not rest on it.
+  const later = observe(session, "look", null, new Date(pauseEnd + 60_000).toISOString());
   const still: Verdict = {
     criterion: CRITERIA.unreachable,
     outcome: "cantTell",
     rule: "R9",
     summaryNl: "Het chatvenster laadde ook bij de aanvullende meting niet; de rest is gemeten.",
-    observations: [seen([look, failed], "open")],
+    observations: [seen([look, failed, later], "open")],
     findings: [],
     missingNl: [UNREACHABLE],
     finish: { points: [{ point: 1, settled: false, howNl: "Het chatvenster in de pagina en los geopend; het laadde niet.", evidence: [look, failed] }], coverageNl: "Gemeten op 2 van de 2 pagina's, zonder het chatvenster.", findings: [] },
@@ -140,7 +142,7 @@ test("a part of the site that did not load gets a finishing round, and stays ope
     const stamp = JSON.parse(readFileSync(join(dir, path), "utf8")) as Record<string, unknown>;
     write(path, { ...stamp, stampedAt: new Date(pauseEnd + 3_600_000).toISOString() });
   }
-  assert.deepEqual((await instrumentPending(dir)).again, [CRITERIA.unreachable], "wat tijdens de pauze is gemeten komt terug, ook als het oordeel erna is geschreven");
+  assert.deepEqual((await instrumentPending(dir)).again, [CRITERIA.unreachable], "wat tijdens de pauze is gemeten komt terug, ook als het oordeel erna is geschreven en later nog iets anders bekeek");
   pause(Date.now() + 300_000);
   const during = await instrumentPending(dir);
   assert.equal(during.again, undefined, "een pauze die nog loopt vraagt geen nieuwe ronde");

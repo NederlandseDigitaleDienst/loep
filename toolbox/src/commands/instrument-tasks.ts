@@ -1117,11 +1117,12 @@ export function briefPending(pending: InstrumentPending): { phase: InstrumentPen
  * came after that is not asked for again. Nothing is asked for while a pause still runs, nor when an
  * origin is refused for the rest of the run: a round started then is turned away page by page.
  */
-async function againAfterOutage(runDir: string, index: InstrumentIndex, observations: ReturnType<typeof loadObservations>): Promise<string[]> {
-  const now = Date.now();
+async function againAfterOutage(runDir: string, index: InstrumentIndex, observations: ReturnType<typeof loadObservations>, waiting: boolean): Promise<string[]> {
+  // A pause or an outage that still runs: `pending` says so, and no round starts.
+  if (waiting) return [];
   const entries = readBlockades(runDir);
-  // `endOf` is when a pause is over, or null for an origin that is refused for the rest of the run; `back` is when an outage ended.
-  if (entries.some((entry) => !entry.back && (endOf(entry) === null || endOf(entry)! > now))) return [];
+  // An origin the run may ask nothing for the rest of it gives no round either; a pause that is over does not hold it back.
+  if (entries.some((entry) => !entry.back && endOf(entry) === null)) return [];
   const back = Math.max(
     ...entries.map((entry) => {
       if (entry.back) return Date.parse(entry.back);
@@ -1136,8 +1137,14 @@ async function againAfterOutage(runDir: string, index: InstrumentIndex, observat
     if (counting?.verdict.outcome !== "cantTell" || !(counting.verdict.missingNl ?? []).some((point) => openPoint(point).kind?.prefix === UNREACHABLE)) continue;
     // When the measurement happened, not when the verdict about it was written: an agent that was refused during a
     // short pause writes its verdict after it, and that stamp says nothing about what it measured (#749, review).
-    const measured = Math.max(...(counting.verdict.observations ?? []).flatMap((entry) => entry.evidence).map((ref) => Date.parse(observations.records.get(ref)?.time ?? "")).filter(Number.isFinite));
-    const stamp = Number.isFinite(measured) ? measured : Date.parse((await readJson<{ stampedAt?: string }>(join(runDir, stampOf(partOf(task, counting.round)!.output))).catch(() => null))?.stampedAt ?? "");
+    // The moment is that of the attempts at the part that did not load; a later look elsewhere in the same verdict
+    // would push it past the pause and lose the round, and the attempts are where the open point rests.
+    const cited = (counting.verdict.observations ?? []).flatMap((entry) => entry.evidence);
+    const attempts = [...(counting.verdict.finish?.attempts ?? []), ...(counting.verdict.finish?.points ?? [])].flatMap((entry) => entry.evidence);
+    const timesOf = (refs: string[]): number[] => refs.map((ref) => Date.parse(observations.records.get(ref)?.time ?? "")).filter(Number.isFinite);
+    const measured = timesOf(attempts);
+    const measuredAt = Math.max(...(measured.length > 0 ? measured : timesOf(cited)));
+    const stamp = Number.isFinite(measuredAt) ? measuredAt : Date.parse((await readJson<{ stampedAt?: string }>(join(runDir, stampOf(partOf(task, counting.round)!.output))).catch(() => null))?.stampedAt ?? "");
     if (!Number.isFinite(stamp) || stamp >= back) continue;
     if (Array.isArray(await pointsForAgain(runDir, index, task.criterion, observations))) ids.push(task.criterion);
   }
@@ -1251,10 +1258,11 @@ export async function instrumentPending(runDir: string): Promise<InstrumentPendi
               : "Start per criterium één agent met het opdrachtbestand voor de afmaakronde: die meet wat ontbrak en komt tot een oordeel."
             : "Alles is beoordeeld en geverifieerd, en niets bleef open door het onderzoek zelf. Ga door met `evaluate`.";
   const bySize = <T extends { criterion: string }>(list: T[], round: string): T[] => longestFirst(list, (entry) => sizeOf(candidatesOf.get(`${round} ${entry.criterion}`) ?? ""));
-  const siteOutage = phase === "done" ? null : await siteOutageNl(runDir);
-  // Also at done: a pause that still runs then is no moment to ask for the finishing round `again` offers (#749, review).
+  // Also at done: a pause or an outage that still runs is no moment to ask for the finishing round `again` offers
+  // (#749, review). What holds the round back is exactly what `pending` reports, or a run would end in silence.
+  const siteOutage = await siteOutageNl(runDir);
   const sitePause = siteOutage ? null : sitePauseNl(runDir);
-  const afterOutage = phase === "done" ? await againAfterOutage(runDir, index, observations) : [];
+  const afterOutage = phase === "done" ? await againAfterOutage(runDir, index, observations, siteOutage !== null || sitePause !== null) : [];
   const handedOver = phase === "done" ? (await againForHandover(runDir, index, observations)).filter((id) => !afterOutage.includes(id)) : [];
   const again = [...afterOutage, ...handedOver];
   const permission = phase === "done" ? null : writesForRun(runDir);
