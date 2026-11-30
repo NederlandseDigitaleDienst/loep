@@ -360,6 +360,12 @@ test("a site that a firewall refused is coverage that was missing; one that allo
   // Also a lasting refusal that a new login got the site to allow is no missing coverage any more.
   const cleared = gateChecks(gateRun([gatePage("P1", "https://site.nl/")], { blockades: [{ ...entry(undefined), until: null, back: "2026-10-20T11:00:00.000Z" }] }));
   assert.deepEqual(cleared.gaps, []);
+  // A lasting refusal that a newer refusal superseded is no gap either: the run asked the origin again, and the site answered (#585).
+  const lasting = { ...entry(undefined), until: null };
+  const later = { ...entry("2026-10-20T10:34:00.000Z"), at: "2026-10-20T10:30:00.000Z" };
+  assert.deepEqual(gateChecks(gateRun([gatePage("P1", "https://site.nl/")], { blockades: [lasting, later] })).gaps, []);
+  // The newest refusal that the site did not answer yet still is.
+  assert.deepEqual(gateChecks(gateRun([gatePage("P1", "https://site.nl/")], { blockades: [{ ...later, back: undefined }, lasting] })).gaps.map((gap) => [gap.check, gap.url]), [["site-answered", "https://site.nl/verboden"]]);
 });
 
 test("the gate warns, without a gap, for each tagged pdf whose tag text was not read", () => {

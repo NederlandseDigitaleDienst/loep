@@ -467,6 +467,32 @@ test("a lasting refusal the site allowed again after a new login is no longer gi
   assert.match(lines[0]!, /^https:\/\/www\.example\.nl weigerde één keer de verzoeken van het onderzoek met 403 \(een firewall of botfilter\); de site liet ze om \d\d:\d\d weer toe\. Wat in die tijd niet kon worden gemeten, staat bij het criterium als niet bereikbaar\.$/);
 });
 
+test("a lasting refusal that a newer refusal superseded is no longer given up, also in the report (#585)", () => {
+  const run = newRun();
+  writeFileSync(join(run, BLOCKADES_FILE), JSON.stringify({ origins: [
+    { origin: "https://www.example.nl", reason: "refused", at: "2026-10-20T10:00:00.000Z", until: null, url: "https://www.example.nl/verboden", status: 403 },
+    { origin: "https://www.example.nl", reason: "refused", at: "2026-10-20T10:30:00.000Z", until: "2026-10-20T10:35:00.000Z", url: "https://www.example.nl/ook-verboden", status: 403, back: "2026-10-20T10:34:00.000Z" },
+  ] }));
+  // The run asked the origin again after the lasting entry, and the site answered: the old entry no longer says it is given up.
+  assert.equal(siteGivenUpNl(run), null);
+  const lines = blockadesNl(run);
+  assert.equal(lines.length, 1);
+  assert.doesNotMatch(lines[0]!, /^de site weigert deze run/);
+  assert.match(lines[0]!, /^https:\/\/www\.example\.nl weigerde 2 keer de verzoeken van het onderzoek met 403 \(een firewall of botfilter\); de site liet ze om \d\d:\d\d weer toe\. Wat in die tijd niet kon worden gemeten, staat bij het criterium als niet bereikbaar\.$/);
+});
+
+test("a login on another origin does not end a given-up refusal of this origin (#585)", async () => {
+  const run = newRun();
+  const clock = Date.now();
+  writeFileSync(join(run, "manifest.json"), JSON.stringify({ login: { origin: "https://login.example.nl", loginUrl: "https://login.example.nl/inloggen", landingUrl: "https://login.example.nl/mijn", role: "test", loggedInAt: new Date(clock).toISOString() } }));
+  writeFileSync(join(run, BLOCKADES_FILE), JSON.stringify({ origins: [{ origin: "https://www.example.nl", reason: "refused", at: new Date(clock - 60_000).toISOString(), until: null, url: "https://www.example.nl/verboden", status: 403 }] }));
+  const probes: string[] = [];
+  const blockade = new Blockade(run, () => clock, async (url) => { probes.push(url); return true; }, async (url) => { probes.push(url); return true; });
+  assert.equal((await blockade.refusals()).length, 1, "the refusal still stands");
+  assert.deepEqual(probes, [], "the login does not reach this origin, so the site is not asked again for it");
+  assert.notEqual(siteGivenUpNl(run), null, "the origin is still given up");
+});
+
 test("a firewall that refuses two navigations mid-run is a blockade: the refused page is not measured, the agent hears it, and the site is asked nothing more", async () => {
   const run = newRun();
   const { daemon, loep } = await daemonFor(run);

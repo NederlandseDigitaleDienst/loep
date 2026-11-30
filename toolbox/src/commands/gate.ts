@@ -15,7 +15,7 @@ import { uncoveredOperables, type CountedPage } from "../lib/operables.ts";
 import { cliCall } from "../lib/commands.ts";
 import { loadRun, type PageData, type RunData } from "../lib/rundata.ts";
 import { acceptedGapFor, frameAddress, frameEntry, frameStanding, pageTypeOf, REVIEW_STATE_CHECK, type AcceptedGapDecider, type Component } from "../lib/sitemodel.ts";
-import { isLasting, refusedRunNl } from "../session/blockade.ts";
+import { isLasting, newestPerOrigin, refusedRunNl } from "../session/blockade.ts";
 import { drawMarks } from "../session/marks.ts";
 import { coversContent, type Overlay } from "../session/recipe.ts";
 import type { CapturedState } from "./modelsweep.ts";
@@ -247,7 +247,8 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
   // An origin that refused the evaluation for the rest of the run, or a firewall that still refuses it: what had to be measured after that is missing.
   add(
     "site-answered",
-    (run.blockades ?? []).filter((entry) => !entry.back && (isLasting(entry) || entry.reason === "refused")).map((entry) => ({ check: "site-answered", page: null, url: entry.url, state: "default", missingNl: refusedRunNl(entry), measured: { origin: entry.origin, reason: entry.reason, at: entry.at } })),
+    // Only the newest entry of an origin counts: a later refusal, or a question loep asked after it, supersedes an older one (#585).
+    (run.blockades ?? []).filter((entry) => !entry.back && newestPerOrigin(run.blockades ?? []).has(entry) && (isLasting(entry) || entry.reason === "refused")).map((entry) => ({ check: "site-answered", page: null, url: entry.url, state: "default", missingNl: refusedRunNl(entry), measured: { origin: entry.origin, reason: entry.reason, at: entry.at } })),
     "geen origin heeft verzoeken van het onderzoek geweigerd",
   );
   // Left under skipped by an inventory from before such downloads were counted as documents, or on an origin outside the run.

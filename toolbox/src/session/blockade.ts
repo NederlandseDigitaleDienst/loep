@@ -240,6 +240,19 @@ export const refusedRunNl = (entry: BlockadeEntry): string =>
     ? `de site weigert deze run: ${entry.origin} antwoordde op ${entry.at.slice(0, 10)} om ${timeOfDay(entry.at)} op ${MAX_REFUSED_NAVIGATIONS} navigaties op rij met ${entry.status ?? "401 of 403"} (een firewall of botfilter), nadat de site daar eerder pagina's gaf${entry.withLogin ? ". De run werkt met een inlog, dus dit kan ook een inlogsessie zijn die verlopen is; laat een mens opnieuw inloggen met loep audit login" : ""}. Daarna is daar niets meer gevraagd; wat daarna nog gemeten moest worden, is niet gemeten.`
     : `${entry.origin} heeft verzoeken van het onderzoek geweigerd: ${entry.reason === "429" ? `de site antwoordde met 429 (te veel verzoeken)${pausedBeforeNl(entry)}` : `${MAX_FAILED_NAVIGATIONS} navigaties op rij mislukten terwijl andere adressen wel laadden`} op ${entry.at.slice(0, 10)} om ${timeOfDay(entry.at)}. Daarna is daar niets meer gevraagd; wat daarna nog gemeten moest worden, is niet gemeten.`;
 
+/**
+ * The newest entry of each origin. A later entry means loep asked the origin again and got an answer, so an
+ * older lasting refusal no longer says the origin is given up: from then on the newest entry decides (#585).
+ */
+export function newestPerOrigin(entries: readonly BlockadeEntry[]): Set<BlockadeEntry> {
+  const latest = new Map<string, BlockadeEntry>();
+  for (const entry of entries) {
+    const known = latest.get(entry.origin);
+    if (!known || entry.at > known.at) latest.set(entry.origin, entry);
+  }
+  return new Set(latest.values());
+}
+
 /** One line per origin for the limitations of the evaluation: that the site stopped answering, and from when. */
 export function blockadesNl(runDir: string): string[] {
   const lasting = new Map<string, BlockadeEntry>();
@@ -247,9 +260,12 @@ export function blockadesNl(runDir: string): string[] {
   const failing = new Map<string, number>();
   const down = new Map<string, BlockadeEntry[]>();
   const refused = new Map<string, BlockadeEntry[]>();
-  for (const entry of readBlockades(runDir)) {
-    // A lasting refusal that the site allowed again after a new login is no lasting one: it falls in with the refusals below.
-    if (isLasting(entry) && !entry.back) lasting.set(entry.origin, lasting.get(entry.origin) ?? entry);
+  const entries = readBlockades(runDir);
+  const newest = newestPerOrigin(entries);
+  for (const entry of entries) {
+    // A lasting refusal that the site allowed again after a new login, or that a newer refusal superseded, is no lasting
+    // one: it falls in with the refusals below.
+    if (isLasting(entry) && !entry.back && (entry.reason !== "refused" || newest.has(entry))) lasting.set(entry.origin, lasting.get(entry.origin) ?? entry);
     else if (entry.reason === "failures") failing.set(entry.origin, (failing.get(entry.origin) ?? 0) + 1);
     else if (entry.reason === "outage") down.set(entry.origin, [...(down.get(entry.origin) ?? []), entry]);
     else if (entry.reason === "refused") refused.set(entry.origin, [...(refused.get(entry.origin) ?? []), entry]);
@@ -577,12 +593,18 @@ export class Blockade {
    * not, so the refusal is asked about at once, also one loep had given up on. It also starts the count
    * of pauses anew: a refusal of an expired session is no episode of a firewall.
    */
+  /** Whether the login reaches this origin, by its landing page or by a cookie that covers it. A login on another origin says nothing about this one (#585, review). */
+  private loginCovers(origin: string): boolean {
+    return this.withLoginFor(origin) || loginCookieHeader(this.probeUrlFor(origin)) !== null;
+  }
+
   private reloggedSince(entry: BlockadeEntry): boolean {
-    return Date.parse(entry.at) < this.loggedInAt();
+    return this.loginCovers(entry.origin) && Date.parse(entry.at) < this.loggedInAt();
   }
 
   private noteRefusal(origin: string, url: string, status: number | undefined): void {
-    const sinceLogin = this.loggedInAt();
+    // The count runs over the refusals since the last login, for an origin that login reaches; otherwise over all of them.
+    const sinceLogin = this.loginCovers(origin) ? this.loggedInAt() : 0;
     const before = this.entries.filter((entry) => entry.origin === origin && entry.reason === "refused" && Date.parse(entry.at) >= sinceLogin).length;
     const now = this.now();
     const common = { origin, reason: "refused" as const, at: new Date(now).toISOString(), url: url.slice(0, 300), probeUrl: this.probeUrlFor(origin), ...(status === undefined ? {} : { status }), ...(this.withLoginFor(origin) ? { withLogin: true } : {}) };
