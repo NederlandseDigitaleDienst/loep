@@ -47,6 +47,7 @@ const SITE_REFUSED = /^\W*de site weigert deze run(?::|\W*$)/i
 const FROM_PENDING = {
   siteOutage: /^\W*storing van de site: /i,
   siteRefusal: /^\W*de site weigert deze run: /i,
+  siteGivenUp: /^\W*de site weigert deze run: .*loep heeft na \d+ pauzes opgegeven/i,
   sitePause: /^\W*de site vroeg om minder verkeer: /i,
   sendingLow: /^\W*nog \d+ van \d+ verzendingen naar /i,
   voiceover: /^\W*LET OP: de virtuele Mac met VoiceOver /i,
@@ -102,6 +103,7 @@ const PENDING = {
     finishers: { type: 'array', items: ITEM },
     siteOutage: { type: 'string', description: 'alleen als de site een storing heeft' },
     siteRefusal: { type: 'string', description: 'alleen als de site de run weigert met een firewall of botfilter' },
+    siteGivenUp: { type: 'string', description: 'alleen als loep de site na de pauzes heeft opgegeven en de run daar niet verder kan' },
     sitePause: { type: 'string', description: 'alleen als de site om minder verkeer vroeg en de pauze nog loopt' },
     sendingLow: { type: 'string', description: 'alleen als het budget voor versturen bijna op is' },
     voiceover: { type: 'string', description: 'alleen als de virtuele Mac met VoiceOver is ingericht maar niet voorleest' },
@@ -115,7 +117,7 @@ const PENDING = {
 function shell(commands, round) {
   const numbered = commands.map((command, index) => `${index + 1}. ${command}`).join('\n')
   return tryAgent(
-    `Voer in een shell precies deze commando's uit, elk één keer, na elkaar, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\n${numbered}\nHet laatste commando drukt één JSON-object af met de sleutels phase, walks, judges, verifiers en finishers, en soms siteOutage, siteRefusal, sitePause, sendingLow, sweepIncomplete of again. Geef dat object ongewijzigd terug als je antwoord. Mislukt een commando, geef dan phase "error" terug met lege lijsten en in note de foutmelding.`,
+    `Voer in een shell precies deze commando's uit, elk één keer, na elkaar, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\n${numbered}\nHet laatste commando drukt één JSON-object af met de sleutels phase, walks, judges, verifiers en finishers, en soms siteOutage, siteRefusal, sitePause, siteGivenUp, sendingLow, sweepIncomplete of again. Geef dat object ongewijzigd terug als je antwoord. Mislukt een commando, geef dan phase "error" terug met lege lijsten en in note de foutmelding.`,
     withModel('stand', { schema: PENDING, label: `stand ${round}`, phase: 'Stand', effort: 'low' }),
   )
 }
@@ -206,6 +208,8 @@ let paused = null
 let trafficPaused = false
 let sweepPaused = false
 let refusedPaused = false
+// The site refused the run so often that loep gave up on it: nothing is waited for, because waiting can no longer help.
+let givenUp = null
 let rounds = 0
 // Criteria that get a new finishing round once the site answers again after an outage, or because another finishing round passed them something: once per start of the workflow.
 let again = []
@@ -239,6 +243,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   const state = asked.result
   const siteOutage = fromPending(state, 'siteOutage')
   const siteRefusal = fromPending(state, 'siteRefusal')
+  const siteGivenUp = fromPending(state, 'siteGivenUp')
   const sitePause = fromPending(state, 'sitePause')
   const sendingLow = fromPending(state, 'sendingLow')
   const voiceoverNow = fromPending(state, 'voiceover')
@@ -256,6 +261,15 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
     }
     log(`stand ${round}: fout ${state.note}`)
     history.push({ round, phase: 'error', note: state.note || null })
+    break
+  }
+  // loep gave up on the site after every pause: no agent can get there, and waiting for it never ends,
+  // so the run stops here and the gate says what was not measured.
+  if (siteGivenUp) {
+    givenUp = siteGivenUp
+    last = 'geweigerd'
+    history.push({ round, phase: 'de site weigert de run', note: siteGivenUp })
+    log(`de run stopt hier: ${siteGivenUp}. Draai loep audit gate om te zien wat niet gemeten is.`)
     break
   }
   // A pause or an outage that still runs is no moment to ask for the finishing round that `again` offers, also when
@@ -356,6 +370,9 @@ if (paused) {
   last = refusedPaused ? 'geweigerd' : sweepPaused ? 'veegronde' : trafficPaused ? 'pauze' : 'storing'
 }
 // Twenty rounds without the toolbox saying it is done: the run is not finished, and that is said, not left to be guessed (#318).
-const stopped = !paused && rounds === MAX_ROUNDS && last !== 'done' && last !== 'error' ? `na ${MAX_ROUNDS} rondes nog niet klaar (laatste fase: ${last}); draai pending om te zien wat er nog open staat, en start de werkstroom opnieuw` : null
+// A site loep gave up on ends the run as well: waiting for it again can no longer help, and the gate says what was not measured.
+const stopped = givenUp
+  ? `de site weigert de run en loep heeft de site opgegeven; wat daarna gemeten moest worden is niet gemeten. Draai loep audit gate om te zien wat ontbreekt; de run gaat hier niet verder`
+  : !paused && rounds === MAX_ROUNDS && last !== 'done' && last !== 'error' ? `na ${MAX_ROUNDS} rondes nog niet klaar (laatste fase: ${last}); draai pending om te zien wat er nog open staat, en start de werkstroom opnieuw` : null
 if (stopped) log(stopped)
 return { history, skipped, last, paused, stopped, voiceover, models: Object.fromEntries(ROLES.map((role) => [role, MODEL[role] || null])) }

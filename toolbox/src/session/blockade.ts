@@ -103,6 +103,17 @@ const probeSite: Probe = async (url) => {
 };
 
 /**
+ * The headers of the one request after the pause of a refusal: a plain fetch announces itself as Node,
+ * and a firewall that looks at the visitor refuses that again whatever the site allows the browser. The
+ * header says a Chromium as the sessions use; a test does not hold it to the version of the browser.
+ */
+const PROBE_HEADERS: Record<string, string> = {
+  "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+  accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+  "accept-language": "nl-NL,nl;q=0.9,en;q=0.8",
+};
+
+/**
  * Whether the site allows the run again: any answer other than 401 or 403, and a login challenge
  * counts as an answer; no answer or no connection is no. In a run with a login the request carries
  * the session, as the request for a file does: without it every address behind the login refuses.
@@ -110,7 +121,7 @@ const probeSite: Probe = async (url) => {
 const probeAllows: Probe = async (url) => {
   try {
     const cookie = loginCookieHeader(url);
-    const response = await trialFetch(url, { redirect: "manual", signal: AbortSignal.timeout(PROBE_SECONDS * 1000), ...(cookie ? { headers: { cookie } } : {}) });
+    const response = await trialFetch(url, { redirect: "manual", signal: AbortSignal.timeout(PROBE_SECONDS * 1000), headers: { ...PROBE_HEADERS, ...(cookie ? { cookie } : {}) } });
     const status = response.status;
     const challenge = response.headers.get("www-authenticate") !== null;
     await response.body?.cancel();
@@ -276,25 +287,54 @@ export async function siteOutageNl(runDir: string, probe?: Probe): Promise<strin
 }
 
 /**
- * What `pending` says while the site refuses the run: 401 or 403 on navigations after it served pages,
- * and one request after the pause has not yet found it allows again. No agent starts until then. A
- * refusal of an embedded window of another party is no refusal of the run: only origins of the site
- * count, as for an outage. Null when the site allows the run, as far as the run knows.
+ * What `pending` says while the site refuses the run and loep still waits for it: 401 or 403 on
+ * navigations after it served pages, and one request after the pause has not yet found it allows
+ * again. No agent starts until then. A refusal of an embedded window of another party is no refusal
+ * of the run: only origins of the site count, as for an outage. Null when the site allows the run, as
+ * far as the run knows, and for an origin loep gave up on: `siteGivenUpNl` says that.
  */
 export async function siteRefusalNl(runDir: string, probe?: Probe): Promise<string | null> {
   if (!existsSync(join(runDir, BLOCKADES_FILE))) return null;
   const blockade = new Blockade(runDir, Date.now, probeSite, probe);
-  const refusing = await blockade.refusals();
+  const refusing = (await blockade.refusals()).filter((entry) => endOf(entry) !== null);
   if (refusing.length === 0) return null;
   const since = refusing.map((entry) => entry.at).sort()[0]!;
   const origins = [...new Set(refusing.map((entry) => entry.origin))].join(", ");
   const statuses = [...new Set(refusing.map((entry) => entry.status).filter((status): status is number => status !== undefined))];
   const withWhat = `de verzoeken van het onderzoek met ${statuses.length > 0 ? statuses.join(" en ") : "401 of 403"} (een firewall of botfilter)`;
   const loginNl = refusing.some((entry) => entry.withLogin) ? " Dit kan ook een inlogsessie zijn die verlopen is: laat een mens dan opnieuw inloggen met loep audit login en draai pending daarna opnieuw." : "";
-  // A refusal that stayed after every pause is not waited for again: what is left of the run cannot be measured there.
-  if (refusing.some((entry) => endOf(entry) === null)) return `de site weigert deze run: ${origins} weigert sinds ${since.slice(0, 10)} ${timeOfDay(since)} ${withWhat}. loep heeft na ${MAX_REFUSAL_PAUSES} pauzes opgegeven: wat daarna nog gemeten moest worden, is niet gemeten, en de run kan hier niet verder${loginNl}`;
   const until = Math.max(...refusing.map((entry) => endOf(entry)!));
   return `de site weigert deze run: ${origins} weigert sinds ${since.slice(0, 10)} ${timeOfDay(since)} ${withWhat}. loep vraagt de site niets tot ${new Date(until).toTimeString().slice(0, 8)} en kijkt dan met één verzoek of ze terug is. Start geen agents en draai pending na die tijd opnieuw${loginNl}`;
+}
+
+/** The origins of the site whose last refusal is a lasting one, the entry that gave the origin up. */
+export function lastingRefusals(runDir: string): BlockadeEntry[] {
+  const own = originsOfSite(runDir);
+  const latest = new Map<string, BlockadeEntry>();
+  for (const entry of readBlockades(runDir)) {
+    if (entry.reason !== "refused" || (own !== null && !own.has(entry.origin))) continue;
+    const known = latest.get(entry.origin);
+    if (!known || entry.at > known.at) latest.set(entry.origin, entry);
+  }
+  // A pause after the lasting entry, or an answer after a new login, says the origin is not given up (yet).
+  return [...latest.values()].filter((entry) => isLasting(entry) && !entry.back);
+}
+
+/**
+ * What `pending` says when loep gave up on an origin that keeps refusing after every pause: the run
+ * cannot go on there, so waiting for the site again makes no sense. The workflow ends and the gate
+ * and the report say what stayed unmeasured. Null while the site allows the run or is still on a
+ * pause: `siteRefusalNl` says that.
+ */
+export function siteGivenUpNl(runDir: string): string | null {
+  const given = lastingRefusals(runDir);
+  if (given.length === 0) return null;
+  const since = given.map((entry) => entry.at).sort()[0]!;
+  const origins = given.map((entry) => entry.origin).join(", ");
+  const statuses = [...new Set(given.map((entry) => entry.status).filter((status): status is number => status !== undefined))];
+  const withWhat = `de verzoeken van het onderzoek met ${statuses.length > 0 ? statuses.join(" en ") : "401 of 403"} (een firewall of botfilter)`;
+  const loginNl = given.some((entry) => entry.withLogin) ? " Dit kan ook een inlogsessie zijn die verlopen is: laat een mens dan opnieuw inloggen met loep audit login en draai pending daarna opnieuw." : "";
+  return `de site weigert deze run: ${origins} weigert sinds ${since.slice(0, 10)} ${timeOfDay(since)} ${withWhat}. loep heeft na ${MAX_REFUSAL_PAUSES} pauzes opgegeven: wat daarna nog gemeten moest worden, is niet gemeten, en de run kan hier niet verder${loginNl}`;
 }
 
 /**
@@ -460,7 +500,12 @@ export class Blockade {
     });
     // `pending` names a refusal before an outage; the reason a caller hears says the same.
     const refusing = active.find((entry) => entry.reason === "refused") ?? active[0];
-    if (refusing) return refusing;
+    if (refusing) {
+      // A person logged in again after this refusal: ask the site at once whether the session speaks
+      // again, instead of waiting out a pause the new session may have made pointless.
+      if (refusing.reason === "refused" && this.reloggedSince(refusing)) void this.refusals();
+      return refusing;
+    }
     const outage = this.outageOf(origin).at(-1);
     if (outage) {
       void this.probeOnce(outage);
@@ -520,8 +565,24 @@ export class Blockade {
     return login !== null && originOf(login.landingUrl) === origin;
   }
 
+  /** When the person last logged in for this run, in milliseconds; 0 for a run without a login. */
+  private loggedInAt(): number {
+    const login = loginForRun(this.runDir);
+    return login ? Date.parse(login.loggedInAt) : 0;
+  }
+
+  /**
+   * Whether a person logged in again after this refusal. That session may speak where the old one did
+   * not, so the refusal is asked about at once, also one loep had given up on. It also starts the count
+   * of pauses anew: a refusal of an expired session is no episode of a firewall.
+   */
+  private reloggedSince(entry: BlockadeEntry): boolean {
+    return Date.parse(entry.at) < this.loggedInAt();
+  }
+
   private noteRefusal(origin: string, url: string, status: number | undefined): void {
-    const before = this.entries.filter((entry) => entry.origin === origin && entry.reason === "refused").length;
+    const sinceLogin = this.loggedInAt();
+    const before = this.entries.filter((entry) => entry.origin === origin && entry.reason === "refused" && Date.parse(entry.at) >= sinceLogin).length;
     const now = this.now();
     const common = { origin, reason: "refused" as const, at: new Date(now).toISOString(), url: url.slice(0, 300), probeUrl: this.probeUrlFor(origin), ...(status === undefined ? {} : { status }), ...(this.withLoginFor(origin) ? { withLogin: true } : {}) };
     // A firewall that keeps refusing is no site to wait for: after these pauses the origin is left alone, and the gate reports what stayed unmeasured.
@@ -557,8 +618,8 @@ export class Blockade {
     for (const origin of new Set(this.entries.filter((entry) => entry.reason === "refused" && this.ofSite(entry.origin)).map((entry) => entry.origin))) {
       let refusal = this.refusalOf(origin).at(-1);
       const end = refusal ? endOf(refusal) : null;
-      // A refusal that is over is asked about once; one that was given up is not asked at all.
-      if (refusal && end !== null && end <= this.now()) {
+      // A refusal that is over is asked about once; so is one from before a new login, also when loep gave up on it.
+      if (refusal && (this.reloggedSince(refusal) || (end !== null && end <= this.now()))) {
         await this.probeOnce(refusal);
         refusal = this.refusalOf(origin).at(-1);
       }

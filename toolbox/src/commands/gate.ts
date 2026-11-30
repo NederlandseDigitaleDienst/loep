@@ -1076,17 +1076,15 @@ export function route(fixedGaps: Gap[], reviewedGaps: Gap[], answered: boolean, 
 }
 
 /**
- * Nothing is left to judge when the site refuses the run for good, or more than half of the sample
- * did not load. Only pages of the sample count: a page the inventory skipped is not in it.
+ * Nothing is left to judge when the site refuses the run for good and not one page was measured, or
+ * more than half of the sample did not load. A refusal never throws away a run that measured pages:
+ * what stayed unmeasured becomes a limitation there, so the verdicts of the pages that did load keep
+ * their value. Only pages of the sample count: a page the inventory skipped is not in it.
  */
 function nothingToJudge(gaps: Gap[], pages: Pick<RunData["pages"][number], "item">[]): boolean {
-  const answered = gaps.find((gap) => gap.check === "site-answered");
-  const answeredOrigin = (answered?.measured as { origin?: string } | undefined)?.origin ?? null;
-  // A refusal before the inventory left a page to measure has no home from the sample: the origin of the refusal is the site then.
-  const home = pages[0] ? new URL(pages[0].item.url).origin : answeredOrigin;
-  if (answered && answeredOrigin === home) return true;
+  if (pages.length === 0) return gaps.some((gap) => gap.check === "site-answered");
   const unloaded = new Set(gaps.filter((gap) => gap.check === "pages-loaded" && gap.page !== null).map((gap) => gap.page));
-  return pages.length > 0 && unloaded.size * 2 > pages.length;
+  return unloaded.size * 2 > pages.length;
 }
 
 /**

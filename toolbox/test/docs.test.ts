@@ -339,6 +339,8 @@ interface WorkflowState {
   siteOutage?: string;
   /** What pending says while the site refuses the run with a firewall's 401 or 403. */
   siteRefusal?: string;
+  /** What pending says when loep gave up on the site after every pause and the run cannot go on there. */
+  siteGivenUp?: string;
   /** What pending says while the site asked for less traffic and its pause is not over. */
   sitePause?: string;
   /** At done: criteria that can get a new finishing round now that the site answers again. */
@@ -370,6 +372,7 @@ interface WorkflowResult {
   skipped: string[];
   last: string | null;
   paused: string | null;
+  stopped: string | null;
   voiceover: string | null;
   models: Record<string, string | null>;
 }
@@ -419,7 +422,7 @@ async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], 
         (state[phase] ?? [])
           .filter((id) => !toolbox.skips.includes(`${phase}:${id}`))
           .map((id) => ({ id, attempts: toolbox.attempts[`${phase}:${id}`] ?? 0, ...(state.stalled?.[`${phase}:${id}`] ? { stalled: state.stalled[`${phase}:${id}`] } : {}) }));
-      return { phase: state.phase, walks: open("walks"), judges: open("judges"), verifiers: open("verifiers"), finishers: open("finishers"), ...(state.siteRefusal ? { siteRefusal: state.siteRefusal } : {}), ...(state.siteOutage ? { siteOutage: state.siteOutage } : {}), ...(state.sitePause ? { sitePause: state.sitePause } : {}), ...(state.again ? { again: state.again } : {}), ...(state.sendingLow ? { sendingLow: state.sendingLow } : {}), ...(state.voiceover ? { voiceover: state.voiceover } : {}), ...(state.sweepIncomplete ? { sweepIncomplete: state.sweepIncomplete } : {}), ...(state.note ? { note: state.note } : {}) };
+      return { phase: state.phase, walks: open("walks"), judges: open("judges"), verifiers: open("verifiers"), finishers: open("finishers"), ...(state.siteOutage ? { siteOutage: state.siteOutage } : {}), ...(state.siteRefusal ? { siteRefusal: state.siteRefusal } : {}), ...(state.siteGivenUp ? { siteGivenUp: state.siteGivenUp } : {}), ...(state.sitePause ? { sitePause: state.sitePause } : {}), ...(state.again ? { again: state.again } : {}), ...(state.sendingLow ? { sendingLow: state.sendingLow } : {}), ...(state.voiceover ? { voiceover: state.voiceover } : {}), ...(state.sweepIncomplete ? { sweepIncomplete: state.sweepIncomplete } : {}), ...(state.note ? { note: state.note } : {}) };
     }
     const task = /Lees het bestand (\S+)/.exec(prompt)![1]!;
     events.push({ task, what: "start" });
@@ -663,7 +666,7 @@ test("a pause after a 429 pauses the workflow as well: no agent starts while the
   assert.equal(paused.result.paused, `de site vroeg om minder verkeer, run gepauzeerd; start de werkstroom opnieuw als de pauze over is (pending zegt het) (stand 1: ${said})`);
   assert.equal(paused.result.last, "pauze", "a 429 pause is no outage");
   assert.deepEqual(paused.result.history.map((entry) => entry.phase), ["pauze na een 429"]);
-  assert.match(paused.stands[0]!, /en soms siteOutage, siteRefusal, sitePause/);
+  assert.match(paused.stands[0]!, /en soms siteOutage, siteRefusal, siteGivenUp, sitePause/);
   // The workflow counts only the words `pending` itself uses: a test holds the two together.
   assert.match(read("toolbox/src/session/blockade.ts"), /return `de site vroeg om minder verkeer: \$\{/);
   // A pause that still runs when the run is done pauses as well, instead of ending the run and losing the round (#749, review).
@@ -713,7 +716,7 @@ test("a site that refuses the run pauses the workflow as well: no agent starts w
   assert.equal(refused.result.paused, `de site weigert deze run, run gepauzeerd; start de werkstroom opnieuw als de site weer toelaat (pending zegt het) (stand 1: ${said})`);
   assert.equal(refused.result.last, "geweigerd", "a refusal is no outage and no 429 pause");
   assert.deepEqual(refused.result.history.map((entry) => entry.phase), ["de site weigert de run"]);
-  assert.match(refused.stands[0]!, /en soms siteOutage, siteRefusal, sitePause/);
+  assert.match(refused.stands[0]!, /en soms siteOutage, siteRefusal, siteGivenUp, sitePause/);
   // A refusal that still runs when the run is done pauses too, instead of ending the run and losing the round.
   const finished = await runWorkflow(3, [{ phase: "done", siteRefusal: said }]);
   assert.equal(finished.result.paused, refused.result.paused);
@@ -742,6 +745,24 @@ test("a site that refuses the run pauses the workflow as well: no agent starts w
   assert.equal(halfway.stands.length, 2, "no new round after the pause, only the stand that records the attempts");
   assert.match(halfway.stands[1]!, /audit tasks --run RUN --attempted judges:1\.1\.0/);
   assert.deepEqual(halfway.toolbox.attempts, { "judges:1.1.0": 1 });
+});
+
+test("a site loep gave up on ends the workflow instead of pausing for a site that will not allow again", async () => {
+  const said = "de site weigert deze run: https://www.example.nl weigert sinds 2026-10-23 07:41 de verzoeken van het onderzoek met 403 (een firewall of botfilter). loep heeft na 4 pauzes opgegeven: wat daarna nog gemeten moest worden, is niet gemeten, en de run kan hier niet verder";
+  const flow = await runWorkflow(3, [{ phase: "judges", judges: ["1.1.1", "1.4.3"], siteGivenUp: said }, { phase: "done" }]);
+  assert.equal(flow.events.length, 0, "no agent starts");
+  assert.equal(flow.result.paused, null, "nothing is waited for: waiting can no longer help");
+  assert.equal(flow.result.last, "geweigerd");
+  assert.deepEqual(flow.result.history.map((entry) => entry.phase), ["de site weigert de run"]);
+  assert.match(flow.result.stopped!, /de site weigert de run en loep heeft de site opgegeven.*loep audit gate/);
+  assert.equal(flow.stands.length, 1, "the workflow does not ask the run again");
+  // Only the words of a site that was given up count: a live refusal in this field does not end the run.
+  const live = said.replace(/\. loep heeft.*$/, "");
+  const notGiven = await runWorkflow(3, [{ phase: "judges", judges: ["1.1.1"], siteGivenUp: live }, { phase: "done" }]);
+  assert.equal(notGiven.result.last, "done");
+  // The workflow counts only the words `pending` itself uses: a test holds the two together.
+  assert.match(read("toolbox/src/session/blockade.ts"), /loep heeft na \$\{MAX_REFUSAL_PAUSES\} pauzes opgegeven/);
+  assert.match(read("toolbox/src/commands/instrument-tasks.ts"), /siteGivenUpNl\(runDir\)/);
 });
 
 test("a workflow started again after a pause goes on with the attempts the run holds", async () => {

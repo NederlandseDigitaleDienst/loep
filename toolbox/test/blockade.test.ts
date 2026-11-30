@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { launchBrowser, loadPage, newContext, spaceNavigations } from "../src/browser/session.ts";
-import { Blockade, BLOCKADES_FILE, blockadesNl, endOf, FAILURE_PAUSE_SECONDS, isLasting, LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, MAX_FAILED_NAVIGATIONS, MAX_REFUSAL_PAUSES, MAX_REFUSED_NAVIGATIONS, OriginBlocked, readBlockades, REFUSAL_PAGE_BYTES, refusedRunNl, retryAfterSeconds, runBlockade, setRunBlockade, SHORT_RETRY_AFTER_SECONDS, siteRefusalNl, TOO_MANY_BUDGET_SECONDS, TOO_MANY_PAUSE_SECONDS, type BlockadeEntry } from "../src/session/blockade.ts";
+import { Blockade, BLOCKADES_FILE, blockadesNl, endOf, FAILURE_PAUSE_SECONDS, isLasting, LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, MAX_FAILED_NAVIGATIONS, MAX_REFUSAL_PAUSES, MAX_REFUSED_NAVIGATIONS, OriginBlocked, readBlockades, REFUSAL_PAGE_BYTES, refusedRunNl, retryAfterSeconds, runBlockade, setRunBlockade, SHORT_RETRY_AFTER_SECONDS, siteGivenUpNl, siteRefusalNl, TOO_MANY_BUDGET_SECONDS, TOO_MANY_PAUSE_SECONDS, type BlockadeEntry } from "../src/session/blockade.ts";
 import { writeManifest } from "../src/lib/manifest.ts";
 import { runSlowedBy429, SLOW_AFTER_429_MS, SLOWED_FILE, slowedAfter429Nl } from "../src/lib/pace.ts";
 import { Daemon } from "../src/session/daemon.ts";
@@ -363,6 +363,79 @@ test("a run with a login probes the page the person logged in on, and says the r
   assert.ok(readBlockades(run).at(-1)!.back);
 });
 
+test("a new login after a login screen that answered 401 asks the site at once, and the pauses of the old session count no longer", async () => {
+  const run = newRun();
+  const originUrl = "https://www.example.nl";
+  const landing = `${originUrl}/mijn`;
+  const manifest = (loggedInAt: string): string => JSON.stringify({ login: { origin: originUrl, loginUrl: `${originUrl}/inloggen`, landingUrl: landing, role: "test", loggedInAt } });
+  const oldLogin = new Date(Date.now() - 3_600_000).toISOString();
+  writeFileSync(join(run, "manifest.json"), manifest(oldLogin));
+  const shortPage = { "content-type": "text/html; charset=utf-8", "content-length": "480" };
+  let clock = Date.now();
+  let allows = false;
+  const probes: string[] = [];
+  const blockade = new Blockade(run, () => clock, async () => false, async (url) => {
+    probes.push(url);
+    return allows;
+  });
+  blockade.loaded(`${originUrl}/`);
+  // The session ran out: the login screen and the member pages answer 401 with a short page.
+  blockade.refusedNavigation(`${originUrl}/mijn/aanvragen`, 401, shortPage);
+  blockade.refusedNavigation(`${originUrl}/mijn/gegevens`, 401, shortPage);
+  const paused = blockade.refuses(`${originUrl}/`)!;
+  assert.equal(paused.withLogin, true);
+  assert.notEqual(paused.until, null);
+  assert.deepEqual(probes, [], "a pause that still runs is not asked about");
+
+  // A person logs in again while the pause runs: the site is asked at once, and the answer is no at first.
+  clock += 10_000;
+  writeFileSync(join(run, "manifest.json"), manifest(new Date(clock + 1000).toISOString()));
+  const still = await blockade.refusals();
+  assert.deepEqual(probes, [landing], "the question goes to the page the person logged in on");
+  assert.equal(still.length, 1, "the site does not allow the run yet");
+  assert.ok(Date.parse(still[0]!.at) > Date.parse(paused.at), "a new pause, not the one from before the login");
+
+  // The second login does allow it: the refusal ends at once, also before its pause is over.
+  allows = true;
+  clock += 1000;
+  writeFileSync(join(run, "manifest.json"), manifest(new Date(clock + 2000).toISOString()));
+  assert.deepEqual(await blockade.refusals(), []);
+  assert.deepEqual(probes, [landing, landing]);
+  assert.ok(readBlockades(run).at(-1)!.back);
+});
+
+test("a new login also ends a refusal loep had given up on, and the pauses from before it no longer lead to giving up", async () => {
+  const run = newRun();
+  const originUrl = "https://www.example.nl";
+  const landing = `${originUrl}/mijn`;
+  const manifest = (loggedInAt: string): string => JSON.stringify({ login: { origin: originUrl, loginUrl: `${originUrl}/inloggen`, landingUrl: landing, role: "test", loggedInAt } });
+  const start = Date.now() - 3_600_000;
+  const oldLogin = new Date(start - 60_000).toISOString();
+  writeFileSync(join(run, "manifest.json"), manifest(oldLogin));
+  const earlier = Array.from({ length: MAX_REFUSAL_PAUSES }, (_, index) => ({ origin: originUrl, reason: "refused" as const, at: new Date(start + index * 1000).toISOString(), until: new Date(start + index * 1000 + 300_000).toISOString(), url: `${originUrl}/verboden/${index}`, status: 403, back: new Date(start + index * 1000 + 240_000).toISOString() }));
+  writeFileSync(join(run, BLOCKADES_FILE), JSON.stringify({ origins: earlier }));
+  const clock = Date.now();
+  const old = new Blockade(run, () => clock, async () => false, async () => true);
+  old.loaded(`${originUrl}/`);
+  old.refusedNavigation(`${originUrl}/a`, 403, { "content-type": "text/html", "content-length": "480" });
+  old.refusedNavigation(`${originUrl}/b`, 403, { "content-type": "text/html", "content-length": "480" });
+  // The old session's pauses are spent: without a new login this refusal would be the last.
+  assert.equal(isLasting(old.refuses(`${originUrl}/`)!), true, "the pauses of the old session count");
+  assert.notEqual(siteGivenUpNl(run), null);
+  // A person logs in again: the site allows the run, so the refusal goes, also though loep had given up on it.
+  writeFileSync(join(run, "manifest.json"), manifest(new Date(clock + 1000).toISOString()));
+  assert.deepEqual(await old.refusals(), []);
+  assert.equal(siteGivenUpNl(run), null);
+  // And the pauses of the old session count no longer: a new refusal gets a pause, not the end of the run.
+  const fresh = new Blockade(run, () => clock, async () => false, async () => false);
+  fresh.loaded(`${originUrl}/`);
+  fresh.refusedNavigation(`${originUrl}/c`, 403, { "content-type": "text/html", "content-length": "480" });
+  fresh.refusedNavigation(`${originUrl}/d`, 403, { "content-type": "text/html", "content-length": "480" });
+  const next = fresh.refuses(`${originUrl}/`)!;
+  assert.notEqual(next.until, null, "a new episode starts its own pauses");
+  assert.equal(isLasting(next), false);
+});
+
 test("a refusal that keeps coming back is paused a few times and then left alone for the rest of the run, so the run can end", async () => {
   const run = newRun();
   const start = Date.now() - 600_000;
@@ -378,8 +451,10 @@ test("a refusal that keeps coming back is paused a few times and then left alone
   assert.equal(entry.until, null);
   assert.equal(isLasting(entry), true, "after these pauses the origin is left alone");
   assert.match(blockadesNl(run)[0]!, /^de site weigert deze run: https:\/\/www\.example\.nl antwoordde op .* Daarna is daar niets meer gevraagd/);
-  // A lasting refusal is not asked about again, so the site is left in peace.
-  assert.match((await siteRefusalNl(run))!, new RegExp(`^de site weigert deze run: https:\\/\\/www\\.example\\.nl weigert sinds \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d de verzoeken van het onderzoek met 403 \\(een firewall of botfilter\\)\\. loep heeft na ${MAX_REFUSAL_PAUSES} pauzes opgegeven: .* de run kan hier niet verder$`));
+  // A lasting refusal is not asked about again, so the site is left in peace. It is said apart from a pause:
+  // the workflow ends the run for it instead of waiting for a site that will not allow again.
+  assert.equal(await siteRefusalNl(run), null);
+  assert.match(siteGivenUpNl(run)!, new RegExp(`^de site weigert deze run: https:\\/\\/www\\.example\\.nl weigert sinds \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d de verzoeken van het onderzoek met 403 \\(een firewall of botfilter\\)\\. loep heeft na ${MAX_REFUSAL_PAUSES} pauzes opgegeven: .* de run kan hier niet verder$`));
 });
 
 test("a firewall that refuses two navigations mid-run is a blockade: the refused page is not measured, the agent hears it, and the site is asked nothing more", async () => {

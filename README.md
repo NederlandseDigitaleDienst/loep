@@ -100,7 +100,7 @@ De overige commando's:
 
 | Commando | Waarvoor |
 |---|---|
-| `audit pending` | Zegt in welke fase de run is en welke opdrachten nog open staan, met de grootste opdracht eerst, en of de site een storing heeft (`siteOutage`), de run weigert (`siteRefusal`) of om minder verkeer vroeg (`sitePause`) |
+| `audit pending` | Zegt in welke fase de run is en welke opdrachten nog open staan, met de grootste opdracht eerst, en of de site een storing heeft (`siteOutage`), de run weigert (`siteRefusal`), na de pauzes is opgegeven (`siteGivenUp`) of om minder verkeer vroeg (`sitePause`) |
 | `audit waves` | Start de werkstroom van de agents: zet de opdrachten klaar, start per opdracht een agent en gaat door tot de run klaar is, met `--at-once`, `--never-open` en `--models`. Draait op elke agent die de machine heeft (vlam-claude, claude of opencode, te kiezen met `LOEP_REGIE`); wat een storing van het model of van de site doet staat in [skills/nldd-a11y-audit/SKILL.md](skills/nldd-a11y-audit/SKILL.md) |
 | `audit estimate` | Rekent uit hoe lang de run naar verwachting duurt, per onderdeel en in totaal, met een marge, en de tokens per rol en de kosten met de prijzen van de API; toont wat al gemeten is ernaast. Zie [docs/methode.md](docs/methode.md#hoe-lang-een-onderzoek-duurt) |
 | `audit gaps` | Verzamelt de open punten van een of meer runs, per soort en per criterium, voegt gelijke punten samen en telt ze: de werklijst voor wie de veegronde verbetert. `just gaps <run> [<run> ...]`; met `--json` voor wie verder rekent |
