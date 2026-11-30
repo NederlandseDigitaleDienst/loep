@@ -189,6 +189,12 @@ export async function startServer(port = 0): Promise<FixtureServer> {
       response.writeHead(403, { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(body) }).end(body);
       return;
     }
+    // A full 403 page without a content-length, as HTTP/2 or a proxy serves it chunked: no refusal page either.
+    if (path === "/chunked-denied" || path.startsWith("/chunked-denied/")) {
+      const body = `<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>Geen toegang - Testsite sessie</title></head><body><main><h1>Geen toegang</h1>${"<p>Deze pagina is alleen voor leden.</p>".repeat(1200)}</main></body></html>`;
+      response.writeHead(403, { "content-type": "text/html; charset=utf-8" }).end(body);
+      return;
+    }
     // A site that honestly forbids a page with a full page of its own: no refusal page.
     if (path === "/forbidden" || path.startsWith("/forbidden/")) {
       const body = `<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>Geen toegang - Testsite sessie</title></head><body><header><nav><a href="/">Start</a> <a href="/form.html">Formulier</a></nav></header><main><h1>Geen toegang</h1><p>Deze pagina is alleen voor leden.</p>${"<p>Neem contact op met de ledenadministratie voor toegang.</p>".repeat(1200)}</main></body></html>`;

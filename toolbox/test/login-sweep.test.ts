@@ -18,6 +18,7 @@ import { canonicalJson, readJson, sha256File, writeJson } from "../src/lib/canon
 import { LOGIN_SESSION_FILE, LoginExpired, loginForRun, loginNl, NOT_LOGGED_IN_NL, runLoginState, setRunLogin } from "../src/lib/login.ts";
 import type { Manifest } from "../src/lib/manifest.ts";
 import { pageStampPath } from "../src/lib/sweepstamp.ts";
+import { readBlockades } from "../src/session/blockade.ts";
 import { Daemon, type Response } from "../src/session/daemon.ts";
 import { scopeForRun } from "../src/session/safety.ts";
 import { ACCOUNT } from "../fixtures/account.ts";
@@ -101,6 +102,7 @@ test("a session of an agent starts logged in, refuses to log out and stops when 
     const late = await command("open", [`${origin}/mijn/aanvragen.html`]);
     assert.equal(late.ok, false);
     assert.match(errorOf(late), /de inlogsessie is verlopen: .*\/mijn\/aanvragen\.html viel terug op het inlogscherm \(de site leidde om naar de inlogpagina\).*loep audit login --run/);
+    assert.deepEqual(readBlockades(dir).filter((entry) => entry.reason === "refused"), [], "a session that ran out is no firewall");
     // A new login is picked up by the process that is running: no restart.
     await logIn({ run: dir });
     assert.equal((await command("open", [`${origin}/mijn/aanvragen.html`])).ok, true);

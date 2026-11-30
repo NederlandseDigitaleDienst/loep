@@ -99,6 +99,9 @@ export async function act(context: Context, pauseMs: number, action: () => Promi
   const clipboardBefore = await clipboardMark(page);
   await action();
   await settleAfter(surface, navigations, pauseMs);
+  // A click, a back or a reload can land on a page a firewall refused as well: that is no page of the site, and not measured.
+  const refusedPage = env.blockade?.refuses(page.url());
+  if (refusedPage?.reason === "refused") throw new OriginBlocked(page.url(), refusedPage);
   // An action can start a navigation that arrives while the page is being read: a form that is sent to a slow server.
   // Reading then finds a document without a body, or reads the page that is on its way out. In both cases the new page is waited for and read again.
   let doc: string | null = null;

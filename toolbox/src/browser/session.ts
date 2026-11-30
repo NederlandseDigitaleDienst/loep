@@ -481,9 +481,12 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   context.on("response", (response) => {
     if (blockade && blockade.ofSite(response.url())) {
       const status = response.status();
+      const navigation = response.request().isNavigationRequest() && response.request().method() === "GET";
       if (status === 429) blockade.blockade.tooMany(response.url(), response.headers()["retry-after"], response.request().isNavigationRequest());
       // A firewall that refuses navigations with 401 or 403 after the site served pages refuses the run; the error page is no page of the site.
-      else if (REFUSAL_STATUSES.has(status) && response.request().isNavigationRequest() && response.request().method() === "GET") blockade.blockade.refusedNavigation(response.url(), status, response.headers());
+      else if (REFUSAL_STATUSES.has(status) && navigation) blockade.blockade.refusedNavigation(response.url(), status, response.headers(), async () => (await response.body()).length);
+      // A page that serves counts as served here too, so two forbidden addresses far apart in a sweep are no firewall.
+      if (navigation && status >= 200 && status < 400 && status !== 204) blockade.blockade.loaded(response.url());
     }
     try {
       if (response.headers()[CLOUDFLARE_HEADER]) viaCloudflare.add(new URL(response.url()).hostname);
@@ -634,10 +637,6 @@ export async function loadPage(page: Page, url: string, referer?: string): Promi
   if (refused) throw new OriginBlocked(url, refused);
   trackRequests(page);
   let response = await gotoEnd(page, url, options);
-  // A navigation that a firewall refused is no page of the site: the response listener noted the blockade as the answer
-  // came in, and the error page is not measured as the page that was asked for.
-  const refusal = blockade?.refuses(url);
-  if (refusal?.reason === "refused") throw new OriginBlocked(url, refusal);
   if (blockade && response?.status() === 429) {
     // What the site asked for, or the first pause of the doubling: the sweep has no agent waiting on it, and waits a page out.
     const again = await blockade.pause(url, LONGEST_RETRY_AFTER_SECONDS);
@@ -653,10 +652,15 @@ export async function loadPage(page: Page, url: string, referer?: string): Promi
   }
   let settle = await settlePage(page);
   // In a run with a login: a page that looks like the login screen is checked, and the page is loaded again when the session still holds.
+  // This comes before a refusal is reported: a 401 or 403 on a member page can be the session that ran out, and LoginExpired says what to do.
   if (await watchLogin(page, url)) {
     response = await gotoEnd(page, url, options);
     settle = await settlePage(page);
   }
+  // A navigation that a firewall refused is no page of the site: the response listener noted the blockade as the answer
+  // came in, and the error page is not measured as the page that was asked for. A reload after a login check may have been allowed again.
+  const refusal = blockade?.refuses(url);
+  if (refusal?.reason === "refused") throw new OriginBlocked(url, refusal);
   if (await revealOnScroll(page)) settle = (await settlePage(page)) ?? settle;
   return {
     status: response?.status() ?? null,

@@ -435,7 +435,7 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
       const status = response.status();
       if (status === 429) return blockade.tooMany(url, response.headers()["retry-after"], response.request().isNavigationRequest());
       // A firewall that refuses navigations with 401 or 403 after the site served pages refuses the run; the error page is no page of the site.
-      if (REFUSAL_STATUSES.has(status) && response.request().isNavigationRequest() && response.request().method() === "GET") blockade.refusedNavigation(url, status, response.headers());
+      if (REFUSAL_STATUSES.has(status) && response.request().isNavigationRequest() && response.request().method() === "GET") blockade.refusedNavigation(url, status, response.headers(), async () => (await response.body()).length);
       // A refused navigation is answered here with "no content": that is not the site.
       if (response.request().isNavigationRequest() && response.request().method() === "GET" && status >= 200 && status < 400 && status !== 204) blockade.loaded(url);
     });

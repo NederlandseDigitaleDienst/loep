@@ -719,6 +719,8 @@ test("the gate sends a run to the sweep for what a new sweep closes, without spe
   assert.match(left.degradedLimitations[0]!.missingNl, /^Na 2 keer terug naar de verkenner nog open: /);
   const refused = { ...gap("site-answered"), measured: { origin: "https://site.nl" } };
   assert.equal(afterEveryReturn("stop", "complete", [refused], pages as never).next, "stop", "a site that refuses the run leaves nothing to judge");
+  // A refusal before the sample left a page to measure has no home page: the origin of the refusal is the site then.
+  assert.equal(afterEveryReturn("stop", "complete", [refused], [] as never).next, "stop", "nor when no page was sampled yet");
   const unloaded = ["P1", "P2"].map((page) => ({ ...gap("pages-loaded"), page }));
   assert.equal(afterEveryReturn("stop", "complete", unloaded, pages as never).next, "stop", "neither does a sample that mostly did not load");
   assert.equal(afterEveryReturn("explore", "complete", [gap("tab-reach")], pages as never).next, "explore", "a return still left is taken");

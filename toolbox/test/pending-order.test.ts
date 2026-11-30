@@ -84,6 +84,10 @@ test("pending lists the judges by the size of their candidates file, a missing f
   assert.equal(refusing.sitePause, undefined, "a refusal is no 429 pause");
   assert.ok(refusing.noteNl.startsWith(`${refusing.siteRefusal}. `));
   assert.equal(briefPending(refusing).siteRefusal, refusing.siteRefusal);
+  // A refusal loep gave up on is no pause to wait for: pending says the run cannot go on there.
+  writeFileSync(join(dir, BLOCKADES_FILE), JSON.stringify({ origins: [{ origin: "https://www.example.nl", reason: "refused", at: refusedAt, until: null, url: `${home}verboden`, status: 403 }] }));
+  const lasting = await instrumentPending(dir);
+  assert.match(lasting.siteRefusal!, /^de site weigert deze run: https:\/\/www\.example\.nl weigert sinds \d{4}-\d\d-\d\d \d\d:\d\d de verzoeken van het onderzoek met 403 \(een firewall of botfilter\)\. loep heeft na 4 pauzes opgegeven: .* de run kan hier niet verder$/);
   // A refusal of an embedded window of another party refuses that window, not the run.
   writeFileSync(join(dir, BLOCKADES_FILE), JSON.stringify({ origins: [{ origin: "https://player.example.com", reason: "refused", at: refusedAt, until: new Date(Date.now() + 240_000).toISOString(), url: "https://player.example.com/x", status: 403 }] }));
   const refusedFrame = await instrumentPending(dir);
