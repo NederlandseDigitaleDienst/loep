@@ -31,6 +31,7 @@ export function homeDir(): string {
 
 export const backlogPath = (): string => join(homeDir(), "backlog.yaml");
 export const stateDir = (): string => join(homeDir(), ".loep");
+export const statePath = (): string => join(stateDir(), "state.json");
 export const reportsDir = (): string => join(homeDir(), "rapporten");
 export const siteDir = (slug: string): string => join(stateDir(), slug);
 

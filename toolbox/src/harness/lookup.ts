@@ -1,7 +1,6 @@
 import type { Site } from "./backlog.ts";
 import { readBacklog } from "./backlog.ts";
-import { backlogPath } from "./paths.ts";
-import { statePath } from "./runner.ts";
+import { backlogPath, statePath } from "./paths.ts";
 import { readState, siteState } from "./state.ts";
 
 /*

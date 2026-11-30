@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -21,7 +21,8 @@ function home(): { state: string; call: (...args: string[]) => ReturnType<typeof
 
 test("doctor --run zegt de schijfruimte, de checkout en de regie van een gestopte run (#768)", () => {
   const { state, call } = home();
-  updateSite(state, "voorbeeld.nl", { phase: "klaar", run: join(tmpdir(), "run"), version: checkoutVersion() });
+  const run = mkdtempSync(join(tmpdir(), "doctor-runmap-"));
+  updateSite(state, "voorbeeld.nl", { phase: "klaar", run, version: checkoutVersion() });
   const result = call("doctor", "--run", "voorbeeld.nl");
   assert.equal(result.status, 0, String(result.stdout) + String(result.stderr));
   const text = String(result.stdout);
@@ -33,13 +34,23 @@ test("doctor --run zegt de schijfruimte, de checkout en de regie van een gestopt
 
 test("doctor --run wijst een checkout aan die niet meer die van de run is (#768)", () => {
   const { state, call } = home();
-  updateSite(state, "voorbeeld.nl", { phase: "gepauzeerd", run: join(tmpdir(), "run"), version: { plugin: "0.1.0", describe: "v0.1.0", sha: "0000000" } });
+  const run = mkdtempSync(join(tmpdir(), "doctor-runmap-"));
+  updateSite(state, "voorbeeld.nl", { phase: "gepauzeerd", run, version: { plugin: "0.1.0", describe: "v0.1.0", sha: "0000000" } });
   const result = call("doctor", "--run", "voorbeeld.nl");
   assert.equal(result.status, 1, String(result.stdout) + String(result.stderr));
   const text = String(result.stdout);
   assert.match(text, /de run begon in 0\.1\.0/);
   assert.match(text, /loep resume weigert/);
   assert.match(text, /loep run --only voorbeeld\.nl --new/);
+});
+
+test("doctor --run vergelijkt geen versie als de run-map weg is, want resume begint dan een nieuwe run (#768)", () => {
+  const { state, call } = home();
+  updateSite(state, "voorbeeld.nl", { phase: "gepauzeerd", run: join(tmpdir(), "weg-deze-run"), version: { plugin: "0.1.0", describe: "v0.1.0", sha: "0000000" } });
+  const result = call("doctor", "--run", "voorbeeld.nl");
+  assert.equal(result.status, 0, String(result.stdout) + String(result.stderr));
+  assert.match(String(result.stdout), /de run-map .*weg-deze-run bestaat niet meer; loep resume begint een nieuwe run in deze checkout/);
+  assert.doesNotMatch(String(result.stdout), /loep resume weigert/);
 });
 
 test("doctor --run ziet de regie en het loep-proces die nog leven (#768)", () => {
@@ -80,4 +91,21 @@ test("doctor --run op een site die nog niet begon zegt wat er ontbreekt (#768)",
   assert.equal(result.status, 1, String(result.stdout) + String(result.stderr));
   assert.match(String(result.stdout), /nog niet begonnen/);
   assert.match(String(result.stdout), /geen regie; de site staat nog niet begonnen/);
+});
+
+test("doctor --run zegt het als de stand niet te lezen is, in plaats van dat de site nooit begon (#768)", () => {
+  const { state, call } = home();
+  updateSite(state, "voorbeeld.nl", { phase: "klaar" });
+  writeFileSync(state, "{kapot");
+  const result = call("doctor", "--run", "voorbeeld.nl");
+  assert.equal(result.status, 1, String(result.stdout) + String(result.stderr));
+  assert.match(String(result.stdout), /de stand in .*state\.json is niet te lezen; kijk met: loep doctor/);
+  assert.doesNotMatch(String(result.stdout), /nog niet begonnen/);
+});
+
+test("--run hoort bij doctor en niet bij de andere verben (#768)", () => {
+  const { call } = home();
+  const result = call("status", "voorbeeld.nl", "--run", "voorbeeld.nl");
+  assert.equal(result.status, 1, String(result.stdout) + String(result.stderr));
+  assert.match(String(result.stderr), /--run hoort bij loep doctor; de andere verben nemen de site als woord/);
 });

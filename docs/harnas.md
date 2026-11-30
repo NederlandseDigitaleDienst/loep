@@ -111,7 +111,7 @@ loep stop <site>         # de regie die nu loopt, stoppen als met Ctrl-C
 loep doctor <site>       # schijf, checkout en regie van de run
 ```
 
-Een run van uren hoef je niet via het transcript te volgen. `loep watch` leest de stand elke paar seconden en schrijft alleen wat verandert: de stap die de regie doet, een vraag, een rapport dat klaarstaat. Zonder site kijkt het naar de hele backlog. Het stopt wanneer geen site meer vooruit kan zonder een mens, en de exitcode zegt of dat zo is: 0 als alles klaar is, 1 als er een vraag wacht, een site faalde of stil staat.
+Een run van uren hoef je niet via het transcript te volgen. `loep watch` leest de stand elke paar seconden en schrijft alleen wat verandert: de stap die de regie doet, een vraag, een rapport dat klaarstaat. Zonder site kijkt het naar de hele backlog. Zodra geen enkele site meer bezig is, stopt het. De exitcode is 0 als ook niets op een mens wacht, en 1 bij een vraag, een fout, een stilgezette run of een run waarvan het proces weg is.
 
 `loep doctor <site>` kijkt naar de run zelf in plaats van naar de machine: de vrije schijfruimte waaronder een volgende site weigert, of de checkout nog dezelfde is als waarin de run begon, en of de regie nog leeft. Dat is de vergelijking die `resume` doet, maar dan voordat je het probeert.
 

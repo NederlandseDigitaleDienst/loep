@@ -5,7 +5,7 @@ import type { Site } from "./backlog.ts";
 import { chooseBackend, regieArgs, regieEnvOf } from "./backend.ts";
 import { freeFloorGb, freeGb } from "./doctor.ts";
 import { isPacked } from "../lib/pack.ts";
-import { cliArgs, homeDir, reportsDir, runDirFor, siteDir, stateDir, toolboxCli } from "./paths.ts";
+import { cliArgs, homeDir, reportsDir, runDirFor, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
 import { continueNl, regiePrompt } from "./regie.ts";
 import { isSealed, readQuestion, runSnapshot, startRegie } from "./run.ts";
 import { readState, regieRuns, siteState, updateSite, type SiteState } from "./state.ts";
@@ -40,7 +40,6 @@ export interface SiteRunOptions {
   onStep?: ((step: string) => void) | undefined;
 }
 
-export const statePath = (): string => join(stateDir(), "state.json");
 export const transcriptPath = (site: { slug: string }): string => join(siteDir(site.slug), "transcript.jsonl");
 /**
  * The lock of one site: two sites have their own run and their own folder, and so their own lock (#759).

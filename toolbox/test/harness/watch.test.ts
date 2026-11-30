@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -135,10 +135,50 @@ test("watch op een site die al klaar is zegt waar het rapport staat (#768)", () 
   assert.match(String(result.stdout), /voorbeeld\.nl klaar, rapport in \/tmp\/rapport\.pdf/);
 });
 
-test("watch laat de stand staan en neemt geen slot (#768)", () => {
-  const { state, env } = home();
-  updateSite(state, "voorbeeld.nl", { phase: "klaar", handouts: ["/tmp/rapport.pdf"] });
+test("watch laat de stand staan en neemt geen slot (#768)", async () => {
+  const { dir, state, env } = home();
+  updateSite(state, "voorbeeld.nl", { phase: "loopt", pid: process.pid, step: "gate", run: join(tmpdir(), "run") });
   const before = readFileSync(state, "utf8");
-  spawnSync("node", [cli, "watch", "voorbeeld.nl"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  assert.equal(readFileSync(state, "utf8"), before, "de watch leest de stand en schrijft er niet in");
+  const listing = readdirSync(join(dir, ".loep")).sort();
+  const watcher = watching(env);
+  try {
+    await until(watcher, "voorbeeld.nl loopt, stap gate");
+    // Een paar rondes later: naast de stand is er niets bijgekomen, en de stand zelf staat er nog zoals hij stond.
+    await new Promise((done) => setTimeout(done, 120));
+    assert.equal(readFileSync(state, "utf8"), before, "de watch leest de stand en schrijft er niet in");
+    assert.deepEqual(readdirSync(join(dir, ".loep")).sort(), listing, "de watch maakt geen bestand naast de stand");
+    assert.equal(existsSync(join(dir, ".loep", "state.json.lock")), false, "de watch neemt geen slot");
+  } finally {
+    watcher.kill();
+  }
+});
+
+test("watch meldt een stand die onder de run wegvalt en stopt met 1 (#768)", async () => {
+  const { state, env } = home();
+  updateSite(state, "voorbeeld.nl", { phase: "loopt", pid: process.pid, step: "gate", run: join(tmpdir(), "run") });
+  const watcher = watching(env);
+  try {
+    await until(watcher, "voorbeeld.nl loopt, stap gate");
+    rmSync(state);
+    assert.equal(await watcher.ended, 1);
+    assert.match(watcher.output(), /de stand in .*state\.json is weg of niet te lezen terwijl de watch keek; kijk met: loep doctor/);
+    assert.doesNotMatch(watcher.output(), /is nog niet begonnen/, "een verdwenen stand is geen run die nooit begon");
+  } finally {
+    watcher.kill();
+  }
+});
+
+test("watch meldt een stand die niet meer leest en stopt met 1 (#768)", async () => {
+  const { state, env } = home();
+  updateSite(state, "voorbeeld.nl", { phase: "loopt", pid: process.pid, step: "gate", run: join(tmpdir(), "run") });
+  const watcher = watching(env);
+  try {
+    await until(watcher, "voorbeeld.nl loopt, stap gate");
+    writeFileSync(state, "{kapot");
+    assert.equal(await watcher.ended, 1);
+    assert.match(watcher.output(), /is weg of niet te lezen terwijl de watch keek/);
+    assert.doesNotMatch(watcher.output(), /is nog niet begonnen/);
+  } finally {
+    watcher.kill();
+  }
 });

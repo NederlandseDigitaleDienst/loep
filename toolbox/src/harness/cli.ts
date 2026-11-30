@@ -9,11 +9,11 @@ import { readPackRecord, sizeNl } from "../lib/pack.ts";
 import { addSite, readBacklog, type Site } from "./backlog.ts";
 import { doctor, doctorTextNl, routesCheck, runChecks } from "./doctor.ts";
 import { FIXTURES, metingHome, prepareBacklog, silent } from "./meting.ts";
-import { backlogPath, cliArgs, reportsDir, siteDir, stateDir, toolboxCli } from "./paths.ts";
+import { backlogPath, cliArgs, reportsDir, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
 import { lastWords, readTranscript } from "./run.ts";
 import { readSchedule, windowAt } from "./breedte.ts";
-import { handOutMissing, lockPath, lockPaths, pauseSite, runSite, statePath, transcriptPath } from "./runner.ts";
-import { acquireLock, isGone, PHASES_NL, readLock, readState, regieRuns, releaseLock, siteState, standNl, stillRuns, updateSite, type RunnerLock, type SiteState } from "./state.ts";
+import { handOutMissing, lockPath, lockPaths, pauseSite, runSite, transcriptPath } from "./runner.ts";
+import { acquireLock, isGone, PHASES_NL, readLock, readState, readStateStrict, regieRuns, releaseLock, siteState, standNl, stillRuns, updateSite, type RunnerLock, type SiteState } from "./state.ts";
 import { momentNl } from "./time.ts";
 import { versionNl } from "./version.ts";
 import { watch } from "./watch.ts";
@@ -39,8 +39,8 @@ const USAGE = `loep add|run|status|pause|resume|stop|log|watch|doctor: het harna
   stop <site>                            Stop de regie van een site die nog loopt, zoals Ctrl-C dat doet;
                                          de run blijft staan en loep resume gaat verder
   watch [<site>]                         Eén regel per gebeurtenis van een run die uren duurt: een vraag,
-                                         een stap, een site die klaar is. Stopt met 1 als er een mens
-                                         nodig is, en met 0 als niets op een mens wacht
+                                         een stap, een site die klaar is. Stopt als geen site meer bezig
+                                         is, met 0 als dan niets op een mens wacht en 1 als dat wel zo is
   doctor [--routes] [<site> | --run <site>]
                                          Controleer wat een run nodig heeft, en met een site de
                                          schijfruimte, de checkout en de regie van die run
@@ -480,6 +480,8 @@ async function main(argv: string[]): Promise<void> {
     process.stdout.write(command === "meting" ? METING_USAGE : USAGE);
     return;
   }
+  // Only the doctor of a run takes --run; the other verbs name the site as a word, as `status <site>` does.
+  if (values.run !== undefined && command !== "doctor") throw new Error("--run hoort bij loep doctor; de andere verben nemen de site als woord: loep status <site>");
   if (command === undefined) {
     const backlog = readBacklog(backlogPath());
     process.stdout.write(listTextNl(backlog.sites, readState(statePath())));
@@ -655,7 +657,14 @@ async function main(argv: string[]): Promise<void> {
         return;
       }
       const site = findSite(readBacklog(backlogPath()).sites, wanted);
-      const known = siteState(readState(statePath()), site.slug);
+      // A state that exists and does not parse is not a site that never began, here as in the watch (#768).
+      const state = readStateStrict(statePath());
+      if (state === null) {
+        process.stdout.write(`de stand in ${statePath()} is niet te lezen; kijk met: loep doctor\n`);
+        process.exitCode = 1;
+        return;
+      }
+      const known = siteState(state, site.slug);
       const checks = [...runChecks(known), ...(values.routes === true ? [routesCheck()] : [])];
       process.stdout.write(`${site.slug}  ${standNl(known)}\n${doctorTextNl(checks)}`);
       process.exitCode = checks.every((check) => check.ok) ? 0 : 1;

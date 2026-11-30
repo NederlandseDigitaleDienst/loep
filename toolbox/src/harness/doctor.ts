@@ -130,7 +130,8 @@ export function doctor(options: DoctorOptions = {}): Check[] {
  * disk can fill up under it, so the next site refuses, and the checkout can change while it runs, so a
  * resume refuses with "begonnen in ... en deze checkout is ...". The third is the regie: after a kill
  * it can outlive loep and hold the run, and then a person has to stop it first. The checkout check is
- * the comparison of `resume`, made before a person tries it.
+ * the comparison of `resume`, made before a person tries it; a run folder that is gone is no
+ * comparison, since `resume` then begins a new run in this checkout.
  */
 export function runChecks(site: SiteState): Check[] {
   const checks: Check[] = [];
@@ -142,16 +143,22 @@ export function runChecks(site: SiteState): Check[] {
     detailNl: free === null ? `onbekend onder ${homeDir()}` : `${free} GB vrij; onder ${floor} GB begint loep geen nieuwe site`,
   });
 
+  // `resume` starts a fresh run when the run folder is gone, and then compares no version at all (#768).
   const checkout = checkoutVersion();
-  if (site.version === null) {
+  const runThere = site.run !== null && existsSync(site.run);
+  if (site.run === null) {
     checks.push({
       labelNl: "checkout",
-      ok: site.run !== null,
+      ok: site.version !== null,
       detailNl:
-        site.run === null
+        site.version === null
           ? `${site.slug} is nog niet begonnen; er is geen run om mee te vergelijken. Start hem met: loep run --only ${site.slug}`
-          : "de stand kent de checkout van deze run niet; loep resume gaat er wel mee door",
+          : "de stand kent geen run; loep resume begint een nieuwe run in deze checkout",
     });
+  } else if (!runThere) {
+    checks.push({ labelNl: "checkout", ok: true, detailNl: `de run-map ${site.run} bestaat niet meer; loep resume begint een nieuwe run in deze checkout` });
+  } else if (site.version === null) {
+    checks.push({ labelNl: "checkout", ok: true, detailNl: "de stand kent de checkout van deze run niet; loep resume gaat er wel mee door" });
   } else if (sameVersion(site.version, checkout)) {
     checks.push({ labelNl: "checkout", ok: true, detailNl: `deze checkout is dezelfde als waarin de run begon: ${versionNl(site.version)}` });
   } else {

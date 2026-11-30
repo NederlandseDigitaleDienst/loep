@@ -1,6 +1,7 @@
+import { existsSync } from "node:fs";
 import type { Site } from "./backlog.ts";
-import { statePath } from "./runner.ts";
-import { readState, siteState, standNl, type SiteState } from "./state.ts";
+import { statePath } from "./paths.ts";
+import { readStateStrict, siteState, standNl, type SiteState, type State } from "./state.ts";
 
 /*
  * `loep watch`: one line per event of a run that takes hours. `loep log --follow` follows the stream of
@@ -8,9 +9,10 @@ import { readState, siteState, standNl, type SiteState } from "./state.ts";
  * instead: a step that changes, a question that appears, a site that is done, a report that is handed
  * out. It reads the state and never writes it, so a watch cannot disturb a run or hold a lock.
  *
- * The watch stops when no site can change without a person: done, waiting for an answer, failed, or
- * held still. The exit code says whether a person is needed, so it can sit in a terminal next to other
- * work and be noticed when it ends.
+ * The watch stops when no site is still running: done, waiting for an answer, failed, held still. The
+ * exit code is 0 when no site is still busy and nothing among them waits for a person; a question, a
+ * failure, a standstill or a loep that is gone gives 1. A site that never began counts as settled: a
+ * watch reports runs, and starting one is not its event.
  */
 
 /** How often the state is read: often enough for a run of hours, quiet enough to cost nothing. */
@@ -39,6 +41,14 @@ function seenOf(site: SiteState): Seen {
     handouts: site.handouts,
   };
 }
+
+/** One read of the state, one stand per site: a stand asks the process list and is not cheap. */
+function snapshotsOf(state: State, sites: Site[]): Map<string, Seen> {
+  return new Map(sites.map((site) => [site.slug, seenOf(siteState(state, site.slug))]));
+}
+
+const settled = (seen: Seen): boolean => SETTLED.has(seen.stand);
+const needsPerson = (seen: Seen): boolean => NEEDS_PERSON.has(seen.stand);
 
 /** The question as one line, which is all the watch writes. */
 function askedNl(site: SiteState): string {
@@ -82,9 +92,6 @@ function changesNl(site: SiteState, before: Seen, after: Seen): string[] {
   return lines;
 }
 
-const settled = (site: SiteState): boolean => SETTLED.has(standNl(site));
-const needsPerson = (site: SiteState): boolean => NEEDS_PERSON.has(standNl(site));
-
 /** The interval a test or a person may shorten with LOEP_WATCH_INTERVAL_MS; a number that does not read is no interval. */
 function intervalMs(): number {
   const given = Number(process.env["LOEP_WATCH_INTERVAL_MS"] ?? WATCH_INTERVAL_MS);
@@ -92,6 +99,9 @@ function intervalMs(): number {
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
+/** A state that was there and is gone or unreadable is not a run that never began (#768). */
+const unreadableNl = (path: string): string => `de stand in ${path} is weg of niet te lezen terwijl de watch keek; kijk met: loep doctor`;
 
 export interface WatchOptions {
   /** One site, named by a person: show it also when it has not begun or is long done. */
@@ -104,12 +114,17 @@ export interface WatchOptions {
 export async function watch(sites: Site[], options: WatchOptions = {}): Promise<number> {
   const write = options.write ?? ((line: string): void => void process.stdout.write(`${line}\n`));
   const interval = options.intervalMs ?? intervalMs();
-  const first = readState(statePath());
-  const seen = new Map<string, Seen>();
+  const path = statePath();
+  const stateWasThere = existsSync(path);
+  const first = readStateStrict(path);
+  if (first === null) {
+    write(unreadableNl(path));
+    return 1;
+  }
+  const seen = snapshotsOf(first, sites);
   const show = new Set<string>();
   for (const site of sites) {
-    const snapshot = seenOf(siteState(first, site.slug));
-    seen.set(site.slug, snapshot);
+    const snapshot = seen.get(site.slug)!;
     // Without a site, a run that finished or never began is no event: only what is going on now is said.
     if (options.only === true || (snapshot.stand !== "klaar" && snapshot.stand !== "nog niet begonnen")) show.add(site.slug);
   }
@@ -121,22 +136,27 @@ export async function watch(sites: Site[], options: WatchOptions = {}): Promise<
     if (!show.has(site.slug)) continue;
     for (const line of stateLinesNl(siteState(first, site.slug), seen.get(site.slug)!)) write(line);
   }
-  const outcome = (state: ReturnType<typeof readState>): number | null => {
-    const current = sites.map((site) => siteState(state, site.slug));
+  const outcome = (snapshots: Map<string, Seen>): number | null => {
+    const current = sites.map((site) => snapshots.get(site.slug)!);
     return current.every(settled) ? (current.some(needsPerson) ? 1 : 0) : null;
   };
-  const atStart = outcome(first);
+  const atStart = outcome(seen);
   if (atStart !== null) return atStart;
   for (;;) {
     await sleep(interval);
-    const later = readState(statePath());
-    for (const site of sites) {
-      const after = seenOf(siteState(later, site.slug));
-      // A site that was quiet at the start still reports when it begins: only its first line is left out.
-      for (const line of changesNl(siteState(later, site.slug), seen.get(site.slug)!, after)) write(line);
-      seen.set(site.slug, after);
+    const later = readStateStrict(path);
+    if (later === null || (stateWasThere && !existsSync(path))) {
+      write(unreadableNl(path));
+      return 1;
     }
-    const atEnd = outcome(later);
+    const after = snapshotsOf(later, sites);
+    for (const site of sites) {
+      // A site that was quiet at the start still reports when it begins: only its first line is left out.
+      for (const line of changesNl(siteState(later, site.slug), seen.get(site.slug)!, after.get(site.slug)!)) write(line);
+    }
+    seen.clear();
+    for (const [slug, snapshot] of after) seen.set(slug, snapshot);
+    const atEnd = outcome(after);
     if (atEnd !== null) return atEnd;
   }
 }

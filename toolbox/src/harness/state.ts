@@ -74,13 +74,22 @@ export function emptySite(slug: string): SiteState {
 }
 
 export function readState(path: string): State {
+  // A state file that does not parse costs a status line, not a run: the run folder says more anyway.
+  return readStateStrict(path) ?? { sites: {} };
+}
+
+/**
+ * The state, or null when the file is there and does not parse. A missing file is an empty state: loep
+ * has not written anything yet. `status` may forget a broken file; a watch may not, because a state
+ * that disappears under a run is not a run that never began (#768).
+ */
+export function readStateStrict(path: string): State | null {
   if (!existsSync(path)) return { sites: {} };
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<State>;
     return { sites: parsed.sites && typeof parsed.sites === "object" ? parsed.sites : {} };
   } catch {
-    // A state file that does not parse costs a status line, not a run: the run folder says more anyway.
-    return { sites: {} };
+    return null;
   }
 }
 
