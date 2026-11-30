@@ -148,9 +148,13 @@ export function readBlockades(runDir: string): BlockadeEntry[] {
   }
 }
 
-/** The pauses an origin got before a 429 made loep give it up; nothing for an entry of an older run, which gave up at once. */
+/**
+ * The pauses an origin got before a 429 made loep give it up; nothing for an entry of an older
+ * run, which gave up at once. They do not all grow: a pause the site gave a time for keeps that
+ * length (#749, review).
+ */
 const afterPausesNl = (entry: BlockadeEntry): string =>
-  entry.waited ? `, ook nog na pauzes van samen ${entry.waited >= 3600 ? "een uur" : `${Math.max(1, Math.round(entry.waited / 60))} minuten`} die steeds langer werden` : "";
+  entry.waited ? `, ook nog na pauzes van samen ${entry.waited >= 3600 ? "een uur" : `${Math.max(1, Math.round(entry.waited / 60))} minuten`}` : "";
 
 const pausedBeforeNl = (entry: BlockadeEntry): string => (entry.waited ? `${afterPausesNl(entry)}, voor het laatst` : "");
 

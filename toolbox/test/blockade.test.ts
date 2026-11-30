@@ -49,7 +49,7 @@ test("after the pauses a 429 are spent the session process asks that origin noth
   try {
     const answered = await loep("open", "/too-many");
     assert.equal(answered.print.status, 429);
-    assert.match(answered.print.blockade as string, new RegExp(`^${site.origin.replace(/[.]/g, "\\.")} antwoordde om \\d\\d:\\d\\d met 429 \\(te veel verzoeken\\), ook nog na pauzes van samen een uur die steeds langer werden; het sessieproces vraagt daar de rest van de run niets meer \\(blockades\\.json in de run\\)\\. Schrijf .*"niet bereikbaar: <adres>, `));
+    assert.match(answered.print.blockade as string, new RegExp(`^${site.origin.replace(/[.]/g, "\\.")} antwoordde om \\d\\d:\\d\\d met 429 \\(te veel verzoeken\\), ook nog na pauzes van samen een uur; het sessieproces vraagt daar de rest van de run niets meer \\(blockades\\.json in de run\\)\\. Schrijf .*"niet bereikbaar: <adres>, `));
     assert.deepEqual(observation(run, answered.print.id as string).blockades!.map((entry) => [entry.origin, entry.reason, entry.until]), [[site.origin, "429", null]]);
     // The next page of that origin is not asked for at all.
     const before = site.requests.length;
@@ -76,7 +76,7 @@ test("after the pauses a 429 are spent the session process asks that origin noth
     await again.daemon.close();
   }
   // Evaluate names it among the limitations, and with it the report.
-  assert.match(blockadesNl(run)[0]!, new RegExp(`^${site.origin.replace(/[.]/g, "\\.")} heeft verzoeken van het onderzoek geweigerd: de site antwoordde met 429 \\(te veel verzoeken\\), ook nog na pauzes van samen een uur die steeds langer werden, voor het laatst op \\d{4}-\\d\\d-\\d\\d om \\d\\d:\\d\\d\\. Daarna is daar niets meer gevraagd`));
+  assert.match(blockadesNl(run)[0]!, new RegExp(`^${site.origin.replace(/[.]/g, "\\.")} heeft verzoeken van het onderzoek geweigerd: de site antwoordde met 429 \\(te veel verzoeken\\), ook nog na pauzes van samen een uur, voor het laatst op \\d{4}-\\d\\d-\\d\\d om \\d\\d:\\d\\d\\. Daarna is daar niets meer gevraagd`));
 });
 
 test("a short Retry-After is waited out: the origin is refused until then and asked again after", async () => {
@@ -295,8 +295,8 @@ test("a 429 without a Retry-After pauses and doubles, and gives the origin up on
   assert.deepEqual(pauses, [TOO_MANY_PAUSE_SECONDS, 2 * TOO_MANY_PAUSE_SECONDS, 4 * TOO_MANY_PAUSE_SECONDS, TOO_MANY_BUDGET_SECONDS - 7 * TOO_MANY_PAUSE_SECONDS]);
   const givenUp = answer("https://www.example.nl/x");
   assert.equal(isLasting(givenUp), true);
-  assert.match(new OriginBlocked("https://www.example.nl/", givenUp).message, /met 429 \(te veel verzoeken\), ook nog na pauzes van samen een uur die steeds langer werden; loep vraagt daar de rest van de run niets meer/);
-  assert.match(blockadesNl(run)[0]!, /^https:\/\/www\.example\.nl heeft verzoeken van het onderzoek geweigerd: de site antwoordde met 429 \(te veel verzoeken\), ook nog na pauzes van samen een uur die steeds langer werden/);
+  assert.match(new OriginBlocked("https://www.example.nl/", givenUp).message, /met 429 \(te veel verzoeken\), ook nog na pauzes van samen een uur; loep vraagt daar de rest van de run niets meer/);
+  assert.match(blockadesNl(run)[0]!, /^https:\/\/www\.example\.nl heeft verzoeken van het onderzoek geweigerd: de site antwoordde met 429 \(te veel verzoeken\), ook nog na pauzes van samen een uur/);
   // A file of the site that gets it never ends the run: after the hour it keeps pausing, a minute a time.
   const file = [0, 0, 0, 0, 0].map(() => pauseOf(answer("https://cdn.example.nl/font.woff", false)));
   assert.deepEqual(file, [TOO_MANY_PAUSE_SECONDS, 2 * TOO_MANY_PAUSE_SECONDS, 4 * TOO_MANY_PAUSE_SECONDS, TOO_MANY_BUDGET_SECONDS - 7 * TOO_MANY_PAUSE_SECONDS, SHORT_RETRY_AFTER_SECONDS]);
@@ -307,7 +307,7 @@ test("a 429 without a Retry-After pauses and doubles, and gives the origin up on
   // An entry of an older run, which gave up on the first 429 without a pause, claims no pauses in the report.
   const old: BlockadeEntry = { origin: "https://www.example.nl", reason: "429", at: "2026-11-28T18:53:00Z", until: null, url: "https://www.example.nl/x" };
   assert.match(refusedRunNl(old), /^https:\/\/www\.example\.nl heeft verzoeken van het onderzoek geweigerd: de site antwoordde met 429 \(te veel verzoeken\) op 2026-11-28 om \d\d:\d\d\./);
-  assert.match(refusedRunNl(givenUp), /de site antwoordde met 429 \(te veel verzoeken\), ook nog na pauzes van samen een uur die steeds langer werden, voor het laatst op /);
+  assert.match(refusedRunNl(givenUp), /de site antwoordde met 429 \(te veel verzoeken\), ook nog na pauzes van samen een uur, voor het laatst op /);
 });
 
 test("short pauses the site asked for do not count toward the doubling, and Retry-After: 0 gets a second, not five minutes (#749 review)", () => {
@@ -400,7 +400,7 @@ test("the sweep asks a blocked origin nothing, notes a 429 it gets itself, and s
     new Blockade(run).tooMany(`${site.otherOrigin}/x`, undefined);
     await assert.rejects(loadPage(page, `${site.otherOrigin}/`), OriginBlocked);
     // A 429 for a page of the site: noted for the rest of the run next to what the other process noted, and the page is not measured.
-    await assert.rejects(loadPage(page, `${site.origin}/too-many`), (error: Error) => error instanceof OriginBlocked && /\/too-many is niet opgevraagd: .*met 429 \(te veel verzoeken\), ook nog na pauzes van samen een uur die steeds langer werden; loep vraagt daar de rest van de run niets meer/.test(error.message));
+    await assert.rejects(loadPage(page, `${site.origin}/too-many`), (error: Error) => error instanceof OriginBlocked && /\/too-many is niet opgevraagd: .*met 429 \(te veel verzoeken\), ook nog na pauzes van samen een uur; loep vraagt daar de rest van de run niets meer/.test(error.message));
     const lasting = readBlockades(run).filter((entry) => entry.until === null);
     assert.deepEqual(lasting.map((entry) => [entry.origin, entry.reason]), [[site.otherOrigin, "429"], [site.origin, "429"]]);
     // The next page of that origin is not asked for, nor what a page asks of it.

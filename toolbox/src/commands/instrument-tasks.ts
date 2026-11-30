@@ -1095,7 +1095,7 @@ export interface InstrumentPending {
   sitePause?: string;
   /** The budget for sending is about to run out, or on this machine without a share kept: has run out. Whoever leads asks the person whether it may be raised (`writes`). */
   sendingLow?: string;
-  /** Once the run is done and the site answers again after an outage: the criteria whose final verdict, written before that, is open with a point "niet bereikbaar". `tasks --again` gives each a new finishing round. Absent when there is none. */
+  /** Once the run is done and the site answers again after an outage or a pause it asked for: the criteria whose counting verdict rests on a measurement from before that, open with a point "niet bereikbaar". `tasks --again` gives each a new finishing round. Absent when there is none. */
   again?: string[];
   noteNl: string;
 }
