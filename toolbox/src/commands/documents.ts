@@ -5,6 +5,7 @@ import { measurePdf, PREVIEW_PAGES, renderPage } from "../instruments/documents/
 import { readJson, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { BINARY_REASON_NL, charsetOf, documentDir, documentKind, emptyFacts, kindOfContent, NOT_READ_REASON_NL, originalPath, READ_KINDS, type DocumentFacts, type SampleDocument } from "../lib/documents.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
+import { refuseUnderSeal } from "../lib/seal.ts";
 import { LONGEST_FAILURE_PAUSE_SECONDS, runBlockade } from "../session/blockade.ts";
 import { guardedDownload, scopeForRun, type Guard, type Scope } from "../session/safety.ts";
 import type { Sample } from "./sample.ts";
@@ -67,6 +68,8 @@ export async function measureDocument(runDir: string, document: SampleDocument, 
 }
 
 async function fetchAndMeasure(runDir: string, found: SampleDocument, scope: Scope, guard: Guard): Promise<DocumentFacts> {
+  // The guard at the start of the command saw an unsealed run; the seal may have appeared since.
+  refuseUnderSeal(join(runDir, documentDir(found)));
   // A run from before a kind was known, such as an agenda item (ics) that the inventory called "other", is read as what its extension says.
   const document: SampleDocument = found.kind === "other" ? { ...found, kind: documentKind(found.url) ?? "other" } : found;
   const reason = NOT_READ_REASON_NL[document.kind];

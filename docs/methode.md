@@ -536,7 +536,7 @@ Per onderzoek ligt vast:
 - per criterium de versie en hash van de procedure, de hash van het dossier, van de opdracht en van elk oordeel, en de hash van elke aangehaalde waarneming;
 - wie heeft getekend, voor welke evaluatie en voor welk zegel.
 
-Een oordeel waarvan het bewijs, de procedure, de opdracht of een aangehaalde waarneming is veranderd, geldt niet meer en moet opnieuw. `audit seal` legt de hash van elk bestand in de run vast; `audit verify` rekent ze na en meldt elk bestand dat is gewijzigd, toegevoegd of verdwenen, en zegt of er is afgetekend en voor welk zegel.
+Een oordeel waarvan het bewijs, de procedure, de opdracht of een aangehaalde waarneming is veranderd, geldt niet meer en moet opnieuw. `audit seal` legt de hash van het bewijs in de run vast; het conceptrapport staat erbuiten. `audit verify` rekent de hashes na en meldt elk bewijsbestand dat is gewijzigd, toegevoegd of verdwenen, en zegt of er is afgetekend en voor welk zegel.
 
 ## De ijkset
 

@@ -5,7 +5,7 @@ import { readJson, sha256, sha256File, writeJson } from "../lib/canonical.ts";
 import { checkDecisions } from "../lib/decisions.ts";
 import { evaluationHash, type Evaluation, type Signature } from "../lib/evaluation.ts";
 import { recordedNl } from "../lib/recorded.ts";
-import { DAEMON_POINTER, notHashed, outsideSeal, RECHECKS_DIR, SEAL_INDEX, SIGNED_DIR } from "../lib/seal.ts";
+import { DAEMON_POINTER, notHashed, outsideSeal, RECHECKS_DIR, SEAL_INDEX, sealedRunNl, SIGNED_DIR } from "../lib/seal.ts";
 import { registerSessionSecrets } from "../lib/login.ts";
 import { isPacked, openPack, readPackRecord, sizeNl, PACK_ARCHIVE, writeSummary } from "../lib/pack.ts";
 import { leakRefusalNl, scanRun } from "../lib/secrets.ts";
@@ -228,6 +228,16 @@ export async function sealCovers(runDir: string): Promise<boolean> {
   return evidenceProblems(sealedEvidence(sealed.files), current.files).length === 0;
 }
 
+/**
+ * Refuse a write to `name` while the seal still covers the run. A step that started before the
+ * run was sealed asks this just before it writes its evidence: the guard at its start saw an
+ * unsealed run, and the seal may have appeared since. A run that already differs is not sealed,
+ * and a step that finishes it after an answer may go on.
+ */
+export async function refuseWhileSealed(runDir: string, name: string): Promise<void> {
+  if (await sealCovers(runDir)) throw new Error(sealedRunNl(runDir, name));
+}
+
 /** Recompute every hash of a sealed run. Null when the run has no seal. */
 export async function checkSeal(runDir: string): Promise<SealCheck | null> {
   if (!existsSync(join(runDir, INDEX))) return null;
@@ -270,7 +280,7 @@ export async function checkSeal(runDir: string): Promise<SealCheck | null> {
     const signedEvaluation = await readJson<Evaluation>(join(runDir, "evaluation.json")).then(evaluationHash, () => null);
     if (signature.evaluationSha256 !== signedEvaluation) problems.push(`${SIGNATURE_FILE}: de handtekening hoort bij een andere evaluatie`);
   }
-  return { files: Object.keys(sealed.files).length, outside: current.outside, osMetadata: current.osMetadata, problems, resealed: sealed.resealed ?? [], signature };
+  return { files: Object.keys(sealedEvidence(sealed.files)).length, outside: current.outside, osMetadata: current.osMetadata, problems, resealed: sealed.resealed ?? [], signature };
 }
 
 /** How many answers of a person the run keeps, and how each came about. */

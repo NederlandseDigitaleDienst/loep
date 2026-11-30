@@ -562,24 +562,27 @@ async function main(): Promise<void> {
   // A recheck only reads the run and writes in a folder of its own; its session runs in that folder, not here.
   const readsOnly = command === "gaps" || command === "feedback" || command === "contribute" || command === "handout" || command === "recheck" || command === "check-recheck";
   // A sealed run is final. A step that measures in it or records a step in its manifest refuses
-  // before it starts: no browser, no agent, nothing written. What is derived from the sealed
-  // evidence (render, statement, decide, sign, recheck) and what only reads may go on. One list,
-  // so every step refuses the same way and a second regie cannot get past it. `answer` and
-  // `purpose` are not here: a person's answer, and the choice of purpose at the end of a run,
-  // arrive after the seal on purpose. They break it, and the seal that follows says what changed
-  // (`seal --again`), so nothing is approved in silence.
-  const writesRunEvidence = new Set(["watch-session", "login", "sample", "explore", "check-site", "gate", "sweep", "collect", "contrast", "states", "documents", "tasks", "skip", "unskip", "writes", "evaluate", "merge", "weigh", "summarize", "waves"]);
+  // before it starts: no browser, no agent, nothing written. These refuse on any run with a seal,
+  // also one that no longer matches: measuring again means opening the seal on purpose. What is
+  // derived from the sealed evidence (render, statement, decide, sign, recheck) and what only
+  // reads may go on. One list, so every step refuses the same way and a second regie cannot get
+  // past it. `answer` and `purpose` are not here: a person's answer, and the choice of purpose at
+  // the end of a run, arrive after the seal on purpose. They break it, and the seal that follows
+  // says what changed (`seal --again`), so nothing is approved in silence.
+  const writesRunEvidence = new Set(["watch-session", "login", "sample", "explore", "check-site", "gate", "sweep", "collect", "contrast", "states", "documents", "tasks", "skip", "unskip", "writes", "merge", "weigh", "summarize", "waves"]);
+  // `evaluate` finishes a run after an answer or a changed purpose. It may go on once the run
+  // already differs from its seal, and no earlier: while the seal still covers the run, it would
+  // add evidence under it. The seal that follows that step names what changed.
+  const finishesChangedRun = new Set(["evaluate"]);
   const mailWrites = command === "mail" && target !== "status" && target !== "links";
   const quickTarget = command === "quick" ? (target !== undefined ? values.out : values.run) : undefined;
-  const runToGuard = command === "inventory" ? values.out : command === "quick" ? quickTarget : writesRunEvidence.has(command) || mailWrites ? values.run : undefined;
+  const runToGuard = command === "inventory" ? values.out : command === "quick" ? quickTarget : writesRunEvidence.has(command) || finishesChangedRun.has(command) || mailWrites ? values.run : undefined;
   if (runToGuard !== undefined) {
     const { sealedRunNl, underSeal } = await import("./lib/seal.ts");
-    // Only a run whose seal still covers it is closed. One that already differs is not sealed
-    // anymore (isSealed is false), and the steps that finish it, such as evaluate after an
-    // answer, may go on; the seal they end with names what changed.
     if (underSeal(join(runToGuard, "manifest.json")) !== null) {
+      const strictlyGuarded = writesRunEvidence.has(command) || mailWrites || command === "inventory" || command === "quick";
       const { sealCovers } = await import("./commands/verify.ts");
-      if (await sealCovers(runToGuard)) throw new Error(sealedRunNl(runToGuard, command));
+      if (strictlyGuarded || (await sealCovers(runToGuard))) throw new Error(sealedRunNl(runToGuard, command));
     }
   }
   if (command !== "inventory" && !readsOnly && values.run) {
@@ -1188,6 +1191,7 @@ async function main(): Promise<void> {
     }
     case "seal": {
       if (!values.run) throw new Error("seal needs --run <run>");
+      if (values.open && values.again !== undefined) throw new Error("--again hoort bij een nieuw zegel; --open opent het zegel en heeft geen aantekening nodig. Kies een van beide");
       const { openSeal, seal } = await import("./commands/verify.ts");
       if (values.open) {
         const opened = await openSeal(values.run);

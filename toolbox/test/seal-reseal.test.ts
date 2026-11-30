@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +21,11 @@ function run(): string {
 }
 
 const sealedFiles = (dir: string): string[] => Object.keys((JSON.parse(readFileSync(join(dir, "evidence-index.json"), "utf8")) as { files: Record<string, string> }).files);
+const toolboxCli = join(import.meta.dirname, "..", "src", "cli.ts");
+function runCli(...args: string[]): { status: number | null; stderr: string } {
+  const result = spawnSync(process.execPath, [toolboxCli, ...args], { encoding: "utf8" });
+  return { status: result.status, stderr: String(result.stderr ?? "") };
+}
 
 test("a report made again after the seal leaves the seal whole, because the report is a derivative outside it", async () => {
   const dir = run();
@@ -61,8 +67,9 @@ test("a run touched after its seal is not sealed again in silence", async () => 
   const first = await seal(dir);
   writeFileSync(join(dir, "pages", "start", "later.json"), "{}\n");
 
-  // Without a note it refuses, and says what changed.
+  // Without a note it refuses, and says what changed. A note of only spaces is no note.
   await assert.rejects(seal(dir), /na het zegel veranderd: niet in het zegel: pages\/start\/later\.json/);
+  await assert.rejects(seal(dir, { again: "   " }), /na het zegel veranderd/);
   // With a note it seals again, and what was touched and when stays in the seal.
   const again = await seal(dir, { again: "een pagina werd later nog gemeten" });
   assert.equal(again.resealed?.note, "een pagina werd later nog gemeten");
@@ -108,4 +115,27 @@ test("a run that an answer took out of its seal can be finished, and still needs
   await assert.rejects(seal(dir), /na het zegel veranderd: .*niet in het zegel: antwoorden\/1\.4\.3\.json/);
   await seal(dir, { again: "een persoon beantwoordde een open punt op criterium 1.4.3" });
   assert.deepEqual((await checkSeal(dir))!.problems, []);
+});
+
+test("a measuring step is refused by the command itself, also after an answer took the run out of its seal", async () => {
+  const dir = run();
+  await writeManifest(dir, { command: "evaluate" });
+  await seal(dir);
+
+  const refused = runCli("documents", "--run", dir);
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /geweigerd: deze run is verzegeld, en documents valt onder het zegel/);
+
+  // An answer takes the run out of its seal. documents measures the site again and has no part in
+  // finishing the run, so it stays refused; evaluate is the step that finishes it and may go on.
+  mkdirSync(join(dir, "antwoorden"), { recursive: true });
+  writeFileSync(join(dir, "antwoorden", "1.4.3.json"), "{}\n");
+  const still = runCli("documents", "--run", dir);
+  assert.match(still.stderr, /geweigerd: deze run is verzegeld, en documents valt onder het zegel/);
+  const evaluate = runCli("evaluate", "--run", dir);
+  assert.doesNotMatch(evaluate.stderr, /valt onder het zegel/, "the step that finishes a changed run may go on");
+
+  // A note belongs to a new seal, not to opening the seal: saying both is refused, not ignored.
+  const both = runCli("seal", "--run", dir, "--open", "--again", "nog een aantekening");
+  assert.match(both.stderr, /Kies een van beide/);
 });
