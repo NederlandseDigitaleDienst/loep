@@ -588,16 +588,17 @@ export class Blockade {
     return login ? Date.parse(login.loggedInAt) : 0;
   }
 
-  /**
-   * Whether a person logged in again after this refusal. That session may speak where the old one did
-   * not, so the refusal is asked about at once, also one loep had given up on. It also starts the count
-   * of pauses anew: a refusal of an expired session is no episode of a firewall.
-   */
   /** Whether the login reaches this origin, by its landing page or by a cookie that covers it. A login on another origin says nothing about this one (#585, review). */
   private loginCovers(origin: string): boolean {
     return this.withLoginFor(origin) || loginCookieHeader(this.probeUrlFor(origin)) !== null;
   }
 
+  /**
+   * Whether a person logged in again after this refusal. That session may speak where the old one did
+   * not, so the refusal is asked about at once, also one loep had given up on. It also starts the count
+   * of pauses anew: a refusal of an expired session is no episode of a firewall. A login that does not
+   * reach this origin says nothing about it, so it changes neither.
+   */
   private reloggedSince(entry: BlockadeEntry): boolean {
     return this.loginCovers(entry.origin) && Date.parse(entry.at) < this.loggedInAt();
   }
