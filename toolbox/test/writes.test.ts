@@ -262,6 +262,34 @@ test("a form probe reports each form it finishes, so a step that runs out of tim
   await page.context().close();
 });
 
+test("a form the probe really sent is reported as sent before it is reported as finished (#723)", async () => {
+  reset();
+  const page = await pageWith(true, "/callback.html");
+  const events: { kind: string; form: string }[] = [];
+  await probeForms(page, {
+    label: "P1",
+    url: `${site.origin}/callback.html`,
+    outDir: run,
+    openedVia: null,
+    socketMessagesBlocked: () => 0,
+    writes: true,
+    onSent: (form) => events.push({ kind: "sent", form: form.form }),
+    onDone: (form) => events.push({ kind: "done", form: form.form }),
+  });
+  // The work after a submission takes seconds; a step that runs out in that time must already know the form was sent.
+  const finished = new Set(events.filter((event) => event.kind === "done").map((event) => event.form));
+  let sentSomewhere = false;
+  for (const form of finished) {
+    const sent = events.findIndex((event) => event.kind === "sent" && event.form === form);
+    const done = events.findIndex((event) => event.kind === "done" && event.form === form);
+    if (sent === -1) continue;
+    sentSomewhere = true;
+    assert.ok(sent < done, `${form} is reported sent before it is reported finished`);
+  }
+  assert.ok(sentSomewhere, "at least one submission reached the server");
+  await page.context().close();
+});
+
 test("without the setting a refused submission leaves the page, so invalid input is tried too", async () => {
   reset();
   const page = await pageWith(false, "/callback.html");

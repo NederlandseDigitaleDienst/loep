@@ -266,12 +266,27 @@ async function inWindow<T>(data: PageData, probeNl: string, fallback: T, work: (
   }
 }
 
-async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigger: Described, runDir: string, viewport: string, claimForm: (form: FormErrorState) => boolean, stop?: StepStop, onFormDone?: (form: FormErrorState) => void): ReturnType<typeof probeTrigger> {
+/** What the form probe of a step did before the step ended: the forms it finshed, and those it really sent (#723). */
+interface FormsDuringStep {
+  done: FormErrorState[];
+  sent: FormErrorState[];
+}
+
+async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigger: Described, runDir: string, viewport: string, claimForm: (form: FormErrorState) => boolean, stop?: StepStop, forms?: FormsDuringStep): ReturnType<typeof probeTrigger> {
   const page = await freshPage(context, data);
   // A button can submit a form: when the step runs out of time, this window closes (#723).
   stop?.watch(page);
   try {
-    return await probeTrigger(page, trigger, { label: data.label, url: data.item.url, outDir: runDir, viewport, socketMessagesBlocked, seenSettings, claimForm, ...(onFormDone !== undefined ? { onFormDone } : {}) });
+    return await probeTrigger(page, trigger, {
+      label: data.label,
+      url: data.item.url,
+      outDir: runDir,
+      viewport,
+      socketMessagesBlocked,
+      seenSettings,
+      claimForm,
+      ...(forms !== undefined ? { onFormDone: (form: FormErrorState) => forms.done.push(form), onFormSent: (form: FormErrorState) => forms.sent.push(form) } : {}),
+    });
   } finally {
     await page.close();
   }
@@ -1058,13 +1073,13 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
           const inPage = formClaims.probe();
           const formsStop = new StepStop();
           const settingsStop = new StepStop();
-          // A form the probe finished before the step ran out stays taken: only what it did not finish goes back (#723).
-          const inPageDone: FormErrorState[] = [];
-          const { triggers, inPageForms } = await withinTime(data.label, "formulieren", { triggers: [] as Described[], inPageForms: [] as FormErrorState[] }, async () => {
+          // A form the probe finished before the step ran out stays taken, and so does a form it really sent: only the rest goes back (#723).
+          const formsDuringPage: FormsDuringStep = { done: [], sent: [] };
+          const { triggers } = await withinTime(data.label, "formulieren", { triggers: [] as Described[], inPageForms: [] as FormErrorState[] }, async () => {
             const page = await freshPage(context, data);
             formsStop.watch(page);
             const found = await call<Described[]>(page, "triggers");
-            const forms = await probeForms(page, { label: data.label, url: data.item.url, outDir: runDir, openedVia: null, socketMessagesBlocked, restore: restore(context, data), claim: inPage.claim, onDone: (form) => inPageDone.push(form) });
+            const forms = await probeForms(page, { label: data.label, url: data.item.url, outDir: runDir, openedVia: null, socketMessagesBlocked, restore: restore(context, data), claim: inPage.claim, onDone: (form) => formsDuringPage.done.push(form), onSent: (form) => formsDuringPage.sent.push(form) });
             await page.close();
             return { triggers: found, inPageForms: forms };
           }, STEP_TIMEOUT_MS, formsStop);
@@ -1077,8 +1092,9 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
               return changed;
             }, STEP_TIMEOUT_MS, settingsStop)),
           );
-          inPage.settle(inPageDone);
-          formErrors.push(...inPageForms);
+          inPage.settle([...formsDuringPage.done, ...formsDuringPage.sent]);
+          // What the step measured before it ran out is evidence all the same: it is kept, also without the rest of the step.
+          formErrors.push(...formsDuringPage.done);
           for (const trigger of triggers) {
             const key = `${trigger.tag}|${trigger.text.slice(0, 40)}|${trigger.ariaLabel}|${trigger.region}`;
             if (seenTriggers.has(key)) continue;
@@ -1086,14 +1102,15 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
             if (logsOut(data.label, trigger)) continue;
             const inDialog = formClaims.probe();
             const stop = new StepStop();
-            // What the probe finished before the step ran out stays taken; only the rest goes back (#723).
-            const done: FormErrorState[] = [];
-            const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}"`, null, () => triggerOnFreshPage(context, data, trigger, runDir, DESKTOP, inDialog.claim, stop, (form) => done.push(form)), STEP_TIMEOUT_MS, stop);
-            inDialog.settle(done);
+            // What the probe finished before the step ran out stays taken, and so does what it really sent; only the rest goes back (#723).
+            const formsDuring: FormsDuringStep = { done: [], sent: [] };
+            const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}"`, null, () => triggerOnFreshPage(context, data, trigger, runDir, DESKTOP, inDialog.claim, stop, formsDuring), STEP_TIMEOUT_MS, stop);
+            inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
+            // A form in a dialog of a step that ran out is kept: it was measured, and its window is closed.
+            formErrors.push(...formsDuring.done);
             if (!probed) continue;
             dialogs.push(probed.dialog);
             allSettings.push(...probed.settings);
-            formErrors.push(...probed.forms);
             process.stderr.write(`states ${data.label} "${probed.dialog.trigger}" -> ${probed.dialog.kind ?? "geen reactie"}\n`);
           }
         }
@@ -1119,9 +1136,9 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
             // A form in a dialog that only opens here is not kept, but one the wide screen already tried is not sent again either.
             const inDialog = formClaims.probe();
             const stop = new StepStop();
-            const done: FormErrorState[] = [];
-            const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}" (smal)`, null, () => triggerOnFreshPage(mobile, data, trigger, runDir, `${MOBILE.width}x${MOBILE.height}`, inDialog.claim, stop, (form) => done.push(form)), STEP_TIMEOUT_MS, stop);
-            inDialog.settle(done);
+            const formsDuring: FormsDuringStep = { done: [], sent: [] };
+            const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}" (smal)`, null, () => triggerOnFreshPage(mobile, data, trigger, runDir, `${MOBILE.width}x${MOBILE.height}`, inDialog.claim, stop, formsDuring), STEP_TIMEOUT_MS, stop);
+            inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
             if (!probed) continue;
             dialogs.push(probed.dialog);
             process.stderr.write(`states ${data.label} smal "${probed.dialog.trigger}" -> ${probed.dialog.kind ?? "geen reactie"}\n`);

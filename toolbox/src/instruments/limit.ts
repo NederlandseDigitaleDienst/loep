@@ -1,13 +1,13 @@
 export type Limited<T> = { ok: true; value: T } | { ok: false; reason: string };
 
+/** How long a stopped step waits for what it opened to close: a browser that no longer answers holds nothing beyond this. */
+const CLOSE_LIMIT_MS = 5_000;
+
 /**
  * What a step opened and a step that runs out of time closes: a page that is closed sends nothing
  * more, also not the form it was about to submit (#723). Follow a page or a browser context that
  * the step works on; one that is followed after the step stopped closes at once.
  */
-/** How long a stopped step waits for what it opened to close: a browser that no longer answers holds nothing beyond this. */
-export const CLOSE_LIMIT_MS = 5_000;
-
 export class StepStop {
   private stopped = false;
   private readonly open: { close(): Promise<unknown> }[] = [];

@@ -61,6 +61,12 @@ export interface FormProbeOptions {
    * finished and hands only the rest back (#723).
    */
   onDone?: (form: FormErrorState) => void;
+  /**
+   * Called as soon as an attempt of a form really reached the server. The work after a submission
+   * takes seconds, and a step that runs out in that time must not hand the form to another page:
+   * the site would get the same submission twice (#723).
+   */
+  onSent?: (form: FormErrorState) => void;
 }
 
 /** The kind of fixed test value a server will accept, by the type of the field: the fixed test values of a session, so that what reaches a person says it comes from loep. */
@@ -350,7 +356,11 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
       if ("threw" in attempt) {
         // The page did something the probe did not survive, such as going elsewhere halfway. Say so and go on with the rest.
         state.attempts.push({ input, submitted: false, requestBlocked: false, navigated: true, invalidFields: [], newVisibleMessages: [], liveRegionMessages: [], focusAfterSubmit: null, screenshot: null, failed: attempt.threw });
-      } else state.attempts.push(attempt);
+      } else {
+        state.attempts.push(attempt);
+        // The submission reached the server: from here on the form stays taken, whatever happens next (#723).
+        if (attempt.sent !== undefined && attempt.sent.length > 0) options.onSent?.(state);
+      }
       // The submission took the user to another page; the next attempt, or the next form, starts from the page under test again.
       if (attempt.navigated) {
         // A form that a trigger revealed is not there after a reload: what was not tried stays untried.
