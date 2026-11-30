@@ -103,6 +103,8 @@ export function opencodeConfig(): string {
  */
 const KEPT_ENV = new Set([
   "PATH", "HOME", "SHELL", "USER", "LOGNAME", "PWD", "TMPDIR", "TMP", "TEMP", "TERM", "TZ", "LANG", "LANGUAGE",
+  // Where the browsers of the machine are, when the person put them somewhere else than the default.
+  "PLAYWRIGHT_BROWSERS_PATH",
   // Certificates and a proxy: a machine behind one cannot reach the agent without them, and neither is a secret.
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
   "http_proxy", "https_proxy", "no_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
