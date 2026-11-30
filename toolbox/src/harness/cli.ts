@@ -9,6 +9,7 @@ import { doctor, doctorTextNl, routesCheck } from "./doctor.ts";
 import { FIXTURES, metingHome, prepareBacklog, silent } from "./meting.ts";
 import { backlogPath, cliArgs, reportsDir, siteDir, stateDir, toolboxCli } from "./paths.ts";
 import { lastWords, readTranscript } from "./run.ts";
+import { readSchedule, windowAt } from "./breedte.ts";
 import { handOutMissing, lockPath, lockPaths, pauseSite, runSite, statePath, transcriptPath } from "./runner.ts";
 import { acquireLock, isGone, PHASES_NL, readLock, readState, regieRuns, releaseLock, siteState, standNl, stillRuns, updateSite, type RunnerLock, type SiteState } from "./state.ts";
 import { versionNl } from "./version.ts";
@@ -234,11 +235,26 @@ function runningSites(): { slug: string; lock: RunnerLock }[] {
   return found;
 }
 
-/** How many sites this machine runs beside each other; three browsers at once was what it held in practice (#759). */
-const machineWidth = (): number => {
+/**
+ * How wide the machine allows loep to work now: the window the schedule gives, never above the machine
+ * ceiling. Three browsers at once was what the machine held in practice (#759); a schedule may ask for
+ * more at night and less during the day (#757). Read once, when a run starts, so a run does not grow when
+ * a wider window begins.
+ */
+function machineWidth(): { width: number; reasonNl: string; problemNl: string | null } {
   const given = Number(process.env["LOEP_MAX_SITES"] ?? 3);
-  return Number.isInteger(given) && given >= 1 ? given : 3;
-};
+  const ceiling = Number.isInteger(given) && given >= 1 ? given : 3;
+  const { schedule, problemNl } = readSchedule();
+  if (schedule === null) return { width: ceiling, reasonNl: "de standaard; LOEP_MAX_SITES of het breedteschema zet het anders", problemNl };
+  const window = windowAt(schedule, new Date());
+  const asked = window?.sites ?? schedule.standaard ?? ceiling;
+  const from = window ? `het breedteschema, van ${window.van} tot ${window.tot}` : "het breedteschema, buiten de vensters";
+  return {
+    width: Math.min(asked, ceiling),
+    reasonNl: asked > ceiling ? `${from}: dat vraagt ${asked}, de machine staat er ${ceiling} toe` : from,
+    problemNl,
+  };
+}
 
 /** One regie per site: a second loep on another site may run beside this one, within what the machine holds. */
 async function withSiteLock<T>(slug: string, body: () => Promise<T>): Promise<T> {
@@ -287,8 +303,11 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
     return;
   }
   // The room is what the machine holds, not what the backlog asks: a site that runs already has its lock.
+  const { width, reasonNl, problemNl } = machineWidth();
+  if (problemNl !== null) process.stdout.write(`Het breedteschema is niet te gebruiken: ${problemNl}. loep rekent met ${width} sites.\n`);
+  process.stdout.write(`Breedte: ${width} ${width === 1 ? "site" : "sites"} (${reasonNl}).\n`);
   const running = runningSites();
-  const room = machineWidth() - running.length;
+  const room = width - running.length;
   if (room < 1) {
     const names = running.map(({ slug, lock }) => `${slug} (proces ${lock.pid} op ${lock.host}, sinds ${momentNl(lock.since)})`).join(", ");
     process.stdout.write(`Er loopt al ${running.length === 1 ? "een site" : `${running.length} sites`} naast elkaar: ${names}. Meer naast elkaar kan met LOEP_MAX_SITES, als de machine het houdt.\n`);

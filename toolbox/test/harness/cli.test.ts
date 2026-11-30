@@ -243,3 +243,30 @@ test("de machine zegt hoeveel sites er naast elkaar mogen (#759)", () => {
   assert.match(String(run.stdout), /elders\.nl \(proces \d+/, "de melding noemt de site die het slot houdt");
   assert.notEqual(readState(join(dir, ".loep", "state.json")).sites["voorbeeld.nl"]?.phase, "klaar");
 });
+
+test("een breedteschema van één site houdt de run op één site, ook met LOEP_MAX_SITES 8 (#757)", () => {
+  const { home: dir, call } = home();
+  call("add", "https://www.tweede.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
+  mkdirSync(join(dir, ".loep"), { recursive: true });
+  // Een venster dat de hele dag dekt, zodat de uitslag niet van de klok van de machine afhangt.
+  writeFileSync(join(dir, ".loep", "breedte.json"), JSON.stringify({ vensters: [{ van: "00:00", tot: "00:00", dagen: "alle", sites: 1 }] }));
+  const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0", LOEP_MAX_SITES: "8", PATH: `${join(dir, "bin")}:${process.env["PATH"]}` };
+  const run = spawnSync("node", [cli, "run", "--sites", "2"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  assert.equal(run.status, 0, String(run.stderr));
+  assert.match(String(run.stdout), /Breedte: 1 site \(het breedteschema, van 00:00 tot 00:00\)\./);
+  const state = readState(join(dir, ".loep", "state.json"));
+  assert.equal(state.sites["voorbeeld.nl"]?.phase, "klaar", "de eerste site liep");
+  assert.equal(state.sites["tweede.nl"], undefined, "de tweede is niet begonnen, want het schema staat er één toe");
+});
+
+test("een kapot breedteschema wordt gemeld en loep rekent met de standaard (#757)", () => {
+  const { home: dir } = home();
+  mkdirSync(join(dir, ".loep"), { recursive: true });
+  writeFileSync(join(dir, ".loep", "breedte.json"), "{ kapot");
+  const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0", LOEP_MAX_SITES: "2", PATH: `${join(dir, "bin")}:${process.env["PATH"]}` };
+  const run = spawnSync("node", [cli, "run"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  assert.equal(run.status, 0, String(run.stderr));
+  assert.match(String(run.stdout), /Het breedteschema is niet te gebruiken: .*geen geldige JSON.*loep rekent met 2 sites\./);
+  assert.match(String(run.stdout), /Breedte: 2 sites \(de standaard; LOEP_MAX_SITES of het breedteschema zet het anders\)\./);
+  assert.equal(readState(join(dir, ".loep", "state.json")).sites["voorbeeld.nl"]?.phase, "klaar", "de run ging door met de standaard");
+});

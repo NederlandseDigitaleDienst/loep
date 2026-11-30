@@ -76,6 +76,19 @@ loep run --only voorbeeld.nl --new
 
 Elke site heeft zijn eigen run en zijn eigen slot, dus een tweede `loep run` in een ander venster botst alleen als het om dezelfde site gaat. Hoeveel sites er naast elkaar mogen, hangt af van de machine: `LOEP_MAX_SITES` zegt het, standaard drie, want drie browsers tegelijk was in de praktijk het maximum. Is dat aantal bezet, dan zegt `loep run` welke sites het bezet houden en start er niets.
 
+De breedte mag ook van het tijdstip afhangen. Zet daarvoor `~/.loep/breedte.json` neer: per venster hoeveel sites er naast elkaar mogen. `van` en `tot` zijn tijden, `dagen` is `alle`, `werkdagen`, `weekend` of een lijst dagen, en een venster dat opent na het sluiten loopt door middernacht. `standaard` geldt buiten elk venster. De machine blijft de bovengrens: een hoger getal uit het schema wordt door `LOEP_MAX_SITES` afgekapt. Een run leest de breedte één keer bij de start, dus een run die in een smal venster begon groeit niet mee wanneer het brede begint.
+
+```json
+{
+  "standaard": 3,
+  "vensters": [
+    { "van": "08:00", "tot": "18:00", "dagen": "werkdagen", "sites": 2 },
+    { "van": "18:00", "tot": "08:00", "dagen": "werkdagen", "sites": 6 },
+    { "van": "00:00", "tot": "00:00", "dagen": "weekend", "sites": 6 }
+  ]
+}
+```
+
 Een tempo zet je ook bij het toevoegen: `loep add <url> --navigation-delay 2`.
 
 loep pakt het slot van de site, start de regie op de gekozen agent en leest de stream voor de voortgang: `inventory`, `gate`, `waves`. Een site die op een mens wacht houdt de rest niet tegen. Elke site krijgt één map voor zijn run: `~/onderzoeken/<slug>/<datum>/`. Een tweede start op dezelfde dag gaat verder in dezelfde map, want de run zelf zegt waar hij staat.
