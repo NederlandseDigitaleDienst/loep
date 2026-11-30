@@ -295,6 +295,12 @@ export function redirectLeftScope(message: string): boolean {
  * or an origin given up for the rest of the run. Null when the site may be asked. A refusal at such a moment says
  * nothing about the site model, so check-site stops instead of writing it down as a problem of the model.
  */
+/** A message of the blockade ends without a period; a sentence that follows it starts on its own. */
+function sentence(text: string): string {
+  const trimmed = text.trim();
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
 function blockadeStopNl(runDir: string): string | null {
   const pause = sitePauseNl(runDir);
   if (pause !== null) return pause;
@@ -447,7 +453,7 @@ export async function checkSite(runDir: string, options: { navigationDelayMs?: n
   const recipes = await loadRecipes(runDir);
   // A site that is not being asked now says nothing about the model: stop before the model is judged or a check is written.
   const refusedAtStart = blockadeStopNl(runDir);
-  if (refusedAtStart !== null) throw new Error(`${refusedAtStart} De controle van het sitemodel is niet begonnen; het model is niet afgekeurd.`);
+  if (refusedAtStart !== null) throw new Error(`${sentence(refusedAtStart)} De controle van het sitemodel is niet begonnen; het model is niet afgekeurd.`);
   const context = await modelContext(runDir, inventory);
   let parsed: unknown;
   try {
@@ -466,7 +472,7 @@ export async function checkSite(runDir: string, options: { navigationDelayMs?: n
     const noted = readBlockades(runDir).some((entry) => Date.parse(entry.at) >= since);
     if (!noted) return;
     const stop = blockadeStopNl(runDir) ?? "de site antwoordde met 429 (te veel verzoeken) tijdens de controle";
-    throw new Error(`${stop} De controle van het sitemodel is hier gestopt; het model is niet afgekeurd.`);
+    throw new Error(`${sentence(stop)} De controle van het sitemodel is hier gestopt; het model is niet afgekeurd.`);
   };
 
   if (problems.length === 0) {

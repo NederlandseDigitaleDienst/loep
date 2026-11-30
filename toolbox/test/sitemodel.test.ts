@@ -689,6 +689,11 @@ test("a component a pause kept from opening sends the run to the sweep, and one 
   const givenUpNl = `${pauseNl} loep vraagt daar de rest van de run niets meer (blockades.json in de run).`;
   const run = gateRun([gatePage("P1", "https://site.nl/")], { siteModel: validModel(), siteStates: { siteSha256: "", seeded: { blockers: [], cookies: 0, storedValues: 0 }, dismissals: [], states: [state("menu", pauseNl), state("kaart", givenUpNl)] } });
   assert.deepEqual(gateChecks(run).gaps.filter((gap) => gap.check === "components-opened").map((gap) => [gap.state, gap.fixedBy]), [["component-menu", "sweep"]], "the pause is for the sweep; the origin the run gave up on is not the model's gap");
+  // The same on a page type of a component that did open: a lasting refusal there is no gap of the model either.
+  const row = (url: string, reasonNl: string) => ({ pageType: url.endsWith("/") ? "start" : "tekst", url, viewport: { width: 360, height: 740 }, reached: false, reasonNl, opened: [], screenshot: null, rotatedQuarterTurn: 0 });
+  const openedRow = { ...row("https://site.nl/", givenUpNl), reached: true };
+  const partial = gateRun([gatePage("P1", "https://site.nl/")], { siteModel: validModel(), siteStates: { siteSha256: "", seeded: { blockers: [], cookies: 0, storedValues: 0 }, dismissals: [], states: [{ ...state("menu", ""), reached: true, stillReachedAfterMeasuring: true, perPageType: [openedRow, row("https://site.nl/contact/", pauseNl)] }] } });
+  assert.deepEqual(gateChecks(partial).gaps.filter((gap) => gap.check === NOT_OPENED_ON_PAGE_TYPE).map((gap) => [gap.url, gap.fixedBy]), [["https://site.nl/contact/", "sweep"]], "only the pause is a gap, and the sweep closes it");
 });
 
 test("the gate sends a run to the sweep for what a new sweep closes, without spending a return, and hands the explorer every gap at once", () => {

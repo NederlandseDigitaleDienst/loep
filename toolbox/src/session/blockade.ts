@@ -391,10 +391,15 @@ export class Blockade {
       const end = endOf(entry);
       const left = stopAt - this.now();
       if (end === null || end - this.now() > longestSeconds * 1000 || left <= 0) return entry;
-      const wait = Math.min(Math.max(0, end - this.now()), left);
       const probe = this.probing.get(entry.origin);
-      // A probe after an outage may take longer than the pause that asked for it; the deadline bounds that too.
-      await (probe ? Promise.race([probe, new Promise<void>((resolve) => setTimeout(resolve, wait))]) : new Promise<void>((resolve) => setTimeout(resolve, wait)));
+      if (probe) {
+        // The pause of an outage is over and its one question is on its way. Wait for that answer instead of asking
+        // again every millisecond; the deadline still bounds how long the caller waits.
+        await (Number.isFinite(left) ? Promise.race([probe, new Promise<void>((resolve) => setTimeout(resolve, left))]) : probe);
+        continue;
+      }
+      const wait = Math.min(Math.max(0, end - this.now()), left);
+      await new Promise<void>((resolve) => setTimeout(resolve, Math.max(1, wait)));
     }
     return null;
   }

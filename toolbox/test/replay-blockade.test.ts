@@ -39,6 +39,22 @@ function newRun(): string {
   return dir;
 }
 
+/** A run whose inventory holds the one page a site model needs, for check-site. */
+function pageRun(): string {
+  const dir = mkdtempSync(join(tmpdir(), "loep-replay-blockade-"));
+  runs.push(dir);
+  writeFileSync(join(dir, "inventory.json"), JSON.stringify({
+    baseUrl: `${site.origin}/`,
+    origin: site.origin,
+    sitemapUrls: 0,
+    notFoundProbe: `${site.origin}/niet-gevonden`,
+    pages: [{ url: `${site.origin}/`, slug: "start", status: 200, title: "Testsite sessie", lang: "nl", templateHash: "t", contentHash: "c", foundVia: [], counts: {} }],
+    skipped: [],
+    totals: {},
+  }));
+  return dir;
+}
+
 async function launch(): Promise<Browser> {
   const browser = await launchBrowser();
   browsers.push(browser);
@@ -172,5 +188,24 @@ test("check-site stops on an origin given up for the run instead of rejecting th
   writeFileSync(join(run, SITE_MODEL_FILE), JSON.stringify({ version: 1 }));
   writeFileSync(join(run, BLOCKADES_FILE), JSON.stringify({ origins: [lasting()] }));
   await assert.rejects(checkSite(run), (error: Error) => /heeft verzoeken van het onderzoek geweigerd/.test(error.message) && /het model is niet afgekeurd/.test(error.message));
+  assert.equal(existsSync(join(run, SITE_CHECK_FILE)), false, "no rejected check was written");
+});
+
+test("check-site stops on a 429 during a replay instead of calling it a problem of the model", async () => {
+  const run = pageRun();
+  writeFileSync(join(run, SITE_MODEL_FILE), JSON.stringify({
+    version: 1,
+    baseUrl: `${site.origin}/`,
+    descriptionNl: "Dit is de testsite van de sessie waarin loep een sitemodel controleert. De site heeft een startpagina en een pagina die na te veel verzoeken een 429 antwoordt. Voor deze controle telt alleen dat een recept naar die laatste pagina kan gaan terwijl de site net om rust vroeg.",
+    pageTypes: [{ id: "start", descriptionNl: "Startpagina", representative: `${site.origin}/`, pages: [`${site.origin}/`] }],
+    blockers: [],
+    components: [],
+    processes: [{ id: "zoek", descriptionNl: "Een zoekopdracht die de bezoeker naar een andere pagina brengt", recipe: "proces-te-veel", postcondition: { kind: "text-visible", text: "Te veel verzoeken" } }],
+    frames: [],
+    notesNl: [],
+  }));
+  mkdirSync(join(run, "recipes"), { recursive: true });
+  writeFileSync(join(run, "recipes", "proces-te-veel.json"), JSON.stringify({ name: "proces-te-veel", savedBy: "explore", savedAt: "2026-01-01T00:00:00Z", url: null, domSha256: null, start: { url: `${site.origin}/`, width: 1280, height: 800, scheme: "light" }, steps: [{ command: "goto", args: [`${site.origin}/too-many?retry=1`], options: {}, target: null }] }));
+  await assert.rejects(checkSite(run), (error: Error) => /\. De controle van het sitemodel is hier gestopt/.test(error.message) && /het model is niet afgekeurd/.test(error.message));
   assert.equal(existsSync(join(run, SITE_CHECK_FILE)), false, "no rejected check was written");
 });
