@@ -5,6 +5,7 @@ import { aiGeneratedMark, changedSinceCommit, closeCutQuote, versionAccuracyNl, 
 import { modelOf } from "../instruments/methods/registry.ts";
 import { signatureIsCurrent } from "../commands/sign.ts";
 import { extensionsNl } from "./budget.ts";
+import { keyCheckLinesNl } from "./keycheck.ts";
 import { modelsNl } from "./models.ts";
 import { NOT_SENT, notSentOrigins, OPEN_POINT_KINDS, openPoint, OUTSIDE_SCOPE, passedOnPlace, SEVERITIES, UNREACHABLE, waitsOnlyOnSending, type CrossLoop, type Outcome } from "./verdict.ts";
 import { siteOrigins } from "./origins.ts";
@@ -378,6 +379,8 @@ export interface ReportDerived {
   followsUpNl: string | null;
   /** When this version of loep was last measured as a whole and what came out, or that it never was: always said. */
   versionAccuracyNl: string;
+  /** Only in a run on a test site with a key: the chapter that lays the judgement next to the built-in defects. Null for every other run (#781). */
+  keyCheck: { titleNl: string; linesNl: string[]; referenceNl: string } | null;
   /** Keywords for the metadata of the PDF that say, readable by a machine, that the verdicts were drafted by a language model, and by which. */
   aiKeywords: string[];
   /** What the agents said about their model, one line per role, and a line when the operator named another. Null when no agent session is known. */
@@ -1481,6 +1484,7 @@ export function deriveReport(input: Evaluation, decisions: DecisionLayer = { dec
     followsUpNl: evaluation.followsUp ? `Dit is een heronderzoek. Het vorige onderzoek is van ${dateNl(evaluation.followsUp.evaluatedAt)}, afgetekend op ${dateNl(evaluation.followsUp.signedAt)}, met kenmerk ${evaluation.followsUp.sha256.slice(0, 12)}.` : null,
     chain,
     versionAccuracyNl: versionAccuracyNl(evaluation.versionAccuracy, dateNl),
+    keyCheck: evaluation.keyCheck ? { titleNl: "Toets aan de sleutel van de testsite", linesNl: keyCheckLinesNl(evaluation.keyCheck, evaluation), referenceNl: evaluation.keyCheck.referenceNl } : null,
     // An evaluation from before the mark was kept was made the same way: by a language model.
     aiKeywords: ["AI-generated", ...(evaluation.aiGenerated ?? aiGeneratedMark(evaluation.judgment, evaluation.criteria)).models.map((model) => `AI-model: ${model}`)],
     agentModels: modelsNl(evaluation.judgment.model, evaluation.judgment.models),
@@ -1798,11 +1802,11 @@ export type ReportBlock = (typeof REPORT_ORDER)[number];
  * and last how the evaluation was made. The overview stands before the work list: it is short and
  * says what the list is about, and the list is most of the pages before the results.
  */
-export const REPORT_ORDER = ["title", "summary", "overview", "whatNext", "measures", "byComponent", "byPage", "resultsHead", "scores", "results", "about", "facts", "scope", "baseline", "sample", "tools", "reliability", "appendixA", "appendixB", "rechecks"] as const;
+export const REPORT_ORDER = ["title", "summary", "overview", "whatNext", "measures", "byComponent", "byPage", "resultsHead", "scores", "results", "about", "facts", "scope", "baseline", "sample", "tools", "reliability", "keyCheck", "appendixA", "appendixB", "rechecks"] as const;
 
 /** What the writer of the summary does not read: the appendices, which repeat per criterion what the chapters say and are most of the pages. */
 /** Not what the writer of the summary reads: the appendices, and the tools chapter, which changes with every version of loep, of a package or of Node. */
-const NOT_SUMMARY_SOURCE: readonly ReportBlock[] = ["appendixA", "appendixB", "rechecks", "tools"];
+const NOT_SUMMARY_SOURCE: readonly ReportBlock[] = ["appendixA", "appendixB", "rechecks", "tools", "keyCheck"];
 
 function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions: [], sha256: null }, pictures: CutoutPictures = {}): Map<ReportBlock, string[]> {
   const derived = deriveReport(input, decisions);
@@ -2176,6 +2180,14 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
   if (grouping) lines.push(grouping.derived.mergeNl, "", grouping.derived.severityNl, "");
   if (derived.generalLimitationsNl.length > 0) lines.push("Beperkingen van dit onderzoek:", "", ...bullets(derived.generalLimitationsNl.map(esc)), "");
   if (derived.procedureLimitations > 0) lines.push(`Bij ${criteriaCount(derived.procedureLimitations)} heeft de procedure een eigen beperking. ${REPORT_TEXT.procedureLimits}`, "");
+
+  if (derived.keyCheck) {
+    begin("keyCheck");
+    section(derived.keyCheck.titleNl);
+    lines.push("Deze site is een testsite van loep: de gebreken erin zijn met opzet aangebracht, en de sleutel noemt ze. Zo staat deze uitkomst ernaast.", "");
+    lines.push(...derived.keyCheck.linesNl.map(esc), "");
+    lines.push(`De sleutel staat in ${code(derived.keyCheck.referenceNl)}.`, "");
+  }
 
   begin("appendixA");
   section("Bijlage A: onderbouwing per criterium");

@@ -1,5 +1,9 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { addSite, readBacklog } from "./backlog.ts";
+import { readJson } from "../lib/canonical.ts";
+import type { Evaluation } from "../lib/evaluation.ts";
+import { keyCheckDeviates, keyCheckLinesNl } from "../lib/keycheck.ts";
 import { homeDir } from "./paths.ts";
 
 /*
@@ -72,4 +76,17 @@ export function prepareBacklog(path: string): { added: Fixture[] } {
     added.push(fixture);
   }
   return { added };
+}
+
+/**
+ * How a fixture's judgement stands against the key of its site, once its run got as far as an
+ * evaluation: the sentences the report has, and whether the two differ. Null when the run has no
+ * evaluation yet, so a stopped or waiting run says nothing here (#781).
+ */
+export async function keyVerdictNl(runDir: string): Promise<{ deviates: boolean; linesNl: string[] } | null> {
+  const file = join(runDir, "evaluation.json");
+  if (!existsSync(file)) return null;
+  const evaluation = await readJson<Evaluation>(file);
+  if (!evaluation.keyCheck) return null;
+  return { deviates: keyCheckDeviates(evaluation.keyCheck), linesNl: keyCheckLinesNl(evaluation.keyCheck, evaluation) };
 }

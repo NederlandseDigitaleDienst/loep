@@ -1407,6 +1407,20 @@
   Bij #derived.procedureLimitations #if derived.procedureLimitations == 1 [criterium] else [criteria] heeft de procedure een eigen beperking. #t.procedureLimits
 ]
 
+// Only a run on a test site carries a key to lay its judgement next to (#781).
+
+#{
+  let check = derived.at("keyCheck", default: none)
+  if check != none [
+    = #check.titleNl
+    Deze site is een testsite van loep: de gebreken erin zijn met opzet aangebracht, en de sleutel noemt ze. Zo staat deze uitkomst ernaast.
+    #for line in check.linesNl [
+      #par(line)
+    ]
+    De sleutel staat in #raw(check.referenceNl).
+  ]
+}
+
 // ---------------------------------------------------------------- traceability
 
 // The short report names the appendix and says where it is; the full report has it here.

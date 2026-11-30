@@ -8,6 +8,7 @@ import { approvedReads, frameStanding, type AcceptedGapDecider } from "../lib/si
 import { readJson, sha256File } from "../lib/canonical.ts";
 import { aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL, evaluationHash, idsAcrossVersionsNl, knownCommit, OUTCOME_LABEL, markVendor, openCriteria, resolveCriterion, summarise, versionAccuracyProblems, type BrowserUse, type CriterionResult, type Evaluation, type PointAnswer, type RoundVerdicts, type VersionAccuracy } from "../lib/evaluation.ts";
 import { matchFindings, sideOf } from "../lib/difference.ts";
+import { keyCheckDeviates, keyCheckFor, keyCheckLinesNl } from "../lib/keycheck.ts";
 import { documentScopeNl, evaluationDocuments, omittedByPageLimit, siteDocuments } from "../lib/documents.ts";
 import { excludedPathNl, loginServicesLinked, pagesInScopeNl, siteOrigins, thirdPartiesOutOfScopeNl } from "../lib/origins.ts";
 import { type Manifest, stepStart, sweepToolchain, writeManifest } from "../lib/manifest.ts";
@@ -381,6 +382,14 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   // The summary for the leadership counts only for the report it was written from: after anything changed it is written again.
   const summarized = await summaryInto(options.run, evaluation);
   process.stderr.write(`${summaryLineNl(summarized)}\n`);
+  // A run on one of loep's test sites lays its judgement against that site's key. A real site has no
+  // key, so its evaluation is not touched by this (#781).
+  const keyCheck = await keyCheckFor(options.run, evaluation);
+  if (keyCheck !== null) {
+    evaluation.keyCheck = keyCheck;
+    for (const line of keyCheckLinesNl(keyCheck, evaluation)) process.stderr.write(`${line}\n`);
+    if (keyCheckDeviates(keyCheck)) process.stderr.write("LET OP: de uitkomst wijkt af van de sleutel van de testsite. De run gaat door, want een meting mag met opzet van de sleutel afwijken.\n");
+  }
   await writeEvaluation(join(options.run, "evaluation.json"), evaluation);
   const based = (basis: Basis): number => criteria.filter((criterion) => criterion.basis === basis).length;
   process.stdout.write(`zekerheid: ${based("measured")} criteria ${BASIS_NL.measured}, ${based("observed")} ${BASIS_NL.observed}, ${based("person")} ${BASIS_NL.person}, ${based("open")} open\n`);

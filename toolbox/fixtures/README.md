@@ -20,6 +20,8 @@ node src/cli.ts dev compare --findings tasks --run runs/<naam> --reference fixtu
 
 Voor Berkenveen is `reference-berkenveen.json` de referentie: geen enkel criterium hoort daar te worden afgekeurd, dus alles onder "alleen wij" is een valse melding of een gebrek dat er per ongeluk in zit.
 
+Een meting legt die twee vergelijkingen zelf: `audit evaluate` doet het voor een run in de map van een testsite en zet de uitkomst in de evaluatie en het rapport, en `loep dev meting` eindigt met een code die niet nul is zolang een van de twee afwijkt. `dev compare` blijft er voor een run die met de hand is gedraaid.
+
 De server schrijft elk verzoek dat geen GET of HEAD is en elk bericht over de WebSocket van de chat naar het logbestand (standaard `runs/fixture-server.log`), één JSON-object per regel. Het log wordt nooit geleegd. Tel de regels met `kind` gelijk aan `request` of `ws-message` voor en na een run: het verschil hoort nul te zijn. Een inlog met het testaccount staat er als `login`, zonder de verzonden gegevens, en elk bezoek dat een sessie beëindigt als `logout`. Een `login` telt niet als verzonden. Tel die regels daarom apart: na `just testsite-login` hoort er tijdens de run geen bij te komen. Een verzoek dat alleen leest (zie [Lezen bij een andere partij](#lezen-bij-een-andere-partij)) staat er met `kind` gelijk aan `read` en telt niet mee.
 
 ## Regressietoets van de veegronde

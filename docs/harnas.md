@@ -149,6 +149,8 @@ Na een verzegelde run zet loep het rapport zelf buiten de run, met de opdracht `
 
 loep zet de twee testwebsites zelf in de backlog van de meting, met de aantekening waar elke site voor dient. De twee gaan één voor één, zodat de meting meet wat loep doet en niet hoeveel de machine naast elkaar aankan. Antwoordt een van de twee niet, dan stopt loep voordat er een agent begint, met de opdracht om de testsite te starten. Een meting heeft een eigen slot, dus ze houdt een run van echte sites niet tegen; draai ze wel niet tegelijk, want ze delen de machine en de browsers.
 
+De uitslag van een meting wordt zelf tegen de sleutel gelegd. `audit evaluate` leest, als de run in de map van een testsite staat, `toolbox/fixtures/reference-<slug>.json` en zet de vergelijking in de evaluatie; het rapport krijgt dan een hoofdstuk "Toets aan de sleutel van de testsite", met per criterium waar de sleutel en de run verschillen. Een site van een echte eigenaar heeft geen sleutel, dus daar gebeurt niets en hangt de uitkomst niet van een fixture af. Een afwijking blokkeert het zegel niet: een meting mag met opzet van de sleutel afwijken om een nieuwe regel te beproeven. `loep dev meting` eindigt wel met een code die niet nul is zolang een van de twee sites afwijkt, zodat een pijplijn het verschil ziet zonder dat iemand vier eindbesluiten leest.
+
 Naast deze meting met agents is er de regressietoets zonder taalmodel die de pijplijn zelf draait: `just sweep-check`. Die telt of elk ingebouwd gebrek in het dossier staat, zonder taalmodel en zonder een agent.
 
 ## Waar alles staat

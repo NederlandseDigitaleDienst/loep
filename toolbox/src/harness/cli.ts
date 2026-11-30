@@ -8,7 +8,7 @@ import { HANDED_OVER_COMMANDS } from "../lib/commands.ts";
 import { readPackRecord, sizeNl } from "../lib/pack.ts";
 import { addSite, readBacklog, type Site } from "./backlog.ts";
 import { doctor, doctorTextNl, routesCheck, runChecks } from "./doctor.ts";
-import { FIXTURES, metingHome, prepareBacklog, silent } from "./meting.ts";
+import { FIXTURES, keyVerdictNl, metingHome, prepareBacklog, silent } from "./meting.ts";
 import { backlogPath, cliArgs, reportsDir, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
 import { lastWords, readTranscript } from "./run.ts";
 import { readSchedule, windowAt } from "./breedte.ts";
@@ -689,6 +689,15 @@ async function main(argv: string[]): Promise<void> {
         await runBacklog({ only: slug, sites: "1", newRun: values.new === true });
         // A paused run means loep was stopped: the next testwebsite would cost hours and tokens for nothing.
         if (process.exitCode === 130) break;
+        // The key of the testsite says what the site holds; a run that disagrees with it is the finding
+        // of this measurement, so `dev meting` ends with a code that is not zero (#781).
+        const state = readStateStrict(statePath());
+        const run = state === null ? null : siteState(state, slug).run;
+        const verdict = run === null ? null : await keyVerdictNl(run);
+        if (verdict !== null) {
+          process.stdout.write(`${slug}: ${verdict.linesNl.join(" ")}\n`);
+          if (verdict.deviates) process.exitCode = 1;
+        }
       }
       return;
     }

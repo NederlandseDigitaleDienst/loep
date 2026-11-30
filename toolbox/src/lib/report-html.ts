@@ -330,6 +330,7 @@ export function renderHtml(input: Evaluation, decisions: DecisionLayer = { decis
     { id: "steekproef", titleNl: "Steekproef", body: sample(context) },
     { id: "gereedschap", titleNl: "Gereedschap", body: tools(context) },
     { id: "betrouwbaarheid", titleNl: "Betrouwbaarheid en beperkingen", body: reliability(context) },
+    ...(derived.keyCheck ? [{ id: "sleutel", titleNl: derived.keyCheck.titleNl, body: keyCheck(context) }] : []),
   ];
   const appendices: Chapter[] = [
     { id: "bijlage-a", titleNl: "Bijlage A: onderbouwing per criterium", body: appendixA(context) },
@@ -1483,6 +1484,12 @@ function reliability({ evaluation, derived }: Context): string {
       derived.procedureLimitations > 0 ? `<p>Bij ${derived.procedureLimitations === 1 ? "1 criterium" : `${derived.procedureLimitations} criteria`} heeft de procedure een eigen beperking. ${attr(REPORT_TEXT.procedureLimits)}</p>` : "",
     ].join(""),
   );
+}
+
+/** The chapter that lays the judgement next to the key of a test site; only a run on such a site has one (#781). */
+function keyCheck({ derived }: Context): string {
+  const check = derived.keyCheck!;
+  return rich([`<p>Deze site is een testsite van loep: de gebreken erin zijn met opzet aangebracht, en de sleutel noemt ze. Zo staat deze uitkomst ernaast.</p>`, ...check.linesNl.map((line) => `<p>${inline(line)}</p>`), `<p>De sleutel staat in <code>${attr(check.referenceNl)}</code>.</p>`].join(""));
 }
 
 // ---------------------------------------------------------------- appendices

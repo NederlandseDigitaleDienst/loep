@@ -65,3 +65,29 @@ test("een meting begint pas als elke testwebsite antwoordt", async () => {
   }
   assert.equal(FIXTURES.length, 2, "de meting kent de twee testwebsites");
 });
+
+test("een meting zegt of de uitkomst van een testsite van de sleutel afwijkt (#781)", async () => {
+  const { keyVerdictNl } = await import("../../src/harness/meting.ts");
+  const { writeFileSync, mkdirSync, rmSync } = await import("node:fs");
+  const { exampleEvaluation } = await import("../fixtures/example-evaluation.ts");
+  const run = mkdtempSync(join(tmpdir(), "meting-sleutel-"));
+  try {
+    // Een run die nog geen oordeel heeft zegt niets over de sleutel.
+    assert.equal(await keyVerdictNl(run), null);
+    const evaluation = exampleEvaluation();
+    // Zonder sleutel in de evaluatie is het geen testsite-run, ook al staat het bestand er.
+    writeFileSync(join(run, "evaluation.json"), JSON.stringify(evaluation));
+    assert.equal(await keyVerdictNl(run), null);
+    evaluation.keyCheck = { site: "Voorbeeld", wcagVersion: "2.2", criteria: 3, bothFailed: ["1.1.1"], missed: [{ id: "1.4.3", ours: "passed" }], onlyOurs: [], neitherFailed: {}, recall: 0.5, falsePassRate: 0.5, undecidedRate: 0, referenceNl: "toolbox/fixtures/reference-lindewaard.json" };
+    writeFileSync(join(run, "evaluation.json"), JSON.stringify(evaluation));
+    const verdict = await keyVerdictNl(run);
+    assert.ok(verdict !== null);
+    assert.equal(verdict.deviates, true, "een gemist gebrek is een afwijking");
+    assert.match(verdict.linesNl.join(" "), /de sleutel noemt hier een gebrek/);
+    // Een lege map is geen fout: de run heeft nog geen evaluatie.
+    mkdirSync(join(run, "leeg"));
+    assert.equal(await keyVerdictNl(join(run, "leeg")), null);
+  } finally {
+    rmSync(run, { recursive: true, force: true });
+  }
+});

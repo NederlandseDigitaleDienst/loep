@@ -9,6 +9,7 @@ import type { Weighing, WeighingRecord } from "./weighing.ts";
 import type { SummaryRecord } from "./executive-summary.ts";
 import type { Manifest, SweepToolchain } from "./manifest.ts";
 import type { RoleExtensions } from "./budget.ts";
+import type { KeyCheck } from "./keycheck.ts";
 import { MODEL_UNKNOWN, type RoleModels } from "./models.ts";
 import type { RecordedVia } from "./recorded.ts";
 import { openPoint, OUTSIDE_SCOPE, shadowPartOf, vendorElementsIn, WITHIN_REACH, type CrossLoop, type Recommendation, type Finding, type Observation, type Outcome, type Verdict } from "./verdict.ts";
@@ -356,6 +357,8 @@ export interface Evaluation {
   aiGenerated?: AiGenerated;
   /** When this version of loep was last measured as a whole, against what, and what came out; null when it never was. Absent in older evaluations. */
   versionAccuracy?: VersionAccuracy | null;
+  /** Only in a run on a test site with a key: how this judgement stands against the defects built into that site. Absent for every other run, and in older evaluations (#781). */
+  keyCheck?: KeyCheck;
   judgment: {
     model: string;
     models?: RoleModels[];
