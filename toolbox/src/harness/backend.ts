@@ -105,6 +105,13 @@ const KEPT_ENV = new Set([
   "PATH", "HOME", "SHELL", "USER", "LOGNAME", "PWD", "TMPDIR", "TMP", "TEMP", "TERM", "TZ", "LANG", "LANGUAGE",
   // Where the browsers of the machine are, when the person put them somewhere else than the default.
   "PLAYWRIGHT_BROWSERS_PATH",
+  // Where the runs of this machine are: the regie and every command under her read the same home as loep.
+  "LOEP_HOME",
+  // The mailbox of the run itself, which her `mail wait` and `mail cleanup` open (MAILBOX_ENV in
+  // lib/mailbox.ts). The login reaches her only through the environment, as `mailbox` itself says, so
+  // leaving it out would fail every run with a mailbox; a regie that writes `env` into the run does put
+  // the password there, which no rule below can prevent while the login travels this way.
+  "LOEP_IMAP_USER", "LOEP_IMAP_PASSWORD", "LOEP_IMAP_ADDRESS",
   // Certificates and a proxy: a machine behind one cannot reach the agent without them, and neither is a secret.
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
   "http_proxy", "https_proxy", "no_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",

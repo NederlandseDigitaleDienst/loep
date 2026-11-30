@@ -157,6 +157,20 @@ echo '{"type":"result","result":"klaar"}'`);
   assert.match(readFileSync(join(dir, "loep.log"), "utf8"), /beurt 1 van 20/);
 });
 
+test("een beurt die golven en sessies draaide en antwoorden schreef is groei, ook zonder stap in het manifest (#741)", async () => {
+  // De golven, de sessies en `audit waves` schrijven geen manifeststap: hun werk staat in de run zelf.
+  const home = fakeHome(`run=""
+while [ $# -gt 0 ]; do case "$1" in --add-dir) run="$2"; shift ;; esac; shift; done
+n=0; [ -f beurten ] && n=$(cat beurten); n=$((n + 1)); echo $n > beurten
+if [ "$n" = "1" ]; then mkdir -p "$run/antwoorden" && echo '{}' > "$run/antwoorden/1.1.1.json"; fi
+if [ "$n" = "2" ]; then ${SEAL}; fi
+echo '{"type":"result","result":"klaar"}'`);
+  const state = await runSite({ site: site() });
+  assert.equal(state.phase, "klaar", "de antwoorden van de eerste beurt tellen als groei");
+  const dir = join(home, ".loep", "voorbeeld.nl");
+  assert.equal(readFileSync(join(dir, "beurten"), "utf8").trim(), "2");
+});
+
 test("een regie die de run niet laat groeien krijgt geen tweede beurt", async () => {
   // Zonder deze grens kost een regie die vastloopt twintig keer dezelfde minuten.
   const home = fakeHome(`n=0; [ -f beurten ] && n=$(cat beurten); n=$((n + 1)); echo $n > beurten
@@ -393,20 +407,24 @@ echo '{"type":"result","result":"klaar"}'`);
   assert.equal(again.phase, "klaar");
 });
 
-test("de groei van een run is het aantal stappen in het manifest, niet de wijzigingstijd van een bestand (#741)", () => {
+test("de groei van een run is een stap in het manifest of een bestand dat de run schreef, niet de wijzigingstijd (#741)", () => {
   const run = mkdtempSync(join(tmpdir(), "loep-groei-"));
   try {
-    assert.equal(runSnapshot(run), "geen manifest");
+    assert.match(runSnapshot(run), /^geen manifest · /);
     assert.equal(runSnapshot(join(run, "bestaat-niet")), "leeg");
     writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [{ command: "inventory" }] }));
     const one = runSnapshot(run);
-    // Een bestand aanraken is geen stap: het telt niet als groei.
-    const touched = join(run, "snapshot.txt");
-    writeFileSync(touched, "x");
-    utimesSync(touched, new Date(), new Date(Date.now() + 60_000));
+    assert.match(one, /^stappen 1 · /);
+    // Een bestand aanraken is geen groei: alleen de tijd verandert.
+    utimesSync(join(run, "manifest.json"), new Date(), new Date(Date.now() + 60_000));
     assert.equal(runSnapshot(run), one, "alleen een aanraking telt niet als groei");
+    // Een antwoord dat erbij kwam wel, ook zonder stap in het manifest.
+    writeFileSync(join(run, "antwoorden.json"), "{}\n");
+    const two = runSnapshot(run);
+    assert.notEqual(two, one, "een bestand dat erbij kwam is groei");
+    // En een stap erbij ook.
     writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [{ command: "inventory" }, { command: "states" }] }));
-    assert.notEqual(runSnapshot(run), one, "een stap erbij is groei");
+    assert.notEqual(runSnapshot(run), two, "een stap erbij is groei");
   } finally {
     rmSync(run, { recursive: true, force: true });
   }

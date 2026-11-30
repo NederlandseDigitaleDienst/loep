@@ -156,6 +156,10 @@ test("de regie krijgt wat ze nodig heeft en niet de rest van de omgeving (#741)"
     HTTPS_PROXY: "http://proxy.intern:3128",
     SSH_AUTH_SOCK: "/tmp/agent.sock",
     PLAYWRIGHT_BROWSERS_PATH: "/opt/browsers",
+    LOEP_HOME: "/tmp/onderzoeken",
+    LOEP_IMAP_USER: "onderzoek",
+    LOEP_IMAP_PASSWORD: "wachtwoord",
+    LOEP_IMAP_ADDRESS: "onderzoek@voorbeeld.nl",
     ANTHROPIC_AUTH_TOKEN: "sleutel",
     VLAM_KEY: "sleutel",
     // Wat niet mee mag: een token van de persoon, ook als hij in deze sessie staat.
@@ -171,6 +175,11 @@ test("de regie krijgt wat ze nodig heeft en niet de rest van de omgeving (#741)"
   assert.equal(env["HTTPS_PROXY"], "http://proxy.intern:3128");
   assert.equal(env["SSH_AUTH_SOCK"], "/tmp/agent.sock");
   assert.equal(env["PLAYWRIGHT_BROWSERS_PATH"], "/opt/browsers");
+  // Waar de runs staan, en de mailbox die de regie zelf opent.
+  assert.equal(env["LOEP_HOME"], "/tmp/onderzoeken");
+  assert.equal(env["LOEP_IMAP_USER"], "onderzoek");
+  assert.equal(env["LOEP_IMAP_PASSWORD"], "wachtwoord");
+  assert.equal(env["LOEP_IMAP_ADDRESS"], "onderzoek@voorbeeld.nl");
   assert.equal(env["ANTHROPIC_AUTH_TOKEN"], "sleutel");
   assert.equal(env["VLAM_KEY"], "sleutel");
   for (const name of ["GITHUB_TOKEN", "NPM_TOKEN", "AWS_SECRET_ACCESS_KEY", "CLAUDE_CODE_MESSAGING_TOKEN", "CUSTOM_SECRET"]) {
