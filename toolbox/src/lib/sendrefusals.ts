@@ -60,12 +60,22 @@ function sentKey(entry: SentWrite, permission: WritePermission): string | null {
   }
 }
 
-/** Whether the run sent this request itself: the proof that the request is not held back. */
+/** Whether a came after b. An entry without a time is older than one with a time. */
+function later(a: { at?: string }, b: { at?: string }): boolean {
+  return a.at !== undefined && (b.at === undefined || a.at > b.at);
+}
+
+/** The latest of the two, when both are there. */
+function latest<T extends { at?: string }>(a: T, b: T | null): T {
+  return b === null || later(a, b) ? a : b;
+}
+
+/** Whether the run sent this request itself: the proof that the request is not held back. The latest send is the one that counts. */
 export function sentFor(sent: readonly SentWrite[], permission: WritePermission, method: string, address: string): SentWrite | null {
   const key = addressKey(address);
   if (key === null) return null;
   const wanted = method.toUpperCase();
-  return sent.find((entry) => entry.method.toUpperCase() === wanted && sentKey(entry, permission) === key) ?? null;
+  return sent.filter((entry) => entry.method.toUpperCase() === wanted && sentKey(entry, permission) === key).reduce<SentWrite | null>((newest, entry) => latest(entry, newest), null);
 }
 
 /** How a refusal of a write reads: only one that names nothing but the method is about permission. */
@@ -77,11 +87,19 @@ function kindOf(blocked: Blocked): SendRefusalKind {
 
 const RANK: Record<SendRefusalKind, number> = { permission: 0, other: 1, budget: 2 };
 
+/** Whether a refusal says more about the same request than another: the latest wins, with the kind as tiebreak. */
+function keepsOver(refusal: SendRefusal, seen: SendRefusal): boolean {
+  if (refusal.at !== undefined && seen.at !== undefined && refusal.at !== seen.at) return refusal.at > seen.at;
+  if (RANK[refusal.kind] !== RANK[seen.kind]) return RANK[refusal.kind] > RANK[seen.kind];
+  return seen.reasonNl === undefined && refusal.reasonNl !== undefined;
+}
+
 /**
  * The refusals of writes to an origin the run may send to, from the observations of the run, one
- * per request. A request that was refused more than once keeps the refusal that says the most: a
- * spent budget, the boundary or a blockade is a reason that still holds, a plain refusal of the
- * method from before the right is not.
+ * per request. A request that was refused more than once keeps the latest refusal, because a later
+ * answer to the site is what still stands; of two from the same moment, or without a time, the one
+ * that says the most stays: a spent budget, the boundary or a blockade is a reason that still holds,
+ * a plain refusal of the method from before the right is not.
  */
 export function sendRefusalsOf(observations: Iterable<{ id: string; blocked: Blocked[] }>, writes: WritePermission): SendRefusal[] {
   const found = new Map<string, SendRefusal>();
@@ -95,8 +113,7 @@ export function sendRefusalsOf(observations: Iterable<{ id: string; blocked: Blo
       const refusal: SendRefusal = { kind: kindOf(blocked), method, address, observation: observation.id, ...(blocked.at ? { at: blocked.at } : {}), ...(blocked.reasonNl !== undefined ? { reasonNl: blocked.reasonNl } : {}) };
       const key = `${method} ${address}`;
       const seen = found.get(key);
-      if (!seen || RANK[refusal.kind] > RANK[seen.kind]) found.set(key, refusal);
-      else if (RANK[refusal.kind] === RANK[seen.kind] && seen.reasonNl === undefined && refusal.reasonNl !== undefined) found.set(key, refusal);
+      if (!seen || keepsOver(refusal, seen)) found.set(key, refusal);
     }
   }
   return [...found.values()];

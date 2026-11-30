@@ -86,4 +86,10 @@ test("the later of a send and a refusal decides whether the request still holds 
   assert.deepEqual([after.holds, after.basis], [false, "sent"], "a send after the refusal makes the entry stale");
   // Without a time on either side the refusal stands: a send never clears a refusal it cannot place after it.
   assert.equal(requestVerdict(writes, budget, [{ method: "POST", path: "/x" }], "POST", "site.nl/x").holds, true);
+  // The latest send counts, not the first: a send before the refusal and one after it clear it.
+  const twoSends = [...sent("2026-11-29T08:00:00.000Z"), ...sent("2026-11-29T09:02:00.000Z")];
+  assert.deepEqual([requestVerdict(writes, budget, twoSends, "POST", "site.nl/x").holds, requestVerdict(writes, budget, twoSends, "POST", "site.nl/x").basis], [false, "sent"]);
+  // The latest refusal counts too: a boundary after a budget is the reason that still stands.
+  const merged = sendRefusalsOf([{ id: "verken-0001", blocked: [blocked("POST", `${SITE}/x`, { at: "2026-11-29T09:00:00.000Z", reasonNl: "het budget is op", writeBudget: "out" }), blocked("POST", `${SITE}/x`, { at: "2026-11-29T09:05:00.000Z", kind: "boundary", reasonNl: "de grens hield het tegen" })] }], writes);
+  assert.deepEqual([merged[0]?.kind, merged[0]?.reasonNl], ["other", "de grens hield het tegen"], "the latest refusal is the one that stands");
 });
