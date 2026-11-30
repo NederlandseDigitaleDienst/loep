@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { HANDED_OVER_COMMANDS } from "../lib/commands.ts";
+import { sizeNl } from "../lib/pack.ts";
 import { addSite, readBacklog, type Site } from "./backlog.ts";
 import { doctor, doctorTextNl, routesCheck } from "./doctor.ts";
 import { FIXTURES, metingHome, prepareBacklog, silent } from "./meting.ts";
@@ -123,6 +124,7 @@ function statusTextNl(site: Site, site_: SiteState, words: string[] = []): strin
   field("eigenaar", site.organisation);
   field("doel", site.purpose === "verantwoorden" ? "verantwoorden hoe de site ervoor staat" : "de site beter maken");
   field("run", site_.run);
+  if (site_.packedAt !== null) field("ingepakt", `${momentNl(site_.packedAt)}${site_.packedBytes === null ? "" : `, ${sizeNl(site_.packedBytes)}`}; uitpakken: loep audit uitpak --run ${site_.run ?? "<run>"}`);
   field("stap", site_.step);
   field("sinds", site_.startedAt === null ? null : `${momentNl(site_.startedAt)} (${agoNl(site_.startedAt)})`);
   field("versie", site_.version === null ? null : versionNl(site_.version));

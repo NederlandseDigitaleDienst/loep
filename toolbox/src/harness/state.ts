@@ -62,6 +62,10 @@ export interface SiteState {
   handouts: string[];
   /** What a person did through loep (answer, sign, decide, statement) since the regie stopped, for the next resume. */
   humanNl: string | null;
+  /** When the finished run was packed into one file, so nothing thinks evidence went missing. */
+  packedAt: string | null;
+  /** How large that archive is: what the run of the folder took stays in the log. */
+  packedBytes: number | null;
 }
 
 export interface State {
@@ -69,7 +73,7 @@ export interface State {
 }
 
 export function emptySite(slug: string): SiteState {
-  return { slug, phase: "nieuw", run: null, startedAt: null, updatedAt: new Date().toISOString(), step: null, question: null, version: null, pid: null, regiePid: null, regieSince: null, continues: 0, handouts: [], humanNl: null };
+  return { slug, phase: "nieuw", run: null, startedAt: null, updatedAt: new Date().toISOString(), step: null, question: null, version: null, pid: null, regiePid: null, regieSince: null, continues: 0, handouts: [], humanNl: null, packedAt: null, packedBytes: null };
 }
 
 export function readState(path: string): State {

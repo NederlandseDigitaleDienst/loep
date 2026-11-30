@@ -211,7 +211,13 @@ const AUDIT_USAGE = `loep audit <stap> [options]
   seal --run <run>                       Record the hash of every file in the run; what is signed afterwards is this seal
   seal --run <run> --open                Open the seal on purpose, to measure in the run itself again (tasks --again): the seal
                                          and a signature lapse; seal again afterwards, and read and sign again
-  verify --run <run>                     Recompute every hash in the run
+  verify --run <run>                     Recompute every hash in the run, also when the run is packed
+  pak --run <run>                        Put a finished, sealed run in one file: the screenshots, the copies of pages and
+                                         the raw observations go in an archive, the same bytes of two files stored once; the
+                                         evaluation, the verdicts, the measurements and the report stay readable, with a
+                                         summary beside them. verify names what the archive holds
+  uitpak --run <run>                     Put a packed run back, file for file, and remove the archive. Every step that
+                                         reads the evidence unpacks a packed run by itself before it starts
   voiceover start|status|read|stop|setup Optional, outside an evaluation: a real screen reader (VoiceOver in a virtual Mac) as a
                                          second source next to session speak; loep audit voiceover --help
 
@@ -505,6 +511,20 @@ async function main(): Promise<void> {
     const layer = command === undefined ? null : (AUDIT_COMMANDS as readonly string[]).includes(command) ? AUDIT_USAGE : (DEV_COMMANDS as readonly string[]).includes(command) ? DEV_USAGE : null;
     process.stdout.write(layer ?? USAGE);
     return;
+  }
+  // A finished run can be packed in one file. A step that reads its evidence gets the run unpacked
+  // first, with what it does to it unchanged; a step that works on what stayed readable, or that
+  // manages the pack itself, goes on with the run as it is (see PACK_FRONT_COMMANDS).
+  if (values.run !== undefined) {
+    const { isPacked, unpackRun, PACK_FRONT_COMMANDS } = await import("./lib/pack.ts");
+    const packed = resolve(values.run);
+    if (isPacked(packed)) {
+      values.run = packed;
+      if (!(PACK_FRONT_COMMANDS as readonly string[]).includes(command)) {
+        process.stderr.write(`loep: ${packed} is ingepakt; uitgepakt om ${command} erop te laten werken. loep audit pak ${packed} pakt hem weer in\n`);
+        unpackRun(packed);
+      }
+    }
   }
   // A run that was given a test environment at inventory may write there; every other run holds all writes back.
   const { confirmDeclaration, decideWrites, DEFAULT_WRITE_SPACING_SECONDS, grantOriginsOf, grantsOf, LOCAL_TEST_ENVIRONMENT_NL, recordWrites, setRunWrites, raiseWrites, spacingNl, writeAccess, writesForRun } = await import("./lib/writes.ts");
@@ -1159,6 +1179,39 @@ async function main(): Promise<void> {
       if (!values.run) throw new Error("verify needs --run <run>");
       const { verify } = await import("./commands/verify.ts");
       process.exitCode = (await verify(values.run)) ? 0 : 1;
+      return;
+    }
+    case "pak": {
+      if (!values.run) throw new Error("pak vraagt --run <run>, of een site: loep audit pak <site>");
+      const { checkSeal } = await import("./commands/verify.ts");
+      const { packRun, sizeNl, SUMMARY_FILE } = await import("./lib/pack.ts");
+      const { readState, regieRuns, updateSite } = await import("./harness/state.ts");
+      const { statePath } = await import("./harness/runner.ts");
+      const run = resolve(values.run);
+      // A run is packed only when it is done: sealed, no question left for a person, and no regie that still writes.
+      if (existsSync(join(run, "vraag.md"))) throw new Error("deze run wacht nog op een mens (vraag.md); pak alleen een klaar onderzoek in");
+      const site = Object.values(readState(statePath()).sites).find((entry) => entry.run !== null && resolve(entry.run) === run) ?? null;
+      if (site !== null && site.phase !== "klaar") throw new Error(`de run van ${site.slug} staat op "${site.phase}", niet op klaar; alleen een klaar onderzoek wordt ingepakt. Hervatten of afmaken gaat eerst, uitpakken kan daarna`);
+      if (site !== null && regieRuns(site)) throw new Error(`de regie van ${site.slug} loopt nog (proces ${String(site.regiePid)}); wacht tot die stopt`);
+      const check = await checkSeal(run);
+      if (check === null) throw new Error(`deze run is niet verzegeld; alleen een klaar onderzoek wordt ingepakt. Verzegel eerst met: loep audit seal --run ${run}`);
+      if (check.problems.length > 0) throw new Error(`het zegel klopt niet, dus een archief zou ook niet kloppen: ${check.problems.slice(0, 3).join("; ")}${check.problems.length > 3 ? `; en nog ${check.problems.length - 3}` : ""}`);
+      const record = await packRun(run);
+      if (site !== null) updateSite(statePath(), site.slug, { packedAt: record.packedAt, packedBytes: record.archiveBytes });
+      process.stdout.write(`ingepakt: ${record.files} bestanden in ${record.archive}, ${sizeNl(record.archiveBytes)} voor ${sizeNl(record.rawBytes)} aan bewijs${record.files > record.blobs ? `; ${record.files - record.blobs} stonden er al in onder een andere naam` : ""}\n`);
+      process.stdout.write(`de beoordeling, de oordelen per criterium, de metingen eronder en het rapport blijven leesbaar, met ${SUMMARY_FILE} ernaast; de rest komt terug met: loep audit uitpak --run ${run}\n`);
+      return;
+    }
+    case "uitpak": {
+      if (!values.run) throw new Error("uitpak vraagt --run <run>, of een site: loep audit uitpak <site>");
+      const { unpackRun, sizeNl } = await import("./lib/pack.ts");
+      const { readState, updateSite } = await import("./harness/state.ts");
+      const { statePath } = await import("./harness/runner.ts");
+      const run = resolve(values.run);
+      const restored = unpackRun(run);
+      const site = Object.values(readState(statePath()).sites).find((entry) => entry.run !== null && resolve(entry.run) === run) ?? null;
+      if (site !== null) updateSite(statePath(), site.slug, { packedAt: null, packedBytes: null });
+      process.stdout.write(`uitgepakt: ${restored.files} bestanden, ${sizeNl(restored.bytes)}; het archief is weg\n`);
       return;
     }
     case "voiceover": {

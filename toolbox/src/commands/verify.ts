@@ -7,6 +7,7 @@ import { evaluationHash, type Evaluation, type Signature } from "../lib/evaluati
 import { recordedNl } from "../lib/recorded.ts";
 import { DAEMON_POINTER, notHashed, outsideSeal, RECHECKS_DIR, SEAL_INDEX, SIGNED_DIR } from "../lib/seal.ts";
 import { registerSessionSecrets } from "../lib/login.ts";
+import { isPacked, openPack, readPackRecord, sizeNl, PACK_ARCHIVE, writeSummary } from "../lib/pack.ts";
 import { leakRefusalNl, scanRun } from "../lib/secrets.ts";
 
 export interface EvidenceIndex {
@@ -88,11 +89,15 @@ export interface Sealed {
  * made with it are removed: somebody has to read and sign again.
  */
 export async function seal(runDir: string): Promise<Sealed> {
+  if (isPacked(runDir)) throw new Error(`deze run is ingepakt; pak hem eerst uit met: loep audit uitpak --run ${runDir}. Daarna kan het zegel opnieuw`);
   registerSessionSecrets(runDir);
   const leak = leakRefusalNl(scanRun(runDir));
   if (leak) throw new Error(leak);
   const { files } = await hashRun(runDir);
   const hash = await writeJson(join(runDir, INDEX), { files });
+  // A small summary beside the seal, so a run can be compared with another months later without
+  // reading it whole, and so a packed run keeps one when its evidence is in the archive.
+  await writeSummary(runDir);
   const signatureVoided = await voidSignature(runDir, hash);
   return { sha256: hash, files: Object.keys(files).length, signatureVoided };
 }
@@ -122,6 +127,7 @@ export interface Opened {
  * Afterwards the run has to be sealed again, and read and signed again.
  */
 export async function openSeal(runDir: string): Promise<Opened> {
+  if (isPacked(runDir)) throw new Error(`deze run is ingepakt; pak hem eerst uit met: loep audit uitpak --run ${runDir}. Daarna kan het zegel open en opnieuw`);
   const hash = await sealHash(runDir);
   if (hash === null) throw new Error("deze run is niet verzegeld: er is geen zegel om te openen");
   const signatureVoided = await voidSignature(runDir, null);
@@ -147,6 +153,28 @@ export async function checkSeal(runDir: string): Promise<SealCheck | null> {
   const sealed = await readJson<EvidenceIndex>(join(runDir, INDEX));
   const current = await hashRun(runDir, sealed.files);
   const problems: string[] = [];
+  // A packed run keeps its evidence in one archive. Every file in it is read back and hashed
+  // here, so a packed run is checked as a run that was never packed: per file, against the seal.
+  const record = readPackRecord(runDir);
+  if (record !== null) {
+    const archivePath = join(runDir, PACK_ARCHIVE);
+    if (!existsSync(archivePath)) problems.push(`${PACK_ARCHIVE}: ontbreekt, terwijl ${SEAL_INDEX} verwijst naar een ingepakte run`);
+    else {
+      if ((await sha256File(archivePath)) !== record.archiveSha256) problems.push(`${PACK_ARCHIVE}: het archief is veranderd sinds het inpakken`);
+      if ((await sha256File(join(runDir, INDEX))) !== record.sealSha256) problems.push(`${PACK_ARCHIVE}: hoort bij een ander zegel`);
+      const reader = openPack(runDir);
+      if (reader === null) problems.push(`${PACK_ARCHIVE}: het archief is niet te openen`);
+      else {
+        try {
+          for (const name of reader.names()) current.files[name] = sha256(reader.read(name));
+        } catch (error) {
+          problems.push(`${PACK_ARCHIVE}: ${(error as Error).message}`);
+        } finally {
+          reader.close();
+        }
+      }
+    }
+  }
   for (const [name, hash] of Object.entries(sealed.files)) {
     if (!(name in current.files)) problems.push(`ontbreekt: ${name}`);
     else if (current.files[name] !== hash) problems.push(`gewijzigd: ${name}`);
@@ -199,6 +227,8 @@ export async function verify(runDir: string): Promise<boolean> {
     process.stderr.write("deze run is niet verzegeld; verzegel met seal\n");
     return false;
   }
+  const record = readPackRecord(runDir);
+  if (record !== null) process.stdout.write(`ingepakt: ${record.files} bestanden in ${record.archive}, ${sizeNl(record.archiveBytes)} voor ${sizeNl(record.rawBytes)} aan bewijs\n`);
   const evaluation = await readJson<Evaluation>(join(runDir, "evaluation.json")).catch(() => null);
   const decisions = await checkDecisions(runDir, evaluation?.defects);
   const problems = [...check.problems, ...(decisions?.problems ?? [])];

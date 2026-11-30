@@ -1,0 +1,314 @@
+import { createHash } from "node:crypto";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { sha256, writeJson } from "./canonical.ts";
+
+/*
+ * A finished run in one file. A run of hours leaves hundreds of megabytes behind: screenshots,
+ * pages, observations and verdicts. Most of that compresses well, and much of it is the same
+ * screenshot written twice under two names. `pack` puts every sealed file of the run in one
+ * archive, keyed by its own sha256, so a file that appears twice is stored once, and removes the
+ * files from the folder. What a later reader needs to know what the run found stays where it was:
+ * the evaluation, the verdicts, the dossiers and the measurement results, the report, the summary.
+ * The screenshots, the copies of pages and the raw observations go in the archive.
+ *
+ * The archive is read without unpacking the whole thing: a header names where the index stands,
+ * and every file has an offset of its own. `unpackRun` puts the run back byte for byte.
+ *
+ * The archive and gepakt.json are not part of the seal: they are made after it and would
+ * otherwise turn a sealed run into a changed one. `verify` reads the archive and checks every
+ * file in it against the seal, so an answer stays the same with and without packing.
+ */
+
+export const PACK_RECORD = "gepakt.json";
+export const PACK_ARCHIVE = "gepakt.loep";
+/** The small summary of a run that stays readable: site, date, version and the outcome per criterion, also after packing. */
+export const SUMMARY_FILE = "samenvatting.json";
+/** The steps that work on what stayed readable in a packed run, or that manage the pack itself. */
+export const PACK_FRONT_COMMANDS = ["handout", "sign", "decide", "statement", "verify", "seal", "pak", "uitpak"] as const;
+
+const MAGIC = "LOEPPAK1";
+const HEADER_BYTES = 24;
+const INDEX_VERSION = 1;
+
+/** One file in the archive: its hash, where its bytes stand, how many, how many before packing, and whether they are compressed. */
+export type PackEntry = [sha: string, offset: number, stored: number, raw: number, compressed: 0 | 1];
+
+export interface PackIndex {
+  version: number;
+  files: Record<string, PackEntry>;
+}
+
+export interface PackRecord {
+  schema: "loep/gepakt/1";
+  archive: string;
+  archiveSha256: string;
+  archiveBytes: number;
+  /** The hash of the seal the packed files belong to. */
+  sealSha256: string;
+  files: number;
+  blobs: number;
+  rawBytes: number;
+  packedAt: string;
+}
+
+/** A number of bytes as a person reads it: "640 MB", "1,1 GB". */
+export function sizeNl(bytes: number): string {
+  const mb = bytes / 1024 / 1024;
+  return mb >= 1000 ? `${(mb / 1024).toFixed(1).replace(".", ",")} GB` : `${Math.round(mb)} MB`;
+}
+
+/** Pictures, recordings and downloaded files: evidence, but never the thing a report is made from. */
+const BINARY = /\.(?:png|jpe?g|webp|gif|bmp|ico|avif|tiff?|mp4|webm|mov|m4v|pdf|docx?|xlsx?|pptx?|odt|ods|odp|zip|epub)$/i;
+
+/**
+ * What stays readable in a packed run. Everything a later reader needs to know what the run found
+ * stays: the evaluation, the verdicts, the dossiers and measurement results, the tasks of a
+ * recheck, the report and the summary. What goes in the archive is what a report does not read:
+ * the screenshots, the copies of pages, and the raw observations of the sessions. They are kept,
+ * only not unpacked, and every step that needs them unpacks the run first.
+ */
+export function staysReadable(name: string): boolean {
+  // The report is handed out and published, and a signature refers to it: it stays whole.
+  if (name.startsWith("report/")) return true;
+  // The mail of a run is read by whoever leads it, attachments included.
+  if (name.startsWith("mailbox/")) return true;
+  // The raw observations of the sessions go in whole: pictures, page frames and the JSON beside them.
+  if (name.startsWith("observations/")) return false;
+  // A copy of a page is no measurement; the facts, engines and probes beside it are JSON and stay.
+  if (name.startsWith("pages/") && !name.endsWith(".json")) return false;
+  if (name.startsWith("site-states/") && !name.endsWith(".json")) return false;
+  if (name.startsWith("documents/") && !name.endsWith(".json")) return false;
+  // Pictures and other binaries: the screenshots, the sheets of the gate, the files of a document.
+  if (BINARY.test(name)) return false;
+  return true;
+}
+
+/** The outcome per criterion, as an evaluation names it. */
+interface SummaryCriterion {
+  id: string;
+  outcome?: string;
+}
+
+/**
+ * Write the summary a run keeps outside its archive: which site, which day, which loep, and the
+ * outcome per criterion. It is small enough to read from many runs at once, which is how two runs
+ * of a site months apart are compared without unpacking either. A run without an evaluation has
+ * nothing to summarize and gets no file.
+ */
+export async function writeSummary(run: string): Promise<void> {
+  const evaluationPath = join(run, "evaluation.json");
+  if (!existsSync(evaluationPath)) return;
+  const evaluation = JSON.parse(readFileSync(evaluationPath, "utf8")) as { site?: unknown; evaluatedAt?: string; criteria?: SummaryCriterion[]; purpose?: string; defects?: unknown[] };
+  const manifestPath = join(run, "manifest.json");
+  const manifest = existsSync(manifestPath) ? (JSON.parse(readFileSync(manifestPath, "utf8")) as { toolbox?: { version?: string } }) : null;
+  const evaluatedAt = evaluation.evaluatedAt ?? "";
+  const summary = {
+    schema: "loep/samenvatting/1",
+    site: evaluation.site ?? null,
+    evaluatedAt,
+    date: evaluatedAt.slice(0, 10),
+    toolbox: manifest?.toolbox?.version ?? null,
+    ...(evaluation.purpose ? { purpose: evaluation.purpose } : {}),
+    defects: evaluation.defects?.length ?? 0,
+    criteria: (evaluation.criteria ?? []).map((criterion) => ({ id: criterion.id, outcome: criterion.outcome ?? null })),
+  };
+  await writeJson(join(run, SUMMARY_FILE), summary);
+}
+
+export function isPacked(run: string): boolean {
+  return existsSync(join(run, PACK_RECORD)) && existsSync(join(run, PACK_ARCHIVE));
+}
+
+/** The record of a packed run, or null when the run is not packed. */
+export function readPackRecord(run: string): PackRecord | null {
+  const path = join(run, PACK_RECORD);
+  if (!existsSync(path)) return null;
+  try {
+    const record = JSON.parse(readFileSync(path, "utf8")) as Partial<PackRecord>;
+    if (record.schema !== "loep/gepakt/1" || typeof record.archive !== "string" || typeof record.archiveSha256 !== "string") return null;
+    return record as PackRecord;
+  } catch {
+    return null;
+  }
+}
+
+function sha256OfFile(path: string): string {
+  const hash = createHash("sha256");
+  const fd = openSync(path, "r");
+  const buffer = Buffer.alloc(1 << 20);
+  try {
+    for (;;) {
+      const read = readSync(fd, buffer, 0, buffer.length, null);
+      if (read <= 0) break;
+      hash.update(buffer.subarray(0, read));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return hash.digest("hex");
+}
+
+/**
+ * Pack a sealed run: one archive with every sealed file that a later reader does not need, then
+ * remove those files. The caller checks the seal first; this function refuses a run that is not
+ * sealed, but does not recompute the hashes itself.
+ */
+export async function packRun(run: string, now: Date = new Date()): Promise<PackRecord> {
+  const runDir = resolve(run);
+  if (isPacked(runDir)) throw new Error(`deze run is al ingepakt: ${join(runDir, PACK_ARCHIVE)}`);
+  const sealPath = join(runDir, "evidence-index.json");
+  if (!existsSync(sealPath)) throw new Error("deze run is niet verzegeld; pak alleen een run in die klaar is");
+  const sealed = JSON.parse(readFileSync(sealPath, "utf8")) as { files: Record<string, string> };
+  const files = sealed.files ?? {};
+  const names = Object.keys(files).sort().filter((name) => !staysReadable(name));
+  if (names.length === 0) throw new Error("deze run heeft geen bestanden om in te pakken");
+  const archivePath = join(runDir, PACK_ARCHIVE);
+  const temporary = `${archivePath}.tmp`;
+  rmSync(temporary, { force: true });
+  const entries: Record<string, PackEntry> = {};
+  const blobs = new Map<string, PackEntry>();
+  let offset = HEADER_BYTES;
+  let rawBytes = 0;
+  const fd = openSync(temporary, "wx", 0o600);
+  try {
+    writeSync(fd, Buffer.alloc(HEADER_BYTES));
+    for (const name of names) {
+      const hash = files[name]!;
+      // What the file takes now, also when another file already took its bytes: the report of the pack says what it saved.
+      rawBytes += statSync(join(runDir, name)).size;
+      const known = blobs.get(hash);
+      // The same bytes under two names are one blob: half of the screenshots of a run are copies.
+      if (known) {
+        entries[name] = known;
+        continue;
+      }
+      const data = readFileSync(join(runDir, name));
+      const gzip = gzipSync(data, { level: 6 });
+      const compressed = gzip.length < data.length;
+      const stored = compressed ? gzip : data;
+      const entry: PackEntry = [hash, offset, stored.length, data.length, compressed ? 1 : 0];
+      writeSync(fd, stored);
+      offset += stored.length;
+      blobs.set(hash, entry);
+      entries[name] = entry;
+    }
+    const index = gzipSync(Buffer.from(JSON.stringify({ version: INDEX_VERSION, files: entries } satisfies PackIndex)), { level: 6 });
+    const indexOffset = offset;
+    writeSync(fd, index);
+    const header = Buffer.alloc(HEADER_BYTES);
+    header.write(MAGIC, 0, "binary");
+    header.writeBigUInt64LE(BigInt(indexOffset), 8);
+    header.writeBigUInt64LE(BigInt(index.length), 16);
+    writeSync(fd, header, 0, HEADER_BYTES, 0);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(temporary, archivePath);
+  // The summary is made before the files go: it reads the evaluation and the manifest, which may be
+  // packed themselves in a later pass. It stays readable after packing, for comparing runs over time.
+  await writeSummary(runDir);
+  const archiveBytes = statSync(archivePath).size;
+  const record: PackRecord = {
+    schema: "loep/gepakt/1",
+    archive: PACK_ARCHIVE,
+    archiveSha256: sha256OfFile(archivePath),
+    archiveBytes,
+    sealSha256: sha256OfFile(sealPath),
+    files: names.length,
+    blobs: blobs.size,
+    rawBytes,
+    packedAt: now.toISOString(),
+  };
+  // The record first, so a run that is interrupted halfway still looks packed: unpacking restores
+  // what was removed, and both orderings end in the same run.
+  await writeJson(join(runDir, PACK_RECORD), record);
+  for (const name of names) {
+    try {
+      unlinkSync(join(runDir, name));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  pruneEmptyDirs(runDir);
+  return record;
+}
+
+/** Remove the folders a packed run left empty, but never the run itself. */
+function pruneEmptyDirs(dir: string): boolean {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const path = join(dir, entry.name);
+    if (pruneEmptyDirs(path)) rmSync(path, { recursive: true, force: true });
+  }
+  return readdirSync(dir).length === 0;
+}
+
+export interface PackReader {
+  index: PackIndex;
+  names(): string[];
+  read(name: string): Buffer;
+  close(): void;
+}
+
+/** Open the archive of a packed run without unpacking it: the index and one file at a time. */
+export function openPack(run: string): PackReader | null {
+  const archivePath = join(run, PACK_ARCHIVE);
+  if (!existsSync(archivePath)) return null;
+  const fd = openSync(archivePath, "r");
+  try {
+    const header = Buffer.alloc(HEADER_BYTES);
+    if (readSync(fd, header, 0, HEADER_BYTES, 0) !== HEADER_BYTES || header.toString("binary", 0, 8) !== MAGIC) throw new Error(`${PACK_ARCHIVE} is geen archief van loep`);
+    const indexOffset = Number(header.readBigUInt64LE(8));
+    const indexLength = Number(header.readBigUInt64LE(16));
+    const packed = Buffer.alloc(indexLength);
+    if (readSync(fd, packed, 0, indexLength, indexOffset) !== indexLength) throw new Error(`${PACK_ARCHIVE}: de index staat er niet helemaal`);
+    const index = JSON.parse(gunzipSync(packed).toString("utf8")) as PackIndex;
+    if (index.version !== INDEX_VERSION) throw new Error(`${PACK_ARCHIVE}: versie ${String(index.version)} wordt niet gelezen`);
+    return {
+      index,
+      names: () => Object.keys(index.files).sort(),
+      read: (name: string) => {
+        const entry = index.files[name];
+        if (entry === undefined) throw new Error(`${name} staat niet in ${PACK_ARCHIVE}`);
+        const [, offset, stored, raw, compressed] = entry;
+        const buffer = Buffer.alloc(stored);
+        if (readSync(fd, buffer, 0, stored, offset) !== stored) throw new Error(`${name} staat niet helemaal in ${PACK_ARCHIVE}`);
+        const data = compressed === 1 ? gunzipSync(buffer) : buffer;
+        if (data.length !== raw || sha256(data) !== entry[0]) throw new Error(`${name} in ${PACK_ARCHIVE} klopt niet meer met zijn hash`);
+        return data;
+      },
+      close: () => closeSync(fd),
+    };
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+}
+
+/** Put a packed run back, byte for byte, and remove the archive. Every file is checked against its hash. */
+export function unpackRun(run: string): { files: number; bytes: number } {
+  const runDir = resolve(run);
+  const reader = openPack(runDir);
+  if (reader === null) throw new Error("deze run is niet ingepakt; er is geen archief om uit te pakken");
+  let files = 0;
+  let bytes = 0;
+  try {
+    for (const name of reader.names()) {
+      const data = reader.read(name);
+      const path = join(runDir, name);
+      mkdirSync(dirname(path), { recursive: true });
+      const temporary = `${path}.tmp`;
+      writeFileSync(temporary, data);
+      renameSync(temporary, path);
+      files += 1;
+      bytes += data.length;
+    }
+  } finally {
+    reader.close();
+  }
+  rmSync(join(runDir, PACK_ARCHIVE), { force: true });
+  rmSync(join(runDir, PACK_RECORD), { force: true });
+  return { files, bytes };
+}

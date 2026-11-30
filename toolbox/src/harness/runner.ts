@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Site } from "./backlog.ts";
 import { chooseBackend, regieArgs, regieEnvOf } from "./backend.ts";
 import { freeGb, MIN_FREE_GB } from "./doctor.ts";
+import { isPacked } from "../lib/pack.ts";
 import { cliArgs, homeDir, reportsDir, runDirFor, siteDir, stateDir, toolboxCli } from "./paths.ts";
 import { continueNl, regiePrompt } from "./regie.ts";
 import { isSealed, readQuestion, runSnapshot, startRegie } from "./run.ts";
@@ -109,6 +110,11 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     throw new Error(`${site.slug} is begonnen in ${versionNl(known.version)} en deze checkout is ${versionNl(version)}; maak de run af in de versie waarin hij begon, of begin een nieuwe run: loep run --only ${site.slug} --new`);
   }
   const run = fresh ? freeRunDir(site.slug) : known.run!;
+  // A packed run holds the same evidence, but in one file: a regie cannot read or add to it. A run
+  // that is done is never resumed without unpacking first, and a new run simply goes next to it.
+  if (!fresh && isPacked(run)) {
+    throw new Error(`de run van ${site.slug} is ingepakt: ${run}. Pak hem eerst uit met: loep audit uitpak --run ${run}. Een nieuwe run ernaast begint met: loep run --only ${site.slug} --new`);
+  }
   mkdirSync(run, { recursive: true });
   archiveQuestion(dir);
 

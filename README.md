@@ -90,6 +90,8 @@ De vijfde skill, `nldd-a11y`, wijst bij een algemene vraag ("hoe laat ik zien da
 
 De stappen 1, 2, 4, 5 en 6 gebruiken geen taalmodel. Waar een agent werkt, handelt en meet die alleen via de instrumenten van de toolbox, met vaste opdrachten onder versiebeheer uit [templates/](templates/) en [procedures/](procedures/README.md). Elke uitspraak wijst naar een vastgelegde waarneming.
 
+Een klaar en verzegeld onderzoek kan in één archief worden bewaard met `audit pak`: het rapport, de evaluatie en de oordelen per criterium blijven leesbaar, met de metingen waar die op rusten, en een kleine samenvatting per onderzoek blijft ernaast staan. De schermafbeeldingen, de paginakopieën en de ruwe waarnemingen gaan erin en komen met `audit uitpak` terug. Een stap die het bewijs nodig heeft pakt het eerst zelf uit.
+
 Een tweede keer `audit collect`, `audit contrast` of `audit states` meet alleen wat veranderd is; `--fresh` meet alles opnieuw. Een oordeel waarvan het bewijs, de procedure, de opdracht of een aangehaalde waarneming is veranderd, komt vanzelf terug in `audit pending`; alleen dat wordt opnieuw gedaan.
 
 Staat de site, of een deel ervan, achter een inlog, dan logt een mens eerst in met `audit login`. Er opent een browservenster, je logt in met een testaccount en de toolbox bewaart de sessie in de run. Het wachtwoord komt niet bij de toolbox en niet bij een agent. Daarna begint elke browser van het onderzoek ingelogd, vindt `audit inventory` de pagina's door links te volgen, en wordt een link of knop die uitlogt nooit gevolgd. Verloopt de sessie, dan stopt de stap met een melding en gaat hij verder na een nieuwe `audit login`. Op een echte site kan dat alleen op een verklaarde testomgeving; zie [docs/methode.md](docs/methode.md).
