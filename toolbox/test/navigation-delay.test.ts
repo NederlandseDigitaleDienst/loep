@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { sweepAtOnce } from "../src/lib/atonce.ts";
 import { writeManifest } from "../src/lib/manifest.ts";
-import { parseNavigationDelay, recordNavigationDelay, runNavigationDelayMs, runPace, runSlowedBy429, SLOW_AFTER_429_MS, slowRunAfter429, slowedAfter429Nl } from "../src/lib/pace.ts";
+import { parseNavigationDelay, recordNavigationDelay, runNavigationDelayMs, runPace, runSlowedBy429, SLOW_AFTER_429_MS, SLOWED_FILE, slowRunAfter429, slowedAfter429Nl } from "../src/lib/pace.ts";
 import { DEFAULT_DAEMON_LIMITS } from "../src/session/safety.ts";
 
 const newRun = (): string => mkdtempSync(join(tmpdir(), "loep-pace-"));
@@ -73,8 +73,21 @@ describe("a 429 makes the run go slower for the rest of it (#749)", () => {
     assert.equal(slowRunAfter429(run, "https://www.example.nl"), 6000);
     assert.equal(slowRunAfter429(run, "https://www.example.nl"), null, "the first 429 decides the pace of the run");
     assert.equal(runNavigationDelayMs(run), 6000);
-    // No manifest is no run to note it in: nothing changes.
-    assert.equal(slowRunAfter429(newRun(), "https://www.example.nl"), null);
+  });
+
+  test("the mark is a file of its own, so a run without a manifest takes it too", () => {
+    const run = newRun();
+    assert.equal(slowRunAfter429(run, "https://www.example.nl"), SLOW_AFTER_429_MS);
+    assert.equal(runSlowedBy429(run)?.delayMs, SLOW_AFTER_429_MS);
+    assert.equal(runNavigationDelayMs(run), SLOW_AFTER_429_MS);
+  });
+
+  test("a run that cannot take the mark still goes slower in this process", () => {
+    const run = newRun();
+    // A directory where the mark belongs: the run stays writable, but the mark cannot be written.
+    mkdirSync(join(run, SLOWED_FILE));
+    assert.equal(slowRunAfter429(run, "https://www.example.nl"), SLOW_AFTER_429_MS, "the pace is computed, whether or not it was written");
+    assert.equal(runSlowedBy429(run), null);
   });
 
   test("the report says the site asked for less traffic and how the run went on", async () => {

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { launchBrowser, loadPage, newContext, spaceNavigations } from "../src/browser/session.ts";
 import { Blockade, BLOCKADES_FILE, blockadesNl, endOf, FAILURE_PAUSE_SECONDS, isLasting, LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, MAX_FAILED_NAVIGATIONS, OriginBlocked, readBlockades, refusedRunNl, retryAfterSeconds, runBlockade, setRunBlockade, SHORT_RETRY_AFTER_SECONDS, TOO_MANY_BUDGET_SECONDS, TOO_MANY_PAUSE_SECONDS, type BlockadeEntry } from "../src/session/blockade.ts";
 import { writeManifest } from "../src/lib/manifest.ts";
-import { runSlowedBy429, SLOW_AFTER_429_MS, slowedAfter429Nl } from "../src/lib/pace.ts";
+import { runSlowedBy429, SLOW_AFTER_429_MS, SLOWED_FILE, slowedAfter429Nl } from "../src/lib/pace.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { Politeness, watchNotLoaded, type NotLoaded } from "../src/session/safety.ts";
 import type { Observation } from "../src/session/observations.ts";
@@ -517,6 +517,21 @@ test("a 429 of the site makes the run go slower, and a 429 of a window of anothe
   assert.match(slowedAfter429Nl(run)!, /^De site vroeg om minder verkeer: na een 429 op \d{4}-\d\d-\d\d om \d\d:\d\d ging het onderzoek met 5 seconden tussen twee navigaties verder\.$/);
 });
 
+test("a run that cannot note the 429 goes slower in this process all the same (#749)", async () => {
+  const run = newRun();
+  await writeManifest(run, { command: "inventory" });
+  writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: "https://www.example.nl/", origin: "https://www.example.nl", pages: [{ url: "https://www.example.nl/" }] }));
+  // A directory where the mark belongs: the run stays writable, so the blockade is noted, but the mark is not.
+  mkdirSync(join(run, SLOWED_FILE));
+  const blockade = new Blockade(run);
+  const politeness = new Politeness(0);
+  blockade.watchPace(politeness);
+  blockade.tooMany("https://www.example.nl/", "1", false);
+  assert.equal(runSlowedBy429(run), null, "nothing was written");
+  await politeness.before("https://www.example.nl/");
+  assert.ok(politeness.remaining("https://www.example.nl/") >= SLOW_AFTER_429_MS - 500, "the navigation after the 429 waits the slower pace regardless");
+});
+
 test("a 429 during the sweep makes its spacing go slower for the rest of the run (#749)", async () => {
   const run = newRun();
   await writeManifest(run, { command: "inventory" });
@@ -550,7 +565,10 @@ test("a 429 makes the sessions go slower: the next navigation waits five seconds
     const asked = site.requests.slice(start);
     const first = asked.find((request) => request.path === "/too-many")!;
     const next = asked.slice(asked.indexOf(first)).find((request) => request.path === "/")!;
-    assert.ok(next.at - first.at >= SLOW_AFTER_429_MS - 100, `the page waited ${next.at - first.at} ms`);
+    // The moment the run noted the 429 is the moment the slower pace began; the page after it waits that pace.
+    const marked = Date.parse(runSlowedBy429(run)!.at);
+    assert.ok(marked >= first.at, "the mark is written after the request that got the 429 arrived");
+    assert.ok(next.at - marked >= 4000, `the page waited ${next.at - marked} ms after the 429 was noted`);
     const started = await daemon.handle({ op: "start", session: "later" });
     assert.equal((started.print.limits as { navigationDelayMs: number }).navigationDelayMs, SLOW_AFTER_429_MS);
   } finally {

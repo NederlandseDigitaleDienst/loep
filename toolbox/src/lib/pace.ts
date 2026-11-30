@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalJson, readJson, writeJson } from "./canonical.ts";
 import { underSeal } from "./seal.ts";
@@ -15,6 +15,13 @@ import { maskText } from "./secrets.ts";
 /** The pace a 429 leaves the run with: twice what it had, and at least this many milliseconds between two navigations (#749). */
 export const SLOW_AFTER_429_MS = 5000;
 
+/**
+ * In the run: the 429 that made it go slower, with the moment, the origin and the pace from then on. A file of its
+ * own and not a field of `manifest.json`: every step rewrites the manifest from a copy it read before, and a 429
+ * that lands in that window would be erased again (#749, review).
+ */
+export const SLOWED_FILE = "slowed-after-429.json";
+
 /** A 429 made the run go slower: when the site asked, which origin asked, and the pace from then on. */
 export interface SlowMark {
   at: string;
@@ -29,6 +36,7 @@ export interface Slowable {
 }
 
 const manifestPath = (runDir: string): string => join(runDir, "manifest.json");
+const slowedPath = (runDir: string): string => join(runDir, SLOWED_FILE);
 
 const readManifestSync = (runDir: string): Record<string, unknown> | null => {
   const path = manifestPath(runDir);
@@ -40,10 +48,10 @@ const readManifestSync = (runDir: string): Record<string, unknown> | null => {
   }
 };
 
-const slowMarkOf = (manifest: Record<string, unknown>): SlowMark | null => {
-  const mark = manifest.slowedAfter429;
-  if (mark === null || typeof mark !== "object") return null;
-  const entry = mark as Partial<SlowMark>;
+/** The mark as read from the run; null for anything that is not one, also a file that cannot be read. */
+const slowMarkOf = (value: unknown): SlowMark | null => {
+  if (value === null || typeof value !== "object") return null;
+  const entry = value as Partial<SlowMark>;
   return typeof entry.at === "string" && typeof entry.origin === "string" && typeof entry.delayMs === "number" && Number.isFinite(entry.delayMs) && entry.delayMs >= 0
     ? { at: entry.at, origin: entry.origin, delayMs: entry.delayMs }
     : null;
@@ -58,8 +66,13 @@ export function parseNavigationDelay(value: string): number {
 
 /** The 429 that made this run go slower, or null when the run kept its pace. */
 export function runSlowedBy429(runDir: string): SlowMark | null {
-  const manifest = readManifestSync(runDir);
-  return manifest === null ? null : slowMarkOf(manifest);
+  const path = slowedPath(runDir);
+  if (!existsSync(path)) return null;
+  try {
+    return slowMarkOf(JSON.parse(readFileSync(path, "utf8")));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -67,35 +80,41 @@ export function runSlowedBy429(runDir: string): SlowMark | null {
  * run go slower wins over the pace the run was given, so check-site, the sweep and the sessions all keep it.
  */
 export function runNavigationDelayMs(runDir: string): number | null {
+  const slowed = runSlowedBy429(runDir);
+  if (slowed !== null) return slowed.delayMs;
   const manifest = readManifestSync(runDir);
   if (manifest === null) return null;
-  const slowed = slowMarkOf(manifest);
-  if (slowed !== null) return slowed.delayMs;
   const delay = manifest.navigationDelayMs;
   return typeof delay === "number" && Number.isFinite(delay) && delay >= 0 ? delay : null;
 }
 
 /**
- * The site answered 429: from now on the run goes slower, also after the pause is over. The pace doubles,
- * and is at least SLOW_AFTER_429_MS: a site that asks for less traffic gets fewer navigations a second,
- * instead of the same pace that made it refuse (#749). The first 429 of a run decides it; a later one does
+ * The site answered 429: from now on the run goes slower, also after the pause is over. The interval between two
+ * navigations doubles, and is at least SLOW_AFTER_429_MS: a site that asks for less traffic gets fewer navigations
+ * a second, instead of the same pace that made it refuse (#749). The first 429 of a run decides it; a later one does
  * not double it again, because a file that keeps answering 429 would then make every next page wait longer
- * than the run has. Noted with the run, so a new process and the report use it too.
- * The pace from then on, or null when there is no manifest to note it in or the run was slowed before.
+ * than the run has. Noted in the run, so a new process and the report use it too.
+ * The pace from then on, also when the run cannot take the mark (as on a full disk: this process goes slower all
+ * the same); null only when the run was slowed before, so there is nothing new to tell.
  */
 export function slowRunAfter429(runDir: string, origin: string, now: number = Date.now()): number | null {
-  const manifest = readManifestSync(runDir);
-  const path = manifestPath(runDir);
-  // A sealed run is evidence and stays as it was sealed.
-  if (manifest === null || slowMarkOf(manifest) !== null || underSeal(path)) return null;
-  const previous = typeof manifest.navigationDelayMs === "number" && Number.isFinite(manifest.navigationDelayMs) && manifest.navigationDelayMs >= 0 ? manifest.navigationDelayMs : 0;
+  if (runSlowedBy429(runDir) !== null) return null;
+  const previous = runNavigationDelayMs(runDir) ?? 0;
   const delayMs = Math.max(previous * 2, SLOW_AFTER_429_MS);
-  const temporary = `${path}.${process.pid}.tmp`;
-  try {
-    writeFileSync(temporary, maskText(path, canonicalJson({ ...manifest, slowedAfter429: { at: new Date(now).toISOString(), origin, delayMs } })));
-    renameSync(temporary, path);
-  } catch {
-    return null;
+  const path = slowedPath(runDir);
+  // A sealed run is evidence and stays as it was sealed.
+  if (underSeal(path) === null) {
+    const temporary = `${path}.${process.pid}.tmp`;
+    try {
+      writeFileSync(temporary, maskText(path, canonicalJson({ at: new Date(now).toISOString(), origin, delayMs })));
+      renameSync(temporary, path);
+    } catch {
+      try {
+        unlinkSync(temporary);
+      } catch {
+        // Nothing was written, or it is already gone.
+      }
+    }
   }
   return delayMs;
 }
@@ -113,11 +132,15 @@ const secondsNl = (ms: number): string => {
   return `${Number.isInteger(seconds) ? String(seconds) : String(seconds).replace(".", ",")} seconden`;
 };
 
+const dateNl = (at: Date): string => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
+
 /** What the report says about a run that a 429 made go slower, or null when the run kept its pace (#749). */
 export function slowedAfter429Nl(runDir: string): string | null {
   const mark = runSlowedBy429(runDir);
   if (mark === null) return null;
-  return `De site vroeg om minder verkeer: na een 429 op ${mark.at.slice(0, 10)} om ${new Date(mark.at).toTimeString().slice(0, 5)} ging het onderzoek met ${secondsNl(mark.delayMs)} tussen twee navigaties verder.`;
+  // Date and time from the same clock: the run notes the moment in UTC, the reader reads it in the time of the machine.
+  const at = new Date(mark.at);
+  return `De site vroeg om minder verkeer: na een 429 op ${dateNl(at)} om ${at.toTimeString().slice(0, 5)} ging het onderzoek met ${secondsNl(mark.delayMs)} tussen twee navigaties verder.`;
 }
 
 /** The run's delay as a partial set of limits, to lay over the defaults and under what was asked for explicitly. */

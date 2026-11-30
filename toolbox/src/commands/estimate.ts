@@ -5,6 +5,7 @@ import { CALIBRATION, durationNl, type Estimate, type EstimateBasis, estimate, e
 import type { PageWork, SweepWork } from "../lib/estimate-sweep.ts";
 import { knownCommit } from "../lib/evaluation.ts";
 import type { ManifestStep } from "../lib/manifest.ts";
+import { runNavigationDelayMs } from "../lib/pace.ts";
 import { readProgress, type StepProgress, type SweepCommand } from "../lib/progress.ts";
 import { BUDGETS } from "./instrument-tasks.ts";
 import { loadAllProcedures } from "../lib/procedures.ts";
@@ -79,13 +80,18 @@ function sweepWork(runDir: string, pages: InventoryPageRead[], sample: { slug: s
     return { loadSeconds: typeof page?.loadMs === "number" ? page.loadMs / 1000 : null, links, controls, forms: typeof forms === "number" ? forms : 0, newTemplate, arrowWalks: walk ? (walk.arrowReach ?? []).length : null, newOperable, pressable: facts?.listeners ? DOWN_EVENTS.some((event) => Object.keys(facts.listeners![event] ?? {}).length > 0) : null };
   });
   const limits = sessionLimits(runDir);
+  // The same precedence as the sweep: a delay the run was given, or a 429 that made it go slower, wins over a
+  // shorter one of a session process started before it was set (#749, review).
+  const own = runNavigationDelayMs(runDir);
+  const sessionDelay = limits?.navigationDelayMs ?? DEFAULT_DAEMON_LIMITS.navigationDelayMs;
+  const navigationDelayMs = own === null ? sessionDelay : Math.max(own, limits?.navigationDelayMs ?? own);
   return {
     pages: work,
     source: measured > 0 && measured + counted === work.length ? "collect" : counted + measured === work.length && work.length > 0 ? "inventory" : "typical",
     narrowPages,
     modelStates: states.model,
     capturedStates: states.captured,
-    navigationDelaySeconds: (limits?.navigationDelayMs ?? DEFAULT_DAEMON_LIMITS.navigationDelayMs) / 1000,
+    navigationDelaySeconds: navigationDelayMs / 1000,
     limits: { press: MAX_DOWN_TARGETS, hover: MAX_HOVER_TARGETS },
   };
 }

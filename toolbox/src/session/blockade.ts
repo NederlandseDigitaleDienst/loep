@@ -278,14 +278,30 @@ export class Blockade {
    */
   watchPace(slowable: Slowable): () => void {
     this.slowables.add(slowable);
-    this.announcePace(true);
+    const pace = this.paceNow();
+    if (pace !== null) {
+      this.announcedPace = Math.max(this.announcedPace, pace);
+      slowable.slowTo(pace);
+    }
     return () => this.slowables.delete(slowable);
   }
 
-  private announcePace(force = false): void {
-    const pace = runSlowedBy429(this.runDir)?.delayMs ?? null;
-    if (pace === null || (!force && pace <= this.announcedPace)) return;
-    this.announcedPace = Math.max(this.announcedPace, pace);
+  /** The pace the run is at: what a 429 noted, or what this process went to when the run could not note it. */
+  private paceNow(): number | null {
+    const noted = runSlowedBy429(this.runDir)?.delayMs ?? null;
+    if (noted === null) return this.announcedPace > 0 ? this.announcedPace : null;
+    return Math.max(noted, this.announcedPace);
+  }
+
+  /** Pass on the pace the run is noted to have, to every spacing that follows it, at most once. */
+  private announcePace(): void {
+    const pace = this.paceNow();
+    if (pace !== null) this.tellPace(pace);
+  }
+
+  private tellPace(pace: number): void {
+    if (pace <= this.announcedPace) return;
+    this.announcedPace = pace;
     for (const slowable of this.slowables) slowable.slowTo(pace);
   }
 
@@ -416,12 +432,14 @@ export class Blockade {
 
   /**
    * The site asked for less traffic: the rest of the run goes slower, also after the pause (#749). Only an
-   * origin of the site counts: a window of another party on a page asks nothing of the site.
+   * origin of the site counts: a window of another party on a page asks nothing of the site. The pace is told to
+   * this process even when the run cannot take the mark, as on a full disk: going slower is the point, noting it
+   * only serves the next process and the report.
    */
   private slow(origin: string, now: number): void {
     if (!this.ofSite(origin)) return;
-    if (slowRunAfter429(this.runDir, origin, now) === null) return;
-    this.announcePace(true);
+    const pace = slowRunAfter429(this.runDir, origin, now);
+    if (pace !== null) this.tellPace(pace);
   }
 
   /** A navigation to this address loaded. */
