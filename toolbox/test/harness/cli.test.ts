@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { readState, updateSite } from "../../src/harness/state.ts";
+import { alive, readState, updateSite } from "../../src/harness/state.ts";
 
 const cli = fileURLToPath(new URL("../../src/harness/cli.ts", import.meta.url));
 
@@ -73,26 +73,74 @@ function slowProcess(dir: string): number {
   return Number(readFileSync(pidFile, "utf8").trim());
 }
 
-test("stop stuurt een stopsignaal naar de loep die de site draait (#748)", () => {
+/**
+ * Een stand-in voor loep met een regie van zijn eigen: hij hoort het stopsignaal, stopt de regie,
+ * schrijft "gepauzeerd" en stopt zelf, zoals loep het doet. Een slaap die meteen op SIGTERM sterft
+ * oefent alleen de terugvaltak van `stop` en niet de levering aan loep (#748, review).
+ */
+async function fakeLoep(dir: string, state: string): Promise<{ pid: number; regie: number }> {
+  const loepFile = join(dir, "loep.pid");
+  const regieFile = join(dir, "regie.pid");
+  const script = join(dir, "fake-loep.mjs");
+  writeFileSync(script, `import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+const [state, file] = process.argv.slice(2);
+const regie = spawn("sleep", ["30"], { stdio: "ignore" });
+writeFileSync(file, String(regie.pid));
+process.on("SIGTERM", () => {
+  regie.kill("SIGTERM");
+  const state_ = JSON.parse(readFileSync(state, "utf8"));
+  state_.sites["voorbeeld.nl"] = { ...state_.sites["voorbeeld.nl"], phase: "gepauzeerd", pid: null, regiePid: null, regieSince: null };
+  writeFileSync(\`\${state}.stand-in\`, \`\${JSON.stringify(state_, null, 2)}\\n\`);
+  renameSync(\`\${state}.stand-in\`, state);
+  process.exit(0);
+});
+setInterval(() => {}, 1000);
+`);
+  // Zonder de omleiding houdt de stand-in de pijp open en wacht deze aanroep dertig seconden.
+  spawnSync("sh", ["-c", `node ${script} ${state} ${regieFile} >/dev/null 2>&1 & echo $! > ${loepFile}`]);
+  const pid = Number(readFileSync(loepFile, "utf8").trim());
+  for (let attempt = 0; attempt < 100 && !existsSync(regieFile); attempt++) await new Promise((done) => setTimeout(done, 20));
+  return { pid, regie: Number(readFileSync(regieFile, "utf8").trim()) };
+}
+
+/** Wachten tot een proces echt uit de proceslijst is: een signaal doodt het niet meteen. */
+async function gone(pid: number): Promise<boolean> {
+  for (let attempt = 0; attempt < 100 && alive(pid); attempt++) await new Promise((done) => setTimeout(done, 20));
+  return !alive(pid);
+}
+
+/** Een proces dat het stopsignaal negeert, zoals een regie die in een systeemaanroep hangt. */
+function stubbornProcess(dir: string): number {
+  const pidFile = join(dir, "stubborn.pid");
+  spawnSync("sh", ["-c", `sh -c 'trap "" TERM; sleep 30' >/dev/null 2>&1 & echo $! > ${pidFile}`]);
+  return Number(readFileSync(pidFile, "utf8").trim());
+}
+
+test("stop stuurt een stopsignaal naar de loep die de site draait, en wacht tot loep het heeft afgehandeld (#748)", async () => {
   const { home: dir, call } = home();
   const state = join(dir, ".loep", "state.json");
-  const pid = slowProcess(dir);
+  const fake = await fakeLoep(dir, state);
   try {
-    updateSite(state, "voorbeeld.nl", { phase: "loopt", pid });
+    updateSite(state, "voorbeeld.nl", { phase: "loopt", pid: fake.pid });
     const stopped = call("stop", "voorbeeld.nl");
     assert.equal(stopped.status, 0, String(stopped.stderr));
     assert.match(String(stopped.stdout), /kreeg het stopsignaal in proces \d+.*stand gepauzeerd/);
     assert.equal(readState(state).sites["voorbeeld.nl"]?.phase, "gepauzeerd", "de run blijft staan en is te hervatten");
+    assert.equal(await gone(fake.pid), true, "loep stopte zelf");
+    assert.equal(await gone(fake.regie), true, "de regie stopte mee");
   } finally {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // Al gestopt door loep.
+    for (const pid of [fake.pid, fake.regie]) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Al gestopt door loep.
+      }
     }
   }
 });
 
-test("stop bereikt ook een regie die loep niet meer ziet (#748)", () => {
+test("stop bereikt ook een regie die loep niet meer ziet (#748)", async () => {
   const { home: dir, call } = home();
   const state = join(dir, ".loep", "state.json");
   const pid = slowProcess(dir);
@@ -103,6 +151,7 @@ test("stop bereikt ook een regie die loep niet meer ziet (#748)", () => {
     assert.equal(stopped.status, 0, String(stopped.stderr));
     assert.match(String(stopped.stdout), /de regie stopte in proces \d+/);
     assert.equal(readState(state).sites["voorbeeld.nl"]?.phase, "gepauzeerd");
+    assert.equal(await gone(pid), true, "de regie is echt weg, niet alleen gemeld");
   } finally {
     try {
       process.kill(pid, "SIGKILL");
@@ -110,6 +159,35 @@ test("stop bereikt ook een regie die loep niet meer ziet (#748)", () => {
       // Al gestopt door loep.
     }
   }
+});
+
+test("een regie die niet stopt blijft in de staat, zodat geen tweede loep dezelfde run oppakt (#748, review)", async () => {
+  const { home: dir, call } = home();
+  const state = join(dir, ".loep", "state.json");
+  const pid = stubbornProcess(dir);
+  try {
+    updateSite(state, "voorbeeld.nl", { phase: "loopt", pid: 999_999, regiePid: pid, regieSince: new Date().toISOString() });
+    const stopped = call("stop", "voorbeeld.nl");
+    assert.equal(stopped.status, 0, String(stopped.stderr));
+    assert.match(String(stopped.stdout), /kreeg het stopsignaal, maar loopt nog/);
+    assert.equal(readState(state).sites["voorbeeld.nl"]?.regiePid, pid, "de regie mag pas uit de staat als ze echt weg is");
+  } finally {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Al gestopt door loep.
+    }
+  }
+});
+
+test("een slot op de staat van een proces dat weg is houdt het schrijven niet tegen (#748, review)", () => {
+  const { home: dir } = home();
+  const state = join(dir, ".loep", "state.json");
+  mkdirSync(join(dir, ".loep"), { recursive: true });
+  writeFileSync(`${state}.lock`, JSON.stringify({ pid: 999_999, host: "elders", since: new Date().toISOString(), slug: null }));
+  updateSite(state, "voorbeeld.nl", { phase: "gepauzeerd" });
+  assert.equal(readState(state).sites["voorbeeld.nl"]?.phase, "gepauzeerd");
+  assert.equal(existsSync(`${state}.lock`), false, "het slot is weer vrij");
 });
 
 test("stop op een site die niet loopt zegt wat er niet is (#748)", () => {

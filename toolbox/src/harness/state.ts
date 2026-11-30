@@ -92,13 +92,40 @@ export function siteState(state: State, slug: string): SiteState {
   return { ...emptySite(slug), ...state.sites[slug], slug };
 }
 
+/** How long a writer waits for the state, in attempts of ten milliseconds: a write is short, and one that never comes free is a defect. */
+const STATE_LOCK_TRIES = 300;
+
+/**
+ * One writer at a time for the whole file. Every site lives in it, and a writer that read it before
+ * another wrote its site would put that write back: `stop` cleans up an orphan while a run starts its
+ * next site, and the run would then be without a regie it has (#748, review). A lock of a process that
+ * is gone is taken over, as the lock of the runner is.
+ */
+function withStateLock<T>(path: string, body: () => T): T {
+  const lock = `${path}.lock`;
+  for (let attempt = 0; attempt < STATE_LOCK_TRIES; attempt += 1) {
+    const taken = acquireLock(lock, null);
+    if (taken.ok) {
+      try {
+        return body();
+      } finally {
+        releaseLock(lock);
+      }
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
+  throw new Error(`de staat ${path} is niet te schrijven: ${lock} is al ${STATE_LOCK_TRIES / 100} seconden in gebruik`);
+}
+
 /** Change what loep knows about one site and write it back. */
 export function updateSite(path: string, slug: string, patch: Partial<SiteState>): SiteState {
-  const state = readState(path);
-  const next: SiteState = { ...siteState(state, slug), ...patch, slug, updatedAt: new Date().toISOString() };
-  state.sites[slug] = next;
-  writeState(path, state);
-  return next;
+  return withStateLock(path, () => {
+    const state = readState(path);
+    const next: SiteState = { ...siteState(state, slug), ...patch, slug, updatedAt: new Date().toISOString() };
+    state.sites[slug] = next;
+    writeState(path, state);
+    return next;
+  });
 }
 
 export interface RunnerLock {
