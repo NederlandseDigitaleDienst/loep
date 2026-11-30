@@ -24,6 +24,7 @@ import { timeLimits } from "../instruments/timelimits.ts";
 import { timerNl } from "../lib/timelimits.ts";
 import { isLogout, LOGOUT_REFUSED_NL, runLoginMark } from "../lib/login.ts";
 import { drawMarks, MARK_COLOURS, type Mark } from "./marks.ts";
+import { OriginBlocked } from "./blockade.ts";
 import { paste, press } from "./inputs.ts";
 import type { Images } from "./observations.ts";
 import { media } from "./media-command.ts";
@@ -459,6 +460,9 @@ const goto: Handler = async (context, args) => {
   const { surface, env } = context;
   await env.politeness.before(args[0]!);
   const response = await gotoEnd(surface.page, args[0]!, { waitUntil: "load" });
+  // A navigation that a firewall refused is no page of the site: the response listener noted the blockade as the answer came in.
+  const refused = env.blockade?.refuses(args[0]!);
+  if (refused?.reason === "refused") throw new OriginBlocked(args[0]!, refused);
   await settlePage(surface.page);
   const facts = await pageFacts(surface);
   const result = { status: response?.status() ?? null, url: facts?.url ?? null, title: facts?.title ?? null };

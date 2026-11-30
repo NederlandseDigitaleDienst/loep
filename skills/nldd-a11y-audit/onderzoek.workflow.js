@@ -27,21 +27,26 @@ const PAUSED_NL = 'storing van het model, run gepauzeerd; start de werkstroom op
 // The site does not answer (`pending` says siteOutage, or an agent heard it from its session): the workflow pauses as well,
 // and an agent that stopped for it counts no attempt.
 const SITE_PAUSED_NL = 'storing van de site, run gepauzeerd; start de werkstroom opnieuw als de site weer antwoordt (pending zegt het)'
+// A firewall refuses the run with 401 or 403 (`pending` says siteRefusal): every agent that would start now is refused
+// anyway, so the workflow waits until the site allows again.
+const REFUSED_PAUSED_NL = 'de site weigert deze run, run gepauzeerd; start de werkstroom opnieuw als de site weer toelaat (pending zegt het)'
 // The site answered 429 and is not asked anything until its pause is over (`pending` says sitePause): every agent that
 // would start now is refused anyway, so the workflow waits too.
 const TRAFFIC_PAUSED_NL = 'de site vroeg om minder verkeer, run gepauzeerd; start de werkstroom opnieuw als de pauze over is (pending zegt het)'
 // `tasks` refuses while the sweep of the round is not complete: every judgment would lapse as soon as it writes (#765).
 const SWEEP_PAUSED_NL = 'de veegronde van deze ronde is nog niet af, run gepauzeerd; draai sweep af en start de werkstroom opnieuw'
-// Only the answer the prompt asks for counts, or the message of loep that starts with it: a report that says there was
-// "geen storing van de site" is a report, and no outage.
 // The budget for sending is about to run out: only a person can raise it, and what is sent after it is gone stays open.
 const SENDING_PAUSED_NL = 'budget voor versturen bijna op, run gepauzeerd; vraag de gebruiker of het omhoog mag, leg dat vast met writes --max-writes en start de werkstroom opnieuw, of start opnieuw met sendingAccepted: true'
+// Only the answer the prompt asks for counts, or the message of loep that starts with it: a report that says there was
+// "geen storing van de site" is a report, and no outage. A refusal is recognised by its own words, also mid-round.
 const SITE_DOWN = /^\W*storing van de site(?::|\W*$)/i
+const SITE_REFUSED = /^\W*de site weigert deze run(?::|\W*$)/i
 // The stand is an agent, and it may fill a field that `pending` left out, with "niet van toepassing" or "geen" (#710).
 // A field counts only in the words `pending` itself uses for it; a test holds these to the toolbox.
 // A quote or a capital the stand puts around those words still counts: a warning missed is worse than a pause too many.
 const FROM_PENDING = {
   siteOutage: /^\W*storing van de site: /i,
+  siteRefusal: /^\W*de site weigert deze run: /i,
   sitePause: /^\W*de site vroeg om minder verkeer: /i,
   sendingLow: /^\W*nog \d+ van \d+ verzendingen naar /i,
   voiceover: /^\W*LET OP: de virtuele Mac met VoiceOver /i,
@@ -96,6 +101,7 @@ const PENDING = {
     verifiers: { type: 'array', items: ITEM },
     finishers: { type: 'array', items: ITEM },
     siteOutage: { type: 'string', description: 'alleen als de site een storing heeft' },
+    siteRefusal: { type: 'string', description: 'alleen als de site de run weigert met een firewall of botfilter' },
     sitePause: { type: 'string', description: 'alleen als de site om minder verkeer vroeg en de pauze nog loopt' },
     sendingLow: { type: 'string', description: 'alleen als het budget voor versturen bijna op is' },
     voiceover: { type: 'string', description: 'alleen als de virtuele Mac met VoiceOver is ingericht maar niet voorleest' },
@@ -109,7 +115,7 @@ const PENDING = {
 function shell(commands, round) {
   const numbered = commands.map((command, index) => `${index + 1}. ${command}`).join('\n')
   return tryAgent(
-    `Voer in een shell precies deze commando's uit, elk één keer, na elkaar, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\n${numbered}\nHet laatste commando drukt één JSON-object af met de sleutels phase, walks, judges, verifiers en finishers, en soms siteOutage, sitePause, sendingLow, sweepIncomplete of again. Geef dat object ongewijzigd terug als je antwoord. Mislukt een commando, geef dan phase "error" terug met lege lijsten en in note de foutmelding.`,
+    `Voer in een shell precies deze commando's uit, elk één keer, na elkaar, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\n${numbered}\nHet laatste commando drukt één JSON-object af met de sleutels phase, walks, judges, verifiers en finishers, en soms siteRefusal, siteOutage, sitePause, sendingLow, sweepIncomplete of again. Geef dat object ongewijzigd terug als je antwoord. Mislukt een commando, geef dan phase "error" terug met lege lijsten en in note de foutmelding.`,
     withModel('stand', { schema: PENDING, label: `stand ${round}`, phase: 'Stand', effort: 'low' }),
   )
 }
@@ -129,7 +135,7 @@ async function recordWhatCameBack(done, phase, round) {
 }
 
 function work(task) {
-  return `Lees het bestand ${task} en voer de opdracht die daarin staat volledig en precies uit. Het bestand bevat alles wat je nodig hebt. Lees niets onder de map fixtures van de toolbox. Wijzig geen andere bestanden dan de bestanden die je opdracht noemt. Start of stop geen andere processen dan je eigen sessie. ${NEVER_OPEN} Zegt loep dat de site een storing heeft ("storing van de site"), stop dan meteen: schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: storing van de site. Meld anders na afloop in hooguit drie regels de uitkomst die je hebt opgeschreven en of de controle is geslaagd, zonder de woorden storing van de site.`
+  return `Lees het bestand ${task} en voer de opdracht die daarin staat volledig en precies uit. Het bestand bevat alles wat je nodig hebt. Lees niets onder de map fixtures van de toolbox. Wijzig geen andere bestanden dan de bestanden die je opdracht noemt. Start of stop geen andere processen dan je eigen sessie. ${NEVER_OPEN} Zegt loep dat de site een storing heeft ("storing van de site"), stop dan meteen: schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: storing van de site. Zegt loep dat de site de run weigert ("de site weigert deze run"), stop dan meteen: schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: de site weigert deze run. Meld anders na afloop in hooguit drie regels de uitkomst die je hebt opgeschreven en of de controle is geslaagd, zonder de woorden storing van de site of de site weigert deze run.`
 }
 
 // The task file of each phase follows from its id, as TASK_FILES in toolbox/src/commands/instrument-tasks.ts says; a test holds the two together.
@@ -163,16 +169,20 @@ async function pool(items, limit, start) {
   let inARow = 0
   let stopped = false
   let siteDown = 0
+  let siteRefused = 0
   const done = []
   const errors = []
   const worker = async () => {
-    while (next < items.length && !stopped && siteDown === 0) {
+    while (next < items.length && !stopped && siteDown === 0 && siteRefused === 0) {
       const item = items[next++]
       const outcome = await start(item)
       if (outcome.error) {
         errors.push(outcome.error)
         log(`agent gestopt met een fout: ${outcome.error}`)
         if (++inARow >= FAILS_IN_A_ROW) stopped = true
+      } else if (typeof outcome.result === 'string' && SITE_REFUSED.test(outcome.result)) {
+        siteRefused++
+        log(`agent gestopt door een weigering van de site: ${item.id}`)
       } else if (typeof outcome.result === 'string' && SITE_DOWN.test(outcome.result)) {
         siteDown++
         log(`agent gestopt door een storing van de site: ${item.id}`)
@@ -183,7 +193,7 @@ async function pool(items, limit, start) {
     }
   }
   await parallel(Array.from({ length: Math.min(limit, items.length) }, () => worker))
-  return { done, errors, siteDown, outage: stopped || (items.length > 0 && done.length === 0 && siteDown === 0) }
+  return { done, errors, siteDown, siteRefused, outage: stopped || (items.length > 0 && done.length === 0 && siteDown === 0 && siteRefused === 0) }
 }
 
 const skipped = []
@@ -195,6 +205,7 @@ let last = null
 let paused = null
 let trafficPaused = false
 let sweepPaused = false
+let refusedPaused = false
 let rounds = 0
 // Criteria that get a new finishing round once the site answers again after an outage, or because another finishing round passed them something: once per start of the workflow.
 let again = []
@@ -227,6 +238,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   again = []
   const state = asked.result
   const siteOutage = fromPending(state, 'siteOutage')
+  const siteRefusal = fromPending(state, 'siteRefusal')
   const sitePause = fromPending(state, 'sitePause')
   const sendingLow = fromPending(state, 'sendingLow')
   const voiceoverNow = fromPending(state, 'voiceover')
@@ -252,6 +264,12 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
     paused = `${TRAFFIC_PAUSED_NL} (stand ${round}: ${sitePause})`
     trafficPaused = true
     history.push({ round, phase: 'pauze na een 429', note: sitePause })
+    break
+  }
+  if (siteRefusal) {
+    paused = `${REFUSED_PAUSED_NL} (stand ${round}: ${siteRefusal})`
+    refusedPaused = true
+    history.push({ round, phase: 'de site weigert de run', note: siteRefusal })
     break
   }
   if (siteOutage) {
@@ -312,6 +330,13 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   history.push({ round, phase: state.phase, tasks: todo.length, skippedNow: pendingSkips.length })
   const ran = await pool(todo, AT_ONCE, (item) => tryAgent(work(kind.task(item.id)), withModel(state.phase, { label: `${state.phase} ${item.id}`, phase: kind.title })))
   attempted = ran.done.map((item) => `${state.phase}:${item.id}`)
+  if (ran.siteRefused > 0) {
+    await recordWhatCameBack(ran.done, state.phase, round)
+    paused = `${REFUSED_PAUSED_NL} (${ran.siteRefused} van ${todo.length} agents van ronde ${round} stopten door een weigering van de site)`
+    refusedPaused = true
+    history.push({ round, phase: 'de site weigert de run', note: `${ran.siteRefused} agents` })
+    break
+  }
   if (ran.siteDown > 0) {
     await recordWhatCameBack(ran.done, state.phase, round)
     paused = `${SITE_PAUSED_NL} (${ran.siteDown} van ${todo.length} agents van ronde ${round} stopten door een storing van de site)`
@@ -328,7 +353,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
 
 if (paused) {
   log(paused)
-  last = sweepPaused ? 'veegronde' : trafficPaused ? 'pauze' : 'storing'
+  last = refusedPaused ? 'geweigerd' : sweepPaused ? 'veegronde' : trafficPaused ? 'pauze' : 'storing'
 }
 // Twenty rounds without the toolbox saying it is done: the run is not finished, and that is said, not left to be guessed (#318).
 const stopped = !paused && rounds === MAX_ROUNDS && last !== 'done' && last !== 'error' ? `na ${MAX_ROUNDS} rondes nog niet klaar (laatste fase: ${last}); draai pending om te zien wat er nog open staat, en start de werkstroom opnieuw` : null

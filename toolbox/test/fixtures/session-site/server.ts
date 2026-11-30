@@ -183,6 +183,18 @@ export async function startServer(port = 0): Promise<FixtureServer> {
     }
     // A page that never answers.
     if (path === "/slow") return;
+    // A firewall that refuses a visitor with the short page a CDN serves mid-run.
+    if (path === "/denied" || path.startsWith("/denied/")) {
+      const body = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Access Denied</title></head><body><h1>Access Denied</h1><p>Reference #18.5f2c3d4e.1764518400.1a2b3c4</p></body></html>';
+      response.writeHead(403, { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(body) }).end(body);
+      return;
+    }
+    // A site that honestly forbids a page with a full page of its own: no refusal page.
+    if (path === "/forbidden" || path.startsWith("/forbidden/")) {
+      const body = `<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>Geen toegang - Testsite sessie</title></head><body><header><nav><a href="/">Start</a> <a href="/form.html">Formulier</a></nav></header><main><h1>Geen toegang</h1><p>Deze pagina is alleen voor leden.</p>${"<p>Neem contact op met de ledenadministratie voor toegang.</p>".repeat(1200)}</main></body></html>`;
+      response.writeHead(403, { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(body) }).end(body);
+      return;
+    }
     // A site that says the visitor asked too much, with ?retry=<seconds> as the time to wait.
     if (path === "/too-many") {
       const retry = new URL(request.url ?? "/", "http://fixture").searchParams.get("retry");

@@ -197,6 +197,9 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
     });
     await env.politeness.before(start.url);
     const load = await loadPage(page, start.url, embeddingPage(env.runDir, start.url));
+    // A navigation that a firewall refused is no page of the site: the response listener noted the blockade as the answer came in.
+    const refusal = env.blockade?.refuses(start.url);
+    if (refusal?.reason === "refused") throw new Refused(`${start.url} is niet opgevraagd: ${refusalNl(refusal)}`, [{ at: new Date().toISOString(), kind: "blockade", method: "GET", url: start.url.slice(0, 300), resourceType: "document", reasonNl: refusalNl(refusal) }]);
     await leftScope(env, surface);
     return { surface, load };
   } catch (error) {

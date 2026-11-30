@@ -350,6 +350,15 @@ test("an origin that refused the evaluation for the rest of the run is coverage 
   assert.equal(checked.checks.find((check) => check.name === "site-answered")?.ok, false);
 });
 
+test("a site that a firewall refused is coverage that was missing; one that allowed the run again is not", () => {
+  const entry = (back: string | undefined) => ({ origin: "https://site.nl", reason: "refused" as const, at: "2026-10-20T10:00:00.000Z", until: "2026-10-20T10:05:00.000Z", url: "https://site.nl/verboden", status: 403, ...(back ? { back } : {}) });
+  const checked = gateChecks(gateRun([gatePage("P1", "https://site.nl/")], { blockades: [entry(undefined)] }));
+  assert.deepEqual(checked.gaps.map((gap) => [gap.check, gap.url]), [["site-answered", "https://site.nl/verboden"]]);
+  assert.match(checked.gaps[0]!.missingNl, /^de site weigert deze run: https:\/\/site\.nl antwoordde op 2026-10-20 om \d\d:\d\d op 2 navigaties op rij met 403 \(een firewall of botfilter\), nadat de site daar eerder pagina's gaf\. Daarna is daar niets meer gevraagd; wat daarna nog gemeten moest worden, is niet gemeten\.$/);
+  const allowed = gateChecks(gateRun([gatePage("P1", "https://site.nl/")], { blockades: [entry("2026-10-20T10:06:00.000Z")] }));
+  assert.deepEqual(allowed.gaps, []);
+});
+
 test("the gate warns, without a gap, for each tagged pdf whose tag text was not read", () => {
   const document = (label: string, pdf: { tagged: boolean; tagTextRead: boolean } | undefined) => ({ label, item: { url: `https://site.nl/${label}.pdf` }, facts: { status: "read", ...(pdf ? { pdf } : {}) } });
   const checked = gateChecks(gateRun([gatePage("P1", "https://site.nl/")], { documents: [document("D01", { tagged: true, tagTextRead: false }), document("D02", { tagged: true, tagTextRead: true }), document("D03", { tagged: false, tagTextRead: false }), document("D04", undefined)] as unknown as RunData["documents"] }));
