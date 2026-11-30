@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { readDossierInFull } from "./fixtures/dossier-reads.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,14 +19,10 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const HOME = "https://site.test/";
 const CONTACT = "https://site.test/contact/";
 // The least of a run that task generation reads: two pages, a site model with a type for each.
-const run = {
+const run = coveredRun([coveredPage("P1", HOME), coveredPage("P2", CONTACT)], {
   dir,
-  inventory: { baseUrl: HOME },
+  inventory: { baseUrl: HOME } as unknown as RunData["inventory"],
   writes: null,
-  pages: [
-    { label: "P1", item: { url: HOME } },
-    { label: "P2", item: { url: CONTACT } },
-  ],
   siteModel: {
     version: 1,
     baseUrl: HOME,
@@ -39,7 +36,7 @@ const run = {
     frames: [],
     notesNl: [],
   },
-} as unknown as RunData;
+});
 const options = { run, only: ["1.4.3", "1.4.11"], buildDossier: () => ({ legend: { P1: {}, P2: {} }, evidence: { contrast: {} } }) };
 
 const write = (path: string, value: unknown): void => {
@@ -121,6 +118,29 @@ test("654: a walk opens a component at the width its recipe was recorded at, and
   assert.equal(walkWidthFor({ maxWidth: 767 }, undefined), 360);
   assert.equal(walkWidthFor({ maxWidth: 339 }, 360), 339, "a recording outside the limits is not followed");
   assert.equal(walkWidthFor({ minWidth: 400, maxWidth: 600 }, undefined), 400);
+});
+
+test("tasks refuses to write judgments while the sweep of the round is not complete (#765)", async () => {
+  const sweepDir = mkdtempSync(join(tmpdir(), "loep-tasks-sweep-"));
+  try {
+    const siteModel = { ...run.siteModel!, pageTypes: run.siteModel!.pageTypes.filter((type) => type.id === "start") };
+    const covered = (extra: Record<string, unknown> = {}): RunData => coveredRun([coveredPage("P1", HOME, extra)], { dir: sweepDir, inventory: { baseUrl: HOME } as unknown as RunData["inventory"], writes: null, siteModel });
+    const buildDossier = (): { legend: Record<string, unknown>; evidence: Record<string, unknown> } => ({ legend: { P1: {} }, evidence: { contrast: {} } });
+    // A complete sweep: the judgment tasks are written.
+    assert.deepEqual(await instrumentTasks(sweepDir, { run: covered(), only: ["1.4.3"], buildDossier }), { walks: 1, judges: 1, verifiers: 0, finishers: 0 });
+    const before = readFileSync(join(sweepDir, "tasks", "index.json"), "utf8");
+    // A page without the order measured wide and at 320 pixels: the sweep of this round is not complete.
+    const incomplete = covered({ order: undefined, order320: undefined });
+    const pending = await instrumentPending(sweepDir, { run: incomplete });
+    assert.match(pending.sweepIncomplete ?? "", /^de veegronde van deze ronde is nog niet af: op 1 pagina ontbreken metingen \(P1\)\. Draai sweep opnieuw en daarna tasks$/);
+    assert.deepEqual([pending.walks, pending.judges, pending.verifiers, pending.finishers], [[], [], [], []], "no agent is offered work on an unfinished sweep");
+    await assert.rejects(instrumentTasks(sweepDir, { run: incomplete, only: ["1.4.3"], buildDossier }), (error: Error) => error.message.startsWith("de veegronde van deze ronde is nog niet af: op 1 pagina ontbreken metingen (P1). Draai sweep opnieuw en daarna tasks. Een beoordeling op de metingen van nu zou vervallen zodra de veegronde iets schrijft"));
+    assert.equal(readFileSync(join(sweepDir, "tasks", "index.json"), "utf8"), before, "the refusal writes no task and leaves the earlier index as it was");
+    // The same run with the measurement there: the tasks are written again.
+    assert.deepEqual(await instrumentTasks(sweepDir, { run: covered(), only: ["1.4.3"], buildDossier }), { walks: 1, judges: 1, verifiers: 0, finishers: 0 });
+  } finally {
+    rmSync(sweepDir, { recursive: true, force: true });
+  }
 });
 
 test("10: a mail that comes in changes no task, so a verdict on that task stays valid, and the links are not in it", async () => {

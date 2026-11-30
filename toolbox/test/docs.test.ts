@@ -337,6 +337,8 @@ interface WorkflowState {
   siteOutage?: string;
   /** What pending says while the site asked for less traffic and its pause is not over. */
   sitePause?: string;
+  /** What pending says while the sweep of the round is not complete (#765). */
+  sweepIncomplete?: string;
   /** At done: criteria that can get a new finishing round now that the site answers again. */
   again?: string[];
   /** What pending says when the budget for sending is about to run out, or what a stand made up in its place. */
@@ -410,7 +412,7 @@ async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], 
         (state[phase] ?? [])
           .filter((id) => !toolbox.skips.includes(`${phase}:${id}`))
           .map((id) => ({ id, attempts: toolbox.attempts[`${phase}:${id}`] ?? 0, ...(state.stalled?.[`${phase}:${id}`] ? { stalled: state.stalled[`${phase}:${id}`] } : {}) }));
-      return { phase: state.phase, walks: open("walks"), judges: open("judges"), verifiers: open("verifiers"), finishers: open("finishers"), ...(state.siteOutage ? { siteOutage: state.siteOutage } : {}), ...(state.sitePause ? { sitePause: state.sitePause } : {}), ...(state.again ? { again: state.again } : {}), ...(state.sendingLow ? { sendingLow: state.sendingLow } : {}), ...(state.voiceover ? { voiceover: state.voiceover } : {}) };
+      return { phase: state.phase, walks: open("walks"), judges: open("judges"), verifiers: open("verifiers"), finishers: open("finishers"), ...(state.siteOutage ? { siteOutage: state.siteOutage } : {}), ...(state.sitePause ? { sitePause: state.sitePause } : {}), ...(state.sweepIncomplete ? { sweepIncomplete: state.sweepIncomplete } : {}), ...(state.again ? { again: state.again } : {}), ...(state.sendingLow ? { sendingLow: state.sendingLow } : {}), ...(state.voiceover ? { voiceover: state.voiceover } : {}) };
     }
     const task = /Lees het bestand (\S+)/.exec(prompt)![1]!;
     events.push({ task, what: "start" });
@@ -667,6 +669,18 @@ test("a pause after a 429 pauses the workflow as well: no agent starts while the
     assert.equal(flow.result.paused, null, `${JSON.stringify(filler)} pauses nothing`);
     assert.equal(flow.result.last, "done");
   }
+});
+
+test("a sweep that is not complete pauses the workflow before any agent starts", async () => {
+  const said = "de veegronde van deze ronde is nog niet af: op 1 pagina ontbreken metingen (P1). Draai sweep opnieuw en daarna tasks";
+  const paused = await runWorkflow(3, [{ phase: "walks", walks: ["start"], sweepIncomplete: said }, { phase: "done" }]);
+  assert.equal(paused.events.length, 0, "no agent starts");
+  assert.equal(paused.result.paused, `de veegronde van deze ronde is nog niet af, run gepauzeerd; draai sweep af en start de werkstroom opnieuw (stand 1: ${said})`);
+  assert.equal(paused.result.last, "veegronde");
+  assert.deepEqual(paused.result.history.map((entry) => entry.phase), ["veegronde"]);
+  assert.match(paused.stands[0]!, /en soms siteOutage, sitePause, sweepIncomplete/);
+  // The workflow reads the words pending writes: a test holds the two together.
+  assert.match(read("toolbox/src/lib/sweep-coverage.ts"), /return `de veegronde van deze ronde is nog niet af: /);
 });
 
 test("a workflow started again after a pause goes on with the attempts the run holds", async () => {

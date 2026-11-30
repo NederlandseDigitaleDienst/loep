@@ -30,6 +30,8 @@ const SITE_PAUSED_NL = 'storing van de site, run gepauzeerd; start de werkstroom
 // The site answered 429 and is not asked anything until its pause is over (`pending` says sitePause): every agent that
 // would start now is refused anyway, so the workflow waits too.
 const TRAFFIC_PAUSED_NL = 'de site vroeg om minder verkeer, run gepauzeerd; start de werkstroom opnieuw als de pauze over is (pending zegt het)'
+// `tasks` refuses while the sweep of the round is not complete: every judgment would lapse as soon as it writes (#765).
+const SWEEP_PAUSED_NL = 'de veegronde van deze ronde is nog niet af, run gepauzeerd; draai sweep af en start de werkstroom opnieuw'
 // Only the answer the prompt asks for counts, or the message of loep that starts with it: a report that says there was
 // "geen storing van de site" is a report, and no outage.
 // The budget for sending is about to run out: only a person can raise it, and what is sent after it is gone stays open.
@@ -41,6 +43,7 @@ const SITE_DOWN = /^\W*storing van de site(?::|\W*$)/i
 const FROM_PENDING = {
   siteOutage: /^\W*storing van de site: /i,
   sitePause: /^\W*de site vroeg om minder verkeer: /i,
+  sweepIncomplete: /^\W*de veegronde van deze ronde is nog niet af: /i,
   sendingLow: /^\W*nog \d+ van \d+ verzendingen naar /i,
   voiceover: /^\W*LET OP: de virtuele Mac met VoiceOver /i,
 }
@@ -91,6 +94,7 @@ const PENDING = {
     finishers: { type: 'array', items: ITEM },
     siteOutage: { type: 'string', description: 'alleen als de site een storing heeft' },
     sitePause: { type: 'string', description: 'alleen als de site om minder verkeer vroeg en de pauze nog loopt' },
+    sweepIncomplete: { type: 'string', description: 'alleen als de veegronde van deze ronde nog niet af is' },
     sendingLow: { type: 'string', description: 'alleen als het budget voor versturen bijna op is' },
     voiceover: { type: 'string', description: 'alleen als de virtuele Mac met VoiceOver is ingericht maar niet voorleest' },
     again: { type: 'array', items: { type: 'string' }, description: 'alleen bij done: criteria die een nieuwe afmaakronde kunnen krijgen, na een storing van de site of omdat een andere afmaakronde er iets aan doorgaf' },
@@ -102,7 +106,7 @@ const PENDING = {
 function shell(commands, round) {
   const numbered = commands.map((command, index) => `${index + 1}. ${command}`).join('\n')
   return tryAgent(
-    `Voer in een shell precies deze commando's uit, elk één keer, na elkaar, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\n${numbered}\nHet laatste commando drukt één JSON-object af met de sleutels phase, walks, judges, verifiers en finishers, en soms siteOutage, sitePause, sendingLow of again. Geef dat object ongewijzigd terug als je antwoord. Mislukt een commando, geef dan phase "error" terug met lege lijsten en in note de foutmelding.`,
+    `Voer in een shell precies deze commando's uit, elk één keer, na elkaar, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\n${numbered}\nHet laatste commando drukt één JSON-object af met de sleutels phase, walks, judges, verifiers en finishers, en soms siteOutage, sitePause, sweepIncomplete, sendingLow of again. Geef dat object ongewijzigd terug als je antwoord. Mislukt een commando, geef dan phase "error" terug met lege lijsten en in note de foutmelding.`,
     withModel('stand', { schema: PENDING, label: `stand ${round}`, phase: 'Stand', effort: 'low' }),
   )
 }
@@ -187,6 +191,7 @@ let attempted = []
 let last = null
 let paused = null
 let trafficPaused = false
+let sweepPaused = false
 let rounds = 0
 // Criteria that get a new finishing round once the site answers again after an outage, or because another finishing round passed them something: once per start of the workflow.
 let again = []
@@ -212,6 +217,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   const state = asked.result
   const siteOutage = fromPending(state, 'siteOutage')
   const sitePause = fromPending(state, 'sitePause')
+  const sweepIncomplete = fromPending(state, 'sweepIncomplete')
   const sendingLow = fromPending(state, 'sendingLow')
   const voiceoverNow = fromPending(state, 'voiceover')
   const againNow = Array.isArray(state.again) ? state.again.filter((id) => typeof id === 'string' && CRITERION.test(id)) : []
@@ -232,6 +238,13 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   if (siteOutage) {
     paused = `${SITE_PAUSED_NL} (stand ${round}: ${siteOutage})`
     history.push({ round, phase: 'storing van de site', note: siteOutage })
+    break
+  }
+  // The sweep writes candidates and the dossier when it goes on: no agent starts on evidence that changes under it.
+  if (sweepIncomplete) {
+    paused = `${SWEEP_PAUSED_NL} (stand ${round}: ${sweepIncomplete})`
+    sweepPaused = true
+    history.push({ round, phase: 'veegronde', note: sweepIncomplete })
     break
   }
   if (state.phase === 'done' && againNow.length > 0 && !askedAgain) {
@@ -297,7 +310,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
 
 if (paused) {
   log(paused)
-  last = trafficPaused ? 'pauze' : 'storing'
+  last = sweepPaused ? 'veegronde' : trafficPaused ? 'pauze' : 'storing'
 }
 // Twenty rounds without the toolbox saying it is done: the run is not finished, and that is said, not left to be guessed (#318).
 const stopped = !paused && rounds === MAX_ROUNDS && last !== 'done' && last !== 'error' ? `na ${MAX_ROUNDS} rondes nog niet klaar (laatste fase: ${last}); draai pending om te zien wat er nog open staat, en start de werkstroom opnieuw` : null

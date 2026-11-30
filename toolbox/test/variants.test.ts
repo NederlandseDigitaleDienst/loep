@@ -10,6 +10,7 @@ import { checkWalk, instrumentPending, instrumentTasks, skip } from "../src/comm
 import { comparisonMarkdown, compareVariants, MARGIN, pairedBootstrap, REPORT_MARGIN, SEED, variant, VARIANT_FILE, type VariantRecord } from "../src/commands/variants.ts";
 import { sweepToolchain } from "../src/lib/manifest.ts";
 import type { RunData } from "../src/lib/rundata.ts";
+import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const USAGE_FIXTURE = fileURLToPath(new URL("./fixtures/verbruik.json", import.meta.url));
@@ -37,7 +38,7 @@ const siteModel = {
   frames: [],
   notesNl: [],
 };
-const runData = (dir: string): RunData => ({ dir, inventory: { baseUrl: HOME }, writes: null, pages: [{ label: "P1", item: { url: HOME } }, { label: "P2", item: { url: CONTACT } }], siteModel }) as unknown as RunData;
+const runData = (dir: string): RunData => coveredRun([coveredPage("P1", HOME), coveredPage("P2", CONTACT)], { dir, inventory: { baseUrl: HOME } as unknown as RunData["inventory"], writes: null, siteModel: siteModel as unknown as RunData["siteModel"] });
 const taskOptions = (dir: string) => ({ run: runData(dir), only: ["1.4.3"], buildDossier: () => ({ legend: { P1: {}, P2: {} }, evidence: { contrast: {} } }) });
 
 /** A run whose sweep is done and whose agents have walked the start page: the walk is checked and the other one given up on. */
@@ -63,7 +64,7 @@ async function finishedRun(dir: string): Promise<void> {
   assert.deepEqual(await checkWalk(dir, "start"), []);
   await skip(dir, { pageType: "contact" }, "De agent leverde twee keer geen geldige lijst.");
   await instrumentTasks(dir, taskOptions(dir));
-  assert.equal((await instrumentPending(dir)).phase, "judges", "the source run is past its walks");
+  assert.equal((await instrumentPending(dir, { run: runData(dir) })).phase, "judges", "the source run is past its walks");
 
   // A judge saved a state of its own, and the run went on to an evaluation, a report, a seal and a comparison.
   write(join(dir, "recipes", "eigen-toestand.json"), { name: "eigen-toestand", savedBy: "b-143", steps: [] });
@@ -122,14 +123,14 @@ test("sweepToolchain names the code of the sweep of a copy, and nothing for a ru
 
 test("on the copy, tasks and pending start the agent phases again, with the first session names and the copy's own paths", async () => {
   assert.deepEqual(await instrumentTasks(copy, taskOptions(copy)), { walks: 2, judges: 1, verifiers: 0, finishers: 0 });
-  const pending = await instrumentPending(copy);
+  const pending = await instrumentPending(copy, { run: runData(copy) });
   assert.equal(pending.phase, "walks");
   // pending puts the largest task first, so the order says nothing here; the names do.
   assert.deepEqual(pending.walks.map((walk) => walk.session).sort(), ["r-contact", "r-start"]);
   assert.deepEqual(pending.skipped, []);
   const prompt = readFileSync(join(copy, "rondgang", "start.md"), "utf8");
   assert.ok(prompt.includes(copy) && !prompt.includes(source), "the walk is told to work in the copy");
-  assert.equal((await instrumentPending(source)).phase, "judges", "the source run is still where it was");
+  assert.equal((await instrumentPending(source, { run: runData(source) })).phase, "judges", "the source run is still where it was");
 });
 
 test("a copy of a copy names the variant it came from; a copy is refused where it cannot be made", async () => {

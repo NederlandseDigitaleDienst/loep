@@ -12,6 +12,7 @@ import { deriveReport, renderMarkdown } from "../src/lib/report-markdown.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import type { Verdict } from "../src/lib/verdict.ts";
 import { criterionById } from "../src/lib/wcag.ts";
+import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 
 // A part of the site that did not load during the evaluation, and a new finishing round once it loads again.
@@ -23,13 +24,12 @@ const CRITERIA = { unreachable: "2.4.3", person: "1.4.5", passed: "1.4.11" };
 
 const dir = mkdtempSync(join(tmpdir(), "loep-again-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
-const run = {
+const run = coveredRun([coveredPage("P1", HOME), coveredPage("P2", CONTACT)], {
   dir,
-  inventory: { baseUrl: HOME },
+  inventory: { baseUrl: HOME } as unknown as RunData["inventory"],
   writes: null,
-  pages: [{ label: "P1", item: { url: HOME } }, { label: "P2", item: { url: CONTACT } }],
   siteModel: { version: 1, baseUrl: HOME, pageTypes: [{ id: "start", descriptionNl: "De startpagina.", representative: HOME, pages: [HOME] }], blockers: [], components: [], processes: [], frames: [], notesNl: [] },
-} as unknown as RunData;
+});
 const options = { run, only: Object.values(CRITERIA), buildDossier: () => ({ legend: { P1: {}, P2: {} }, evidence: { contrast: {} } }) };
 const write = (path: string, value: unknown): void => {
   mkdirSync(join(dir, path, ".."), { recursive: true });

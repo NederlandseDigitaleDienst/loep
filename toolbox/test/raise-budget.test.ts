@@ -7,6 +7,7 @@ import { checkInstrumentVerdict, instrumentPending, instrumentTasks, loadInstrum
 import type { RunData } from "../src/lib/rundata.ts";
 import type { Verdict } from "../src/lib/verdict.ts";
 import { raiseWrites, recordWrites, writesAfterRaises, writesAllowedNl, writesForRun, WRITES_LOG, type WritePermission } from "../src/lib/writes.ts";
+import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { readDossierInFull } from "./fixtures/dossier-reads.ts";
 
 // A person raises the budget for sending after the run is done: that opens no round but the one asked for (#400).
@@ -27,13 +28,12 @@ async function newRun() {
   const dir = mkdtempSync(join(tmpdir(), "loep-raise-"));
   dirs.push(dir);
   await recordWrites(dir, permission);
-  const run = {
+  const run = coveredRun([coveredPage("P1", HOME)], {
     dir,
-    inventory: { baseUrl: HOME },
+    inventory: { baseUrl: HOME } as unknown as RunData["inventory"],
     writes: writesForRun(dir),
-    pages: [{ label: "P1", item: { url: HOME } }],
     siteModel: { version: 1, baseUrl: HOME, pageTypes: [{ id: "start", descriptionNl: "De startpagina.", representative: HOME, pages: [HOME] }], blockers: [], components: [], processes: [], frames: [], notesNl: [] },
-  } as unknown as RunData;
+  });
   const dossier = { value: { legend: { P1: {} }, evidence: { contrast: {} } } };
   const options = { run, only: Object.values(CRITERIA), buildDossier: () => dossier.value };
   const write = (path: string, value: unknown): void => {

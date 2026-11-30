@@ -16,6 +16,7 @@ import { deriveReport, renderMarkdown } from "../src/lib/report-markdown.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import { FINISH_FACTOR, openPoint, type Verdict } from "../src/lib/verdict.ts";
 import { criterionById } from "../src/lib/wcag.ts";
+import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { noTerminal, saysYes } from "./fixtures/terminal.ts";
 
@@ -35,13 +36,12 @@ const CHOICE = "keuze nodig: of de afbeelding in de kop een logo is, bepaalt de 
 function makeRun(only: string[]) {
   const dir = mkdtempSync(join(tmpdir(), "loep-finish-"));
   dirs.push(dir);
-  const run = {
+  const run = coveredRun([coveredPage("P1", HOME), coveredPage("P2", CONTACT)], {
     dir,
-    inventory: { baseUrl: HOME },
+    inventory: { baseUrl: HOME } as unknown as RunData["inventory"],
     writes: null,
-    pages: [{ label: "P1", item: { url: HOME } }, { label: "P2", item: { url: CONTACT } }],
     siteModel: { version: 1, baseUrl: HOME, pageTypes: [{ id: "start", descriptionNl: "De startpagina.", representative: HOME, pages: [HOME] }], blockers: [], components: [], processes: [], frames: [], notesNl: [] },
-  } as unknown as RunData;
+  });
   const options = { run, only, buildDossier: () => ({ legend: { P1: {}, P2: {} }, evidence: { contrast: {} } }) };
   const write = (path: string, value: unknown): void => {
     mkdirSync(join(dir, path, ".."), { recursive: true });

@@ -61,6 +61,7 @@ import { sweepCandidates } from "../lib/statusmessages.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
 import { siteHosts, siteLabel } from "../lib/origins.ts";
+import { sweepIncompleteNl } from "../lib/sweep-coverage.ts";
 
 /*
  * The flow of a run with a site model: an agent walks every page type and leaves candidates,
@@ -860,7 +861,7 @@ export async function instrumentTasks(runDir: string, options: TaskOptions = {})
   // The tasks are written into the run, and their agents measure there: on a sealed run that breaks the seal.
   refuseUnderSeal(join(runDir, "tasks"));
   const previous = isInstrumentRun(runDir) ? await loadInstrumentIndex(runDir) : null;
-  const finished = Boolean(previous?.finishDecided) && FINISHED_PHASES.includes((await instrumentPending(runDir)).phase);
+  const finished = Boolean(previous?.finishDecided) && FINISHED_PHASES.includes((await instrumentPending(runDir, options.run ? { run: options.run } : {})).phase);
   if (!finished && (options.again ?? []).length === 0) return writeTasks(runDir, options, previous, false);
   const kept = keepTaskFiles(runDir);
   try {
@@ -877,6 +878,10 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
   const startedAt = stepStart();
   const run = options.run ?? (await loadRun(runDir));
   if (!run.siteModel) throw new Error("this run has no site model; the flow with instruments needs one");
+  // A sweep that still runs changes the candidates and the dossier when it writes: every verdict on the
+  // evidence before it would stop counting. The gate refuses the same coverage; so does `tasks` (#765).
+  const sweepNotDone = sweepIncompleteNl(run);
+  if (sweepNotDone) throw new Error(`${sweepNotDone}. Een beoordeling op de metingen van nu zou vervallen zodra de veegronde iets schrijft`);
   const { procedures, missing, invalid } = loadAllProcedures();
   if (invalid.length > 0) throw new Error(`invalid procedures:\n${invalid.join("\n")}`);
   // A new finishing round is asked for by name: every criterion is checked before anything is written.
@@ -1172,7 +1177,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
   const index: InstrumentIndex = { flow: INSTRUMENT_FLOW, templates: Object.fromEntries(Object.entries(templates).map(([name, text]) => [name, sha256(text)])), withoutProcedure: missing, only, walks, tasks, finishDecided, ...(Object.keys(attempts).length > 0 ? { attempts } : {}), ...(Object.keys(attemptsFrom).length > 0 ? { attemptsFrom } : {}) };
   await writeJson(join(runDir, INDEX), index);
   if (keepFinished) {
-    const now = await instrumentPending(runDir);
+    const now = await instrumentPending(runDir, { run });
     if (!FINISHED_PHASES.includes(now.phase)) throw new Error(reopensNl(previous!, now, tasks));
   }
   await writeManifest(runDir, { command: "tasks", startedAt, flow: INSTRUMENT_FLOW, walks: walks.length, criteria: tasks.length, verifiers, finishers, withoutProcedure: missing.length });
@@ -1202,6 +1207,8 @@ export interface InstrumentPending {
   sitePause?: string;
   /** The budget for sending is about to run out, or on this machine without a share kept: has run out. Whoever leads asks the person whether it may be raised (`writes`). */
   sendingLow?: string;
+  /** The sweep of this round is not complete: no agent may start, because what it writes changes the candidates and the dossier (#765). */
+  sweepIncomplete?: string;
   /** Once the run is done and the site answers again after an outage or a pause it asked for: the criteria whose counting verdict rests on a measurement from before that, open with a point "niet bereikbaar". `tasks --again` gives each a new finishing round. Absent when there is none. */
   again?: string[];
   noteNl: string;
@@ -1212,10 +1219,10 @@ export interface InstrumentPending {
  * paths, so the agent that reads it out has nothing long to copy. The workflow derives each path from
  * its id, as `TASK_FILES` does.
  */
-export function briefPending(pending: InstrumentPending): { phase: InstrumentPending["phase"]; siteOutage?: string; sitePause?: string; sendingLow?: string; again?: string[] } & Record<Phase, { id: string; attempts: number; stalled?: number }[]> {
+export function briefPending(pending: InstrumentPending): { phase: InstrumentPending["phase"]; siteOutage?: string; sitePause?: string; sendingLow?: string; sweepIncomplete?: string; again?: string[] } & Record<Phase, { id: string; attempts: number; stalled?: number }[]> {
   const brief = (list: { pageType?: string; criterion?: string; attempts: number; stalled?: number }[]): { id: string; attempts: number; stalled?: number }[] =>
     list.map((entry) => ({ id: entry.pageType ?? entry.criterion!, attempts: entry.attempts, ...(entry.stalled ? { stalled: entry.stalled } : {}) }));
-  return { phase: pending.phase, walks: brief(pending.walks), judges: brief(pending.judges), verifiers: brief(pending.verifiers), finishers: brief(pending.finishers), ...(pending.siteOutage ? { siteOutage: pending.siteOutage } : {}), ...(pending.sitePause ? { sitePause: pending.sitePause } : {}), ...(pending.again ? { again: pending.again } : {}), ...(pending.sendingLow ? { sendingLow: pending.sendingLow } : {}) };
+  return { phase: pending.phase, walks: brief(pending.walks), judges: brief(pending.judges), verifiers: brief(pending.verifiers), finishers: brief(pending.finishers), ...(pending.siteOutage ? { siteOutage: pending.siteOutage } : {}), ...(pending.sitePause ? { sitePause: pending.sitePause } : {}), ...(pending.again ? { again: pending.again } : {}), ...(pending.sendingLow ? { sendingLow: pending.sendingLow } : {}), ...(pending.sweepIncomplete ? { sweepIncomplete: pending.sweepIncomplete } : {}) };
 }
 
 /**
@@ -1292,9 +1299,29 @@ export function longestFirst<T>(items: T[], weight: (item: T) => number): T[] {
 }
 
 /** What is still to do, per phase. A verdict whose stamp no longer matches dossier, procedure, prompt, candidates or cited observations counts as not there. */
-export async function instrumentPending(runDir: string): Promise<InstrumentPending> {
+export async function instrumentPending(runDir: string, options: { run?: RunData } = {}): Promise<InstrumentPending> {
   const index = await loadInstrumentIndex(runDir);
   const observations = loadObservations(runDir);
+  // A sweep that is not complete writes candidates and the dossier when it goes on: no agent may start before it is (#765).
+  // A run built by hand has no `pages` folder and no sweep to wait for.
+  const run = options.run ?? (existsSync(join(runDir, "pages")) ? await loadRun(runDir) : null);
+  const sweepNl = run ? sweepIncompleteNl(run) : null;
+  const siteOutage = await siteOutageNl(runDir);
+  const sitePause = siteOutage ? null : sitePauseNl(runDir);
+  if (sweepNl) {
+    return {
+      flow: INSTRUMENT_FLOW,
+      phase: "walks",
+      walks: [],
+      judges: [],
+      verifiers: [],
+      finishers: [],
+      skipped: [],
+      ...(siteOutage ? { siteOutage } : sitePause ? { sitePause } : {}),
+      sweepIncomplete: sweepNl,
+      noteNl: `${sweepNl}. Start de werkstroom opnieuw als de veegronde klaar is`,
+    };
+  }
   const absolute = (path: string): string => join(resolve(runDir), path);
   const attempts = (phase: Phase, id: string): number => index.attempts?.[`${phase}:${id}`] ?? 0;
   // How often an agent came back, what became of a session that has no time left, and the sessions that did work without a result.
@@ -1376,8 +1403,6 @@ export async function instrumentPending(runDir: string): Promise<InstrumentPendi
   const bySize = <T extends { criterion: string }>(list: T[], round: string): T[] => longestFirst(list, (entry) => sizeOf(candidatesOf.get(`${round} ${entry.criterion}`) ?? ""));
   // Also at done: a pause or an outage that still runs is no moment to ask for the finishing round `again` offers
   // (#749, review). What holds the round back is exactly what `pending` reports, or a run would end in silence.
-  const siteOutage = await siteOutageNl(runDir);
-  const sitePause = siteOutage ? null : sitePauseNl(runDir);
   const afterOutage = phase === "done" ? await againAfterOutage(runDir, index, observations, siteOutage !== null || sitePause !== null) : [];
   const handedOver = phase === "done" ? (await againForHandover(runDir, index, observations)).filter((id) => !afterOutage.includes(id)) : [];
   const again = [...afterOutage, ...handedOver];

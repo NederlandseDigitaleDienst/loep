@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import { briefPending, checkInstrumentVerdict, instrumentPending, instrumentTasks, loadInstrumentIndex, longestFirst, recordAttempts, skip, unskip } from "../src/commands/instrument-tasks.ts";
 import { BLOCKADES_FILE } from "../src/session/blockade.ts";
 import type { RunData } from "../src/lib/rundata.ts";
+import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import type { Verdict } from "../src/lib/verdict.ts";
 
 test("longestFirst puts the heaviest first and keeps the given order for equal weights", () => {
@@ -18,13 +19,12 @@ test("pending lists the judges by the size of their candidates file, a missing f
   const dir = mkdtempSync(join(tmpdir(), "loep-order-"));
   after(() => rmSync(dir, { recursive: true, force: true }));
   const home = "https://www.example.nl/";
-  const run = {
+  const run = coveredRun([coveredPage("P1", home)], {
     dir,
-    inventory: { baseUrl: home },
+    inventory: { baseUrl: home } as unknown as RunData["inventory"],
     writes: null,
-    pages: [{ label: "P1", item: { url: home } }],
     siteModel: { version: 1, baseUrl: home, pageTypes: [{ id: "start", descriptionNl: "De startpagina.", representative: home, pages: [home] }], blockers: [], components: [], processes: [], frames: [], notesNl: [] },
-  } as unknown as RunData;
+  });
   const options = { run, only: ["1.4.11", "2.4.3", "1.4.5", "3.3.1"], buildDossier: () => ({ legend: { P1: {} }, evidence: { contrast: {} } }) };
   await instrumentTasks(dir, options);
   await skip(dir, { pageType: "start" }, "Voor deze test is geen rondgang nodig.");
@@ -81,13 +81,12 @@ test("pending lists the verifiers and the finishers by the size of their candida
   after(() => rmSync(dir, { recursive: true, force: true }));
   const home = "https://www.example.nl/";
   const point = "niet bereikbaar: het chatvenster op P1 (https://chat.example.nl/widget) laadde niet, ook los geopend, tussen 14:05 en 14:40; de andere pagina's laadden wel.";
-  const run = {
+  const run = coveredRun([coveredPage("P1", home)], {
     dir,
-    inventory: { baseUrl: home },
+    inventory: { baseUrl: home } as unknown as RunData["inventory"],
     writes: null,
-    pages: [{ label: "P1", item: { url: home } }],
     siteModel: { version: 1, baseUrl: home, pageTypes: [{ id: "start", descriptionNl: "De startpagina.", representative: home, pages: [home] }], blockers: [], components: [], processes: [], frames: [], notesNl: [] },
-  } as unknown as RunData;
+  });
   const ids = ["1.4.5", "1.4.11", "2.4.3"];
   const options = { run, only: ids, buildDossier: () => ({ legend: { P1: {} }, evidence: { contrast: {} } }) };
   const write = (path: string, value: unknown): void => {
@@ -152,13 +151,12 @@ test("after a pause of the workflow a task whose session has no time left gets a
   const dir = mkdtempSync(join(tmpdir(), "loep-pause-"));
   after(() => rmSync(dir, { recursive: true, force: true }));
   const home = "https://www.example.nl/";
-  const run = {
+  const run = coveredRun([coveredPage("P1", home)], {
     dir,
-    inventory: { baseUrl: home },
+    inventory: { baseUrl: home } as unknown as RunData["inventory"],
     writes: null,
-    pages: [{ label: "P1", item: { url: home } }],
     siteModel: { version: 1, baseUrl: home, pageTypes: [{ id: "start", descriptionNl: "De startpagina.", representative: home, pages: [home] }], blockers: [], components: [], processes: [], frames: [], notesNl: [] },
-  } as unknown as RunData;
+  });
   const options = { run, only: ["1.4.11", "2.4.3", "1.4.5"], buildDossier: () => ({ legend: { P1: {} }, evidence: { contrast: {} } }) };
   /** A session as the session process leaves it: its file, with the limit its extensions raised, and the one observation it made. */
   const started = (session: string, minutesAgo: number, maxMinutes: number, extensions: unknown[] = []): void => {
@@ -206,13 +204,12 @@ test("a task whose sessions did work and stopped without a result is given up on
   const dir = mkdtempSync(join(tmpdir(), "loep-stalled-"));
   after(() => rmSync(dir, { recursive: true, force: true }));
   const home = "https://www.example.nl/";
-  const run = {
+  const run = coveredRun([coveredPage("P1", home)], {
     dir,
-    inventory: { baseUrl: home },
+    inventory: { baseUrl: home } as unknown as RunData["inventory"],
     writes: null,
-    pages: [{ label: "P1", item: { url: home } }],
     siteModel: { version: 1, baseUrl: home, pageTypes: [{ id: "start", descriptionNl: "De startpagina.", representative: home, pages: [home] }], blockers: [], components: [], processes: [], frames: [], notesNl: [] },
-  } as unknown as RunData;
+  });
   const options = { run, only: ["1.4.11"], buildDossier: () => ({ legend: { P1: {} }, evidence: { contrast: {} } }) };
   /** A session as the session process leaves it: its file, with the commands it measured, and the last observation. */
   const started = (session: string, commands: number = 9): void => {
@@ -258,13 +255,12 @@ test("a session that stopped at a blockade of the site counts no attempt, and ne
   const dir = mkdtempSync(join(tmpdir(), "loep-blocked-"));
   after(() => rmSync(dir, { recursive: true, force: true }));
   const home = "https://www.example.nl/";
-  const run = {
+  const run = coveredRun([coveredPage("P1", home)], {
     dir,
-    inventory: { baseUrl: home },
+    inventory: { baseUrl: home } as unknown as RunData["inventory"],
     writes: null,
-    pages: [{ label: "P1", item: { url: home } }],
     siteModel: { version: 1, baseUrl: home, pageTypes: [{ id: "start", descriptionNl: "De startpagina.", representative: home, pages: [home] }], blockers: [], components: [], processes: [], frames: [], notesNl: [] },
-  } as unknown as RunData;
+  });
   const options = { run, only: ["1.4.11"], buildDossier: () => ({ legend: { P1: {} }, evidence: { contrast: {} } }) };
   /** A session file, unless `commands` is null: a session that left only records behind. */
   const session = (name: string, commands: number | null): void => {
