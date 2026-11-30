@@ -290,17 +290,17 @@ export function redirectLeftScope(message: string): boolean {
   return message.includes("ERR_BLOCKED_BY_CLIENT") && /\(geweigerd: .*\(doorverwijzing vanaf /.test(message);
 }
 
-/**
- * What stops a check when the run is not asking the site now: a pause after a 429 or after failed navigations,
- * or an origin given up for the rest of the run. Null when the site may be asked. A refusal at such a moment says
- * nothing about the site model, so check-site stops instead of writing it down as a problem of the model.
- */
 /** A message of the blockade ends without a period; a sentence that follows it starts on its own. */
 function sentence(text: string): string {
   const trimmed = text.trim();
   return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
+/**
+ * What stops a check when the run is not asking the site now: a pause after a 429 or after failed navigations,
+ * or an origin given up for the rest of the run. Null when the site may be asked. A refusal at such a moment says
+ * nothing about the site model, so check-site stops instead of writing it down as a problem of the model.
+ */
 function blockadeStopNl(runDir: string): string | null {
   const pause = sitePauseNl(runDir);
   if (pause !== null) return pause;
