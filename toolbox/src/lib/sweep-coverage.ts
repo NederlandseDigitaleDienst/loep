@@ -35,7 +35,14 @@ const MEASUREMENT_FAILED = /geen antwoord binnen \d+ seconden|crash|Timeout \d+ 
 const MODEL_FAILED = /^\s*(?:stap \d+ \(|de verkenner kon\b)/i;
 
 /** "sweep" when a new sweep can close a gap with this reason. */
+/** A state that was not reached because the run is not asking that origin now: a pause after a 429 or failed navigations, or the rest of the run. */
+const REFUSED_BY_BLOCKADE = /is niet opgevraagd/;
+/** The origin was given up for the rest of the run: the run-level site-answered gap covers what it cost, not each state. */
+export const REFUSED_FOR_RUN = /de rest van de run niets meer/;
+
 export function fixedByReason(reasonNl: string | null | undefined): "sweep" | "explorer" {
+  // A pause is the site asking for quiet, not the model: a later sweep can measure the state.
+  if (reasonNl && REFUSED_BY_BLOCKADE.test(reasonNl)) return "sweep";
   return reasonNl && !MODEL_FAILED.test(reasonNl) && MEASUREMENT_FAILED.test(reasonNl) ? "sweep" : "explorer";
 }
 

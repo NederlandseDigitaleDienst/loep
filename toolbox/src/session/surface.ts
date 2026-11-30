@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext, ElementHandle, Frame, Page, Response } from "playwright";
 import { frameAsPage, frameRecord } from "../browser/frame.ts";
-import { INPAGE_PATH, loadPage, newContext, settlePage, type LoadResult } from "../browser/session.ts";
+import { INPAGE_PATH, loadPage, newContext, PAUSE_IN_PAGE_SECONDS, settlePage, type LoadResult } from "../browser/session.ts";
 import { LOGOUT_REFUSED_NL, logsOut } from "../lib/login.ts";
 import { setRunReads, type ReadRequest } from "../lib/reads.ts";
 import { approvedReads } from "../lib/sitemodel.ts";
@@ -31,9 +31,10 @@ export interface Env {
   /** The origins of the site that blocked the run and are asked nothing more; left out, none are watched. */
   blockade?: Blockade;
   /**
-   * Wait out a short pause after a 429 before refusing a request of a page that is already open, as the
-   * sweep does for its pages. Without it such a request is refused at once, which is what a session
-   * wants: its agent is told to come back after the pause. The replay environment sets it.
+   * Wait out a short pause after a 429, for the page this surface opens and for what that page asks
+   * afterwards, as the sweep does for its pages. Without it a page that opens during a pause is refused
+   * at once, which is what a session wants: its agent then hears when it opens a page that it should
+   * come back after the pause. The replay environment sets it.
    */
   waitOutPause?: boolean;
 }
@@ -145,7 +146,9 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
     const refusal: Blocked = { at: new Date().toISOString(), kind: "scope", method: "GET", url: start.url.slice(0, 300), resourceType: "document" };
     throw new Refused(web ? `${start.url} ligt buiten de scope van deze run (${env.scope.hosts.join(", ")}); er is niets opgevraagd` : `${start.url.slice(0, 120)} is geen adres met http:// of https://; een sessie opent alleen pagina's van de site. Er is niets opgevraagd`, [refusal]);
   }
-  const blockedBy = env.blockade?.refuses(start.url);
+  // A page that opens during a pause waits it out where the caller does so for a page that is already open. A pause
+  // that is longer than a navigation may spend on it, or for the rest of the run, still refuses and says why.
+  const blockedBy = env.blockade ? (env.waitOutPause ? await env.blockade.pause(start.url, PAUSE_IN_PAGE_SECONDS, PAUSE_IN_PAGE_SECONDS * 1000) : env.blockade.refuses(start.url)) : null;
   if (blockedBy) throw new Refused(`${start.url} is niet opgevraagd: ${refusalNl(blockedBy)}`, [{ at: new Date().toISOString(), kind: "blockade", method: "GET", url: start.url.slice(0, 300), resourceType: "document", reasonNl: refusalNl(blockedBy) }]);
   // In a run with a login an address that logs out is not opened: say so in words, before a browser is asked.
   if (logsOut(start.url)) throw new Refused(`${start.url}: ${LOGOUT_REFUSED_NL}`, [{ at: new Date().toISOString(), kind: "logout", method: "GET", url: start.url.slice(0, 300), resourceType: "document" }]);
@@ -198,7 +201,12 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
     return { surface, load };
   } catch (error) {
     // A page that gives no answer in time did not load; a connection that failed was told to the blockade by the guard.
-    if ((error as Error).name === "TimeoutError") env.blockade?.failed(start.url);
+    // A replay that waited out a pause spent part of the navigation's time waiting, so a time-out while the pause still
+    // runs says nothing about the site. A page that is no longer refused and still times out did not load.
+    if ((error as Error).name === "TimeoutError") {
+      const stillRefused = env.waitOutPause ? env.blockade?.refuses(start.url) : null;
+      if (!stillRefused) env.blockade?.failed(start.url);
+    }
     await context.close().catch(() => undefined);
     const refused = guard.blocked.at(-1);
     const message = (error as Error).message.split("\n")[0]!;

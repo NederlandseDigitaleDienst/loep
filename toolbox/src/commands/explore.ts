@@ -15,6 +15,7 @@ import { acceptedGapFor, approvedReads, frameAddress, literalSearchTermNl, NOT_O
 import { cliCall } from "../lib/commands.ts";
 import { LOOK_COMMANDS } from "../lib/verdict.ts";
 import { readObservation } from "../session/observations.ts";
+import { endOf, isLasting, readBlockades, refusalNl, refusedRunNl, sitePauseNl } from "../session/blockade.ts";
 import { holds, loadRecipes, MAX_RECIPE_STEPS, replayEnv, replayFromClean, replaySteps } from "../session/recipe.ts";
 import { openSurface, type Env } from "../session/surface.ts";
 import { pageLooksOperable, pageOperables } from "../instruments/operables.ts";
@@ -290,15 +291,35 @@ export function redirectLeftScope(message: string): boolean {
 }
 
 /**
- * Count the forms and loose controls on the representative page of every page type, with
- * the blockers closed, in the default window and in a narrow one.
+ * What stops a check when the run is not asking the site now: a pause after a 429 or after failed navigations,
+ * or an origin given up for the rest of the run. Null when the site may be asked. A refusal at such a moment says
+ * nothing about the site model, so check-site stops instead of writing it down as a problem of the model.
  */
-export async function countOperables(env: Env, model: SiteModel, recipes: Record<string, Recipe>): Promise<{ counted: CountedPage[]; problems: string[]; widths: ({ pageType: string } & WidthsForExplorer)[]; leftScope: string[] }> {
+function blockadeStopNl(runDir: string): string | null {
+  const pause = sitePauseNl(runDir);
+  if (pause !== null) return pause;
+  const entries = readBlockades(runDir);
+  const lasting = entries.filter(isLasting);
+  if (lasting.length > 0) return lasting.map(refusedRunNl).join(" ");
+  const running = entries.find((entry) => {
+    const end = endOf(entry);
+    return end !== null && end > Date.now();
+  });
+  return running ? refusalNl(running) : null;
+}
+
+/**
+ * Count the forms and loose controls on the representative page of every page type, with
+ * the blockers closed, in the default window and in a narrow one. `stop` is asked before each page:
+ * a caller that must not go on while the site is not asked throws from it.
+ */
+export async function countOperables(env: Env, model: SiteModel, recipes: Record<string, Recipe>, stop?: () => void): Promise<{ counted: CountedPage[]; problems: string[]; widths: ({ pageType: string } & WidthsForExplorer)[]; leftScope: string[] }> {
   const counted: CountedPage[] = [];
   const problems: string[] = [];
   const leftScope: string[] = [];
   const widths: ({ pageType: string } & WidthsForExplorer)[] = [];
   for (const type of model.pageTypes) {
+    stop?.();
     let surface: Awaited<ReturnType<typeof openSurface>>["surface"] | null = null;
     try {
       ({ surface } = await openSurface(env, { url: type.representative, ...WIDE, scheme: "light" }));
@@ -424,6 +445,9 @@ export async function checkSite(runDir: string, options: { navigationDelayMs?: n
   if (!existsSync(path)) throw new Error(`er is geen ${SITE_MODEL_FILE} in ${runDir}`);
   const inventory = await readJson<Inventory>(join(runDir, "inventory.json"));
   const recipes = await loadRecipes(runDir);
+  // A site that is not being asked now says nothing about the model: stop before the model is judged or a check is written.
+  const refusedAtStart = blockadeStopNl(runDir);
+  if (refusedAtStart !== null) throw new Error(`${refusedAtStart} De controle van het sitemodel is niet begonnen; het model is niet afgekeurd.`);
   const context = await modelContext(runDir, inventory);
   let parsed: unknown;
   try {
@@ -437,6 +461,13 @@ export async function checkSite(runDir: string, options: { navigationDelayMs?: n
   const replays: SiteCheck["replays"] = [];
   const hintsNl: string[] = [];
   let operables: SiteCheck["operables"];
+  /** A blockade noted since `since` stops the check: such a refusal is no problem of the model, and nothing is written as rejected. */
+  const stopAfter = (since: number): void => {
+    const noted = readBlockades(runDir).some((entry) => Date.parse(entry.at) >= since);
+    if (!noted) return;
+    const stop = blockadeStopNl(runDir) ?? "de site antwoordde met 429 (te veel verzoeken) tijdens de controle";
+    throw new Error(`${stop} De controle van het sitemodel is hier gestopt; het model is niet afgekeurd.`);
+  };
 
   if (problems.length === 0) {
     const model = (await readSiteModel(runDir)) as SiteModel;
@@ -454,6 +485,7 @@ export async function checkSite(runDir: string, options: { navigationDelayMs?: n
       const term = searchTermForRun(runDir);
       say(`${entries.length} ${entries.length === 1 ? "recept" : "recepten"} afspelen`);
       for (const [index, entry] of entries.entries()) {
+        const entryStart = Date.now();
         const recipe = recipes[entry.recipe]!;
         let reasonNl: string | null = null;
         let before = "";
@@ -488,6 +520,7 @@ export async function checkSite(runDir: string, options: { navigationDelayMs?: n
           if (literal) reasonNl = `${reasonNl}. ${literal}`;
         }
         const onPageTypes = entry.kind === "component" && reasonNl === null && recipe.start ? await componentOnPageTypes(env, model, entry.id, { ...recipe, start: recipe.start }, entry.postcondition) : undefined;
+        stopAfter(entryStart);
         say(`${index + 1}/${entries.length} ${reasonNl === null ? "ok  " : "FOUT"} ${entry.kind} ${entry.id} (recept ${entry.recipe})`);
         replays.push({ kind: entry.kind, id: entry.id, recipe: entry.recipe, ok: reasonNl === null, reasonNl, before, after, ...(onPageTypes ? { onPageTypes } : {}), ...(sendsTo ? { sendsTo } : {}) });
         if (reasonNl !== null) problems.push(`${entry.kind} "${entry.id}" (recept ${entry.recipe}): ${reasonNl}`);
@@ -498,13 +531,17 @@ export async function checkSite(runDir: string, options: { navigationDelayMs?: n
       }
       // Another search term has to stand in the text of the page the explorer named.
       if (model.searchTerm) {
+        const searchStart = Date.now();
         const problem = await searchTermProblem(env, model.searchTerm);
+        stopAfter(searchStart);
         if (problem !== null) problems.push(problem);
       }
       // What there is to operate on each page type, next to what the model says. Only with the blockers closing: otherwise their buttons are counted as parts of the page.
       if (replays.every((replay) => replay.kind !== "blocker" || replay.ok)) {
         say("tellen wat er te bedienen is op elk paginatype");
-        const { counted, problems: notCounted, widths, leftScope } = await countOperables(env, model, recipes);
+        const countStart = Date.now();
+        const { counted, problems: notCounted, widths, leftScope } = await countOperables(env, model, recipes, () => stopAfter(countStart));
+        stopAfter(countStart);
         const compared = uncoveredOperables(model, recipes, counted);
         hintsNl.push(...widthHints(model, recipes, widths));
         hintsNl.push(...leftScope);

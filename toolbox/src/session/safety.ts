@@ -398,8 +398,9 @@ const opensPage = (request: Request): boolean => {
  * gets it (see `isChallenge`); what would otherwise have been refused is recorded. An origin of
  * the site that blocked the run (see `Blockade`) is asked nothing at all; what the site answers
  * and which navigations fail is told to the blockade. With `waitOutPause` a short pause after a
- * 429 is waited out first, as the sweep does for its pages; without it a request is refused at
- * once, which is what a session wants. Registered after the context's own routes, so it decides first.
+ * 429 is waited out first, as the sweep does for its pages; without it a request is refused at once,
+ * so a session lets its agent know when it opens a page that it should come back after the pause.
+ * Registered after the context's own routes, so it decides first.
  */
 export async function guardContext(context: BrowserContext, scope: Scope, guard: Guard, reads: readonly ReadRequest[] = [], blockade?: Blockade, waitOutPause = false): Promise<void> {
   const runDir = runOf(scope);
@@ -460,7 +461,7 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
     // A request to an origin the run is not asking now is refused. A caller that waits out a short pause, as the sweep
     // does for a page that is already open, lets it go through once the pause is over; a pause that is longer, or for the
     // rest of the run, still refuses. What is refused is noted, and a stylesheet or script among it as not arrived.
-    const refusedBy = blockade ? (waitOutPause ? await blockade.pause(url, PAUSE_IN_PAGE_SECONDS) : blockade.refuses(url)) : null;
+    const refusedBy = blockade ? (waitOutPause ? await blockade.pause(url, PAUSE_IN_PAGE_SECONDS, PAUSE_IN_PAGE_SECONDS * 1000) : blockade.refuses(url)) : null;
     if (refusedBy) {
       guard.blocked.push({ at: new Date().toISOString(), kind: "blockade", method, url: url.slice(0, MAX_URL), resourceType: type, reasonNl: refusalNl(refusedBy) });
       noteRefusedByBlockade(request, refusedBy);

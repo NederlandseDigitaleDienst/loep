@@ -20,7 +20,7 @@ import { drawMarks } from "../session/marks.ts";
 import { coversContent, type Overlay } from "../session/recipe.ts";
 import type { CapturedState } from "./modelsweep.ts";
 import { missedNl } from "../lib/sweepstamp.ts";
-import { fixedByReason, sweepCoverageGaps, sweepRunGaps } from "../lib/sweep-coverage.ts";
+import { fixedByReason, REFUSED_FOR_RUN, sweepCoverageGaps, sweepRunGaps } from "../lib/sweep-coverage.ts";
 
 /**
  * The evidence gate: is what the sweep collected good enough to judge a site on? First
@@ -410,7 +410,8 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
     // A component that needs a request an evaluation does not send cannot be opened by anyone: it is a limitation, not a failure of the model.
     // Nor can the tools operate what stands inside an embedded window: named in the model, it is a limitation too.
     const notExaminable = new Set(model.components.filter((component) => component.recipe === null && ((component.blockedRequests ?? []).length > 0 || component.frame !== undefined)).map((component) => component.id));
-    const openable = run.siteStates.states.filter((state) => state.kind !== "blocker" && !(state.kind === "component" && notExaminable.has(state.modelId)));
+    // A state that the run was refused for the rest of it is not a gap of its own: the site-answered gap covers it.
+    const openable = run.siteStates.states.filter((state) => state.kind !== "blocker" && !(state.kind === "component" && notExaminable.has(state.modelId)) && !REFUSED_FOR_RUN.test(state.reasonNl ?? ""));
     // A component that only stands between the measured widths and that the sweep opened there has been looked at: that opening is the evidence.
     const seenBetween = new Map<string, ReturnType<typeof openedBetweenWidths>>();
     for (const state of openable.filter((entry) => !entry.reached && entry.kind === "component")) {
@@ -430,12 +431,14 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
       return `"${openable.find((state) => state.id === id)!.modelId}" op ${widths.join(" en ")} pixels breed (${pages.slice(0, 3).join(", ")}${pages.length > 3 ? ` en ${pages.length - 3} meer` : ""}: ${opened[0]!.control}, toonde ${opened[0]!.showed.slice(0, 3).join(", ")})`;
     });
     if (betweenNl.length > 0) componentNote += `; alleen op een tussenbreedte bestaand en daar door de veegronde geopend: ${betweenNl.join("; ")}`;
-    for (const dismissal of run.siteStates.dismissals.filter((entry) => !entry.dismissed)) {
+    for (const dismissal of run.siteStates.dismissals.filter((entry) => !entry.dismissed && !REFUSED_FOR_RUN.test(entry.reasonNl ?? ""))) {
       componentGaps.push({ check: "blocker-closed", page: label(dismissal.url), url: dismissal.url, state: "default", missingNl: `De blokkade "${dismissal.blocker}" stond op de pagina en is niet gesloten (${dismissal.where}): ${dismissal.reasonNl ?? "onbekende reden"}.`, fixedBy: fixedByReason(dismissal.reasonNl) });
     }
     for (const blocker of model.blockers) {
       const captured = run.siteStates.states.filter((state) => state.kind === "blocker" && state.modelId === blocker.id);
-      if (captured.length > 0 && captured.every((state) => !state.reached)) componentGaps.push({ check: "blocker-captured", page: null, url: null, state: captured[0]!.id, missingNl: `De blokkade "${blocker.id}" is op geen enkel paginatype met de blokkade erop vastgelegd, dus ze is zelf niet te beoordelen: ${captured[0]!.reasonNl ?? ""}`, fixedBy: fixedByReason(captured[0]!.reasonNl) });
+      // Refused for the rest of the run: the site-answered gap covers it, not the blocker.
+      const notRefusedForRun = captured.filter((state) => !REFUSED_FOR_RUN.test(state.reasonNl ?? ""));
+      if (captured.length > 0 && captured.every((state) => !state.reached) && notRefusedForRun.length > 0) componentGaps.push({ check: "blocker-captured", page: null, url: null, state: notRefusedForRun[0]!.id, missingNl: `De blokkade "${blocker.id}" is op geen enkel paginatype met de blokkade erop vastgelegd, dus ze is zelf niet te beoordelen: ${notRefusedForRun[0]!.reasonNl ?? ""}`, fixedBy: fixedByReason(notRefusedForRun[0]!.reasonNl) });
     }
   }
   add("components-opened", componentGaps, componentNote || "niets te openen");

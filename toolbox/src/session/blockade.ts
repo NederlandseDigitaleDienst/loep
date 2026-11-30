@@ -122,12 +122,12 @@ export const OUTAGE_STOP_NL = 'Dit is geen "niet bereikbaar" en geen bevinding: 
 export function refusalNl(entry: BlockadeEntry): string {
   const why = whyNl(entry);
   const end = endOf(entry);
-  if (entry.reason === "outage" && end !== null && end <= Date.now()) return `${why}. De pauze is om: het sessieproces kijkt nu met één verzoek of de site terug is. Wacht een halve minuut en doe dit dan opnieuw`;
-  if (entry.reason === "outage") return `${why}. Het sessieproces vraagt de site niets tot ${new Date(end!).toTimeString().slice(0, 8)} en kijkt dan met één verzoek of ze terug is. ${OUTAGE_STOP_NL}`;
-  if (end !== null && entry.reason === "failures") return `${why}; het sessieproces vraagt daar niets tot ${new Date(end).toTimeString().slice(0, 8)} en probeert het daarna opnieuw. Meet intussen wat zonder die site kan, en doe dit daarna opnieuw`;
-  if (end !== null && entry.reason === "429") return `${why}; het sessieproces vraagt daar niets tot ${new Date(end).toTimeString().slice(0, 8)}, omdat de site om minder verkeer vroeg. Doe dit daarna opnieuw`;
-  if (end !== null) return `${why}; het sessieproces vraagt daar niets tot ${new Date(end).toTimeString().slice(0, 8)}. Doe het daarna opnieuw`;
-  return `${why}${entry.reason === "429" ? afterPausesNl(entry) : ""}; het sessieproces vraagt daar de rest van de run niets meer (${BLOCKADES_FILE} in de run). Schrijf wat daardoor niet te meten is als open punt: "niet bereikbaar: <adres>, ${entry.origin} weigerde vanaf ${timeOfDay(entry.at)}"`;
+  if (entry.reason === "outage" && end !== null && end <= Date.now()) return `${why}. De pauze is om: loep kijkt nu met één verzoek of de site terug is. Wacht een halve minuut en doe dit dan opnieuw`;
+  if (entry.reason === "outage") return `${why}. Loep vraagt de site niets tot ${new Date(end!).toTimeString().slice(0, 8)} en kijkt dan met één verzoek of ze terug is. ${OUTAGE_STOP_NL}`;
+  if (end !== null && entry.reason === "failures") return `${why}; loep vraagt daar niets tot ${new Date(end).toTimeString().slice(0, 8)} en probeert het daarna opnieuw. Meet intussen wat zonder die site kan, en doe dit daarna opnieuw`;
+  if (end !== null && entry.reason === "429") return `${why}; loep vraagt daar niets tot ${new Date(end).toTimeString().slice(0, 8)}, omdat de site om minder verkeer vroeg. Doe dit daarna opnieuw`;
+  if (end !== null) return `${why}; loep vraagt daar niets tot ${new Date(end).toTimeString().slice(0, 8)}. Doe het daarna opnieuw`;
+  return `${why}${entry.reason === "429" ? afterPausesNl(entry) : ""}; loep vraagt daar de rest van de run niets meer (${BLOCKADES_FILE} in de run). Schrijf wat daardoor niet te meten is als open punt: "niet bereikbaar: <adres>, ${entry.origin} weigerde vanaf ${timeOfDay(entry.at)}"`;
 }
 
 /** A page or document that was not asked for, because the site refused the evaluation for the rest of the run or for a pause. */
@@ -381,13 +381,20 @@ export class Blockade {
 
   /**
    * Wait out a pause of at most `longestSeconds`: by default a short one the site asked for; the sweep, which has no
-   * agent waiting on it, also waits out a pause after failures. The entry that refuses this address for longer, or null when it may be asked.
+   * agent waiting on it, also waits out a pause after failures. `deadlineMs` caps the whole wait, also when one short
+   * pause follows another or a probe after an outage holds it: the entry that still refuses is returned then, so a route
+   * handler never waits far past what the caller allows. The entry that refuses this address for longer, or null when it may be asked.
    */
-  async pause(url: string, longestSeconds = SHORT_RETRY_AFTER_SECONDS): Promise<BlockadeEntry | null> {
+  async pause(url: string, longestSeconds = SHORT_RETRY_AFTER_SECONDS, deadlineMs = Number.POSITIVE_INFINITY): Promise<BlockadeEntry | null> {
+    const stopAt = this.now() + Math.max(0, deadlineMs);
     for (let entry = this.refuses(url); entry; entry = this.refuses(url)) {
       const end = endOf(entry);
-      if (end === null || end - this.now() > longestSeconds * 1000) return entry;
-      await (this.probing.get(entry.origin) ?? new Promise((resolve) => setTimeout(resolve, Math.max(0, end - this.now()))));
+      const left = stopAt - this.now();
+      if (end === null || end - this.now() > longestSeconds * 1000 || left <= 0) return entry;
+      const wait = Math.min(Math.max(0, end - this.now()), left);
+      const probe = this.probing.get(entry.origin);
+      // A probe after an outage may take longer than the pause that asked for it; the deadline bounds that too.
+      await (probe ? Promise.race([probe, new Promise<void>((resolve) => setTimeout(resolve, wait))]) : new Promise<void>((resolve) => setTimeout(resolve, wait)));
     }
     return null;
   }

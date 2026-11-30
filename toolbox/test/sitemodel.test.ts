@@ -657,6 +657,8 @@ test("a gap whose measurement failed is for the sweep, a gap in the site model f
   assert.equal(fixedByReason("de verkenner kon het niet openen: stap 1 (click) locator.click: Timeout 5000ms exceeded."), "explorer");
   assert.equal(fixedByReason("de verkenner kon het niet openen: "), "explorer");
   assert.equal(fixedByReason("de pagina laadt niet: https://elders.nl/ ligt buiten de scope van deze run (site.nl); er is niets opgevraagd"), "explorer");
+  // A request the blockade refused during a pause is the site asking for less traffic: the sweep waits it out, the model is not at fault.
+  assert.equal(fixedByReason("https://site.nl/contact/ is niet opgevraagd: https://site.nl antwoordde om 16:42 met 429 (te veel verzoeken)"), "sweep");
   assert.equal(fixedByReason(null), "explorer");
 
   const withModel = (pages: PageData[], extra: Partial<RunData> = {}, states: SiteStates["states"] = []): RunData => gateRun(pages, { siteModel: validModel(), siteStates: { siteSha256: "", seeded: { blockers: [], cookies: 0, storedValues: 0 }, dismissals: [], states }, ...extra });
@@ -679,6 +681,14 @@ test("a gap whose measurement failed is for the sweep, a gap in the site model f
   const crashedGap = sheetGaps(crashedRun, [])[1]!;
   assert.deepEqual([crashedGap.page, crashedGap.url, crashedGap.fixedBy], ["P2", "https://site.nl/2", "sweep"]);
   assert.match(crashedGap.missingNl, /P2 zit wel in de steekproef, maar de veegronde kon die pagina niet meten .* Draai collect opnieuw\./);
+});
+
+test("a component a pause kept from opening sends the run to the sweep, and one the run gave up on is no gap", () => {
+  const state = (id: string, reasonNl: string): SiteStates["states"][number] => ({ id: `component-${id}`, kind: "component", modelId: id, pageTypes: ["start"], url: null, viewport: null, reached: false, reasonNl, stillReachedAfterMeasuring: false, dir: null, files: {}, engineSummary: null, contrast: null, largestOverlayShare: 0 });
+  const pauseNl = "https://site.nl/ is niet opgevraagd: https://site.nl antwoordde om 16:42 met 429 (te veel verzoeken), ook nog na pauzes van samen een uur.";
+  const givenUpNl = `${pauseNl} loep vraagt daar de rest van de run niets meer (blockades.json in de run).`;
+  const run = gateRun([gatePage("P1", "https://site.nl/")], { siteModel: validModel(), siteStates: { siteSha256: "", seeded: { blockers: [], cookies: 0, storedValues: 0 }, dismissals: [], states: [state("menu", pauseNl), state("kaart", givenUpNl)] } });
+  assert.deepEqual(gateChecks(run).gaps.filter((gap) => gap.check === "components-opened").map((gap) => [gap.state, gap.fixedBy]), [["component-menu", "sweep"]], "the pause is for the sweep; the origin the run gave up on is not the model's gap");
 });
 
 test("the gate sends a run to the sweep for what a new sweep closes, without spending a return, and hands the explorer every gap at once", () => {

@@ -51,7 +51,7 @@ test("after the pauses a 429 are spent the session process asks that origin noth
   try {
     const answered = await loep("open", "/too-many");
     assert.equal(answered.print.status, 429);
-    assert.match(answered.print.blockade as string, new RegExp(`^${site.origin.replace(/[.]/g, "\\.")} antwoordde om \\d\\d:\\d\\d met 429 \\(te veel verzoeken\\), ook nog na pauzes van samen een uur; het sessieproces vraagt daar de rest van de run niets meer \\(blockades\\.json in de run\\)\\. Schrijf .*"niet bereikbaar: <adres>, `));
+    assert.match(answered.print.blockade as string, new RegExp(`^${site.origin.replace(/[.]/g, "\\.")} antwoordde om \\d\\d:\\d\\d met 429 \\(te veel verzoeken\\), ook nog na pauzes van samen een uur; loep vraagt daar de rest van de run niets meer \\(blockades\\.json in de run\\)\\. Schrijf .*"niet bereikbaar: <adres>, `));
     assert.deepEqual(observation(run, answered.print.id as string).blockades!.map((entry) => [entry.origin, entry.reason, entry.until]), [[site.origin, "429", null]]);
     // The next page of that origin is not asked for at all.
     const before = site.requests.length;
@@ -87,7 +87,7 @@ test("a short Retry-After is waited out: the origin is refused until then and as
   try {
     const answered = await loep("open", "/too-many?retry=1");
     // The page is asked once, the site says it may come back after a second, and the origin is refused until then.
-    assert.match(answered.print.blockade as string, /het sessieproces vraagt daar niets tot \d\d:\d\d:\d\d, omdat de site om minder verkeer vroeg\. Doe dit daarna opnieuw/);
+    assert.match(answered.print.blockade as string, /loep vraagt daar niets tot \d\d:\d\d:\d\d, omdat de site om minder verkeer vroeg\. Doe dit daarna opnieuw/);
     assert.equal((await loep("open", "/")).ok, false);
     await new Promise((resolve) => setTimeout(resolve, 1200));
     assert.equal((await loep("open", "/")).ok, true);
@@ -148,7 +148,7 @@ test(`after ${MAX_FAILED_NAVIGATIONS} failed navigations while nothing else of t
   try {
     for (let attempt = 1; attempt < MAX_FAILED_NAVIGATIONS; attempt++) assert.equal((await loep("open", "/drop")).print.blockade, undefined);
     const failed = await loep("open", "/drop");
-    assert.match(failed.print.blockade as string, new RegExp(`^storing van de site: ${site.origin.replace(/[.]/g, "\\.")} antwoordt niet, ${MAX_FAILED_NAVIGATIONS} navigaties op rij kregen geen antwoord of geen verbinding \\(de laatste om \\d\\d:\\d\\d\\) en in die tijd laadde niets anders van de site\\. Het sessieproces vraagt de site niets tot \\d\\d:\\d\\d:\\d\\d en kijkt dan met één verzoek of ze terug is\\. Dit is geen "niet bereikbaar"`));
+    assert.match(failed.print.blockade as string, new RegExp(`^storing van de site: ${site.origin.replace(/[.]/g, "\\.")} antwoordt niet, ${MAX_FAILED_NAVIGATIONS} navigaties op rij kregen geen antwoord of geen verbinding \\(de laatste om \\d\\d:\\d\\d\\) en in die tijd laadde niets anders van de site\\. Loep vraagt de site niets tot \\d\\d:\\d\\d:\\d\\d en kijkt dan met één verzoek of ze terug is\\. Dit is geen "niet bereikbaar"`));
     assert.match(failed.print.blockade as string, /stop je sessie en antwoord alleen met "storing van de site"/);
     const [entry] = readBlockades(run);
     assert.deepEqual([entry!.reason, Date.parse(entry!.until!) - Date.parse(entry!.at)], ["outage", FAILURE_PAUSE_SECONDS * 1000]);
@@ -179,7 +179,7 @@ test("after the pause of an outage one request asks whether the site is back: no
     const drops = reached("/drop");
     const index = reached("/");
     const asked = await first.loep("open", "/");
-    assert.match(asked.print.error as string, /De pauze is om: het sessieproces kijkt nu met één verzoek of de site terug is\. Wacht een halve minuut en doe dit dan opnieuw$/);
+    assert.match(asked.print.error as string, /De pauze is om: loep kijkt nu met één verzoek of de site terug is\. Wacht een halve minuut en doe dit dan opnieuw$/);
     const entries = await settled(down, (now) => now.length === 2);
     // No answer: the next pause is twice as long, and the agent that asks again hears it.
     assert.deepEqual([entries[1]!.reason, Date.parse(entries[1]!.until!) - Date.parse(entries[1]!.at)], ["outage", 2 * FAILURE_PAUSE_SECONDS * 1000]);
