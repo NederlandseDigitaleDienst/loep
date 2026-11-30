@@ -119,7 +119,8 @@ test("an interrupted inventory goes on where it stopped, and a second call asks 
 
   // What an interruption leaves: the file says how far the walk came, without the pages it had not done.
   const progressPath = join(out, PROGRESS_FILE);
-  const left = JSON.parse(readFileSync(progressPath, "utf8")) as { pages: { url: string }[] };
+  const left = JSON.parse(readFileSync(progressPath, "utf8")) as { pages: { url: string }[]; visited?: [string, number][] };
+  assert.ok(Array.isArray(left.visited) && left.visited.length > 0, "the file holds the counts the walk orders by, which the pages alone do not give");
   assert.ok(left.pages.length >= 3, "the file holds the pages the walk did");
   const dropped = left.pages.slice(-2).map((page) => new URL(page.url).pathname);
   left.pages = left.pages.slice(0, -2);
@@ -136,6 +137,7 @@ test("an interrupted inventory goes on where it stopped, and a second call asks 
   const third = await walk(out);
   assert.deepEqual([...asked], [], "a call on a complete inventory asks the site nothing");
   assert.match(third.said, /alle pagina's van deze inventaris stonden er al; er is niets opnieuw opgevraagd/);
+  assert.doesNotMatch(third.said, /overgenomen/, "and it does not claim to take over pages it then does not walk");
   assert.deepEqual(third.found.pages.map((page) => page.url).sort(), second.found.pages.map((page) => page.url).sort());
 
   const other = await walk(out, { maxPages: 3 });

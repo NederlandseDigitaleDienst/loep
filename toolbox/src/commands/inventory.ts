@@ -828,7 +828,6 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
     rmSync(progressPath, { force: true });
   }
   const resume = differs === null ? earlier : null;
-  if (resume !== null && resume.pages.length > 0) process.stderr.write(`inventory: ${resume.pages.length} pagina's uit de vorige aanroep overgenomen; het gaat verder met de wachtrij\n`);
   for (const [path, urls] of resume?.excludedFound ?? []) if (excludedFound.has(path)) for (const url of urls) excludedFound.get(path)!.add(url);
   // Behind a login there is no sitemap to go by: the pages are found by following links with the session.
   const sitemap: string[] = [];
@@ -862,6 +861,8 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
     process.stderr.write("inventory: alle pagina's van deze inventaris stonden er al; er is niets opnieuw opgevraagd. Een nieuwe inventaris begint in een nieuwe map\n");
     return readJson<Inventory>(join(options.out, "inventory.json"));
   }
+  // A walk that goes on says what it took over; a complete inventory returns above and says that instead.
+  if (resume !== null && resume.pages.length > 0) process.stderr.write(`inventory: ${resume.pages.length} pagina's uit de vorige aanroep overgenomen; het gaat verder met de wachtrij\n`);
 
   const browser = await launchBrowser();
   const browserVersion = browser.version();
