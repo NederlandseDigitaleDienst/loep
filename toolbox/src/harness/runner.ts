@@ -3,7 +3,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, renameSy
 import { join } from "node:path";
 import type { Site } from "./backlog.ts";
 import { chooseBackend, regieArgs, regieEnvOf } from "./backend.ts";
-import { freeGb, MIN_FREE_GB } from "./doctor.ts";
+import { freeFloorGb, freeGb } from "./doctor.ts";
 import { isPacked } from "../lib/pack.ts";
 import { cliArgs, homeDir, reportsDir, runDirFor, siteDir, stateDir, toolboxCli } from "./paths.ts";
 import { continueNl, regiePrompt } from "./regie.ts";
@@ -72,10 +72,7 @@ export const lockPaths = (): string[] => {
 
 /** What is wrong with the free space, or null when a run may begin. */
 export function spaceProblemNl(free: number | null): string | null {
-  // The floor can be moved for a machine that is tight and whose owner watches it; the tests set it to zero.
-  const given = Number(process.env["LOEP_MIN_FREE_GB"] ?? MIN_FREE_GB);
-  // A floor that is no number would make every comparison false, and so be no floor.
-  const floor = Number.isFinite(given) ? given : MIN_FREE_GB;
+  const floor = freeFloorGb();
   return free !== null && free < floor ? `er is ${free} GB vrij; onder ${floor} GB begint loep geen run. Maak ruimte, of zie loep doctor` : null;
 }
 

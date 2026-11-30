@@ -7,16 +7,18 @@ import { parseArgs } from "node:util";
 import { HANDED_OVER_COMMANDS } from "../lib/commands.ts";
 import { readPackRecord, sizeNl } from "../lib/pack.ts";
 import { addSite, readBacklog, type Site } from "./backlog.ts";
-import { doctor, doctorTextNl, routesCheck } from "./doctor.ts";
+import { doctor, doctorTextNl, routesCheck, runChecks } from "./doctor.ts";
 import { FIXTURES, metingHome, prepareBacklog, silent } from "./meting.ts";
 import { backlogPath, cliArgs, reportsDir, siteDir, stateDir, toolboxCli } from "./paths.ts";
 import { lastWords, readTranscript } from "./run.ts";
 import { readSchedule, windowAt } from "./breedte.ts";
 import { handOutMissing, lockPath, lockPaths, pauseSite, runSite, statePath, transcriptPath } from "./runner.ts";
 import { acquireLock, isGone, PHASES_NL, readLock, readState, regieRuns, releaseLock, siteState, standNl, stillRuns, updateSite, type RunnerLock, type SiteState } from "./state.ts";
+import { momentNl } from "./time.ts";
 import { versionNl } from "./version.ts";
+import { watch } from "./watch.ts";
 
-const USAGE = `loep add|run|status|pause|resume|stop|log|doctor: het harnas, loep over een backlog van sites, met een mens erbij waar dat nodig is
+const USAGE = `loep add|run|status|pause|resume|stop|log|watch|doctor: het harnas, loep over een backlog van sites, met een mens erbij waar dat nodig is
 
   add <url> [--slug <naam>] [--name <naam>] [--organisation <naam>] [--purpose verbeteren|verantwoorden]
             [--allow-sending] [--max-sends <n>] [--also-origin <url>]... [--never-open <host>]...
@@ -36,7 +38,12 @@ const USAGE = `loep add|run|status|pause|resume|stop|log|doctor: het harnas, loe
   pause <site>                           Zet een site stil; de run blijft staan
   stop <site>                            Stop de regie van een site die nog loopt, zoals Ctrl-C dat doet;
                                          de run blijft staan en loep resume gaat verder
-  doctor [--routes]                      Controleer wat een run nodig heeft, en met --routes ook VLAM
+  watch [<site>]                         Eén regel per gebeurtenis van een run die uren duurt: een vraag,
+                                         een stap, een site die klaar is. Stopt met 1 als er een mens
+                                         nodig is, en met 0 als niets op een mens wacht
+  doctor [--routes] [<site> | --run <site>]
+                                         Controleer wat een run nodig heeft, en met een site de
+                                         schijfruimte, de checkout en de regie van die run
 
 De menselijke stappen van een run staan onder \`audit\`: \`loep audit login <site>\` opent het venster
 waarin je zelf met het testaccount inlogt, en \`loep audit answer|sign|decide <site>\` geven de terminal aan
@@ -74,6 +81,7 @@ const OPTIONS = {
   "vendor-tag": { type: "string", multiple: true },
   note: { type: "string" },
   json: { type: "boolean" },
+  run: { type: "string" },
   routes: { type: "boolean" },
   sites: { type: "string" },
   only: { type: "string" },
@@ -82,13 +90,6 @@ const OPTIONS = {
   follow: { type: "boolean", short: "f" },
   help: { type: "boolean", short: "h" },
 } as const;
-
-/** A moment in the time zone of the person, the way a calendar app writes it. */
-function momentNl(iso: string): string {
-  const date = new Date(iso);
-  const pad = (value: number): string => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
 
 /** "1 site" or "3 sites", for a line a person reads. */
 const sitesNl = (count: number): string => `${count} ${count === 1 ? "site" : "sites"}`;
@@ -634,9 +635,29 @@ async function main(argv: string[]): Promise<void> {
       process.stdout.write(`\nDaarna: loep resume ${site.slug}\n`);
       return;
     }
+    case "watch": {
+      const backlog = readBacklog(backlogPath());
+      if (target === undefined && backlog.sites.length === 0) {
+        process.stdout.write("De backlog is leeg. Zet er een site in met: loep add <url>\n");
+        return;
+      }
+      const sites = target === undefined ? backlog.sites : [findSite(backlog.sites, target)];
+      process.exitCode = await watch(sites, { only: target !== undefined });
+      return;
+    }
     case "doctor": {
-      const checks = doctor({ routes: values.routes === true });
-      process.stdout.write(doctorTextNl(checks));
+      // A site names a run: the doctor then reads the run instead of only the machine (#768).
+      const wanted = target ?? values.run;
+      if (wanted === undefined) {
+        const checks = doctor({ routes: values.routes === true });
+        process.stdout.write(doctorTextNl(checks));
+        process.exitCode = checks.every((check) => check.ok) ? 0 : 1;
+        return;
+      }
+      const site = findSite(readBacklog(backlogPath()).sites, wanted);
+      const known = siteState(readState(statePath()), site.slug);
+      const checks = [...runChecks(known), ...(values.routes === true ? [routesCheck()] : [])];
+      process.stdout.write(`${site.slug}  ${standNl(known)}\n${doctorTextNl(checks)}`);
       process.exitCode = checks.every((check) => check.ok) ? 0 : 1;
       return;
     }

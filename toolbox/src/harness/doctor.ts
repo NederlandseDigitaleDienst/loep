@@ -4,7 +4,9 @@ import { homedir } from "node:os";
 import { chooseBackend } from "./backend.ts";
 import { backlogPath, homeDir, pluginFile, toolboxCli, workflowFile } from "./paths.ts";
 import { readBacklog } from "./backlog.ts";
-import { checkoutVersion, versionNl } from "./version.ts";
+import { isGone, regieRuns, standNl, type SiteState } from "./state.ts";
+import { momentNl } from "./time.ts";
+import { checkoutVersion, sameVersion, versionNl } from "./version.ts";
 
 /*
  * Everything a run needs, checked before it starts: a run that dies after two hours in a tunnel that
@@ -19,6 +21,16 @@ export interface Check {
 }
 
 export const MIN_FREE_GB = 15;
+
+/**
+ * The floor under which loep begins no new site: 15 GB, or what LOEP_MIN_FREE_GB says for a machine
+ * whose owner watches it. A floor that is no number would make every comparison false, so it is no
+ * floor; `run` refuses under the same number, and the doctor of a run reports it.
+ */
+export function freeFloorGb(): number {
+  const given = Number(process.env["LOEP_MIN_FREE_GB"] ?? MIN_FREE_GB);
+  return Number.isFinite(given) ? given : MIN_FREE_GB;
+}
 
 const which = (name: string): string | null => {
   try {
@@ -93,7 +105,8 @@ export function doctor(options: DoctorOptions = {}): Check[] {
   checks.push(options.routes === true ? routesCheck() : { labelNl: "VLAM", ok: routes !== null, detailNl: routes ?? "vlam-routes niet gevonden; de routes worden dan niet vooraf geproefd (loep run proeft ze)" });
 
   const free = freeGb(homeDir());
-  checks.push({ labelNl: "schijf", ok: free === null ? false : free >= MIN_FREE_GB, detailNl: free === null ? `onbekend onder ${homeDir()}` : `${free} GB vrij (onder ${MIN_FREE_GB} GB begint loep niets nieuws)` });
+  const floor = freeFloorGb();
+  checks.push({ labelNl: "schijf", ok: free === null ? false : free >= floor, detailNl: free === null ? `onbekend onder ${homeDir()}` : `${free} GB vrij (onder ${floor} GB begint loep niets nieuws)` });
 
   let backlogDetail: string;
   let backlogOk = true;
@@ -109,6 +122,68 @@ export function doctor(options: DoctorOptions = {}): Check[] {
     backlogDetail = error instanceof Error ? error.message : String(error);
   }
   checks.push({ labelNl: "backlog", ok: backlogOk, detailNl: backlogDetail });
+  return checks;
+}
+
+/**
+ * The checks of one run (#768). A run of hours changes two things the machine doctor cannot see: the
+ * disk can fill up under it, so the next site refuses, and the checkout can change while it runs, so a
+ * resume refuses with "begonnen in ... en deze checkout is ...". The third is the regie: after a kill
+ * it can outlive loep and hold the run, and then a person has to stop it first. The checkout check is
+ * the comparison of `resume`, made before a person tries it.
+ */
+export function runChecks(site: SiteState): Check[] {
+  const checks: Check[] = [];
+  const free = freeGb(homeDir());
+  const floor = freeFloorGb();
+  checks.push({
+    labelNl: "schijf",
+    ok: free === null ? false : free >= floor,
+    detailNl: free === null ? `onbekend onder ${homeDir()}` : `${free} GB vrij; onder ${floor} GB begint loep geen nieuwe site`,
+  });
+
+  const checkout = checkoutVersion();
+  if (site.version === null) {
+    checks.push({
+      labelNl: "checkout",
+      ok: site.run !== null,
+      detailNl:
+        site.run === null
+          ? `${site.slug} is nog niet begonnen; er is geen run om mee te vergelijken. Start hem met: loep run --only ${site.slug}`
+          : "de stand kent de checkout van deze run niet; loep resume gaat er wel mee door",
+    });
+  } else if (sameVersion(site.version, checkout)) {
+    checks.push({ labelNl: "checkout", ok: true, detailNl: `deze checkout is dezelfde als waarin de run begon: ${versionNl(site.version)}` });
+  } else {
+    checks.push({
+      labelNl: "checkout",
+      ok: false,
+      detailNl: `de run begon in ${versionNl(site.version)} en deze checkout is ${versionNl(checkout)}; loep resume weigert. Maak de run af in de versie waarin hij begon, of begin een nieuwe run: loep run --only ${site.slug} --new`,
+    });
+  }
+
+  if (regieRuns(site)) {
+    const since = site.regieSince === null ? "" : `, sinds ${momentNl(site.regieSince)}`;
+    const pid = String(site.regiePid);
+    checks.push(
+      isGone(site)
+        ? { labelNl: "regie", ok: false, detailNl: `de regie loopt in proces ${pid}${since}, maar het loep-proces is weg; stop hem met: loep stop ${site.slug}` }
+        : { labelNl: "regie", ok: true, detailNl: `de regie loopt in proces ${pid}${since}` },
+    );
+  } else if (site.phase === "loopt" && isGone(site)) {
+    checks.push({ labelNl: "regie", ok: false, detailNl: `de stand zegt loopt, maar het loep-proces en de regie zijn weg; ga verder met: loep run --only ${site.slug}` });
+  } else if (site.phase === "loopt") {
+    checks.push({
+      labelNl: "regie",
+      ok: true,
+      detailNl:
+        site.regiePid === null
+          ? `loep houdt de run vast in proces ${String(site.pid)}`
+          : `de regie in proces ${String(site.regiePid)} is weg; loep in proces ${String(site.pid)} bepaalt de volgende beurt`,
+    });
+  } else {
+    checks.push({ labelNl: "regie", ok: true, detailNl: `geen regie; de site staat ${standNl(site)}` });
+  }
   return checks;
 }
 

@@ -105,9 +105,15 @@ Een run hoort bij één checkout. Hervat je hem in een andere versie, dan zegt l
 loep status              # de backlog met de stand van elke site
 loep status <site>       # de run, de laatste stap, de vraag
 loep log <site> [-f]     # wat de regie deed
+loep watch [<site>]      # één regel per gebeurtenis, tot er een mens nodig is
 loep pause <site>        # geen nieuwe beurt tot resume
 loep stop <site>         # de regie die nu loopt, stoppen als met Ctrl-C
+loep doctor <site>       # schijf, checkout en regie van de run
 ```
+
+Een run van uren hoef je niet via het transcript te volgen. `loep watch` leest de stand elke paar seconden en schrijft alleen wat verandert: de stap die de regie doet, een vraag, een rapport dat klaarstaat. Zonder site kijkt het naar de hele backlog. Het stopt wanneer geen site meer vooruit kan zonder een mens, en de exitcode zegt of dat zo is: 0 als alles klaar is, 1 als er een vraag wacht, een site faalde of stil staat.
+
+`loep doctor <site>` kijkt naar de run zelf in plaats van naar de machine: de vrije schijfruimte waaronder een volgende site weigert, of de checkout nog dezelfde is als waarin de run begon, en of de regie nog leeft. Dat is de vergelijking die `resume` doet, maar dan voordat je het probeert.
 
 ## Als loep om een mens stopt
 
