@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalJson, readJson, writeJson } from "./canonical.ts";
 import { underSeal } from "./seal.ts";
@@ -119,8 +119,13 @@ export function slowRunAfter429(runDir: string, origin: string, now: number = Da
   return delayMs;
 }
 
-/** Store the delay with the run, or take it away: an inventory without the flag is a run at the default pace. */
+/**
+ * Store the delay with the run, or take it away: an inventory without the flag is a run at the default pace.
+ * A fresh inventory is a fresh start for the same folder, so a 429 that made an earlier run here go slower does
+ * not hold for this one, and does not win over the pace it was given now (#749, review).
+ */
 export async function recordNavigationDelay(runDir: string, delayMs: number | null): Promise<void> {
+  rmSync(slowedPath(runDir), { force: true });
   const path = join(runDir, "manifest.json");
   if (!existsSync(path) && delayMs === null) return;
   const { navigationDelayMs: _previous, ...manifest } = existsSync(path) ? await readJson<Record<string, unknown>>(path) : ({} as Record<string, unknown>);

@@ -70,7 +70,7 @@ async function finishedRun(dir: string): Promise<void> {
   write(join(dir, "observations", "b-143", "session.json"), { session: "b-143", startedAt: "2026-10-18T12:00:00.000Z" });
   write(join(dir, "werk", "samenvoeg", "taak.txt"), "x");
   write(join(dir, "verdicts", "1.4.3", "oordeel.json"), { outcome: "failed" });
-  for (const file of ["evaluation.json", "evidence-index.json", "verklaring-invoer.json", "session-daemon.json", join("report", "rapport.md"), join("compare", "a.json"), join("antwoorden", "1.4.3.json"), join("signed", "signature.json")]) write(join(dir, file), {});
+  for (const file of ["evaluation.json", "evidence-index.json", "verklaring-invoer.json", "session-daemon.json", "slowed-after-429.json", join("report", "rapport.md"), join("compare", "a.json"), join("antwoorden", "1.4.3.json"), join("signed", "signature.json")]) write(join(dir, file), {});
 }
 
 const source = join(scratch, "bron");
@@ -85,7 +85,7 @@ test("a variant copy keeps the sweep and leaves out what the agent phases wrote"
   for (const kept of ["site.json", "gate.json", "sample.json", "inventory.json", join("pages", "home", "facts.json"), join("recipes", "component-menu.json"), join("recipes", "unused", "oud.json"), join("observations", "verken", "session.json"), join("observations", "regie", "session.json"), join("werk", "verken", "hulp.py"), join("gate", "answers.json")]) {
     assert.equal(readFileSync(join(copy, kept), "utf8"), readFileSync(join(source, kept), "utf8"), `${kept} is copied as it was`);
   }
-  for (const gone of ["tasks", "rondgang", "verdicts", "evaluation.json", "evidence-index.json", "verklaring-invoer.json", "session-daemon.json", "report", "compare", "antwoorden", "signed", join("observations", "r-start"), join("observations", "b-143"), join("werk", "r-start"), join("werk", "b-143"), join("werk", "samenvoeg"), join("recipes", "eigen-toestand.json")]) {
+  for (const gone of ["tasks", "rondgang", "verdicts", "evaluation.json", "evidence-index.json", "verklaring-invoer.json", "session-daemon.json", "slowed-after-429.json", "report", "compare", "antwoorden", "signed", join("observations", "r-start"), join("observations", "b-143"), join("werk", "r-start"), join("werk", "b-143"), join("werk", "samenvoeg"), join("recipes", "eigen-toestand.json")]) {
     assert.ok(!existsSync(join(copy, gone)), `${gone} is left out`);
   }
   assert.deepEqual(readdirSync(source).sort(), before, "the source run is untouched");

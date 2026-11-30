@@ -90,6 +90,17 @@ describe("a 429 makes the run go slower for the rest of it (#749)", () => {
     assert.equal(runSlowedBy429(run), null);
   });
 
+  test("a fresh inventory in the same folder starts without the 429 of the run before it", async () => {
+    const run = newRun();
+    await recordNavigationDelay(run, 2000);
+    slowRunAfter429(run, "https://www.example.nl", new Date(2026, 10, 28, 19, 53).getTime());
+    // Inventorying into the same --out with its own pace is a fresh start: the old mark does not win over it.
+    await recordNavigationDelay(run, 30000);
+    assert.equal(runSlowedBy429(run), null);
+    assert.equal(runNavigationDelayMs(run), 30000);
+    assert.equal(slowedAfter429Nl(run), null);
+  });
+
   test("the report says the site asked for less traffic and how the run went on", async () => {
     const run = newRun();
     await recordNavigationDelay(run, 1000);

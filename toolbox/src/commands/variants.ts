@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { readJson, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import type { CriterionOutcome, Evaluation } from "../lib/evaluation.ts";
 import { stepStart, toolchain, writeManifest, type Manifest } from "../lib/manifest.ts";
+import { SLOWED_FILE } from "../lib/pace.ts";
 import { costOf, PRICES, type Price, type Tokens } from "../lib/prices.ts";
 import { ROLE_NL, roleOfSession, type AgentRole } from "../lib/models.ts";
 import { agentPhaseTimings, type AgentPhaseId } from "../lib/timing.ts";
@@ -26,8 +27,11 @@ import { gaps } from "./gaps.ts";
 
 export const VARIANT_FILE = "variant.json";
 
-/** What the agent phases wrote, and what was made from their verdicts afterwards. A copy leaves these out. */
-const AGENT_OUTPUTS = ["tasks", "rondgang", "verdicts", "evaluation.json", "report", "signed", "verklaring", "verklaring-invoer.json", "evidence-index.json", "antwoorden", "compare", VARIANT_FILE];
+/**
+ * What the agent phases wrote, and what was made from their verdicts afterwards. A copy leaves these out, and
+ * the 429 mark too: it names the moment and the pace of the run it was noted in, and a copy is a run of its own.
+ */
+const AGENT_OUTPUTS = ["tasks", "rondgang", "verdicts", "evaluation.json", "report", "signed", "verklaring", "verklaring-invoer.json", "evidence-index.json", "antwoorden", "compare", VARIANT_FILE, SLOWED_FILE];
 /** Points at the session process of the run it was made in: a copy that kept it would send its commands to that run. */
 const DAEMON_POINTER = "session-daemon.json";
 const AGENT_ROLES: ReadonlySet<AgentRole> = new Set(["walk", "judge", "verifier", "finisher"]);
