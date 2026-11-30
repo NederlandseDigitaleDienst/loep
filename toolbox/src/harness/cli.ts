@@ -339,7 +339,8 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
   const concurrency = Math.min(asked, room);
   if (concurrency < asked) {
     const why = running.length === 0 ? `de machine houdt het bij ${width} naast elkaar` : `de machine houdt het bij ${width} naast elkaar, en er lopen er al ${running.length}`;
-    process.stdout.write(`Er starten ${concurrency} ${concurrency === 1 ? "site" : "sites"}, niet ${asked}: ${why}.\n`);
+    const start = concurrency === 1 ? "Er start 1 site" : `Er starten ${concurrency} sites`;
+    process.stdout.write(`${start}, niet ${asked}: ${why}.\n`);
   }
   const pool = runnable;
   let started = 0;

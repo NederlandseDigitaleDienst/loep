@@ -280,7 +280,7 @@ test("een breedteschema van één site houdt de run op één site, ook met LOEP_
   const run = spawnSync("node", [cli, "run", "--sites", "2"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(run.status, 0, String(run.stderr));
   assert.match(String(run.stdout), /Breedte: 1 site \(het breedteschema, van 00:00 tot 00:00\)\./);
-  assert.match(String(run.stdout), /Er starten 1 site, niet 2: de machine houdt het bij 1 naast elkaar\./, "loep zegt dat er minder starten dan gevraagd (#760)");
+  assert.match(String(run.stdout), /Er start 1 site, niet 2: de machine houdt het bij 1 naast elkaar\./, "loep zegt dat er minder starten dan gevraagd (#760)");
   const state = readState(join(dir, ".loep", "state.json"));
   assert.equal(state.sites["voorbeeld.nl"]?.phase, "klaar", "de eerste site liep");
   assert.equal(state.sites["tweede.nl"], undefined, "de tweede is niet begonnen, want het schema staat er één toe");
