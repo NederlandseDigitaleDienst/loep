@@ -493,6 +493,10 @@ test("a write request the run may send gives no limitation, and one it may not s
   assert.deepEqual(limitations(blocked, permission("https://site.nl"), [refusal("permission")]), [], "the run may send there itself");
   // A request the log of writes shows the run sent is stale too, also without the observations of that round (#709).
   assert.deepEqual(limitations(blocked, permission("https://site.nl"), [], [{ method: "POST", path: "/admin-ajax.php" }]), [], "the run sent this request");
+  // A refusal from after that send still holds: the log shows the request went through, and the budget ran out later (#724).
+  const sentEarlier: SentWrite[] = [{ method: "POST", path: "/admin-ajax.php", at: "2026-11-30T10:00:00.000Z" }];
+  const later = limitations(blocked, permission("https://site.nl"), [{ ...refusal("budget"), at: "2026-11-30T10:05:00.000Z" }], sentEarlier);
+  assert.deepEqual(later.map((gap) => gap.check), ["needs-write-request"], "a refusal after the send keeps the component from being examined");
   // Without a send or a refusal, or with a refusal that still holds, the entry stands and the limitation says why.
   const unshown = limitations(blocked, permission("https://site.nl"));
   assert.equal(unshown.length, 1);

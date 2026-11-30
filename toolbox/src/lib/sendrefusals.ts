@@ -1,4 +1,4 @@
-import { readAllObservations, type Observation } from "../session/observations.ts";
+import { readAllObservations } from "../session/observations.ts";
 import type { Blocked } from "../session/safety.ts";
 import { hostKey, writeOriginForAddress, writeOriginsNl, type WritePermission } from "./writes.ts";
 
@@ -17,6 +17,8 @@ export interface SendRefusal {
   address: string;
   /** The observation the refusal stands in. */
   observation: string;
+  /** The moment of the refused request, from the observation. A send after it is newer than the refusal. */
+  at?: string;
   /** What the session said when it held the request back; absent for a refusal that names only the method. */
   reasonNl?: string;
 }
@@ -43,6 +45,8 @@ export function addressKey(address: string): string | null {
 export interface SentWrite {
   method: string;
   path: string;
+  /** The moment the write passed, from the log of the run. */
+  at?: string;
   /** Absent in a run with one grant, where the origin is the one of the permission. */
   origin?: string;
 }
@@ -79,7 +83,7 @@ const RANK: Record<SendRefusalKind, number> = { permission: 0, other: 1, budget:
  * spent budget, the boundary or a blockade is a reason that still holds, a plain refusal of the
  * method from before the right is not.
  */
-export function sendRefusalsOf(observations: Iterable<Pick<Observation, "id" | "blocked">>, writes: WritePermission): SendRefusal[] {
+export function sendRefusalsOf(observations: Iterable<{ id: string; blocked: Blocked[] }>, writes: WritePermission): SendRefusal[] {
   const found = new Map<string, SendRefusal>();
   for (const observation of observations) {
     for (const blocked of observation.blocked ?? []) {
@@ -88,7 +92,7 @@ export function sendRefusalsOf(observations: Iterable<Pick<Observation, "id" | "
       if (writeOriginForAddress(writes, blocked.url) === null) continue;
       const address = addressKey(blocked.url);
       if (address === null) continue;
-      const refusal: SendRefusal = { kind: kindOf(blocked), method, address, observation: observation.id, ...(blocked.reasonNl !== undefined ? { reasonNl: blocked.reasonNl } : {}) };
+      const refusal: SendRefusal = { kind: kindOf(blocked), method, address, observation: observation.id, ...(blocked.at ? { at: blocked.at } : {}), ...(blocked.reasonNl !== undefined ? { reasonNl: blocked.reasonNl } : {}) };
       const key = `${method} ${address}`;
       const seen = found.get(key);
       if (!seen || RANK[refusal.kind] > RANK[seen.kind]) found.set(key, refusal);
@@ -132,14 +136,20 @@ export interface RequestVerdict {
   whyNl: string;
 }
 
+/** Whether the send is later than the refusal: the log shows the request went through after the refusal was made. Without a time on either side the refusal stands, because a send never clears a refusal it cannot place after it. */
+function sentAfterRefusal(sent: SentWrite, refusal: SendRefusal): boolean {
+  return sent.at !== undefined && refusal.at !== undefined && sent.at > refusal.at;
+}
+
 /**
  * What the rights of the run, its observations and its log of writes say about a write that the
  * site model names under blockedRequests. A request to an origin the run may not send to is held
- * back. A request to an origin it may send to is stale when the log shows the run sent it, or when
- * the only refusal is one that names nothing but the method, from before the right (#724). It is
- * held back when an observation shows a refusal that is not about permission: the budget was
- * spent, or the boundary, the site or loep's own rule on a search question refused it. When
- * neither a send nor a refusal is there, the entry stands, but as what it is: unshown.
+ * back. A request to an origin it may send to is stale when the log shows the run sent it after
+ * the last refusal, or when the only refusal is one that names nothing but the method, from before
+ * the right (#724). It is held back when an observation shows a later refusal that is not about
+ * permission: the budget was spent, or the boundary, the site or loep's own rule on a search
+ * question refused it. When neither a send nor a refusal is there, the entry stands, but as what
+ * it is: unshown.
  */
 export function requestVerdict(writes: WritePermission | null | undefined, refusals: readonly SendRefusal[], sent: readonly SentWrite[], method: string, address: string): RequestVerdict {
   const granted = writeOriginForAddress(writes, address);
@@ -148,9 +158,11 @@ export function requestVerdict(writes: WritePermission | null | undefined, refus
     const whyNl = writes == null ? "deze run mag niet versturen (inventory zonder --allow-writes of --test-environment)" : `deze run mag naar ${writeOriginsNl(writes)} versturen, en dit adres valt daar niet onder`;
     return { granted: null, evidence: null, basis, holds: true, whyNl };
   }
-  if (sentFor(sent, writes!, method, address)) return { granted, evidence: null, basis: "sent", holds: false, whyNl: `deze run heeft dit verzoek verstuurd (${method.toUpperCase()} ${address}), dus het wordt niet tegengehouden` };
+  const sentWrite = sentFor(sent, writes!, method, address);
   const evidence = sendRefusalFor(refusals, method, address);
   if (evidence?.kind === "permission") return { granted, evidence, basis: "refused", holds: false, whyNl: `deze run mag naar ${granted} versturen, en in de waarnemingen is dit verzoek van voor dat recht tegengehouden` };
+  // The later of the two decides: a refusal after the send still holds, and a send after the refusal clears it (#724).
+  if (sentWrite && (!evidence || sentAfterRefusal(sentWrite, evidence))) return { granted, evidence: null, basis: "sent", holds: false, whyNl: `deze run heeft dit verzoek verstuurd (${method.toUpperCase()} ${address}), dus het wordt niet tegengehouden` };
   if (evidence) return { granted, evidence, basis: "refused", holds: true, whyNl: evidence.reasonNl ?? "de waarneming noemt geen reden bij deze weigering" };
   return { granted, evidence: null, basis: "unshown", holds: true, whyNl: `de run mag naar ${granted} versturen, maar geen waarneming en geen verzending in deze run laat zien dat dit verzoek aankwam` };
 }

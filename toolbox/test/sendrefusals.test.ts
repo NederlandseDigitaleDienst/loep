@@ -76,3 +76,14 @@ test("a scheme-less address with a default port is the same request as the obser
   const verdict = requestVerdict(local, refusals, [], "POST", "127.0.0.1:80/admin-ajax.php");
   assert.deepEqual([verdict.granted, verdict.holds], ["http://127.0.0.1", false], "the refusal is found and the entry is stale");
 });
+
+test("the later of a send and a refusal decides whether the request still holds (#724)", () => {
+  const budget = refusalOf([blocked("POST", `${SITE}/x`, { reasonNl: "het budget is op", writeBudget: "out" })]);
+  const sent = (at: string): SentWrite[] => [{ method: "POST", path: "/x", at }];
+  const before = requestVerdict(writes, budget, sent("2026-11-29T08:59:00.000Z"), "POST", "site.nl/x");
+  assert.deepEqual([before.holds, before.basis], [true, "refused"], "a send from before the refused request does not clear it");
+  const after = requestVerdict(writes, budget, sent("2026-11-29T09:01:00.000Z"), "POST", "site.nl/x");
+  assert.deepEqual([after.holds, after.basis], [false, "sent"], "a send after the refusal makes the entry stale");
+  // Without a time on either side the refusal stands: a send never clears a refusal it cannot place after it.
+  assert.equal(requestVerdict(writes, budget, [{ method: "POST", path: "/x" }], "POST", "site.nl/x").holds, true);
+});
