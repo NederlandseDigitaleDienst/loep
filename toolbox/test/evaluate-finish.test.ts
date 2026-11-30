@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { collect } from "../src/commands/collect.ts";
+import { contrast } from "../src/commands/contrast.ts";
 import { evaluate } from "../src/commands/evaluate.ts";
 import { exploreContext } from "../src/commands/explore.ts";
 import { gaps } from "../src/commands/gaps.ts";
@@ -13,6 +14,7 @@ import { checkInstrumentVerdict, instrumentPending, instrumentTasks, loadInstrum
 import { inventory } from "../src/commands/inventory.ts";
 import { render } from "../src/commands/render.ts";
 import { sample } from "../src/commands/sample.ts";
+import { states } from "../src/commands/states.ts";
 import { readJson, sha256File, writeJson } from "../src/lib/canonical.ts";
 import type { Evaluation } from "../src/lib/evaluation.ts";
 import type { Manifest } from "../src/lib/manifest.ts";
@@ -79,6 +81,9 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
   await writeJson(join(run, "site-check.json"), { ok: true, siteSha256: await sha256File(join(run, "site.json")), checkedAt: new Date().toISOString(), problems: [], replays: [], unusedRecipes: [] });
   await sample(run, "seed");
   await collect({ run });
+  // The other two stages of the sweep: without them `tasks` refuses a judgment (#765).
+  await contrast(run, { atOnce: 2 });
+  await states(run, { atOnce: 2 });
 
   // Walks: given up on. Judges and verifiers: three criteria stay open, one passes.
   const only = Object.values(CRITERIA);

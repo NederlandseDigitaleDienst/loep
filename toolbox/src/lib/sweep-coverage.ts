@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { pageCoverage, stateCoverage } from "./extractors.ts";
 import { acceptedGapFor, NOT_OPENED_ON_PAGE_TYPE, notOpenedAdviceNl } from "./sitemodel.ts";
 import type { PageData, RunData } from "./rundata.ts";
@@ -115,6 +117,48 @@ export function sweepCoverageGaps(run: RunData): { coverage: SweepCoverageGap[];
   return { coverage, warnings, limitations };
 }
 
+/**
+ * The other gaps the sweep owns: a stage that never ran (`sweep-complete`), and a page that collect could not
+ * measure and that is therefore not in the run at all (`pages-loaded`). The gate checks both; `tasks` refuses on
+ * them for the same reason as on the coverage gaps (#765).
+ */
+export function sweepRunGaps(run: RunData): { sweepComplete: SweepCoverageGap[]; pagesLoaded: SweepCoverageGap[] } {
+  const sweepComplete: SweepCoverageGap[] = [];
+  if (!run.states) sweepComplete.push({ check: "sweep-complete", page: null, url: null, state: "default", missingNl: "De interactieproef (states) heeft niet gedraaid.", fixedBy: "sweep" });
+  if (!run.contrast) sweepComplete.push({ check: "sweep-complete", page: null, url: null, state: "default", missingNl: "De contrastmeting (contrast) heeft niet gedraaid.", fixedBy: "sweep" });
+  if (run.siteModel && !run.siteStates) sweepComplete.push({ check: "sweep-complete", page: null, url: null, state: "default", missingNl: "Er is een sitemodel, maar de toestanden daaruit zijn niet vastgelegd; draai collect opnieuw.", fixedBy: "sweep" });
+  const pagesLoaded = (run.collectFailed ?? [])
+    .filter((entry) => entry.item.kind !== "embedded")
+    .map((entry) => ({
+      check: "pages-loaded",
+      page: entry.label,
+      url: entry.item.url,
+      state: "default",
+      missingNl: `De veegronde kon deze pagina ook bij een tweede poging niet meten (${entry.error.slice(0, 160)}). Er is geen bewijs van deze pagina; draai collect opnieuw voor deze pagina.`,
+      measured: { collectError: entry.error },
+      fixedBy: "sweep" as const,
+    }));
+  return { sweepComplete, pagesLoaded };
+}
+
+const gapKey = (gap: { check: string; url?: string | null; state?: string; component?: string }): string => JSON.stringify([gap.check, gap.url ?? null, gap.state ?? null, gap.component ?? null]);
+
+/** What the gate kept in gate.json as a limitation: the gaps it stopped asking the sweep to close. */
+function gateLimitations(run: RunData): { check: string; url?: string | null; state?: string; component?: string }[] {
+  if (!run.dir) return [];
+  try {
+    const gate = JSON.parse(readFileSync(join(run.dir, "gate.json"), "utf8")) as { limitations?: unknown };
+    if (!Array.isArray(gate.limitations)) return [];
+    return gate.limitations.filter((entry): entry is { check: string; url?: string | null; state?: string; component?: string } => {
+      if (typeof entry !== "object" || entry === null) return false;
+      const gap = entry as { check?: unknown; url?: unknown };
+      return typeof gap.check === "string" && (gap.url === undefined || gap.url === null || typeof gap.url === "string");
+    });
+  } catch {
+    return [];
+  }
+}
+
 const listNl = (items: string[]): string => {
   const shown = items.slice(0, 4);
   return items.length <= 4 ? shown.join(", ") : `${shown.join(", ")} en ${items.length - 4} andere`;
@@ -126,7 +170,17 @@ const listNl = (items: string[]): string => {
  * limitation do not hold the judgments back: the gate lets the run go on with them too.
  */
 export function sweepIncompleteNl(run: RunData): string | null {
-  const open = sweepCoverageGaps(run).coverage.filter((gap) => gap.limitationNl === undefined && acceptedGapFor(run.siteModel, gap) === undefined);
+  // The gate may have given up on a gap and put it in gate.json as a limitation: the run goes on with it, and so does `tasks`.
+  // A gap it gave up on stays missing from the run, so without this every approved run would refuse a judgment (#765).
+  const limited = new Set(gateLimitations(run).map(gapKey));
+  const runGaps = sweepRunGaps(run);
+  const open = [...sweepCoverageGaps(run).coverage, ...runGaps.sweepComplete, ...runGaps.pagesLoaded].filter(
+    (gap) =>
+      gap.limitationNl === undefined &&
+      !limited.has(gapKey(gap)) &&
+      // The gate matches an accepted gap on the address of the page, not on its label in the sample (#765).
+      acceptedGapFor(run.siteModel, { check: gap.check, page: gap.url, component: gap.component, state: gap.state }) === undefined,
+  );
   if (open.length === 0) return null;
   const parts: string[] = [];
   const pages = [...new Set(open.filter((gap) => gap.check === "coverage" && gap.page !== null).map((gap) => gap.page!))];
@@ -142,5 +196,9 @@ export function sweepIncompleteNl(run: RunData): string | null {
   if (components.length > 0) parts.push(`${components.length === 1 ? "1 onderdeel ging" : `${components.length} onderdelen gingen`} op een paginatype niet open`);
   const probes = open.filter((gap) => gap.check === "coverage" && gap.page === null && gap.url === null && !Array.isArray(gap.measured?.missing));
   if (probes.length > 0) parts.push(`${probes.length === 1 ? "1 proef ontbreekt" : `${probes.length} proeven ontbreken`} van de veegronde`);
+  const stages = open.filter((gap) => gap.check === "sweep-complete").map((gap) => gap.missingNl.replace(/\.$/, "").replace(/^./, (letter) => letter.toLowerCase()));
+  if (stages.length > 0) parts.push(stages.join("; "));
+  const unmeasuredPages = open.filter((gap) => gap.check === "pages-loaded");
+  if (unmeasuredPages.length > 0) parts.push(`${unmeasuredPages.length === 1 ? "1 pagina is" : `${unmeasuredPages.length} pagina's zijn`} niet gemeten (${listNl(unmeasuredPages.map((gap) => gap.page ?? gap.url ?? ""))})`);
   return `de veegronde van deze ronde is nog niet af: ${parts.join("; ")}. Draai sweep opnieuw en daarna tasks`;
 }

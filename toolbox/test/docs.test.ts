@@ -12,9 +12,11 @@ import { briefPending, BUDGETS, FREE_STALLED_SESSIONS, INSTRUMENT_FLOW, loadInst
 import { CEILINGS, EXTENSION, MEASURED_USE, REFERENCE_SITE_SIZE, WALK_STATES } from "../src/lib/budget.ts";
 import { FINISH_FACTOR, LOOK_COMMANDS, MEASURE_COMMANDS, NOT_SENT, openPoint, SESSION_COMMANDS } from "../src/lib/verdict.ts";
 import { voiceoverWarningNl } from "../src/lib/voiceover.ts";
+import { sweepIncompleteNl } from "../src/lib/sweep-coverage.ts";
 import { writeBudgetsNl } from "../src/lib/writes.ts";
 import { SESSION_MANAGEMENT } from "../src/session/client.ts";
 import { DEFAULT_DAEMON_LIMITS } from "../src/session/safety.ts";
+import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 
 // The descriptions drifted away from the code once. This test guards the part a script can
 // see: the commands and tasks a description names exist, every command is described, every
@@ -337,8 +339,6 @@ interface WorkflowState {
   siteOutage?: string;
   /** What pending says while the site asked for less traffic and its pause is not over. */
   sitePause?: string;
-  /** What pending says while the sweep of the round is not complete (#765). */
-  sweepIncomplete?: string;
   /** At done: criteria that can get a new finishing round now that the site answers again. */
   again?: string[];
   /** What pending says when the budget for sending is about to run out, or what a stand made up in its place. */
@@ -377,7 +377,7 @@ interface WorkflowResult {
  * "site" is an agent that heard from its session that the site has an outage, and says so; "fine" is an agent
  * that did its task and says in its report that the site had no outage.
  */
-async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], seconds: (task: string) => number = () => 0.002, models?: unknown, extra: { toolbox?: FakeToolbox; trouble?: (what: string, call: number) => "throw" | "null" | "site" | "fine" | undefined } = {}) {
+async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], seconds: (task: string) => number = () => 0.002, models?: unknown, extra: { toolbox?: FakeToolbox; standError?: string; trouble?: (what: string, call: number) => "throw" | "null" | "site" | "fine" | undefined } = {}) {
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<WorkflowResult>;
   const script = new AsyncFunction("args", "agent", "parallel", "log", read("skills/nldd-a11y-audit/onderzoek.workflow.js").replace(/^export const meta/m, "const meta"));
   const toolbox = extra.toolbox ?? { attempts: {}, skips: [] };
@@ -394,6 +394,7 @@ async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], 
     calls++;
     if (options.phase === "Stand") {
       stands.push(prompt);
+      if (extra.standError) throw new Error(extra.standError);
       const trouble = extra.trouble?.("stand", calls);
       if (trouble === "throw") throw new Error(QUOTA);
       if (trouble === "null") return null;
@@ -412,7 +413,7 @@ async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], 
         (state[phase] ?? [])
           .filter((id) => !toolbox.skips.includes(`${phase}:${id}`))
           .map((id) => ({ id, attempts: toolbox.attempts[`${phase}:${id}`] ?? 0, ...(state.stalled?.[`${phase}:${id}`] ? { stalled: state.stalled[`${phase}:${id}`] } : {}) }));
-      return { phase: state.phase, walks: open("walks"), judges: open("judges"), verifiers: open("verifiers"), finishers: open("finishers"), ...(state.siteOutage ? { siteOutage: state.siteOutage } : {}), ...(state.sitePause ? { sitePause: state.sitePause } : {}), ...(state.sweepIncomplete ? { sweepIncomplete: state.sweepIncomplete } : {}), ...(state.again ? { again: state.again } : {}), ...(state.sendingLow ? { sendingLow: state.sendingLow } : {}), ...(state.voiceover ? { voiceover: state.voiceover } : {}) };
+      return { phase: state.phase, walks: open("walks"), judges: open("judges"), verifiers: open("verifiers"), finishers: open("finishers"), ...(state.siteOutage ? { siteOutage: state.siteOutage } : {}), ...(state.sitePause ? { sitePause: state.sitePause } : {}), ...(state.again ? { again: state.again } : {}), ...(state.sendingLow ? { sendingLow: state.sendingLow } : {}), ...(state.voiceover ? { voiceover: state.voiceover } : {}) };
     }
     const task = /Lees het bestand (\S+)/.exec(prompt)![1]!;
     events.push({ task, what: "start" });
@@ -671,16 +672,17 @@ test("a pause after a 429 pauses the workflow as well: no agent starts while the
   }
 });
 
-test("a sweep that is not complete pauses the workflow before any agent starts", async () => {
-  const said = "de veegronde van deze ronde is nog niet af: op 1 pagina ontbreken metingen (P1). Draai sweep opnieuw en daarna tasks";
-  const paused = await runWorkflow(3, [{ phase: "walks", walks: ["start"], sweepIncomplete: said }, { phase: "done" }]);
+test("tasks that refuses on an unfinished sweep pauses the workflow before any agent starts", async () => {
+  // The exact words tasks writes for a run whose interaction probe did not run, so a reworded message breaks this test too.
+  const said = `tasks: ${sweepIncompleteNl(coveredRun([coveredPage("P1", "https://www.example.nl/")], { states: null }))!}. Een beoordeling op de metingen van nu zou vervallen zodra de veegronde iets schrijft`;
+  const paused = await runWorkflow(3, [], undefined, undefined, { standError: said });
   assert.equal(paused.events.length, 0, "no agent starts");
   assert.equal(paused.result.paused, `de veegronde van deze ronde is nog niet af, run gepauzeerd; draai sweep af en start de werkstroom opnieuw (stand 1: ${said})`);
   assert.equal(paused.result.last, "veegronde");
   assert.deepEqual(paused.result.history.map((entry) => entry.phase), ["veegronde"]);
-  assert.match(paused.stands[0]!, /en soms siteOutage, sitePause, sweepIncomplete/);
-  // The workflow reads the words pending writes: a test holds the two together.
-  assert.match(read("toolbox/src/lib/sweep-coverage.ts"), /return `de veegronde van deze ronde is nog niet af: /);
+  // The refusal reaches the workflow as the error of the stand because tasks runs before pending; reversed, it would be a pending field again.
+  const prompt = paused.stands[0]!;
+  assert.ok(prompt.indexOf("audit tasks --run RUN") < prompt.indexOf("audit pending --run RUN --brief"), "tasks runs before pending");
 });
 
 test("a workflow started again after a pause goes on with the attempts the run holds", async () => {

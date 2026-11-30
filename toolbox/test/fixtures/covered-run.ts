@@ -46,13 +46,33 @@ function coveredContrast(pages: PageData[]): RunData["contrast"] {
   ) as unknown as RunData["contrast"];
 }
 
+/** The interaction probe of a completed sweep: it ran, and had nothing to press keys on or point at. */
+function coveredStates(): NonNullable<RunData["states"]> {
+  return {
+    dialogs: [],
+    formErrors: [],
+    singleKeys: { pagesExamined: 0, keysPressed: [], reactions: [], states: [] },
+    hover: [],
+    examined: { triggers: 0, forms: 0, hoverTargets: 0 },
+    hoverCoverage: { limit: 0, found: 0, examined: 0, notExamined: 0, notExaminedExamples: [], kinds: 0, narrowPages: [], states: [] },
+    downEventCoverage: { limit: 0, kindsFound: 0, examined: 0, goneBeforePress: [], notExamined: 0, notExaminedExamples: [], pagesWithOwnListener: [], pagesWithOnlyDelegatedListener: [], pagesWithoutListener: 0, narrowPages: [], states: [] },
+    skipped: [],
+  };
+}
+
+/** The states of the site model as a completed sweep leaves them: none, because there was nothing to open. */
+function coveredSiteStates(): NonNullable<RunData["siteStates"]> {
+  return { siteSha256: "", seeded: { blockers: [], cookies: 0, storedValues: 0 }, dismissals: [], states: [] };
+}
+
 export function coveredRun(pages: PageData[], extra: Partial<RunData> = {}): RunData {
   return {
     dir: "",
     inventory: { baseUrl: "https://site.test/", notFoundProbe: "", skipped: [], totals: {} },
     sample: { items: [] },
     pages,
-    states: null,
+    states: coveredStates(),
+    siteStates: coveredSiteStates(),
     contrast: coveredContrast(pages),
     ...extra,
   } as unknown as RunData;

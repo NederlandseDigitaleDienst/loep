@@ -5,12 +5,14 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { collect } from "../src/commands/collect.ts";
+import { contrast } from "../src/commands/contrast.ts";
 import { evaluate } from "../src/commands/evaluate.ts";
 import { explore, exploreContext } from "../src/commands/explore.ts";
 import { instrumentTasks } from "../src/commands/instrument-tasks.ts";
 import { inventory } from "../src/commands/inventory.ts";
 import { render } from "../src/commands/render.ts";
 import { sample } from "../src/commands/sample.ts";
+import { states } from "../src/commands/states.ts";
 import { seal, verify } from "../src/commands/verify.ts";
 import { canonicalJson, readJson, sha256File, writeJson } from "../src/lib/canonical.ts";
 import { LOGIN_SESSION_FILE, LoginExpired, loginForRun, loginNl, NOT_LOGGED_IN_NL, runLoginState, setRunLogin } from "../src/lib/login.ts";
@@ -155,6 +157,8 @@ test("the session is in no seal, no report, no dossier and no task; they name th
   setRunLogin(run);
   const token = tokenOf(join(run, LOGIN_SESSION_FILE));
   // The tasks of the agents and the dossier of a criterion.
+  await contrast(run, { atOnce: 2 });
+  await states(run, { atOnce: 2 });
   const prompt = readFileSync((await explore(run)).task, "utf8");
   assert.match(prompt, /\*\*Deze site wordt onderzocht achter een inlog\.\*\* Elke `open` begint ingelogd met een testaccount \(rol: aanvrager met lopende zaken\)\..*Log nooit uit/s);
   await instrumentTasks(run, { only: ["2.4.2"] });

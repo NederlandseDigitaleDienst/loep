@@ -20,7 +20,7 @@ import { drawMarks } from "../session/marks.ts";
 import { coversContent, type Overlay } from "../session/recipe.ts";
 import type { CapturedState } from "./modelsweep.ts";
 import { missedNl } from "../lib/sweepstamp.ts";
-import { fixedByReason, sweepCoverageGaps } from "../lib/sweep-coverage.ts";
+import { fixedByReason, sweepCoverageGaps, sweepRunGaps } from "../lib/sweep-coverage.ts";
 
 /**
  * The evidence gate: is what the sweep collected good enough to judge a site on? First
@@ -231,6 +231,8 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
   for (const entry of run.collectFailed ?? []) {
     if (entry.item.kind === "embedded") limitations.push({ check: "frame-not-loaded", page: entry.label, url: entry.item.url, state: "default", missingNl: `Dit ingesloten venster is niet los gemeten (${entry.error}). Het staat wel op de pagina waarop het voorkomt, en die is gemeten.` });
   }
+  // The stages of the sweep and the pages collect could not measure are the sweep's too, and `tasks` refuses on the same gaps (#765).
+  const sweepRun = sweepRunGaps(run);
   for (const entry of run.inventory.skipped.filter((skipped) => skipped.reason.startsWith("failed to load") && !startedDownload(skipped.reason))) {
     limitations.push({ check: "page-not-loaded", page: null, url: entry.url, state: "default", missingNl: `Deze pagina laadde niet tijdens de inventaris en is niet onderzocht (${entry.reason}).` });
   }
@@ -238,7 +240,7 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
     "pages-loaded",
     [
       ...failed.map((page) => ({ check: "pages-loaded", ...on(page), state: "default", missingNl: `De pagina gaf bij het laden ${page.item.status === null ? "geen antwoord" : `status ${page.item.status}`}. Wat is vastgelegd, is een foutpagina.`, measured: { status: page.item.status } })),
-      ...(run.collectFailed ?? []).filter((entry) => entry.item.kind !== "embedded").map((entry) => ({ check: "pages-loaded", page: entry.label, url: entry.item.url, state: "default", missingNl: `De veegronde kon deze pagina ook bij een tweede poging niet meten (${entry.error.slice(0, 160)}). Er is geen bewijs van deze pagina; draai collect opnieuw voor deze pagina.`, measured: { collectError: entry.error }, fixedBy: "sweep" as const })),
+      ...sweepRun.pagesLoaded,
     ],
     `${run.pages.length} pagina's geladen`,
   );
@@ -297,6 +299,8 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
   // check, from the same definition `tasks` refuses on (#765).
   const swept = sweepCoverageGaps(run);
   const coverageGaps: Gap[] = [...swept.coverage];
+  // These warnings used to be interleaved with the Tab warning below. Nothing reads their order: gate.json only counts
+  // them, and the review skips a state by its check. They come as one block because `tasks` shares this definition.
   warnings.push(...swept.warnings);
   limitations.push(...swept.limitations);
   // The Tab walk in the narrow window, next to what there is to reach there. A warning: the walk in the default window decides whether the evidence is enough.
@@ -390,12 +394,8 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
   }
   add("page-resource-not-loaded", pageNotLoadedGaps, "elke pagina is gemeten met de stylesheets en scripts van de site zelf");
 
-  // 5. The sweep itself must be complete.
-  const incomplete: Gap[] = [];
-  if (!run.states) incomplete.push({ check: "sweep-complete", page: null, url: null, state: "default", missingNl: "De interactieproef (states) heeft niet gedraaid.", fixedBy: "sweep" });
-  if (!run.contrast) incomplete.push({ check: "sweep-complete", page: null, url: null, state: "default", missingNl: "De contrastmeting (contrast) heeft niet gedraaid.", fixedBy: "sweep" });
-  if (model && !run.siteStates) incomplete.push({ check: "sweep-complete", page: null, url: null, state: "default", missingNl: "Er is een sitemodel, maar de toestanden daaruit zijn niet vastgelegd; draai collect opnieuw.", fixedBy: "sweep" });
-  add("sweep-complete", incomplete, "collect, contrast en states hebben gedraaid");
+  // 5. The sweep itself must be complete, from the same definition `tasks` refuses on (#765).
+  add("sweep-complete", sweepRun.sweepComplete, "collect, contrast en states hebben gedraaid");
   for (const skipped of run.states?.skipped ?? []) {
     const page = run.pages.find((entry) => entry.label === skipped.page);
     warnings.push({ check: "step-skipped", page: skipped.page, url: page?.item.url ?? null, state: "default", missingNl: `Een stap van de interactieproef is niet afgemaakt: ${skipped.step}.` });

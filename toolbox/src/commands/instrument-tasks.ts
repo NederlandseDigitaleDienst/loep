@@ -861,11 +861,17 @@ export async function instrumentTasks(runDir: string, options: TaskOptions = {})
   // The tasks are written into the run, and their agents measure there: on a sealed run that breaks the seal.
   refuseUnderSeal(join(runDir, "tasks"));
   const previous = isInstrumentRun(runDir) ? await loadInstrumentIndex(runDir) : null;
-  const finished = Boolean(previous?.finishDecided) && FINISHED_PHASES.includes((await instrumentPending(runDir, options.run ? { run: options.run } : {})).phase);
-  if (!finished && (options.again ?? []).length === 0) return writeTasks(runDir, options, previous, false);
+  // The run is read once: `pending` needs it for the sweep, and `writeTasks` for the tasks. A run that cannot be read yet
+  // leaves the error to `writeTasks`, which says what collect has to do; `pending` reports an unfinished sweep instead (#765).
+  const run = options.run ?? (await loadRun(runDir).catch(() => null));
+  // Half-written by collect: there is nothing to judge yet, and the same message as `pending` says why (#765).
+  if (!run && existsSync(join(runDir, "pages"))) throw new Error("de veegronde van deze ronde is nog niet af: de metingen zijn nog niet te lezen. Draai sweep opnieuw en daarna tasks");
+  const withRun = run ? { ...options, run } : options;
+  const finished = Boolean(previous?.finishDecided) && FINISHED_PHASES.includes((await instrumentPending(runDir, run ? { run } : {})).phase);
+  if (!finished && (options.again ?? []).length === 0) return writeTasks(runDir, withRun, previous, false);
   const kept = keepTaskFiles(runDir);
   try {
-    return await writeTasks(runDir, options, previous, finished && !options.reopen);
+    return await writeTasks(runDir, withRun, previous, finished && !options.reopen);
   } catch (error) {
     kept.restore();
     throw error;
@@ -1299,13 +1305,21 @@ export function longestFirst<T>(items: T[], weight: (item: T) => number): T[] {
 }
 
 /** What is still to do, per phase. A verdict whose stamp no longer matches dossier, procedure, prompt, candidates or cited observations counts as not there. */
-export async function instrumentPending(runDir: string, options: { run?: RunData } = {}): Promise<InstrumentPending> {
+export async function instrumentPending(runDir: string, options: { run?: RunData | null } = {}): Promise<InstrumentPending> {
   const index = await loadInstrumentIndex(runDir);
   const observations = loadObservations(runDir);
   // A sweep that is not complete writes candidates and the dossier when it goes on: no agent may start before it is (#765).
-  // A run built by hand has no `pages` folder and no sweep to wait for.
-  const run = options.run ?? (existsSync(join(runDir, "pages")) ? await loadRun(runDir) : null);
-  const sweepNl = run ? sweepIncompleteNl(run) : null;
+  // A run built by hand has no `pages` folder and no sweep to wait for. A run mid-collect cannot even be read: that is a
+  // sweep still to finish, not a reason to fail before the agent starts.
+  let sweepNl: string | null = null;
+  if (options.run) sweepNl = sweepIncompleteNl(options.run);
+  else if (options.run === undefined && existsSync(join(runDir, "pages"))) {
+    try {
+      sweepNl = sweepIncompleteNl(await loadRun(runDir));
+    } catch {
+      sweepNl = "de veegronde van deze ronde is nog niet af: de metingen zijn nog niet te lezen. Draai sweep opnieuw en daarna tasks";
+    }
+  }
   const siteOutage = await siteOutageNl(runDir);
   const sitePause = siteOutage ? null : sitePauseNl(runDir);
   if (sweepNl) {
