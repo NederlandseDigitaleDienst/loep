@@ -408,7 +408,7 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
   const holdsBack = (request: { method?: unknown; address?: unknown }): boolean => {
     if (typeof request.method !== "string" || typeof request.address !== "string") return true;
     if (["GET", "HEAD"].includes(request.method.toUpperCase())) return true;
-    return requestVerdict(run.writes, run.sendRefusals ?? [], request.method, request.address).holds;
+    return requestVerdict(run.writes, run.sendRefusals ?? [], run.writesSent ?? [], request.method, request.address).holds;
   };
 
   // 6. Components: did what the model describes open?
@@ -461,10 +461,12 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
         // A GET is refused only when it goes to a host outside the run: that is a read, and a choice of what the run covers, not a write.
         if (["GET", "HEAD"].includes(String(request.method).toUpperCase())) limitations.push({ check: "needs-host-outside-run", ...where, missingNl: `Niet onderzoekbaar zonder een adres buiten de run: het onderdeel "${component.id}" heeft ${request.method} ${request.address} nodig, en dat adres hoort niet bij de afbakening (inventory --also-origin).` });
         else {
-          const verdict = requestVerdict(run.writes, run.sendRefusals ?? [], request.method, request.address);
-          // A write to an origin the run may send to is not held back by a refusal from before that right (#724).
+          const verdict = requestVerdict(run.writes, run.sendRefusals ?? [], run.writesSent ?? [], request.method, request.address);
+          // A write to an origin the run may send to is not held back by a refusal from before that right, nor by a request the run sent itself (#724).
           if (!verdict.holds) continue;
-          limitations.push({ check: "needs-write-request", ...where, missingNl: `Niet onderzoekbaar zonder schrijfverzoek: het onderdeel "${component.id}" heeft ${request.method} ${request.address} nodig, en dat verzoek wordt tegengehouden: ${verdict.whyNl}.` });
+          // With the right and no send or refusal in this run, the model's claim is unshown: not a refusal of the run (#709).
+          if (verdict.basis === "unshown") limitations.push({ check: "unverified-write-request", ...where, missingNl: `Niet vastgesteld of dit verzoek aankomt: het onderdeel "${component.id}" heeft ${request.method} ${request.address} nodig, en ${verdict.whyNl}.` });
+          else limitations.push({ check: "needs-write-request", ...where, missingNl: `Niet onderzoekbaar zonder schrijfverzoek: het onderdeel "${component.id}" heeft ${request.method} ${request.address} nodig, en dat verzoek wordt tegengehouden: ${verdict.whyNl}.` });
         }
       }
     }

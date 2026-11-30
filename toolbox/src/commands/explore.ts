@@ -12,7 +12,7 @@ import { makeWorkDir } from "../lib/workdir.ts";
 import { siteLabel } from "../lib/origins.ts";
 import { textHasTerm } from "../lib/searchterm.ts";
 import { sendRefusalsForRun } from "../lib/sendrefusals.ts";
-import { writesForRun } from "../lib/writes.ts";
+import { writesForRun, writesSentForRun } from "../lib/writes.ts";
 import { acceptedGapFor, approvedReads, frameAddress, literalSearchTermNl, NOT_OPENED_ON_PAGE_TYPE, POSTCONDITION_NOT_HELD_NL, SEARCH_TERM_PLACEHOLDER, notOpenedAdviceNl, pageTypesToCheck, readSiteModel, REVIEW_MISSING, searchTermForRun, sendsToCandidates, sendsToReplayProblem, SITE_CHECK_FILE, SITE_MODEL_FILE, validateSiteModel, withRunTerms, type ModelContext, type PageType, type Postcondition, type SiteCheck, type SiteModel } from "../lib/sitemodel.ts";
 import { cliCall } from "../lib/commands.ts";
 import { LOOK_COMMANDS } from "../lib/verdict.ts";
@@ -204,6 +204,8 @@ async function modelContext(runDir: string, inventory: Inventory): Promise<Model
     // was about the budget or the boundary rather than permission (#724).
     writes,
     sendRefusals: await sendRefusalsForRun(runDir, writes),
+    // A request the run sent itself is no rule of the model, whatever a round without that right said (#709).
+    writesSent: writes ? writesSentForRun(runDir) : [],
   };
 }
 

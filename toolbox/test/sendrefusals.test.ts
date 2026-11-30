@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Blocked } from "../src/session/safety.ts";
-import { addressKey, requestVerdict, sendRefusalFor, sendRefusalsOf } from "../src/lib/sendrefusals.ts";
+import { addressKey, requestVerdict, sendRefusalFor, sendRefusalsOf, type SentWrite } from "../src/lib/sendrefusals.ts";
 import type { WritePermission } from "../src/lib/writes.ts";
 
 const SITE = "https://site.nl";
@@ -49,11 +49,30 @@ test("a request refused more than once keeps the refusal that says the most (#72
 test("a request to an origin the run may send to holds only when its refusal was not about permission (#724)", () => {
   const permission = refusalOf([blocked("POST", `${SITE}/x`)]);
   const budget = refusalOf([blocked("POST", `${SITE}/x`, { reasonNl: "het budget is op", writeBudget: "out" })]);
-  assert.equal(requestVerdict(writes, permission, "POST", "site.nl/x").holds, false, "a refusal from before the right holds nothing back");
-  assert.deepEqual([requestVerdict(writes, budget, "POST", "site.nl/x").holds, requestVerdict(writes, budget, "POST", "site.nl/x").whyNl], [true, "het budget is op"]);
-  const unshown = requestVerdict(writes, [], "POST", "site.nl/y");
-  assert.equal(unshown.holds, true, "without evidence the entry stands");
-  assert.match(unshown.whyNl, /geen waarneming laat zien dat dit verzoek aankwam/);
-  assert.equal(requestVerdict(null, permission, "POST", "site.nl/x").holds, true, "a run without the right sends nowhere");
-  assert.equal(requestVerdict(writes, permission, "POST", "betaal.example.nl/x").holds, true, "another origin is not opened by the right");
+  assert.equal(requestVerdict(writes, permission, [], "POST", "site.nl/x").holds, false, "a refusal from before the right holds nothing back");
+  assert.deepEqual([requestVerdict(writes, budget, [], "POST", "site.nl/x").holds, requestVerdict(writes, budget, [], "POST", "site.nl/x").whyNl], [true, "het budget is op"]);
+  const unshown = requestVerdict(writes, [], [], "POST", "site.nl/y");
+  assert.deepEqual([unshown.holds, unshown.basis], [true, "unshown"], "without a send or a refusal the entry stands as unshown");
+  assert.match(unshown.whyNl, /geen waarneming en geen verzending in deze run laat zien dat dit verzoek aankwam/);
+  assert.equal(requestVerdict(null, permission, [], "POST", "site.nl/x").holds, true, "a run without the right sends nowhere");
+  assert.equal(requestVerdict(writes, permission, [], "POST", "betaal.example.nl/x").holds, true, "another origin is not opened by the right");
+});
+
+test("a request the log of writes shows the run sent is stale, from which round the model comes (#709, #724)", () => {
+  const sent: SentWrite[] = [{ method: "POST", path: "/admin-ajax.php" }];
+  const verdict = requestVerdict(writes, [], sent, "POST", "site.nl/admin-ajax.php");
+  assert.deepEqual([verdict.holds, verdict.basis], [false, "sent"]);
+  assert.match(verdict.whyNl, /deze run heeft dit verzoek verstuurd \(POST site\.nl\/admin-ajax\.php\)/);
+  // The log of a run with more than one grant names the origin of each write; another origin is another request.
+  const elsewhere: SentWrite[] = [{ method: "POST", path: "/admin-ajax.php", origin: "https://test.example.nl" }];
+  assert.equal(requestVerdict(writes, [], elsewhere, "POST", "site.nl/admin-ajax.php").holds, true);
+  // A query in the address is no part of the request the log keeps.
+  assert.equal(requestVerdict(writes, [], sent, "POST", "site.nl/admin-ajax.php?action=x").basis, "sent");
+});
+
+test("a scheme-less address with a default port is the same request as the observation (#724)", () => {
+  const local: WritePermission = { origin: "http://127.0.0.1", local: true, declaredBy: null, declaredAt: "2026-11-30T10:00:00.000Z" };
+  const refusals = sendRefusalsOf([{ id: "verken-0001", blocked: [blocked("POST", "http://127.0.0.1:80/admin-ajax.php")] }], local);
+  const verdict = requestVerdict(local, refusals, [], "POST", "127.0.0.1:80/admin-ajax.php");
+  assert.deepEqual([verdict.granted, verdict.holds], ["http://127.0.0.1", false], "the refusal is found and the entry is stale");
 });

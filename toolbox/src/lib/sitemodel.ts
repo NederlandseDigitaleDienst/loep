@@ -4,7 +4,7 @@ import { readJson, sha256, sha256File } from "./canonical.ts";
 import { addressOf, readMatches, readRequestProblems, type ReadRequest } from "./reads.ts";
 import { TERM_SERVICES } from "./searchbody.ts";
 import { SEARCH_FALLBACK, SEARCH_NONE, SEARCH_TERM_FORM } from "./searchterm.ts";
-import { requestVerdict, type SendRefusal } from "./sendrefusals.ts";
+import { requestVerdict, type SendRefusal, type SentWrite } from "./sendrefusals.ts";
 import type { WritePermission } from "./writes.ts";
 
 /**
@@ -344,6 +344,12 @@ export interface ModelContext {
    * before the right, and the model may not keep it in `blockedRequests`. Absent when not checked.
    */
   sendRefusals?: readonly SendRefusal[];
+  /**
+   * The writes the run sent, from its log, as `requestVerdict` needs them: a request in
+   * `blockedRequests` that the log shows went through is no rule of the model, also when the
+   * observations of the round that made the model are not in this run any more. Absent when not checked.
+   */
+  writesSent?: readonly SentWrite[];
 }
 
 const ID = /^[a-z0-9][a-z0-9-]{0,40}$/;
@@ -557,7 +563,7 @@ export function validateSiteModel(value: unknown, context: ModelContext): string
       for (const request of component.blockedRequests as unknown[]) {
         if (!isRecord(request) || !isText(request.method) || !isText(request.address)) continue;
         if (["GET", "HEAD"].includes(request.method.toUpperCase())) continue;
-        const verdict = requestVerdict(context.writes, context.sendRefusals ?? [], request.method, request.address);
+        const verdict = requestVerdict(context.writes, context.sendRefusals ?? [], context.writesSent ?? [], request.method, request.address);
         if (!verdict.holds) problems.push(`${where}: onderdeel "${String(component.id)}" noemt ${request.method} ${request.address} onder blockedRequests, maar ${verdict.whyNl}; haal het weg uit blockedRequests`);
       }
     }

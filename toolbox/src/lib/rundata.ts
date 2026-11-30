@@ -15,8 +15,8 @@ import type { Placement } from "../browser/session.ts";
 import type { Missed } from "./sweepstamp.ts";
 import { loginForRun, type LoginMark } from "./login.ts";
 import { readsForRun, type ReadRequest } from "./reads.ts";
-import { sendRefusalsForRun, type SendRefusal } from "./sendrefusals.ts";
-import { writesForRun, type WritePermission } from "./writes.ts";
+import { sendRefusalsForRun, type SendRefusal, type SentWrite } from "./sendrefusals.ts";
+import { writesForRun, writesSentForRun, type WritePermission } from "./writes.ts";
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -494,6 +494,12 @@ export interface RunData {
    * before the run had that right (#724). Absent in data built by hand, and when the run may not send.
    */
   sendRefusals?: SendRefusal[];
+  /**
+   * Writes the run sent, from its log of writes. A request in the site model that the log shows
+   * went through is no reason a component cannot be examined, also when the observations of the
+   * round that made the model are not in this run any more (#709, #724). Absent in data built by hand.
+   */
+  writesSent?: SentWrite[];
   /** The read requests `check-site` let through, such as a question to a search service. Empty or absent: none. */
   reads?: ReadRequest[];
   /** Set when a person logged in for this run: the role and the pages that tell logged in from logged out. Never the session. */
@@ -609,6 +615,6 @@ export async function loadRun(dir: string): Promise<RunData> {
   // Only a run that may send, with a model that names a blocked request, needs to know which of those
   // refusals came before its right: the observations are read for nothing otherwise.
   const namesBlocked = Array.isArray(siteModel?.components) && siteModel.components.some((component) => Array.isArray(component.blockedRequests) && component.blockedRequests.length > 0);
-  const sendRefusals = namesBlocked ? { sendRefusals: await sendRefusalsForRun(dir, writes) } : {};
-  return { states, contrast, dir, inventory, sample, pages, sessionWatch, writes, ...sendRefusals, reads: readsForRun(dir), login: loginForRun(dir), siteModel, siteStates, stateEvidence, documents: loadDocuments(dir, sample.documents), recipes, collectFailed, blockades: readBlockades(dir) };
+  const evidence = namesBlocked ? { sendRefusals: await sendRefusalsForRun(dir, writes), writesSent: writesSentForRun(dir) } : {};
+  return { states, contrast, dir, inventory, sample, pages, sessionWatch, writes, ...evidence, reads: readsForRun(dir), login: loginForRun(dir), siteModel, siteStates, stateEvidence, documents: loadDocuments(dir, sample.documents), recipes, collectFailed, blockades: readBlockades(dir) };
 }

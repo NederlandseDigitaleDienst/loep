@@ -20,7 +20,7 @@ import { buildSample, sample } from "../src/commands/sample.ts";
 import { tabWalk } from "../src/instruments/keyboard.ts";
 import { legend, siteStates, targetSize } from "../src/lib/extractors.ts";
 import { loadRun, type PageData, type RunData } from "../src/lib/rundata.ts";
-import type { SendRefusal } from "../src/lib/sendrefusals.ts";
+import type { SendRefusal, SentWrite } from "../src/lib/sendrefusals.ts";
 import { acceptedGapFor, frameStanding, literalSearchTermNl, loadSiteModel, NOT_OPENED_ON_PAGE_TYPE, notOpenedAdviceNl, readSiteModel, REVIEW_MISSING, searchTermForRun, siteDescription, validateSiteModel, type ModelContext, type SiteModel } from "../src/lib/sitemodel.ts";
 import type { WritePermission } from "../src/lib/writes.ts";
 import { Daemon } from "../src/session/daemon.ts";
@@ -262,6 +262,10 @@ test("a blocked request the run may send is a stale rule only when its refusal w
   assert.deepEqual(validateSiteModel(model, { ...CONTEXT, writes, sendRefusals: [refused("permission")] }), [
     `components[${at}]: onderdeel "kaart" noemt POST site.nl/admin-ajax.php onder blockedRequests, maar deze run mag naar https://site.nl versturen, en in de waarnemingen is dit verzoek van voor dat recht tegengehouden; haal het weg uit blockedRequests`,
   ]);
+  // The #709 situation: the model comes from a round whose observations are not in this run, but the log of writes shows the run sent the request.
+  assert.deepEqual(validateSiteModel(model, { ...CONTEXT, writes, writesSent: [{ method: "POST", path: "/admin-ajax.php" }] }), [
+    `components[${at}]: onderdeel "kaart" noemt POST site.nl/admin-ajax.php onder blockedRequests, maar deze run heeft dit verzoek verstuurd (POST site.nl/admin-ajax.php), dus het wordt niet tegengehouden; haal het weg uit blockedRequests`,
+  ]);
   // A spent budget, the boundary or the site is a reason that still holds, and so is an entry without evidence.
   assert.deepEqual(validateSiteModel(model, { ...CONTEXT, writes, sendRefusals: [refused("budget", "het budget voor versturen van deze run is op")] }), [], "a spent budget keeps the rule");
   assert.deepEqual(validateSiteModel(model, { ...CONTEXT, writes, sendRefusals: [refused("other", "de grens hield het verzoek tegen")] }), [], "the boundary keeps the rule");
@@ -481,17 +485,21 @@ test("a write request the run may send gives no limitation, and one it may not s
   };
   const permission = (origin: string): WritePermission => ({ origin, local: false, declaredBy: { name: "Iemand", role: "beheerder" }, declaredAt: "2026-11-30T10:00:00.000Z" });
   const siteStates = (): SiteStates => ({ siteSha256: "", seeded: { blockers: [], cookies: 0, storedValues: 0 }, dismissals: [], states: [{ id: "component-kaart", kind: "component", modelId: "kaart", pageTypes: ["start"], url: "https://site.nl/", viewport: { width: 1280, height: 800 }, reached: false, reasonNl: "stap 1 (click) vond het element niet terug", stillReachedAfterMeasuring: false, dir: null, files: {}, engineSummary: null, contrast: null, largestOverlayShare: 0 }] });
-  const run = (model: SiteModel, writes: WritePermission | null, sendRefusals: SendRefusal[] = []): RunData => gateRun([gatePage("P1", "https://site.nl/")], { siteModel: model, siteStates: siteStates(), writes, ...(sendRefusals.length > 0 ? { sendRefusals } : {}) });
-  const limitations = (model: SiteModel, writes: WritePermission | null, sendRefusals: SendRefusal[] = []): Gap[] => gateChecks(run(model, writes, sendRefusals)).limitations.filter((gap) => gap.check === "needs-write-request");
+  const run = (model: SiteModel, writes: WritePermission | null, sendRefusals: SendRefusal[] = [], writesSent: SentWrite[] = []): RunData => gateRun([gatePage("P1", "https://site.nl/")], { siteModel: model, siteStates: siteStates(), writes, ...(sendRefusals.length > 0 ? { sendRefusals } : {}), ...(writesSent.length > 0 ? { writesSent } : {}) });
+  const limitations = (model: SiteModel, writes: WritePermission | null, sendRefusals: SendRefusal[] = [], writesSent: SentWrite[] = []): Gap[] => gateChecks(run(model, writes, sendRefusals, writesSent)).limitations.filter((gap) => gap.check === "needs-write-request" || gap.check === "unverified-write-request");
   const refusal = (kind: SendRefusal["kind"], address = "site.nl/admin-ajax.php"): SendRefusal => ({ kind, method: "POST", address, observation: "verken-0004", ...(kind === "permission" ? {} : { reasonNl: kind === "budget" ? "het budget voor versturen van deze run is op: 5 van 5 verzendingen naar https://site.nl zijn gedaan" : "de grens hield het verzoek tegen" }) });
   const blocked = withBlocked([{ method: "POST", address: "site.nl/admin-ajax.php" }]);
   // A refusal that names only the method is from before the right: it holds nothing back any more.
   assert.deepEqual(limitations(blocked, permission("https://site.nl"), [refusal("permission")]), [], "the run may send there itself");
-  // Without evidence, or with a refusal that still holds, the entry stands and the limitation says why.
+  // A request the log of writes shows the run sent is stale too, also without the observations of that round (#709).
+  assert.deepEqual(limitations(blocked, permission("https://site.nl"), [], [{ method: "POST", path: "/admin-ajax.php" }]), [], "the run sent this request");
+  // Without a send or a refusal, or with a refusal that still holds, the entry stands and the limitation says why.
   const unshown = limitations(blocked, permission("https://site.nl"));
   assert.equal(unshown.length, 1);
-  assert.match(unshown[0]!.missingNl, /wordt tegengehouden: de run mag naar https:\/\/site\.nl versturen, maar geen waarneming laat zien dat dit verzoek aankwam\.$/);
+  assert.equal(unshown[0]!.check, "unverified-write-request", "a run that may send does not get needs-write-request");
+  assert.match(unshown[0]!.missingNl, /^Niet vastgesteld of dit verzoek aankomt: het onderdeel "kaart" heeft POST site\.nl\/admin-ajax\.php nodig, en de run mag naar https:\/\/site\.nl versturen, maar geen waarneming en geen verzending in deze run laat zien dat dit verzoek aankwam\.$/);
   const spent = limitations(blocked, permission("https://site.nl"), [refusal("budget")]);
+  assert.equal(spent[0]!.check, "needs-write-request");
   assert.equal(spent.length, 1, "a spent budget keeps the component from being examined");
   assert.match(spent[0]!.missingNl, /wordt tegengehouden: het budget voor versturen van deze run is op: 5 van 5 verzendingen naar https:\/\/site\.nl zijn gedaan\.$/);
   const elsewhere = limitations(blocked, permission("https://test.example.nl"), [refusal("permission")]);
@@ -502,7 +510,9 @@ test("a write request the run may send gives no limitation, and one it may not s
   assert.match(none[0]!.missingNl, /wordt tegengehouden: deze run mag niet versturen \(inventory zonder --allow-writes of --test-environment\)\.$/);
   // With the right the component is examinable, so not opening it is a gap; where the request still cannot go, it is a limitation and no failure of the model.
   assert.equal(gateChecks(run(blocked, permission("https://site.nl"), [refusal("permission")])).gaps.filter((gap) => gap.check === "components-opened").length, 1);
+  assert.equal(gateChecks(run(blocked, permission("https://site.nl"), [], [{ method: "POST", path: "/admin-ajax.php" }])).gaps.filter((gap) => gap.check === "components-opened").length, 1);
   assert.equal(gateChecks(run(blocked, permission("https://site.nl"), [refusal("budget")])).gaps.filter((gap) => gap.check === "components-opened").length, 0);
+  assert.equal(gateChecks(run(blocked, permission("https://site.nl"))).gaps.filter((gap) => gap.check === "components-opened").length, 0, "an unshown request keeps the component out of the share");
   assert.equal(gateChecks(run(blocked, null)).gaps.filter((gap) => gap.check === "components-opened").length, 0);
   // One request the run may send and one it may not: the component stays out of the share and only the second is named.
   const mixed = withBlocked([{ method: "POST", address: "site.nl/admin-ajax.php" }, { method: "POST", address: "betaal.example.nl/charge" }]);
@@ -519,8 +529,8 @@ test("the dossier names a blocked request only while it still keeps the componen
   const model: SiteModel = { ...validModel(), components: validModel().components.map((component) => (component.id === "kaart" ? { ...component, blockedRequests: requests } : component)) };
   const captured: SiteStates = { siteSha256: "", seeded: { blockers: [], cookies: 0, storedValues: 0 }, dismissals: [], states: [{ id: "component-kaart", kind: "component", modelId: "kaart", pageTypes: ["start"], url: "https://site.nl/", viewport: { width: 1280, height: 800 }, reached: false, reasonNl: "stap 1 (click) vond het element niet terug", stillReachedAfterMeasuring: false, dir: null, files: {}, engineSummary: null, contrast: null, largestOverlayShare: 0 }] };
   const permission = (origin: string): WritePermission => ({ origin, local: false, declaredBy: { name: "Iemand", role: "beheerder" }, declaredAt: "2026-11-30T10:00:00.000Z" });
-  const dossier = (writes: WritePermission | null, sendRefusals: SendRefusal[]): { components: { id: string; notExaminableWithoutTheseRequests?: { method: string; address: string; whyNl: string }[] }[]; notExaminableWithoutWriteRequest: { component: string; requests: { method: string; address: string; whyNl: string }[] }[] } =>
-    siteStates(gateRun([gatePage("P1", "https://site.nl/")], { siteModel: model, siteStates: captured, writes, ...(sendRefusals.length > 0 ? { sendRefusals } : {}) }), "1.4.3") as never;
+  const dossier = (writes: WritePermission | null, sendRefusals: SendRefusal[], writesSent: SentWrite[] = []): { components: { id: string; notExaminableWithoutTheseRequests?: { method: string; address: string; whyNl: string }[] }[]; notExaminableWithoutWriteRequest: { component: string; requests: { method: string; address: string; whyNl: string }[] }[] } =>
+    siteStates(gateRun([gatePage("P1", "https://site.nl/")], { siteModel: model, siteStates: captured, writes, ...(sendRefusals.length > 0 ? { sendRefusals } : {}), ...(writesSent.length > 0 ? { writesSent } : {}) }), "1.4.3") as never;
   const refusal = (kind: SendRefusal["kind"]): SendRefusal => ({ kind, method: "POST", address: "site.nl/admin-ajax.php", observation: "verken-0004", ...(kind === "permission" ? {} : { reasonNl: "het budget voor versturen van deze run is op: 5 van 5 verzendingen naar https://site.nl zijn gedaan" }) });
   // No right: the request stays, with why.
   const none = dossier(null, []);
@@ -532,6 +542,10 @@ test("the dossier names a blocked request only while it still keeps the componen
   assert.deepEqual(stale.notExaminableWithoutWriteRequest, []);
   const spent = dossier(permission("https://site.nl"), [refusal("budget")]);
   assert.match(spent.notExaminableWithoutWriteRequest[0]!.requests[0]!.whyNl, /^het budget voor versturen van deze run is op/);
+  // A request the log of writes shows the run sent is out of the dossier, even without the observations of that round (#709).
+  const sent = dossier(permission("https://site.nl"), [], [{ method: "POST", path: "/admin-ajax.php" }]);
+  assert.equal(sent.components.find((component) => component.id === "kaart")!.notExaminableWithoutTheseRequests, undefined);
+  assert.deepEqual(sent.notExaminableWithoutWriteRequest, []);
 });
 
 test("a rule engine without an answer is a limitation of the gate, not a clean result (#143)", () => {

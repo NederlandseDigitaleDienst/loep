@@ -81,7 +81,7 @@ export const writeOriginsNl = (permission: Pick<WritePermission, "origin" | "als
 const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 
 /** Host and port of an address, without scheme or path, and without the default port of its scheme: `127.0.0.1:80` is `127.0.0.1`. */
-const hostKey = (url: URL): string => url.host.replace(/:(?:80|443)$/, "").toLowerCase();
+export const hostKey = (url: URL): string => url.host.replace(/:(?:80|443)$/, "").toLowerCase();
 
 /**
  * The origin of the permission that a request address of the site model falls under, or null.
@@ -553,6 +553,15 @@ function readLog(runDir: string): PassedWrite[] {
         return [];
       }
     });
+}
+
+/**
+ * The writes the run sent, from its log (`writes.jsonl`): method, path, and the origin in a run
+ * with more than one grant. The log stays in the run, also when the observations of an earlier
+ * round are not there any more, so a request the run sent can be shown without a session.
+ */
+export function writesSentForRun(runDir: string): PassedWrite[] {
+  return readLog(runDir);
 }
 
 function readQueue(runDir: string): Ticket[] {

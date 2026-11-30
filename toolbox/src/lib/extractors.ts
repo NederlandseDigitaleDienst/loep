@@ -111,7 +111,7 @@ const heldBackRequests = (component: { blockedRequests?: { method: string; addre
   (component.blockedRequests ?? []).flatMap((request) => {
     if (typeof request?.method !== "string" || typeof request?.address !== "string") return [{ method: String(request?.method ?? ""), address: String(request?.address ?? ""), whyNl: "het verzoek staat niet in de vorm { method, address }" }];
     if (["GET", "HEAD"].includes(request.method.toUpperCase())) return [{ method: request.method, address: request.address, whyNl: "een leesverzoek aan een adres buiten de afbakening van de run" }];
-    const verdict = requestVerdict(run.writes, run.sendRefusals ?? [], request.method, request.address);
+    const verdict = requestVerdict(run.writes, run.sendRefusals ?? [], run.writesSent ?? [], request.method, request.address);
     return verdict.holds ? [{ method: request.method, address: request.address, whyNl: verdict.whyNl }] : [];
   });
 

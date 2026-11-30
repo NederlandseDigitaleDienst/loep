@@ -1,6 +1,6 @@
 import { readAllObservations, type Observation } from "../session/observations.ts";
 import type { Blocked } from "../session/safety.ts";
-import { writeOriginForAddress, writeOriginsNl, type WritePermission } from "./writes.ts";
+import { hostKey, writeOriginForAddress, writeOriginsNl, type WritePermission } from "./writes.ts";
 
 /**
  * Why a write to an origin the run may send to did not go through. "permission": the run had no
@@ -25,17 +25,43 @@ const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 
 /**
  * Host and path of an address, without scheme or query: what tells two requests apart between the
- * site model, which names host and path, and an observation, which names the whole address. Null
- * for what is no address.
+ * site model, which names host and path, and an observation, which names the whole address. The
+ * host is compared the way a grant compares it, without a default port, so a scheme-less
+ * `127.0.0.1:80` and `http://127.0.0.1` name the same request. Null for what is no address.
  */
 export function addressKey(address: string): string | null {
   const text = address.trim();
   try {
     const url = new URL(SCHEME.test(text) ? text : `https://${text.replace(/^\/+/, "")}`);
-    return `${url.host}${url.pathname}`;
+    return `${hostKey(url)}${url.pathname}`;
   } catch {
     return null;
   }
+}
+
+/** A write the run sent, as its log of writes has it: the method, the path, and the origin when the run may send to more than one. */
+export interface SentWrite {
+  method: string;
+  path: string;
+  /** Absent in a run with one grant, where the origin is the one of the permission. */
+  origin?: string;
+}
+
+/** The key of a sent write, on the same terms as `addressKey`. Null for an entry whose origin is no address. */
+function sentKey(entry: SentWrite, permission: WritePermission): string | null {
+  try {
+    return `${hostKey(new URL(entry.origin ?? permission.origin))}${entry.path}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the run sent this request itself: the proof that the request is not held back. */
+export function sentFor(sent: readonly SentWrite[], permission: WritePermission, method: string, address: string): SentWrite | null {
+  const key = addressKey(address);
+  if (key === null) return null;
+  const wanted = method.toUpperCase();
+  return sent.find((entry) => entry.method.toUpperCase() === wanted && sentKey(entry, permission) === key) ?? null;
 }
 
 /** How a refusal of a write reads: only one that names nothing but the method is about permission. */
@@ -85,11 +111,21 @@ export function sendRefusalFor(refusals: readonly SendRefusal[], method: string,
   return refusals.find((entry) => `${entry.method} ${entry.address}` === wanted) ?? null;
 }
 
+/**
+ * Where a verdict comes from: "no-right" and "other-origin" when the run may not send there,
+ * "sent" when its log of writes shows the request went through, "refused" when an observation
+ * shows a refusal that still holds, and "unshown" when the run may send there but neither its
+ * observations nor its log of writes say what became of the request.
+ */
+export type RequestBasis = "no-right" | "other-origin" | "sent" | "refused" | "unshown";
+
 export interface RequestVerdict {
   /** The origin the run may send to for this address; null when it may not send there. */
   granted: string | null;
   /** The refusal the observations show, when they show one. */
   evidence: SendRefusal | null;
+  /** Which of the five cases this is. */
+  basis: RequestBasis;
   /** Whether the request still keeps the component from being examined. */
   holds: boolean;
   /** Why it holds, or why the entry is stale, in Dutch. */
@@ -97,21 +133,24 @@ export interface RequestVerdict {
 }
 
 /**
- * What the rights of the run and its observations say about a write that the site model names
- * under blockedRequests. A request to an origin the run may not send to is held back. A request
- * to an origin it may send to is held back only when an observation shows a refusal that is not
- * about permission: the budget was spent, or the boundary or the site refused it. A refusal that
- * names nothing but the method is from before the right, and then the entry is stale (#724).
- * Without such evidence the entry stands: the gate reports what it cannot show was let through.
+ * What the rights of the run, its observations and its log of writes say about a write that the
+ * site model names under blockedRequests. A request to an origin the run may not send to is held
+ * back. A request to an origin it may send to is stale when the log shows the run sent it, or when
+ * the only refusal is one that names nothing but the method, from before the right (#724). It is
+ * held back when an observation shows a refusal that is not about permission: the budget was
+ * spent, or the boundary, the site or loep's own rule on a search question refused it. When
+ * neither a send nor a refusal is there, the entry stands, but as what it is: unshown.
  */
-export function requestVerdict(writes: WritePermission | null | undefined, refusals: readonly SendRefusal[], method: string, address: string): RequestVerdict {
+export function requestVerdict(writes: WritePermission | null | undefined, refusals: readonly SendRefusal[], sent: readonly SentWrite[], method: string, address: string): RequestVerdict {
   const granted = writeOriginForAddress(writes, address);
   if (granted === null) {
+    const basis = writes == null ? "no-right" : "other-origin";
     const whyNl = writes == null ? "deze run mag niet versturen (inventory zonder --allow-writes of --test-environment)" : `deze run mag naar ${writeOriginsNl(writes)} versturen, en dit adres valt daar niet onder`;
-    return { granted: null, evidence: null, holds: true, whyNl };
+    return { granted: null, evidence: null, basis, holds: true, whyNl };
   }
+  if (sentFor(sent, writes!, method, address)) return { granted, evidence: null, basis: "sent", holds: false, whyNl: `deze run heeft dit verzoek verstuurd (${method.toUpperCase()} ${address}), dus het wordt niet tegengehouden` };
   const evidence = sendRefusalFor(refusals, method, address);
-  if (evidence?.kind === "permission") return { granted, evidence, holds: false, whyNl: `deze run mag naar ${granted} versturen, en in de waarnemingen is dit verzoek van voor dat recht tegengehouden` };
-  if (evidence) return { granted, evidence, holds: true, whyNl: evidence.reasonNl ?? "de grens of de site hield het verzoek tegen" };
-  return { granted, evidence: null, holds: true, whyNl: `de run mag naar ${granted} versturen, maar geen waarneming laat zien dat dit verzoek aankwam` };
+  if (evidence?.kind === "permission") return { granted, evidence, basis: "refused", holds: false, whyNl: `deze run mag naar ${granted} versturen, en in de waarnemingen is dit verzoek van voor dat recht tegengehouden` };
+  if (evidence) return { granted, evidence, basis: "refused", holds: true, whyNl: evidence.reasonNl ?? "de waarneming noemt geen reden bij deze weigering" };
+  return { granted, evidence: null, basis: "unshown", holds: true, whyNl: `de run mag naar ${granted} versturen, maar geen waarneming en geen verzending in deze run laat zien dat dit verzoek aankwam` };
 }
