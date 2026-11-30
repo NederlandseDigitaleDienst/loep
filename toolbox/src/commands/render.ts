@@ -27,7 +27,7 @@ export interface RenderResult {
   pdfWarnings: string[];
   /** Cutouts that were left out: their picture changed, or the pieces of the report reached their limit. The report is still whole. */
   cutoutNotes: string[];
-  /** Sentences that call a person in general "hij" or "hem": a remark for whoever reads the report next, no refusal (#735). */
+  /** Sentences that call a person in general "hij", "hem" or "zijn": a remark for whoever reads the report next, no refusal (#735). */
   readerNotes: string[];
 }
 

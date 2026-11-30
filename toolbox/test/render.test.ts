@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { groupsFor } from "../src/lib/groups.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -43,6 +44,20 @@ test("the example report calls no person in general hij, and render notes the se
   const result = await render(dir);
   assert.ok(result.readerNotes.some((note) => note.includes("Hij kan de kaart niet openen")), "render says it, and the report is written all the same");
   assert.ok(existsSync(join(dir, "report", "rapport.md")));
+});
+
+test("the note about a person is said also when no PDF is made and also on the command line (#735)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "render-hij-cli-"));
+  const evaluation = exampleEvaluation();
+  evaluation.criteria.find((entry) => entry.outcome === "failed")!.summaryNl = "De bezoeker verliest het overzicht. Hij kan de kaart niet openen.";
+  writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
+  // Without Typst there is no PDF; the note about the text stands apart from that and is said all the same.
+  const done = spawnSync(process.execPath, [CLI, "render", "--run", dir], { encoding: "utf8", env: { ...process.env, PATH: "" } });
+  // Zonder PDF is de controle van het rapport niet gedaan, en dat telt als niet geslaagd; het rapport zelf is er wel.
+  assert.equal(done.status, 1, String(done.stderr));
+  assert.match(String(done.stdout), /Typst is niet geïnstalleerd/, "de test draait de tak zonder PDF");
+  const said = String(done.stdout).indexOf('LET OP: de rapporttekst noemt een persoon in het algemeen "hij": Hij kan de kaart niet openen.');
+  assert.ok(said > String(done.stdout).indexOf("(geen pdf)"), "de opmerking staat bij de uitvoer, na de bestanden");
 });
 
 test("the same evaluation gives the same Markdown, byte for byte", () => {
