@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { sha256, writeJson } from "./canonical.ts";
@@ -7,17 +7,18 @@ import { sha256, writeJson } from "./canonical.ts";
 /*
  * A finished run in one file. A run of hours leaves hundreds of megabytes behind: screenshots,
  * pages, observations and verdicts. Most of that compresses well, and much of it is the same
- * screenshot written twice under two names. `pack` puts every sealed file of the run in one
- * archive, keyed by its own sha256, so a file that appears twice is stored once, and removes the
- * files from the folder. What a later reader needs to know what the run found stays where it was:
- * the evaluation, the verdicts, the dossiers and the measurement results, the report, the summary.
+ * screenshot written twice under two names. `pack` puts every sealed file that a later reader does
+ * not need in one archive, keyed by its own sha256, so a file that appears twice is stored once,
+ * and removes those files from the folder. What a later reader needs to know what the run found
+ * stays where it was: the evaluation, the verdicts, the dossiers and the measurement results, the
+ * report, the summary.
  * The screenshots, the copies of pages and the raw observations go in the archive.
  *
  * The archive is read without unpacking the whole thing: a header names where the index stands,
  * and every file has an offset of its own. `unpackRun` puts the run back byte for byte.
  *
- * The archive and gepakt.json are not part of the seal: they are made after it and would
- * otherwise turn a sealed run into a changed one. `verify` reads the archive and checks every
+ * The archive, gepakt.json and the summary are not part of the seal: they are made after it and
+ * would otherwise turn a sealed run into a changed one. `verify` reads the archive and checks every
  * file in it against the seal, so an answer stays the same with and without packing.
  */
 
@@ -92,10 +93,11 @@ interface SummaryCriterion {
 }
 
 /**
- * Write the summary a run keeps outside its archive: which site, which day, which loep, and the
+ * Write the summary a run keeps beside its seal: which site, which day, which loep, and the
  * outcome per criterion. It is small enough to read from many runs at once, which is how two runs
- * of a site months apart are compared without unpacking either. A run without an evaluation has
- * nothing to summarize and gets no file.
+ * of a site months apart are compared without unpacking either. It is written at the seal and
+ * again at the pack, so every run has one. A run without an evaluation has nothing to summarize
+ * and gets no file.
  */
 export async function writeSummary(run: string): Promise<void> {
   const evaluationPath = join(run, "evaluation.json");
@@ -171,41 +173,47 @@ export async function packRun(run: string, now: Date = new Date()): Promise<Pack
   const blobs = new Map<string, PackEntry>();
   let offset = HEADER_BYTES;
   let rawBytes = 0;
-  const fd = openSync(temporary, "wx", 0o600);
   try {
-    writeSync(fd, Buffer.alloc(HEADER_BYTES));
-    for (const name of names) {
-      const hash = files[name]!;
-      // What the file takes now, also when another file already took its bytes: the report of the pack says what it saved.
-      rawBytes += statSync(join(runDir, name)).size;
-      const known = blobs.get(hash);
-      // The same bytes under two names are one blob: half of the screenshots of a run are copies.
-      if (known) {
-        entries[name] = known;
-        continue;
+    const fd = openSync(temporary, "wx", 0o600);
+    try {
+      writeSync(fd, Buffer.alloc(HEADER_BYTES));
+      for (const name of names) {
+        const hash = files[name]!;
+        // What the file takes now, also when another file already took its bytes: the report of the pack says what it saved.
+        rawBytes += statSync(join(runDir, name)).size;
+        const known = blobs.get(hash);
+        // The same bytes under two names are one blob: half of the screenshots of a run are copies.
+        if (known) {
+          entries[name] = known;
+          continue;
+        }
+        const data = readFileSync(join(runDir, name));
+        const gzip = gzipSync(data, { level: 6 });
+        const compressed = gzip.length < data.length;
+        const stored = compressed ? gzip : data;
+        const entry: PackEntry = [hash, offset, stored.length, data.length, compressed ? 1 : 0];
+        writeSync(fd, stored);
+        offset += stored.length;
+        blobs.set(hash, entry);
+        entries[name] = entry;
       }
-      const data = readFileSync(join(runDir, name));
-      const gzip = gzipSync(data, { level: 6 });
-      const compressed = gzip.length < data.length;
-      const stored = compressed ? gzip : data;
-      const entry: PackEntry = [hash, offset, stored.length, data.length, compressed ? 1 : 0];
-      writeSync(fd, stored);
-      offset += stored.length;
-      blobs.set(hash, entry);
-      entries[name] = entry;
+      const index = gzipSync(Buffer.from(JSON.stringify({ version: INDEX_VERSION, files: entries } satisfies PackIndex)), { level: 6 });
+      const indexOffset = offset;
+      writeSync(fd, index);
+      const header = Buffer.alloc(HEADER_BYTES);
+      header.write(MAGIC, 0, "binary");
+      header.writeBigUInt64LE(BigInt(indexOffset), 8);
+      header.writeBigUInt64LE(BigInt(index.length), 16);
+      writeSync(fd, header, 0, HEADER_BYTES, 0);
+    } finally {
+      closeSync(fd);
     }
-    const index = gzipSync(Buffer.from(JSON.stringify({ version: INDEX_VERSION, files: entries } satisfies PackIndex)), { level: 6 });
-    const indexOffset = offset;
-    writeSync(fd, index);
-    const header = Buffer.alloc(HEADER_BYTES);
-    header.write(MAGIC, 0, "binary");
-    header.writeBigUInt64LE(BigInt(indexOffset), 8);
-    header.writeBigUInt64LE(BigInt(index.length), 16);
-    writeSync(fd, header, 0, HEADER_BYTES, 0);
-  } finally {
-    closeSync(fd);
+    renameSync(temporary, archivePath);
+  } catch (error) {
+    // A disk that fills up halfway leaves a half archive: it is no run, and its room is needed for a second try.
+    rmSync(temporary, { force: true });
+    throw error;
   }
-  renameSync(temporary, archivePath);
   // The summary is made before the files go: it reads the evaluation and the manifest, which may be
   // packed themselves in a later pass. It stays readable after packing, for comparing runs over time.
   await writeSummary(runDir);
@@ -222,7 +230,8 @@ export async function packRun(run: string, now: Date = new Date()): Promise<Pack
     packedAt: now.toISOString(),
   };
   // The record first, so a run that is interrupted halfway still looks packed: unpacking restores
-  // what was removed, and both orderings end in the same run.
+  // what was removed, and both orderings end in the same run. A disk that fills up before this
+  // point leaves every original file where it was; the half archive is no run.
   await writeJson(join(runDir, PACK_RECORD), record);
   for (const name of names) {
     try {
@@ -233,6 +242,16 @@ export async function packRun(run: string, now: Date = new Date()): Promise<Pack
   }
   pruneEmptyDirs(runDir);
   return record;
+}
+
+/** Free bytes on the volume of a path, or null when the system does not say. */
+function freeBytes(path: string): number | null {
+  try {
+    const stats = statfsSync(path);
+    return Number(stats.bavail) * Number(stats.bsize);
+  } catch {
+    return null;
+  }
 }
 
 /** Remove the folders a packed run left empty, but never the run itself. */
@@ -287,11 +306,25 @@ export function openPack(run: string): PackReader | null {
   }
 }
 
-/** Put a packed run back, byte for byte, and remove the archive. Every file is checked against its hash. */
+/**
+ * Put a packed run back, byte for byte, and remove the archive. Every file is checked against its
+ * hash. A disk that is too full stops this before a byte is written, and a write that fails on the
+ * way leaves the archive where it is: the run stays packed and a second try picks up the same
+ * archive. The archive goes only after every file is written and checked.
+ */
 export function unpackRun(run: string): { files: number; bytes: number } {
   const runDir = resolve(run);
   const reader = openPack(runDir);
   if (reader === null) throw new Error("deze run is niet ingepakt; er is geen archief om uit te pakken");
+  // What the whole archive takes when unpacked, a little room on top for the files that are written
+  // before the archive goes. A disk that fills up halfway through is worse than a refusal: the
+  // unpacked files would be there while the archive, the only complete copy, is gone.
+  const needed = reader.names().reduce((sum, name) => sum + (reader.index.files[name]?.[3] ?? 0), 0);
+  const free = freeBytes(runDir);
+  if (free !== null && free < needed) {
+    reader.close();
+    throw new Error(`niet genoeg schijfruimte om uit te pakken: ${sizeNl(needed)} nodig, ${sizeNl(free)} vrij. Het archief blijft staan; maak ruimte en probeer opnieuw met: loep audit uitpak --run ${runDir}`);
+  }
   let files = 0;
   let bytes = 0;
   try {
@@ -300,8 +333,14 @@ export function unpackRun(run: string): { files: number; bytes: number } {
       const path = join(runDir, name);
       mkdirSync(dirname(path), { recursive: true });
       const temporary = `${path}.tmp`;
-      writeFileSync(temporary, data);
-      renameSync(temporary, path);
+      try {
+        writeFileSync(temporary, data);
+        renameSync(temporary, path);
+      } catch (error) {
+        // A half-written file takes room that the next try needs: remove it before letting the error out.
+        rmSync(temporary, { force: true });
+        throw error;
+      }
       files += 1;
       bytes += data.length;
     }

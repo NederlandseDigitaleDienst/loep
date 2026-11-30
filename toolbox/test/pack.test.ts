@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { handout } from "../src/commands/handout.ts";
 import { checkSeal, seal } from "../src/commands/verify.ts";
-import { isPacked, openPack, packRun, readPackRecord, SUMMARY_FILE, unpackRun } from "../src/lib/pack.ts";
+import { isPacked, openPack, PACK_ARCHIVE, packRun, readPackRecord, SUMMARY_FILE, unpackRun } from "../src/lib/pack.ts";
 import type { Site } from "../src/harness/backlog.ts";
 import { runSite, statePath } from "../src/harness/runner.ts";
 import { updateSite } from "../src/harness/state.ts";
@@ -139,6 +139,26 @@ test("a packed run is not resumed: the harness says to unpack first, and a new r
     if (earlier.free === undefined) delete process.env["LOEP_MIN_FREE_GB"];
     else process.env["LOEP_MIN_FREE_GB"] = earlier.free;
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("an archive that broke on the disk is refused, and the run stays packed", async () => {
+  const run = makeRun();
+  try {
+    await seal(run);
+    await packRun(run);
+    const archivePath = join(run, PACK_ARCHIVE);
+    // A disk that filled up or broke halfway leaves an archive that ends before its index.
+    const whole = readFileSync(archivePath);
+    writeFileSync(archivePath, whole.subarray(0, Math.floor(whole.length / 2)));
+    const result = spawnSync("node", [cli, "uitpak", "--run", run], { encoding: "utf8" });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /gepakt\.loep/);
+    assert.equal(isPacked(run), true, "het archief is de enige kopie van wat erin zat; de run blijft ingepakt");
+    assert.ok(!existsSync(join(run, "observations", "a", "0001.png")), "er is niets half uitgepakt");
+    assert.deepEqual(filesUnder(run).filter((path) => path.endsWith(".tmp")), [], "een halve poging laat geen half bestand achter");
+  } finally {
+    rmSync(run, { recursive: true, force: true });
   }
 });
 
