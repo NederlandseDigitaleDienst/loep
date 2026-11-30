@@ -1,18 +1,48 @@
 export type Limited<T> = { ok: true; value: T } | { ok: false; reason: string };
 
 /**
+ * What a step opened and a step that runs out of time closes: a page that is closed sends nothing
+ * more, also not the form it was about to submit (#723). Follow a page or a browser context that
+ * the step works on; one that is followed after the step stopped closes at once.
+ */
+export class StepStop {
+  private stopped = false;
+  private readonly open: { close(): Promise<unknown> }[] = [];
+
+  watch(target: { close(): Promise<unknown> }): void {
+    if (this.stopped) {
+      void target.close().catch(() => undefined);
+      return;
+    }
+    this.open.push(target);
+  }
+
+  /** Close everything the step opened, once: a second call after it already stopped does nothing. */
+  async stop(): Promise<void> {
+    if (this.stopped) return;
+    this.stopped = true;
+    const open = this.open.splice(0);
+    await Promise.all(open.map((target) => target.close().catch(() => undefined)));
+  }
+}
+
+/**
  * Run one step with a time limit. A page that never settles must not stall whoever
  * asked; the step is reported as not done instead. The work itself is not interrupted:
- * the caller has to discard the page it was running on.
+ * the caller has to discard the page it was running on, and a `stop` closes what the
+ * step opened, so that nothing it was still doing reaches the site.
  */
-export async function withinTime<T>(limitMs: number, work: () => Promise<T>): Promise<Limited<T>> {
+export async function withinTime<T>(limitMs: number, work: () => Promise<T>, stop?: StepStop): Promise<Limited<T>> {
   let timer: NodeJS.Timeout | undefined;
   const limit = new Promise<"timeout">((resolve) => {
     timer = setTimeout(() => resolve("timeout"), limitMs);
   });
   try {
     const outcome = await Promise.race([work().then((value) => ({ value }), (error: Error) => ({ failed: (error.message ?? String(error)).split("\n")[0]! })), limit]);
-    if (outcome === "timeout") return { ok: false, reason: `geen antwoord binnen ${limitMs / 1000} seconden` };
+    if (outcome === "timeout") {
+      await stop?.stop();
+      return { ok: false, reason: `geen antwoord binnen ${limitMs / 1000} seconden` };
+    }
     if ("failed" in outcome) return { ok: false, reason: outcome.failed };
     return { ok: true, value: outcome.value };
   } finally {

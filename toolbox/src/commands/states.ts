@@ -15,7 +15,7 @@ import { DESKTOP, probeTrigger } from "../instruments/dialog.ts";
 import { probeForms } from "../instruments/forms.ts";
 import { probeHoverTarget } from "../instruments/hover.ts";
 import { browserListeners, firstKeyReaction, KEYS, leaveTextEntry, probeArrowFocus } from "../instruments/keys.ts";
-import { progressLine, sayingItRuns, STILL_RUNNING_MS, withinTime as limited } from "../instruments/limit.ts";
+import { progressLine, sayingItRuns, StepStop, STILL_RUNNING_MS, withinTime as limited } from "../instruments/limit.ts";
 import { ProgressFile } from "../lib/progress.ts";
 import { DELEGATING, DOWN_EVENTS, downEventTargets, downKind, probeDownEvent, type DownTarget } from "../instruments/pointer.ts";
 import { probeSettings } from "../instruments/settings.ts";
@@ -157,10 +157,12 @@ const seenSettings = new Set<string>();
 
 /**
  * Run one probe step with a time limit. A page that never settles must not stall the
- * whole run; the step is recorded as not examined instead.
+ * whole run; the step is recorded as not examined instead. The `stop` follows what the
+ * step opened and closes it when the time is up, so that the probe it gives up on cannot
+ * send a form after the step is over (#723).
  */
-async function withinTime<T>(page: string, step: string, fallback: T, work: () => Promise<T>, limitMs = STEP_TIMEOUT_MS): Promise<T> {
-  const outcome = await sayingItRuns(`states ${page} ${step}`, () => limited(limitMs, work));
+async function withinTime<T>(page: string, step: string, fallback: T, work: () => Promise<T>, limitMs = STEP_TIMEOUT_MS, stop?: StepStop): Promise<T> {
+  const outcome = await sayingItRuns(`states ${page} ${step}`, () => limited(limitMs, work, stop));
   if (outcome.ok) return outcome.value;
   // A session that ran out is no step that was skipped: the command stops.
   throwIfLoginExpired();
@@ -264,8 +266,10 @@ async function inWindow<T>(data: PageData, probeNl: string, fallback: T, work: (
   }
 }
 
-async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigger: Described, runDir: string, viewport: string, claimForm: (form: FormErrorState) => boolean): ReturnType<typeof probeTrigger> {
+async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigger: Described, runDir: string, viewport: string, claimForm: (form: FormErrorState) => boolean, stop?: StepStop): ReturnType<typeof probeTrigger> {
   const page = await freshPage(context, data);
+  // A button can submit a form: when the step runs out of time, this window closes (#723).
+  stop?.watch(page);
   try {
     return await probeTrigger(page, trigger, { label: data.label, url: data.item.url, outDir: runDir, viewport, socketMessagesBlocked, seenSettings, claimForm });
   } finally {
@@ -302,11 +306,13 @@ async function probeSingleKeys(open: OpenContext, pages: PageData[]): Promise<St
 type StateKeys = NonNullable<States["singleKeys"]["states"]>[number];
 
 /** The single keys in one state of the model. After a reaction the state is opened again and the rest of the keys follow. */
-async function keysInState(opener: StateOpener & { open: NonNullable<StateOpener["open"]> }): Promise<StateKeys> {
+async function keysInState(opener: StateOpener & { open: NonNullable<StateOpener["open"]> }, stop?: StepStop): Promise<StateKeys> {
   const row: StateKeys = { state: opener.base.id, examined: false, reasonNl: null, focusAfterOpening: null, focusTakenOutOfTextField: false, keysPressed: 0, reactions: [] };
   let rest = KEYS;
   for (let round = 0; round <= MAX_KEY_REACTIONS_IN_STATE; round++) {
     const opened = await opener.open();
+    // A key can submit a form: when the step runs out of time, this window closes (#723).
+    if (opened.surface) stop?.watch(opened.surface.context);
     try {
       if (!opened.reached || !opened.surface) return { ...row, reasonNl: opened.reasonNl ?? "de toestand is niet bereikt" };
       const { page } = opened.surface;
@@ -343,7 +349,8 @@ export async function probeSingleKeysInStates(model: ModelSweep, kept: (opener: 
     if (!open) rows.push(notExamined(`de verkenner kon het niet openen: ${opener.notOpenedNl ?? ""}`));
     else {
       say("toetsen in toestand", index, openers.length, opener.base.id);
-      rows.push(await withinTime(opener.base.id, "toetsen in toestand", notExamined(`geen antwoord binnen ${STEP_TIMEOUT_MS / 1000} seconden`), () => keysInState({ ...opener, open })));
+      const stop = new StepStop();
+      rows.push(await withinTime(opener.base.id, "toetsen in toestand", notExamined(`geen antwoord binnen ${STEP_TIMEOUT_MS / 1000} seconden`), () => keysInState({ ...opener, open }, stop), STEP_TIMEOUT_MS, stop));
     }
   }
   return rows;
@@ -671,7 +678,7 @@ type OpenableState = StateOpener & { open: NonNullable<StateOpener["open"]> };
  * recipe; when a step of the probe closed it (Escape after a tooltip, a press that acted), it is
  * opened again from a clean page and the probe goes on with the next control.
  */
-export async function inState<T extends { complete: boolean }>(opener: OpenableState, work: (source: PageSource, narrow: boolean) => Promise<T>): Promise<{ examined: boolean; reasonNl: string | null; viewport: string | null; found: T | null }> {
+export async function inState<T extends { complete: boolean }>(opener: OpenableState, work: (source: PageSource, narrow: boolean) => Promise<T>, stop?: StepStop): Promise<{ examined: boolean; reasonNl: string | null; viewport: string | null; found: T | null }> {
   const now: { opened: Awaited<ReturnType<OpenableState["open"]>> | null; openings: number; reasonNl: string | null; viewport: string | null } = { opened: null, openings: 0, reasonNl: null, viewport: null };
   const close = async (): Promise<void> => {
     await now.opened?.surface?.context.close().catch(() => undefined);
@@ -696,6 +703,8 @@ export async function inState<T extends { complete: boolean }>(opener: OpenableS
       return null;
     }
     now.opened = next;
+    // The window of this step, so that a step that runs out of time closes it: a page that is closed presses nothing (#723).
+    stop?.watch(next.surface.context);
     const size = next.surface.page.viewportSize();
     now.viewport = size ? `${size.width}x${size.height}` : null;
     return next.surface.page;
@@ -718,13 +727,13 @@ async function documentListens(page: Page, ownOfBrowser: Record<string, Record<s
 }
 
 /** The pointer probes in one state of the model: what is in the state and was not on a page is pointed at and pressed. */
-export async function pointerInState(opener: OpenableState, hovering: HoverRun, pressing: DownRun, ownOfBrowser: Record<string, Record<string, number>>): Promise<{ hover: HoverInState; down: DownInState }> {
+export async function pointerInState(opener: OpenableState, hovering: HoverRun, pressing: DownRun, ownOfBrowser: Record<string, Record<string, number>>, stop?: StepStop): Promise<{ hover: HoverInState; down: DownInState }> {
   const id = opener.base.id;
-  const pointed = await inState(opener, (source, narrow) => hovering.on({ label: id, narrow, state: id, shot: `state-${id}` }, source));
+  const pointed = await inState(opener, (source, narrow) => hovering.on({ label: id, narrow, state: id, shot: `state-${id}` }, source), stop);
   const pressed = await inState(opener, async (source, narrow) => {
     const page = await source();
     return pressing.on({ label: id, narrow, state: id, shot: `state-${id}` }, source, new Set(), page ? await documentListens(page, ownOfBrowser) : false);
-  });
+  }, stop);
   return {
     hover: { state: id, viewport: pointed.viewport, examined: pointed.examined, reasonNl: pointed.reasonNl, controls: pointed.found?.controls ?? 0, kinds: pointed.found?.kinds ?? 0, pointedAt: pointed.found?.pointedAt ?? 0 },
     down: { state: id, viewport: pressed.viewport, examined: pressed.examined, reasonNl: pressed.reasonNl, kindsFound: pressed.found?.kindsFound ?? 0, pressed: pressed.found?.pressed ?? 0 },
@@ -845,7 +854,8 @@ export async function probePointerInStates(model: ModelSweep, hovering: HoverRun
     if (!open) row = notExamined(`de verkenner kon het niet openen: ${opener.notOpenedNl ?? ""}`);
     else {
       say("aanwijzen en indrukken in toestand", index, openers.length, id);
-      row = await withinTime(id, "aanwijzen en indrukken in toestand", notExamined(`geen antwoord binnen ${STATE_PROBE_TIMEOUT_MS / 1000} seconden`), () => pointerInState({ ...opener, open }, hovering, pressing, ownOfBrowser), STATE_PROBE_TIMEOUT_MS);
+      const stop = new StepStop();
+      row = await withinTime(id, "aanwijzen en indrukken in toestand", notExamined(`geen antwoord binnen ${STATE_PROBE_TIMEOUT_MS / 1000} seconden`), () => pointerInState({ ...opener, open }, hovering, pressing, ownOfBrowser, stop), STATE_PROBE_TIMEOUT_MS, stop);
     }
     rows.hover.push(row.hover);
     rows.down.push(row.down);
@@ -1045,20 +1055,24 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
         for (const [index, data] of run.pages.entries()) {
           say("formulieren en knoppen", index, run.pages.length, `${data.label} ${data.item.url}`);
           const inPage = formClaims.probe();
+          const formsStop = new StepStop();
+          const settingsStop = new StepStop();
           const { triggers, inPageForms } = await withinTime(data.label, "formulieren", { triggers: [] as Described[], inPageForms: [] as FormErrorState[] }, async () => {
             const page = await freshPage(context, data);
+            formsStop.watch(page);
             const found = await call<Described[]>(page, "triggers");
             const forms = await probeForms(page, { label: data.label, url: data.item.url, outDir: runDir, openedVia: null, socketMessagesBlocked, restore: restore(context, data), claim: inPage.claim });
             await page.close();
             return { triggers: found, inPageForms: forms };
-          });
+          }, STEP_TIMEOUT_MS, formsStop);
           allSettings.push(
             ...(await withinTime(data.label, "instellingen", [] as NonNullable<States["settings"]>, async () => {
               const settingsPage = await freshPage(context, data);
+              settingsStop.watch(settingsPage);
               const changed = await probeSettings(settingsPage, { label: data.label, openedVia: null, seen: seenSettings });
               await settingsPage.close();
               return changed;
-            })),
+            }, STEP_TIMEOUT_MS, settingsStop)),
           );
           inPage.settle(inPageForms);
           formErrors.push(...inPageForms);
@@ -1068,7 +1082,8 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
             seenTriggers.add(key);
             if (logsOut(data.label, trigger)) continue;
             const inDialog = formClaims.probe();
-            const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}"`, null, () => triggerOnFreshPage(context, data, trigger, runDir, DESKTOP, inDialog.claim));
+            const stop = new StepStop();
+            const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}"`, null, () => triggerOnFreshPage(context, data, trigger, runDir, DESKTOP, inDialog.claim, stop), STEP_TIMEOUT_MS, stop);
             inDialog.settle(probed?.forms ?? []);
             if (!probed) continue;
             dialogs.push(probed.dialog);
@@ -1098,7 +1113,8 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
             if (logsOut(data.label, trigger)) continue;
             // A form in a dialog that only opens here is not kept, but one the wide screen already tried is not sent again either.
             const inDialog = formClaims.probe();
-            const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}" (smal)`, null, () => triggerOnFreshPage(mobile, data, trigger, runDir, `${MOBILE.width}x${MOBILE.height}`, inDialog.claim));
+            const stop = new StepStop();
+            const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}" (smal)`, null, () => triggerOnFreshPage(mobile, data, trigger, runDir, `${MOBILE.width}x${MOBILE.height}`, inDialog.claim, stop), STEP_TIMEOUT_MS, stop);
             inDialog.settle(probed?.forms ?? []);
             if (!probed) continue;
             dialogs.push(probed.dialog);
