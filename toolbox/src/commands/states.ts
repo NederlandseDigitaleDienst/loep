@@ -266,7 +266,7 @@ async function inWindow<T>(data: PageData, probeNl: string, fallback: T, work: (
   }
 }
 
-/** What the form probe of a step did before the step ended: the forms it finshed, and those it really sent (#723). */
+/** What the form probe of a step did before the step ended: the forms it finished, and those it really sent (#723). */
 interface FormsDuringStep {
   done: FormErrorState[];
   sent: FormErrorState[];
@@ -1093,8 +1093,8 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
             }, STEP_TIMEOUT_MS, settingsStop)),
           );
           inPage.settle([...formsDuringPage.done, ...formsDuringPage.sent]);
-          // What the step measured before it ran out is evidence all the same: it is kept, also without the rest of the step.
-          formErrors.push(...formsDuringPage.done);
+          // What the step measured before it ran out is evidence all the same, also a form it did not finish after the send.
+          formErrors.push(...new Set([...formsDuringPage.done, ...formsDuringPage.sent]));
           for (const trigger of triggers) {
             const key = `${trigger.tag}|${trigger.text.slice(0, 40)}|${trigger.ariaLabel}|${trigger.region}`;
             if (seenTriggers.has(key)) continue;
@@ -1106,8 +1106,8 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
             const formsDuring: FormsDuringStep = { done: [], sent: [] };
             const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}"`, null, () => triggerOnFreshPage(context, data, trigger, runDir, DESKTOP, inDialog.claim, stop, formsDuring), STEP_TIMEOUT_MS, stop);
             inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
-            // A form in a dialog of a step that ran out is kept: it was measured, and its window is closed.
-            formErrors.push(...formsDuring.done);
+            // A form in a dialog of a step that ran out is kept: it was measured, and its window is closed. A send counts all the same.
+            formErrors.push(...new Set([...formsDuring.done, ...formsDuring.sent]));
             if (!probed) continue;
             dialogs.push(probed.dialog);
             allSettings.push(...probed.settings);

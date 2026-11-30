@@ -185,7 +185,11 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     }
   };
   const onResponse = (response: Response): void => {
-    if (real && isWrite(response.request())) sent.push({ method: response.request().method(), path: new URL(response.url()).pathname, status: response.status() });
+    if (!real || !isWrite(response.request())) return;
+    sent.push({ method: response.request().method(), path: new URL(response.url()).pathname, status: response.status() });
+    // The moment the submission reached the server. What follows takes seconds, and a step that runs out
+    // in that time must already know the form was sent, or another page sends the same thing again (#723).
+    if (sent.length === 1) options.onSent?.(state);
   };
   const onNavigated = (frame: Frame): void => void (frame === page.mainFrame() && navigations++);
   // Only a request that could change something counts: leaving a page also cuts off whatever it was still fetching.
@@ -356,11 +360,7 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
       if ("threw" in attempt) {
         // The page did something the probe did not survive, such as going elsewhere halfway. Say so and go on with the rest.
         state.attempts.push({ input, submitted: false, requestBlocked: false, navigated: true, invalidFields: [], newVisibleMessages: [], liveRegionMessages: [], focusAfterSubmit: null, screenshot: null, failed: attempt.threw });
-      } else {
-        state.attempts.push(attempt);
-        // The submission reached the server: from here on the form stays taken, whatever happens next (#723).
-        if (attempt.sent !== undefined && attempt.sent.length > 0) options.onSent?.(state);
-      }
+      } else state.attempts.push(attempt);
       // The submission took the user to another page; the next attempt, or the next form, starts from the page under test again.
       if (attempt.navigated) {
         // A form that a trigger revealed is not there after a reload: what was not tried stays untried.

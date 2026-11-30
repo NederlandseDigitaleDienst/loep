@@ -290,6 +290,33 @@ test("a form the probe really sent is reported as sent before it is reported as 
   await page.context().close();
 });
 
+test("a form whose step ends right after the send stays taken and is reported (#723)", async () => {
+  reset();
+  const claims = new FormClaims();
+  const probe = claims.probe();
+  let sentForm: FormErrorState | null = null;
+  const page = await pageWith(true, "/callback.html");
+  // The window closes the moment the submission arrived, while the probe is still reading what came back.
+  page.on("response", (response) => void (response.request().method() !== "GET" && void page.close().catch(() => undefined)));
+  await probeForms(page, {
+    label: "P1",
+    url: `${site.origin}/callback.html`,
+    outDir: run,
+    openedVia: null,
+    socketMessagesBlocked: () => 0,
+    writes: true,
+    claim: probe.claim,
+    onSent: (form) => {
+      sentForm ??= form;
+    },
+  }).catch(() => []);
+  await page.context().close().catch(() => undefined);
+  assert.ok(sentForm !== null, "the send is reported while the probe still works");
+  // What the step settles with is what was reported: the form does not go back to another page, also not when the probe never finished it.
+  probe.settle(sentForm === null ? [] : [sentForm]);
+  assert.equal(claims.probe().claim(sentForm!), false, "a form that was sent is not tried again");
+});
+
 test("without the setting a refused submission leaves the page, so invalid input is tried too", async () => {
   reset();
   const page = await pageWith(false, "/callback.html");
