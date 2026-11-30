@@ -23,6 +23,12 @@ export interface BlockadeEntry {
   navigation?: boolean;
   /** A lasting 429 only: the seconds of pauses the origin got before it was given up, so the report does not claim pauses of an entry of an older run, which had none. */
   waited?: number;
+  /**
+   * A 429 only, and only when it is true: the pause came from the doubling, not from a Retry-After the site
+   * named. Only these count toward the next one: three short pauses the site asked for may not make the
+   * fourth, without a header, forty minutes.
+   */
+  doubled?: boolean;
 }
 
 /** In the run, so that a new session process keeps refusing, and evaluate and the report can say it. */
@@ -360,17 +366,20 @@ export class Blockade {
     const at = new Date(now).toISOString();
     const cut = (seconds: number): BlockadeEntry => ({ origin, reason: "429", at, until: new Date(now + seconds * 1000).toISOString(), url: url.slice(0, 300), ...(navigation ? {} : { navigation: false }) });
     const paused = this.entries.filter((entry) => entry.origin === origin && entry.reason === "429" && entry.until !== null);
+    const doubled = paused.filter((entry) => entry.doubled === true).length;
     const waited = paused.reduce((sum, entry) => sum + Math.max(0, (Date.parse(entry.until!) - Date.parse(entry.at)) / 1000), 0);
     const left = TOO_MANY_BUDGET_SECONDS - waited;
     const asked = retryAfterSeconds(retryAfter, now);
-    if (left > 0 && asked !== null && asked > 0 && asked <= LONGEST_RETRY_AFTER_SECONDS) return this.note(cut(Math.min(asked, left)));
+    // A site that names no pause at all ("Retry-After: 0", or a date that has passed) asks to be asked again at
+    // once; it gets the shortest pause there is, not five minutes.
+    if (left > 0 && asked !== null && asked <= LONGEST_RETRY_AFTER_SECONDS) return this.note(cut(Math.min(Math.max(asked, 1), left)));
     if (left <= 0) {
       // The pauses are spent. A page that still gets 429 ends the asking for the rest of the run. A file of a page only pauses,
       // and then a short while: five minutes a page would make a run of fifty pages take hours without measuring more.
       this.note(navigation ? { origin, reason: "429", at, until: null, url: url.slice(0, 300), waited: Math.round(waited) } : cut(SHORT_RETRY_AFTER_SECONDS));
       return;
     }
-    this.note(cut(Math.min(TOO_MANY_PAUSE_SECONDS * 2 ** paused.length, LONGEST_TOO_MANY_PAUSE_SECONDS, left)));
+    this.note({ ...cut(Math.min(TOO_MANY_PAUSE_SECONDS * 2 ** doubled, LONGEST_TOO_MANY_PAUSE_SECONDS, left)), doubled: true });
   }
 
   /** A navigation to this address loaded. */

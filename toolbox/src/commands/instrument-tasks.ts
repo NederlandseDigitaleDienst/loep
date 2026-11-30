@@ -1111,12 +1111,20 @@ export function briefPending(pending: InstrumentPending): { phase: InstrumentPen
 }
 
 /**
- * The criteria a new finishing round can measure now that an outage of the site is over: the verdict
- * that counts is open with a point "niet bereikbaar" and was written before the site answered again,
- * and `tasks --again` would take it. A verdict written after that is not asked for again.
+ * The criteria a new finishing round can measure now that the site is back: the verdict that counts is
+ * open with a point "niet bereikbaar" and was written before the site answered again or before a pause it
+ * asked for was over, and `tasks --again` would take it. A verdict written after that is not asked for again.
  */
 async function againAfterOutage(runDir: string, index: InstrumentIndex, observations: ReturnType<typeof loadObservations>): Promise<string[]> {
-  const back = Math.max(...readBlockades(runDir).map((entry) => (entry.reason === "outage" && entry.back ? Date.parse(entry.back) : Number.NEGATIVE_INFINITY)));
+  const now = Date.now();
+  const back = Math.max(
+    ...readBlockades(runDir).map((entry) => {
+      if (entry.reason === "outage") return entry.back ? Date.parse(entry.back) : Number.NEGATIVE_INFINITY;
+      // A 429 pauses the site instead of ending the run (#749): what did not load during the pause is measured
+      // again once it is over. A pause that still runs is no moment to ask for a new round.
+      return entry.reason === "429" && entry.until !== null && Date.parse(entry.until) <= now ? Date.parse(entry.until) : Number.NEGATIVE_INFINITY;
+    }),
+  );
   if (!Number.isFinite(back)) return [];
   const ids: string[] = [];
   for (const task of index.tasks) {

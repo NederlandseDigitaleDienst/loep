@@ -628,6 +628,13 @@ export async function loadPage(page: Page, url: string, referer?: string): Promi
     const again = await blockade.pause(url, LONGEST_RETRY_AFTER_SECONDS);
     if (again) throw new OriginBlocked(url, again);
     response = await gotoEnd(page, url, options);
+    if (response?.status() === 429) {
+      // Still 429 after the pause: the page is no page. Returning it would measure the error page under the
+      // name of the real one; the response listener already noted the next pause (#749, review).
+      const still = blockade.refuses(url);
+      if (still) throw new OriginBlocked(url, still);
+      throw new Error(`${url} antwoordde ook na de pauze met 429 (te veel verzoeken); de pagina is niet gemeten`);
+    }
   }
   let settle = await settlePage(page);
   // In a run with a login: a page that looks like the login screen is checked, and the page is loaded again when the session still holds.

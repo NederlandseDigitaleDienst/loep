@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readDossierInFull } from "./fixtures/dossier-reads.ts";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -124,6 +124,23 @@ test("a part of the site that did not load gets a finishing round, and stays ope
   const back = await instrumentPending(dir);
   assert.deepEqual([back.phase, back.again, briefPending(back).again], ["done", [CRITERIA.unreachable], [CRITERIA.unreachable]]);
   assert.match(back.noteNl, /Zet een nieuwe afmaakronde klaar met tasks --again 2\.4\.3 en draai daarna pending\.$/);
+  rmSync(join(dir, BLOCKADES_FILE));
+
+  // The same after a pause the site asked for (#749): a verdict written during the pause, before it was over,
+  // is asked for again. A pause that still runs is no moment for a new round.
+  const stamps = readdirSync(join(dir, "verdicts", CRITERIA.unreachable)).filter((name) => name.endsWith(".stamp.json"));
+  const pauseEnd = Date.now() - 60_000;
+  for (const name of stamps) {
+    const path = join("verdicts", CRITERIA.unreachable, name);
+    const stamp = JSON.parse(readFileSync(join(dir, path), "utf8")) as Record<string, unknown>;
+    write(path, { ...stamp, stampedAt: new Date(pauseEnd - 60_000).toISOString() });
+  }
+  const pause = (until: number): void => write(BLOCKADES_FILE, { origins: [{ origin: "https://www.example.nl", reason: "429", at: new Date(until - 300_000).toISOString(), until: new Date(until).toISOString(), url: HOME }] });
+  pause(pauseEnd);
+  const afterPause = await instrumentPending(dir);
+  assert.deepEqual([afterPause.phase, afterPause.again], ["done", [CRITERIA.unreachable]]);
+  pause(Date.now() + 300_000);
+  assert.equal((await instrumentPending(dir)).again, undefined, "een pauze die nog loopt vraagt geen nieuwe ronde");
   rmSync(join(dir, BLOCKADES_FILE));
 
   // evaluate counts it as not established by the evaluation, and the report says what did not load and when.

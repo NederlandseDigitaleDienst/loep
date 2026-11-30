@@ -310,6 +310,26 @@ test("a 429 without a Retry-After pauses and doubles, and gives the origin up on
   assert.match(refusedRunNl(givenUp), /de site antwoordde met 429 \(te veel verzoeken\), ook nog na pauzes van samen een uur die steeds langer werden, voor het laatst op /);
 });
 
+test("short pauses the site asked for do not count toward the doubling, and Retry-After: 0 gets a second, not five minutes (#749 review)", () => {
+  const run = newRun();
+  let clock = Date.parse("2026-11-30T10:00:00Z");
+  const blockade = new Blockade(run, () => clock);
+  const pauseOf = (entry: BlockadeEntry): number | null => (entry.until === null ? null : (Date.parse(entry.until) - Date.parse(entry.at)) / 1000);
+  const answer = (retryAfter: string | undefined): number | null => {
+    blockade.tooMany("https://www.example.nl/x", retryAfter);
+    const entry = blockade.refuses("https://www.example.nl/")!;
+    if (entry.until !== null) clock = Date.parse(entry.until) + 1;
+    return pauseOf(entry);
+  };
+  // Three one-second pauses of the site itself: the fourth, without a header, starts the doubling at five minutes.
+  assert.deepEqual([answer("1"), answer("1"), answer("1")], [1, 1, 1]);
+  assert.equal(answer(undefined), TOO_MANY_PAUSE_SECONDS);
+  assert.equal(answer(undefined), 2 * TOO_MANY_PAUSE_SECONDS);
+  // Asking to come back at once is a second, not five minutes; a date that has passed is the same.
+  assert.equal(answer("0"), 1);
+  assert.equal(answer(new Date(clock - 5_000).toUTCString()), 1);
+});
+
 test("an outage pauses longer each time the one request after a pause gets no answer, ends with an answer or a page that loads, and starts short again", async () => {
   const run = newRun();
   let clock = Date.parse("2026-10-23T07:41:00Z");
@@ -388,6 +408,23 @@ test("the sweep asks a blocked origin nothing, notes a 429 it gets itself, and s
     await assert.rejects(loadPage(page, `${site.origin}/`), OriginBlocked);
     await page.evaluate((url) => fetch(url).catch(() => null), `${site.origin}/form.html`);
     assert.equal(site.requests.length, count, "nothing more reached the site");
+  } finally {
+    setRunBlockade(null);
+    await browser.close();
+  }
+});
+
+test("a page that still answers 429 after the pause is not measured as the error page (#749 review)", async () => {
+  const run = newRun();
+  writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${site.origin}/`, origin: site.origin, pages: [] }));
+  setRunBlockade(run);
+  const browser = await launchBrowser();
+  try {
+    const page = await (await newContext(browser, { writes: null })).newPage();
+    const before = reached("/too-many");
+    // The site keeps saying "too many": the page comes back once with a second pause, and is no measurement.
+    await assert.rejects(loadPage(page, `${site.origin}/too-many?retry=1`), (error: Error) => error instanceof OriginBlocked && /is niet opgevraagd: .*met 429 \(te veel verzoeken\)/.test(error.message));
+    assert.equal(reached("/too-many") - before, 2, "asked twice, and then left alone");
   } finally {
     setRunBlockade(null);
     await browser.close();
