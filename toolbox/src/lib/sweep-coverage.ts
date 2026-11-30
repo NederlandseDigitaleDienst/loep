@@ -89,7 +89,7 @@ export function sweepCoverageGaps(run: RunData): { coverage: SweepCoverageGap[];
   // The single keys in the states of the model belong to the interaction probe.
   if (model && run.siteStates && run.states) {
     const inStates = run.states.singleKeys?.states;
-    if (inStates === undefined) coverage.push({ check: "coverage", page: null, url: null, state: "default", missingNl: "De toetsenproef is niet gedaan in de toestanden van het sitemodel. Draai states opnieuw.", fixedBy: "sweep" });
+    if (inStates === undefined) coverage.push({ check: "coverage", page: null, url: null, state: "default", measured: { probe: "singleKeys" }, missingNl: "De toetsenproef is niet gedaan in de toestanden van het sitemodel. Draai states opnieuw.", fixedBy: "sweep" });
     for (const row of inStates ?? []) {
       const state = run.siteStates.states.find((entry) => entry.id === row.state);
       if (!row.examined && state?.reached) warnings.push({ check: "keys-not-pressed-in-state", page: null, url: state.url, state: row.state, missingNl: `In deze toestand zijn geen losse toetsen ingedrukt: ${row.reasonNl ?? "geen reden vastgelegd"}.` });
@@ -99,9 +99,9 @@ export function sweepCoverageGaps(run: RunData): { coverage: SweepCoverageGap[];
   if (model && run.siteStates && run.states) {
     const hoverCoverage = run.states.hoverCoverage;
     const pressCoverage = run.states.downEventCoverage;
-    if (hoverCoverage?.kinds === undefined) coverage.push({ check: "coverage", page: null, url: null, state: "default", missingNl: "De proef met aanwijzen en focus is niet per soort bedieningselement gedaan, zodat niet vaststaat dat elke soort is onderzocht. Draai states opnieuw.", fixedBy: "sweep" });
-    if (hoverCoverage?.narrowPages === undefined || pressCoverage?.narrowPages === undefined) coverage.push({ check: "coverage", page: null, url: null, state: "default", missingNl: "De proeven met aanwijzen en met indrukken zijn niet gedaan in het smalle venster. Draai states opnieuw.", fixedBy: "sweep" });
-    if (hoverCoverage?.states === undefined || pressCoverage?.states === undefined) coverage.push({ check: "coverage", page: null, url: null, state: "default", missingNl: "De proeven met aanwijzen en met indrukken zijn niet gedaan in de toestanden van het sitemodel. Draai states opnieuw.", fixedBy: "sweep" });
+    if (hoverCoverage?.kinds === undefined) coverage.push({ check: "coverage", page: null, url: null, state: "default", measured: { probe: "pointerKinds" }, missingNl: "De proef met aanwijzen en focus is niet per soort bedieningselement gedaan, zodat niet vaststaat dat elke soort is onderzocht. Draai states opnieuw.", fixedBy: "sweep" });
+    if (hoverCoverage?.narrowPages === undefined || pressCoverage?.narrowPages === undefined) coverage.push({ check: "coverage", page: null, url: null, state: "default", measured: { probe: "pointerNarrow" }, missingNl: "De proeven met aanwijzen en met indrukken zijn niet gedaan in het smalle venster. Draai states opnieuw.", fixedBy: "sweep" });
+    if (hoverCoverage?.states === undefined || pressCoverage?.states === undefined) coverage.push({ check: "coverage", page: null, url: null, state: "default", measured: { probe: "pointerStates" }, missingNl: "De proeven met aanwijzen en met indrukken zijn niet gedaan in de toestanden van het sitemodel. Draai states opnieuw.", fixedBy: "sweep" });
     for (const [probeNl, rows] of [["aangewezen", hoverCoverage?.states ?? []], ["ingedrukt", pressCoverage?.states ?? []]] as const) {
       for (const row of rows) {
         const state = run.siteStates.states.find((entry) => entry.id === row.state);
@@ -143,13 +143,16 @@ export function sweepRunGaps(run: RunData): { sweepComplete: SweepCoverageGap[];
 
 type KeyedGap = { check: string; url?: string | null; state?: string; component?: string; measured?: Record<string, unknown> };
 
+/** The page or stage a gap is about, without the measurement: all a limitation of the previous release recorded. */
+const shapeKey = (gap: KeyedGap): string => JSON.stringify([gap.check, gap.url ?? null, gap.state ?? null, gap.component ?? null]);
+
 /** Which measurement a gap is about, so that a limitation for one measurement does not exempt another on the same page. */
 const measurementKey = (gap: KeyedGap): string => {
   const measured = gap.measured ?? {};
-  return JSON.stringify([measured.missing ?? null, measured.collectError ?? null, measured.stage ?? null]);
+  return JSON.stringify([measured.missing ?? null, measured.collectError ?? null, measured.stage ?? null, measured.probe ?? null]);
 };
 
-const gapKey = (gap: KeyedGap): string => JSON.stringify([gap.check, gap.url ?? null, gap.state ?? null, gap.component ?? null, measurementKey(gap)]);
+const gapKey = (gap: KeyedGap): string => JSON.stringify([shapeKey(gap), measurementKey(gap)]);
 
 /** What the gate kept in gate.json as a limitation: the gaps it stopped asking the sweep to close. */
 function gateLimitations(run: RunData): KeyedGap[] {
@@ -180,12 +183,17 @@ const listNl = (items: string[]): string => {
 export function sweepIncompleteNl(run: RunData): string | null {
   // The gate may have given up on a gap and put it in gate.json as a limitation: the run goes on with it, and so does `tasks`.
   // A gap it gave up on stays missing from the run, so without this every approved run would refuse a judgment (#765).
-  const limited = new Set(gateLimitations(run).map(gapKey));
+  // A limitation from the previous release has no measurement, because the gaps then had none. It matches on the page
+  // and stage it names, as it did before; a limitation from this version carries its measurement and stays precise (#765).
+  const limits = gateLimitations(run);
+  const precise = new Set(limits.filter((entry) => entry.measured !== undefined).map(gapKey));
+  const coarse = new Set(limits.filter((entry) => entry.measured === undefined).map(shapeKey));
   const runGaps = sweepRunGaps(run);
   const open = [...sweepCoverageGaps(run).coverage, ...runGaps.sweepComplete, ...runGaps.pagesLoaded].filter(
     (gap) =>
       gap.limitationNl === undefined &&
-      !limited.has(gapKey(gap)) &&
+      !precise.has(gapKey(gap)) &&
+      !coarse.has(shapeKey(gap)) &&
       // The gate matches an accepted gap on the address of the page, not on its label in the sample (#765).
       acceptedGapFor(run.siteModel, { check: gap.check, page: gap.url, component: gap.component, state: gap.state }) === undefined,
   );

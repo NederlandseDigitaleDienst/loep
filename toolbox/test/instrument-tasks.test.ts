@@ -177,6 +177,17 @@ test("a gate limitation covers only the measurement it gave up on (#765)", async
     limit({ check: "sweep-complete", page: null, url: null, state: "default", measured: { stage: "contrast" }, missingNl: "De contrastmeting heeft niet gedraaid." });
     await assert.rejects(instrumentTasks(limitDir, { run: covered({}, { states: null }), only: ["1.4.3"], buildDossier }), /de interactieproef \(states\) heeft niet gedraaid/);
     assert.deepEqual(await instrumentTasks(limitDir, { run: covered({}, { contrast: null }), only: ["1.4.3"], buildDossier }), { walks: 1, judges: 1, verifiers: 0, finishers: 0 });
+    // A limitation written by the previous release has no measured on it. It still lets the run it approved through,
+    // or an upgrade would pause a run that the gate already finished (#765, review).
+    limit({ check: "sweep-complete", page: null, url: null, state: "default", missingNl: "Na 2 keer terug naar de verkenner nog open: De contrastmeting heeft niet gedraaid." });
+    assert.deepEqual(await instrumentTasks(limitDir, { run: covered({}, { contrast: null }), only: ["1.4.3"], buildDossier }), { walks: 1, judges: 1, verifiers: 0, finishers: 0 });
+    // Two probes without another field are still two measurements: one limitation does not cover the other.
+    const base = covered();
+    const pointerKinds = { ...base, states: { ...base.states!, hoverCoverage: { ...base.states!.hoverCoverage!, kinds: undefined } } } as RunData;
+    limit({ check: "coverage", page: null, url: null, state: "default", measured: { probe: "pointerKinds" }, missingNl: "De proef per soort is niet gedaan." });
+    assert.deepEqual(await instrumentTasks(limitDir, { run: pointerKinds, only: ["1.4.3"], buildDossier }), { walks: 1, judges: 1, verifiers: 0, finishers: 0 });
+    const noSingleKeys = { ...base, states: { ...base.states!, singleKeys: undefined } } as unknown as RunData;
+    await assert.rejects(instrumentTasks(limitDir, { run: noSingleKeys, only: ["1.4.3"], buildDossier }), /de veegronde van deze ronde is nog niet af/);
   } finally {
     rmSync(limitDir, { recursive: true, force: true });
   }
