@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { agentArgs, backendOfLine, chooseBackend, finalTextOf, regieArgs, regieEnvOf, stepOf, transcriptText } from "../../src/harness/backend.ts";
+import { agentArgs, backendOfLine, chooseBackend, finalTextOf, regieArgs, regieEnv, regieEnvOf, stepOf, transcriptText } from "../../src/harness/backend.ts";
 
 /*
  * The agent is a fact of the machine, not part of loep: `LOEP_REGIE` picks one, otherwise the first that
@@ -145,4 +145,33 @@ test("een transcript leest ook als niemand zegt welke agent het schreef", () => 
   assert.equal(backendOfLine(JSON.stringify({ type: "tool_use", part: { tool: "bash" } })), "opencode");
   assert.equal(backendOfLine(JSON.stringify({ type: "assistant", message: { content: [] } })), "vlam-claude");
   assert.equal(backendOfLine("geen json"), "vlam-claude");
+});
+
+test("de regie krijgt wat ze nodig heeft en niet de rest van de omgeving (#741)", () => {
+  const env = regieEnv({
+    PATH: "/usr/bin:/bin",
+    HOME: "/Users/voorbeeld",
+    LANG: "nl_NL.UTF-8",
+    LC_ALL: "nl_NL.UTF-8",
+    HTTPS_PROXY: "http://proxy.intern:3128",
+    SSH_AUTH_SOCK: "/tmp/agent.sock",
+    ANTHROPIC_AUTH_TOKEN: "sleutel",
+    VLAM_KEY: "sleutel",
+    // Wat niet mee mag: een token van de persoon, ook als hij in deze sessie staat.
+    GITHUB_TOKEN: "ghp_voorbeeld",
+    NPM_TOKEN: "npm_voorbeeld",
+    AWS_SECRET_ACCESS_KEY: "aws_voorbeeld",
+    CLAUDE_CODE_MESSAGING_TOKEN: "token-van-deze-sessie",
+    "CUSTOM_SECRET": "geheim",
+  });
+  assert.equal(env["PATH"], "/usr/bin:/bin");
+  assert.equal(env["HOME"], "/Users/voorbeeld");
+  assert.equal(env["LC_ALL"], "nl_NL.UTF-8");
+  assert.equal(env["HTTPS_PROXY"], "http://proxy.intern:3128");
+  assert.equal(env["SSH_AUTH_SOCK"], "/tmp/agent.sock");
+  assert.equal(env["ANTHROPIC_AUTH_TOKEN"], "sleutel");
+  assert.equal(env["VLAM_KEY"], "sleutel");
+  for (const name of ["GITHUB_TOKEN", "NPM_TOKEN", "AWS_SECRET_ACCESS_KEY", "CLAUDE_CODE_MESSAGING_TOKEN", "CUSTOM_SECRET"]) {
+    assert.equal(env[name], undefined, `${name} hoort niet in de omgeving van een regie`);
+  }
 });

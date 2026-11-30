@@ -97,15 +97,44 @@ export function opencodeConfig(): string {
 }
 
 /**
+ * The variables of the machine that reach a regie: what a program needs to run and what the agent
+ * itself needs. Everything else stays out: an environment holds tokens of the person, and a regie
+ * that runs `env` would put them in the transcript of the run (#741).
+ */
+const KEPT_ENV = new Set([
+  "PATH", "HOME", "SHELL", "USER", "LOGNAME", "PWD", "TMPDIR", "TMP", "TEMP", "TERM", "TZ", "LANG", "LANGUAGE",
+  // Certificates and a proxy: a machine behind one cannot reach the agent without them, and neither is a secret.
+  "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+  "http_proxy", "https_proxy", "no_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+  // The agent of the run itself: where its key and its endpoint are.
+  "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "VLAM_KEY", "VLAM_KEY_PREPAID",
+  // A commit of the run over ssh needs the agent of the person, and a socket path is no secret.
+  "SSH_AUTH_SOCK", "SSH_AGENT_PID",
+]);
+const KEPT_ENV_PREFIXES = ["LC_", "XDG_"];
+
+/** The environment of a regie: the variables above, out of the environment wherever loep was started. */
+export function regieEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const kept: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (value === undefined) continue;
+    if (KEPT_ENV.has(name) || KEPT_ENV_PREFIXES.some((prefix) => name.startsWith(prefix))) kept[name] = value;
+  }
+  return kept;
+}
+
+/**
  * The environment of the regie. For claude an empty config folder keeps the settings, the plugins and
  * the CLAUDE.md of the person out of a run; `--safe-mode` cannot do that, because it also switches off
  * the skill. opencode gets the overlay above, since its configuration holds the provider and the key.
  */
 export function regieEnvOf(backend: Backend): NodeJS.ProcessEnv {
   if (isClaude(backend)) {
-    return { ...process.env, CLAUDE_CONFIG_DIR: join(stateDir(), "claude-home"), CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: BG_WAIT_CEILING_MS };
+    return { ...regieEnv(), CLAUDE_CONFIG_DIR: join(stateDir(), "claude-home"), CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: BG_WAIT_CEILING_MS };
   }
-  return { ...process.env, OPENCODE_CONFIG: opencodeConfig() };
+  return { ...regieEnv(), OPENCODE_CONFIG: opencodeConfig() };
 }
 
 /**

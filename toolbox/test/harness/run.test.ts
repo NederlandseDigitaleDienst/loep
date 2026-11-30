@@ -1,18 +1,20 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Site } from "../../src/harness/backlog.ts";
 import { toolboxCli } from "../../src/harness/paths.ts";
 import { stepOf } from "../../src/harness/backend.ts";
-import { isSealed, readQuestion, readTranscript } from "../../src/harness/run.ts";
+import { isSealed, readQuestion, readTranscript, runSnapshot } from "../../src/harness/run.ts";
 import { handOutMissing, runSite, spaceProblemNl } from "../../src/harness/runner.ts";
 import { readState, siteState, updateSite } from "../../src/harness/state.ts";
 
 /** The fake regie seals the way the regie does: with loep, so that `verify` agrees. */
 const SEAL = `node ${toolboxCli} seal --run "$run" >/dev/null`;
+/** A fake regie that did something adds a step to the manifest: that is what growth of a run is (#741). */
+const STEP = `node -e 'const fs=require("fs");const p=process.argv[1];let m={steps:[]};try{m=JSON.parse(fs.readFileSync(p,"utf8"))}catch{};m.steps=[...(m.steps||[]),{command:"probe"}];fs.writeFileSync(p,JSON.stringify(m))' "$run/manifest.json"`;
 
 const site = (overrides: Partial<Site> = {}): Site => ({
   url: "https://www.voorbeeld.nl/",
@@ -141,7 +143,7 @@ run=""
 while [ $# -gt 0 ]; do case "$1" in --add-dir) run="$2"; shift ;; esac; shift; done
 n=0; [ -f beurten ] && n=$(cat beurten); n=$((n + 1)); echo $n > beurten
 echo "$alles" > "args-$n.txt"
-if [ "$n" = "1" ]; then echo vooruitgang > "$run/vooruitgang.txt"; fi
+if [ "$n" = "1" ]; then ${STEP}; fi
 if [ "$n" = "2" ]; then ${SEAL}; fi
 echo '{"type":"result","result":"klaar"}'`);
   const state = await runSite({ site: site() });
@@ -358,7 +360,7 @@ test("een oud zegel na een antwoord is geen afgemaakte run: de regie moet opnieu
 while [ $# -gt 0 ]; do case "$1" in --add-dir) run="$2"; shift ;; esac; shift; done
 if [ -f hervat ]; then
   n=0; [ -f beurten ] && n=$(cat beurten); n=$((n + 1)); echo $n > beurten
-  if [ "$n" = "1" ]; then echo nieuw > "$run/evaluation-nieuw.txt"; fi
+  if [ "$n" = "1" ]; then ${STEP}; fi
   if [ "$n" = "2" ]; then ${SEAL} --again "de mens legde een antwoord vast"; fi
 fi
 echo '{"type":"result","result":"klaar"}'`);
@@ -378,7 +380,7 @@ test("een mens die hervat, geeft de run zijn beurten terug", async () => {
   const home = fakeHome(`run=""
 while [ $# -gt 0 ]; do case "$1" in --add-dir) run="$2"; shift ;; esac; shift; done
 n=0; [ -f beurten ] && n=$(cat beurten); n=$((n + 1)); echo $n > beurten
-if [ "$n" = "2" ]; then echo meer > "$run/meer.txt"; fi
+if [ "$n" = "2" ]; then ${STEP}; fi
 if [ "$n" = "3" ]; then ${SEAL}; fi
 echo '{"type":"result","result":"klaar"}'`);
   const first = await runSite({ site: site() });
@@ -389,4 +391,23 @@ echo '{"type":"result","result":"klaar"}'`);
   assert.equal(first.phase, "fout");
   const again = await runSite({ site: site(), resumeNl: "De mens keek ernaar.", byPerson: true });
   assert.equal(again.phase, "klaar");
+});
+
+test("de groei van een run is het aantal stappen in het manifest, niet de wijzigingstijd van een bestand (#741)", () => {
+  const run = mkdtempSync(join(tmpdir(), "loep-groei-"));
+  try {
+    assert.equal(runSnapshot(run), "geen manifest");
+    assert.equal(runSnapshot(join(run, "bestaat-niet")), "leeg");
+    writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [{ command: "inventory" }] }));
+    const one = runSnapshot(run);
+    // Een bestand aanraken is geen stap: het telt niet als groei.
+    const touched = join(run, "snapshot.txt");
+    writeFileSync(touched, "x");
+    utimesSync(touched, new Date(), new Date(Date.now() + 60_000));
+    assert.equal(runSnapshot(run), one, "alleen een aanraking telt niet als groei");
+    writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [{ command: "inventory" }, { command: "states" }] }));
+    assert.notEqual(runSnapshot(run), one, "een stap erbij is groei");
+  } finally {
+    rmSync(run, { recursive: true, force: true });
+  }
 });

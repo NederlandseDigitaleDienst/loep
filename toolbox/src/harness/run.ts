@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { backendCommand, backendOfLine, keepInTranscript, stepOf, transcriptText, type Backend } from "./backend.ts";
 import { cliArgs, toolboxCli } from "./paths.ts";
@@ -138,27 +138,22 @@ export function isSealed(run: string): boolean {
 }
 
 /**
- * What the run holds now: how many files and when the last one changed. A regie that ends its turn
- * without a question or a seal is asked to go on, but not when it left the run exactly as it found it:
- * that is a regie that is stuck, and a second turn would only cost the same minutes again.
+ * What the run holds now: the steps its manifest names. A regie that ends its turn without a question
+ * or a seal is asked to go on, but not when it added no step at all: that is a regie that is stuck,
+ * and a second turn would only cost the same minutes again. The modification time of the files is no
+ * measure: every touch counts as growth, so a regie that keeps rewriting the same file looks busy
+ * until its turns are gone (#741).
  */
 export function runSnapshot(run: string): string {
   if (!existsSync(run)) return "leeg";
-  let files = 0;
-  let latest = 0;
-  const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) walk(path);
-      else {
-        files += 1;
-        const time = statSync(path).mtimeMs;
-        if (time > latest) latest = time;
-      }
-    }
-  };
-  walk(run);
-  return `${files}:${latest}`;
+  const manifest = join(run, "manifest.json");
+  if (!existsSync(manifest)) return "geen manifest";
+  try {
+    const steps = (JSON.parse(readFileSync(manifest, "utf8")) as { steps?: unknown }).steps;
+    return `stappen ${String(Array.isArray(steps) ? steps.length : 0)}`;
+  } catch {
+    return "onleesbaar manifest";
+  }
 }
 
 /** Shown as the last resort of `status`: the last lines of the transcript, without the JSON around them. */
