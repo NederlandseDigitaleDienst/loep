@@ -45,7 +45,11 @@ const FROM_PENDING = {
   sitePause: /^\W*de site vroeg om minder verkeer: /i,
   sendingLow: /^\W*nog \d+ van \d+ verzendingen naar /i,
   voiceover: /^\W*LET OP: de virtuele Mac met VoiceOver /i,
+  sweepIncomplete: /^\W*de veegronde van deze ronde is nog niet af: /i,
 }
+/** The message `tasks` and `pending` use while the sweep of the round is not complete (#765). */
+const SWEEP_SAID = /de veegronde van deze ronde is nog niet af: /i
+const sweepSaid = (text) => typeof text === 'string' && SWEEP_SAID.test(text)
 const fromPending = (state, field) => (typeof state[field] === 'string' && FROM_PENDING[field].test(state[field].trim()) ? state[field].trim() : null)
 const CRITERION = /^\d+\.\d+\.\d+$/
 // Sites that no agent of this run may open, for example a set that is held back for a final test. Empty when the caller gives none.
@@ -95,6 +99,7 @@ const PENDING = {
     sitePause: { type: 'string', description: 'alleen als de site om minder verkeer vroeg en de pauze nog loopt' },
     sendingLow: { type: 'string', description: 'alleen als het budget voor versturen bijna op is' },
     voiceover: { type: 'string', description: 'alleen als de virtuele Mac met VoiceOver is ingericht maar niet voorleest' },
+    sweepIncomplete: { type: 'string', description: 'alleen als de veegronde van deze ronde nog niet af is' },
     again: { type: 'array', items: { type: 'string' }, description: 'alleen bij done: criteria die een nieuwe afmaakronde kunnen krijgen, na een storing van de site of omdat een andere afmaakronde er iets aan doorgaf' },
     note: { type: 'string' },
   },
@@ -104,7 +109,7 @@ const PENDING = {
 function shell(commands, round) {
   const numbered = commands.map((command, index) => `${index + 1}. ${command}`).join('\n')
   return tryAgent(
-    `Voer in een shell precies deze commando's uit, elk één keer, na elkaar, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\n${numbered}\nHet laatste commando drukt één JSON-object af met de sleutels phase, walks, judges, verifiers en finishers, en soms siteOutage, sitePause, sendingLow of again. Geef dat object ongewijzigd terug als je antwoord. Mislukt een commando, geef dan phase "error" terug met lege lijsten en in note de foutmelding.`,
+    `Voer in een shell precies deze commando's uit, elk één keer, na elkaar, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\n${numbered}\nHet laatste commando drukt één JSON-object af met de sleutels phase, walks, judges, verifiers en finishers, en soms siteOutage, sitePause, sendingLow, sweepIncomplete of again. Geef dat object ongewijzigd terug als je antwoord. Mislukt een commando, geef dan phase "error" terug met lege lijsten en in note de foutmelding.`,
     withModel('stand', { schema: PENDING, label: `stand ${round}`, phase: 'Stand', effort: 'low' }),
   )
 }
@@ -206,7 +211,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   if (asked.error) {
     // `tasks` refuses while the sweep of the round is not complete: the one command of the stand fails, and the run waits
     // for the sweep instead of for the model. The message is the one sweepIncompleteNl writes (#765).
-    if (/de veegronde van deze ronde is nog niet af: /i.test(asked.error)) {
+    if (sweepSaid(asked.error)) {
       paused = `${SWEEP_PAUSED_NL} (stand ${round}: ${asked.error})`
       sweepPaused = true
       history.push({ round, phase: 'veegronde', note: asked.error })
@@ -225,9 +230,18 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   const sitePause = fromPending(state, 'sitePause')
   const sendingLow = fromPending(state, 'sendingLow')
   const voiceoverNow = fromPending(state, 'voiceover')
+  const sweepNow = fromPending(state, 'sweepIncomplete')
   const againNow = Array.isArray(state.again) ? state.again.filter((id) => typeof id === 'string' && CRITERION.test(id)) : []
   last = state.phase
   if (state.phase === 'error') {
+    // A stand that follows its prompt reports a failing command as `error` with the message in `note`, not as an
+    // exception. `tasks` refuses on an unfinished sweep, so that note pauses the run as well (#765).
+    if (sweepSaid(state.note)) {
+      paused = `${SWEEP_PAUSED_NL} (stand ${round}: ${state.note})`
+      sweepPaused = true
+      history.push({ round, phase: 'veegronde', note: state.note })
+      break
+    }
     log(`stand ${round}: fout ${state.note}`)
     history.push({ round, phase: 'error', note: state.note || null })
     break
@@ -243,6 +257,12 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   if (siteOutage) {
     paused = `${SITE_PAUSED_NL} (stand ${round}: ${siteOutage})`
     history.push({ round, phase: 'storing van de site', note: siteOutage })
+    break
+  }
+  if (sweepNow) {
+    paused = `${SWEEP_PAUSED_NL} (stand ${round}: ${sweepNow})`
+    sweepPaused = true
+    history.push({ round, phase: 'veegronde', note: sweepNow })
     break
   }
   if (state.phase === 'done' && againNow.length > 0 && !askedAgain) {

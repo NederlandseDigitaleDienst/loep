@@ -124,9 +124,9 @@ export function sweepCoverageGaps(run: RunData): { coverage: SweepCoverageGap[];
  */
 export function sweepRunGaps(run: RunData): { sweepComplete: SweepCoverageGap[]; pagesLoaded: SweepCoverageGap[] } {
   const sweepComplete: SweepCoverageGap[] = [];
-  if (!run.states) sweepComplete.push({ check: "sweep-complete", page: null, url: null, state: "default", missingNl: "De interactieproef (states) heeft niet gedraaid.", fixedBy: "sweep" });
-  if (!run.contrast) sweepComplete.push({ check: "sweep-complete", page: null, url: null, state: "default", missingNl: "De contrastmeting (contrast) heeft niet gedraaid.", fixedBy: "sweep" });
-  if (run.siteModel && !run.siteStates) sweepComplete.push({ check: "sweep-complete", page: null, url: null, state: "default", missingNl: "Er is een sitemodel, maar de toestanden daaruit zijn niet vastgelegd; draai collect opnieuw.", fixedBy: "sweep" });
+  if (!run.states) sweepComplete.push({ check: "sweep-complete", page: null, url: null, state: "default", measured: { stage: "states" }, missingNl: "De interactieproef (states) heeft niet gedraaid.", fixedBy: "sweep" });
+  if (!run.contrast) sweepComplete.push({ check: "sweep-complete", page: null, url: null, state: "default", measured: { stage: "contrast" }, missingNl: "De contrastmeting (contrast) heeft niet gedraaid.", fixedBy: "sweep" });
+  if (run.siteModel && !run.siteStates) sweepComplete.push({ check: "sweep-complete", page: null, url: null, state: "default", measured: { stage: "siteStates" }, missingNl: "Er is een sitemodel, maar de toestanden daaruit zijn niet vastgelegd; draai collect opnieuw.", fixedBy: "sweep" });
   const pagesLoaded = (run.collectFailed ?? [])
     .filter((entry) => entry.item.kind !== "embedded")
     .map((entry) => ({
@@ -141,18 +141,26 @@ export function sweepRunGaps(run: RunData): { sweepComplete: SweepCoverageGap[];
   return { sweepComplete, pagesLoaded };
 }
 
-const gapKey = (gap: { check: string; url?: string | null; state?: string; component?: string }): string => JSON.stringify([gap.check, gap.url ?? null, gap.state ?? null, gap.component ?? null]);
+type KeyedGap = { check: string; url?: string | null; state?: string; component?: string; measured?: Record<string, unknown> };
+
+/** Which measurement a gap is about, so that a limitation for one measurement does not exempt another on the same page. */
+const measurementKey = (gap: KeyedGap): string => {
+  const measured = gap.measured ?? {};
+  return JSON.stringify([measured.missing ?? null, measured.collectError ?? null, measured.stage ?? null]);
+};
+
+const gapKey = (gap: KeyedGap): string => JSON.stringify([gap.check, gap.url ?? null, gap.state ?? null, gap.component ?? null, measurementKey(gap)]);
 
 /** What the gate kept in gate.json as a limitation: the gaps it stopped asking the sweep to close. */
-function gateLimitations(run: RunData): { check: string; url?: string | null; state?: string; component?: string }[] {
+function gateLimitations(run: RunData): KeyedGap[] {
   if (!run.dir) return [];
   try {
     const gate = JSON.parse(readFileSync(join(run.dir, "gate.json"), "utf8")) as { limitations?: unknown };
     if (!Array.isArray(gate.limitations)) return [];
-    return gate.limitations.filter((entry): entry is { check: string; url?: string | null; state?: string; component?: string } => {
+    return gate.limitations.filter((entry): entry is KeyedGap => {
       if (typeof entry !== "object" || entry === null) return false;
-      const gap = entry as { check?: unknown; url?: unknown };
-      return typeof gap.check === "string" && (gap.url === undefined || gap.url === null || typeof gap.url === "string");
+      const gap = entry as { check?: unknown; url?: unknown; measured?: unknown };
+      return typeof gap.check === "string" && (gap.url === undefined || gap.url === null || typeof gap.url === "string") && (gap.measured === undefined || (typeof gap.measured === "object" && gap.measured !== null && !Array.isArray(gap.measured)));
     });
   } catch {
     return [];

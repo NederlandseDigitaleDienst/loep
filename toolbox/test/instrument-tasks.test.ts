@@ -153,11 +153,32 @@ test("tasks writes when the gate turned the missing measurement into a limitatio
     const incomplete = covered({ order: undefined, order320: undefined });
     await assert.rejects(instrumentTasks(gateDir, { run: incomplete, only: ["1.4.3"], buildDossier }), /de veegronde van deze ronde is nog niet af/);
     // The gate gave up on this gap after every return and named it in gate.json: the run goes on with it, so tasks does too.
-    writeFileSync(join(gateDir, "gate.json"), JSON.stringify({ limitations: [{ check: "coverage", page: "P1", url: HOME, state: "default", missingNl: "De veegronde mat dit na de laatste verkenning nog steeds niet." }] }));
+    writeFileSync(join(gateDir, "gate.json"), JSON.stringify({ limitations: [{ check: "coverage", page: "P1", url: HOME, state: "default", measured: { missing: ["orderComparedWide", "orderCompared320"] }, missingNl: "De veegronde mat dit na de laatste verkenning nog steeds niet." }] }));
     assert.equal((await instrumentPending(gateDir, { run: incomplete })).sweepIncomplete, undefined);
     assert.deepEqual(await instrumentTasks(gateDir, { run: incomplete, only: ["1.4.3"], buildDossier }), { walks: 1, judges: 1, verifiers: 0, finishers: 0 });
   } finally {
     rmSync(gateDir, { recursive: true, force: true });
+  }
+});
+
+test("a gate limitation covers only the measurement it gave up on (#765)", async () => {
+  const limitDir = mkdtempSync(join(tmpdir(), "loep-tasks-limit-"));
+  try {
+    const siteModel = { ...run.siteModel!, pageTypes: run.siteModel!.pageTypes.filter((type) => type.id === "start") };
+    const covered = (pageExtra: Record<string, unknown> = {}, runExtra: Partial<RunData> = {}): RunData => coveredRun([coveredPage("P1", HOME, pageExtra)], { dir: limitDir, inventory: { baseUrl: HOME } as unknown as RunData["inventory"], writes: null, siteModel, ...runExtra });
+    const buildDossier = (): { legend: Record<string, unknown>; evidence: Record<string, unknown> } => ({ legend: { P1: {} }, evidence: { contrast: {} } });
+    const limit = (entry: Record<string, unknown>): void => writeFileSync(join(limitDir, "gate.json"), JSON.stringify({ limitations: [entry] }));
+    // The gate gave up on the order measurement of this page, not on every measurement of it: the text spacing still misses.
+    limit({ check: "coverage", page: "P1", url: HOME, state: "default", measured: { missing: ["orderComparedWide", "orderCompared320"] }, missingNl: "De orde is niet vergeleken." });
+    await assert.rejects(instrumentTasks(limitDir, { run: covered({ spacedText: undefined }), only: ["1.4.3"], buildDossier }), /de veegronde van deze ronde is nog niet af/);
+    // The measurement it does name passes.
+    assert.deepEqual(await instrumentTasks(limitDir, { run: covered({ order: undefined, order320: undefined }), only: ["1.4.3"], buildDossier }), { walks: 1, judges: 1, verifiers: 0, finishers: 0 });
+    // A stage the gate gave up on does not exempt another stage: contrast missing is no reason to accept states missing.
+    limit({ check: "sweep-complete", page: null, url: null, state: "default", measured: { stage: "contrast" }, missingNl: "De contrastmeting heeft niet gedraaid." });
+    await assert.rejects(instrumentTasks(limitDir, { run: covered({}, { states: null }), only: ["1.4.3"], buildDossier }), /de interactieproef \(states\) heeft niet gedraaid/);
+    assert.deepEqual(await instrumentTasks(limitDir, { run: covered({}, { contrast: null }), only: ["1.4.3"], buildDossier }), { walks: 1, judges: 1, verifiers: 0, finishers: 0 });
+  } finally {
+    rmSync(limitDir, { recursive: true, force: true });
   }
 });
 
@@ -206,13 +227,31 @@ test("pending names an unfinished sweep on a run that collect left half-written 
     mkdirSync(join(halfDir, "pages", "home"), { recursive: true });
     mkdirSync(join(halfDir, "tasks"), { recursive: true });
     writeFileSync(join(halfDir, "tasks", "index.json"), JSON.stringify({ flow: "instrumenten", templates: {}, withoutProcedure: [], only: [], walks: [], tasks: [] }));
-    // There is no inventory yet: loadRun cannot read the run, which is exactly the state collect leaves behind.
+    // Inventory and sample are there, but collect stopped before the first probe: loadRun cannot read the page.
+    writeFileSync(join(halfDir, "inventory.json"), JSON.stringify({ baseUrl: HOME }));
+    writeFileSync(join(halfDir, "sample.json"), JSON.stringify({ items: [{ url: HOME, slug: "home", kind: "structured", status: 200 }] }));
     const pending = await instrumentPending(halfDir);
     assert.match(pending.sweepIncomplete ?? "", /^de veegronde van deze ronde is nog niet af: de metingen zijn nog niet te lezen\. Draai sweep opnieuw en daarna tasks$/);
     assert.deepEqual([pending.walks, pending.judges, pending.verifiers, pending.finishers], [[], [], [], []]);
     await assert.rejects(instrumentTasks(halfDir, { only: ["1.4.3"] }), (error: Error) => error.message === "de veegronde van deze ronde is nog niet af: de metingen zijn nog niet te lezen. Draai sweep opnieuw en daarna tasks");
   } finally {
     rmSync(halfDir, { recursive: true, force: true });
+  }
+});
+
+test("a corrupt inventory is not reported as an unfinished sweep (#765)", async () => {
+  const corruptDir = mkdtempSync(join(tmpdir(), "loep-tasks-corrupt-"));
+  try {
+    mkdirSync(join(corruptDir, "pages", "home"), { recursive: true });
+    mkdirSync(join(corruptDir, "tasks"), { recursive: true });
+    writeFileSync(join(corruptDir, "tasks", "index.json"), JSON.stringify({ flow: "instrumenten", templates: {}, withoutProcedure: [], only: [], walks: [], tasks: [] }));
+    writeFileSync(join(corruptDir, "inventory.json"), "{ this is not json");
+    writeFileSync(join(corruptDir, "sample.json"), JSON.stringify({ items: [] }));
+    // The run cannot be read, but not because the sweep is still writing: the broken file itself is the message.
+    await assert.rejects(instrumentPending(corruptDir), (error: Error) => /JSON/.test(error.message) && !/de veegronde/.test(error.message));
+    await assert.rejects(instrumentTasks(corruptDir, { only: ["1.4.3"] }), (error: Error) => /JSON/.test(error.message) && !/de veegronde/.test(error.message));
+  } finally {
+    rmSync(corruptDir, { recursive: true, force: true });
   }
 });
 
