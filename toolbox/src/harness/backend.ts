@@ -116,6 +116,8 @@ const KEPT_ENV = new Set([
   // default: the measurements use them, and without them a method reports itself absent while the
   // report only says that something was not investigated (registry.ts, and TESSDATA_PREFIX for tesseract).
   "LOEP_JAVA", "LOEP_TESSERACT", "LOEP_FFMPEG", "LOEP_FFPROBE", "LOEP_WHISPER", "LOEP_WHISPER_MODEL", "TESSDATA_PREFIX",
+  // The screen reader, or the machine it runs on: the same kind of moved instrument (voiceover.ts).
+  "LOEP_VOICEOVER", "LOEP_VOICEOVER_VM",
   // Certificates and a proxy: a machine behind one cannot reach the agent without them, and neither is a secret.
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
   "http_proxy", "https_proxy", "no_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",

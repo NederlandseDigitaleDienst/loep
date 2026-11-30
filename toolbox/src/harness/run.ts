@@ -139,13 +139,13 @@ export function isSealed(run: string): boolean {
 }
 
 /**
- * What the run holds now: every file it wrote, by path and size, steps included. A regie that ends
- * her turn without a question or a seal is asked to go on, but not when the run is the same as
- * before: that is a regie that is stuck, and a second turn would only cost the same minutes again.
- * The modification time is no measure, because every touch counts as growth and a regie that keeps
- * rewriting the same file then looks busy until her turns are gone. The number of steps in the
- * manifest is no measure either: the waves and the sessions write answers and observations without a
- * step, and a command that runs again is a step without progress (#741).
+ * What the run holds now: every file it wrote, by path and size, and the manifest without its step
+ * log. A regie that ends her turn without a question or a seal is asked to go on, but not when the
+ * run is the same as before: that is a regie that is stuck, and a second turn would only cost the
+ * same minutes again. The modification time is no measure, because every touch counts as growth and
+ * a regie that keeps rewriting the same file then looks busy until her turns are gone. The step log
+ * is no measure either: a command that runs again is a step without a result. The rest of the
+ * manifest does count, because a command like `audit purpose` writes there and nowhere else (#741).
  */
 export function runSnapshot(run: string): string {
   if (!existsSync(run)) return "leeg";
@@ -154,8 +154,8 @@ export function runSnapshot(run: string): string {
 
 /**
  * What the run wrote: a new answer, observation or screenshot counts, a file that is written again
- * with the same length does not. The manifest is left out: its step log says that a command ran, not
- * what came of it, so a command that runs in a circle would count as growth there (#741).
+ * with the same length does not. The manifest counts without its step log: a step that came by is no
+ * growth, a purpose that changed is (#741).
  */
 function written(run: string): string {
   const entries: string[] = [];
@@ -164,12 +164,28 @@ function written(run: string): string {
       const path = join(dir, entry.name);
       const name = `${prefix}${entry.name}`;
       if (entry.isDirectory()) walk(path, `${name}/`);
-      else if (name !== "manifest.json") entries.push(`${name}\u0000${String(statSync(path).size)}`);
+      else if (name === "manifest.json") entries.push(`${name}\u0000${manifestWithoutSteps(path)}`);
+      else entries.push(`${name}\u0000${String(statSync(path).size)}`);
     }
   };
   walk(run, "");
   entries.sort();
   return createHash("sha256").update(entries.join("\n")).digest("hex").slice(0, 16);
+}
+
+/**
+ * The manifest without the steps: a step says that a command ran, not what came of it, so a command
+ * that runs in a circle would count as growth there. A file that cannot be read counts as unchanged
+ * rather than as growth.
+ */
+function manifestWithoutSteps(path: string): string {
+  try {
+    const manifest = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    delete manifest["steps"];
+    return JSON.stringify(manifest);
+  } catch {
+    return "onleesbaar";
+  }
 }
 
 /** Shown as the last resort of `status`: the last lines of the transcript, without the JSON around them. */

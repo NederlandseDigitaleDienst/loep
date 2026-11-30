@@ -412,11 +412,15 @@ test("de groei van een run is wat er in de run bij kwam, niet de wijzigingstijd 
   try {
     assert.match(runSnapshot(run), /^inhoud /);
     assert.equal(runSnapshot(join(run, "bestaat-niet")), "leeg");
-    writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [{ command: "inventory" }] }));
+    writeFileSync(join(run, "manifest.json"), JSON.stringify({ purpose: "verbeteren", steps: [{ command: "inventory" }] }));
     const one = runSnapshot(run);
     // Een commando dat alleen een stap in het manifest schrijft is geen groei: er kwam geen resultaat bij.
-    writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [{ command: "inventory" }, { command: "states" }] }));
+    writeFileSync(join(run, "manifest.json"), JSON.stringify({ purpose: "verbeteren", steps: [{ command: "inventory" }, { command: "states" }] }));
     assert.equal(runSnapshot(run), one, "een stap erbij is geen groei");
+    // Wat het manifest buiten de stapelog zegt telt wel: `audit purpose` schrijft daar en nergens anders.
+    writeFileSync(join(run, "manifest.json"), JSON.stringify({ purpose: "verantwoorden", steps: [{ command: "inventory" }, { command: "states" }] }));
+    const purpose = runSnapshot(run);
+    assert.notEqual(purpose, one, "een gewijzigd doel in het manifest is groei");
     // Een bestand aanraken ook niet: alleen de tijd verandert.
     writeFileSync(join(run, "antwoorden.json"), "{}\n");
     const two = runSnapshot(run);

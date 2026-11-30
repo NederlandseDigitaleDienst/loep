@@ -101,6 +101,7 @@ export function regiePrompt(options: RegieOptions): string {
   lines.push("2. Kan een stap alleen met een mens, of wijst loep je naar een terminal, dan stop je. Schrijf in vraag.md in je werkmap: de vraag in gewone zinnen, het exacte commando tussen drie backticks, en wat er daarna moet bestaan. Verzin geen antwoord, ga niet verder, en teken nooit en verklaar nooit een testomgeving.");
   lines.push("3. Houd lange uitvoer uit je context: schrijf wat lang is naar uitvoer.log in je werkmap en lees daar de laatste veertig regels van.");
   lines.push("4. Meet de site nooit buiten loep om: geen eigen browsers, geen eigen verzoeken naar de site, geen WebFetch. Bash staat open voor gereedschap en voor de commando's uit de skill, maar een verzoek aan de site gaat altijd via loep; curl en wget zijn geweigerd en een eigen scriptje met fetch mag niet.");
+  lines.push("5. Schrijf je omgeving niet in de run en niet in je werkmap: geen `env`, geen lijst variabelen met hun waarde. Daar staan de sleutel van je agent en het wachtwoord van de mailbox in, en die horen niet in het transcript of in het bewijs. Noem een variabele die je nodig hebt zonder de waarde.");
   lines.push("");
   lines.push(`Je werkmap is ${join(stateDir(), site.slug)}; de run staat daar met --add-dir open. Alles wat je in de run schrijft, moet loep zelf geschreven hebben: het zegel dekt het bewijs in de run.`);
   return lines.join("\n");
