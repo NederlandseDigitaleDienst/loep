@@ -22,6 +22,7 @@ import { holds, POSTCONDITION_WAIT_MS } from "./recipe.ts";
 import { toolsOutcome, waitOutcome, type Services } from "./opinions.ts";
 import { SecondBrowsers } from "./second.ts";
 import { Blockade, refusalNl } from "./blockade.ts";
+import { isFreeCommand } from "./free.ts";
 import { cutoutOutcome } from "./cutout-command.ts";
 import { documentOutcome } from "./document-command.ts";
 import { sheetOutcome } from "./sheet.ts";
@@ -123,9 +124,6 @@ interface Turn {
   /** Set when the command was given wrongly; such a command does not count against the budget. */
   usage: boolean;
 }
-
-/** Commands that only ask where things stand. They cost nothing of the budget and are answered also when it is used up. */
-export const isFreeCommand = (command: string): boolean => ["status", "find", "tools", "wait", "state"].includes(command);
 
 const SESSION_NAME = /^[a-z0-9][a-z0-9_-]{0,30}$/;
 const RECIPE_NAME = /^[a-z0-9][a-z0-9_-]{0,60}$/;

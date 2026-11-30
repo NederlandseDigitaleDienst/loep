@@ -1,6 +1,6 @@
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { REPLAY_TASK_NL } from "../lib/recordings.ts";
-import { isFreeCommand } from "../session/daemon.ts";
+import { isFreeCommand } from "../session/free.ts";
 import { inScope, scopeForRun } from "../session/safety.ts";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
