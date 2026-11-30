@@ -62,11 +62,12 @@ export interface FormProbeOptions {
    */
   onDone?: (form: FormErrorState) => void;
   /**
-   * Called as soon as an attempt of a form really reached the server. The work after a submission
-   * takes seconds, and a step that runs out in that time must not hand the form to another page:
-   * the site would get the same submission twice (#723).
+   * Called as soon as an attempt of a form sends a request that can change something. The answer
+   * can take seconds, and a step that runs out in that time must not hand the form to another page:
+   * the site could get the same submission twice (#723). A request that is then refused or dropped
+   * keeps the form taken as well: that costs a try, it never sends twice.
    */
-  onSent?: (form: FormErrorState) => void;
+  onSend?: (form: FormErrorState) => void;
 }
 
 /** The kind of fixed test value a server will accept, by the type of the field: the fixed test values of a session, so that what reaches a person says it comes from loep. */
@@ -75,6 +76,8 @@ const VALID_KINDS: Record<string, string> = { email: "email", tel: "phone", url:
 type Attempt = FormErrorState["attempts"][number];
 type Input = "leeg verstuurd" | "ongeldige invoer" | typeof REGULAR_PATH | "geldige testwaarden";
 const NAVIGATION_WAIT_MS = 10_000;
+/** Why an attempt has no outcome although it left: the run itself closed the page, because the step ran out of time (#723). */
+const STEP_ENDED_NL = "de stap liep af op zijn tijdslimiet voordat de proef dit kon aflezen";
 const SHOT_NAMES: Record<Input, string> = { "leeg verstuurd": "leeg", "ongeldige invoer": "ongeldig", [REGULAR_PATH]: "gewoon", "geldige testwaarden": "geldig" };
 
 /** The kind of fixed test value for a field: by its type, and for a plain text field by what it says it expects. */
@@ -175,8 +178,15 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
   let blocked = 0;
   // A read request of the site model (a question to a search service) passes and is no write.
   const isWrite = (request: Request): boolean => request.method() !== "GET" && request.method() !== "HEAD" && readDecision(runReads(), request.method(), request.url(), request.headers(), bodyOf(request))?.pass !== true;
+  let announced = false;
   const onRequest = (request: Request): void => {
     if (isWrite(request)) writesTried++;
+    // The moment the submission leaves. What follows takes seconds, and a step that runs out in that
+    // time must already know the form may have been sent, or another page sends the same thing again (#723).
+    if (real && !announced && isWrite(request)) {
+      announced = true;
+      options.onSend?.(state);
+    }
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) leaving = request;
     if (isWrite(request) || request.isNavigationRequest() || ["xhr", "fetch"].includes(request.resourceType())) {
       const target = new URL(request.url());
@@ -187,9 +197,6 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
   const onResponse = (response: Response): void => {
     if (!real || !isWrite(response.request())) return;
     sent.push({ method: response.request().method(), path: new URL(response.url()).pathname, status: response.status() });
-    // The moment the submission reached the server. What follows takes seconds, and a step that runs out
-    // in that time must already know the form was sent, or another page sends the same thing again (#723).
-    if (sent.length === 1) options.onSent?.(state);
   };
   const onNavigated = (frame: Frame): void => void (frame === page.mainFrame() && navigations++);
   // Only a request that could change something counts: leaving a page also cuts off whatever it was still fetching.
@@ -354,12 +361,20 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
     if (options.claim && !options.claim(state)) continue;
     // A form that marks nothing as required has no path of its own to try: submitting it empty is that path.
     const inputs = initial.fields.some((field) => field.required) ? allInputs : allInputs.filter((input) => input !== REGULAR_PATH);
+    // Whether this form's attempts send something on: what a step that runs out reports as submitted.
+    let sentSomething = false;
+    const watched: FormProbeOptions = options.onSend === undefined ? options : { ...options, onSend: (form: FormErrorState) => { sentSomething = true; options.onSend!(form); } };
     for (const input of inputs) {
-      const attempt = await attemptSubmit(page, input, formIndex, state, real, options).catch((error: Error) => ({ threw: (error.message ?? String(error)).split("\n")[0]!, navigated: true }));
+      const attempt = await attemptSubmit(page, input, formIndex, state, real, watched).catch((error: Error) => ({
+        // A page that the run itself closed is no failure of the site: the step ran out while this attempt was under way.
+        threw: page.isClosed() ? STEP_ENDED_NL : (error.message ?? String(error)).split("\n")[0]!,
+        sentSomething,
+        navigated: true,
+      }));
       if (attempt === null) break;
       if ("threw" in attempt) {
         // The page did something the probe did not survive, such as going elsewhere halfway. Say so and go on with the rest.
-        state.attempts.push({ input, submitted: false, requestBlocked: false, navigated: true, invalidFields: [], newVisibleMessages: [], liveRegionMessages: [], focusAfterSubmit: null, screenshot: null, failed: attempt.threw });
+        state.attempts.push({ input, submitted: attempt.sentSomething, requestBlocked: false, navigated: true, invalidFields: [], newVisibleMessages: [], liveRegionMessages: [], focusAfterSubmit: null, screenshot: null, failed: attempt.threw });
       } else state.attempts.push(attempt);
       // The submission took the user to another page; the next attempt, or the next form, starts from the page under test again.
       if (attempt.navigated) {

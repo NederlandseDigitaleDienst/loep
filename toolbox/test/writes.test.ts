@@ -273,7 +273,7 @@ test("a form the probe really sent is reported as sent before it is reported as 
     openedVia: null,
     socketMessagesBlocked: () => 0,
     writes: true,
-    onSent: (form) => events.push({ kind: "sent", form: form.form }),
+    onSend: (form: FormErrorState) => events.push({ kind: "sent", form: form.form }),
     onDone: (form) => events.push({ kind: "done", form: form.form }),
   });
   // The work after a submission takes seconds; a step that runs out in that time must already know the form was sent.
@@ -296,9 +296,9 @@ test("a form whose step ends right after the send stays taken and is reported (#
   const probe = claims.probe();
   let sentForm: FormErrorState | null = null;
   const page = await pageWith(true, "/callback.html");
-  // The window closes the moment the submission arrived, while the probe is still reading what came back.
-  page.on("response", (response) => void (response.request().method() !== "GET" && void page.close().catch(() => undefined)));
-  await probeForms(page, {
+  // The window closes the moment the submission leaves, before any answer comes back.
+  page.on("request", (request) => void (request.method() !== "GET" && void page.close().catch(() => undefined)));
+  const forms = await probeForms(page, {
     label: "P1",
     url: `${site.origin}/callback.html`,
     outDir: run,
@@ -306,7 +306,7 @@ test("a form whose step ends right after the send stays taken and is reported (#
     socketMessagesBlocked: () => 0,
     writes: true,
     claim: probe.claim,
-    onSent: (form) => {
+    onSend: (form) => {
       sentForm ??= form;
     },
   }).catch(() => []);
@@ -315,6 +315,10 @@ test("a form whose step ends right after the send stays taken and is reported (#
   // What the step settles with is what was reported: the form does not go back to another page, also not when the probe never finished it.
   probe.settle(sentForm === null ? [] : [sentForm]);
   assert.equal(claims.probe().claim(sentForm!), false, "a form that was sent is not tried again");
+  // The attempt the step cut off is no failure of the site, and it counts as the submission it was.
+  const cut = forms.find((form) => form.attempts.some((attempt) => attempt.failed === "de stap liep af op zijn tijdslimiet voordat de proef dit kon aflezen"));
+  assert.ok(cut, "the report says the step ran out, not that the site failed");
+  assert.equal(cut!.attempts.at(-1)?.submitted, true, "and the attempt that left counts as sent");
 });
 
 test("without the setting a refused submission leaves the page, so invalid input is tried too", async () => {

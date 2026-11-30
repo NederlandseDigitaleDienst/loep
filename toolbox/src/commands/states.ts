@@ -285,7 +285,7 @@ async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigg
       socketMessagesBlocked,
       seenSettings,
       claimForm,
-      ...(forms !== undefined ? { onFormDone: (form: FormErrorState) => forms.done.push(form), onFormSent: (form: FormErrorState) => forms.sent.push(form) } : {}),
+      ...(forms !== undefined ? { onFormDone: (form: FormErrorState) => forms.done.push(form), onFormSend: (form: FormErrorState) => forms.sent.push(form) } : {}),
     });
   } finally {
     await page.close();
@@ -1079,7 +1079,7 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
             const page = await freshPage(context, data);
             formsStop.watch(page);
             const found = await call<Described[]>(page, "triggers");
-            const forms = await probeForms(page, { label: data.label, url: data.item.url, outDir: runDir, openedVia: null, socketMessagesBlocked, restore: restore(context, data), claim: inPage.claim, onDone: (form) => formsDuringPage.done.push(form), onSent: (form) => formsDuringPage.sent.push(form) });
+            const forms = await probeForms(page, { label: data.label, url: data.item.url, outDir: runDir, openedVia: null, socketMessagesBlocked, restore: restore(context, data), claim: inPage.claim, onDone: (form) => formsDuringPage.done.push(form), onSend: (form) => formsDuringPage.sent.push(form) });
             await page.close();
             return { triggers: found, inPageForms: forms };
           }, STEP_TIMEOUT_MS, formsStop);
