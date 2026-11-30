@@ -107,6 +107,20 @@ function shell(commands, round) {
   )
 }
 
+// The agents that came back in a round that then pauses are attempts all the same. The next start of the workflow would
+// take their sessions for sessions that did work and stopped without a result, and after a few of those skip their task (#751).
+// The stand runs on the model as every agent: when the model is what failed, it fails too, the note says so, and the pause stands.
+async function recordWhatCameBack(done, phase, round) {
+  if (done.length === 0) return
+  const keys = done.map((item) => `${phase}:${item.id}`)
+  const recorded = await tryAgent(
+    `Voer in een shell precies dit commando uit, één keer, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\nnode ${cli} audit tasks --run ${run} --attempted ${keys.join(',')}\nAntwoord met het woord ok als het gelukt is, of met de foutmelding als het niet lukte.`,
+    withModel('stand', { label: `pogingen ${round}`, phase: 'Stand', effort: 'low' }),
+  )
+  if (recorded.error) log(`de pogingen van ronde ${round} zijn niet vastgelegd: ${recorded.error}`)
+  else log(`ronde ${round}: de pogingen van ${keys.length} ${keys.length === 1 ? 'agent die terugkwam' : 'agents die terugkwamen'} vastgelegd`)
+}
+
 function work(task) {
   return `Lees het bestand ${task} en voer de opdracht die daarin staat volledig en precies uit. Het bestand bevat alles wat je nodig hebt. Lees niets onder de map fixtures van de toolbox. Wijzig geen andere bestanden dan de bestanden die je opdracht noemt. Start of stop geen andere processen dan je eigen sessie. ${NEVER_OPEN} Zegt loep dat de site een storing heeft ("storing van de site"), stop dan meteen: schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: storing van de site. Meld anders na afloop in hooguit drie regels de uitkomst die je hebt opgeschreven en of de controle is geslaagd, zonder de woorden storing van de site.`
 }
@@ -257,7 +271,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
       pendingSkips.push({
         name: kind.name(item.id),
         reason: item.stalled
-          ? `de agent leverde na ${counted} pogingen geen geldig resultaat; daarin tellen ${item.stalled} sessies mee die werk deden maar zonder oordeel stopten`
+          ? `de agent leverde na ${counted} pogingen geen geldig resultaat; daarin ${item.stalled === 1 ? 'telt 1 sessie mee die werk deed maar zonder oordeel stopte' : `tellen ${item.stalled} sessies mee die werk deden maar zonder oordeel stopten`}`
           : `de agent leverde na ${MAX_ATTEMPTS} pogingen geen geldig resultaat`,
       })
       skipped.push(`${state.phase}:${item.id}`)
@@ -268,19 +282,19 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   const ran = await pool(todo, AT_ONCE, (item) => tryAgent(work(kind.task(item.id)), withModel(state.phase, { label: `${state.phase} ${item.id}`, phase: kind.title })))
   attempted = ran.done.map((item) => `${state.phase}:${item.id}`)
   if (ran.siteDown > 0) {
+    await recordWhatCameBack(ran.done, state.phase, round)
     paused = `${SITE_PAUSED_NL} (${ran.siteDown} van ${todo.length} agents van ronde ${round} stopten door een storing van de site)`
     history.push({ round, phase: 'storing van de site', note: `${ran.siteDown} agents` })
     break
   }
   if (ran.outage) {
+    await recordWhatCameBack(ran.done, state.phase, round)
     paused = `${PAUSED_NL} (${ran.errors.length} van ${todo.length} agents van ronde ${round} stopten met een fout, de laatste: ${ran.errors.at(-1)})`
     history.push({ round, phase: 'storing', note: ran.errors.at(-1) })
     break
   }
 }
 
-// The agents that came back in the round that paused are not counted: the stand that would record it cannot run.
-// A start after the pause gives each of them at most one attempt more, which errs on the side of trying.
 if (paused) {
   log(paused)
   last = trafficPaused ? 'pauze' : 'storing'

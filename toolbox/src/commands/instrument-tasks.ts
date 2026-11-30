@@ -1,5 +1,6 @@
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { REPLAY_TASK_NL } from "../lib/recordings.ts";
+import { isFreeCommand } from "../session/daemon.ts";
 import { inScope, scopeForRun } from "../session/safety.ts";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -266,19 +267,46 @@ function spentSessionNl(runDir: string, phase: Phase, id: string, current: strin
  */
 export const FREE_STALLED_SESSIONS = 2;
 
-/** Whether a session did measuring work: one command at least. A session that was started and stopped before that did nothing worth counting. */
+/** What a session's record says about the end of it: the command it ran, and what the run held back or paused during it. */
+type SessionRecord = { command?: string; blockades?: { reason?: string }[]; blocked?: { kind?: string }[] };
+
+/** The observation files of a session, oldest first; session.json of a session is not one. */
+function observationFilesOf(runDir: string, name: string): string[] {
+  try {
+    return readdirSync(join(runDir, "observations", name))
+      .map((entry) => /^(\d+)\.json$/.exec(entry))
+      .filter((match): match is RegExpExecArray => match !== null)
+      .sort((a, b) => Number(a[1]) - Number(b[1]))
+      .map((match) => join(runDir, "observations", name, match[0]));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether a session did measuring work and stopped for its own task: one command that measured, and a last
+ * record that did not run into a blockade of the run. A session whose last command was paused or held back
+ * by the site stopped for the site, not for its task; the workflow pauses there, and such a session counts
+ * no attempt (#751, review). Asking where things stand is no work either: it writes a record and no command.
+ */
 function sessionWorked(runDir: string, name: string): boolean {
-  try {
-    const file = JSON.parse(readFileSync(join(runDir, "observations", name, "session.json"), "utf8")) as { commands?: number };
-    if ((file.commands ?? 0) > 0) return true;
-  } catch {
-    // No session file: the records tell.
-  }
-  try {
-    return readdirSync(join(runDir, "observations", name)).some((entry) => /^\d+\.json$/.test(entry));
-  } catch {
-    return false;
-  }
+  const recordOf = (path: string): SessionRecord | null => {
+    try {
+      return JSON.parse(readFileSync(path, "utf8")) as SessionRecord;
+    } catch {
+      return null;
+    }
+  };
+  const files = observationFilesOf(runDir, name);
+  const last = files.length > 0 ? recordOf(files.at(-1)!) : null;
+  if ((last?.blockades ?? []).length > 0 || (last?.blocked ?? []).some((entry) => entry.kind === "blockade")) return false;
+  const file = sessionFileOf(runDir, name);
+  if (file) return (file.commands ?? 0) > 0;
+  // No session file: the records tell, and a record of a command that only asks where things stand says nothing.
+  return files.some((path) => {
+    const record = recordOf(path);
+    return record?.command !== undefined && !isFreeCommand(record.command);
+  });
 }
 
 /** The session file of a task as `session list` leaves it: its clock and how much it measured. */

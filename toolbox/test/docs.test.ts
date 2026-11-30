@@ -397,6 +397,11 @@ async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], 
         toolbox.skips.push(match[2] ? `walks:${match[2]}` : `${match[4] === "final" ? "verifiers" : match[4] === "finish" ? "finishers" : "judges"}:${match[3]}`);
       }
       for (const key of /audit tasks --run RUN --attempted (\S+)/.exec(prompt)?.[1]?.split(",") ?? []) toolbox.attempts[key] = (toolbox.attempts[key] ?? 0) + 1;
+      // A stand that only records attempts, after a round that paused, reads no state: the next round's stand does.
+      if (!prompt.includes("audit pending --run RUN --brief")) {
+        assert.match(prompt, /audit tasks --run RUN --attempted \S+/, "een stand buiten de ronde legt alleen pogingen vast");
+        return "ok";
+      }
       const state = states[round++] ?? { phase: "done" };
       const open = (phase: WorkflowPhase) =>
         (state[phase] ?? [])
@@ -607,8 +612,10 @@ test("an outage of the site pauses the workflow like one of the model: no agent 
   const halfway = await runWorkflow(1, [{ phase: "judges", judges }, { phase: "judges", judges }], undefined, undefined, { trouble: (what) => (what === taskOf("judges", "1.1.1") ? "site" : undefined) });
   assert.deepEqual(halfway.events.filter((event) => event.what === "start").map((event) => event.task), [taskOf("judges", "1.1.0"), taskOf("judges", "1.1.1")]);
   assert.match(halfway.result.paused!, /^storing van de site, run gepauzeerd; .* \(1 van 6 agents van ronde 1 stopten door een storing van de site\)$/);
-  assert.equal(halfway.stands.length, 1, "no new round after the pause");
-  assert.deepEqual(halfway.toolbox.attempts, {});
+  // The agent that came back before the pause keeps its attempt: after the pause the toolbox would take it for a session that stopped without a result (#751).
+  assert.equal(halfway.stands.length, 2, "no new round after the pause, only the stand that records the attempts");
+  assert.match(halfway.stands[1]!, /audit tasks --run RUN --attempted judges:1\.1\.0/);
+  assert.deepEqual(halfway.toolbox.attempts, { "judges:1.1.0": 1 });
   // Every agent of a round heard it: that is the site, not the model.
   const all = await runWorkflow(2, [{ phase: "walks", walks: ["zoek", "start"] }], undefined, undefined, { trouble: (what) => (what === "stand" ? undefined : "site") });
   assert.match(all.result.paused!, /^storing van de site, run gepauzeerd/);

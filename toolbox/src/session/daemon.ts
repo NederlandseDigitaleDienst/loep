@@ -125,7 +125,7 @@ interface Turn {
 }
 
 /** Commands that only ask where things stand. They cost nothing of the budget and are answered also when it is used up. */
-const isFree = (command: string): boolean => ["status", "find", "tools", "wait", "state"].includes(command);
+export const isFreeCommand = (command: string): boolean => ["status", "find", "tools", "wait", "state"].includes(command);
 
 const SESSION_NAME = /^[a-z0-9][a-z0-9_-]{0,30}$/;
 const RECIPE_NAME = /^[a-z0-9][a-z0-9_-]{0,60}$/;
@@ -442,7 +442,7 @@ export class Daemon {
     // Every command writes an observation. A run sealed while this session ran takes no more.
     refuseUnderSeal(join(this.runDir, session.log.relativeDir));
     const minutes = (Date.now() - session.startedAt) / 60_000;
-    const free = isFree(command);
+    const free = isFreeCommand(command);
     if (!free) {
       if (session.commands >= session.limits.maxCommands) throw new Error(`budget op: deze sessie heeft ${session.commands} van ${session.limits.maxCommands} commando's gebruikt; rond af met wat er ligt, of ${this.extendNl(session)}`);
       if (minutes >= session.limits.maxMinutes) throw new Error(`budget op: deze sessie loopt ${Math.round(minutes)} van ${session.limits.maxMinutes} minuten; rond af met wat er ligt, of ${this.extendNl(session)}`);

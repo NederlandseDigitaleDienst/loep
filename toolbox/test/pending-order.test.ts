@@ -253,3 +253,50 @@ test("a task whose sessions did work and stopped without a result is given up on
   const back = await judge();
   assert.deepEqual([back.attempts, back.stalled, back.stalledNl], [0, undefined, undefined], "the sessions from before the unskip count nothing");
 });
+
+test("a session that stopped at a blockade of the site counts no attempt, and neither does one that only asked where things stand (#751, review)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "loep-blocked-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  const home = "https://www.example.nl/";
+  const run = {
+    dir,
+    inventory: { baseUrl: home },
+    writes: null,
+    pages: [{ label: "P1", item: { url: home } }],
+    siteModel: { version: 1, baseUrl: home, pageTypes: [{ id: "start", descriptionNl: "De startpagina.", representative: home, pages: [home] }], blockers: [], components: [], processes: [], frames: [], notesNl: [] },
+  } as unknown as RunData;
+  const options = { run, only: ["1.4.11"], buildDossier: () => ({ legend: { P1: {} }, evidence: { contrast: {} } }) };
+  /** A session file, unless `commands` is null: a session that left only records behind. */
+  const session = (name: string, commands: number | null): void => {
+    mkdirSync(join(dir, "observations", name), { recursive: true });
+    if (commands !== null) writeFileSync(join(dir, "observations", name, "session.json"), JSON.stringify({ session: name, startedAt: new Date().toISOString(), commands, limits: { maxCommands: 120, maxMinutes: 80 } }));
+  };
+  /** One record of a command, with what the run paused or held back during it. */
+  let nr = 0;
+  const record = (name: string, entry: Record<string, unknown>): void => {
+    const file = `${String(++nr).padStart(4, "0")}.json`;
+    writeFileSync(join(dir, "observations", name, file), JSON.stringify({ id: `${name}-${nr}`, command: "look", error: null, state: { id: "s1", start: { url: home }, steps: [] }, target: null, page: { url: home }, result: {}, blocked: [], ...entry }));
+  };
+  const judge = async (): Promise<NonNullable<Awaited<ReturnType<typeof instrumentPending>>["judges"][number]>> => (await instrumentPending(dir)).judges.find((entry) => entry.criterion === "1.4.11")!;
+  await instrumentTasks(dir, options);
+  await skip(dir, { pageType: "start" }, "Voor deze test is geen rondgang nodig.");
+  await instrumentTasks(dir, options);
+
+  // b-1411 measured and its last command ran into an outage of the site: it stopped for the site, not for its task.
+  session("b-1411", 6);
+  record("b-1411", { blockades: [{ origin: home, reason: "outage", at: new Date().toISOString(), until: new Date(Date.now() + 60_000).toISOString(), url: home }] });
+  // b-1411-2 was started and only ran a free command: it measured nothing.
+  session("b-1411-2", 0);
+  record("b-1411-2", { command: "state" });
+  // b-1411-3 left no session file behind, only a free command and then one that measured.
+  session("b-1411-3", null);
+  record("b-1411-3", { command: "status" });
+  record("b-1411-3", { command: "look" });
+
+  await instrumentTasks(dir, options);
+  const pending = await judge();
+  // Only the session that measured and stopped by itself counts; the other two are no attempt of this task.
+  assert.deepEqual([pending.session, pending.attempts, pending.stalled], ["b-1411-4", 0, undefined]);
+  assert.equal(pending.stalledNl, "deze opdracht kreeg 1 verse sessie die werk deed maar zonder resultaat stopte; 2 van zulke sessies zijn gratis");
+  assert.deepEqual(briefPending(await instrumentPending(dir)).judges, [{ id: "1.4.11", attempts: 0 }]);
+});
