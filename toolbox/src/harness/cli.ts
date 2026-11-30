@@ -450,10 +450,11 @@ async function main(argv: string[]): Promise<void> {
       // The same end as Ctrl-C in the window of `loep run`: loep hears the signal, stops its regie, writes
       // "gepauzeerd" and starts no next turn or next site. The run stays, so `resume` goes on where it was.
       if (known.phase === "loopt" && !isGone(known) && known.pid !== null) {
-        signalStop(known.pid);
+        const signalled = signalStop(known.pid);
         const after = await settledAfterStop(site.slug);
         const ended = after.phase !== "loopt" ? `, stand ${standNl(after)}` : "; het duurt nog even voor het stopt";
-        process.stdout.write(`${site.slug}: loep kreeg het stopsignaal in proces ${String(known.pid)}${ended}. De run blijft staan; ga verder met: loep resume ${site.slug}\n`);
+        const heard = signalled ? `kreeg het stopsignaal in proces ${String(known.pid)}` : `was in proces ${String(known.pid)} al weg`;
+        process.stdout.write(`${site.slug}: loep ${heard}${ended}. De run blijft staan; ga verder met: loep resume ${site.slug}\n`);
         return;
       }
       // A loep that was killed with a signal it could not catch leaves its regie behind: that one gets the signal itself.
