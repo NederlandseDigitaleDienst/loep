@@ -660,7 +660,7 @@ async function main(argv: string[]): Promise<void> {
       // A state that exists and does not parse is not a site that never began, here as in the watch (#768).
       const state = readStateStrict(statePath());
       if (state === null) {
-        process.stdout.write(`de stand in ${statePath()} is niet te lezen; kijk met: loep doctor\n`);
+        process.stdout.write(`de stand in ${statePath()} is niet te lezen; herstel of verwijder het bestand\n`);
         process.exitCode = 1;
         return;
       }

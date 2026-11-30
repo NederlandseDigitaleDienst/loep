@@ -101,7 +101,9 @@ function intervalMs(): number {
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 /** A state that was there and is gone or unreadable is not a run that never began (#768). */
-const unreadableNl = (path: string): string => `de stand in ${path} is weg of niet te lezen terwijl de watch keek; kijk met: loep doctor`;
+const unreadableWhileWatchingNl = (path: string): string => `de stand in ${path} is weg of niet te lezen terwijl de watch keek; herstel of verwijder het bestand, of zie loep doctor`;
+/** The same, read before there was anything to watch: the watch did not see it happen. */
+const unreadableAtStartNl = (path: string): string => `de stand in ${path} is niet te lezen; herstel of verwijder het bestand`;
 
 export interface WatchOptions {
   /** One site, named by a person: show it also when it has not begun or is long done. */
@@ -115,12 +117,13 @@ export async function watch(sites: Site[], options: WatchOptions = {}): Promise<
   const write = options.write ?? ((line: string): void => void process.stdout.write(`${line}\n`));
   const interval = options.intervalMs ?? intervalMs();
   const path = statePath();
-  const stateWasThere = existsSync(path);
   const first = readStateStrict(path);
   if (first === null) {
-    write(unreadableNl(path));
+    write(unreadableAtStartNl(path));
     return 1;
   }
+  // The file can appear between the exists check and the read, so the read decides whether it was seen.
+  let stateSeen = existsSync(path);
   const seen = snapshotsOf(first, sites);
   const show = new Set<string>();
   for (const site of sites) {
@@ -145,10 +148,12 @@ export async function watch(sites: Site[], options: WatchOptions = {}): Promise<
   for (;;) {
     await sleep(interval);
     const later = readStateStrict(path);
-    if (later === null || (stateWasThere && !existsSync(path))) {
-      write(unreadableNl(path));
+    if (later === null || (stateSeen && !existsSync(path))) {
+      write(unreadableWhileWatchingNl(path));
       return 1;
     }
+    // A state that appears after the start and then disappears must also be reported, not read as never begun.
+    stateSeen = stateSeen || existsSync(path);
     const after = snapshotsOf(later, sites);
     for (const site of sites) {
       // A site that was quiet at the start still reports when it begins: only its first line is left out.

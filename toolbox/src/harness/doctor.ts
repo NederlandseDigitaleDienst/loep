@@ -2,9 +2,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, statfsSync } from "node:fs";
 import { homedir } from "node:os";
 import { chooseBackend } from "./backend.ts";
-import { backlogPath, homeDir, pluginFile, toolboxCli, workflowFile } from "./paths.ts";
+import { backlogPath, homeDir, pluginFile, statePath, toolboxCli, workflowFile } from "./paths.ts";
 import { readBacklog } from "./backlog.ts";
-import { isGone, regieRuns, standNl, type SiteState } from "./state.ts";
+import { isGone, readStateStrict, regieRuns, standNl, type SiteState } from "./state.ts";
 import { momentNl } from "./time.ts";
 import { checkoutVersion, sameVersion, versionNl } from "./version.ts";
 
@@ -122,6 +122,15 @@ export function doctor(options: DoctorOptions = {}): Check[] {
     backlogDetail = error instanceof Error ? error.message : String(error);
   }
   checks.push({ labelNl: "backlog", ok: backlogOk, detailNl: backlogDetail });
+
+  // `watch` and `doctor --run` point here when the state does not parse, so this check has to look at it.
+  const state = readStateStrict(statePath());
+  const siteCount = state === null ? 0 : Object.keys(state.sites).length;
+  checks.push({
+    labelNl: "stand",
+    ok: state !== null,
+    detailNl: state === null ? `${statePath()} is niet te lezen; herstel of verwijder het bestand` : `${siteCount} ${siteCount === 1 ? "site" : "sites"} in ${statePath()}`,
+  });
   return checks;
 }
 
@@ -153,7 +162,7 @@ export function runChecks(site: SiteState): Check[] {
       detailNl:
         site.version === null
           ? `${site.slug} is nog niet begonnen; er is geen run om mee te vergelijken. Start hem met: loep run --only ${site.slug}`
-          : "de stand kent geen run; loep resume begint een nieuwe run in deze checkout",
+          : `de stand kent geen run; loep resume weigert en loep run --only ${site.slug} begint er een`,
     });
   } else if (!runThere) {
     checks.push({ labelNl: "checkout", ok: true, detailNl: `de run-map ${site.run} bestaat niet meer; loep resume begint een nieuwe run in deze checkout` });

@@ -11,12 +11,12 @@ import { checkoutVersion } from "../../src/harness/version.ts";
 const cli = fileURLToPath(new URL("../../src/harness/cli.ts", import.meta.url));
 
 /** A home of loep with one site in the backlog, and the doctor of that home as a person types it. */
-function home(): { state: string; call: (...args: string[]) => ReturnType<typeof spawnSync> } {
+function home(): { state: string; env: NodeJS.ProcessEnv; call: (...args: string[]) => ReturnType<typeof spawnSync> } {
   const dir = mkdtempSync(join(tmpdir(), "doctor-run-"));
   const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0" };
   const added = spawnSync("node", [cli, "add", "https://www.voorbeeld.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Voorbeeld"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(added.status, 0, String(added.stderr));
-  return { state: join(dir, ".loep", "state.json"), call: (...args: string[]) => spawnSync("node", [cli, ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }) };
+  return { state: join(dir, ".loep", "state.json"), env, call: (...args: string[]) => spawnSync("node", [cli, ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }) };
 }
 
 test("doctor --run zegt de schijfruimte, de checkout en de regie van een gestopte run (#768)", () => {
@@ -99,8 +99,26 @@ test("doctor --run zegt het als de stand niet te lezen is, in plaats van dat de 
   writeFileSync(state, "{kapot");
   const result = call("doctor", "--run", "voorbeeld.nl");
   assert.equal(result.status, 1, String(result.stdout) + String(result.stderr));
-  assert.match(String(result.stdout), /de stand in .*state\.json is niet te lezen; kijk met: loep doctor/);
+  assert.match(String(result.stdout), /de stand in .*state\.json is niet te lezen; herstel of verwijder het bestand/);
   assert.doesNotMatch(String(result.stdout), /nog niet begonnen/);
+});
+
+test("doctor zonder site ziet een stand die niet leest, want watch en doctor --run verwijzen ernaar (#768)", () => {
+  const { env, state } = home();
+  updateSite(state, "voorbeeld.nl", { phase: "loopt", pid: process.pid });
+  writeFileSync(state, "{kapot");
+  const result = spawnSync("node", [cli, "doctor"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  assert.equal(result.status, 1, String(result.stdout) + String(result.stderr));
+  assert.match(String(result.stdout), /LET OP stand .*state\.json is niet te lezen; herstel of verwijder het bestand/);
+});
+
+test("doctor --run noemt loep run als de stand wel een versie maar geen run kent (#768)", () => {
+  const { state, call } = home();
+  updateSite(state, "voorbeeld.nl", { version: { plugin: "0.1.0", describe: "v0.1.0", sha: "0000000" } });
+  const result = call("doctor", "--run", "voorbeeld.nl");
+  assert.equal(result.status, 0, String(result.stdout) + String(result.stderr));
+  assert.match(String(result.stdout), /de stand kent geen run; loep resume weigert en loep run --only voorbeeld\.nl begint er een/);
+  assert.doesNotMatch(String(result.stdout), /loep resume begint een nieuwe run/);
 });
 
 test("--run hoort bij doctor en niet bij de andere verben (#768)", () => {
