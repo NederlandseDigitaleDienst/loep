@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Defect } from "./defects.ts";
-import type { CriterionResult, Evaluation, ReportFinding } from "./evaluation.ts";
+import { madeWith, type CriterionResult, type Evaluation, type ReportFinding } from "./evaluation.ts";
 import type { DecisionLayer } from "./decisions.ts";
 import type { WcagVersion } from "./wcag.ts";
 import type { PagePart, PageShot } from "./page-shots.ts";
@@ -44,6 +44,9 @@ import {
 
 /** The version of the design system this rendering is written against; package.json pins the same. */
 export const DESIGN_SYSTEM_VERSION = "0.28.0";
+
+/** The version of the toolbox doing the rendering, from its package.json. A fragment says when it differs from the version that measured. */
+export const RENDERER_VERSION = (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version;
 
 const require = createRequire(import.meta.url);
 
@@ -336,8 +339,12 @@ export function renderHtml(input: Evaluation, decisions: DecisionLayer = { decis
   const documentTitle = `${evaluation.site.name} · ${REPORT_TEXT.title}`;
   const frame = options.frame ?? "standalone";
   if (frame === "embedded") {
+    // A fragment can be made again for an older evaluation: keep the version that measured it apart from the one that rendered it.
+    const measured = madeWith(evaluation);
+    const rendered = `loep ${RENDERER_VERSION}`;
+    const originNl = measured === rendered ? derived.madeWithShortNl : `Gemeten met ${measured}; opnieuw gerenderd met ${rendered}`;
     return [
-      `<!-- ${attr(documentTitle)}, versie van de evaluatie ${attr(derived.hashShort)}. ${attr(derived.madeWithShortNl)}. Zet dit fragment in een nldd-page van een pagina die @nldd/design-system ${DESIGN_SYSTEM_VERSION} laadt. Het script aan het eind schakelt de tabbladen en de knoppen Meer: zet een framework het fragment als tekst in de pagina, voer dat script dan zelf uit. -->`,
+      `<!-- ${attr(documentTitle)}, versie van de evaluatie ${attr(derived.hashShort)}. ${attr(originNl)}. Zet dit fragment in een nldd-page van een pagina die @nldd/design-system ${DESIGN_SYSTEM_VERSION} laadt. Het script aan het eind schakelt de tabbladen en de knoppen Meer: zet een framework het fragment als tekst in de pagina, voer dat script dan zelf uit. -->`,
       `<style>${OWN_CSS}</style>`,
       pageTitle(context),
       summary(context),

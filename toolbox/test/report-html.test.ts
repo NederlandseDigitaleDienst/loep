@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { mergeFindings } from "../src/lib/defects.ts";
 import { allFindings, type CutoutPictures } from "../src/lib/report-markdown.ts";
-import { firstSentence, renderHtml, REPORT_COMPONENTS } from "../src/lib/report-html.ts";
+import { firstSentence, renderHtml, REPORT_COMPONENTS, RENDERER_VERSION } from "../src/lib/report-html.ts";
 import type { PageShot } from "../src/lib/page-shots.ts";
 import { pageLabels } from "../src/lib/report-markdown.ts";
 import type { Evaluation } from "../src/lib/evaluation.ts";
@@ -178,6 +178,17 @@ test("the report is the same in its own page and as a fragment; only the frame d
   for (const part of ["<html", "<head", "<body", "<nldd-shell", "<nldd-top-navigation-bar", "<nldd-page-footer", "<nldd-skip-link", "@font-face", "customElements"]) assert.ok(!fragment.includes(part), `no ${part} in the fragment`);
   assert.ok(fragment.length < standalone.length / 2, "the fragment holds none of the design system");
   for (const html of [standalone, fragment]) assert.equal(headingLevels(html).filter((level) => level === 1).length, 1);
+});
+
+test("a fragment says with which loep the report was measured and with which it was rendered (#758)", () => {
+  const older = grouped();
+  const fragment = renderHtml(older, undefined, pictures(older), { frame: "embedded" });
+  assert.ok(fragment.includes(`Gemeten met loep ${older.toolchain.toolbox.version}; opnieuw gerenderd met loep ${RENDERER_VERSION}`), "the measurement and the renderer are named apart");
+
+  const current = grouped();
+  current.toolchain.toolbox.version = RENDERER_VERSION;
+  const same = renderHtml(current, undefined, pictures(current), { frame: "embedded" });
+  assert.ok(same.includes(`Gemaakt met loep ${RENDERER_VERSION}.`), "one version when the same loep measured and rendered");
 });
 
 test("the script holds the components the report shows, and the report shows no other", () => {
