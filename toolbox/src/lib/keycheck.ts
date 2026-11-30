@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { readJson } from "./canonical.ts";
 import { compare, type Comparison, type ReferenceAudit } from "./compare.ts";
 import type { CriterionOutcome, Evaluation } from "./evaluation.ts";
+import { fixtureOff } from "./fixtures.ts";
 import { REPO_ROOT } from "./procedures.ts";
 
 /*
@@ -22,10 +23,12 @@ export interface KeyCheck extends Comparison {
 
 /**
  * The key of the site this run measures, or null. The run lives in `<home>/<slug>/<date>`, and the key
- * of a test site is named after that slug; a site without one has no key.
+ * of a test site is named after that slug. The address has to be that of the test site too, so a site
+ * of a real owner that was given the same slug never gets a key (#781).
  */
 export async function keyCheckFor(runDir: string, evaluation: Evaluation): Promise<KeyCheck | null> {
   const slug = basename(dirname(resolve(runDir)));
+  if (fixtureOff(slug, evaluation.site.baseUrl) === null) return null;
   const relative = join("toolbox", "fixtures", `reference-${slug}.json`);
   const file = join(REPO_ROOT, relative);
   if (!existsSync(file)) return null;

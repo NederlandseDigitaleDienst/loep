@@ -3,8 +3,11 @@ import { join } from "node:path";
 import { addSite, readBacklog } from "./backlog.ts";
 import { readJson } from "../lib/canonical.ts";
 import type { Evaluation } from "../lib/evaluation.ts";
+import { FIXTURES, type Fixture } from "../lib/fixtures.ts";
 import { keyCheckDeviates, keyCheckLinesNl } from "../lib/keycheck.ts";
 import { homeDir } from "./paths.ts";
+
+export { FIXTURES, type Fixture };
 
 /*
  * The measurement before a release: loep on its own test sites, one with built-in defects and one that
@@ -16,19 +19,6 @@ import { homeDir } from "./paths.ts";
  * The testsite has to be running. loep checks that before an agent starts: a regie of hours against a
  * server nobody started fails on its first page and reads like a broken site.
  */
-
-export interface Fixture {
-  slug: string;
-  url: string;
-  name: string;
-  /** What this site is for the measurement, in the words of the backlog and of the report. */
-  noteNl: string;
-}
-
-export const FIXTURES: Fixture[] = [
-  { slug: "lindewaard", url: "http://127.0.0.1:4710/", name: "Lindewaard", noteNl: "de testsite met de ingebouwde gebreken; de meting telt hoeveel ervan in het dossier staan" },
-  { slug: "berkenveen", url: "http://127.0.0.1:4711/", name: "Berkenveen", noteNl: "de schone tweeling; deze hoort geen bevinding te krijgen" },
-];
 
 /** Where a meting keeps its backlog, runs and state: never next to the sites of real owners. */
 export function metingHome(): string {

@@ -41,7 +41,11 @@ test("een run zonder sleutel heeft geen toets, en een testsite heeft de hare (#7
     const evaluation = exampleEvaluation();
     // Een echte site heeft geen sleutel: de uitkomst van die run hangt niet van een fixture af.
     assert.equal(await keyCheckFor(real, evaluation), null);
+    // Een echte site die toevallig de slug van een testsite kreeg, is de testsite niet: het adres telt ook.
+    evaluation.site.baseUrl = "https://www.voorbeeld.nl/";
+    assert.equal(await keyCheckFor(fixture, evaluation), null);
     // De testsite wel, en de toets noemt de sleutel die gebruikt is.
+    evaluation.site.baseUrl = "http://127.0.0.1:4710/";
     const found = await keyCheckFor(fixture, evaluation);
     assert.ok(found !== null);
     assert.equal(found.referenceNl, join("toolbox", "fixtures", "reference-lindewaard.json"));

@@ -692,6 +692,9 @@ async function main(argv: string[]): Promise<void> {
         // The key of the testsite says what the site holds; a run that disagrees with it is the finding
         // of this measurement, so `dev meting` ends with a code that is not zero (#781).
         const state = readStateStrict(statePath());
+        // A state that cannot be read is said, like the doctor says it: the key check does not run, and
+        // silence would look like a site that agreed with the key.
+        if (state === null) process.stdout.write(`de stand in ${statePath()} is niet te lezen; de toets aan de sleutel van ${slug} is overgeslagen\n`);
         const run = state === null ? null : siteState(state, slug).run;
         const verdict = run === null ? null : await keyVerdictNl(run);
         if (verdict !== null) {
