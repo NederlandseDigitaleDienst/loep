@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { briefPending, checkInstrumentVerdict, instrumentPending, instrumentTasks, loadInstrumentIndex, longestFirst, recordAttempts, skip } from "../src/commands/instrument-tasks.ts";
+import { briefPending, checkInstrumentVerdict, instrumentPending, instrumentTasks, loadInstrumentIndex, longestFirst, recordAttempts, skip, unskip } from "../src/commands/instrument-tasks.ts";
 import { BLOCKADES_FILE } from "../src/session/blockade.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import type { Verdict } from "../src/lib/verdict.ts";
@@ -190,9 +190,66 @@ test("after a pause of the workflow a task whose session has no time left gets a
   // The old session stays where it was, readable.
   assert.ok(existsSync(join(dir, "observations", "b-1411", "0001.json")));
   // pending says it for the session that has no time left, with its own maximum and the extensions in it.
-  assert.match(judge("1.4.11").sessionNl ?? "", /^de sessie b-1411 gaf geen resultaat dat telt en heeft geen tijd meer: 5760 van 130 minuten .* verse sessie, b-1411-2, .* observations\/b-1411\. .* telt niet als poging$/);
+  assert.match(judge("1.4.11").sessionNl ?? "", /^de sessie b-1411 gaf geen resultaat dat telt en heeft geen tijd meer: 5760 van 130 minuten .* verse sessie, b-1411-2, .* observations\/b-1411$/);
   assert.equal(judge("2.4.3").sessionNl, undefined, "a session with time left is not worth a word");
   assert.match(judge("1.4.5").sessionNl ?? "", /^de sessie b-145 /);
-  // The workflow reads only id and attempts.
+  // One session that worked and stopped is still free (#751), and pending says it.
+  assert.equal(judge("1.4.11").stalled, undefined);
+  assert.equal(judge("1.4.11").stalledNl, "deze opdracht kreeg 1 verse sessie die werk deed maar zonder resultaat stopte; 2 van zulke sessies zijn gratis");
+  assert.equal(judge("1.4.5").stalledNl, undefined, "the session that came back is an attempt already");
+  // The workflow reads only id, attempts and stalled.
   assert.ok(!JSON.stringify(briefPending(pending)).includes("sessionNl"));
+  assert.ok(!JSON.stringify(briefPending(pending)).includes("stalledNl"));
+});
+
+test("a task whose sessions did work and stopped without a result is given up on after a few of them (#751)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "loep-stalled-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  const home = "https://www.example.nl/";
+  const run = {
+    dir,
+    inventory: { baseUrl: home },
+    writes: null,
+    pages: [{ label: "P1", item: { url: home } }],
+    siteModel: { version: 1, baseUrl: home, pageTypes: [{ id: "start", descriptionNl: "De startpagina.", representative: home, pages: [home] }], blockers: [], components: [], processes: [], frames: [], notesNl: [] },
+  } as unknown as RunData;
+  const options = { run, only: ["1.4.11"], buildDossier: () => ({ legend: { P1: {} }, evidence: { contrast: {} } }) };
+  /** A session as the session process leaves it: its file, with the commands it measured, and the last observation. */
+  const started = (session: string, commands: number = 9): void => {
+    mkdirSync(join(dir, "observations", session), { recursive: true });
+    writeFileSync(join(dir, "observations", session, "session.json"), JSON.stringify({ session, startedAt: new Date().toISOString(), commands, limits: { maxCommands: 120, maxMinutes: 80 } }));
+    if (commands > 0) writeFileSync(join(dir, "observations", session, "0001.json"), JSON.stringify({ id: `${session}-0001`, command: "look", error: null, state: { id: "s1", start: { url: home }, steps: [] }, target: null, page: { url: home }, result: {} }));
+  };
+  const judge = async (): Promise<NonNullable<Awaited<ReturnType<typeof instrumentPending>>["judges"][number]>> => (await instrumentPending(dir)).judges.find((entry) => entry.criterion === "1.4.11")!;
+  await instrumentTasks(dir, options);
+  await skip(dir, { pageType: "start" }, "Voor deze test is geen rondgang nodig.");
+  await instrumentTasks(dir, options);
+
+  // Three sessions measured and stopped without an answer, as the backend of opencode did on 28 November.
+  for (const name of ["b-1411", "b-1411-2", "b-1411-3"]) started(name);
+  await instrumentTasks(dir, options);
+  const three = await judge();
+  assert.deepEqual([three.session, three.attempts, three.stalled], ["b-1411-4", 0, 1], "the third session counts as an attempt");
+  assert.equal(three.stalledNl, "deze opdracht kreeg 3 verse sessies die werk deden maar zonder resultaat stopten; na 2 van zulke sessies telt elke volgende als poging, en dat is er nu één");
+  assert.deepEqual(briefPending(await instrumentPending(dir)).judges, [{ id: "1.4.11", attempts: 0, stalled: 1 }]);
+
+  // A session that did nothing worth counting, and one more that measured: only the one that measured counts.
+  started("b-1411-4", 0);
+  started("b-1411-5");
+  await instrumentTasks(dir, options);
+  const five = await judge();
+  assert.deepEqual([five.session, five.attempts, five.stalled], ["b-1411-6", 0, 2], "two counted attempts are enough to give up on it");
+  assert.match(five.stalledNl ?? "", /kreeg 4 verse sessies die werk deden .*; na 2 van zulke sessies telt elke volgende als poging, en dat zijn er nu 2$/);
+
+  // Attempts the workflow recorded count for the same rule: the sessions that came back are not stalled again.
+  await recordAttempts(dir, ["judges:1.4.11", "judges:1.4.11"]);
+  const counted = await judge();
+  assert.deepEqual([counted.attempts, counted.stalled], [2, undefined], "a task that came back twice is given up on by its attempts alone");
+
+  // A task taken back with `unskip` starts counting anew, also when its old sessions are still in the run.
+  await skip(dir, { criterion: "1.4.11" }, "Voor deze test wordt het criterium overgeslagen.");
+  await unskip(dir, { criterion: "1.4.11" });
+  await instrumentTasks(dir, options);
+  const back = await judge();
+  assert.deepEqual([back.attempts, back.stalled, back.stalledNl], [0, undefined, undefined], "the sessions from before the unskip count nothing");
 });

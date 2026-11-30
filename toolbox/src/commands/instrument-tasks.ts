@@ -157,9 +157,15 @@ export interface InstrumentIndex {
    * The attempts per task whose agent came back without a result that holds, under `<phase>:<id>`
    * (`walks:start`, `judges:1.4.3`). The workflow counts them with `tasks --attempted`, so the count
    * survives a restart. An agent that stopped with an error (a limit or a failure of the model) is no
-   * attempt. Absent when there is none.
+   * attempt, but a task whose sessions keep stopping that way is given up on by `pending` (#751).
+   * Absent when there is none.
    */
   attempts?: Record<string, number>;
+  /**
+   * Per task the moment its sessions count anew: set by `unskip`, and by a finishing round that runs
+   * again. Sessions that started before it are no attempt of that round. Absent when no task was taken back.
+   */
+  attemptsFrom?: Record<string, string>;
 }
 
 export interface TaskOptions {
@@ -249,7 +255,74 @@ function spentSessionNl(runDir: string, phase: Phase, id: string, current: strin
   const minutes = (Date.now() - Date.parse(file.startedAt ?? "")) / 60_000;
   const max = file.limits?.maxMinutes;
   if (!Number.isFinite(minutes) || typeof max !== "number" || minutes < max) return null;
-  return `de sessie ${earlier} gaf geen resultaat dat telt en heeft geen tijd meer: ${Math.round(minutes)} van ${max} minuten sinds haar eerste start, een pauze van de werkstroom meegeteld. Deze opdracht krijgt daarom een verse sessie, ${current}, met een eigen klok. De waarnemingen van ${earlier} blijven in observations/${earlier}. Een agent die stopte met een fout van het model telt niet als poging`;
+  return `de sessie ${earlier} gaf geen resultaat dat telt en heeft geen tijd meer: ${Math.round(minutes)} van ${max} minuten sinds haar eerste start, een pauze van de werkstroom meegeteld. Deze opdracht krijgt daarom een verse sessie, ${current}, met een eigen klok. De waarnemingen van ${earlier} blijven in observations/${earlier}`;
+}
+
+/**
+ * How many sessions of a task may do work and stop without a result before each further one counts as
+ * an attempt. A session that stops without an answer is no answer of the agent and no failure of the
+ * model that a limit explains: the first few are free, so one restart after a pause costs nothing.
+ * Without that bound such a task gets a fresh session for ever, and the run never reaches its gate (#751).
+ */
+export const FREE_STALLED_SESSIONS = 2;
+
+/** Whether a session did measuring work: one command at least. A session that was started and stopped before that did nothing worth counting. */
+function sessionWorked(runDir: string, name: string): boolean {
+  try {
+    const file = JSON.parse(readFileSync(join(runDir, "observations", name, "session.json"), "utf8")) as { commands?: number };
+    if ((file.commands ?? 0) > 0) return true;
+  } catch {
+    // No session file: the records tell.
+  }
+  try {
+    return readdirSync(join(runDir, "observations", name)).some((entry) => /^\d+\.json$/.test(entry));
+  } catch {
+    return false;
+  }
+}
+
+/** The session file of a task as `session list` leaves it: its clock and how much it measured. */
+function sessionFileOf(runDir: string, name: string): { startedAt?: string; commands?: number } | null {
+  try {
+    return JSON.parse(readFileSync(join(runDir, "observations", name, "session.json"), "utf8")) as { startedAt?: string; commands?: number };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The sessions of a task before `current`, oldest first, with whether each did work. `tasks` gives a
+ * task the first session name that has no folder yet, so the names run from the base upward without a
+ * gap, and the first folder that is missing is the session the task has now.
+ */
+function earlierSessions(runDir: string, base: string, current: string): { name: string; worked: boolean }[] {
+  const found: { name: string; worked: boolean }[] = [];
+  for (let attempt = 1; ; attempt++) {
+    const name = attempt === 1 ? base : `${base}-${attempt}`;
+    if (name === current || !sessionStarted(runDir, name)) return found;
+    found.push({ name, worked: sessionWorked(runDir, name) });
+  }
+}
+
+/**
+ * The sessions of an open task that did work but left no result, and how many of those count as an
+ * attempt (#751). `tasks --attempted` counts the sessions that came back, so what is left of the
+ * sessions that worked is what stopped without an answer. The first `FREE_STALLED_SESSIONS` of them
+ * are free; every one after that counts as an attempt, and two attempts have the task skipped like
+ * any task that came back twice without a result. A session from before `since` (a task taken back
+ * with `unskip`, or a finishing round that runs again) counts nothing.
+ */
+function stalledSessions(runDir: string, phase: Phase, id: string, current: string, attempts: number, since: string | undefined): { stopped: number; counted: number } {
+  const worked = earlierSessions(runDir, SESSION_BASE[phase](id), current).filter((entry) => entry.worked && (!since || (sessionFileOf(runDir, entry.name)?.startedAt ?? "") > since));
+  const stopped = Math.max(0, worked.length - attempts);
+  return { stopped, counted: Math.max(0, stopped - FREE_STALLED_SESSIONS) };
+}
+
+/** What `pending` says when sessions of a task did work but left no result, and from which session on they count as an attempt. */
+function stalledNl(stopped: number, counted: number): string {
+  const sessions = stopped === 1 ? "1 verse sessie die werk deed maar zonder resultaat stopte" : `${stopped} verse sessies die werk deden maar zonder resultaat stopten`;
+  const tail = counted === 0 ? `; ${FREE_STALLED_SESSIONS} van zulke sessies zijn gratis` : `; na ${FREE_STALLED_SESSIONS} van zulke sessies telt elke volgende als poging, en dat ${counted === 1 ? "is er nu één" : `zijn er nu ${counted}`}`;
+  return `deze opdracht kreeg ${sessions}${tail}`;
 }
 
 /** What a command that needs the task files says when they are not there. */
@@ -1061,10 +1134,14 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     }
   }
 
-  // The attempts stay with the run; a finishing round that runs again starts counting anew.
+  // The attempts stay with the run; a finishing round that runs again starts counting anew, and so do its sessions (#751).
   const attempts = { ...(previous?.attempts ?? {}) };
-  for (const id of again.keys()) delete attempts[`finishers:${id}`];
-  const index: InstrumentIndex = { flow: INSTRUMENT_FLOW, templates: Object.fromEntries(Object.entries(templates).map(([name, text]) => [name, sha256(text)])), withoutProcedure: missing, only, walks, tasks, finishDecided, ...(Object.keys(attempts).length > 0 ? { attempts } : {}) };
+  const attemptsFrom = { ...(previous?.attemptsFrom ?? {}) };
+  for (const id of again.keys()) {
+    delete attempts[`finishers:${id}`];
+    attemptsFrom[`finishers:${id}`] = new Date().toISOString();
+  }
+  const index: InstrumentIndex = { flow: INSTRUMENT_FLOW, templates: Object.fromEntries(Object.entries(templates).map(([name, text]) => [name, sha256(text)])), withoutProcedure: missing, only, walks, tasks, finishDecided, ...(Object.keys(attempts).length > 0 ? { attempts } : {}), ...(Object.keys(attemptsFrom).length > 0 ? { attemptsFrom } : {}) };
   await writeJson(join(runDir, INDEX), index);
   if (keepFinished) {
     const now = await instrumentPending(runDir);
@@ -1081,12 +1158,14 @@ export interface InstrumentPending {
   /**
    * Each task with `attempts`: how often an agent came back from it without a result that holds (see `InstrumentIndex.attempts`).
    * `sessionNl` is there when the session before `session` has no time left, as after a pause of the workflow (#359).
+   * `stalled` is the number of sessions that did work and stopped without a result and count as an attempt (#751);
+   * `stalledNl` says how many sessions stopped that way, also when none of them counts yet.
    */
-  walks: { pageType: string; task: string; session: string; attempts: number; sessionNl?: string }[];
-  judges: { criterion: string; task: string; session: string; attempts: number; sessionNl?: string }[];
-  verifiers: { criterion: string; task: string; session: string; attempts: number; sessionNl?: string }[];
+  walks: { pageType: string; task: string; session: string; attempts: number; stalled?: number; stalledNl?: string; sessionNl?: string }[];
+  judges: { criterion: string; task: string; session: string; attempts: number; stalled?: number; stalledNl?: string; sessionNl?: string }[];
+  verifiers: { criterion: string; task: string; session: string; attempts: number; stalled?: number; stalledNl?: string; sessionNl?: string }[];
   /** The finishing round: one task per criterion the evaluation itself left open. Empty when there is none. */
-  finishers: { criterion: string; task: string; session: string; attempts: number; sessionNl?: string }[];
+  finishers: { criterion: string; task: string; session: string; attempts: number; stalled?: number; stalledNl?: string; sessionNl?: string }[];
   /** Given up on with `skip`: no walk, or no verdict, will come. */
   skipped: string[];
   /** The site has an outage now (`blockades.json`): no agent starts until it answers. Absent when it answers. */
@@ -1105,8 +1184,9 @@ export interface InstrumentPending {
  * paths, so the agent that reads it out has nothing long to copy. The workflow derives each path from
  * its id, as `TASK_FILES` does.
  */
-export function briefPending(pending: InstrumentPending): { phase: InstrumentPending["phase"]; siteOutage?: string; sitePause?: string; sendingLow?: string; again?: string[] } & Record<Phase, { id: string; attempts: number }[]> {
-  const brief = (list: { pageType?: string; criterion?: string; attempts: number }[]): { id: string; attempts: number }[] => list.map((entry) => ({ id: entry.pageType ?? entry.criterion!, attempts: entry.attempts }));
+export function briefPending(pending: InstrumentPending): { phase: InstrumentPending["phase"]; siteOutage?: string; sitePause?: string; sendingLow?: string; again?: string[] } & Record<Phase, { id: string; attempts: number; stalled?: number }[]> {
+  const brief = (list: { pageType?: string; criterion?: string; attempts: number; stalled?: number }[]): { id: string; attempts: number; stalled?: number }[] =>
+    list.map((entry) => ({ id: entry.pageType ?? entry.criterion!, attempts: entry.attempts, ...(entry.stalled ? { stalled: entry.stalled } : {}) }));
   return { phase: pending.phase, walks: brief(pending.walks), judges: brief(pending.judges), verifiers: brief(pending.verifiers), finishers: brief(pending.finishers), ...(pending.siteOutage ? { siteOutage: pending.siteOutage } : {}), ...(pending.sitePause ? { sitePause: pending.sitePause } : {}), ...(pending.again ? { again: pending.again } : {}), ...(pending.sendingLow ? { sendingLow: pending.sendingLow } : {}) };
 }
 
@@ -1189,10 +1269,18 @@ export async function instrumentPending(runDir: string): Promise<InstrumentPendi
   const observations = loadObservations(runDir);
   const absolute = (path: string): string => join(resolve(runDir), path);
   const attempts = (phase: Phase, id: string): number => index.attempts?.[`${phase}:${id}`] ?? 0;
-  // How often an agent came back, and what became of a session that has no time left.
-  const open = (phase: Phase, id: string, session: string): { session: string; attempts: number; sessionNl?: string } => {
+  // How often an agent came back, what became of a session that has no time left, and the sessions that did work without a result.
+  const open = (phase: Phase, id: string, session: string): { session: string; attempts: number; stalled?: number; stalledNl?: string; sessionNl?: string } => {
     const sessionNl = spentSessionNl(runDir, phase, id, session);
-    return { session, attempts: attempts(phase, id), ...(sessionNl ? { sessionNl } : {}) };
+    const count = attempts(phase, id);
+    const stalled = stalledSessions(runDir, phase, id, session, count, index.attemptsFrom?.[`${phase}:${id}`]);
+    return {
+      session,
+      attempts: count,
+      ...(stalled.counted > 0 ? { stalled: stalled.counted } : {}),
+      ...(stalled.stopped > 0 ? { stalledNl: stalledNl(stalled.stopped, stalled.counted) } : {}),
+      ...(sessionNl ? { sessionNl } : {}),
+    };
   };
   const given: string[] = [];
   const walks: InstrumentPending["walks"] = [];
@@ -1447,18 +1535,21 @@ export async function unskip(runDir: string, what: TaskName): Promise<string> {
   if (!part) throw new Error(`unskip needs ${NAMED_NL}`);
   if (!skipped(runDir, part.output)) throw new Error(`unskip: ${part.key} is niet overgeslagen`);
   rmSync(join(runDir, skipOf(part.output)));
+  // The sessions of the skipped task stay in the run, and they are no attempt of what comes next (#751).
+  index.attemptsFrom = { ...(index.attemptsFrom ?? {}), [part.key]: new Date().toISOString() };
   if (index.attempts && part.key in index.attempts) {
     delete index.attempts[part.key];
     if (Object.keys(index.attempts).length === 0) delete index.attempts;
-    await writeJson(join(runDir, INDEX), index);
   }
+  await writeJson(join(runDir, INDEX), index);
   return skipOf(part.output);
 }
 
 /**
  * Count one attempt for each task named as `<phase>:<id>` (`walks:start`, `judges:1.4.3`): its agent
  * came back, and whether its result holds shows in `pending`. The workflow names only the agents that
- * came back without an error, so a limit or a failure of the model counts no attempt.
+ * came back without an error, so a limit or a failure of the model counts no attempt. `pending` adds
+ * the sessions that did work and stopped without a result once a task had a few of them (#751).
  */
 export async function recordAttempts(runDir: string, keys: string[]): Promise<Record<string, number>> {
   refuseUnderSeal(join(runDir, "tasks"));

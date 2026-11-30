@@ -74,7 +74,11 @@ const withModel = (role, options) => (MODEL[role] ? { ...options, model: MODEL[r
 // What `pending --brief` gives per open task: its id (a page type or a criterion) and how often an agent came back from it without a result that holds.
 const ITEM = {
   type: 'object',
-  properties: { id: { type: 'string' }, attempts: { type: 'integer' } },
+  properties: {
+    id: { type: 'string' },
+    attempts: { type: 'integer' },
+    stalled: { type: 'integer', description: 'sessies die werk deden maar zonder oordeel stopten, en die na een paar daarvan als poging tellen' },
+  },
   required: ['id', 'attempts'],
 }
 const PENDING = {
@@ -177,7 +181,7 @@ let askedAgain = false
 for (let round = 1; round <= MAX_ROUNDS; round++) {
   rounds = round
   const commands = [
-    ...pendingSkips.map((entry) => `node ${cli} audit skip --run ${run} ${entry} --kind "geen geldig resultaat" --reason "de agent leverde na ${MAX_ATTEMPTS} pogingen geen geldig resultaat"`),
+    ...pendingSkips.map((entry) => `node ${cli} audit skip --run ${run} ${entry.name} --kind "geen geldig resultaat" --reason "${entry.reason}"`),
     `node ${cli} audit tasks --run ${run}${attempted.length > 0 ? ` --attempted ${attempted.join(',')}` : ''}${again.length > 0 ? ` --again ${again.join(',')}` : ''}`,
     `node ${cli} audit pending --run ${run} --brief`,
   ]
@@ -244,10 +248,18 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
     break
   }
   // The attempts come from the run, so a workflow that starts again goes on where the last one stopped.
+  // A task whose sessions did work and stopped without a verdict is given up on the same way, once the
+  // toolbox counts those sessions as attempts (#751).
   const todo = []
   for (const item of state[state.phase] || []) {
-    if ((item.attempts || 0) >= MAX_ATTEMPTS) {
-      pendingSkips.push(kind.name(item.id))
+    const counted = (item.attempts || 0) + (item.stalled || 0)
+    if (counted >= MAX_ATTEMPTS) {
+      pendingSkips.push({
+        name: kind.name(item.id),
+        reason: item.stalled
+          ? `de agent leverde na ${counted} pogingen geen geldig resultaat; daarin tellen ${item.stalled} sessies mee die werk deden maar zonder oordeel stopten`
+          : `de agent leverde na ${MAX_ATTEMPTS} pogingen geen geldig resultaat`,
+      })
       skipped.push(`${state.phase}:${item.id}`)
     } else todo.push(item)
   }

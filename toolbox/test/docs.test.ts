@@ -340,6 +340,8 @@ interface WorkflowState {
   sendingLow?: string;
   /** What pending says when the virtual Mac is set up but VoiceOver does not read. */
   voiceover?: string;
+  /** Per task (`judges:1.4.3`) the sessions that did work and stopped without a result and now count as an attempt (#751). */
+  stalled?: Record<string, number>;
 }
 
 /** The part of a run the workflow writes through the toolbox: the attempts it records with `tasks --attempted`, and what it skips. It outlives one run of the workflow. */
@@ -396,7 +398,10 @@ async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], 
       }
       for (const key of /audit tasks --run RUN --attempted (\S+)/.exec(prompt)?.[1]?.split(",") ?? []) toolbox.attempts[key] = (toolbox.attempts[key] ?? 0) + 1;
       const state = states[round++] ?? { phase: "done" };
-      const open = (phase: WorkflowPhase) => (state[phase] ?? []).filter((id) => !toolbox.skips.includes(`${phase}:${id}`)).map((id) => ({ id, attempts: toolbox.attempts[`${phase}:${id}`] ?? 0 }));
+      const open = (phase: WorkflowPhase) =>
+        (state[phase] ?? [])
+          .filter((id) => !toolbox.skips.includes(`${phase}:${id}`))
+          .map((id) => ({ id, attempts: toolbox.attempts[`${phase}:${id}`] ?? 0, ...(state.stalled?.[`${phase}:${id}`] ? { stalled: state.stalled[`${phase}:${id}`] } : {}) }));
       return { phase: state.phase, walks: open("walks"), judges: open("judges"), verifiers: open("verifiers"), finishers: open("finishers"), ...(state.siteOutage ? { siteOutage: state.siteOutage } : {}), ...(state.sitePause ? { sitePause: state.sitePause } : {}), ...(state.again ? { again: state.again } : {}), ...(state.sendingLow ? { sendingLow: state.sendingLow } : {}), ...(state.voiceover ? { voiceover: state.voiceover } : {}) };
     }
     const task = /Lees het bestand (\S+)/.exec(prompt)![1]!;
@@ -490,6 +495,21 @@ test("the workflow tries a task twice and then has it skipped, as before the poo
   assert.ok(!flow.stands[2]!.includes(" skip "), "the round that finds it open for the third time does not skip yet");
   assert.match(flow.stands[3]!, /1\. node CLI audit skip --run RUN --page-type zoek --kind "geen geldig resultaat" --reason /, "the next round begins with the skip");
   assert.equal(flow.result.last, "done");
+});
+
+test("a task whose sessions did work and stopped without a result is skipped like one that came back twice (#751)", async () => {
+  // The toolbox counts the sessions that did work and stopped without a result from the third on; two attempts skip the task.
+  const flow = await runWorkflow(2, [{ phase: "judges", judges: ["1.4.3"], stalled: { "judges:1.4.3": 2 } }, { phase: "done" }]);
+  assert.equal(flow.started(taskOf("judges", "1.4.3")), 0, "no agent starts for a task that is given up on");
+  assert.deepEqual(flow.result.skipped, ["judges:1.4.3"]);
+  assert.match(flow.stands[1]!, /1\. node CLI audit skip --run RUN --criterion 1\.4\.3 --kind "geen geldig resultaat" --reason "de agent leverde na 2 pogingen geen geldig resultaat; daarin tellen 2 sessies mee die werk deden maar zonder oordeel stopten"\n/);
+  assert.equal(flow.result.last, "done");
+  // One counted session is not enough, and the count adds to the attempts that came back.
+  const one = await runWorkflow(2, [{ phase: "judges", judges: ["1.4.3"], stalled: { "judges:1.4.3": 1 } }, { phase: "done" }]);
+  assert.equal(one.started(taskOf("judges", "1.4.3")), 1, "one attempt left is one attempt left");
+  const both = await runWorkflow(1, [{ phase: "judges", judges: ["1.4.3"], stalled: { "judges:1.4.3": 1 } }, { phase: "judges", judges: ["1.4.3"], stalled: { "judges:1.4.3": 1 } }, { phase: "done" }]);
+  assert.equal(both.started(taskOf("judges", "1.4.3")), 1, "one agent that came back and one session that stopped fill the two attempts");
+  assert.deepEqual(both.result.skipped, ["judges:1.4.3"]);
 });
 
 test("a limit or a failure of the model pauses the workflow: it skips nothing and counts no attempt", async () => {
