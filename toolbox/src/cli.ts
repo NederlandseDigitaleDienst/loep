@@ -46,7 +46,9 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          and evaluate stops it; a second start on the same run leaves the running one alone
   inventory <url> --out <run> [--also-origin <url>]... [--exclude-path <path>]... [--navigation-delay <s>] [--allow-writes] [--test-environment <origin>... --declared-by "<name>, <role>"] [--max-writes <n>] [--mailbox <mailbox> [--mail-link-origin <origin>]...]
                                          Find every page and count what is on it. In a run with a login the pages are found
-                                         by following links from the page the person pointed at; a link that logs out is never followed
+                                         by following links from the page the person pointed at; a link that logs out is never followed.
+                                         A second call with the same --out goes on where an interrupted one stopped, and asks
+                                         nothing again for the pages it already has, as long as the delineation is the same
   explore --run <run> [--explore-minutes <n>]
                                          Write the task for the agent that maps the site before it is measured. All rounds
                                          share one total of wall minutes, from explore to the verdict of the gate (default
@@ -654,7 +656,7 @@ async function main(): Promise<void> {
       const { Politeness } = await import("./session/safety.ts");
       // The inventory itself keeps the pace the run was given, as everything after it does.
       if (navigationDelayMs !== null) spaceNavigations(new Politeness(navigationDelayMs));
-      const result = await inventory({ baseUrl: target, out: values.out, maxPages: Number(values["max-pages"]), fixedUrls, vendor, alsoOrigins: values["also-origin"], excludePaths: values["exclude-path"] }).finally(() => spaceNavigations(null));
+      const result = await inventory({ baseUrl: target, out: values.out, maxPages: Number(values["max-pages"]), fixedUrls, vendor, alsoOrigins: values["also-origin"], excludePaths: values["exclude-path"], navigationDelayMs }).finally(() => spaceNavigations(null));
       await recordWrites(values.out, permission);
       await recordNavigationDelay(values.out, navigationDelayMs);
       if (navigationDelayMs !== null) process.stdout.write(`tempo: ${navigationDelayMs / 1000} s tussen twee navigaties naar dezelfde site, voor de hele run: check-site, de veegronde en de sessies van de agents\n`);

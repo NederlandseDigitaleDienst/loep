@@ -1,8 +1,9 @@
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page, Response } from "playwright";
 import { confirmLogin, INPAGE_PATH, launchBrowser, loadPage, newContext, withinPageTime } from "../browser/session.ts";
 import type { SettleNote } from "../browser/settle.ts";
-import { sha256, slugForUrl, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { readJson, sha256, slugForUrl, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { countByKind, documentKind, isImageFile, kindOfContentType, REDIRECTS_ELSEWHERE_NL, startedDownload, type DocumentKind, type DocumentTotals, type InventoryDocument } from "../lib/documents.ts";
 import type { Vendor } from "../lib/evaluation.ts";
 import { isLocalHost, trialFetch } from "../lib/writes.ts";
@@ -120,7 +121,82 @@ export interface InventoryOptions {
   excludePaths?: string[] | undefined;
   /** Evaluate exactly these URLs and follow no links: used to repeat the sample of an existing audit. */
   fixedUrls?: string[] | undefined;
+  /** Whole milliseconds between two navigations to the same host, as the run was given it (`--navigation-delay`): part of what makes a second call the same inventory (#775). */
+  navigationDelayMs?: number | null | undefined;
   vendor?: Vendor | undefined;
+}
+
+/**
+ * What decides which pages an inventory visits. A second call with the same `--out` goes on where an
+ * interrupted one stopped only when all of this is the same: otherwise it is another inventory, whose
+ * pages the earlier one says nothing about (#775).
+ */
+export interface InventoryDelineation {
+  baseUrl: string;
+  origins: string[];
+  maxPages: number;
+  fixedUrls: string[] | null;
+  excludePaths: string[];
+  navigationDelayMs: number | null;
+  loggedIn: boolean;
+}
+
+/**
+ * The file in the run that says how far the inventory came. It stays after the inventory is done: a
+ * second call reads it, and in a sealed run it is evidence of how the pages were found (#775).
+ */
+export const PROGRESS_FILE = "inventory-progress.json";
+const PROGRESS_FORMAT = 1;
+
+/**
+ * How far the inventory came, written after every page, so that an interrupted walk costs the pages it
+ * did not come to and not the ones it did: a limit of the tool, a 429, a browser that crashed, a machine
+ * that restarted (#775). The map holds what the walk keeps between two pages; the rest of the inventory
+ * is derived from it.
+ */
+interface InventoryProgress {
+  format: typeof PROGRESS_FORMAT;
+  delineation: InventoryDelineation;
+  sitemapUrls: number;
+  foundVia: [string, string[]][];
+  pages: InventoryPage[];
+  skipped: Inventory["skipped"];
+  documents: [string, DocumentKind | null][];
+  elsewhere: [string, DocumentKind][];
+  downloads: string[];
+  linksTo: [string, InventoryDocument["linkedFrom"]][];
+  pageTypes: [string, string | null][];
+  probedAsDocument: [string, DocumentProbe][];
+  logoutLinks: string[];
+  readsOutside: [string, { pages: string[]; requests: number }][];
+  searchTexts: SearchTermPage[];
+  excludedFound: [string, string[]][];
+  privateFrames: string[];
+  failedLoadsProbed: number;
+}
+
+/** The part of the delineation that two inventories differ in, as the option that names it; null when they are the same inventory. */
+export function delineationDifferenceNl(stored: InventoryDelineation, current: InventoryDelineation): string | null {
+  if (stored.baseUrl !== current.baseUrl) return "het startadres";
+  if (stored.origins.join(" ") !== current.origins.join(" ")) return "--also-origin";
+  if (stored.maxPages !== current.maxPages) return "--max-pages";
+  if (stored.navigationDelayMs !== current.navigationDelayMs) return "--navigation-delay";
+  if (stored.excludePaths.join(" ") !== current.excludePaths.join(" ")) return "--exclude-path";
+  if ((stored.fixedUrls ?? []).join("\n") !== (current.fixedUrls ?? []).join("\n")) return "--urls";
+  if (stored.loggedIn !== current.loggedIn) return "de inlogsessie van de run";
+  return null;
+}
+
+/** What an earlier call in this map wrote about how far it came; null when it wrote nothing, or a file of another form that cannot be read. */
+async function readProgress(out: string): Promise<InventoryProgress | null> {
+  const path = join(out, PROGRESS_FILE);
+  if (!existsSync(path)) return null;
+  try {
+    const stored = await readJson<InventoryProgress>(path);
+    return stored.format === PROGRESS_FORMAT && Array.isArray(stored.pages) && stored.delineation !== undefined ? stored : null;
+  } catch {
+    return null;
+  }
 }
 
 const NOT_FOUND_PATH = "/deze-pagina-bestaat-niet-toegankelijkheidsonderzoek";
@@ -722,15 +798,37 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
   if (login && login.origin !== origin) throw new Error(`de inlogsessie van deze run is voor ${login.origin}, niet voor ${origin}`);
   // The run is where a session of a login lives: whoever keeps the run in a repository does not commit it by accident.
   ignoreSecrets(options.out);
+  // A second call with the same --out goes on where an interrupted one stopped, as long as nothing that decides its pages differs (#775).
+  const delineation: InventoryDelineation = {
+    baseUrl: start,
+    origins: [...origins],
+    maxPages: options.maxPages,
+    fixedUrls: fixed ?? null,
+    excludePaths: [...excludedPaths],
+    navigationDelayMs: options.navigationDelayMs ?? null,
+    loggedIn: login !== null,
+  };
+  const progressPath = join(options.out, PROGRESS_FILE);
+  const earlier = await readProgress(options.out);
+  const differs = earlier === null ? null : delineationDifferenceNl(earlier.delineation, delineation);
+  if (differs !== null) {
+    process.stderr.write(`inventory: de afbakening van deze map is anders dan bij de vorige aanroep (${differs}); de pagina's die er al staan tellen niet mee, en dit begint als een nieuwe inventaris\n`);
+    rmSync(progressPath, { force: true });
+  }
+  const resume = differs === null ? earlier : null;
+  if (resume !== null && resume.pages.length > 0) process.stderr.write(`inventory: ${resume.pages.length} pagina's uit de vorige aanroep overgenomen; het gaat verder met de wachtrij\n`);
+  for (const [path, urls] of resume?.excludedFound ?? []) if (excludedFound.has(path)) for (const url of urls) excludedFound.get(path)!.add(url);
   // Behind a login there is no sitemap to go by: the pages are found by following links with the session.
   const sitemap: string[] = [];
-  if (!fixed && !login) for (const each of origins) sitemap.push(...(await fetchSitemapUrls(each)).filter((url) => isInScope(url, origins, prefix)));
+  if (resume === null && !fixed && !login) for (const each of origins) sitemap.push(...(await fetchSitemapUrls(each)).filter((url) => isInScope(url, origins, prefix)));
+  // The sitemap of an earlier call was read then: a second call does not ask for it again.
+  const sitemapUrls = resume?.sitemapUrls ?? sitemap.length;
   // The page for a missing address, asked for on every origin: each can have its own.
   // On the first origin it is asked under the path of the site: a host shared with other sites can answer for each of them.
   const missingPages = origins.map((each, index) => (index === 0 ? `${prefix}${NOT_FOUND_PATH.slice(1)}` : `${each}${NOT_FOUND_PATH}`));
   const notFoundProbe = missingPages[0]!;
 
-  const foundVia = new Map<string, Set<string>>();
+  const foundVia = new Map<string, Set<string>>((resume?.foundVia ?? []).map(([url, via]) => [url, new Set(via)]));
   const note = (url: string, via: string): void => {
     if (!foundVia.has(url)) foundVia.set(url, new Set());
     foundVia.get(url)!.add(via);
@@ -743,6 +841,12 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
     for (const each of origins.slice(1)) note(normaliseUrl(`${each}/`), "start");
     for (const url of sitemap) note(url, "sitemap");
     for (const probe of missingPages) note(probe, "404-probe");
+  }
+  // An earlier call that came to the end left its inventory: a second call answers with it and asks the site nothing.
+  const visitedAlready = new Set<string>([...(resume?.pages ?? []).map((entry) => entry.url), ...(resume?.skipped ?? []).map((entry) => entry.url), ...(resume?.documents ?? []).map(([url]) => url)]);
+  if (resume !== null && [...foundVia.keys()].every((url) => visitedAlready.has(url)) && existsSync(join(options.out, "inventory.json"))) {
+    process.stderr.write("inventory: alle pagina's van deze inventaris stonden er al; er is niets opnieuw opgevraagd. Een nieuwe inventaris begint in een nieuwe map\n");
+    return readJson<Inventory>(join(options.out, "inventory.json"));
   }
 
   const browser = await launchBrowser();
@@ -769,15 +873,16 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
     return tab;
   };
   let page = await newTab();
-  const readsOutside = new Map<string, { pages: Set<string>; requests: number }>();
+  const readsOutside = new Map<string, { pages: Set<string>; requests: number }>((resume?.readsOutside ?? []).map(([each, known]) => [each, { pages: new Set(known.pages), requests: known.requests }]));
   /** Per page that is no embedded frame: the text the search term of the run is chosen from. */
-  const searchTexts: SearchTermPage[] = [];
+  const searchTexts: SearchTermPage[] = [...(resume?.searchTexts ?? [])];
 
-  const pages: InventoryPage[] = [];
-  const skipped: Inventory["skipped"] = [];
-  const done = new Set<string>();
+  const pages: InventoryPage[] = [...(resume?.pages ?? [])];
+  const skipped: Inventory["skipped"] = [...(resume?.skipped ?? [])];
+  // A page an earlier call already visited or ruled out is no candidate again; a document it found is no page.
+  const done = new Set<string>([...pages.map((entry) => entry.url), ...skipped.map((entry) => entry.url), ...(resume?.documents ?? []).map(([url]) => url)]);
   // A site on the internet that embeds a window on this machine or a local network points into the network of whoever runs loep: that window is not visited and not in the scope.
-  const privateFrames = new Set<string>();
+  const privateFrames = new Set<string>(resume?.privateFrames ?? []);
   const noteFrame = (url: string, on: string): void => {
     if (!privateFromPublicSite(url, origins)) return note(url, `iframe:${on}`);
     if (privateFrames.has(url)) return;
@@ -786,28 +891,55 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
     process.stderr.write(`inventory: ingesloten venster op een lokaal of privé-adres niet opgenomen en buiten de scope: ${url} (op ${on})\n`);
   };
   // Documents: found by a link or in the sitemap, never loaded here. A kind of null is decided by what the server says it sends.
-  const documents = new Map<string, DocumentKind | null>();
-  const elsewhere = new Map<string, DocumentKind>();
+  const documents = new Map<string, DocumentKind | null>(resume?.documents ?? []);
+  const elsewhere = new Map<string, DocumentKind>(resume?.elsewhere ?? []);
   const noteDocument = (url: string, kind: DocumentKind | null): void => {
     if (!documents.get(url)) documents.set(url, kind);
   };
   // Every link to an origin of the site with the pages it stands on: a document's `linkedFrom` is taken from it once all pages are known.
-  const linksTo = new Map<string, InventoryDocument["linkedFrom"]>();
+  const linksTo = new Map<string, InventoryDocument["linkedFrom"]>(resume?.linksTo ?? []);
   // Addresses a link offers as a download (the `download` attribute): documents of any kind but HTML, which stays a page.
-  const downloads = new Set<string>();
+  const downloads = new Set<string>(resume?.downloads ?? []);
   // What the server said each page was, to tell a page from a download once every link is known.
-  const pageTypes = new Map<string, string | null>();
+  const pageTypes = new Map<string, string | null>(resume?.pageTypes ?? []);
   /** Addresses without a telling extension that turned out to be a document when the browser could not show them. */
-  const probedAsDocument = new Map<string, DocumentProbe>();
+  const probedAsDocument = new Map<string, DocumentProbe>(resume?.probedAsDocument ?? []);
   // HEAD requests during the crawl: for an address the browser could not show, or one a link offers as a download.
-  let failedLoadsProbed = 0;
-  const logoutLinks = new Set<string>();
+  let failedLoadsProbed = resume?.failedLoadsProbed ?? 0;
+  const logoutLinks = new Set<string>(resume?.logoutLinks ?? []);
   try {
     await confirmLogin(browser);
     // Pages visited per part of the site: the next address comes from the part with the fewest (see nextAddress).
     const visited = new Map<string, number>();
+    // The pages an earlier call visited count in the order as they did then (#775).
+    for (const entry of pages) noteVisited(visited, entry.url, origins);
     let limitReached = false;
+    /** What the walk holds, as the file a second call reads when this one is interrupted before its end (#775). */
+    const save = async (): Promise<void> => {
+      await writeJson(progressPath, {
+        format: PROGRESS_FORMAT,
+        delineation,
+        sitemapUrls,
+        foundVia: [...foundVia].map(([url, via]) => [url, [...via]]),
+        pages,
+        skipped,
+        documents: [...documents],
+        elsewhere: [...elsewhere],
+        downloads: [...downloads],
+        linksTo: [...linksTo],
+        pageTypes: [...pageTypes],
+        probedAsDocument: [...probedAsDocument],
+        logoutLinks: [...logoutLinks],
+        readsOutside: [...readsOutside].map(([each, known]) => [each, { pages: [...known.pages], requests: known.requests }]),
+        searchTexts,
+        excludedFound: [...excludedFound].map(([path, urls]) => [path, [...urls]]),
+        privateFrames: [...privateFrames],
+        failedLoadsProbed,
+      } satisfies InventoryProgress);
+    };
     for (;;) {
+      // Before the next page: an interruption costs the page it was on, not the ones before it.
+      await save();
       let open = [...foundVia.keys()].filter((url) => !done.has(url));
       // With a fixed list the listed addresses go first; a frame found on them must not take their place under the limit.
       if (fixed && open.some((url) => fixed.includes(url))) open = open.filter((url) => fixed.includes(url));
@@ -983,7 +1115,7 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
     baseUrl: start,
     origin,
     origins,
-    sitemapUrls: sitemap.length,
+    sitemapUrls,
     notFoundProbe,
     notFoundProbes: missingPages,
     pages: pages.sort((a, b) => a.url.localeCompare(b.url)),
@@ -1001,6 +1133,6 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
   if (searchTerm !== undefined) result.searchTerm = searchTerm;
   if (alternatives.length > 0) result.searchTermAlternatives = alternatives;
   await writeJson(join(options.out, "inventory.json"), result);
-  await writeManifest(options.out, { command: "inventory", startedAt, baseUrl: start, maxPages: options.maxPages, fixedUrls: fixed?.length ?? null, ...(origins.length > 1 ? { alsoOrigins: origins.slice(1) } : {}), ...(excludedPaths.length > 0 ? { excludedPaths } : {}), ...(login ? { loggedIn: true } : {}) }, browserVersion);
+  await writeManifest(options.out, { command: "inventory", startedAt, baseUrl: start, maxPages: options.maxPages, fixedUrls: fixed?.length ?? null, ...(resume !== null ? { resumedPages: resume.pages.length } : {}), ...(origins.length > 1 ? { alsoOrigins: origins.slice(1) } : {}), ...(excludedPaths.length > 0 ? { excludedPaths } : {}), ...(login ? { loggedIn: true } : {}) }, browserVersion);
   return result;
 }
