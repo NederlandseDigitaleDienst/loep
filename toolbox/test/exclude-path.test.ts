@@ -156,8 +156,7 @@ test("a redirect into an excluded path or a frame below one stays out of the inv
     seen.push(path);
     // A moment before the redirect, so that the watch of a new window is in place when the answer comes (#739, review).
     if (path === "/omweg") return void (await new Promise((resolve) => setTimeout(resolve, 300)), outgoing.writeHead(302, { location: "/gebruikers/iemand" }).end());
-    // Een nieuw venster krijgt even de tijd om in de gaten te worden gehouden, zoals een pagina die eerst iets toont (#739, review).
-    if (path === "/venster") return void (await new Promise((resolve) => setTimeout(resolve, 800)), outgoing.writeHead(302, { location: "/gebruikers/iemand" }).end());
+    if (path === "/venster") return void outgoing.writeHead(302, { location: "/gebruikers/iemand" }).end();
     const body = path === "/" ? `<a href="/omweg">Omweg</a> <a href="#" onclick="window.open('/venster'); return false">Venster</a> <a href="/raam">Raam</a> <a href="/gebr%75ikers/twee">Twee</a>` : path === "/raam" ? `<iframe title="Profiel" src="/gebruikers/drie"></iframe>` : `<p>${path}</p>`;
     outgoing.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(page(body));
   });
@@ -215,7 +214,9 @@ test("a redirect into an excluded path or a frame below one stays out of the inv
         assert.deepEqual(seen.filter(below), [], "the sweep does not follow the redirect a click leads to");
         assert.ok(sweepGuard.blocked.some((entry) => entry.redirect && /buiten de afbakening/.test(entry.reasonNl ?? "")), JSON.stringify(sweepGuard.blocked));
 
-        // Een klik van een stap die een nieuw venster opent: de veegronde sluit dat venster meteen, zoals een sessie (#739, review).
+        // Een klik van een stap die een nieuw venster opent: de veegronde sluit dat venster, zoals een sessie (#739, review).
+        // De browser meldt het venster pas als zijn eerste navigatie begonnen is, dus wat dat venster vraagt is dan al
+        // onderweg; de veegronde houdt het niet open, maar kan die eerste omleiding niet meer tegenhouden.
         {
           const fresh = await sweeping.newPage();
           await watchRedirectsOn(fresh, scope, sweepGuard);
