@@ -30,6 +30,12 @@ export interface Env {
   reads?: ReadRequest[];
   /** The origins of the site that blocked the run and are asked nothing more; left out, none are watched. */
   blockade?: Blockade;
+  /**
+   * Wait out a short pause after a 429 before refusing a request of a page that is already open, as the
+   * sweep does for its pages. Without it such a request is refused at once, which is what a session
+   * wants: its agent is told to come back after the pause. The replay environment sets it.
+   */
+  waitOutPause?: boolean;
 }
 
 export interface TargetInfo extends TargetRecord {
@@ -149,7 +155,7 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
   const context = await newContext(env.browser, { viewport: { width: start.width, height: start.height }, colorScheme: start.scheme, reads, runDir: env.runDir });
   onContext?.(context);
   try {
-    await guardContext(context, env.scope, guard, reads, env.blockade);
+    await guardContext(context, env.scope, guard, reads, env.blockade, env.waitOutPause);
     await context.addInitScript({ content: INPAGE_SOURCE });
     await context.addInitScript({ content: SESSION_INPAGE_SOURCE });
     const page = await context.newPage();

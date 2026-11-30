@@ -1,7 +1,7 @@
 import { createWriteStream, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, CDPSession, Frame, Page, Request } from "playwright";
-import { answeredByCloudflare, bodyOf, fulfillAnswer, opensNoConnection, passOn, proceed, sendOrReplay } from "../browser/session.ts";
+import { answeredByCloudflare, bodyOf, fulfillAnswer, opensNoConnection, PAUSE_IN_PAGE_SECONDS, passOn, proceed, sendOrReplay } from "../browser/session.ts";
 import { LOCAL_ONLY_ENV, REFUSED_HEADER, REFUSED_STATUS, requireBoundary, shieldedFetch, shieldOf } from "../browser/boundary.ts";
 import { REFUSED_ANSWER } from "../browser/onward.ts";
 import { readJson } from "../lib/canonical.ts";
@@ -397,10 +397,11 @@ const opensPage = (request: Request): boolean => {
  * whether the browser is a robot passes as well, because Cloudflare answers it and the site never
  * gets it (see `isChallenge`); what would otherwise have been refused is recorded. An origin of
  * the site that blocked the run (see `Blockade`) is asked nothing at all; what the site answers
- * and which navigations fail is told to the blockade. Registered after the context's own routes,
- * so it decides first.
+ * and which navigations fail is told to the blockade. With `waitOutPause` a short pause after a
+ * 429 is waited out first, as the sweep does for its pages; without it a request is refused at
+ * once, which is what a session wants. Registered after the context's own routes, so it decides first.
  */
-export async function guardContext(context: BrowserContext, scope: Scope, guard: Guard, reads: readonly ReadRequest[] = [], blockade?: Blockade): Promise<void> {
+export async function guardContext(context: BrowserContext, scope: Scope, guard: Guard, reads: readonly ReadRequest[] = [], blockade?: Blockade, waitOutPause = false): Promise<void> {
   const runDir = runOf(scope);
   requireBoundary(context, runDir);
   // The terms loep types in a search: a body is only taken for a search by its term when it carries one of these.
@@ -456,7 +457,10 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
       if (leaves) guard.blocked.push({ at: new Date().toISOString(), kind: "scope", method, url: target.slice(0, MAX_URL), resourceType: type, reasonNl: leaves });
       return leaves === null;
     };
-    const refusedBy = blockade?.refuses(url);
+    // A request to an origin the run is not asking now is refused. A caller that waits out a short pause, as the sweep
+    // does for a page that is already open, lets it go through once the pause is over; a pause that is longer, or for the
+    // rest of the run, still refuses. What is refused is noted, and a stylesheet or script among it as not arrived.
+    const refusedBy = blockade ? (waitOutPause ? await blockade.pause(url, PAUSE_IN_PAGE_SECONDS) : blockade.refuses(url)) : null;
     if (refusedBy) {
       guard.blocked.push({ at: new Date().toISOString(), kind: "blockade", method, url: url.slice(0, MAX_URL), resourceType: type, reasonNl: refusalNl(refusedBy) });
       noteRefusedByBlockade(request, refusedBy);

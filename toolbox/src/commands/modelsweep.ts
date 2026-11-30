@@ -826,7 +826,13 @@ export class ModelSweep {
           key: stateKey({ id: `blocker-${blocker.id}${variant.suffix}`, kind: "blocker", startUrl: url }, blocker.postcondition, this.recipes[blocker.recipe]),
           open: async (how = {}) => {
             // A clean context: nothing seeded, so the blocker comes up as it does for a first visit.
-            const { surface } = await openSurface(this.env, { url, width: variant.width, height: variant.height, scheme: variant.scheme }, how.spaced ? spaced : undefined);
+            let surface: Surface;
+            try {
+              ({ surface } = await openSurface(this.env, { url, width: variant.width, height: variant.height, scheme: variant.scheme }, how.spaced ? spaced : undefined));
+            } catch (error) {
+              // An origin the run is not asking now: the state is not reached, and the reason says why.
+              return { surface: null, reached: false, reasonNl: (error as Error).message.split("\n")[0]!, post: null };
+            }
             const gone = await holds(surface.page, blocker.postcondition);
             return { surface, reached: !gone.holds, reasonNl: gone.holds ? `de blokkade staat niet op deze pagina (${gone.detail})` : null, post: null };
           },

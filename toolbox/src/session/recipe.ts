@@ -10,7 +10,7 @@ import { Images, type StartState, type Step } from "./observations.ts";
 import { DEFAULT_DAEMON_LIMITS, Politeness, scopeForRun, type DaemonLimits } from "./safety.ts";
 import { openSurface, SESSION_INPAGE_PATH, topSurface, type Env, type Surface } from "./surface.ts";
 import { runPace } from "../lib/pace.ts";
-import { runBlockade } from "./blockade.ts";
+import { Blockade, runBlockade } from "./blockade.ts";
 
 /**
  * Recipes outside a session: the same steps an agent saved, replayed by a script. The
@@ -48,13 +48,17 @@ async function markBlockerSteps(runDir: string, recipes: Record<string, Recipe>)
   }
 }
 
-/** Everything a replay shares with a session: the scope of the run and the spacing between navigations. */
+/**
+ * Everything a replay shares with a session: the scope of the run, the spacing between navigations, and
+ * the blockade of the run. A page that is already open waits out a short pause after a 429 like the
+ * pages of the sweep do, instead of asking the site again while it asked for quiet (#715).
+ */
 export async function replayEnv(browser: Browser, runDir: string, limits: Partial<DaemonLimits> = {}): Promise<Env> {
   const all = { ...DEFAULT_DAEMON_LIMITS, ...runPace(runDir), ...limits };
   const politeness = new Politeness(all.navigationDelayMs);
   // A 429 during check-site makes its replays go slower too, for the rest of the run (#749).
   runBlockade()?.blockade.watchPace(politeness);
-  return { browser, runDir, scope: await scopeForRun(runDir, {}), limits: all, politeness };
+  return { browser, runDir, scope: await scopeForRun(runDir, {}), limits: all, politeness, blockade: new Blockade(runDir), waitOutPause: true };
 }
 
 /** A browser context of the sweep needs the session's part of the in-page library before a recipe can run in it. */
