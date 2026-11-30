@@ -12,12 +12,14 @@ import { runSite, statePath } from "../src/harness/runner.ts";
 import { updateSite } from "../src/harness/state.ts";
 
 const cli = join(import.meta.dirname, "..", "src", "cli.ts");
+/** The version of the toolbox in this checkout: a run made by another version is not continued. */
+const toolboxVersion = (JSON.parse(readFileSync(join(import.meta.dirname, "..", "package.json"), "utf8")) as { version: string }).version;
 
 /** A small run with a report, evidence that compresses, and the same screenshot under two names. */
 function makeRun(): string {
   const run = mkdtempSync(join(tmpdir(), "loep-pack-"));
   writeFileSync(join(run, "evaluation.json"), JSON.stringify({ site: { baseUrl: "https://www.example.nl/", name: "Voorbeeld" }, evaluatedAt: "2026-11-15T10:20:30.000Z", criteria: [{ id: "1.1.1", outcome: "passed" }] }));
-  writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [], toolbox: { version: "0.39.2" } }));
+  writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [], toolbox: { version: toolboxVersion } }));
   mkdirSync(join(run, "verdicts", "1.1.1"), { recursive: true });
   writeFileSync(join(run, "verdicts", "1.1.1", "oordeel.json"), JSON.stringify({ outcome: "passed" }));
   mkdirSync(join(run, "report"), { recursive: true });
@@ -60,7 +62,7 @@ test("a packed run keeps the report and the evaluation, stores a file that appea
     const summary = JSON.parse(readFileSync(join(run, SUMMARY_FILE), "utf8")) as { site: { name: string }; date: string; toolbox: string; criteria: { id: string; outcome: string }[] };
     assert.equal(summary.site.name, "Voorbeeld");
     assert.equal(summary.date, "2026-11-15");
-    assert.equal(summary.toolbox, "0.39.2");
+    assert.equal(summary.toolbox, toolboxVersion);
     assert.deepEqual(summary.criteria, [{ id: "1.1.1", outcome: "passed" }]);
 
     const reader = openPack(run);
