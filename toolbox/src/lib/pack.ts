@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { sha256, writeJson } from "./canonical.ts";
@@ -202,6 +202,9 @@ function removeStaleTemporaries(runDir: string): void {
 export async function packRun(run: string, now: Date = new Date()): Promise<PackRecord> {
   const runDir = resolve(run);
   if (isPacked(runDir)) throw new Error(`deze run is al ingepakt: ${join(runDir, PACK_ARCHIVE)}`);
+  // A record without an archive is the one state where the files that were in it are gone: say that
+  // here, instead of failing later on a stat of a file that is not there.
+  if (existsSync(join(runDir, PACK_RECORD))) throw new Error(`${PACK_RECORD} zegt dat deze run ingepakt is, maar ${PACK_ARCHIVE} staat er niet meer; wat erin zat is niet terug te halen. Wat buiten het archief stond, staat er nog`);
   const sealPath = join(runDir, "evidence-index.json");
   if (!existsSync(sealPath)) throw new Error("deze run is niet verzegeld; pak alleen een run in die klaar is");
   const sealed = JSON.parse(readFileSync(sealPath, "utf8")) as { files: Record<string, string> };
@@ -247,6 +250,8 @@ export async function packRun(run: string, now: Date = new Date()): Promise<Pack
       header.writeBigUInt64LE(BigInt(indexOffset), 8);
       header.writeBigUInt64LE(BigInt(index.length), 16);
       writeAll(fd, header, 0);
+      // The archive becomes the only copy of what is in it: put it on the disk before anything else happens.
+      fsyncSync(fd);
     } finally {
       closeSync(fd);
     }
@@ -364,15 +369,20 @@ export function openPack(run: string): PackReader | null {
  * way leaves the archive where it is: the run stays packed and a second try picks up the same
  * archive. The archive goes only after every file is written and checked.
  */
-export function unpackRun(run: string): { files: number; bytes: number } {
+export function unpackRun(run: string, freeRoom: (path: string) => number | null = freeBytes): { files: number; bytes: number } {
   const runDir = resolve(run);
   const reader = openPack(runDir);
-  if (reader === null) throw new Error("deze run is niet ingepakt; er is geen archief om uit te pakken");
-  // What the whole archive takes when unpacked, a little room on top for the files that are written
-  // before the archive goes. A disk that fills up halfway through is worse than a refusal: the
-  // unpacked files would be there while the archive, the only complete copy, is gone.
+  if (reader === null) {
+    if (existsSync(join(runDir, PACK_RECORD))) throw new Error(`${PACK_RECORD} zegt dat deze run ingepakt is, maar ${PACK_ARCHIVE} staat er niet meer; wat erin zat is niet terug te halen`);
+    throw new Error("deze run is niet ingepakt; er is geen archief om uit te pakken");
+  }
+  // What the archive takes when unpacked. The archive's own bytes are already spent, and every file
+  // is written as .tmp and renamed, so this much has to be free on top of what is there now. A disk
+  // that fills up halfway through is worse than a refusal: the unpacked files would be there while
+  // the archive, the only complete copy, is gone. A second try rewrites the files that are there
+  // already, so its peak can be a largest-file higher; that ends in a write error, never in loss.
   const needed = reader.names().reduce((sum, name) => sum + (reader.index.files[name]?.[3] ?? 0), 0);
-  const free = freeBytes(runDir);
+  const free = freeRoom(runDir);
   if (free !== null && free < needed) {
     reader.close();
     throw new Error(`niet genoeg schijfruimte om uit te pakken: ${sizeNl(needed)} nodig, ${sizeNl(free)} vrij. Het archief blijft staan; maak ruimte en probeer opnieuw met: loep audit uitpak --run ${runDir}`);
@@ -386,7 +396,14 @@ export function unpackRun(run: string): { files: number; bytes: number } {
       mkdirSync(dirname(path), { recursive: true });
       const temporary = `${path}.tmp`;
       try {
-        writeFileSync(temporary, data);
+        // Each file goes to the disk before the archive, the only other copy, is allowed to go.
+        const out = openSync(temporary, "w");
+        try {
+          writeAll(out, data);
+          fsyncSync(out);
+        } finally {
+          closeSync(out);
+        }
         renameSync(temporary, path);
       } catch (error) {
         // A half-written file takes room that the next try needs: remove it before letting the error out.

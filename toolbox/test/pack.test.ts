@@ -162,6 +162,35 @@ test("an archive that broke on the disk is refused, and the run stays packed", a
   }
 });
 
+test("unpacking refuses when the disk is too full, and a second try with room puts the run back", async () => {
+  const run = makeRun();
+  try {
+    await seal(run);
+    const record = await packRun(run);
+    assert.throws(() => unpackRun(run, () => 1024), /niet genoeg schijfruimte om uit te pakken: .* nodig, .* vrij/s);
+    assert.equal(isPacked(run), true, "het archief blijft staan als er geen ruimte is");
+    assert.ok(!existsSync(join(run, "observations", "a", "0001.png")), "er is niets geschreven");
+    assert.equal(unpackRun(run, () => Number.MAX_SAFE_INTEGER).files, record.files);
+    assert.equal(isPacked(run), false);
+    assert.ok(existsSync(join(run, "observations", "a", "0001.png")));
+  } finally {
+    rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("a record without its archive says what is gone instead of failing on a file that is not there", async () => {
+  const run = makeRun();
+  try {
+    await seal(run);
+    await packRun(run);
+    rmSync(join(run, PACK_ARCHIVE));
+    assert.throws(() => unpackRun(run), /gepakt\.json zegt dat deze run ingepakt is, maar gepakt\.loep staat er niet meer/);
+    await assert.rejects(packRun(run), /gepakt\.json zegt dat deze run ingepakt is, maar gepakt\.loep staat er niet meer/);
+  } finally {
+    rmSync(run, { recursive: true, force: true });
+  }
+});
+
 test("a temporary archive of a pack that died is removed, and the one of a running pack is left alone", async () => {
   const run = makeRun();
   try {
