@@ -132,7 +132,7 @@ test("elke site heeft zijn eigen slot, en een bezet slot geldt niet voor een and
   try {
     mkdirSync(join(process.env["LOEP_HOME"]!, ".loep"), { recursive: true });
     assert.equal(basename(lockPath("een.nl")), "run-een.nl.lock");
-    assert.equal(basename(dirname(lockPath("een.nl"))), "locks", "de sloten staan in een eigen map (#760)");
+    assert.equal(basename(dirname(lockPath("een.nl"))), "locks", "de sloten staan in een eigen map (#759)");
     assert.notEqual(lockPath("een.nl"), lockPath("twee.nl"));
     assert.equal(acquireLock(lockPath("een.nl"), "een.nl").ok, true);
     assert.equal(acquireLock(lockPath("twee.nl"), "twee.nl").ok, true, "een tweede site pakt zijn eigen slot");
@@ -149,7 +149,7 @@ test("elke site heeft zijn eigen slot, en een bezet slot geldt niet voor een and
   }
 });
 
-test("een slot van de vorige versie in de hoofdmap telt nog mee (#760)", () => {
+test("een slot van de vorige versie in de hoofdmap telt nog mee (#759)", () => {
   const before = process.env["LOEP_HOME"];
   process.env["LOEP_HOME"] = mkdtempSync(join(tmpdir(), "backlog-slots-"));
   try {
@@ -179,7 +179,7 @@ for (let i = 0; i < 80; i += 1) updateSite(${JSON.stringify(path)}, ${JSON.strin
   assert.equal(state.sites["twee.nl"]?.step, "stap 79", "de andere schrijver hield zijn laatste stap");
 });
 
-test("een verouderd slot wordt overgenomen, en de oude houder gooit het nieuwe niet weg (#760)", () => {
+test("een verouderd slot wordt overgenomen, en de oude houder gooit het nieuwe niet weg (#759)", () => {
   const path = stateFile();
   const lock = `${path}.lock`;
   // Een houder die stilviel: zijn slot is ouder dan de stale-grens, dus de volgende schrijver neemt het over.

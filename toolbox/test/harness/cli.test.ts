@@ -233,7 +233,7 @@ test("een site met een eigen slot houdt een andere site niet tegen (#759)", () =
   assert.notEqual(readState(state).sites["voorbeeld.nl"]?.phase, "klaar", "de bezette site is niet gestart");
 });
 
-test("een site die een loep van de vorige versie houdt, start niet nog eens (#760)", () => {
+test("een site die een loep van de vorige versie houdt, start niet nog eens (#759)", () => {
   const { home: dir } = home();
   mkdirSync(join(dir, ".loep"), { recursive: true });
   // De vorige versie zette het slot in de hoofdmap; die run houdt deze site nog.
@@ -245,7 +245,7 @@ test("een site die een loep van de vorige versie houdt, start niet nog eens (#76
   assert.notEqual(readState(join(dir, ".loep", "state.json")).sites["voorbeeld.nl"]?.phase, "klaar");
 });
 
-test("een bezet slot geeft de volgende site uit de rij een kans (#760)", () => {
+test("een bezet slot geeft de volgende site uit de rij een kans (#759)", () => {
   const { home: dir, call } = home();
   // De eerste site van de rij is bezet door een ander loep. De machine houdt er twee naast elkaar, dus
   // er is één slot vrij; dat slot hoort naar de volgende site te gaan in plaats van verloren te gaan.
@@ -280,7 +280,7 @@ test("een breedteschema van één site houdt de run op één site, ook met LOEP_
   const run = spawnSync("node", [cli, "run", "--sites", "2"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(run.status, 0, String(run.stderr));
   assert.match(String(run.stdout), /Breedte: 1 site \(het breedteschema, van 00:00 tot 00:00\)\./);
-  assert.match(String(run.stdout), /Er start 1 site, niet 2: de machine houdt het bij 1 naast elkaar\./, "loep zegt dat er minder starten dan gevraagd (#760)");
+  assert.match(String(run.stdout), /Er start 1 site, niet 2: de machine houdt het bij 1 naast elkaar\./, "loep zegt dat er minder starten dan gevraagd (#759)");
   const state = readState(join(dir, ".loep", "state.json"));
   assert.equal(state.sites["voorbeeld.nl"]?.phase, "klaar", "de eerste site liep");
   assert.equal(state.sites["tweede.nl"], undefined, "de tweede is niet begonnen, want het schema staat er één toe");
@@ -298,7 +298,7 @@ test("een kapot breedteschema wordt gemeld en loep rekent met de standaard (#757
   assert.equal(readState(join(dir, ".loep", "state.json")).sites["voorbeeld.nl"]?.phase, "klaar", "de run ging door met de standaard");
 });
 
-test("een ongeldige LOEP_MAX_SITES maakt de grens niet losser (#760)", () => {
+test("een ongeldige LOEP_MAX_SITES maakt de grens niet losser (#759)", () => {
   for (const value of ["drie", "0"]) {
     const { home: dir, call } = home();
     call("add", "https://www.tweede.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
@@ -312,7 +312,7 @@ test("een ongeldige LOEP_MAX_SITES maakt de grens niet losser (#760)", () => {
   }
 });
 
-test("resume start geen site als de machine vol is (#760)", () => {
+test("resume start geen site als de machine vol is (#759)", () => {
   const { home: dir } = home();
   const state = join(dir, ".loep", "state.json");
   updateSite(state, "voorbeeld.nl", { phase: "vraagt", run: dir });
@@ -328,7 +328,7 @@ test("resume start geen site als de machine vol is (#760)", () => {
   assert.equal(readState(state).sites["voorbeeld.nl"]?.phase, "vraagt", "er is niets gestart");
 });
 
-test("de hulptekst van de meting zegt dat de sites één voor één gaan (#760)", () => {
+test("de hulptekst van de meting zegt dat de sites één voor één gaan (#759)", () => {
   const { call } = home();
   const help = call("meting", "--help");
   assert.equal(help.status, 0, String(help.stderr));
