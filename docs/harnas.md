@@ -8,7 +8,7 @@ loep schrijft nooit in de map van een run. Het zegel van loep dekt elk bestand d
 
 ## Installeren
 
-Het harnas zit in de toolbox; er is niets extra's te installeren. Begin met `loep doctor`. Dat controleert wat een run nodig heeft: node, de toolbox, de werkstroom, de pluginversie, welke agent de regie wordt en waarom, de VLAM-routes, de vrije schijfruimte en de backlog. Onder 15 GB vrij begint loep geen run: `run` weigert dan met de vrije ruimte erbij, en `LOEP_MIN_FREE_GB` verzet die grens voor een machine waar je zelf oplet. Met `--routes` proeft `doctor` de VLAM-routes vooraf.
+Het harnas zit in de toolbox; er is niets extra's te installeren. Het commando `loep` zelf maak je met `npm link` in `toolbox/`, één keer na het ophalen van de repository. Draai je loep liever zonder link, dan werkt `node toolbox/src/cli.ts` in plaats van `loep` overal in deze uitleg. Begin met `loep doctor`. Dat controleert wat een run nodig heeft: node, de toolbox, de werkstroom, de pluginversie, welke agent de regie wordt en waarom, de VLAM-routes, de vrije schijfruimte en de backlog. Onder 15 GB vrij begint loep geen run: `run` weigert dan met de vrije ruimte erbij, en `LOEP_MIN_FREE_GB` verzet die grens voor een machine waar je zelf oplet. Met `--routes` proeft `doctor` de VLAM-routes vooraf.
 
 ## Welke agent
 
@@ -80,7 +80,9 @@ loep pakt een slot, start de regie op de gekozen agent en leest de stream voor d
 
 Een regie die een subagent start en haar beurt teruggeeft, wacht daarop; zonder ingrijpen stopt `claude -p` zo'n subagent na tien minuten en blijft er een half onderzoek achter. loep zet die grens op zes uur en start, als een beurt toch zonder vraag en zonder zegel eindigt, zelf de volgende beurt, tot twintig keer, alleen zolang de run groeit en alleen zolang er 15 GB vrij is. Hervat je zelf, dan begint die telling opnieuw. Een run telt pas als klaar wanneer `audit verify` zegt dat het zegel klopt met wat er staat: een zegel van voor een antwoord telt niet.
 
-Stop je loep met Ctrl-C, dan stopt de regie, staat de site op gepauzeerd en begint loep niet aan een volgende beurt of een volgende site. `loep resume <site>` gaat verder in dezelfde run. `loep pause` op een site die nog loopt, zegt hoe je hem zo stopt. Werd loep zelf gestopt zonder dat het iets kon schrijven, bijvoorbeeld met `kill -9`, dan loopt de regie door terwijl loep weg is. `loep status` zegt dat dan, met het proces erbij, en `loep status <site>` zet de site op `loopt zonder loep`. `loep pause` weigert zolang die regie leeft, en `loep run` slaat de site over met een regel erover; de rest van de backlog loopt door, want elke site heeft zijn eigen run. Twee regies in dezelfde run schrijven hetzelfde bewijs. Stop hem met `kill <pid>`, en ga daarna verder waar de run staat, met `loep audit pending`.
+Stop je loep met Ctrl-C, dan stopt de regie, staat de site op gepauzeerd en begint loep niet aan een volgende beurt of een volgende site. `loep resume <site>` gaat verder in dezelfde run. Vanuit een ander venster doet `loep stop <site>` hetzelfde: het zoekt het proces van de regie op in de stand en stuurt er een stopsignaal naartoe.
+
+Werd loep zelf gestopt zonder dat het iets kon schrijven, bijvoorbeeld met `kill -9`, dan loopt de regie door terwijl loep weg is. `loep status` zegt dat dan, met het proces erbij, en `loep status <site>` zet de site op `loopt zonder loep`. `loep pause` weigert zolang die regie leeft, en `loep run` slaat de site over met een regel erover; de rest van de backlog loopt door, want elke site heeft zijn eigen run. Twee regies in dezelfde run schrijven hetzelfde bewijs. `loep stop <site>` stopt ook een regie die loep niet meer ziet, en daarna ga je verder waar de run staat, met `loep audit pending`.
 
 Een run hoort bij één checkout. Hervat je hem in een andere versie, dan zegt loep welke twee dat zijn en stopt hij, in plaats van bewijs van twee versies te mengen. Wat er dan overblijft is een nieuwe run naast de oude: `--new` laat de bestaande map staan en begint in `<datum>-2`, ook voor een site die klaar is of op een mens wacht. Ook `loep dev meting` kent die vlag. Een tag die later op dezelfde commit komt, maakt geen andere versie; wijzigingen die niet zijn gecommit wel, want loep legt er een hash van vast.
 
@@ -88,7 +90,8 @@ Een run hoort bij één checkout. Hervat je hem in een andere versie, dan zegt l
 loep status              # de backlog met de stand van elke site
 loep status <site>       # de run, de laatste stap, de vraag
 loep log <site> [-f]     # wat de regie deed
-loep pause <site>
+loep pause <site>        # geen nieuwe beurt tot resume
+loep stop <site>         # de regie die nu loopt, stoppen als met Ctrl-C
 ```
 
 ## Als loep om een mens stopt

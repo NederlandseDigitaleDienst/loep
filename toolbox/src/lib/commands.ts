@@ -57,7 +57,7 @@ export const AUDIT_COMMANDS = [
 export const DEV_COMMANDS = ["procedures", "compare", "calibrate", "diff", "variant", "compare-variants", "usage", "meting"] as const;
 
 /** The verbs of the harness: loep over a list of sites, a regie per site. They take their own options. */
-export const HARNESS_COMMANDS = ["add", "run", "status", "pause", "resume", "log", "doctor"] as const;
+export const HARNESS_COMMANDS = ["add", "run", "status", "pause", "resume", "stop", "log", "doctor"] as const;
 
 /** The commands that keep their own name, because they are one thing and not a step of a chain. */
 export const STANDALONE_COMMANDS = ["quick", "statement", "contribute", "session"] as const;

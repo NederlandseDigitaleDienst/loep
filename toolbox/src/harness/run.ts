@@ -175,5 +175,7 @@ export function readTranscript(transcript: string): string[] {
   return readFileSync(transcript, "utf8")
     .split("\n")
     .filter((line) => line.trim() !== "")
-    .map((line) => (line.startsWith("# ") ? line.slice(2) : transcriptText(backendOfLine(line), line)));
+    .map((line) => (line.startsWith("# ") ? line.slice(2) : transcriptText(backendOfLine(line), line)))
+    // A line that says nothing is no line: the step_finish of opencode (#748).
+    .filter((line) => line !== "");
 }

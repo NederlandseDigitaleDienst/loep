@@ -158,6 +158,9 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
         onStep: (found) => {
           if (found === step) return;
           step = found;
+          // Written as it changes, so `loep status <site>` in another window says what the regie is doing now
+          // and not what it was doing when it last stopped (#748). One write per step, not per line of the stream.
+          updateSite(statePath(), site.slug, { step: found });
           options.onStep?.(found);
         },
         onStart: (pid) => {

@@ -62,6 +62,63 @@ test("pause zet een site die nog loopt niet op stil, maar zegt hoe je de regie s
   assert.equal(readState(join(dir, ".loep", "state.json")).sites["voorbeeld.nl"]?.phase, "loopt");
 });
 
+/**
+ * Een proces dat blijft lopen en dat geen kind van deze test is: een kind dat stopt blijft als zombie
+ * in de proceslijst staan zolang de test wacht, en dan lijkt het voor loep nog te leven.
+ */
+function slowProcess(dir: string): number {
+  const pidFile = join(dir, "slow.pid");
+  // Zonder de omleiding houdt de achtergrondslaap de pijp van `sh` open en wacht deze aanroep dertig seconden.
+  spawnSync("sh", ["-c", `sleep 30 >/dev/null 2>&1 & echo $! > ${pidFile}`]);
+  return Number(readFileSync(pidFile, "utf8").trim());
+}
+
+test("stop stuurt een stopsignaal naar de loep die de site draait (#748)", () => {
+  const { home: dir, call } = home();
+  const state = join(dir, ".loep", "state.json");
+  const pid = slowProcess(dir);
+  try {
+    updateSite(state, "voorbeeld.nl", { phase: "loopt", pid });
+    const stopped = call("stop", "voorbeeld.nl");
+    assert.equal(stopped.status, 0, String(stopped.stderr));
+    assert.match(String(stopped.stdout), /kreeg het stopsignaal in proces \d+.*stand gepauzeerd/);
+    assert.equal(readState(state).sites["voorbeeld.nl"]?.phase, "gepauzeerd", "de run blijft staan en is te hervatten");
+  } finally {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Al gestopt door loep.
+    }
+  }
+});
+
+test("stop bereikt ook een regie die loep niet meer ziet (#748)", () => {
+  const { home: dir, call } = home();
+  const state = join(dir, ".loep", "state.json");
+  const pid = slowProcess(dir);
+  try {
+    // Zo blijft de stand achter na een kill -9 op loep: het loepproces is weg, de regie leeft nog.
+    updateSite(state, "voorbeeld.nl", { phase: "loopt", pid: 999_999, regiePid: pid, regieSince: new Date().toISOString() });
+    const stopped = call("stop", "voorbeeld.nl");
+    assert.equal(stopped.status, 0, String(stopped.stderr));
+    assert.match(String(stopped.stdout), /de regie stopte in proces \d+/);
+    assert.equal(readState(state).sites["voorbeeld.nl"]?.phase, "gepauzeerd");
+  } finally {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Al gestopt door loep.
+    }
+  }
+});
+
+test("stop op een site die niet loopt zegt wat er niet is (#748)", () => {
+  const { call } = home();
+  const stopped = call("stop", "voorbeeld.nl");
+  assert.notEqual(stopped.status, 0);
+  assert.match(String(stopped.stderr), /voorbeeld\.nl loopt niet/);
+});
+
 test("een site met een levende regie houdt de rest van de backlog niet tegen", () => {
   const { home: dir, call } = home();
   call("add", "https://www.tweede.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");

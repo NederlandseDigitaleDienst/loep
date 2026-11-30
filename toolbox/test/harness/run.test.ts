@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { Site } from "../../src/harness/backlog.ts";
 import { toolboxCli } from "../../src/harness/paths.ts";
 import { stepOf } from "../../src/harness/backend.ts";
-import { isSealed, readQuestion } from "../../src/harness/run.ts";
+import { isSealed, readQuestion, readTranscript } from "../../src/harness/run.ts";
 import { handOutMissing, runSite, spaceProblemNl } from "../../src/harness/runner.ts";
 import { readState, siteState, updateSite } from "../../src/harness/state.ts";
 
@@ -308,6 +308,38 @@ echo '{"type":"result","result":"niets"}'`);
   const state = await running;
   assert.equal(state.regiePid, null, "na de beurt is de regie weg en de pid ook");
   assert.equal(readState(path).sites["voorbeeld.nl"]?.regiePid, null);
+});
+
+test("de stand zegt welke stap de regie doet, terwijl ze nog loopt (#748)", async () => {
+  // Een run duurt uren en de stand werd alleen bij de start en het eind geschreven: `loep status` in een
+  // tweede venster zei wat de regie deed toen ze voor het laatst stopte, niet wat ze nu doet.
+  const home = fakeHome(`echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"node /x/toolbox/src/cli.ts audit check-gate --run /r"}}]}}'
+exec sleep 30`);
+  const path = join(home, ".loep", "state.json");
+  const running = runSite({ site: site() });
+  let step: string | null = null;
+  let phase: string | null = null;
+  for (let wait = 0; wait < 100 && step !== "check-gate"; wait += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const now = siteState(readState(path), "voorbeeld.nl");
+    step = now.step;
+    phase = now.phase;
+  }
+  assert.equal(step, "check-gate");
+  assert.equal(phase, "loopt", "de stap staat er terwijl de regie nog bezig is");
+  process.emit("SIGINT");
+  await running;
+});
+
+test("een regel van de stream die niets zegt, staat niet in het log (#748)", () => {
+  const home = fakeHome(":");
+  const transcript = join(home, "transcript.ndjson");
+  writeFileSync(transcript, [
+    JSON.stringify({ type: "step_start", part: { id: "een" } }),
+    JSON.stringify({ type: "text", part: { text: "Ik kijk naar de site." } }),
+    JSON.stringify({ type: "step_finish", part: { reason: "tool-calls" } }),
+  ].join("\n") + "\n");
+  assert.deepEqual(readTranscript(transcript), ["gestart", "Ik kijk naar de site."]);
 });
 
 test("een loep die weg is maar wiens regie nog loopt, begint geen tweede regie", async () => {

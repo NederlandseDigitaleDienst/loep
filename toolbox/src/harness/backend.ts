@@ -247,6 +247,8 @@ export function transcriptText(backend: Backend, line: string): string {
     return line.slice(0, 200);
   }
   if (event.type === "step_start") return "gestart";
+  // opencode closes every step with a step_finish of its own; the JSON says nothing a person reads (#748).
+  if (event.type === "step_finish") return "";
   if (event.type === "text" && typeof event.part?.text === "string") return event.part.text.slice(0, 300);
   if (event.type === "tool_use") return `[${typeof event.part?.tool === "string" ? event.part.tool : "tool"}]`;
   return line.slice(0, 200);

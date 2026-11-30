@@ -89,6 +89,8 @@ test("de stream van opencode leest dezelfde stappen als die van claude", () => {
   const text = JSON.stringify({ type: "text", part: { text: "De run is klaar." } });
   assert.equal(transcriptText("opencode", text), "De run is klaar.");
   assert.equal(transcriptText("opencode", JSON.stringify({ type: "tool_use", part: { tool: "bash", state: { input: {} } } })), "[bash]");
+  // opencode sluit elke stap zelf af met een step_finish; die regel zegt een mens niets (#748).
+  assert.equal(transcriptText("opencode", JSON.stringify({ type: "step_finish", part: { reason: "tool-calls" } })), "");
 });
 
 test("het antwoord van een agent komt uit de laatste tekst, niet uit het hele spoor", () => {
