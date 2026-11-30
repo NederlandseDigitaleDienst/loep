@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -153,10 +153,12 @@ test("a signature names the report it is about: a report changed or gone after t
   await seal(dir);
 
   // The report stands outside the seal, so the seal still holds; what is checked is what render made.
-  writeFileSync(join(dir, "report", "rapport.md"), "# een nagemaakt rapport\n");
-  await assert.rejects(sign({ run: dir, ...SIGNER }), /het conceptrapport is niet meer wat render maakte \(gewijzigd: report\/rapport\.md\)/);
-  rmSync(join(dir, "report", "rapport.md"));
-  await assert.rejects(sign({ run: dir, ...SIGNER }), /het conceptrapport is niet meer wat render maakte \(ontbreekt: report\/rapport\.md\)/);
+  // The PDF when Typst made one, otherwise the markdown: that is the report the person read.
+  const report = existsSync(join(dir, "report", "rapport.pdf")) ? "report/rapport.pdf" : "report/rapport.md";
+  writeFileSync(join(dir, report), "# een nagemaakt rapport\n");
+  await assert.rejects(sign({ run: dir, ...SIGNER }), (error: Error) => error.message.includes(`gewijzigd: ${report}`));
+  rmSync(join(dir, report));
+  await assert.rejects(sign({ run: dir, ...SIGNER }), (error: Error) => error.message.includes(`ontbreekt: ${report}`));
   rmSync(join(dir, "report"), { recursive: true });
   await assert.rejects(sign({ run: dir, ...SIGNER }), /er is geen rapport om voor te tekenen/);
 
