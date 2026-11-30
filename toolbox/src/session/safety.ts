@@ -821,6 +821,28 @@ export async function guardRedirectsByRoute(context: BrowserContext, scope: Scop
   });
 }
 
+/** Pages that already watch their redirects through Chromium's protocol session. A second watch would pause every answer twice. */
+const watchedPages = new WeakSet<Page>();
+/** Contexts that already watch their redirects through the route, so a second page on one does not register the watch twice. */
+const watchedByRoute = new WeakSet<BrowserContext>();
+
+/**
+ * Watch the redirects of a page the way a session does, in the browser the run has. A command of
+ * the sweep opens a page with the handler of `newContext`, which a step of a redirect does not pass;
+ * a click in a recipe that sends the page on to a part the run leaves out would open it anyway.
+ */
+export async function watchRedirectsOn(page: Page, scope: Scope, guard: Guard): Promise<void> {
+  const context = page.context();
+  if (context.browser()?.browserType().name() === "chromium") {
+    if (watchedPages.has(page)) return;
+    watchedPages.add(page);
+    return guardRedirects(page, scope, guard);
+  }
+  if (watchedByRoute.has(context)) return;
+  watchedByRoute.add(context);
+  await guardRedirectsByRoute(context, scope, guard);
+}
+
 /** What a person who receives a message from a run reads first: that it is a test by loep and needs no answer. */
 const RECOGNIZABLE = "Testbericht van loep (toegankelijkheidsonderzoek), niet beantwoorden";
 

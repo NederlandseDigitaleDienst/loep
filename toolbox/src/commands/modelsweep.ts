@@ -25,6 +25,7 @@ import { writeOriginsOf, writesForRun } from "../lib/writes.ts";
 import { spokenByItself, type SpokenByItself } from "../instruments/methods/speech.ts";
 import type { LastStepSpeech, Recipe } from "../session/daemon.ts";
 import { adoptPage, frameAt, holds, installReplay, loadRecipes, onceMoreAfterTimeout, overlays, replayEnv, replayFromClean, replaySteps, type Overlay } from "../session/recipe.ts";
+import { watchRedirectsOn } from "../session/safety.ts";
 import { openSurface, type Env, type Surface } from "../session/surface.ts";
 
 /** One time a blocker was still on a page of the sweep and had to be closed there. */
@@ -560,7 +561,12 @@ export class ModelSweep {
     for (const blocker of this.model.blockers) {
       if ((await holds(page, blocker.postcondition)).holds) continue;
       this.guard.active = true;
-      surface ??= adoptPage(context, page, scheme);
+      // A click of the recipe can send the page on to a part the run leaves out; that step passes no route, so it is watched
+      // as a session watches it. Installed before the first step, and once for the page (#739).
+      if (!surface) {
+        surface = adoptPage(context, page, scheme);
+        await watchRedirectsOn(page, this.env.scope, surface.guard);
+      }
       // A recipe that went on to another page did so after the blocker was closed; only the steps before that belong here.
       const steps = this.recipes[blocker.recipe]!.steps;
       const own = steps.slice(0, steps.findIndex((step) => step.command === "goto") === -1 ? steps.length : steps.findIndex((step) => step.command === "goto"));

@@ -8,7 +8,8 @@ import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { launchBrowser, newContext } from "../src/browser/session.ts";
 import { inventory, type Inventory } from "../src/commands/inventory.ts";
 import { excludedBy, excludedPathNl, excludedPathsOfRun, parseExcludedPath } from "../src/lib/origins.ts";
-import { excludedPageNl, guardContext, guardRedirects, scopeForRun, setRunScope, type Guard } from "../src/session/safety.ts";
+import { adoptPage } from "../src/session/recipe.ts";
+import { excludedPageNl, guardContext, guardRedirects, scopeForRun, setRunScope, watchRedirectsOn, type Guard } from "../src/session/safety.ts";
 
 const site = "https://platform.example";
 
@@ -190,6 +191,23 @@ test("a redirect into an excluded path or a frame below one stays out of the inv
       assert.deepEqual(seen.filter(below), [], "the session does not follow the redirect");
       assert.ok(guard.blocked.some((entry) => entry.redirect && /buiten de afbakening/.test(entry.reasonNl ?? "")), JSON.stringify(guard.blocked));
       await session.close();
+
+      // A command of the sweep clicks on a page it loaded itself, to close a blocker: a redirect into an excluded path is not followed there either (#739).
+      setRunScope(run);
+      const sweeping = await newContext(browser, { writes: null });
+      try {
+        const swept = await sweeping.newPage();
+        await swept.goto(`${own}/`);
+        const surface = adoptPage(sweeping, swept);
+        await watchRedirectsOn(swept, scope, surface.guard);
+        seen.length = 0;
+        await Promise.all([swept.waitForNavigation({ timeout: 3000 }).catch(() => null), swept.getByText("Omweg").click().catch(() => null)]);
+        assert.deepEqual(seen.filter(below), [], "the sweep does not follow the redirect a click leads to");
+        assert.ok(surface.guard.blocked.some((entry) => entry.redirect && /buiten de afbakening/.test(entry.reasonNl ?? "")), JSON.stringify(surface.guard.blocked));
+      } finally {
+        setRunScope(null);
+        await sweeping.close().catch(() => undefined);
+      }
     } finally {
       await browser.close();
     }
