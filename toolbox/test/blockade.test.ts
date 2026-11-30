@@ -278,7 +278,7 @@ test("a firewall that refuses two addresses of an origin that served pages is a 
   assert.equal(entry.status, 403);
   assert.equal(entry.until, new Date(clock + FAILURE_PAUSE_SECONDS * 1000).toISOString());
   assert.equal(isLasting(entry), false, "a refusal pauses and is not given up");
-  assert.match(new OriginBlocked("https://www.example.nl/c", entry).message, /is niet opgevraagd: 2 navigaties naar https:\/\/www\.example\.nl op rij werden geweigerd met 403 .*De site weigert deze run: het sessieproces vraagt de site niets tot /);
+  assert.match(new OriginBlocked("https://www.example.nl/c", entry).message, /is niet opgevraagd: 2 navigaties naar https:\/\/www\.example\.nl op rij werden geweigerd met 403 .*De site weigert deze run: loep vraagt de site niets tot /);
   assert.match(refusedRunNl(entry), /^de site weigert deze run: https:\/\/www\.example\.nl antwoordde op \d{4}-\d\d-\d\d om \d\d:\d\d op 2 navigaties op rij met 403/);
   // A 403 of a non-page, such as a protected file, is no refusal page either.
   blockade.loaded("https://bestanden.example.nl/");
