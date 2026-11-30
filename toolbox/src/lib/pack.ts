@@ -266,6 +266,8 @@ export async function packRun(run: string, now: Date = new Date()): Promise<Pack
     } finally {
       reader.close();
     }
+    // The archive is on the disk under its own name before the files that are in it go.
+    fsyncDir(runDir);
   } catch (error) {
     // A disk that fills up halfway leaves a half archive: it is no run, and its room is needed for a second try.
     rmSync(temporary, { force: true });
@@ -308,6 +310,20 @@ function freeBytes(path: string): number | null {
     return Number(stats.bavail) * Number(stats.bsize);
   } catch {
     return null;
+  }
+}
+
+/** Put the names in a folder on the disk, so a power loss cannot keep an unlink while losing what was written beside it. */
+function fsyncDir(path: string): void {
+  try {
+    const fd = openSync(path, "r");
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    // A file system that will not sync a folder still gets the files themselves synced.
   }
 }
 
@@ -416,7 +432,11 @@ export function unpackRun(run: string, freeRoom: (path: string) => number | null
   } finally {
     reader.close();
   }
-  rmSync(join(runDir, PACK_ARCHIVE), { force: true });
+  fsyncDir(runDir);
+  // The record goes before the archive: a crash between the two then leaves a run that is complete
+  // and an archive that no reader looks at, instead of a record that claims what is already back.
   rmSync(join(runDir, PACK_RECORD), { force: true });
+  rmSync(join(runDir, PACK_ARCHIVE), { force: true });
+  fsyncDir(runDir);
   return { files, bytes };
 }
