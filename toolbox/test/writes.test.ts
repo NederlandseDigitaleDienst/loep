@@ -12,7 +12,7 @@ import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser
 import { FormClaims } from "../src/commands/states.ts";
 import { probeForms } from "../src/instruments/forms.ts";
 import { formErrors } from "../src/lib/extractors.ts";
-import { REGULAR_PATH, type RunData } from "../src/lib/rundata.ts";
+import { REGULAR_PATH, type FormErrorState, type RunData } from "../src/lib/rundata.ts";
 import { budgetOutPointNl, claimInTurn, claimLinkInTurn, confirmDeclaration, sendDeadlineOf, setSendDeadline, raiseWrites, writesLow, criterionSender, decideWrites, isOurMessage, isWriteOrigin, isProtocolFrame, reservedWrites, senderOf, SocketFrames, DEFAULT_MAX_WRITES, DEFAULT_WRITE_SPACING_SECONDS, recordWrites, WRITES_BLOCKED_NL, writeAccess, writeBudget, writeBudgetNl, writeOriginsOf, writesAllowedNl, writesForRun, type PassedWrite, type WritePermission } from "../src/lib/writes.ts";
 import { answerRefusalNl, DECLARED_ORIGIN, httpSendOf, RECORD_QUIET_MS, readHttpRecordings, readRecordings, readReplays, recordingKey, replayNl, replaysNl, socketRecordings, type HttpRecording } from "../src/lib/recordings.ts";
 import { notSentPointProblems } from "../src/lib/verdict.ts";
@@ -234,6 +234,32 @@ test("a form on three pages that run at the same time is sent once per attempt, 
   next.settle([form]);
   assert.equal(other.probe().claim(form), false);
   await Promise.all(pages.map((page) => page.context().close()));
+});
+
+test("a form probe reports each form it finishes, so a step that runs out of time keeps what it did (#723)", async () => {
+  reset();
+  const claims = new FormClaims();
+  const probe = claims.probe();
+  const done: FormErrorState[] = [];
+  const page = await pageWith(true, "/callback.html");
+  let taken = 0;
+  const forms = await probeForms(page, {
+    label: "P1",
+    url: `${site.origin}/callback.html`,
+    outDir: run,
+    openedVia: null,
+    socketMessagesBlocked: () => 0,
+    writes: true,
+    // The claim takes the first form and leaves the other two for another page, as one elsewhere in the run does.
+    claim: (form) => probe.claim(form) && taken++ === 0,
+    onDone: (form) => done.push(form),
+  });
+  assert.equal(forms.length, 1);
+  assert.deepEqual(done.map((form) => form.form), forms.map((form) => form.form), "every form the probe finished is reported while it runs");
+  // Settling with what was reported keeps that form taken, also when the step was cut off before its end.
+  probe.settle(done);
+  assert.equal(claims.probe().claim(forms[0]!), false, "the form that was finished is not tried again");
+  await page.context().close();
 });
 
 test("without the setting a refused submission leaves the page, so invalid input is tried too", async () => {

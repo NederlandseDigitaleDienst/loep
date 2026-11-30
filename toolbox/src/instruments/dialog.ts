@@ -25,6 +25,8 @@ export interface TriggerProbeOptions {
   seenSettings: Set<string>;
   /** Passed on to the form probe: a form already tried elsewhere is not tried again. */
   claimForm?: (form: FormErrorState) => boolean;
+  /** Passed on to the form probe: each form as soon as it is done, so that a step that runs out of time keeps what was finished. */
+  onFormDone?: (form: FormErrorState) => void;
 }
 
 /**
@@ -131,7 +133,7 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   dialog.focusStaysInside = !left;
 
   // A form in the dialog is tried after focus was measured: submitting it can replace the page (a search form does).
-  forms.push(...(await probeForms(browserPage, { label: pageLabel, url, outDir, openedVia: label, socketMessagesBlocked: options.socketMessagesBlocked, claim: options.claimForm })));
+  forms.push(...(await probeForms(browserPage, { label: pageLabel, url, outDir, openedVia: label, socketMessagesBlocked: options.socketMessagesBlocked, claim: options.claimForm, ...(options.onFormDone !== undefined ? { onDone: options.onFormDone } : {}) })));
   // The submission replaced the page or closed the dialog: there is nothing left to change or to close with Escape.
   const still = await call<unknown[]>(browserPage, "visibleDialogs").catch(() => []);
   if (still.length < dialogsAfter.length) return { dialog, forms, settings };

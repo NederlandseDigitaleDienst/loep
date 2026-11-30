@@ -266,12 +266,12 @@ async function inWindow<T>(data: PageData, probeNl: string, fallback: T, work: (
   }
 }
 
-async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigger: Described, runDir: string, viewport: string, claimForm: (form: FormErrorState) => boolean, stop?: StepStop): ReturnType<typeof probeTrigger> {
+async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigger: Described, runDir: string, viewport: string, claimForm: (form: FormErrorState) => boolean, stop?: StepStop, onFormDone?: (form: FormErrorState) => void): ReturnType<typeof probeTrigger> {
   const page = await freshPage(context, data);
   // A button can submit a form: when the step runs out of time, this window closes (#723).
   stop?.watch(page);
   try {
-    return await probeTrigger(page, trigger, { label: data.label, url: data.item.url, outDir: runDir, viewport, socketMessagesBlocked, seenSettings, claimForm });
+    return await probeTrigger(page, trigger, { label: data.label, url: data.item.url, outDir: runDir, viewport, socketMessagesBlocked, seenSettings, claimForm, ...(onFormDone !== undefined ? { onFormDone } : {}) });
   } finally {
     await page.close();
   }
@@ -917,8 +917,9 @@ export class FormClaims {
   private readonly claimed = new Set<string>();
 
   /**
-   * A claimer for one probe on one page. What that probe claimed but did not deliver, because it
-   * ran out of time or failed, is given back when it is settled: another page may then try it.
+   * A claimer for one probe on one page. What that probe claimed but did not finish, because it
+   * ran out of time or failed, is given back when it is settled: another page may then try it. A
+   * form the probe did finish stays taken, also when the step was cut off afterwards (#723).
    * A settled probe claims nothing more.
    */
   probe(): { claim: (form: FormErrorState) => boolean; settle: (delivered: FormErrorState[]) => void } {
@@ -1057,11 +1058,13 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
           const inPage = formClaims.probe();
           const formsStop = new StepStop();
           const settingsStop = new StepStop();
+          // A form the probe finished before the step ran out stays taken: only what it did not finish goes back (#723).
+          const inPageDone: FormErrorState[] = [];
           const { triggers, inPageForms } = await withinTime(data.label, "formulieren", { triggers: [] as Described[], inPageForms: [] as FormErrorState[] }, async () => {
             const page = await freshPage(context, data);
             formsStop.watch(page);
             const found = await call<Described[]>(page, "triggers");
-            const forms = await probeForms(page, { label: data.label, url: data.item.url, outDir: runDir, openedVia: null, socketMessagesBlocked, restore: restore(context, data), claim: inPage.claim });
+            const forms = await probeForms(page, { label: data.label, url: data.item.url, outDir: runDir, openedVia: null, socketMessagesBlocked, restore: restore(context, data), claim: inPage.claim, onDone: (form) => inPageDone.push(form) });
             await page.close();
             return { triggers: found, inPageForms: forms };
           }, STEP_TIMEOUT_MS, formsStop);
@@ -1074,7 +1077,7 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
               return changed;
             }, STEP_TIMEOUT_MS, settingsStop)),
           );
-          inPage.settle(inPageForms);
+          inPage.settle(inPageDone);
           formErrors.push(...inPageForms);
           for (const trigger of triggers) {
             const key = `${trigger.tag}|${trigger.text.slice(0, 40)}|${trigger.ariaLabel}|${trigger.region}`;
@@ -1083,8 +1086,10 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
             if (logsOut(data.label, trigger)) continue;
             const inDialog = formClaims.probe();
             const stop = new StepStop();
-            const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}"`, null, () => triggerOnFreshPage(context, data, trigger, runDir, DESKTOP, inDialog.claim, stop), STEP_TIMEOUT_MS, stop);
-            inDialog.settle(probed?.forms ?? []);
+            // What the probe finished before the step ran out stays taken; only the rest goes back (#723).
+            const done: FormErrorState[] = [];
+            const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}"`, null, () => triggerOnFreshPage(context, data, trigger, runDir, DESKTOP, inDialog.claim, stop, (form) => done.push(form)), STEP_TIMEOUT_MS, stop);
+            inDialog.settle(done);
             if (!probed) continue;
             dialogs.push(probed.dialog);
             allSettings.push(...probed.settings);
@@ -1114,8 +1119,9 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
             // A form in a dialog that only opens here is not kept, but one the wide screen already tried is not sent again either.
             const inDialog = formClaims.probe();
             const stop = new StepStop();
-            const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}" (smal)`, null, () => triggerOnFreshPage(mobile, data, trigger, runDir, `${MOBILE.width}x${MOBILE.height}`, inDialog.claim, stop), STEP_TIMEOUT_MS, stop);
-            inDialog.settle(probed?.forms ?? []);
+            const done: FormErrorState[] = [];
+            const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}" (smal)`, null, () => triggerOnFreshPage(mobile, data, trigger, runDir, `${MOBILE.width}x${MOBILE.height}`, inDialog.claim, stop, (form) => done.push(form)), STEP_TIMEOUT_MS, stop);
+            inDialog.settle(done);
             if (!probed) continue;
             dialogs.push(probed.dialog);
             process.stderr.write(`states ${data.label} smal "${probed.dialog.trigger}" -> ${probed.dialog.kind ?? "geen reactie"}\n`);

@@ -5,6 +5,9 @@ export type Limited<T> = { ok: true; value: T } | { ok: false; reason: string };
  * more, also not the form it was about to submit (#723). Follow a page or a browser context that
  * the step works on; one that is followed after the step stopped closes at once.
  */
+/** How long a stopped step waits for what it opened to close: a browser that no longer answers holds nothing beyond this. */
+export const CLOSE_LIMIT_MS = 5_000;
+
 export class StepStop {
   private stopped = false;
   private readonly open: { close(): Promise<unknown> }[] = [];
@@ -17,12 +20,25 @@ export class StepStop {
     this.open.push(target);
   }
 
-  /** Close everything the step opened, once: a second call after it already stopped does nothing. */
-  async stop(): Promise<void> {
+  /**
+   * Close everything the step opened, once: a second call after it already stopped does nothing.
+   * A browser that no longer answers can keep a close pending forever, so the step waits at most
+   * `limitMs` for it: the step ended at its limit, and closing goes on without it.
+   */
+  async stop(limitMs = CLOSE_LIMIT_MS): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
     const open = this.open.splice(0);
-    await Promise.all(open.map((target) => target.close().catch(() => undefined)));
+    const closing = Promise.all(open.map((target) => target.close().catch(() => undefined)));
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, limitMs);
+    });
+    try {
+      await Promise.race([closing, limit]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
 

@@ -55,6 +55,12 @@ export interface FormProbeOptions {
    * Left out, every form is tried.
    */
   claim?: (form: FormErrorState) => boolean;
+  /**
+   * Called for each form as soon as the probe is done with it, before the next one starts. A probe
+   * that runs out of time halfway takes its results with it; with this, the caller keeps what was
+   * finished and hands only the rest back (#723).
+   */
+  onDone?: (form: FormErrorState) => void;
 }
 
 /** The kind of fixed test value a server will accept, by the type of the field: the fixed test values of a session, so that what reaches a person says it comes from loep. */
@@ -305,6 +311,10 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
   const { label, url, openedVia } = options;
   const restore = options.restore ?? (async (left: Page): Promise<void> => void (await loadPage(left, url)));
   const results: FormErrorState[] = [];
+  const keep = (form: FormErrorState): void => {
+    results.push(form);
+    options.onDone?.(form);
+  };
   const real = options.writes ?? isWriteOrigin(runWrites(), page.url());
   const allInputs = ["leeg verstuurd", "ongeldige invoer", REGULAR_PATH, ...(real ? ["geldige testwaarden"] : [])] as Input[];
   const reports = await call<FormReport[]>(page, "formsReport");
@@ -345,17 +355,17 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
       if (attempt.navigated) {
         // A form that a trigger revealed is not there after a reload: what was not tried stays untried.
         if (openedVia !== null) {
-          results.push(state);
+          keep(state);
           return results;
         }
         // No way back to the page: what was found so far is what there is.
         if (!(await restore(page).then(() => true, () => false))) {
-          results.push(state);
+          keep(state);
           return results;
         }
       }
     }
-    results.push(state);
+    keep(state);
   }
   return results;
 }

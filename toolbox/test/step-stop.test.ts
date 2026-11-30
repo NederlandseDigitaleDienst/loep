@@ -36,6 +36,15 @@ test("work that would send after its step ran out finds its page closed (#723)",
   assert.deepEqual([...sent], [], "what the probe was about to send never left");
 });
 
+test("a window that no longer answers does not hold a stopped step past its limit (#723)", async () => {
+  const stop = new StepStop();
+  // A browser that is wedged keeps the close pending: the step ended at its limit and must not wait for it.
+  stop.watch({ close: () => new Promise<never>(() => undefined) });
+  const started = Date.now();
+  await stop.stop(20);
+  assert.ok(Date.now() - started < 2_000, "the step comes back within its own limit, not the close");
+});
+
 test("a page of the browser that a step follows is closed when the step stops", async (context) => {
   let browser: Awaited<ReturnType<typeof launchBrowser>>;
   try {
