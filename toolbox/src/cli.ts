@@ -569,11 +569,12 @@ async function main(): Promise<void> {
   // past it. `answer` and `purpose` are not here: a person's answer, and the choice of purpose at
   // the end of a run, arrive after the seal on purpose. They break it, and the seal that follows
   // says what changed (`seal --again`), so nothing is approved in silence.
-  const writesRunEvidence = new Set(["watch-session", "login", "sample", "explore", "check-site", "gate", "sweep", "collect", "contrast", "states", "documents", "tasks", "skip", "unskip", "writes", "merge", "weigh", "summarize", "waves"]);
-  // `evaluate` finishes a run after an answer or a changed purpose. It may go on once the run
-  // already differs from its seal, and no earlier: while the seal still covers the run, it would
-  // add evidence under it. The seal that follows that step names what changed.
-  const finishesChangedRun = new Set(["evaluate"]);
+  const writesRunEvidence = new Set(["watch-session", "login", "sample", "explore", "check-site", "gate", "sweep", "collect", "contrast", "states", "documents", "tasks", "skip", "unskip", "writes", "merge", "weigh", "waves", "check-gate", "check-merge", "check-walk", "check-verdict", "check-weigh"]);
+  // `evaluate` finishes a run after an answer or a changed purpose, and `summarize` rewrites the
+  // summary that the answer made stale. They may go on once the run already differs from its
+  // seal, and no earlier: while the seal still covers the run, they would add evidence under it.
+  // The seal that follows those steps names what changed.
+  const finishesChangedRun = new Set(["evaluate", "summarize"]);
   const mailWrites = command === "mail" && target !== "status" && target !== "links";
   const quickTarget = command === "quick" ? (target !== undefined ? values.out : values.run) : undefined;
   const runToGuard = command === "inventory" ? values.out : command === "quick" ? quickTarget : writesRunEvidence.has(command) || finishesChangedRun.has(command) || mailWrites ? values.run : undefined;

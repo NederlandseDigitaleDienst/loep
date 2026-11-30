@@ -4,7 +4,7 @@ Soort: beschrijving
 
 Het harnas laat loep een backlog van sites afwerken zonder dat je bij elke stap achter een venster hoeft te zitten. Voor elke site start het één regie: een agent die de skill `nldd-a11y-audit` volgt en loep aanroept. Waar alleen een mens kan beslissen, stopt de regie en laat een vraag achter. Je draait dan het commando dat erbij staat, en `resume` gaat verder.
 
-loep schrijft nooit in de map van een run. Het zegel van loep dekt elk bestand daarin, dus alles wat het harnas bijhoudt staat ernaast, in `~/onderzoeken/.loep/`.
+loep schrijft nooit in de map van een run. Het zegel van loep dekt het bewijs daarin, dus alles wat het harnas bijhoudt staat ernaast, in `~/onderzoeken/.loep/`.
 
 ## Installeren
 

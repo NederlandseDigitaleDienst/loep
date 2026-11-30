@@ -6,8 +6,8 @@ import { dirname } from "node:path";
 import { writeAtomic } from "./atomic.ts";
 
 /*
- * What loep knows about each site, kept outside the run. `loep audit seal` hashes every file in a run folder and
- * `loep audit verify` fails on a file nobody wrote there, so loep never writes in a run: progress, questions and
+ * What loep knows about each site, kept outside the run. `loep audit seal` hashes the evidence in a run folder and
+ * `loep audit verify` fails on evidence nobody wrote there, so loep never writes in a run: progress, questions and
  * transcripts live in .loep/, next to the backlog. The state is a convenience for `status` and for the next
  * start; the run and vraag.md are the truth, and a state that disagrees with them loses.
  */

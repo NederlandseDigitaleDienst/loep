@@ -125,6 +125,9 @@ test("a measuring step is refused by the command itself, also after an answer to
   const refused = runCli("documents", "--run", dir);
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr, /geweigerd: deze run is verzegeld, en documents valt onder het zegel/);
+  // A check writes its stamp under the seal too.
+  const check = runCli("check-merge", "--run", dir);
+  assert.match(check.stderr, /geweigerd: deze run is verzegeld, en check-merge valt onder het zegel/);
 
   // An answer takes the run out of its seal. documents measures the site again and has no part in
   // finishing the run, so it stays refused; evaluate is the step that finishes it and may go on.
@@ -132,8 +135,12 @@ test("a measuring step is refused by the command itself, also after an answer to
   writeFileSync(join(dir, "antwoorden", "1.4.3.json"), "{}\n");
   const still = runCli("documents", "--run", dir);
   assert.match(still.stderr, /geweigerd: deze run is verzegeld, en documents valt onder het zegel/);
+  const stillCheck = runCli("check-merge", "--run", dir);
+  assert.match(stillCheck.stderr, /geweigerd: deze run is verzegeld, en check-merge valt onder het zegel/);
   const evaluate = runCli("evaluate", "--run", dir);
   assert.doesNotMatch(evaluate.stderr, /valt onder het zegel/, "the step that finishes a changed run may go on");
+  const summarize = runCli("summarize", "--run", dir);
+  assert.doesNotMatch(summarize.stderr, /valt onder het zegel/, "the summary that the answer made stale may be written again");
 
   // A note belongs to a new seal, not to opening the seal: saying both is refused, not ignored.
   const both = runCli("seal", "--run", dir, "--open", "--again", "nog een aantekening");

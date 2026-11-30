@@ -274,7 +274,7 @@ export interface Signature {
   statementNl: string;
   /** Hash of the evaluation without its signature: what exactly was signed. */
   evaluationSha256: string;
-  /** Hash of the seal the signer signed: evidence-index.json, which names every file of the run with its hash. */
+  /** Hash of the seal the signer signed: evidence-index.json, which names the evidence of the run with its hash. */
   sealSha256: string;
   /** How the signature came about: "terminal", the signer typed the start of the seal back. An agent never signs. Absent in a signature from before this was kept. */
   recordedVia?: RecordedVia;
