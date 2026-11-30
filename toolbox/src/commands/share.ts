@@ -229,8 +229,13 @@ export async function shareMessage(options: ShareOptions): Promise<ShareMessage>
 
   const lines: string[] = [`#### ${evaluation.site.name}${unfinished ? " (niet af)" : ""}`, ""];
   if (unfinished) {
-    const ownNl = ownOpen > 0 ? `bij ${ownOpen} daarvan heeft dit onderzoek zelf niet vastgesteld of eraan is voldaan` : `bij ${open.evaluation.join(", ")} heeft dit onderzoek zelf niet vastgesteld of eraan is voldaan`;
-    lines.push(`> **Let op, dit onderzoek is niet af.** ${openCount} van de ${tally.total} criteria staan open, en ${ownNl}. Neem de afkeuringen en gebreken hieronder als werklijst, en zeg op grond van dit rapport niets over de status van de site.`, "");
+    // The counts of the warning and the outcome line are those of WCAG 2.2. A criterion that only
+    // WCAG 2.1 has, such as 4.1.1, can make the run unfinished without appearing in that count; then
+    // the warning names it instead of saying that none of the 2.2 criteria is open (#350 review).
+    const openNl = ownOpen > 0
+      ? `${openCount} van de ${tally.total} criteria staan open, en bij ${ownOpen} daarvan heeft dit onderzoek zelf niet vastgesteld of eraan is voldaan`
+      : `bij ${open.evaluation.join(", ")} heeft dit onderzoek zelf niet vastgesteld of eraan is voldaan`;
+    lines.push(`> **Let op, dit onderzoek is niet af.** ${openNl}. Neem de afkeuringen en gebreken hieronder als werklijst, en zeg op grond van dit rapport niets over de status van de site.`, "");
   }
   lines.push(`> **Let op:** loep is in ontwikkeling. ${versionsNl} ${standingNl}`, "");
   const why = openKindsNl(latest);
@@ -243,7 +248,10 @@ export async function shareMessage(options: ShareOptions): Promise<ShareMessage>
     `- **Zegel en handtekening:** ${sealNl}, ${signedNl}`,
     ...(usage ? usageLinesNl(run, usage) : []),
   );
-  const signedDir = signed && existsSync(join(run, SIGNED_DIR, "rapport.pdf")) ? join(run, SIGNED_DIR) : join(run, "report");
+  // A signed run that was not rendered again has no signed report; the message must not call the
+  // concept report the one that was signed.
+  if (signed && !existsSync(join(run, SIGNED_DIR, "rapport.pdf"))) throw new Error(`${run} is getekend, maar het getekende rapport (${SIGNED_DIR}/rapport.pdf) ontbreekt: draai render opnieuw, dat schrijft het rapport naast de handtekening`);
+  const signedDir = signed ? join(run, SIGNED_DIR) : join(run, "report");
   const short = join(signedDir, "rapport-kort.pdf");
   return { markdown: `${lines.join("\n")}\n`, unfinished, reports: { full: join(signedDir, "rapport.pdf"), short: existsSync(short) ? short : null } };
 }
@@ -419,9 +427,9 @@ export function readSettings(path: string): ShareSettings {
   try {
     content = JSON.parse(readFileSync(path, "utf8"));
   } catch {
-    throw new Error(`${shownPath(path)} is niet te lezen als JSON; zet de instellingen opnieuw met loep share --set-mattermost <server>/<team>/<kanaal>`);
+    throw new Error(`${shownPath(path)} is niet te lezen als JSON; zet de instellingen opnieuw met loep share --set-mattermost <server>/<team>/<kanaal>, of haal ze weg met loep share --set-mattermost ""`);
   }
-  if (typeof content !== "object" || content === null || Array.isArray(content)) throw new Error(`${shownPath(path)} is geen object met instellingen`);
+  if (typeof content !== "object" || content === null || Array.isArray(content)) throw new Error(`${shownPath(path)} is geen object met instellingen; zet ze opnieuw met loep share --set-mattermost, of haal ze weg met loep share --set-mattermost ""`);
   const unknown = Object.keys(content).filter((key) => !(SETTING_KEYS as readonly string[]).includes(key));
   if (unknown.length > 0) throw new Error(`${shownPath(path)} heeft onbekende instellingen (${unknown.join(", ")}); alleen mattermost en keychainService. Een token hoort daar nooit in: die staat in de sleutelhanger`);
   const settings = content as Record<string, unknown>;
@@ -430,11 +438,32 @@ export function readSettings(path: string): ShareSettings {
 }
 
 /**
+ * What is in the file for whoever sets a value again: the two known settings when they are readable
+ * strings. A file that is not readable as JSON, or holds something else, gives nothing: setting the
+ * destination again has to repair a file that cannot be read, so `--set-mattermost` is the way out.
+ */
+function readSettingsForWriting(path: string): ShareSettings {
+  if (!existsSync(path)) return {};
+  try {
+    const content: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (typeof content !== "object" || content === null || Array.isArray(content)) return {};
+    const settings: ShareSettings = {};
+    for (const key of SETTING_KEYS) {
+      const value = (content as Record<string, unknown>)[key];
+      if (typeof value === "string") settings[key] = value;
+    }
+    return settings;
+  } catch {
+    return {};
+  }
+}
+
+/**
  * Write the destination of `share` for this user, checked with the same rules as on the command
  * line, so nobody edits the file by hand. An empty value takes the setting away.
  */
 export function writeSettings(path: string, change: ShareSettings): string {
-  const settings = readSettings(path);
+  const settings = readSettingsForWriting(path);
   if (change.mattermost !== undefined) {
     if (change.mattermost.trim() === "") delete settings.mattermost;
     else {

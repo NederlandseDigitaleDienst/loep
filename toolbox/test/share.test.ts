@@ -4,14 +4,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { confirmPost, parseMattermost, readSettings, secretStoreCommand, settingsPath, share, shareMessage, versionNl, writeSettings } from "../src/commands/share.ts";
 import { sign, writeEvaluation } from "../src/commands/sign.ts";
 import { checkSeal, seal } from "../src/commands/verify.ts";
-import type { Evaluation } from "../src/lib/evaluation.ts";
+import { summarise, type Evaluation } from "../src/lib/evaluation.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { noTerminal, playedTerminal, typesSeal } from "./fixtures/terminal.ts";
 
@@ -34,7 +34,7 @@ const OWNER_POINTS: Record<string, string[]> = {
 };
 
 /** A run as evaluate, render and seal leave it: an evaluation, a report in full and in short, and a seal. */
-async function makeRun(name: string, options: { points?: Record<string, string[]>; report?: boolean; sealed?: boolean; signed?: boolean } = {}): Promise<string> {
+async function makeRun(name: string, options: { points?: Record<string, string[]>; report?: boolean; sealed?: boolean; signed?: boolean; adjust?: (evaluation: Evaluation) => void } = {}): Promise<string> {
   const dir = join(scratch, name);
   mkdirSync(join(dir, "report"), { recursive: true });
   const evaluation: Evaluation = exampleEvaluation();
@@ -42,6 +42,7 @@ async function makeRun(name: string, options: { points?: Record<string, string[]
   if (options.signed) evaluation.purpose = "verantwoorden";
   const points = options.points ?? OWNER_POINTS;
   for (const criterion of evaluation.criteria) if (criterion.id in points) criterion.missingNl = points[criterion.id]!;
+  options.adjust?.(evaluation);
   evaluation.defects = [];
   await writeEvaluation(join(dir, "evaluation.json"), evaluation);
   if (options.report !== false) {
@@ -97,6 +98,27 @@ test("share refuses a run without a report, and a run that is not finished unles
   assert.match(forced.markdown, /"proef werkte niet"/);
 });
 
+test("a run that is not finished only because of a criterion of WCAG 2.1 names it, without claiming that no 2.2 criterion is open", async () => {
+  const run = await makeRun("alleen-4-1-1", {
+    points: {},
+    adjust: (evaluation) => {
+      for (const criterion of evaluation.criteria) {
+        if (criterion.id === "4.1.1") {
+          criterion.outcome = "cantTell";
+          criterion.missingNl = ["proef werkte niet: de proef op de statuspagina stopte."];
+        } else if (criterion.outcome === "cantTell") {
+          criterion.outcome = "passed";
+          criterion.missingNl = [];
+        }
+      }
+      evaluation.summary = summarise(evaluation.criteria);
+    },
+  });
+  const message = await shareMessage({ run, force: true, ...fixed });
+  assert.match(message.markdown, /bij 4\.1\.1 heeft dit onderzoek zelf niet vastgesteld of eraan is voldaan/);
+  assert.ok(!message.markdown.includes("0 van de 55 criteria staan open"), "the warning does not count the open criteria of one version against another");
+});
+
 test("with --usage the message counts agents, duration, tokens and a cost that is a lower bound", async () => {
   const usage = join(scratch, "verbruik.json");
   writeFileSync(
@@ -128,6 +150,12 @@ test("a signed run says who signed by function, gives the status without 'voorlo
   assert.match(message.markdown, /- \*\*Status:\*\* C \(eerste maatregelen genomen\)\n/);
   assert.ok(!message.markdown.includes("Een ondertekenaar"), "the name of the signer stays out");
   assert.equal(message.reports.full, join(run, "signed", "rapport.pdf"));
+});
+
+test("a signed run without the report that render wrote next to the signature is refused, not shared with the concept report", async () => {
+  const run = await makeRun("getekend-zonder-render", { signed: true });
+  rmSync(join(run, "signed", "rapport.pdf"));
+  await assert.rejects(shareMessage({ run, ...fixed }), /is getekend, maar het getekende rapport \(signed\/rapport\.pdf\) ontbreekt: draai render opnieuw/);
 });
 
 /** A copy made with `variant`: the sweep of the evaluation (10 October) is of another run and version, the agent phases are the copy's own. */
@@ -334,6 +362,14 @@ test("the destination can be a setting of the user: read from share.json, overri
   await assert.rejects(share({ run: finished, ...fixed, settingsFile: file, terminal: noTerminal }), /onbekende instellingen \(token\).*Een token hoort daar nooit in/);
   writeFileSync(file, JSON.stringify({ mattermost: "https://chat.example.nl/alleen" }));
   await assert.rejects(share({ run: finished, ...fixed, settingsFile: file, terminal: noTerminal }), /de bestemming in .*share\.json: .*team en het kanaal.*--set-mattermost/);
+});
+
+test("--set-mattermost repairs a settings file that can no longer be read, instead of pointing at itself", () => {
+  const file = join(scratch, "kapot", "loep", "share.json");
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, "{ dit is geen JSON");
+  assert.match(writeSettings(file, { mattermost: "https://chat.example.nl/chat/nldd/traject-loep" }), /opgeslagen in .*share\.json: mattermost https:\/\/chat\.example\.nl\/chat\/nldd\/traject-loep/);
+  assert.deepEqual(readSettings(file), { mattermost: "https://chat.example.nl/chat/nldd/traject-loep" }, "the broken content is gone");
 });
 
 test("from the command line --set-mattermost writes the setting under XDG_CONFIG_HOME and stands on its own", async () => {
