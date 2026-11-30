@@ -112,6 +112,10 @@ const KEPT_ENV = new Set([
   // leaving it out would fail every run with a mailbox; a regie that writes `env` into the run does put
   // the password there, which no rule below can prevent while the login travels this way.
   "LOEP_IMAP_USER", "LOEP_IMAP_PASSWORD", "LOEP_IMAP_ADDRESS",
+  // Where the instruments of the machine are, when the person put them somewhere else than the
+  // default: the measurements use them, and without them a method reports itself absent while the
+  // report only says that something was not investigated (registry.ts, and TESSDATA_PREFIX for tesseract).
+  "LOEP_JAVA", "LOEP_TESSERACT", "LOEP_FFMPEG", "LOEP_FFPROBE", "LOEP_WHISPER", "LOEP_WHISPER_MODEL", "TESSDATA_PREFIX",
   // Certificates and a proxy: a machine behind one cannot reach the agent without them, and neither is a secret.
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
   "http_proxy", "https_proxy", "no_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
@@ -139,11 +143,11 @@ export function regieEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.Proces
  * the CLAUDE.md of the person out of a run; `--safe-mode` cannot do that, because it also switches off
  * the skill. opencode gets the overlay above, since its configuration holds the provider and the key.
  */
-export function regieEnvOf(backend: Backend): NodeJS.ProcessEnv {
+export function regieEnvOf(backend: Backend, source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   if (isClaude(backend)) {
-    return { ...regieEnv(), CLAUDE_CONFIG_DIR: join(stateDir(), "claude-home"), CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: BG_WAIT_CEILING_MS };
+    return { ...regieEnv(source), CLAUDE_CONFIG_DIR: join(stateDir(), "claude-home"), CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: BG_WAIT_CEILING_MS };
   }
-  return { ...regieEnv(), OPENCODE_CONFIG: opencodeConfig() };
+  return { ...regieEnv(source), OPENCODE_CONFIG: opencodeConfig() };
 }
 
 /**

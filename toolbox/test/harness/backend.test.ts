@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -184,5 +184,25 @@ test("de regie krijgt wat ze nodig heeft en niet de rest van de omgeving (#741)"
   assert.equal(env["VLAM_KEY"], "sleutel");
   for (const name of ["GITHUB_TOKEN", "NPM_TOKEN", "AWS_SECRET_ACCESS_KEY", "CLAUDE_CODE_MESSAGING_TOKEN", "CUSTOM_SECRET"]) {
     assert.equal(env[name], undefined, `${name} hoort niet in de omgeving van een regie`);
+  }
+});
+
+test("regieEnvOf filtert de omgeving en zet daarna de eigen mappen (#741)", () => {
+  const home = mkdtempSync(join(tmpdir(), "backend-filter-"));
+  const before = process.env["LOEP_HOME"];
+  process.env["LOEP_HOME"] = home;
+  try {
+    const source = { PATH: "/usr/bin:/bin", GITHUB_TOKEN: "ghp_voorbeeld", CLAUDE_CONFIG_DIR: "/van-de-persoon", OPENCODE_CONFIG: "/van-de-persoon" };
+    const claude = regieEnvOf("vlam-claude", source);
+    assert.equal(claude["PATH"], "/usr/bin:/bin");
+    assert.equal(claude["GITHUB_TOKEN"], undefined, "een token van de persoon komt ook via regieEnvOf niet mee");
+    assert.equal(claude["CLAUDE_CONFIG_DIR"], join(home, ".loep", "claude-home"));
+    const opencode = regieEnvOf("opencode", source);
+    assert.equal(opencode["GITHUB_TOKEN"], undefined);
+    assert.equal(opencode["OPENCODE_CONFIG"], join(home, ".loep", "opencode", "opencode.json"));
+  } finally {
+    if (before === undefined) delete process.env["LOEP_HOME"];
+    else process.env["LOEP_HOME"] = before;
+    rmSync(home, { recursive: true, force: true });
   }
 });
