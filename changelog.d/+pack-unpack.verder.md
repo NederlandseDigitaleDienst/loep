@@ -1,1 +1,0 @@
-`audit pak` en `audit uitpak` heten nu `audit pack` en `audit unpack`, zoals de andere stappen van `audit` Engelse namen hebben. Wat ze doen blijft hetzelfde; een script of procedure die nog `pak` of `uitpak` gebruikt, moet mee. De archiefbestanden heten nog steeds `gepakt.loep` en `gepakt.json`, zodat een run van eerder leesbaar blijft.
