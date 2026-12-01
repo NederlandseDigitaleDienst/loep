@@ -264,12 +264,21 @@ test("een verkeerd gelezen getal krijgt één nieuwe afbeelding, en geen beeld n
 test("een agent die meer kan dan een bestand openen, telt niet (#799)", async () => {
   // Een andere laag of configuratie kan de agent van de controle weghalen; OpenCode gaat dan door met een andere.
   const tool = (name: string): string => `echo '{"type":"tool_use","part":{"tool":"${name}","state":{}}}'`;
-  for (const script of [`${tool("read")}; ${tool("bash")}; ${opencodeSays(SEE)}`, `echo 'agent "loep-beeldcontrole" not found' >&2; ${opencodeSays(SEE)}`]) {
+  for (const script of [`${tool("read")}; ${tool("bash")}; ${opencodeSays(SEE)}`, `echo '!  agent "loep-beeldcontrole" not found. Falling back to default agent' >&2; ${opencodeSays(SEE)}`]) {
     const { problemNl, blind, noAnswer } = await askModel(agent("opencode", script), { timeoutMs: 10_000 });
     assert.match(problemNl ?? "", /draaide niet met alleen Read/);
     assert.deepEqual([blind, noAnswer === true], [false, false]);
   }
   assert.equal(await probeProblemNl(agent("opencode", `${tool("read")}; ${tool("invalid")}; ${opencodeSays(SEE)}`), { timeoutMs: 10_000 }), null);
+});
+
+test("een startscript dat laat zien wat het start, is geen andere agent (#799)", async () => {
+  // Met set -x staat de hele opdrachtregel in stderr, met de naam van de agent erin.
+  const shown = `set -x; : "$@"; set +x`;
+  assert.equal(await probeProblemNl(agent("opencode", `${shown}; ${opencodeSays(SEE)}`), { timeoutMs: 10_000 }), null);
+  const down = await askModel(agent("opencode", `${shown}; echo 'limiet bereikt' >&2; exit 1`), { timeoutMs: 10_000 });
+  assert.equal(down.noAnswer, true);
+  assert.match(down.problemNl ?? "", /limiet bereikt/);
 });
 
 test("geen antwoord is iets anders dan geen beeld of een controle die niet start (#799)", async () => {

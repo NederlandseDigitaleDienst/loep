@@ -70,6 +70,12 @@ export interface Answer {
   noAnswer?: boolean;
 }
 
+/**
+ * What opencode writes when it goes on with another agent. The whole warning and not only the name: a start
+ * script that shows what it runs, as with `set -x`, writes the name as well.
+ */
+const FELL_BACK = new RegExp(`agent "${PROBE_AGENT}".*Falling back to default agent`);
+
 /** What the agent of opencode may use. It writes `invalid` when the model asks for a tool that is not there. */
 const ALLOWED = ["read", "invalid"];
 
@@ -186,7 +192,7 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal }: ProbeOptions)
       if (ended !== null) return finish(ended, { noAnswer: late });
       // opencode goes on with another agent when it does not know this one, and only says so. That one may
       // have tools that get the number out of the file without seeing it.
-      const other = choice.agent === "opencode" && (stderr.includes(PROBE_AGENT) || toolsUsed(stdout).some((tool) => !ALLOWED.includes(tool)));
+      const other = choice.agent === "opencode" && (FELL_BACK.test(stderr) || toolsUsed(stdout).some((tool) => !ALLOWED.includes(tool)));
       if (other) return finish("de controle draaide niet met alleen Read. Kijk of je configuratie van OpenCode of je startscript de laag van loep (OPENCODE_CONFIG) vervangt of de agent van de controle uitzet");
       const answer = code === 0 ? finalTextOf(choice.agent, stdout) : null;
       if (answer !== null) {

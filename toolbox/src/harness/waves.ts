@@ -29,7 +29,7 @@ export interface WavesOptions {
   choice: Choice;
   /** A model per role (`walks=sonnet`), only on Claude Code; the workflow checks the roles and the names. */
   models?: Record<string, string> | null;
-  /** Why the model of a role does not answer, or null; left out, the model is asked. */
+  /** What came of the question to a model; left out, the model is asked. */
   probe?: ((choice: Choice) => Promise<Answer>) | undefined;
   /** Sites that no agent of this run may open. */
   neverOpen?: string[] | null;
