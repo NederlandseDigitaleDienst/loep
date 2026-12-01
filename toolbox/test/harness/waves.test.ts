@@ -6,6 +6,7 @@ import { isAbsolute, join } from "node:path";
 import { after, test } from "node:test";
 import { AGENTS_LOG, readJudgedOn } from "../../src/lib/judged-on.ts";
 import type { Choice } from "../../src/harness/backend.ts";
+import type { Answer } from "../../src/harness/probe.ts";
 import { familyOf, signalGroup } from "../../src/harness/process.ts";
 import { putAgent, takeRun, wavesFolder } from "../../src/harness/started.ts";
 import { updateSite } from "../../src/harness/state.ts";
@@ -140,7 +141,7 @@ test("de golven nemen de keuze van de run over, en weigeren een andere (#787)", 
     assert.deepEqual(choiceOfRun(run, {}), CLAUDE);
     assert.deepEqual(choiceOfRun(run, { agent: "claude", model: "proefmodel" }), CLAUDE);
     assert.throws(() => choiceOfRun(run, { model: "ander-model" }), /draait op claude met proefmodel, niet op claude met ander-model/);
-    assert.throws(() => choiceOfRun(run, { agent: "opencode" }), /laat --agent, --model en --command weg/);
+    assert.throws(() => choiceOfRun(run, { agent: "opencode" }), /laat --agent, --model, --command en --images weg/);
     assert.throws(() => choiceOfRun(run, { passEnv: ["EEN_SLEUTEL"] }), /laat --pass-env weg/);
   });
 });
@@ -174,22 +175,24 @@ test("een agent van de golven start met het commando van de gebruiker (#787)", a
 test("een model per rol krijgt vooraf ook een vraag, en gaat niet samen met vlam-claude (#787)", async () => {
   const dir = fakeClaude("exit 1");
   const asked: string[] = [];
-  const probe = async (choice: Choice): Promise<string> => {
+  const probe = async (choice: Choice): Promise<Answer> => {
     asked.push(choice.model);
-    return "geen antwoord";
+    // Ook zonder antwoord een fout: een model dat iemand net voor een rol opgaf, kan een typefout zijn.
+    return choice.model === "sonnet" ? { problemNl: "geen antwoord", blind: false, noAnswer: true } : { problemNl: null, blind: false };
   };
   await withPath(dir, async () => {
     await assert.rejects(runWaves({ run: "/x/run", choice: CLAUDE, models: { walks: "sonnet", judges: "sonnet" }, probe, log: () => {} }), /claude met sonnet werkt niet/);
     await assert.rejects(runWaves({ run: "/x/run", choice: { ...CLAUDE, command: "/opt/bin/vlam-claude" }, models: { walks: "sonnet" }, probe, log: () => {} }), /--models werkt niet met vlam-claude/);
   });
-  assert.deepEqual(asked, ["sonnet"]);
+  // Eerst het model van de run zelf (#799).
+  assert.deepEqual(asked, ["proefmodel", "sonnet"]);
 });
 
 test("een stop van de golven bereikt de agent achter een startscript, die in hun groep blijft (#787)", { timeout: 60_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "waves-stop-"));
   writeFileSync(join(dir, "claude"), `#!/bin/sh\nsleep 60 &\necho "$! $(ps -o pgid= -p $!)" > '${dir}/agent.tmp' && mv '${dir}/agent.tmp' '${dir}/agent'\nwait\n`, { mode: 0o755 });
   const script = `import { runWaves } from ${JSON.stringify(new URL("../../src/harness/waves.ts", import.meta.url).href)};
-await runWaves({ run: ${JSON.stringify(join(dir, "run"))}, choice: ${JSON.stringify(CLAUDE)}, log: () => {} });`;
+await runWaves({ run: ${JSON.stringify(join(dir, "run"))}, choice: ${JSON.stringify(CLAUDE)}, probe: async () => ({ problemNl: null, blind: false }), log: () => {} });`;
   const env = { ...process.env, LOEP_HOME: dir, PATH: `${dir}:${process.env["PATH"]}` };
   const child = spawn(process.execPath, ["--input-type=module", "-e", script], { env, stdio: "ignore", detached: true });
   const closed = new Promise((resolve) => child.on("close", resolve));
@@ -230,16 +233,16 @@ esac`);
   await withHome(async (home) => {
     const run = join(home, "voorbeeld.nl", "2026-12-01");
     mkdirSync(run, { recursive: true });
-    const result = await withPath(dir, async () => runWaves({ run, choice: CLAUDE, models: { stand: "haiku", walks: "sonnet" }, probe: async () => null, log: () => {} }));
+    const result = await withPath(dir, async () => runWaves({ run, choice: CLAUDE, models: { stand: "haiku", walks: "sonnet" }, probe: async () => ({ problemNl: null, blind: false }), log: () => {} }));
     assert.equal(result["last"], "done", JSON.stringify(result));
-    assert.deepEqual(readJudgedOn(run), [{ agent: "claude", model: "sonnet" }, { agent: "claude", model: "proefmodel" }]);
+    assert.deepEqual(readJudgedOn(run), [{ agent: "claude", model: "sonnet", images: true }, { agent: "claude", model: "proefmodel", images: true }]);
     // Is het niet vast te leggen, dan start er geen agent en noemt de fout het bestand. Een map op die plek geeft voor elke gebruiker een fout.
     rmSync(join(run, AGENTS_LOG));
     mkdirSync(join(run, AGENTS_LOG));
     assert.ok(existsSync(join(workDirFor(run), "werk")), "eerst startten er wel agents");
     for (const file of ["stand", "werk"]) rmSync(join(workDirFor(run), file));
     await assert.rejects(
-      withPath(dir, async () => runWaves({ run, choice: CLAUDE, log: () => {} })),
+      withPath(dir, async () => runWaves({ run, choice: CLAUDE, probe: async () => ({ problemNl: null, blind: false }), log: () => {} })),
       /agents\.jsonl in de run is niet bij te werken, dus er start geen agent/,
     );
     assert.equal(existsSync(join(workDirFor(run), "werk")), false);
@@ -263,7 +266,7 @@ function wavesIn(dir: string): { start: (run: string, loepHome?: string) => Retu
     agents,
     start: (run, loepHome = "loep") => {
       const script = `import { runWaves } from ${JSON.stringify(new URL("../../src/harness/waves.ts", import.meta.url).href)};
-await runWaves({ run: ${JSON.stringify(run)}, choice: ${JSON.stringify(CLAUDE)}, log: () => {} }).catch((error) => { console.error(error.message); process.exit(1); });`;
+await runWaves({ run: ${JSON.stringify(run)}, choice: ${JSON.stringify(CLAUDE)}, probe: async () => ({ problemNl: null, blind: false }), log: () => {} }).catch((error) => { console.error(error.message); process.exit(1); });`;
       const env = { ...process.env, HOME: join(dir, "thuis"), LOEP_HOME: join(dir, loepHome), PATH: `${dir}:${process.env["PATH"]}` };
       const child = spawn(process.execPath, ["--input-type=module", "-e", script], { env, stdio: ["ignore", "ignore", "pipe"], detached: true });
       children.push(child);
@@ -434,9 +437,15 @@ test("de run is weer vrij na een pauze en na een fout, en één proces krijgt he
       mkdirSync(run, { recursive: true });
       const [one, two] = await Promise.all([takeRun(run), takeRun(run)]);
       assert.ok("release" in one && "running" in two);
-      await assert.rejects(withPath(dir, async () => runWaves({ run, choice: CLAUDE, log: () => {} })), /op deze run loopt nog waves/);
+      let asked = 0;
+      const probe = async (): Promise<Answer> => {
+        asked += 1;
+        return { problemNl: null, blind: false };
+      };
+      await assert.rejects(withPath(dir, async () => runWaves({ run, choice: CLAUDE, probe, log: () => {} })), /op deze run loopt nog waves/);
+      assert.equal(asked, 0, "een geweigerde start vraagt het model niets");
       one.release();
-      const result = await withPath(dir, async () => runWaves({ run, choice: CLAUDE, log: () => {} }));
+      const result = await withPath(dir, async () => runWaves({ run, choice: CLAUDE, probe: async () => ({ problemNl: null, blind: false }), log: () => {} }));
       assert.equal(result["last"], "storing");
       await assert.rejects(withPath(dir, async () => runWaves({ run, choice: { ...CLAUDE, agent: "opencode" }, models: { walks: "sonnet" }, log: () => {} })), /--models werkt alleen bij claude/);
       assert.deepEqual(readdirSync(wavesFolder(run)), []);
@@ -502,7 +511,7 @@ test("wat een startscript laat draaien, houdt na een gewone afloop niets tegen (
   mkdirSync(run);
   try {
     await withHome(async () => {
-      const going = withPath(dir, async () => runWaves({ run, choice: CLAUDE, log: () => {} }));
+      const going = withPath(dir, async () => runWaves({ run, choice: CLAUDE, probe: async () => ({ problemNl: null, blind: false }), log: () => {} }));
       await untilTrue("de tunnel is vastgelegd", () => tunnels().length === 1 && [wavesFolder(run), regie].every((folder) => readdirSync(folder).some((file) => file.startsWith(`${String(tunnels()[0])}_`))));
       assert.equal((await going)["last"], "storing");
       assert.doesNotThrow(() => process.kill(tunnels()[0]!, 0), "de tunnel loopt nog");
@@ -523,4 +532,40 @@ test("wat een startscript laat draaien, houdt na een gewone afloop niets tegen (
     }
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
+});
+
+test("de golven controleren het model bij elke start, ook als het harnas de run begon (#799)", async () => {
+  const dir = fakeClaude("exit 1");
+  await withHome(async (home) => {
+    const asked: string[] = [];
+    const probe = async (choice: Choice): Promise<Answer> => {
+      asked.push(choice.model);
+      return { problemNl: "ziet niets", blind: true };
+    };
+    const run = join(home, "voorbeeld.nl", "2026-12-01");
+    mkdirSync(run, { recursive: true });
+    await withPath(dir, async () => {
+      await assert.rejects(runWaves({ run, choice: CLAUDE, probe, log: () => {} }), /claude met proefmodel werkt niet: ziet niets/);
+      // Een oudere loep kan deze run zijn begonnen, en die controleerde geen beeld.
+      updateSite(join(home, ".loep", "state.json"), "voorbeeld.nl", { run, choice: CLAUDE });
+      await assert.rejects(runWaves({ run, choice: CLAUDE, probe, log: () => {} }), /ziet niets/);
+    });
+    assert.deepEqual(asked, ["proefmodel", "proefmodel"]);
+    assert.equal(existsSync(join(run, AGENTS_LOG)), false, "er is niets vastgelegd");
+  });
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("antwoordt het model nu niet, dan pauzeren de golven zoals bij elke storing, zonder agent (#799)", async () => {
+  const dir = fakeClaude("echo gestart >> werk");
+  await withHome(async (home) => {
+    const run = join(home, "voorbeeld.nl", "2026-12-01");
+    mkdirSync(run, { recursive: true });
+    const result = await withPath(dir, async () => runWaves({ run, choice: CLAUDE, probe: async () => ({ problemNl: "geen antwoord: 429", blind: false, noAnswer: true }), log: () => {} }));
+    assert.equal(result["last"], "storing");
+    assert.match(String(result["paused"]), /^storing van het model, run gepauzeerd; start de werkstroom opnieuw.*claude met proefmodel werkt niet: geen antwoord: 429/);
+    assert.equal(existsSync(join(workDirFor(run), "werk")), false, "er startte geen agent");
+    assert.equal(existsSync(join(run, AGENTS_LOG)), false, "er is niets vastgelegd");
+  });
+  rmSync(dir, { recursive: true, force: true });
 });

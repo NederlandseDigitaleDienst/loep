@@ -21,7 +21,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "no
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { measuredWithProblems, versionAccuracyProblems } from "../src/lib/evaluation.ts";
+import { measuredImagesProblems, measuredWithProblems, versionAccuracyProblems } from "../src/lib/evaluation.ts";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -128,7 +128,7 @@ export function measurementGate(root: string, version: string, unmeasured: strin
   else {
     try {
       const value = JSON.parse(readFileSync(join(root, file), "utf8")) as unknown;
-      problems = [...versionAccuracyProblems(value, version), ...measuredWithProblems(value)].map((problem) => `${file}: ${problem}`);
+      problems = [...versionAccuracyProblems(value, version), ...measuredWithProblems(value), ...measuredImagesProblems(value)].map((problem) => `${file}: ${problem}`);
     } catch (error) {
       problems = [`${file} is geen JSON: ${(error as Error).message}`];
     }

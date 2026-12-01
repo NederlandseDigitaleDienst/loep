@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Choice } from "../../src/harness/backend.ts";
-import { probeProblemNl } from "../../src/harness/probe.ts";
+import { askModel, probeProblemNl } from "../../src/harness/probe.ts";
 import { groupRuns, signalTree } from "../../src/harness/process.ts";
 import { looksLikeKey, redact } from "../../src/harness/redact.ts";
+import { FONT, numberOf, pictureOf } from "../../src/harness/picture.ts";
+import { numberIn, SEE } from "./see.ts";
 import { readBacklog } from "../../src/harness/backlog.ts";
 import { readSettings, writeSettings } from "../../src/harness/settings.ts";
 
@@ -30,8 +32,8 @@ function agent(name: "opencode" | "claude", script: string): Choice {
 }
 
 test("een model dat antwoordt is goed, ook als de agent eerst van stdin leest", async () => {
-  assert.equal(await probeProblemNl(agent("claude", `cat > /dev/null; echo '{"type":"result","result":"klaar"}'`), { timeoutMs: 10_000 }), null);
-  assert.equal(await probeProblemNl(agent("opencode", `echo '{"type":"text","part":{"text":"klaar"}}'`), { timeoutMs: 10_000 }), null);
+  assert.equal(await probeProblemNl(agent("claude", `cat > /dev/null; echo "{\\"type\\":\\"result\\",\\"result\\":\\"${SEE}\\"}"`), { timeoutMs: 10_000 }), null);
+  assert.equal(await probeProblemNl(agent("opencode", `echo "{\\"type\\":\\"text\\",\\"part\\":{\\"text\\":\\"${SEE}\\"}}"`), { timeoutMs: 10_000 }), null);
 });
 
 test("een fout van de agent komt in de melding, en code 0 zonder antwoord is ook een fout", async () => {
@@ -51,10 +53,10 @@ test("een model dat nooit antwoordt stopt na de grens, en een programma dat er n
 test("instellingen die niet kloppen zijn een fout, en de inhoud komt niet in de melding", () => {
   const path = join(mkdtempSync(join(tmpdir(), "settings-")), "instellingen.yaml");
   assert.equal(readSettings(path), null);
-  const choice: Choice = { agent: "opencode", model: "provider/een-model", command: "start-agent", passEnv: ["EEN_SLEUTEL"] };
+  const choice: Choice = { agent: "opencode", model: "provider/een-model", command: "start-agent", passEnv: ["EEN_SLEUTEL"], images: true };
   writeSettings(choice, path);
   assert.deepEqual(readSettings(path), choice);
-  for (const wrong of ["", "- agent: opencode", "agent: opencode", "agent: [geheim-123", "agent: opencode\nmodel: a/b\npass-env: [sk-geheim-123]"]) {
+  for (const wrong of ["", "- agent: opencode", "agent: opencode", "agent: [geheim-123", "agent: opencode\nmodel: a/b\npass-env: [sk-geheim-123]", "agent: opencode\nmodel: a/b\nimages: geheim", "agent: claude\nmodel: b\nimages: true"]) {
     writeFileSync(path, wrong);
     assert.throws(() => readSettings(path), (error: Error) => /loep setup/.test(error.message) && !error.message.includes("geheim"), wrong);
   }
@@ -84,7 +86,7 @@ test("na de grens en na een antwoord blijft er geen agent van een startscript ac
   const slow = leaving("wait");
   assert.equal(await probeProblemNl(slow.choice, { timeoutMs: 4_000 }), "geen antwoord binnen 4 seconden");
   assert.ok(slow.pid() > 0 && (await gone(slow.pid())), "na de grens");
-  const quick = leaving(`echo '{"type":"result","result":"klaar"}'`);
+  const quick = leaving(`echo "{\\"type\\":\\"result\\",\\"result\\":\\"${SEE}\\"}"`);
   assert.equal(await probeProblemNl(quick.choice, { timeoutMs: 10_000 }), null);
   assert.ok(quick.pid() > 0 && (await gone(quick.pid())), "na een antwoord");
 });
@@ -137,7 +139,7 @@ test("een proces dat uit de groep stapt houdt de vraag niet tegen", { timeout: 6
     assert.ok(Date.now() - began < 15_000);
     cleanUp();
     // Een antwoord dat er al was telt, ook als de uitvoer daarna open blijft.
-    const quick = agent("claude", `echo '{"type":"result","result":"klaar"}'\n${escape}`);
+    const quick = agent("claude", `echo "{\\"type\\":\\"result\\",\\"result\\":\\"${SEE}\\"}"\n${escape}`);
     assert.equal(await probeProblemNl(quick, { timeoutMs: 15_000 }), null);
   } finally {
     cleanUp();
@@ -146,7 +148,7 @@ test("een proces dat uit de groep stapt houdt de vraag niet tegen", { timeout: 6
 
 test("een filter achter het startscript mag het antwoord nog doorgeven", { timeout: 60_000 }, async () => {
   // Het script is klaar voordat het filter iets schrijft. Een echte run wacht daarop, dus de vraag ook.
-  const late = agent("claude", `(sleep 0.5; echo '{"type":"result","result":"klaar"}') &\nexit 0`);
+  const late = agent("claude", `(sleep 0.5; echo "{\\"type\\":\\"result\\",\\"result\\":\\"${SEE}\\"}") &\nexit 0`);
   assert.equal(await probeProblemNl(late, { timeoutMs: 20_000 }), null);
 });
 
@@ -188,4 +190,105 @@ test("zonder bruikbare ps telt een groep als levend, en een zombie telt niet (#7
     process.env["PATH"] = before;
     child.kill("SIGKILL");
   }
+});
+
+test("het getal staat alleen in de pixels van de afbeelding (#799)", () => {
+  for (const number of ["11111", "23457", "75432", numberOf(5)]) {
+    const png = pictureOf(number);
+    assert.equal(numberIn(png), number);
+    assert.equal(png.includes(number), false);
+  }
+  assert.equal(new Set(Object.values(FONT).map((rows) => rows.join())).size, 6, "elk cijfer ziet er anders uit");
+  for (const rows of Object.values(FONT)) assert.ok(rows.length === 7 && rows.every((row) => /^[01]{5}$/.test(row)));
+});
+
+const opencodeSays = (answer: string): string => `echo "{\\"type\\":\\"text\\",\\"part\\":{\\"text\\":\\"${answer}\\"}}"`;
+
+test("een model dat antwoordt zonder de afbeelding te zien, is niet goed (#799)", async () => {
+  for (const answer of ["klaar", "GEEN BEELD", "89068", `1${SEE}`, `${SEE}7`, `Het is 66666, 88888 of ${SEE}`]) {
+    const { problemNl, blind } = await askModel(agent("opencode", opencodeSays(answer)), { timeoutMs: 10_000 });
+    assert.equal(blind, true, answer);
+    assert.match(problemNl ?? "", /leest het getal in een afbeelding niet.*images: true/, answer);
+  }
+  // Met de instelling aan, en bij Claude Code, helpt die raad niet.
+  assert.doesNotMatch((await probeProblemNl({ ...agent("opencode", opencodeSays("GEEN BEELD")), images: true })) ?? "", /images: true/);
+  assert.doesNotMatch((await probeProblemNl(agent("claude", `echo '{"type":"result","result":"GEEN BEELD"}'`))) ?? "", /images: true/);
+  // Een zin eromheen, een los cijfer en een spatie of komma in het getal mogen.
+  assert.equal(await probeProblemNl(agent("opencode", opencodeSays(`5 cijfers: ${SEE}`)), { timeoutMs: 10_000 }), null);
+  assert.equal(await probeProblemNl(agent("opencode", opencodeSays(`$(echo ${SEE} | sed 's/^../&,/')`)), { timeoutMs: 10_000 }), null);
+  assert.equal(await probeProblemNl(agent("opencode", opencodeSays(`Het getal is ${SEE}.`)), { timeoutMs: 10_000 }), null);
+  assert.equal(await probeProblemNl(agent("opencode", opencodeSays(`$(echo ${SEE} | sed 's/^../& /')`)), { timeoutMs: 10_000 }), null);
+  // Een fout van de agent zelf zegt niets over beeld.
+  assert.equal((await askModel(agent("opencode", "exit 1"), { timeoutMs: 10_000 })).blind, false);
+  assert.deepEqual(readdirSync(join(dir, ".loep")).filter((name) => name.startsWith("proef-")), [], "de afbeeldingen zijn weg");
+});
+
+test("een map die niet te schrijven is geeft een melding, en laat niets achter (#799)", { skip: process.getuid?.() === 0 ? "root mag overal schrijven" : false }, async () => {
+  const before = process.env["LOEP_HOME"];
+  const home = mkdtempSync(join(tmpdir(), "probe-dicht-"));
+  process.env["LOEP_HOME"] = home;
+  try {
+    const choice = agent("opencode", opencodeSays(SEE));
+    mkdirSync(join(home, ".loep", "opencode"), { recursive: true });
+    for (const [closed, left] of [[join(home, ".loep"), ["opencode"]], [join(home, ".loep", "opencode"), ["opencode"]]] as const) {
+      chmodSync(closed, 0o500);
+      const { problemNl, blind } = await askModel(choice, { timeoutMs: 10_000 });
+      chmodSync(closed, 0o700);
+      assert.match(problemNl ?? "", /niet klaar te zetten in .* \(EACCES\)/);
+      assert.equal(blind, false);
+      assert.deepEqual(readdirSync(join(home, ".loep")), left);
+    }
+  } finally {
+    process.env["LOEP_HOME"] = before;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("een verkeerd gelezen getal krijgt één nieuwe afbeelding, en geen beeld niet (#799)", async () => {
+  const tries = join(mkdtempSync(join(tmpdir(), "probe-keer-")), "keren");
+  const counted = (first: string, then: string): Choice => {
+    rmSync(tries, { force: true });
+    return agent("opencode", `echo x >> '${tries}'; if [ "$(wc -l < '${tries}')" -eq 1 ]; then ${opencodeSays(first)}; else ${opencodeSays(then)}; fi`);
+  };
+  const asked = (): number => readFileSync(tries, "utf8").trim().split("\n").length;
+  assert.equal(await probeProblemNl(counted("89068", SEE), { timeoutMs: 10_000 }), null);
+  assert.equal(asked(), 2);
+  assert.equal((await askModel(counted("89068", "86980"), { timeoutMs: 10_000 })).blind, true);
+  assert.equal(asked(), 2);
+  assert.equal(await probeProblemNl(counted("8906", `Het getal is ${SEE}. Dus: ${SEE}`), { timeoutMs: 10_000 }), null);
+  assert.equal(asked(), 2);
+  assert.equal((await askModel(counted("GEEN BEELD", SEE), { timeoutMs: 10_000 })).blind, true);
+  assert.equal(asked(), 1);
+});
+
+test("een agent die meer kan dan een bestand openen, telt niet (#799)", async () => {
+  // Een andere laag of configuratie kan de agent van de controle weghalen; OpenCode gaat dan door met een andere.
+  const tool = (name: string): string => `echo '{"type":"tool_use","part":{"tool":"${name}","state":{}}}'`;
+  for (const script of [`${tool("read")}; ${tool("bash")}; ${opencodeSays(SEE)}`, `echo '!  agent "loep-beeldcontrole" not found. Falling back to default agent' >&2; ${opencodeSays(SEE)}`]) {
+    const { problemNl, blind, noAnswer } = await askModel(agent("opencode", script), { timeoutMs: 10_000 });
+    assert.match(problemNl ?? "", /draaide niet met alleen Read/);
+    assert.deepEqual([blind, noAnswer === true], [false, false]);
+  }
+  assert.equal(await probeProblemNl(agent("opencode", `${tool("read")}; ${tool("invalid")}; ${opencodeSays(SEE)}`), { timeoutMs: 10_000 }), null);
+});
+
+test("een startscript dat laat zien wat het start, is geen andere agent (#799)", async () => {
+  // Met set -x staat de hele opdrachtregel in stderr, met de naam van de agent erin.
+  const shown = `set -x; : "$@"; set +x`;
+  assert.equal(await probeProblemNl(agent("opencode", `${shown}; ${opencodeSays(SEE)}`), { timeoutMs: 10_000 }), null);
+  const down = await askModel(agent("opencode", `${shown}; echo 'limiet bereikt' >&2; exit 1`), { timeoutMs: 10_000 });
+  assert.equal(down.noAnswer, true);
+  assert.match(down.problemNl ?? "", /limiet bereikt/);
+});
+
+test("geen antwoord is iets anders dan geen beeld of een controle die niet start (#799)", async () => {
+  const noAnswer = async (choice: Choice, timeoutMs = 10_000): Promise<boolean> => (await askModel(choice, { timeoutMs })).noAnswer === true;
+  assert.equal(await noAnswer(agent("opencode", "echo 'limiet bereikt' >&2; exit 1")), true);
+  assert.equal(await noAnswer(agent("opencode", "exec sleep 30"), 1_000), true);
+  assert.equal(await noAnswer(agent("opencode", opencodeSays("GEEN BEELD"))), false);
+  assert.equal(await noAnswer({ ...agent("opencode", ""), command: "bestaat-echt-niet" }), false);
+  const stop = new AbortController();
+  const asked = askModel(agent("opencode", "exec sleep 30"), { timeoutMs: 10_000, signal: stop.signal });
+  stop.abort();
+  assert.equal((await asked).noAnswer === true, false);
 });

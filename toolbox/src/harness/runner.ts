@@ -260,7 +260,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   }
   if (begun !== null && !sameChoice(begun, choice)) {
     throw new NotStartedError(
-      `${site.slug} is begonnen op ${choiceNl(begun)} en de backlog zegt nu ${choiceNl(choice)}. Zet de regels van de run terug om verder te gaan (agent: ${begun.agent}, model: ${begun.model}, command: ${begun.command ?? "geen"}), of begin een nieuwe run: loep run --only ${site.slug} --new`,
+      `${site.slug} is begonnen op ${choiceNl(begun)} en de backlog zegt nu ${choiceNl(choice)}. Zet de regels van de run terug om verder te gaan (agent: ${begun.agent}, model: ${begun.model}, command: ${begun.command ?? "geen"}${begun.agent === "opencode" ? `, images: ${String(begun.images === true)}` : ""}), of begin een nieuwe run: loep run --only ${site.slug} --new`,
     );
   }
   const notReady = notReadyNl(choice);
