@@ -1,3 +1,4 @@
+import type { JudgedOn } from "../src/lib/judged-on.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { groupsFor } from "../src/lib/groups.ts";
@@ -1689,6 +1690,17 @@ test("the report always says how accurate this version of loep is: measured as a
     assert.match(block(unknown), /niet volledig vastgelegd/);
     assert.doesNotMatch(block(unknown), /dezelfde agent/);
   }
+  // Whether the model saw images counts as well. Where neither side says it, the text stays what it was (#799).
+  const seen = { images: true as const };
+  const images = (measuredWith: object, judgedOn: JudgedOn[]): string =>
+    renderMarkdown({ ...exampleEvaluation(), versionAccuracy: { ...onVlam, ...measuredWith }, judgedOn }).split("### Nauwkeurigheid van deze versie")[1]!.split("\n#")[0]!;
+  assert.match(images(seen, [{ ...same, ...seen }]), /dezelfde modelnaam als bij de meting\. Bij allebei las het model vooraf een getal in een afbeelding\. Of de aanbieder/);
+  assert.match(images({}, [{ ...same, ...seen }]), /Voor de meting is niet volledig vastgelegd of het model afbeeldingen kon zien\. Daarom is niet te zeggen of de meting voor dit onderzoek geldt/);
+  for (const part of [[same], [same, { ...same, ...seen }]]) assert.match(images(seen, part), /Voor dit onderzoek is niet volledig vastgelegd/);
+  assert.match(images({}, [same, { ...same, ...seen }]), /Voor de meting en dit onderzoek is niet volledig vastgelegd/);
+  assert.match(images(seen, [{ ...other, ...seen }, other]), /onderzoek een andere combinatie dan bij de meting: claude en het model opus\./);
+  writeFileSync(join(versions, "0.0.3.json"), JSON.stringify({ ...onVlam, version: "0.0.3", images: true }));
+  assert.equal(readVersionAccuracy("0.0.3", versions)?.images, true);
   // A new evaluation with the file of an older measurement says that it is unknown; an older one keeps its text.
   const older = (judgedOn: { judgedOn?: { agent: string; model: string }[] | null }): string => renderMarkdown({ ...measured, ...judgedOn }).split("### Nauwkeurigheid van deze versie")[1]!.split("\n#")[0]!;
   for (const judgedOn of [[same], null]) assert.match(older({ judgedOn }), /Bij deze meting is niet vastgelegd met welke agent en welk model/);

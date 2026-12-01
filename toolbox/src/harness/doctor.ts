@@ -57,10 +57,10 @@ export interface DoctorOptions {
   probe?: boolean | undefined;
 }
 
-/** Whether what a choice starts is there, and with `probe` whether its model answers. */
+/** Whether what a choice starts is there, and with `probe` whether its model answers and sees images. */
 async function choiceAnswers(choice: Choice, probe: boolean): Promise<Check> {
   const problem = probe ? await probeProblemNl(choice) : notReadyNl(choice);
-  return { labelNl: "agent", ok: problem === null, detailNl: `${choiceNl(choice)}${problem !== null ? `: ${problem}` : probe ? ": antwoordt" : ""}` };
+  return { labelNl: "agent", ok: problem === null, detailNl: `${choiceNl(choice)}${problem !== null ? `: ${problem}` : probe ? ": antwoordt en ziet afbeeldingen" : ""}` };
 }
 
 /**

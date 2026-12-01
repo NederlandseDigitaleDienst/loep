@@ -107,7 +107,7 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          of the finishing round; non-zero exit on problems
   pending --run <run> [--brief]          The phase the run is in and the tasks that are still open, as JSON, each with
                                          its attempts. --brief gives only the ids and attempts, for the workflow
-  waves --run <run> [--agent opencode|claude --model <model> [--command <program>] [--pass-env <name>]...]
+  waves --run <run> [--agent opencode|claude --model <model> [--command <program>] [--pass-env <name>]... [--images]]
        [--at-once <n>] [--never-open <host>]... [--models <role>=<model>,...] [--sending-accepted]
                                          The rounds of the workflow, started by loep itself: one agent per task, the
                                          next phase when one is ready, a task skipped after two attempts without a result,
@@ -115,8 +115,9 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          the rounds. This is how step 6 runs, on any agent loep has: the same
                                          onderzoek.workflow.js. A run of the harness has its agent and model written down;
                                          any other run needs --agent and --model. --command starts the agent with another
-                                         program, and --pass-env names a variable that may go to it. --models gives a role another
-                                         model, on Claude Code only, and asks each a short question first
+                                         program, and --pass-env names a variable that may go to it. --images tells opencode
+                                         that the model takes images. --models gives a role another model, on Claude Code only.
+                                         Every model has to read a number in a picture before the agents start
   estimate --run <run> [--at-once <n>] [--groups] [--json]
                                          The expected time per part and in total, computed from the inventory (sharper after
                                          sample, explore and the sweep), next to what the run measured so far. --at-once is the
@@ -407,6 +408,7 @@ const OPTIONS = {
   agent: { type: "string" },
   command: { type: "string" },
   "pass-env": { type: "string", multiple: true },
+  images: { type: "boolean" },
   "never-open": { type: "string", multiple: true },
   models: { type: "string" },
   "sending-accepted": { type: "boolean", default: false },
@@ -944,6 +946,7 @@ async function main(): Promise<void> {
         ...(values.model === undefined ? {} : { model: values.model }),
         ...(values.command === undefined ? {} : { command: values.command }),
         ...(values["pass-env"] === undefined ? {} : { passEnv: values["pass-env"] }),
+        ...(values.images === undefined ? {} : { images: values.images }),
       });
       // An absolute run, as every other command resolves it: the agents work in a folder beside the run, and a
       // relative path would point from there and not from where the person stands.

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { readState } from "../../src/harness/state.ts";
 import { closeStarted, openStarted, putAgent, startedRuns, STARTED_ENV, stopStarted } from "../../src/harness/started.ts";
+import { SEE } from "./see.ts";
 
 /*
  * Commands a regie started outlive a stop when they left its group (#797). The processes here are real and
@@ -79,7 +80,7 @@ function regieThatDetaches({ dir, call }: Home, shell: string, stdio = "ignore")
   writeFileSync(
     join(dir, "bin", "claude"),
     `#!/bin/sh
-case "$*" in *--plugin-dir*) ;; *) echo '{"type":"result","result":"ja"}'; exit 0 ;; esac
+case "$*" in *--plugin-dir*) ;; *) echo "{\\"type\\":\\"result\\",\\"result\\":\\"${SEE}\\"}"; exit 0 ;; esac
 echo "regie $$" >> ${dir}/pids
 node ${dir}/detach.mjs '${shell}'
 exec sleep 120

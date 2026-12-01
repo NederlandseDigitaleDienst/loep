@@ -1,15 +1,20 @@
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import { finalTextOf, notReadyNl, probeArgs, programOf, regieEnvOf, secretValues, type Choice } from "./backend.ts";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { finalTextOf, notReadyNl, PROBE_AGENT, probeArgs, probeEnvOf, programOf, secretValues, toolsUsed, type Choice } from "./backend.ts";
+import { numberOf, pictureOf } from "./picture.ts";
 import { stateDir } from "./paths.ts";
 import { groupRuns, signalGroup } from "./process.ts";
 import { redact } from "./redact.ts";
 
 /*
  * Whether the agent and the model of a choice answer, asked with one short question before a run starts.
- * It goes the way a run goes: the same program, the same model and the same environment. So it finds a
- * missing key, a closed tunnel and a model that does not exist alike, whatever the provider is. Without
- * it, a run on a model that never answers waits for hours (#787).
+ * It goes the way a run goes: the same program, the same model and the same environment, with only the
+ * tool that opens a file. So it finds a missing key, a closed tunnel and a model that does not exist alike,
+ * whatever the provider is. Without it, a run on a model that never answers waits for hours (#787).
+ *
+ * The answer is a number that is only in a picture. A run looks at screenshots, and an agent that does not
+ * get to see them still gives answers: it reads the text in them with a program, and says nothing (#799).
  */
 
 /** Longer than a model that is busy needs, and a lot shorter than a run. */
@@ -18,7 +23,14 @@ export const PROBE_MS = 120_000;
 /** opencode calls a model it does not know an unexpected server error, which points nowhere. */
 const HINT_NL = " (staat het model in de lijst van opencode models, en werkt de sleutel?)";
 
-const QUESTION_NL = "Antwoord alleen met het woord klaar.";
+/** The question loep asks; a test recognizes it by how it begins. */
+const questionNl = (path: string): string =>
+  `Open met Read dit bestand: ${path}\nHet is een afbeelding met een getal van vijf cijfers. Antwoord met alleen dat getal. Zie je de afbeelding niet, antwoord dan alleen: GEEN BEELD`;
+
+const BLIND_NL = "het model antwoordt, maar leest het getal in een afbeelding niet. loep heeft een model nodig dat schermafbeeldingen ziet";
+
+/** Not for a choice that already has it. */
+const IMAGES_HINT_NL = " (kan dit model dat wel, dan mist OpenCode misschien de instelling images: true; loep setup probeert die)";
 
 /** An answer to this question is a line; an agent that writes more than this is not answering it. */
 const MAX_OUTPUT = 2 ** 22;
@@ -48,24 +60,80 @@ export interface ProbeOptions {
   signal?: AbortSignal | undefined;
 }
 
+/** What came of the question. */
+export interface Answer {
+  /** Why a run cannot start on this choice, in one line, or null when it can. */
+  problemNl: string | null;
+  /** The model answered, but not with what is in the picture. */
+  blind: boolean;
+  /** The agent started and no answer came: the model can be busy or down, and answer later. */
+  noAnswer?: boolean;
+}
+
 /**
- * Why the choice does not answer, in one line, or null when it does.
+ * What opencode writes when it goes on with another agent. The whole warning and not only the name: a start
+ * script that shows what it runs, as with `set -x`, writes the name as well.
+ */
+const FELL_BACK = new RegExp(`agent "${PROBE_AGENT}".*Falling back to default agent`);
+
+/** What the agent of opencode may use. It writes `invalid` when the model asks for a tool that is not there. */
+const ALLOWED = ["read", "invalid"];
+
+/** Why the choice does not work, in one line, or null when it does. */
+export const probeProblemNl = async (choice: Choice, options: ProbeOptions = {}): Promise<string | null> => (await askModel(choice, options)).problemNl;
+
+/**
+ * Ask the model of a choice what number is in a picture. A model that sees can misread one digit, so a wrong
+ * number gets one new picture. An answer without a number does not.
+ */
+export async function askModel(choice: Choice, options: ProbeOptions = {}): Promise<Answer> {
+  const first = await askOnce(choice, options);
+  const { misread: _, ...answer } = first.misread === true ? await askOnce(choice, options) : first;
+  return answer;
+}
+
+/**
+ * Ask it once.
  *
  * The agent gets a process group of its own, and the whole group goes when the question ends, however it
  * ends. A start script often leaves the agent running as its child, and that one would keep a place at the
  * model taken. A group of its own gets no Ctrl-C from the terminal, so loep has to pass the stop on.
  */
-export function probeProblemNl(choice: Choice, { timeoutMs = PROBE_MS, signal }: ProbeOptions = {}): Promise<string | null> {
+function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal }: ProbeOptions): Promise<Answer & { misread?: boolean }> {
   const notReady = notReadyNl(choice);
-  if (notReady !== null) return Promise.resolve(notReady);
-  if (signal?.aborted === true) return Promise.resolve("onderbroken");
-  const cwd = stateDir();
-  mkdirSync(cwd, { recursive: true, mode: 0o700 });
+  if (notReady !== null) return Promise.resolve({ problemNl: notReady, blind: false });
+  if (signal?.aborted === true) return Promise.resolve({ problemNl: "onderbroken", blind: false });
+  const number = numberOf(5);
+  let cwd: string | null = null;
+  const cleanUp = (): void => {
+    try {
+      if (cwd !== null) rmSync(cwd, { recursive: true, force: true });
+    } catch {
+      // What is left is a picture of a number; the answer is what counts.
+    }
+  };
+  let picture: string;
+  let env: NodeJS.ProcessEnv;
+  try {
+    mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+    // A folder of its own, as the agent sees it: two questions can be asked at the same time. The real path,
+    // because an agent compares the path it opens with the folder it works in.
+    cwd = realpathSync(mkdtempSync(join(stateDir(), "proef-")));
+    picture = join(cwd, "beeld.png");
+    writeFileSync(picture, pictureOf(number));
+    env = probeEnvOf(choice);
+  } catch (error) {
+    // A full disk, say. It is a reason not to start, as every other one, and not an error of loep.
+    cleanUp();
+    return Promise.resolve({ problemNl: `de controle is niet klaar te zetten in ${stateDir()} (${(error as NodeJS.ErrnoException).code ?? "onbekende fout"})`, blind: false });
+  }
+  const folder = cwd;
   return new Promise((resolve) => {
-    const child = spawn(programOf(choice), probeArgs(choice, QUESTION_NL), { cwd, env: regieEnvOf(choice), stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const child = spawn(programOf(choice), probeArgs(choice, questionNl(picture)), { cwd: folder, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
     let stdout = "";
     let stderr = "";
     let ended: string | null = null;
+    let late = false;
     // Only the group: once its leader is gone, that number alone could be another process.
     const killGroup = (): void => {
       if (child.pid !== undefined && groupRuns(child.pid)) signalGroup(child.pid, "SIGKILL");
@@ -93,14 +161,18 @@ export function probeProblemNl(choice: Choice, { timeoutMs = PROBE_MS, signal }:
     };
     if (signal === undefined) for (const each of SIGNALS) process.on(each, stopAll);
     else signal.addEventListener("abort", stop, { once: true });
-    const timer = setTimeout(() => end(`geen antwoord binnen ${Math.round(timeoutMs / 1000)} seconden`), timeoutMs);
-    const finish = (problem: string | null): void => {
+    const timer = setTimeout(() => {
+      late = ended === null;
+      end(`geen antwoord binnen ${Math.round(timeoutMs / 1000)} seconden`);
+    }, timeoutMs);
+    const finish = (problemNl: string | null, more: { blind?: boolean; misread?: boolean; noAnswer?: boolean } = {}): void => {
       killGroup();
       clearTimeout(timer);
       clearTimeout(closing);
       for (const each of SIGNALS) process.off(each, stopAll);
       signal?.removeEventListener("abort", stop);
-      resolve(problem);
+      cleanUp();
+      resolve({ problemNl, blind: false, ...more });
     };
     const keep = (text: string): void => {
       if (stdout.length + stderr.length + text.length > MAX_OUTPUT) end("de agent schrijft veel meer dan een antwoord");
@@ -117,11 +189,22 @@ export function probeProblemNl(choice: Choice, { timeoutMs = PROBE_MS, signal }:
     // At the exit and not at the close: a child that the script left behind can hold the output open.
     child.on("exit", closeSoon);
     child.on("close", (code) => {
-      if (ended !== null) return finish(ended);
-      if (code === 0 && finalTextOf(choice.agent, stdout) !== null) return finish(null);
+      if (ended !== null) return finish(ended, { noAnswer: late });
+      // opencode goes on with another agent when it does not know this one, and only says so. That one may
+      // have tools that get the number out of the file without seeing it.
+      const other = choice.agent === "opencode" && (FELL_BACK.test(stderr) || toolsUsed(stdout).some((tool) => !ALLOWED.includes(tool)));
+      if (other) return finish("de controle draaide niet met alleen Read. Kijk of je configuratie van OpenCode of je startscript de laag van loep (OPENCODE_CONFIG) vervangt of de agent van de controle uitzet");
+      const answer = code === 0 ? finalTextOf(choice.agent, stdout) : null;
+      if (answer !== null) {
+        // One number, perhaps more than once, and the right one: "12 345" counts, and a number inside a longer one or between guesses
+        // does not. A shorter one, as in "5 cijfers: 12345", says nothing.
+        const numbers = (answer.match(/\d(?:[ .,]?\d)*/g) ?? []).map((found) => found.replace(/\D/g, "")).filter((found) => found.length >= number.length);
+        const seen = new Set(numbers).size === 1 && numbers[0] === number;
+        return seen ? finish(null) : finish(`${BLIND_NL}${choice.agent === "opencode" && choice.images !== true ? IMAGES_HINT_NL : ""}`, { blind: true, misread: /\d/.test(answer) });
+      }
       // Redacted before it is cut, or half a key would no longer look like one. The sentence around it has a full stop of its own.
       const reason = redact(reasonOf(stdout, stderr), secretValues(choice)).slice(0, 300).replace(/[.\s]+$/, "");
-      finish(`geen antwoord${reason === "" ? "" : `: ${reason}`}${choice.agent === "opencode" ? HINT_NL : ""}`);
+      finish(`geen antwoord${reason === "" ? "" : `: ${reason}`}${choice.agent === "opencode" ? HINT_NL : ""}`, { noAnswer: true });
     });
   });
 }
