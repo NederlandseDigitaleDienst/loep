@@ -245,7 +245,6 @@ test("een agent achter een startscript blijft bekend als het script al weg is (#
     put.putAll();
     script.kill("SIGKILL");
     await closed;
-    put.leave();
     assert.deepEqual(startedRuns("voorbeeld.nl").map(({ pid }) => pid), [here.pids("agent")[0]]);
   } finally {
     restore();

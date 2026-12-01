@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -94,8 +94,8 @@ export function openStarted(slug: string): string {
  * Put down a process with everything under it in its group: an agent behind a start script outlives the
  * script. What left the group, as the watch on the session does, is meant to go on.
  */
-function putFamily(dir: string, { pid, name }: Started, family: number[] = familyOf(pid)): void {
-  for (const one of family) if (one !== pid) put(dir, one, name);
+function putFamily(dir: string, { pid, name }: Started, family: number[] = familyOf(pid), placed: (() => void)[] = []): void {
+  for (const one of family) if (one !== pid) placed.push(put(dir, one, name).leave);
 }
 
 /**
@@ -192,15 +192,17 @@ export function wavesFolder(run: string): string {
 /** The runs this process has waves on: its own number would not tell two of them apart. */
 const held = new Set<string>();
 
-/** Take a file out of a folder, with those of processes that are gone and the folder itself when it is empty. */
+/**
+ * Take a file out of a folder, with those of processes that are gone. The folder stays: another start can be
+ * putting its file in it, and on macOS that fails with EINVAL while the folder is being removed.
+ */
 function tidy(dir: string, leave: () => void): void {
   try {
     leave();
     // Each file by itself: a start that puts itself down right now must never lose its own.
     for (const file of namesIn(dir)) if (runningOf(file) === null) rmSync(join(dir, file), { force: true });
-    rmdirSync(dir);
   } catch {
-    // Not empty, or not to be removed. A file of a process that is gone holds nothing up.
+    // A file of a process that is gone holds nothing up.
   }
 }
 
@@ -224,7 +226,7 @@ export async function takeRun(run: string): Promise<{ running: Started[] } | { r
         mkdirSync(dir, { recursive: true, mode: 0o700 });
         own = put(dir, process.pid, "waves");
       } catch (error) {
-        // Somebody else was done and took the empty folder away.
+        // A person took the folder away just now.
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         continue;
       }
@@ -249,9 +251,12 @@ export async function takeRun(run: string): Promise<{ running: Started[] } | { r
 
 /**
  * Put down an agent of the waves: for a stop of the regie, when there is one, and for the next waves on this
- * run. Its own commands do the first themselves. `putAll` adds what runs under it, and that stays after
- * `leave`: it can outlive a start script, and once it is gone its file holds nothing up. Neither folder
+ * run. Its own commands do the first themselves. `putAll` adds what runs under it. Neither folder
  * depends on the other, and `leave` never throws.
+ *
+ * `leave` takes out all of it, so it is for an agent whose output closed: that agent is done, also when its
+ * start script went first. What still runs then is something the script left behind, such as a tunnel, and
+ * that must not hold up the next waves. Waves that end before that leave everything in.
  */
 export function putAgent(pid: number, run: string): { leave: () => void; putAll: () => void } {
   const regie = process.env[STARTED_ENV];
@@ -282,7 +287,7 @@ export function putAgent(pid: number, run: string): { leave: () => void; putAll:
     },
     putAll: () => {
       const family = familyOf(pid);
-      each((dir) => putFamily(dir, { pid, name: "agent" }, family));
+      each((dir) => putFamily(dir, { pid, name: "agent" }, family, leaves));
     },
   };
 }

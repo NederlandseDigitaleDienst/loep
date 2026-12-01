@@ -437,7 +437,7 @@ test("de run is weer vrij na een pauze en na een fout, en één proces krijgt he
       const result = await withPath(dir, async () => runWaves({ run, choice: CLAUDE, log: () => {} }));
       assert.equal(result["last"], "storing");
       await assert.rejects(withPath(dir, async () => runWaves({ run, choice: { ...CLAUDE, agent: "opencode" }, models: { walks: "sonnet" }, log: () => {} })), /--models werkt alleen bij claude/);
-      assert.equal(existsSync(wavesFolder(run)), false);
+      assert.deepEqual(readdirSync(wavesFolder(run)), []);
     });
   } finally {
     process.env["HOME"] = before;
@@ -474,10 +474,7 @@ test("wat in de ene map niet vast te leggen is, komt wel in de andere, en weghal
     assert.throws(() => put.putAll(), /EACCES/);
     assert.equal(readdirSync(wavesFolder(run)).filter((file) => file.endsWith("_agent")).length, 2);
     put.leave();
-    // Alleen het startscript gaat eruit. Wat eronder loopt, kan langer leven.
-    const left = readdirSync(wavesFolder(run)).filter((file) => file.endsWith("_agent"));
-    assert.equal(left.length, 1);
-    assert.equal(left[0]!.startsWith(`${String(parent.pid)}_`), false);
+    assert.equal(readdirSync(wavesFolder(run)).filter((file) => file.endsWith("_agent")).length, 0);
   } finally {
     chmodSync(regie, 0o700);
     if ("release" in taken) taken.release();
@@ -486,5 +483,42 @@ test("wat in de ene map niet vast te leggen is, komt wel in de andere, en weghal
     signalGroup(parent.pid!, "SIGKILL");
     await closed;
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("wat een startscript laat draaien, houdt na een gewone afloop niets tegen (#790)", { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "waves-tunnel-"));
+  const regie = join(dir, "regie");
+  mkdirSync(regie);
+  const before = process.env["LOEP_STARTED"];
+  process.env["LOEP_STARTED"] = regie;
+  // Het script laat een tunnel draaien in zijn eigen groep, zonder de uitvoer vast te houden. De agent duurt
+  // langer dan twee seconden, dus loep heeft de tunnel dan al vastgelegd.
+  writeFileSync(join(dir, "claude"), `#!/bin/sh\nsleep 60 </dev/null >/dev/null 2>&1 &\necho $! >> '${dir}/tunnels'\nsleep 3\nexit 1\n`, { mode: 0o755 });
+  const tunnels = (): number[] => (existsSync(join(dir, "tunnels")) ? readFileSync(join(dir, "tunnels"), "utf8").trim().split("\n").map(Number) : []);
+  const run = join(dir, "run");
+  mkdirSync(run);
+  try {
+    await withHome(async () => {
+      const going = withPath(dir, async () => runWaves({ run, choice: CLAUDE, log: () => {} }));
+      await untilTrue("de tunnel is vastgelegd", () => tunnels().length === 1 && [wavesFolder(run), regie].every((folder) => readdirSync(folder).some((file) => file.startsWith(`${String(tunnels()[0])}_`))));
+      assert.equal((await going)["last"], "storing");
+      assert.doesNotThrow(() => process.kill(tunnels()[0]!, 0), "de tunnel loopt nog");
+      assert.deepEqual(readdirSync(regie), []);
+      const again = await takeRun(run);
+      assert.ok("release" in again, "de run is vrij");
+      again.release();
+    });
+  } finally {
+    if (before === undefined) delete process.env["LOEP_STARTED"];
+    else process.env["LOEP_STARTED"] = before;
+    for (const pid of tunnels()) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Al gestopt.
+      }
+    }
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

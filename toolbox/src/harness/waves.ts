@@ -123,8 +123,11 @@ const live = new Map<ChildProcess, ReturnType<typeof putAgent> | null>();
 /** Somebody stopped the waves: nothing starts any more, and the process ends when its agents are gone. */
 let stopping = false;
 
-/** How long after the start of an agent loep puts down what its start script started. */
-const FAMILY_MS = 2_000;
+/** How long after the start of an agent loep puts down what its start script started, also a slow script. */
+const FAMILY_MS = [2_000, 15_000];
+
+/** A start script can pass a Ctrl-C on to the waves, so a second one this soon is the same one. */
+const SAME_SIGNAL_MS = 1_000;
 
 /** How long stopped waves wait for their agents; those that take longer are put down, as the waves themselves are. */
 const STOP_MS = 60_000;
@@ -158,14 +161,15 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
     }
     // Before anybody can stop it: a Ctrl-C also reaches the start script, and when that is gone, nothing
     // leads to the agent under it any more (#790, review).
-    const family = setTimeout(() => {
-      try {
-        live.get(child)?.putAll();
-      } catch {
-        // The agent itself is down; a stop tries this again.
-      }
-    }, FAMILY_MS);
-    family.unref();
+    const family = FAMILY_MS.map((ms) =>
+      setTimeout(() => {
+        try {
+          live.get(child)?.putAll();
+        } catch {
+          // The agent itself is down; a stop tries this again.
+        }
+      }, ms).unref(),
+    );
     let out = "";
     let err = "";
     child.stdout.setEncoding("utf8");
@@ -177,7 +181,7 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
       err += chunk;
     });
     const gone = (): void => {
-      clearTimeout(family);
+      family.forEach((timer) => clearTimeout(timer));
       live.get(child)?.leave();
       live.delete(child);
     };
@@ -213,6 +217,8 @@ export function workflowFunction(): (...values: unknown[]) => Promise<Record<str
 /** The workflow's `agent()`, with one retry when it asked for a shape and the answer was not that shape. */
 function agentFactory(choice: Choice, cwd: string, run: string, log: (line: string) => void, onUnrecorded: (error: Error) => void): (prompt: string, options?: AgentOptions) => Promise<unknown> {
   return async (prompt: string, options: AgentOptions = {}) => {
+    // Nothing is recorded or said about an agent that does not start, and the workflow waits for the end.
+    if (stopping) return new Promise(() => {});
     const label = options.label ?? "agent";
     const asked = options.schema === undefined ? prompt : schemaPrompt(prompt, options.schema);
     const started = Date.now();
@@ -297,15 +303,17 @@ async function workWaves(options: WavesOptions): Promise<Record<string, unknown>
   // A person stops the waves with a signal: the agents it started stop with it. Without this they are
   // reparented and keep measuring the site after the person believes the run stopped.
   const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+  let stoppedAt = 0;
   const forward = (signal: NodeJS.Signals): void => {
     // loep stop sends its signal more than once, so only a second Ctrl-C means: do not wait.
-    if (stopping && signal !== "SIGINT") return;
+    if (stopping && (signal !== "SIGINT" || Date.now() - stoppedAt < SAME_SIGNAL_MS)) return;
     const end = (): void => {
       for (const each of signals) process.off(each, forward);
       process.kill(process.pid, signal);
     };
     if (stopping) return end();
     stopping = true;
+    stoppedAt = Date.now();
     for (const [child, put] of live) {
       // Before the signal: a start script can be gone while its agent still stops.
       try {
@@ -335,14 +343,19 @@ async function workWaves(options: WavesOptions): Promise<Record<string, unknown>
     ...(options.sendingAccepted === true ? { sendingAccepted: true } : {}),
   };
   let unrecorded: Error | null = null;
-  const history = await workflow(
-    args,
-    agentFactory(choice, cwd, options.run, log, (error) => (unrecorded ??= error)),
-    (thunks: Array<() => Promise<unknown>>) => Promise.all(thunks.map((thunk) => thunk())),
-    log,
-  );
-  // The last agents ended because somebody stopped the waves: that is no outcome, and the signal ends the process.
-  if (stopping) await new Promise(() => {});
+  let history: Record<string, unknown>;
+  try {
+    history = await workflow(
+      args,
+      agentFactory(choice, cwd, options.run, log, (error) => (unrecorded ??= error)),
+      (thunks: Array<() => Promise<unknown>>) => Promise.all(thunks.map((thunk) => thunk())),
+      log,
+    );
+  } finally {
+    // The last agents ended because somebody stopped the waves: that is no outcome and no error, and the
+    // signal ends the process.
+    if (stopping) await new Promise(() => {});
+  }
   if (unrecorded !== null) throw unrecorded;
   return history;
 }
