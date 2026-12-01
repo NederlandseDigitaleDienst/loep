@@ -114,13 +114,16 @@ export interface SpaceStep {
  * The decision behind the five-minute check, apart from the writing, so a test can walk it without
  * waiting. A disk that loep cannot read has not recovered: the warning stays until there is a number
  * again. Below the floor loep says it once, and again only when the space fell further since (#783).
+ *
+ * `ending` is the look on the way out of a run: the same warning, without the promise that the run goes
+ * on, because it does not.
  */
-export function spaceStep(free: number | null, floor: number, warned: number | null): SpaceStep {
+export function spaceStep(free: number | null, floor: number, warned: number | null, ending = false): SpaceStep {
   if (free === null) return { logNl: null, lowSpace: undefined, warned };
   if (free < floor) {
     if (warned !== null && free >= warned) return { logNl: null, lowSpace: undefined, warned };
     return {
-      logNl: `de schijf is onder de vloer: ${free} GB vrij (vloer ${floor} GB); de run gaat door, maar maak ruimte`,
+      logNl: `de schijf is onder de vloer: ${free} GB vrij (vloer ${floor} GB)${ending ? "" : "; de run gaat door, maar maak ruimte"}`,
       lowSpace: { gb: free, floor },
       warned: free,
     };
@@ -206,6 +209,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     humanNl: null,
     // The run passed the floor to start, so a warning of an earlier run says nothing about this one.
     lowSpaceGb: null,
+    lowSpaceFloorGb: null,
     ...(fresh ? { continues: 0, handouts: [] } : {}),
   });
   // The log is appended to, never restarted: it is the history of the site, not of one start.
@@ -214,110 +218,117 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   // throws hours away and the floor says nothing about what this run still has to write. But nobody runs `df`
   // at four in the morning, so loep says it: one line in the log, and `loep status` shows it (#783).
   let warnedSpaceGb: number | null = null;
-  const checkSpace = (): void => {
-    const step = spaceStep(freeGb(homeDir()), freeFloorGb(), warnedSpaceGb);
+  const checkSpace = (ending = false): void => {
+    const look = spaceStep(freeGb(homeDir()), freeFloorGb(), warnedSpaceGb, ending);
     // A look that cannot write must never cost the run: this is where the disk fills up, so the writes it
     // makes are exactly the ones that fail, and an exception in a timer ends the process (#783, review).
     let written = true;
     try {
-      if (step.logNl !== null) log(step.logNl);
+      if (look.logNl !== null) log(look.logNl);
     } catch {
       written = false;
     }
-    if (step.lowSpace !== undefined) {
+    if (look.lowSpace !== undefined) {
       try {
-        updateSite(statePath(), site.slug, { lowSpaceGb: step.lowSpace?.gb ?? null, lowSpaceFloorGb: step.lowSpace?.floor ?? null });
+        updateSite(statePath(), site.slug, { lowSpaceGb: look.lowSpace?.gb ?? null, lowSpaceFloorGb: look.lowSpace?.floor ?? null });
       } catch {
         written = false;
       }
     }
     // Only when both landed: otherwise the next look tries again instead of thinking it already said so.
-    if (written) warnedSpaceGb = step.warned;
+    if (written) warnedSpaceGb = look.warned;
   };
   const spaceTimer = setInterval(checkSpace, SPACE_CHECK_MS);
   // A timer that is never cleared keeps the process alive, so every way out of this site stops it, and
   // unref'd it cannot keep a caller that missed one alive either.
   spaceTimer.unref();
   const finish = (state: SiteState): SiteState => {
-    // One last look, so a warning that the disk recovered in the meantime does not outlive the run.
-    checkSpace();
+    // One last look, so a warning that the disk recovered in the meantime does not outlive the run. It
+    // words itself as the end of the run, because that is what it is.
+    checkSpace(true);
     clearInterval(spaceTimer);
     return state;
   };
-  // Which agent runs this site: LOEP_REGIE, or the first that is installed. It is said in the log, so a
-  // run of hours can be read back without guessing what answered.
-  let backend: ReturnType<typeof chooseBackend>;
   try {
-    backend = chooseBackend();
-  } catch (error) {
-    log(`geen agent: ${error instanceof Error ? error.message : String(error)}`);
-    return finish(updateSite(statePath(), site.slug, { phase: "fout", pid: null, regiePid: null, regieSince: null, step: "start" }));
-  }
-  log(`regie: ${backend.backend} (${backend.whyNl})`);
-  // A run that is already there goes on from where it stands, also when nobody says what happened: a
-  // loep that was killed, or a regie that stopped with an error. Without this the regie would begin the
-  // skill at the first step, in a run that has one behind it.
-  let resumeNl = options.resumeNl ?? (fresh ? null : continueNl(run));
-  log(`regie start${resumeNl ? " (hervat)" : ""}: ${run}`);
-
-  let continues = options.byPerson === true ? 0 : known.continues;
-  for (;;) {
-    const before = runSnapshot(run);
-    let result: Awaited<ReturnType<typeof startRegie>>;
+    // Which agent runs this site: LOEP_REGIE, or the first that is installed. It is said in the log, so a
+    // run of hours can be read back without guessing what answered.
+    let backend: ReturnType<typeof chooseBackend>;
     try {
-      result = await startRegie({
-        backend: backend.backend,
-        args: regieArgs(backend.backend, regiePrompt({ site, run, atOnce: site.atOnce, resumeNl }), run),
-        // The choice travels with the regie, so `audit waves` starts the agents on the same backend. Without it
-        // a machine with two of them could run the regie on one and the waves on the other.
-        env: { ...regieEnvOf(backend.backend), LOEP_REGIE: backend.backend },
-        cwd: dir,
-        transcript: transcriptPath(site),
-        onStep: (found) => {
-          if (found === step) return;
-          step = found;
-          // Written as it changes, so `loep status <site>` in another window says what the regie is doing now
-          // and not what it was doing when it last stopped (#748). One write per step, not per line of the stream.
-          updateSite(statePath(), site.slug, { step: found });
-          options.onStep?.(found);
-        },
-        onStart: (pid) => {
-          updateSite(statePath(), site.slug, { regiePid: pid, regieSince: new Date().toISOString() });
-        },
-      });
+      backend = chooseBackend();
     } catch (error) {
-      log(`de regie startte niet: ${error instanceof Error ? error.message : String(error)}`);
+      log(`geen agent: ${error instanceof Error ? error.message : String(error)}`);
       return finish(updateSite(statePath(), site.slug, { phase: "fout", pid: null, regiePid: null, regieSince: null, step: "start" }));
     }
-    // The regie is gone when its stream closes; what it left behind decides the rest.
-    updateSite(statePath(), site.slug, { regiePid: null, regieSince: null });
-    if (result.interrupted) {
-      // Somebody stopped loep: no next turn and no next site. The run stays for resume.
-      log(`regie onderbroken (code ${String(result.code)}${result.signal ? `, signaal ${result.signal}` : ""}, laatste stap ${step ?? "geen"}); de run blijft staan`);
-      return finish(updateSite(statePath(), site.slug, { phase: "gepauzeerd", pid: null, step, continues }));
-    }
+    log(`regie: ${backend.backend} (${backend.whyNl})`);
+    // A run that is already there goes on from where it stands, also when nobody says what happened: a
+    // loep that was killed, or a regie that stopped with an error. Without this the regie would begin the
+    // skill at the first step, in a run that has one behind it.
+    let resumeNl = options.resumeNl ?? (fresh ? null : continueNl(run));
+    log(`regie start${resumeNl ? " (hervat)" : ""}: ${run}`);
 
-    const question = readQuestion(dir);
-    const sealed = isSealed(run);
-    const grew = runSnapshot(run) !== before;
-    log(`regie stopt (code ${String(result.code)}${result.signal ? `, signaal ${result.signal}` : ""}, laatste stap ${step ?? "geen"})`);
-    const half = question === null && !sealed;
-    const space = half && grew ? spaceProblemNl(freeGb(homeDir())) : null;
-    if (space !== null) log(`geen volgende beurt: ${space}`);
-    if (half && grew && space === null && continues < MAX_CONTINUES) {
-      continues += 1;
-      resumeNl = continueNl(run);
-      log(`de run is niet af en er is geen vraag: beurt ${continues} van ${MAX_CONTINUES}`);
-      updateSite(statePath(), site.slug, { continues, step });
-      continue;
+    let continues = options.byPerson === true ? 0 : known.continues;
+    for (;;) {
+      const before = runSnapshot(run);
+      let result: Awaited<ReturnType<typeof startRegie>>;
+      try {
+        result = await startRegie({
+          backend: backend.backend,
+          args: regieArgs(backend.backend, regiePrompt({ site, run, atOnce: site.atOnce, resumeNl }), run),
+          // The choice travels with the regie, so `audit waves` starts the agents on the same backend. Without it
+          // a machine with two of them could run the regie on one and the waves on the other.
+          env: { ...regieEnvOf(backend.backend), LOEP_REGIE: backend.backend },
+          cwd: dir,
+          transcript: transcriptPath(site),
+          onStep: (found) => {
+            if (found === step) return;
+            step = found;
+            // Written as it changes, so `loep status <site>` in another window says what the regie is doing now
+            // and not what it was doing when it last stopped (#748). One write per step, not per line of the stream.
+            updateSite(statePath(), site.slug, { step: found });
+            options.onStep?.(found);
+          },
+          onStart: (pid) => {
+            updateSite(statePath(), site.slug, { regiePid: pid, regieSince: new Date().toISOString() });
+          },
+        });
+      } catch (error) {
+        log(`de regie startte niet: ${error instanceof Error ? error.message : String(error)}`);
+        return finish(updateSite(statePath(), site.slug, { phase: "fout", pid: null, regiePid: null, regieSince: null, step: "start" }));
+      }
+      // The regie is gone when its stream closes; what it left behind decides the rest.
+      updateSite(statePath(), site.slug, { regiePid: null, regieSince: null });
+      if (result.interrupted) {
+        // Somebody stopped loep: no next turn and no next site. The run stays for resume.
+        log(`regie onderbroken (code ${String(result.code)}${result.signal ? `, signaal ${result.signal}` : ""}, laatste stap ${step ?? "geen"}); de run blijft staan`);
+        return finish(updateSite(statePath(), site.slug, { phase: "gepauzeerd", pid: null, step, continues }));
+      }
+
+      const question = readQuestion(dir);
+      const sealed = isSealed(run);
+      const grew = runSnapshot(run) !== before;
+      log(`regie stopt (code ${String(result.code)}${result.signal ? `, signaal ${result.signal}` : ""}, laatste stap ${step ?? "geen"})`);
+      const half = question === null && !sealed;
+      const space = half && grew ? spaceProblemNl(freeGb(homeDir())) : null;
+      if (space !== null) log(`geen volgende beurt: ${space}`);
+      if (half && grew && space === null && continues < MAX_CONTINUES) {
+        continues += 1;
+        resumeNl = continueNl(run);
+        log(`de run is niet af en er is geen vraag: beurt ${continues} van ${MAX_CONTINUES}`);
+        updateSite(statePath(), site.slug, { continues, step });
+        continue;
+      }
+      if (half && !grew) log("de run is niet veranderd; nog een beurt zou hetzelfde kosten");
+      const phase = question !== null ? "vraagt" : sealed ? "klaar" : "fout";
+      const handouts = phase === "klaar" ? handOut(site.slug, run) : [];
+      for (const file of handouts) log(`rapport: ${file}`);
+      if (phase === "klaar" && handouts.length === 0) log("geen rapport om uit te geven: de run heeft geen evaluation.json, of handout faalde");
+      log(`stand: ${phase}`);
+      return finish(updateSite(statePath(), site.slug, { phase, pid: null, step, question, handouts, continues: phase === "klaar" || phase === "vraagt" ? 0 : continues }));
     }
-    if (half && !grew) log("de run is niet veranderd; nog een beurt zou hetzelfde kosten");
-    const phase = question !== null ? "vraagt" : sealed ? "klaar" : "fout";
-    const handouts = phase === "klaar" ? handOut(site.slug, run) : [];
-    for (const file of handouts) log(`rapport: ${file}`);
-    if (phase === "klaar" && handouts.length === 0) log("geen rapport om uit te geven: de run heeft geen evaluation.json, of handout faalde");
-    log(`stand: ${phase}`);
-    return finish(updateSite(statePath(), site.slug, { phase, pid: null, step, question, handouts, continues: phase === "klaar" || phase === "vraagt" ? 0 : continues }));
+  } finally {
+    // A throw after the timer exists leaves it behind otherwise, and loep would keep writing the warning
+    // for a run it gave up on (review #783).
+    clearInterval(spaceTimer);
   }
 }
 

@@ -64,10 +64,10 @@ export interface SiteState {
   /** What a person did through loep (answer, sign, decide, statement) since the regie stopped, for the next resume. */
   humanNl: string | null;
   /**
-   * The free space a running loep last saw while the disk was below the floor, or null. The run goes on;
-   * this is the warning for the person that `loep status` shows (#783). The floor of that moment is kept
-   * with it, because a run can have been started with another `LOEP_MIN_FREE_GB` than the one that reads
-   * the state now.
+   * The lowest free space a running loep saw while the disk was below the floor, or null: a look that finds
+   * more room than that does not overwrite it. This is the warning for the person that `loep status` shows
+   * (#783). The floor of that moment is kept with it, because a run can have been started with another
+   * `LOEP_MIN_FREE_GB` than the one that reads the state now.
    */
   lowSpaceGb: number | null;
   /** The floor the run was under when it saw that free space; null when there is no warning. */

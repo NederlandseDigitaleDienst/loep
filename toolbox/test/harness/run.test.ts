@@ -311,9 +311,14 @@ test("de vijfminutencontrole zegt het één keer, opnieuw bij een daling, en zwi
   assert.equal(back.logNl, "de schijf is weer boven de vloer: 30 GB vrij");
   assert.equal(back.lowSpace, null);
   assert.equal(back.warned, null);
+  // Precies op de vloer is nog geen ruimte om te beginnen: de grens is "eronder".
+  assert.equal(spaceStep(14.9, 15, null).lowSpace?.gb, 14.9);
+  assert.equal(spaceStep(15, 15, null).lowSpace, undefined);
   // Een schijf die niet te lezen is, is geen schijf die hersteld is: de waarschuwing blijft staan.
   assert.deepEqual(spaceStep(null, 15, 4), { logNl: null, lowSpace: undefined, warned: 4 });
   assert.deepEqual(spaceStep(null, 15, null), { logNl: null, lowSpace: undefined, warned: null });
+  // De laatste blik bij het einde van een run belooft niet dat de run doorgaat, want hij stopt.
+  assert.equal(spaceStep(9, 15, null, true).logNl, "de schijf is onder de vloer: 9 GB vrij (vloer 15 GB)");
 });
 
 test("een regie die iemand stopt, krijgt geen volgende beurt, ook niet als de run groeide", async () => {

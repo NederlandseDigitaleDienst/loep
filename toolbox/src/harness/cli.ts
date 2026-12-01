@@ -150,7 +150,7 @@ function statusTextNl(site: Site, site_: SiteState, words: string[] = []): strin
     field(
       "schijf",
       site_.phase === "loopt" && !isGone(site_)
-        ? `de schijf is onder de vloer: ${site_.lowSpaceGb} GB vrij${floor}; de run gaat door, maar maak ruimte`
+        ? `de schijf kwam onder de vloer: ${site_.lowSpaceGb} GB vrij${floor}; de run gaat door, maar maak ruimte`
         : `tijdens de run kwam de schijf onder de vloer: ${site_.lowSpaceGb} GB vrij${floor}`,
     );
   }

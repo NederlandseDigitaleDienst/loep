@@ -300,6 +300,9 @@ test("status zegt het als de schijf tijdens de run onder de vloer kwam (#783)", 
   assert.doesNotMatch(String(status.stdout), /de run gaat door/);
   // `loep status` zonder site noemt haar ook, zodat een run die de schijf vult niet pas bij de site opvalt.
   assert.match(String(call("status").stdout), /De schijf kwam onder de vloer bij: voorbeeld\.nl\./);
+  // Een run die nog loopt zegt het in de tegenwoordige tijd, met de vloer uit de state.
+  updateSite(join(dir, ".loep", "state.json"), "voorbeeld.nl", { phase: "loopt", pid: process.pid });
+  assert.match(String(call("status", "voorbeeld.nl").stdout), /de schijf kwam onder de vloer: 9 GB vrij \(vloer 15 GB\); de run gaat door, maar maak ruimte/);
 });
 
 test("een breedteschema van één site houdt de run op één site, ook met LOEP_MAX_SITES 8 (#757)", () => {
