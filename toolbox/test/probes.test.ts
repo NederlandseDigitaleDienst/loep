@@ -193,68 +193,89 @@ test("the hover probe measures the boundary and the drawing of a control while i
   await page.context().close();
 });
 
-test("of a slider the thumb is measured, not the line of its track: a good thumb is clear and a bad one a candidate, at rest and while pointed at (#804)", async () => {
-  const page = await open("/sliders.html");
-  const atRest = (await pageContrast(page)).controls;
-  const rest = (id: string) => atRest.find((control) => control.where === id)!;
-  const seen = (control: ControlContrast) => [control.outside, control.edge, control.fill, control.outcome];
-  const pointedAt = async (id: string): Promise<ControlContrast> => {
-    await page.mouse.move(0, 0);
-    await page.locator(id).hover();
-    return (await elementContrast(page, [id]))!.control!;
-  };
+/** What each slider on sliders.html comes out as, the same in light and dark. */
+const SLIDERS: Record<string, ControlContrast["outcome"]> = {
+  // A faint border on the track, a filled track and a soft shadow do not change what the thumb is.
+  "#plain": "duidelijk", "#good": "duidelijk", "#bordered": "duidelijk", "#upright": "duidelijk", "#flush-good": "duidelijk",
+  // A dark track on one side of it does not make up for a thumb that is hard to see.
+  "#bad": "kandidaat", "#soft": "kandidaat", "#flush-bad": "kandidaat", "#outside": "kandidaat",
+  // The page and the track disagree: one bar with the track, or a gap in it.
+  "#gap": "cantTell", "#flush-same": "cantTell", "#flush-wide": "cantTell", "#flush-gap": "cantTell",
+  // A line or shadow too thin to read, before, on and past the line around the thumb, or an image.
+  "#hairline": "cantTell", "#ring": "cantTell", "#ring-on-line": "cantTell", "#halo": "cantTell", "#picture": "cantTell",
+  "#unseen": "cantTell", "#tilted": "cantTell",
+};
 
-  // A faint border on the track of a slider whose thumb reaches 3:1 easily.
-  assert.deepEqual(seen(rest("#good")), ["#ffffff", "#1f4e79", "#1f4e79", "duidelijk"]);
-  assert.deepEqual(seen(await pointedAt("#good")), ["#ffffff", "#35679a", "#35679a", "duidelijk"]);
-  // A dark track does not make up for a thumb that is hard to see.
-  assert.deepEqual(seen(rest("#bad")), ["#ffffff", "#cccccc", "#cccccc", "kandidaat"]);
-  assert.deepEqual(seen(await pointedAt("#bad")), ["#ffffff", "#cccccc", "#cccccc", "kandidaat"]);
-  // Good at rest and hard to see under the pointer.
-  assert.deepEqual([rest("#fades").outcome, (await pointedAt("#fades")).outcome], ["duidelijk", "kandidaat"]);
-  // The browser's own slider on black: pointing at its track darkens the track, not the thumb.
-  assert.deepEqual([rest("#plain").outside, rest("#plain").outcome], ["#000000", "duidelijk"]);
-  const plain = await pointedAt("#plain");
-  assert.deepEqual([plain.outside, plain.outcome, plain.fill], ["#000000", "duidelijk", rest("#plain").fill], JSON.stringify(plain));
+test("of a slider that the browser draws the thumb is measured, at rest and while pointed at, in light and in dark (#804)", async () => {
+  for (const colorScheme of ["light", "dark"] as const) {
+    const page = await open("/sliders.html");
+    await page.emulateMedia({ colorScheme });
+    const atRest = (await pageContrast(page)).controls;
+    // Measuring the page gives the first control focus; its focus ring is not part of the slider.
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    const rest = (id: string) => atRest.find((control) => control.where === id)!;
+    const pointedAt = async (id: string): Promise<ControlContrast> => {
+      await page.mouse.move(0, 0);
+      await page.locator(id).hover();
+      return (await elementContrast(page, [id]))!.control!;
+    };
+    for (const [id, outcome] of Object.entries(SLIDERS)) {
+      for (const [state, measured] of [["rest", rest(id)], ["hover", await pointedAt(id)]] as const) {
+        const said = `${colorScheme} ${state} ${id}: ${JSON.stringify(measured)}`;
+        assert.equal(measured.outcome, outcome, said);
+        assert.equal(measured.part, "schuifknop", said);
+        // Colours and ratios go with an answer; without one there is a reason and what was read.
+        assert.equal(measured.outside === null && measured.fillRatio === null && measured.edgeRatio === null, outcome === "cantTell", said);
+        if (outcome === "cantTell") assert.ok(measured.reason && measured.pairs!.length > 0, said);
+        else assert.deepEqual([measured.reason, measured.pairs], [undefined, undefined], said);
+        const best = Math.max(measured.edgeRatio ?? 0, measured.fillRatio ?? 0);
+        if (outcome !== "cantTell") assert.equal(best >= 3, outcome === "duidelijk", said);
+      }
+    }
+    // Good at rest and hard to see under the pointer.
+    assert.deepEqual([rest("#fades").outcome, (await pointedAt("#fades")).outcome], ["duidelijk", "kandidaat"], colorScheme);
+    assert.deepEqual(rest("#outside").thumb, { x: 176, y: -10, width: 24, height: 24 }, "from right to left, higher than its box");
+    assert.ok(rest("#upright").thumb!.y > 60, "20 of 100 stands near the bottom");
 
-  // Wherever the thumb stands: at the end, from right to left, upright, and higher than the box of the slider.
-  assert.deepEqual([rest("#black").thumb!.x, rest("#black").fill, rest("#black").outcome], [0, "#000000", "duidelijk"]);
-  assert.deepEqual([rest("#upright").fill, rest("#upright").outcome], ["#cccccc", "kandidaat"]);
-  assert.ok(rest("#upright").thumb!.y > 60, "20 of 100 stands near the bottom");
-  assert.deepEqual([rest("#thin").thumb, rest("#thin").fill, rest("#thin").outcome], [{ x: 0, y: -10, width: 24, height: 24 }, "#cccccc", "kandidaat"]);
-  // A border of its own shows a thumb with the colour of the page.
-  assert.deepEqual(seen(rest("#bordered")), ["#ffffff", "#1f4e79", "#ffffff", "duidelijk"]);
-  // What the pixels do not settle is not measured, with the reason.
-  for (const [id, reason] of [["#shadowed", /lijn of schaduw/], ["#unseen", /niet getekend/], ["#inside", /een deel van wat eromheen ligt/], ["#own-none", /niet gevonden/]] as const) {
-    assert.deepEqual([...seen(rest(id)), rest(id).fillRatio], [null, null, null, "cantTell", null], id);
-    assert.match(rest(id).reason!, reason);
+    // A slider the page draws is measured as any other control: nothing here says which part is its thumb.
+    for (const id of ["#drawn", "#drawn-bar", "#drawn-pill"]) assert.deepEqual([rest(id).part, rest(id).thumb, rest(id).reason], [undefined, undefined, undefined], id);
+    assert.deepEqual([rest("#drawn-bar").outcome, rest("#drawn-pill").outcome], ["duidelijk", "duidelijk"]);
+    await page.context().close();
   }
+});
 
-  // A slider the page draws itself: the part that stands where the value puts it. A slider that is the thumb itself is measured as any control.
-  assert.deepEqual([rest("#own-good").thumb, ...seen(rest("#own-good"))], [{ x: 38, y: 2, width: 20, height: 20 }, "#ffffff", "#1f4e79", "#1f4e79", "duidelijk"]);
-  assert.deepEqual(seen(rest("#own-bad")), ["#ffffff", "#cccccc", "#cccccc", "kandidaat"]);
-  assert.deepEqual(seen(rest("#hidden-range")), ["#ffffff", "#cccccc", "#cccccc", "kandidaat"]);
-  assert.deepEqual([rest("#own-knob").part, rest("#own-knob").outcome], [undefined, "kandidaat"]);
+test("a slider that is not settled gives the colours that were read, so the ratio is never estimated (#804)", async () => {
+  const page = await open("/sliders.html");
+  const controls = (await pageContrast(page)).controls;
+  const ratio = (id: string, first: string, second: string): number | undefined => controls.find((control) => control.where === id)!.pairs!.find((pair) => pair.parts.join() === [first, second].join())?.ratio;
+  // One bar with the track: nothing between the thumb and the track, however clear the bar is on the page.
+  assert.deepEqual([ratio("#flush-same", "vlak", "pagina"), ratio("#flush-same", "vlak", "baan vóór de knop"), ratio("#flush-same", "vlak", "baan na de knop")], [12.6, 1, 1]);
+  // A gap in the track: the other way around.
+  assert.deepEqual([ratio("#flush-gap", "vlak", "pagina"), ratio("#flush-gap", "vlak", "baan vóór de knop"), ratio("#flush-gap", "vlak", "baan na de knop")], [1, 12.6, 12.6]);
+  // A border of one pixel on a circle has no pixel of its own colour: that one comes from the style.
+  assert.equal(ratio("#hairline", "lijn of schaduw uit de opmaak", "pagina"), 4.5);
+  // Without a thumb, the colours of the bar.
+  assert.ok(controls.find((control) => control.where === "#unseen")!.pairs!.some((pair) => pair.parts[1] === "pagina" && pair.ratio === 12.6));
   await page.context().close();
 });
 
-test("the hover probe and the dossier of 1.4.11 name the thumb of a slider and why one is not measured (#804)", async () => {
+test("the hover probe and the dossier of 1.4.11 give a slider that is not settled the same way, at rest and while pointed at (#804)", async () => {
   const page = await open("/sliders.html");
   const targets = await call<Described[]>(page, "hoverTargets");
   const nonText: NonNullable<States["hoverNonText"]> = [];
   const outDir = await mkdtemp(join(tmpdir(), "loep-slider-"));
-  for (const id of ["#plain", "#good", "#fades", "#unseen"]) await probeHoverTarget(page, targets.find((entry) => entry.path.join() === id)!, { label: "P1", outDir, screenshot: (trigger) => `${trigger}.png`, nonText });
-  assert.deepEqual(nonText.map((row) => [row.where, row.boundary!.outcome]), [["#plain", "duidelijk"], ["#good", "duidelijk"], ["#fades", "kandidaat"], ["#unseen", "cantTell"]]);
+  for (const id of ["#plain", "#good", "#fades", "#flush-same"]) await probeHoverTarget(page, targets.find((entry) => entry.path.join() === id)!, { label: "P1", outDir, screenshot: (trigger) => `${trigger}.png`, nonText });
+  assert.deepEqual(nonText.map((row) => [row.where, row.boundary!.outcome]), [["#plain", "duidelijk"], ["#good", "duidelijk"], ["#fades", "kandidaat"], ["#flush-same", "cantTell"]]);
   const controls = (await pageContrast(page)).controls;
   const run = { pages: [{ label: "P1", item: { slug: "sliders" }, tabwalk: { stops: [] }, tabwalkDark: null }], contrast: [{ url: "x", slug: "sliders", scheme: "light", measurements: [], controls, graphics: [] }], states: { hoverNonText: nonText } } as unknown as RunData;
-  type Row = { where: string; part?: string; foreground?: string; reason?: string; thumb?: unknown };
+  type Row = { where: string; part?: string; foreground?: string; reason?: string; pairs?: unknown[] };
   const dossier = uiContrast(run, "1.4.11") as { controls: { candidates: Row[] }; pointedAt: { candidates: Row[]; cantTell: Row[] } };
   assert.deepEqual(dossier.pointedAt.candidates.map((row) => [row.where, row.part, row.foreground]), [["#fades", "schuifknop", "#cccccc"]]);
-  assert.deepEqual(dossier.pointedAt.cantTell.map((row) => [row.where, row.part]), [["#unseen", "schuifknop"]]);
-  assert.match(dossier.pointedAt.cantTell[0]!.reason!, /niet getekend/);
-  const unseen = dossier.controls.candidates.find((row) => row.where === "#unseen")!;
-  assert.deepEqual([unseen.part, unseen.thumb], ["schuifknop", null]);
-  assert.match(unseen.reason!, /niet getekend/);
+  const pointedAt = dossier.pointedAt.cantTell;
+  assert.deepEqual(pointedAt.map((row) => [row.where, row.part]), [["#flush-same", "schuifknop"]]);
+  const rest = dossier.controls.candidates.find((row) => row.where === "#flush-same")!;
+  assert.deepEqual([rest.part, rest.reason, rest.pairs], ["schuifknop", pointedAt[0]!.reason, pointedAt[0]!.pairs]);
+  assert.ok(rest.pairs!.length > 0);
   await page.context().close();
 });
 
@@ -267,13 +288,13 @@ test("the thumb of a slider is found inside a frame too: of the same origin, of 
     }, [src, style] as const);
     const frame = (await (await page.locator("iframe").elementHandle())!.contentFrame())!;
     await frame.waitForURL(src);
-    await frame.waitForSelector("#drawn-label", { timeout: 5000 });
+    await frame.waitForSelector("#good", { timeout: 5000 });
     const view = await frameAsPage(page, frame);
     const of = async (id: string): Promise<ControlContrast> => (await elementContrast(view, [id]))!.control!;
-    const thin = await of("#thin");
-    assert.deepEqual([thin.thumb, thin.outcome], [{ x: 0, y: -10, width: 24, height: 24 }, "kandidaat"], src);
     const good = await of("#good");
     assert.deepEqual([good.thumb, good.fill, good.outcome], [{ x: 55, y: 0, width: 16, height: 16 }, "#1f4e79", "duidelijk"], src);
+    const bad = await of("#bad");
+    assert.deepEqual([bad.thumb, bad.fill, bad.outcome], [{ x: 55, y: 0, width: 16, height: 16 }, "#cccccc", "kandidaat"], src);
   }
   await page.context().close();
 });
