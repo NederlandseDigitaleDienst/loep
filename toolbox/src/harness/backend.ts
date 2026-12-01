@@ -164,6 +164,8 @@ const KEPT_ENV = new Set([
   "PLAYWRIGHT_BROWSERS_PATH",
   // Where the runs of this machine are: the regie and every command under her read the same home as loep.
   "LOEP_HOME",
+  // Where every command under a regie puts itself down, so a stop finds it (STARTED_ENV in started.ts).
+  "LOEP_STARTED",
   // The mailbox of the run itself, which her `mail wait` and `mail cleanup` open (MAILBOX_ENV in
   // lib/mailbox.ts). The login reaches her only through the environment, as `mailbox` itself says, so
   // leaving it out would fail every run with a mailbox; a regie that writes `env` into the run does put

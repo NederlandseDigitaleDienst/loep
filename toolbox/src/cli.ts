@@ -499,6 +499,8 @@ async function main(): Promise<void> {
     process.exitCode = await (await import("./harness/cli.ts")).harnessCli(argv.slice(2));
     return;
   }
+  // Under a regie every command says that it runs, so a stop finds it. Only the harness above does not: it does the stopping.
+  if (process.env["LOEP_STARTED"] !== undefined) (await import("./harness/started.ts")).enterStarted(argv[2], argv[3]);
   // A session takes its commands and options as they come; it parses them itself.
   if (argv[2] === "session") {
     const { sessionCli, SESSION_USAGE } = await import("./session/client.ts");
@@ -1254,6 +1256,9 @@ async function main(): Promise<void> {
       const site = stored === undefined ? null : siteState(state, stored.slug);
       if (site !== null && site.phase !== "klaar") throw new Error(`de run van ${site.slug} staat op "${site.phase}", niet op klaar; alleen een klaar onderzoek wordt ingepakt. Hervatten of afmaken gaat eerst, inpakken kan daarna`);
       if (site !== null && regieRuns(site)) throw new Error(`de regie van ${site.slug} loopt nog (proces ${String(site.regiePid)}); wacht tot die stopt`);
+      const { startedNl, startedRuns } = await import("./harness/started.ts");
+      const beside = site === null ? [] : startedRuns(site.slug).filter(({ pid }) => pid !== process.pid);
+      if (site !== null && beside.length > 0) throw new Error(`van de regie van ${site.slug} loopt nog ${startedNl(beside)}; wacht tot dat klaar is`);
       const check = await checkSeal(run);
       if (check === null) throw new Error(`deze run is niet verzegeld; alleen een klaar onderzoek wordt ingepakt. Verzegel eerst met: loep audit seal --run ${run}`);
       if (check.problems.length > 0) throw new Error(`het zegel klopt niet, dus een archief zou ook niet kloppen: ${check.problems.slice(0, 3).join("; ")}${check.problems.length > 3 ? `; en nog ${check.problems.length - 3}` : ""}`);
