@@ -120,6 +120,15 @@ export function jsonIn(answer: string): unknown {
  */
 const live = new Map<ChildProcess, ReturnType<typeof putAgent> | null>();
 
+/** Somebody stopped the waves: nothing starts any more, and the process ends when its agents are gone. */
+let stopping = false;
+
+/** How long after the start of an agent loep puts down what its start script started. */
+const FAMILY_MS = 2_000;
+
+/** How long stopped waves wait for their agents; those that take longer are put down, as the waves themselves are. */
+const STOP_MS = 60_000;
+
 /**
  * One agent: one question, one answer, nothing kept. An agent that exited with a non-zero code, or whose
  * stream holds an error of the model, has no answer: the promise rejects, and the workflow counts it as
@@ -127,6 +136,8 @@ const live = new Map<ChildProcess, ReturnType<typeof putAgent> | null>();
  */
 export function runAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: string, run: string): Promise<string> {
   const program = programOf(choice);
+  // Never settled: the process ends as soon as the agents that run are gone.
+  if (stopping) return new Promise(() => {});
   return new Promise((resolve, reject) => {
     // The model of the run, unless a person gave this role another one with --models. Only the command line
     // gets that one: a start command can pick its key by the model, and that stays the model of the run.
@@ -136,14 +147,25 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
       env: regieEnvOf(choice),
       stdio: ["ignore", "pipe", "pipe"],
     });
+    let unplaced: Error | null = null;
     live.set(child, null);
     try {
       if (child.pid !== undefined) live.set(child, putAgent(child.pid, run));
     } catch (error) {
-      // An agent a stop cannot find must not run.
+      // An agent a stop cannot find must not run. The waves hear it once it is gone, so they do not end before it.
+      unplaced = new Error(`de agent is niet vast te leggen en is gestopt: ${error instanceof Error ? error.message : String(error)}`);
       if (child.pid !== undefined) signalTree(child.pid, "SIGTERM");
-      reject(new Error(`de agent is niet vast te leggen en stopt: ${error instanceof Error ? error.message : String(error)}`));
     }
+    // Before anybody can stop it: a Ctrl-C also reaches the start script, and when that is gone, nothing
+    // leads to the agent under it any more (#790, review).
+    const family = setTimeout(() => {
+      try {
+        live.get(child)?.putAll();
+      } catch {
+        // The agent itself is down; a stop tries this again.
+      }
+    }, FAMILY_MS);
+    family.unref();
     let out = "";
     let err = "";
     child.stdout.setEncoding("utf8");
@@ -155,6 +177,7 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
       err += chunk;
     });
     const gone = (): void => {
+      clearTimeout(family);
       live.get(child)?.leave();
       live.delete(child);
     };
@@ -164,6 +187,7 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
     });
     child.on("close", (code) => {
       gone();
+      if (unplaced !== null) return reject(unplaced);
       const answer = finalTextOf(choice.agent, out);
       const last = redact(err.trim().split("\n").at(-1) ?? "", secretValues(choice));
       if (answer === null || code !== 0) {
@@ -235,11 +259,10 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
   // Two pools would take the same tasks and write the same files. Nothing is asked or started before this.
   const taken = await takeRun(options.run);
   if ("running" in taken) {
-    const pids = taken.running.map(({ pid }) => String(pid)).join(",");
     throw new Error(
       taken.running.length === 0
-        ? "op deze run starten op hetzelfde moment nog golven. Draai dit commando over een minuut opnieuw; het begint alleen als er dan niets meer loopt"
-        : `op deze run loopt nog ${startedNl(taken.running)}, van golven die al begonnen. Er is niets gestart. Kijk elke paar minuten of het er nog is, met: ps -p ${pids}. Draai daarna dit commando opnieuw`,
+        ? "op deze run starten op hetzelfde moment nog golven. Er is niets gestart. Draai dit commando over een minuut opnieuw; het begint alleen als er dan niets meer loopt"
+        : `op deze run loopt nog ${startedNl(taken.running)}, van golven die al begonnen. Er is niets gestart. Draai dit commando over een paar minuten opnieuw; het begint pas als er niets meer loopt`,
     );
   }
   try {
@@ -275,6 +298,14 @@ async function workWaves(options: WavesOptions): Promise<Record<string, unknown>
   // reparented and keep measuring the site after the person believes the run stopped.
   const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
   const forward = (signal: NodeJS.Signals): void => {
+    // loep stop sends its signal more than once, so only a second Ctrl-C means: do not wait.
+    if (stopping && signal !== "SIGINT") return;
+    const end = (): void => {
+      for (const each of signals) process.off(each, forward);
+      process.kill(process.pid, signal);
+    };
+    if (stopping) return end();
+    stopping = true;
     for (const [child, put] of live) {
       // Before the signal: a start script can be gone while its agent still stops.
       try {
@@ -284,8 +315,14 @@ async function workWaves(options: WavesOptions): Promise<Record<string, unknown>
       }
       if (child.pid !== undefined) signalTree(child.pid, "SIGTERM");
     }
-    process.off(signal, forward);
-    process.kill(process.pid, signal);
+    // Until their output closes, and not until they exit: an agent holds the output of a start script that is
+    // gone. As long as the waves are there, no others begin on this run.
+    const until = Date.now() + STOP_MS;
+    const wait = (): void => {
+      if (live.size === 0 || Date.now() >= until) end();
+      else setTimeout(wait, 50);
+    };
+    wait();
   };
   for (const signal of signals) process.on(signal, forward);
   const workflow = workflowFunction();
@@ -304,6 +341,8 @@ async function workWaves(options: WavesOptions): Promise<Record<string, unknown>
     (thunks: Array<() => Promise<unknown>>) => Promise.all(thunks.map((thunk) => thunk())),
     log,
   );
+  // The last agents ended because somebody stopped the waves: that is no outcome, and the signal ends the process.
+  if (stopping) await new Promise(() => {});
   if (unrecorded !== null) throw unrecorded;
   return history;
 }

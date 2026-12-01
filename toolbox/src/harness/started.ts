@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, randomInt, randomUUID } from "node:crypto";
-import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { homedir, userInfo } from "node:os";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { familyOf, isZombie } from "./process.ts";
 import { siteDir } from "./paths.ts";
 import { alive, processStart, stillRuns } from "./state.ts";
@@ -184,11 +184,25 @@ export function wavesFolder(run: string): string {
   } catch {
     // A run that is not there has no other name.
   }
-  return join(homedir(), ".loep", "waves", createHash("sha256").update(real).digest("hex").slice(0, 24));
+  // An empty HOME would give a path in the folder somebody works in.
+  const home = isAbsolute(homedir()) ? homedir() : userInfo().homedir;
+  return join(home, ".loep", "waves", createHash("sha256").update(real).digest("hex").slice(0, 24));
 }
 
 /** The runs this process has waves on: its own number would not tell two of them apart. */
 const held = new Set<string>();
+
+/** Take a file out of a folder, with those of processes that are gone and the folder itself when it is empty. */
+function tidy(dir: string, leave: () => void): void {
+  try {
+    leave();
+    // Each file by itself: a start that puts itself down right now must never lose its own.
+    for (const file of namesIn(dir)) if (runningOf(file) === null) rmSync(join(dir, file), { force: true });
+    rmdirSync(dir);
+  } catch {
+    // Not empty, or not to be removed. A file of a process that is gone holds nothing up.
+  }
+}
 
 /** How often two starts that met may try again, each after another wait. */
 const TRIES = 8;
@@ -205,9 +219,9 @@ export async function takeRun(run: string): Promise<{ running: Started[] } | { r
   try {
     for (let attempt = 0; attempt < TRIES; attempt += 1) {
       if (attempt > 0) await new Promise((done) => setTimeout(done, randomInt(20, 250)));
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
       let own: ReturnType<typeof put>;
       try {
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
         own = put(dir, process.pid, "waves");
       } catch (error) {
         // Somebody else was done and took the empty folder away.
@@ -219,18 +233,11 @@ export async function takeRun(run: string): Promise<{ running: Started[] } | { r
         return {
           release: () => {
             held.delete(dir);
-            try {
-              own.leave();
-              // Each file by itself: a start that puts itself down right now must never lose its own.
-              for (const file of namesIn(dir)) if (runningOf(file) === null) rmSync(join(dir, file), { force: true });
-              rmdirSync(dir);
-            } catch {
-              // Not empty, or not to be removed. A file of a process that is gone holds nothing up.
-            }
+            tidy(dir, own.leave);
           },
         };
       }
-      own.leave();
+      tidy(dir, own.leave);
     }
   } catch (error) {
     held.delete(dir);
@@ -242,15 +249,40 @@ export async function takeRun(run: string): Promise<{ running: Started[] } | { r
 
 /**
  * Put down an agent of the waves: for a stop of the regie, when there is one, and for the next waves on this
- * run. Its own commands do the first themselves.
+ * run. Its own commands do the first themselves. `putAll` adds what runs under it, and that stays after
+ * `leave`: it can outlive a start script, and once it is gone its file holds nothing up. Neither folder
+ * depends on the other, and `leave` never throws.
  */
 export function putAgent(pid: number, run: string): { leave: () => void; putAll: () => void } {
   const regie = process.env[STARTED_ENV];
   const waves = wavesFolder(run);
   const dirs = [...(regie === undefined || regie === "" ? [] : [regie]), ...(held.has(waves) ? [waves] : [])];
-  const placed = dirs.map((dir) => put(dir, pid, "agent"));
+  const leaves: (() => void)[] = [];
+  const each = (body: (dir: string) => void): void => {
+    const errors: unknown[] = [];
+    for (const dir of dirs) {
+      try {
+        body(dir);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (errors.length > 0) throw errors[0];
+  };
+  each((dir) => leaves.push(put(dir, pid, "agent").leave));
   return {
-    leave: () => placed.forEach(({ leave }) => leave()),
-    putAll: () => dirs.forEach((dir) => putFamily(dir, { pid, name: "agent" })),
+    leave: () => {
+      for (const leave of leaves.splice(0)) {
+        try {
+          leave();
+        } catch {
+          // The process is gone, so its file holds nothing up.
+        }
+      }
+    },
+    putAll: () => {
+      const family = familyOf(pid);
+      each((dir) => putFamily(dir, { pid, name: "agent" }, family));
+    },
   };
 }

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { after, test } from "node:test";
 import { AGENTS_LOG, readJudgedOn } from "../../src/lib/judged-on.ts";
 import type { Choice } from "../../src/harness/backend.ts";
-import { signalGroup } from "../../src/harness/process.ts";
-import { takeRun, wavesFolder } from "../../src/harness/started.ts";
+import { familyOf, signalGroup } from "../../src/harness/process.ts";
+import { putAgent, takeRun, wavesFolder } from "../../src/harness/started.ts";
 import { updateSite } from "../../src/harness/state.ts";
 import { choiceOfRun, jsonIn, runAgent, runWaves, workDirFor, workflowFunction } from "../../src/harness/waves.ts";
 
@@ -289,29 +289,35 @@ async function untilTrue(what: string, ready: () => boolean): Promise<void> {
   assert.ok(ready(), `duurt te lang: ${what}`);
 }
 
-/** An agent that writes down its number, and takes `stopMs` to stop after the signal. */
-function slowAgent(dir: string, stopMs: number): void {
-  writeFileSync(join(dir, "agent.mjs"), `import { appendFileSync } from "node:fs";
-process.on("SIGTERM", () => setTimeout(() => process.exit(1), ${stopMs}));
+/**
+ * An agent that writes down its number. After a signal it says so, and it stops when the test lets it. The
+ * start script stays between it and the waves, and goes at the signal itself.
+ */
+function slowAgent(dir: string, launcher: "sh" | "node" = "sh"): { heard: () => boolean; let: () => void } {
+  writeFileSync(join(dir, "agent.mjs"), `import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+const stop = () => { writeFileSync(${JSON.stringify(join(dir, "signaal"))}, ""); setInterval(() => existsSync(${JSON.stringify(join(dir, "mag"))}) && process.exit(1), 20); };
+process.on("SIGTERM", stop); process.on("SIGINT", stop);
 appendFileSync(${JSON.stringify(join(dir, "agents"))}, process.pid + "\\n");
 setTimeout(() => process.exit(1), 60000);
 `);
-  // Een startscript zonder exec: de agent leeft langer dan het script.
-  writeFileSync(join(dir, "claude"), `#!/bin/sh\n'${process.execPath}' '${join(dir, "agent.mjs")}'\nexit $?\n`, { mode: 0o755 });
+  const agent = join(dir, "agent.mjs");
+  const script = launcher === "sh" ? `#!/bin/sh\n'${process.execPath}' '${agent}'\nexit $?\n` : `#!${process.execPath}\nrequire("node:child_process").spawnSync(process.execPath, [${JSON.stringify(agent)}], { stdio: "inherit" });\n`;
+  writeFileSync(join(dir, "claude"), script, { mode: 0o755 });
+  return { heard: () => existsSync(join(dir, "signaal")), let: () => writeFileSync(join(dir, "mag"), "") };
 }
 
 test("een tweede golf op dezelfde run begint niet, ook niet met een andere naam of map van loep (#790)", { timeout: 60_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "waves-samen-"));
   const waves = wavesIn(dir);
   try {
-    slowAgent(dir, 0);
+    slowAgent(dir);
     const run = join(dir, "repo", "run");
     mkdirSync(run, { recursive: true });
     symlinkSync(run, join(dir, "andere-naam"));
     const first = waves.start(run);
     await untilTrue("de agent start", () => waves.agents().length === 1);
     const said = await waves.said(waves.start(join(dir, "andere-naam"), "andere-loep"));
-    assert.match(said, new RegExp(`waves \\(proces ${String(first.pid)}\\).*Er is niets gestart.*ps -p `));
+    assert.match(said, new RegExp(`waves \\(proces ${String(first.pid)}\\).*Er is niets gestart.*over een paar minuten opnieuw`));
     assert.equal(waves.agents().length, 1);
     assert.deepEqual(readdirSync(run), []);
     assert.deepEqual(readdirSync(join(dir, "repo")), ["run"], "er staat niets naast de run");
@@ -325,26 +331,43 @@ test("een tweede golf op dezelfde run begint niet, ook niet met een andere naam 
   }
 });
 
-test("nieuwe golven wachten op een agent van gestopte golven, en een crash houdt niets tegen (#790)", { timeout: 90_000 }, async () => {
-  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+// Ctrl-C gaat naar de hele groep. Een startscript in node is dan meteen weg, en de agent eronder niet.
+for (const [how, launcher, signal, group] of [
+  ["een stopsignaal", "sh", "SIGTERM", false],
+  ["Ctrl-C meteen na de start", "node", "SIGINT", true],
+  ["een kill -9 van de golven en hun startscript", "node", "SIGKILL", false],
+] as const) {
+  test(`nieuwe golven beginnen pas als de oude agent weg is, na ${how} (#790)`, { timeout: 90_000 }, async () => {
     const dir = mkdtempSync(join(tmpdir(), "waves-na-stop-"));
     const waves = wavesIn(dir);
     try {
-      slowAgent(dir, 5_000);
+      const agent = slowAgent(dir, launcher);
       const run = join(dir, "run");
       mkdirSync(run);
       const first = waves.start(run);
       const ended = new Promise((resolve) => first.on("close", resolve));
       await untilTrue("de agent start", () => waves.agents().length === 1);
-      first.kill(signal);
-      await new Promise((resolve) => first.on("exit", resolve));
+      const pid = waves.agents()[0]!;
+      const files = (): string[] => readdirSync(join(dir, "thuis", ".loep", "waves"), { recursive: true }).map(String);
+      if (signal === "SIGKILL") {
+        // Wat het startscript startte, staat er na twee seconden in. Daarna gaat ook het script weg.
+        await untilTrue("de agent onder het script is vastgelegd", () => files().some((file) => file.includes(`/${String(pid)}_`)));
+        const script = Number(/\/(\d+)_\d+_agent$/.exec(files().find((file) => file.endsWith("_agent") && !file.includes(`/${String(pid)}_`))!)![1]);
+        first.kill("SIGKILL");
+        process.kill(script, "SIGKILL");
+      } else {
+        process.kill(group ? -first.pid! : first.pid!, signal);
+        await untilTrue("de agent hoort het signaal", agent.heard);
+      }
       const said = await waves.said(waves.start(run));
-      assert.match(said, /op deze run loopt nog agent \(proces \d+\)/, signal);
-      assert.equal(waves.agents().length, 1, "er startte geen tweede agent");
-      if (signal === "SIGKILL") process.kill(waves.agents()[0]!, "SIGKILL");
+      assert.match(said, /op deze run loopt nog (waves|agent) \(proces \d+\)/);
+      assert.deepEqual(waves.agents(), [pid], "er startte geen tweede agent");
+      assert.doesNotThrow(() => process.kill(pid, 0), "de oude agent liep nog");
+      if (signal === "SIGKILL") process.kill(pid, "SIGKILL");
+      else agent.let();
       await ended;
-      await untilTrue("de nieuwe golven beginnen", () => {
-        const pid = waves.agents()[0]!;
+      if (signal !== "SIGKILL") assert.equal(first.signalCode, signal, "de golven eindigen met het signaal, en niet met een uitkomst");
+      await untilTrue("de oude agent is weg", () => {
         try {
           process.kill(pid, 0);
           return false;
@@ -357,8 +380,8 @@ test("nieuwe golven wachten op een agent van gestopte golven, en een crash houdt
     } finally {
       await waves.clean();
     }
-  }
-});
+  });
+}
 
 test("van starts op hetzelfde moment krijgt er nooit meer dan één de run (#790)", { timeout: 120_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "waves-tegelijk-"));
@@ -392,7 +415,8 @@ for (let turn = 0; turn < 12; turn += 1) {
     const lines = readFileSync(join(dir, "log"), "utf8").trim().split("\n");
     assert.ok(lines.length >= 8, "er kreeg wel steeds iemand de run");
     for (let index = 0; index < lines.length; index += 2) assert.equal(lines[index + 1], lines[index]!.replace("in ", "uit "), `regel ${String(index)}: ${lines.slice(index, index + 4).join(", ")}`);
-    assert.deepEqual(readdirSync(join(dir, ".loep", "waves")), [], "er blijft niets liggen");
+    const left = readdirSync(join(dir, ".loep", "waves"), { recursive: true }).map(String);
+    assert.deepEqual(left.filter((file) => file.includes("/")), [], "er blijft geen bestand liggen");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -417,6 +441,50 @@ test("de run is weer vrij na een pauze en na een fout, en één proces krijgt he
     });
   } finally {
     process.env["HOME"] = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("een lege HOME wijst niet naar de map waar iemand werkt (#790)", () => {
+  const before = process.env["HOME"];
+  process.env["HOME"] = "";
+  try {
+    assert.equal(isAbsolute(wavesFolder("/x/run")), true);
+  } finally {
+    process.env["HOME"] = before;
+  }
+});
+
+test("wat in de ene map niet vast te leggen is, komt wel in de andere, en weghalen geeft nooit een fout (#790)", { skip: process.getuid?.() === 0 ? "root mag overal schrijven" : false }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "waves-twee-"));
+  const run = join(dir, "run");
+  const regie = join(dir, "regie");
+  mkdirSync(run);
+  mkdirSync(regie);
+  const before = process.env["LOEP_STARTED"];
+  process.env["LOEP_STARTED"] = regie;
+  const parent = spawn("/bin/sh", ["-c", "sleep 60 & wait"], { stdio: "ignore", detached: true });
+  const closed = new Promise((resolve) => parent.on("close", resolve));
+  const taken = await takeRun(run);
+  try {
+    assert.ok("release" in taken);
+    const put = putAgent(parent.pid!, run);
+    await untilTrue("het kind loopt", () => familyOf(parent.pid!).length === 2);
+    chmodSync(regie, 0o500);
+    assert.throws(() => put.putAll(), /EACCES/);
+    assert.equal(readdirSync(wavesFolder(run)).filter((file) => file.endsWith("_agent")).length, 2);
+    put.leave();
+    // Alleen het startscript gaat eruit. Wat eronder loopt, kan langer leven.
+    const left = readdirSync(wavesFolder(run)).filter((file) => file.endsWith("_agent"));
+    assert.equal(left.length, 1);
+    assert.equal(left[0]!.startsWith(`${String(parent.pid)}_`), false);
+  } finally {
+    chmodSync(regie, 0o700);
+    if ("release" in taken) taken.release();
+    if (before === undefined) delete process.env["LOEP_STARTED"];
+    else process.env["LOEP_STARTED"] = before;
+    signalGroup(parent.pid!, "SIGKILL");
+    await closed;
     rmSync(dir, { recursive: true, force: true });
   }
 });
