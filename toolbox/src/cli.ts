@@ -117,7 +117,7 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          any other run needs --agent and --model. --command starts the agent with another
                                          program, and --pass-env names a variable that may go to it. --images tells opencode
                                          that the model takes images. --models gives a role another model, on Claude Code only.
-                                         A model the harness did not check has to read a number in a picture first
+                                         Every model has to read a number in a picture before the agents start
   estimate --run <run> [--at-once <n>] [--groups] [--json]
                                          The expected time per part and in total, computed from the inventory (sharper after
                                          sample, explore and the sweep), next to what the run measured so far. --at-once is the

@@ -281,7 +281,17 @@ test("loep zet afbeeldingen alleen aan voor het gekozen model, in zijn eigen laa
     // De vraag vooraf ziet het model net zo, en mag alleen een bestand openen.
     const asked = read(probeEnvOf(choice));
     assert.deepEqual(asked.provider, { vlam: { models } });
-    assert.deepEqual(asked.permission, { "*": "deny", read: "allow", external_directory: "allow" });
+    // Als regels van een eigen agent: die komen na alle regels van de gebruiker, in welke volgorde die ook staan.
+    const args = probeArgs(choice, "vraag");
+    const name = args[args.indexOf("--agent") + 1]!;
+    const rules = (asked as { agent?: Record<string, { mode: string; permission: Record<string, string> }> }).agent?.[name];
+    assert.equal(rules?.mode, "primary");
+    assert.deepEqual(Object.entries(rules?.permission ?? {}), [["*", "deny"], ["read", "allow"], ["external_directory", "allow"]]);
+    assert.equal("agent" in read(regieEnvOf(choice)), false);
+    assert.equal(regieArgs(choice, "prompt", "/runs/voorbeeld").includes("--agent"), false);
+    // Een laag die iemand weggooit, komt terug.
+    rmSync(join(home, ".loep"), { recursive: true });
+    assert.deepEqual(read(regieEnvOf(choice)).provider, { vlam: { models } });
     assert.equal(read(regieEnvOf(choice)).permission["edit"], "allow");
     const claude = probeArgs(CLAUDE, "vraag");
     assert.equal(claude[claude.indexOf("--tools") + 1], "Read");

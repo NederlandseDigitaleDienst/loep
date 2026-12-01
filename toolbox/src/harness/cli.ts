@@ -460,12 +460,15 @@ async function setUp(flags: ChoiceFlags): Promise<Choice> {
   let choice = toChoice(raw);
   process.stdout.write("loep laat het model een getal in een afbeelding lezen.\n");
   let answer = await askModel(choice);
+  let alsoNl = "";
   if (answer.blind && choice.agent === "opencode" && choice.images !== true) {
     process.stdout.write("Dat lukt niet. loep probeert het nog een keer met images: true, want OpenCode weet niet van elk model dat het afbeeldingen aankan.\n");
     choice = { ...choice, images: true };
     answer = await askModel(choice);
+    // OpenCode can give an error now that points at the model or the key, but without images it did answer.
+    if (!answer.blind) alsoNl = "zonder images: true ziet het model de afbeelding niet, en met images: true lukt het ook niet: ";
   }
-  if (answer.problemNl !== null) throw new Error(`deze keuze werkt niet: ${answer.problemNl}. Er is niets bewaard`);
+  if (answer.problemNl !== null) throw new Error(`deze keuze werkt niet: ${alsoNl}${answer.problemNl}. Er is niets bewaard`);
   writeSettings(choice);
   process.stdout.write(`Het model ziet de afbeelding. Nieuwe sites draaien op ${choiceNl(choice)} (${settingsPath()}).\n`);
   return choice;

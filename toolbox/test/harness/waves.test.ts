@@ -176,7 +176,7 @@ test("een model per rol krijgt vooraf ook een vraag, en gaat niet samen met vlam
     await assert.rejects(runWaves({ run: "/x/run", choice: CLAUDE, models: { walks: "sonnet", judges: "sonnet" }, probe, log: () => {} }), /claude met sonnet werkt niet/);
     await assert.rejects(runWaves({ run: "/x/run", choice: { ...CLAUDE, command: "/opt/bin/vlam-claude" }, models: { walks: "sonnet" }, probe, log: () => {} }), /--models werkt niet met vlam-claude/);
   });
-  // Buiten het harnas vroeg nog niemand iets aan het model van de run zelf (#799).
+  // Eerst het model van de run zelf (#799).
   assert.deepEqual(asked, ["proefmodel", "sonnet"]);
 });
 
@@ -242,7 +242,7 @@ esac`);
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("een run van het harnas krijgt van de golven geen tweede vraag, en een run daarbuiten wel (#799)", async () => {
+test("de golven controleren het model bij elke start, ook als het harnas de run begon (#799)", async () => {
   const dir = fakeClaude("exit 1");
   await withHome(async (home) => {
     const asked: string[] = [];
@@ -254,10 +254,12 @@ test("een run van het harnas krijgt van de golven geen tweede vraag, en een run 
     mkdirSync(run, { recursive: true });
     await withPath(dir, async () => {
       await assert.rejects(runWaves({ run, choice: CLAUDE, probe, log: () => {} }), /claude met proefmodel werkt niet: ziet niets/);
+      // Een oudere loep kan deze run zijn begonnen, en die controleerde geen beeld.
       updateSite(join(home, ".loep", "state.json"), "voorbeeld.nl", { run, choice: CLAUDE });
-      await runWaves({ run, choice: CLAUDE, probe, log: () => {} });
+      await assert.rejects(runWaves({ run, choice: CLAUDE, probe, log: () => {} }), /ziet niets/);
     });
-    assert.deepEqual(asked, ["proefmodel"]);
+    assert.deepEqual(asked, ["proefmodel", "proefmodel"]);
+    assert.equal(existsSync(join(run, AGENTS_LOG)), false, "er is niets vastgelegd");
   });
   rmSync(dir, { recursive: true, force: true });
 });

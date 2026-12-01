@@ -767,7 +767,7 @@ test("setup zet afbeeldingen zelf aan als het model dan wel ziet, en bewaart nie
   writeFileSync(join(dir, "bin", "opencode"), `#!/bin/sh
 echo vraag >> "$LOEP_HOME/opencode-vragen"
 see="GEEN BEELD"
-case "$*" in *blind-model*) ;; *) if grep -q '"ziend-model"' "$OPENCODE_CONFIG" && grep -q '"image"' "$OPENCODE_CONFIG"; then see="${SEE}"; fi ;; esac
+case "$*" in *fout-model*) if grep -q '"image"' "$OPENCODE_CONFIG"; then echo '{"type":"error","error":{"data":{"message":"image_url kan niet"}}}'; exit 1; fi ;; *blind-model*) ;; *) if grep -q '"ziend-model"' "$OPENCODE_CONFIG" && grep -q '"image"' "$OPENCODE_CONFIG"; then see="${SEE}"; fi ;; esac
 echo "{\\"type\\":\\"text\\",\\"part\\":{\\"text\\":\\"$see\\"}}"
 `, { mode: 0o755 });
   const settings = join(dir, "instellingen.yaml");
@@ -779,6 +779,12 @@ echo "{\\"type\\":\\"text\\",\\"part\\":{\\"text\\":\\"$see\\"}}"
   assert.doesNotMatch(String(blind.stderr), /mist OpenCode/, "die instelling is net geprobeerd");
   assert.equal(existsSync(settings), false);
   assert.equal(asked(), 2);
+
+  // Weigert de aanbieder afbeeldingen, dan zegt loep ook dat het model zonder die instelling wel antwoordde.
+  assert.match(String(call("setup", "--agent", "opencode", "--model", "vlam/fout-model").stderr), /zonder images: true ziet het model de afbeelding niet, en met images: true lukt het ook niet: geen antwoord: image_url kan niet/);
+  assert.equal(existsSync(settings), false);
+  rmSync(join(dir, "opencode-vragen"));
+  writeFileSync(join(dir, "opencode-vragen"), "vraag\nvraag\n");
 
   const sees = call("setup", "--agent", "opencode", "--model", "vlam/ziend-model");
   assert.equal(sees.status, 0, String(sees.stderr));

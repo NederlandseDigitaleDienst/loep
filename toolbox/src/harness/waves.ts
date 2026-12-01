@@ -249,10 +249,9 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
   }
   const missing = notReadyNl(choice);
   if (missing !== null) throw new Error(`de golven starten niet: ${missing}. loep kiest geen andere agent`);
-  // The harness asked the model of its own run at the start. For any other run nobody did, and what is
-  // recorded below says that every model here could read a picture.
-  const unasked = [...(keptChoice(options.run) === null ? [choice.model] : []), ...roleModels];
-  for (const model of new Set(unasked)) {
+  // Also for a run of the harness, which asked at its start: that can have been another version of loep, which
+  // asked something else. What is recorded below says that every model here read a picture.
+  for (const model of new Set([choice.model, ...roleModels])) {
     const silent = await (options.probe ?? probeProblemNl)({ ...choice, model });
     if (silent !== null) throw new Error(`de golven starten niet: ${choiceNl({ ...choice, model })} werkt niet: ${silent}`);
   }

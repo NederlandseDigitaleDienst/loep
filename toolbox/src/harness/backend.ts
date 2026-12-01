@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { writeAtomic } from "./atomic.ts";
 import { repoRoot, stateDir } from "./paths.ts";
@@ -132,7 +132,14 @@ const DENIED_HOSTS_NL = "een verzoek aan de site gaat altijd via loep";
  */
 const overlays = new Set<string>();
 
-/** Every tool but the one that opens a file: the question before a run has to be answered by looking. */
+/**
+ * The agent of opencode for the question before a run, which has to be answered by looking: it may open a
+ * file, and nothing else. The rules are its own and not those of the overlay. opencode keeps the order in
+ * which the person wrote their rules and lets the last one win, so a rule of theirs could hide `read`, or
+ * leave a tool on that gets the number out of the file without seeing it. Rules of an agent come after all
+ * of those, and nobody else has rules for an agent with this name (#799, review).
+ */
+const PROBE_AGENT = "loep-beeldcontrole";
 const ONLY_READ = { "*": "deny", read: "allow", external_directory: "allow" };
 
 export function opencodeConfig({ model, images }: Pick<Choice, "model" | "images">, onlyRead = false): string {
@@ -142,7 +149,8 @@ export function opencodeConfig({ model, images }: Pick<Choice, "model" | "images
     $schema: "https://opencode.ai/config.json",
     ...(images === true ? { provider: { [model.slice(0, slash)]: { models: { [model.slice(slash + 1)]: takesImages } } } } : {}),
     skills: [join(repoRoot, "skills")],
-    permission: onlyRead ? ONLY_READ : {
+    ...(onlyRead ? { agent: { [PROBE_AGENT]: { mode: "primary", description: "Leest een getal in een afbeelding", permission: ONLY_READ } } } : {}),
+    permission: {
       // Everything a run does is allowed without asking: a headless session has nobody to ask, and a
       // question would hang the run instead of stopping it. The site stays out through the two below.
       external_directory: "allow",
@@ -166,7 +174,7 @@ export function opencodeConfig({ model, images }: Pick<Choice, "model" | "images
   const text = `${JSON.stringify(config, null, 2)}\n`;
   const dir = join(stateDir(), "opencode");
   const path = join(dir, `opencode-${createHash("sha256").update(text).digest("hex").slice(0, 12)}.json`);
-  if (overlays.has(path)) return path;
+  if (overlays.has(path) && existsSync(path)) return path;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeAtomic(path, text);
   overlays.add(path);
@@ -241,7 +249,7 @@ export function regieEnvOf(choice: Choice, source: NodeJS.ProcessEnv = process.e
   return { ...env, OPENCODE_CONFIG: opencodeConfig(choice) };
 }
 
-/** The environment of the question before a run: that of the run, where opencode may only read. */
+/** The environment of the question before a run: that of the run, with the agent of opencode that may only read. */
 export const probeEnvOf = (choice: Choice): NodeJS.ProcessEnv => ({ ...regieEnvOf(choice), ...(isClaude(choice.agent) ? {} : { OPENCODE_CONFIG: opencodeConfig(choice, true) }) });
 
 /**
@@ -293,10 +301,10 @@ export function agentArgs({ agent, model }: Choice, prompt: string, run: string)
   return ["run", "--format", "json", "--model", model, prompt];
 }
 
-/** The command line of the question before a run. claude may only read, and for opencode `probeEnvOf` says that. */
+/** The command line of the question before a run. claude may only read, and so may the agent of opencode, which `probeEnvOf` describes. */
 export function probeArgs({ agent, model }: Choice, prompt: string): string[] {
   if (isClaude(agent)) return ["-p", prompt, "--no-session-persistence", "--tools", "Read", "--allowedTools", "Read", "--model", model, "--output-format", "json"];
-  return ["run", "--format", "json", "--model", model, prompt];
+  return ["run", "--format", "json", "--agent", PROBE_AGENT, "--model", model, prompt];
 }
 
 interface Block {

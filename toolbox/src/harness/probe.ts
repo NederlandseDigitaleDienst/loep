@@ -1,9 +1,8 @@
 import { spawn } from "node:child_process";
-import { randomInt } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { finalTextOf, notReadyNl, probeArgs, probeEnvOf, programOf, secretValues, type Choice } from "./backend.ts";
-import { pictureOf } from "./picture.ts";
+import { numberOf, pictureOf } from "./picture.ts";
 import { stateDir } from "./paths.ts";
 import { groupRuns, signalGroup } from "./process.ts";
 import { redact } from "./redact.ts";
@@ -73,25 +72,53 @@ export interface Answer {
 export const probeProblemNl = async (choice: Choice, options: ProbeOptions = {}): Promise<string | null> => (await askModel(choice, options)).problemNl;
 
 /**
- * Ask the model of a choice what number is in a picture.
+ * Ask the model of a choice what number is in a picture. A model that sees can misread one digit, so a wrong
+ * number gets one new picture. An answer without a number does not.
+ */
+export async function askModel(choice: Choice, options: ProbeOptions = {}): Promise<Answer> {
+  const first = await askOnce(choice, options);
+  const { problemNl, blind } = first.misread ? await askOnce(choice, options) : first;
+  return { problemNl, blind };
+}
+
+/**
+ * Ask it once.
  *
  * The agent gets a process group of its own, and the whole group goes when the question ends, however it
  * ends. A start script often leaves the agent running as its child, and that one would keep a place at the
  * model taken. A group of its own gets no Ctrl-C from the terminal, so loep has to pass the stop on.
  */
-export function askModel(choice: Choice, { timeoutMs = PROBE_MS, signal }: ProbeOptions = {}): Promise<Answer> {
+function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal }: ProbeOptions): Promise<Answer & { misread?: boolean }> {
   const notReady = notReadyNl(choice);
   if (notReady !== null) return Promise.resolve({ problemNl: notReady, blind: false });
   if (signal?.aborted === true) return Promise.resolve({ problemNl: "onderbroken", blind: false });
-  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
-  // A folder of its own, as the agent sees it: two questions can be asked at the same time. The real path,
-  // because an agent compares the path it opens with the folder it works in.
-  const cwd = realpathSync(mkdtempSync(join(stateDir(), "proef-")));
-  const number = String(randomInt(10_000, 100_000));
-  const picture = join(cwd, "beeld.png");
-  writeFileSync(picture, pictureOf(number));
+  const number = numberOf(5);
+  let cwd: string | null = null;
+  const cleanUp = (): void => {
+    try {
+      if (cwd !== null) rmSync(cwd, { recursive: true, force: true });
+    } catch {
+      // What is left is a picture of a number; the answer is what counts.
+    }
+  };
+  let picture: string;
+  let env: NodeJS.ProcessEnv;
+  try {
+    mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+    // A folder of its own, as the agent sees it: two questions can be asked at the same time. The real path,
+    // because an agent compares the path it opens with the folder it works in.
+    cwd = realpathSync(mkdtempSync(join(stateDir(), "proef-")));
+    picture = join(cwd, "beeld.png");
+    writeFileSync(picture, pictureOf(number));
+    env = probeEnvOf(choice);
+  } catch (error) {
+    // A full disk, say. It is a reason not to start, as every other one, and not an error of loep.
+    cleanUp();
+    return Promise.resolve({ problemNl: `de controle is niet klaar te zetten in ${stateDir()} (${(error as NodeJS.ErrnoException).code ?? "onbekende fout"})`, blind: false });
+  }
+  const folder = cwd;
   return new Promise((resolve) => {
-    const child = spawn(programOf(choice), probeArgs(choice, questionNl(picture)), { cwd, env: probeEnvOf(choice), stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const child = spawn(programOf(choice), probeArgs(choice, questionNl(picture)), { cwd: folder, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
     let stdout = "";
     let stderr = "";
     let ended: string | null = null;
@@ -123,18 +150,14 @@ export function askModel(choice: Choice, { timeoutMs = PROBE_MS, signal }: Probe
     if (signal === undefined) for (const each of SIGNALS) process.on(each, stopAll);
     else signal.addEventListener("abort", stop, { once: true });
     const timer = setTimeout(() => end(`geen antwoord binnen ${Math.round(timeoutMs / 1000)} seconden`), timeoutMs);
-    const finish = (problemNl: string | null, blind = false): void => {
+    const finish = (problemNl: string | null, blind = false, misread = false): void => {
       killGroup();
       clearTimeout(timer);
       clearTimeout(closing);
       for (const each of SIGNALS) process.off(each, stopAll);
       signal?.removeEventListener("abort", stop);
-      try {
-        rmSync(cwd, { recursive: true, force: true });
-      } catch {
-        // What is left is a picture of a number; the answer is what counts.
-      }
-      resolve({ problemNl, blind });
+      cleanUp();
+      resolve({ problemNl, blind, misread });
     };
     const keep = (text: string): void => {
       if (stdout.length + stderr.length + text.length > MAX_OUTPUT) end("de agent schrijft veel meer dan een antwoord");
@@ -154,9 +177,11 @@ export function askModel(choice: Choice, { timeoutMs = PROBE_MS, signal }: Probe
       if (ended !== null) return finish(ended);
       const answer = code === 0 ? finalTextOf(choice.agent, stdout) : null;
       if (answer !== null) {
-        // The whole number and nothing but it: "12 345" counts, and a number inside a longer one does not.
-        const seen = (answer.match(/\d(?:[ .]?\d)*/g) ?? []).some((found) => found.replace(/\D/g, "") === number);
-        return seen ? finish(null) : finish(`${BLIND_NL}${choice.agent === "opencode" && choice.images !== true ? IMAGES_HINT_NL : ""}`, true);
+        // One number and the right one: "12 345" counts, and a number inside a longer one or between guesses
+        // does not. A shorter one, as in "5 cijfers: 12345", says nothing.
+        const numbers = (answer.match(/\d(?:[ .,]?\d)*/g) ?? []).map((found) => found.replace(/\D/g, "")).filter((found) => found.length >= number.length);
+        const seen = numbers.length === 1 && numbers[0] === number;
+        return seen ? finish(null) : finish(`${BLIND_NL}${choice.agent === "opencode" && choice.images !== true ? IMAGES_HINT_NL : ""}`, true, numbers.length > 0);
       }
       // Redacted before it is cut, or half a key would no longer look like one. The sentence around it has a full stop of its own.
       const reason = redact(reasonOf(stdout, stderr), secretValues(choice)).slice(0, 300).replace(/[.\s]+$/, "");

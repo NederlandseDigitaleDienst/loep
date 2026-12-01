@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { crc32, deflateSync } from "node:zlib";
 
 /*
@@ -5,19 +6,20 @@ import { crc32, deflateSync } from "node:zlib";
  * only: not in the name of the file, and not as text inside it.
  */
 
-/** Five columns by seven rows for each digit. */
+/**
+ * Five columns by seven rows for each digit. Without 0, 6, 8 and 9: in so few dots a model that sees takes
+ * one for the other, as it did with the first version of this picture.
+ */
 export const FONT: Record<string, readonly string[]> = {
-  "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
   "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
   "2": ["01110", "10001", "00001", "00110", "01000", "10000", "11111"],
   "3": ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
   "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
   "5": ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
-  "6": ["00110", "01000", "10000", "11110", "10001", "10001", "01110"],
   "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
-  "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
-  "9": ["01110", "10001", "10001", "01111", "00001", "00010", "01100"],
 };
+
+const DIGITS = Object.keys(FONT);
 
 /** Pixels for each dot of the font, and the dots of white around and between the digits. */
 export const SCALE = 20;
@@ -32,6 +34,9 @@ function chunk(type: string, data: Buffer): Buffer {
   check.writeUInt32BE(crc32(body));
   return Buffer.concat([size, body, check]);
 }
+
+/** A random number that can be drawn. */
+export const numberOf = (length: number): string => Array.from({ length }, () => DIGITS[randomInt(DIGITS.length)]).join("");
 
 /** The digits in black on white, as a png. */
 export function pictureOf(digits: string): Buffer {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,7 +8,7 @@ import type { Choice } from "../../src/harness/backend.ts";
 import { askModel, probeProblemNl } from "../../src/harness/probe.ts";
 import { groupRuns, signalTree } from "../../src/harness/process.ts";
 import { looksLikeKey, redact } from "../../src/harness/redact.ts";
-import { FONT, pictureOf } from "../../src/harness/picture.ts";
+import { FONT, numberOf, pictureOf } from "../../src/harness/picture.ts";
 import { numberIn, SEE } from "./see.ts";
 import { readBacklog } from "../../src/harness/backlog.ts";
 import { readSettings, writeSettings } from "../../src/harness/settings.ts";
@@ -193,19 +193,19 @@ test("zonder bruikbare ps telt een groep als levend, en een zombie telt niet (#7
 });
 
 test("het getal staat alleen in de pixels van de afbeelding (#799)", () => {
-  for (const number of ["10000", "23456", "78901"]) {
+  for (const number of ["11111", "23457", "75432", numberOf(5)]) {
     const png = pictureOf(number);
     assert.equal(numberIn(png), number);
     assert.equal(png.includes(number), false);
   }
-  assert.equal(new Set(Object.values(FONT).map((rows) => rows.join())).size, 10, "elk cijfer ziet er anders uit");
+  assert.equal(new Set(Object.values(FONT).map((rows) => rows.join())).size, 6, "elk cijfer ziet er anders uit");
   for (const rows of Object.values(FONT)) assert.ok(rows.length === 7 && rows.every((row) => /^[01]{5}$/.test(row)));
 });
 
 const opencodeSays = (answer: string): string => `echo "{\\"type\\":\\"text\\",\\"part\\":{\\"text\\":\\"${answer}\\"}}"`;
 
 test("een model dat antwoordt zonder de afbeelding te zien, is niet goed (#799)", async () => {
-  for (const answer of ["klaar", "GEEN BEELD", "12345", `1${SEE}`, `${SEE}7`]) {
+  for (const answer of ["klaar", "GEEN BEELD", "89068", `1${SEE}`, `${SEE}7`, `Het is 66666, 88888 of ${SEE}`]) {
     const { problemNl, blind } = await askModel(agent("opencode", opencodeSays(answer)), { timeoutMs: 10_000 });
     assert.equal(blind, true, answer);
     assert.match(problemNl ?? "", /leest het getal in een afbeelding niet.*images: true/, answer);
@@ -213,10 +213,48 @@ test("een model dat antwoordt zonder de afbeelding te zien, is niet goed (#799)"
   // Met de instelling aan, en bij Claude Code, helpt die raad niet.
   assert.doesNotMatch((await probeProblemNl({ ...agent("opencode", opencodeSays("GEEN BEELD")), images: true })) ?? "", /images: true/);
   assert.doesNotMatch((await probeProblemNl(agent("claude", `echo '{"type":"result","result":"GEEN BEELD"}'`))) ?? "", /images: true/);
-  // Een zin eromheen of een spatie in het getal mag.
+  // Een zin eromheen, een los cijfer en een spatie of komma in het getal mogen.
+  assert.equal(await probeProblemNl(agent("opencode", opencodeSays(`5 cijfers: ${SEE}`)), { timeoutMs: 10_000 }), null);
+  assert.equal(await probeProblemNl(agent("opencode", opencodeSays(`$(echo ${SEE} | sed 's/^../&,/')`)), { timeoutMs: 10_000 }), null);
   assert.equal(await probeProblemNl(agent("opencode", opencodeSays(`Het getal is ${SEE}.`)), { timeoutMs: 10_000 }), null);
   assert.equal(await probeProblemNl(agent("opencode", opencodeSays(`$(echo ${SEE} | sed 's/^../& /')`)), { timeoutMs: 10_000 }), null);
   // Een fout van de agent zelf zegt niets over beeld.
   assert.equal((await askModel(agent("opencode", "exit 1"), { timeoutMs: 10_000 })).blind, false);
   assert.deepEqual(readdirSync(join(dir, ".loep")).filter((name) => name.startsWith("proef-")), [], "de afbeeldingen zijn weg");
+});
+
+test("een map die niet te schrijven is geeft een melding, en laat niets achter (#799)", { skip: process.getuid?.() === 0 ? "root mag overal schrijven" : false }, async () => {
+  const before = process.env["LOEP_HOME"];
+  const home = mkdtempSync(join(tmpdir(), "probe-dicht-"));
+  process.env["LOEP_HOME"] = home;
+  try {
+    const choice = agent("opencode", opencodeSays(SEE));
+    mkdirSync(join(home, ".loep", "opencode"), { recursive: true });
+    for (const [closed, left] of [[join(home, ".loep"), ["opencode"]], [join(home, ".loep", "opencode"), ["opencode"]]] as const) {
+      chmodSync(closed, 0o500);
+      const { problemNl, blind } = await askModel(choice, { timeoutMs: 10_000 });
+      chmodSync(closed, 0o700);
+      assert.match(problemNl ?? "", /niet klaar te zetten in .* \(EACCES\)/);
+      assert.equal(blind, false);
+      assert.deepEqual(readdirSync(join(home, ".loep")), left);
+    }
+  } finally {
+    process.env["LOEP_HOME"] = before;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("een verkeerd gelezen getal krijgt één nieuwe afbeelding, en geen beeld niet (#799)", async () => {
+  const tries = join(mkdtempSync(join(tmpdir(), "probe-keer-")), "keren");
+  const counted = (first: string, then: string): Choice => {
+    rmSync(tries, { force: true });
+    return agent("opencode", `echo x >> '${tries}'; if [ "$(wc -l < '${tries}')" -eq 1 ]; then ${opencodeSays(first)}; else ${opencodeSays(then)}; fi`);
+  };
+  const asked = (): number => readFileSync(tries, "utf8").trim().split("\n").length;
+  assert.equal(await probeProblemNl(counted("89068", SEE), { timeoutMs: 10_000 }), null);
+  assert.equal(asked(), 2);
+  assert.equal((await askModel(counted("89068", "86980"), { timeoutMs: 10_000 })).blind, true);
+  assert.equal(asked(), 2);
+  assert.equal((await askModel(counted("GEEN BEELD", SEE), { timeoutMs: 10_000 })).blind, true);
+  assert.equal(asked(), 1);
 });
