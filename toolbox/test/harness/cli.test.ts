@@ -275,10 +275,12 @@ test("run telt de sites die hij nog moet doen mee, en niet alleen de ruimte van 
   call("add", "https://www.tweede.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
   // De vloer staat hoog, zodat er voor twee sites samen geen ruimte is. Met één site had de run mogen
   // beginnen: de vloer is er voor de laatste die start, niet voor elke site apart.
-  const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "999999", LOEP_MAX_SITES: "2", PATH: `${join(dir, "bin")}:${process.env["PATH"]}` };
-  const run = spawnSync("node", [cli, "run", "--sites", "2"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  // --sites 3 met twee sites in de backlog: de poort telt de twee die kunnen beginnen, niet de drie die
+  // gevraagd zijn. Anders weigert loep een run waar ruimte voor is (review #783).
+  const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "999999", LOEP_MAX_SITES: "3", PATH: `${join(dir, "bin")}:${process.env["PATH"]}` };
+  const run = spawnSync("node", [cli, "run", "--sites", "3"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(run.status, 1, String(run.stderr));
-  assert.match(String(run.stdout), /2 sites die nu starten hebben samen 1000001 GB nodig \(999999 GB vloer en 2 GB per site\)/);
+  assert.match(String(run.stdout), /2 sites die nu starten hebben samen 1000001 GB nodig \(999999 GB vloer, en 2 GB voor elke site na de eerste\)/);
   assert.match(String(run.stdout), /Er is niets gestart\./);
   // Niets is begonnen: van geen van beide sites staat er een stand in de state.
   assert.equal(readState(join(dir, ".loep", "state.json")).sites["voorbeeld.nl"], undefined);
@@ -288,12 +290,16 @@ test("run telt de sites die hij nog moet doen mee, en niet alleen de ruimte van 
 test("status zegt het als de schijf tijdens de run onder de vloer kwam (#783)", () => {
   const { home: dir, call } = home();
   assert.equal(call("run").status, 0);
-  updateSite(join(dir, ".loep", "state.json"), "voorbeeld.nl", { lowSpaceGb: 9 });
-  // De vloer van deze aanroep is de stand, zodat de regel de vloer noemt die de run zelf zag.
-  const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "15" };
+  updateSite(join(dir, ".loep", "state.json"), "voorbeeld.nl", { lowSpaceGb: 9, lowSpaceFloorGb: 15 });
+  // De vloer komt uit de state, niet uit de omgeving van dit statusproces: die staat hier op 0.
+  const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0" };
   const status = spawnSync("node", [cli, "status", "voorbeeld.nl"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(status.status, 0, String(status.stderr));
+  // De run is klaar, dus de regel staat in de verleden tijd en zegt niet dat de run doorgaat.
   assert.match(String(status.stdout), /schijf +tijdens de run kwam de schijf onder de vloer: 9 GB vrij \(vloer 15 GB\)/);
+  assert.doesNotMatch(String(status.stdout), /de run gaat door/);
+  // `loep status` zonder site noemt haar ook, zodat een run die de schijf vult niet pas bij de site opvalt.
+  assert.match(String(call("status").stdout), /De schijf kwam onder de vloer bij: voorbeeld\.nl\./);
 });
 
 test("een breedteschema van één site houdt de run op één site, ook met LOEP_MAX_SITES 8 (#757)", () => {

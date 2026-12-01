@@ -118,7 +118,10 @@ function listTextNl(sites: Site[], state: ReturnType<typeof readState>): string 
   const header = ["site", "stand", "stap", "bijgewerkt"];
   const widths = header.map((title, column) => Math.max(title.length, ...rows.map((row) => row[column]!.length)));
   const line = (row: string[]): string => row.map((cell, column) => (column === 0 ? cell.padEnd(widths[column]!) : ` ${cell}`)).join("  ").trimEnd();
-  return `${[line(header), ...rows.map(line)].join("\n")}\n`;
+  // A run of hours that fills the disk is not something to find out later from one status call (#783).
+  const low = sites.filter((site) => siteState(state, site.slug).lowSpaceGb !== null);
+  const warning = low.length === 0 ? "" : `\nDe schijf kwam onder de vloer bij: ${low.map((site) => site.slug).join(", ")}. loep status <site> zegt hoeveel ruimte er was.\n`;
+  return `${[line(header), ...rows.map(line)].join("\n")}\n${warning}`;
 }
 
 /** Everything about one site: the file, the run, the question, and what to do next. */
@@ -140,13 +143,15 @@ function statusTextNl(site: Site, site_: SiteState, words: string[] = []): strin
   field("sinds", site_.startedAt === null ? null : `${momentNl(site_.startedAt)} (${agoNl(site_.startedAt)})`);
   field("versie", site_.version === null ? null : versionNl(site_.version));
   // The run goes on under the floor; this is the warning nobody would get from `df` at four in the morning (#783).
+  // The floor comes from the state and not from this process: a run can have started under another
+  // LOEP_MIN_FREE_GB, and then the number here would be one that run never saw.
   if (site_.lowSpaceGb !== null) {
-    const floor = freeFloorGb();
+    const floor = site_.lowSpaceFloorGb === null ? "" : ` (vloer ${site_.lowSpaceFloorGb} GB)`;
     field(
       "schijf",
-      site_.phase === "loopt"
-        ? `de schijf is onder de vloer: ${site_.lowSpaceGb} GB vrij (vloer ${floor} GB); de run gaat door, maar maak ruimte`
-        : `tijdens de run kwam de schijf onder de vloer: ${site_.lowSpaceGb} GB vrij (vloer ${floor} GB)`,
+      site_.phase === "loopt" && !isGone(site_)
+        ? `de schijf is onder de vloer: ${site_.lowSpaceGb} GB vrij${floor}; de run gaat door, maar maak ruimte`
+        : `tijdens de run kwam de schijf onder de vloer: ${site_.lowSpaceGb} GB vrij${floor}`,
     );
   }
   if (site.sending.allow) field("versturen", site.sending.max === null ? "ja, met het budget van loep" : `ja, hooguit ${site.sending.max}`);
@@ -363,7 +368,9 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
   }
   // The floor is for the last site that starts; the ones before it need room of their own. Without this, three
   // runs of 250 pages could begin on the same 15 GB and fill the disk halfway (#783).
-  const shortOfRoom = spaceForRunNl(freeGb(homeDir()), concurrency);
+  // Not the sites in this call, but the sites that can begin in it: with three in the backlog and --sites 3,
+  // two runs start and two is what the floor has to cover (review #783).
+  const shortOfRoom = spaceForRunNl(freeGb(homeDir()), Math.min(concurrency, runnable.length));
   if (shortOfRoom !== null) {
     process.stdout.write(`${shortOfRoom}\nEr is niets gestart.\n`);
     process.exitCode = 1;

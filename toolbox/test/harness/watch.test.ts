@@ -92,6 +92,23 @@ test("watch schrijft een regel per stap en per rapport, en eindigt met 0 als nie
   }
 });
 
+test("watch zegt het als de schijf onder de vloer komt en weer boven de vloer raakt (#783)", async () => {
+  const { state, env } = home();
+  updateSite(state, "voorbeeld.nl", { phase: "loopt", pid: process.pid, step: "gate", run: join(tmpdir(), "run") });
+  const watcher = watching(env);
+  try {
+    await until(watcher, "voorbeeld.nl loopt, stap gate");
+    updateSite(state, "voorbeeld.nl", { lowSpaceGb: 9 });
+    await until(watcher, "voorbeeld.nl: de schijf is onder de vloer, 9 GB vrij; maak ruimte");
+    updateSite(state, "voorbeeld.nl", { lowSpaceGb: null });
+    await until(watcher, "voorbeeld.nl: de schijf is weer boven de vloer");
+    updateSite(state, "voorbeeld.nl", { phase: "klaar", pid: null });
+    assert.equal(await watcher.ended, 0);
+  } finally {
+    watcher.kill();
+  }
+});
+
 test("watch noemt een run waarvan het proces weg is en stopt met 1 (#768)", () => {
   const { state, env } = home();
   updateSite(state, "voorbeeld.nl", { phase: "loopt", pid: 999_999, step: "gate", run: join(tmpdir(), "run") });

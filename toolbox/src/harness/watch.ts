@@ -31,6 +31,8 @@ interface Seen {
   /** The text and the command of the question, together: a changed command is a changed question. */
   question: string;
   handouts: string[];
+  /** The free space the run saw under the floor, or null: a run that fills the disk says it here too (#783). */
+  lowSpaceGb: number | null;
 }
 
 function seenOf(site: SiteState): Seen {
@@ -39,6 +41,7 @@ function seenOf(site: SiteState): Seen {
     step: site.step,
     question: site.question === null ? "" : `${site.question.textNl}\u0000${site.question.command ?? ""}`,
     handouts: site.handouts,
+    lowSpaceGb: site.lowSpaceGb,
   };
 }
 
@@ -87,6 +90,9 @@ function changesNl(site: SiteState, before: Seen, after: Seen): string[] {
   if (after.question !== before.question) return [askedNl(site)];
   const lines: string[] = [];
   if (after.stand === "loopt" && after.step !== before.step && after.step !== null) lines.push(`${site.slug}: ${after.step}`);
+  if (after.stand === "loopt" && after.lowSpaceGb !== before.lowSpaceGb) {
+    lines.push(after.lowSpaceGb === null ? `${site.slug}: de schijf is weer boven de vloer` : `${site.slug}: de schijf is onder de vloer, ${after.lowSpaceGb} GB vrij; maak ruimte`);
+  }
   // A report that is handed out after the seal leaves the stand at "klaar" and grows this list.
   for (const file of after.handouts.filter((entry) => !before.handouts.includes(entry))) lines.push(`${site.slug} klaar, rapport in ${file}`);
   return lines;

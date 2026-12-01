@@ -96,8 +96,37 @@ export function spaceForRunNl(free: number | null, sites: number, floor: number 
   if (free === null || sites < 2) return null;
   const needed = floor + (sites - 1) * perRun;
   return free < needed
-    ? `er is ${free} GB vrij; ${sites} sites die nu starten hebben samen ${needed} GB nodig (${floor} GB vloer en ${perRun} GB per site). Start er minder met --sites, of maak ruimte`
+    ? `er is ${free} GB vrij; ${sites} sites die nu starten hebben samen ${needed} GB nodig (${floor} GB vloer, en ${perRun} GB voor elke site na de eerste). Start er minder met --sites, of maak ruimte`
     : null;
+}
+
+/** What one look at the free space means. */
+export interface SpaceStep {
+  /** The line for the log, or null when there is nothing new to say. */
+  logNl: string | null;
+  /** What the state holds after this look, or undefined when it stays as it is. */
+  lowSpace: { gb: number; floor: number } | null | undefined;
+  /** What the next look compares against. */
+  warned: number | null;
+}
+
+/**
+ * The decision behind the five-minute check, apart from the writing, so a test can walk it without
+ * waiting. A disk that loep cannot read has not recovered: the warning stays until there is a number
+ * again. Below the floor loep says it once, and again only when the space fell further since (#783).
+ */
+export function spaceStep(free: number | null, floor: number, warned: number | null): SpaceStep {
+  if (free === null) return { logNl: null, lowSpace: undefined, warned };
+  if (free < floor) {
+    if (warned !== null && free >= warned) return { logNl: null, lowSpace: undefined, warned };
+    return {
+      logNl: `de schijf is onder de vloer: ${free} GB vrij (vloer ${floor} GB); de run gaat door, maar maak ruimte`,
+      lowSpace: { gb: free, floor },
+      warned: free,
+    };
+  }
+  if (warned === null) return { logNl: null, lowSpace: undefined, warned };
+  return { logNl: `de schijf is weer boven de vloer: ${free} GB vrij`, lowSpace: null, warned: null };
 }
 
 /** The run folder of today, or the next one when today already has one: a second run is not the first. */
@@ -186,25 +215,32 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   // at four in the morning, so loep says it: one line in the log, and `loep status` shows it (#783).
   let warnedSpaceGb: number | null = null;
   const checkSpace = (): void => {
-    const free = freeGb(homeDir());
-    const floor = freeFloorGb();
-    if (free !== null && free < floor) {
-      if (warnedSpaceGb === null || free < warnedSpaceGb) {
-        warnedSpaceGb = free;
-        log(`de schijf is onder de vloer: ${free} GB vrij (vloer ${floor} GB); de run gaat door, maar maak ruimte`);
-        updateSite(statePath(), site.slug, { lowSpaceGb: free });
+    const step = spaceStep(freeGb(homeDir()), freeFloorGb(), warnedSpaceGb);
+    // A look that cannot write must never cost the run: this is where the disk fills up, so the writes it
+    // makes are exactly the ones that fail, and an exception in a timer ends the process (#783, review).
+    let written = true;
+    try {
+      if (step.logNl !== null) log(step.logNl);
+    } catch {
+      written = false;
+    }
+    if (step.lowSpace !== undefined) {
+      try {
+        updateSite(statePath(), site.slug, { lowSpaceGb: step.lowSpace?.gb ?? null, lowSpaceFloorGb: step.lowSpace?.floor ?? null });
+      } catch {
+        written = false;
       }
-      return;
     }
-    if (warnedSpaceGb !== null) {
-      warnedSpaceGb = null;
-      log(`de schijf is weer boven de vloer: ${free === null ? "onbekend" : `${free} GB`} vrij`);
-      updateSite(statePath(), site.slug, { lowSpaceGb: null });
-    }
+    // Only when both landed: otherwise the next look tries again instead of thinking it already said so.
+    if (written) warnedSpaceGb = step.warned;
   };
   const spaceTimer = setInterval(checkSpace, SPACE_CHECK_MS);
-  // A timer that is never cleared keeps the process alive, so every way out of this site stops it.
+  // A timer that is never cleared keeps the process alive, so every way out of this site stops it, and
+  // unref'd it cannot keep a caller that missed one alive either.
+  spaceTimer.unref();
   const finish = (state: SiteState): SiteState => {
+    // One last look, so a warning that the disk recovered in the meantime does not outlive the run.
+    checkSpace();
     clearInterval(spaceTimer);
     return state;
   };

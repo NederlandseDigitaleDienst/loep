@@ -8,7 +8,7 @@ import type { Site } from "../../src/harness/backlog.ts";
 import { toolboxCli } from "../../src/harness/paths.ts";
 import { stepOf } from "../../src/harness/backend.ts";
 import { isSealed, readQuestion, readTranscript, runSnapshot } from "../../src/harness/run.ts";
-import { gbPerRun, handOutMissing, runSite, spaceForRunNl, spaceProblemNl } from "../../src/harness/runner.ts";
+import { gbPerRun, handOutMissing, runSite, spaceForRunNl, spaceProblemNl, spaceStep } from "../../src/harness/runner.ts";
 import { readState, siteState, updateSite } from "../../src/harness/state.ts";
 
 /** The fake regie seals the way the regie does: with loep, so that `verify` agrees. */
@@ -275,18 +275,45 @@ test("de vloer is voor de laatste site die start; de sites daarvoor hebben ruimt
   // Zonder deze grens begonnen drie runs van elk twee gigabyte op dezelfde vijftien: de schijf liep vol
   // halverwege, en dan is niet alleen de run weg maar ook het rapport dat eruit had moeten komen.
   assert.equal(spaceForRunNl(40, 1, 15, 2), null, "één site heeft aan de vloer genoeg");
-  assert.equal(spaceForRunNl(18, 3, 15, 2), "er is 18 GB vrij; 3 sites die nu starten hebben samen 19 GB nodig (15 GB vloer en 2 GB per site). Start er minder met --sites, of maak ruimte");
+  assert.equal(spaceForRunNl(18, 3, 15, 2), "er is 18 GB vrij; 3 sites die nu starten hebben samen 19 GB nodig (15 GB vloer, en 2 GB voor elke site na de eerste). Start er minder met --sites, of maak ruimte");
   assert.equal(spaceForRunNl(19, 3, 15, 2), null, "precies genoeg is genoeg");
   assert.match(spaceForRunNl(16, 2, 15, 2) ?? "", /2 sites die nu starten hebben samen 17 GB nodig/);
   assert.equal(spaceForRunNl(null, 3, 15, 2), null, "een schijf die niet te lezen is, is geen reden om te weigeren");
   // Hoeveel een run schrijft, verschilt per machine; twee is de stand, en LOEP_GB_PER_RUN zegt het anders.
-  delete process.env["LOEP_GB_PER_RUN"];
-  assert.equal(gbPerRun(), 2);
-  process.env["LOEP_GB_PER_RUN"] = "5";
-  assert.equal(gbPerRun(), 5);
-  process.env["LOEP_GB_PER_RUN"] = "veel";
-  assert.equal(gbPerRun(), 2, "een waarde die geen getal is, maakt de grens niet losser");
-  delete process.env["LOEP_GB_PER_RUN"];
+  const before = process.env["LOEP_GB_PER_RUN"];
+  try {
+    delete process.env["LOEP_GB_PER_RUN"];
+    assert.equal(gbPerRun(), 2);
+    process.env["LOEP_GB_PER_RUN"] = "5";
+    assert.equal(gbPerRun(), 5);
+    process.env["LOEP_GB_PER_RUN"] = "veel";
+    assert.equal(gbPerRun(), 2, "een waarde die geen getal is, maakt de grens niet losser");
+  } finally {
+    // Een assertie die hier faalt, laat de rest van het bestand niet met "veel" ronddraaien.
+    if (before === undefined) delete process.env["LOEP_GB_PER_RUN"];
+    else process.env["LOEP_GB_PER_RUN"] = before;
+  }
+});
+
+test("de vijfminutencontrole zegt het één keer, opnieuw bij een daling, en zwijgt als de schijf niet te lezen is (#783)", () => {
+  // Onder de vloer: één regel, en de state houdt de ruimte en de vloer van dat moment.
+  const below = spaceStep(9, 15, null);
+  assert.equal(below.logNl, "de schijf is onder de vloer: 9 GB vrij (vloer 15 GB); de run gaat door, maar maak ruimte");
+  assert.deepEqual(below.lowSpace, { gb: 9, floor: 15 });
+  assert.equal(below.warned, 9);
+  // Eronder blijven zonder nieuwe daling: niets te zeggen en de state blijft.
+  assert.deepEqual(spaceStep(9, 15, 9), { logNl: null, lowSpace: undefined, warned: 9 });
+  assert.equal(spaceStep(10, 15, 9).logNl, null, "iets meer ruimte is geen herstel");
+  // Dieper: opnieuw een regel, met het nieuwe getal.
+  assert.match(spaceStep(4, 15, 9).logNl ?? "", /4 GB vrij/);
+  // Weer erboven: één regel en de waarschuwing verdwijnt uit de state.
+  const back = spaceStep(30, 15, 4);
+  assert.equal(back.logNl, "de schijf is weer boven de vloer: 30 GB vrij");
+  assert.equal(back.lowSpace, null);
+  assert.equal(back.warned, null);
+  // Een schijf die niet te lezen is, is geen schijf die hersteld is: de waarschuwing blijft staan.
+  assert.deepEqual(spaceStep(null, 15, 4), { logNl: null, lowSpace: undefined, warned: 4 });
+  assert.deepEqual(spaceStep(null, 15, null), { logNl: null, lowSpace: undefined, warned: null });
 });
 
 test("een regie die iemand stopt, krijgt geen volgende beurt, ook niet als de run groeide", async () => {
