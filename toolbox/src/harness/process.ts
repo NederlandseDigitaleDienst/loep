@@ -41,6 +41,15 @@ export function groupRuns(pid: number): boolean {
   }
 }
 
+/** Whether a process ended and only waits to be cleaned up, as can last in a container without an init. */
+export function isZombie(pid: number): boolean {
+  try {
+    return execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().startsWith("Z");
+  } catch {
+    return false;
+  }
+}
+
 /**
  * A process and everything under it that is in its group. Without a usable `ps` that is only the process.
  */

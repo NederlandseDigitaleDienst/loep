@@ -40,6 +40,8 @@ export interface StartOptions {
   onStep: (step: string) => void;
   /** The pid of the regie as soon as it runs: a loep that is killed leaves the regie behind. */
   onStart?: ((pid: number) => void) | undefined;
+  /** A person stopped loep: called before the regie hears it, and again at every further signal. It must not throw. */
+  onStop?: (() => void) | undefined;
 }
 
 export function startRegie(options: StartOptions): Promise<RegieResult> {
@@ -56,6 +58,8 @@ export function startRegie(options: StartOptions): Promise<RegieResult> {
     // next turn starts. Every signal counts, also a second Ctrl-C.
     const forward = (): void => {
       interrupted = true;
+      // Not after the stream closes: a command that holds the output of the regie keeps it open (#797, review).
+      options.onStop?.();
       // Without a pid there is nothing to stop, and pid 0 would hit the whole process group.
       if (child.pid !== undefined) signalGroup(child.pid, "SIGTERM");
     };

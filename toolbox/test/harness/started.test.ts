@@ -51,15 +51,14 @@ function home(): Home {
     join(dir, "work.mjs"),
     `import { appendFileSync } from "node:fs";
 import { enterStarted } from ${JSON.stringify(startedModule)};
-const [name, how] = process.argv.slice(2);
-if (how === "stubborn") process.on("SIGTERM", () => {});
+const [name] = process.argv.slice(2);
 enterStarted(name, undefined);
+// As Playwright does: hear the signal and go on. Only the waves may still do that.
+process.on("SIGTERM", () => {});
 appendFileSync(${JSON.stringify(join(dir, "pids"))}, name + " " + process.pid + "\\n");
 setInterval(() => {}, 1000);
 `,
   );
-  // `detach.mjs <shell command>`: starts it in a group of its own and lets go of it, as \`nohup ... & disown\` does.
-  writeFileSync(join(dir, "detach.mjs"), `import { spawn } from "node:child_process";\nspawn("/bin/sh", ["-c", process.argv[2]], { detached: true, stdio: "ignore" }).unref();\n`);
   const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0", PATH: `${join(dir, "bin")}:${process.env["PATH"] ?? ""}` };
   const call = (...args: string[]): ReturnType<typeof spawnSync> => spawnSync("node", [cli, ...args], { env, encoding: "utf8" });
   const read = (): string[][] => (existsSync(join(dir, "pids")) ? readFileSync(join(dir, "pids"), "utf8").trim().split("\n").map((line) => line.split(" ")) : []);
@@ -71,8 +70,12 @@ setInterval(() => {}, 1000);
   return { dir, env, call, pids, clean };
 }
 
-/** The regie starts `shell` detached, and works on itself. The probe of loep gets its answer. */
-function regieThatDetaches({ dir, call }: Home, shell: string): void {
+/**
+ * The regie starts `shell` in a group of its own and lets go of it, as `nohup ... & disown` does, and works
+ * on itself. With `inherit` the command also holds the output of the regie open. The probe gets its answer.
+ */
+function regieThatDetaches({ dir, call }: Home, shell: string, stdio = "ignore"): void {
+  writeFileSync(join(dir, "detach.mjs"), `import { spawn } from "node:child_process";\nspawn("/bin/sh", ["-c", process.argv[2]], { detached: true, stdio: "${stdio}" }).unref();\n`);
   writeFileSync(
     join(dir, "bin", "claude"),
     `#!/bin/sh
@@ -125,16 +128,16 @@ for (const killed of ["niets", "loep", "loep en de regie"]) {
 test("een commando dat niet stopt, houdt hervatten en pauzeren tegen tot het weg is (#797)", { timeout: 90_000 }, async () => {
   const here = home();
   const { dir, env, call, pids } = here;
-  regieThatDetaches(here, `exec node ${dir}/work.mjs sweep stubborn`);
+  regieThatDetaches(here, `exec node ${dir}/work.mjs waves`);
   const child = spawn("node", [cli, "run"], { env, stdio: "ignore" });
   const closed = new Promise((done) => child.on("close", done));
   try {
-    await until("het commando loopt", () => pids("sweep").length === 1 && stateOf(dir)?.regiePid != null);
-    const sweep = pids("sweep")[0]!;
+    await until("het commando loopt", () => pids("waves").length === 1 && stateOf(dir)?.regiePid != null);
+    const waves = pids("waves")[0]!;
     call("stop", "voorbeeld.nl");
     await closed;
-    assert.equal(isAlive(sweep), true);
-    const named = new RegExp(`sweep \\(proces ${String(sweep)}\\)`);
+    assert.equal(isAlive(waves), true);
+    const named = new RegExp(`waves \\(proces ${String(waves)}\\)`);
     const before = stateOf(dir);
     const resumed = call("resume", "voorbeeld.nl");
     assert.equal(resumed.status, 1);
@@ -144,17 +147,42 @@ test("een commando dat niet stopt, houdt hervatten en pauzeren tegen tot het weg
     assert.match(String(call("status", "voorbeeld.nl").stdout), named);
     assert.match(String(call("stop", "voorbeeld.nl").stdout), new RegExp(`Er loopt nog ${named.source}`));
     assert.equal(pids("regie").length, 1, "er kwam geen tweede regie");
-    process.kill(sweep, "SIGKILL");
-    await until("het commando is weg", () => !isAlive(sweep));
+    process.kill(waves, "SIGKILL");
+    await until("het commando is weg", () => !isAlive(waves));
     assert.doesNotMatch(String(call("status", "voorbeeld.nl").stdout), /Van de regie loopt nog/);
     const again = spawn("node", [cli, "resume", "voorbeeld.nl"], { env, stdio: "ignore" });
     const ended = new Promise((done) => again.on("close", done));
-    await until("de run gaat verder", () => pids("regie").length === 2 && pids("sweep").length === 2);
+    await until("de run gaat verder", () => pids("regie").length === 2 && pids("waves").length === 2);
     call("stop", "voorbeeld.nl");
     await ended;
   } finally {
     child.kill("SIGKILL");
     here.clean();
+  }
+});
+
+test("een stop sluit ook af als een losgekoppeld commando de uitvoer van de regie openhoudt (#797)", { timeout: 90_000 }, async () => {
+  for (const killed of [false, true]) {
+    const here = home();
+    const { dir, env, call, pids } = here;
+    regieThatDetaches(here, `node ${dir}/work.mjs sweep; node ${dir}/work.mjs gate`, "inherit");
+    const child = spawn("node", [cli, "run"], { env, stdio: "ignore" });
+    const closed = new Promise((done) => child.on("close", done));
+    try {
+      await until("het commando loopt", () => pids("sweep").length === 1 && stateOf(dir)?.regiePid != null);
+      if (killed) {
+        child.kill("SIGKILL");
+        await closed;
+      }
+      assert.match(String(call("stop", "voorbeeld.nl").stdout), /ga verder met: loep resume/);
+      await closed;
+      assert.equal(isAlive(pids("sweep")[0]!), false);
+      assert.deepEqual(pids("gate"), []);
+      assert.equal(stateOf(dir)?.phase, "gepauzeerd");
+    } finally {
+      child.kill("SIGKILL");
+      here.clean();
+    }
   }
 });
 
@@ -239,6 +267,83 @@ test("elk commando van de toolbox meldt zich, en begint niet na een stop of een 
     assert.doesNotMatch(call("status"), refused);
     assert.notEqual(openStarted("voorbeeld.nl"), folder);
     assert.match(call("audit", "check-site"), refused, "ook de map van een vorige start telt als gestopt");
+  } finally {
+    restore();
+  }
+});
+
+test("een commando met een open browser stopt, en opent daarna geen nieuwe (#797)", { timeout: 90_000 }, async () => {
+  const { dir, here, restore } = opened();
+  try {
+    writeFileSync(
+      join(dir, "browser.mjs"),
+      `import { appendFileSync } from "node:fs";
+import { enterStarted } from ${JSON.stringify(startedModule)};
+import { launchBrowser } from ${JSON.stringify(new URL("../../src/browser/session.ts", import.meta.url).href)};
+enterStarted("sweep", undefined);
+// As a sweep: when the browser is gone, the next part opens another one.
+for (;;) {
+  const browser = await launchBrowser();
+  appendFileSync(${JSON.stringify(join(dir, "pids"))}, "browser " + process.pid + "\\n");
+  await new Promise((done) => browser.on("disconnected", done));
+}
+`,
+    );
+    const command = spawn("node", [join(dir, "browser.mjs")], { stdio: "ignore", detached: true });
+    const ended = new Promise((done) => command.on("exit", done));
+    await until("de browser is open", () => here.pids("browser").length === 1);
+    stopStarted("voorbeeld.nl");
+    await until("het commando is weg", () => startedRuns("voorbeeld.nl").length === 0);
+    assert.equal(await ended, 143);
+    assert.equal(here.pids("browser").length, 1, "er ging geen tweede browser open");
+  } finally {
+    restore();
+  }
+});
+
+test("een commando dat zich meldt terwijl een nieuwe start de map opruimt, begint niet (#797)", () => {
+  const { dir, folder, restore } = opened();
+  try {
+    // Precies tussen het melden en het kijken ruimt een nieuwe start de map op.
+    writeFileSync(
+      join(dir, "between.mjs"),
+      `import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const write = fs.writeFileSync;
+fs.writeFileSync = (path, ...rest) => {
+  write(path, ...rest);
+  if (String(path).endsWith("_sweep")) { fs.writeFileSync = write; fs.rmSync(${JSON.stringify(folder)}, { recursive: true }); }
+};
+syncBuiltinESMExports();
+const { enterStarted } = await import(${JSON.stringify(startedModule)});
+enterStarted("sweep", undefined);
+console.log("begonnen");
+`,
+    );
+    const result = spawnSync("node", [join(dir, "between.mjs")], { encoding: "utf8" });
+    assert.equal(existsSync(folder), false, "de map was weg voordat het commando keek");
+    assert.doesNotMatch(result.stdout, /begonnen/);
+    assert.match(result.stderr, /is gestopt/);
+  } finally {
+    restore();
+  }
+});
+
+test("een zombie houdt een site niet tegen (#797)", { timeout: 60_000 }, async () => {
+  const { dir, folder, here, restore } = opened();
+  try {
+    // De ouder ruimt haar kind niet op, zoals een container zonder init. Het kind stopt pas na een seconde.
+    const parent = spawn("/bin/sh", ["-c", `sleep 1 & echo "zombie $!" >> ${dir}/pids; echo "parent $$" >> ${dir}/pids; exec sleep 60`], { stdio: "ignore", detached: true });
+    const ended = new Promise((done) => parent.on("exit", done));
+    await until("het kind loopt", () => here.pids("parent").length === 1);
+    const zombie = here.pids("zombie")[0]!;
+    writeFileSync(join(folder, `${String(zombie)}_${String(Date.now())}_sweep`), "");
+    assert.deepEqual(startedRuns("voorbeeld.nl").map(({ pid }) => pid), [zombie], "zolang het loopt, telt het");
+    await until("het kind is een zombie", () => spawnSync("ps", ["-o", "stat=", "-p", String(zombie)], { encoding: "utf8" }).stdout.trim().startsWith("Z"));
+    assert.equal(isAlive(zombie), true);
+    assert.deepEqual(startedRuns("voorbeeld.nl"), []);
+    parent.kill("SIGKILL");
+    await ended;
   } finally {
     restore();
   }

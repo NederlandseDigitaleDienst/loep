@@ -220,18 +220,19 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   const unsettled = options.newRun !== true && recorded.phase === "loopt" && recorded.run !== null && existsSync(recorded.run);
   const left = unsettled ? readQuestion(dir) : null;
   if (left !== null) return orNotStarted(() => updateSite(statePath(), site.slug, { phase: "vraagt", question: left, toldNl: null, pid: null, regiePid: null, regieSince: null }));
+  // What the last regie started can outlive it, and would write in the run together with what starts now, or
+  // in a run that is called done (#797).
+  const refuseBeside = (): void => {
+    const running = orNotStarted(() => startedRuns(site.slug));
+    if (running.length > 0) throw new NotStartedError(`${site.slug} is niet gestart: van de vorige regie loopt nog ${startedNl(running)}. Wacht tot dat klaar is, of stop het met: loep stop ${site.slug}`);
+  };
+  refuseBeside();
   // The same for a run that was finished. Not when a person said something: a decision or a signature leaves
   // the seal as it is, and the regie that had to work it into the report may not have done so.
   if (unsettled && options.byPerson !== true && recorded.toldNl === null && recorded.humanNl === null && !isPacked(recorded.run!) && isSealed(recorded.run!)) {
     const handouts = handOut(site.slug, recorded.run!);
     return orNotStarted(() => updateSite(statePath(), site.slug, { phase: "klaar", question: null, handouts, pid: null, regiePid: null, regieSince: null }));
   }
-  // What the last regie started can outlive it, and would write in the run together with what starts now (#797).
-  const refuseBeside = (): void => {
-    const running = orNotStarted(() => startedRuns(site.slug));
-    if (running.length > 0) throw new NotStartedError(`${site.slug} is niet gestart: van de vorige regie loopt nog ${startedNl(running)}. Wacht tot dat klaar is, of stop het met: loep stop ${site.slug}`);
-  };
-  refuseBeside();
   // A run that is gone from disk is no run to go on with: what is left is a new one, in this version.
   const fresh = options.newRun === true || recorded.run === null || !existsSync(recorded.run);
   const known = fresh ? siteState({ sites: {} }, site.slug) : recorded;
@@ -403,7 +404,11 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     try {
       stopStarted(site.slug);
     } catch (error) {
-      log(`de commando's van de regie zijn niet te stoppen: ${error instanceof Error ? error.message : String(error)}`);
+      try {
+        log(`de commando's van de regie zijn niet te stoppen: ${error instanceof Error ? error.message : String(error)}`);
+      } catch {
+        // The disk may be full; the regie has to hear the stop all the same.
+      }
     }
   };
   const commandsRun = (): boolean => {
@@ -448,6 +453,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
             regiePid = pid;
             note({ regiePid: pid, regieSince: new Date().toISOString() });
           },
+          onStop: endCommands,
         });
       } catch (error) {
         log(`de regie startte niet: ${error instanceof Error ? error.message : String(error)}`);

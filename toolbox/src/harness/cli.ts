@@ -665,7 +665,8 @@ function signalStop(pid: number): boolean {
  * "gepauzeerd", unless its regie still runs: then the run has not stopped, and the state says so.
  */
 async function settledAfterStop(slug: string): Promise<SiteState> {
-  for (let attempt = 0; attempt < 50; attempt++) {
+  // Longer than loep itself waits for its regie and the commands (STOP_MS in runner.ts).
+  for (let attempt = 0; attempt < 150; attempt++) {
     const now = siteState(readState(statePath()), slug);
     if (now.phase !== "loopt") return now;
     // `isGone` once per round: a process that dies between two calls makes the second answer disagree with
@@ -850,14 +851,16 @@ async function main(argv: string[]): Promise<void> {
         const after = await settledAfterStop(site.slug);
         const ended = after.phase !== "loopt" ? `, stand ${standNl(after)}` : "; het duurt nog even voor het stopt";
         const heard = signalled ? `kreeg het stopsignaal in proces ${String(known.pid)}` : `was in proces ${String(known.pid)} al weg`;
-        const left = after.phase === "loopt" ? [] : await settledCommands(site.slug);
-        process.stdout.write(`${site.slug}: loep ${heard}${ended}. ${goOnNl(site.slug, left)}\n`);
+        const goOn = after.phase === "loopt" ? `De run blijft staan; kijk of alles weg is met: loep status ${site.slug}` : goOnNl(site.slug, await settledCommands(site.slug));
+        process.stdout.write(`${site.slug}: loep ${heard}${ended}. ${goOn}\n`);
         return;
       }
       // A loep that was killed with a signal it could not catch leaves its regie behind: that one gets the signal itself.
       if (regieRuns(known)) {
         const regiePid = known.regiePid!;
         // Its group, or an agent behind a start script would go on in the run.
+        // First what she started, so nothing new begins while she stops.
+        stopStarted(site.slug);
         signalGroup(regiePid, "SIGTERM");
         const after = await settledAfterRegieStop(site.slug, known);
         const left = await settledCommands(site.slug);
