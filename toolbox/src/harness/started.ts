@@ -2,7 +2,7 @@ import { mkdirSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { familyOf, isZombie } from "./process.ts";
+import { familyOf, isZombie, signalTree } from "./process.ts";
 import { siteDir } from "./paths.ts";
 import { alive, processStart, stillRuns } from "./state.ts";
 
@@ -260,7 +260,7 @@ export async function takeRun(run: string): Promise<{ running: Started[] } | { r
  * what was put down earlier to go (`stopPlaced`): when the start script went first, such a tunnel is no
  * longer under it, and a Ctrl-C does not reach one that a script started with `&`.
  */
-export function putAgent(pid: number, run: string): { leave: () => void; putAll: () => void; stopPlaced: (signalled: number[]) => void } {
+export function putAgent(pid: number, run: string): { leave: () => void; putAll: () => void; stopPlaced: (signalled: Set<number>) => void } {
   const regie = process.env[STARTED_ENV];
   const waves = wavesFolder(run);
   const dirs = [...(regie === undefined || regie === "" ? [] : [regie]), ...(held.has(waves) ? [waves] : [])];
@@ -292,18 +292,21 @@ export function putAgent(pid: number, run: string): { leave: () => void; putAll:
       each((dir) => putFamily(dir, { pid, name: "agent" }, family, placed));
     },
     stopPlaced: (signalled) => {
-      // Never twice: to many agents a second signal means that they must not clean up.
-      const done = new Set(signalled);
-      for (const { file } of placed) {
+      // Not what the waves signalled themselves. It can still hear more than one: a Ctrl-C goes to the whole
+      // group, and loep stop signals as well. The number comes first, because looking a process up takes a ps.
+      for (const { file } of [...placed]) {
+        if (signalled.has(Number(file.split("_")[0]))) continue;
         const started = runningOf(file);
         // The number can belong to another process by now, and without its start nobody can tell.
-        if (started === null || done.has(started.pid) || processStart(started.pid) === null) continue;
-        done.add(started.pid);
+        if (started === null || processStart(started.pid) === null) continue;
+        // What it started after it was put down has to hold up the next waves as well, until it is gone.
         try {
-          process.kill(started.pid, "SIGTERM");
+          const family = familyOf(started.pid);
+          each((dir) => putFamily(dir, started, family, placed));
         } catch {
-          // Gone already.
+          // It has to stop, also when that cannot be written down.
         }
+        for (const one of signalTree(started.pid, "SIGTERM")) signalled.add(one);
       }
     },
   };

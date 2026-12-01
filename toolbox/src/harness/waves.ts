@@ -276,7 +276,7 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
     throw new Error(
       taken.running.length === 0
         ? "op deze run starten op hetzelfde moment nog golven. Er is niets gestart. Draai dit commando over een minuut opnieuw; het begint alleen als er dan niets meer loopt"
-        : `op deze run loopt nog ${startedNl(taken.running)}, van golven die al begonnen. Er is niets gestart. Draai dit commando over een paar minuten opnieuw; het begint pas als er niets meer loopt. Blijft hetzelfde proces staan, dan kan het ook iets zijn dat een startscript liet draaien, zoals een tunnel. Kijk dan zelf wat het is, en stop het als het geen agent is`,
+        : `op deze run loopt nog ${startedNl(taken.running)}, van golven die al begonnen. Er is niets gestart. Draai dit commando over een paar minuten opnieuw; het begint pas als er niets meer loopt${taken.running.some(({ name }) => name === "waves") ? "" : ". Blijft hetzelfde proces staan, kijk dan wat het is. Het kan iets zijn dat een startscript liet draaien, zoals een tunnel. Stop het alleen als je dat zeker weet"}`,
     );
   }
   try {
@@ -335,6 +335,7 @@ async function workWaves(options: WavesOptions): Promise<Record<string, unknown>
     if (stopping) return end();
     stopping = true;
     stoppedAt = Date.now();
+    const signalled = new Set<number>();
     for (const [child, put] of live) {
       // Before the signal: a start script can be gone while its agent still stops.
       try {
@@ -342,8 +343,16 @@ async function workWaves(options: WavesOptions): Promise<Record<string, unknown>
       } catch {
         // The agent has to stop, also when that cannot be written down.
       }
-      const signalled = child.pid === undefined ? [] : signalTree(child.pid, "SIGTERM");
-      put?.stopPlaced(signalled);
+      for (const one of child.pid === undefined ? [] : signalTree(child.pid, "SIGTERM")) signalled.add(one);
+    }
+    // Only now: looking these up takes time, and every agent has to hear the stop first.
+    for (const put of live.values()) put?.stopPlaced(signalled);
+    if (live.size > 0) {
+      try {
+        write(`gestopt; loep wacht hooguit een minuut tot ${live.size === 1 ? "de agent" : `de ${String(live.size)} agents`} klaar ${live.size === 1 ? "is" : "zijn"}. Met nog een Ctrl-C wacht loep niet`);
+      } catch {
+        // The terminal can be gone, and that must not hold up the stop.
+      }
     }
     // Until their output closes, and not until they exit: an agent holds the output of a start script that is
     // gone. As long as the waves are there, no others begin on this run.

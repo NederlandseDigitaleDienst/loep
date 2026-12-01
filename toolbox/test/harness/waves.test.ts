@@ -321,6 +321,7 @@ test("een tweede golf op dezelfde run begint niet, ook niet met een andere naam 
     await untilTrue("de agent start", () => waves.agents().length === 1);
     const said = await waves.said(waves.start(join(dir, "andere-naam"), "andere-loep"));
     assert.match(said, new RegExp(`waves \\(proces ${String(first.pid)}\\).*Er is niets gestart.*over een paar minuten opnieuw`));
+    assert.doesNotMatch(said, /tunnel|Stop het/, "wie golven ziet lopen, krijgt geen raad om iets te stoppen");
     assert.equal(waves.agents().length, 1);
     assert.deepEqual(readdirSync(run), []);
     assert.deepEqual(readdirSync(join(dir, "repo")), ["run"], "er staat niets naast de run");
@@ -426,6 +427,38 @@ for (const [how, signal, launch] of [
     }
   });
 }
+
+test("wat een agent na het vastleggen startte, stopt ook mee als de agent niet meer onder het script hangt (#790)", { timeout: 90_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "waves-laat-kind-"));
+  const waves = wavesIn(dir);
+  try {
+    // De agent hoort Ctrl-C niet en het stopsignaal wel. Zijn kind hoort Ctrl-C ook niet, en
+    // begint pas als loep niets meer vastlegt.
+    writeFileSync(join(dir, "agent.mjs"), `import { appendFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+process.on("SIGINT", () => {});
+appendFileSync(${JSON.stringify(join(dir, "agents"))}, process.pid + "\\n");
+setTimeout(() => spawn("/bin/sh", ["-c", "trap '' INT; echo $$ >> '${dir}/agents'; exec sleep 60"], { stdio: "ignore" }), 16000);
+setTimeout(() => process.exit(1), 60000);
+`);
+    writeFileSync(join(dir, "claude"), `#!${process.execPath}\nrequire("node:child_process").spawnSync(process.execPath, [${JSON.stringify(join(dir, "agent.mjs"))}], { stdio: "inherit" });\n`, { mode: 0o755 });
+    const run = join(dir, "run");
+    mkdirSync(run);
+    const first = waves.start(run);
+    const ended = new Promise((resolve) => first.on("close", resolve));
+    await untilTrue("het late kind start", () => waves.agents().length === 2);
+    const late = waves.agents()[1]!;
+    const files = readdirSync(join(dir, "thuis", ".loep", "waves"), { recursive: true }).map(String);
+    assert.ok(!files.some((file) => file.includes(`/${String(late)}_`)), "het kind was nog niet vastgelegd");
+    process.kill(-first.pid!, "SIGINT");
+    await ended;
+    waves.start(run);
+    await untilTrue("de nieuwe golven beginnen", () => waves.agents().length === 3);
+    assert.throws(() => process.kill(late, 0), "het late kind is weg als er nieuwe golven beginnen");
+  } finally {
+    await waves.clean();
+  }
+});
 
 test("van starts op hetzelfde moment krijgt er nooit meer dan één de run (#790)", { timeout: 120_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "waves-tegelijk-"));
