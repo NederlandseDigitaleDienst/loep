@@ -311,7 +311,7 @@ test("de vijfminutencontrole zegt het één keer, opnieuw bij een daling, en zwi
   assert.equal(back.logNl, "de schijf is weer boven de vloer: 30 GB vrij");
   assert.equal(back.lowSpace, null);
   assert.equal(back.warned, null);
-  // Precies op de vloer is nog geen ruimte om te beginnen: de grens is "eronder".
+  // Op precies de vloer is er geen tekort: de grens weigert pas eronder, net als spaceProblemNl.
   assert.equal(spaceStep(14.9, 15, null).lowSpace?.gb, 14.9);
   assert.equal(spaceStep(15, 15, null).lowSpace, undefined);
   // Een schijf die niet te lezen is, is geen schijf die hersteld is: de waarschuwing blijft staan.
