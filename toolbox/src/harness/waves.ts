@@ -276,7 +276,7 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
     throw new Error(
       taken.running.length === 0
         ? "op deze run starten op hetzelfde moment nog golven. Er is niets gestart. Draai dit commando over een minuut opnieuw; het begint alleen als er dan niets meer loopt"
-        : `op deze run loopt nog ${startedNl(taken.running)}, van golven die al begonnen. Er is niets gestart. Draai dit commando over een paar minuten opnieuw; het begint pas als er niets meer loopt`,
+        : `op deze run loopt nog ${startedNl(taken.running)}, van golven die al begonnen. Er is niets gestart. Draai dit commando over een paar minuten opnieuw; het begint pas als er niets meer loopt. Blijft hetzelfde proces staan, dan kan het ook iets zijn dat een startscript liet draaien, zoals een tunnel. Kijk dan zelf wat het is, en stop het als het geen agent is`,
     );
   }
   try {
@@ -289,7 +289,11 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
 async function workWaves(options: WavesOptions): Promise<Record<string, unknown>> {
   // stderr, because the answer of the command is the history on stdout: a person reading along sees the
   // same lines, and whoever pipes the answer gets JSON and nothing else.
-  const log = options.log ?? ((line: string): void => console.error(line));
+  // Nothing once somebody stopped the waves: the workflow then takes its stopped agents for an outage.
+  const write = options.log ?? ((line: string): void => console.error(line));
+  const log = (line: string): void => {
+    if (!stopping) write(line);
+  };
   const { choice } = options;
   if (!isClaude(choice.agent) && Object.keys(options.models ?? {}).length > 0) {
     throw new Error(`--models werkt alleen bij claude; op ${choice.agent} draait elke rol op het model van de run (${choice.model})`);
@@ -338,7 +342,8 @@ async function workWaves(options: WavesOptions): Promise<Record<string, unknown>
       } catch {
         // The agent has to stop, also when that cannot be written down.
       }
-      if (child.pid !== undefined) signalTree(child.pid, "SIGTERM");
+      const signalled = child.pid === undefined ? [] : signalTree(child.pid, "SIGTERM");
+      put?.stopPlaced(signalled);
     }
     // Until their output closes, and not until they exit: an agent holds the output of a start script that is
     // gone. As long as the waves are there, no others begin on this run.

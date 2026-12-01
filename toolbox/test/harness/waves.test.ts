@@ -388,6 +388,45 @@ for (const [how, launcher, signal, group] of [
   });
 }
 
+// Een achtergrondtaak van sh hoort geen Ctrl-C, en met nohup ook het sluiten van de terminal niet. De agent en
+// het script zijn dan al weg als de golven het signaal verwerken, dus de tunnel hangt niet meer onder het script.
+for (const [how, signal, launch] of [
+  ["Ctrl-C", "SIGINT", ""],
+  ["het sluiten van de terminal", "SIGHUP", "nohup "],
+] as const) {
+  test(`een tunnel van het startscript stopt mee, en houdt nieuwe golven niet tegen, na ${how} (#790)`, { timeout: 60_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "waves-tunnel-stop-"));
+    const waves = wavesIn(dir);
+    try {
+      // De tunnel is agent 1, en het script wacht daarna zelf, zoals bij een agent zonder exec.
+      writeFileSync(join(dir, "claude"), `#!/bin/sh\n${launch}sleep 60 </dev/null >/dev/null 2>&1 &\necho $! >> '${dir}/agents'\nsleep 60\n`, { mode: 0o755 });
+      const run = join(dir, "run");
+      mkdirSync(run);
+      const first = waves.start(run);
+      const ended = new Promise((resolve) => first.on("close", resolve));
+      await untilTrue("de tunnel start", () => waves.agents().length === 1);
+      const tunnel = waves.agents()[0]!;
+      const files = (): string[] => readdirSync(join(dir, "thuis", ".loep", "waves"), { recursive: true }).map(String);
+      await untilTrue("de tunnel is vastgelegd", () => files().some((file) => file.includes(`/${String(tunnel)}_`)));
+      process.kill(-first.pid!, signal);
+      await ended;
+      assert.equal(first.signalCode, signal);
+      await untilTrue("de tunnel is weg", () => {
+        try {
+          process.kill(tunnel, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      });
+      waves.start(run);
+      await untilTrue("de nieuwe golven beginnen", () => waves.agents().length === 2);
+    } finally {
+      await waves.clean();
+    }
+  });
+}
+
 test("van starts op hetzelfde moment krijgt er nooit meer dan één de run (#790)", { timeout: 120_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "waves-tegelijk-"));
   const run = join(dir, "run");

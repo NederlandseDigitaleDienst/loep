@@ -94,8 +94,8 @@ export function openStarted(slug: string): string {
  * Put down a process with everything under it in its group: an agent behind a start script outlives the
  * script. What left the group, as the watch on the session does, is meant to go on.
  */
-function putFamily(dir: string, { pid, name }: Started, family: number[] = familyOf(pid), placed: (() => void)[] = []): void {
-  for (const one of family) if (one !== pid) placed.push(put(dir, one, name).leave);
+function putFamily(dir: string, { pid, name }: Started, family: number[] = familyOf(pid), placed: ReturnType<typeof put>[] = []): void {
+  for (const one of family) if (one !== pid) placed.push(put(dir, one, name));
 }
 
 /**
@@ -256,13 +256,15 @@ export async function takeRun(run: string): Promise<{ running: Started[] } | { r
  *
  * `leave` takes out all of it, so it is for an agent whose output closed: that agent is done, also when its
  * start script went first. What still runs then is something the script left behind, such as a tunnel, and
- * that must not hold up the next waves. After a stop of the waves everything stays in.
+ * that must not hold up the next waves. After a stop of the waves everything stays in. So a stop also asks
+ * what was put down earlier to go (`stopPlaced`): when the start script went first, such a tunnel is no
+ * longer under it, and a Ctrl-C does not reach one that a script started with `&`.
  */
-export function putAgent(pid: number, run: string): { leave: () => void; putAll: () => void } {
+export function putAgent(pid: number, run: string): { leave: () => void; putAll: () => void; stopPlaced: (signalled: number[]) => void } {
   const regie = process.env[STARTED_ENV];
   const waves = wavesFolder(run);
   const dirs = [...(regie === undefined || regie === "" ? [] : [regie]), ...(held.has(waves) ? [waves] : [])];
-  const leaves: (() => void)[] = [];
+  const placed: ReturnType<typeof put>[] = [];
   const each = (body: (dir: string) => void): void => {
     const errors: unknown[] = [];
     for (const dir of dirs) {
@@ -274,10 +276,10 @@ export function putAgent(pid: number, run: string): { leave: () => void; putAll:
     }
     if (errors.length > 0) throw errors[0];
   };
-  each((dir) => leaves.push(put(dir, pid, "agent").leave));
+  each((dir) => placed.push(put(dir, pid, "agent")));
   return {
     leave: () => {
-      for (const leave of leaves.splice(0)) {
+      for (const { leave } of placed.splice(0)) {
         try {
           leave();
         } catch {
@@ -287,7 +289,22 @@ export function putAgent(pid: number, run: string): { leave: () => void; putAll:
     },
     putAll: () => {
       const family = familyOf(pid);
-      each((dir) => putFamily(dir, { pid, name: "agent" }, family, leaves));
+      each((dir) => putFamily(dir, { pid, name: "agent" }, family, placed));
+    },
+    stopPlaced: (signalled) => {
+      // Never twice: to many agents a second signal means that they must not clean up.
+      const done = new Set(signalled);
+      for (const { file } of placed) {
+        const started = runningOf(file);
+        // The number can belong to another process by now, and without its start nobody can tell.
+        if (started === null || done.has(started.pid) || processStart(started.pid) === null) continue;
+        done.add(started.pid);
+        try {
+          process.kill(started.pid, "SIGTERM");
+        } catch {
+          // Gone already.
+        }
+      }
     },
   };
 }
