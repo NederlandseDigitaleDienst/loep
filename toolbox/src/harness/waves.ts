@@ -182,7 +182,9 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
     });
     const gone = (): void => {
       family.forEach((timer) => clearTimeout(timer));
-      live.get(child)?.leave();
+      // Not after a stop: that also ends a filter in a start script, which closes the output while the agent
+      // still stops. What is in there then holds up the next waves until it is gone.
+      if (!stopping) live.get(child)?.leave();
       live.delete(child);
     };
     child.on("error", (error) => {

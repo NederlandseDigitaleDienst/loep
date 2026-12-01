@@ -256,7 +256,7 @@ export async function takeRun(run: string): Promise<{ running: Started[] } | { r
  *
  * `leave` takes out all of it, so it is for an agent whose output closed: that agent is done, also when its
  * start script went first. What still runs then is something the script left behind, such as a tunnel, and
- * that must not hold up the next waves. Waves that end before that leave everything in.
+ * that must not hold up the next waves. After a stop of the waves everything stays in.
  */
 export function putAgent(pid: number, run: string): { leave: () => void; putAll: () => void } {
   const regie = process.env[STARTED_ENV];

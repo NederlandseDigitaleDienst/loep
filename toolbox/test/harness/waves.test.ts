@@ -293,7 +293,7 @@ async function untilTrue(what: string, ready: () => boolean): Promise<void> {
  * An agent that writes down its number. After a signal it says so, and it stops when the test lets it. The
  * start script stays between it and the waves, and goes at the signal itself.
  */
-function slowAgent(dir: string, launcher: "sh" | "node" = "sh"): { heard: () => boolean; let: () => void } {
+function slowAgent(dir: string, launcher: "sh" | "node" | "filter" = "sh"): { heard: () => boolean; let: () => void } {
   writeFileSync(join(dir, "agent.mjs"), `import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 const stop = () => { writeFileSync(${JSON.stringify(join(dir, "signaal"))}, ""); setInterval(() => existsSync(${JSON.stringify(join(dir, "mag"))}) && process.exit(1), 20); };
 process.on("SIGTERM", stop); process.on("SIGINT", stop);
@@ -301,7 +301,7 @@ appendFileSync(${JSON.stringify(join(dir, "agents"))}, process.pid + "\\n");
 setTimeout(() => process.exit(1), 60000);
 `);
   const agent = join(dir, "agent.mjs");
-  const script = launcher === "sh" ? `#!/bin/sh\n'${process.execPath}' '${agent}'\nexit $?\n` : `#!${process.execPath}\nrequire("node:child_process").spawnSync(process.execPath, [${JSON.stringify(agent)}], { stdio: "inherit" });\n`;
+  const script = launcher === "filter" ? `#!/bin/sh\n'${process.execPath}' '${agent}' 2>&1 | cat\n` : launcher === "sh" ? `#!/bin/sh\n'${process.execPath}' '${agent}'\nexit $?\n` : `#!${process.execPath}\nrequire("node:child_process").spawnSync(process.execPath, [${JSON.stringify(agent)}], { stdio: "inherit" });\n`;
   writeFileSync(join(dir, "claude"), script, { mode: 0o755 });
   return { heard: () => existsSync(join(dir, "signaal")), let: () => writeFileSync(join(dir, "mag"), "") };
 }
@@ -334,6 +334,8 @@ test("een tweede golf op dezelfde run begint niet, ook niet met een andere naam 
 // Ctrl-C gaat naar de hele groep. Een startscript in node is dan meteen weg, en de agent eronder niet.
 for (const [how, launcher, signal, group] of [
   ["een stopsignaal", "sh", "SIGTERM", false],
+  // Het filter stopt meteen, dus de uitvoer sluit terwijl de agent nog stopt.
+  ["een stopsignaal met een filter in het startscript", "filter", "SIGTERM", false],
   ["Ctrl-C meteen na de start", "node", "SIGINT", true],
   ["een kill -9 van de golven en hun startscript", "node", "SIGKILL", false],
 ] as const) {
