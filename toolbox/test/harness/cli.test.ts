@@ -173,7 +173,7 @@ test("een regie die niet stopt blijft in de staat, zodat geen tweede loep dezelf
     updateSite(state, "voorbeeld.nl", { phase: "loopt", pid: 999_999, regiePid: pid, regieSince: new Date().toISOString() });
     const stopped = call("stop", "voorbeeld.nl");
     assert.equal(stopped.status, 0, String(stopped.stderr));
-    assert.match(String(stopped.stdout), /kreeg het stopsignaal, maar loopt nog/);
+    assert.match(String(stopped.stdout), /kreeg het stopsignaal, maar die of een agent eronder loopt nog/);
     assert.equal(readState(state).sites["voorbeeld.nl"]?.regiePid, pid, "de regie mag pas uit de staat als ze echt weg is");
   } finally {
     try {
@@ -568,7 +568,7 @@ async function waiting(dir: string, ...args: string[]): Promise<{ closed: Promis
   const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0", PATH: `${join(dir, "bin")}:${process.env["PATH"]}` };
   const child = spawn("node", [cli, ...args], { env, stdio: "ignore" });
   const closed = new Promise<number | null>((resolve) => child.on("close", (code) => resolve(code)));
-  while (!existsSync(join(dir, "traag"))) await new Promise((resolve) => setTimeout(resolve, 20));
+  await until("loep stelt de vraag", () => existsSync(join(dir, "traag")));
   return { closed };
 }
 
@@ -621,4 +621,79 @@ test("doctor --probe vraagt apart voor een site met andere variabelen (#787)", (
   call("add", "https://www.tweede.nl/", "--agent", "claude", "--model", "proefmodel", "--pass-env", "EEN_SLEUTEL", "--organisation", "Organisatie", "--name", "Tweede");
   call("doctor", "--probe");
   assert.equal(readFileSync(join(dir, "proeven"), "utf8").trim().split("\n").length, 2);
+});
+
+/**
+ * An agent behind a start script that does not exec. It takes two seconds to stop, and writes down its pid when
+ * it starts and a line when it ends.
+ */
+function slowAgent(dir: string): { agentPid: () => number } {
+  const agent = join(dir, "agent.mjs");
+  writeFileSync(agent, `import { appendFileSync } from "node:fs";
+appendFileSync(process.env.LOEP_HOME + "/agents", "start " + process.pid + "\\n");
+process.stdout.on("error", () => {});
+process.on("SIGTERM", () => setTimeout(() => { appendFileSync(process.env.LOEP_HOME + "/agents", "einde " + process.pid + "\\n"); process.exit(0); }, 2000));
+setTimeout(() => process.exit(1), 30000);
+`);
+  const fake = join(dir, "bin", "claude");
+  // De korte vraag beantwoordt de gewone nepagent; daarna start deze, met het script ertussen.
+  writeFileSync(fake, readFileSync(fake, "utf8").replace('echo "$@" > args.txt', `'${process.execPath}' '${agent}'; exit $?`));
+  return { agentPid: () => Number(/start (\d+)/.exec(existsSync(join(dir, "agents")) ? readFileSync(join(dir, "agents"), "utf8") : "")?.[1] ?? 0) };
+}
+
+const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Wait for something, with a limit, so a test that goes wrong says so and does not hang. */
+async function until(what: string, ready: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 1000; turn += 1) {
+    if (ready()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail(`duurt te lang: ${what}`);
+}
+
+test("loep stop wacht op de agent achter een startscript, ook als loep zelf weg is (#787)", { timeout: 90_000 }, async () => {
+  for (const killed of [false, true]) {
+    const { home: dir, call } = home();
+    const { agentPid } = slowAgent(dir);
+    const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0", PATH: `${join(dir, "bin")}:${process.env["PATH"]}` };
+    const child = spawn("node", [cli, "run"], { env, stdio: "ignore" });
+    const closed = new Promise((resolve) => child.on("close", resolve));
+    const state = (): ReturnType<typeof readState>["sites"][string] | undefined => readState(join(dir, ".loep", "state.json")).sites["voorbeeld.nl"];
+    await until("de agent start", () => agentPid() > 0 && state()?.regiePid != null);
+    try {
+      if (killed) {
+        child.kill("SIGKILL");
+        await closed;
+      }
+      const stopped = call("stop", "voorbeeld.nl");
+      assert.equal(stopped.status, 0, String(stopped.stderr));
+      await closed;
+      // Zegt loep dat de regie is gestopt, dan is de agent echt weg.
+      assert.equal(isAlive(agentPid()), false, killed ? "na kill -9" : "met loep");
+      assert.equal(state()?.phase, "gepauzeerd");
+      assert.match(readFileSync(join(dir, "agents"), "utf8"), /einde/);
+      assert.equal(readFileSync(join(dir, "agents"), "utf8").match(/start/g)?.length, 1);
+    } finally {
+      if (isAlive(agentPid())) process.kill(agentPid(), "SIGKILL");
+    }
+  }
+});
+
+test("resume zegt het als de tekst bij --what niet is doorgegeven (#787)", () => {
+  const { home: dir, call } = home();
+  call("run");
+  updateSite(join(dir, ".loep", "state.json"), "voorbeeld.nl", { phase: "loopt", pid: 999_999 });
+  writeFileSync(join(dir, ".loep", "voorbeeld.nl", "vraag.md"), "Mag het?");
+  const result = call("resume", "voorbeeld.nl", "--what", "ja");
+  assert.equal(result.status, 1);
+  assert.match(String(result.stdout), /Mag het\?/);
+  assert.match(String(result.stderr), /--what is niet doorgegeven/);
 });

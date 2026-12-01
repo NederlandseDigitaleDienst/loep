@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { Choice } from "../../src/harness/backend.ts";
 import { probeProblemNl } from "../../src/harness/probe.ts";
 import { groupRuns, signalTree } from "../../src/harness/process.ts";
-import { redact } from "../../src/harness/redact.ts";
+import { looksLikeKey, redact } from "../../src/harness/redact.ts";
 import { readBacklog } from "../../src/harness/backlog.ts";
 import { readSettings, writeSettings } from "../../src/harness/settings.ts";
 
@@ -153,8 +153,12 @@ test("een filter achter het startscript mag het antwoord nog doorgeven", { timeo
 test("een sleutel in een andere vorm gaat eruit, en gewone woorden blijven staan", () => {
   assert.equal(redact("x-api-key=AbCdEf12345 geweigerd"), "x-api-key=*** geweigerd");
   assert.equal(redact("sleutel 123e4567-e89b-12d3-a456-426614174000 geweigerd"), "sleutel *** geweigerd");
-  assert.equal(redact("sk-aB3d-E5fG7hJ-tu!"), "***!");
-  for (const plain of ["key_model_access_denied", "Basic authentication failed", "Bearer token invalid", "keystone-model bestaat niet"]) assert.equal(redact(plain), plain);
+  for (const key of ["sk-aB3d-E5fG7hJ-tu", "gsk_abcdefgh123", "xai-abcdefgh123", "AIzaSyA-bcdefgh"]) {
+    assert.equal(redact(`${key}!`), "***!");
+    assert.equal(looksLikeKey(key), true);
+  }
+  assert.equal(looksLikeKey("vlam/vlam-code-vast"), false);
+  for (const plain of ["key_model_access_denied", "Basic authentication failed", "Bearer token invalid", "keystone-model bestaat niet", "API key: missing", "token: expired", "key=model_not_found"]) assert.equal(redact(plain), plain);
 });
 
 test("een stop voor een agent van de golven bereikt ook wat zijn startscript startte", { timeout: 60_000 }, async () => {

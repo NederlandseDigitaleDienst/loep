@@ -627,8 +627,15 @@ async function resumeSite(site: Site, what: string | undefined): Promise<void> {
       const asked = now.question !== null ? `De mens voerde het commando uit dat in vraag.md stond${now.question.command ? ` (${now.question.command})` : ""}.` : null;
       return [what ?? null, now.humanNl, what === undefined ? asked : null].filter((part) => part !== null).join(" ") || "De vorige regie stopte zonder een vraag achter te laten.";
     };
-    const result = await runSite({ site, resumeNl, byPerson: true, onStep: progress, onUnsaved, signal });
+    let begun = false;
+    const onBegin = (): void => void (begun = true);
+    const result = await runSite({ site, resumeNl, byPerson: true, onStep: progress, onBegin, onUnsaved, signal });
     report(site, result);
+    if (!begun) {
+      // The regie left this question before loep could show it, so what the person said was not an answer to it.
+      process.stderr.write(`loep: de regie had nog een vraag die je niet had gezien, dus er is niets gestart${what === undefined ? "" : " en je tekst bij --what is niet doorgegeven"}. Ga daarna verder met: loep resume ${site.slug}\n`);
+      process.exitCode = 1;
+    }
     if (result.phase === "gepauzeerd") process.exitCode = 130;
   }));
 }
@@ -674,10 +681,12 @@ async function settledAfterStop(slug: string): Promise<SiteState> {
  * a loep started in the meantime takes the run for free and puts a second regie on the same evidence (#748, review).
  * A regie that keeps running stays in the state, so `loep run` keeps refusing that site.
  */
-async function settledAfterRegieStop(slug: string, pid: number, since: string): Promise<SiteState> {
-  for (let attempt = 0; attempt < 50 && stillRuns(pid, since); attempt++) await new Promise((done) => setTimeout(done, 100));
-  if (stillRuns(pid, since)) return siteState(readState(statePath()), slug);
-  return updateSite(statePath(), slug, { phase: "gepauzeerd", pid: null, regiePid: null, regieSince: null });
+async function settledAfterRegieStop(slug: string, stopped: SiteState): Promise<SiteState> {
+  // The same question that keeps a second regie out: a start script can be gone while its agent still stops.
+  for (let attempt = 0; attempt < 50 && regieRuns(stopped); attempt++) await new Promise((done) => setTimeout(done, 100));
+  return changeSite(statePath(), slug, (now) =>
+    regieRuns(stopped) || now.regiePid !== stopped.regiePid || now.regieSince !== stopped.regieSince ? {} : { phase: "gepauzeerd", pid: null, regiePid: null, regieSince: null },
+  );
 }
 
 /** What loep needs after a person did something, said to the regie at the next resume. */
@@ -824,10 +833,10 @@ async function main(argv: string[]): Promise<void> {
         const regiePid = known.regiePid!;
         // Its group, or an agent behind a start script would go on in the run.
         signalGroup(regiePid, "SIGTERM");
-        const after = await settledAfterRegieStop(site.slug, regiePid, known.regieSince!);
+        const after = await settledAfterRegieStop(site.slug, known);
         process.stdout.write(
           regieRuns(after)
-            ? `${site.slug}: de regie in proces ${String(regiePid)} kreeg het stopsignaal, maar loopt nog. De run blijft staan; wacht tot hij stopt en ga dan verder met: loep resume ${site.slug}\n`
+            ? `${site.slug}: de regie in proces ${String(regiePid)} kreeg het stopsignaal, maar die of een agent eronder loopt nog. De run blijft staan; wacht tot alles is gestopt en ga dan verder met: loep resume ${site.slug}\n`
             : `${site.slug}: de regie stopte in proces ${String(regiePid)}, ook al was loep zelf weg. De run blijft staan; ga verder met: loep resume ${site.slug}\n`,
         );
         return;

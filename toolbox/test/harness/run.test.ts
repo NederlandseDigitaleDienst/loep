@@ -724,3 +724,50 @@ test("na --new blijft bekend waarop de vorige run draait (#787)", async () => {
   assert.equal(choiceOfRun(second.run!, {}).model, "ander-model");
   assert.throws(() => choiceOfRun(first.run!, { model: "ander-model" }), /draait op claude met proefmodel/);
 });
+
+test("wat een mens zei blijft bewaard tot een regie er klaar mee is (#787)", async () => {
+  const home = fakeHome(`echo "$@" > args.txt
+echo '{"type":"result","result":"klaar"}'`);
+  const path = join(home, ".loep", "state.json");
+  const args = (): string => readFileSync(join(home, ".loep", "voorbeeld.nl", "args.txt"), "utf8");
+  const first = await runSite({ site: site() });
+  await runSite({ site: site(), byPerson: true, resumeNl: "De mens tekende." });
+  assert.equal(readState(path).sites["voorbeeld.nl"]?.toldNl, null);
+  // Zo laat een crash het achter: de regie kreeg de tekst, en loep zag haar niet eindigen. Het zegel klopt nog.
+  writeFileSync(join(first.run!, "evidence-index.json"), "{}");
+  writeFileSync(join(home, "bin", "node"), `#!/bin/sh\ncase "$*" in *" verify "*) exit 0 ;; esac\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
+  updateSite(path, "voorbeeld.nl", { phase: "loopt", pid: 999_999, toldNl: "De mens nam een besluit." });
+  rmSync(join(home, ".loep", "voorbeeld.nl", "args.txt"));
+  await runSite({ site: site() });
+  assert.match(args(), /De mens nam een besluit\./);
+  // Zonder zo'n stap is dezelfde run gewoon klaar, en start er niets.
+  updateSite(path, "voorbeeld.nl", { phase: "loopt", pid: 999_999 });
+  rmSync(join(home, ".loep", "voorbeeld.nl", "args.txt"));
+  assert.equal((await runSite({ site: site() })).phase, "klaar");
+  assert.equal(existsSync(join(home, ".loep", "voorbeeld.nl", "args.txt")), false);
+});
+
+test("kan loep de mappen niet klaarzetten, dan blijft alles zoals het was (#787)", async () => {
+  const home = fakeHome("echo '{\"type\":\"result\",\"result\":\"klaar\"}'");
+  const path = join(home, ".loep", "state.json");
+  const first = await runSite({ site: site() });
+  const question = { textNl: "Mag het?", command: null };
+  updateSite(path, "voorbeeld.nl", { phase: "vraagt", question, humanNl: "De mens tekende." });
+  // Een bestand op de plek van de map geeft voor elke gebruiker een fout, ook voor root in een container.
+  const dir = join(home, ".loep", "voorbeeld.nl");
+  rmSync(dir, { recursive: true });
+  writeFileSync(dir, "");
+  await assert.rejects(() => runSite({ site: site(), byPerson: true, resumeNl: "Ja." }), NotStartedError);
+  const after = readState(path).sites["voorbeeld.nl"]!;
+  assert.deepEqual([after.phase, after.question, after.humanNl, after.toldNl, after.run], ["vraagt", question, "De mens tekende.", null, first.run]);
+});
+
+test("een oude vraag telt niet meer als de map van haar run weg is (#787)", async () => {
+  const home = fakeHome("echo '{\"type\":\"result\",\"result\":\"klaar\"}'");
+  const first = await runSite({ site: site() });
+  writeFileSync(join(home, ".loep", "voorbeeld.nl", "vraag.md"), "Oude vraag?");
+  updateSite(join(home, ".loep", "state.json"), "voorbeeld.nl", { phase: "loopt", pid: 999_999 });
+  rmSync(first.run!, { recursive: true });
+  const again = await runSite({ site: site() });
+  assert.notEqual(again.phase, "vraagt");
+});

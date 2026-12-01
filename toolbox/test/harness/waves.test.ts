@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Choice } from "../../src/harness/backend.ts";
+import { signalGroup } from "../../src/harness/process.ts";
 import { updateSite } from "../../src/harness/state.ts";
 import { choiceOfRun, jsonIn, runAgent, runWaves, workDirFor, workflowFunction } from "../../src/harness/waves.ts";
 
@@ -173,4 +175,34 @@ test("een model per rol krijgt vooraf ook een vraag, en gaat niet samen met vlam
     await assert.rejects(runWaves({ run: "/x/run", choice: { ...CLAUDE, command: "/opt/bin/vlam-claude" }, models: { walks: "sonnet" }, probe, log: () => {} }), /--models werkt niet met vlam-claude/);
   });
   assert.deepEqual(asked, ["sonnet"]);
+});
+
+test("een stop van de golven bereikt de agent achter een startscript, die in hun groep blijft (#787)", { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "waves-stop-"));
+  writeFileSync(join(dir, "claude"), `#!/bin/sh\nsleep 60 &\necho "$! $(ps -o pgid= -p $!)" > '${dir}/agent.tmp' && mv '${dir}/agent.tmp' '${dir}/agent'\nwait\n`, { mode: 0o755 });
+  const script = `import { runWaves } from ${JSON.stringify(new URL("../../src/harness/waves.ts", import.meta.url).href)};
+await runWaves({ run: ${JSON.stringify(join(dir, "run"))}, choice: ${JSON.stringify(CLAUDE)}, log: () => {} });`;
+  const env = { ...process.env, LOEP_HOME: dir, PATH: `${dir}:${process.env["PATH"]}` };
+  const child = spawn(process.execPath, ["--input-type=module", "-e", script], { env, stdio: "ignore", detached: true });
+  const closed = new Promise((resolve) => child.on("close", resolve));
+  try {
+    for (let turn = 0; turn < 1000 && !existsSync(join(dir, "agent")); turn += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    const [pid, group] = readFileSync(join(dir, "agent"), "utf8").trim().split(/\s+/).map(Number);
+    // Wie de groep van de golven stopt, stopt de agent dus ook.
+    assert.equal(group, child.pid);
+    process.kill(child.pid!, "SIGTERM");
+    await closed;
+    let alive = true;
+    for (let turn = 0; turn < 100 && alive; turn += 1) {
+      try {
+        process.kill(pid!, 0);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      } catch {
+        alive = false;
+      }
+    }
+    assert.equal(alive, false);
+  } finally {
+    signalGroup(child.pid!, "SIGKILL");
+  }
 });

@@ -21,13 +21,23 @@ export function signalGroup(pid: number, signal: NodeJS.Signals): boolean {
   return false;
 }
 
-/** Whether anything still runs in the group with this number, also after the process that led it is gone. */
+/**
+ * Whether anything still runs in the group with this number, also after the process that led it is gone. A
+ * process that ended and was not cleaned up, as in a container without an init, keeps its group but does
+ * nothing any more. Without a usable `ps` the group counts as running: a run too few is better than two.
+ */
 export function groupRuns(pid: number): boolean {
   try {
     process.kill(-pid, 0);
-    return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
+  }
+  try {
+    const rows = execFileSync("ps", ["-A", "-o", "pgid=,stat="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n").map((line) => line.trim().split(/\s+/));
+    if (!rows.some(([group]) => Number(group) > 0)) return true;
+    return rows.some(([group, stat]) => Number(group) === pid && stat !== undefined && !stat.startsWith("Z"));
+  } catch {
+    return true;
   }
 }
 

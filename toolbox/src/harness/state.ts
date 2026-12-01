@@ -70,6 +70,11 @@ export interface SiteState {
   /** What a person did through loep (answer, sign, decide, statement) since the regie stopped, for the next resume. */
   humanNl: string | null;
   /**
+   * What a person said that went to the regie that runs now. It stays until that regie asks something, is done
+   * or is stopped, so a crash or a regie that never started does not lose it.
+   */
+  toldNl: string | null;
+  /**
    * The lowest free space of this episode: what a run saw while the disk was below the floor, until a look
    * found it above the floor again. A look that finds more room than that does not overwrite it. Null when
    * there is no warning. This is the warning for the person that `loep status` shows (#783). The floor of
@@ -86,7 +91,7 @@ export interface State {
 }
 
 export function emptySite(slug: string): SiteState {
-  return { slug, phase: "nieuw", run: null, startedAt: null, updatedAt: new Date().toISOString(), step: null, question: null, version: null, choice: null, earlierChoices: {}, pid: null, regiePid: null, regieSince: null, continues: 0, handouts: [], humanNl: null, lowSpaceGb: null, lowSpaceFloorGb: null };
+  return { slug, phase: "nieuw", run: null, startedAt: null, updatedAt: new Date().toISOString(), step: null, question: null, version: null, choice: null, earlierChoices: {}, pid: null, regiePid: null, regieSince: null, continues: 0, handouts: [], humanNl: null, toldNl: null, lowSpaceGb: null, lowSpaceFloorGb: null };
 }
 
 export function readState(path: string): State {

@@ -213,11 +213,13 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   }
   // loep did not get to write down how the last regie ended: it was killed, or the state was broken. A
   // question that regie left was never shown, so it is now, and nothing starts over it.
-  const left = options.newRun !== true && recorded.phase === "loopt" ? readQuestion(dir) : null;
+  const unsettled = options.newRun !== true && recorded.phase === "loopt" && recorded.run !== null && existsSync(recorded.run);
+  const left = unsettled ? readQuestion(dir) : null;
   if (left !== null) return orNotStarted(() => updateSite(statePath(), site.slug, { phase: "vraagt", question: left, pid: null, regiePid: null, regieSince: null }));
-  // The same for a run that was finished. A person who resumes has a reason to, so that one goes on.
-  if (options.newRun !== true && options.byPerson !== true && recorded.phase === "loopt" && recorded.run !== null && existsSync(recorded.run) && !isPacked(recorded.run) && isSealed(recorded.run)) {
-    const handouts = handOut(site.slug, recorded.run);
+  // The same for a run that was finished. Not when a person said something: a decision or a signature leaves
+  // the seal as it is, and the regie that had to work it into the report may not have done so.
+  if (unsettled && options.byPerson !== true && recorded.toldNl === null && recorded.humanNl === null && !isPacked(recorded.run!) && isSealed(recorded.run!)) {
+    const handouts = handOut(site.slug, recorded.run!);
     return orNotStarted(() => updateSite(statePath(), site.slug, { phase: "klaar", question: null, handouts, pid: null, regiePid: null, regieSince: null }));
   }
   // A run that is gone from disk is no run to go on with: what is left is a new one, in this version.
@@ -254,6 +256,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   }
   const startedAt = known.startedAt ?? new Date().toISOString();
   let resumeNl: string | null = null;
+  let before = recorded;
   // The question can take minutes, and other commands can change the site meanwhile. So what can refuse is
   // looked at again, in one step with the first write: nothing can come in between.
   changeSiteOrNot(site.slug, (now) => {
@@ -266,7 +269,13 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     // A run that is already there goes on from where it stands, also when nobody says what happened: a
     // loep that was killed, or a regie that stopped with an error. Without this the regie would begin the
     // skill at the first step, in a run that has one behind it. What a person did goes along in every case.
-    resumeNl = typeof options.resumeNl === "function" ? options.resumeNl(now) : (options.resumeNl ?? (fresh ? null : [continueNl(run), now.humanNl].filter((part) => part !== null).join(" ")));
+    before = now;
+    const said = typeof options.resumeNl === "function" ? options.resumeNl(now) : (options.resumeNl ?? null);
+    // What the last regie was told and may not have done, unless it belongs to the run that is left behind.
+    const untold = fresh ? null : now.toldNl;
+    const parts = said === null ? (fresh ? [] : [continueNl(run), untold, now.humanNl]) : [said, untold];
+    resumeNl = parts.filter((part) => part !== null).join(" ") || null;
+    const told = (said === null ? [untold, fresh ? null : now.humanNl] : [said, untold]).filter((part) => part !== null).join(" ") || null;
     return {
       phase: "loopt",
       run,
@@ -278,6 +287,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       choice,
       ...(fresh && now.run !== null ? { earlierChoices: { ...now.earlierChoices, [now.run]: now.choice ?? null } } : {}),
       humanNl: null,
+      toldNl: told,
       // The run passed the floor to start, so a warning of an earlier run says nothing about this one.
       lowSpaceGb: null,
       lowSpaceFloorGb: null,
@@ -291,9 +301,14 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     mkdirSync(run, { recursive: true });
     archiveQuestion(dir);
   } catch (error) {
-    // Otherwise the site would say "loopt" for as long as this loep works on the others.
-    updateSite(statePath(), site.slug, { phase: "fout", pid: null, step: "start" });
-    throw error;
+    // Back to what it was, with the question and what a person said. Otherwise the site would say "loopt" for
+    // as long as this loep works on the others, and the next regie would hear neither.
+    try {
+      updateSite(statePath(), site.slug, before);
+    } catch (second) {
+      options.onUnsaved?.(`de stand van ${site.slug} is niet teruggezet: ${second instanceof Error ? second.message : String(second)}`);
+    }
+    throw new NotStartedError(`${site.slug} is niet gestart: ${error instanceof Error ? error.message : String(error)}`);
   }
   options.onBegin?.(choice);
 
@@ -402,7 +417,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       if (result.interrupted || stopped()) {
         // Somebody stopped loep: no next turn and no next site. The run stays for resume.
         log(`regie onderbroken (code ${String(result.code)}${result.signal ? `, signaal ${result.signal}` : ""}, laatste stap ${step ?? "geen"}); de run blijft staan`);
-        return settle({ phase: "gepauzeerd", pid: null, step, continues });
+        return settle({ phase: "gepauzeerd", pid: null, step, continues, toldNl: null });
       }
 
       const question = readQuestion(dir);
@@ -414,7 +429,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       await letSignalsIn();
       if (half && stopped()) {
         log("loep is gestopt: er komt geen volgende beurt; de run blijft staan");
-        return settle({ phase: "gepauzeerd", pid: null, step, continues });
+        return settle({ phase: "gepauzeerd", pid: null, step, continues, toldNl: null });
       }
       const space = half && grew ? spaceProblemNl(freeGb(homeDir())) : null;
       if (space !== null) log(`geen volgende beurt: ${space}`);
@@ -431,7 +446,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       for (const file of handouts) log(`rapport: ${file}`);
       if (phase === "klaar" && handouts.length === 0) log("geen rapport om uit te geven: de run heeft geen evaluation.json, of handout faalde");
       log(`stand: ${phase}`);
-      return settle({ phase, pid: null, step, question, handouts, continues: phase === "klaar" || phase === "vraagt" ? 0 : continues });
+      return settle({ phase, pid: null, toldNl: null, step, question, handouts, continues: phase === "klaar" || phase === "vraagt" ? 0 : continues });
     }
   } finally {
     // A throw after the timer exists leaves it behind otherwise, and loep would keep writing the warning
