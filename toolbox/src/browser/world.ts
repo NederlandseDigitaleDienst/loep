@@ -131,29 +131,60 @@ function sessionOf(owner: Page | Frame, page: Page): Promise<CDPSession | null> 
   return session;
 }
 
-const pageContexts = new WeakMap<CDPSession, Promise<Map<number, string>>>();
+const pageContexts = new WeakMap<CDPSession, Promise<Map<number, { frameId: string; uniqueId: string }>>>();
 
 /**
  * The page's own script contexts that a session reaches, each with the id of its frame, kept up
  * to date. Runtime stays enabled on the session: once it is disabled, or the session that
  * enabled it is detached, the next frame of another origin that is added to the tab does not
- * answer any more (#804). Enabling it a second time does not name the contexts again, so they
- * are kept.
+ * answer when its document has no script of its own (#804). Enabling it a second time does not
+ * name the contexts again, so they are kept.
  */
-function contextsOf(session: CDPSession): Promise<Map<number, string>> {
+function contextsOf(session: CDPSession): Promise<Map<number, { frameId: string; uniqueId: string }>> {
   let known = pageContexts.get(session);
   if (!known) {
-    const contexts = new Map<number, string>();
-    session.on("Runtime.executionContextCreated", (event: { context: { id: number; auxData?: { isDefault?: boolean; frameId?: string } } }) => {
-      if (event.context.auxData?.isDefault && event.context.auxData.frameId) contexts.set(event.context.id, event.context.auxData.frameId);
+    const contexts = new Map<number, { frameId: string; uniqueId: string }>();
+    session.on("Runtime.executionContextCreated", (event: { context: { id: number; uniqueId: string; auxData?: { isDefault?: boolean; frameId?: string } } }) => {
+      if (event.context.auxData?.isDefault && event.context.auxData.frameId) contexts.set(event.context.id, { frameId: event.context.auxData.frameId, uniqueId: event.context.uniqueId });
     });
-    session.on("Runtime.executionContextDestroyed", (event: { executionContextId: number }) => void contexts.delete(event.executionContextId));
+    session.on("Runtime.executionContextDestroyed", (event: { executionContextId: number; executionContextUniqueId: string }) => {
+      // A number can be given out again by another process: only the context that is gone is removed.
+      if (contexts.get(event.executionContextId)?.uniqueId === event.executionContextUniqueId) contexts.delete(event.executionContextId);
+    });
     session.on("Runtime.executionContextsCleared", () => contexts.clear());
     known = session.send("Runtime.enable").then(() => contexts);
     pageContexts.set(session, known);
     known.catch(() => pageContexts.delete(session));
   }
   return known;
+}
+
+/**
+ * The page's own script context of a frame in the process of the frame above it, found by a mark
+ * that only that context has. Its number holds in every session on the same process, so a
+ * session that uses it does not have to enable Runtime itself.
+ */
+export async function sharedContext(frame: Frame): Promise<{ session: CDPSession; contextId: number; frameId: string }> {
+  const page = frame.page();
+  let session: CDPSession | null = null;
+  for (let holder = frame.parentFrame(); holder && !session; holder = holder.parentFrame()) session = await sessionOf(holder.parentFrame() ? holder : page, page);
+  if (!session) throw new Error("het ingesloten venster is niet te bereiken");
+  const mark = randomUUID();
+  await frame.evaluate((value) => void ((window as unknown as { __loepFrame?: string }).__loepFrame = value), mark);
+  try {
+    const contexts = await contextsOf(session);
+    // Events come in order: after any answer, also an error, a context that exists by now has been named.
+    await session.send("Runtime.evaluate", { expression: "0" }).catch(() => undefined);
+    const found: { contextId: number; frameId: string }[] = [];
+    for (const [contextId, { frameId }] of [...contexts]) {
+      const answer = await session.send("Runtime.evaluate", { expression: "window.__loepFrame", contextId, returnByValue: true }).catch(() => null);
+      if (answer?.result.value === mark) found.push({ contextId, frameId });
+    }
+    if (found.length !== 1) throw new Error("het ingesloten venster is niet eenduidig te bereiken");
+    return { session, ...found[0]! };
+  } finally {
+    await frame.evaluate(() => void delete (window as unknown as { __loepFrame?: string }).__loepFrame).catch(() => undefined);
+  }
 }
 
 /** Where the world of a frame lives: the protocol session that reaches the frame and the id it has there. */
@@ -165,26 +196,8 @@ async function locate(frame: Frame): Promise<Place> {
     const { frameTree } = await own.send("Page.getFrameTree");
     return { session: own, frameId: frameTree.frame.id, context: null, token };
   }
-  // A frame in the process of the frame above it: its id is found by a mark that only this frame's page context has.
-  let session: CDPSession | null = null;
-  for (let holder = frame.parentFrame(); holder && !session; holder = holder.parentFrame()) session = await sessionOf(holder.parentFrame() ? holder : page, page);
-  if (!session) throw new Error("het ingesloten venster is niet te bereiken");
-  const mark = randomUUID();
-  await frame.evaluate((value) => void ((window as unknown as { __loepFrame?: string }).__loepFrame = value), mark);
-  try {
-    const contexts = await contextsOf(session);
-    // Events come in order: after this answer, a context that exists by now has been named.
-    await session.send("Runtime.evaluate", { expression: "0" });
-    const found: string[] = [];
-    for (const [id, frameId] of [...contexts]) {
-      const answer = await session.send("Runtime.evaluate", { expression: "window.__loepFrame", contextId: id, returnByValue: true }).catch(() => null);
-      if (answer?.result.value === mark) found.push(frameId);
-    }
-    if (found.length !== 1) throw new Error("het ingesloten venster is niet eenduidig te bereiken");
-    return { session, frameId: found[0]!, context: null, token };
-  } finally {
-    await frame.evaluate(() => void delete (window as unknown as { __loepFrame?: string }).__loepFrame).catch(() => undefined);
-  }
+  const { session, frameId } = await sharedContext(frame);
+  return { session, frameId, context: null, token };
 }
 
 function placeOf(frame: Frame): Promise<Place> {
