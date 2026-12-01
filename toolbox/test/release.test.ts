@@ -121,20 +121,25 @@ test("a release needs a measurement of the version that evaluate accepts, or a r
     assert.throws(() => measurementGate(root, "0.2.0", "  "), /--unmeasured vraagt een reden/);
     // A file that evaluate would refuse is no measurement either.
     mkdirSync(join(root, MEASUREMENTS), { recursive: true });
-    writeFileSync(file, JSON.stringify({ version: "0.1.0", agent: "opencode", model: "a/b", measuredAt: "2026-10-25", againstNl: "de sleutel van de testsite", resultNl: "Alle gebreken gevonden, geen onterechte meldingen." }));
+    writeFileSync(file, JSON.stringify({ version: "0.1.0", agent: "opencode", model: "a/b", images: true, measuredAt: "2026-10-25", againstNl: "de sleutel van de testsite", resultNl: "Alle gebreken gevonden, geen onterechte meldingen." }));
     assert.throws(() => measurementGate(root, "0.2.0", undefined), /0\.2\.0\.json: version must be "0\.2\.0"/);
     writeFileSync(file, "{");
     assert.throws(() => measurementGate(root, "0.2.0", undefined), /0\.2\.0\.json is geen JSON/);
     // Without what it ran on, nobody can say which evaluations a measurement is about (#794).
-    const complete = { version: "0.2.0", agent: "opencode", model: "a/b", measuredAt: "2026-10-25", againstNl: "de sleutel van de testsite", resultNl: "Alle gebreken gevonden, geen onterechte meldingen." };
+    const complete = { version: "0.2.0", agent: "opencode", model: "a/b", images: true, measuredAt: "2026-10-25", againstNl: "de sleutel van de testsite", resultNl: "Alle gebreken gevonden, geen onterechte meldingen." };
     for (const key of ["agent", "model"]) {
       for (const value of [undefined, "", " ", 3]) {
         writeFileSync(file, JSON.stringify({ ...complete, [key]: value }));
         assert.throws(() => measurementGate(root, "0.2.0", undefined), new RegExp(`0\\.2\\.0\\.json: ${key} must say`), `${key}: ${JSON.stringify(value)}`);
       }
     }
+    // Nor does it when nobody checked that the model saw images (#799).
+    for (const images of [undefined, false, "true"]) {
+      writeFileSync(file, JSON.stringify({ ...complete, images }));
+      assert.throws(() => measurementGate(root, "0.2.0", undefined), /0\.2\.0\.json: images must be true/);
+    }
     // A measurement lets the release through, and a reason for none next to it is a contradiction.
-    writeFileSync(file, JSON.stringify({ version: "0.2.0", agent: "opencode", model: "a/b", measuredAt: "2026-10-25", againstNl: "de sleutel van de testsite", resultNl: "Alle gebreken gevonden, geen onterechte meldingen." }));
+    writeFileSync(file, JSON.stringify({ version: "0.2.0", agent: "opencode", model: "a/b", images: true, measuredAt: "2026-10-25", againstNl: "de sleutel van de testsite", resultNl: "Alle gebreken gevonden, geen onterechte meldingen." }));
     assert.equal(measurementGate(root, "0.2.0", undefined), null);
     assert.throws(() => measurementGate(root, "0.2.0", "toch niet"), /laat --unmeasured weg/);
   } finally {

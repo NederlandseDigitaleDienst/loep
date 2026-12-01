@@ -16,7 +16,7 @@ import { readSchedule, windowAt } from "./breedte.ts";
 import { handOutMissing, lockPath, lockPaths, NotStartedError, pauseSite, runSite, spaceForRunNl, StoppedError, transcriptPath } from "./runner.ts";
 import { acquireLock, brokenStateNl, changeSite, isGone, PHASES_NL, readLock, readState, readStateOrThrow, readStateStrict, regieRuns, releaseLock, siteState, standNl, stillRuns, updateSite, type RunnerLock, type SiteState } from "./state.ts";
 import { momentNl } from "./time.ts";
-import { probeProblemNl } from "./probe.ts";
+import { askModel, probeProblemNl } from "./probe.ts";
 import { letSignalsIn, signalGroup } from "./process.ts";
 import { startedNl, startedRuns, stopStarted, type Started } from "./started.ts";
 import { readSettings, settingsPath, writeSettings } from "./settings.ts";
@@ -25,12 +25,13 @@ import { watch } from "./watch.ts";
 
 const USAGE = `loep setup|add|run|status|pause|resume|stop|log|watch|doctor: het harnas, loep over een backlog van sites, met een mens erbij waar dat nodig is
 
-  setup [--agent ${BACKENDS.join("|")}] [--model <model>] [--command <programma>] [--pass-env <naam>]...
+  setup [--agent ${BACKENDS.join("|")}] [--model <model>] [--command <programma>] [--pass-env <naam>]... [--images]
                                          Stel in waarop nieuwe sites draaien. Zonder opties vraagt loep het.
-                                         loep bewaart het pas als het model antwoordt. Zonder terminal en
-                                         zonder opties toont het wat er is ingesteld
+                                         loep bewaart het pas als het model een getal in een afbeelding
+                                         leest, en zet op OpenCode images: true aan als dat nodig is.
+                                         Zonder terminal en zonder opties toont het wat er is ingesteld
   add <url> [--slug <naam>] [--name <naam>] [--organisation <naam>] [--purpose verbeteren|verantwoorden]
-            [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]...
+            [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]... [--images]
             [--allow-sending] [--max-sends <n>] [--also-origin <url>]... [--never-open <host>]...
             [--login-page <url> --login-role <rol>] [--at-once <n>] [--navigation-delay <s>] [--mailbox <url>]
             [--vendor-tag <prefix>]... [--note <tekst>]
@@ -56,7 +57,7 @@ const USAGE = `loep setup|add|run|status|pause|resume|stop|log|watch|doctor: het
   doctor [--probe] [<site> | --run <site>]
                                          Controleer wat een run nodig heeft, en met een site de
                                          schijfruimte, de checkout, de agent en de regie van die run.
-                                         --probe stelt elk model een korte vraag
+                                         --probe laat elk model een getal in een afbeelding lezen
 
 De menselijke stappen van een run staan onder \`audit\`: \`loep audit login <site>\` opent het venster
 waarin je zelf met het testaccount inlogt, en \`loep audit answer|sign|decide <site>\` geven de terminal aan
@@ -68,7 +69,7 @@ De backlog staat in ${backlogPath()} en de stand van de backlog in ${stateDir()}
 
 /** The help of `loep dev meting`: the one verb of the harness that lives under `dev`. */
 const METING_USAGE = `loep dev meting [--sites <n>] [--only <site>] [--new]
-                [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]...
+                [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]... [--images]
 
 Meet loep op zijn eigen testwebsites, met de regie en de skill, in een backlog apart van die van echte
 eigenaren. Vereist een draaiende testsite: just testsite.
@@ -76,7 +77,7 @@ eigenaren. Vereist een draaiende testsite: just testsite.
   --sites <n>   Hoeveel testwebsites, één voor één
   --only <site> Alleen deze site
   --new         Begin naast de run die er al staat
-  --agent, --model, --command, --pass-env
+  --agent, --model, --command, --pass-env, --images
                 Waarop testwebsites draaien die nog niet in de backlog van de meting staan. Zonder deze
                 opties is dat wat loep setup bewaarde. Wat al in die backlog staat, verandert niet
 `;
@@ -90,6 +91,7 @@ const OPTIONS = {
   model: { type: "string" },
   command: { type: "string" },
   "pass-env": { type: "string", multiple: true },
+  images: { type: "boolean" },
   "allow-sending": { type: "boolean" },
   "max-sends": { type: "string" },
   "also-origin": { type: "string", multiple: true },
@@ -386,6 +388,7 @@ interface ChoiceFlags {
   model?: string | undefined;
   command?: string | undefined;
   "pass-env"?: string[] | undefined;
+  images?: boolean | undefined;
 }
 
 /**
@@ -393,10 +396,10 @@ interface ChoiceFlags {
  * come from the settings, because a start command or a key for one model says nothing about another.
  */
 function choiceOfFlags(flags: ChoiceFlags): RawChoice | null {
-  if (flags.agent === undefined && flags.model === undefined && flags.command === undefined && flags["pass-env"] === undefined) return null;
+  if (flags.agent === undefined && flags.model === undefined && flags.command === undefined && flags["pass-env"] === undefined && flags.images === undefined) return null;
   // A model on its own would pick an agent for the person, and perhaps not the one that was set up.
   if (flags.agent === undefined || flags.model === undefined) throw new Error("geef --agent en --model samen op; de andere opties horen daarbij. Zonder al deze opties geldt wat loep setup bewaarde");
-  return { agent: flags.agent.trim(), model: flags.model.trim(), command: flags.command?.trim() ?? null, passEnv: flags["pass-env"] ?? [] };
+  return { agent: flags.agent.trim(), model: flags.model.trim(), command: flags.command?.trim() ?? null, passEnv: flags["pass-env"] ?? [], ...(flags.images === true ? { images: true } : {}) };
 }
 
 /** The models the person has in opencode, or an empty list when it does not say: then they type the name. */
@@ -408,7 +411,7 @@ function opencodeModels(command: string | null): string[] {
 /** More than this on a screen hides the question below it. */
 const MODELS_SHOWN = 20;
 
-/** Ask for the four parts of a choice. Enter keeps what was set up; a model is never filled in otherwise. */
+/** Ask for the parts of a choice that only a person knows. Enter keeps what was set up; a model is never filled in otherwise. */
 async function askChoice(before: Choice | null): Promise<RawChoice> {
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   const ask = async (question: string, fallback: string): Promise<string> => (await terminal.question(`${question}${fallback === "" ? "" : ` (leeg: ${fallback})`}: `)).trim() || fallback;
@@ -437,7 +440,11 @@ async function askChoice(before: Choice | null): Promise<RawChoice> {
   }
 }
 
-/** Set up what new sites run on. Nothing is kept until the model answered, so a typo replaces nothing that works. */
+/**
+ * Set up what new sites run on. Nothing is kept until the model read the number in a picture, so a typo
+ * replaces nothing that works. This is the only place that tries the setting for images: every other start
+ * takes the choice as it is, and says what is wrong with it.
+ */
 async function setUp(flags: ChoiceFlags): Promise<Choice> {
   let raw = choiceOfFlags(flags);
   if (raw === null) {
@@ -450,12 +457,17 @@ async function setUp(flags: ChoiceFlags): Promise<Choice> {
     }
     raw = await askChoice(before);
   }
-  const choice = toChoice(raw);
-  process.stdout.write("loep stelt het model een korte vraag.\n");
-  const problem = await probeProblemNl(choice);
-  if (problem !== null) throw new Error(`deze keuze werkt niet: ${problem}. Er is niets bewaard`);
+  let choice = toChoice(raw);
+  process.stdout.write("loep laat het model een getal in een afbeelding lezen.\n");
+  let answer = await askModel(choice);
+  if (answer.blind && choice.agent === "opencode" && choice.images !== true) {
+    process.stdout.write("Dat lukt niet. loep probeert het nog een keer met images: true, want OpenCode weet niet van elk model dat het afbeeldingen aankan.\n");
+    choice = { ...choice, images: true };
+    answer = await askModel(choice);
+  }
+  if (answer.problemNl !== null) throw new Error(`deze keuze werkt niet: ${answer.problemNl}. Er is niets bewaard`);
   writeSettings(choice);
-  process.stdout.write(`Het model antwoordt. Nieuwe sites draaien op ${choiceNl(choice)} (${settingsPath()}).\n`);
+  process.stdout.write(`Het model ziet de afbeelding. Nieuwe sites draaien op ${choiceNl(choice)} (${settingsPath()}).\n`);
   return choice;
 }
 

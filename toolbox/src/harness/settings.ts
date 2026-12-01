@@ -20,25 +20,28 @@ const HEADER_NL = `# De standaard voor nieuwe sites, gemaakt met \`loep setup\`.
 
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 
-/** The four keys of a choice, as the settings and every site in the backlog write them. */
+/** The keys of a choice, as the settings and every site in the backlog write them. */
 export function readRawChoice(entry: Record<string, unknown>): RawChoice {
   const names = entry["pass-env"];
+  const images = entry["images"];
   return {
     agent: text(entry["agent"]),
     model: text(entry["model"]),
     command: entry["command"] === undefined || entry["command"] === null ? null : text(entry["command"]),
     // Something that is no list of names becomes an empty name, which the check of a choice refuses.
     passEnv: names === undefined || names === null ? [] : Array.isArray(names) ? names.map(text) : [""],
+    ...(images === undefined || images === false ? {} : { images: images === true ? true : null }),
   };
 }
 
-/** The same four keys for a file. What is not used is left out, so most people see two lines. */
+/** The same keys for a file. What is not used is left out, so most people see two lines. */
 export function choiceKeys(choice: RawChoice): Record<string, unknown> {
   return {
     agent: choice.agent,
     model: choice.model,
     ...(choice.command === null ? {} : { command: choice.command }),
     ...(choice.passEnv.length === 0 ? {} : { "pass-env": choice.passEnv }),
+    ...(choice.images === true ? { images: true } : {}),
   };
 }
 

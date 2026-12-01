@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
+import { writeAtomic } from "./atomic.ts";
 import { repoRoot, stateDir } from "./paths.ts";
 import { looksLikeKey } from "./redact.ts";
 
@@ -27,6 +29,11 @@ export interface Choice {
   command: string | null;
   /** The names of variables that may go to the agent, such as the one with the key. Never their values. */
   passEnv: string[];
+  /**
+   * Only for opencode: tell it that this model takes images. For a model of an own provider it assumes text
+   * only, and then no agent sees a screenshot (#799). Absent when the person has that in order already.
+   */
+  images?: boolean;
 }
 
 /** A choice as a person wrote it down, before anything checked it. */
@@ -35,20 +42,23 @@ export interface RawChoice {
   model: string;
   command: string | null;
   passEnv: string[];
+  /** Null when it is there and is not true or false. */
+  images?: boolean | null;
 }
 
 export const isClaude = (backend: Backend): boolean => backend === "claude";
 
-export const choiceNl = (choice: RawChoice): string => `${choice.agent} met ${choice.model}${choice.command === null ? "" : `, gestart met ${choice.command}`}`;
+export const choiceNl = (choice: RawChoice): string => `${choice.agent} met ${choice.model}${choice.command === null ? "" : `, gestart met ${choice.command}`}${choice.images === true ? ", met images: true" : ""}`;
 
 /** Whether two choices give the same run. Where a key comes from may change, so `passEnv` does not count. */
-export const sameChoice = (one: RawChoice, other: RawChoice): boolean => one.agent === other.agent && one.model === other.model && one.command === other.command;
+export const sameChoice = (one: RawChoice, other: RawChoice): boolean =>
+  one.agent === other.agent && one.model === other.model && one.command === other.command && (one.images === true) === (other.images === true);
 
 /**
  * What is wrong with a choice as a person wrote it down, or null. A value that is refused may be a key that
  * was pasted on the wrong line, so no message repeats it.
  */
-export function choiceProblemNl({ agent, model, command, passEnv }: RawChoice): string | null {
+export function choiceProblemNl({ agent, model, command, passEnv, images }: RawChoice): string | null {
   if (agent === "" && model === "") return "agent en model ontbreken";
   if (agent === "") return "agent ontbreekt";
   if (!(BACKENDS as readonly string[]).includes(agent)) return `agent kent loep niet; kies uit ${BACKENDS.join(", ")}`;
@@ -58,6 +68,8 @@ export function choiceProblemNl({ agent, model, command, passEnv }: RawChoice): 
   // A relative path would mean another file in every folder loep works in.
   if (command !== null && !/^([A-Za-z0-9._+-]+|\/[^\s=]+)$/.test(command)) return "command is de naam van één programma of het volledige pad ernaartoe, zonder opties en spaties";
   if (passEnv.some((name) => !/^[A-Z_][A-Z0-9_]*$/.test(name))) return "pass-env bevat iets wat geen naam van een variabele in hoofdletters is; zet er alleen de naam neer, nooit de sleutel zelf";
+  if (images === null) return "images is true of false";
+  if (images === true && agent !== "opencode") return "images: true is alleen voor opencode";
   return null;
 }
 
@@ -65,7 +77,8 @@ export function choiceProblemNl({ agent, model, command, passEnv }: RawChoice): 
 export function toChoice(raw: RawChoice): Choice {
   const problem = choiceProblemNl(raw);
   if (problem !== null) throw new Error(problem);
-  return { ...raw, agent: raw.agent as Backend };
+  const { images, ...rest } = raw;
+  return { ...rest, agent: raw.agent as Backend, ...(images === true ? { images } : {}) };
 }
 
 const which = (name: string, env: NodeJS.ProcessEnv): string | null => {
@@ -115,21 +128,21 @@ const DENIED_HOSTS_NL = "een verzoek aan de site gaat altijd via loep";
 /**
  * The overlay of opencode: the skills of this checkout, and the tools a run must not reach. It sits on
  * top of the configuration of the person, so their provider and key stay in force. The model is not in it:
- * that goes along on the command line.
+ * that goes along on the command line. Only what it takes is there, when the person chose that.
  */
-let overlay: { home: string; path: string } | null = null;
+const overlays = new Set<string>();
 
-export function opencodeConfig(): string {
-  // Once per home: every agent of the waves asks for the environment, and the file is the same.
-  const home = stateDir();
-  if (overlay !== null && overlay.home === home) return overlay.path;
-  const dir = join(home, "opencode");
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const path = join(dir, "opencode.json");
+/** Every tool but the one that opens a file: the question before a run has to be answered by looking. */
+const ONLY_READ = { "*": "deny", read: "allow", external_directory: "allow" };
+
+export function opencodeConfig({ model, images }: Pick<Choice, "model" | "images">, onlyRead = false): string {
+  const slash = model.indexOf("/");
+  const takesImages = { attachment: true, modalities: { input: ["text", "image"], output: ["text"] } };
   const config = {
     $schema: "https://opencode.ai/config.json",
+    ...(images === true ? { provider: { [model.slice(0, slash)]: { models: { [model.slice(slash + 1)]: takesImages } } } } : {}),
     skills: [join(repoRoot, "skills")],
-    permission: {
+    permission: onlyRead ? ONLY_READ : {
       // Everything a run does is allowed without asking: a headless session has nobody to ask, and a
       // question would hang the run instead of stopping it. The site stays out through the two below.
       external_directory: "allow",
@@ -148,8 +161,15 @@ export function opencodeConfig(): string {
       bash: { "*": "allow", "curl*": "deny", "wget*": "deny", "nc*": "deny", "ssh*": "deny" },
     },
   };
-  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-  overlay = { home, path };
+  // Sites with another choice can run at the same time, so what the file says is in its name. Every agent of
+  // the waves asks for it, and it is written once.
+  const text = `${JSON.stringify(config, null, 2)}\n`;
+  const dir = join(stateDir(), "opencode");
+  const path = join(dir, `opencode-${createHash("sha256").update(text).digest("hex").slice(0, 12)}.json`);
+  if (overlays.has(path)) return path;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeAtomic(path, text);
+  overlays.add(path);
   return path;
 }
 
@@ -206,7 +226,8 @@ export function regieEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.Proces
  * The variables that the person named go along in both cases. `vlam-claude` picks its key by the model and
  * puts every subagent on it, whatever the command line says, so that script has to know the model as well.
  */
-export function regieEnvOf({ agent, model, command, passEnv }: Choice, source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function regieEnvOf(choice: Choice, source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const { agent, model, command, passEnv } = choice;
   const env = regieEnv(source);
   for (const name of passEnv) if (source[name] !== undefined) env[name] = source[name];
   if (isClaude(agent)) {
@@ -217,8 +238,11 @@ export function regieEnvOf({ agent, model, command, passEnv }: Choice, source: N
       CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: BG_WAIT_CEILING_MS,
     };
   }
-  return { ...env, OPENCODE_CONFIG: opencodeConfig() };
+  return { ...env, OPENCODE_CONFIG: opencodeConfig(choice) };
 }
+
+/** The environment of the question before a run: that of the run, where opencode may only read. */
+export const probeEnvOf = (choice: Choice): NodeJS.ProcessEnv => ({ ...regieEnvOf(choice), ...(isClaude(choice.agent) ? {} : { OPENCODE_CONFIG: opencodeConfig(choice, true) }) });
 
 /**
  * Six hours: `claude -p` waits that long for a subagent that is still running when the turn ends, and
@@ -269,9 +293,9 @@ export function agentArgs({ agent, model }: Choice, prompt: string, run: string)
   return ["run", "--format", "json", "--model", model, prompt];
 }
 
-/** The command line of the question that shows whether a model answers. */
+/** The command line of the question before a run. claude may only read, and for opencode `probeEnvOf` says that. */
 export function probeArgs({ agent, model }: Choice, prompt: string): string[] {
-  if (isClaude(agent)) return ["-p", prompt, "--no-session-persistence", "--tools", "", "--model", model, "--output-format", "json"];
+  if (isClaude(agent)) return ["-p", prompt, "--no-session-persistence", "--tools", "Read", "--allowedTools", "Read", "--model", model, "--output-format", "json"];
   return ["run", "--format", "json", "--model", model, prompt];
 }
 

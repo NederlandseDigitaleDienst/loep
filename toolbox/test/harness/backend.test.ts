@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { agentArgs, backendOfLine, choiceProblemNl, finalTextOf, notReadyNl, probeArgs, programOf, regieArgs, regieEnv, regieEnvOf, stepOf, toChoice, transcriptText, type Choice, type RawChoice } from "../../src/harness/backend.ts";
+import { agentArgs, backendOfLine, choiceProblemNl, finalTextOf, notReadyNl, probeArgs, probeEnvOf, programOf, regieArgs, regieEnv, regieEnvOf, sameChoice, stepOf, toChoice, transcriptText, type Choice, type RawChoice } from "../../src/harness/backend.ts";
 
 /*
  * A person writes the agent and the model down; loep checks them and passes them along, and never picks
@@ -114,7 +114,7 @@ test("de omgeving van opencode is een laag over de configuratie van de gebruiker
   try {
     const env = regieEnvOf(OPENCODE);
     const path = String(env["OPENCODE_CONFIG"]);
-    assert.equal(path, join(home, ".loep", "opencode", "opencode.json"));
+    assert.match(path, new RegExp(`^${join(home, ".loep", "opencode")}/opencode-[0-9a-f]{12}\\.json$`));
     const config = JSON.parse(readFileSync(path, "utf8")) as { skills: string[]; permission: Record<string, unknown> };
     // De skills van deze checkout, niet van een wereldwijde installatie.
     assert.equal(config.skills.length, 1);
@@ -180,7 +180,7 @@ test("de overlay staat op een map die alleen de gebruiker leest", () => {
   try {
     mkdirSync(join(home, ".loep"), { recursive: true });
     const env = regieEnvOf(OPENCODE);
-    const dir = String(env["OPENCODE_CONFIG"]).replace(/\/opencode\.json$/, "");
+    const dir = dirname(String(env["OPENCODE_CONFIG"]));
     assert.equal(dir, join(home, ".loep", "opencode"));
   } finally {
     if (before === undefined) delete process.env["LOEP_HOME"];
@@ -257,10 +257,44 @@ test("regieEnvOf filtert de omgeving en zet daarna de eigen mappen (#741)", () =
     assert.equal(claude["CLAUDE_CONFIG_DIR"], join(home, ".loep", "claude-home"));
     const opencode = regieEnvOf(OPENCODE, source);
     assert.equal(opencode["GITHUB_TOKEN"], undefined);
-    assert.equal(opencode["OPENCODE_CONFIG"], join(home, ".loep", "opencode", "opencode.json"));
+    assert.equal(dirname(String(opencode["OPENCODE_CONFIG"])), join(home, ".loep", "opencode"));
   } finally {
     if (before === undefined) delete process.env["LOEP_HOME"];
     else process.env["LOEP_HOME"] = before;
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("loep zet afbeeldingen alleen aan voor het gekozen model, in zijn eigen laag (#799)", () => {
+  const home = mkdtempSync(join(tmpdir(), "backend-images-"));
+  const before = process.env["LOEP_HOME"];
+  process.env["LOEP_HOME"] = home;
+  try {
+    const read = (env: NodeJS.ProcessEnv): { provider?: unknown; permission: Record<string, unknown> } => JSON.parse(readFileSync(String(env["OPENCODE_CONFIG"]), "utf8")) as never;
+    const choice: Choice = { ...OPENCODE, model: "vlam/groep/een-model", images: true };
+    const models = { "groep/een-model": { attachment: true, modalities: { input: ["text", "image"], output: ["text"] } } };
+    assert.deepEqual(read(regieEnvOf(choice)).provider, { vlam: { models } });
+    assert.equal("provider" in read(regieEnvOf(OPENCODE)), false);
+    // Twee sites met een andere keuze kunnen tegelijk draaien en overschrijven elkaars laag niet.
+    assert.notEqual(regieEnvOf(choice)["OPENCODE_CONFIG"], regieEnvOf(OPENCODE)["OPENCODE_CONFIG"]);
+    assert.equal(regieEnvOf(choice)["OPENCODE_CONFIG"], regieEnvOf(choice)["OPENCODE_CONFIG"]);
+    // De vraag vooraf ziet het model net zo, en mag alleen een bestand openen.
+    const asked = read(probeEnvOf(choice));
+    assert.deepEqual(asked.provider, { vlam: { models } });
+    assert.deepEqual(asked.permission, { "*": "deny", read: "allow", external_directory: "allow" });
+    assert.equal(read(regieEnvOf(choice)).permission["edit"], "allow");
+    const claude = probeArgs(CLAUDE, "vraag");
+    assert.equal(claude[claude.indexOf("--tools") + 1], "Read");
+  } finally {
+    if (before === undefined) delete process.env["LOEP_HOME"];
+    else process.env["LOEP_HOME"] = before;
+    rmSync(home, { recursive: true, force: true });
+  }
+  // Een run houdt haar instelling, want zonder beeld zijn haar oordelen andere oordelen.
+  assert.equal(sameChoice(OPENCODE, { ...OPENCODE, images: false }), true);
+  assert.equal(sameChoice(OPENCODE, { ...OPENCODE, images: true }), false);
+  assert.equal(choiceProblemNl({ ...OPENCODE, images: true }), null);
+  assert.equal(choiceProblemNl({ ...OPENCODE, images: null }), "images is true of false");
+  assert.match(choiceProblemNl({ ...CLAUDE, images: true }) ?? "", /alleen voor opencode/);
+  assert.deepEqual(toChoice({ ...OPENCODE, images: false }), OPENCODE);
 });

@@ -67,7 +67,22 @@ const realPath = (path: string): string => {
  * that the harness does not know has nothing written down, so there both flags are needed.
  */
 export function choiceOfRun(run: string, given: Partial<RawChoice>): Choice {
-  // An unreadable state may well hold this run, so the flags cannot stand in for what it says.
+  const kept = keptChoice(run);
+  if (kept !== null) {
+    if (given.passEnv !== undefined) throw new Error("deze run is van het harnas en neemt pass-env uit de backlog; laat --pass-env weg");
+    const asked: RawChoice = { ...kept, ...given };
+    if (!sameChoice(kept, asked)) throw new Error(`deze run draait op ${choiceNl(kept)}, niet op ${choiceNl(asked)}; laat --agent, --model, --command en --images weg`);
+    return kept;
+  }
+  if (given.agent === undefined || given.model === undefined) {
+    throw new Error("waves heeft --agent en --model nodig: deze run is niet door het harnas gestart, en loep kiest zelf geen agent of model");
+  }
+  return toChoice({ agent: given.agent, model: given.model, command: given.command ?? null, passEnv: given.passEnv ?? [], ...(given.images === undefined ? {} : { images: given.images }) });
+}
+
+/** What the harness started this run on, or null when it did not start it. */
+function keptChoice(run: string): Choice | null {
+  // An unreadable state may well hold this run, so nothing else can stand in for what it says.
   const state = readStateOrThrow(statePath());
   const wanted = realPath(run);
   let kept: Choice | null = null;
@@ -82,16 +97,7 @@ export function choiceOfRun(run: string, given: Partial<RawChoice>): Choice {
       kept ??= choice;
     }
   }
-  if (kept !== null) {
-    if (given.passEnv !== undefined) throw new Error("deze run is van het harnas en neemt pass-env uit de backlog; laat --pass-env weg");
-    const asked: RawChoice = { ...kept, ...given };
-    if (!sameChoice(kept, asked)) throw new Error(`deze run draait op ${choiceNl(kept)}, niet op ${choiceNl(asked)}; laat --agent, --model en --command weg`);
-    return kept;
-  }
-  if (given.agent === undefined || given.model === undefined) {
-    throw new Error("waves heeft --agent en --model nodig: deze run is niet door het harnas gestart, en loep kiest zelf geen agent of model");
-  }
-  return toChoice({ agent: given.agent, model: given.model, command: given.command ?? null, passEnv: given.passEnv ?? [] });
+  return kept;
 }
 
 /** The instruction that turns an answer into the object the workflow asked for. */
@@ -195,7 +201,7 @@ function agentFactory(choice: Choice, cwd: string, run: string, log: (line: stri
     // Not for the agent that asks where the run stands: it judges nothing.
     if (options.phase !== "Stand") {
       try {
-        recordJudgedOn(run, { agent: choice.agent, model: typeof options.model === "string" ? options.model : choice.model });
+        recordJudgedOn(run, { agent: choice.agent, model: typeof options.model === "string" ? options.model : choice.model, images: true });
       } catch (error) {
         // No agent starts unrecorded. The workflow takes this for a failure of the model, so the caller hears what it is.
         const problem = new Error(`${AGENTS_LOG} in de run is niet bij te werken, dus er start geen agent: ${error instanceof Error ? error.message : String(error)}`);
@@ -243,7 +249,10 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
   }
   const missing = notReadyNl(choice);
   if (missing !== null) throw new Error(`de golven starten niet: ${missing}. loep kiest geen andere agent`);
-  for (const model of roleModels) {
+  // The harness asked the model of its own run at the start. For any other run nobody did, and what is
+  // recorded below says that every model here could read a picture.
+  const unasked = [...(keptChoice(options.run) === null ? [choice.model] : []), ...roleModels];
+  for (const model of new Set(unasked)) {
     const silent = await (options.probe ?? probeProblemNl)({ ...choice, model });
     if (silent !== null) throw new Error(`de golven starten niet: ${choiceNl({ ...choice, model })} werkt niet: ${silent}`);
   }

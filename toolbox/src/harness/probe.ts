@@ -1,15 +1,21 @@
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import { finalTextOf, notReadyNl, probeArgs, programOf, regieEnvOf, secretValues, type Choice } from "./backend.ts";
+import { randomInt } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { finalTextOf, notReadyNl, probeArgs, probeEnvOf, programOf, secretValues, type Choice } from "./backend.ts";
+import { pictureOf } from "./picture.ts";
 import { stateDir } from "./paths.ts";
 import { groupRuns, signalGroup } from "./process.ts";
 import { redact } from "./redact.ts";
 
 /*
  * Whether the agent and the model of a choice answer, asked with one short question before a run starts.
- * It goes the way a run goes: the same program, the same model and the same environment. So it finds a
- * missing key, a closed tunnel and a model that does not exist alike, whatever the provider is. Without
- * it, a run on a model that never answers waits for hours (#787).
+ * It goes the way a run goes: the same program, the same model and the same environment, with only the
+ * tool that opens a file. So it finds a missing key, a closed tunnel and a model that does not exist alike,
+ * whatever the provider is. Without it, a run on a model that never answers waits for hours (#787).
+ *
+ * The answer is a number that is only in a picture. A run looks at screenshots, and an agent that does not
+ * get to see them still gives answers: it reads the text in them with a program, and says nothing (#799).
  */
 
 /** Longer than a model that is busy needs, and a lot shorter than a run. */
@@ -18,7 +24,14 @@ export const PROBE_MS = 120_000;
 /** opencode calls a model it does not know an unexpected server error, which points nowhere. */
 const HINT_NL = " (staat het model in de lijst van opencode models, en werkt de sleutel?)";
 
-const QUESTION_NL = "Antwoord alleen met het woord klaar.";
+/** The question loep asks; a test recognizes it by how it begins. */
+const questionNl = (path: string): string =>
+  `Open met Read dit bestand: ${path}\nHet is een afbeelding met een getal van vijf cijfers. Antwoord met alleen dat getal. Zie je de afbeelding niet, antwoord dan alleen: GEEN BEELD`;
+
+const BLIND_NL = "het model antwoordt, maar leest het getal in een afbeelding niet. loep heeft een model nodig dat schermafbeeldingen ziet";
+
+/** Not for a choice that already has it. */
+const IMAGES_HINT_NL = " (kan dit model dat wel, dan mist OpenCode misschien de instelling images: true; loep setup probeert die)";
 
 /** An answer to this question is a line; an agent that writes more than this is not answering it. */
 const MAX_OUTPUT = 2 ** 22;
@@ -48,21 +61,37 @@ export interface ProbeOptions {
   signal?: AbortSignal | undefined;
 }
 
+/** What came of the question. */
+export interface Answer {
+  /** Why a run cannot start on this choice, in one line, or null when it can. */
+  problemNl: string | null;
+  /** The model answered, but not with what is in the picture. */
+  blind: boolean;
+}
+
+/** Why the choice does not work, in one line, or null when it does. */
+export const probeProblemNl = async (choice: Choice, options: ProbeOptions = {}): Promise<string | null> => (await askModel(choice, options)).problemNl;
+
 /**
- * Why the choice does not answer, in one line, or null when it does.
+ * Ask the model of a choice what number is in a picture.
  *
  * The agent gets a process group of its own, and the whole group goes when the question ends, however it
  * ends. A start script often leaves the agent running as its child, and that one would keep a place at the
  * model taken. A group of its own gets no Ctrl-C from the terminal, so loep has to pass the stop on.
  */
-export function probeProblemNl(choice: Choice, { timeoutMs = PROBE_MS, signal }: ProbeOptions = {}): Promise<string | null> {
+export function askModel(choice: Choice, { timeoutMs = PROBE_MS, signal }: ProbeOptions = {}): Promise<Answer> {
   const notReady = notReadyNl(choice);
-  if (notReady !== null) return Promise.resolve(notReady);
-  if (signal?.aborted === true) return Promise.resolve("onderbroken");
-  const cwd = stateDir();
-  mkdirSync(cwd, { recursive: true, mode: 0o700 });
+  if (notReady !== null) return Promise.resolve({ problemNl: notReady, blind: false });
+  if (signal?.aborted === true) return Promise.resolve({ problemNl: "onderbroken", blind: false });
+  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  // A folder of its own, as the agent sees it: two questions can be asked at the same time. The real path,
+  // because an agent compares the path it opens with the folder it works in.
+  const cwd = realpathSync(mkdtempSync(join(stateDir(), "proef-")));
+  const number = String(randomInt(10_000, 100_000));
+  const picture = join(cwd, "beeld.png");
+  writeFileSync(picture, pictureOf(number));
   return new Promise((resolve) => {
-    const child = spawn(programOf(choice), probeArgs(choice, QUESTION_NL), { cwd, env: regieEnvOf(choice), stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const child = spawn(programOf(choice), probeArgs(choice, questionNl(picture)), { cwd, env: probeEnvOf(choice), stdio: ["ignore", "pipe", "pipe"], detached: true });
     let stdout = "";
     let stderr = "";
     let ended: string | null = null;
@@ -94,13 +123,18 @@ export function probeProblemNl(choice: Choice, { timeoutMs = PROBE_MS, signal }:
     if (signal === undefined) for (const each of SIGNALS) process.on(each, stopAll);
     else signal.addEventListener("abort", stop, { once: true });
     const timer = setTimeout(() => end(`geen antwoord binnen ${Math.round(timeoutMs / 1000)} seconden`), timeoutMs);
-    const finish = (problem: string | null): void => {
+    const finish = (problemNl: string | null, blind = false): void => {
       killGroup();
       clearTimeout(timer);
       clearTimeout(closing);
       for (const each of SIGNALS) process.off(each, stopAll);
       signal?.removeEventListener("abort", stop);
-      resolve(problem);
+      try {
+        rmSync(cwd, { recursive: true, force: true });
+      } catch {
+        // What is left is a picture of a number; the answer is what counts.
+      }
+      resolve({ problemNl, blind });
     };
     const keep = (text: string): void => {
       if (stdout.length + stderr.length + text.length > MAX_OUTPUT) end("de agent schrijft veel meer dan een antwoord");
@@ -118,7 +152,12 @@ export function probeProblemNl(choice: Choice, { timeoutMs = PROBE_MS, signal }:
     child.on("exit", closeSoon);
     child.on("close", (code) => {
       if (ended !== null) return finish(ended);
-      if (code === 0 && finalTextOf(choice.agent, stdout) !== null) return finish(null);
+      const answer = code === 0 ? finalTextOf(choice.agent, stdout) : null;
+      if (answer !== null) {
+        // The whole number and nothing but it: "12 345" counts, and a number inside a longer one does not.
+        const seen = (answer.match(/\d(?:[ .]?\d)*/g) ?? []).some((found) => found.replace(/\D/g, "") === number);
+        return seen ? finish(null) : finish(`${BLIND_NL}${choice.agent === "opencode" && choice.images !== true ? IMAGES_HINT_NL : ""}`, true);
+      }
       // Redacted before it is cut, or half a key would no longer look like one. The sentence around it has a full stop of its own.
       const reason = redact(reasonOf(stdout, stderr), secretValues(choice)).slice(0, 300).replace(/[.\s]+$/, "");
       finish(`geen antwoord${reason === "" ? "" : `: ${reason}`}${choice.agent === "opencode" ? HINT_NL : ""}`);

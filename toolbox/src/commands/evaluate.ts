@@ -61,9 +61,9 @@ export function readVersionAccuracy(version: string, dir = VERSIONS_DIR): Versio
   const value = JSON.parse(readFileSync(path, "utf8")) as unknown;
   const problems = versionAccuracyProblems(value, version);
   if (problems.length > 0) throw new Error(`${path}: ${problems.join("; ")}`);
-  const { measuredAt, againstNl, resultNl, agent, model } = value as VersionAccuracy;
+  const { measuredAt, againstNl, resultNl, agent, model, images } = value as VersionAccuracy;
   // Both or nothing: half of it says nothing about what was measured.
-  return { version, measuredAt, againstNl, resultNl, ...(measuredWithProblems(value).length === 0 ? { agent: agent!.trim(), model: model!.trim() } : {}) };
+  return { version, measuredAt, againstNl, resultNl, ...(measuredWithProblems(value).length === 0 ? { agent: agent!.trim(), model: model!.trim(), ...(images === true ? { images } : {}) } : {}) };
 }
 
 /** Short uppercase prefix for finding identifiers, derived from the site name. */

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { SEE } from "./see.ts";
 import { alive, readState, updateSite } from "../../src/harness/state.ts";
 
 const cli = fileURLToPath(new URL("../../src/harness/cli.ts", import.meta.url));
@@ -17,10 +18,11 @@ function home(): { home: string; call: (...args: string[]) => ReturnType<typeof 
   const toolbox = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
   writeFileSync(join(bin, "claude"), `#!/bin/sh
 # De korte vraag vooraf: alleen een model met "stil" in de naam antwoordt niet.
-case "$2" in "Antwoord alleen met het woord klaar.")
+case "$2" in "Open met Read dit bestand:"*)
   echo vraag >> "$LOEP_HOME/proeven"
   case "$*" in *stil*) echo "sleutel ontbreekt" >&2; exit 1 ;; *traag*) touch "$LOEP_HOME/traag"; sleep 5 ;; esac
-  echo '{"type":"result","result":"klaar"}'; exit 0 ;;
+  case "$*" in *blind*) echo '{"type":"result","result":"GEEN BEELD"}'; exit 0 ;; esac
+  echo "{\\"type\\":\\"result\\",\\"result\\":\\"${SEE}\\"}"; exit 0 ;;
 esac
 echo "$@" > args.txt
 run=""
@@ -757,4 +759,61 @@ echo '{"type":"result","result":"klaar"}'
   rmSync(join(site, "vraag.md"));
   call("resume", "voorbeeld.nl", "--what", "Nee, niet doen.");
   assert.match(readFileSync(join(site, "gehoord.txt"), "utf8"), /misschien al verwerkt: "Ja, dat mag\."\. Wat hierna staat is nieuwer en gaat voor\. Nee, niet doen\./);
+});
+
+test("setup zet afbeeldingen zelf aan als het model dan wel ziet, en bewaart niets als het blind blijft (#799)", () => {
+  const { home: dir, call } = home();
+  // Deze OpenCode laat een model alleen kijken als de laag van loep dat voor dat model zegt.
+  writeFileSync(join(dir, "bin", "opencode"), `#!/bin/sh
+echo vraag >> "$LOEP_HOME/opencode-vragen"
+see="GEEN BEELD"
+case "$*" in *blind-model*) ;; *) if grep -q '"ziend-model"' "$OPENCODE_CONFIG" && grep -q '"image"' "$OPENCODE_CONFIG"; then see="${SEE}"; fi ;; esac
+echo "{\\"type\\":\\"text\\",\\"part\\":{\\"text\\":\\"$see\\"}}"
+`, { mode: 0o755 });
+  const settings = join(dir, "instellingen.yaml");
+  const asked = (): number => readFileSync(join(dir, "opencode-vragen"), "utf8").trim().split("\n").length;
+
+  const blind = call("setup", "--agent", "opencode", "--model", "vlam/blind-model");
+  assert.equal(blind.status, 1);
+  assert.match(String(blind.stderr), /leest het getal in een afbeelding niet.*Er is niets bewaard/);
+  assert.doesNotMatch(String(blind.stderr), /mist OpenCode/, "die instelling is net geprobeerd");
+  assert.equal(existsSync(settings), false);
+  assert.equal(asked(), 2);
+
+  const sees = call("setup", "--agent", "opencode", "--model", "vlam/ziend-model");
+  assert.equal(sees.status, 0, String(sees.stderr));
+  assert.match(String(sees.stdout), /nog een keer met images: true[^]*opencode met vlam\/ziend-model, met images: true/);
+  assert.match(readFileSync(settings, "utf8"), /^images: true$/m);
+  assert.equal(asked(), 4);
+
+  // add neemt de instelling over, en elke volgende controle kijkt met die instelling.
+  assert.equal(call("add", "https://www.beeld.nl/", "--organisation", "Organisatie", "--name", "Beeld").status, 0);
+  assert.match(readFileSync(join(dir, "backlog.yaml"), "utf8").split("slug: beeld.nl")[1]!, /images: true/);
+  assert.match(String(call("doctor", "--probe").stdout), /vlam\/ziend-model, met images: true: antwoordt en ziet afbeeldingen/);
+
+  // Buiten setup kiest loep de instelling niet zelf: het zegt wat er mist, en vraagt het één keer.
+  const before = asked();
+  assert.equal(call("add", "https://www.zonder.nl/", "--agent", "opencode", "--model", "vlam/ziend-model", "--organisation", "Organisatie", "--name", "Zonder").status, 0);
+  const run = call("run", "--only", "zonder.nl");
+  assert.equal(run.status, 1);
+  assert.match(String(run.stderr), /leest het getal in een afbeelding niet.*images: true/);
+  assert.equal(asked(), before + 1);
+  assert.equal(readState(join(dir, ".loep", "state.json")).sites["zonder.nl"], undefined, "de site is niet begonnen");
+  assert.equal(call("add", "https://www.met.nl/", "--agent", "opencode", "--model", "vlam/ziend-model", "--images", "--organisation", "Organisatie", "--name", "Met").status, 0);
+  assert.match(readFileSync(join(dir, "backlog.yaml"), "utf8").split("slug: met.nl")[1]!, /images: true/);
+});
+
+test("een run die al bezig is gaat niet verder op een model dat niets ziet (#799)", () => {
+  const { home: dir, call } = home();
+  call("run");
+  const state = join(dir, ".loep", "state.json");
+  const choice = { agent: "claude" as const, model: "blind-model", command: null, passEnv: [] };
+  updateSite(state, "voorbeeld.nl", { phase: "gepauzeerd", choice });
+  const backlog = join(dir, "backlog.yaml");
+  writeFileSync(backlog, readFileSync(backlog, "utf8").replace("model: proefmodel", "model: blind-model"));
+  const before = readState(state).sites["voorbeeld.nl"];
+  const resumed = call("resume", "voorbeeld.nl");
+  assert.equal(resumed.status, 1);
+  assert.match(String(resumed.stderr), /leest het getal in een afbeelding niet/);
+  assert.deepEqual(readState(state).sites["voorbeeld.nl"], before);
 });
