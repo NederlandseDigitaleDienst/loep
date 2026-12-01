@@ -91,10 +91,10 @@ export function comparedWithMeasurementNl(measured: JudgedOn | null, judgedOn: J
   }
   const others = judgedOn.filter((one) => !sameCombination(one, measured));
   if (others.length === 0) {
-    return "loep gebruikte voor de rondgangen en oordelen van dit onderzoek dezelfde agent en dezelfde modelnaam. Of de aanbieder intussen een ander model achter die naam heeft gezet, kan loep niet nagaan.";
+    return "loep gebruikte voor de rondgangen en oordelen van dit onderzoek dezelfde agent en dezelfde modelnaam als bij de meting. Of de aanbieder intussen een ander model achter die naam heeft gezet, kan loep niet nagaan.";
   }
   const also = others.length < judgedOn.length ? "ook " : "";
-  return `loep gebruikte voor de rondgangen en oordelen van dit onderzoek ${also}een andere combinatie: ${others.map(oneNl).join("; ")}. De meting zegt daarom niet hoe nauwkeurig dit onderzoek is.`;
+  return `loep gebruikte voor de rondgangen en oordelen van dit onderzoek ${also}${others.length === 1 ? "een andere combinatie" : "andere combinaties"} dan bij de meting: ${others.map(oneNl).join("; ")}. De meting zegt daarom niet hoe nauwkeurig dit onderzoek is.`;
 }
 
 /** The agent and the model of a measurement, as a phrase in a sentence. */

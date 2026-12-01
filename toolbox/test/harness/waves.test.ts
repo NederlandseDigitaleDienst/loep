@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -219,7 +219,7 @@ test("de golven leggen vast waarmee een rondgang en een oordeel zijn gemaakt, en
       *) phase=done; walks=; judges= ;;
     esac
     printf '{"type":"result","result":"{\\\\"phase\\\\":\\\\"%s\\\\",\\\\"walks\\\\":[%s],\\\\"judges\\\\":[%s],\\\\"verifiers\\\\":[],\\\\"finishers\\\\":[]}"}\\n' "$phase" "$walks" "$judges" ;;
-  *) printf '%s\\n' '{"type":"result","result":"klaar"}' ;;
+  *) echo gestart >> werk; printf '%s\\n' '{"type":"result","result":"klaar"}' ;;
 esac`);
   await withHome(async (home) => {
     const run = join(home, "voorbeeld.nl", "2026-12-01");
@@ -230,11 +230,13 @@ esac`);
     // Is het niet vast te leggen, dan start er geen agent en noemt de fout het bestand. Een map op die plek geeft voor elke gebruiker een fout.
     rmSync(join(run, AGENTS_LOG));
     mkdirSync(join(run, AGENTS_LOG));
-    for (const file of readdirSync(workDirFor(run))) if (file === "stand") rmSync(join(workDirFor(run), file));
+    assert.ok(existsSync(join(workDirFor(run), "werk")), "eerst startten er wel agents");
+    for (const file of ["stand", "werk"]) rmSync(join(workDirFor(run), file));
     await assert.rejects(
       withPath(dir, async () => runWaves({ run, choice: CLAUDE, log: () => {} })),
       /agents\.jsonl in de run is niet bij te werken, dus er start geen agent/,
     );
+    assert.equal(existsSync(join(workDirFor(run), "werk")), false);
   });
   rmSync(dir, { recursive: true, force: true });
 });

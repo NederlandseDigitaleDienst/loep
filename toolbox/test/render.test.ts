@@ -1681,9 +1681,10 @@ test("the report always says how accurate this version of loep is: measured as a
   const block = (judgedOn: { agent: string; model: string }[] | null | undefined): string =>
     renderMarkdown({ ...exampleEvaluation(), versionAccuracy: onVlam, ...(judgedOn === undefined ? {} : { judgedOn }) }).split("### Nauwkeurigheid van deze versie")[1]!.split("\n#")[0]!;
   for (const judgedOn of [[same], [other], [same, other], null, undefined]) assert.match(block(judgedOn), /gemeten op 18 oktober 2026 met opencode en het model vlam\/een-model, tegen/);
-  assert.match(block([same]), /loep gebruikte voor de rondgangen en oordelen van dit onderzoek dezelfde agent en dezelfde modelnaam\. Of de aanbieder intussen een ander model achter die naam heeft gezet, kan loep niet nagaan\./);
-  assert.match(block([other]), /van dit onderzoek een andere combinatie: claude en het model opus\. De meting zegt daarom niet hoe nauwkeurig/);
-  assert.match(block([same, other]), /van dit onderzoek ook een andere combinatie: claude en het model opus\. De meting zegt daarom niet/);
+  assert.match(block([same]), /loep gebruikte voor de rondgangen en oordelen van dit onderzoek dezelfde agent en dezelfde modelnaam als bij de meting\. Of de aanbieder intussen een ander model achter die naam heeft gezet, kan loep niet nagaan\./);
+  assert.match(block([other]), /van dit onderzoek een andere combinatie dan bij de meting: claude en het model opus\. De meting zegt daarom niet hoe nauwkeurig/);
+  assert.match(block([same, other]), /van dit onderzoek ook een andere combinatie dan bij de meting: claude en het model opus\. De meting zegt daarom niet/);
+  assert.match(block([same, other, { agent: "claude", model: "sonnet" }]), /ook andere combinaties dan bij de meting: claude en het model opus; claude en het model sonnet\./);
   for (const unknown of [null, undefined, []]) {
     assert.match(block(unknown), /niet volledig vastgelegd/);
     assert.doesNotMatch(block(unknown), /dezelfde agent/);
