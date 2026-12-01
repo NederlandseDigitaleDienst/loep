@@ -33,9 +33,9 @@ export function groupRuns(pid: number): boolean {
     if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
   }
   try {
-    const rows = execFileSync("ps", ["-A", "-o", "pgid=,stat="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n").map((line) => line.trim().split(/\s+/));
+    const rows = execFileSync("ps", ["-A", "-o", "pgid=", "-o", "stat="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n").map((line) => line.trim().split(/\s+/));
     if (!rows.some(([group]) => Number(group) > 0)) return true;
-    return rows.some(([group, stat]) => Number(group) === pid && stat !== undefined && !stat.startsWith("Z"));
+    return rows.some(([group, stat]) => Number(group) === pid && !(stat ?? "").startsWith("Z"));
   } catch {
     return true;
   }
@@ -48,7 +48,7 @@ export function groupRuns(pid: number): boolean {
 export function signalTree(pid: number, signal: NodeJS.Signals): void {
   const children = new Map<number, number[]>();
   try {
-    for (const line of execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n")) {
+    for (const line of execFileSync("ps", ["-A", "-o", "pid=", "-o", "ppid="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n")) {
       const [child, parent] = line.trim().split(/\s+/).map(Number);
       if (child !== undefined && parent !== undefined && child > 0) children.set(parent, [...(children.get(parent) ?? []), child]);
     }

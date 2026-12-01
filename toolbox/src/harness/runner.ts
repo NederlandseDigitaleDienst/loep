@@ -10,7 +10,7 @@ import { cliArgs, homeDir, reportsDir, runDirFor, siteDir, stateDir, statePath, 
 import { continueNl, regiePrompt } from "./regie.ts";
 import { isSealed, readQuestion, runSnapshot, startRegie } from "./run.ts";
 import { changeSite, readStateOrThrow, regieRuns, siteState, updateSite, type SiteState } from "./state.ts";
-import { letSignalsIn } from "./process.ts";
+import { groupRuns, letSignalsIn } from "./process.ts";
 import { checkoutVersion, sameVersion, versionNl } from "./version.ts";
 
 /*
@@ -49,6 +49,9 @@ export interface SiteRunOptions {
   /** Why a choice does not answer, or null when it does. Left out, the model is asked; nothing starts without an answer. */
   probe?: ((choice: Choice) => Promise<string | null>) | undefined;
 }
+
+/** How long a stopped agent may take to end before loep lets go of it. */
+const STOP_MS = 10_000;
 
 /** The site did not start, and nothing in its run or in the state changed. */
 export class NotStartedError extends Error {}
@@ -215,7 +218,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   // question that regie left was never shown, so it is now, and nothing starts over it.
   const unsettled = options.newRun !== true && recorded.phase === "loopt" && recorded.run !== null && existsSync(recorded.run);
   const left = unsettled ? readQuestion(dir) : null;
-  if (left !== null) return orNotStarted(() => updateSite(statePath(), site.slug, { phase: "vraagt", question: left, pid: null, regiePid: null, regieSince: null }));
+  if (left !== null) return orNotStarted(() => updateSite(statePath(), site.slug, { phase: "vraagt", question: left, toldNl: null, pid: null, regiePid: null, regieSince: null }));
   // The same for a run that was finished. Not when a person said something: a decision or a signature leaves
   // the seal as it is, and the regie that had to work it into the report may not have done so.
   if (unsettled && options.byPerson !== true && recorded.toldNl === null && recorded.humanNl === null && !isPacked(recorded.run!) && isSealed(recorded.run!)) {
@@ -273,9 +276,12 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     const said = typeof options.resumeNl === "function" ? options.resumeNl(now) : (options.resumeNl ?? null);
     // What the last regie was told and may not have done, unless it belongs to the run that is left behind.
     const untold = fresh ? null : now.toldNl;
-    const parts = said === null ? (fresh ? [] : [continueNl(run), untold, now.humanNl]) : [said, untold];
-    resumeNl = parts.filter((part) => part !== null).join(" ") || null;
-    const told = (said === null ? [untold, fresh ? null : now.humanNl] : [said, untold]).filter((part) => part !== null).join(" ") || null;
+    const newer = said ?? (fresh ? null : now.humanNl);
+    // The older text first, and marked as older: an old yes after a new no would read as permission.
+    const older = untold === null ? null : `Eerder gezegd, misschien al verwerkt: "${untold}".${newer === null ? "" : " Wat hierna staat is nieuwer en gaat voor."}`;
+    const join = (...parts: (string | null)[]): string | null => parts.filter((part) => part !== null).join(" ") || null;
+    resumeNl = join(said === null && !fresh ? continueNl(run) : null, older, newer);
+    const told = join(untold, newer);
     return {
       phase: "loopt",
       run,
@@ -304,7 +310,8 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     // Back to what it was, with the question and what a person said. Otherwise the site would say "loopt" for
     // as long as this loep works on the others, and the next regie would hear neither.
     try {
-      updateSite(statePath(), site.slug, before);
+      // Under the lock of the site only a person's step can have come in between, so that is kept as well.
+      changeSite(statePath(), site.slug, (now) => ({ ...before, humanNl: [before.humanNl, now.humanNl].filter((part) => part !== null).join(" ") || null }));
     } catch (second) {
       options.onUnsaved?.(`de stand van ${site.slug} is niet teruggezet: ${second instanceof Error ? second.message : String(second)}`);
     }
@@ -386,6 +393,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
 
     let continues = options.byPerson === true ? 0 : known.continues;
     for (;;) {
+      let regiePid: number | null = null;
       const before = runSnapshot(run);
       let result: Awaited<ReturnType<typeof startRegie>>;
       try {
@@ -405,6 +413,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
             options.onStep?.(found);
           },
           onStart: (pid) => {
+            regiePid = pid;
             note({ regiePid: pid, regieSince: new Date().toISOString() });
           },
         });
@@ -412,9 +421,15 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
         log(`de regie startte niet: ${error instanceof Error ? error.message : String(error)}`);
         return settle({ phase: "fout", pid: null, regiePid: null, regieSince: null, step: "start" });
       }
-      // The regie is gone when its stream closes; what it left behind decides the rest.
-      note({ regiePid: null, regieSince: null });
-      if (result.interrupted || stopped()) {
+      // The regie is gone when its stream closes; what it left behind decides the rest. Not after a stop: that
+      // also ends a filter in a start script, which closes the stream while the agent still stops. Only then
+      // does loep wait for the group, because after a normal turn a tunnel of the script may stay in it.
+      const interrupted = result.interrupted || stopped();
+      const agentRuns = (): boolean => regiePid !== null && groupRuns(regiePid);
+      for (const until = Date.now() + STOP_MS; interrupted && agentRuns() && Date.now() < until; ) await new Promise((done) => setTimeout(done, 100));
+      if (interrupted && agentRuns()) log(`er loopt nog een agent in de groep van de regie (proces ${String(regiePid)}); hervatten kan pas als die weg is`);
+      else note({ regiePid: null, regieSince: null });
+      if (interrupted) {
         // Somebody stopped loep: no next turn and no next site. The run stays for resume.
         log(`regie onderbroken (code ${String(result.code)}${result.signal ? `, signaal ${result.signal}` : ""}, laatste stap ${step ?? "geen"}); de run blijft staan`);
         return settle({ phase: "gepauzeerd", pid: null, step, continues, toldNl: null });

@@ -624,20 +624,20 @@ test("doctor --probe vraagt apart voor een site met andere variabelen (#787)", (
 });
 
 /**
- * An agent behind a start script that does not exec. It takes two seconds to stop, and writes down its pid when
+ * An agent behind a start script that does not exec. It takes `stopMs` to stop, and writes down its pid when
  * it starts and a line when it ends.
  */
-function slowAgent(dir: string): { agentPid: () => number } {
+function slowAgent(dir: string, stopMs = 2000, after = "; exit $?"): { agentPid: () => number } {
   const agent = join(dir, "agent.mjs");
   writeFileSync(agent, `import { appendFileSync } from "node:fs";
-appendFileSync(process.env.LOEP_HOME + "/agents", "start " + process.pid + "\\n");
 process.stdout.on("error", () => {});
-process.on("SIGTERM", () => setTimeout(() => { appendFileSync(process.env.LOEP_HOME + "/agents", "einde " + process.pid + "\\n"); process.exit(0); }, 2000));
+process.on("SIGTERM", () => setTimeout(() => { appendFileSync(process.env.LOEP_HOME + "/agents", "einde " + process.pid + "\\n"); process.exit(0); }, ${stopMs}));
+appendFileSync(process.env.LOEP_HOME + "/agents", "start " + process.pid + "\\n");
 setTimeout(() => process.exit(1), 30000);
 `);
   const fake = join(dir, "bin", "claude");
   // De korte vraag beantwoordt de gewone nepagent; daarna start deze, met het script ertussen.
-  writeFileSync(fake, readFileSync(fake, "utf8").replace('echo "$@" > args.txt', `'${process.execPath}' '${agent}'; exit $?`));
+  writeFileSync(fake, readFileSync(fake, "utf8").replace('echo "$@" > args.txt', `'${process.execPath}' '${agent}'${after}`));
   return { agentPid: () => Number(/start (\d+)/.exec(existsSync(join(dir, "agents")) ? readFileSync(join(dir, "agents"), "utf8") : "")?.[1] ?? 0) };
 }
 
@@ -696,4 +696,65 @@ test("resume zegt het als de tekst bij --what niet is doorgegeven (#787)", () =>
   assert.equal(result.status, 1);
   assert.match(String(result.stdout), /Mag het\?/);
   assert.match(String(result.stderr), /--what is niet doorgegeven/);
+});
+
+test("een filter in het startscript laat geen tweede agent toe na een stop (#787)", { timeout: 90_000 }, async () => {
+  // Het filter stopt meteen, dus de uitvoer sluit terwijl de agent nog bezig is. De ene agent is op tijd weg, de andere niet.
+  for (const stopMs of [3000, 14_000]) {
+    const { home: dir, call } = home();
+    const { agentPid } = slowAgent(dir, stopMs, ' 2>>"$LOEP_HOME/fouten" | cat');
+    const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0", PATH: `${join(dir, "bin")}:${process.env["PATH"]}` };
+    const child = spawn("node", [cli, "run"], { env, stdio: "ignore" });
+    const closed = new Promise((resolve) => child.on("close", resolve));
+    const state = (): ReturnType<typeof readState>["sites"][string] | undefined => readState(join(dir, ".loep", "state.json")).sites["voorbeeld.nl"];
+    await until("de agent start", () => agentPid() > 0 && state()?.regiePid != null);
+    try {
+      call("stop", "voorbeeld.nl");
+      await closed;
+      assert.equal(state()?.phase, "gepauzeerd");
+      if (stopMs === 3000) {
+        assert.equal(isAlive(agentPid()), false);
+        assert.equal(state()?.regiePid, null);
+      } else {
+        assert.equal(isAlive(agentPid()), true);
+        const resumed = call("resume", "voorbeeld.nl");
+        assert.equal(resumed.status, 1);
+        assert.match(String(resumed.stderr), /de regie van voorbeeld\.nl loopt nog/);
+      }
+      assert.equal(readFileSync(join(dir, "agents"), "utf8").match(/start/g)?.length, 1);
+    } finally {
+      if (isAlive(agentPid())) process.kill(agentPid(), "SIGKILL");
+    }
+  }
+});
+
+test("een oud ja komt nooit na een nieuw nee (#787)", () => {
+  const { home: dir, call } = home();
+  const path = join(dir, ".loep", "state.json");
+  const site = join(dir, ".loep", "voorbeeld.nl");
+  const fake = join(dir, "bin", "claude");
+  const answersOnly = readFileSync(fake, "utf8").split('echo "$@" > args.txt')[0]!;
+  // Deze regie hoort het eerste antwoord, laat de stand stuk achter en stelt een nieuwe vraag.
+  writeFileSync(fake, `${answersOnly}printf '%s' "$2" > gehoord.txt
+cp ../state.json ../goed.json; cp ../state.json "toen.json"
+if [ -f breek ]; then rm breek; printf '{kapot' > ../state.json; fi
+echo "Nog een vraag?" > vraag.md
+echo '{"type":"result","result":"klaar"}'
+`);
+  call("run");
+  writeFileSync(join(site, "breek"), "");
+  call("resume", "voorbeeld.nl", "--what", "Ja, dat mag.");
+  // Terwijl de regie loopt, staat in de stand wat ze hoorde.
+  assert.equal(readState(join(site, "toen.json")).sites["voorbeeld.nl"]?.toldNl, "Ja, dat mag.");
+  writeFileSync(path, readFileSync(join(dir, ".loep", "goed.json")));
+  assert.equal(call("resume", "voorbeeld.nl", "--what", "Nee, niet doen.").status, 1);
+  call("resume", "voorbeeld.nl", "--what", "Nee, niet doen.");
+  const heard = readFileSync(join(site, "gehoord.txt"), "utf8");
+  assert.match(heard, /Nee, niet doen\./);
+  assert.doesNotMatch(heard, /Ja, dat mag/);
+  // Na een crash zonder vraag gaat het oude wel mee, maar ervoor en met de waarschuwing erbij.
+  updateSite(path, "voorbeeld.nl", { phase: "loopt", pid: 999_999, toldNl: "Ja, dat mag." });
+  rmSync(join(site, "vraag.md"));
+  call("resume", "voorbeeld.nl", "--what", "Nee, niet doen.");
+  assert.match(readFileSync(join(site, "gehoord.txt"), "utf8"), /misschien al verwerkt: "Ja, dat mag\."\. Wat hierna staat is nieuwer en gaat voor\. Nee, niet doen\./);
 });

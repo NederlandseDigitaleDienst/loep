@@ -633,7 +633,7 @@ async function resumeSite(site: Site, what: string | undefined): Promise<void> {
     report(site, result);
     if (!begun) {
       // The regie left this question before loep could show it, so what the person said was not an answer to it.
-      process.stderr.write(`loep: de regie had nog een vraag die je niet had gezien, dus er is niets gestart${what === undefined ? "" : " en je tekst bij --what is niet doorgegeven"}. Ga daarna verder met: loep resume ${site.slug}\n`);
+      process.stderr.write(`loep: er staat nog een vraag van de regie open, dus er is niets gestart${what === undefined ? "" : " en je tekst bij --what is niet doorgegeven"}. Ga daarna verder met: loep resume ${site.slug}\n`);
       process.exitCode = 1;
     }
     if (result.phase === "gepauzeerd") process.exitCode = 130;
@@ -685,7 +685,10 @@ async function settledAfterRegieStop(slug: string, stopped: SiteState): Promise<
   // The same question that keeps a second regie out: a start script can be gone while its agent still stops.
   for (let attempt = 0; attempt < 50 && regieRuns(stopped); attempt++) await new Promise((done) => setTimeout(done, 100));
   return changeSite(statePath(), slug, (now) =>
-    regieRuns(stopped) || now.regiePid !== stopped.regiePid || now.regieSince !== stopped.regieSince ? {} : { phase: "gepauzeerd", pid: null, regiePid: null, regieSince: null },
+    now.regiePid !== stopped.regiePid || now.regieSince !== stopped.regieSince
+      ? {}
+      : // Its loep is gone either way. Left in the state, that pid could be taken for a process that came later.
+        regieRuns(stopped) ? { pid: null } : { phase: "gepauzeerd", pid: null, regiePid: null, regieSince: null, toldNl: null },
   );
 }
 

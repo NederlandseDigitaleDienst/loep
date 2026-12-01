@@ -153,12 +153,14 @@ test("een filter achter het startscript mag het antwoord nog doorgeven", { timeo
 test("een sleutel in een andere vorm gaat eruit, en gewone woorden blijven staan", () => {
   assert.equal(redact("x-api-key=AbCdEf12345 geweigerd"), "x-api-key=*** geweigerd");
   assert.equal(redact("sleutel 123e4567-e89b-12d3-a456-426614174000 geweigerd"), "sleutel *** geweigerd");
-  for (const key of ["sk-aB3d-E5fG7hJ-tu", "gsk_abcdefgh123", "xai-abcdefgh123", "AIzaSyA-bcdefgh"]) {
+  for (const key of ["sk-aB3d-E5fG7hJ-tu", "gsk_abcdefgh123", "xai-abcdefghijklmnopqrst123", "AIzaSyA-bcdefgh"]) {
     assert.equal(redact(`${key}!`), "***!");
     assert.equal(looksLikeKey(key), true);
   }
   assert.equal(looksLikeKey("vlam/vlam-code-vast"), false);
-  for (const plain of ["key_model_access_denied", "Basic authentication failed", "Bearer token invalid", "keystone-model bestaat niet", "API key: missing", "token: expired", "key=model_not_found"]) assert.equal(redact(plain), plain);
+  assert.equal(looksLikeKey("litellm/xai-grok-4-fast"), false);
+  assert.equal(redact("password=geheimwachtwoord"), "password=***");
+  for (const plain of ["key_model_access_denied", "Basic authentication failed", "Bearer token invalid", "keystone-model bestaat niet", "API key: missing", "token: expired", "key=model_not_found", "model xai-grok-4-fast bestaat niet"]) assert.equal(redact(plain), plain);
 });
 
 test("een stop voor een agent van de golven bereikt ook wat zijn startscript startte", { timeout: 60_000 }, async () => {
@@ -169,4 +171,21 @@ test("een stop voor een agent van de golven bereikt ook wat zijn startscript sta
   assert.ok(await gone(pid()));
   // Deze agent heeft geen eigen groep: wie de golven met hun groep stopt, stopt hem ook.
   assert.equal(groupRuns(child.pid!), false);
+});
+
+test("zonder bruikbare ps telt een groep als levend, en een zombie telt niet (#787)", async () => {
+  const child = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+  const bin = mkdtempSync(join(tmpdir(), "probe-ps-"));
+  const before = process.env["PATH"];
+  process.env["PATH"] = `${bin}:/usr/bin:/bin`;
+  const ps = (line: string): void => writeFileSync(join(bin, "ps"), `#!/bin/sh\n${line}\n`, { mode: 0o755 });
+  try {
+    for (const [line, runs] of [["exit 1", true], ["echo onzin", true], [`echo ${child.pid}`, true], [`echo ${child.pid} S`, true], [`echo ${child.pid} Z+`, false]] as const) {
+      ps(line);
+      assert.equal(groupRuns(child.pid!), runs, line);
+    }
+  } finally {
+    process.env["PATH"] = before;
+    child.kill("SIGKILL");
+  }
 });

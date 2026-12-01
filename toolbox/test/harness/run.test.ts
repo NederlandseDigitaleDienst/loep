@@ -655,6 +655,7 @@ echo '{"type":"result","result":"nog niet klaar"}'`);
   assert.ok(existsSync(verifying), "verify draaide");
   assert.equal(state.phase, "gepauzeerd");
   assert.equal(readFileSync(join(home, ".loep", "voorbeeld.nl", "beurten"), "utf8").trim(), "beurt");
+  rmSync(join(home, "bin", "node"));
 });
 
 test("een agent achter een startscript zonder exec houdt een tweede regie tegen (#787)", { timeout: 60_000 }, async () => {
@@ -745,6 +746,8 @@ echo '{"type":"result","result":"klaar"}'`);
   rmSync(join(home, ".loep", "voorbeeld.nl", "args.txt"));
   assert.equal((await runSite({ site: site() })).phase, "klaar");
   assert.equal(existsSync(join(home, ".loep", "voorbeeld.nl", "args.txt")), false);
+  // Een volgende proef moet het echte verify weer krijgen.
+  rmSync(join(home, "bin", "node"));
 });
 
 test("kan loep de mappen niet klaarzetten, dan blijft alles zoals het was (#787)", async () => {
