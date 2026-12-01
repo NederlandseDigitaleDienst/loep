@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import type { Site } from "./backlog.ts";
 import { statePath } from "./paths.ts";
-import { readStateStrict, siteState, standNl, type SiteState, type State } from "./state.ts";
+import { brokenStateNl, readStateStrict, siteState, standNl, type SiteState, type State } from "./state.ts";
 
 /*
  * `loep watch`: one line per event of a run that takes hours. `loep log --follow` follows the stream of
@@ -107,9 +107,9 @@ function intervalMs(): number {
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 /** A state that was there and is gone or unreadable is not a run that never began (#768). */
-const unreadableWhileWatchingNl = (path: string): string => `de stand in ${path} is weg of niet te lezen terwijl de watch keek; herstel of verwijder het bestand, of zie loep doctor`;
+const unreadableWhileWatchingNl = (path: string): string => `de stand in ${path} is weg of niet te lezen terwijl de watch keek; herstel het bestand en verwijder het niet, of zie loep doctor`;
 /** The same, read before there was anything to watch: the watch did not see it happen. */
-const unreadableAtStartNl = (path: string): string => `de stand in ${path} is niet te lezen; herstel of verwijder het bestand`;
+const unreadableAtStartNl = (path: string): string => `${brokenStateNl(path)}`;
 
 export interface WatchOptions {
   /** One site, named by a person: show it also when it has not begun or is long done. */

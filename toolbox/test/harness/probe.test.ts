@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Choice } from "../../src/harness/backend.ts";
-import { probeProblemNl, redact } from "../../src/harness/probe.ts";
+import { probeProblemNl } from "../../src/harness/probe.ts";
+import { groupRuns, signalTree } from "../../src/harness/process.ts";
+import { redact } from "../../src/harness/redact.ts";
 import { readBacklog } from "../../src/harness/backlog.ts";
 import { readSettings, writeSettings } from "../../src/harness/settings.ts";
 
@@ -42,7 +45,7 @@ test("een fout van de agent komt in de melding, en code 0 zonder antwoord is ook
 test("een model dat nooit antwoordt stopt na de grens, en een programma dat er niet is meteen", async () => {
   assert.equal(await probeProblemNl(agent("opencode", "exec sleep 30"), { timeoutMs: 1_000 }), "geen antwoord binnen 1 seconden");
   const gone = { ...agent("opencode", ""), command: "bestaat-echt-niet" };
-  assert.equal(await probeProblemNl(gone, { timeoutMs: 10_000 }), "bestaat-echt-niet is niet gevonden");
+  assert.equal(await probeProblemNl(gone, { timeoutMs: 10_000 }), "het programma bij command is niet gevonden");
 });
 
 test("instellingen die niet kloppen zijn een fout, en de inhoud komt niet in de melding", () => {
@@ -77,16 +80,16 @@ function leaving(after: string): { choice: Choice; pid: () => number } {
   return { choice, pid: () => (existsSync(file) ? Number(readFileSync(file, "utf8")) : 0) };
 }
 
-test("na de grens en na een antwoord blijft er geen agent van een startscript achter", { timeout: 20_000 }, async () => {
+test("na de grens en na een antwoord blijft er geen agent van een startscript achter", { timeout: 60_000 }, async () => {
   const slow = leaving("wait");
-  assert.equal(await probeProblemNl(slow.choice, { timeoutMs: 1_500 }), "geen antwoord binnen 2 seconden");
+  assert.equal(await probeProblemNl(slow.choice, { timeoutMs: 4_000 }), "geen antwoord binnen 4 seconden");
   assert.ok(slow.pid() > 0 && (await gone(slow.pid())), "na de grens");
   const quick = leaving(`echo '{"type":"result","result":"klaar"}'`);
   assert.equal(await probeProblemNl(quick.choice, { timeoutMs: 10_000 }), null);
   assert.ok(quick.pid() > 0 && (await gone(quick.pid())), "na een antwoord");
 });
 
-test("een stop breekt de vraag af, met alles wat het startscript startte", { timeout: 20_000 }, async () => {
+test("een stop breekt de vraag af, met alles wat het startscript startte", { timeout: 60_000 }, async () => {
   const stop = new AbortController();
   const slow = leaving("wait");
   const asked = probeProblemNl(slow.choice, { timeoutMs: 30_000, signal: stop.signal });
@@ -115,20 +118,51 @@ test("een backlog die geen yaml is noemt de plek, en niet de regel zelf", () => 
   assert.throws(() => readBacklog(path), (error: Error) => /regel \d+, kolom \d+/.test(error.message) && !error.message.includes("geheim"));
 });
 
-test("een proces dat uit de groep stapt houdt de vraag niet tegen", { timeout: 20_000 }, async () => {
+test("een proces dat uit de groep stapt houdt de vraag niet tegen", { timeout: 60_000 }, async () => {
   const file = join(mkdtempSync(join(tmpdir(), "probe-escape-")), "pid");
   // Dit proces krijgt een eigen groep en houdt de uitvoer van het startscript open.
   const escape = `'${process.execPath}' -e 'const c = require("node:child_process").spawn("sleep", ["60"], { detached: true, stdio: "inherit" }); require("node:fs").writeFileSync(process.argv[1], String(c.pid)); c.unref()' '${file}'`;
+  const cleanUp = (): void => {
+    if (!existsSync(file)) return;
+    try {
+      process.kill(Number(readFileSync(file, "utf8")), "SIGKILL");
+    } catch {
+      // Gone already; the first error of the test is the one that counts.
+    }
+  };
   try {
     const slow = agent("claude", `${escape}\nexec sleep 30`);
     const began = Date.now();
-    assert.equal(await probeProblemNl(slow, { timeoutMs: 2_000 }), "geen antwoord binnen 2 seconden");
-    assert.ok(Date.now() - began < 10_000);
-    process.kill(Number(readFileSync(file, "utf8")), "SIGKILL");
+    assert.equal(await probeProblemNl(slow, { timeoutMs: 5_000 }), "geen antwoord binnen 5 seconden");
+    assert.ok(Date.now() - began < 15_000);
+    cleanUp();
     // Een antwoord dat er al was telt, ook als de uitvoer daarna open blijft.
     const quick = agent("claude", `echo '{"type":"result","result":"klaar"}'\n${escape}`);
     assert.equal(await probeProblemNl(quick, { timeoutMs: 15_000 }), null);
   } finally {
-    process.kill(Number(readFileSync(file, "utf8")), "SIGKILL");
+    cleanUp();
   }
+});
+
+test("een filter achter het startscript mag het antwoord nog doorgeven", { timeout: 60_000 }, async () => {
+  // Het script is klaar voordat het filter iets schrijft. Een echte run wacht daarop, dus de vraag ook.
+  const late = agent("claude", `(sleep 0.5; echo '{"type":"result","result":"klaar"}') &\nexit 0`);
+  assert.equal(await probeProblemNl(late, { timeoutMs: 20_000 }), null);
+});
+
+test("een sleutel in een andere vorm gaat eruit, en gewone woorden blijven staan", () => {
+  assert.equal(redact("x-api-key=AbCdEf12345 geweigerd"), "x-api-key=*** geweigerd");
+  assert.equal(redact("sleutel 123e4567-e89b-12d3-a456-426614174000 geweigerd"), "sleutel *** geweigerd");
+  assert.equal(redact("sk-aB3d-E5fG7hJ-tu!"), "***!");
+  for (const plain of ["key_model_access_denied", "Basic authentication failed", "Bearer token invalid", "keystone-model bestaat niet"]) assert.equal(redact(plain), plain);
+});
+
+test("een stop voor een agent van de golven bereikt ook wat zijn startscript startte", { timeout: 60_000 }, async () => {
+  const { choice, pid } = leaving("wait");
+  const child = spawn(choice.command!, [], { stdio: "ignore" });
+  while (pid() === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+  signalTree(child.pid!, "SIGTERM");
+  assert.ok(await gone(pid()));
+  // Deze agent heeft geen eigen groep: wie de golven met hun groep stopt, stopt hem ook.
+  assert.equal(groupRuns(child.pid!), false);
 });

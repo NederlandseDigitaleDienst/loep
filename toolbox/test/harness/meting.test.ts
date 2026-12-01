@@ -26,7 +26,7 @@ test("een meting heeft een eigen home, los van de sites van echte eigenaren", ()
 
 test("beide testwebsites komen één keer in de backlog van de meting, met hun eigen slug", () => {
   const path = join(mkdtempSync(join(tmpdir(), "backlog-meting-")), "backlog.yaml");
-  const first = prepareBacklog(path, CHOICE);
+  const first = prepareBacklog(path, () => CHOICE);
   assert.deepEqual(first.added.map((fixture) => fixture.slug), ["lindewaard", "berkenveen"]);
   const backlog = readBacklog(path);
   assert.deepEqual(backlog.problems, []);
@@ -38,7 +38,7 @@ test("beide testwebsites komen één keer in de backlog van de meting, met hun e
   // Twee agents tegelijk: de machine draait er niet meer dan dat naast elkaar.
   for (const site of backlog.sites) assert.equal(site.atOnce, 2, site.slug);
   // Een tweede keer voegt niets toe: wat er staat blijft zoals het staat.
-  assert.deepEqual(prepareBacklog(path, CHOICE).added, []);
+  assert.deepEqual(prepareBacklog(path, () => CHOICE).added, []);
   assert.equal(readBacklog(path).sites.length, 2);
 });
 
@@ -96,10 +96,10 @@ test("een meting zegt of de uitkomst van een testsite van de sleutel afwijkt (#7
 
 test("de meting kiest zelf geen model, en laat staan wat er al staat (#787)", () => {
   const path = join(mkdtempSync(join(tmpdir(), "backlog-meting-")), "backlog.yaml");
-  assert.throws(() => prepareBacklog(path, null), /loep setup/);
-  prepareBacklog(path, CHOICE);
+  assert.throws(() => prepareBacklog(path, () => null), /loep setup/);
+  prepareBacklog(path, () => CHOICE);
   assert.deepEqual(readBacklog(path).sites.map((site) => site.choice), [CHOICE, CHOICE]);
-  prepareBacklog(path, { ...CHOICE, model: "provider/ander-model" });
+  prepareBacklog(path, () => ({ ...CHOICE, model: "provider/ander-model" }));
   assert.deepEqual(readBacklog(path).sites.map((site) => site.choice), [CHOICE, CHOICE]);
-  assert.deepEqual(prepareBacklog(path, null).added, []);
+  assert.deepEqual(prepareBacklog(path, () => assert.fail("de instellingen zijn niet nodig")).added, []);
 });

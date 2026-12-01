@@ -33,7 +33,7 @@ test("een keuze is een bekende agent met een model, en anders zegt loep wat eraa
   assert.equal(problem({ model: "" }), "model ontbreekt");
   assert.match(problem({ agent: "codex" }) ?? "", /kies uit opencode, claude/);
   // Wat wordt geweigerd kan een sleutel zijn die op de verkeerde regel staat.
-  for (const wrong of [{ agent: "geheim-123" }, { model: "geheim-123" }, { command: "SLEUTEL=geheim-123 start" }, { command: "SLEUTEL=geheim-123" }]) assert.doesNotMatch(problem(wrong) ?? "geheim", /geheim/);
+  for (const wrong of [{ agent: "geheim-123" }, { model: "geheim-123" }, { command: "SLEUTEL=geheim-123 start" }, { command: "SLEUTEL=geheim-123" }, { agent: "claude", model: "sk-geheim-123456" }, { command: "sk-geheim-123456" }, { model: "provider/sk-geheim-123456" }]) assert.doesNotMatch(problem(wrong) ?? "geheim", /geheim/);
   for (const model of ["een-model", "/een-model", "provider/", "provider/een model"]) assert.match(problem({ model }) ?? "", /provider\/model/, model);
   assert.equal(problem({ model: "provider/groep/een-model" }), null);
   assert.equal(problem({ agent: "claude", model: "een-model" }), null);
@@ -56,8 +56,8 @@ test("een eigen startcommando heeft de agent zelf ook nodig (#787)", () => {
   assert.equal(programOf(OPENCODE), "opencode");
   assert.equal(programOf(script), "start-agent");
   assert.equal(notReadyNl(script, { PATH: pathWith("start-agent", "opencode") }), null);
-  assert.equal(notReadyNl(script, { PATH: pathWith("start-agent", "claude") }), "opencode is niet gevonden");
-  assert.equal(notReadyNl(script, { PATH: pathWith("claude") }), "start-agent en opencode zijn niet gevonden");
+  assert.equal(notReadyNl(script, { PATH: pathWith("start-agent", "claude") }), "opencode is niet gevonden; ook met een eigen command moet de agent zelf er zijn");
+  assert.equal(notReadyNl(script, { PATH: pathWith("opencode") }), "het programma bij command is niet gevonden");
 });
 
 test("de regie, elke agent en de proef krijgen het model van de run mee (#787)", () => {

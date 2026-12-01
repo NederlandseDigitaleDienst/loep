@@ -1,0 +1,66 @@
+import { execFileSync } from "node:child_process";
+
+/*
+ * Processes that start other processes. A person can start an agent with a script (`command`), and a script
+ * that does not `exec` stays in between: a signal to the process loep started then never reaches the agent.
+ */
+
+/**
+ * Signal the whole group a process leads, or only that process when it leads none, as a regie of an older
+ * loep does. False when there is nothing left to signal, which is no reason to fail a stop.
+ */
+export function signalGroup(pid: number, signal: NodeJS.Signals): boolean {
+  for (const target of [-pid, pid]) {
+    try {
+      process.kill(target, signal);
+      return true;
+    } catch {
+      // No such group or process, or it belongs to somebody else.
+    }
+  }
+  return false;
+}
+
+/** Whether anything still runs in the group with this number, also after the process that led it is gone. */
+export function groupRuns(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Signal a process and everything under it, for agents that stay in the group of the waves. They have to:
+ * whoever runs `audit waves` stops it by its group, and an agent in a group of its own would be left behind.
+ */
+export function signalTree(pid: number, signal: NodeJS.Signals): void {
+  const children = new Map<number, number[]>();
+  try {
+    for (const line of execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n")) {
+      const [child, parent] = line.trim().split(/\s+/).map(Number);
+      if (child !== undefined && parent !== undefined && child > 0) children.set(parent, [...(children.get(parent) ?? []), child]);
+    }
+  } catch {
+    // Without a list only the process itself can be reached.
+  }
+  const all = [pid];
+  for (const one of all) all.push(...(children.get(one) ?? []));
+  for (const one of all) {
+    try {
+      process.kill(one, signal);
+    } catch {
+      // Gone already.
+    }
+  }
+}
+
+/**
+ * Let signals in that arrived while loep was busy without a pause. Node only calls their listeners when the
+ * event loop turns, and after work like `verify` there are only promises, which run before that. Two turns,
+ * because the first can begin after the point in the loop where signals are read.
+ */
+export async function letSignalsIn(): Promise<void> {
+  for (let turn = 0; turn < 2; turn += 1) await new Promise((done) => setImmediate(done));
+}

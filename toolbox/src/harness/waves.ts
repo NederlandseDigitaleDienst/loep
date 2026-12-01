@@ -1,10 +1,12 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, isAbsolute } from "node:path";
-import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, toChoice, type Choice, type RawChoice } from "./backend.ts";
+import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, toChoice, type Choice, type RawChoice } from "./backend.ts";
 import { probeProblemNl } from "./probe.ts";
+import { signalTree } from "./process.ts";
+import { redact } from "./redact.ts";
 import { homeDir, stateDir, statePath, toolboxCli, workflowFile } from "./paths.ts";
-import { readStateStrict } from "./state.ts";
+import { readStateOrThrow } from "./state.ts";
 
 /*
  * The waves of an audit, started by loep and not by the agent: the workflow in
@@ -63,9 +65,8 @@ const realPath = (path: string): string => {
  * that the harness does not know has nothing written down, so there both flags are needed.
  */
 export function choiceOfRun(run: string, given: Partial<RawChoice>): Choice {
-  const state = readStateStrict(statePath());
   // An unreadable state may well hold this run, so the flags cannot stand in for what it says.
-  if (state === null) throw new Error(`${statePath()} is niet te lezen, dus loep weet niet op welke agent en welk model deze run draait; herstel of verwijder het bestand`);
+  const state = readStateOrThrow(statePath());
   const wanted = realPath(run);
   let kept: Choice | null = null;
   for (const site of Object.values(state.sites)) {
@@ -73,7 +74,11 @@ export function choiceOfRun(run: string, given: Partial<RawChoice>): Choice {
       if (site.choice == null) throw new Error("het harnas startte deze run, maar loep weet niet waarop; begin een nieuwe run met --new");
       kept = site.choice;
     }
-    for (const [earlier, choice] of Object.entries(site.earlierChoices ?? {})) if (realPath(earlier) === wanted) kept ??= choice;
+    for (const [earlier, choice] of Object.entries(site.earlierChoices ?? {})) {
+      if (realPath(earlier) !== wanted) continue;
+      if (choice === null) throw new Error("het harnas startte deze run, maar loep weet niet waarop; begin een nieuwe run met --new");
+      kept ??= choice;
+    }
   }
   if (kept !== null) {
     if (given.passEnv !== undefined) throw new Error("deze run is van het harnas en neemt pass-env uit de backlog; laat --pass-env weg");
@@ -147,7 +152,7 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
     child.on("close", (code) => {
       live.delete(child);
       const answer = finalTextOf(choice.agent, out);
-      const last = err.trim().split("\n").at(-1) ?? "";
+      const last = redact(err.trim().split("\n").at(-1) ?? "", secretValues(choice));
       if (answer === null || code !== 0) {
         const why = last === "" ? "" : `: ${last}`;
         reject(new Error(`${program} gaf geen antwoord (code ${String(code)})${why}`));
@@ -227,11 +232,7 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
   const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
   const forward = (signal: NodeJS.Signals): void => {
     for (const child of live) {
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // The agent is already gone.
-      }
+      if (child.pid !== undefined) signalTree(child.pid, "SIGTERM");
     }
     process.off(signal, forward);
     process.kill(process.pid, signal);

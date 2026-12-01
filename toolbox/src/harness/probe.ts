@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { finalTextOf, notReadyNl, probeArgs, programOf, regieEnvOf, secretValues, type Choice } from "./backend.ts";
 import { stateDir } from "./paths.ts";
+import { groupRuns, signalGroup } from "./process.ts";
+import { redact } from "./redact.ts";
 
 /*
  * Whether the agent and the model of a choice answer, asked with one short question before a run starts.
@@ -21,24 +23,10 @@ const QUESTION_NL = "Antwoord alleen met het woord klaar.";
 /** An answer to this question is a line; an agent that writes more than this is not answering it. */
 const MAX_OUTPUT = 2 ** 22;
 
-/** How long the output may stay open once the agent is gone or was stopped. */
+/** How long the output may stay open once the script is gone or was stopped; a filter may still pass on the answer. */
 const CLOSE_MS = 2_000;
 
 const SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
-
-/**
- * A reason without the keys in it. Agents repeat the key they were refused with. The values loep knows go
- * first, but a start script can fetch a key that loep never sees, so what is shaped like one goes as well.
- */
-export function redact(text: string, secrets: string[]): string {
-  let clean = text;
-  for (const secret of [...secrets].sort((one, other) => other.length - one.length)) clean = clean.replaceAll(secret, "***");
-  return clean
-    .replace(/:\/\/[^/\s@]+@/g, "://***@")
-    .replace(/\b(Bearer|Basic)\s+\S+/gi, "$1 ***")
-    .replace(/\b(?:sk|pk|rk|key|gh[a-z]|github_pat|eyJ)[-_A-Za-z0-9.]{8,}/g, "***")
-    .replace(/\b(?=[A-Za-z0-9_]*[0-9])[A-Za-z0-9_]{24,}/g, "***");
-}
 
 /** The last thing an agent said about why it failed: its own error, or the last line it wrote. */
 function reasonOf(stdout: string, stderr: string): string {
@@ -78,26 +66,23 @@ export function probeProblemNl(choice: Choice, { timeoutMs = PROBE_MS, signal }:
     let stdout = "";
     let stderr = "";
     let ended: string | null = null;
+    // Only the group: once its leader is gone, that number alone could be another process.
     const killGroup = (): void => {
-      if (child.pid === undefined) return;
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {
-        // Everything in the group is gone already.
-      }
+      if (child.pid !== undefined && groupRuns(child.pid)) signalGroup(child.pid, "SIGKILL");
     };
     // A process that left the group outlives the kill and can hold the output open for good. Closing it here
     // is what makes the limit a limit.
     let closing: NodeJS.Timeout | undefined;
     const closeSoon = (): void => {
-      killGroup();
       closing ??= setTimeout(() => {
+        killGroup();
         child.stdout.destroy();
         child.stderr.destroy();
       }, CLOSE_MS);
     };
     const end = (whyNl: string): void => {
       ended ??= whyNl;
+      killGroup();
       closeSoon();
     };
     const stop = (): void => end("onderbroken");
@@ -110,6 +95,7 @@ export function probeProblemNl(choice: Choice, { timeoutMs = PROBE_MS, signal }:
     else signal.addEventListener("abort", stop, { once: true });
     const timer = setTimeout(() => end(`geen antwoord binnen ${Math.round(timeoutMs / 1000)} seconden`), timeoutMs);
     const finish = (problem: string | null): void => {
+      killGroup();
       clearTimeout(timer);
       clearTimeout(closing);
       for (const each of SIGNALS) process.off(each, stopAll);
@@ -128,7 +114,7 @@ export function probeProblemNl(choice: Choice, { timeoutMs = PROBE_MS, signal }:
       if (ended === null) stderr += text;
     });
     child.on("error", (error: NodeJS.ErrnoException) => finish(`${programOf(choice)} start niet (${error.code ?? "onbekende fout"})`));
-    // At the exit and not at the close: a child that the script left behind holds the output open.
+    // At the exit and not at the close: a child that the script left behind can hold the output open.
     child.on("exit", closeSoon);
     child.on("close", (code) => {
       if (ended !== null) return finish(ended);

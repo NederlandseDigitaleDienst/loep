@@ -6,7 +6,7 @@ import { backlogPath, homeDir, pluginFile, statePath, toolboxCli, workflowFile }
 import { readBacklog, siteChoice, type Site } from "./backlog.ts";
 import { probeProblemNl } from "./probe.ts";
 import { readSettings, settingsPath } from "./settings.ts";
-import { isGone, readStateStrict, regieRuns, standNl, type SiteState } from "./state.ts";
+import { brokenStateNl, isGone, readStateStrict, regieRuns, standNl, type SiteState } from "./state.ts";
 import { momentNl } from "./time.ts";
 import { checkoutVersion, sameVersion, versionNl } from "./version.ts";
 
@@ -133,7 +133,7 @@ export async function doctor(options: DoctorOptions = {}): Promise<Check[]> {
   checks.push({
     labelNl: "stand",
     ok: state !== null,
-    detailNl: state === null ? `${statePath()} is niet te lezen; herstel of verwijder het bestand` : `${siteCount} ${siteCount === 1 ? "site" : "sites"} in ${statePath()}`,
+    detailNl: state === null ? brokenStateNl(statePath()) : `${siteCount} ${siteCount === 1 ? "site" : "sites"} in ${statePath()}`,
   });
   return checks;
 }

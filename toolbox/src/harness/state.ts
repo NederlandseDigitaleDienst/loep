@@ -1,3 +1,4 @@
+import { groupRuns } from "./process.ts";
 import type { Choice } from "./backend.ts";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -51,8 +52,8 @@ export interface SiteState {
   version: Version | null;
   /** What the run started with; a resume on anything else is refused. Null before the first start. */
   choice: Choice | null;
-  /** What the earlier runs of this site started with, by run folder: after `--new` those can still be worked on. */
-  earlierChoices: Record<string, Choice>;
+  /** What the earlier runs of this site started with, by run folder: after `--new` those can still be worked on. Null when nobody knows. */
+  earlierChoices: Record<string, Choice | null>;
   /** The process of loep that runs this site, so a lock left by a killed process is recognised as stale. */
   pid: number | null;
   /**
@@ -101,12 +102,17 @@ export function readState(path: string): State {
 export function readStateStrict(path: string): State | null {
   if (!existsSync(path)) return { sites: {} };
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<State>;
-    return { sites: parsed.sites && typeof parsed.sites === "object" ? parsed.sites : {} };
+    // Valid JSON that is no state is as unreadable as broken JSON: taken for empty, it would be overwritten.
+    const { sites } = JSON.parse(readFileSync(path, "utf8")) as Partial<State>;
+    return sites !== null && typeof sites === "object" && !Array.isArray(sites) ? { sites } : null;
   } catch {
     return null;
   }
 }
+
+/** The one thing to say about a state that does not read: what is in it is nowhere else. */
+export const brokenStateNl = (path: string): string =>
+  `de stand in ${path} is niet te lezen; herstel het bestand. Verwijder het niet: daarin staat waarop elke run draait en welke regie nog loopt`;
 
 /**
  * The state, for whoever is about to start or write something. A file that does not parse is an error: what
@@ -115,7 +121,7 @@ export function readStateStrict(path: string): State | null {
  */
 export function readStateOrThrow(path: string): State {
   const state = readStateStrict(path);
-  if (state === null) throw new Error(`de stand in ${path} is niet te lezen; herstel het bestand. Verwijder het niet: daarin staat waarop elke run draait en welke regie nog loopt`);
+  if (state === null) throw new Error(brokenStateNl(path));
   return state;
 }
 
@@ -195,9 +201,18 @@ export function releaseStateLock(lock: string, token: string): void {
 
 /** Change what loep knows about one site and write it back. */
 export function updateSite(path: string, slug: string, patch: Partial<SiteState>): SiteState {
+  return changeSite(path, slug, () => patch);
+}
+
+/**
+ * Change one site by what it is now, in one step: `decide` sees the state nobody else can write, and an
+ * error from it leaves everything as it was.
+ */
+export function changeSite(path: string, slug: string, decide: (now: SiteState) => Partial<SiteState>): SiteState {
   return withStateLock(path, () => {
     const state = readStateOrThrow(path);
-    const next: SiteState = { ...siteState(state, slug), ...patch, slug, updatedAt: new Date().toISOString() };
+    const now = siteState(state, slug);
+    const next: SiteState = { ...now, ...decide(now), slug, updatedAt: new Date().toISOString() };
     state.sites[slug] = next;
     writeState(path, state);
     return next;
@@ -260,7 +275,10 @@ export function isGone(site: SiteState): boolean {
  * same evidence.
  */
 export function regieRuns(site: SiteState): boolean {
-  return site.regiePid !== null && site.regieSince !== null && stillRuns(site.regiePid, site.regieSince);
+  if (site.regiePid === null || site.regieSince === null) return false;
+  // Without its leader the group can still hold the agent that a start script left behind. While it does,
+  // no other process gets its number.
+  return alive(site.regiePid) ? stillRuns(site.regiePid, site.regieSince) : groupRuns(site.regiePid);
 }
 
 /** The stand of a site in one phrase, for `list` and `status`. */

@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { signalGroup } from "./process.ts";
 import { programOf, backendOfLine, keepInTranscript, stepOf, transcriptText, type Choice } from "./backend.ts";
 import { cliArgs, toolboxCli } from "./paths.ts";
 import type { Question } from "./state.ts";
@@ -44,7 +45,9 @@ export interface StartOptions {
 export function startRegie(options: StartOptions): Promise<RegieResult> {
   return new Promise((resolve, reject) => {
     const command = programOf(options.choice);
-    const child = spawn(command, options.args, { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, options.args, { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    // A group of its own, so a stop also reaches an agent behind a start script, and the state can tell that
+    // one still runs. It gets no Ctrl-C from the terminal, so `forward` passes every signal on.
     let step: string | null = null;
     let pending = "";
     let interrupted = false;
@@ -54,13 +57,7 @@ export function startRegie(options: StartOptions): Promise<RegieResult> {
     const forward = (): void => {
       interrupted = true;
       // Without a pid there is nothing to stop, and pid 0 would hit the whole process group.
-      if (child.pid !== undefined) {
-        try {
-          process.kill(child.pid, "SIGTERM");
-        } catch {
-          // The regie is already gone.
-        }
-      }
+      if (child.pid !== undefined) signalGroup(child.pid, "SIGTERM");
     };
     const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
     for (const signal of signals) process.on(signal, forward);

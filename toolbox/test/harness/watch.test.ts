@@ -178,7 +178,7 @@ test("watch meldt een stand die onder de run wegvalt en stopt met 1 (#768)", asy
     await until(watcher, "voorbeeld.nl loopt, stap gate");
     rmSync(state);
     assert.equal(await watcher.ended, 1);
-    assert.match(watcher.output(), /de stand in .*state\.json is weg of niet te lezen terwijl de watch keek; herstel of verwijder het bestand/);
+    assert.match(watcher.output(), /de stand in .*state\.json is weg of niet te lezen terwijl de watch keek; herstel het bestand en verwijder het niet/);
     assert.doesNotMatch(watcher.output(), /is nog niet begonnen/, "een verdwenen stand is geen run die nooit begon");
   } finally {
     watcher.kill();
@@ -206,7 +206,7 @@ test("watch zegt het als de stand al niet leest voordat hij begint (#768)", () =
   writeFileSync(state, "{kapot");
   const result = spawnSync("node", [cli, "watch", "voorbeeld.nl"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(result.status, 1, String(result.stderr));
-  assert.match(String(result.stdout), /de stand in .*state\.json is niet te lezen; herstel of verwijder het bestand/);
+  assert.match(String(result.stdout), /de stand in .*state\.json is niet te lezen; herstel het bestand\. Verwijder het niet/);
   assert.doesNotMatch(String(result.stdout), /terwijl de watch keek/, "de watch keek nog niet toen hij de stand voor het eerst las");
   assert.doesNotMatch(String(result.stdout), /is nog niet begonnen/);
 });

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { repoRoot, stateDir } from "./paths.ts";
+import { looksLikeKey } from "./redact.ts";
 
 /*
  * The agent that runs the regie, and that every agent of the waves runs on: opencode or claude. Everything
@@ -52,6 +53,7 @@ export function choiceProblemNl({ agent, model, command, passEnv }: RawChoice): 
   if (agent === "") return "agent ontbreekt";
   if (!(BACKENDS as readonly string[]).includes(agent)) return `agent kent loep niet; kies uit ${BACKENDS.join(", ")}`;
   if (model === "") return "model ontbreekt";
+  if (looksLikeKey(model) || (command !== null && looksLikeKey(command))) return "op de plek van model of command staat iets wat op een sleutel lijkt; zet daar nooit een sleutel neer";
   if (agent === "opencode" && !/^[^/\s]+\/\S+$/.test(model)) return "model is bij opencode provider/model, zoals `opencode models` ze noemt";
   // A relative path would mean another file in every folder loep works in.
   if (command !== null && !/^([A-Za-z0-9._+-]+|\/[^\s=]+)$/.test(command)) return "command is de naam van één programma of het volledige pad ernaartoe, zonder opties en spaties";
@@ -83,11 +85,19 @@ export function unsetVariableNl(passEnv: string[], env: NodeJS.ProcessEnv = proc
   return unset === -1 ? null : `de variabele op plaats ${unset + 1} van pass-env staat niet in je omgeving`;
 }
 
+/**
+ * What a person gave besides the agent and the model and loep cannot find, or null. Either can be a key on
+ * the wrong line, so neither is repeated, and nothing is written down before this says null.
+ */
+export function unusableNl({ command, passEnv }: Pick<RawChoice, "command" | "passEnv">, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (command !== null && which(command, env) === null) return "het programma bij command is niet gevonden";
+  return unsetVariableNl(passEnv, env);
+}
+
 /** What a choice needs and this machine does not have, in one line, or null. A command still needs the agent behind it. */
 export function notReadyNl({ agent, command, passEnv }: Choice, env: NodeJS.ProcessEnv = process.env): string | null {
-  const missing = [...(command === null ? [] : [command]), agent].filter((name) => which(name, env) === null);
-  if (missing.length > 0) return `${missing.join(" en ")} ${missing.length === 1 ? "is" : "zijn"} niet gevonden`;
-  return unsetVariableNl(passEnv, env);
+  if (which(agent, env) === null) return `${agent} is niet gevonden${command === null ? "" : "; ook met een eigen command moet de agent zelf er zijn"}`;
+  return unusableNl({ command, passEnv }, env);
 }
 
 /** The variables of a process whose value is a secret: what the person named, and what looks like one. */

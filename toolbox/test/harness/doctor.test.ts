@@ -102,7 +102,7 @@ test("doctor --run zegt het als de stand niet te lezen is, in plaats van dat de 
   writeFileSync(state, "{kapot");
   const result = call("doctor", "--run", "voorbeeld.nl");
   assert.equal(result.status, 1, String(result.stdout) + String(result.stderr));
-  assert.match(String(result.stdout), /de stand in .*state\.json is niet te lezen; herstel of verwijder het bestand/);
+  assert.match(String(result.stdout), /de stand in .*state\.json is niet te lezen; herstel het bestand\. Verwijder het niet/);
   assert.doesNotMatch(String(result.stdout), /nog niet begonnen/);
 });
 
@@ -112,7 +112,7 @@ test("doctor zonder site ziet een stand die niet leest, want watch en doctor --r
   writeFileSync(state, "{kapot");
   const result = spawnSync("node", [cli, "doctor"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(result.status, 1, String(result.stdout) + String(result.stderr));
-  assert.match(String(result.stdout), /LET OP stand .*state\.json is niet te lezen; herstel of verwijder het bestand/);
+  assert.match(String(result.stdout), /LET OP stand .*state\.json is niet te lezen; herstel het bestand\. Verwijder het niet/);
 });
 
 test("doctor --run noemt loep run als de stand wel een versie maar geen run kent (#768)", () => {

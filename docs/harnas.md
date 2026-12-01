@@ -36,7 +36,7 @@ Zonder terminal geef je de keuze mee: `loep setup --agent opencode --model <prov
 |---|---|
 | `agent` | `opencode` of `claude` |
 | `model` | Bij OpenCode `provider/model`, zoals `opencode models` het noemt. Bij Claude Code de naam van het model, zoals `opus` |
-| `command` | Alleen nodig als je de agent met een eigen script start, bijvoorbeeld voor een sleutel of een tunnel. Het is de naam van een programma op je pad, of het volledige pad ernaartoe, zonder opties. Het script geeft alle opties door aan de agent en geeft diens uitvoer ongewijzigd terug. De agent zelf moet ook geïnstalleerd zijn |
+| `command` | Alleen nodig als je de agent met een eigen script start, bijvoorbeeld voor een sleutel of een tunnel. Het is de naam van een programma op je pad, of het volledige pad ernaartoe, zonder opties. Het script geeft alle opties door aan de agent en geeft diens uitvoer ongewijzigd terug. De agent zelf moet ook geïnstalleerd zijn. Start de agent het liefst met `exec`, zoals `exec opencode "$@"`. Zonder `exec` stopt loep de agent ook, via de procesgroep van het script, maar niet als het script de agent in een andere groep zet. Bij de korte vraag heeft het script geen terminal, dus het kan dan niet om een wachtwoord vragen. Wat het script in die groep op de achtergrond laat draaien, zoals een tunnel, stopt na de vraag. Start een tunnel daarom apart |
 | `pass-env` | Alleen nodig als de sleutel in een omgevingsvariabele staat die loep niet vanzelf doorgeeft. Het is een lijst met namen in hoofdletters, zoals `[MISTRAL_API_KEY]`. Elke variabele moet bestaan als je haar instelt en als de run start. Zet de sleutel zelf nooit in dit bestand |
 
 ### Claude Code gebruiken
@@ -67,8 +67,9 @@ loep kiest nooit zelf een model en wisselt nooit van agent:
 - Ontbreken er regels, of kloppen ze niet, dan start die site niet. loep zegt welke regels erbij moeten. De andere sites gaan door.
 - Voor elke start en elke hervatting krijgt het model een korte vraag, ook als er een nieuwe run begint omdat de map van de oude weg is. Dat gebeurt pas als niets anders de start tegenhoudt, en voordat loep iets in de run of de stand verandert. Sites met dezelfde keuze delen een goed antwoord binnen één `loep run`. Komt er binnen twee minuten geen antwoord, dan start de site niet en zegt loep wat er misging. `loep doctor --probe` stelt dezelfde vraag zonder een run te starten.
 - De eerste start legt agent, model en `command` vast voor de run. `loep status <site>` en het log noemen ze. Staat er daarna iets anders in de backlog, dan weigert loep om verder te gaan. Zet de oude regels terug, of begin met `--new` een run met de nieuwe keuze. `pass-env` mag wel veranderen. Na `--new` onthoudt loep ook waarop de oude run draaide.
-- Is `state.json` niet te lezen, dan start loep niets. Herstel het bestand en verwijder het niet, want daarin staat waarop elke run draait en welke regie nog loopt.
-- Meldingen over de keuze en over de korte vraag laten sleutels weg die loep kent of aan hun vorm herkent. Zet een sleutel toch nooit in `instellingen.yaml` of `backlog.yaml`.
+- Verandert er iets aan de site terwijl loep op het antwoord wacht, dan kijkt loep dat na voor de start. Na een pauze start de site niet, en een stap van een mens gaat mee naar de regie. `loep stop` werkt dan ook al, en `loep pause` zegt dat je de start eerst moet stoppen. Een stop geldt voor alle sites van die `loep run`.
+- Is `state.json` niet te lezen, dan start loep niets. Herstel het bestand en verwijder het niet, want daarin staat waarop elke run draait en welke regie nog loopt. Gaat het bestand stuk terwijl een regie loopt, dan loopt die door en toont loep aan het eind haar vraag of resultaat. Na het herstel neemt loep die uitkomst over, voordat er iets nieuws start.
+- Een model of `command` dat op een sleutel lijkt weigert loep, en een programma dat niet te vinden is noemt het niet bij naam. Uit foutmeldingen van de agent haalt loep sleutels die het kent of aan hun vorm herkent. Een andere sleutel kan nog zichtbaar zijn. Zet een sleutel toch nooit in `instellingen.yaml` of `backlog.yaml`.
 
 Staat je backlog er al langer, zet dan bij elke site `agent` en `model`, en als je ze gebruikt ook `command` en `pass-env`. Doe dat ook in de backlog van de meting, `~/onderzoeken/meting/backlog.yaml`. De variabele `LOEP_REGIE` werkt niet meer.
 
@@ -207,7 +208,7 @@ loep dev meting               # beide erdoor, met agents; de rapporten komen in 
 loep dev meting --only lindewaard
 ```
 
-Nieuwe testwebsites krijgen de keuze uit `loep setup`, of wat je meegeeft met `--agent`, `--model`, `--command` en `--pass-env`. Testwebsites die al in de backlog van de meting staan, houden hun eigen regels. Kijk die dus na voor je begint. De meting voor een release van loep draait op OpenCode met VLAM (`agent: opencode`, `model: vlam/vlam-code-vast`).
+Nieuwe testwebsites krijgen de keuze uit `loep setup`, of wat je meegeeft met `--agent`, `--model`, `--command` en `--pass-env`. Testwebsites die al in de backlog van de meting staan, houden hun eigen regels, en dan zijn je instellingen niet nodig. Kan een testwebsite niet starten, dan slaat loep de toets aan de sleutel over en eindigt het met een fout. Een site die klaar is of op een mens wacht, toetst loep bij elke aanroep opnieuw. Kijk die dus na voor je begint. De meting voor een release van loep draait op OpenCode met VLAM (`agent: opencode`, `model: vlam/vlam-code-vast`).
 
 Na een verzegelde run zet loep het rapport zelf buiten de run, met de opdracht `audit handout` van de toolbox: `~/onderzoeken/meting/rapporten/rapport-lindewaard-2026-11-23-concept.pdf` en de korte versie en de html ernaast. De naam zegt de site zoals loep die kent, niet de host van de url, want `rapport-127.0.0.1-4710` leest niet.
 
