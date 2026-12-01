@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { readJudgedOn } from "../../src/lib/judged-on.ts";
 import type { Choice } from "../../src/harness/backend.ts";
 import { signalGroup } from "../../src/harness/process.ts";
 import { updateSite } from "../../src/harness/state.ts";
@@ -205,4 +206,25 @@ await runWaves({ run: ${JSON.stringify(join(dir, "run"))}, choice: ${JSON.string
   } finally {
     signalGroup(child.pid!, "SIGKILL");
   }
+});
+
+test("de golven leggen vast waarmee een rondgang en een oordeel zijn gemaakt, en niet waarmee de stand is opgevraagd (#794)", { timeout: 60_000 }, async () => {
+  // De stand geeft eerst een rondgang, dan een oordeel, en dan is de run klaar.
+  const dir = fakeClaude(`case "$2" in
+  *"audit pending"*) n=$(cat stand 2>/dev/null || echo 0); echo $((n + 1)) > stand
+    case $n in
+      0) phase=walks; walks='{\\"id\\":\\"start\\",\\"attempts\\":0}'; judges= ;;
+      1) phase=judges; walks=; judges='{\\"id\\":\\"1.1.1\\",\\"attempts\\":0}' ;;
+      *) phase=done; walks=; judges= ;;
+    esac
+    printf '{"type":"result","result":"{\\\\"phase\\\\":\\\\"%s\\\\",\\\\"walks\\\\":[%s],\\\\"judges\\\\":[%s],\\\\"verifiers\\\\":[],\\\\"finishers\\\\":[]}"}\\n' "$phase" "$walks" "$judges" ;;
+  *) printf '%s\\n' '{"type":"result","result":"klaar"}' ;;
+esac`);
+  await withHome(async (home) => {
+    const run = join(home, "voorbeeld.nl", "2026-12-01");
+    mkdirSync(run, { recursive: true });
+    const result = await withPath(dir, async () => runWaves({ run, choice: CLAUDE, models: { stand: "haiku", walks: "sonnet" }, probe: async () => null, log: () => {} }));
+    assert.equal(result["last"], "done", JSON.stringify(result));
+    assert.deepEqual(readJudgedOn(run), [{ agent: "claude", model: "sonnet" }, { agent: "claude", model: "proefmodel" }]);
+  });
 });

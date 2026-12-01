@@ -1,3 +1,4 @@
+import { AGENTS_LOG } from "../lib/judged-on.ts";
 import { execFileSync } from "node:child_process";
 import { constants, cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { platform } from "node:os";
@@ -31,7 +32,7 @@ export const VARIANT_FILE = "variant.json";
  * What the agent phases wrote, and what was made from their verdicts afterwards. A copy leaves these out, and
  * the 429 mark too: it names the moment and the pace of the run it was noted in, and a copy is a run of its own.
  */
-const AGENT_OUTPUTS = ["tasks", "rondgang", "verdicts", "evaluation.json", "report", "signed", "verklaring", "verklaring-invoer.json", "evidence-index.json", "antwoorden", "compare", VARIANT_FILE, SLOWED_FILE];
+const AGENT_OUTPUTS = [AGENTS_LOG, "tasks", "rondgang", "verdicts", "evaluation.json", "report", "signed", "verklaring", "verklaring-invoer.json", "evidence-index.json", "antwoorden", "compare", VARIANT_FILE, SLOWED_FILE];
 /** Points at the session process of the run it was made in: a copy that kept it would send its commands to that run. */
 const DAEMON_POINTER = "session-daemon.json";
 const AGENT_ROLES: ReadonlySet<AgentRole> = new Set(["walk", "judge", "verifier", "finisher"]);

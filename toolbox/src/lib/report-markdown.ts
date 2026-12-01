@@ -1483,7 +1483,7 @@ export function deriveReport(input: Evaluation, decisions: DecisionLayer = { dec
     statusLine: statusLine(evaluation, stale),
     followsUpNl: evaluation.followsUp ? `Dit is een heronderzoek. Het vorige onderzoek is van ${dateNl(evaluation.followsUp.evaluatedAt)}, afgetekend op ${dateNl(evaluation.followsUp.signedAt)}, met kenmerk ${evaluation.followsUp.sha256.slice(0, 12)}.` : null,
     chain,
-    versionAccuracyNl: versionAccuracyNl(evaluation.versionAccuracy, dateNl),
+    versionAccuracyNl: versionAccuracyNl(evaluation.versionAccuracy, dateNl, evaluation.judgedOn),
     keyCheck: evaluation.keyCheck ? { titleNl: "Toets aan de sleutel van de testsite", linesNl: keyCheckLinesNl(evaluation.keyCheck, evaluation), referenceNl: evaluation.keyCheck.referenceNl } : null,
     // An evaluation from before the mark was kept was made the same way: by a language model.
     aiKeywords: ["AI-generated", ...(evaluation.aiGenerated ?? aiGeneratedMark(evaluation.judgment, evaluation.criteria)).models.map((model) => `AI-model: ${model}`)],

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { AGENTS_LOG } from "../src/lib/judged-on.ts";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { collect } from "../src/commands/collect.ts";
 import { contrast } from "../src/commands/contrast.ts";
@@ -173,6 +174,11 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
   assert.ok(evaluation.judgment.rounds.includes("afmaakronde voor wat het onderzoek zelf open liet"));
   assert.match(evaluation.limitationsNl.join("\n"), /Bij 2 criteria \(1\.3\.4, 1\.4\.4\) is het oordeel vastgesteld in een aanvullende meting, nadat het eerst open bleef door een beperking van het onderzoek\./);
   assert.equal(evaluation.judgment.model, "voorbeeld-model-1");
+  // What the operator names is no proof of what the verdicts were made with (#794).
+  assert.equal(evaluation.judgedOn, null);
+  writeFileSync(join(run, AGENTS_LOG), '{"agent":"opencode","model":"vlam/een-model"}\n');
+  const known = await evaluate({ run, name: "Berkenveen", organisation: "Gemeente Berkenveen", model: "voorbeeld-model-1" });
+  assert.deepEqual(known.judgedOn, [{ agent: "opencode", model: "vlam/een-model" }]);
   // Readable by a machine: a language model drafted the verdicts. The agents of this run gave no model.
   assert.deepEqual(evaluation.aiGenerated, { models: ["voorbeeld-model-1"], humanReview: { signature: "signed/signature.json", criteriaByPerson: [] } });
 

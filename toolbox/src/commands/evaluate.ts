@@ -11,6 +11,7 @@ import { matchFindings, sideOf } from "../lib/difference.ts";
 import { keyCheckDeviates, keyCheckFor, keyCheckLinesNl } from "../lib/keycheck.ts";
 import { documentScopeNl, evaluationDocuments, omittedByPageLimit, siteDocuments } from "../lib/documents.ts";
 import { excludedPathNl, loginServicesLinked, pagesInScopeNl, siteOrigins, thirdPartiesOutOfScopeNl } from "../lib/origins.ts";
+import { readJudgedOn } from "../lib/judged-on.ts";
 import { type Manifest, stepStart, sweepToolchain, writeManifest } from "../lib/manifest.ts";
 import { agentPhaseTimings } from "../lib/timing.ts";
 import { sessionWatchAnswers } from "../lib/timelimits.ts";
@@ -60,8 +61,8 @@ export function readVersionAccuracy(version: string, dir = VERSIONS_DIR): Versio
   const value = JSON.parse(readFileSync(path, "utf8")) as unknown;
   const problems = versionAccuracyProblems(value, version);
   if (problems.length > 0) throw new Error(`${path}: ${problems.join("; ")}`);
-  const { measuredAt, againstNl, resultNl } = value as VersionAccuracy;
-  return { version, measuredAt, againstNl, resultNl };
+  const { measuredAt, againstNl, resultNl, agent, model } = value as Required<VersionAccuracy>;
+  return { version, measuredAt, againstNl, resultNl, agent: agent.trim(), model: model.trim() };
 }
 
 /** Short uppercase prefix for finding identifiers, derived from the site name. */
@@ -354,6 +355,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     ...(instruments.length > 0 ? { instruments } : {}),
     aiGenerated: aiGeneratedMark({ model: options.model, models: agentModels }, criteria),
     versionAccuracy: readVersionAccuracy(manifest.toolbox.version),
+    judgedOn: readJudgedOn(options.run),
     judgment: { model: options.model, ...(agentModels.length > 0 ? { models: agentModels } : {}), ...(extensions.length > 0 ? { extensions } : {}), rounds: ["rondgang per paginatype", "beoordeling met instrumenten", "verificatie en eindoordeel", ...(criteria.some((criterion) => criterion.rounds.finish !== undefined) ? ["afmaakronde voor wat het onderzoek zelf open liet"] : []), ...(answered ? ["antwoorden van een persoon op open punten"] : [])], promptTemplates: templates },
     criteria,
     summary: summarise(criteria),

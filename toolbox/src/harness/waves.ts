@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, isAbsolute } from "node:path";
+import { recordJudgedOn } from "../lib/judged-on.ts";
 import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, toChoice, type Choice, type RawChoice } from "./backend.ts";
 import { probeProblemNl } from "./probe.ts";
 import { signalTree } from "./process.ts";
@@ -179,6 +180,8 @@ function agentFactory(choice: Choice, cwd: string, run: string, log: (line: stri
     const label = options.label ?? "agent";
     const asked = options.schema === undefined ? prompt : schemaPrompt(prompt, options.schema);
     const started = Date.now();
+    // Not for the agent that asks where the run stands: it judges nothing.
+    if (options.phase !== "Stand") recordJudgedOn(run, { agent: choice.agent, model: typeof options.model === "string" ? options.model : choice.model });
     log(`${label} begint`);
     let answer = await runAgent(choice, asked, options, cwd, run);
     if (options.schema !== undefined) {
