@@ -1,5 +1,5 @@
 import type { CDPSession, ElementHandle, Page } from "playwright";
-import { hasOwnWorld, ownWorld } from "./world.ts";
+import { hasOwnWorld, ownWorld, protocolOf } from "./world.ts";
 
 /**
  * Whether a library of the toolbox stands on the window as the toolbox leaves it: fixed and frozen (#143).
@@ -50,6 +50,68 @@ export function call<T>(page: Page, name: string, ...args: unknown[]): Promise<T
 export async function handleFor(page: Page, ref: number): Promise<ElementHandle<HTMLElement> | null> {
   const handle = await page.evaluateHandle((index) => (window as unknown as { __loep: { registry: Element[] } }).__loep.registry[index] ?? null, ref);
   return handle.asElement() as ElementHandle<HTMLElement> | null;
+}
+
+const THUMB_GROUP = "loep-thumb";
+
+/** Whether the browser or a style sheet paints the thumb. Run in loep's own world with the thumb as `this`, so it names nothing from outside itself. */
+const thumbIsDrawn = `function () {
+  if (!this.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
+  const style = getComputedStyle(this);
+  if (style.appearance !== "none" || style.backgroundImage !== "none" || style.boxShadow !== "none") return true;
+  const line = ["borderTop", "borderRight", "borderBottom", "borderLeft", "outline"].some((part) => parseFloat(style[part + "Width"]) > 0 && style[part + "Style"] !== "none" && !/^rgba\\(.*, 0\\)$/.test(style[part + "Color"]));
+  return line || !/^rgba\\(.*, 0\\)$/.test(style.backgroundColor);
+}`;
+
+type ProtocolNode = Awaited<ReturnType<typeof nodeOf>>;
+
+const nodeOf = async (cdp: CDPSession, objectId: string) => (await cdp.send("DOM.describeNode", { objectId, depth: -1, pierce: true })).node;
+
+/**
+ * Where the browser draws the thumb of an `<input type="range">`: its box, from the top left corner
+ * of the box of the input. The thumb is in the part of the input that only the browser sees, so a
+ * script cannot find it, and its place follows from neither the value nor the style alone. Null
+ * when it cannot be read.
+ */
+export async function nativeThumb(page: Page, path: string[], box: { width: number; height: number }): Promise<{ x: number; y: number; width: number; height: number } | null> {
+  const protocol = await protocolOf(page);
+  if (!protocol) return null;
+  const { session: cdp, contextId } = protocol;
+  const { result } = await cdp.send("Runtime.evaluate", { expression: `window.__loep.resolve(${JSON.stringify(path)})`, contextId });
+  if (!result.objectId) return null;
+  try {
+    const find = (node: ProtocolNode): ProtocolNode | null => {
+      const attributes = node.attributes ?? [];
+      if (attributes.some((name, index) => index % 2 === 0 && name === "id" && attributes[index + 1] === "thumb")) return node;
+      for (const child of node.children ?? []) {
+        const found = find(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    const root = (await nodeOf(cdp, result.objectId)).shadowRoots?.find((entry) => entry.shadowRootType === "user-agent");
+    const thumb = root && find(root);
+    if (!thumb) return null;
+    const bounds = (quad: number[]): { x: number; y: number; width: number; height: number } => {
+      const [xs, ys] = [0, 1].map((axis) => quad.filter((_value, index) => index % 2 === axis)) as [number[], number[]];
+      return { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+    };
+    // A thumb the page made transparent, often to draw its own behind it: the colours at its place are not its colours.
+    const { object } = await cdp.send("DOM.resolveNode", { backendNodeId: thumb.backendNodeId, objectGroup: THUMB_GROUP, executionContextId: contextId });
+    const drawn = await cdp.send("Runtime.callFunctionOn", { objectId: object.objectId!, functionDeclaration: thumbIsDrawn, returnByValue: true });
+    if (drawn.result.value !== true) return null;
+    const inner = bounds((await cdp.send("DOM.getBoxModel", { backendNodeId: thumb.backendNodeId })).model.border);
+    const outer = bounds((await cdp.send("DOM.getBoxModel", { objectId: result.objectId })).model.border);
+    if (inner.width <= 0 || inner.height <= 0 || outer.width <= 0 || outer.height <= 0) return null;
+    // Both are in pixels of the window of the session, which for an embedded frame that is scaled are not the pixels of the frame.
+    const scale = { x: box.width / outer.width, y: box.height / outer.height };
+    return { x: (inner.x - outer.x) * scale.x, y: (inner.y - outer.y) * scale.y, width: inner.width * scale.x, height: inner.height * scale.y };
+  } catch {
+    return null;
+  } finally {
+    await cdp.send("Runtime.releaseObjectGroup", { objectGroup: THUMB_GROUP }).catch(() => undefined);
+    await cdp.send("Runtime.releaseObject", { objectId: result.objectId }).catch(() => undefined);
+  }
 }
 
 export interface AxInfo {

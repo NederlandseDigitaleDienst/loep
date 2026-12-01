@@ -131,6 +131,31 @@ function sessionOf(owner: Page | Frame, page: Page): Promise<CDPSession | null> 
   return session;
 }
 
+const pageContexts = new WeakMap<CDPSession, Promise<Map<number, string>>>();
+
+/**
+ * The page's own script contexts that a session reaches, each with the id of its frame, kept up
+ * to date. Runtime stays enabled on the session: once it is disabled, or the session that
+ * enabled it is detached, the next frame of another origin that is added to the tab does not
+ * answer any more (#804). Enabling it a second time does not name the contexts again, so they
+ * are kept.
+ */
+function contextsOf(session: CDPSession): Promise<Map<number, string>> {
+  let known = pageContexts.get(session);
+  if (!known) {
+    const contexts = new Map<number, string>();
+    session.on("Runtime.executionContextCreated", (event: { context: { id: number; auxData?: { isDefault?: boolean; frameId?: string } } }) => {
+      if (event.context.auxData?.isDefault && event.context.auxData.frameId) contexts.set(event.context.id, event.context.auxData.frameId);
+    });
+    session.on("Runtime.executionContextDestroyed", (event: { executionContextId: number }) => void contexts.delete(event.executionContextId));
+    session.on("Runtime.executionContextsCleared", () => contexts.clear());
+    known = session.send("Runtime.enable").then(() => contexts);
+    pageContexts.set(session, known);
+    known.catch(() => pageContexts.delete(session));
+  }
+  return known;
+}
+
 /** Where the world of a frame lives: the protocol session that reaches the frame and the id it has there. */
 async function locate(frame: Frame): Promise<Place> {
   const page = frame.page();
@@ -146,23 +171,18 @@ async function locate(frame: Frame): Promise<Place> {
   if (!session) throw new Error("het ingesloten venster is niet te bereiken");
   const mark = randomUUID();
   await frame.evaluate((value) => void ((window as unknown as { __loepFrame?: string }).__loepFrame = value), mark);
-  const contexts: { id: number; frameId: string }[] = [];
-  const created = (event: { context: { id: number; auxData?: { isDefault?: boolean; frameId?: string } } }): void => {
-    if (event.context.auxData?.isDefault && event.context.auxData.frameId) contexts.push({ id: event.context.id, frameId: event.context.auxData.frameId });
-  };
-  session.on("Runtime.executionContextCreated", created);
   try {
-    await session.send("Runtime.enable");
+    const contexts = await contextsOf(session);
+    // Events come in order: after this answer, a context that exists by now has been named.
+    await session.send("Runtime.evaluate", { expression: "0" });
     const found: string[] = [];
-    for (const context of contexts) {
-      const answer = await session.send("Runtime.evaluate", { expression: "window.__loepFrame", contextId: context.id, returnByValue: true }).catch(() => null);
-      if (answer?.result.value === mark) found.push(context.frameId);
+    for (const [id, frameId] of [...contexts]) {
+      const answer = await session.send("Runtime.evaluate", { expression: "window.__loepFrame", contextId: id, returnByValue: true }).catch(() => null);
+      if (answer?.result.value === mark) found.push(frameId);
     }
     if (found.length !== 1) throw new Error("het ingesloten venster is niet eenduidig te bereiken");
     return { session, frameId: found[0]!, context: null, token };
   } finally {
-    session.off("Runtime.executionContextCreated", created);
-    await session.send("Runtime.disable").catch(() => undefined);
     await frame.evaluate(() => void delete (window as unknown as { __loepFrame?: string }).__loepFrame).catch(() => undefined);
   }
 }
@@ -237,4 +257,19 @@ export function ownWorld(target: Page | Frame): World {
       }
     },
   };
+}
+
+/**
+ * The protocol session and the context of loep's own world, for what only the protocol knows.
+ * The session is the one the world of this frame already uses, so reading from it opens nothing,
+ * and whoever uses it must not detach it.
+ * Null in a browser without that protocol.
+ */
+export async function protocolOf(target: Page | Frame): Promise<{ session: CDPSession; contextId: number } | null> {
+  if (!hasOwnWorld(target)) return null;
+  const frame = "mainFrame" in target ? target.mainFrame() : target;
+  // Puts the library in the world when it is not there yet, or no longer.
+  await ownWorld(frame).evaluate(() => true);
+  const place = await placeOf(frame);
+  return { session: place.session, contextId: await contextOf(place) };
 }

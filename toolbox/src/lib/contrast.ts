@@ -107,11 +107,61 @@ export function colourShares(image: PNG, region: Region): BackgroundSample[] {
  * (negative) by a number of pixels. Used to read a control's border and what surrounds it.
  */
 export function ringColour(image: PNG, box: Region, offset: number): BackgroundSample | null {
+  return ringColours(image, box, offset)[0] ?? null;
+}
+
+/** Every colour on that outline, most common first, with the share of its pixels each covers. */
+export function ringColours(image: PNG, box: Region, offset: number): BackgroundSample[] {
   const left = box.x - offset;
   const top = box.y - offset;
   const right = box.x + box.width + offset - 1;
   const bottom = box.y + box.height + offset - 1;
-  if (right <= left || bottom <= top) return null;
+  if (right <= left || bottom <= top) return [];
+  const { sample, colours } = colourCounter(image);
+  for (let x = left; x <= right; x++) {
+    sample(x, top);
+    sample(x, bottom);
+  }
+  for (let y = top + 1; y < bottom; y++) {
+    sample(left, y);
+    sample(right, y);
+  }
+  return colours();
+}
+
+/**
+ * The colours on the middle third of each side of that outline, most common first. A round
+ * shape touches its box only there; along the rest of a side lies what is behind it. Each
+ * side counts as much as the others.
+ */
+export function sideColours(image: PNG, box: Region, offset: number): BackgroundSample[] {
+  const middle = (start: number, length: number): number[] => {
+    const count = Math.max(1, Math.round(length / 3));
+    const first = start + Math.floor((length - count) / 2);
+    return Array.from({ length: count }, (_value, index) => first + index);
+  };
+  const [xs, ys] = [middle(box.x, box.width), middle(box.y, box.height)];
+  const sides: [number, number][][] = [
+    xs.map((x) => [x, box.y - offset]),
+    xs.map((x) => [x, box.y + box.height + offset - 1]),
+    ys.map((y) => [box.x - offset, y]),
+    ys.map((y) => [box.x + box.width + offset - 1, y]),
+  ];
+  const shares = new Map<string, BackgroundSample>();
+  for (const side of sides) {
+    const { sample, colours } = colourCounter(image);
+    for (const [x, y] of side) sample(x, y);
+    for (const { colour, share } of colours()) {
+      const known = shares.get(colour.join());
+      if (known) known.share += share / sides.length;
+      else shares.set(colour.join(), { colour, share: share / sides.length });
+    }
+  }
+  return [...shares.values()].sort((a, b) => b.share - a.share);
+}
+
+/** Counts the colours of the pixels it is given; a pixel outside the picture does not count. */
+function colourCounter(image: PNG): { sample: (x: number, y: number) => void; colours: () => BackgroundSample[] } {
   const counts = new Map<number, number>();
   let total = 0;
   const sample = (x: number, y: number): void => {
@@ -121,17 +171,8 @@ export function ringColour(image: PNG, box: Region, offset: number): BackgroundS
     counts.set(key, (counts.get(key) ?? 0) + 1);
     total++;
   };
-  for (let x = left; x <= right; x++) {
-    sample(x, top);
-    sample(x, bottom);
-  }
-  for (let y = top + 1; y < bottom; y++) {
-    sample(left, y);
-    sample(right, y);
-  }
-  if (total === 0) return null;
-  const [key, count] = [...counts.entries()].sort(([, a], [, b]) => b - a)[0]!;
-  return { colour: [(key >> 16) & 255, (key >> 8) & 255, key & 255], share: count / total };
+  const colours = (): BackgroundSample[] => [...counts.entries()].sort(([, a], [, b]) => b - a).map(([key, count]) => ({ colour: [(key >> 16) & 255, (key >> 8) & 255, key & 255] as Rgb, share: count / total }));
+  return { sample, colours };
 }
 
 /** Round down to one decimal: a ratio is never reported as better than it is. */

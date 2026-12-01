@@ -1,10 +1,10 @@
 import type { Page } from "playwright";
 import { PNG } from "pngjs";
-import { call } from "../browser/call.ts";
+import { call, nativeThumb } from "../browser/call.ts";
 import { regionScreenshot, wholePageScreenshot, type ScreenshotClip } from "../browser/screenshot.ts";
 import type { ColorScheme } from "../browser/session.ts";
 import type { ForcedProbe } from "./forced.ts";
-import { backgroundBehind, backgroundRange, blend, colourShares, containsColour, contrastRatio, floorRatio, requiredRatio, ringColour, type Rgb } from "../lib/contrast.ts";
+import { backgroundBehind, backgroundRange, blend, colourShares, containsColour, contrastRatio, floorRatio, requiredRatio, ringColour, ringColours, sideColours, type Rgb } from "../lib/contrast.ts";
 
 export interface TextRun {
   text: string;
@@ -48,6 +48,8 @@ export interface Positioned {
   region: string | null;
   path: string[];
   box: { x: number; y: number; width: number; height: number };
+  /** Only for a slider: the box of its thumb, from the top left corner of `box`; null when it was not found. */
+  thumb?: { x: number; y: number; width: number; height: number } | null;
 }
 
 /** How clearly a control stands out from what surrounds it (WCAG 1.4.11). */
@@ -67,6 +69,12 @@ export interface ControlContrast {
    * "tekstlink": a link without a boundary of its own; it is recognised by its text, not by a border.
    */
   outcome: "duidelijk" | "kandidaat" | "tekstlink" | "cantTell";
+  /** Set for a slider: `outside`, `edge` and `fill` are those of its thumb. Absent for any other control and in older runs. */
+  part?: "schuifknop";
+  /** The box of that thumb, from the top left corner of `box`; null when it was not found. */
+  thumb?: Positioned["box"] | null;
+  /** Why a slider is "cantTell". */
+  reason?: string;
 }
 
 export interface GraphicContrast {
@@ -177,7 +185,62 @@ export interface PageContrast {
 /** WCAG 1.4.11 asks 3:1 for the parts of a control or graphic that are needed to recognise it. */
 export const NON_TEXT_RATIO = 3;
 
+/**
+ * Share of the line around a thumb that its colour has to reach 3:1 against to stand out. The
+ * track crosses that line on two sides, usually in two colours: a thumb that stands out from
+ * the page does not have to stand out from the filled track too, and one that only stands out
+ * from the track is lost against the page. In between, the pixels do not settle it.
+ */
+const THUMB_CLEAR_SHARE = 2 / 3;
+const THUMB_LOST_SHARE = 1 / 3;
+/** How far in from its sides the border of a thumb is looked for, and how far out what is drawn around it, such as a shadow. */
+const THUMB_BORDER = 3;
+const THUMB_AROUND = 2;
+
+/**
+ * The thumb of a slider against what is around it (#804). A line at a fixed distance inside the
+ * box of the whole slider runs over whatever happens to lie there, such as the one pixel border
+ * of the track. The thumb shows the value, so it is the thumb that has to be found.
+ */
+function measureThumb(control: Positioned, image: PNG): ControlContrast {
+  const { box: whole, thumb } = control;
+  // The pixels the thumb lies on, and the same box from the top left corner of the slider.
+  const left = Math.round(whole.x + (thumb?.x ?? 0));
+  const top = Math.round(whole.y + (thumb?.y ?? 0));
+  const box = thumb && { x: left, y: top, width: Math.round(whole.x + thumb.x + thumb.width) - left, height: Math.round(whole.y + thumb.y + thumb.height) - top };
+  const base = { tag: control.tag, text: control.text.slice(0, 60), region: control.region, where: control.path.join(" >>> "), box: whole, part: "schuifknop" as const, thumb: box ? { ...box, x: left - whole.x, y: top - whole.y } : null };
+  const undecided = (reason: string): ControlContrast => ({ ...base, outside: null, edge: null, fill: null, edgeRatio: null, fillRatio: null, outcome: "cantTell", reason });
+  if (!box) return undecided("de knop van de schuifregelaar is niet gevonden of niet getekend; de kleur van de baan zegt niet of de knop te zien is");
+  if (box.x < 0 || box.y < 0 || box.x + box.width > image.width || box.y + box.height > image.height) return undecided("de knop van de schuifregelaar valt buiten de schermafbeelding");
+  const around = ringColours(image, box, 3);
+  const outside = around[0];
+  if (!outside || outside.share < FLAT_BACKGROUND_SHARE) return undecided("rond de knop van de schuifregelaar is geen kleur die overheerst");
+  const standsOut = (colour: Rgb): number => around.reduce((sum, entry) => sum + (contrastRatio(colour, entry.colour) >= NON_TEXT_RATIO ? entry.share : 0), 0);
+  const ratioOf = (colour: Rgb): number => contrastRatio(colour, outside.colour);
+
+  // Half the width and half the height: inside a round thumb too, and past its border.
+  const inset = { x: Math.floor(box.width / 4), y: Math.floor(box.height / 4) };
+  const inner = colourShares(image, { x: box.x + inset.x, y: box.y + inset.y, width: box.width - 2 * inset.x, height: box.height - 2 * inset.y })[0];
+  const fill = inner && inner.share >= FLAT_BACKGROUND_SHARE ? inner.colour : null;
+  // The middle of each side, where a round thumb reaches its box. A colour on more than half of them is the thumb's: the track is on two sides at most.
+  const depth = Math.min(THUMB_BORDER, Math.floor(Math.min(box.width, box.height) / 4));
+  const sides = Array.from({ length: depth + THUMB_AROUND + 1 }, (_value, index) => ({ offset: THUMB_AROUND - index, colours: sideColours(image, box, THUMB_AROUND - index) }));
+  const edges = sides.flatMap(({ offset, colours }) => (offset <= 0 && colours[0] && colours[0].share > 0.5 ? [colours[0].colour] : []));
+  const edge = edges.sort((a, b) => standsOut(b) - standsOut(a) || ratioOf(b) - ratioOf(a))[0] ?? null;
+
+  const seen = { ...base, outside: hex(outside.colour), edge: edge && hex(edge), fill: fill && hex(fill), edgeRatio: edge && floorRatio(ratioOf(edge)), fillRatio: fill && floorRatio(ratioOf(fill)) };
+  const best = Math.max(0, ...[edge, fill].filter((colour) => colour !== null).map(standsOut));
+  if (best >= THUMB_CLEAR_SHARE) return { ...seen, outcome: "duidelijk" };
+  if (best > THUMB_LOST_SHARE) return undecided("de knop van de schuifregelaar haalt 3:1 tegen een deel van wat eromheen ligt, en tegen een ander deel niet");
+  if (!fill) return undecided("de knop van de schuifregelaar heeft geen kleur die overheerst");
+  // A thin border or a shadow can show the thumb without one colour of its own.
+  const outlined = sides.some(({ colours }) => colours.reduce((sum, entry) => sum + (ratioOf(entry.colour) >= NON_TEXT_RATIO ? entry.share : 0), 0) > 0.5);
+  if (outlined) return undecided("rond de knop van de schuifregelaar is een lijn of schaduw te zien die 3:1 haalt, maar niet als één kleur te meten is");
+  return { ...seen, outcome: "kandidaat" };
+}
+
 export function measureControl(control: Positioned, image: PNG): ControlContrast {
+  if (control.thumb !== undefined) return measureThumb(control, image);
   const base = { tag: control.tag, text: control.text.slice(0, 60), region: control.region, where: control.path.join(" >>> "), box: control.box };
   const outside = ringColour(image, control.box, 3);
   const edge = ringColour(image, control.box, 0);
@@ -256,6 +319,13 @@ export function measure(run: TextRun, image: PNG): ContrastMeasurement {
   return { ...base, foreground: hex(foreground), background: hex(background.colour), ratio, outcome: ratio >= base.required ? "passed" : "failed", reason: null };
 }
 
+/** Adds to each slider that the browser draws where its thumb is; any other control is left as it is. */
+async function withThumbs(page: Page, targets: (Positioned & { nativeThumb?: boolean })[]): Promise<Positioned[]> {
+  // Only Chromium can say it; in another browser the thumb is not found.
+  for (const target of targets) if (target.nativeThumb) target.thumb = await nativeThumb(page, target.path, target.box).catch(() => null);
+  return targets;
+}
+
 export type Graphic = Positioned & { inControl: string | null; controlHasText: boolean | null };
 
 /**
@@ -302,7 +372,7 @@ export async function pageContrast(page: Page): Promise<Pick<PageContrast, "meas
     const measured = measure(run, picture);
     return below(run.box) && measured.outcome !== "exempt" ? { ...measured, background: null, ratio: null, outcome: "cantTell", reason: `de tekst ${belowNl}` } : measured;
   };
-  const controls = await call<Positioned[]>(page, "boundaryTargets");
+  const controls = await withThumbs(page, await call<Positioned[]>(page, "boundaryTargets"));
   const graphics = await call<Graphic[]>(page, "graphicBoxes");
   const measurements = runs.map((run) => measureHere(run, image));
   const controlResults = controls.map((control) => (below(control.box) ? { ...measureControl(control, image), outside: null, edge: null, fill: null, edgeRatio: null, fillRatio: null, outcome: "cantTell" as const } : measureControl(control, image)));
@@ -378,6 +448,7 @@ export async function elementContrast(page: Page, target: string[], options: { t
     };
   }, [target, options.textOnly === true] as const);
   if (!found) return null;
+  const control = found.control ? (await withThumbs(page, [found.control as unknown as Positioned]))[0]! : null;
   const image = PNG.sync.read(await page.screenshot({ animations: "disabled" }));
   const [left, top] = found.scroll;
   if (left !== found.original[0] || top !== found.original[1]) await page.evaluate(([x, y]) => window.scrollTo({ left: x!, top: y!, behavior: "instant" }), found.original);
@@ -386,7 +457,7 @@ export async function elementContrast(page: Page, target: string[], options: { t
   const onPage = <T extends { box: Positioned["box"] }>(item: T): T => ({ ...item, box: { ...item.box, x: item.box.x + left, y: item.box.y + top } });
   return {
     text: (found.runs as unknown as TextRun[]).map((run) => onPage(measure(inWindow(run), image))),
-    control: found.control ? onPage(measureControl(inWindow(found.control as unknown as Positioned), image)) : null,
+    control: control ? onPage(measureControl(inWindow(control), image)) : null,
     graphic: found.graphic ? onPage(measureGraphic(inWindow(found.graphic as unknown as Graphic), image)) : null,
     shapes: (found.shapes as unknown as Shape[]).flatMap((shape) => measureShape(inWindow(shape), image).map(onPage)),
   };

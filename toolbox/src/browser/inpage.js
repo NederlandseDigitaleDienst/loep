@@ -2266,8 +2266,81 @@
       .filter((element) => shownAs(element) !== null && !member(element, "disabled"))
       .map((element) => {
         const drawn = drawnBy(element) ?? shownAs(element);
-        return drawn !== element ? { ...describe(element), box: box(drawn), drawnBy: path(drawn) } : describe(element);
+        const target = drawn !== element ? { ...describe(element), box: box(drawn), drawnBy: path(drawn) } : describe(element);
+        return { ...target, ...sliderParts(element, drawn) };
       });
+  }
+
+  /** The shortest side of something that can be the thumb of a slider, and how far its middle may be from where the value puts it. */
+  const THUMB_SIZE = 6;
+  const THUMB_OFFSET = 2;
+
+  /**
+   * What identifies a slider is its thumb, not the line of its track (#804). Nothing for any
+   * other control, and nothing for a slider that is the thumb itself. `nativeThumb`: the browser
+   * draws the thumb, and only the browser knows where. `thumb`: its box, from the top left
+   * corner of the box of the control, or null when it is not found.
+   */
+  function sliderParts(element, drawn) {
+    const native = element.matches("input[type=range]");
+    if (!native && element.getAttribute("role") !== "slider") return {};
+    if (native && drawn === element) {
+      // Clipped away without a label or host: the box is that of whatever the page draws around it.
+      return visuallyHidden(element) ? {} : { nativeThumb: true };
+    }
+    const rail = element.getBoundingClientRect();
+    const [length, thickness] = rail.width >= rail.height ? [rail.width, rail.height] : [rail.height, rail.width];
+    if (!native && drawn === element && length < 3 * thickness) return {};
+    return { thumb: drawnThumb(element, drawn, rail) };
+  }
+
+  /** Whether an element paints something of its own, so not only what is inside it. */
+  function paints(element) {
+    if (element.localName === "img" || element.localName === "svg") return true;
+    const style = getComputedStyle(element);
+    const border = ["Top", "Right", "Bottom", "Left"].some((side) => Number.parseFloat(style[`border${side}Width`]) > 0 && style[`border${side}Style`] !== "none");
+    return border || style.backgroundImage !== "none" || !/^(?:transparent|rgba\(.*, 0\))$/.test(style.backgroundColor);
+  }
+
+  /**
+   * The thumb of a slider the page draws itself: the one painted element in it whose middle stands
+   * where the value puts it. The middle of a thumb runs over the whole track, or from half a thumb
+   * after its start to half a thumb before its end. Null when no element stands there, or several.
+   */
+  function drawnThumb(element, drawn, rail) {
+    const native = element.localName === "input";
+    const number = (value, otherwise) => (value === null || value === undefined || value === "" || Number.isNaN(Number(value)) ? otherwise : Number(value));
+    const read = (own, aria) => (native ? element[own] : element.getAttribute(aria));
+    const min = number(read("min", "aria-valuemin"), 0);
+    const max = number(read("max", "aria-valuemax"), 100);
+    const now = number(read("value", "aria-valuenow"), null);
+    if (now === null || max <= min) return null;
+    const across = rail.width >= rail.height;
+    // A slider that stands upright has its lowest value at the bottom, and one in a text from right to left on the right.
+    const fromEnd = !across || getComputedStyle(element).direction === "rtl";
+    const share = Math.min(1, Math.max(0, (now - min) / (max - min)));
+    const at = fromEnd ? 1 - share : share;
+    const [start, length] = across ? [rail.left, rail.width] : [rail.top, rail.height];
+    const onValue = (rect) => {
+      const size = across ? rect.width : rect.height;
+      if (Math.min(rect.width, rect.height) < THUMB_SIZE || size > length / 3) return false;
+      const other = across ? rect.top + rect.height / 2 : rect.left + rect.width / 2;
+      if (across ? other < rail.top || other > rail.bottom : other < rail.left || other > rail.right) return false;
+      const middle = (across ? rect.left : rect.top) + size / 2;
+      const places = [start + length * at, start + size / 2 + (length - size) * at];
+      return middle >= Math.min(...places) - THUMB_OFFSET && middle <= Math.max(...places) + THUMB_OFFSET;
+    };
+    const found = composedWithin(drawn, "*")
+      .filter((inside) => inside !== element && !closestComposed(composedParent(inside), "svg") && paints(inside))
+      .map((inside) => inside.getBoundingClientRect())
+      .filter(onValue)
+      .sort((a, b) => b.width * b.height - a.width * a.height);
+    const [thumb] = found;
+    // A dot or a mark in the thumb is part of it; something else next to it is not.
+    const inThumb = (rect) => rect.left >= thumb.left - 1 && rect.top >= thumb.top - 1 && rect.right <= thumb.right + 1 && rect.bottom <= thumb.bottom + 1;
+    if (!thumb || !found.every(inThumb)) return null;
+    const around = drawn.getBoundingClientRect();
+    return { x: thumb.left - around.left, y: thumb.top - around.top, width: thumb.width, height: thumb.height };
   }
 
   const HINTED = "abbr,dfn,[title],[aria-describedby],[aria-details],[data-tooltip],[data-tip],[data-title]";

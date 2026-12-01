@@ -5,11 +5,12 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
 import { call } from "../src/browser/call.ts";
+import { frameAsPage } from "../src/browser/frame.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import type { Described } from "../src/instruments/activate.ts";
 import { probeTrigger } from "../src/instruments/dialog.ts";
 import { PNG } from "pngjs";
-import { elementContrast, pageContrast } from "../src/instruments/contrast.ts";
+import { elementContrast, pageContrast, type ControlContrast } from "../src/instruments/contrast.ts";
 import { boundaryOf, fateOf, forcedColoursProbe, type ForcedProbe } from "../src/instruments/forced.ts";
 import { uiContrast } from "../src/lib/extractors.ts";
 import type { RunData } from "../src/lib/rundata.ts";
@@ -189,6 +190,91 @@ test("the hover probe measures the boundary and the drawing of a control while i
   assert.ok(pointedAt.candidates.every((row) => row.ratio < 3));
   // A run from before this probe says that it was not looked at.
   assert.equal((uiContrast({ ...run, states: {} } as unknown as RunData, "1.4.11") as { pointedAt: { examined: boolean } }).pointedAt.examined, false);
+  await page.context().close();
+});
+
+test("of a slider the thumb is measured, not the line of its track: a good thumb is clear and a bad one a candidate, at rest and while pointed at (#804)", async () => {
+  const page = await open("/sliders.html");
+  const atRest = (await pageContrast(page)).controls;
+  const rest = (id: string) => atRest.find((control) => control.where === id)!;
+  const seen = (control: ControlContrast) => [control.outside, control.edge, control.fill, control.outcome];
+  const pointedAt = async (id: string): Promise<ControlContrast> => {
+    await page.mouse.move(0, 0);
+    await page.locator(id).hover();
+    return (await elementContrast(page, [id]))!.control!;
+  };
+
+  // A faint border on the track of a slider whose thumb reaches 3:1 easily.
+  assert.deepEqual(seen(rest("#good")), ["#ffffff", "#1f4e79", "#1f4e79", "duidelijk"]);
+  assert.deepEqual(seen(await pointedAt("#good")), ["#ffffff", "#35679a", "#35679a", "duidelijk"]);
+  // A dark track does not make up for a thumb that is hard to see.
+  assert.deepEqual(seen(rest("#bad")), ["#ffffff", "#cccccc", "#cccccc", "kandidaat"]);
+  assert.deepEqual(seen(await pointedAt("#bad")), ["#ffffff", "#cccccc", "#cccccc", "kandidaat"]);
+  // Good at rest and hard to see under the pointer.
+  assert.deepEqual([rest("#fades").outcome, (await pointedAt("#fades")).outcome], ["duidelijk", "kandidaat"]);
+  // The browser's own slider on black: pointing at its track darkens the track, not the thumb.
+  assert.deepEqual([rest("#plain").outside, rest("#plain").outcome], ["#000000", "duidelijk"]);
+  const plain = await pointedAt("#plain");
+  assert.deepEqual([plain.outside, plain.outcome, plain.fill], ["#000000", "duidelijk", rest("#plain").fill], JSON.stringify(plain));
+
+  // Wherever the thumb stands: at the end, from right to left, upright, and higher than the box of the slider.
+  assert.deepEqual([rest("#black").thumb!.x, rest("#black").fill, rest("#black").outcome], [0, "#000000", "duidelijk"]);
+  assert.deepEqual([rest("#upright").fill, rest("#upright").outcome], ["#cccccc", "kandidaat"]);
+  assert.ok(rest("#upright").thumb!.y > 60, "20 of 100 stands near the bottom");
+  assert.deepEqual([rest("#thin").thumb, rest("#thin").fill, rest("#thin").outcome], [{ x: 0, y: -10, width: 24, height: 24 }, "#cccccc", "kandidaat"]);
+  // A border of its own shows a thumb with the colour of the page.
+  assert.deepEqual(seen(rest("#bordered")), ["#ffffff", "#1f4e79", "#ffffff", "duidelijk"]);
+  // What the pixels do not settle is not measured, with the reason.
+  for (const [id, reason] of [["#shadowed", /lijn of schaduw/], ["#unseen", /niet getekend/], ["#inside", /een deel van wat eromheen ligt/], ["#own-none", /niet gevonden/]] as const) {
+    assert.deepEqual([...seen(rest(id)), rest(id).fillRatio], [null, null, null, "cantTell", null], id);
+    assert.match(rest(id).reason!, reason);
+  }
+
+  // A slider the page draws itself: the part that stands where the value puts it. A slider that is the thumb itself is measured as any control.
+  assert.deepEqual([rest("#own-good").thumb, ...seen(rest("#own-good"))], [{ x: 38, y: 2, width: 20, height: 20 }, "#ffffff", "#1f4e79", "#1f4e79", "duidelijk"]);
+  assert.deepEqual(seen(rest("#own-bad")), ["#ffffff", "#cccccc", "#cccccc", "kandidaat"]);
+  assert.deepEqual(seen(rest("#hidden-range")), ["#ffffff", "#cccccc", "#cccccc", "kandidaat"]);
+  assert.deepEqual([rest("#own-knob").part, rest("#own-knob").outcome], [undefined, "kandidaat"]);
+  await page.context().close();
+});
+
+test("the hover probe and the dossier of 1.4.11 name the thumb of a slider and why one is not measured (#804)", async () => {
+  const page = await open("/sliders.html");
+  const targets = await call<Described[]>(page, "hoverTargets");
+  const nonText: NonNullable<States["hoverNonText"]> = [];
+  const outDir = await mkdtemp(join(tmpdir(), "loep-slider-"));
+  for (const id of ["#plain", "#good", "#fades", "#unseen"]) await probeHoverTarget(page, targets.find((entry) => entry.path.join() === id)!, { label: "P1", outDir, screenshot: (trigger) => `${trigger}.png`, nonText });
+  assert.deepEqual(nonText.map((row) => [row.where, row.boundary!.outcome]), [["#plain", "duidelijk"], ["#good", "duidelijk"], ["#fades", "kandidaat"], ["#unseen", "cantTell"]]);
+  const controls = (await pageContrast(page)).controls;
+  const run = { pages: [{ label: "P1", item: { slug: "sliders" }, tabwalk: { stops: [] }, tabwalkDark: null }], contrast: [{ url: "x", slug: "sliders", scheme: "light", measurements: [], controls, graphics: [] }], states: { hoverNonText: nonText } } as unknown as RunData;
+  type Row = { where: string; part?: string; foreground?: string; reason?: string; thumb?: unknown };
+  const dossier = uiContrast(run, "1.4.11") as { controls: { candidates: Row[] }; pointedAt: { candidates: Row[]; cantTell: Row[] } };
+  assert.deepEqual(dossier.pointedAt.candidates.map((row) => [row.where, row.part, row.foreground]), [["#fades", "schuifknop", "#cccccc"]]);
+  assert.deepEqual(dossier.pointedAt.cantTell.map((row) => [row.where, row.part]), [["#unseen", "schuifknop"]]);
+  assert.match(dossier.pointedAt.cantTell[0]!.reason!, /niet getekend/);
+  const unseen = dossier.controls.candidates.find((row) => row.where === "#unseen")!;
+  assert.deepEqual([unseen.part, unseen.thumb], ["schuifknop", null]);
+  assert.match(unseen.reason!, /niet getekend/);
+  await page.context().close();
+});
+
+test("the thumb of a slider is found inside a frame too: of the same origin, of another one, and shown at another size (#804)", async () => {
+  // One tab for all: reading a frame must leave the next one, also of another origin, able to answer.
+  const page = await open("/radios.html");
+  for (const [src, style] of [[`${site.origin}/sliders.html`, ""], [`${site.otherOrigin}/sliders.html`, ""], [`${site.origin}/sliders.html?half`, "zoom:0.5"]] as const) {
+    await page.evaluate(([address, look]) => {
+      document.body.innerHTML = `<div style="height:60px"></div><iframe style="margin-left:90px;border:5px solid;width:600px;height:700px;${look}" src="${address}"></iframe>`;
+    }, [src, style] as const);
+    const frame = (await (await page.locator("iframe").elementHandle())!.contentFrame())!;
+    await frame.waitForURL(src);
+    await frame.waitForSelector("#drawn-label", { timeout: 5000 });
+    const view = await frameAsPage(page, frame);
+    const of = async (id: string): Promise<ControlContrast> => (await elementContrast(view, [id]))!.control!;
+    const thin = await of("#thin");
+    assert.deepEqual([thin.thumb, thin.outcome], [{ x: 0, y: -10, width: 24, height: 24 }, "kandidaat"], src);
+    const good = await of("#good");
+    assert.deepEqual([good.thumb, good.fill, good.outcome], [{ x: 55, y: 0, width: 16, height: 16 }, "#1f4e79", "duidelijk"], src);
+  }
   await page.context().close();
 });
 
