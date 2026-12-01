@@ -69,10 +69,35 @@ export const lockPaths = (): string[] => {
   return locks;
 };
 
+/** How often a run in flight looks at the free space: often enough to warn within the hour, rare enough to cost nothing (#783). */
+export const SPACE_CHECK_MS = 5 * 60 * 1000;
+
 /** What is wrong with the free space, or null when a run may begin. */
 export function spaceProblemNl(free: number | null): string | null {
   const floor = freeFloorGb();
   return free !== null && free < floor ? `er is ${free} GB vrij; onder ${floor} GB begint loep geen run. Maak ruimte, of zie loep doctor` : null;
+}
+
+/**
+ * How much room one run needs on top of the floor. The runs on this machine were around a gigabyte, the
+ * largest over two, so two is what the gate keeps free per site that starts (#783). A machine that writes
+ * more can say so with LOEP_GB_PER_RUN.
+ */
+export function gbPerRun(): number {
+  const given = Number(process.env["LOEP_GB_PER_RUN"] ?? 2);
+  return Number.isFinite(given) && given > 0 ? given : 2;
+}
+
+/**
+ * The free space, and what the sites that start in this call will add: the floor is only enough for the
+ * last of them. Null when there is room, or when the free space is unknown.
+ */
+export function spaceForRunNl(free: number | null, sites: number, floor: number = freeFloorGb(), perRun: number = gbPerRun()): string | null {
+  if (free === null || sites < 2) return null;
+  const needed = floor + (sites - 1) * perRun;
+  return free < needed
+    ? `er is ${free} GB vrij; ${sites} sites die nu starten hebben samen ${needed} GB nodig (${floor} GB vloer en ${perRun} GB per site). Start er minder met --sites, of maak ruimte`
+    : null;
 }
 
 /** The run folder of today, or the next one when today already has one: a second run is not the first. */
@@ -150,10 +175,39 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     question: null,
     version: known.version ?? version,
     humanNl: null,
+    // The run passed the floor to start, so a warning of an earlier run says nothing about this one.
+    lowSpaceGb: null,
     ...(fresh ? { continues: 0, handouts: [] } : {}),
   });
   // The log is appended to, never restarted: it is the history of the site, not of one start.
   const log = (message: string): void => appendFileSync(join(dir, "loep.log"), `${new Date().toISOString()} ${message}\n`, { mode: 0o600 });
+  // The floor stops a run that begins; a run in flight goes on, however little room is left, because stopping
+  // throws hours away and the floor says nothing about what this run still has to write. But nobody runs `df`
+  // at four in the morning, so loep says it: one line in the log, and `loep status` shows it (#783).
+  let warnedSpaceGb: number | null = null;
+  const checkSpace = (): void => {
+    const free = freeGb(homeDir());
+    const floor = freeFloorGb();
+    if (free !== null && free < floor) {
+      if (warnedSpaceGb === null || free < warnedSpaceGb) {
+        warnedSpaceGb = free;
+        log(`de schijf is onder de vloer: ${free} GB vrij (vloer ${floor} GB); de run gaat door, maar maak ruimte`);
+        updateSite(statePath(), site.slug, { lowSpaceGb: free });
+      }
+      return;
+    }
+    if (warnedSpaceGb !== null) {
+      warnedSpaceGb = null;
+      log(`de schijf is weer boven de vloer: ${free === null ? "onbekend" : `${free} GB`} vrij`);
+      updateSite(statePath(), site.slug, { lowSpaceGb: null });
+    }
+  };
+  const spaceTimer = setInterval(checkSpace, SPACE_CHECK_MS);
+  // A timer that is never cleared keeps the process alive, so every way out of this site stops it.
+  const finish = (state: SiteState): SiteState => {
+    clearInterval(spaceTimer);
+    return state;
+  };
   // Which agent runs this site: LOEP_REGIE, or the first that is installed. It is said in the log, so a
   // run of hours can be read back without guessing what answered.
   let backend: ReturnType<typeof chooseBackend>;
@@ -161,7 +215,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     backend = chooseBackend();
   } catch (error) {
     log(`geen agent: ${error instanceof Error ? error.message : String(error)}`);
-    return updateSite(statePath(), site.slug, { phase: "fout", pid: null, regiePid: null, regieSince: null, step: "start" });
+    return finish(updateSite(statePath(), site.slug, { phase: "fout", pid: null, regiePid: null, regieSince: null, step: "start" }));
   }
   log(`regie: ${backend.backend} (${backend.whyNl})`);
   // A run that is already there goes on from where it stands, also when nobody says what happened: a
@@ -197,14 +251,14 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       });
     } catch (error) {
       log(`de regie startte niet: ${error instanceof Error ? error.message : String(error)}`);
-      return updateSite(statePath(), site.slug, { phase: "fout", pid: null, regiePid: null, regieSince: null, step: "start" });
+      return finish(updateSite(statePath(), site.slug, { phase: "fout", pid: null, regiePid: null, regieSince: null, step: "start" }));
     }
     // The regie is gone when its stream closes; what it left behind decides the rest.
     updateSite(statePath(), site.slug, { regiePid: null, regieSince: null });
     if (result.interrupted) {
       // Somebody stopped loep: no next turn and no next site. The run stays for resume.
       log(`regie onderbroken (code ${String(result.code)}${result.signal ? `, signaal ${result.signal}` : ""}, laatste stap ${step ?? "geen"}); de run blijft staan`);
-      return updateSite(statePath(), site.slug, { phase: "gepauzeerd", pid: null, step, continues });
+      return finish(updateSite(statePath(), site.slug, { phase: "gepauzeerd", pid: null, step, continues }));
     }
 
     const question = readQuestion(dir);
@@ -227,7 +281,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     for (const file of handouts) log(`rapport: ${file}`);
     if (phase === "klaar" && handouts.length === 0) log("geen rapport om uit te geven: de run heeft geen evaluation.json, of handout faalde");
     log(`stand: ${phase}`);
-    return updateSite(statePath(), site.slug, { phase, pid: null, step, question, handouts, continues: phase === "klaar" || phase === "vraagt" ? 0 : continues });
+    return finish(updateSite(statePath(), site.slug, { phase, pid: null, step, question, handouts, continues: phase === "klaar" || phase === "vraagt" ? 0 : continues }));
   }
 }
 

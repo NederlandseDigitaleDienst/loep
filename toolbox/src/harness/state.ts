@@ -63,6 +63,11 @@ export interface SiteState {
   handouts: string[];
   /** What a person did through loep (answer, sign, decide, statement) since the regie stopped, for the next resume. */
   humanNl: string | null;
+  /**
+   * The free space a running loep last saw while the disk was below the floor, or null. The run goes on;
+   * this is the warning for the person that `loep status` shows (#783).
+   */
+  lowSpaceGb: number | null;
 }
 
 export interface State {
@@ -70,7 +75,7 @@ export interface State {
 }
 
 export function emptySite(slug: string): SiteState {
-  return { slug, phase: "nieuw", run: null, startedAt: null, updatedAt: new Date().toISOString(), step: null, question: null, version: null, pid: null, regiePid: null, regieSince: null, continues: 0, handouts: [], humanNl: null };
+  return { slug, phase: "nieuw", run: null, startedAt: null, updatedAt: new Date().toISOString(), step: null, question: null, version: null, pid: null, regiePid: null, regieSince: null, continues: 0, handouts: [], humanNl: null, lowSpaceGb: null };
 }
 
 export function readState(path: string): State {

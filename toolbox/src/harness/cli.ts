@@ -7,12 +7,12 @@ import { parseArgs } from "node:util";
 import { HANDED_OVER_COMMANDS } from "../lib/commands.ts";
 import { readPackRecord, sizeNl } from "../lib/pack.ts";
 import { addSite, readBacklog, type Site } from "./backlog.ts";
-import { doctor, doctorTextNl, routesCheck, runChecks } from "./doctor.ts";
+import { doctor, doctorTextNl, freeFloorGb, freeGb, routesCheck, runChecks } from "./doctor.ts";
 import { FIXTURES, keyVerdictNl, metingHome, prepareBacklog, silent } from "./meting.ts";
-import { backlogPath, cliArgs, reportsDir, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
+import { backlogPath, cliArgs, homeDir, reportsDir, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
 import { lastWords, readTranscript } from "./run.ts";
 import { readSchedule, windowAt } from "./breedte.ts";
-import { handOutMissing, lockPath, lockPaths, pauseSite, runSite, transcriptPath } from "./runner.ts";
+import { handOutMissing, lockPath, lockPaths, pauseSite, runSite, spaceForRunNl, transcriptPath } from "./runner.ts";
 import { acquireLock, isGone, PHASES_NL, readLock, readState, readStateStrict, regieRuns, releaseLock, siteState, standNl, stillRuns, updateSite, type RunnerLock, type SiteState } from "./state.ts";
 import { momentNl } from "./time.ts";
 import { versionNl } from "./version.ts";
@@ -139,6 +139,16 @@ function statusTextNl(site: Site, site_: SiteState, words: string[] = []): strin
   field("stap", site_.step);
   field("sinds", site_.startedAt === null ? null : `${momentNl(site_.startedAt)} (${agoNl(site_.startedAt)})`);
   field("versie", site_.version === null ? null : versionNl(site_.version));
+  // The run goes on under the floor; this is the warning nobody would get from `df` at four in the morning (#783).
+  if (site_.lowSpaceGb !== null) {
+    const floor = freeFloorGb();
+    field(
+      "schijf",
+      site_.phase === "loopt"
+        ? `de schijf is onder de vloer: ${site_.lowSpaceGb} GB vrij (vloer ${floor} GB); de run gaat door, maar maak ruimte`
+        : `tijdens de run kwam de schijf onder de vloer: ${site_.lowSpaceGb} GB vrij (vloer ${floor} GB)`,
+    );
+  }
   if (site.sending.allow) field("versturen", site.sending.max === null ? "ja, met het budget van loep" : `ja, hooguit ${site.sending.max}`);
   for (const file of site_.handouts) field("rapport", file);
   if (site_.question) {
@@ -350,6 +360,14 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
     const why = running.length === 0 ? `de machine houdt het bij ${width} naast elkaar` : `de machine houdt het bij ${width} naast elkaar, en er lopen er al ${running.length}`;
     const start = concurrency === 1 ? "Er start 1 site" : `Er starten ${concurrency} sites`;
     process.stdout.write(`${start}, niet ${asked}: ${why}.\n`);
+  }
+  // The floor is for the last site that starts; the ones before it need room of their own. Without this, three
+  // runs of 250 pages could begin on the same 15 GB and fill the disk halfway (#783).
+  const shortOfRoom = spaceForRunNl(freeGb(homeDir()), concurrency);
+  if (shortOfRoom !== null) {
+    process.stdout.write(`${shortOfRoom}\nEr is niets gestart.\n`);
+    process.exitCode = 1;
+    return;
   }
   const pool = runnable;
   let started = 0;

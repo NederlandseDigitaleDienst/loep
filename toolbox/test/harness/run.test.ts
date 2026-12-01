@@ -8,7 +8,7 @@ import type { Site } from "../../src/harness/backlog.ts";
 import { toolboxCli } from "../../src/harness/paths.ts";
 import { stepOf } from "../../src/harness/backend.ts";
 import { isSealed, readQuestion, readTranscript, runSnapshot } from "../../src/harness/run.ts";
-import { handOutMissing, runSite, spaceProblemNl } from "../../src/harness/runner.ts";
+import { gbPerRun, handOutMissing, runSite, spaceForRunNl, spaceProblemNl } from "../../src/harness/runner.ts";
 import { readState, siteState, updateSite } from "../../src/harness/state.ts";
 
 /** The fake regie seals the way the regie does: with loep, so that `verify` agrees. */
@@ -269,6 +269,24 @@ test("onder de vijftien gigabyte begint loep geen run", () => {
   assert.match(spaceProblemNl(9) ?? "", /9 GB vrij; onder 15 GB/);
   assert.equal(spaceProblemNl(15), null);
   assert.equal(spaceProblemNl(null), null, "een schijf die niet te lezen is, is geen reden om te weigeren");
+});
+
+test("de vloer is voor de laatste site die start; de sites daarvoor hebben ruimte van zichzelf nodig (#783)", () => {
+  // Zonder deze grens begonnen drie runs van elk twee gigabyte op dezelfde vijftien: de schijf liep vol
+  // halverwege, en dan is niet alleen de run weg maar ook het rapport dat eruit had moeten komen.
+  assert.equal(spaceForRunNl(40, 1, 15, 2), null, "één site heeft aan de vloer genoeg");
+  assert.equal(spaceForRunNl(18, 3, 15, 2), "er is 18 GB vrij; 3 sites die nu starten hebben samen 19 GB nodig (15 GB vloer en 2 GB per site). Start er minder met --sites, of maak ruimte");
+  assert.equal(spaceForRunNl(19, 3, 15, 2), null, "precies genoeg is genoeg");
+  assert.match(spaceForRunNl(16, 2, 15, 2) ?? "", /2 sites die nu starten hebben samen 17 GB nodig/);
+  assert.equal(spaceForRunNl(null, 3, 15, 2), null, "een schijf die niet te lezen is, is geen reden om te weigeren");
+  // Hoeveel een run schrijft, verschilt per machine; twee is de stand, en LOEP_GB_PER_RUN zegt het anders.
+  delete process.env["LOEP_GB_PER_RUN"];
+  assert.equal(gbPerRun(), 2);
+  process.env["LOEP_GB_PER_RUN"] = "5";
+  assert.equal(gbPerRun(), 5);
+  process.env["LOEP_GB_PER_RUN"] = "veel";
+  assert.equal(gbPerRun(), 2, "een waarde die geen getal is, maakt de grens niet losser");
+  delete process.env["LOEP_GB_PER_RUN"];
 });
 
 test("een regie die iemand stopt, krijgt geen volgende beurt, ook niet als de run groeide", async () => {

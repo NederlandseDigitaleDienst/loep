@@ -270,6 +270,32 @@ test("de machine zegt hoeveel sites er naast elkaar mogen (#759)", () => {
   assert.notEqual(readState(join(dir, ".loep", "state.json")).sites["voorbeeld.nl"]?.phase, "klaar");
 });
 
+test("run telt de sites die hij nog moet doen mee, en niet alleen de ruimte van nu (#783)", () => {
+  const { home: dir, call } = home();
+  call("add", "https://www.tweede.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
+  // De vloer staat hoog, zodat er voor twee sites samen geen ruimte is. Met één site had de run mogen
+  // beginnen: de vloer is er voor de laatste die start, niet voor elke site apart.
+  const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "999999", LOEP_MAX_SITES: "2", PATH: `${join(dir, "bin")}:${process.env["PATH"]}` };
+  const run = spawnSync("node", [cli, "run", "--sites", "2"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  assert.equal(run.status, 1, String(run.stderr));
+  assert.match(String(run.stdout), /2 sites die nu starten hebben samen 1000001 GB nodig \(999999 GB vloer en 2 GB per site\)/);
+  assert.match(String(run.stdout), /Er is niets gestart\./);
+  // Niets is begonnen: van geen van beide sites staat er een stand in de state.
+  assert.equal(readState(join(dir, ".loep", "state.json")).sites["voorbeeld.nl"], undefined);
+  assert.equal(readState(join(dir, ".loep", "state.json")).sites["tweede.nl"], undefined);
+});
+
+test("status zegt het als de schijf tijdens de run onder de vloer kwam (#783)", () => {
+  const { home: dir, call } = home();
+  assert.equal(call("run").status, 0);
+  updateSite(join(dir, ".loep", "state.json"), "voorbeeld.nl", { lowSpaceGb: 9 });
+  // De vloer van deze aanroep is de stand, zodat de regel de vloer noemt die de run zelf zag.
+  const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "15" };
+  const status = spawnSync("node", [cli, "status", "voorbeeld.nl"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  assert.equal(status.status, 0, String(status.stderr));
+  assert.match(String(status.stdout), /schijf +tijdens de run kwam de schijf onder de vloer: 9 GB vrij \(vloer 15 GB\)/);
+});
+
 test("een breedteschema van één site houdt de run op één site, ook met LOEP_MAX_SITES 8 (#757)", () => {
   const { home: dir, call } = home();
   call("add", "https://www.tweede.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
