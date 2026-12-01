@@ -11,6 +11,7 @@ import { continueNl, regiePrompt } from "./regie.ts";
 import { isSealed, readQuestion, runSnapshot, startRegie } from "./run.ts";
 import { changeSite, readStateOrThrow, regieRuns, siteState, updateSite, type SiteState } from "./state.ts";
 import { groupRuns, letSignalsIn } from "./process.ts";
+import { closeStarted, openStarted, STARTED_ENV, startedNl, startedRuns, stopStarted } from "./started.ts";
 import { checkoutVersion, sameVersion, versionNl } from "./version.ts";
 
 /*
@@ -225,6 +226,12 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     const handouts = handOut(site.slug, recorded.run!);
     return orNotStarted(() => updateSite(statePath(), site.slug, { phase: "klaar", question: null, handouts, pid: null, regiePid: null, regieSince: null }));
   }
+  // What the last regie started can outlive it, and would write in the run together with what starts now (#797).
+  const refuseBeside = (): void => {
+    const running = orNotStarted(() => startedRuns(site.slug));
+    if (running.length > 0) throw new NotStartedError(`${site.slug} is niet gestart: van de vorige regie loopt nog ${startedNl(running)}. Wacht tot dat klaar is, of stop het met: loep stop ${site.slug}`);
+  };
+  refuseBeside();
   // A run that is gone from disk is no run to go on with: what is left is a new one, in this version.
   const fresh = options.newRun === true || recorded.run === null || !existsSync(recorded.run);
   const known = fresh ? siteState({ sites: {} }, site.slug) : recorded;
@@ -269,6 +276,9 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     if (!fresh && (!existsSync(run) || isPacked(run))) {
       throw new NotStartedError(`${site.slug} is niet gestart: de run is ingepakt of verplaatst terwijl loep op het model wachtte: ${run}`);
     }
+    // A shell the last regie left behind can start its next command at any moment, so first no command may begin.
+    orNotStarted(() => closeStarted(site.slug));
+    refuseBeside();
     // A run that is already there goes on from where it stands, also when nobody says what happened: a
     // loep that was killed, or a regie that stopped with an error. Without this the regie would begin the
     // skill at the first step, in a run that has one behind it. What a person did goes along in every case.
@@ -300,11 +310,13 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       ...(fresh ? { continues: 0, handouts: [] } : {}),
     };
   });
+  let started: string;
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     // The transcript holds everything the regie saw, also what a command printed; nobody else on the machine reads it.
     chmodSync(stateDir(), 0o700);
     mkdirSync(run, { recursive: true });
+    started = openStarted(site.slug);
     archiveQuestion(dir);
   } catch (error) {
     // Back to what it was, with the question and what a person said. Otherwise the site would say "loopt" for
@@ -386,6 +398,26 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     clearInterval(spaceTimer);
     return state;
   };
+  // After a stop the commands of the regie go as well. What does not stop in time keeps the site from starting.
+  const endCommands = (): void => {
+    try {
+      stopStarted(site.slug);
+    } catch (error) {
+      log(`de commando's van de regie zijn niet te stoppen: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  const commandsRun = (): boolean => {
+    try {
+      return startedRuns(site.slug).length > 0;
+    } catch {
+      // The start refuses on the same problem, so there is nothing to wait for here.
+      return false;
+    }
+  };
+  const waitWhile = async (runs: () => boolean): Promise<void> => {
+    for (const until = Date.now() + STOP_MS; runs() && Date.now() < until; ) await new Promise((done) => setTimeout(done, 100));
+    if (commandsRun()) log(`er loopt nog ${startedNl(startedRuns(site.slug))}; hervatten kan pas als dat weg is`);
+  };
   try {
     // Said in the log, so a run of hours can be read back without guessing what answered.
     log(`regie: ${choiceNl(choice)}`);
@@ -401,7 +433,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
           choice,
           args: regieArgs(choice, regiePrompt({ site, run, atOnce: site.atOnce, resumeNl }), run),
           // `audit waves` reads the choice of this run from the state, so the regie and the waves cannot differ.
-          env: regieEnvOf(choice),
+          env: { ...regieEnvOf(choice), [STARTED_ENV]: started },
           cwd: dir,
           transcript: transcriptPath(site),
           onStep: (found) => {
@@ -426,7 +458,10 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       // does loep wait for the group, because after a normal turn a tunnel of the script may stay in it.
       const interrupted = result.interrupted || stopped();
       const agentRuns = (): boolean => regiePid !== null && groupRuns(regiePid);
-      for (const until = Date.now() + STOP_MS; interrupted && agentRuns() && Date.now() < until; ) await new Promise((done) => setTimeout(done, 100));
+      if (interrupted) {
+        endCommands();
+        await waitWhile(() => agentRuns() || commandsRun());
+      }
       if (interrupted && agentRuns()) log(`er loopt nog een agent in de groep van de regie (proces ${String(regiePid)}); hervatten kan pas als die weg is`);
       else note({ regiePid: null, regieSince: null });
       if (interrupted) {
@@ -442,6 +477,10 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       const half = question === null && !sealed;
       // `verify` above kept loep busy for seconds, and a stop in that time has to be heard before the next turn.
       await letSignalsIn();
+      if (stopped()) {
+        endCommands();
+        await waitWhile(commandsRun);
+      }
       if (half && stopped()) {
         log("loep is gestopt: er komt geen volgende beurt; de run blijft staan");
         return settle({ phase: "gepauzeerd", pid: null, step, continues, toldNl: null });

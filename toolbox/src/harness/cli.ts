@@ -18,6 +18,7 @@ import { acquireLock, brokenStateNl, changeSite, isGone, PHASES_NL, readLock, re
 import { momentNl } from "./time.ts";
 import { probeProblemNl } from "./probe.ts";
 import { letSignalsIn, signalGroup } from "./process.ts";
+import { startedNl, startedRuns, stopStarted, type Started } from "./started.ts";
 import { readSettings, settingsPath, writeSettings } from "./settings.ts";
 import { versionNl } from "./version.ts";
 import { watch } from "./watch.ts";
@@ -201,6 +202,8 @@ function statusTextNl(site: Site, site_: SiteState, words: string[] = []): strin
         : `  Het proces van loep is weg terwijl de run nog liep. loep run --only ${site.slug} gaat verder in dezelfde run.`,
     );
   }
+  const beside = site_.phase === "loopt" && !isGone(site_) ? [] : startedRuns(site.slug);
+  if (beside.length > 0) lines.push("", `  Van de regie loopt nog ${startedNl(beside)}. Hervatten kan pas als dat weg is. Stop het met: loep stop ${site.slug}`);
   if (site_.phase === "fout" && !site_.question) {
     lines.push("", "  De regie stopte zonder vraag en zonder verzegelde run. De laatste regels:");
     for (const word of words) lines.push(`    ${word}`);
@@ -692,6 +695,21 @@ async function settledAfterRegieStop(slug: string, stopped: SiteState): Promise<
   );
 }
 
+/**
+ * Stop what the regie left running, once no loep works on the site any more. Returns what does not stop:
+ * the site cannot start while that runs.
+ */
+async function settledCommands(slug: string): Promise<Started[]> {
+  if (holderOf(slug) !== null) return startedRuns(slug);
+  stopStarted(slug);
+  for (let attempt = 0; attempt < 50 && startedRuns(slug).length > 0; attempt++) await new Promise((done) => setTimeout(done, 100));
+  return startedRuns(slug);
+}
+
+/** How a stop ends: what still runs has to be gone first. */
+const goOnNl = (slug: string, left: Started[]): string =>
+  left.length === 0 ? `De run blijft staan; ga verder met: loep resume ${slug}` : `Er loopt nog ${startedNl(left)}. De run blijft staan; wacht tot dat weg is en ga dan verder met: loep resume ${slug}`;
+
 /** What loep needs after a person did something, said to the regie at the next resume. */
 const AFTER_NL: Record<string, string> = {
   login: "De mens logde in met loep audit login; loep bewaarde de sessie in de run.",
@@ -808,6 +826,10 @@ async function main(argv: string[]): Promise<void> {
       if (regieRuns(known)) {
         throw new Error(`de regie van ${site.slug} loopt nog in proces ${String(known.regiePid)}, ook al is loep zelf weg. Stop die eerst: loep stop ${site.slug}. Daarna: loep pause ${site.slug}`);
       }
+      const beside = startedRuns(site.slug);
+      if (beside.length > 0 && holderOf(site.slug) === null) {
+        throw new Error(`van de regie van ${site.slug} loopt nog ${startedNl(beside)}. Stop dat eerst: loep stop ${site.slug}. Daarna: loep pause ${site.slug}`);
+      }
       const holder = holderOf(site.slug);
       if (holder !== null) {
         throw new Error(`loep gaat ${site.slug} net starten, in proces ${String(holder.pid)}. Stop dat eerst: loep stop ${site.slug}. Daarna: loep pause ${site.slug}`);
@@ -828,7 +850,8 @@ async function main(argv: string[]): Promise<void> {
         const after = await settledAfterStop(site.slug);
         const ended = after.phase !== "loopt" ? `, stand ${standNl(after)}` : "; het duurt nog even voor het stopt";
         const heard = signalled ? `kreeg het stopsignaal in proces ${String(known.pid)}` : `was in proces ${String(known.pid)} al weg`;
-        process.stdout.write(`${site.slug}: loep ${heard}${ended}. De run blijft staan; ga verder met: loep resume ${site.slug}\n`);
+        const left = after.phase === "loopt" ? [] : await settledCommands(site.slug);
+        process.stdout.write(`${site.slug}: loep ${heard}${ended}. ${goOnNl(site.slug, left)}\n`);
         return;
       }
       // A loep that was killed with a signal it could not catch leaves its regie behind: that one gets the signal itself.
@@ -837,10 +860,11 @@ async function main(argv: string[]): Promise<void> {
         // Its group, or an agent behind a start script would go on in the run.
         signalGroup(regiePid, "SIGTERM");
         const after = await settledAfterRegieStop(site.slug, known);
+        const left = await settledCommands(site.slug);
         process.stdout.write(
           regieRuns(after)
             ? `${site.slug}: de regie in proces ${String(regiePid)} kreeg het stopsignaal, maar die of een agent eronder loopt nog. De run blijft staan; wacht tot alles is gestopt en ga dan verder met: loep resume ${site.slug}\n`
-            : `${site.slug}: de regie stopte in proces ${String(regiePid)}, ook al was loep zelf weg. De run blijft staan; ga verder met: loep resume ${site.slug}\n`,
+            : `${site.slug}: de regie stopte in proces ${String(regiePid)}, ook al was loep zelf weg. ${goOnNl(site.slug, left)}\n`,
         );
         return;
       }
@@ -850,6 +874,13 @@ async function main(argv: string[]): Promise<void> {
         for (let attempt = 0; attempt < 50 && holderOf(site.slug) !== null; attempt++) await new Promise((done) => setTimeout(done, 100));
         const ended = holderOf(site.slug) === null ? `stand ${standNl(siteState(readStateOrThrow(statePath()), site.slug))}` : "het duurt nog even voor het stopt";
         process.stdout.write(`${site.slug}: loep kreeg het stopsignaal in proces ${String(holder.pid)}, dat de site ging starten; ${ended}\n`);
+        return;
+      }
+      // Both can be gone while a command the regie detached works on.
+      const beside = startedRuns(site.slug);
+      if (beside.length > 0) {
+        const left = await settledCommands(site.slug);
+        process.stdout.write(`${site.slug}: ${startedNl(beside)} kreeg het stopsignaal. ${goOnNl(site.slug, left)}\n`);
         return;
       }
       throw new Error(`${site.slug} loopt niet: er is geen loep en geen regie om te stoppen`);

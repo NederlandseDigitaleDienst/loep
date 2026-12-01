@@ -5,6 +5,7 @@ import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
 import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, toChoice, type Choice, type RawChoice } from "./backend.ts";
 import { probeProblemNl } from "./probe.ts";
 import { signalTree } from "./process.ts";
+import { putAgent } from "./started.ts";
 import { redact } from "./redact.ts";
 import { homeDir, stateDir, statePath, toolboxCli, workflowFile } from "./paths.ts";
 import { readStateOrThrow } from "./state.ts";
@@ -117,7 +118,7 @@ export function jsonIn(answer: string): unknown {
  * The agents that are running, so a person who stops the waves stops them too: without that they keep
  * measuring the site, hold their sessions and write into the run after the person believes it stopped.
  */
-const live = new Set<ChildProcess>();
+const live = new Map<ChildProcess, ReturnType<typeof putAgent> | null>();
 
 /**
  * One agent: one question, one answer, nothing kept. An agent that exited with a non-zero code, or whose
@@ -135,7 +136,14 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
       env: regieEnvOf(choice),
       stdio: ["ignore", "pipe", "pipe"],
     });
-    live.add(child);
+    live.set(child, null);
+    try {
+      if (child.pid !== undefined) live.set(child, putAgent(child.pid));
+    } catch (error) {
+      // An agent a stop cannot find must not run.
+      if (child.pid !== undefined) signalTree(child.pid, "SIGTERM");
+      reject(new Error(`de agent is niet vast te leggen en stopt: ${error instanceof Error ? error.message : String(error)}`));
+    }
     let out = "";
     let err = "";
     child.stdout.setEncoding("utf8");
@@ -146,12 +154,16 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
     child.stderr.on("data", (chunk: string) => {
       err += chunk;
     });
-    child.on("error", (error) => {
+    const gone = (): void => {
+      live.get(child)?.leave();
       live.delete(child);
+    };
+    child.on("error", (error) => {
+      gone();
       reject(new Error(`${program} start niet: ${error.message}`));
     });
     child.on("close", (code) => {
-      live.delete(child);
+      gone();
       const answer = finalTextOf(choice.agent, out);
       const last = redact(err.trim().split("\n").at(-1) ?? "", secretValues(choice));
       if (answer === null || code !== 0) {
@@ -243,7 +255,13 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
   // reparented and keep measuring the site after the person believes the run stopped.
   const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
   const forward = (signal: NodeJS.Signals): void => {
-    for (const child of live) {
+    for (const [child, put] of live) {
+      // Before the signal: a start script can be gone while its agent still stops.
+      try {
+        put?.putAll();
+      } catch {
+        // The agent has to stop, also when that cannot be written down.
+      }
       if (child.pid !== undefined) signalTree(child.pid, "SIGTERM");
     }
     process.off(signal, forward);

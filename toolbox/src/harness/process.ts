@@ -42,6 +42,27 @@ export function groupRuns(pid: number): boolean {
 }
 
 /**
+ * A process and everything under it that is in its group. Without a usable `ps` that is only the process.
+ */
+export function familyOf(pid: number): number[] {
+  const children = new Map<number, number[]>();
+  const groups = new Map<number, number>();
+  try {
+    for (const line of execFileSync("ps", ["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n")) {
+      const [child, parent, group] = line.trim().split(/\s+/).map(Number);
+      if (child === undefined || parent === undefined || group === undefined || !(child > 0)) continue;
+      children.set(parent, [...(children.get(parent) ?? []), child]);
+      groups.set(child, group);
+    }
+  } catch {
+    return [pid];
+  }
+  const all = [pid];
+  for (const one of all) all.push(...(children.get(one) ?? []).filter((child) => groups.get(child) === groups.get(pid)));
+  return all;
+}
+
+/**
  * Signal a process and everything under it, for agents that stay in the group of the waves. They have to:
  * whoever runs `audit waves` stops it by its group, and an agent in a group of its own would be left behind.
  */
