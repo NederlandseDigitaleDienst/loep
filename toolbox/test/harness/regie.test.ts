@@ -20,6 +20,7 @@ const site = (overrides: Partial<Site> = {}): Site => ({
   atOnce: 3,
   navigationDelay: null,
   mailbox: null,
+  choice: { agent: "opencode", model: "provider/een-model", command: null, passEnv: [] },
   vendorTags: [],
   note: "",
   ...overrides,
@@ -91,7 +92,7 @@ test("de spelregels noemen de werkstroom, de tool en de stop bij een mens", () =
 });
 
 test("de commandoregel heeft de plugin, de tools en de weigeringen die een run nodig heeft", () => {
-  const args = regieArgs("vlam-claude", "prompt", "/runs/voorbeeld");
+  const args = regieArgs({ agent: "claude", model: "een-model", command: null, passEnv: [] }, "prompt", "/runs/voorbeeld");
   const value = (flag: string): string | undefined => {
     const index = args.indexOf(flag);
     return index < 0 ? undefined : args[index + 1];
@@ -111,9 +112,9 @@ test("de commandoregel heeft de plugin, de tools en de weigeringen die een run n
 test("een eigen configuratiemap houdt de instellingen van de gebruiker buiten de run", () => {
   const home = mkdtempSync(join(tmpdir(), "backlog-regie-"));
   process.env["LOEP_HOME"] = home;
-  assert.equal(regieEnvOf("vlam-claude")["CLAUDE_CONFIG_DIR"], join(home, ".loep", "claude-home"));
+  assert.equal(regieEnvOf({ agent: "claude", model: "een-model", command: null, passEnv: [] })["CLAUDE_CONFIG_DIR"], join(home, ".loep", "claude-home"));
   // Zonder dit stopt claude -p een subagent die nog loopt na tien minuten, en is de run half af.
-  assert.equal(regieEnvOf("vlam-claude")["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"], "21600000");
+  assert.equal(regieEnvOf({ agent: "claude", model: "een-model", command: null, passEnv: [] })["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"], "21600000");
 });
 
 test("een site op deze machine herkent loep", () => {

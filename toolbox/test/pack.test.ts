@@ -136,7 +136,7 @@ test("a packed run is not resumed: the harness says to unpack first, and a new r
     writeFileSync(join(run, "gepakt.json"), JSON.stringify({ schema: "loep/gepakt/1", archive: "gepakt.loep", archiveSha256: "x", archiveBytes: 0, sealSha256: "x", files: 0, blobs: 0, rawBytes: 0, packedAt: new Date().toISOString() }));
     writeFileSync(join(run, "gepakt.loep"), "");
     updateSite(statePath(), "voorbeeld.nl", { run, phase: "klaar" });
-    const site: Site = { url: "https://www.voorbeeld.nl/", slug: "voorbeeld.nl", name: "Voorbeeld", organisation: "Een organisatie", purpose: "verbeteren", sending: { allow: false, max: null }, alsoOrigins: [], neverOpen: [], login: null, atOnce: 3, navigationDelay: null, mailbox: null, vendorTags: [], note: "" };
+    const site: Site = { url: "https://www.voorbeeld.nl/", slug: "voorbeeld.nl", name: "Voorbeeld", organisation: "Een organisatie", purpose: "verbeteren", choice: { agent: "claude", model: "proefmodel", command: null, passEnv: [] }, sending: { allow: false, max: null }, alsoOrigins: [], neverOpen: [], login: null, atOnce: 3, navigationDelay: null, mailbox: null, vendorTags: [], note: "" };
     await assert.rejects(runSite({ site }), /is ingepakt: .*Pak hem eerst uit/s);
   } finally {
     if (earlier.home === undefined) delete process.env["LOEP_HOME"];

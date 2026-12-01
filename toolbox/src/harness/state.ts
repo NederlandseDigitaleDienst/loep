@@ -1,3 +1,4 @@
+import type { Choice } from "./backend.ts";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
@@ -48,6 +49,8 @@ export interface SiteState {
   step: string | null;
   question: Question | null;
   version: Version | null;
+  /** What the run started with; a resume on anything else is refused. Null before the first start. */
+  choice: Choice | null;
   /** The process of loep that runs this site, so a lock left by a killed process is recognised as stale. */
   pid: number | null;
   /**
@@ -80,7 +83,7 @@ export interface State {
 }
 
 export function emptySite(slug: string): SiteState {
-  return { slug, phase: "nieuw", run: null, startedAt: null, updatedAt: new Date().toISOString(), step: null, question: null, version: null, pid: null, regiePid: null, regieSince: null, continues: 0, handouts: [], humanNl: null, lowSpaceGb: null, lowSpaceFloorGb: null };
+  return { slug, phase: "nieuw", run: null, startedAt: null, updatedAt: new Date().toISOString(), step: null, question: null, version: null, choice: null, pid: null, regiePid: null, regieSince: null, continues: 0, handouts: [], humanNl: null, lowSpaceGb: null, lowSpaceFloorGb: null };
 }
 
 export function readState(path: string): State {

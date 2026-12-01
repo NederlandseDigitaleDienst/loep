@@ -3,9 +3,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { addSite, readBacklog, slugFor } from "../../src/harness/backlog.ts";
+import type { RawChoice } from "../../src/harness/backend.ts";
+import { addSite, readBacklog, slugFor, siteChoice } from "../../src/harness/backlog.ts";
 import { regiePrompt } from "../../src/harness/regie.ts";
 
+const CHOICE: RawChoice = { agent: "opencode", model: "provider/een-model", command: null, passEnv: [] };
 const backlogFile = (): string => join(mkdtempSync(join(tmpdir(), "backlog-home-")), "backlog.yaml");
 
 test("de slug is de host zonder www, zodat de runs van een site bij elkaar staan", () => {
@@ -16,7 +18,7 @@ test("de slug is de host zonder www, zodat de runs van een site bij elkaar staan
 
 test("add schrijft een blok dat read terugleest, met de lege velden erbij", () => {
   const path = backlogFile();
-  const site = addSite(path, { url: "https://www.voorbeeld.nl/", name: "Voorbeeld", organisation: "Ministerie van Voorbeeld" });
+  const site = addSite(path, { choice: CHOICE, url: "https://www.voorbeeld.nl/", name: "Voorbeeld", organisation: "Ministerie van Voorbeeld" });
   assert.equal(site.atOnce, 2, "zonder opgave twee agents tegelijk");
   assert.equal(site.slug, "voorbeeld.nl");
   const file = readFileSync(path, "utf8");
@@ -32,17 +34,17 @@ test("add schrijft een blok dat read terugleest, met de lege velden erbij", () =
 
 test("een tweede site met dezelfde slug wordt geweigerd: hun runs zouden één map delen", () => {
   const path = backlogFile();
-  addSite(path, { url: "https://www.voorbeeld.nl/", organisation: "A" });
-  assert.throws(() => addSite(path, { url: "https://voorbeeld.nl/andere/", organisation: "B" }), /er staat al een site met de slug voorbeeld\.nl/);
-  addSite(path, { url: "https://voorbeeld.nl/andere/", organisation: "B", slug: "voorbeeld-andere" });
+  addSite(path, { choice: CHOICE, url: "https://www.voorbeeld.nl/", organisation: "A" });
+  assert.throws(() => addSite(path, { choice: CHOICE, url: "https://voorbeeld.nl/andere/", organisation: "B" }), /er staat al een site met de slug voorbeeld\.nl/);
+  addSite(path, { choice: CHOICE, url: "https://voorbeeld.nl/andere/", organisation: "B", slug: "voorbeeld-andere" });
   assert.equal(readBacklog(path).sites.length, 2);
 });
 
 test("commentaar en volgorde in een met de hand bewerkt bestand blijven staan", () => {
   const path = backlogFile();
-  addSite(path, { url: "https://een.example/", organisation: "Een" });
+  addSite(path, { choice: CHOICE, url: "https://een.example/", organisation: "Een" });
   writeFileSync(path, `${readFileSync(path, "utf8")}# nog eentje hieronder\n`);
-  addSite(path, { url: "https://twee.example/", organisation: "Twee" });
+  addSite(path, { choice: CHOICE, url: "https://twee.example/", organisation: "Twee" });
   const file = readFileSync(path, "utf8");
   assert.match(file, /# nog eentje hieronder/);
   assert.ok(file.indexOf("een.example") < file.indexOf("twee.example"));
@@ -50,14 +52,14 @@ test("commentaar en volgorde in een met de hand bewerkt bestand blijven staan", 
 
 test("een slug die geen mapnaam is, of een map van loep zelf, wordt geweigerd", () => {
   const path = backlogFile();
-  assert.throws(() => addSite(path, { url: "https://www.voorbeeld.nl/", slug: "rapporten", organisation: "A" }), /map van loep zelf/);
+  assert.throws(() => addSite(path, { choice: CHOICE, url: "https://www.voorbeeld.nl/", slug: "rapporten", organisation: "A" }), /map van loep zelf/);
   // De stand van loep deelt de map met de sitemappen: een site met deze naam zou het schema of de sloten raken.
-  assert.throws(() => addSite(path, { url: "https://www.voorbeeld.nl/", slug: "breedte.json", organisation: "A" }), /map van loep zelf/);
-  assert.throws(() => addSite(path, { url: "https://www.voorbeeld.nl/", slug: "locks", organisation: "A" }), /map van loep zelf/);
+  assert.throws(() => addSite(path, { choice: CHOICE, url: "https://www.voorbeeld.nl/", slug: "breedte.json", organisation: "A" }), /map van loep zelf/);
+  assert.throws(() => addSite(path, { choice: CHOICE, url: "https://www.voorbeeld.nl/", slug: "locks", organisation: "A" }), /map van loep zelf/);
   // Met de hand in het bestand gezet: de run zou anders buiten de home van loep komen.
   writeFileSync(path, "- url: https://www.example.org/\n  slug: ../elders\n  organisation: A\n");
   assert.throws(() => readBacklog(path), /regel 1 van de backlog: de slug "..\/elders"/);
-  assert.throws(() => addSite(backlogFile(), { url: "https://www.voorbeeld.nl/", organisation: "A", navigationDelay: Number("twee") }), /--navigation-delay/);
+  assert.throws(() => addSite(backlogFile(), { choice: CHOICE, url: "https://www.voorbeeld.nl/", organisation: "A", navigationDelay: Number("twee") }), /--navigation-delay/);
 });
 
 test("een verkeerd doel en een ontbrekende eigenaar zijn een waarschuwing, geen fout", () => {
@@ -80,6 +82,7 @@ test("een bestand dat geen lijst is zegt hoe het wel moet", () => {
 test("inlog, eigen origins, agents tegelijk en de mailbox komen mee de backlog in", () => {
   const path = backlogFile();
   addSite(path, {
+    choice: CHOICE,
     url: "https://www.example.org/",
     organisation: "Example",
     login: { page: "https://www.example.org/inloggen", role: "testgebruiker" },
@@ -110,18 +113,51 @@ test("een tempo voor de site komt uit de backlog en gaat mee in de opdracht", ()
   const home = mkdtempSync(join(tmpdir(), "backlog-tempo-"));
   try {
     const path = join(home, "backlog.yaml");
-    addSite(path, { url: "https://www.voorbeeld.nl/", organisation: "A", navigationDelay: 1 });
+    addSite(path, { choice: CHOICE, url: "https://www.voorbeeld.nl/", organisation: "A", navigationDelay: 1 });
     const site = readBacklog(path).sites[0]!;
     assert.equal(site.navigationDelay, 1);
     assert.match(readFileSync(path, "utf8"), /navigation-delay: 1/);
     assert.match(regiePrompt({ site, run: "/runs/v", atOnce: 2, resumeNl: null }), /--navigation-delay 1/);
     // Zonder waarde doet loep wat het zelf doet, en zegt de opdracht er niets over.
     const second = join(home, "zonder.yaml");
-    addSite(second, { url: "https://www.ander.nl/", organisation: "B" });
+    addSite(second, { choice: CHOICE, url: "https://www.ander.nl/", organisation: "B" });
     const plain = readBacklog(second).sites[0]!;
     assert.equal(plain.navigationDelay, null);
     assert.doesNotMatch(regiePrompt({ site: plain, run: "/runs/v", atOnce: 2, resumeNl: null }), /navigation-delay/);
   } finally {
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("add schrijft de keuze voluit, en laat weg wat niet wordt gebruikt (#787)", () => {
+  const path = backlogFile();
+  addSite(path, { choice: CHOICE, url: "https://www.voorbeeld.nl/", organisation: "Organisatie" });
+  const plain = readFileSync(path, "utf8");
+  assert.match(plain, /^ {2}agent: opencode\n {2}model: provider\/een-model$/m);
+  assert.doesNotMatch(plain, /command:|pass-env:/);
+  const full: RawChoice = { ...CHOICE, command: "start-agent", passEnv: ["EEN_SLEUTEL"] };
+  addSite(path, { choice: full, url: "https://www.tweede.nl/", organisation: "Organisatie" });
+  assert.deepEqual(readBacklog(path).sites.map(siteChoice), [CHOICE, full]);
+  assert.throws(() => addSite(path, { choice: { ...CHOICE, model: "" }, url: "https://www.derde.nl/" }), /model ontbreekt/);
+  assert.equal(readBacklog(path).sites.length, 2);
+});
+
+test("een backlog zonder agent en model krijgt ze niet stilletjes, maar een punt om na te lopen (#787)", () => {
+  const path = backlogFile();
+  writeFileSync(path, "- url: https://www.voorbeeld.nl/\n  organisation: Organisatie\n");
+  const { sites, problems } = readBacklog(path);
+  assert.deepEqual([sites[0]!.choice.agent, sites[0]!.choice.model], ["", ""]);
+  assert.ok(problems.some((problem) => /agent en model ontbreken/.test(problem.textNl)));
+  assert.throws(() => siteChoice(sites[0]!), /voorbeeld\.nl start niet/);
+});
+
+test("pass-env is een lijst met namen, en iets anders is geen lege lijst (#787)", () => {
+  const path = backlogFile();
+  for (const wrong of ["EEN_SLEUTEL", "{ EEN_SLEUTEL: geheim-123 }", "[12]"]) {
+    writeFileSync(path, `- url: https://www.voorbeeld.nl/\n  agent: opencode\n  model: provider/een-model\n  pass-env: ${wrong}\n`);
+    const { sites, problems } = readBacklog(path);
+    assert.ok(problems.some((problem) => /alleen de naam/.test(problem.textNl)), wrong);
+    assert.ok(problems.every((problem) => !problem.textNl.includes("geheim")), wrong);
+    assert.throws(() => siteChoice(sites[0]!), /start niet/);
   }
 });

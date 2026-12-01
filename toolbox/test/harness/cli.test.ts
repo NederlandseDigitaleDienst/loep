@@ -15,7 +15,13 @@ function home(): { home: string; call: (...args: string[]) => ReturnType<typeof 
   const bin = join(dir, "bin");
   mkdirSync(bin);
   const toolbox = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
-  writeFileSync(join(bin, "vlam-claude"), `#!/bin/sh
+  writeFileSync(join(bin, "claude"), `#!/bin/sh
+# De korte vraag vooraf: alleen een model met "stil" in de naam antwoordt niet.
+case "$2" in "Antwoord alleen met het woord klaar.")
+  echo vraag >> "$LOEP_HOME/proeven"
+  case "$*" in *stil*) echo "sleutel ontbreekt" >&2; exit 1 ;; esac
+  echo '{"type":"result","result":"klaar"}'; exit 0 ;;
+esac
 echo "$@" > args.txt
 run=""
 while [ $# -gt 0 ]; do case "$1" in --add-dir) run="$2"; shift ;; esac; shift; done
@@ -23,11 +29,9 @@ echo "{}" > "$run/inventory.json"
 node ${toolbox} seal --run "$run" >/dev/null
 echo '{"type":"result","result":"klaar"}'
 `, { mode: 0o755 });
-  // Proeft loep de routes, dan antwoordt deze, zonder een verzoek aan VLAM.
-  writeFileSync(join(bin, "vlam-routes"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0", PATH: `${bin}:${process.env["PATH"]}` };
   const call = (...args: string[]) => spawnSync("node", [cli, ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  call("add", "https://www.voorbeeld.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Voorbeeld");
+  call("add", "https://www.voorbeeld.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", "Voorbeeld");
   return { home: dir, call };
 }
 
@@ -199,7 +203,7 @@ test("stop op een site die niet loopt zegt wat er niet is (#748)", () => {
 
 test("een site met een levende regie houdt de rest van de backlog niet tegen", () => {
   const { home: dir, call } = home();
-  call("add", "https://www.tweede.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
+  call("add", "https://www.tweede.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
   const state = join(dir, ".loep", "state.json");
   // De eerste site heeft een regie die loep overleefde; die mag geen tweede krijgen, de tweede site moet door.
   updateSite(state, "voorbeeld.nl", { phase: "loopt", pid: 999_999, regiePid: process.pid, regieSince: new Date().toISOString() });
@@ -222,7 +226,7 @@ test("resume zegt de regie wat een mens via de backlog deed", () => {
 
 test("een site met een eigen slot houdt een andere site niet tegen (#759)", () => {
   const { home: dir, call } = home();
-  call("add", "https://www.tweede.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
+  call("add", "https://www.tweede.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
   // Een tweede loep houdt het slot van de eerste site, met een proces dat leeft.
   mkdirSync(join(dir, ".loep", "locks"), { recursive: true });
   writeFileSync(join(dir, ".loep", "locks", "run-voorbeeld.nl.lock"), `${JSON.stringify({ pid: process.pid, host: "hier", since: new Date().toISOString(), slug: "voorbeeld.nl" })}\n`);
@@ -249,7 +253,7 @@ test("een bezet slot geeft de volgende site uit de rij een kans (#759)", () => {
   const { home: dir, call } = home();
   // De eerste site van de rij is bezet door een ander loep. De machine houdt er twee naast elkaar, dus
   // er is één slot vrij; dat slot hoort naar de volgende site te gaan in plaats van verloren te gaan.
-  call("add", "https://www.tweede.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
+  call("add", "https://www.tweede.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
   mkdirSync(join(dir, ".loep", "locks"), { recursive: true });
   writeFileSync(join(dir, ".loep", "locks", "run-voorbeeld.nl.lock"), `${JSON.stringify({ pid: process.pid, host: "hier", since: new Date().toISOString(), slug: "voorbeeld.nl" })}\n`);
   const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0", LOEP_MAX_SITES: "2", PATH: `${join(dir, "bin")}:${process.env["PATH"]}` };
@@ -272,7 +276,7 @@ test("de machine zegt hoeveel sites er naast elkaar mogen (#759)", () => {
 
 test("run telt de sites die hij nog moet doen mee, en niet alleen de ruimte van nu (#783)", () => {
   const { home: dir, call } = home();
-  call("add", "https://www.tweede.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
+  call("add", "https://www.tweede.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
   // De vloer staat hoog, zodat er voor twee sites samen geen ruimte is. Met één site had de run mogen
   // beginnen: de vloer is er voor de laatste die start, niet voor elke site apart.
   // --sites 3 met twee sites in de backlog: de poort telt de twee die kunnen beginnen, niet de drie die
@@ -307,7 +311,7 @@ test("status zegt het als de schijf tijdens de run onder de vloer kwam (#783)", 
 
 test("een breedteschema van één site houdt de run op één site, ook met LOEP_MAX_SITES 8 (#757)", () => {
   const { home: dir, call } = home();
-  call("add", "https://www.tweede.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
+  call("add", "https://www.tweede.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
   mkdirSync(join(dir, ".loep"), { recursive: true });
   // Een venster dat de hele dag dekt, zodat de uitslag niet van de klok van de machine afhangt.
   writeFileSync(join(dir, ".loep", "breedte.json"), JSON.stringify({ vensters: [{ van: "00:00", tot: "00:00", dagen: "alle", sites: 1 }] }));
@@ -348,7 +352,7 @@ test("een getal als tijd in het breedteschema laat de run niet crashen (#759)", 
 test("een ongeldige LOEP_MAX_SITES maakt de grens niet losser (#759)", () => {
   for (const value of ["drie", "0"]) {
     const { home: dir, call } = home();
-    call("add", "https://www.tweede.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
+    call("add", "https://www.tweede.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");
     const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0", LOEP_MAX_SITES: value, PATH: `${join(dir, "bin")}:${process.env["PATH"]}` };
     const run = spawnSync("node", [cli, "run", "--sites", "2"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     assert.equal(run.status, 0, String(run.stderr));
@@ -396,4 +400,99 @@ test("de hulptekst van de meting zegt dat de sites één voor één gaan (#759)"
   const help = call("meting", "--help");
   assert.equal(help.status, 0, String(help.stderr));
   assert.match(String(help.stdout), /--sites <n>   Hoeveel testwebsites, één voor één/);
+});
+
+test("een site zonder agent en model houdt de rest van de backlog niet op (#787)", () => {
+  const { home: dir, call } = home();
+  const path = join(dir, "backlog.yaml");
+  writeFileSync(path, `- url: https://www.zonder.nl/\n  organisation: Organisatie\n${readFileSync(path, "utf8")}`);
+  const result = call("run", "--sites", "2");
+  assert.equal(result.status, 1);
+  assert.match(String(result.stderr), /zonder\.nl start niet: agent en model ontbreken/);
+  const state = readState(join(dir, ".loep", "state.json"));
+  assert.equal(state.sites["voorbeeld.nl"]?.phase, "klaar");
+  assert.equal(state.sites["zonder.nl"], undefined);
+  const only = call("run", "--only", "zonder.nl");
+  assert.equal(only.status, 1);
+  assert.match(String(only.stdout), /Er is niets gestart/);
+  assert.doesNotMatch(String(only.stdout), /Niets te doen/);
+});
+
+test("status en doctor zeggen waarop de run draait, en wat er anders in de backlog staat (#787)", () => {
+  const { home: dir, call } = home();
+  assert.match(String(call("status", "voorbeeld.nl").stdout), /agent +claude met proefmodel\n/);
+  call("run");
+  const path = join(dir, "backlog.yaml");
+  writeFileSync(path, readFileSync(path, "utf8").replace("model: proefmodel", "model: ander-model"));
+  assert.match(String(call("status", "voorbeeld.nl").stdout), /agent +claude met proefmodel; in de backlog: claude met ander-model/);
+  assert.match(String(call("doctor", "voorbeeld.nl").stdout), /begon op claude met proefmodel en de backlog zegt claude met ander-model/);
+});
+
+test("een model dat niet antwoordt houdt alleen zijn eigen site tegen (#787)", () => {
+  const { home: dir, call } = home();
+  const path = join(dir, "backlog.yaml");
+  call("add", "https://www.stil.nl/", "--agent", "claude", "--model", "stil-model", "--organisation", "Organisatie", "--name", "Stil");
+  // De stille site staat vooraan en geeft haar plek terug, dus met één plek begint de andere.
+  const [first, second] = readFileSync(path, "utf8").split(/(?=^- url: https:\/\/www\.stil)/m);
+  writeFileSync(path, `${second}\n${first}`);
+  const result = call("run");
+  assert.equal(result.status, 1);
+  assert.match(String(result.stderr), /stil\.nl start niet, want claude met stil-model werkt niet: geen antwoord: sleutel ontbreekt/);
+  assert.match(String(result.stdout), /voorbeeld\.nl: claude met proefmodel/);
+  const state = readState(join(dir, ".loep", "state.json"));
+  assert.equal(state.sites["voorbeeld.nl"]?.phase, "klaar");
+  assert.equal(state.sites["stil.nl"], undefined);
+});
+
+test("sites met dezelfde keuze krijgen samen één korte vraag (#787)", () => {
+  const { home: dir, call } = home();
+  call("add", "https://www.tweede.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Organisatie", "--name", "Tweede");
+  assert.equal(call("run", "--sites", "2").status, 0);
+  assert.equal(readFileSync(join(dir, "proeven"), "utf8").trim().split("\n").length, 1);
+});
+
+test("setup bewaart alleen een model dat antwoordt, en add neemt het over (#787)", () => {
+  const { home: dir, call } = home();
+  const path = join(dir, "instellingen.yaml");
+  // Een nieuwe gebruiker: er is niets ingesteld, en loep vult geen model in.
+  const none = call("add", "https://www.nieuw.nl/", "--organisation", "Organisatie", "--name", "Nieuw");
+  assert.equal(none.status, 1);
+  assert.match(String(none.stderr), /Draai eerst loep setup/);
+  assert.match(String(call("setup").stderr), /nog niets ingesteld/);
+  assert.match(String(call("setup", "--agent", "opencode").stderr), /model ontbreekt/);
+
+  assert.equal(call("setup", "--agent", "claude", "--model", "proefmodel", "--pass-env", "EEN_SLEUTEL").status, 0);
+  const saved = readFileSync(path, "utf8");
+  assert.match(saved, /agent: claude\nmodel: proefmodel\npass-env:\n {2}- EEN_SLEUTEL/);
+  const refused = call("setup", "--agent", "claude", "--model", "stil-model");
+  assert.equal(refused.status, 1);
+  assert.match(String(refused.stderr), /Er is niets bewaard/);
+  assert.equal(readFileSync(path, "utf8"), saved);
+  assert.match(String(call("setup").stdout), /claude met proefmodel/);
+
+  assert.equal(call("add", "https://www.nieuw.nl/", "--organisation", "Organisatie", "--name", "Nieuw").status, 0);
+  // Met een optie geldt alleen wat er staat: een sleutel voor het ene model hoort niet bij het andere.
+  assert.equal(call("add", "https://www.eigen.nl/", "--agent", "claude", "--model", "eigen-model", "--organisation", "Organisatie", "--name", "Eigen").status, 0);
+  const blocks = readFileSync(join(dir, "backlog.yaml"), "utf8").split(/(?=^- url)/m);
+  assert.match(blocks.find((block) => block.includes("nieuw.nl"))!, /model: proefmodel\n {2}pass-env:\n {4}- EEN_SLEUTEL/);
+  assert.doesNotMatch(blocks.find((block) => block.includes("eigen.nl"))!, /EEN_SLEUTEL/);
+
+  // Andere instellingen later veranderen een site die er al staat niet.
+  call("setup", "--agent", "claude", "--model", "later-model");
+  assert.match(String(call("status", "nieuw.nl").stdout), /claude met proefmodel/);
+});
+
+test("hervatten begint niet op een model dat niet antwoordt, en de vraag blijft staan (#787)", () => {
+  const { home: dir, call } = home();
+  call("run");
+  const path = join(dir, ".loep", "state.json");
+  const choice = { agent: "claude" as const, model: "stil-model", command: null, passEnv: [] };
+  updateSite(path, "voorbeeld.nl", { phase: "vraagt", choice, question: { textNl: "Mag het?", command: null } });
+  const backlog = join(dir, "backlog.yaml");
+  writeFileSync(backlog, readFileSync(backlog, "utf8").replace("model: proefmodel", "model: stil-model"));
+  const result = call("resume", "voorbeeld.nl");
+  assert.equal(result.status, 1);
+  assert.match(String(result.stderr), /geen antwoord: sleutel ontbreekt/);
+  assert.equal(readState(path).sites["voorbeeld.nl"]?.phase, "vraagt");
+  assert.equal(readState(path).sites["voorbeeld.nl"]?.question?.textNl, "Mag het?");
 });

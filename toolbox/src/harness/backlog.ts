@@ -1,12 +1,15 @@
 import { existsSync, readFileSync } from "node:fs";
 import { parse, stringify } from "yaml";
 import { writeAtomic } from "./atomic.ts";
+import { choiceProblemNl, toChoice, type Choice, type RawChoice } from "./backend.ts";
+import { choiceKeys, readRawChoice } from "./settings.ts";
 
 /*
  * The backlog: one hand-edited YAML file with the sites that have to be looked at. It says what the
  * person wants, not how far a run got; that is state.json. `add` appends a block and leaves the rest of
  * the file alone, so comments and order survive an edit by hand. Reading is forgiving: a missing field
- * gets a default and a warning, because a hand-edited file with one wrong key should not stop a run.
+ * gets a default and a warning, because a hand-edited file with one wrong key should not stop a run. The
+ * agent and the model have no default here: a site without them does not start (#787).
  */
 
 const PURPOSES = ["verbeteren", "verantwoorden"] as const;
@@ -39,6 +42,8 @@ export interface Site {
   name: string;
   organisation: string;
   purpose: Purpose;
+  /** What a run works with, as the person wrote it; `siteChoice` checks it before a start. */
+  choice: RawChoice;
   sending: Sending;
   /** Origins that belong to the site: a subdomain, the documentation, the portal of the vendor. */
   alsoOrigins: string[];
@@ -116,6 +121,9 @@ function toSite(raw: unknown, index: number, problems: Problem[]): Site {
     problems.push({ where, textNl: `purpose is "${purposeText}", dat ken ik niet; ik neem "verbeteren". Kies uit ${PURPOSES.join(", ")}` });
   }
   const purpose: Purpose = (PURPOSES as readonly string[]).includes(purposeText) ? (purposeText as Purpose) : "verbeteren";
+  const choice = readRawChoice(entry);
+  const choiceProblem = choiceProblemNl(choice);
+  if (choiceProblem !== null) problems.push({ where, textNl: `${choiceProblem}; zo start loep deze site niet` });
   const rawSending = entry["sending"];
   const sending = rawSending !== null && typeof rawSending === "object" && !Array.isArray(rawSending) ? (rawSending as Record<string, unknown>) : {};
   const max = sending["max"] === undefined || sending["max"] === null ? null : Number(sending["max"]);
@@ -150,6 +158,7 @@ function toSite(raw: unknown, index: number, problems: Problem[]): Site {
     name: text(entry["name"]) || slug,
     organisation,
     purpose,
+    choice,
     sending: { allow: sending["allow"] === true, max: max !== null && Number.isInteger(max) && max >= 0 ? max : null },
     alsoOrigins: words(entry["also-origins"]),
     neverOpen: words(entry["never-open"]),
@@ -160,6 +169,18 @@ function toSite(raw: unknown, index: number, problems: Problem[]): Site {
     vendorTags: words(entry["vendor-tags"]),
     note: text(entry["note"]),
   };
+}
+
+/**
+ * What a site runs on. Nothing is filled in, not even from the settings: those are for new sites. The error
+ * says which lines the person can add.
+ */
+export function siteChoice(site: Pick<Site, "slug" | "choice">): Choice {
+  const problem = choiceProblemNl(site.choice);
+  if (problem === null) return toChoice(site.choice);
+  throw new Error(
+    `${site.slug} start niet: ${problem}. Zet bij deze site in de backlog bijvoorbeeld:\n  agent: opencode\n  model: <provider>/<model>\nWelke modellen je hebt, zegt: opencode models. Heb je loep setup gedraaid, neem dan de regels uit instellingen.yaml over`,
+  );
 }
 
 export interface Backlog {
@@ -192,6 +213,7 @@ export interface AddInput {
   name?: string | undefined;
   organisation?: string | undefined;
   purpose?: string | undefined;
+  choice: RawChoice;
   sending?: Sending | undefined;
   alsoOrigins?: string[] | undefined;
   neverOpen?: string[] | undefined;
@@ -222,6 +244,8 @@ export function addSite(path: string, input: AddInput): Site {
   if (existing.sites.some((site) => site.slug === slug)) throw new Error(`er staat al een site met de slug ${slug} in de backlog; geef met --slug een eigen naam als het een andere site is`);
   const purpose = input.purpose ?? "verbeteren";
   if (!(PURPOSES as readonly string[]).includes(purpose)) throw new Error(`purpose is "${purpose}"; kies uit ${PURPOSES.join(", ")}`);
+  const choiceProblem = choiceProblemNl(input.choice);
+  if (choiceProblem !== null) throw new Error(choiceProblem);
   const max = input.sending?.max ?? null;
   if (max !== null && (!Number.isInteger(max) || max < 0)) throw new Error(`--max-sends moet een heel getal van 0 of meer zijn`);
   const atOnce = input.atOnce ?? 2;
@@ -235,6 +259,7 @@ export function addSite(path: string, input: AddInput): Site {
     name: input.name?.trim() || slug,
     organisation: input.organisation?.trim() ?? "",
     purpose: purpose as Purpose,
+    choice: input.choice,
     sending: { allow: input.sending?.allow === true, max },
     alsoOrigins: input.alsoOrigins ?? [],
     neverOpen: input.neverOpen ?? [],
@@ -259,6 +284,7 @@ function toFileShape(site: Site): Record<string, unknown> {
     name: site.name,
     organisation: site.organisation,
     purpose: site.purpose,
+    ...choiceKeys(site.choice),
     sending: { allow: site.sending.allow, max: site.sending.max },
     "also-origins": site.alsoOrigins,
     "never-open": site.neverOpen,

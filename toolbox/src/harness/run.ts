@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { backendCommand, backendOfLine, keepInTranscript, stepOf, transcriptText, type Backend } from "./backend.ts";
+import { programOf, backendOfLine, keepInTranscript, stepOf, transcriptText, type Choice } from "./backend.ts";
 import { cliArgs, toolboxCli } from "./paths.ts";
 import type { Question } from "./state.ts";
 
@@ -30,7 +30,7 @@ interface ContentBlock {
 
 export interface StartOptions {
   /** Which agent runs the regie: its stream is read in the words of that backend. */
-  backend: Backend;
+  choice: Choice;
   args: string[];
   env: NodeJS.ProcessEnv;
   cwd: string;
@@ -43,7 +43,7 @@ export interface StartOptions {
 
 export function startRegie(options: StartOptions): Promise<RegieResult> {
   return new Promise((resolve, reject) => {
-    const command = backendCommand(options.backend);
+    const command = programOf(options.choice);
     const child = spawn(command, options.args, { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "pipe"] });
     let step: string | null = null;
     let pending = "";
@@ -78,9 +78,9 @@ export function startRegie(options: StartOptions): Promise<RegieResult> {
       while (index >= 0) {
         const line = pending.slice(0, index);
         pending = pending.slice(index + 1);
-        if (line.trim() !== "" && keepInTranscript(options.backend, line)) {
+        if (line.trim() !== "" && keepInTranscript(options.choice.agent, line)) {
           appendFileSync(options.transcript, `${line}\n`, { mode: 0o600 });
-          const found = stepOf(options.backend, line);
+          const found = stepOf(options.choice.agent, line);
           // opencode says "started" at every step; a second one must not erase the step before it.
           if (found !== null && !(found === "gestart" && step !== null)) {
             step = found;

@@ -8,20 +8,67 @@ loep schrijft nooit in de map van een run. Het zegel van loep dekt het bewijs da
 
 ## Installeren
 
-Het harnas zit in de toolbox; er is niets extra's te installeren. Het commando `loep` zelf maak je met `npm link` in `toolbox/`, één keer na het ophalen van de repository. Draai je loep liever zonder link, dan werkt `node toolbox/src/cli.ts` in plaats van `loep` overal in deze uitleg. Begin met `loep doctor`. Dat controleert wat een run nodig heeft: node, de toolbox, de werkstroom, de pluginversie, welke agent de regie wordt en waarom, de VLAM-routes, de vrije schijfruimte, de backlog en of de stand nog leest. Onder 15 GB vrij begint loep geen run: `run` weigert dan met de vrije ruimte erbij, en `LOEP_MIN_FREE_GB` verzet die grens voor een machine waar je zelf oplet. Die vloer is voor de laatste site die start. Met `--sites 3` telt `run` 2 GB extra op voor elke site na de eerste, want drie runs die tegelijk op dezelfde ruimte beginnen lopen de schijf vol halverwege; `LOEP_GB_PER_RUN` verzet dat getal. Een run die al loopt stopt niet als de schijf onder de vloer komt, want uren weggooien kost meer dan het stukje ruimte dat zo'n run nog schrijft. loep schrijft het in `loep.log`, en `loep status` en `loep watch` zeggen het met de vrije ruimte erbij. Eindigt de run terwijl de schijf nog onder de vloer zit, dan blijft die regel in `loep status` staan tot de volgende start van de site. Met `--routes` proeft `doctor` de VLAM-routes vooraf.
+Het harnas zit in de toolbox; er is niets extra's te installeren. Het commando `loep` zelf maak je met `npm link` in `toolbox/`, één keer na het ophalen van de repository. Draai je loep liever zonder link, dan werkt `node toolbox/src/cli.ts` in plaats van `loep` overal in deze uitleg. Begin met `loep doctor`. Dat controleert wat een run nodig heeft: node, de toolbox, de werkstroom, de pluginversie, je standaard voor nieuwe sites, de agents uit de backlog, de vrije schijfruimte, de backlog en of de stand nog leest. Onder 15 GB vrij begint loep geen run: `run` weigert dan met de vrije ruimte erbij, en `LOEP_MIN_FREE_GB` verzet die grens voor een machine waar je zelf oplet. Die vloer is voor de laatste site die start. Met `--sites 3` telt `run` 2 GB extra op voor elke site na de eerste, want drie runs die tegelijk op dezelfde ruimte beginnen lopen de schijf vol halverwege; `LOEP_GB_PER_RUN` verzet dat getal. Een run die al loopt stopt niet als de schijf onder de vloer komt, want uren weggooien kost meer dan het stukje ruimte dat zo'n run nog schrijft. loep schrijft het in `loep.log`, en `loep status` en `loep watch` zeggen het met de vrije ruimte erbij. Eindigt de run terwijl de schijf nog onder de vloer zit, dan blijft die regel in `loep status` staan tot de volgende start van de site. Met `--probe` stelt `doctor` elk model een korte vraag, om te zien of het antwoordt.
 
-## Welke agent
+## Agent en model
 
-loep levert zelf geen agent. De machine heeft er een van de gebruiker: `vlam-claude` (Claude Code tegen VLAM), `claude` (Claude Code met een eigen abonnement) of `opencode`. `loep doctor` zegt welke het wordt. Zonder keuze is dat de eerste die geïnstalleerd is, in die orde; `LOEP_REGIE` zet de keuze vast, bijvoorbeeld `LOEP_REGIE=opencode loep run`.
+loep werkt standaard met [OpenCode](https://opencode.ai/). Het model kies je zelf, van een provider waar je toegang toe hebt. Claude Code kan ook. loep levert geen van beide mee.
 
-De regie en elke agent van de golven draaien op dezelfde agent. Op Claude Code komt de skill uit deze checkout (`--plugin-dir`) en staan de instellingen en de pluginlijst van de gebruiker buiten de run, met een eigen configuratiemap. Op opencode komt de skill uit `skills/` van deze checkout en staat er een laag over de configuratie van de gebruiker, in `~/onderzoeken/.loep/opencode/opencode.json`: de provider, de sleutel en het model blijven die van de gebruiker, en de laag zet de tools die een run niet mag gebruiken op deny (`webfetch`, `websearch`, `curl`, `wget`).
+Stel je keuze één keer in:
+
+```
+opencode auth login     # als je nog geen provider hebt ingesteld
+loep setup
+```
+
+`loep setup` vraagt welke agent en welk model je wilt, en noemt de modellen uit je eigen OpenCode. Daarna krijgt het model een korte vraag. Pas als het antwoordt, bewaart loep je keuze in `~/onderzoeken/instellingen.yaml`:
+
+```yaml
+agent: opencode
+model: <provider>/<model>
+```
+
+Zonder terminal geef je de keuze mee: `loep setup --agent opencode --model <provider>/<model>`.
+
+`loep add` zet de keuze bij elke nieuwe site in `backlog.yaml`. Een run leest alleen die regels. Met een nieuwe `loep setup` verander je dus geen sites die er al staan. Geef je bij `loep add` zelf een agent of model op, dan geldt voor die site alleen wat je daar opgeeft.
+
+| Regel | Wat het is |
+|---|---|
+| `agent` | `opencode` of `claude` |
+| `model` | Bij OpenCode `provider/model`, zoals `opencode models` het noemt. Bij Claude Code de naam van het model, zoals `opus` |
+| `command` | Alleen nodig als je de agent met een eigen script start, bijvoorbeeld voor een sleutel of een tunnel. Het is één programma, zonder opties. Het script geeft alle opties door aan de agent en geeft diens uitvoer ongewijzigd terug. De agent zelf moet ook geïnstalleerd zijn |
+| `pass-env` | Alleen nodig als de sleutel in een omgevingsvariabele staat die loep niet vanzelf doorgeeft. Het is een lijst met namen, zoals `[MISTRAL_API_KEY]`. Zet de sleutel zelf nooit in dit bestand |
+
+### VLAM gebruiken
+
+Heb je toegang tot VLAM, dan kun je dat instellen. Daarna is het de standaard voor al je nieuwe sites. Zet VLAM eerst als provider in je configuratie van OpenCode. In dit voorbeeld heet die provider `vlam`:
+
+```
+loep setup --agent opencode --model vlam/vlam-code-vast --command vlam-code
+```
+
+`vlam-code` is een script dat de sleutel en de tunnel klaarzet en daarna OpenCode start. Het hoort niet bij loep. Werkt VLAM zonder dat script in je OpenCode, laat `--command` dan weg. Staat de sleutel in een variabele, kijk dan of `pass-env` nodig is; `VLAM_KEY` en `VLAM_KEY_PREPAID` geeft loep vanzelf door. Gebruik je Claude Code met het script `vlam-claude`, dan is het `--agent claude --model vlam-code-vast --command vlam-claude`.
+
+### Wat loep niet voor je kiest
+
+loep kiest nooit zelf een model en wisselt nooit van agent:
+
+- Ontbreken er regels, of kloppen ze niet, dan start die site niet. loep zegt welke regels erbij moeten. De andere sites gaan door.
+- Voor elke start en elke hervatting krijgt het model een korte vraag. Sites met dezelfde keuze delen die vraag binnen één `loep run`. Komt er binnen twee minuten geen antwoord, dan start de site niet en zegt loep wat er misging. `loep doctor --probe` stelt dezelfde vraag zonder een run te starten.
+- De eerste start legt agent, model en `command` vast voor de run. `loep status <site>` en het log noemen ze. Staat er daarna iets anders in de backlog, dan weigert loep om verder te gaan. Zet de oude regels terug, of begin met `--new` een run met de nieuwe keuze. `pass-env` mag wel veranderen.
+
+Staat je backlog er al langer, zet dan bij elke site `agent` en `model`, en als je ze gebruikt ook `command` en `pass-env`. Doe dat ook in de backlog van de meting, `~/onderzoeken/meting/backlog.yaml`. De variabele `LOEP_REGIE` werkt niet meer.
+
+De regie en elke agent van de golven draaien op dezelfde agent en hetzelfde model. loep geeft het model zelf mee. Op Claude Code komt de skill uit deze checkout (`--plugin-dir`) en staan de instellingen en de pluginlijst van de gebruiker buiten de run, met een eigen configuratiemap. Op OpenCode komt de skill uit `skills/` van deze checkout. Daar legt loep een laag over de configuratie van de gebruiker, in `~/onderzoeken/.loep/opencode/opencode.json`. De provider en de sleutel blijven die van de gebruiker. De laag zet de tools die een run niet mag gebruiken op deny (`webfetch`, `websearch`, `curl`, `wget`).
 
 Twee verschillen die je merkt:
 
-- Een model per rol (`--models walks=sonnet`) bestaat alleen bij Claude Code; op opencode draait elke agent op het model uit de configuratie.
-- Op opencode is de sessie van een agent een eigen proces zonder sessiegeschiedenis; `-c` van opencode gebruikt loep niet.
+- Op Claude Code kan een rol in de golven een ander model krijgen (`loep audit waves --models walks=sonnet`). Zonder die optie draait elke rol op het model van de run. Op OpenCode weigert loep `--models`.
+- Op OpenCode is de sessie van een agent een eigen proces zonder sessiegeschiedenis; `-c` van OpenCode gebruikt loep niet.
 
-De golven zelf (`loep audit waves`) zijn van loep, niet van de agent: dezelfde ronde, dezelfde opdrachten, dezelfde pauzes. Daarom maakt de keuze van de agent niet uit voor wat een run oplevert.
+Start je de golven van een run die niet door het harnas is begonnen, geef dan `--agent` en `--model` mee, en als je ze gebruikt ook `--command` en `--pass-env`. Bij een run van het harnas laat je ze weg.
+
+De golven zelf (`loep audit waves`) zijn van loep, niet van de agent: dezelfde ronde, dezelfde opdrachten, dezelfde pauzes. De oordelen komen wel van het model, dus een ander model kan tot een andere uitkomst komen.
 
 ## Een site erin zetten
 
@@ -37,6 +84,8 @@ Wat je weglaat vraagt loep als je aan een terminal zit, ook of de site achter ee
   name: Voorbeeld
   organisation: Ministerie van Voorbeeld
   purpose: verbeteren            # of verantwoorden
+  agent: opencode                # zie Agent en model
+  model: <provider>/<model>
   sending:
     allow: false                 # mag een agent naar de site versturen?
     max: null                    # null: het budget van loep zelf, 5 op een testomgeving en 50 op deze machine
@@ -91,7 +140,7 @@ De breedte mag ook van het tijdstip afhangen. Zet daarvoor `~/onderzoeken/.loep/
 
 Een tempo zet je ook bij het toevoegen: `loep add <url> --navigation-delay 2`.
 
-loep pakt het slot van de site, start de regie op de gekozen agent en leest de stream voor de voortgang: `inventory`, `gate`, `waves`. Een site die op een mens wacht houdt de rest niet tegen. Elke site krijgt één map voor zijn run: `~/onderzoeken/<slug>/<datum>/`. Een tweede start op dezelfde dag gaat verder in dezelfde map, want de run zelf zegt waar hij staat.
+loep pakt het slot van de site, start de regie op de agent en het model van de site en leest de stream voor de voortgang: `inventory`, `gate`, `waves`. Een site die op een mens wacht houdt de rest niet tegen. Elke site krijgt één map voor zijn run: `~/onderzoeken/<slug>/<datum>/`. Een tweede start op dezelfde dag gaat verder in dezelfde map, want de run zelf zegt waar hij staat.
 
 Een regie die een subagent start en haar beurt teruggeeft, wacht daarop; zonder ingrijpen stopt `claude -p` zo'n subagent na tien minuten en blijft er een half onderzoek achter. loep zet die grens op zes uur en start, als een beurt toch zonder vraag en zonder zegel eindigt, zelf de volgende beurt, tot twintig keer, alleen zolang de run groeit en alleen zolang er 15 GB vrij is. Groeien is dat de inhoud van de run verandert: een bestand dat erbij kwam, zoals een antwoord, een waarneming of een schermafbeelding van de golven, of een ander doel in `manifest.json`. Een bestand dat opnieuw geschreven wordt met dezelfde lengte telt niet, en de stapelog van het manifest telt niet mee: een commando dat in een kringetje opnieuw draait zet daar een stap bij zonder dat er iets uit kwam. De logboeken die alleen maar regels erbij schrijven, zoals `reads-refused.jsonl`, tellen wel, dus een regie die dezelfde pagina's blijft bekijken houdt haar beurten; die grens is er voor een regie die niets meer oplevert, niet voor elke vorm van vastlopen. Hervat je zelf, dan begint die telling opnieuw. Een run telt pas als klaar wanneer `audit verify` zegt dat het zegel klopt met wat er staat: een zegel van voor een antwoord telt niet.
 
@@ -113,7 +162,7 @@ loep doctor <site>       # schijf, checkout en regie van de run
 
 Een run van uren hoef je niet via het transcript te volgen. `loep watch` leest de stand elke paar seconden en schrijft alleen wat verandert: de stap die de regie doet, een vraag, een rapport dat klaarstaat. Zonder site kijkt het naar de hele backlog. Zodra geen enkele site meer bezig is, stopt het. De exitcode is 0 als ook niets op een mens wacht, en 1 bij een vraag, een fout, een stilgezette run of een run waarvan het proces weg is.
 
-`loep doctor <site>` kijkt naar de run zelf in plaats van naar de machine: de vrije schijfruimte waaronder een volgende site weigert, of de checkout nog dezelfde is als waarin de run begon, en of de regie nog leeft. Dat is de vergelijking die `resume` doet, maar dan voordat je het probeert.
+`loep doctor <site>` kijkt naar de run zelf in plaats van naar de machine: de vrije schijfruimte waaronder een volgende site weigert, of de checkout, de agent en het model nog dezelfde zijn als waarmee de run begon, en of de regie nog leeft. Dat is de vergelijking die `resume` doet, maar dan voordat je het probeert.
 
 ## Als loep om een mens stopt
 
@@ -144,6 +193,8 @@ just testsite                 # in een ander venster: de twee testwebsites op 47
 loep dev meting               # beide erdoor, met agents; de rapporten komen in ~/onderzoeken/meting/rapporten/
 loep dev meting --only lindewaard
 ```
+
+Nieuwe testwebsites krijgen de keuze uit `loep setup`, of wat je meegeeft met `--agent`, `--model`, `--command` en `--pass-env`. Testwebsites die al in de backlog van de meting staan, houden hun eigen regels. Kijk die dus na voor je begint. De meting voor een release van loep draait op OpenCode met VLAM (`agent: opencode`, `model: vlam/vlam-code-vast`).
 
 Na een verzegelde run zet loep het rapport zelf buiten de run, met de opdracht `audit handout` van de toolbox: `~/onderzoeken/meting/rapporten/rapport-lindewaard-2026-11-23-concept.pdf` en de korte versie en de html ernaast. De naam zegt de site zoals loep die kent, niet de host van de url, want `rapport-127.0.0.1-4710` leest niet.
 

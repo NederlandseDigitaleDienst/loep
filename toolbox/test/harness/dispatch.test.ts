@@ -21,7 +21,7 @@ const harness = fileURLToPath(new URL("../../src/harness/cli.ts", import.meta.ur
 function home(started = true): { call: (...args: string[]) => ReturnType<typeof spawnSync> } {
   const dir = mkdtempSync(join(tmpdir(), "dispatch-"));
   const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0" };
-  const added = spawnSync("node", [harness, "add", "https://www.voorbeeld.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Voorbeeld"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const added = spawnSync("node", [harness, "add", "https://www.voorbeeld.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", "Voorbeeld"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(added.status, 0, String(added.stderr));
   if (started) {
     const run = join(dir, "voorbeeld.nl", "2026-11-28");

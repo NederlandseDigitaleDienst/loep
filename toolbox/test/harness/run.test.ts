@@ -29,17 +29,18 @@ const site = (overrides: Partial<Site> = {}): Site => ({
   atOnce: 3,
   navigationDelay: null,
   mailbox: null,
+  choice: { agent: "claude", model: "proefmodel", command: null, passEnv: [] },
   vendorTags: [],
   note: "",
   ...overrides,
 });
 
-/** A home of loep in a temporary folder, with a `vlam-claude` on the path that does what the body says. */
+/** A home of loep in a temporary folder, with a `claude` on the path that does what the body says. */
 function fakeHome(body: string): string {
   const home = mkdtempSync(join(tmpdir(), "backlog-home-"));
   const bin = join(home, "bin");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "vlam-claude"), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   process.env["LOEP_HOME"] = home;
   // De schijf van de machine waar de proef draait zegt niets over wat hier getest wordt.
   process.env["LOEP_MIN_FREE_GB"] = "0";
@@ -484,4 +485,37 @@ test("de groei van een run is wat er in de run bij kwam, niet de wijzigingstijd 
   } finally {
     rmSync(run, { recursive: true, force: true });
   }
+});
+
+test("een run houdt zijn agent en model, en hervatten op iets anders laat alles zoals het was (#787)", async () => {
+  const home = fakeHome(`echo "$@" > args.txt
+echo "# Vraag
+
+Mag het?" > vraag.md
+echo '{"type":"result","result":"klaar"}'`);
+  const first = await runSite({ site: site() });
+  assert.deepEqual(first.choice, site().choice);
+  assert.match(readFileSync(join(home, ".loep", "voorbeeld.nl", "args.txt"), "utf8"), /--model proefmodel/);
+  assert.match(readFileSync(join(home, ".loep", "voorbeeld.nl", "loep.log"), "utf8"), /regie: claude met proefmodel/);
+
+  const path = join(home, ".loep", "state.json");
+  const before = readFileSync(path, "utf8");
+  await assert.rejects(() => runSite({ site: site({ choice: { ...site().choice, model: "ander-model" } }), resumeNl: "Ga door.", byPerson: true }), /begonnen op claude met proefmodel en de backlog zegt nu claude met ander-model.*--new/s);
+  assert.equal(readFileSync(path, "utf8"), before);
+  assert.ok(existsSync(join(home, ".loep", "voorbeeld.nl", "vraag.md")), "de vraag staat er nog");
+
+  // Een ander startcommando is ook een andere keuze; een andere naam voor de sleutel niet.
+  await assert.rejects(() => runSite({ site: site({ choice: { ...site().choice, command: "start-agent" } }) }), /gestart met start-agent/);
+  assert.equal((await runSite({ site: site({ choice: { ...site().choice, passEnv: ["EEN_SLEUTEL"] } }) })).run, first.run);
+
+  const fresh = await runSite({ site: site({ choice: { ...site().choice, model: "ander-model" } }), newRun: true });
+  assert.equal(fresh.choice?.model, "ander-model");
+  assert.notEqual(fresh.run, first.run);
+});
+
+test("een site zonder agent en model begint niet, en loep zegt welke regels erbij moeten (#787)", async () => {
+  const home = fakeHome("touch gestart");
+  await assert.rejects(() => runSite({ site: site({ choice: { agent: "", model: "", command: null, passEnv: [] } }) }), /agent en model ontbreken.*agent: opencode\n {2}model: <provider>\/<model>/s);
+  assert.equal(existsSync(join(home, ".loep", "voorbeeld.nl", "gestart")), false);
+  assert.equal(readState(join(home, ".loep", "state.json")).sites["voorbeeld.nl"], undefined);
 });

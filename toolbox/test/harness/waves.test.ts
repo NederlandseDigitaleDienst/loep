@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { jsonIn, runAgent, workDirFor, workflowFunction } from "../../src/harness/waves.ts";
+import type { Choice } from "../../src/harness/backend.ts";
+import { updateSite } from "../../src/harness/state.ts";
+import { choiceOfRun, jsonIn, runAgent, runWaves, workDirFor, workflowFunction } from "../../src/harness/waves.ts";
 
 /*
  * The waves run the workflow file that the audit already had, with the three globals the Workflow tool
  * used to give it. These tests hold that wiring: the script loads, the arguments reach it, and an agent
  * that says nothing pauses the run instead of skipping it.
  */
+
+const CLAUDE: Choice = { agent: "claude", model: "proefmodel", command: null, passEnv: [] };
 
 test("de workflow laadt en stopt als de stand zegt dat de run klaar is", async () => {
   const workflow = workflowFunction();
@@ -85,16 +89,73 @@ async function withPath<T>(dir: string, body: () => Promise<T>): Promise<T> {
 
 test("een agent die een antwoord geeft levert het antwoord", async () => {
   const dir = fakeClaude(`printf '%s\\n' '{"type":"result","result":"klaar"}'`);
-  const answer = await withPath(dir, async () => runAgent("claude", "vraag", {}, dir, "/x/run"));
+  const answer = await withPath(dir, async () => runAgent(CLAUDE, "vraag", {}, dir, "/x/run"));
   assert.equal(answer, "klaar");
 });
 
 test("een fout van het model telt als geen antwoord, ook met code 0", async () => {
   const dir = fakeClaude(`printf '%s\\n' '{"type":"result","is_error":true,"result":"API Error: limiet"}'`);
-  await assert.rejects(withPath(dir, async () => runAgent("claude", "vraag", {}, dir, "/x/run")), /geen antwoord \(code 0\)/);
+  await assert.rejects(withPath(dir, async () => runAgent(CLAUDE, "vraag", {}, dir, "/x/run")), /geen antwoord \(code 0\)/);
 });
 
 test("een agent die met een foutcode stopt telt als geen antwoord", async () => {
   const dir = fakeClaude(`printf '%s\\n' '{"type":"result","result":"klaar"}'\nexit 1`);
-  await assert.rejects(withPath(dir, async () => runAgent("claude", "vraag", {}, dir, "/x/run")), /geen antwoord \(code 1\)/);
+  await assert.rejects(withPath(dir, async () => runAgent(CLAUDE, "vraag", {}, dir, "/x/run")), /geen antwoord \(code 1\)/);
+});
+
+test("een agent draait op het model van de run, of op dat van zijn rol (#787)", async () => {
+  const dir = fakeClaude(`model=""\nwhile [ $# -gt 0 ]; do case "$1" in --model) model="$2"; shift ;; esac; shift; done\nprintf '{"type":"result","result":"%s"}\\n' "$model"`);
+  assert.equal(await withPath(dir, async () => runAgent(CLAUDE, "vraag", {}, dir, "/x/run")), "proefmodel");
+  assert.equal(await withPath(dir, async () => runAgent(CLAUDE, "vraag", { model: "sonnet" }, dir, "/x/run")), "sonnet");
+});
+
+/** Run the body with a home of loep of its own. */
+async function withHome(body: (home: string) => Promise<void>): Promise<void> {
+  const home = mkdtempSync(join(tmpdir(), "waves-home-"));
+  const before = process.env["LOEP_HOME"];
+  process.env["LOEP_HOME"] = home;
+  try {
+    await body(home);
+  } finally {
+    if (before === undefined) delete process.env["LOEP_HOME"];
+    else process.env["LOEP_HOME"] = before;
+  }
+}
+
+test("de golven nemen de keuze van de run over, en weigeren een andere (#787)", async () => {
+  await withHome(async (home) => {
+    const run = join(home, "voorbeeld.nl", "2026-12-01");
+    mkdirSync(run, { recursive: true });
+    updateSite(join(home, ".loep", "state.json"), "voorbeeld.nl", { run, choice: CLAUDE });
+    assert.deepEqual(choiceOfRun(run, {}), CLAUDE);
+    assert.deepEqual(choiceOfRun(run, { agent: "claude", model: "proefmodel" }), CLAUDE);
+    assert.throws(() => choiceOfRun(run, { model: "ander-model" }), /draait op claude met proefmodel, niet op claude met ander-model/);
+    assert.throws(() => choiceOfRun(run, { agent: "opencode" }), /laat --agent, --model en --command weg/);
+  });
+});
+
+test("een run buiten het harnas vraagt agent en model, en loep vult niets in (#787)", async () => {
+  await withHome(async (home) => {
+    const run = join(home, "los");
+    assert.throws(() => choiceOfRun(run, {}), /--agent en --model nodig/);
+    assert.throws(() => choiceOfRun(run, { agent: "claude" }), /--agent en --model nodig/);
+    assert.throws(() => choiceOfRun(run, { agent: "codex", model: "een-model" }), /kies uit/);
+    assert.deepEqual(choiceOfRun(run, { agent: "claude", model: "een-model" }), { ...CLAUDE, model: "een-model" });
+    assert.deepEqual(choiceOfRun(run, { ...CLAUDE, command: "start-agent", passEnv: ["EEN_SLEUTEL"] }), { ...CLAUDE, command: "start-agent", passEnv: ["EEN_SLEUTEL"] });
+    // Een stand die niet te lezen is kan deze run bevatten, dus dan beslissen de opties niet.
+    mkdirSync(join(home, ".loep"), { recursive: true });
+    writeFileSync(join(home, ".loep", "state.json"), "{kapot");
+    assert.throws(() => choiceOfRun(run, { agent: "claude", model: "een-model" }), /is niet te lezen/);
+  });
+});
+
+test("op opencode is een model per rol een fout, en geen optie die niets doet (#787)", async () => {
+  await assert.rejects(runWaves({ run: "/x/run", choice: { agent: "opencode", model: "provider/een-model", command: null, passEnv: [] }, models: { walks: "sonnet" }, log: () => {} }), /--models werkt alleen bij claude;/);
+});
+
+test("een agent van de golven start met het commando van de gebruiker (#787)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "waves-command-"));
+  const command = join(dir, "start-agent");
+  writeFileSync(command, `#!/bin/sh\nprintf '%s\\n' '{"type":"result","result":"via het script"}'\n`, { mode: 0o755 });
+  assert.equal(await runAgent({ ...CLAUDE, command }, "vraag", {}, dir, "/x/run"), "via het script");
 });

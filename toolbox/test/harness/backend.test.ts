@@ -3,13 +3,16 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { agentArgs, backendOfLine, chooseBackend, finalTextOf, regieArgs, regieEnv, regieEnvOf, stepOf, transcriptText } from "../../src/harness/backend.ts";
+import { agentArgs, backendOfLine, choiceProblemNl, finalTextOf, missingProgramsNl, probeArgs, programOf, regieArgs, regieEnv, regieEnvOf, stepOf, toChoice, transcriptText, type Choice, type RawChoice } from "../../src/harness/backend.ts";
 
 /*
- * The agent is a fact of the machine, not part of loep: `LOEP_REGIE` picks one, otherwise the first that
- * is installed. What differs between claude and opencode is the command line, the environment and the
- * stream; these tests hold those three, so a run says which step it is on whichever agent answers.
+ * A person writes the agent and the model down; loep checks them and passes them along, and never picks
+ * another. What differs between claude and opencode is the command line, the environment and the stream;
+ * these tests hold those three, so a run says which step it is on whichever agent answers.
  */
+
+const CLAUDE: Choice = { agent: "claude", model: "een-model", command: null, passEnv: [] };
+const OPENCODE: Choice = { agent: "opencode", model: "provider/een-model", command: null, passEnv: [] };
 
 /** A PATH with only the programs named, so `which` finds what this test wants it to find. */
 function pathWith(...names: string[]): string {
@@ -22,29 +25,70 @@ function pathWith(...names: string[]): string {
   return `${dir}:/usr/bin:/bin`;
 }
 
-test("LOEP_REGIE kiest de agent, en een naam die niet bestaat is een fout met de keuzes erin", () => {
-  const path = pathWith("opencode", "claude");
-  assert.deepEqual(chooseBackend({ PATH: path, LOEP_REGIE: "opencode" }).backend, "opencode");
-  assert.throws(() => chooseBackend({ PATH: path, LOEP_REGIE: "codex" }), /kies uit vlam-claude, claude, opencode/);
-  assert.throws(() => chooseBackend({ PATH: path, LOEP_REGIE: "vlam-claude" }), /staat niet op het pad/);
+test("een keuze is een bekende agent met een model, en anders zegt loep wat eraan schort (#787)", () => {
+  const problem = (raw: Partial<RawChoice>): string | null => choiceProblemNl({ ...OPENCODE, ...raw });
+  assert.equal(problem({}), null);
+  assert.equal(problem({ agent: "", model: "" }), "agent en model ontbreken");
+  assert.equal(problem({ agent: "" }), "agent ontbreekt");
+  assert.equal(problem({ model: "" }), "model ontbreekt");
+  assert.match(problem({ agent: "codex" }) ?? "", /kies uit opencode, claude/);
+  for (const model of ["een-model", "/een-model", "provider/", "provider/een model"]) assert.match(problem({ model }) ?? "", /provider\/model/, model);
+  assert.equal(problem({ model: "provider/groep/een-model" }), null);
+  assert.equal(problem({ agent: "claude", model: "een-model" }), null);
+  assert.equal(problem({ command: "/opt/eigen/start-agent" }), null);
+  for (const command of ["", "start --snel"]) assert.match(problem({ command }) ?? "", /één programma/, command);
+  assert.throws(() => toChoice({ ...OPENCODE, model: "" }), /model ontbreekt/);
 });
 
-test("zonder LOEP_REGIE wint de eerste die geinstalleerd is", () => {
-  assert.equal(chooseBackend({ PATH: pathWith("claude", "opencode") }).backend, "claude");
-  assert.equal(chooseBackend({ PATH: pathWith("vlam-claude", "claude") }).backend, "vlam-claude");
-  assert.equal(chooseBackend({ PATH: pathWith("opencode") }).backend, "opencode");
-  assert.throws(() => chooseBackend({ PATH: pathWith() }), /geen agent gevonden/);
+test("een sleutel die per ongeluk in pass-env staat, herhaalt loep niet (#787)", () => {
+  assert.equal(choiceProblemNl({ ...OPENCODE, passEnv: ["MISTRAL_API_KEY", "_eigen2"] }), null);
+  for (const pasted of ["sk-geheim-123", "SLEUTEL=geheim-123", ""]) {
+    const problem = choiceProblemNl({ ...OPENCODE, passEnv: [pasted] }) ?? "";
+    assert.match(problem, /alleen de naam/);
+    assert.doesNotMatch(problem, /geheim/);
+  }
+});
+
+test("een eigen startcommando heeft de agent zelf ook nodig (#787)", () => {
+  const script: Choice = { ...OPENCODE, command: "start-agent" };
+  assert.equal(programOf(OPENCODE), "opencode");
+  assert.equal(programOf(script), "start-agent");
+  assert.equal(missingProgramsNl(script, { PATH: pathWith("start-agent", "opencode") }), null);
+  assert.equal(missingProgramsNl(script, { PATH: pathWith("start-agent", "claude") }), "opencode is niet gevonden");
+  assert.equal(missingProgramsNl(script, { PATH: pathWith("claude") }), "start-agent en opencode zijn niet gevonden");
+});
+
+test("de regie, elke agent en de proef krijgen het model van de run mee (#787)", () => {
+  for (const choice of [CLAUDE, OPENCODE]) {
+    for (const args of [regieArgs(choice, "prompt", "/runs/voorbeeld"), agentArgs(choice, "prompt", "/runs/voorbeeld"), probeArgs(choice, "prompt")]) {
+      assert.equal(args.filter((arg) => arg === "--model").length, 1, choice.agent);
+      assert.equal(args[args.indexOf("--model") + 1], choice.model, choice.agent);
+    }
+  }
+  // Dit script kiest zijn sleutel en het model van subagents op deze variabele, wat er ook op de commandoregel staat.
+  assert.equal(regieEnvOf({ ...CLAUDE, command: "/opt/bin/vlam-claude" }, {})["VLAM_CLAUDE_MODEL"], "een-model");
+  assert.equal(regieEnvOf(CLAUDE, { VLAM_CLAUDE_MODEL: "ander-model" })["VLAM_CLAUDE_MODEL"], undefined);
+});
+
+test("alleen de variabelen die de gebruiker noemt gaan mee, en de mappen van loep gaan voor (#787)", () => {
+  const source = { PATH: "/usr/bin:/bin", MISTRAL_API_KEY: "sleutel", GITHUB_TOKEN: "token", CLAUDE_CONFIG_DIR: "/van-de-persoon" };
+  const env = regieEnvOf({ ...CLAUDE, passEnv: ["MISTRAL_API_KEY", "CLAUDE_CONFIG_DIR", "BESTAAT_NIET"] }, source);
+  assert.equal(env["MISTRAL_API_KEY"], "sleutel");
+  assert.equal(env["GITHUB_TOKEN"], undefined);
+  assert.notEqual(env["CLAUDE_CONFIG_DIR"], "/van-de-persoon");
+  assert.equal("BESTAAT_NIET" in env, false);
+  assert.equal(regieEnvOf(OPENCODE, source)["MISTRAL_API_KEY"], undefined);
 });
 
 test("de commandoregel van de regie verschilt per agent, en de weigeringen zijn er bij allebei", () => {
-  const claude = regieArgs("claude", "prompt", "/runs/voorbeeld");
+  const claude = regieArgs(CLAUDE, "prompt", "/runs/voorbeeld");
   assert.equal(claude[0], "-p");
   assert.equal(claude[claude.indexOf("--output-format") + 1], "stream-json");
   assert.equal(claude[claude.indexOf("--add-dir") + 1], "/runs/voorbeeld");
   const denials = claude.slice(claude.indexOf("--disallowedTools") + 1);
   assert.ok(denials.includes("WebFetch"));
 
-  const opencode = regieArgs("opencode", "prompt", "/runs/voorbeeld");
+  const opencode = regieArgs(OPENCODE, "prompt", "/runs/voorbeeld");
   assert.deepEqual(opencode.slice(0, 3), ["run", "--format", "json"]);
   // Zonder deze vlag zou een vraag om toestemming de run laten hangen: er is niemand om te antwoorden.
   assert.ok(!opencode.includes("--auto"));
@@ -56,7 +100,7 @@ test("de omgeving van opencode is een laag over de configuratie van de gebruiker
   const before = process.env["LOEP_HOME"];
   process.env["LOEP_HOME"] = home;
   try {
-    const env = regieEnvOf("opencode");
+    const env = regieEnvOf(OPENCODE);
     const path = String(env["OPENCODE_CONFIG"]);
     assert.equal(path, join(home, ".loep", "opencode", "opencode.json"));
     const config = JSON.parse(readFileSync(path, "utf8")) as { skills: string[]; permission: Record<string, unknown> };
@@ -109,14 +153,11 @@ test("het antwoord van een agent komt uit de laatste tekst, niet uit het hele sp
   assert.equal(finalTextOf("opencode", ""), null);
 });
 
-test("een agent van de golven krijgt dezelfde rechten als de regie, met een model als de rol er een kiest", () => {
-  const withModel = agentArgs("claude", "prompt", "/runs/voorbeeld", "haiku");
-  assert.equal(withModel[withModel.indexOf("--output-format") + 1], "json");
-  assert.equal(withModel[withModel.indexOf("--model") + 1], "haiku");
-  assert.ok(withModel.includes("--add-dir"));
-  // Op opencode geldt het model van de configuratie; een rolmodelel bestaat daar niet.
-  const opencode = agentArgs("opencode", "prompt", "/runs/voorbeeld", "haiku");
-  assert.ok(!opencode.includes("--model"));
+test("een agent van de golven krijgt dezelfde rechten als de regie", () => {
+  const claude = agentArgs(CLAUDE, "prompt", "/runs/voorbeeld");
+  assert.equal(claude[claude.indexOf("--output-format") + 1], "json");
+  assert.ok(claude.includes("--add-dir"));
+  const opencode = agentArgs(OPENCODE, "prompt", "/runs/voorbeeld");
   assert.equal(opencode.at(-1), "prompt");
 });
 
@@ -126,7 +167,7 @@ test("de overlay staat op een map die alleen de gebruiker leest", () => {
   process.env["LOEP_HOME"] = home;
   try {
     mkdirSync(join(home, ".loep"), { recursive: true });
-    const env = regieEnvOf("opencode");
+    const env = regieEnvOf(OPENCODE);
     const dir = String(env["OPENCODE_CONFIG"]).replace(/\/opencode\.json$/, "");
     assert.equal(dir, join(home, ".loep", "opencode"));
   } finally {
@@ -143,8 +184,8 @@ test("een fout van het model is geen antwoord, bij beide agents", () => {
 
 test("een transcript leest ook als niemand zegt welke agent het schreef", () => {
   assert.equal(backendOfLine(JSON.stringify({ type: "tool_use", part: { tool: "bash" } })), "opencode");
-  assert.equal(backendOfLine(JSON.stringify({ type: "assistant", message: { content: [] } })), "vlam-claude");
-  assert.equal(backendOfLine("geen json"), "vlam-claude");
+  assert.equal(backendOfLine(JSON.stringify({ type: "assistant", message: { content: [] } })), "claude");
+  assert.equal(backendOfLine("geen json"), "claude");
 });
 
 test("de regie krijgt wat ze nodig heeft en niet de rest van de omgeving (#741)", () => {
@@ -198,11 +239,11 @@ test("regieEnvOf filtert de omgeving en zet daarna de eigen mappen (#741)", () =
   process.env["LOEP_HOME"] = home;
   try {
     const source = { PATH: "/usr/bin:/bin", GITHUB_TOKEN: "ghp_voorbeeld", CLAUDE_CONFIG_DIR: "/van-de-persoon", OPENCODE_CONFIG: "/van-de-persoon" };
-    const claude = regieEnvOf("vlam-claude", source);
+    const claude = regieEnvOf(CLAUDE, source);
     assert.equal(claude["PATH"], "/usr/bin:/bin");
     assert.equal(claude["GITHUB_TOKEN"], undefined, "een token van de persoon komt ook via regieEnvOf niet mee");
     assert.equal(claude["CLAUDE_CONFIG_DIR"], join(home, ".loep", "claude-home"));
-    const opencode = regieEnvOf("opencode", source);
+    const opencode = regieEnvOf(OPENCODE, source);
     assert.equal(opencode["GITHUB_TOKEN"], undefined);
     assert.equal(opencode["OPENCODE_CONFIG"], join(home, ".loep", "opencode", "opencode.json"));
   } finally {

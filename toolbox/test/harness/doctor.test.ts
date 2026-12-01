@@ -13,8 +13,11 @@ const cli = fileURLToPath(new URL("../../src/harness/cli.ts", import.meta.url));
 /** A home of loep with one site in the backlog, and the doctor of that home as a person types it. */
 function home(): { state: string; env: NodeJS.ProcessEnv; call: (...args: string[]) => ReturnType<typeof spawnSync> } {
   const dir = mkdtempSync(join(tmpdir(), "doctor-run-"));
-  const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0" };
-  const added = spawnSync("node", [cli, "add", "https://www.voorbeeld.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Voorbeeld"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  // De doctor kijkt of de agent er is; deze hangt niet af van wat er op de machine staat.
+  const bin = mkdtempSync(join(tmpdir(), "doctor-bin-"));
+  writeFileSync(join(bin, "claude"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0", PATH: `${bin}:${process.env["PATH"]}` };
+  const added = spawnSync("node", [cli, "add", "https://www.voorbeeld.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", "Voorbeeld"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(added.status, 0, String(added.stderr));
   return { state: join(dir, ".loep", "state.json"), env, call: (...args: string[]) => spawnSync("node", [cli, ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }) };
 }

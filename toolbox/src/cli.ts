@@ -107,12 +107,15 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          of the finishing round; non-zero exit on problems
   pending --run <run> [--brief]          The phase the run is in and the tasks that are still open, as JSON, each with
                                          its attempts. --brief gives only the ids and attempts, for the workflow
-  waves --run <run> [--at-once <n>] [--never-open <host>]... [--models <role>=<model>,...] [--sending-accepted]
+  waves --run <run> [--agent opencode|claude --model <model> [--command <program>] [--pass-env <name>]...]
+       [--at-once <n>] [--never-open <host>]... [--models <role>=<model>,...] [--sending-accepted]
                                          The rounds of the workflow, started by loep itself: one agent per task, the
                                          next phase when one is ready, a task skipped after two attempts without a result,
                                          and a pause when the model or the site is down. It answers with the history of
                                          the rounds. This is how step 6 runs, on any agent loep has: the same
-                                         onderzoek.workflow.js, with the agents that the machine has
+                                         onderzoek.workflow.js. A run of the harness has its agent and model written down;
+                                         any other run needs --agent and --model. --command starts the agent with another
+                                         program, and --pass-env names a variable that may go to it. --models gives a role another model, on Claude Code only
   estimate --run <run> [--at-once <n>] [--groups] [--json]
                                          The expected time per part and in total, computed from the inventory (sharper after
                                          sample, explore and the sweep), next to what the run measured so far. --at-once is the
@@ -356,7 +359,7 @@ const OPTIONS = {
   criterion: { type: "string" },
   name: { type: "string" },
   organisation: { type: "string" },
-  model: { type: "string", default: "niet opgegeven" },
+  model: { type: "string" },
   role: { type: "string" },
   reference: { type: "string" },
   previous: { type: "string" },
@@ -400,6 +403,9 @@ const OPTIONS = {
   steps: { type: "string" },
   press: { type: "string" },
   "at-once": { type: "string" },
+  agent: { type: "string" },
+  command: { type: "string" },
+  "pass-env": { type: "string", multiple: true },
   "never-open": { type: "string", multiple: true },
   models: { type: "string" },
   "sending-accepted": { type: "boolean", default: false },
@@ -928,10 +934,17 @@ async function main(): Promise<void> {
         }
       }
       const neverOpen = values["never-open"] ?? [];
-      const { runWaves } = await import("./harness/waves.ts");
+      const { choiceOfRun, runWaves } = await import("./harness/waves.ts");
+      // Only what was given: what is left out comes from the run, and never from a default.
+      const choice = choiceOfRun(resolve(values.run), {
+        ...(values.agent === undefined ? {} : { agent: values.agent }),
+        ...(values.model === undefined ? {} : { model: values.model }),
+        ...(values.command === undefined ? {} : { command: values.command }),
+        ...(values["pass-env"] === undefined ? {} : { passEnv: values["pass-env"] }),
+      });
       // An absolute run, as every other command resolves it: the agents work in a folder beside the run, and a
       // relative path would point from there and not from where the person stands.
-      const result = await runWaves({ run: resolve(values.run), atOnce, models, neverOpen, sendingAccepted: values["sending-accepted"] === true });
+      const result = await runWaves({ run: resolve(values.run), choice, atOnce, models, neverOpen, sendingAccepted: values["sending-accepted"] === true });
       process.stdout.write(`${JSON.stringify(result)}\n`);
       return;
     }
@@ -969,7 +982,7 @@ async function main(): Promise<void> {
     case "evaluate": {
       if (!values.run || !values.name) throw new Error("evaluate needs --run <run> and --name <site>");
       const { evaluate } = await import("./commands/evaluate.ts");
-      const result = await evaluate({ run: values.run, name: values.name, organisation: values.organisation ?? null, model: values.model, previous: values.previous });
+      const result = await evaluate({ run: values.run, name: values.name, organisation: values.organisation ?? null, model: values.model ?? "niet opgegeven", previous: values.previous });
       process.stdout.write(`${JSON.stringify(result.summary["2.2"])}\n`);
       return;
     }

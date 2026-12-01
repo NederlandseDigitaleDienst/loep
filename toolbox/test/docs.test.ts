@@ -67,7 +67,7 @@ function wrongCalls(code: string): string[] {
       continue;
     }
     if ((AUDIT_COMMANDS as readonly string[]).includes(first) || (DEV_COMMANDS as readonly string[]).includes(first)) problems.push(`"${match[0]}" heet nu loep ${callName(first)}: schrijf de laag ervoor`);
-    else if (!(STANDALONE_COMMANDS as readonly string[]).includes(first)) problems.push(`"${match[0]}" is geen commando van de toolbox`);
+    else if (![...STANDALONE_COMMANDS, ...HARNESS_COMMANDS].some((command) => command === first)) problems.push(`"${match[0]}" is geen commando van de toolbox`);
   }
   // A command in a session is `session <command>`; the word after `session` has to be one that exists.
   for (const match of code.matchAll(/(?:\bLOEP|cli\.ts|\{\{cli\}\}|^\s*loep) session ([a-z][a-z-]*)/gm)) if (!AFTER_SESSION.includes(match[1]!)) problems.push(`"${match[0].trim()}" is geen commando in een sessie en niet start, stop of list`);
@@ -167,6 +167,11 @@ test("a command in a session is session <command>, and no such command is called
   for (const flat of ["LOEP inventory <url>", "node {{cli}} gate --run x", "cli.ts procedures"]) assert.equal(wrongCalls(flat).length, 1, flat);
   for (const wrong of ["LOEP session klik 1", "loep session serve", "node {{cli}} session begin", "LOEP audit klik", "LOEP audit quick", "LOEP dev inventory", "loep inventory", "  loep klik 3", "loep contrast 3"]) assert.equal(wrongCalls(wrong).length, 1, wrong);
   for (const right of ["LOEP audit inventory <url>", "LOEP dev procedures", "node {{cli}} audit gate --run x", "LOEP quick <url>", "loep audit tasks", "LOEP session open P01", "loep session look", "loep session contrast 3", "node {{cli}} session start --run x", "LOEP session list --run RUN", 'loep() { node {{cli}} session "$@" --run x; }']) assert.deepEqual(wrongCalls(right), [], right);
+});
+
+test("a verb of the harness is a command of the toolbox however it is called, and a made-up one is not", () => {
+  for (const verb of HARNESS_COMMANDS) for (const call of [`LOEP ${verb}`, `node toolbox/src/cli.ts ${verb}`]) assert.deepEqual(wrongCalls(call), [], call);
+  assert.deepEqual(wrongCalls("LOEP bestaatniet"), ['"LOEP bestaatniet" is geen commando van de toolbox']);
 });
 
 test("every task and every command a description calls exists", () => {
@@ -828,15 +833,15 @@ test("skip records its kind, a storing is no budget that ran out, and unskip put
   }
 });
 
-test("the workflow sets a model only for the roles that are given one, the stand on Haiku unless told otherwise, and refuses a role or model it does not know", async () => {
+test("the workflow sets a model only for the roles that are given one, and refuses a role or model it does not know", async () => {
   const states = (): WorkflowState[] => [{ phase: "walks", walks: ["start"] }, { phase: "judges", judges: ["1.1.1"] }, { phase: "done" }];
   const plain = await runWorkflow(2, states());
-  assert.deepEqual(plain.asked.map((options) => [options.phase, options.model ?? null]), [["Stand", "haiku"], ["Rondgangen", null], ["Stand", "haiku"], ["Beoordelen", null], ["Stand", "haiku"]], "without models only the stand gets a model");
-  assert.deepEqual(plain.result.models, { stand: "haiku", walks: null, judges: null, verifiers: null, finishers: null });
+  assert.deepEqual(plain.asked.map((options) => [options.phase, options.model ?? null]), [["Stand", null], ["Rondgangen", null], ["Stand", null], ["Beoordelen", null], ["Stand", null]], "without models every role runs on the model of the run");
+  assert.deepEqual(plain.result.models, { stand: null, walks: null, judges: null, verifiers: null, finishers: null });
   const none = await runWorkflow(2, states(), undefined, {});
   assert.deepEqual(none.result.models, plain.result.models);
   const opus = await runWorkflow(2, states(), undefined, { stand: "opus" });
-  assert.ok(opus.asked.filter((options) => options.phase === "Stand").every((options) => options.model === "opus"), "models can set the stand back");
+  assert.ok(opus.asked.filter((options) => options.phase === "Stand").every((options) => options.model === "opus"), "models can set the stand");
 
   const some = await runWorkflow(2, states(), undefined, { stand: "haiku", walks: "sonnet" });
   assert.deepEqual(some.asked.map((options) => [options.phase, options.model ?? null]), [["Stand", "haiku"], ["Rondgangen", "sonnet"], ["Stand", "haiku"], ["Beoordelen", null], ["Stand", "haiku"]]);

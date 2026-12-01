@@ -1,64 +1,93 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { repoRoot, stateDir } from "./paths.ts";
 
 /*
- * The agent that runs the regie, and that every agent of the waves runs on: `vlam-claude` and `claude`
- * speak the same command line, `opencode` has its own. Everything that differs between them sits here,
- * so the runner, the wave runner and the doctor ask one module instead of knowing two programs.
+ * The agent that runs the regie, and that every agent of the waves runs on: opencode or claude. Everything
+ * that differs between the two sits here, so the runner, the wave runner and the doctor ask one module
+ * instead of knowing two programs.
  *
- * loep ships no agent: which of the three is there is a fact of the machine. `LOEP_REGIE` picks one; the
- * doctor says which it became and why.
+ * loep never picks a model, and never changes to another agent. A person sets both up once, `loep add`
+ * writes them down per site, and a run keeps them. What happens to be installed decides nothing (#787).
  */
 
-export type Backend = "vlam-claude" | "claude" | "opencode";
-export const BACKENDS: readonly Backend[] = ["vlam-claude", "claude", "opencode"];
+export type Backend = "opencode" | "claude";
+export const BACKENDS: readonly Backend[] = ["opencode", "claude"];
+/** The agent loep proposes. There is no such thing for the model: which ones work depends on the person. */
+export const DEFAULT_AGENT: Backend = "opencode";
 
-export interface ChosenBackend {
-  backend: Backend;
-  /** Why this one, in one line, for `loep doctor`. */
-  whyNl: string;
+/** What a run works with, as a person set it up. */
+export interface Choice {
+  agent: Backend;
+  /** The model under the name the agent knows it by. */
+  model: string;
+  /** What starts the agent when that is not the agent itself: a script that sets a key or a tunnel first. */
+  command: string | null;
+  /** The names of variables that may go to the agent, such as the one with the key. Never their values. */
+  passEnv: string[];
+}
+
+/** A choice as a person wrote it down, before anything checked it. */
+export interface RawChoice {
+  agent: string;
+  model: string;
+  command: string | null;
+  passEnv: string[];
+}
+
+export const isClaude = (backend: Backend): boolean => backend === "claude";
+
+export const choiceNl = (choice: RawChoice): string => `${choice.agent} met ${choice.model}${choice.command === null ? "" : `, gestart met ${choice.command}`}`;
+
+/** Whether two choices give the same run. Where a key comes from may change, so `passEnv` does not count. */
+export const sameChoice = (one: RawChoice, other: RawChoice): boolean => one.agent === other.agent && one.model === other.model && one.command === other.command;
+
+/** What is wrong with a choice as a person wrote it down, or null. */
+export function choiceProblemNl({ agent, model, command, passEnv }: RawChoice): string | null {
+  if (agent === "" && model === "") return "agent en model ontbreken";
+  if (agent === "") return "agent ontbreekt";
+  if (!(BACKENDS as readonly string[]).includes(agent)) return `agent is "${agent}"; kies uit ${BACKENDS.join(", ")}`;
+  if (model === "") return "model ontbreekt";
+  if (agent === "opencode" && !/^[^/\s]+\/\S+$/.test(model)) return `model is "${model}"; bij opencode is dat provider/model, zoals \`opencode models\` ze noemt`;
+  if (command !== null && (command === "" || /\s/.test(command))) return `command is "${command}"; dat is één programma, zonder opties of spaties`;
+  const odd = passEnv.find((name) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
+  // The entry may be a key that was pasted where its name belongs, so it is never repeated here.
+  if (odd !== undefined) return "pass-env bevat iets wat geen naam van een variabele is; zet er alleen de naam neer, nooit de sleutel zelf";
+  return null;
+}
+
+/** The choice as a person wrote it down; what is wrong with it is an error, never a reason to pick another. */
+export function toChoice(raw: RawChoice): Choice {
+  const problem = choiceProblemNl(raw);
+  if (problem !== null) throw new Error(problem);
+  return { ...raw, agent: raw.agent as Backend };
 }
 
 const which = (name: string, env: NodeJS.ProcessEnv): string | null => {
   try {
-    return execFileSync("which", [name], { encoding: "utf8", env }).trim() || null;
+    return execFileSync("which", [name], { encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
   } catch {
     return null;
   }
 };
 
-/** Which agent runs a site. `LOEP_REGIE` wins; without it the first that is installed. */
-export function chooseBackend(env: NodeJS.ProcessEnv = process.env): ChosenBackend {
-  const given = (env["LOEP_REGIE"] ?? "").trim();
-  if (given !== "") {
-    if (!(BACKENDS as readonly string[]).includes(given)) {
-      throw new Error(`LOEP_REGIE=${given} is geen agent; kies uit ${BACKENDS.join(", ")}, of laat LOEP_REGIE weg en loep zoekt er zelf een`);
-    }
-    const found = which(given, env);
-    if (found === null) throw new Error(`LOEP_REGIE=${given}, maar ${given} staat niet op het pad`);
-    return { backend: given as Backend, whyNl: `LOEP_REGIE=${given}` };
-  }
-  for (const backend of BACKENDS) {
-    const found = which(backend, env);
-    if (found !== null) return { backend, whyNl: `${backend} gevonden op ${found}` };
-  }
-  throw new Error(`geen agent gevonden; installeer er een (Claude Code of opencode) of zet LOEP_REGIE op ${BACKENDS.join(" of ")}`);
+/** What a choice starts and is not there, in one line, or null. A command still needs the agent behind it. */
+export function missingProgramsNl({ agent, command }: Choice, env: NodeJS.ProcessEnv = process.env): string | null {
+  const missing = [...(command === null ? [] : [command]), agent].filter((name) => which(name, env) === null);
+  return missing.length === 0 ? null : `${missing.join(" en ")} ${missing.length === 1 ? "is" : "zijn"} niet gevonden`;
 }
 
-/** The program that runs the regie: the backend itself, since loep ships none. */
-export const backendCommand = (backend: Backend): string => backend;
-
-/** `claude` and `vlam-claude` take the same flags; opencode has its own command line. */
-const isClaude = (backend: Backend): boolean => backend !== "opencode";
+/** The program loep starts: the command of the person, or the agent itself. */
+export const programOf = (choice: Choice): string => choice.command ?? choice.agent;
 
 /** The rules that keep the site out of every agent that loep starts: they go to both backends. */
 const DENIED_HOSTS_NL = "een verzoek aan de site gaat altijd via loep";
 
 /**
  * The overlay of opencode: the skills of this checkout, and the tools a run must not reach. It sits on
- * top of the configuration of the person, so the provider and the model they chose stay in force.
+ * top of the configuration of the person, so their provider and key stay in force. The model is not in it:
+ * that goes along on the command line.
  */
 let overlay: { home: string; path: string } | null = null;
 
@@ -144,12 +173,21 @@ export function regieEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.Proces
  * The environment of the regie. For claude an empty config folder keeps the settings, the plugins and
  * the CLAUDE.md of the person out of a run; `--safe-mode` cannot do that, because it also switches off
  * the skill. opencode gets the overlay above, since its configuration holds the provider and the key.
+ * The variables that the person named go along in both cases. `vlam-claude` picks its key by the model and
+ * puts every subagent on it, whatever the command line says, so that script has to know the model as well.
  */
-export function regieEnvOf(backend: Backend, source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  if (isClaude(backend)) {
-    return { ...regieEnv(source), CLAUDE_CONFIG_DIR: join(stateDir(), "claude-home"), CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: BG_WAIT_CEILING_MS };
+export function regieEnvOf({ agent, model, command, passEnv }: Choice, source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env = regieEnv(source);
+  for (const name of passEnv) if (source[name] !== undefined) env[name] = source[name];
+  if (isClaude(agent)) {
+    return {
+      ...env,
+      ...(command !== null && basename(command) === "vlam-claude" ? { VLAM_CLAUDE_MODEL: model } : {}),
+      CLAUDE_CONFIG_DIR: join(stateDir(), "claude-home"),
+      CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: BG_WAIT_CEILING_MS,
+    };
   }
-  return { ...regieEnv(source), OPENCODE_CONFIG: opencodeConfig() };
+  return { ...env, OPENCODE_CONFIG: opencodeConfig() };
 }
 
 /**
@@ -186,22 +224,25 @@ function claudeFlags(run: string): string[] {
 }
 
 /** The command line of the regie, as a stream of JSON that `startRegie` reads. */
-export function regieArgs(backend: Backend, prompt: string, run: string): string[] {
-  if (isClaude(backend)) {
-    return ["-p", prompt, "--plugin-dir", repoRoot, "--no-session-persistence", ...claudeFlags(run), "--output-format", "stream-json", "--verbose"];
+export function regieArgs({ agent, model }: Choice, prompt: string, run: string): string[] {
+  if (isClaude(agent)) {
+    return ["-p", prompt, "--plugin-dir", repoRoot, "--no-session-persistence", ...claudeFlags(run), "--model", model, "--output-format", "stream-json", "--verbose"];
   }
-  return ["run", "--format", "json", "--title", `loep ${run}`, prompt];
+  return ["run", "--format", "json", "--title", `loep ${run}`, "--model", model, prompt];
 }
 
-/**
- * The command line of one agent of the waves: one question, one answer, nothing kept. `model` is a role
- * model (`opus`, `sonnet`, `haiku`) and reaches only claude; opencode runs on the model of the config.
- */
-export function agentArgs(backend: Backend, prompt: string, run: string, model: string | null): string[] {
-  if (isClaude(backend)) {
-    return ["-p", prompt, "--plugin-dir", repoRoot, "--no-session-persistence", ...claudeFlags(run), "--output-format", "json", ...(model === null ? [] : ["--model", model])];
+/** The command line of one agent of the waves: one question, one answer, nothing kept. */
+export function agentArgs({ agent, model }: Choice, prompt: string, run: string): string[] {
+  if (isClaude(agent)) {
+    return ["-p", prompt, "--plugin-dir", repoRoot, "--no-session-persistence", ...claudeFlags(run), "--model", model, "--output-format", "json"];
   }
-  return ["run", "--format", "json", prompt];
+  return ["run", "--format", "json", "--model", model, prompt];
+}
+
+/** The command line of the question that shows whether a model answers: no tools needed, nothing kept. */
+export function probeArgs({ agent, model }: Choice, prompt: string): string[] {
+  if (isClaude(agent)) return ["-p", prompt, "--no-session-persistence", "--tools", "", "--model", model, "--output-format", "json"];
+  return ["run", "--format", "json", "--model", model, prompt];
 }
 
 interface Block {
@@ -271,7 +312,7 @@ export function stepOf(backend: Backend, line: string): string | null {
  */
 export function backendOfLine(line: string): Backend {
   const event = parseLine(line);
-  return event !== null && event.part !== undefined ? "opencode" : "vlam-claude";
+  return event !== null && event.part !== undefined ? "opencode" : "claude";
 }
 
 /** A line of the transcript a person can read, without the JSON around it. */

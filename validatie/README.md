@@ -17,7 +17,7 @@ De map `versies/` zegt per versie van loep wanneer die het laatst als geheel is 
 }
 ```
 
-`evaluate` leest het bestand van zijn eigen versie, en het rapport zet de zin onder "Betrouwbaarheid en beperkingen". Is er voor een versie geen bestand, dan staat er dat deze versie niet is vergeleken met het oordeel van een menselijke deskundige en niet als geheel is gemeten op de testsite. Schrijf het bestand alleen na een meting van de hele versie, niet na een meting van een paar criteria (`tasks --only`). `just release-prepare` weigert een versie zonder dit bestand, tenzij met `--unmeasured "<reden>"`; zie [CONTRIBUTING.md](../CONTRIBUTING.md#versies).
+`evaluate` leest het bestand van zijn eigen versie, en het rapport zet de zin onder "Betrouwbaarheid en beperkingen". Is er voor een versie geen bestand, dan staat er dat deze versie niet is vergeleken met het oordeel van een menselijke deskundige en niet als geheel is gemeten op de testsite. De meting voor een release draait met `loep dev meting` op OpenCode met VLAM. Noem de agent en het model in `resultNl`, want een ander model kan tot een andere uitkomst komen. Schrijf het bestand alleen na een meting van de hele versie, niet na een meting van een paar criteria (`tasks --only`). `just release-prepare` weigert een versie zonder dit bestand, tenzij met `--unmeasured "<reden>"`; zie [CONTRIBUTING.md](../CONTRIBUTING.md#versies).
 
 De toolbox heet nu loep. De oudste verslagen in deze map zijn geschreven toen ze nog opendeur heette en een commando in een sessie met `tg` begon; ze blijven staan zoals ze zijn.
 

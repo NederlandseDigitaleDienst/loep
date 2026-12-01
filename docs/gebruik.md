@@ -47,10 +47,11 @@ Voordat er één commando draait, stelt de assistent in één bericht de vragen 
 - **Inlog.** Staat de site, of een deel dat erbij hoort, achter een inlog? Geef hier geen wachtwoord: je logt straks zelf in, in een browservenster. Zie [Achter een inlog](#achter-een-inlog).
 - **Versturen.** Mag het onderzoek formulieren, een zoekvraag of een bericht in een chat versturen? Dat mag alleen op een testomgeving: de hele site, alleen het adres dat de berichten ontvangt, of niets. Zonder versturen blijft bij een site met formulieren een deel van 3.3.1, 3.3.3, 3.3.4, 3.3.7, 2.4.3 en 4.1.3 open, en blijft de status C.
 - **Agents tegelijk.** Ben je eigenaar van de site, of mag het van de eigenaar met meer dan drie agents tegelijk? Op een site die niet van jou is, blijft het bij drie, om haar niet te overbelasten. Voor een site op je eigen machine vraagt hij dit niet.
+- **Agent en model.** Heb je `loep setup` gedraaid, dan stelt de assistent die keuze voor. Anders vraagt hij welk model de site beoordeelt. loep werkt standaard met OpenCode, en Claude Code kan ook. Je hebt er zelf toegang toe nodig, zie [harnas.md](harnas.md#agent-en-model). De assistent waarmee je praat, mag een andere zijn dan de agent die beoordeelt.
 - **Afbakening.** Hoort alles op het domein erbij, of moet er een deel uit (een archief, een ander loket)? En zijn er sites die geen agent mag openen?
 - **Voor het rapport.** Hoe heet de site, van welke organisatie is ze, en is ze gebouwd met componenten van een leverancier of een designsysteem? Dat laatste mag je overslaan.
 
-Een antwoord kan kort zijn: "Geen inlog, niets versturen. Ik ben de eigenaar, zes agents mag. Alles hoort erbij. Naam Voorbeeld, organisatie Gemeente Voorbeeld, gebouwd met het NLDD-designsysteem, de elementen beginnen met `nldd-`."
+Een antwoord kan kort zijn: "Geen inlog, niets versturen. Ik ben de eigenaar, zes agents mag. Gebruik het model uit `loep setup`. Alles hoort erbij. Naam Voorbeeld, organisatie Gemeente Voorbeeld, gebouwd met het NLDD-designsysteem, de elementen beginnen met `nldd-`."
 
 Bij versturen of inloggen op een testomgeving vraagt hij ook je naam en functie, voor de verklaring dat het een testomgeving is. Hij zegt dan eerst waar die terechtkomen: de naam in het manifest van de run, de functie in het rapport en de verklaring. Die verklaring typ je zelf: de assistent geeft je het commando, je draait het in een terminal en typt ter bevestiging de origin. De assistent legt haar nooit vast.
 

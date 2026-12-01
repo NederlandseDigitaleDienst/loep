@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, statfsSync } from "node:fs";
 import { homedir } from "node:os";
-import { chooseBackend } from "./backend.ts";
+import { choiceNl, choiceProblemNl, missingProgramsNl, sameChoice, type Choice } from "./backend.ts";
 import { backlogPath, homeDir, pluginFile, statePath, toolboxCli, workflowFile } from "./paths.ts";
-import { readBacklog } from "./backlog.ts";
+import { readBacklog, siteChoice, type Site } from "./backlog.ts";
+import { probeProblemNl } from "./probe.ts";
+import { readSettings, settingsPath } from "./settings.ts";
 import { isGone, readStateStrict, regieRuns, standNl, type SiteState } from "./state.ts";
 import { momentNl } from "./time.ts";
 import { checkoutVersion, sameVersion, versionNl } from "./version.ts";
@@ -51,28 +53,49 @@ export function freeGb(path: string): number | null {
 }
 
 export interface DoctorOptions {
-  /** Also ask the VLAM routes, which costs one request and no model call. */
-  routes?: boolean | undefined;
+  /** Also ask every model a short question, which is a real call. */
+  probe?: boolean | undefined;
+}
+
+/** Whether what a choice starts is there, and with `probe` whether its model answers. */
+async function choiceAnswers(choice: Choice, probe: boolean): Promise<Check> {
+  const problem = probe ? await probeProblemNl(choice) : missingProgramsNl(choice);
+  return { labelNl: "agent", ok: problem === null, detailNl: `${choiceNl(choice)}${problem !== null ? `: ${problem}` : probe ? ": antwoordt" : ""}` };
 }
 
 /**
- * Whether VLAM answers, asked with `vlam-routes`: one request and no model call. A tunnel that was
- * logged out 24 hours ago stops every agent, and finding that out before a run of hours is cheaper.
+ * The settings for new sites, and every choice of the settings and the backlog, each once. A site whose
+ * choice is wrong is on the list of the backlog itself. Without settings loep still works for the sites
+ * that are there, so that only counts as a problem for somebody who has none yet.
  */
-export function routesCheck(): Check {
-  const routes = which("vlam-routes");
-  if (routes === null) return { labelNl: "VLAM", ok: true, detailNl: "vlam-routes niet gevonden; de routes worden niet vooraf geproefd" };
+async function choiceChecks(sites: Site[], probe: boolean): Promise<Check[]> {
+  const checks: Check[] = [];
+  const choices = sites.filter((site) => choiceProblemNl(site.choice) === null).map(siteChoice);
   try {
-    execFileSync(routes, [], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
-    return { labelNl: "VLAM", ok: true, detailNl: "de routes antwoorden" };
+    const settings = readSettings();
+    if (settings !== null) choices.unshift(settings);
+    checks.push({ labelNl: "standaard", ok: settings !== null || sites.length > 0, detailNl: settings === null ? "nog niets ingesteld voor nieuwe sites; draai loep setup" : `${choiceNl(settings)} (${settingsPath()})` });
   } catch (error) {
-    const stderr = (error as { stderr?: unknown }).stderr;
-    const last = typeof stderr === "string" ? stderr.trim().split("\n").at(-1) : undefined;
-    return { labelNl: "VLAM", ok: false, detailNl: `vlam-routes faalt${last ? `: ${last}` : ""}; meld je zo nodig opnieuw aan bij de tunnel` };
+    checks.push({ labelNl: "standaard", ok: false, detailNl: error instanceof Error ? error.message : String(error) });
   }
+  const each = choices.filter((choice, index) => choices.findIndex((other) => sameChoice(other, choice)) === index);
+  return [...checks, ...(await Promise.all(each.map((choice) => choiceAnswers(choice, probe))))];
 }
 
-export function doctor(options: DoctorOptions = {}): Check[] {
+/** Whether a resume would go on with the agent and the model of the run: the comparison `resume` makes. */
+export async function choiceCheck(site: Site, known: SiteState, probe = false): Promise<Check> {
+  const labelNl = "agent";
+  const problem = choiceProblemNl(site.choice);
+  if (problem !== null) return { labelNl, ok: false, detailNl: `${problem} in de backlog` };
+  const choice = siteChoice(site);
+  const begun = known.run !== null && existsSync(known.run) ? (known.choice ?? null) : null;
+  if (begun !== null && !sameChoice(begun, choice)) {
+    return { labelNl, ok: false, detailNl: `de run begon op ${choiceNl(begun)} en de backlog zegt ${choiceNl(choice)}; loep resume weigert` };
+  }
+  return choiceAnswers(choice, probe);
+}
+
+export async function doctor(options: DoctorOptions = {}): Promise<Check[]> {
   const checks: Check[] = [];
   const node = process.versions.node;
   const [major = 0, minor = 0] = node.split(".").map(Number);
@@ -81,28 +104,7 @@ export function doctor(options: DoctorOptions = {}): Check[] {
   checks.push({ labelNl: "werkstroom", ok: existsSync(workflowFile), detailNl: workflowFile });
   checks.push({ labelNl: "plugin", ok: existsSync(pluginFile), detailNl: `versie ${versionNl(checkoutVersion())}` });
 
-  // Which agent runs the regie: LOEP_REGIE, or the first that is installed. loep ships none of them.
-  let chosen: ReturnType<typeof chooseBackend> | null = null;
-  let noAgentNl: string = "geen agent gevonden; installeer Claude Code of opencode, of zet LOEP_REGIE";
-  try {
-    chosen = chooseBackend();
-  } catch (error) {
-    // LOEP_REGIE with a typo or an agent that is not on the path says exactly that, and not "install one".
-    chosen = null;
-    noAgentNl = error instanceof Error ? error.message : String(error);
-  }
-  checks.push({
-    labelNl: "regie",
-    ok: chosen !== null,
-    detailNl: chosen === null ? noAgentNl : `${chosen.backend} (${chosen.whyNl})`,
-  });
-  // The wrapper starts claude itself, so a vlam-claude without claude beside it starts nothing.
-  if (chosen?.backend === "vlam-claude") {
-    checks.push({ labelNl: "claude", ok: which("claude") !== null, detailNl: which("claude") ?? "niet gevonden; vlam-claude heeft het nodig" });
-  }
   checks.push({ labelNl: "just", ok: which("just") !== null, detailNl: which("just") ?? "niet gevonden; loep dev meting start de testsites en de taken van de justfile" });
-  const routes = which("vlam-routes");
-  checks.push(options.routes === true ? routesCheck() : { labelNl: "VLAM", ok: routes !== null, detailNl: routes ?? "vlam-routes niet gevonden; de routes worden dan niet vooraf geproefd (loep run proeft ze)" });
 
   const free = freeGb(homeDir());
   const floor = freeFloorGb();
@@ -112,6 +114,7 @@ export function doctor(options: DoctorOptions = {}): Check[] {
   let backlogOk = true;
   try {
     const backlog = readBacklog(backlogPath());
+    checks.push(...(await choiceChecks(backlog.sites, options.probe === true)));
     backlogDetail = backlog.sites.length === 0 ? `${backlogPath()} is leeg` : `${backlog.sites.length} ${backlog.sites.length === 1 ? "site" : "sites"} in ${backlogPath()}`;
     if (backlog.problems.length > 0) {
       backlogOk = false;

@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import type { Site } from "./backlog.ts";
-import { chooseBackend, regieArgs, regieEnvOf } from "./backend.ts";
+import { siteChoice, type Site } from "./backlog.ts";
+import { choiceNl, missingProgramsNl, regieArgs, regieEnvOf, sameChoice } from "./backend.ts";
 import { freeFloorGb, freeGb } from "./doctor.ts";
 import { isPacked } from "../lib/pack.ts";
 import { cliArgs, homeDir, reportsDir, runDirFor, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
@@ -194,6 +194,17 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   if (!fresh && isPacked(run)) {
     throw new Error(`de run van ${site.slug} is ingepakt: ${run}. Pak hem eerst uit met: loep audit unpack --run ${run}. Een nieuwe run ernaast begint met: loep run --only ${site.slug} --new`);
   }
+  // Everything that can refuse comes before the first write, so a refusal leaves the run, its question and
+  // its state as they were.
+  const choice = siteChoice(site);
+  const begun = known.choice ?? null;
+  if (begun !== null && !sameChoice(begun, choice)) {
+    throw new Error(
+      `${site.slug} is begonnen op ${choiceNl(begun)} en de backlog zegt nu ${choiceNl(choice)}. Zet de regels van de run terug om verder te gaan (agent: ${begun.agent}, model: ${begun.model}, command: ${begun.command ?? "geen"}), of begin een nieuwe run: loep run --only ${site.slug} --new`,
+    );
+  }
+  const missing = missingProgramsNl(choice);
+  if (missing !== null) throw new Error(`${site.slug} start niet: ${missing}. loep kiest geen andere agent`);
   mkdirSync(run, { recursive: true });
   archiveQuestion(dir);
 
@@ -206,6 +217,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     step: null,
     question: null,
     version: known.version ?? version,
+    choice,
     humanNl: null,
     // The run passed the floor to start, so a warning of an earlier run says nothing about this one.
     lowSpaceGb: null,
@@ -250,16 +262,8 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     return state;
   };
   try {
-    // Which agent runs this site: LOEP_REGIE, or the first that is installed. It is said in the log, so a
-    // run of hours can be read back without guessing what answered.
-    let backend: ReturnType<typeof chooseBackend>;
-    try {
-      backend = chooseBackend();
-    } catch (error) {
-      log(`geen agent: ${error instanceof Error ? error.message : String(error)}`);
-      return finish(updateSite(statePath(), site.slug, { phase: "fout", pid: null, regiePid: null, regieSince: null, step: "start" }));
-    }
-    log(`regie: ${backend.backend} (${backend.whyNl})`);
+    // Said in the log, so a run of hours can be read back without guessing what answered.
+    log(`regie: ${choiceNl(choice)}`);
     // A run that is already there goes on from where it stands, also when nobody says what happened: a
     // loep that was killed, or a regie that stopped with an error. Without this the regie would begin the
     // skill at the first step, in a run that has one behind it.
@@ -272,11 +276,10 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       let result: Awaited<ReturnType<typeof startRegie>>;
       try {
         result = await startRegie({
-          backend: backend.backend,
-          args: regieArgs(backend.backend, regiePrompt({ site, run, atOnce: site.atOnce, resumeNl }), run),
-          // The choice travels with the regie, so `audit waves` starts the agents on the same backend. Without it
-          // a machine with two of them could run the regie on one and the waves on the other.
-          env: { ...regieEnvOf(backend.backend), LOEP_REGIE: backend.backend },
+          choice,
+          args: regieArgs(choice, regiePrompt({ site, run, atOnce: site.atOnce, resumeNl }), run),
+          // `audit waves` reads the choice of this run from the state, so the regie and the waves cannot differ.
+          env: regieEnvOf(choice),
           cwd: dir,
           transcript: transcriptPath(site),
           onStep: (found) => {

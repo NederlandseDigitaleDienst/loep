@@ -6,8 +6,9 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { HANDED_OVER_COMMANDS } from "../lib/commands.ts";
 import { readPackRecord, sizeNl } from "../lib/pack.ts";
-import { addSite, readBacklog, type Site } from "./backlog.ts";
-import { doctor, doctorTextNl, freeFloorGb, freeGb, routesCheck, runChecks } from "./doctor.ts";
+import { BACKENDS, choiceNl, choiceProblemNl, DEFAULT_AGENT, sameChoice, toChoice, type Choice, type RawChoice } from "./backend.ts";
+import { addSite, readBacklog, siteChoice, type Site } from "./backlog.ts";
+import { choiceCheck, doctor, doctorTextNl, freeFloorGb, freeGb, runChecks } from "./doctor.ts";
 import { FIXTURES, keyVerdictNl, metingHome, prepareBacklog, silent } from "./meting.ts";
 import { backlogPath, cliArgs, homeDir, reportsDir, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
 import { lastWords, readTranscript } from "./run.ts";
@@ -15,17 +16,26 @@ import { readSchedule, windowAt } from "./breedte.ts";
 import { handOutMissing, lockPath, lockPaths, pauseSite, runSite, spaceForRunNl, transcriptPath } from "./runner.ts";
 import { acquireLock, isGone, PHASES_NL, readLock, readState, readStateStrict, regieRuns, releaseLock, siteState, standNl, stillRuns, updateSite, type RunnerLock, type SiteState } from "./state.ts";
 import { momentNl } from "./time.ts";
+import { probeProblemNl } from "./probe.ts";
+import { readSettings, settingsPath, writeSettings } from "./settings.ts";
 import { versionNl } from "./version.ts";
 import { watch } from "./watch.ts";
 
-const USAGE = `loep add|run|status|pause|resume|stop|log|watch|doctor: het harnas, loep over een backlog van sites, met een mens erbij waar dat nodig is
+const USAGE = `loep setup|add|run|status|pause|resume|stop|log|watch|doctor: het harnas, loep over een backlog van sites, met een mens erbij waar dat nodig is
 
+  setup [--agent ${BACKENDS.join("|")}] [--model <model>] [--command <programma>] [--pass-env <naam>]...
+                                         Stel in waarop nieuwe sites draaien. Zonder opties vraagt loep het.
+                                         loep bewaart het pas als het model antwoordt. Zonder terminal en
+                                         zonder opties toont het wat er is ingesteld
   add <url> [--slug <naam>] [--name <naam>] [--organisation <naam>] [--purpose verbeteren|verantwoorden]
+            [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]...
             [--allow-sending] [--max-sends <n>] [--also-origin <url>]... [--never-open <host>]...
             [--login-page <url> --login-role <rol>] [--at-once <n>] [--navigation-delay <s>] [--mailbox <url>]
             [--vendor-tag <prefix>]... [--note <tekst>]
                                          Zet een site in de backlog. Wat je weglaat vraagt loep als er een
-                                         terminal is, en anders vult het de standaard in
+                                         terminal is, en anders vult het de standaard in.
+                                         Agent en model komen uit loep setup. Geef je er hier een op, dan
+                                         geldt voor deze site alleen wat je hier opgeeft
   run [--sites <n>] [--only <site>] [--new]
                                          De backlog afwerken: een regie per site, in de orde van het
                                          bestand. Een site die op een mens wacht slaat loep over.
@@ -41,9 +51,10 @@ const USAGE = `loep add|run|status|pause|resume|stop|log|watch|doctor: het harna
   watch [<site>]                         Eén regel per gebeurtenis van een run die uren duurt: een vraag,
                                          een stap, een site die klaar is. Stopt als geen site meer bezig
                                          is, met 0 als dan niets op een mens wacht en 1 als dat wel zo is
-  doctor [--routes] [<site> | --run <site>]
+  doctor [--probe] [<site> | --run <site>]
                                          Controleer wat een run nodig heeft, en met een site de
-                                         schijfruimte, de checkout en de regie van die run
+                                         schijfruimte, de checkout, de agent en de regie van die run.
+                                         --probe stelt elk model een korte vraag
 
 De menselijke stappen van een run staan onder \`audit\`: \`loep audit login <site>\` opent het venster
 waarin je zelf met het testaccount inlogt, en \`loep audit answer|sign|decide <site>\` geven de terminal aan
@@ -55,6 +66,7 @@ De backlog staat in ${backlogPath()} en de stand van de backlog in ${stateDir()}
 
 /** The help of `loep dev meting`: the one verb of the harness that lives under `dev`. */
 const METING_USAGE = `loep dev meting [--sites <n>] [--only <site>] [--new]
+                [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]...
 
 Meet loep op zijn eigen testwebsites, met de regie en de skill, in een backlog apart van die van echte
 eigenaren. Vereist een draaiende testsite: just testsite.
@@ -62,6 +74,9 @@ eigenaren. Vereist een draaiende testsite: just testsite.
   --sites <n>   Hoeveel testwebsites, één voor één
   --only <site> Alleen deze site
   --new         Begin naast de run die er al staat
+  --agent, --model, --command, --pass-env
+                Waarop testwebsites draaien die nog niet in de backlog van de meting staan. Zonder deze
+                opties is dat wat loep setup bewaarde. Wat al in die backlog staat, verandert niet
 `;
 
 const OPTIONS = {
@@ -69,6 +84,10 @@ const OPTIONS = {
   name: { type: "string" },
   organisation: { type: "string" },
   purpose: { type: "string" },
+  agent: { type: "string" },
+  model: { type: "string" },
+  command: { type: "string" },
+  "pass-env": { type: "string", multiple: true },
   "allow-sending": { type: "boolean" },
   "max-sends": { type: "string" },
   "also-origin": { type: "string", multiple: true },
@@ -82,7 +101,7 @@ const OPTIONS = {
   note: { type: "string" },
   json: { type: "boolean" },
   run: { type: "string" },
-  routes: { type: "boolean" },
+  probe: { type: "boolean" },
   sites: { type: "string" },
   only: { type: "string" },
   what: { type: "string" },
@@ -124,6 +143,18 @@ function listTextNl(sites: Site[], state: ReturnType<typeof readState>): string 
   return `${[line(header), ...rows.map(line)].join("\n")}\n${warning}`;
 }
 
+/**
+ * What the run of a site works with. Before the first start that is what the backlog says; after it the
+ * run decides, and a backlog that says something else is named, because `resume` refuses on it.
+ */
+function agentNl(site: Site, site_: SiteState): string {
+  const problem = choiceProblemNl(site.choice);
+  const backlogNl = problem ?? choiceNl(siteChoice(site));
+  const begun = site_.choice ?? null;
+  if (begun === null) return backlogNl;
+  return choiceNl(begun) === backlogNl ? backlogNl : `${choiceNl(begun)}; in de backlog: ${backlogNl}`;
+}
+
 /** Everything about one site: the file, the run, the question, and what to do next. */
 function statusTextNl(site: Site, site_: SiteState, words: string[] = []): string {
   const lines: string[] = [`${site.slug}  ${standNl(site_)}`];
@@ -134,6 +165,7 @@ function statusTextNl(site: Site, site_: SiteState, words: string[] = []): strin
   field("naam", site.name);
   field("eigenaar", site.organisation);
   field("doel", site.purpose === "verantwoorden" ? "verantwoorden hoe de site ervoor staat" : "de site beter maken");
+  field("agent", agentNl(site, site_));
   field("run", site_.run);
   // Whether a run is packed is read from the run itself, never from the state: a run that a step
   // unpacked to work on is no longer packed, and the state would still say it is.
@@ -311,15 +343,96 @@ async function withSiteLock<T>(slug: string, body: () => Promise<T>): Promise<T>
   }
 }
 
+/** Why a site did not start on its model, and what the person can do about it. */
+const noAnswerNl = (slug: string, choice: Choice, problem: string): string =>
+  `${slug} start niet, want ${choiceNl(choice)} werkt niet: ${problem}. Los dit op en probeer het opnieuw, of kies voor een nieuwe run een ander model in de backlog. loep kiest zelf geen ander model`;
+
+interface ChoiceFlags {
+  agent?: string | undefined;
+  model?: string | undefined;
+  command?: string | undefined;
+  "pass-env"?: string[] | undefined;
+}
+
+/**
+ * The choice the flags make, or null when there are none. One flag makes a whole choice: the rest does not
+ * come from the settings, because a start command or a key for one model says nothing about another.
+ */
+function choiceOfFlags(flags: ChoiceFlags): RawChoice | null {
+  if (flags.agent === undefined && flags.model === undefined && flags.command === undefined && flags["pass-env"] === undefined) return null;
+  return { agent: flags.agent?.trim() ?? DEFAULT_AGENT, model: flags.model?.trim() ?? "", command: flags.command?.trim() ?? null, passEnv: flags["pass-env"] ?? [] };
+}
+
+/** The models the person has in opencode, or an empty list when it does not say: then they type the name. */
+function opencodeModels(command: string | null): string[] {
+  const listed = spawnSync(command ?? "opencode", ["models"], { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"] });
+  return listed.status === 0 ? listed.stdout.split("\n").map((line) => line.trim()).filter((line) => /^[^/\s]+\/\S+$/.test(line)) : [];
+}
+
+/** More than this on a screen hides the question below it. */
+const MODELS_SHOWN = 20;
+
+/** Ask for the four parts of a choice. Enter keeps what was set up; a model is never filled in otherwise. */
+async function askChoice(before: Choice | null): Promise<RawChoice> {
+  const terminal = createInterface({ input: process.stdin, output: process.stdout });
+  const ask = async (question: string, fallback: string): Promise<string> => (await terminal.question(`${question}${fallback === "" ? "" : ` (leeg: ${fallback})`}: `)).trim() || fallback;
+  try {
+    const agent = await ask(`Welke agent: ${BACKENDS.join(" of ")}?`, before?.agent ?? DEFAULT_AGENT);
+    // What was set up for one agent says nothing about the other.
+    const same = before !== null && before.agent === agent ? before : null;
+    const command = await ask("Start je de agent met een eigen script, bijvoorbeeld voor een sleutel of een tunnel? Zo ja, welk? Typ - voor geen script", same?.command ?? "-");
+    const started = command === "-" ? null : command;
+    if (agent === "opencode") {
+      const models = opencodeModels(started);
+      const more = models.length > MODELS_SHOWN ? `\n  en nog ${models.length - MODELS_SHOWN}; opencode models noemt ze allemaal` : "";
+      if (models.length > 0) process.stdout.write(`Modellen in je OpenCode:\n${models.slice(0, MODELS_SHOWN).map((model) => `  ${model}`).join("\n")}${more}\n`);
+      else process.stdout.write("OpenCode noemt geen modellen. Stel eerst een provider in, bijvoorbeeld met opencode auth login, of typ het model zelf.\n");
+    }
+    const model = await ask("Welk model?", same?.model ?? "");
+    const names = await ask("Staat de sleutel in een omgevingsvariabele? Typ dan alleen de naam, nooit de sleutel zelf. Meer namen: met een spatie ertussen. Typ - voor geen", same !== null && same.passEnv.length > 0 ? same.passEnv.join(" ") : "-");
+    return { agent, model, command: started, passEnv: names === "-" ? [] : names.split(/[\s,]+/).filter((name) => name !== "") };
+  } finally {
+    terminal.close();
+  }
+}
+
+/** Set up what new sites run on. Nothing is kept until the model answered, so a typo replaces nothing that works. */
+async function setUp(flags: ChoiceFlags): Promise<Choice> {
+  let raw = choiceOfFlags(flags);
+  if (raw === null) {
+    let before: Choice | null = null;
+    try {
+      before = readSettings();
+    } catch (error) {
+      // This command is how a person repairs the file, so a broken one must not stop it.
+      process.stdout.write(`${(error as Error).message}\n`);
+    }
+    raw = await askChoice(before);
+  }
+  const choice = toChoice(raw);
+  process.stdout.write(`loep stelt ${choice.model} een korte vraag.\n`);
+  const problem = await probeProblemNl(choice);
+  if (problem !== null) throw new Error(`${choiceNl(choice)} werkt niet: ${problem}. Er is niets bewaard`);
+  writeSettings(choice);
+  process.stdout.write(`Het model antwoordt. Nieuwe sites draaien op ${choiceNl(choice)} (${settingsPath()}).\n`);
+  return choice;
+}
+
+/** What a new site runs on: the flags, what was set up, or the answers of a person at a terminal. */
+async function choiceForAdd(flags: ChoiceFlags): Promise<RawChoice> {
+  const given = choiceOfFlags(flags);
+  if (given !== null) return given;
+  const settings = readSettings();
+  if (settings !== null) return settings;
+  if (process.stdin.isTTY) {
+    process.stdout.write("loep weet nog niet op welke agent en welk model het moet draaien. Dat stel je één keer in.\n");
+    return setUp({});
+  }
+  throw new Error("loep weet nog niet op welke agent en welk model deze site draait. Draai eerst loep setup, of geef --agent en --model mee. Welke modellen je hebt, zegt: opencode models");
+}
+
 /** Work the backlog in the order of the file, skipping a site that waits for a person. */
 async function runBacklog(options: { sites?: string | undefined; only?: string | undefined; newRun?: boolean | undefined }): Promise<void> {
-  // A tunnel that closes 24 hours after logging in costs a run of hours; this costs one request.
-  const vlam = routesCheck();
-  if (!vlam.ok) {
-    process.stdout.write(`${vlam.detailNl}\nEr is niets gestart.\n`);
-    process.exitCode = 1;
-    return;
-  }
   const backlog = readBacklog(backlogPath());
   const state = readState(statePath());
   const waiting = new Set(["klaar", "vraagt", "gepauzeerd"]);
@@ -341,7 +454,21 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
     const known = siteState(state, entry.slug);
     process.stdout.write(`${entry.slug}: de regie loopt nog in proces ${String(known.regiePid)}, ook al is loep zelf weg. Stop hem met: loep stop ${entry.slug}, en ga daarna verder met: loep run --only ${entry.slug}\n`);
   }
-  const runnable = todo.filter((entry) => !busy.includes(entry));
+  // loep fills in no agent and no model, so a site without them waits; the rest of the backlog does not.
+  const unset = todo.filter((entry) => !busy.includes(entry) && choiceProblemNl(entry.choice) !== null);
+  for (const entry of unset) {
+    try {
+      siteChoice(entry);
+    } catch (error) {
+      process.stderr.write(`loep: ${(error as Error).message}\n`);
+    }
+    process.exitCode = 1;
+  }
+  const runnable = todo.filter((entry) => !busy.includes(entry) && !unset.includes(entry));
+  if (runnable.length === 0 && unset.length > 0) {
+    process.stdout.write("Er is niets gestart.\n");
+    return;
+  }
   if (runnable.length === 0) {
     process.stdout.write(`Niets te doen: elke site is klaar, wacht op een mens, of staat stil${options.only === undefined ? "" : ` (--only ${options.only})`}.\n`);
     return;
@@ -368,7 +495,7 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
   }
   // The floor is for the last site that starts; the ones before it need room of their own. Without this, three
   // runs of 250 pages could begin on the same 15 GB and fill the disk halfway (#783).
-  // Not the sites in this call, but the sites that can begin in it: with three in the backlog and --sites 3,
+  // Not the sites in this call, but the sites that can begin in it: with two in the backlog and --sites 3,
   // two runs start and two is what the floor has to cover (review #783).
   const shortOfRoom = spaceForRunNl(freeGb(homeDir()), Math.min(concurrency, runnable.length));
   if (shortOfRoom !== null) {
@@ -376,6 +503,14 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
     process.exitCode = 1;
     return;
   }
+  // Every choice is asked once, also when several sites share it.
+  const probes = new Map<string, Promise<string | null>>();
+  const answers = (choice: Choice): Promise<string | null> => {
+    const key = JSON.stringify(choice);
+    const known = probes.get(key) ?? probeProblemNl(choice);
+    probes.set(key, known);
+    return known;
+  };
   const pool = runnable;
   let started = 0;
   let stopped = false;
@@ -385,6 +520,17 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
       const entry = pool.shift();
       if (entry === undefined) return;
       started += 1;
+      const choice = siteChoice(entry);
+      const problem = await answers(choice);
+      if (problem !== null) {
+        // A site on another model can still start, so this one gives its slot back.
+        started -= 1;
+        process.stderr.write(`loep: ${noAnswerNl(entry.slug, choice, problem)}\n`);
+        process.exitCode = 1;
+        continue;
+      }
+      if (stopped) return;
+      process.stdout.write(`${entry.slug}: ${choiceNl(choice)}\n`);
       try {
         const result = await withSiteLock(entry.slug, () => runSite({ site: entry, newRun: options.newRun, onStep: progress }));
         report(entry, result);
@@ -423,6 +569,12 @@ async function resumeSite(site: Site, what: string | undefined): Promise<void> {
   await withSiteLock(site.slug, async () => {
     const known = siteState(readState(statePath()), site.slug);
     if (known.run === null) throw new Error(`${site.slug} is nog niet begonnen; start hem met: loep run --only ${site.slug}`);
+    const choice = siteChoice(site);
+    // Nothing is asked of a model this run does not work with: runSite refuses that one with the way back.
+    if (known.choice == null || sameChoice(known.choice, choice)) {
+      const problem = await probeProblemNl(choice);
+      if (problem !== null) throw new Error(noAnswerNl(site.slug, choice, problem));
+    }
     const asked = known.question !== null ? `De mens voerde het commando uit dat in vraag.md stond${known.question.command ? ` (${known.question.command})` : ""}.` : null;
     const text = what ?? ([known.humanNl, asked].filter((part) => part !== null).join(" ") || "De vorige regie stopte zonder een vraag achter te laten.");
     const result = await runSite({ site, resumeNl: text, byPerson: true, onStep: progress });
@@ -515,8 +667,19 @@ async function main(argv: string[]): Promise<void> {
   }
 
   switch (command) {
+    case "setup": {
+      if (choiceOfFlags(values) === null && !process.stdin.isTTY) {
+        const settings = readSettings();
+        if (settings === null) throw new Error("er is nog niets ingesteld. Geef --agent en --model mee, of draai loep setup in een terminal. Welke modellen je hebt, zegt: opencode models");
+        process.stdout.write(`Nieuwe sites draaien op ${choiceNl(settings)} (${settingsPath()}).\n`);
+        return;
+      }
+      await setUp(values);
+      return;
+    }
     case "add": {
       if (target === undefined) throw new Error("loep add heeft een url nodig: loep add https://www.voorbeeld.nl/");
+      const choice = await choiceForAdd(values);
       const filled = await completeAdd({
         name: values.name,
         organisation: values.organisation,
@@ -529,6 +692,7 @@ async function main(argv: string[]): Promise<void> {
         name: filled.name,
         organisation: filled.organisation,
         purpose: filled.purpose,
+        choice,
         sending: { allow: values["allow-sending"] === true, max: values["max-sends"] === undefined ? null : Number(values["max-sends"]) },
         alsoOrigins: values["also-origin"] ?? [],
         neverOpen: values["never-open"] ?? [],
@@ -539,7 +703,7 @@ async function main(argv: string[]): Promise<void> {
         vendorTags: values["vendor-tag"] ?? [],
         note: values.note ?? "",
       });
-      process.stdout.write(`${site.slug} staat in de backlog.\nStart hem met: loep run\n`);
+      process.stdout.write(`${site.slug} staat in de backlog, op ${choiceNl(siteChoice(site))}.\nStart hem met: loep run\n`);
       if (site.login !== null) process.stdout.write(`Deze site zit achter een inlog: aan het begin van de run stopt loep daarvoor, en loep audit login ${site.slug} opent het venster.\n`);
       return;
     }
@@ -676,7 +840,7 @@ async function main(argv: string[]): Promise<void> {
       // A site names a run: the doctor then reads the run instead of only the machine (#768).
       const wanted = target ?? values.run;
       if (wanted === undefined) {
-        const checks = doctor({ routes: values.routes === true });
+        const checks = await doctor({ probe: values.probe === true });
         process.stdout.write(doctorTextNl(checks));
         process.exitCode = checks.every((check) => check.ok) ? 0 : 1;
         return;
@@ -690,19 +854,21 @@ async function main(argv: string[]): Promise<void> {
         return;
       }
       const known = siteState(state, site.slug);
-      const checks = [...runChecks(known), ...(values.routes === true ? [routesCheck()] : [])];
+      const checks = [...runChecks(known), await choiceCheck(site, known, values.probe === true)];
       process.stdout.write(`${site.slug}  ${standNl(known)}\n${doctorTextNl(checks)}`);
       process.exitCode = checks.every((check) => check.ok) ? 0 : 1;
       return;
     }
     case "meting": {
       // The meting has a home of its own, so the fixtures never stand between the sites of real owners.
+      // What a person set up is in the ordinary home, so it is read before the meting gets its own.
+      const metingChoice = choiceOfFlags(values) ?? readSettings();
       process.env["LOEP_HOME"] = metingHome();
       const silence = await silent();
       if (silence.length > 0) {
         throw new Error(`de testsite antwoordt niet op ${silence.map((fixture) => fixture.url).join(" en ")}. Start hem in een ander venster met: just testsite, en probeer het daarna opnieuw`);
       }
-      const prepared = prepareBacklog(backlogPath());
+      const prepared = prepareBacklog(backlogPath(), metingChoice);
       for (const fixture of prepared.added) process.stdout.write(`${fixture.slug} staat vanaf nu in de backlog van de meting.\n`);
       process.stdout.write(`De meting van ${FIXTURES.map((fixture) => fixture.name).join(" en ")} staat in ${metingHome()}.\n`);
       const wanted = values.sites === undefined ? FIXTURES.length : Number(values.sites);

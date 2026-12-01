@@ -13,7 +13,7 @@ const cli = fileURLToPath(new URL("../../src/harness/cli.ts", import.meta.url));
 function home(): { dir: string; state: string; env: NodeJS.ProcessEnv } {
   const dir = mkdtempSync(join(tmpdir(), "watch-"));
   const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0", LOEP_WATCH_INTERVAL_MS: "20" };
-  const added = spawnSync("node", [cli, "add", "https://www.voorbeeld.nl/", "--organisation", "Ministerie van Voorbeeld", "--name", "Voorbeeld"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const added = spawnSync("node", [cli, "add", "https://www.voorbeeld.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", "Voorbeeld"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(added.status, 0, String(added.stderr));
   return { dir, state: join(dir, ".loep", "state.json"), env };
 }

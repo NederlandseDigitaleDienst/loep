@@ -60,6 +60,7 @@ description:
       - Rapport in Markdown, HTML en pdf, en een conceptverklaring met het invulblad voor het register
       - Een tweede onderzoek meet alleen wat veranderd is
       - Verzegeld en afgetekend door een mens
+      - Beoordeling met OpenCode (standaard) of Claude Code, op een model dat je zelf kiest
       - Plugin voor Claude Code
   en:
     shortDescription: >-
@@ -93,6 +94,7 @@ description:
       - Report in Markdown, HTML and PDF, plus a draft accessibility statement
       - A repeat evaluation only measures what changed
       - Sealed and signed by a person
+      - Evaluation with OpenCode (default) or Claude Code, on a model you choose
       - Claude Code plugin
 
 legal:
