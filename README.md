@@ -31,6 +31,8 @@ just tools          # met Homebrew alles; op Debian en Ubuntu wat de pakketbron 
 just doctor         # wat staat er in welke versie, wat ontbreekt, wat is te oud
 ```
 
+Voor het beoordelen heb je OpenCode of Claude Code nodig, en toegang tot een model. In de map van loep leg je je keuze één keer vast met `node toolbox/src/cli.ts setup`; [docs/harnas.md](docs/harnas.md#agent-en-model) legt uit hoe. Na `npm link` in `toolbox/` heet dat commando `loep setup`.
+
 Zonder een hulpprogramma werkt de rest gewoon. De meting die het nodig heeft, meldt zich dan als niet beschikbaar en het criterium blijft open.
 
 ### Een onderzoek laten maken

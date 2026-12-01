@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -19,7 +19,7 @@ function home(): { home: string; call: (...args: string[]) => ReturnType<typeof 
 # De korte vraag vooraf: alleen een model met "stil" in de naam antwoordt niet.
 case "$2" in "Antwoord alleen met het woord klaar.")
   echo vraag >> "$LOEP_HOME/proeven"
-  case "$*" in *stil*) echo "sleutel ontbreekt" >&2; exit 1 ;; esac
+  case "$*" in *stil*) echo "sleutel ontbreekt" >&2; exit 1 ;; *traag*) touch "$LOEP_HOME/traag"; sleep 1.5 ;; esac
   echo '{"type":"result","result":"klaar"}'; exit 0 ;;
 esac
 echo "$@" > args.txt
@@ -29,7 +29,7 @@ echo "{}" > "$run/inventory.json"
 node ${toolbox} seal --run "$run" >/dev/null
 echo '{"type":"result","result":"klaar"}'
 `, { mode: 0o755 });
-  const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0", PATH: `${bin}:${process.env["PATH"]}` };
+  const env = { ...process.env, LOEP_HOME: dir, EEN_SLEUTEL: "x", LOEP_MIN_FREE_GB: "0", PATH: `${bin}:${process.env["PATH"]}` };
   const call = (...args: string[]) => spawnSync("node", [cli, ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   call("add", "https://www.voorbeeld.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", "Voorbeeld");
   return { home: dir, call };
@@ -459,7 +459,20 @@ test("setup bewaart alleen een model dat antwoordt, en add neemt het over (#787)
   assert.equal(none.status, 1);
   assert.match(String(none.stderr), /Draai eerst loep setup/);
   assert.match(String(call("setup").stderr), /nog niets ingesteld/);
-  assert.match(String(call("setup", "--agent", "opencode").stderr), /model ontbreekt/);
+  // Een model alleen zou een agent voor de gebruiker kiezen, en een agent alleen een model.
+  for (const half of [["--agent", "claude"], ["--model", "a/b"], ["--pass-env", "EEN_SLEUTEL"]]) {
+    for (const verb of [["setup"], ["add", "https://www.half.nl/"]]) assert.match(String(call(...verb, ...half).stderr), /--agent en --model samen/);
+  }
+  // Een sleutel die als naam wordt geplakt komt niet in het bestand en niet in de melding.
+  for (const pasted of ["aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY", "AB3DE5FG7HJ9KL1MN3PQ5RS7TU9VW1XY"]) {
+    for (const verb of [["setup"], ["add", "https://www.geplakt.nl/"]]) {
+      const result = call(...verb, "--agent", "claude", "--model", "proefmodel", "--pass-env", pasted);
+      assert.equal(result.status, 1);
+      assert.doesNotMatch(String(result.stdout) + String(result.stderr), new RegExp(pasted));
+    }
+  }
+  assert.equal(existsSync(path), false);
+  assert.doesNotMatch(readFileSync(join(dir, "backlog.yaml"), "utf8"), /geplakt|half/);
 
   assert.equal(call("setup", "--agent", "claude", "--model", "proefmodel", "--pass-env", "EEN_SLEUTEL").status, 0);
   const saved = readFileSync(path, "utf8");
@@ -495,4 +508,48 @@ test("hervatten begint niet op een model dat niet antwoordt, en de vraag blijft 
   assert.match(String(result.stderr), /geen antwoord: sleutel ontbreekt/);
   assert.equal(readState(path).sites["voorbeeld.nl"]?.phase, "vraagt");
   assert.equal(readState(path).sites["voorbeeld.nl"]?.question?.textNl, "Mag het?");
+});
+
+test("een site die niet mag starten geeft haar plek aan de volgende (#787)", () => {
+  const { home: dir, call } = home();
+  call("run");
+  updateSite(join(dir, ".loep", "state.json"), "voorbeeld.nl", { phase: "fout" });
+  const backlog = join(dir, "backlog.yaml");
+  writeFileSync(backlog, readFileSync(backlog, "utf8").replace("model: proefmodel", "model: ander-model"));
+  call("add", "https://www.tweede.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Organisatie", "--name", "Tweede");
+  const result = call("run");
+  assert.equal(result.status, 1);
+  assert.match(String(result.stderr), /voorbeeld\.nl is begonnen op claude met proefmodel/);
+  assert.equal(readState(join(dir, ".loep", "state.json")).sites["tweede.nl"]?.phase, "klaar");
+});
+
+test("met een stand die niet te lezen is start run niets (#787)", () => {
+  const { home: dir, call } = home();
+  call("run");
+  const path = join(dir, ".loep", "state.json");
+  writeFileSync(path, "{kapot");
+  for (const args of [["run"], ["run", "--new"], ["resume", "voorbeeld.nl"]]) {
+    const result = call(...args);
+    assert.equal(result.status, 1, args.join(" "));
+    assert.match(String(result.stderr), /is niet te lezen/);
+  }
+  assert.equal(readFileSync(path, "utf8"), "{kapot");
+  assert.equal(readFileSync(join(dir, "proeven"), "utf8").trim().split("\n").length, 1);
+});
+
+test("een stop tijdens de vraag start geen enkele site, en eindigt met 130 (#787)", async () => {
+  const { home: dir, call } = home();
+  const backlog = join(dir, "backlog.yaml");
+  writeFileSync(backlog, readFileSync(backlog, "utf8").replace("model: proefmodel", "model: traag-model"));
+  call("add", "https://www.tweede.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Organisatie", "--name", "Tweede");
+  const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0", PATH: `${join(dir, "bin")}:${process.env["PATH"]}` };
+  for (const name of ["SIGINT", "SIGTERM"] as const) {
+    rmSync(join(dir, "traag"), { force: true });
+    const child = spawn("node", [cli, "run"], { env, stdio: "ignore" });
+    const closed = new Promise<number | null>((resolve) => child.on("close", (code) => resolve(code)));
+    while (!existsSync(join(dir, "traag"))) await new Promise((resolve) => setTimeout(resolve, 20));
+    child.kill(name);
+    assert.equal(await closed, 130, name);
+    assert.deepEqual(readState(join(dir, ".loep", "state.json")).sites, {}, name);
+  }
 });

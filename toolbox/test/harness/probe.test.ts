@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Choice } from "../../src/harness/backend.ts";
-import { probeProblemNl } from "../../src/harness/probe.ts";
+import { probeProblemNl, redact } from "../../src/harness/probe.ts";
+import { readBacklog } from "../../src/harness/backlog.ts";
 import { readSettings, writeSettings } from "../../src/harness/settings.ts";
 
 /*
@@ -26,22 +27,22 @@ function agent(name: "opencode" | "claude", script: string): Choice {
 }
 
 test("een model dat antwoordt is goed, ook als de agent eerst van stdin leest", async () => {
-  assert.equal(await probeProblemNl(agent("claude", `cat > /dev/null; echo '{"type":"result","result":"klaar"}'`), 10_000), null);
-  assert.equal(await probeProblemNl(agent("opencode", `echo '{"type":"text","part":{"text":"klaar"}}'`), 10_000), null);
+  assert.equal(await probeProblemNl(agent("claude", `cat > /dev/null; echo '{"type":"result","result":"klaar"}'`), { timeoutMs: 10_000 }), null);
+  assert.equal(await probeProblemNl(agent("opencode", `echo '{"type":"text","part":{"text":"klaar"}}'`), { timeoutMs: 10_000 }), null);
 });
 
 test("een fout van de agent komt in de melding, en code 0 zonder antwoord is ook een fout", async () => {
   const failing = agent("opencode", `echo '{"type":"error","error":{"data":{"message":"model bestaat niet."}}}'; exit 1`);
-  assert.equal(await probeProblemNl(failing, 10_000), "geen antwoord: model bestaat niet (staat het model in de lijst van opencode models, en werkt de sleutel?)");
-  assert.equal(await probeProblemNl(agent("claude", `echo '{"type":"result","is_error":true,"result":"limiet bereikt"}'`), 10_000), "geen antwoord: limiet bereikt");
-  assert.equal(await probeProblemNl(agent("claude", "echo 'tunnel is uitgelogd' >&2; exit 3"), 10_000), "geen antwoord: tunnel is uitgelogd");
-  assert.equal(await probeProblemNl(agent("claude", "exit 0"), 10_000), "geen antwoord");
+  assert.equal(await probeProblemNl(failing, { timeoutMs: 10_000 }), "geen antwoord: model bestaat niet (staat het model in de lijst van opencode models, en werkt de sleutel?)");
+  assert.equal(await probeProblemNl(agent("claude", `echo '{"type":"result","is_error":true,"result":"limiet bereikt"}'`), { timeoutMs: 10_000 }), "geen antwoord: limiet bereikt");
+  assert.equal(await probeProblemNl(agent("claude", "echo 'tunnel is uitgelogd' >&2; exit 3"), { timeoutMs: 10_000 }), "geen antwoord: tunnel is uitgelogd");
+  assert.equal(await probeProblemNl(agent("claude", "exit 0"), { timeoutMs: 10_000 }), "geen antwoord");
 });
 
 test("een model dat nooit antwoordt stopt na de grens, en een programma dat er niet is meteen", async () => {
-  assert.equal(await probeProblemNl(agent("opencode", "exec sleep 30"), 1_000), "geen antwoord binnen 1 seconden");
+  assert.equal(await probeProblemNl(agent("opencode", "exec sleep 30"), { timeoutMs: 1_000 }), "geen antwoord binnen 1 seconden");
   const gone = { ...agent("opencode", ""), command: "bestaat-echt-niet" };
-  assert.equal(await probeProblemNl(gone, 10_000), "bestaat-echt-niet is niet gevonden");
+  assert.equal(await probeProblemNl(gone, { timeoutMs: 10_000 }), "bestaat-echt-niet is niet gevonden");
 });
 
 test("instellingen die niet kloppen zijn een fout, en de inhoud komt niet in de melding", () => {
@@ -53,5 +54,81 @@ test("instellingen die niet kloppen zijn een fout, en de inhoud komt niet in de 
   for (const wrong of ["", "- agent: opencode", "agent: opencode", "agent: [geheim-123", "agent: opencode\nmodel: a/b\npass-env: [sk-geheim-123]"]) {
     writeFileSync(path, wrong);
     assert.throws(() => readSettings(path), (error: Error) => /loep setup/.test(error.message) && !error.message.includes("geheim"), wrong);
+  }
+});
+
+/** Whether a process is gone, with some time for the system to clean it up. */
+async function gone(pid: number): Promise<boolean> {
+  for (let turn = 0; turn < 40; turn += 1) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return false;
+}
+
+/** A start script that leaves its agent running as a child, and writes down the pid of that child. */
+function leaving(after: string): { choice: Choice; pid: () => number } {
+  const file = join(mkdtempSync(join(tmpdir(), "probe-pid-")), "pid");
+  const choice = agent("claude", `sleep 60 &\necho $! > '${file}.tmp' && mv '${file}.tmp' '${file}'\n${after}`);
+  return { choice, pid: () => (existsSync(file) ? Number(readFileSync(file, "utf8")) : 0) };
+}
+
+test("na de grens en na een antwoord blijft er geen agent van een startscript achter", { timeout: 20_000 }, async () => {
+  const slow = leaving("wait");
+  assert.equal(await probeProblemNl(slow.choice, { timeoutMs: 1_500 }), "geen antwoord binnen 2 seconden");
+  assert.ok(slow.pid() > 0 && (await gone(slow.pid())), "na de grens");
+  const quick = leaving(`echo '{"type":"result","result":"klaar"}'`);
+  assert.equal(await probeProblemNl(quick.choice, { timeoutMs: 10_000 }), null);
+  assert.ok(quick.pid() > 0 && (await gone(quick.pid())), "na een antwoord");
+});
+
+test("een stop breekt de vraag af, met alles wat het startscript startte", { timeout: 20_000 }, async () => {
+  const stop = new AbortController();
+  const slow = leaving("wait");
+  const asked = probeProblemNl(slow.choice, { timeoutMs: 30_000, signal: stop.signal });
+  while (slow.pid() === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+  stop.abort();
+  assert.equal(await asked, "onderbroken");
+  assert.ok(await gone(slow.pid()));
+  assert.equal(await probeProblemNl(slow.choice, { signal: stop.signal }), "onderbroken");
+});
+
+test("een sleutel in de uitvoer van de agent komt niet in de melding", async () => {
+  process.env["EEN_WAARDE"] = "geheime waarde";
+  const leaks = agent("claude", `echo "afgewezen: $EEN_WAARDE en sk-abcdefghij123" >&2; exit 1`);
+  assert.equal(await probeProblemNl({ ...leaks, passEnv: ["EEN_WAARDE"] }, { timeoutMs: 10_000 }), "geen antwoord: afgewezen: *** en ***");
+  delete process.env["EEN_WAARDE"];
+  // Een sleutel die alleen het startscript kent, herkent loep aan de vorm. Een modelnaam blijft leesbaar.
+  assert.equal(redact("Bearer abc.def", []), "Bearer ***");
+  assert.equal(redact("https://naam:wachtwoord@host/pad", []), "https://***@host/pad");
+  assert.equal(redact("sleutel aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY fout", []), "sleutel *** fout");
+  assert.equal(redact("vlam/mistral-medium-3.5-128b-vast bestaat niet", []), "vlam/mistral-medium-3.5-128b-vast bestaat niet");
+});
+
+test("een backlog die geen yaml is noemt de plek, en niet de regel zelf", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "backlog-yaml-")), "backlog.yaml");
+  writeFileSync(path, "- url: https://www.voorbeeld.nl/\n  pass-env: [geheim-123\n");
+  assert.throws(() => readBacklog(path), (error: Error) => /regel \d+, kolom \d+/.test(error.message) && !error.message.includes("geheim"));
+});
+
+test("een proces dat uit de groep stapt houdt de vraag niet tegen", { timeout: 20_000 }, async () => {
+  const file = join(mkdtempSync(join(tmpdir(), "probe-escape-")), "pid");
+  // Dit proces krijgt een eigen groep en houdt de uitvoer van het startscript open.
+  const escape = `'${process.execPath}' -e 'const c = require("node:child_process").spawn("sleep", ["60"], { detached: true, stdio: "inherit" }); require("node:fs").writeFileSync(process.argv[1], String(c.pid)); c.unref()' '${file}'`;
+  try {
+    const slow = agent("claude", `${escape}\nexec sleep 30`);
+    const began = Date.now();
+    assert.equal(await probeProblemNl(slow, { timeoutMs: 2_000 }), "geen antwoord binnen 2 seconden");
+    assert.ok(Date.now() - began < 10_000);
+    process.kill(Number(readFileSync(file, "utf8")), "SIGKILL");
+    // Een antwoord dat er al was telt, ook als de uitvoer daarna open blijft.
+    const quick = agent("claude", `echo '{"type":"result","result":"klaar"}'\n${escape}`);
+    assert.equal(await probeProblemNl(quick, { timeoutMs: 15_000 }), null);
+  } finally {
+    process.kill(Number(readFileSync(file, "utf8")), "SIGKILL");
   }
 });

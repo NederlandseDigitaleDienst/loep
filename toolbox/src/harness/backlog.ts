@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { parse, stringify } from "yaml";
 import { writeAtomic } from "./atomic.ts";
 import { choiceProblemNl, toChoice, type Choice, type RawChoice } from "./backend.ts";
-import { choiceKeys, readRawChoice } from "./settings.ts";
+import { choiceKeys, readRawChoice, yamlPlaceNl } from "./settings.ts";
 
 /*
  * The backlog: one hand-edited YAML file with the sites that have to be looked at. It says what the
@@ -195,7 +195,7 @@ export function readBacklog(path: string): Backlog {
   try {
     parsed = parse(readFileSync(path, "utf8"));
   } catch (error) {
-    throw new Error(`de backlog op ${path} is geen geldige yaml: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`de backlog op ${path} is geen geldige yaml${yamlPlaceNl(error)}`);
   }
   if (parsed === null || parsed === undefined) return { sites: [], problems: [] };
   if (!Array.isArray(parsed)) throw new Error(`de backlog op ${path} is geen lijst van sites; elke site begint met "- url:"`);

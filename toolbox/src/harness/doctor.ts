@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, statfsSync } from "node:fs";
 import { homedir } from "node:os";
-import { choiceNl, choiceProblemNl, missingProgramsNl, sameChoice, type Choice } from "./backend.ts";
+import { choiceNl, choiceProblemNl, notReadyNl, sameChoice, type Choice } from "./backend.ts";
 import { backlogPath, homeDir, pluginFile, statePath, toolboxCli, workflowFile } from "./paths.ts";
 import { readBacklog, siteChoice, type Site } from "./backlog.ts";
 import { probeProblemNl } from "./probe.ts";
@@ -59,7 +59,7 @@ export interface DoctorOptions {
 
 /** Whether what a choice starts is there, and with `probe` whether its model answers. */
 async function choiceAnswers(choice: Choice, probe: boolean): Promise<Check> {
-  const problem = probe ? await probeProblemNl(choice) : missingProgramsNl(choice);
+  const problem = probe ? await probeProblemNl(choice) : notReadyNl(choice);
   return { labelNl: "agent", ok: problem === null, detailNl: `${choiceNl(choice)}${problem !== null ? `: ${problem}` : probe ? ": antwoordt" : ""}` };
 }
 
@@ -78,7 +78,8 @@ async function choiceChecks(sites: Site[], probe: boolean): Promise<Check[]> {
   } catch (error) {
     checks.push({ labelNl: "standaard", ok: false, detailNl: error instanceof Error ? error.message : String(error) });
   }
-  const each = choices.filter((choice, index) => choices.findIndex((other) => sameChoice(other, choice)) === index);
+  // With another list of variables the same model can answer for one site and not for the other.
+  const each = [...new Map(choices.map((choice) => [JSON.stringify(choice), choice])).values()];
   return [...checks, ...(await Promise.all(each.map((choice) => choiceAnswers(choice, probe))))];
 }
 

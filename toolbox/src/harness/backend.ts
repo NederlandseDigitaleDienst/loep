@@ -43,17 +43,19 @@ export const choiceNl = (choice: RawChoice): string => `${choice.agent} met ${ch
 /** Whether two choices give the same run. Where a key comes from may change, so `passEnv` does not count. */
 export const sameChoice = (one: RawChoice, other: RawChoice): boolean => one.agent === other.agent && one.model === other.model && one.command === other.command;
 
-/** What is wrong with a choice as a person wrote it down, or null. */
+/**
+ * What is wrong with a choice as a person wrote it down, or null. A value that is refused may be a key that
+ * was pasted on the wrong line, so no message repeats it.
+ */
 export function choiceProblemNl({ agent, model, command, passEnv }: RawChoice): string | null {
   if (agent === "" && model === "") return "agent en model ontbreken";
   if (agent === "") return "agent ontbreekt";
-  if (!(BACKENDS as readonly string[]).includes(agent)) return `agent is "${agent}"; kies uit ${BACKENDS.join(", ")}`;
+  if (!(BACKENDS as readonly string[]).includes(agent)) return `agent kent loep niet; kies uit ${BACKENDS.join(", ")}`;
   if (model === "") return "model ontbreekt";
-  if (agent === "opencode" && !/^[^/\s]+\/\S+$/.test(model)) return `model is "${model}"; bij opencode is dat provider/model, zoals \`opencode models\` ze noemt`;
-  if (command !== null && (command === "" || /\s/.test(command))) return `command is "${command}"; dat is één programma, zonder opties of spaties`;
-  const odd = passEnv.find((name) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
-  // The entry may be a key that was pasted where its name belongs, so it is never repeated here.
-  if (odd !== undefined) return "pass-env bevat iets wat geen naam van een variabele is; zet er alleen de naam neer, nooit de sleutel zelf";
+  if (agent === "opencode" && !/^[^/\s]+\/\S+$/.test(model)) return "model is bij opencode provider/model, zoals `opencode models` ze noemt";
+  // A relative path would mean another file in every folder loep works in.
+  if (command !== null && !/^([A-Za-z0-9._+-]+|\/[^\s=]+)$/.test(command)) return "command is de naam van één programma of het volledige pad ernaartoe, zonder opties en spaties";
+  if (passEnv.some((name) => !/^[A-Z_][A-Z0-9_]*$/.test(name))) return "pass-env bevat iets wat geen naam van een variabele in hoofdletters is; zet er alleen de naam neer, nooit de sleutel zelf";
   return null;
 }
 
@@ -72,10 +74,26 @@ const which = (name: string, env: NodeJS.ProcessEnv): string | null => {
   }
 };
 
-/** What a choice starts and is not there, in one line, or null. A command still needs the agent behind it. */
-export function missingProgramsNl({ agent, command }: Choice, env: NodeJS.ProcessEnv = process.env): string | null {
+/**
+ * The first variable that is not set, or null. It may be a key that was pasted as a name, so the message
+ * points at its place in the list, and whoever writes a list down checks this first.
+ */
+export function unsetVariableNl(passEnv: string[], env: NodeJS.ProcessEnv = process.env): string | null {
+  const unset = passEnv.findIndex((name) => (env[name] ?? "") === "");
+  return unset === -1 ? null : `de variabele op plaats ${unset + 1} van pass-env staat niet in je omgeving`;
+}
+
+/** What a choice needs and this machine does not have, in one line, or null. A command still needs the agent behind it. */
+export function notReadyNl({ agent, command, passEnv }: Choice, env: NodeJS.ProcessEnv = process.env): string | null {
   const missing = [...(command === null ? [] : [command]), agent].filter((name) => which(name, env) === null);
-  return missing.length === 0 ? null : `${missing.join(" en ")} ${missing.length === 1 ? "is" : "zijn"} niet gevonden`;
+  if (missing.length > 0) return `${missing.join(" en ")} ${missing.length === 1 ? "is" : "zijn"} niet gevonden`;
+  return unsetVariableNl(passEnv, env);
+}
+
+/** The variables of a process whose value is a secret: what the person named, and what looks like one. */
+export function secretValues(choice: Choice, env: NodeJS.ProcessEnv = process.env): string[] {
+  const names = new Set([...choice.passEnv, ...Object.keys(env).filter((name) => /KEY|TOKEN|SECRET|PASSWORD/i.test(name))]);
+  return [...names].map((name) => env[name] ?? "").filter((value) => value.length >= 4);
 }
 
 /** The program loep starts: the command of the person, or the agent itself. */
@@ -151,8 +169,8 @@ const KEPT_ENV = new Set([
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
   "http_proxy", "https_proxy", "no_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
   // The agent of the run itself: where its key and its endpoint are.
-  "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL",
-  "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  // Not ANTHROPIC_MODEL or the ANTHROPIC_DEFAULT_*_MODEL: those would give the recorded model another meaning.
+  "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL",
   "VLAM_KEY", "VLAM_KEY_PREPAID",
   // A commit of the run over ssh needs the agent of the person, and a socket path is no secret.
   "SSH_AUTH_SOCK", "SSH_AGENT_PID",
@@ -239,7 +257,7 @@ export function agentArgs({ agent, model }: Choice, prompt: string, run: string)
   return ["run", "--format", "json", "--model", model, prompt];
 }
 
-/** The command line of the question that shows whether a model answers: no tools needed, nothing kept. */
+/** The command line of the question that shows whether a model answers. */
 export function probeArgs({ agent, model }: Choice, prompt: string): string[] {
   if (isClaude(agent)) return ["-p", prompt, "--no-session-persistence", "--tools", "", "--model", model, "--output-format", "json"];
   return ["run", "--format", "json", "--model", model, prompt];

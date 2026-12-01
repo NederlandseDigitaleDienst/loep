@@ -6,15 +6,15 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { HANDED_OVER_COMMANDS } from "../lib/commands.ts";
 import { readPackRecord, sizeNl } from "../lib/pack.ts";
-import { BACKENDS, choiceNl, choiceProblemNl, DEFAULT_AGENT, sameChoice, toChoice, type Choice, type RawChoice } from "./backend.ts";
+import { BACKENDS, choiceNl, choiceProblemNl, DEFAULT_AGENT, notReadyNl, toChoice, unsetVariableNl, type Backend, type Choice, type RawChoice } from "./backend.ts";
 import { addSite, readBacklog, siteChoice, type Site } from "./backlog.ts";
 import { choiceCheck, doctor, doctorTextNl, freeFloorGb, freeGb, runChecks } from "./doctor.ts";
 import { FIXTURES, keyVerdictNl, metingHome, prepareBacklog, silent } from "./meting.ts";
 import { backlogPath, cliArgs, homeDir, reportsDir, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
 import { lastWords, readTranscript } from "./run.ts";
 import { readSchedule, windowAt } from "./breedte.ts";
-import { handOutMissing, lockPath, lockPaths, pauseSite, runSite, spaceForRunNl, transcriptPath } from "./runner.ts";
-import { acquireLock, isGone, PHASES_NL, readLock, readState, readStateStrict, regieRuns, releaseLock, siteState, standNl, stillRuns, updateSite, type RunnerLock, type SiteState } from "./state.ts";
+import { handOutMissing, lockPath, lockPaths, NotStartedError, pauseSite, runSite, spaceForRunNl, StoppedError, transcriptPath } from "./runner.ts";
+import { acquireLock, isGone, PHASES_NL, readLock, readState, readStateOrThrow, readStateStrict, regieRuns, releaseLock, siteState, standNl, stillRuns, updateSite, type RunnerLock, type SiteState } from "./state.ts";
 import { momentNl } from "./time.ts";
 import { probeProblemNl } from "./probe.ts";
 import { readSettings, settingsPath, writeSettings } from "./settings.ts";
@@ -34,8 +34,8 @@ const USAGE = `loep setup|add|run|status|pause|resume|stop|log|watch|doctor: het
             [--vendor-tag <prefix>]... [--note <tekst>]
                                          Zet een site in de backlog. Wat je weglaat vraagt loep als er een
                                          terminal is, en anders vult het de standaard in.
-                                         Agent en model komen uit loep setup. Geef je er hier een op, dan
-                                         geldt voor deze site alleen wat je hier opgeeft
+                                         Agent en model komen uit loep setup. Met --agent en --model
+                                         samen geldt voor deze site alleen wat je hier opgeeft
   run [--sites <n>] [--only <site>] [--new]
                                          De backlog afwerken: een regie per site, in de orde van het
                                          bestand. Een site die op een mens wacht slaat loep over.
@@ -343,9 +343,26 @@ async function withSiteLock<T>(slug: string, body: () => Promise<T>): Promise<T>
   }
 }
 
-/** Why a site did not start on its model, and what the person can do about it. */
-const noAnswerNl = (slug: string, choice: Choice, problem: string): string =>
-  `${slug} start niet, want ${choiceNl(choice)} werkt niet: ${problem}. Los dit op en probeer het opnieuw, of kies voor een nieuwe run een ander model in de backlog. loep kiest zelf geen ander model`;
+/**
+ * One stop for everything the body starts. Without it every part only knows its own signals, and a site
+ * could still start after loep was told to stop (#787, review). A run that was stopped ends with 130,
+ * whatever else went wrong.
+ */
+async function untilStopped(body: (signal: AbortSignal) => Promise<void>): Promise<void> {
+  const stop = new AbortController();
+  const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const onSignal = (): void => stop.abort();
+  for (const name of signals) process.on(name, onSignal);
+  try {
+    await body(stop.signal);
+  } catch (error) {
+    if (!(error instanceof StoppedError)) throw error;
+    process.stderr.write(`loep: ${error.message}\n`);
+  } finally {
+    for (const name of signals) process.off(name, onSignal);
+    if (stop.signal.aborted) process.exitCode = 130;
+  }
+}
 
 interface ChoiceFlags {
   agent?: string | undefined;
@@ -355,12 +372,14 @@ interface ChoiceFlags {
 }
 
 /**
- * The choice the flags make, or null when there are none. One flag makes a whole choice: the rest does not
+ * The choice the flags make, or null when there are none. The flags make a whole choice: the rest does not
  * come from the settings, because a start command or a key for one model says nothing about another.
  */
 function choiceOfFlags(flags: ChoiceFlags): RawChoice | null {
   if (flags.agent === undefined && flags.model === undefined && flags.command === undefined && flags["pass-env"] === undefined) return null;
-  return { agent: flags.agent?.trim() ?? DEFAULT_AGENT, model: flags.model?.trim() ?? "", command: flags.command?.trim() ?? null, passEnv: flags["pass-env"] ?? [] };
+  // A model on its own would pick an agent for the person, and perhaps not the one that was set up.
+  if (flags.agent === undefined || flags.model === undefined) throw new Error("geef --agent en --model samen op; de andere opties horen daarbij. Zonder al deze opties geldt wat loep setup bewaarde");
+  return { agent: flags.agent.trim(), model: flags.model.trim(), command: flags.command?.trim() ?? null, passEnv: flags["pass-env"] ?? [] };
 }
 
 /** The models the person has in opencode, or an empty list when it does not say: then they type the name. */
@@ -378,17 +397,22 @@ async function askChoice(before: Choice | null): Promise<RawChoice> {
   const ask = async (question: string, fallback: string): Promise<string> => (await terminal.question(`${question}${fallback === "" ? "" : ` (leeg: ${fallback})`}: `)).trim() || fallback;
   try {
     const agent = await ask(`Welke agent: ${BACKENDS.join(" of ")}?`, before?.agent ?? DEFAULT_AGENT);
+    // Every answer is checked where it is given, not after the last question.
+    if (!(BACKENDS as readonly string[]).includes(agent)) throw new Error(`die agent kent loep niet; kies uit ${BACKENDS.join(", ")}`);
     // What was set up for one agent says nothing about the other.
     const same = before !== null && before.agent === agent ? before : null;
     const command = await ask("Start je de agent met een eigen script, bijvoorbeeld voor een sleutel of een tunnel? Zo ja, welk? Typ - voor geen script", same?.command ?? "-");
     const started = command === "-" ? null : command;
+    const problem = choiceProblemNl({ agent, model: "provider/model", command: started, passEnv: [] }) ?? notReadyNl({ agent: agent as Backend, model: "", command: started, passEnv: [] });
+    if (problem !== null) throw new Error(`${problem}. Los dit op en draai loep setup opnieuw`);
     if (agent === "opencode") {
       const models = opencodeModels(started);
       const more = models.length > MODELS_SHOWN ? `\n  en nog ${models.length - MODELS_SHOWN}; opencode models noemt ze allemaal` : "";
       if (models.length > 0) process.stdout.write(`Modellen in je OpenCode:\n${models.slice(0, MODELS_SHOWN).map((model) => `  ${model}`).join("\n")}${more}\n`);
       else process.stdout.write("OpenCode noemt geen modellen. Stel eerst een provider in, bijvoorbeeld met opencode auth login, of typ het model zelf.\n");
     }
-    const model = await ask("Welk model?", same?.model ?? "");
+    let model = "";
+    while (model === "") model = await ask("Welk model?", same?.model ?? "");
     const names = await ask("Staat de sleutel in een omgevingsvariabele? Typ dan alleen de naam, nooit de sleutel zelf. Meer namen: met een spatie ertussen. Typ - voor geen", same !== null && same.passEnv.length > 0 ? same.passEnv.join(" ") : "-");
     return { agent, model, command: started, passEnv: names === "-" ? [] : names.split(/[\s,]+/).filter((name) => name !== "") };
   } finally {
@@ -421,7 +445,12 @@ async function setUp(flags: ChoiceFlags): Promise<Choice> {
 /** What a new site runs on: the flags, what was set up, or the answers of a person at a terminal. */
 async function choiceForAdd(flags: ChoiceFlags): Promise<RawChoice> {
   const given = choiceOfFlags(flags);
-  if (given !== null) return given;
+  if (given !== null) {
+    const choice = toChoice(given);
+    const problem = unsetVariableNl(choice.passEnv);
+    if (problem !== null) throw new Error(`${problem}. Er is niets bewaard`);
+    return choice;
+  }
   const settings = readSettings();
   if (settings !== null) return settings;
   if (process.stdin.isTTY) {
@@ -432,9 +461,16 @@ async function choiceForAdd(flags: ChoiceFlags): Promise<RawChoice> {
 }
 
 /** Work the backlog in the order of the file, skipping a site that waits for a person. */
-async function runBacklog(options: { sites?: string | undefined; only?: string | undefined; newRun?: boolean | undefined }): Promise<void> {
+async function runBacklog(options: { sites?: string | undefined; only?: string | undefined; newRun?: boolean | undefined }): Promise<Set<string>> {
+  const begun = new Set<string>();
+  await untilStopped((signal) => workBacklog(options, signal, begun));
+  return begun;
+}
+
+/** The body of `runBacklog`; `begun` gets every site that really started. */
+async function workBacklog(options: { sites?: string | undefined; only?: string | undefined; newRun?: boolean | undefined }, signal: AbortSignal, begun: Set<string>): Promise<void> {
   const backlog = readBacklog(backlogPath());
-  const state = readState(statePath());
+  const state = readStateOrThrow(statePath());
   const waiting = new Set(["klaar", "vraagt", "gepauzeerd"]);
   const asked = options.sites === undefined ? 1 : Number(options.sites);
   if (!Number.isInteger(asked) || asked < 1) throw new Error("--sites moet een heel getal van 1 of meer zijn");
@@ -503,36 +539,40 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
     process.exitCode = 1;
     return;
   }
-  // Every choice is asked once, also when several sites share it.
+  // Sites that share a choice share the question and its answer. A failure is not kept: it can be over by
+  // the time the next site asks.
   const probes = new Map<string, Promise<string | null>>();
-  const answers = (choice: Choice): Promise<string | null> => {
+  const probe = (choice: Choice): Promise<string | null> => {
     const key = JSON.stringify(choice);
-    const known = probes.get(key) ?? probeProblemNl(choice);
-    probes.set(key, known);
-    return known;
+    const known = probes.get(key);
+    if (known !== undefined) return known;
+    const asked = probeProblemNl(choice, { signal }).then((problem) => {
+      if (problem !== null) probes.delete(key);
+      return problem;
+    });
+    probes.set(key, asked);
+    return asked;
   };
   const pool = runnable;
   let started = 0;
   let stopped = false;
   const work = async (): Promise<void> => {
     for (;;) {
-      if (stopped || started >= concurrency) return;
+      if (stopped || signal.aborted || started >= concurrency) return;
       const entry = pool.shift();
       if (entry === undefined) return;
       started += 1;
-      const choice = siteChoice(entry);
-      const problem = await answers(choice);
-      if (problem !== null) {
-        // A site on another model can still start, so this one gives its slot back.
-        started -= 1;
-        process.stderr.write(`loep: ${noAnswerNl(entry.slug, choice, problem)}\n`);
-        process.exitCode = 1;
-        continue;
-      }
-      if (stopped) return;
-      process.stdout.write(`${entry.slug}: ${choiceNl(choice)}\n`);
       try {
-        const result = await withSiteLock(entry.slug, () => runSite({ site: entry, newRun: options.newRun, onStep: progress }));
+        const result = await withSiteLock(entry.slug, async () => {
+          // Another loep can have finished this site since the list was made.
+          const { phase } = siteState(readStateOrThrow(statePath()), entry.slug);
+          if (options.newRun !== true && waiting.has(phase)) throw new SiteBusyError(`${entry.slug} is intussen al gedaan of wacht op een mens`);
+          const onBegin = (choice: Choice): void => {
+            begun.add(entry.slug);
+            process.stdout.write(`${entry.slug}: ${choiceNl(choice)}\n`);
+          };
+          return runSite({ site: entry, newRun: options.newRun, onStep: progress, onBegin, signal, probe });
+        });
         report(entry, result);
         // A regie that stopped because somebody stopped loep is no reason to begin the next site.
         if (result.phase === "gepauzeerd") {
@@ -541,15 +581,12 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
           return;
         }
       } catch (error) {
-        if (error instanceof SiteBusyError) {
-          // This site did not start, so its slot goes to the next one in the row. A site that another loep
-          // already runs is no failure of this run: only the message says it was skipped.
-          started -= 1;
-          process.stderr.write(`loep: ${error.message}\n`);
-          continue;
-        }
+        if (error instanceof StoppedError) return;
+        // A site that did not start gives its slot to the next one in the row. When another loep already
+        // runs it, that is no failure of this run: only the message says it was skipped.
+        if (error instanceof SiteBusyError || error instanceof NotStartedError) started -= 1;
         process.stderr.write(`loep: ${(error as Error).message}\n`);
-        process.exitCode = 1;
+        if (!(error instanceof SiteBusyError)) process.exitCode = 1;
       }
     }
   };
@@ -566,21 +603,15 @@ async function resumeSite(site: Site, what: string | undefined): Promise<void> {
     const names = others.map(({ slug, lock }) => `${slug} (proces ${lock.pid} op ${lock.host}, sinds ${momentNl(lock.since)})`).join(", ");
     throw new Error(`er lopen al ${others.length === 1 ? "een site" : `${others.length} sites`} naast elkaar: ${names}. De machine staat er ${machine.width} toe (${machine.reasonNl})`);
   }
-  await withSiteLock(site.slug, async () => {
-    const known = siteState(readState(statePath()), site.slug);
+  await untilStopped((signal) => withSiteLock(site.slug, async () => {
+    const known = siteState(readStateOrThrow(statePath()), site.slug);
     if (known.run === null) throw new Error(`${site.slug} is nog niet begonnen; start hem met: loep run --only ${site.slug}`);
-    const choice = siteChoice(site);
-    // Nothing is asked of a model this run does not work with: runSite refuses that one with the way back.
-    if (known.choice == null || sameChoice(known.choice, choice)) {
-      const problem = await probeProblemNl(choice);
-      if (problem !== null) throw new Error(noAnswerNl(site.slug, choice, problem));
-    }
     const asked = known.question !== null ? `De mens voerde het commando uit dat in vraag.md stond${known.question.command ? ` (${known.question.command})` : ""}.` : null;
     const text = what ?? ([known.humanNl, asked].filter((part) => part !== null).join(" ") || "De vorige regie stopte zonder een vraag achter te laten.");
-    const result = await runSite({ site, resumeNl: text, byPerson: true, onStep: progress });
+    const result = await runSite({ site, resumeNl: text, byPerson: true, onStep: progress, signal });
     report(site, result);
     if (result.phase === "gepauzeerd") process.exitCode = 130;
-  });
+  }));
 }
 
 /** Give a process the stop signal; false when it is already gone or belongs to another user, which is no reason to fail a stop. */
@@ -863,6 +894,8 @@ async function main(argv: string[]): Promise<void> {
       // The meting has a home of its own, so the fixtures never stand between the sites of real owners.
       // What a person set up is in the ordinary home, so it is read before the meting gets its own.
       const metingChoice = choiceOfFlags(values) ?? readSettings();
+      const unset = unsetVariableNl(metingChoice?.passEnv ?? []);
+      if (unset !== null) throw new Error(`${unset}. Er is niets gestart`);
       process.env["LOEP_HOME"] = metingHome();
       const silence = await silent();
       if (silence.length > 0) {
@@ -877,9 +910,12 @@ async function main(argv: string[]): Promise<void> {
       // would change what it measures (#760).
       const slugs = values.only !== undefined ? [values.only] : FIXTURES.slice(0, wanted).map((fixture) => fixture.slug);
       for (const slug of slugs) {
-        await runBacklog({ only: slug, sites: "1", newRun: values.new === true });
+        const begun = await runBacklog({ only: slug, sites: "1", newRun: values.new === true });
         // A paused run means loep was stopped: the next testwebsite would cost hours and tokens for nothing.
         if (process.exitCode === 130) break;
+        // A run that did not start now would be judged on what an earlier one found. One that was done
+        // already is judged again, because that is what a person asks for with a second call.
+        if (!begun.has(slug) && (values.new === true || siteState(readState(statePath()), slug).phase !== "klaar")) continue;
         // The key of the testsite says what the site holds; a run that disagrees with it is the finding
         // of this measurement, so `dev meting` ends with a code that is not zero (#781).
         const state = readStateStrict(statePath());

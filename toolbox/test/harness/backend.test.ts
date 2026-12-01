@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { agentArgs, backendOfLine, choiceProblemNl, finalTextOf, missingProgramsNl, probeArgs, programOf, regieArgs, regieEnv, regieEnvOf, stepOf, toChoice, transcriptText, type Choice, type RawChoice } from "../../src/harness/backend.ts";
+import { agentArgs, backendOfLine, choiceProblemNl, finalTextOf, notReadyNl, probeArgs, programOf, regieArgs, regieEnv, regieEnvOf, stepOf, toChoice, transcriptText, type Choice, type RawChoice } from "../../src/harness/backend.ts";
 
 /*
  * A person writes the agent and the model down; loep checks them and passes them along, and never picks
@@ -32,17 +32,19 @@ test("een keuze is een bekende agent met een model, en anders zegt loep wat eraa
   assert.equal(problem({ agent: "" }), "agent ontbreekt");
   assert.equal(problem({ model: "" }), "model ontbreekt");
   assert.match(problem({ agent: "codex" }) ?? "", /kies uit opencode, claude/);
+  // Wat wordt geweigerd kan een sleutel zijn die op de verkeerde regel staat.
+  for (const wrong of [{ agent: "geheim-123" }, { model: "geheim-123" }, { command: "SLEUTEL=geheim-123 start" }, { command: "SLEUTEL=geheim-123" }]) assert.doesNotMatch(problem(wrong) ?? "geheim", /geheim/);
   for (const model of ["een-model", "/een-model", "provider/", "provider/een model"]) assert.match(problem({ model }) ?? "", /provider\/model/, model);
   assert.equal(problem({ model: "provider/groep/een-model" }), null);
   assert.equal(problem({ agent: "claude", model: "een-model" }), null);
   assert.equal(problem({ command: "/opt/eigen/start-agent" }), null);
-  for (const command of ["", "start --snel"]) assert.match(problem({ command }) ?? "", /één programma/, command);
+  for (const command of ["", "start --snel", "./start", "map/start"]) assert.match(problem({ command }) ?? "", /één programma/, command);
   assert.throws(() => toChoice({ ...OPENCODE, model: "" }), /model ontbreekt/);
 });
 
 test("een sleutel die per ongeluk in pass-env staat, herhaalt loep niet (#787)", () => {
-  assert.equal(choiceProblemNl({ ...OPENCODE, passEnv: ["MISTRAL_API_KEY", "_eigen2"] }), null);
-  for (const pasted of ["sk-geheim-123", "SLEUTEL=geheim-123", ""]) {
+  assert.equal(choiceProblemNl({ ...OPENCODE, passEnv: ["MISTRAL_API_KEY", "_EIGEN2"] }), null);
+  for (const pasted of ["sk-geheim-123", "SLEUTEL=geheim-123", "geheim123abc", ""]) {
     const problem = choiceProblemNl({ ...OPENCODE, passEnv: [pasted] }) ?? "";
     assert.match(problem, /alleen de naam/);
     assert.doesNotMatch(problem, /geheim/);
@@ -53,9 +55,9 @@ test("een eigen startcommando heeft de agent zelf ook nodig (#787)", () => {
   const script: Choice = { ...OPENCODE, command: "start-agent" };
   assert.equal(programOf(OPENCODE), "opencode");
   assert.equal(programOf(script), "start-agent");
-  assert.equal(missingProgramsNl(script, { PATH: pathWith("start-agent", "opencode") }), null);
-  assert.equal(missingProgramsNl(script, { PATH: pathWith("start-agent", "claude") }), "opencode is niet gevonden");
-  assert.equal(missingProgramsNl(script, { PATH: pathWith("claude") }), "start-agent en opencode zijn niet gevonden");
+  assert.equal(notReadyNl(script, { PATH: pathWith("start-agent", "opencode") }), null);
+  assert.equal(notReadyNl(script, { PATH: pathWith("start-agent", "claude") }), "opencode is niet gevonden");
+  assert.equal(notReadyNl(script, { PATH: pathWith("claude") }), "start-agent en opencode zijn niet gevonden");
 });
 
 test("de regie, elke agent en de proef krijgen het model van de run mee (#787)", () => {
@@ -68,6 +70,16 @@ test("de regie, elke agent en de proef krijgen het model van de run mee (#787)",
   // Dit script kiest zijn sleutel en het model van subagents op deze variabele, wat er ook op de commandoregel staat.
   assert.equal(regieEnvOf({ ...CLAUDE, command: "/opt/bin/vlam-claude" }, {})["VLAM_CLAUDE_MODEL"], "een-model");
   assert.equal(regieEnvOf(CLAUDE, { VLAM_CLAUDE_MODEL: "ander-model" })["VLAM_CLAUDE_MODEL"], undefined);
+  // Deze geven een vastgelegde modelnaam zoals opus een andere betekenis.
+  const routed = regieEnvOf(CLAUDE, { ANTHROPIC_MODEL: "x", ANTHROPIC_DEFAULT_OPUS_MODEL: "x", ANTHROPIC_API_KEY: "sleutel" });
+  assert.deepEqual([routed["ANTHROPIC_MODEL"], routed["ANTHROPIC_DEFAULT_OPUS_MODEL"], routed["ANTHROPIC_API_KEY"]], [undefined, undefined, "sleutel"]);
+});
+
+test("een variabele die er niet is wordt met haar plaats genoemd, want de naam kan een sleutel zijn (#787)", () => {
+  const choice: Choice = { ...CLAUDE, passEnv: ["EEN_SLEUTEL", "AB3DE5FG7HJ9KL1MN3PQ"] };
+  const env = { PATH: pathWith("claude"), EEN_SLEUTEL: "x" };
+  assert.equal(notReadyNl(choice, env), "de variabele op plaats 2 van pass-env staat niet in je omgeving");
+  assert.equal(notReadyNl({ ...choice, passEnv: ["EEN_SLEUTEL"] }, env), null);
 });
 
 test("alleen de variabelen die de gebruiker noemt gaan mee, en de mappen van loep gaan voor (#787)", () => {

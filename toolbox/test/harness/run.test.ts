@@ -8,7 +8,8 @@ import type { Site } from "../../src/harness/backlog.ts";
 import { toolboxCli } from "../../src/harness/paths.ts";
 import { stepOf } from "../../src/harness/backend.ts";
 import { isSealed, readQuestion, readTranscript, runSnapshot } from "../../src/harness/run.ts";
-import { gbPerRun, handOutMissing, runSite, spaceForRunNl, spaceProblemNl, spaceStep } from "../../src/harness/runner.ts";
+import { gbPerRun, handOutMissing, runSite as runSiteFor, spaceForRunNl, spaceProblemNl, spaceStep, NotStartedError, StoppedError } from "../../src/harness/runner.ts";
+import { choiceOfRun } from "../../src/harness/waves.ts";
 import { readState, siteState, updateSite } from "../../src/harness/state.ts";
 
 /** The fake regie seals the way the regie does: with loep, so that `verify` agrees. */
@@ -34,6 +35,9 @@ const site = (overrides: Partial<Site> = {}): Site => ({
   note: "",
   ...overrides,
 });
+
+/** `runSite` on a model that answers; a test of the question itself gives its own probe. */
+const runSite = (options: Parameters<typeof runSiteFor>[0]): ReturnType<typeof runSiteFor> => runSiteFor({ probe: async () => null, ...options });
 
 /** A home of loep in a temporary folder, with a `claude` on the path that does what the body says. */
 function fakeHome(body: string): string {
@@ -506,7 +510,9 @@ echo '{"type":"result","result":"klaar"}'`);
 
   // Een ander startcommando is ook een andere keuze; een andere naam voor de sleutel niet.
   await assert.rejects(() => runSite({ site: site({ choice: { ...site().choice, command: "start-agent" } }) }), /gestart met start-agent/);
+  process.env["EEN_SLEUTEL"] = "x";
   assert.equal((await runSite({ site: site({ choice: { ...site().choice, passEnv: ["EEN_SLEUTEL"] } }) })).run, first.run);
+  delete process.env["EEN_SLEUTEL"];
 
   const fresh = await runSite({ site: site({ choice: { ...site().choice, model: "ander-model" } }), newRun: true });
   assert.equal(fresh.choice?.model, "ander-model");
@@ -518,4 +524,99 @@ test("een site zonder agent en model begint niet, en loep zegt welke regels erbi
   await assert.rejects(() => runSite({ site: site({ choice: { agent: "", model: "", command: null, passEnv: [] } }) }), /agent en model ontbreken.*agent: opencode\n {2}model: <provider>\/<model>/s);
   assert.equal(existsSync(join(home, ".loep", "voorbeeld.nl", "gestart")), false);
   assert.equal(readState(join(home, ".loep", "state.json")).sites["voorbeeld.nl"], undefined);
+});
+
+/** Every file under a folder with its content, to show that nothing changed. */
+const contents = (dir: string): Record<string, string> =>
+  Object.fromEntries(
+    readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name))
+      .sort()
+      .map((path) => [path, readFileSync(path, "utf8")]),
+  );
+
+test("een model dat niet antwoordt verandert niets, ook niet bij een run waarvan de map weg is (#787)", async () => {
+  const home = fakeHome(`echo start >> starts
+echo "Mag het?" > vraag.md
+echo '{"type":"result","result":"klaar"}'`);
+  const first = await runSite({ site: site() });
+  const asked: string[] = [];
+  const silent = async (choice: { model: string }): Promise<string> => {
+    asked.push(choice.model);
+    return "geen antwoord";
+  };
+  const before = contents(home);
+  await assert.rejects(() => runSite({ site: site(), resumeNl: "Ga door.", byPerson: true, probe: silent }), NotStartedError);
+  assert.deepEqual(contents(home), before);
+  // Zonder de map begint er een nieuwe run, en dan mag er een ander model in de backlog staan. Dat krijgt de vraag ook.
+  rmSync(first.run!, { recursive: true });
+  const gone = contents(home);
+  await assert.rejects(() => runSite({ site: site({ choice: { ...site().choice, model: "stil-model" } }), resumeNl: "Ga door.", byPerson: true, probe: silent }), /stil-model werkt niet/);
+  assert.deepEqual(asked, ["proefmodel", "stil-model"]);
+  assert.deepEqual(contents(home), gone);
+});
+
+test("bij een andere keuze of versie krijgt het model geen vraag (#787)", async () => {
+  fakeHome("echo '{\"type\":\"result\",\"result\":\"klaar\"}'");
+  await runSite({ site: site() });
+  const probe = async (): Promise<null> => assert.fail("er is een vraag gesteld");
+  await assert.rejects(() => runSite({ site: site({ choice: { ...site().choice, model: "ander-model" } }), probe }), /begonnen op/);
+});
+
+test("met een stand die niet te lezen is start er niets, en het bestand blijft zoals het is (#787)", async () => {
+  const home = fakeHome("echo start >> starts");
+  await runSite({ site: site() });
+  const path = join(home, ".loep", "state.json");
+  writeFileSync(path, "{kapot");
+  const before = contents(home);
+  const probe = async (): Promise<null> => assert.fail("er is een vraag gesteld");
+  await assert.rejects(() => runSite({ site: site({ choice: { ...site().choice, model: "ander-model" } }), probe }), /is niet te lezen/);
+  assert.throws(() => updateSite(path, "voorbeeld.nl", { phase: "klaar" }), /is niet te lezen/);
+  // Ook als het bestand stukgaat terwijl het model nadenkt.
+  writeFileSync(path, '{"sites":{}}');
+  const breaks = async (): Promise<null> => {
+    writeFileSync(path, "{kapot");
+    return null;
+  };
+  await assert.rejects(() => runSite({ site: site(), newRun: true, probe: breaks }), /is niet te lezen/);
+  assert.deepEqual(contents(home), before);
+});
+
+test("gaat de stand stuk terwijl de regie loopt, dan loopt de regie door (#787)", async () => {
+  const home = fakeHome(`printf '{kapot' > ../state.json
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Workflow","input":{}}]}}'
+sleep 0.3
+echo af > regie-klaar
+echo '{"type":"result","result":"klaar"}'`);
+  await assert.rejects(() => runSite({ site: site() }), /is niet te lezen/);
+  assert.ok(existsSync(join(home, ".loep", "voorbeeld.nl", "regie-klaar")));
+  assert.match(readFileSync(join(home, ".loep", "voorbeeld.nl", "loep.log"), "utf8"), /de stand is niet bij te werken/);
+});
+
+test("na een stop start een site niet meer, ook niet als haar model net antwoordt (#787)", async () => {
+  const home = fakeHome("echo start >> starts");
+  const stop = new AbortController();
+  const probe = async (): Promise<null> => {
+    stop.abort();
+    return null;
+  };
+  await assert.rejects(() => runSite({ site: site(), signal: stop.signal, probe }), StoppedError);
+  assert.deepEqual(contents(home), contents(join(home, "bin")));
+});
+
+test("een run zonder vastgelegde keuze gaat niet verder op wat er nu in de backlog staat (#787)", async () => {
+  const home = fakeHome("echo '{\"type\":\"result\",\"result\":\"klaar\"}'");
+  await runSite({ site: site() });
+  updateSite(join(home, ".loep", "state.json"), "voorbeeld.nl", { choice: null });
+  await assert.rejects(() => runSite({ site: site() }), /weet niet waarop de run .* is begonnen/);
+});
+
+test("na --new blijft bekend waarop de vorige run draait (#787)", async () => {
+  fakeHome("echo '{\"type\":\"result\",\"result\":\"klaar\"}'");
+  const first = await runSite({ site: site() });
+  const second = await runSite({ site: site({ choice: { ...site().choice, model: "ander-model" } }), newRun: true });
+  assert.equal(choiceOfRun(first.run!, {}).model, "proefmodel");
+  assert.equal(choiceOfRun(second.run!, {}).model, "ander-model");
+  assert.throws(() => choiceOfRun(first.run!, { model: "ander-model" }), /draait op claude met proefmodel/);
 });

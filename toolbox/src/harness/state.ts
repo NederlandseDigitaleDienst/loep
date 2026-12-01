@@ -51,6 +51,8 @@ export interface SiteState {
   version: Version | null;
   /** What the run started with; a resume on anything else is refused. Null before the first start. */
   choice: Choice | null;
+  /** What the earlier runs of this site started with, by run folder: after `--new` those can still be worked on. */
+  earlierChoices: Record<string, Choice>;
   /** The process of loep that runs this site, so a lock left by a killed process is recognised as stale. */
   pid: number | null;
   /**
@@ -83,7 +85,7 @@ export interface State {
 }
 
 export function emptySite(slug: string): SiteState {
-  return { slug, phase: "nieuw", run: null, startedAt: null, updatedAt: new Date().toISOString(), step: null, question: null, version: null, choice: null, pid: null, regiePid: null, regieSince: null, continues: 0, handouts: [], humanNl: null, lowSpaceGb: null, lowSpaceFloorGb: null };
+  return { slug, phase: "nieuw", run: null, startedAt: null, updatedAt: new Date().toISOString(), step: null, question: null, version: null, choice: null, earlierChoices: {}, pid: null, regiePid: null, regieSince: null, continues: 0, handouts: [], humanNl: null, lowSpaceGb: null, lowSpaceFloorGb: null };
 }
 
 export function readState(path: string): State {
@@ -104,6 +106,17 @@ export function readStateStrict(path: string): State | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The state, for whoever is about to start or write something. A file that does not parse is an error: what
+ * a run works with and which regie still runs is only there, and taking it for empty would lose both for
+ * every site (#787).
+ */
+export function readStateOrThrow(path: string): State {
+  const state = readStateStrict(path);
+  if (state === null) throw new Error(`de stand in ${path} is niet te lezen; herstel het bestand. Verwijder het niet: daarin staat waarop elke run draait en welke regie nog loopt`);
+  return state;
 }
 
 export function writeState(path: string, state: State): void {
@@ -183,7 +196,7 @@ export function releaseStateLock(lock: string, token: string): void {
 /** Change what loep knows about one site and write it back. */
 export function updateSite(path: string, slug: string, patch: Partial<SiteState>): SiteState {
   return withStateLock(path, () => {
-    const state = readState(path);
+    const state = readStateOrThrow(path);
     const next: SiteState = { ...siteState(state, slug), ...patch, slug, updatedAt: new Date().toISOString() };
     state.sites[slug] = next;
     writeState(path, state);

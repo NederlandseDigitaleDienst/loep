@@ -61,7 +61,7 @@ Uitgangspunt: de agent krijgt dezelfde informatie, maar in minder ruimte of pas 
 
    **Voorstel: alleen de verifieerders op Sonnet meten.** De misser die het duidelijkst bij Sonnet hoort, zat in de rondgang, en een verifieerder zoekt tegenbewijs bij een oordeel dat er al ligt. In de samenstelling van de meting scheelt dat ongeveer 13 van de 89 dollar per run, 15%. Dezelfde opzet als onder "Hoe we meten", met een nieuwe nulmeting op de code van dat moment.
 
-   De werkstroom heeft hiervoor de instelling `models`, bijvoorbeeld `models: { walks: "sonnet" }` (rollen `stand`, `walks`, `judges`, `verifiers`, `finishers`; modellen `opus`, `sonnet`, `haiku`). Zonder instelling draait de stand-agent op Haiku en elke andere agent op het model van de sessie. Het resultaat van de werkstroom noemt per rol het model, zodat een meting de varianten uit elkaar houdt.
+   De werkstroom heeft hiervoor de instelling `models`, bijvoorbeeld `models: { walks: "sonnet" }` (rollen `stand`, `walks`, `judges`, `verifiers`, `finishers`; modellen `opus`, `sonnet`, `haiku`). Zonder instelling draait sinds #787 elke rol op het model van de run; bij deze metingen draaide de stand-agent nog op Haiku. Het resultaat van de werkstroom noemt per rol het model, zodat een meting de varianten uit elkaar houdt.
 
 Niet in dit voorstel, omdat het het werk zelf verandert en een eigen besluit vraagt:
 

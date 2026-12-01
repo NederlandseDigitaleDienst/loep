@@ -115,7 +115,8 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          the rounds. This is how step 6 runs, on any agent loep has: the same
                                          onderzoek.workflow.js. A run of the harness has its agent and model written down;
                                          any other run needs --agent and --model. --command starts the agent with another
-                                         program, and --pass-env names a variable that may go to it. --models gives a role another model, on Claude Code only
+                                         program, and --pass-env names a variable that may go to it. --models gives a role another
+                                         model, on Claude Code only, and asks each a short question first
   estimate --run <run> [--at-once <n>] [--groups] [--json]
                                          The expected time per part and in total, computed from the inventory (sharper after
                                          sample, explore and the sweep), next to what the run measured so far. --at-once is the

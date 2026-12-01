@@ -14,7 +14,7 @@ Het harnas zit in de toolbox; er is niets extra's te installeren. Het commando `
 
 loep werkt standaard met [OpenCode](https://opencode.ai/). Het model kies je zelf, van een provider waar je toegang toe hebt. Claude Code kan ook. loep levert geen van beide mee.
 
-Stel je keuze één keer in:
+Installeer eerst [OpenCode](https://opencode.ai/docs/). Stel daarna je keuze één keer in. Het commando `loep` heb je na `npm link`, zie [Installeren](#installeren). Zonder link gebruik je `node toolbox/src/cli.ts setup`, vanuit de map van loep.
 
 ```
 opencode auth login     # als je nog geen provider hebt ingesteld
@@ -30,14 +30,25 @@ model: <provider>/<model>
 
 Zonder terminal geef je de keuze mee: `loep setup --agent opencode --model <provider>/<model>`.
 
-`loep add` zet de keuze bij elke nieuwe site in `backlog.yaml`. Een run leest alleen die regels. Met een nieuwe `loep setup` verander je dus geen sites die er al staan. Geef je bij `loep add` zelf een agent of model op, dan geldt voor die site alleen wat je daar opgeeft.
+`loep add` zet de keuze bij elke nieuwe site in `backlog.yaml`. Een run leest alleen die regels. Met een nieuwe `loep setup` verander je dus geen sites die er al staan. Bij `loep add` kun je voor één site iets anders kiezen. Geef dan altijd `--agent` en `--model` samen op. Voor die site geldt alleen wat je daar opgeeft, dus ook `--command` en `--pass-env` neemt loep dan niet over.
 
 | Regel | Wat het is |
 |---|---|
 | `agent` | `opencode` of `claude` |
 | `model` | Bij OpenCode `provider/model`, zoals `opencode models` het noemt. Bij Claude Code de naam van het model, zoals `opus` |
-| `command` | Alleen nodig als je de agent met een eigen script start, bijvoorbeeld voor een sleutel of een tunnel. Het is één programma, zonder opties. Het script geeft alle opties door aan de agent en geeft diens uitvoer ongewijzigd terug. De agent zelf moet ook geïnstalleerd zijn |
-| `pass-env` | Alleen nodig als de sleutel in een omgevingsvariabele staat die loep niet vanzelf doorgeeft. Het is een lijst met namen, zoals `[MISTRAL_API_KEY]`. Zet de sleutel zelf nooit in dit bestand |
+| `command` | Alleen nodig als je de agent met een eigen script start, bijvoorbeeld voor een sleutel of een tunnel. Het is de naam van een programma op je pad, of het volledige pad ernaartoe, zonder opties. Het script geeft alle opties door aan de agent en geeft diens uitvoer ongewijzigd terug. De agent zelf moet ook geïnstalleerd zijn |
+| `pass-env` | Alleen nodig als de sleutel in een omgevingsvariabele staat die loep niet vanzelf doorgeeft. Het is een lijst met namen in hoofdletters, zoals `[MISTRAL_API_KEY]`. Elke variabele moet bestaan als je haar instelt en als de run start. Zet de sleutel zelf nooit in dit bestand |
+
+### Claude Code gebruiken
+
+loep geeft Claude Code een eigen configuratiemap, zodat je eigen instellingen en plugins buiten de run blijven. Je gewone inlog geldt daar niet. Log daarom één keer in voor die map, en stel Claude Code daarna in:
+
+```
+CLAUDE_CONFIG_DIR=~/onderzoeken/.loep/claude-home claude auth login
+loep setup --agent claude --model opus
+```
+
+Met `LOEP_HOME` staat de map in `$LOEP_HOME/.loep/claude-home`. `loep dev meting` heeft een eigen map, `~/onderzoeken/meting/.loep/claude-home`, en daarvoor log je apart in. Gebruik je een sleutel in `ANTHROPIC_API_KEY` of `ANTHROPIC_AUTH_TOKEN`, dan geeft loep die vanzelf door en hoef je niet in te loggen. `ANTHROPIC_BASE_URL` gaat ook mee. Dat adres ligt niet vast bij de run, dus houd het gelijk zolang een run loopt. `ANTHROPIC_MODEL` en de variabelen die beginnen met `ANTHROPIC_DEFAULT_` gaan niet mee. Anders kan een naam als `opus` een ander model betekenen dan je hebt ingesteld.
 
 ### VLAM gebruiken
 
@@ -54,8 +65,10 @@ loep setup --agent opencode --model vlam/vlam-code-vast --command vlam-code
 loep kiest nooit zelf een model en wisselt nooit van agent:
 
 - Ontbreken er regels, of kloppen ze niet, dan start die site niet. loep zegt welke regels erbij moeten. De andere sites gaan door.
-- Voor elke start en elke hervatting krijgt het model een korte vraag. Sites met dezelfde keuze delen die vraag binnen één `loep run`. Komt er binnen twee minuten geen antwoord, dan start de site niet en zegt loep wat er misging. `loep doctor --probe` stelt dezelfde vraag zonder een run te starten.
-- De eerste start legt agent, model en `command` vast voor de run. `loep status <site>` en het log noemen ze. Staat er daarna iets anders in de backlog, dan weigert loep om verder te gaan. Zet de oude regels terug, of begin met `--new` een run met de nieuwe keuze. `pass-env` mag wel veranderen.
+- Voor elke start en elke hervatting krijgt het model een korte vraag, ook als er een nieuwe run begint omdat de map van de oude weg is. Dat gebeurt pas als niets anders de start tegenhoudt, en voordat loep iets in de run of de stand verandert. Sites met dezelfde keuze delen een goed antwoord binnen één `loep run`. Komt er binnen twee minuten geen antwoord, dan start de site niet en zegt loep wat er misging. `loep doctor --probe` stelt dezelfde vraag zonder een run te starten.
+- De eerste start legt agent, model en `command` vast voor de run. `loep status <site>` en het log noemen ze. Staat er daarna iets anders in de backlog, dan weigert loep om verder te gaan. Zet de oude regels terug, of begin met `--new` een run met de nieuwe keuze. `pass-env` mag wel veranderen. Na `--new` onthoudt loep ook waarop de oude run draaide.
+- Is `state.json` niet te lezen, dan start loep niets. Herstel het bestand en verwijder het niet, want daarin staat waarop elke run draait en welke regie nog loopt.
+- Meldingen over de keuze en over de korte vraag laten sleutels weg die loep kent of aan hun vorm herkent. Zet een sleutel toch nooit in `instellingen.yaml` of `backlog.yaml`.
 
 Staat je backlog er al langer, zet dan bij elke site `agent` en `model`, en als je ze gebruikt ook `command` en `pass-env`. Doe dat ook in de backlog van de meting, `~/onderzoeken/meting/backlog.yaml`. De variabele `LOEP_REGIE` werkt niet meer.
 
@@ -63,7 +76,7 @@ De regie en elke agent van de golven draaien op dezelfde agent en hetzelfde mode
 
 Twee verschillen die je merkt:
 
-- Op Claude Code kan een rol in de golven een ander model krijgen (`loep audit waves --models walks=sonnet`). Zonder die optie draait elke rol op het model van de run. Op OpenCode weigert loep `--models`.
+- Op Claude Code kan een rol in de golven een ander model krijgen (`loep audit waves --models walks=sonnet`). Zonder die optie draait elke rol op het model van de run. Elk model dat je zo opgeeft krijgt vooraf ook een korte vraag. Met het script `vlam-claude` weigert loep de optie, want dat script zet elke rol op hetzelfde model. Op OpenCode weigert loep `--models`.
 - Op OpenCode is de sessie van een agent een eigen proces zonder sessiegeschiedenis; `-c` van OpenCode gebruikt loep niet.
 
 Start je de golven van een run die niet door het harnas is begonnen, geef dan `--agent` en `--model` mee, en als je ze gebruikt ook `--command` en `--pass-env`. Bij een run van het harnas laat je ze weg.

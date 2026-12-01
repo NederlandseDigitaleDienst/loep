@@ -131,6 +131,7 @@ test("de golven nemen de keuze van de run over, en weigeren een andere (#787)", 
     assert.deepEqual(choiceOfRun(run, { agent: "claude", model: "proefmodel" }), CLAUDE);
     assert.throws(() => choiceOfRun(run, { model: "ander-model" }), /draait op claude met proefmodel, niet op claude met ander-model/);
     assert.throws(() => choiceOfRun(run, { agent: "opencode" }), /laat --agent, --model en --command weg/);
+    assert.throws(() => choiceOfRun(run, { passEnv: ["EEN_SLEUTEL"] }), /laat --pass-env weg/);
   });
 });
 
@@ -158,4 +159,18 @@ test("een agent van de golven start met het commando van de gebruiker (#787)", a
   const command = join(dir, "start-agent");
   writeFileSync(command, `#!/bin/sh\nprintf '%s\\n' '{"type":"result","result":"via het script"}'\n`, { mode: 0o755 });
   assert.equal(await runAgent({ ...CLAUDE, command }, "vraag", {}, dir, "/x/run"), "via het script");
+});
+
+test("een model per rol krijgt vooraf ook een vraag, en gaat niet samen met vlam-claude (#787)", async () => {
+  const dir = fakeClaude("exit 1");
+  const asked: string[] = [];
+  const probe = async (choice: Choice): Promise<string> => {
+    asked.push(choice.model);
+    return "geen antwoord";
+  };
+  await withPath(dir, async () => {
+    await assert.rejects(runWaves({ run: "/x/run", choice: CLAUDE, models: { walks: "sonnet", judges: "sonnet" }, probe, log: () => {} }), /claude met sonnet werkt niet/);
+    await assert.rejects(runWaves({ run: "/x/run", choice: { ...CLAUDE, command: "/opt/bin/vlam-claude" }, models: { walks: "sonnet" }, probe, log: () => {} }), /--models werkt niet met vlam-claude/);
+  });
+  assert.deepEqual(asked, ["sonnet"]);
 });

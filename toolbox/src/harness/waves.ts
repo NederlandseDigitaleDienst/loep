@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { dirname, join, relative, isAbsolute } from "node:path";
-import { agentArgs, choiceNl, finalTextOf, isClaude, missingProgramsNl, programOf, regieEnvOf, sameChoice, toChoice, type Choice, type RawChoice } from "./backend.ts";
+import { basename, dirname, join, relative, isAbsolute } from "node:path";
+import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, toChoice, type Choice, type RawChoice } from "./backend.ts";
+import { probeProblemNl } from "./probe.ts";
 import { homeDir, stateDir, statePath, toolboxCli, workflowFile } from "./paths.ts";
 import { readStateStrict } from "./state.ts";
 
@@ -24,6 +25,8 @@ export interface WavesOptions {
   choice: Choice;
   /** A model per role (`walks=sonnet`), only on Claude Code; the workflow checks the roles and the names. */
   models?: Record<string, string> | null;
+  /** Why the model of a role does not answer, or null; left out, the model is asked. */
+  probe?: ((choice: Choice) => Promise<string | null>) | undefined;
   /** Sites that no agent of this run may open. */
   neverOpen?: string[] | null;
   /** A person said to go on with what is left of the budget for sending. */
@@ -63,8 +66,17 @@ export function choiceOfRun(run: string, given: Partial<RawChoice>): Choice {
   const state = readStateStrict(statePath());
   // An unreadable state may well hold this run, so the flags cannot stand in for what it says.
   if (state === null) throw new Error(`${statePath()} is niet te lezen, dus loep weet niet op welke agent en welk model deze run draait; herstel of verwijder het bestand`);
-  const kept = Object.values(state.sites).find((site) => site.run !== null && realPath(site.run) === realPath(run))?.choice ?? null;
+  const wanted = realPath(run);
+  let kept: Choice | null = null;
+  for (const site of Object.values(state.sites)) {
+    if (site.run !== null && realPath(site.run) === wanted) {
+      if (site.choice == null) throw new Error("het harnas startte deze run, maar loep weet niet waarop; begin een nieuwe run met --new");
+      kept = site.choice;
+    }
+    for (const [earlier, choice] of Object.entries(site.earlierChoices ?? {})) if (realPath(earlier) === wanted) kept ??= choice;
+  }
   if (kept !== null) {
+    if (given.passEnv !== undefined) throw new Error("deze run is van het harnas en neemt pass-env uit de backlog; laat --pass-env weg");
     const asked: RawChoice = { ...kept, ...given };
     if (!sameChoice(kept, asked)) throw new Error(`deze run draait op ${choiceNl(kept)}, niet op ${choiceNl(asked)}; laat --agent, --model en --command weg`);
     return kept;
@@ -196,8 +208,16 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
   if (!isClaude(choice.agent) && Object.keys(options.models ?? {}).length > 0) {
     throw new Error(`--models werkt alleen bij claude; op ${choice.agent} draait elke rol op het model van de run (${choice.model})`);
   }
-  const missing = missingProgramsNl(choice);
+  const roleModels = [...new Set(Object.values(options.models ?? {}))];
+  if (roleModels.length > 0 && choice.command !== null && basename(choice.command) === "vlam-claude") {
+    throw new Error("--models werkt niet met vlam-claude: dat script zet elke rol op het model van de run");
+  }
+  const missing = notReadyNl(choice);
   if (missing !== null) throw new Error(`de golven starten niet: ${missing}. loep kiest geen andere agent`);
+  for (const model of roleModels) {
+    const silent = await (options.probe ?? probeProblemNl)({ ...choice, model });
+    if (silent !== null) throw new Error(`de golven starten niet: ${choiceNl({ ...choice, model })} werkt niet: ${silent}`);
+  }
   log(`golven op ${choiceNl(choice)}`);
   const cwd = workDirFor(options.run);
   // A run of the harness always has its work folder; one started by hand may not.

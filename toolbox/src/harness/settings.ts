@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parse, stringify } from "yaml";
+import { parse, stringify, YAMLParseError } from "yaml";
 import { writeAtomic } from "./atomic.ts";
 import { choiceProblemNl, toChoice, type Choice, type RawChoice } from "./backend.ts";
 import { homeDir } from "./paths.ts";
@@ -42,15 +42,20 @@ export function choiceKeys(choice: RawChoice): Record<string, unknown> {
   };
 }
 
+/** Where a yaml file goes wrong. The message of the parser repeats the line, and that could hold a pasted key. */
+export function yamlPlaceNl(error: unknown): string {
+  const place = error instanceof YAMLParseError ? error.linePos?.[0] : undefined;
+  return place === undefined ? "" : ` (regel ${place.line}, kolom ${place.col})`;
+}
+
 /** What was set up, or null when nothing was. A file that is there and wrong is an error, not a reason to fill something in. */
 export function readSettings(path: string = settingsPath()): Choice | null {
   if (!existsSync(path)) return null;
   let parsed: unknown;
   try {
     parsed = parse(readFileSync(path, "utf8"));
-  } catch {
-    // The message of the parser repeats the line, and that could hold a key somebody pasted.
-    throw new Error(`${path} is geen geldige yaml; herstel het bestand of verwijder het en draai loep setup`);
+  } catch (error) {
+    throw new Error(`${path} is geen geldige yaml${yamlPlaceNl(error)}; herstel het bestand of verwijder het en draai loep setup`);
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`in ${path} staan geen instellingen; draai loep setup`);
   const raw = readRawChoice(parsed as Record<string, unknown>);
