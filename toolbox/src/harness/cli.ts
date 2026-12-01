@@ -696,13 +696,18 @@ async function settledAfterRegieStop(slug: string, stopped: SiteState): Promise<
   );
 }
 
+/** Stop what the regie started, and say what went wrong with that. */
+function stopCommands(slug: string): void {
+  for (const problem of stopStarted(slug)) process.stderr.write(`loep: ${problem}\n`);
+}
+
 /**
  * Stop what the regie left running, once no loep works on the site any more. Returns what does not stop:
  * the site cannot start while that runs.
  */
 async function settledCommands(slug: string): Promise<Started[]> {
   if (holderOf(slug) !== null) return startedRuns(slug);
-  stopStarted(slug);
+  stopCommands(slug);
   for (let attempt = 0; attempt < 50 && startedRuns(slug).length > 0; attempt++) await new Promise((done) => setTimeout(done, 100));
   return startedRuns(slug);
 }
@@ -860,7 +865,7 @@ async function main(argv: string[]): Promise<void> {
         const regiePid = known.regiePid!;
         // Its group, or an agent behind a start script would go on in the run.
         // First what she started, so nothing new begins while she stops.
-        stopStarted(site.slug);
+        stopCommands(site.slug);
         signalGroup(regiePid, "SIGTERM");
         const after = await settledAfterRegieStop(site.slug, known);
         const left = await settledCommands(site.slug);
@@ -883,7 +888,7 @@ async function main(argv: string[]): Promise<void> {
       const beside = startedRuns(site.slug);
       if (beside.length > 0) {
         const left = await settledCommands(site.slug);
-        process.stdout.write(`${site.slug}: ${startedNl(beside)} kreeg het stopsignaal. ${goOnNl(site.slug, left)}\n`);
+        process.stdout.write(`${site.slug}: loep en de regie waren al weg, maar er liep nog ${startedNl(beside)}. ${goOnNl(site.slug, left)}\n`);
         return;
       }
       throw new Error(`${site.slug} loopt niet: er is geen loep en geen regie om te stoppen`);

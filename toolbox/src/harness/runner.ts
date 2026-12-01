@@ -227,6 +227,11 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     if (running.length > 0) throw new NotStartedError(`${site.slug} is niet gestart: van de vorige regie loopt nog ${startedNl(running)}. Wacht tot dat klaar is, of stop het met: loep stop ${site.slug}`);
   };
   refuseBeside();
+  if (unsettled) {
+    // No command of the last regie may begin either while loep checks the seal and calls the run done.
+    orNotStarted(() => closeStarted(site.slug));
+    refuseBeside();
+  }
   // The same for a run that was finished. Not when a person said something: a decision or a signature leaves
   // the seal as it is, and the regie that had to work it into the report may not have done so.
   if (unsettled && options.byPerson !== true && recorded.toldNl === null && recorded.humanNl === null && !isPacked(recorded.run!) && isSealed(recorded.run!)) {
@@ -401,14 +406,11 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   };
   // After a stop the commands of the regie go as well. What does not stop in time keeps the site from starting.
   const endCommands = (): void => {
+    const problems = stopStarted(site.slug);
     try {
-      stopStarted(site.slug);
-    } catch (error) {
-      try {
-        log(`de commando's van de regie zijn niet te stoppen: ${error instanceof Error ? error.message : String(error)}`);
-      } catch {
-        // The disk may be full; the regie has to hear the stop all the same.
-      }
+      for (const problem of problems) log(problem);
+    } catch {
+      // The disk may be full; the regie has to hear the stop all the same.
     }
   };
   const commandsRun = (): boolean => {

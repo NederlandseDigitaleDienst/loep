@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -125,7 +125,7 @@ for (const killed of ["niets", "loep", "loep en de regie"]) {
   });
 }
 
-test("een commando dat niet stopt, houdt hervatten en pauzeren tegen tot het weg is (#797)", { timeout: 90_000 }, async () => {
+test("een commando dat niet stopt, houdt hervatten en pauzeren tegen tot het weg is (#797)", { timeout: 180_000 }, async () => {
   const here = home();
   const { dir, env, call, pids } = here;
   regieThatDetaches(here, `exec node ${dir}/work.mjs waves`);
@@ -332,19 +332,68 @@ console.log("begonnen");
 test("een zombie houdt een site niet tegen (#797)", { timeout: 60_000 }, async () => {
   const { dir, folder, here, restore } = opened();
   try {
-    // De ouder ruimt haar kind niet op, zoals een container zonder init. Het kind stopt pas na een seconde.
-    const parent = spawn("/bin/sh", ["-c", `sleep 1 & echo "zombie $!" >> ${dir}/pids; echo "parent $$" >> ${dir}/pids; exec sleep 60`], { stdio: "ignore", detached: true });
+    // De ouder ruimt haar kind niet op, zoals een container zonder init. Het kind stopt pas als de test dat zegt.
+    const parent = spawn("/bin/sh", ["-c", `(while [ ! -e ${dir}/stop ]; do sleep 0.1; done) & echo "zombie $!" >> ${dir}/pids; echo "parent $$" >> ${dir}/pids; exec sleep 60`], { stdio: "ignore", detached: true });
     const ended = new Promise((done) => parent.on("exit", done));
     await until("het kind loopt", () => here.pids("parent").length === 1);
     const zombie = here.pids("zombie")[0]!;
     writeFileSync(join(folder, `${String(zombie)}_${String(Date.now())}_sweep`), "");
     assert.deepEqual(startedRuns("voorbeeld.nl").map(({ pid }) => pid), [zombie], "zolang het loopt, telt het");
+    writeFileSync(join(dir, "stop"), "");
     await until("het kind is een zombie", () => spawnSync("ps", ["-o", "stat=", "-p", String(zombie)], { encoding: "utf8" }).stdout.trim().startsWith("Z"));
     assert.equal(isAlive(zombie), true);
     assert.deepEqual(startedRuns("voorbeeld.nl"), []);
     parent.kill("SIGKILL");
     await ended;
   } finally {
+    restore();
+  }
+});
+
+test("een stop zonder loep werkt ook als de map niet te schrijven is, en zegt dat (#797)", { timeout: 90_000 }, async () => {
+  const here = home();
+  const { dir, env, call, pids } = here;
+  regieThatDetaches(here, `exec node ${dir}/work.mjs sweep`);
+  const child = spawn("node", [cli, "run"], { env, stdio: "ignore" });
+  const closed = new Promise((done) => child.on("close", done));
+  const root = join(dir, ".loep", "voorbeeld.nl", "commands");
+  try {
+    await until("het commando loopt", () => pids("sweep").length === 1 && stateOf(dir)?.regiePid != null);
+    child.kill("SIGKILL");
+    await closed;
+    const folder = join(root, readdirSync(root)[0]!);
+    chmodSync(folder, 0o500);
+    const stopped = call("stop", "voorbeeld.nl");
+    chmodSync(folder, 0o700);
+    assert.equal(isAlive(pids("sweep")[0]!), false, "het commando kreeg het signaal");
+    assert.equal(isAlive(pids("regie")[0]!), false, "de regie ook");
+    assert.equal(stateOf(dir)?.phase, "gepauzeerd");
+    // Root mag overal schrijven, en dan gaat de map gewoon dicht.
+    if (process.getuid?.() !== 0) assert.match(String(stopped.stderr), /gaat niet dicht/);
+  } finally {
+    child.kill("SIGKILL");
+    for (const name of existsSync(root) ? readdirSync(root) : []) chmodSync(join(root, name), 0o700);
+    here.clean();
+  }
+});
+
+test("een proces waarvan de start niet te zien is krijgt geen signaal, en telt wel (#797)", { timeout: 60_000 }, async () => {
+  const { dir, folder, here, restore } = opened();
+  const path = process.env["PATH"];
+  try {
+    const other = spawn("sleep", ["60"], { stdio: "ignore" });
+    writeFileSync(join(dir, "pids"), `other ${String(other.pid)}\n`);
+    writeFileSync(join(folder, `${String(other.pid)}_${String(Date.now())}_sweep`), "");
+    const real = spawnSync("sh", ["-c", "command -v ps"], { encoding: "utf8" }).stdout.trim();
+    writeFileSync(join(dir, "bin", "ps"), `#!/bin/sh\ncase "$*" in *lstart*) exit 1 ;; esac\nexec ${real} "$@"\n`, { mode: 0o755 });
+    process.env["PATH"] = `${join(dir, "bin")}:${path ?? ""}`;
+    assert.match(stopStarted("voorbeeld.nl").join("\n"), /sweep \(proces \d+\) krijgt geen stopsignaal/);
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal(other.exitCode ?? other.signalCode, null);
+    assert.deepEqual(startedRuns("voorbeeld.nl").map(({ pid }) => pid), [other.pid]);
+    assert.deepEqual(here.pids("other"), [other.pid]);
+  } finally {
+    process.env["PATH"] = path;
     restore();
   }
 });

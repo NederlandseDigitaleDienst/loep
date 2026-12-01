@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { familyOf, isZombie } from "./process.ts";
 import { siteDir } from "./paths.ts";
-import { processStart, stillRuns } from "./state.ts";
+import { alive, processStart, stillRuns } from "./state.ts";
 
 /*
  * The commands a regie started (#797). An agent can give a command a process group of its own, or detach it
@@ -63,10 +63,10 @@ export const startedRuns = (slug: string): Started[] => foldersOf(slug).flatMap(
 /** The same as a phrase. */
 export const startedNl = (started: Started[]): string => started.map(({ name, pid }) => `${name} (proces ${String(pid)})`).join(", ");
 
+const close = (dir: string): void => writeFileSync(join(dir, CLOSED), "", { mode: 0o600 });
+
 /** From here on no command of an earlier start begins any more. */
-export function closeStarted(slug: string): void {
-  for (const dir of foldersOf(slug)) writeFileSync(join(dir, CLOSED), "", { mode: 0o600 });
-}
+export const closeStarted = (slug: string): void => foldersOf(slug).forEach(close);
 
 /**
  * The folder for a new start. The old ones go: a command that still knows one finds it gone, and stops. They
@@ -87,20 +87,38 @@ export function openStarted(slug: string): string {
  * Put down a process with everything under it in its group: an agent behind a start script outlives the
  * script. What left the group, as the watch on the session does, is meant to go on.
  */
-function putFamily(dir: string, { pid, name }: Started): number[] {
-  const family = familyOf(pid);
+function putFamily(dir: string, { pid, name }: Started, family: number[] = familyOf(pid)): void {
   for (const one of family) if (one !== pid) put(dir, one, name);
-  return family;
 }
 
-/** Let nothing new begin, and ask what runs to stop. Whoever calls this waits for `startedRuns` to become empty. */
-export function stopStarted(slug: string): void {
-  closeStarted(slug);
-  for (const dir of foldersOf(slug)) {
-    for (const started of runningIn(dir)) {
+/**
+ * Let nothing new begin, and ask what runs to stop. Whoever calls this waits for `startedRuns` to become
+ * empty. It never throws: on a full disk the folder cannot be closed, and what runs has to stop all the
+ * same. Returns what went wrong.
+ */
+export function stopStarted(slug: string): string[] {
+  const problems: string[] = [];
+  const attempt = <T>(what: string, body: () => T): T | null => {
+    try {
+      return body();
+    } catch (error) {
+      problems.push(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }
+  };
+  const folders = attempt("de mappen met commando's zijn niet te lezen", () => foldersOf(slug)) ?? [];
+  for (const dir of folders) attempt("de map met commando's gaat niet dicht, dus er kan nog een commando beginnen", () => close(dir));
+  for (const dir of folders) {
+    for (const started of attempt("de map met commando's is niet te lezen", () => runningIn(dir)) ?? []) {
       // The number can belong to another process by now. Without its start nobody can tell, so it only keeps the site from starting.
-      if (processStart(started.pid) === null) continue;
-      for (const pid of putFamily(dir, started)) {
+      if (processStart(started.pid) === null) {
+        // It may also have ended just now.
+        if (alive(started.pid)) problems.push(`${startedNl([started])} krijgt geen stopsignaal: ps zegt niet wanneer dat proces begon, en het nummer kan van een ander proces zijn`);
+        continue;
+      }
+      const family = familyOf(started.pid);
+      attempt("wat onder een commando draait is niet vast te leggen", () => putFamily(dir, started, family));
+      for (const pid of family) {
         try {
           process.kill(pid, "SIGTERM");
         } catch {
@@ -109,6 +127,7 @@ export function stopStarted(slug: string): void {
       }
     }
   }
+  return problems;
 }
 
 /** These outlive the command that starts them on purpose, and a stop leaves them alone. */
@@ -144,5 +163,5 @@ export function enterStarted(command: string | undefined, sub: string | undefine
 export function putAgent(pid: number): { leave: () => void; putAll: () => void } {
   const dir = process.env[STARTED_ENV];
   if (dir === undefined || dir === "") return { leave: () => {}, putAll: () => {} };
-  return { leave: put(dir, pid, "agent").leave, putAll: () => void putFamily(dir, { pid, name: "agent" }) };
+  return { leave: put(dir, pid, "agent").leave, putAll: () => putFamily(dir, { pid, name: "agent" }) };
 }
