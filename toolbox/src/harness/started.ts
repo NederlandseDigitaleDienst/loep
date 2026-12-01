@@ -1,5 +1,6 @@
-import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomInt, randomUUID } from "node:crypto";
+import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { familyOf, isZombie } from "./process.ts";
 import { siteDir } from "./paths.ts";
@@ -47,12 +48,18 @@ function put(dir: string, pid: number, name: string): { file: string; leave: () 
   return { file, leave: () => rmSync(join(dir, file), { force: true }) };
 }
 
+/** The process a file stands for, when it still runs. */
+function runningOf(file: string): Started | null {
+  const [, pid, since, name] = /^(\d+)_(\d+)_(.*)$/.exec(file) ?? [];
+  if (pid === undefined || since === undefined) return null;
+  return stillRuns(Number(pid), new Date(Number(since)).toISOString()) && !isZombie(Number(pid)) ? { pid: Number(pid), name: name ?? "" } : null;
+}
+
 function runningIn(dir: string): Started[] {
   const found = new Map<number, Started>();
   for (const file of namesIn(dir)) {
-    const [, pid, since, name] = /^(\d+)_(\d+)_(.*)$/.exec(file) ?? [];
-    if (pid === undefined || since === undefined || found.has(Number(pid))) continue;
-    if (stillRuns(Number(pid), new Date(Number(since)).toISOString()) && !isZombie(Number(pid))) found.set(Number(pid), { pid: Number(pid), name: name ?? "" });
+    const started = found.has(Number(file.split("_")[0])) ? null : runningOf(file);
+    if (started !== null) found.set(started.pid, started);
   }
   return [...found.values()];
 }
@@ -159,9 +166,91 @@ export function enterStarted(command: string | undefined, sub: string | undefine
   if (command !== "waves") process.on("SIGTERM", () => process.exit(143));
 }
 
-/** Put down an agent the waves started. Its own commands do that themselves. */
-export function putAgent(pid: number): { leave: () => void; putAll: () => void } {
-  const dir = process.env[STARTED_ENV];
-  if (dir === undefined || dir === "") return { leave: () => {}, putAll: () => {} };
-  return { leave: put(dir, pid, "agent").leave, putAll: () => putFamily(dir, { pid, name: "agent" }) };
+/*
+ * The same for the waves on one run (#790): they put themselves in a folder of that run, and look after that
+ * whether anything else is in there. Two that start at the same moment can then both see the other, and never
+ * neither of them. Their agents are in it as well, so a restart waits for agents that still stop.
+ *
+ * The folder is in the home of the person. Not in or beside the run, which can be in a repository of the
+ * owner of a site, and not in LOEP_HOME, which can differ between two starts on the same run.
+ */
+
+/** The folder of the waves on a run, the same for every name of that run. */
+export function wavesFolder(run: string): string {
+  let real = run;
+  try {
+    // The native one also gives the case as it is on disk.
+    real = realpathSync.native(run);
+  } catch {
+    // A run that is not there has no other name.
+  }
+  return join(homedir(), ".loep", "waves", createHash("sha256").update(real).digest("hex").slice(0, 24));
+}
+
+/** The runs this process has waves on: its own number would not tell two of them apart. */
+const held = new Set<string>();
+
+/** How often two starts that met may try again, each after another wait. */
+const TRIES = 8;
+
+/**
+ * Take a run for the waves, or say what already runs on it. The function that comes back gives it free, and
+ * never throws: the outcome of the waves is worth more than a file that stays.
+ */
+export async function takeRun(run: string): Promise<{ running: Started[] } | { release: () => void }> {
+  const dir = wavesFolder(run);
+  if (held.has(dir)) return { running: [{ pid: process.pid, name: "waves" }] };
+  held.add(dir);
+  let running: Started[] = [];
+  try {
+    for (let attempt = 0; attempt < TRIES; attempt += 1) {
+      if (attempt > 0) await new Promise((done) => setTimeout(done, randomInt(20, 250)));
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      let own: ReturnType<typeof put>;
+      try {
+        own = put(dir, process.pid, "waves");
+      } catch (error) {
+        // Somebody else was done and took the empty folder away.
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        continue;
+      }
+      running = runningIn(dir).filter(({ pid }) => pid !== process.pid);
+      if (running.length === 0 && namesIn(dir).includes(own.file)) {
+        return {
+          release: () => {
+            held.delete(dir);
+            try {
+              own.leave();
+              // Each file by itself: a start that puts itself down right now must never lose its own.
+              for (const file of namesIn(dir)) if (runningOf(file) === null) rmSync(join(dir, file), { force: true });
+              rmdirSync(dir);
+            } catch {
+              // Not empty, or not to be removed. A file of a process that is gone holds nothing up.
+            }
+          },
+        };
+      }
+      own.leave();
+    }
+  } catch (error) {
+    held.delete(dir);
+    throw new Error(`de golven zijn niet vast te leggen in ${dir}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  held.delete(dir);
+  return { running };
+}
+
+/**
+ * Put down an agent of the waves: for a stop of the regie, when there is one, and for the next waves on this
+ * run. Its own commands do the first themselves.
+ */
+export function putAgent(pid: number, run: string): { leave: () => void; putAll: () => void } {
+  const regie = process.env[STARTED_ENV];
+  const waves = wavesFolder(run);
+  const dirs = [...(regie === undefined || regie === "" ? [] : [regie]), ...(held.has(waves) ? [waves] : [])];
+  const placed = dirs.map((dir) => put(dir, pid, "agent"));
+  return {
+    leave: () => placed.forEach(({ leave }) => leave()),
+    putAll: () => dirs.forEach((dir) => putFamily(dir, { pid, name: "agent" })),
+  };
 }

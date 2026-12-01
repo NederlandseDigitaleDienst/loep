@@ -5,10 +5,10 @@ import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
 import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, toChoice, type Choice, type RawChoice } from "./backend.ts";
 import { probeProblemNl } from "./probe.ts";
 import { signalTree } from "./process.ts";
-import { putAgent } from "./started.ts";
+import { putAgent, startedNl, takeRun } from "./started.ts";
 import { redact } from "./redact.ts";
 import { homeDir, stateDir, statePath, toolboxCli, workflowFile } from "./paths.ts";
-import { acquireLock, readStateOrThrow, releaseLock } from "./state.ts";
+import { readStateOrThrow } from "./state.ts";
 
 /*
  * The waves of an audit, started by loep and not by the agent: the workflow in
@@ -60,12 +60,6 @@ const realPath = (path: string): string => {
     return path;
   }
 };
-
-/**
- * The lock of the waves on a run. Beside the run and not in it, where it would fall under the seal. And not in
- * the home of loep: somebody who starts the waves by hand can have another LOEP_HOME, and the same run (#790).
- */
-export const wavesLockPath = (run: string): string => `${realPath(run)}.waves.lock`;
 
 /**
  * The agent and the model for the waves of a run. A run of the harness keeps its own in the state, and
@@ -144,7 +138,7 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
     });
     live.set(child, null);
     try {
-      if (child.pid !== undefined) live.set(child, putAgent(child.pid));
+      if (child.pid !== undefined) live.set(child, putAgent(child.pid, run));
     } catch (error) {
       // An agent a stop cannot find must not run.
       if (child.pid !== undefined) signalTree(child.pid, "SIGTERM");
@@ -239,18 +233,19 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
   // Without a run there is nothing two could work on, and the workflow itself says what is wrong.
   if (!existsSync(options.run)) return workWaves(options);
   // Two pools would take the same tasks and write the same files. Nothing is asked or started before this.
-  const path = wavesLockPath(options.run);
-  const taken = acquireLock(path, null);
-  if (!taken.ok) {
+  const taken = await takeRun(options.run);
+  if ("running" in taken) {
+    const pids = taken.running.map(({ pid }) => String(pid)).join(",");
     throw new Error(
-      `op deze run lopen al golven, in proces ${String(taken.lock.pid)} sinds ${new Date(taken.lock.since).toLocaleString("nl-NL", { dateStyle: "short", timeStyle: "short" })}. Start ze niet nog een keer: wacht tot die klaar zijn. Wat nog openstaat, zegt: loep audit pending --run ${options.run}`,
+      taken.running.length === 0
+        ? "op deze run starten op hetzelfde moment nog golven. Draai dit commando over een minuut opnieuw; het begint alleen als er dan niets meer loopt"
+        : `op deze run loopt nog ${startedNl(taken.running)}, van golven die al begonnen. Er is niets gestart. Kijk elke paar minuten of het er nog is, met: ps -p ${pids}. Draai daarna dit commando opnieuw`,
     );
   }
   try {
     return await workWaves(options);
   } finally {
-    // After a signal or a crash the file stays, and the next waves see that its process is gone.
-    releaseLock(path);
+    taken.release();
   }
 }
 
