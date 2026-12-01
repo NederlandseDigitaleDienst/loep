@@ -255,6 +255,31 @@ test("een verkeerd gelezen getal krijgt één nieuwe afbeelding, en geen beeld n
   assert.equal(asked(), 2);
   assert.equal((await askModel(counted("89068", "86980"), { timeoutMs: 10_000 })).blind, true);
   assert.equal(asked(), 2);
+  assert.equal(await probeProblemNl(counted("8906", `Het getal is ${SEE}. Dus: ${SEE}`), { timeoutMs: 10_000 }), null);
+  assert.equal(asked(), 2);
   assert.equal((await askModel(counted("GEEN BEELD", SEE), { timeoutMs: 10_000 })).blind, true);
   assert.equal(asked(), 1);
+});
+
+test("een agent die meer kan dan een bestand openen, telt niet (#799)", async () => {
+  // Een andere laag of configuratie kan de agent van de controle weghalen; OpenCode gaat dan door met een andere.
+  const tool = (name: string): string => `echo '{"type":"tool_use","part":{"tool":"${name}","state":{}}}'`;
+  for (const script of [`${tool("read")}; ${tool("bash")}; ${opencodeSays(SEE)}`, `echo 'agent "loep-beeldcontrole" not found' >&2; ${opencodeSays(SEE)}`]) {
+    const { problemNl, blind, noAnswer } = await askModel(agent("opencode", script), { timeoutMs: 10_000 });
+    assert.match(problemNl ?? "", /draaide niet met alleen Read/);
+    assert.deepEqual([blind, noAnswer === true], [false, false]);
+  }
+  assert.equal(await probeProblemNl(agent("opencode", `${tool("read")}; ${tool("invalid")}; ${opencodeSays(SEE)}`), { timeoutMs: 10_000 }), null);
+});
+
+test("geen antwoord is iets anders dan geen beeld of een controle die niet start (#799)", async () => {
+  const noAnswer = async (choice: Choice, timeoutMs = 10_000): Promise<boolean> => (await askModel(choice, { timeoutMs })).noAnswer === true;
+  assert.equal(await noAnswer(agent("opencode", "echo 'limiet bereikt' >&2; exit 1")), true);
+  assert.equal(await noAnswer(agent("opencode", "exec sleep 30"), 1_000), true);
+  assert.equal(await noAnswer(agent("opencode", opencodeSays("GEEN BEELD"))), false);
+  assert.equal(await noAnswer({ ...agent("opencode", ""), command: "bestaat-echt-niet" }), false);
+  const stop = new AbortController();
+  const asked = askModel(agent("opencode", "exec sleep 30"), { timeoutMs: 10_000, signal: stop.signal });
+  stop.abort();
+  assert.equal((await asked).noAnswer === true, false);
 });

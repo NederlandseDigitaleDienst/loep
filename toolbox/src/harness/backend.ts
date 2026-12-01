@@ -139,7 +139,7 @@ const overlays = new Set<string>();
  * leave a tool on that gets the number out of the file without seeing it. Rules of an agent come after all
  * of those, and nobody else has rules for an agent with this name (#799, review).
  */
-const PROBE_AGENT = "loep-beeldcontrole";
+export const PROBE_AGENT = "loep-beeldcontrole";
 const ONLY_READ = { "*": "deny", read: "allow", external_directory: "allow" };
 
 export function opencodeConfig({ model, images }: Pick<Choice, "model" | "images">, onlyRead = false): string {
@@ -299,6 +299,12 @@ export function agentArgs({ agent, model }: Choice, prompt: string, run: string)
     return ["-p", prompt, "--plugin-dir", repoRoot, "--no-session-persistence", ...claudeFlags(run), "--model", model, "--output-format", "json"];
   }
   return ["run", "--format", "json", "--model", model, prompt];
+}
+
+/** The tools opencode used, by the names in its stream. claude gives no stream for a question, and has its tools from the command line. */
+export function toolsUsed(output: string): string[] {
+  const events = output.split("\n").map((line) => (line.trim() === "" ? null : parseLine(line)));
+  return [...new Set(events.flatMap((event) => (event?.type === "tool_use" && typeof event.part?.tool === "string" ? [event.part.tool] : [])))];
 }
 
 /** The command line of the question before a run. claude may only read, and so may the agent of opencode, which `probeEnvOf` describes. */

@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { AGENTS_LOG, readJudgedOn } from "../../src/lib/judged-on.ts";
 import type { Choice } from "../../src/harness/backend.ts";
 import { signalGroup } from "../../src/harness/process.ts";
+import type { Answer } from "../../src/harness/probe.ts";
 import { updateSite } from "../../src/harness/state.ts";
 import { choiceOfRun, jsonIn, runAgent, runWaves, workDirFor, workflowFunction } from "../../src/harness/waves.ts";
 
@@ -168,9 +169,10 @@ test("een agent van de golven start met het commando van de gebruiker (#787)", a
 test("een model per rol krijgt vooraf ook een vraag, en gaat niet samen met vlam-claude (#787)", async () => {
   const dir = fakeClaude("exit 1");
   const asked: string[] = [];
-  const probe = async (choice: Choice): Promise<string | null> => {
+  const probe = async (choice: Choice): Promise<Answer> => {
     asked.push(choice.model);
-    return choice.model === "sonnet" ? "geen antwoord" : null;
+    // Ook zonder antwoord een fout: een model dat iemand net voor een rol opgaf, kan een typefout zijn.
+    return choice.model === "sonnet" ? { problemNl: "geen antwoord", blind: false, noAnswer: true } : { problemNl: null, blind: false };
   };
   await withPath(dir, async () => {
     await assert.rejects(runWaves({ run: "/x/run", choice: CLAUDE, models: { walks: "sonnet", judges: "sonnet" }, probe, log: () => {} }), /claude met sonnet werkt niet/);
@@ -184,7 +186,7 @@ test("een stop van de golven bereikt de agent achter een startscript, die in hun
   const dir = mkdtempSync(join(tmpdir(), "waves-stop-"));
   writeFileSync(join(dir, "claude"), `#!/bin/sh\nsleep 60 &\necho "$! $(ps -o pgid= -p $!)" > '${dir}/agent.tmp' && mv '${dir}/agent.tmp' '${dir}/agent'\nwait\n`, { mode: 0o755 });
   const script = `import { runWaves } from ${JSON.stringify(new URL("../../src/harness/waves.ts", import.meta.url).href)};
-await runWaves({ run: ${JSON.stringify(join(dir, "run"))}, choice: ${JSON.stringify(CLAUDE)}, probe: async () => null, log: () => {} });`;
+await runWaves({ run: ${JSON.stringify(join(dir, "run"))}, choice: ${JSON.stringify(CLAUDE)}, probe: async () => ({ problemNl: null, blind: false }), log: () => {} });`;
   const env = { ...process.env, LOEP_HOME: dir, PATH: `${dir}:${process.env["PATH"]}` };
   const child = spawn(process.execPath, ["--input-type=module", "-e", script], { env, stdio: "ignore", detached: true });
   const closed = new Promise((resolve) => child.on("close", resolve));
@@ -225,7 +227,7 @@ esac`);
   await withHome(async (home) => {
     const run = join(home, "voorbeeld.nl", "2026-12-01");
     mkdirSync(run, { recursive: true });
-    const result = await withPath(dir, async () => runWaves({ run, choice: CLAUDE, models: { stand: "haiku", walks: "sonnet" }, probe: async () => null, log: () => {} }));
+    const result = await withPath(dir, async () => runWaves({ run, choice: CLAUDE, models: { stand: "haiku", walks: "sonnet" }, probe: async () => ({ problemNl: null, blind: false }), log: () => {} }));
     assert.equal(result["last"], "done", JSON.stringify(result));
     assert.deepEqual(readJudgedOn(run), [{ agent: "claude", model: "sonnet", images: true }, { agent: "claude", model: "proefmodel", images: true }]);
     // Is het niet vast te leggen, dan start er geen agent en noemt de fout het bestand. Een map op die plek geeft voor elke gebruiker een fout.
@@ -234,7 +236,7 @@ esac`);
     assert.ok(existsSync(join(workDirFor(run), "werk")), "eerst startten er wel agents");
     for (const file of ["stand", "werk"]) rmSync(join(workDirFor(run), file));
     await assert.rejects(
-      withPath(dir, async () => runWaves({ run, choice: CLAUDE, probe: async () => null, log: () => {} })),
+      withPath(dir, async () => runWaves({ run, choice: CLAUDE, probe: async () => ({ problemNl: null, blind: false }), log: () => {} })),
       /agents\.jsonl in de run is niet bij te werken, dus er start geen agent/,
     );
     assert.equal(existsSync(join(workDirFor(run), "werk")), false);
@@ -246,9 +248,9 @@ test("de golven controleren het model bij elke start, ook als het harnas de run 
   const dir = fakeClaude("exit 1");
   await withHome(async (home) => {
     const asked: string[] = [];
-    const probe = async (choice: Choice): Promise<string | null> => {
+    const probe = async (choice: Choice): Promise<Answer> => {
       asked.push(choice.model);
-      return "ziet niets";
+      return { problemNl: "ziet niets", blind: true };
     };
     const run = join(home, "voorbeeld.nl", "2026-12-01");
     mkdirSync(run, { recursive: true });
@@ -259,6 +261,20 @@ test("de golven controleren het model bij elke start, ook als het harnas de run 
       await assert.rejects(runWaves({ run, choice: CLAUDE, probe, log: () => {} }), /ziet niets/);
     });
     assert.deepEqual(asked, ["proefmodel", "proefmodel"]);
+    assert.equal(existsSync(join(run, AGENTS_LOG)), false, "er is niets vastgelegd");
+  });
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("antwoordt het model nu niet, dan pauzeren de golven zoals bij elke storing, zonder agent (#799)", async () => {
+  const dir = fakeClaude("echo gestart >> werk");
+  await withHome(async (home) => {
+    const run = join(home, "voorbeeld.nl", "2026-12-01");
+    mkdirSync(run, { recursive: true });
+    const result = await withPath(dir, async () => runWaves({ run, choice: CLAUDE, probe: async () => ({ problemNl: "geen antwoord: 429", blind: false, noAnswer: true }), log: () => {} }));
+    assert.equal(result["last"], "storing");
+    assert.match(String(result["paused"]), /^storing van het model, run gepauzeerd; start de werkstroom opnieuw.*claude met proefmodel werkt niet: geen antwoord: 429/);
+    assert.equal(existsSync(join(workDirFor(run), "werk")), false, "er startte geen agent");
     assert.equal(existsSync(join(run, AGENTS_LOG)), false, "er is niets vastgelegd");
   });
   rmSync(dir, { recursive: true, force: true });

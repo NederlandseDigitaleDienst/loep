@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { finalTextOf, notReadyNl, probeArgs, probeEnvOf, programOf, secretValues, type Choice } from "./backend.ts";
+import { finalTextOf, notReadyNl, PROBE_AGENT, probeArgs, probeEnvOf, programOf, secretValues, toolsUsed, type Choice } from "./backend.ts";
 import { numberOf, pictureOf } from "./picture.ts";
 import { stateDir } from "./paths.ts";
 import { groupRuns, signalGroup } from "./process.ts";
@@ -66,7 +66,12 @@ export interface Answer {
   problemNl: string | null;
   /** The model answered, but not with what is in the picture. */
   blind: boolean;
+  /** The agent started and no answer came: the model can be busy or down, and answer later. */
+  noAnswer?: boolean;
 }
+
+/** What the agent of opencode may use. It writes `invalid` when the model asks for a tool that is not there. */
+const ALLOWED = ["read", "invalid"];
 
 /** Why the choice does not work, in one line, or null when it does. */
 export const probeProblemNl = async (choice: Choice, options: ProbeOptions = {}): Promise<string | null> => (await askModel(choice, options)).problemNl;
@@ -77,8 +82,8 @@ export const probeProblemNl = async (choice: Choice, options: ProbeOptions = {})
  */
 export async function askModel(choice: Choice, options: ProbeOptions = {}): Promise<Answer> {
   const first = await askOnce(choice, options);
-  const { problemNl, blind } = first.misread ? await askOnce(choice, options) : first;
-  return { problemNl, blind };
+  const { misread: _, ...answer } = first.misread === true ? await askOnce(choice, options) : first;
+  return answer;
 }
 
 /**
@@ -122,6 +127,7 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal }: ProbeOptions)
     let stdout = "";
     let stderr = "";
     let ended: string | null = null;
+    let late = false;
     // Only the group: once its leader is gone, that number alone could be another process.
     const killGroup = (): void => {
       if (child.pid !== undefined && groupRuns(child.pid)) signalGroup(child.pid, "SIGKILL");
@@ -149,15 +155,18 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal }: ProbeOptions)
     };
     if (signal === undefined) for (const each of SIGNALS) process.on(each, stopAll);
     else signal.addEventListener("abort", stop, { once: true });
-    const timer = setTimeout(() => end(`geen antwoord binnen ${Math.round(timeoutMs / 1000)} seconden`), timeoutMs);
-    const finish = (problemNl: string | null, blind = false, misread = false): void => {
+    const timer = setTimeout(() => {
+      late = ended === null;
+      end(`geen antwoord binnen ${Math.round(timeoutMs / 1000)} seconden`);
+    }, timeoutMs);
+    const finish = (problemNl: string | null, more: { blind?: boolean; misread?: boolean; noAnswer?: boolean } = {}): void => {
       killGroup();
       clearTimeout(timer);
       clearTimeout(closing);
       for (const each of SIGNALS) process.off(each, stopAll);
       signal?.removeEventListener("abort", stop);
       cleanUp();
-      resolve({ problemNl, blind, misread });
+      resolve({ problemNl, blind: false, ...more });
     };
     const keep = (text: string): void => {
       if (stdout.length + stderr.length + text.length > MAX_OUTPUT) end("de agent schrijft veel meer dan een antwoord");
@@ -174,18 +183,22 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal }: ProbeOptions)
     // At the exit and not at the close: a child that the script left behind can hold the output open.
     child.on("exit", closeSoon);
     child.on("close", (code) => {
-      if (ended !== null) return finish(ended);
+      if (ended !== null) return finish(ended, { noAnswer: late });
+      // opencode goes on with another agent when it does not know this one, and only says so. That one may
+      // have tools that get the number out of the file without seeing it.
+      const other = choice.agent === "opencode" && (stderr.includes(PROBE_AGENT) || toolsUsed(stdout).some((tool) => !ALLOWED.includes(tool)));
+      if (other) return finish("de controle draaide niet met alleen Read. Kijk of je configuratie van OpenCode of je startscript de laag van loep (OPENCODE_CONFIG) vervangt of de agent van de controle uitzet");
       const answer = code === 0 ? finalTextOf(choice.agent, stdout) : null;
       if (answer !== null) {
-        // One number and the right one: "12 345" counts, and a number inside a longer one or between guesses
+        // One number, perhaps more than once, and the right one: "12 345" counts, and a number inside a longer one or between guesses
         // does not. A shorter one, as in "5 cijfers: 12345", says nothing.
         const numbers = (answer.match(/\d(?:[ .,]?\d)*/g) ?? []).map((found) => found.replace(/\D/g, "")).filter((found) => found.length >= number.length);
-        const seen = numbers.length === 1 && numbers[0] === number;
-        return seen ? finish(null) : finish(`${BLIND_NL}${choice.agent === "opencode" && choice.images !== true ? IMAGES_HINT_NL : ""}`, true, numbers.length > 0);
+        const seen = new Set(numbers).size === 1 && numbers[0] === number;
+        return seen ? finish(null) : finish(`${BLIND_NL}${choice.agent === "opencode" && choice.images !== true ? IMAGES_HINT_NL : ""}`, { blind: true, misread: /\d/.test(answer) });
       }
       // Redacted before it is cut, or half a key would no longer look like one. The sentence around it has a full stop of its own.
       const reason = redact(reasonOf(stdout, stderr), secretValues(choice)).slice(0, 300).replace(/[.\s]+$/, "");
-      finish(`geen antwoord${reason === "" ? "" : `: ${reason}`}${choice.agent === "opencode" ? HINT_NL : ""}`);
+      finish(`geen antwoord${reason === "" ? "" : `: ${reason}`}${choice.agent === "opencode" ? HINT_NL : ""}`, { noAnswer: true });
     });
   });
 }

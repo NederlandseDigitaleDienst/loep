@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, isAbsolute } from "node:path";
 import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
 import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, toChoice, type Choice, type RawChoice } from "./backend.ts";
-import { probeProblemNl } from "./probe.ts";
+import { askModel, type Answer } from "./probe.ts";
 import { signalTree } from "./process.ts";
 import { putAgent } from "./started.ts";
 import { redact } from "./redact.ts";
@@ -30,7 +30,7 @@ export interface WavesOptions {
   /** A model per role (`walks=sonnet`), only on Claude Code; the workflow checks the roles and the names. */
   models?: Record<string, string> | null;
   /** Why the model of a role does not answer, or null; left out, the model is asked. */
-  probe?: ((choice: Choice) => Promise<string | null>) | undefined;
+  probe?: ((choice: Choice) => Promise<Answer>) | undefined;
   /** Sites that no agent of this run may open. */
   neverOpen?: string[] | null;
   /** A person said to go on with what is left of the budget for sending. */
@@ -251,9 +251,16 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
   if (missing !== null) throw new Error(`de golven starten niet: ${missing}. loep kiest geen andere agent`);
   // Also for a run of the harness, which asked at its start: that can have been another version of loep, which
   // asked something else. What is recorded below says that every model here read a picture.
+  let down: string | null = null;
   for (const model of new Set([choice.model, ...roleModels])) {
-    const silent = await (options.probe ?? probeProblemNl)({ ...choice, model });
-    if (silent !== null) throw new Error(`de golven starten niet: ${choiceNl({ ...choice, model })} werkt niet: ${silent}`);
+    const { problemNl, noAnswer } = await (options.probe ?? askModel)({ ...choice, model });
+    if (problemNl === null) continue;
+    const whyNl = `${choiceNl({ ...choice, model })} werkt niet: ${problemNl}`;
+    // The model of the run can be busy or down. The workflow has a pause for that, and whoever runs the waves
+    // knows it and tries again later. A model somebody just named for a role may as well be a typo.
+    if (noAnswer !== true || roleModels.includes(model)) throw new Error(`de golven starten niet: ${whyNl}`);
+    down = whyNl;
+    break;
   }
   log(`golven op ${choiceNl(choice)}`);
   const cwd = workDirFor(options.run);
@@ -288,7 +295,8 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
   let unrecorded: Error | null = null;
   const history = await workflow(
     args,
-    agentFactory(choice, cwd, options.run, log, (error) => (unrecorded ??= error)),
+    // With this error as its first answer, the workflow pauses as it does for any outage, and no agent starts.
+    down === null ? agentFactory(choice, cwd, options.run, log, (error) => (unrecorded ??= error)) : () => Promise.reject(new Error(down)),
     (thunks: Array<() => Promise<unknown>>) => Promise.all(thunks.map((thunk) => thunk())),
     log,
   );
