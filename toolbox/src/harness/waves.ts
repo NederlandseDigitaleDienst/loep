@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, isAbsolute } from "node:path";
 import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
 import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, toChoice, type Choice, type RawChoice } from "./backend.ts";
@@ -8,7 +8,7 @@ import { signalTree } from "./process.ts";
 import { putAgent } from "./started.ts";
 import { redact } from "./redact.ts";
 import { homeDir, stateDir, statePath, toolboxCli, workflowFile } from "./paths.ts";
-import { readStateOrThrow } from "./state.ts";
+import { acquireLock, readStateOrThrow, releaseLock } from "./state.ts";
 
 /*
  * The waves of an audit, started by loep and not by the agent: the workflow in
@@ -60,6 +60,12 @@ const realPath = (path: string): string => {
     return path;
   }
 };
+
+/**
+ * The lock of the waves on a run. Beside the run and not in it, where it would fall under the seal. And not in
+ * the home of loep: somebody who starts the waves by hand can have another LOEP_HOME, and the same run (#790).
+ */
+export const wavesLockPath = (run: string): string => `${realPath(run)}.waves.lock`;
 
 /**
  * The agent and the model for the waves of a run. A run of the harness keeps its own in the state, and
@@ -230,6 +236,25 @@ function agentFactory(choice: Choice, cwd: string, run: string, log: (line: stri
  * four as parameters runs it anywhere, without a copy of the rounds in a second language.
  */
 export async function runWaves(options: WavesOptions): Promise<Record<string, unknown>> {
+  // Without a run there is nothing two could work on, and the workflow itself says what is wrong.
+  if (!existsSync(options.run)) return workWaves(options);
+  // Two pools would take the same tasks and write the same files. Nothing is asked or started before this.
+  const path = wavesLockPath(options.run);
+  const taken = acquireLock(path, null);
+  if (!taken.ok) {
+    throw new Error(
+      `op deze run lopen al golven, in proces ${String(taken.lock.pid)} sinds ${new Date(taken.lock.since).toLocaleString("nl-NL", { dateStyle: "short", timeStyle: "short" })}. Start ze niet nog een keer: wacht tot die klaar zijn. Wat nog openstaat, zegt: loep audit pending --run ${options.run}`,
+    );
+  }
+  try {
+    return await workWaves(options);
+  } finally {
+    // After a signal or a crash the file stays, and the next waves see that its process is gone.
+    releaseLock(path);
+  }
+}
+
+async function workWaves(options: WavesOptions): Promise<Record<string, unknown>> {
   // stderr, because the answer of the command is the history on stdout: a person reading along sees the
   // same lines, and whoever pipes the answer gets JSON and nothing else.
   const log = options.log ?? ((line: string): void => console.error(line));

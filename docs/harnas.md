@@ -84,6 +84,8 @@ Twee verschillen die je merkt:
 
 Start je de golven van een run die niet door het harnas is begonnen, geef dan `--agent` en `--model` mee, en als je ze gebruikt ook `--command` en `--pass-env`. Bij een run van het harnas laat je ze weg.
 
+Op één run lopen nooit twee keer golven tegelijk. Start je ze nog een keer, dan weigert loep voordat er iets start, en zegt het in welk proces en sinds wanneer de eerste lopen. Dat geldt ook met een andere `LOEP_HOME`. Het slot staat naast de run, in `<run>.waves.lock`, en verdwijnt als de golven klaar zijn, pauzeren of stoppen met een fout. Na een signaal of een crash blijft het bestand staan. De volgende golven zien dan dat het proces weg is en nemen het slot over, dus je hoeft niets op te ruimen. Het slot volgt alleen het proces van de golven. Kijk na een `kill -9` dus eerst of er nog agents lopen.
+
 De golven zelf (`loep audit waves`) zijn van loep, niet van de agent: dezelfde ronde, dezelfde opdrachten, dezelfde pauzes. De oordelen komen wel van het model, dus een ander model kan tot een andere uitkomst komen.
 
 ## Een site erin zetten

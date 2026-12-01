@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,7 +8,7 @@ import { AGENTS_LOG, readJudgedOn } from "../../src/lib/judged-on.ts";
 import type { Choice } from "../../src/harness/backend.ts";
 import { signalGroup } from "../../src/harness/process.ts";
 import { updateSite } from "../../src/harness/state.ts";
-import { choiceOfRun, jsonIn, runAgent, runWaves, workDirFor, workflowFunction } from "../../src/harness/waves.ts";
+import { choiceOfRun, jsonIn, runAgent, runWaves, wavesLockPath, workDirFor, workflowFunction } from "../../src/harness/waves.ts";
 
 /*
  * The waves run the workflow file that the audit already had, with the three globals the Workflow tool
@@ -237,6 +237,64 @@ esac`);
       /agents\.jsonl in de run is niet bij te werken, dus er start geen agent/,
     );
     assert.equal(existsSync(join(workDirFor(run), "werk")), false);
+  });
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("een tweede golf op dezelfde run begint niet, en een slot van een gestopt proces houdt niets tegen (#790)", { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "waves-lock-"));
+  writeFileSync(join(dir, "claude"), `#!/bin/sh\necho gestart >> '${dir}/starts'\nexec sleep 60\n`, { mode: 0o755 });
+  const starts = (): number => (existsSync(join(dir, "starts")) ? readFileSync(join(dir, "starts"), "utf8").trim().split("\n").length : 0);
+  const run = join(dir, "site", "run");
+  mkdirSync(run, { recursive: true });
+  symlinkSync(run, join(dir, "andere-naam"));
+  const waves = (path: string, home: string): ReturnType<typeof spawn> => {
+    const script = `import { runWaves } from ${JSON.stringify(new URL("../../src/harness/waves.ts", import.meta.url).href)};
+await runWaves({ run: ${JSON.stringify(path)}, choice: ${JSON.stringify(CLAUDE)}, log: () => {} });`;
+    return spawn(process.execPath, ["--input-type=module", "-e", script], { env: { ...process.env, LOEP_HOME: join(dir, home), PATH: `${dir}:${process.env["PATH"]}` }, stdio: ["ignore", "ignore", "pipe"], detached: true });
+  };
+  const until = async (ready: () => boolean): Promise<void> => {
+    for (let turn = 0; turn < 1000 && !ready(); turn += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(ready());
+  };
+  const first = waves(run, "een");
+  const ended = new Promise((resolve) => first.on("close", resolve));
+  let third: ReturnType<typeof spawn> | null = null;
+  try {
+    await until(() => starts() === 1);
+    // Ook met een andere naam voor de run en een andere map van loep.
+    const second = waves(join(dir, "andere-naam"), "twee");
+    let said = "";
+    second.stderr!.on("data", (text) => (said += String(text)));
+    assert.notEqual(await new Promise((resolve) => second.on("close", resolve)), 0);
+    assert.match(said, new RegExp(`op deze run lopen al golven, in proces ${String(first.pid)} sinds`));
+    assert.equal(starts(), 1, "er startte geen tweede agent");
+    assert.equal((JSON.parse(readFileSync(wavesLockPath(run), "utf8")) as { pid: number }).pid, first.pid, "de weigering laat het slot staan");
+    assert.deepEqual(readdirSync(run), [], "het slot staat niet in de run");
+    // Na een kill -9 blijft het slot liggen, en de volgende golven nemen het over.
+    signalGroup(first.pid!, "SIGKILL");
+    await ended;
+    assert.equal(existsSync(wavesLockPath(run)), true);
+    third = waves(run, "een");
+    await until(() => starts() === 2);
+    assert.equal((JSON.parse(readFileSync(wavesLockPath(run), "utf8")) as { pid: number }).pid, third.pid);
+  } finally {
+    for (const child of [first, third]) if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) signalGroup(child.pid, "SIGKILL");
+    if (third !== null) await new Promise((resolve) => (third!.exitCode !== null || third!.signalCode !== null ? resolve(null) : third!.on("close", resolve)));
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("het slot is weg na een gewone afloop, een pauze en een fout (#790)", async () => {
+  const dir = fakeClaude("exit 1");
+  await withHome(async (home) => {
+    const run = join(home, "voorbeeld.nl", "2026-12-01");
+    mkdirSync(run, { recursive: true });
+    const result = await withPath(dir, async () => runWaves({ run, choice: CLAUDE, log: () => {} }));
+    assert.equal(result["last"], "storing");
+    assert.equal(existsSync(wavesLockPath(run)), false);
+    await assert.rejects(withPath(dir, async () => runWaves({ run, choice: { ...CLAUDE, agent: "opencode" }, models: { walks: "sonnet" }, log: () => {} })), /--models werkt alleen bij claude/);
+    assert.equal(existsSync(wavesLockPath(run)), false);
   });
   rmSync(dir, { recursive: true, force: true });
 });
