@@ -633,7 +633,7 @@ function slowAgent(dir: string, stopMs = 2000, after = "; exit $?"): { agentPid:
 process.stdout.on("error", () => {});
 process.on("SIGTERM", () => setTimeout(() => { appendFileSync(process.env.LOEP_HOME + "/agents", "einde " + process.pid + "\\n"); process.exit(0); }, ${stopMs}));
 appendFileSync(process.env.LOEP_HOME + "/agents", "start " + process.pid + "\\n");
-setTimeout(() => process.exit(1), 30000);
+setTimeout(() => process.exit(1), 60000);
 `);
   const fake = join(dir, "bin", "claude");
   // De korte vraag beantwoordt de gewone nepagent; daarna start deze, met het script ertussen.
@@ -700,7 +700,7 @@ test("resume zegt het als de tekst bij --what niet is doorgegeven (#787)", () =>
 
 test("een filter in het startscript laat geen tweede agent toe na een stop (#787)", { timeout: 90_000 }, async () => {
   // Het filter stopt meteen, dus de uitvoer sluit terwijl de agent nog bezig is. De ene agent is op tijd weg, de andere niet.
-  for (const stopMs of [3000, 14_000]) {
+  for (const stopMs of [3000, 25_000]) {
     const { home: dir, call } = home();
     const { agentPid } = slowAgent(dir, stopMs, ' 2>>"$LOEP_HOME/fouten" | cat');
     const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0", PATH: `${join(dir, "bin")}:${process.env["PATH"]}` };
