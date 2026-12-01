@@ -6,7 +6,7 @@ import { findingCutout, type CutoutContext } from "../lib/cutout.ts";
 import { join } from "node:path";
 import { approvedReads, frameStanding, type AcceptedGapDecider } from "../lib/sitemodel.ts";
 import { readJson, sha256File } from "../lib/canonical.ts";
-import { aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL, evaluationHash, idsAcrossVersionsNl, knownCommit, OUTCOME_LABEL, markVendor, openCriteria, resolveCriterion, summarise, versionAccuracyProblems, type BrowserUse, type CriterionResult, type Evaluation, type PointAnswer, type RoundVerdicts, type VersionAccuracy } from "../lib/evaluation.ts";
+import { aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL, evaluationHash, idsAcrossVersionsNl, knownCommit, measuredWithProblems, OUTCOME_LABEL, markVendor, openCriteria, resolveCriterion, summarise, versionAccuracyProblems, type BrowserUse, type CriterionResult, type Evaluation, type PointAnswer, type RoundVerdicts, type VersionAccuracy } from "../lib/evaluation.ts";
 import { matchFindings, sideOf } from "../lib/difference.ts";
 import { keyCheckDeviates, keyCheckFor, keyCheckLinesNl } from "../lib/keycheck.ts";
 import { documentScopeNl, evaluationDocuments, omittedByPageLimit, siteDocuments } from "../lib/documents.ts";
@@ -61,8 +61,9 @@ export function readVersionAccuracy(version: string, dir = VERSIONS_DIR): Versio
   const value = JSON.parse(readFileSync(path, "utf8")) as unknown;
   const problems = versionAccuracyProblems(value, version);
   if (problems.length > 0) throw new Error(`${path}: ${problems.join("; ")}`);
-  const { measuredAt, againstNl, resultNl, agent, model } = value as Required<VersionAccuracy>;
-  return { version, measuredAt, againstNl, resultNl, agent: agent.trim(), model: model.trim() };
+  const { measuredAt, againstNl, resultNl, agent, model } = value as VersionAccuracy;
+  // Both or nothing: half of it says nothing about what was measured.
+  return { version, measuredAt, againstNl, resultNl, ...(measuredWithProblems(value).length === 0 ? { agent: agent!.trim(), model: model!.trim() } : {}) };
 }
 
 /** Short uppercase prefix for finding identifiers, derived from the site name. */

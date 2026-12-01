@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { instrumentTasks, skip } from "../src/commands/instrument-tasks.ts";
 import { checkSeal, seal } from "../src/commands/verify.ts";
 import { writeEvaluation } from "../src/commands/sign.ts";
 import { writeManifest } from "../src/lib/manifest.ts";
+import type { RunData } from "../src/lib/rundata.ts";
+import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
-import { AGENTS_LOG, readJudgedOn, recordJudgedOn } from "../src/lib/judged-on.ts";
+import { AGENTS_LOG, NOT_WALKED_NAME, readJudgedOn, recordJudgedOn, SKIPPED_END } from "../src/lib/judged-on.ts";
 
 /*
  * What the walks and verdicts of a run were made with (#794). The report rests on it, so what is not known
@@ -69,9 +72,45 @@ test("a line loep did not write makes the whole unknown, also after more lines",
     const run = runFolder(context);
     writeFileSync(join(run, AGENTS_LOG), `${JSON.stringify(VLAM)}\n${line}\n`);
     assert.equal(readJudgedOn(run), null, line);
+    const before = readFileSync(join(run, AGENTS_LOG), "utf8");
     recordJudgedOn(run, OPUS);
     assert.equal(readJudgedOn(run), null, line);
+    // It would look like progress of a run that only starts the same agents again.
+    assert.equal(readFileSync(join(run, AGENTS_LOG), "utf8"), before, line);
   }
+});
+
+test("what tasks and skip write before the first agent is no work (#794)", async (context) => {
+  // The real `tasks`, as the first round of the workflow runs it before it starts a walk.
+  const run = runFolder(context);
+  const home = "https://voorbeeld.test/";
+  const contact = `${home}contact/`;
+  const siteModel = {
+    version: 1,
+    baseUrl: home,
+    pageTypes: [
+      { id: "start", descriptionNl: "De startpagina.", representative: home, pages: [home] },
+      { id: "contact", descriptionNl: "De contactpagina.", representative: contact, pages: [contact] },
+    ],
+    blockers: [],
+    components: [],
+    processes: [],
+    frames: [],
+    notesNl: [],
+  };
+  mkdirSync(join(run, "recipes"), { recursive: true });
+  writeFileSync(join(run, "site.json"), JSON.stringify(siteModel));
+  writeFileSync(join(run, "gate.json"), JSON.stringify({ sufficient: true }));
+  writeFileSync(join(run, "sample.json"), JSON.stringify({ items: [{ url: home }, { url: contact }] }));
+  writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: home, pages: [] }));
+  const data = coveredRun([coveredPage("P1", home), coveredPage("P2", contact)], { dir: run, inventory: { baseUrl: home } as unknown as RunData["inventory"], writes: null, siteModel: siteModel as unknown as RunData["siteModel"] });
+  const counts = await instrumentTasks(run, { run: data, only: ["1.4.3"], buildDossier: () => ({ legend: { P1: {}, P2: {} }, evidence: { contrast: {} } }) });
+  assert.ok(counts.walks > 0);
+  assert.ok(existsSync(join(run, "rondgang", NOT_WALKED_NAME)), "tasks wrote its list before any walk");
+  await skip(run, { pageType: "contact" }, "De agent leverde twee keer geen geldige lijst.");
+  assert.ok(existsSync(join(run, "rondgang", `contact${SKIPPED_END}`)));
+  recordJudgedOn(run, VLAM);
+  assert.deepEqual(readJudgedOn(run), [VLAM]);
 });
 
 test("a run that is not there gets no file", () => {

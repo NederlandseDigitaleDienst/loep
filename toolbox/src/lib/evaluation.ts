@@ -614,7 +614,7 @@ export interface VersionAccuracy {
   againstNl: string;
   /** What came out, in a sentence or two, with numbers. */
   resultNl: string;
-  /** What the measurement ran on. Absent only in an evaluation from before this was kept (#794). */
+  /** What the measurement ran on. Absent in the files and evaluations from before this was kept (#794). */
   agent?: string;
   model?: string;
 }
@@ -625,12 +625,13 @@ export const VERSION_NOT_MEASURED_NL = "Deze versie van loep is niet vergeleken 
 /** The sentence about how accurate this version of loep is, for the report. */
 export function versionAccuracyNl(accuracy: VersionAccuracy | null | undefined, dateNl: (iso: string) => string, judgedOn?: JudgedOn[] | null): string {
   if (!accuracy) return VERSION_NOT_MEASURED_NL;
-  const { agent, model } = accuracy;
-  const against = `tegen ${accuracy.againstNl.replace(/\.$/, "")}. Uitkomst: ${accuracy.resultNl}`;
-  const measured = `Deze versie van loep (${accuracy.version}) is het laatst als geheel gemeten op ${dateNl(accuracy.measuredAt)}`;
+  const { version, measuredAt, againstNl, resultNl, agent, model } = accuracy;
+  const measured = agent === undefined || model === undefined ? null : { agent, model };
+  const withNl = measured === null ? "" : ` met ${measuredWithNl(measured)}`;
+  const text = `Deze versie van loep (${version}) is het laatst als geheel gemeten op ${dateNl(measuredAt)}${withNl}, tegen ${againstNl.replace(/\.$/, "")}. Uitkomst: ${resultNl}`;
   // An evaluation from before this was kept says what it always said: its report may be signed.
-  if (agent === undefined || model === undefined) return `${measured}, ${against}`;
-  return `${measured} met ${measuredWithNl({ agent, model })}, ${against} ${comparedWithMeasurementNl({ agent, model }, judgedOn)}`;
+  if (measured === null && judgedOn === undefined) return text;
+  return `${text}${/[.!?]$/.test(resultNl.trimEnd()) ? "" : "."} ${comparedWithMeasurementNl(measured, judgedOn ?? null)}`;
 }
 
 /** The problems of a file `validatie/versies/<version>.json`; empty when it can be shown. */
@@ -641,8 +642,16 @@ export function versionAccuracyProblems(value: unknown, version: string): string
   if (entry.version !== version) problems.push(`version must be "${version}", the name of the file`);
   if (typeof entry.measuredAt !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(entry.measuredAt)) problems.push("measuredAt must be a date as YYYY-MM-DD");
   for (const key of ["againstNl", "resultNl"]) if (typeof entry[key] !== "string" || (entry[key] as string).trim().length < 10) problems.push(`${key} must say it in a sentence`);
-  for (const key of ["agent", "model"]) if (typeof entry[key] !== "string" || (entry[key] as string).trim() === "") problems.push(`${key} must say what was measured with, as in the backlog of the measurement`);
   return problems;
+}
+
+/**
+ * What a measurement has to say about what it ran on before a version can be released with it. The files of
+ * earlier versions do not say it, and `evaluate` can still meet one: the report then says that it is unknown.
+ */
+export function measuredWithProblems(value: unknown): string[] {
+  const entry = (value !== null && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  return ["agent", "model"].filter((key) => typeof entry[key] !== "string" || (entry[key] as string).trim() === "").map((key) => `${key} must say what was measured with, as in the backlog of the measurement`);
 }
 
 export interface AiGenerated {

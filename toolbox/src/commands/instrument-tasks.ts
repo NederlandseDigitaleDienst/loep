@@ -1,4 +1,5 @@
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { NOT_WALKED_NAME, SKIPPED_END } from "../lib/judged-on.ts";
 import { REPLAY_TASK_NL } from "../lib/recordings.ts";
 import { isFreeCommand } from "../session/free.ts";
 import { inScope, scopeForRun } from "../session/safety.ts";
@@ -195,9 +196,9 @@ export function fill(template: string, values: Record<string, string>): string {
 }
 
 const INDEX = join("tasks", "index.json");
-const NOT_WALKED = join("rondgang", "niet-doorlopen.json");
+const NOT_WALKED = join("rondgang", NOT_WALKED_NAME);
 const stampOf = (path: string): string => path.replace(/\.json$/, ".stamp.json");
-const skipOf = (path: string): string => path.replace(/\.json$/, ".overgeslagen.json");
+const skipOf = (path: string): string => path.replace(/\.json$/, SKIPPED_END);
 /**
  * Why a walk or a verdict was given up on: the agent came back twice without a result that holds,
  * or the model was not there to do it (a limit of the subscription, a failure of the service).

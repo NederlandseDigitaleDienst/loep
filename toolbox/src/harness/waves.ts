@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, isAbsolute } from "node:path";
-import { recordJudgedOn } from "../lib/judged-on.ts";
+import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
 import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, toChoice, type Choice, type RawChoice } from "./backend.ts";
 import { probeProblemNl } from "./probe.ts";
 import { signalTree } from "./process.ts";
@@ -175,13 +175,22 @@ export function workflowFunction(): (...values: unknown[]) => Promise<Record<str
 }
 
 /** The workflow's `agent()`, with one retry when it asked for a shape and the answer was not that shape. */
-function agentFactory(choice: Choice, cwd: string, run: string, log: (line: string) => void): (prompt: string, options?: AgentOptions) => Promise<unknown> {
+function agentFactory(choice: Choice, cwd: string, run: string, log: (line: string) => void, onUnrecorded: (error: Error) => void): (prompt: string, options?: AgentOptions) => Promise<unknown> {
   return async (prompt: string, options: AgentOptions = {}) => {
     const label = options.label ?? "agent";
     const asked = options.schema === undefined ? prompt : schemaPrompt(prompt, options.schema);
     const started = Date.now();
     // Not for the agent that asks where the run stands: it judges nothing.
-    if (options.phase !== "Stand") recordJudgedOn(run, { agent: choice.agent, model: typeof options.model === "string" ? options.model : choice.model });
+    if (options.phase !== "Stand") {
+      try {
+        recordJudgedOn(run, { agent: choice.agent, model: typeof options.model === "string" ? options.model : choice.model });
+      } catch (error) {
+        // No agent starts unrecorded. The workflow takes this for a failure of the model, so the caller hears what it is.
+        const problem = new Error(`${AGENTS_LOG} in de run is niet bij te werken, dus er start geen agent: ${error instanceof Error ? error.message : String(error)}`);
+        onUnrecorded(problem);
+        throw problem;
+      }
+    }
     log(`${label} begint`);
     let answer = await runAgent(choice, asked, options, cwd, run);
     if (options.schema !== undefined) {
@@ -250,10 +259,13 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
     ...(options.neverOpen === null || options.neverOpen === undefined || options.neverOpen.length === 0 ? {} : { neverOpen: options.neverOpen }),
     ...(options.sendingAccepted === true ? { sendingAccepted: true } : {}),
   };
-  return workflow(
+  let unrecorded: Error | null = null;
+  const history = await workflow(
     args,
-    agentFactory(choice, cwd, options.run, log),
+    agentFactory(choice, cwd, options.run, log, (error) => (unrecorded ??= error)),
     (thunks: Array<() => Promise<unknown>>) => Promise.all(thunks.map((thunk) => thunk())),
     log,
   );
+  if (unrecorded !== null) throw unrecorded;
+  return history;
 }

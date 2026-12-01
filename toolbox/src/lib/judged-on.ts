@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 /*
  * The agent and the model that the walks and verdicts of a run were made with, as `audit waves` started
@@ -12,6 +12,11 @@ import { join } from "node:path";
  */
 
 export const AGENTS_LOG = "agents.jsonl";
+
+/** What `tasks` writes in `rondgang/` on every call, also before the first agent: which page types have no walk. */
+export const NOT_WALKED_NAME = "niet-doorlopen.json";
+/** How the file ends that says a walk or verdict will not come. */
+export const SKIPPED_END = ".overgeslagen.json";
 
 export interface JudgedOn {
   agent: string;
@@ -41,9 +46,15 @@ function readLines(run: string): (JudgedOn | typeof UNKNOWN)[] | null {
   return lines;
 }
 
-/** Whether walks or verdicts are there already. */
+/** Whether an agent made a walk or verdict already. What loep itself writes next to them is no such work. */
 const hasWork = (run: string): boolean =>
-  ["rondgang", "verdicts"].some((name) => existsSync(join(run, name)) && readdirSync(join(run, name), { recursive: true }).some((file) => String(file).endsWith(".json")));
+  ["rondgang", "verdicts"].some(
+    (name) =>
+      existsSync(join(run, name)) &&
+      readdirSync(join(run, name), { recursive: true })
+        .map(String)
+        .some((file) => file.endsWith(".json") && !file.endsWith(SKIPPED_END) && basename(file) !== NOT_WALKED_NAME),
+  );
 
 /**
  * Write down what the next walk or verdict is made with, before its agent starts. Each combination is
@@ -51,8 +62,9 @@ const hasWork = (run: string): boolean =>
  */
 export function recordJudgedOn(run: string, { agent, model }: JudgedOn): void {
   if (!existsSync(run)) return;
-  const lines = readLines(run) ?? [UNKNOWN];
-  if (lines.some((line) => line.agent !== null && sameCombination(line as JudgedOn, { agent, model }))) return;
+  const lines = readLines(run);
+  // A damaged file makes the whole unknown for good. More lines would add nothing, and would look like progress.
+  if (lines === null || lines.some((line) => line.agent !== null && sameCombination(line as JudgedOn, { agent, model }))) return;
   const add = [...(lines.length === 0 && hasWork(run) ? [UNKNOWN] : []), { agent, model }];
   appendFileSync(join(run, AGENTS_LOG), add.map((line) => `${JSON.stringify(line)}\n`).join(""));
 }
@@ -67,15 +79,22 @@ export function readJudgedOn(run: string): JudgedOn[] | null {
 
 const oneNl = ({ agent, model }: JudgedOn): string => `${agent} en het model ${model}`;
 
-/** Whether the measurement says something about this evaluation, in one or two sentences for the report. */
-export function comparedWithMeasurementNl(measured: JudgedOn, judgedOn: JudgedOn[] | null | undefined): string {
-  if (!judgedOn || judgedOn.length === 0) {
-    return "Van dit onderzoek is niet volledig vastgelegd met welke agent en welk model de rondgangen en oordelen zijn gemaakt. Daarom is niet te zeggen of de meting ervoor geldt.";
+/**
+ * Whether the measurement says something about this evaluation, in one or two sentences for the report.
+ * They are about what loep started: a combination is also recorded when its agent made nothing that counts,
+ * and an agent that somebody starts by hand is not.
+ */
+export function comparedWithMeasurementNl(measured: JudgedOn | null, judgedOn: JudgedOn[] | null): string {
+  if (measured === null) return "Bij deze meting is niet vastgelegd met welke agent en welk model ze is gedaan. Daarom is niet te zeggen of de meting voor dit onderzoek geldt.";
+  if (judgedOn === null || judgedOn.length === 0) {
+    return "Van dit onderzoek is niet volledig vastgelegd welke agent en welk model loep voor de rondgangen en oordelen gebruikte. Daarom is niet te zeggen of de meting ervoor geldt.";
   }
   const others = judgedOn.filter((one) => !sameCombination(one, measured));
-  if (others.length === 0) return "De rondgangen en oordelen van dit onderzoek zijn met dezelfde agent en dezelfde modelnaam gemaakt. Of de aanbieder intussen een ander model achter die naam heeft gezet, kan loep niet nagaan.";
-  const part = others.length < judgedOn.length ? "Een deel van de rondgangen en oordelen van dit onderzoek is" : "De rondgangen en oordelen van dit onderzoek zijn";
-  return `${part} met een andere combinatie gemaakt: ${others.map(oneNl).join("; ")}. De meting zegt daarom niet hoe nauwkeurig dit onderzoek is.`;
+  if (others.length === 0) {
+    return "loep gebruikte voor de rondgangen en oordelen van dit onderzoek dezelfde agent en dezelfde modelnaam. Of de aanbieder intussen een ander model achter die naam heeft gezet, kan loep niet nagaan.";
+  }
+  const also = others.length < judgedOn.length ? "ook " : "";
+  return `loep gebruikte voor de rondgangen en oordelen van dit onderzoek ${also}een andere combinatie: ${others.map(oneNl).join("; ")}. De meting zegt daarom niet hoe nauwkeurig dit onderzoek is.`;
 }
 
 /** The agent and the model of a measurement, as a phrase in a sentence. */

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { readJudgedOn } from "../../src/lib/judged-on.ts";
+import { AGENTS_LOG, readJudgedOn } from "../../src/lib/judged-on.ts";
 import type { Choice } from "../../src/harness/backend.ts";
 import { signalGroup } from "../../src/harness/process.ts";
 import { updateSite } from "../../src/harness/state.ts";
@@ -122,6 +122,7 @@ async function withHome(body: (home: string) => Promise<void>): Promise<void> {
   } finally {
     if (before === undefined) delete process.env["LOEP_HOME"];
     else process.env["LOEP_HOME"] = before;
+    rmSync(home, { recursive: true, force: true });
   }
 }
 
@@ -226,5 +227,14 @@ esac`);
     const result = await withPath(dir, async () => runWaves({ run, choice: CLAUDE, models: { stand: "haiku", walks: "sonnet" }, probe: async () => null, log: () => {} }));
     assert.equal(result["last"], "done", JSON.stringify(result));
     assert.deepEqual(readJudgedOn(run), [{ agent: "claude", model: "sonnet" }, { agent: "claude", model: "proefmodel" }]);
+    // Is het niet vast te leggen, dan start er geen agent en noemt de fout het bestand. Een map op die plek geeft voor elke gebruiker een fout.
+    rmSync(join(run, AGENTS_LOG));
+    mkdirSync(join(run, AGENTS_LOG));
+    for (const file of readdirSync(workDirFor(run))) if (file === "stand") rmSync(join(workDirFor(run), file));
+    await assert.rejects(
+      withPath(dir, async () => runWaves({ run, choice: CLAUDE, log: () => {} })),
+      /agents\.jsonl in de run is niet bij te werken, dus er start geen agent/,
+    );
   });
+  rmSync(dir, { recursive: true, force: true });
 });
