@@ -143,7 +143,10 @@ test("a dialog that Escape leaves open closes with its own button, and one no st
   const measured = unknown.unknownDialog!;
   assert.ok(!("error" in measured.targets) && !("error" in measured.contrast) && !("error" in measured.focus), JSON.stringify(measured));
   // The close button and the link below it are both under 24 pixels high.
-  assert.deepEqual(measured.targets.small.map((row) => [row.control, row.width, row.height]), [['button "×"', 16, 16], ['a "Verder lezen"', 80.4, 18]]);
+  // The height of the link follows the fonts of the system: 18 on macOS, 17 on Linux.
+  assert.deepEqual(measured.targets.small.map((row) => [row.control, row.width]), [['button "×"', 16], ['a "Verder lezen"', 80.4]]);
+  assert.equal(measured.targets.small[0]!.height, 16);
+  assert.ok(measured.targets.small[1]!.height < 24, JSON.stringify(measured.targets.small[1]));
   assert.ok(measured.contrast.rows.some((row) => row.text.includes("lastig te lezen") && row.outcome === "failed"), JSON.stringify(measured.contrast));
   const link = measured.focus.stops.find((stop) => stop.control.includes("Verder lezen"));
   assert.ok(link, JSON.stringify(measured.focus));

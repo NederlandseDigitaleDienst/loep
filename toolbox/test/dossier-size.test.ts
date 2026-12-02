@@ -24,7 +24,7 @@ const PAGES = 30;
 const PAGE_TYPES = 16;
 const COMPONENTS = 25;
 const FILE_KINDS: Record<string, string> = {
-  accessibilityTree: "aria.yaml", contrast: "contrast.json", engines: "engines.json", facts: "facts.json", focusCovered: "focus-covered.json", languages: "languages.json", order: "order.json", overlays: "overlays.json", pictures: "pictures.json", reflow: "reflow.json", reflowScreenshot: "reflow.png", screenshot: "screenshot.png", screenshotFullPage: "screenshot-full.png", tabwalk: "tabwalk.json", targets: "targets.json", text: "text.txt", textSpacing: "textspacing.json", textSpacingScreenshot: "textspacing.png", timeLimits: "timelimits.json", zoom200: "zoom200.json", zoom200Screenshot: "zoom200.png", contrastDark: "contrast-dark.json", screenshotDark: "screenshot-dark.png",
+  accessibilityTree: "aria.yaml", contrast: "contrast.json", engines: "engines.json", facts: "facts.json", focusCovered: "focus-covered.json", languages: "languages.json", order: "order.json", overlays: "overlays.json", pictures: "pictures.json", reflow: "reflow.json", reflowScreenshot: "reflow.png", screenshot: "screenshot.png", screenshotFullPage: "screenshot-full.png", tabwalk: "tabwalk.json", targets: "targets.json", text: "text.txt", textSpacing: "textspacing.json", textSpacingScreenshot: "textspacing.png", textScaling: "textscaling.json", textScalingScreenshot: "textscaling.png", timeLimits: "timelimits.json", zoom200: "zoom200.json", zoom200Screenshot: "zoom200.png", contrastDark: "contrast-dark.json", screenshotDark: "screenshot-dark.png",
 };
 const url = (index: number): string => `https://site.test/p${String(index + 1).padStart(2, "0")}/`;
 const label = (index: number): string => `P${String(index + 1).padStart(2, "0")}`;

@@ -282,7 +282,12 @@ interface FormsDuringStep {
 const textWatches = new Map<string, TextWatch>();
 /** How often a run lets the rule engines look at what an expander revealed: an FAQ of many questions shares one build. */
 const REVEALED_ENGINE_RUNS = 30;
-const revealedEngines = { left: REVEALED_ENGINE_RUNS };
+/**
+ * What is left of that budget in this run, and how much each page used. The triggers go one after the other in the order
+ * of the pages, so the same run spends it on the same triggers. Both are set back at the start of every run: a count of
+ * an earlier run in the same process (a test that sweeps twice) would leave the engines out on other triggers.
+ */
+const revealedEngines: { left: number; perPage: Map<string, number> } = { left: REVEALED_ENGINE_RUNS, perPage: new Map() };
 
 /** The states of the site model a trigger can open on the page itself: a component with a recipe and a postcondition outside an embedded window. */
 function modelParts(): ModelPart[] {
@@ -1373,6 +1378,7 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
     seenSettings.clear();
     textWatches.clear();
     revealedEngines.left = REVEALED_ENGINE_RUNS;
+    revealedEngines.perPage.clear();
     // The forms, the buttons and the settings. Each distinct trigger is activated once, on the first page that has it.
     const triggersAndForms = async (): Promise<{ dialogs: States["dialogs"]; formErrors: States["formErrors"]; settings: NonNullable<States["settings"]>; triggers: number; inStates: FormsInStateRow[] }> => {
       const allSettings: NonNullable<States["settings"]> = [];

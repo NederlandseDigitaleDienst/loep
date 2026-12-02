@@ -610,7 +610,8 @@ export function placesToMeasure(evidence: Record<string, unknown>, criterion: st
   for (const row of list(scaling.notMeasured)) add("zoom.textScaling.notMeasured", row.page);
   for (const row of list(scaling.statesNotMeasured)) add("zoom.textScaling.statesNotMeasured", row.state);
   for (const label of Array.isArray(scaling.notComparedWithZoom) ? scaling.notComparedWithZoom : []) add("zoom.textScaling.notComparedWithZoom", label);
-  for (const row of list(scaling.states)) if (row.notComparedWithZoom === true) add("zoom.textScaling.states", row.state);
+  // A narrow state has no 200% of its own by design (zoomNotApplicableNl): its zoom is the reflow at 320 pixels, no place to measure.
+  for (const row of list(scaling.states)) if (row.notComparedWithZoom === true && row.zoomNotApplicableNl === undefined) add("zoom.textScaling.states", row.state);
   return [...places.values()];
 }
 

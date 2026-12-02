@@ -12,6 +12,7 @@ import { sweepCoverageGaps } from "../src/lib/sweep-coverage.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { pageCoverage, stateCoverage, zoom } from "../src/lib/extractors.ts";
 import { loadProcedure } from "../src/lib/procedures.ts";
+import { placesToMeasure } from "../src/lib/verdict.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 
 /** Only the text larger (1.4.4), as the sweep measures it: the default font size doubled, against the page at the default size and next to 200% zoom. */
@@ -263,6 +264,27 @@ test("a page or state whose text was not laid next to 200% zoom says so", () => 
   const found = section(run);
   assert.deepEqual(found.notComparedWithZoom, ["P1"], "a page without text has nothing to compare");
   assert.deepEqual(found.states.map((row) => [row.state, row.notComparedWithZoom]), [["component-menu", true]]);
+});
+
+test("a narrow state has no 200% zoom of its own by design: not compared with zoom is no gap there, and no place for the judge (#853, #858)", () => {
+  const cut = { tag: "a", text: "Afspraak maken", path: ["#menu", "a.afspraak"], region: "navigation" };
+  const narrow = { ...scaled({}, { comparedWithZoom: 0 }), viewport: { width: 360, height: 740 } };
+  const narrowWithLoss = { ...scaled({ newlyClipped: [cut] }, { comparedWithZoom: 0 }), viewport: { width: 360, height: 740 } };
+  const wide = { ...scaled({}, { comparedWithZoom: 0 }), viewport: { width: 1280, height: 800 } };
+  const state = (id: string, width: number) => ({ id, reached: true, viewport: { width, height: 740 }, files: { textScaling: `${id}.json` } });
+  const run = {
+    pages: [page("P1", scaled({}))],
+    siteStates: { states: [state("component-menu-smal", 360), state("component-knop-smal", 360), state("component-zoek", 1280)] },
+    stateEvidence: { "component-menu-smal": { textScaling: narrow }, "component-knop-smal": { textScaling: narrowWithLoss }, "component-zoek": { textScaling: wide } },
+  } as unknown as RunData;
+  const found = section(run) as unknown as { states: { state: string; notComparedWithZoom: boolean; zoomNotApplicableNl?: string }[]; statesWithoutLoss: string[] };
+  // Without a loss the narrow state is one without loss; with one it is listed, as compared with the reflow at 320 pixels.
+  assert.deepEqual(found.statesWithoutLoss, ["component-menu-smal"]);
+  assert.deepEqual(found.states.map((row) => [row.state, row.notComparedWithZoom]), [["component-knop-smal", false], ["component-zoek", true]]);
+  assert.match(found.states[0]!.zoomNotApplicableNl!, /^niet van toepassing op smal scherm: het venster is 360 pixels breed/);
+  assert.equal(found.states[1]!.zoomNotApplicableNl, undefined);
+  const places = placesToMeasure({ zoom: { textScaling: found } }, "1.4.4");
+  assert.deepEqual(places.map((place) => place.place), ["component-zoek"]);
 });
 
 test("a run from before the sweep measured only the larger text says so in the dossier", () => {

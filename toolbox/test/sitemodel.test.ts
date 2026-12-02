@@ -479,7 +479,7 @@ test("the gate reports missing coverage, and what needs a write request as a lim
   const all = { targets: "g.json", textSpacing: "x.json", contrastDark: "d.json", order: "o.json", text: "t.txt", languages: "l.json", pictures: "p.json", focusCovered: "k.json", reflow: "r.json", zoom200: "z.json", textScaling: "s.json" };
   assert.deepEqual(names(withModel([complete("P1")], { states: [opened(all)] })), []);
   const older = gateChecks(withModel([complete("P1")], { states: [opened({})] }));
-  assert.match(older.gaps[0]!.missingNl, /contrastDark, targetSize, textSpacingBeforeOpening, orderCompared, textAndLanguage, imageTextRecognised, focusCoveredBackwardAndArrows, reflow320, zoom200\. Draai collect opnieuw/);
+  assert.match(older.gaps[0]!.missingNl, /contrastDark, targetSize, textSpacingBeforeOpening, orderCompared, textAndLanguage, imageTextRecognised, focusCoveredBackwardAndArrows, reflow320, zoom200, textOnlyLarger\. Draai collect opnieuw/);
   const notDark = gateChecks(withModel([complete("P1")], { states: [opened({ ...all, contrastDark: undefined } as unknown as Record<string, string>, { variantsNotReached: [{ variant: "contrastDark", reasonNl: "stap 1 (click) vond het element niet terug" }] })] }));
   assert.deepEqual(notDark.gaps, [], "a state that was tried on dark and did not open is no gap of the sweep");
   assert.deepEqual(notDark.warnings.map((gap) => [gap.check, gap.state]), [["state-not-reopened", "component-menu"]]);

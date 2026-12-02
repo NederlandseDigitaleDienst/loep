@@ -2252,6 +2252,8 @@
     const wanted = new Set(texts);
     const places = new Map();
     const blocks = triggerBlocks(chain);
+    // What the trigger revealed is its own, wherever it stands: a menu at the foot of the page is the menu button's.
+    const revealed = revealedRegions(chain);
     eachVisibleTextNode(document.body, (node) => {
       const chunk = node.textContent.replace(/\s+/g, " ").trim();
       if (!wanted.has(chunk) || places.has(chunk)) return;
@@ -2261,7 +2263,7 @@
       places.set(chunk, {
         where: path(element).join(" >>> "),
         region: region(element),
-        near: blocks.some((block) => isComposedAncestor(block, element)),
+        near: blocks.some((block) => isComposedAncestor(block, element)) || revealed.some((root) => isComposedAncestor(root, element)),
         statusRegion: status ? { where: path(status).join(" >>> "), role: status.getAttribute("role") ?? (status.localName === "output" ? "status" : null), ariaLive: status.getAttribute("aria-live") } : null,
       });
     });
@@ -2418,6 +2420,10 @@
 
   // The elements that were visible before a control was activated. What is visible afterwards and not in here, the control revealed.
   let shownBefore = new WeakSet();
+  /** The elements that stood in the page with text of their own but were not shown at `markShown`: a closed menu, a hidden answer. */
+  let hiddenWithText = new WeakSet();
+  /** Whether `markShown` was called on this page: without it, nothing counts as revealed. */
+  let shownMarked = false;
   const MAX_NEWLY_SHOWN = 3000;
 
   /**
@@ -2425,10 +2431,17 @@
    * elements visible now are added to those of the earlier call: what showed by itself meanwhile (a carousel, a late banner) is no reveal.
    */
   function markShown(add = false) {
-    if (!add) shownBefore = new WeakSet();
+    if (!add) {
+      shownBefore = new WeakSet();
+      hiddenWithText = new WeakSet();
+    }
+    shownMarked = true;
     let count = 0;
     for (const element of deepElements(document.body)) {
-      if (!isVisible(element)) continue;
+      if (!isVisible(element)) {
+        if (!add && (element.textContent ?? "").trim() !== "") hiddenWithText.add(element);
+        continue;
+      }
       shownBefore.add(element);
       count++;
     }
@@ -2470,6 +2483,29 @@
       .sort((first, second) => area(second) - area(first))
       .slice(0, limit)
       .map((element) => ({ ...describe(element), focusables: composedWithin(element, INTERACTIVE).filter((inner) => inner.tabIndex >= 0).length }));
+  }
+
+  /**
+   * The regions the trigger at the selector chain revealed since `markShown`: the outermost elements that stood in the
+   * page with their text but hidden, and are shown now. An element that was empty and got text (a late banner, a line
+   * far from the trigger) is no revealed region, nor the page, main, or a part that holds the trigger. Nor is a part
+   * that took the place of a sibling that was shown and is hidden now: that is a carousel turning by itself.
+   */
+  function revealedRegions(chain) {
+    if (!shownMarked) return [];
+    const trigger = chain ? resolve(chain) : null;
+    const fresh = new Set(newlyShown());
+    const roots = [];
+    for (const element of fresh) {
+      if (!hiddenWithText.has(element) || element.matches(PAGE_LEVEL) || (trigger && isComposedAncestor(element, trigger))) continue;
+      let inner = false;
+      for (let parent = composedParent(element); parent && !inner; parent = composedParent(parent)) inner = fresh.has(parent);
+      if (inner) continue;
+      const parent = composedParent(element);
+      const swapped = parent ? [...parent.children].some((sibling) => sibling !== element && shownBefore.has(sibling) && !isVisible(sibling)) : false;
+      if (!swapped) roots.push(element);
+    }
+    return roots;
   }
 
   /** The element a control names in aria-controls, when it is shown now. */
