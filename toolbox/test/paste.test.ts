@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
 import { launchBrowser, newContext } from "../src/browser/session.ts";
-import { holdsConnection, holdSockets, holdsFrame, isHeld, releaseSockets } from "../src/browser/hold.ts";
+import { holdsConnection, holdSockets, holdsFrame, releaseSockets } from "../src/browser/hold.ts";
 import { mayHoldPasteField, pasteOutcome, pasteProbe, type PasteFieldState } from "../src/instruments/paste.ts";
 import { paste } from "../src/lib/extractors.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
@@ -143,10 +143,9 @@ test("a context that is held keeps back every socket frame and counts it, until 
   assert.equal(holdsFrame(context), true);
   assert.equal(holdsFrame(context), true);
   assert.equal(count.frames, 2);
-  assert.equal(isHeld(context), true);
   assert.equal(holdsConnection(context), true);
   assert.equal(count.connections, 1);
-  assert.equal(count.frames, 2, "asking whether it is held counts nothing");
+  assert.equal(count.frames, 2);
   // A second hold on the same context: the first release does not end it.
   holdSockets(context);
   releaseSockets(context);
@@ -155,7 +154,6 @@ test("a context that is held keeps back every socket frame and counts it, until 
   assert.equal(holdsFrame(context), false);
   releaseSockets(context);
   assert.equal(holdsFrame(context), false, "a release too many changes nothing");
-  assert.equal(isHeld(context), false);
   assert.equal(holdsConnection(context), false);
   await context.close();
 });

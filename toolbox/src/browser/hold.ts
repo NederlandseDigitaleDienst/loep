@@ -23,11 +23,6 @@ export function releaseSockets(context: BrowserContext): void {
   if (count.holders <= 0) holding.delete(context);
 }
 
-/** Whether `context` is held now, without counting anything. */
-export function isHeld(context: BrowserContext): boolean {
-  return holding.has(context);
-}
-
 /** Whether a socket the page opens in `context` is refused now, before it connects: even its handshake can carry a code in its address. A refused socket is counted. */
 export function holdsConnection(context: BrowserContext): boolean {
   const count = holding.get(context);

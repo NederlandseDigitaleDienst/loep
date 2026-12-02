@@ -310,16 +310,40 @@ export async function pasteCandidates(page: Page): Promise<{ candidate: PasteCan
 /** How long the page gets after the paste, and after the old value is back, before the field is read again. */
 const SETTLE_MS = 300;
 
-/** End a page without running what it does when it is left: its renderer is stopped in Chromium, elsewhere it goes to an empty document. */
-async function endWithoutUnload(context: BrowserContext, tab: Page): Promise<void> {
-  const cdp = await context.newCDPSession(tab).catch(() => null);
-  if (cdp) {
-    // The answer to the command never comes, as the renderer is gone: wait for the crash itself, a few seconds at most.
-    const crashed = tab.waitForEvent("crash", { timeout: 5000 }).then(() => true).catch(() => false);
+/**
+ * End every page of the context without running what it does when it is left: in Chromium its renderer is stopped.
+ * The crash of every tab is listened for before any renderer is stopped, as tabs (a popup) can share one, and a tab
+ * that is already gone is passed by. A crash that does not come in a few seconds is left to the closing of the context,
+ * which does not wait for unload handlers either; only where stopping is not possible at all (not Chromium) does a page
+ * go to an empty document first.
+ */
+async function endWithoutUnload(context: BrowserContext): Promise<void> {
+  const tabs = context.pages().filter((tab) => !tab.isClosed());
+  const gone = new Set<Page>();
+  const ended = tabs.map(
+    (tab) =>
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 5000);
+        const done = (): void => {
+          gone.add(tab);
+          clearTimeout(timer);
+          resolve();
+        };
+        tab.once("crash", done);
+        tab.once("close", done);
+      }),
+  );
+  for (const tab of tabs) {
+    if (gone.has(tab) || tab.isClosed()) continue;
+    const cdp = await context.newCDPSession(tab).catch(() => null);
+    if (!cdp) {
+      await tab.goto("about:blank", { timeout: 5000 }).catch(() => undefined);
+      continue;
+    }
+    // The answer to the command never comes, as the renderer is gone: the crash event says it.
     void cdp.send("Page.crash").catch(() => undefined);
-    if (await crashed) return;
   }
-  await tab.goto("about:blank", { timeout: 5000 }).catch(() => undefined);
+  await Promise.all(ended);
 }
 
 /** The browser context the page really is in: a frame measured as a page gives a wrapper of it. */
@@ -430,7 +454,7 @@ export async function pasteProbe(page: Page, guard?: WriteGuard, options: { pass
     // left but stopped, its renderer ended without unload. Where that is not possible (not Chromium), every page goes to
     // an empty document with the context offline, which holds what the route still sees.
     await context.setOffline(true).catch(() => undefined);
-    await Promise.all(context.pages().map((tab) => endWithoutUnload(context, tab)));
+    await endWithoutUnload(context);
     const closed = await context
       .close()
       .then(() => true)
