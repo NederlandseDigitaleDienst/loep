@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { controls, forms, headings, keyboard, keyShortcuts, landmarks, language, links, pointer, tables } from "../src/lib/extractors.ts";
+import { controls, forms, headings, keyboard, keyShortcuts, landmarks, language, links, pointer, readsAnyStateSection, STATES_COMPARED_NL, tables } from "../src/lib/extractors.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 
 // What an opened state of the site model adds to the facts of the pages, per extractor (#827).
@@ -171,7 +171,8 @@ test("headings, structure, landmarks, tables, language parts, frames and listene
   const heads = (headings(run, "1.3.1") as { inStates: { headings: { heading: string; previousHeadingInState: string | null; skippedLevel?: string; states: string[] }[]; candidates: { boldLeads: { boldText: string; kind: string; states: string[] }[] } } }).inStates;
   assert.deepEqual(heads.headings.map((row) => [row.heading, row.previousHeadingInState, row.skippedLevel, row.states]), [["h3 Vraag drie", "h1 Welkom", "h1 -> h3", ["component-faq"]]]);
   assert.deepEqual(heads.candidates.boldLeads.map((row) => [row.boldText, row.kind, row.states]), [["Grofvuil", "hele alinea is vet", ["component-faq"]]], "the rows read as on the pages");
-  assert.deepEqual((landmarks(run, "1.3.1") as { inStates: { variants: { landmarks: string[]; states: string[] }[] } }).inStates.variants, [{ landmarks: [], states: ["component-video"], capturedOn: ["P1"], seenAt: ["1280x800"] }]);
+  const marks = (landmarks(run, "1.3.1") as { inStates: { variants: unknown[]; statesWithoutLandmarks: string[] } }).inStates;
+  assert.deepEqual([marks.variants, marks.statesWithoutLandmarks], [[], ["component-video"]], "a state without landmarks, such as a modal dialog, is no variant");
   assert.deepEqual((tables(run, "1.3.1") as { inStates: { tables: { caption: string; headerCells: number }[] } }).inStates.tables.map((row) => [row.caption, row.headerCells]), [["Tarieven", 0]]);
   assert.deepEqual((language(run, "3.1.2") as { elementsWithOwnLanguageInStates: { elementsWithOwnLanguage: { lang: string; text: string }[] } }).elementsWithOwnLanguageInStates.elementsWithOwnLanguage.map((row) => [row.lang, row.text]), [["en", "Bulky waste"]]);
   const keys = keyShortcuts(run, "2.1.4") as { embeddedPlayers: { inStates: { rows: { player: string; singleKeyShortcuts: string; states: string[] }[] } }; keyListenersInStates: { rows: { event: string; target: string }[] } };
@@ -260,7 +261,7 @@ test("a nameless element is not taken as unreached when the walk back started el
   assert.deepEqual(found.notReachedByTab.rows, []);
   assert.deepEqual(found.notReachedByTab.notExamined.map((row) => row.elements), [1]);
   assert.match(found.notReachedByTab.notExamined[0]!.reasonNl, /andere plek/);
-  assert.equal(found.rows[0]!.notReachedByTab, 0, "nothing counted as unreached");
+  assert.equal(found.rows[0]!.notReachedByTab, null, "not known: the one missed element could not be found back");
 });
 
 test("a criterion whose procedure does not read a state section does not get it", () => {
@@ -279,4 +280,40 @@ test("a field of a later step with the same label as a field of the first step i
   });
   const rows = (controls(run, "1.3.5") as { inStates: { rows: { where: string; flags: string[]; hiddenOnPage?: boolean }[] } }).inStates.rows;
   assert.deepEqual(rows.map((row) => [row.where, row.flags, row.hiddenOnPage]), [["#factuurstraat", ["persoonsgegeven zonder autocomplete"], true]]);
+});
+
+test("of four equal links on the page and five in the state, one is new and it was not hidden on the page", () => {
+  const more = (path: string) => link(path, "Lees meer", "https://site.nl/meer");
+  const home = page("P1", "https://site.nl/", { links: [1, 2, 3, 4].map((index) => more(`#k${index} > a`)) });
+  const run = runWith([home], [state("component-lijst")], { "component-lijst": { facts: facts({ links: [1, 2, 3, 4, 5].map((index) => more(`#k${index} > a`)) }) } });
+  const found = (links(run, "2.4.4") as { inStates: { linksOnlyInStates: number; flagged: { hiddenOnPage?: boolean; where: string }[] } }).inStates;
+  assert.equal(found.linksOnlyInStates, 1);
+  assert.deepEqual(found.flagged.map((row) => [row.where, row.hiddenOnPage]), [["#k5 > a", undefined]], "the fifth is new on the page too");
+});
+
+test("a step that swaps a field into the same container with the same label is a new field", () => {
+  const step1 = field("#stap > input", "Straat en huisnummer", { name: "straat", autocomplete: "address-line1" });
+  const step2 = field("#stap > input", "Straat en huisnummer", { name: "factuurstraat" });
+  const run = runWith([page("P1", "https://site.nl/aanvraag", { controls: [step1] })], [state("process-aanvraag", "https://site.nl/aanvraag")], {
+    "process-aanvraag": { facts: facts({ controls: [step2] }) },
+  });
+  const rows = (controls(run, "1.3.5") as { inStates: { rows: { flags: string[] }[] } }).inStates.rows;
+  assert.deepEqual(rows.map((row) => row.flags), [["persoonsgegeven zonder autocomplete"]]);
+});
+
+test("a region that only takes focus from a skip link needs no name or role of a control", () => {
+  const target = element("main", "#inhoud", { text: "", type: null, autocomplete: null, required: false, placeholder: null, disabled: false, labelText: null, inForm: false, tabindex: "-1", ax: ax("main", "", { focusable: true }) });
+  const div = element("div", "#doel", { text: "", type: null, autocomplete: null, required: false, placeholder: null, disabled: false, labelText: null, inForm: false, tabindex: "-1", ax: ax("generic", "", { focusable: true }) });
+  const run = runWith([page("P1", "https://site.nl/", { controls: [target, div] })], [], {});
+  const flagged = (controls(run, "4.1.2") as { flagged: unknown[] }).flagged;
+  assert.deepEqual(flagged, []);
+});
+
+test("the comparison with the page is described once per dossier, and only for a criterion that reads a state section", () => {
+  assert.equal(readsAnyStateSection("4.1.2", ["controls", "links"]), true);
+  assert.equal(readsAnyStateSection("1.4.13", ["controls", "hover"]), false);
+  const run = runWith([page("P1", "https://site.nl/", {})], [state("component-menu")], { "component-menu": { facts: facts({ controls: [button("#x", "X")] }) } });
+  const method = (controls(run, "4.1.2") as { inStates: { method: string } }).inStates.method;
+  assert.ok(!method.includes(STATES_COMPARED_NL.slice(0, 60)), "the section points to the dossier instead of repeating it");
+  assert.match(method, /inStatesMethod/);
 });

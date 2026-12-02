@@ -249,11 +249,16 @@ interface NewInState<T> {
 /**
  * A control has no opening tag in the facts. Its `name` and `autocomplete` attributes stand in for it, so that
  * the billing address field of a second step is not taken for the home address field with the same label.
+ * The name also goes on the last step of the path: a step that swaps one field for another in the same
+ * container keeps the path and the label, and only the name says it is another field.
+ * Local until `element-identity` knows names itself.
  */
 function withControlShape(element: StateElement): StateElement {
   if (element.html !== undefined) return element;
   const { name, autocomplete } = element as StateElement & { name?: string | null; autocomplete?: string | null };
-  return name || autocomplete ? { ...element, html: `<${element.tag} name="${name ?? ""}" autocomplete="${autocomplete ?? ""}">` } : element;
+  if (!name && !autocomplete) return element;
+  const path = name ? [...element.path.slice(0, -1), `${element.path.at(-1) ?? ""}[name="${name}"]`] : element.path;
+  return { ...element, path, html: `<${element.tag} name="${name ?? ""}" autocomplete="${autocomplete ?? ""}">` };
 }
 
 function newElementsPerState<T>(run: RunData, section: ElementSection<T>): Map<string, NewInState<T>[]> {
@@ -278,10 +283,11 @@ function newElementsPerState<T>(run: RunData, section: ElementSection<T>): Map<s
     const elements = items.map(elementOf);
     // Only the surplus over the page is new; the page with its hidden elements says which of those it had hidden.
     const fresh = new Set(newInState(elements, known));
-    const stillNew = new Set(newInState([...fresh], page.hidden));
+    // Against everything the page had, hidden or not: an element that is new there too was not hidden on the page.
+    const newAgainstAll = new Set(newInState(elements, page.hidden));
     result.set(
       state.id,
-      items.flatMap((item, index) => (fresh.has(elements[index]!) ? [{ item, key: contentKey(elements[index]!), hiddenOnPage: !stillNew.has(elements[index]!) }] : [])),
+      items.flatMap((item, index) => (fresh.has(elements[index]!) ? [{ item, key: contentKey(elements[index]!), hiddenOnPage: !newAgainstAll.has(elements[index]!) }] : [])),
     );
   }
   return result;
@@ -349,9 +355,15 @@ const seenWhere = <T>(row: SeenInStates<T> & { hiddenOnPage?: boolean }): { stat
 /** The states of a row on one line, as far as a row names them. */
 const statesLine = (seen: { states: string[]; statesMore?: number }): string => `${seen.states.join(", ")}${seen.statesMore ? ` +${seen.statesMore}` : ""}`;
 
-/** The opening line every state section shares: how a state is compared with its page. */
-const STATES_COMPARED_NL =
-  "Elke toestand uit het sitemodel (elke blokkade, elk geopend onderdeel en elk doorlopen proces) is vergeleken met de pagina waarop hij is geopend, of met alle pagina's als die pagina niet in de steekproef zit; een toestand in een smal venster ook met het smalle venster van die pagina. Vergeleken is op de inhoud (soort element, naam of tekst, bestemming, het begin van de openingstag), niet op de plek in de code, want het openen van een toestand kan die plek verschuiven. Gelijke elementen zijn geteld: wat een toestand vaker heeft dan de pagina, is nieuw. Een element dat de toegankelijkheidsboom in de toestand verbergt, zoals de pagina achter een dialoog, is vergeleken op wat de code ervan zegt (soort, type, tekst, label, bestemming, gebied), zodat het niet als nieuw telt. Hieronder staat alleen wat de pagina zelf niet zo toonde, één keer per inhoud: `states` noemt de toestanden waarin het te zien was, `capturedOn` de pagina waarop ze zijn geopend en `seenAt` de vensterafmeting. Van `states` en `capturedOn` staan er hooguit vijf; `statesMore` en `capturedOnMore` tellen de rest. `hiddenOnPage` staat er als de pagina het element wel had maar niet zichtbaar, zoals een volgende dia van een carrousel.";
+/**
+ * How every state section (`inStates` and the like) compares a state with its page. It stands once at the top of
+ * a dossier (`inStatesMethod`); each section points there.
+ */
+export const STATES_COMPARED_NL =
+  "Elke toestand uit het sitemodel (elke blokkade, elk geopend onderdeel en elk doorlopen proces) is vergeleken met de pagina waarop hij is geopend, of met alle pagina's als die pagina niet in de steekproef zit; een toestand in een smal venster ook met het smalle venster van die pagina. Vergeleken is op wat de code van een element zegt: soort, type, tekst, label, aria-label, bestemming, gebied en het begin van de openingstag, bij een veld ook de attributen name en autocomplete. Niet op de plek in de code, want het openen van een toestand kan die plek verschuiven, en niet op de toegankelijkheidsboom, want een open dialoog verbergt daar de rest van de pagina. Gelijke elementen zijn geteld: wat een toestand vaker heeft dan de pagina, is nieuw. Een deel `inStates` toont alleen wat de pagina zelf niet zo toonde, één keer per inhoud: `states` noemt de toestanden waarin het te zien was (eerst de basistoestanden, dan de donkere en smalle varianten), `capturedOn` de pagina waarop ze zijn geopend en `seenAt` de vensterafmeting. Van `states` en `capturedOn` staan er hooguit vijf; `statesMore` en `capturedOnMore` tellen de rest. `hiddenOnPage` staat er als de pagina het element wel had maar niet zichtbaar, zoals een volgende dia van een carrousel of een latere stap van een formulier.";
+
+/** What each state section says first: the comparison is described once, at the top of the dossier. */
+const STATES_SEE_NL = "Vergeleken met de pagina zoals `inStatesMethod` bovenaan het dossier beschrijft.";
 
 type ProbedWindow = NonNullable<NonNullable<RunData["states"]>["embedded"]>[number];
 
@@ -850,7 +862,7 @@ export const links: Extractor = (run, criterion) => {
       ? { examined: false, note: notExamined }
       : {
           examined: true,
-          method: `${STATES_COMPARED_NL} Een link is dezelfde als hij dezelfde naam en bestemming heeft. Van de links die alleen in een toestand te zien waren, staan de links met een kenmerk in \`flagged\`, met dezelfde kenmerken als op de pagina's; de rest staat als 'naam -> bestemming [toestanden]' in \`unflagged\`. Voor 'zelfde naam, verschillende bestemming' tellen de pagina's en de toestanden samen.`,
+          method: `${STATES_SEE_NL} Van de links die alleen in een toestand te zien waren, staan de links met een kenmerk in \`flagged\`, met dezelfde kenmerken als op de pagina's; de rest staat als 'naam -> bestemming [toestanden]' in \`unflagged\`. Voor 'zelfde naam, verschillende bestemming' tellen de pagina's en de toestanden samen.`,
           statesExamined: statesWithFacts(run).length,
           linksOnlyInStates: stateRows.length,
           flagged: stateRows.filter((entry) => entry.flags.length > 0).map(({ row, flags, detail }) => ({ ...detail, flags, occurrences: row.count, ...seenWhere(row), where: where(row.item) })),
@@ -1088,6 +1100,17 @@ const rebuilt = (control: ControlFact): boolean => Boolean(control.hiddenBy) && 
 const visibleControls = (facts: Facts): ControlFact[] => facts.controls.filter((control) => control.visible || rebuilt(control));
 const controlKey = (control: ControlFact): string => [control.tag, control.type, control.ax?.role, axName(control), control.text.slice(0, 60), control.region, control.autocomplete, rebuilt(control) ? control.labelText : ""].join("|");
 
+/** Landmark and structure roles: an element with one of them is a region of the page, not a control. */
+const REGION_ROLES = new Set(["main", "navigation", "banner", "contentinfo", "complementary", "region", "search", "form", "article", "section", "heading", "tabpanel", "log", "status", "list", "group"]);
+/** Tags that are controls of their own. */
+const INTERACTIVE_TAGS = new Set(["a", "button", "input", "select", "textarea", "summary", "details", "iframe", "video", "audio"]);
+
+/**
+ * An element that is only a place focus can be put by a script or a skip link: a region with tabindex=-1, such
+ * as `main` as the target of a skip link. It needs no name or role of a control.
+ */
+const focusTargetOnly = (control: ControlFact): boolean => REGION_ROLES.has(control.ax?.role ?? "") || (control.tabindex === "-1" && !INTERACTIVE_TAGS.has(control.tag));
+
 /** One control as a reviewer reads it, with the flags of 4.1.2, 1.3.5 and 2.5.3 on it. */
 function controlRow(control: ControlFact) {
   const name = axName(control);
@@ -1096,8 +1119,8 @@ function controlRow(control: ControlFact) {
   const personal = isField && PERSONAL.test(`${name} ${control.labelText ?? ""} ${control.name ?? ""} ${control.type ?? ""}`);
   const flags = [
     control.ax?.ignored ? "zichtbaar maar verborgen voor hulpsoftware" : null,
-    !control.ax?.ignored && !norm(name) ? "geen toegankelijke naam" : null,
-    !control.ax?.ignored && ["none", "generic", "presentation", null].includes(control.ax?.role ?? null) ? "geen rol" : null,
+    !control.ax?.ignored && !focusTargetOnly(control) && !norm(name) ? "geen toegankelijke naam" : null,
+    !control.ax?.ignored && !focusTargetOnly(control) && ["none", "generic", "presentation", null].includes(control.ax?.role ?? null) ? "geen rol" : null,
     norm(name) && norm(visibleText) && !norm(name).includes(norm(visibleText).slice(0, 40)) && control.tag !== "input" ? "zichtbare tekst zit niet in toegankelijke naam" : null,
     personal && !control.autocomplete ? "persoonsgegeven zonder autocomplete" : null,
     rebuilt(control) ? HIDDEN_INPUT : null,
@@ -1138,7 +1161,7 @@ function controlsInStates(run: RunData, criterion: string | undefined): Record<s
   const full = rows.filter((row) => row.isField || row.flags.length > 0);
   return {
     examined: true,
-    method: `${STATES_COMPARED_NL} Een bedieningselement is hetzelfde als soort, rol, naam, tekst, gebied en autocomplete gelijk zijn. De kenmerken (\`flags\`) zijn dezelfde als op de pagina's; \`axProperties\` is wat bij een pagina \`states\` heet (uitgeklapt, aangevinkt, verplicht). Velden en elementen met een kenmerk staan in \`rows\`, de rest als één regel in \`others\`.`,
+    method: `${STATES_SEE_NL} De kenmerken (\`flags\`) zijn dezelfde als op de pagina's; \`axProperties\` is wat bij een pagina \`states\` heet (uitgeklapt, aangevinkt, verplicht). Velden en elementen met een kenmerk staan in \`rows\`, de rest als één regel in \`others\`.`,
     statesExamined: statesWithFacts(run).length,
     controlsOnlyInStates: rows.length,
     rows: full,
@@ -1261,7 +1284,7 @@ function unreachedInStates(run: RunData): { perState: Map<string, Record<string,
     const sure = missed.filter(({ item }) => norm(item.text) || sameStart);
     const unsure = missed.length - sure.length;
     const reasonNl = walks.sawAll ? (unsure > 0 ? "zonder tekst, en de tweede opening begon op een andere plek: op het pad niet terug te vinden" : null) : walks.reasonNl;
-    perState.set(state.id, { focusableOnlyInState: fresh.get(state.id)?.length ?? 0, notReachedByTab: missed.length === 0 ? 0 : walks.sawAll ? sure.length : null, ...(reasonNl && missed.length > 0 ? { notReachedNotExaminedNl: reasonNl } : {}) });
+    perState.set(state.id, { focusableOnlyInState: fresh.get(state.id)?.length ?? 0, notReachedByTab: missed.length === 0 ? 0 : walks.sawAll && unsure === 0 ? sure.length : null, ...(walks.sawAll && unsure > 0 && sure.length > 0 ? { notReachedAtLeast: sure.length } : {}), ...(reasonNl && missed.length > 0 ? { notReachedNotExaminedNl: reasonNl } : {}) });
     if (!walks.sawAll) {
       if (missed.length > 0) open.push({ state: state.id, reasonNl: reasonNl!, elements: missed.length });
       continue;
@@ -1274,7 +1297,7 @@ function unreachedInStates(run: RunData): { perState: Map<string, Record<string,
     perState,
     section: {
       examined: true,
-      method: `${STATES_COMPARED_NL} Per toestand zijn de links en bedieningselementen genomen die alleen in die toestand te zien waren en volgens de toegankelijkheidsboom focus kunnen krijgen, zoals op de pagina's. Ze zijn gelegd naast de stops van de Tab-loop vooruit en van de lopen met Shift+Tab en de pijltjestoetsen. Alleen als de lopen samen de hele toestand zagen (de loop vooruit kwam terug bij zijn eerste stop, of ging rond samen met een loop terug met Shift+Tab, en de toestand bleef voor en na de loop open), telt een element dat ze niet bereikten als niet bereikt (\`rows\`). Anders is het niet onderzocht (\`notExamined\`, met de reden); dat zegt niet dat het bereikbaar is. Een element zonder eigen tekst is in de tweede opening alleen op zijn pad terug te vinden; begon die opening op een andere plek, dan is het ook niet onderzocht.`,
+      method: `${STATES_SEE_NL} Per toestand zijn de links en bedieningselementen genomen die alleen in die toestand te zien waren en volgens de toegankelijkheidsboom focus kunnen krijgen, zoals op de pagina's. Ze zijn gelegd naast de stops van de Tab-loop vooruit en van de lopen met Shift+Tab en de pijltjestoetsen. Alleen als de lopen samen de hele toestand zagen (de loop vooruit kwam terug bij zijn eerste stop, of ging rond samen met een loop terug met Shift+Tab, en de toestand bleef voor en na de loop open), telt een element dat ze niet bereikten als niet bereikt (\`rows\`). Anders is het niet onderzocht (\`notExamined\`, met de reden); dat zegt niet dat het bereikbaar is. Een element zonder eigen tekst is in de tweede opening alleen op zijn pad terug te vinden; begon die opening op een andere plek, dan is het ook niet onderzocht.`,
       rows: unreached.map((row) => ({ tag: row.item.tag, role: row.item.ax?.role ?? null, name: axName(row.item), text: row.item.text.slice(0, 60) || null, region: row.item.region, occurrences: row.count, ...seenWhere(row), where: where(row.item) })),
       notExamined: open,
     },
@@ -2596,6 +2619,8 @@ const STATE_SECTION_READERS: Record<string, Set<string>> = {
 
 /** Whether the dossier of a criterion gets the state section of an extractor. Without a criterion (a direct call), it does. */
 const readsStates = (section: string, criterion: string | undefined): boolean => criterion === undefined || STATE_SECTION_READERS[section]!.has(criterion);
+/** Whether the dossier of a criterion has a state section among these extractors: then it says once how states are compared. */
+export const readsAnyStateSection = (criterion: string, evidence: string[]): boolean => evidence.some((name) => STATE_SECTION_READERS[name]?.has(criterion) ?? false);
 
 /** A state section: the rows, or why there are none to give; undefined for a criterion whose procedure does not read it. */
 function inStatesSection(run: RunData, criterion: string | undefined, section: string, rows: () => Record<string, unknown>): Record<string, unknown> | undefined {
@@ -2641,7 +2666,7 @@ function headingsInStates(run: RunData, criterion: string | undefined): Record<s
       }),
     );
     return {
-      method: `${STATES_COMPARED_NL} \`previousHeadingInState\` is de zichtbare kop die er in die toestand vóór stond; \`skippedLevel\` staat er als daartussen een niveau ontbreekt. Onder \`candidates\` staan dezelfde soorten kandidaten als bij de pagina's (\`contentBeforeHeading\` en \`candidates\` daar), met dezelfde velden, alleen die de pagina niet had, hooguit ${MAX_STRUCTURE_ROWS} per soort.`,
+      method: `${STATES_SEE_NL} \`previousHeadingInState\` is de zichtbare kop die er in die toestand vóór stond; \`skippedLevel\` staat er als daartussen een niveau ontbreekt. Onder \`candidates\` staan dezelfde soorten kandidaten als bij de pagina's (\`contentBeforeHeading\` en \`candidates\` daar), met dezelfde velden, alleen die de pagina niet had, hooguit ${MAX_STRUCTURE_ROWS} per soort.`,
       headings: headingRows,
       candidates: { ...candidates, structureRecorded: statesWithFacts(run).every((state) => run.stateEvidence![state.id]!.facts!.structure !== undefined) },
     };
@@ -2654,16 +2679,21 @@ const landmarkSignature = (facts: Facts): string => facts.landmarks.map((landmar
 
 /** The sets of landmarks of the opened states that differ from the page each was opened on. */
 function landmarksInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {
-  return inStatesSection(run, criterion, "landmarks", () => ({
-    method: `${STATES_COMPARED_NL} Vergeleken is de hele reeks oriëntatiepunten die hulpsoftware in de toestand krijgt met die van de pagina; wat de boom achter een open dialoog verbergt, telt niet mee. Alleen een andere reeks staat hieronder. Een lege reeks: hulpsoftware kreeg in de toestand geen oriëntatiepunten, zoals binnen een modale dialoog of een ingesloten venster.`,
-    variants: newValuesInStates(run, (facts) => [landmarksShown(facts)], (signature) => signature).map((row) => ({ landmarks: row.item ? row.item.split(" | ") : [], ...seenWhere(row) })),
-  }));
+  return inStatesSection(run, criterion, "landmarks", () => {
+    const rows = newValuesInStates(run, (facts) => [landmarksShown(facts)], (signature) => signature);
+    const narrow = new Set(statesWithFacts(run).filter((state) => state.viewport && state.viewport.width <= NARROW_STATE_WIDTH).map((state) => state.id));
+    return {
+      method: `Vergeleken is de hele reeks oriëntatiepunten die hulpsoftware in de toestand krijgt met die van de pagina in het standaardvenster; wat de boom achter een open dialoog verbergt, telt niet mee. Alleen een andere reeks staat in \`variants\`. Een toestand in een smal venster (\`narrowWindow\`) is vergeleken met het brede venster, want van het smalle venster van een pagina zijn geen oriëntatiepunten vastgelegd: een navigatie die daar achter een menuknop zit, ontbreekt dus ook zonder fout. Een toestand waarin hulpsoftware geen enkel oriëntatiepunt kreeg, zoals een modale dialoog of een ingesloten venster, staat alleen in \`statesWithoutLandmarks\`: dat is te verwachten en geen bevinding. ${STATES_SEE_NL}`,
+      variants: rows.filter((row) => row.item !== "").map((row) => ({ landmarks: row.item.split(" | "), ...(row.states.every((id) => narrow.has(id)) ? { narrowWindow: true } : {}), ...seenWhere(row) })),
+      statesWithoutLandmarks: rows.filter((row) => row.item === "").flatMap((row) => row.states),
+    };
+  });
 }
 
 /** Tables that only an opened state showed, such as the table in an opened tooltip or step. */
 function tablesInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {
   return inStatesSection(run, criterion, "tables", () => ({
-    method: STATES_COMPARED_NL,
+    method: STATES_SEE_NL,
     tables: newInStates(run, { pick: (facts) => facts.tables.filter((table) => table.visible), all: (facts) => facts.tables }).map((row) => ({ caption: row.item.caption, headerCells: row.item.headerCells, rows: row.item.rows, text: row.item.text.slice(0, 80), ...seenWhere(row), where: where(row.item) })),
   }));
 }
@@ -2671,7 +2701,7 @@ function tablesInStates(run: RunData, criterion: string | undefined): Record<str
 /** Parts with a language of their own that only an opened state showed. */
 function langPartsInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {
   return inStatesSection(run, criterion, "language", () => ({
-    method: `${STATES_COMPARED_NL} Een deel is hetzelfde als lang-attribuut en het begin van de tekst gelijk zijn.`,
+    method: `${STATES_SEE_NL} Een deel met een eigen taal is hetzelfde als lang-attribuut en het begin van de tekst gelijk zijn.`,
     elementsWithOwnLanguage: newValuesInStates(run, (facts) => facts.langParts, (part) => `${part.langValue}|${norm(part.text).slice(0, 60)}`).map((row) => ({ lang: row.item.langValue, text: row.item.text.slice(0, 120), ...seenWhere(row), where: where(row.item) })),
   }));
 }
@@ -2691,7 +2721,7 @@ function framesInStates(run: RunData, criterion: string | undefined): Record<str
   return inStatesSection(run, criterion, "keyShortcuts", () => {
     const rows = newValuesInStates(run, (facts) => facts.iframes, (frame) => frameAddress(frame.src));
     return {
-      method: `${STATES_COMPARED_NL} Een venster is hetzelfde als herkomst en pad van het adres gelijk zijn. Het volledige adres is vergeleken met dezelfde lijst van spelers als bij de pagina's.`,
+      method: `${STATES_SEE_NL} Een venster is hetzelfde als herkomst en pad van het adres gelijk zijn. Het volledige adres is vergeleken met dezelfde lijst van spelers als bij de pagina's.`,
       rows: rows.filter((row) => knownPlayer(row.item.src) !== null).map((row) => ({ src: row.item.src, ...knownPlayer(row.item.src)!, ...seenWhere(row) })),
       unrecognisedFrames: rows.filter((row) => knownPlayer(row.item.src) === null).map((row) => ({ src: row.item.src, title: row.item.title, ...seenWhere(row) })),
     };
@@ -2733,7 +2763,7 @@ const formFields = (facts: Facts): FieldFact[] => facts.controls.filter((control
 /** Form fields that are on screen in an opened state and not on its page: a step of a process, a dialog with a form. */
 function fieldsInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {
   return inStatesSection(run, criterion, "forms", () => ({
-    method: `${STATES_COMPARED_NL} Alleen zichtbare velden tellen hier, ook aan de kant van de pagina: een veld dat op de pagina verborgen in de code stond en in de toestand te zien is, staat hieronder met \`hiddenOnPage\`.`,
+    method: `${STATES_SEE_NL} Alleen zichtbare velden tellen hier, ook aan de kant van de pagina: een veld dat op de pagina verborgen in de code stond en in de toestand te zien is, staat hieronder met \`hiddenOnPage\`.`,
     fields: newInStates(run, { pick: (facts) => formFields(facts).filter((control) => control.visible), all: formFields }).map((row) => ({ tag: row.item.tag, type: row.item.type, role: row.item.ax?.role, accessibleName: axName(row.item) || null, label: row.item.labelText || null, placeholder: row.item.placeholder, required: row.item.required, autocomplete: row.item.autocomplete, region: row.item.region, ...seenWhere(row), where: where(row.item) })),
   }));
 }
