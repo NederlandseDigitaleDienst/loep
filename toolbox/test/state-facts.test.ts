@@ -116,13 +116,13 @@ test("per state: what can take focus there and was not reached with Tab, and the
     // Focus starts on Verstuur; Tab reaches the nameless button, the walk back (in a second opening, paths shifted) reaches Sluiten by its text. Annuleren is missed.
     "component-dialoog": {
       facts: facts({ links: [shifted[0]], controls: [shifted[1], ...dialog] }),
-      tabwalk: { outcome: "completed", stopCount: 1, stops: [stop("#dialoog > button:nth-of-type(4)", "")], initialFocus: stop("#dialoog > button:nth-of-type(2)", "Verstuur") },
+      tabwalk: { outcome: "completed", completedBy: "left-document", stopCount: 1, stops: [stop("#dialoog > button:nth-of-type(4)", "")], initialFocus: stop("#dialoog > button:nth-of-type(2)", "Verstuur") },
       focusCovered: back("completed", [{ where: "#dialoog-2 > button:nth-of-type(1)", tag: "button", text: "Sluiten" }]),
     },
     "component-grens": { facts: facts({ controls: dialog }), tabwalk: { outcome: "limit-reached", stopCount: 60, stops: [] }, focusCovered: back("completed", []) },
-    "component-vooruit": { facts: facts({ controls: dialog }), tabwalk: { outcome: "completed", stopCount: 0, stops: [] } },
+    "component-vooruit": { facts: facts({ controls: dialog }), tabwalk: { outcome: "completed", completedBy: "left-document", stopCount: 0, stops: [] } },
     // Both walks went round, but the smaller window had closed the state before the walk forward.
-    "component-dicht": { facts: facts({ controls: dialog }), openBeforeTabWalk: false, tabwalk: { outcome: "completed", stopCount: 0, stops: [] }, focusCovered: back("completed", []) },
+    "component-dicht": { facts: facts({ controls: dialog }), heldAfterZoom200: false, tabwalk: { outcome: "completed", completedBy: "left-document", stopCount: 0, stops: [] }, focusCovered: back("completed", []) },
     "component-oud": {},
   });
   const found = (keyboard(run, "2.1.1") as { states: { rows: { state: string; focusableOnlyInState?: number; notReachedByTab?: number | null; notReachedNotExaminedNl?: string }[]; notReachedByTab: { rows: { name: string; states: string[] }[]; notExamined: { state: string; reasonNl: string; elements: number }[] } } }).states;
@@ -138,8 +138,8 @@ test("per state: what can take focus there and was not reached with Tab, and the
       ["component-dicht", 3],
     ],
   );
-  assert.match(found.notReachedByTab.notExamined[0]!.reasonNl, /grens van 60 stops/);
-  assert.match(found.notReachedByTab.notExamined[1]!.reasonNl, /alleen vooruit gelopen/);
+  assert.match(found.notReachedByTab.notExamined[0]!.reasonNl, /eindigde met limit-reached/);
+  assert.match(found.notReachedByTab.notExamined[1]!.reasonNl, /verliet het document vanaf het midden/);
   assert.match(found.notReachedByTab.notExamined[2]!.reasonNl, /niet meer open/);
   assert.equal(found.rows.find((row) => row.state === "component-grens")!.notReachedByTab, null, "a walk that stopped at its limit says nothing about what it did not reach");
   assert.equal(found.rows.find((row) => row.state === "component-oud")!.focusableOnlyInState, undefined, "a state without facts is not counted");
@@ -168,9 +168,9 @@ test("headings, structure, landmarks, tables, language parts, frames and listene
       facts: facts({ landmarks: [], headings: [heading("#h1", 1, "Welkom")], iframes: [element("iframe", "#speler", { title: "Video", src: "https://www.youtube.com/embed/abc" })] }),
     },
   });
-  const heads = (headings(run, "1.3.1") as { inStates: { headings: { heading: string; previousHeadingInState: string | null; skippedLevel?: string; states: string[] }[]; candidates: { boldLeads: { text: string; kind: string; states: string[] }[] } } }).inStates;
+  const heads = (headings(run, "1.3.1") as { inStates: { headings: { heading: string; previousHeadingInState: string | null; skippedLevel?: string; states: string[] }[]; candidates: { boldLeads: { boldText: string; kind: string; states: string[] }[] } } }).inStates;
   assert.deepEqual(heads.headings.map((row) => [row.heading, row.previousHeadingInState, row.skippedLevel, row.states]), [["h3 Vraag drie", "h1 Welkom", "h1 -> h3", ["component-faq"]]]);
-  assert.deepEqual(heads.candidates.boldLeads.map((row) => [row.text, row.kind, row.states]), [["Grofvuil", "whole-paragraph", ["component-faq"]]]);
+  assert.deepEqual(heads.candidates.boldLeads.map((row) => [row.boldText, row.kind, row.states]), [["Grofvuil", "hele alinea is vet", ["component-faq"]]], "the rows read as on the pages");
   assert.deepEqual((landmarks(run, "1.3.1") as { inStates: { variants: { landmarks: string[]; states: string[] }[] } }).inStates.variants, [{ landmarks: [], states: ["component-video"], capturedOn: ["P1"], seenAt: ["1280x800"] }]);
   assert.deepEqual((tables(run, "1.3.1") as { inStates: { tables: { caption: string; headerCells: number }[] } }).inStates.tables.map((row) => [row.caption, row.headerCells]), [["Tarieven", 0]]);
   assert.deepEqual((language(run, "3.1.2") as { elementsWithOwnLanguageInStates: { elementsWithOwnLanguage: { lang: string; text: string }[] } }).elementsWithOwnLanguageInStates.elementsWithOwnLanguage.map((row) => [row.lang, row.text]), [["en", "Bulky waste"]]);
@@ -190,4 +190,93 @@ test("without a site model, or in an older run without facts in the states, each
     assert.deepEqual((section as { examined: boolean }).examined, false);
     assert.match((section as { note: string }).note, /oudere run/);
   }
+});
+
+test("behind an open dialog the page loses role and name in the tree, and is still the page's own", () => {
+  const home = page("P1", "https://site.nl/", {
+    controls: [button("#zoek", "Zoeken"), field("#q", "Zoekterm", { region: "header" })],
+    landmarks: [element("header", "#kop", { ax: ax("banner", "") }), element("main", "#hoofd", { ax: ax("main", "") })],
+  });
+  // The browser marks the page behind the dialog as hidden: role none, no name.
+  const hidden = { ignored: true, role: "none", name: null, description: null, properties: {} };
+  const run = runWith([home], [state("component-dialoog")], {
+    "component-dialoog": {
+      facts: facts({
+        controls: [button("#top > div:nth-of-type(2) #zoek", "Zoeken", { ax: hidden }), field("#top > div:nth-of-type(2) #q", "Zoekterm", { region: "header", ax: hidden }), button("#dialoog > button", "Sluiten")],
+        landmarks: [element("header", "#kop", { ax: hidden }), element("main", "#hoofd", { ax: hidden }), element("div", "#dialoog", { ax: ax("dialog", "Inloggen") })],
+      }),
+    },
+  });
+  const found = (controls(run, "4.1.2") as { inStates: { controlsOnlyInStates: number; rows: { flags: string[] }[]; others: string[] } }).inStates;
+  assert.equal(found.controlsOnlyInStates, 1, "the page's own controls, hidden from the tree behind the dialog, are no rows");
+  assert.deepEqual(found.others, ['button "Sluiten" [component-dialoog]']);
+  assert.deepEqual((forms(run, "1.3.5") as { inStates: { fields: unknown[] } }).inStates.fields, []);
+  const variants = (landmarks(run, "1.3.1") as { inStates: { variants: { landmarks: string[] }[] } }).inStates.variants;
+  assert.deepEqual(variants.map((row) => row.landmarks), [['dialog "Inloggen"']], "hidden landmarks are left out of the set");
+});
+
+test("equal elements are counted: a dialog with a second close button adds one, a banner that shifts nameless buttons adds none", () => {
+  const cross = (path: string) => button(path, "", { ax: ax("button", "", { focusable: true }) });
+  const home = page("P1", "https://site.nl/", { controls: [button("#a > button", "Sluiten"), cross("#kop > div:nth-of-type(1) > button")] });
+  const run = runWith([home], [state("component-dialoog"), state("blocker-banner")], {
+    "component-dialoog": { facts: facts({ controls: [button("#a > button", "Sluiten"), button("#dialoog > button", "Sluiten"), cross("#kop > div:nth-of-type(1) > button")] }) },
+    // The banner is inserted before the header: the nameless button keeps its parent, only its sibling count moves.
+    "blocker-banner": { facts: facts({ controls: [button("#a > button", "Sluiten"), cross("#kop > div:nth-of-type(2) > button")] }) },
+  });
+  const found = (controls(run, "4.1.2") as { inStates: { others: string[]; rows: unknown[] } }).inStates;
+  assert.deepEqual(found.others, ['button "Sluiten" [component-dialoog]']);
+  assert.deepEqual(found.rows, [], "the shifted nameless button is the page's own");
+});
+
+test("a state in a narrow window is also compared with the narrow window of its page, and a carousel slide hidden on the page says so", () => {
+  const menu = button("#menuknop", "Menu");
+  const slide = link("#dia-2 > a", "Tweede bericht", "https://site.nl/2");
+  const home = page("P1", "https://site.nl/", { links: [{ ...slide, visible: false }] });
+  (home as unknown as { narrow: unknown }).narrow = { links: [], controls: [menu] };
+  const run = runWith([home], [state("component-menu-smal", "https://site.nl/", { viewport: { width: 360, height: 800 } })], {
+    "component-menu-smal": { facts: facts({ controls: [menu], links: [slide] }) },
+  });
+  assert.equal((controls(run, "4.1.2") as { inStates: { controlsOnlyInStates: number } }).inStates.controlsOnlyInStates, 0, "the menu button is on the page at 360 wide already");
+  const flagged = (links(run, "2.4.4") as { inStates: { unflagged: string[]; linksOnlyInStates: number } }).inStates;
+  assert.equal(flagged.linksOnlyInStates, 1);
+  const row = (keyboard(run, "2.1.1") as { states: { notReachedByTab: { notExamined: { state: string }[] } } }).states.notReachedByTab;
+  assert.equal(row.notExamined.length, 1, "without walks the state is not examined");
+  const field_ = (forms(runWith([page("P1", "https://site.nl/", { controls: [field("#f", "Naam", { visible: false })] })], [state("component-stap")], { "component-stap": { facts: facts({ controls: [field("#f", "Naam")] }) } }), "1.3.5") as { inStates: { fields: { hiddenOnPage?: boolean }[] } }).inStates.fields;
+  assert.deepEqual(field_.map((entry) => entry.hiddenOnPage), [true], "a field the page had hidden, on screen in the state");
+});
+
+test("a nameless element is not taken as unreached when the walk back started elsewhere", () => {
+  const home = page("P1", "https://site.nl/", {});
+  const stop = (path: string, text: string) => element("button", path, { text, index: 0, inViewport: true, focusPixelShare: 0.1, coveredBy: null, outline: "auto" });
+  const icon = button("#dialoog > button:nth-of-type(1)", "", { ax: ax("button", "Sluiten", { focusable: true }) });
+  const run = runWith([home], [state("component-dialoog")], {
+    "component-dialoog": {
+      facts: facts({ controls: [icon, button("#dialoog > button:nth-of-type(2)", "Verstuur")] }),
+      tabwalk: { outcome: "completed", completedBy: "left-document", stopCount: 0, stops: [], initialFocus: stop("#dialoog > button:nth-of-type(2)", "Verstuur") },
+      focusCovered: { walks: [{ key: "Shift+Tab", from: "#elders", outcome: "completed", stops: [] }] },
+    },
+  });
+  const found = (keyboard(run, "2.1.1") as { states: { rows: { state: string; notReachedByTab?: number | null }[]; notReachedByTab: { rows: unknown[]; notExamined: { reasonNl: string; elements: number }[] } } }).states;
+  assert.deepEqual(found.notReachedByTab.rows, []);
+  assert.deepEqual(found.notReachedByTab.notExamined.map((row) => row.elements), [1]);
+  assert.match(found.notReachedByTab.notExamined[0]!.reasonNl, /andere plek/);
+  assert.equal(found.rows[0]!.notReachedByTab, 0, "nothing counted as unreached");
+});
+
+test("a criterion whose procedure does not read a state section does not get it", () => {
+  const run = runWith([page("P1", "https://site.nl/", {})], [state("component-menu")], { "component-menu": { facts: facts({ controls: [button("#x", "X")] }) } });
+  assert.equal((controls(run, "1.4.13") as { inStates?: unknown }).inStates, undefined);
+  assert.notEqual((controls(run, "4.1.2") as { inStates?: unknown }).inStates, undefined);
+  assert.equal((keyboard(run, "2.4.7") as { states: { notReachedByTab?: unknown } }).states.notReachedByTab, undefined);
+});
+
+test("a field of a later step with the same label as a field of the first step is still its own field", () => {
+  const home = field("#straat", "Straat en huisnummer", { name: "straat", autocomplete: "address-line1" });
+  const billing = field("#factuurstraat", "Straat en huisnummer", { name: "factuurstraat" });
+  const form = page("P1", "https://site.nl/vergunning", { controls: [home, { ...billing, visible: false }] });
+  const run = runWith([form], [state("process-vergunning", "https://site.nl/vergunning")], {
+    "process-vergunning": { facts: facts({ controls: [{ ...home, visible: false }, billing] }) },
+  });
+  const rows = (controls(run, "1.3.5") as { inStates: { rows: { where: string; flags: string[]; hiddenOnPage?: boolean }[] } }).inStates.rows;
+  assert.deepEqual(rows.map((row) => [row.where, row.flags, row.hiddenOnPage]), [["#factuurstraat", ["persoonsgegeven zonder autocomplete"], true]]);
 });
