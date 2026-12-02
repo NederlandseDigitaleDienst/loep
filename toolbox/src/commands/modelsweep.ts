@@ -16,6 +16,7 @@ import { colourOnly } from "../instruments/colouronly.ts";
 import { picturesWithText, recountRecognised, type PictureCache, type PictureReport } from "../instruments/pictures.ts";
 import { visualOrder } from "../instruments/order.ts";
 import { controlKey, overflowAtSize, spacingEffect, spacingFromLoad, TEXT_SPACING_NOTE, ZOOM200_MIN_WIDTH, type ContentInventory, type Control } from "../instruments/overflow.ts";
+import { textScaling, textSizes, type TextSize } from "../instruments/textsize.ts";
 import { withinTime } from "../instruments/limit.ts";
 import { readJson, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { RESIZE_IN_FULLSCREEN_NL } from "../browser/fullscreen.ts";
@@ -741,14 +742,34 @@ export class ModelSweep {
       const measured = await overflowAtSize(page, viewport, file("reflowScreenshot", "reflow.png"), async () => void (held = await stillThere()));
       return atSize(measured, viewport, held);
     });
+    // The drawn size of the text as the state is, and at 200% zoom: what only the text larger is laid next to.
+    const sizesBefore = await textSizes(page).catch(() => []);
+    let sizesAtZoom: TextSize[] = [];
     // A window narrower than twice 320 pixels at 200% is narrower than the reflow width: that is the measurement above, for 1.4.10.
     if (size.width >= ZOOM200_MIN_WIDTH)
       await extra("zoom200", "zoom200.json", async () => {
         let held: boolean | null = null;
         const half = { width: Math.round(size.width / 2), height: Math.round(size.height / 2) };
-        const measured = await overflowAtSize(page, half, file("zoom200Screenshot", "zoom200.png"), async () => void (held = await stillThere()));
+        const measured = await overflowAtSize(page, half, file("zoom200Screenshot", "zoom200.png"), async () => {
+          sizesAtZoom = await textSizes(page);
+          held = await stillThere();
+        });
         return atSize(measured, half, held);
       });
+    // Only the text larger, in the window of the state (1.4.4): no new load, the font size is put back afterwards.
+    // A failure is written down too: the state was tried, and the gate does not send the sweep back for it.
+    const scaled = await textScaling(page, sizesBefore, sizesAtZoom, file("textScalingScreenshot", "textscaling.png")).then(
+      (scaling) => ({ ok: true as const, scaling }),
+      (error: Error) => ({ ok: false as const, reasonNl: `alleen de tekst vergroten lukte niet: ${error.message.split("\n")[0]}` }),
+    );
+    if (scaled.ok) {
+      // Whether the state still holds is asked apart: a check that throws does not undo a measurement that worked.
+      const stillReached = await stillThere().catch(() => null);
+      await writeJson(file("textScaling", "textscaling.json"), { viewport: size, ...scaled.scaling, stateStillReachedAfterwards: stillReached });
+    } else {
+      delete files.textScalingScreenshot;
+      await writeJson(file("textScaling", "textscaling.json"), { viewport: size, failedNl: scaled.reasonNl });
+    }
     // The Tab walk comes last: it moves focus, which can close what was opened. It starts where focus is, so inside an opened dialog it stays there.
     // Whether the state held before and after the walk: what resized the window before it can have closed it, and so can the walk itself.
     const heldBefore = await stillThere();

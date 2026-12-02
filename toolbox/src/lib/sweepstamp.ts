@@ -45,6 +45,7 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * 21: per page and per state the repeated items and icons that differ only in colour, with the ratio between the colours (1.4.1).
  * 21: the form probe records the step before sending (`confirmationStep`, WCAG 3.3.4) and takes on a form without fields
  * that points at a transaction.
+ * 21: per page and per state only the text larger (the default font size doubled), against the default size and next to 200% zoom (1.4.4).
  */
 export const SWEEP_STAMP_VERSION = 21;
 

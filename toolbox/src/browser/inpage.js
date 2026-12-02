@@ -3128,7 +3128,7 @@
         const rect = element.getBoundingClientRect();
         const scale = element.offsetWidth > 0 ? rect.width / element.offsetWidth : 1;
         const drawn = Number.parseFloat(getComputedStyle(element).fontSize) * scale;
-        return { tag: element.localName, text: text(element, 80), path: path(element), drawn: Math.round(drawn * 10) / 10 };
+        return { tag: element.localName, text: text(element, 80), path: path(element), region: region(element), drawn: Math.round(drawn * 10) / 10 };
       });
   }
 

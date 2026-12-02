@@ -65,8 +65,8 @@ export const SWEEP_COEFFICIENTS = {
   /** A page when nothing was counted: about what the test site has. */
   typicalPage: { links: 30, controls: 15, forms: 2 },
   collect: {
-    /** Loads per page: light, dark, three sizes, 320 wide, narrow, between the widths, skip link, motion, text spacing. */
-    loads: 11,
+    /** Loads per page: light, dark, three sizes, 320 wide, narrow, between the widths, skip link, motion, only the text larger, text spacing. */
+    loads: 12,
     perPage: 2,
     /**
      * A link is walked to with Tab three times (light, dark, narrow), with a picture of its focus each time.
@@ -81,8 +81,11 @@ export const SWEEP_COEFFICIENTS = {
      */
     pasteLoadsIfForms: 1,
     pastePerPage: 1,
-    /** A state of the site model is opened by its recipe and measured with less than a page: this share of the mean page. 14 seconds a state on the test site, about 55 elsewhere. */
-    capturedStateShare: 0.45,
+    /**
+     * A state of the site model is opened by its recipe and measured with less than a page: this share of the mean page. 14 seconds a state on the test site, about 55 elsewhere,
+     * measured before each state also got only the text larger (two waits of a quarter second and a picture of the whole page), reckoned at 0.05 more.
+     */
+    capturedStateShare: 0.5,
   },
   contrast: {
     /** One page in one pass, besides its load: 0.36 seconds at 320 wide on 223 pages elsewhere. */

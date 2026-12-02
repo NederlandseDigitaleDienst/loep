@@ -636,7 +636,7 @@ De veegronde rekent `audit estimate` per pagina van de steekproef, uit wat de ru
 
 | Stap | Per pagina |
 |---|---|
-| `audit collect` | 11 × de laadtijd + 2 + 1,15 per link + 0,2 per ander bedieningselement; daarna per toestand uit het sitemodel 0,45 × een gemiddelde pagina |
+| `audit collect` | 12 × de laadtijd + 2 + 1,15 per link + 0,2 per ander bedieningselement; daarna per toestand uit het sitemodel 0,5 × een gemiddelde pagina |
 | `audit contrast` | per ronde de laadtijd + 0,4; in de twee rondes in het standaardvenster 0,15 per link of bedieningselement, een derde daarvan op een pagina waarvan de opbouw (template) al eerder in de steekproef stond |
 | `audit states`, formulieren en knoppen | 2 × de laadtijd + 1,5 + 1,6 per formulier, en per nieuwe knop de laadtijd + 9; smal de laadtijd + 0,5 |
 | `audit states`, toetsen | de laadtijd + 4,5; per toestand uit het sitemodel de laadtijd + 8 |
