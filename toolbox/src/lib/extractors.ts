@@ -1,5 +1,6 @@
 import type { MediaElement, MediaReport } from "../instruments/media.ts";
 import type { ContentInventory } from "../instruments/overflow.ts";
+import { TEXT_SCALING_NOTE, type TextGrowth, type TextScaling } from "../instruments/textsize.ts";
 import { contrastRatio, floorRatio, type Rgb } from "./contrast.ts";
 import { requestVerdict } from "./sendrefusals.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
@@ -139,6 +140,8 @@ export function pageCoverage(page: PageData, run: RunData): Record<string, boole
     portrait: page.portrait !== undefined,
     contentComparedAt320: page.content !== undefined && page.reflow?.content !== undefined,
     contentComparedAt200Percent: page.content !== undefined && page.zoom200?.content !== undefined,
+    // An embedded window measured in its place may not let its font size be set; it says why.
+    textOnlyLarger: page.textScaling !== undefined && (!("failedNl" in page.textScaling) || page.item.kind === "embedded"),
     contentComparedInPortrait: page.content !== undefined && page.portrait?.content !== undefined,
     controlsInNarrowWindow: page.narrow !== undefined,
     textSpacing: page.textspacing !== undefined,
@@ -183,6 +186,7 @@ export function stateCoverage(state: Captured, run: RunData): Record<string, boo
     textAndLanguage: Boolean(state.files.text && state.files.languages),
     imageTextRecognised: evidence ? evidence.pictures !== undefined && evidence.pictures.unavailableNl === undefined : Boolean(state.files.pictures),
     focusCoveredBackwardAndArrows: Boolean(state.files.focusCovered),
+    textOnlyLarger: Boolean(state.files.textScaling),
     // A component is opened on every page type it stands on.
     ...(state.kind === "component" ? { openedPerPageType: state.perPageType !== undefined } : {}),
     ...(keys ? { singleKeys: keys.examined } : {}),
@@ -1134,8 +1138,100 @@ function overflow(name: "reflow" | "zoom200" | "portrait", method: string): Extr
       note: "Bedieningselementen die bij deze afmeting niet zichtbaar zijn, kunnen in een uitklapmenu zitten. Dat is toegestaan als ze daar bereikbaar blijven; controleer dat op de schermafbeelding.",
       content: contentCompared(run, name),
       ...(name === "portrait" ? { rotation: rotation(run), componentsPerPageType: componentsPerPageType(run) } : {}),
+      ...(name === "zoom200" ? { textScaling: textOnlyLarger(run) } : {}),
       screenshots: representativePages(run).map((page) => ({ page: page.label, file: `${page.dir}/probes/${name}.png` })),
     };
+  };
+}
+
+/** Rows of one list of the dossier at most: a site that switches to its narrow layout with larger text can lose its whole menu on every page. */
+const TEXT_SCALING_ROWS = 30;
+
+const capped = <T>(rows: T[]): { rows: T[]; more: number } => ({ rows: rows.slice(0, TEXT_SCALING_ROWS), more: Math.max(0, rows.length - TEXT_SCALING_ROWS) });
+
+/**
+ * Text at 200% the other way a browser offers (WCAG 1.4.4): the default font size doubled in the
+ * default window, against the same page at the default size, and the size of each piece of text
+ * laid next to its size at 200% zoom. Per page, and per reached state of the site model; a state
+ * lists only what the pages do not already show.
+ */
+function textOnlyLarger(run: RunData): Record<string, unknown> {
+  const scalingOf = (page: PageData): TextScaling | null => (page.textScaling && !("failedNl" in page.textScaling) ? page.textScaling : null);
+  const measured = run.pages.filter((page) => scalingOf(page) !== null);
+  const failed = run.pages.flatMap((page) => (page.textScaling && "failedNl" in page.textScaling ? [{ page: page.label, reasonNl: page.textScaling.failedNl }] : []));
+  const states = reachedStates(run);
+  const stateScaling = states.flatMap((state) => {
+    const evidence = run.stateEvidence?.[state.id]?.textScaling;
+    return evidence ? [{ state, evidence }] : [];
+  });
+  if (measured.length === 0 && stateScaling.length === 0) {
+    return { examined: false, note: "Alleen de tekst vergroten (de standaardlettergrootte verdubbeld) is in deze run niet door de veegronde gemeten. Meet het zelf met `loep zoom`.", ...(failed.length > 0 ? { notMeasured: failed } : {}) };
+  }
+  const of = { ...run, pages: measured };
+  const byLabel = new Map(measured.map((page) => [page.label, page]));
+  const clippedAtZoom = (label: string, key: string): boolean => byLabel.get(label)!.zoom200.clipped.some((element) => where(element) === key);
+  const clippedRows = group(of, (page) => scalingOf(page)!.textOnly.newlyClipped, (element) => where(element)).map((entry) => {
+    const atZoom = entry.pages.filter((label) => clippedAtZoom(label, where(entry.example)));
+    return {
+      tag: entry.example.tag,
+      text: entry.example.text.slice(0, 80),
+      ...(entry.example.textOverflow !== undefined ? { textOverflow: entry.example.textOverflow } : {}),
+      ...textCutOf(entry.example as unknown as Record<string, unknown>),
+      region: entry.example.region ?? null,
+      // Lost with both ways of enlarging: what R2 asks. Only with the larger font size: zoom may still be the way that works.
+      alsoClippedAt200PercentZoom: atZoom.length === entry.pages.length ? true : atZoom.length === 0 ? false : pagesText(atZoom, measured.length),
+      pages: pagesText(entry.pages, measured.length),
+      where: where(entry.example),
+    };
+  });
+  const goneRows = group(of, (page) => scalingOf(page)!.textOnly.textGone, (element) => where(element)).map((entry) => ({ tag: entry.example.tag, text: entry.example.text.slice(0, 80), pages: pagesText(entry.pages, measured.length), where: where(entry.example) }));
+  const controlRows = group(of, (page) => scalingOf(page)!.textOnly.controlsGone, (control) => control).map((entry) => ({ control: entry.example, pages: pagesText(entry.pages, measured.length) }));
+  const growthRows = (select: (scaling: TextScaling) => TextGrowth[]) =>
+    group(of, (page) => select(scalingOf(page)!), (entry) => where(entry)).map((entry) => ({ tag: entry.example.tag, text: entry.example.text.slice(0, 60), drawn: entry.example.drawn, byZoom: entry.example.byZoom, byTextOnly: entry.example.byTextOnly, pages: pagesText(entry.pages, measured.length), where: where(entry.example) }));
+  const clipped = capped(clippedRows);
+  const gone = capped(goneRows);
+  const controls = capped(controlRows);
+  const neither = capped(growthRows((scaling) => scaling.byNeither));
+  const onlyText = capped(growthRows((scaling) => scaling.onlyByTextOnly));
+  // What a page already shows is not said again for a state.
+  const onPages = new Set([...clippedRows, ...goneRows].map((row) => row.where));
+  const stateRows = stateScaling.map(({ state, evidence }) => {
+    const newlyClipped = evidence.textOnly.newlyClipped.filter((element) => !onPages.has(where(element)));
+    const textGone = evidence.textOnly.textGone.filter((element) => !onPages.has(where(element)));
+    return {
+      state: state.id,
+      viewport: evidence.viewport ? `${evidence.viewport.width}x${evidence.viewport.height}` : null,
+      newlyClippedText: newlyClipped.slice(0, TEXT_SCALING_ROWS).map((element) => ({ tag: element.tag, text: element.text.slice(0, 80), ...(element.textOverflow !== undefined ? { textOverflow: element.textOverflow } : {}), ...textCutOf(element as unknown as Record<string, unknown>), region: element.region ?? null, where: where(element) })),
+      textGone: textGone.slice(0, TEXT_SCALING_ROWS).map((element) => ({ tag: element.tag, text: element.text.slice(0, 80), where: where(element) })),
+      controlsGone: evidence.textOnly.controlsGone.slice(0, TEXT_SCALING_ROWS),
+      byNeither: evidence.byNeither.length,
+      horizontalScroll: evidence.textOnly.horizontalScroll,
+      stillInThisStateAfterwards: evidence.stateStillReachedAfterwards ?? null,
+      screenshot: state.files.textScalingScreenshot ?? null,
+    };
+  });
+  const saysSomething = (row: (typeof stateRows)[number]): boolean => row.newlyClippedText.length > 0 || row.textGone.length > 0 || row.controlsGone.length > 0 || row.byNeither > 0 || row.horizontalScroll;
+  return {
+    examined: true,
+    method: `${TEXT_SCALING_NOTE}. Op elke pagina is de pagina met de grotere lettergrootte gelegd naast dezelfde pagina op de gewone lettergrootte, in hetzelfde venster: \`newlyClippedText\` is tekst die pas met de grotere letters wordt afgekapt, \`textGone\` tekst die op de gewone grootte te zien was en met de grotere letters niet meer, \`controlsGone\` bedieningselementen die dan niet meer te zien zijn. \`alsoClippedAt200PercentZoom\` zegt of dezelfde tekst ook op 200% zoom is afgekapt (\`zoom.clippedText\`): dan gaat ze met beide manieren verloren. \`byNeither\` is tekst die met geen van beide manieren twee keer zo groot wordt, \`onlyByTextOnly\` tekst die het alleen met de grotere lettergrootte haalt. Een menu dat met grotere letters achter een knop gaat, staat onder \`textGone\` en \`controlsGone\`; dat is toegestaan als het daar bereikbaar is. Tekst die over andere tekst heen valt, meet dit niet: bekijk daarvoor de schermafbeeldingen. In elke toestand uit het sitemodel is hetzelfde gemeten in het venster van die toestand (\`states\`); daar staat alleen wat de pagina's niet al tonen.`,
+    pagesExamined: measured.length,
+    ...(failed.length > 0 ? { notMeasured: failed } : {}),
+    pieces: { measured: measured.reduce((sum, page) => sum + scalingOf(page)!.blocks, 0), doubledByZoom: measured.reduce((sum, page) => sum + scalingOf(page)!.doubledByZoom, 0), doubledByTextOnly: measured.reduce((sum, page) => sum + scalingOf(page)!.doubledByTextOnly, 0) },
+    newlyClippedText: clipped.rows,
+    ...(clipped.more > 0 ? { newlyClippedTextNotListed: clipped.more } : {}),
+    textGone: gone.rows,
+    ...(gone.more > 0 ? { textGoneNotListed: gone.more } : {}),
+    controlsGone: controls.rows,
+    ...(controls.more > 0 ? { controlsGoneNotListed: controls.more } : {}),
+    byNeither: neither.rows,
+    ...(neither.more > 0 ? { byNeitherNotListed: neither.more } : {}),
+    onlyByTextOnly: onlyText.rows,
+    ...(onlyText.more > 0 ? { onlyByTextOnlyNotListed: onlyText.more } : {}),
+    pagesWithHorizontalScroll: measured.filter((page) => scalingOf(page)!.textOnly.horizontalScroll).map((page) => page.label),
+    screenshots: representativePages(of).map((page) => ({ page: page.label, file: `${page.dir}/probes/textscaling.png` })),
+    states: stateRows.filter(saysSomething),
+    statesWithoutLoss: stateRows.filter((row) => !saysSomething(row)).map((row) => row.state),
+    statesNotMeasured: states.filter((state) => !stateScaling.some((entry) => entry.state.id === state.id)).map((state) => state.id),
   };
 }
 

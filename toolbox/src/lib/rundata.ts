@@ -7,6 +7,7 @@ import type { LanguagesFound } from "../instruments/languages.ts";
 import type { OrderReport } from "../instruments/order.ts";
 import type { PictureReport } from "../instruments/pictures.ts";
 import type { BetweenWidths } from "../instruments/widths.ts";
+import type { TextScaling } from "../instruments/textsize.ts";
 import type { SpokenByItself } from "../instruments/methods/speech.ts";
 import type { Change } from "../instruments/change.ts";
 import type { AfterSubmit, TimeLimitProbe, WatchState } from "./timelimits.ts";
@@ -49,6 +50,8 @@ export interface StateEvidence {
   targets?: PageData["targets"];
   /** The wider text spacing, in force before the state was opened. Absent in older runs, where it was applied afterwards. */
   textSpacing?: Partial<PageData["textspacing"]> & { appliedBeforeOpening?: boolean; reachedWithSpacing?: boolean; reasonNl?: string | null; stateStillReachedAfterwards?: boolean | null };
+  /** Only the text larger (the default font size doubled) in the window of this state, against the state at the default size (1.4.4). Absent in older runs. */
+  textScaling?: TextScaling & { viewport?: { width: number; height: number }; stateStillReachedAfterwards?: boolean | null };
   /** Links and controls as they were in this state, for the comparison of visible text and name. */
   links?: Facts["links"];
   controls?: Facts["controls"];
@@ -256,6 +259,8 @@ export interface PageData {
   zoom200: OverflowProbe;
   portrait: OverflowProbe;
   textspacing: { shadowRootsStyled: number; clippedBefore: number; newlyClipped: Element[]; horizontalScrollAfter: boolean; textWithoutSpacing?: Element[]; textWithoutSpacingCount?: number; /** Controls that came and went with the wider spacing, and what a button that came showed. Absent in older runs. */ controls?: SpacingControls };
+  /** Only the text larger: the default font size doubled in the default window, against the page at the default size and next to 200% zoom (1.4.4). Absent in older runs. */
+  textScaling?: TextScaling | { failedNl: string };
   /** Headings, images and blocks of text in the default window. Absent in older runs. */
   content?: ContentInventory;
   targets: (Element & { width: number; height: number; inlineInText: boolean })[];
@@ -562,6 +567,7 @@ export async function loadRun(dir: string): Promise<RunData> {
       ...(existsSync(join(pageDir, "probes", "placement.json")) ? { placement: await probe<Placement>("placement") } : {}),
       ...(existsSync(join(pageDir, "probes", "named-narrow.json")) ? { narrow: await probe<NonNullable<PageData["narrow"]>>("named-narrow") } : {}),
       ...(existsSync(join(pageDir, "probes", "content.json")) ? { content: await probe<ContentInventory>("content") } : {}),
+      ...(existsSync(join(pageDir, "probes", "textscaling.json")) ? { textScaling: await probe<NonNullable<PageData["textScaling"]>>("textscaling") } : {}),
       ...(existsSync(join(pageDir, "probes", "media.json")) ? { media: await probe<MediaReport>("media") } : {}),
       ...(existsSync(join(pageDir, "probes", "overlays.json")) ? { overlays: await probe<Overlay[]>("overlays") } : {}),
       ...(existsSync(join(pageDir, "probes", "tabwalk-narrow.json")) ? { tabwalkNarrow: await probe("tabwalk-narrow") } : {}),
@@ -596,6 +602,7 @@ export async function loadRun(dir: string): Promise<RunData> {
         ...(await optional("contrastDark", "contrastDark")),
         ...(await optional("targets", "targets")),
         ...(await optional("textSpacing", "textSpacing")),
+        ...(await optional("textScaling", "textScaling")),
         ...(await optional("order", "order")),
         ...(await optional("pictures", "pictures")),
         ...(await optional("languages", "languages")),

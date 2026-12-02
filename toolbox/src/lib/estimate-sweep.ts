@@ -65,8 +65,8 @@ export const SWEEP_COEFFICIENTS = {
   /** A page when nothing was counted: about what the test site has. */
   typicalPage: { links: 30, controls: 15, forms: 2 },
   collect: {
-    /** Loads per page: light, dark, three sizes, 320 wide, narrow, between the widths, skip link, motion, text spacing. */
-    loads: 11,
+    /** Loads per page: light, dark, three sizes, 320 wide, narrow, between the widths, skip link, motion, only the text larger, text spacing. */
+    loads: 12,
     perPage: 2,
     /**
      * A link is walked to with Tab three times (light, dark, narrow), with a picture of its focus each time.

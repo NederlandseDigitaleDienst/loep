@@ -19,6 +19,7 @@ import { controlsOnlyWithSpacing, overflowProbe, textSpacing, visibleControlKeys
 import { CONTENT_VERSION, missedNl, missedResources, missedToRetry, pageContentPath, pageKey, pageStampPath, readStamp, remeasureReason, SWEEP_STAMP_VERSION, type ContentNow, type PageStamp } from "../lib/sweepstamp.ts";
 import { runScope, watchNotLoaded, type NotLoaded } from "../session/safety.ts";
 import { languagesOf } from "../instruments/languages.ts";
+import { textScaling, textSizes, type TextSize } from "../instruments/textsize.ts";
 import { visualOrder } from "../instruments/order.ts";
 import { picturesWithText, recountRecognised, type PictureReport } from "../instruments/pictures.ts";
 import { Crowd, inOrder, sweepAtOnce, withSpacing } from "../lib/atonce.ts";
@@ -237,10 +238,13 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
     }
   }
 
+  // The drawn size of the text at 200% zoom, for the comparison with only the text larger below.
+  let zoomSizes: TextSize[] = [];
   for (const probe of VIEWPORT_PROBES) {
     const context = await open({ viewport: probe.viewport, deviceScaleFactor: probe.deviceScaleFactor });
     try {
       await measureLoaded(entry.url, sampledIn(context, `collect:${probe.name}`), async ({ page }) => {
+        if (probe.name === "zoom200") zoomSizes = await textSizes(page);
         const { report, visibleControls, clickables, content } = await overflowProbe(page, join(dir, "probes", `${probe.name}.png`));
         await writeJson(join(dir, "probes", `${probe.name}.json`), { ...probe, ...report, visibleControls, clickables, content });
         summary[probe.name] = { horizontalScroll: report.horizontalScroll, offenders: (report.offenders as unknown[]).length, clipped: (report.clipped as unknown[]).length };
@@ -318,6 +322,22 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
           const media = await withinTime(MEDIA_LIMIT_MS, () => mediaReport(page, { tryControls: true }));
           await writeJson(join(dir, "probes", "media.json"), media.ok ? media.value : { note: "Niet gemeten: de meting van audio en video kwam niet terug.", elements: [], framesNotInspected: [{ address: page.url(), reason: media.reason }] });
         }
+      });
+    } finally {
+      await context.close().catch(() => undefined);
+    }
+  }
+
+  // Text at 200% the other way a browser offers (1.4.4): the default font size doubled in the default window,
+  // against the same page at the default size, and laid next to the sizes at 200% zoom.
+  {
+    const context = await open({});
+    try {
+      await measureLoaded(entry.url, sampledIn(context, "collect:textscaling"), async ({ page }) => {
+        // A page that does not let its font size be set (an embedded window measured in its place can refuse) keeps the rest of its measurements and says why.
+        const scaling = await textScaling(page, await textSizes(page), zoomSizes, join(dir, "probes", "textscaling.png")).catch((error: Error) => ({ failedNl: `alleen de tekst vergroten lukte niet: ${firstLineOf(error)}` }));
+        await writeJson(join(dir, "probes", "textscaling.json"), scaling);
+        summary.textScaling = "failedNl" in scaling ? { failed: true } : { newlyClipped: scaling.textOnly.newlyClipped.length, textGone: scaling.textOnly.textGone.length, byNeither: scaling.byNeither.length };
       });
     } finally {
       await context.close().catch(() => undefined);

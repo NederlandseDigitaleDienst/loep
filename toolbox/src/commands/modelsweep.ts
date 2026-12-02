@@ -13,6 +13,7 @@ import { focusCoveredInState, tabWalk } from "../instruments/keyboard.ts";
 import { languagesOf } from "../instruments/languages.ts";
 import { picturesWithText, recountRecognised, type PictureCache, type PictureReport } from "../instruments/pictures.ts";
 import { visualOrder } from "../instruments/order.ts";
+import { textScaling, textSizes, type TextSize } from "../instruments/textsize.ts";
 import { controlKey, overflowAtSize, spacingEffect, spacingFromLoad, TEXT_SPACING_NOTE, type ContentInventory, type Control } from "../instruments/overflow.ts";
 import { withinTime } from "../instruments/limit.ts";
 import { readJson, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
@@ -684,11 +685,18 @@ export class ModelSweep {
       const measured = await overflowAtSize(page, { width: 320, height: 256 }, file("reflowScreenshot", "reflow.png"));
       return { viewport: { width: 320, height: 256 }, ...measured.report, visibleControls: measured.visibleControls };
     });
+    // The drawn size of the text as the state is, and at 200% zoom: what only the text larger is laid next to.
+    const sizesBefore = await textSizes(page).catch(() => []);
+    let sizesAtZoom: TextSize[] = [];
     await extra("zoom200", "zoom200.json", async () => {
       const half = { width: Math.round(size.width / 2), height: Math.round(size.height / 2) };
-      const measured = await overflowAtSize(page, half, file("zoom200Screenshot", "zoom200.png"));
+      const measured = await overflowAtSize(page, half, file("zoom200Screenshot", "zoom200.png"), async () => {
+        sizesAtZoom = await textSizes(page);
+      });
       return { viewport: half, ...measured.report, visibleControls: measured.visibleControls };
     });
+    // Only the text larger, in the window of the state (1.4.4): no new load, the font size is put back afterwards.
+    await extra("textScaling", "textscaling.json", async () => ({ viewport: size, ...(await textScaling(page, sizesBefore, sizesAtZoom, file("textScalingScreenshot", "textscaling.png"))) }));
     // The Tab walk comes last: it moves focus, which can close what was opened. It starts where focus is, so inside an opened dialog it stays there.
     await writeJson(file("tabwalk", "tabwalk.json"), await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS }));
     // What can be a time limit in this state (2.2.1). Waiting timers are set off, which changes the page: after everything else.

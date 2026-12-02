@@ -14,7 +14,7 @@ const SETTLE_MS = 250;
 
 export const TEXT_SCALING_NOTE = `WCAG 1.4.4 vraagt één manier om tekst tot 200% te vergroten die de browser biedt (Understanding 1.4.4, F94): zoom van de hele pagina, of alleen de tekst. Zoom is gemeten als het venster gehalveerd; alleen de tekst als de standaardlettergrootte van Chromium van ${DEFAULT_FONT_PX} naar ${RAISED_FONT_PX} pixels, op de gewone breedte`;
 
-interface TextSize {
+export interface TextSize {
   tag: string;
   text: string;
   path: string[];
@@ -42,8 +42,22 @@ export interface TextScaling {
   onlyByTextOnly: TextGrowth[];
   /** Text that neither way brings to 200%. */
   byNeither: TextGrowth[];
-  /** What the larger default font size does to the page in the default window: what it cuts off and which controls it takes away. */
-  textOnly: { newlyClipped: { tag: string; text: string; path: string[] }[]; controlsGone: string[]; horizontalScroll: boolean };
+  /**
+   * What the larger default font size does to the page in the default window, against the same page
+   * at the default size: the text it cuts off, the text that is no longer shown, and which controls it takes away.
+   */
+  textOnly: { newlyClipped: ClippedText[]; textGone: { tag: string; text: string; path: string[] }[]; controlsGone: string[]; horizontalScroll: boolean };
+}
+
+/** Text in an element that cuts off its overflow, as `overflowReport` describes it. */
+export interface ClippedText {
+  tag: string;
+  text: string;
+  path: string[];
+  region?: string | null;
+  textOverflow?: string;
+  /** Whether lines of text themselves fall outside the element, and how many. Absent when the page did not say. */
+  textCut?: { lost: boolean; linesCut: number; linesHidden: number; pixels: number };
 }
 
 const key = (path: string[]): string => path.join(" >>> ");
@@ -80,7 +94,7 @@ export async function textScaling(page: Page, before: TextSize[], atZoom: TextSi
   const controlsBefore = (await call<Control[]>(page, "hoverTargets")).map(controlKey);
   const raised = await withRaisedFontSize(page, async () => {
     const sizes = await textSizes(page);
-    const report = await call<{ clipped: { tag: string; text: string; path: string[] }[]; horizontalScroll: boolean }>(page, "overflowReport");
+    const report = await call<{ clipped: ClippedText[]; horizontalScroll: boolean }>(page, "overflowReport");
     const controls = new Set((await call<Control[]>(page, "hoverTargets")).map(controlKey));
     await wholePageScreenshot(page, { path: screenshotPath });
     return { sizes, report, controls };
@@ -97,7 +111,11 @@ export async function textScaling(page: Page, before: TextSize[], atZoom: TextSi
     onlyByTextOnly: growth.filter((entry) => entry.byZoom !== null && !doubled(entry.byZoom) && doubled(entry.byTextOnly)),
     byNeither: growth.filter((entry) => entry.byZoom !== null && !doubled(entry.byZoom) && !doubled(entry.byTextOnly)),
     textOnly: {
-      newlyClipped: raised.report.clipped.filter((item) => !clippedBefore.has(key(item.path))).map((item) => ({ tag: item.tag, text: item.text, path: item.path })),
+      newlyClipped: raised.report.clipped
+        .filter((item) => !clippedBefore.has(key(item.path)))
+        .map((item) => ({ tag: item.tag, text: item.text, path: item.path, region: item.region ?? null, ...(item.textOverflow !== undefined ? { textOverflow: item.textOverflow } : {}), ...(item.textCut ? { textCut: item.textCut } : {}) })),
+      // A block of text that was shown at the default size and is not with the larger one: hidden, or taken out by the page.
+      textGone: growth.filter((entry) => entry.byTextOnly === null).map((entry) => ({ tag: entry.tag, text: entry.text, path: entry.path })),
       controlsGone: [...new Set(controlsBefore.filter((control) => !raised.controls.has(control)))],
       horizontalScroll: raised.report.horizontalScroll,
     },

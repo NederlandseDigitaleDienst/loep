@@ -869,6 +869,8 @@ const zoom: Handler = async (context) => {
       textOnly: {
         newlyClipped: scaling.textOnly.newlyClipped.length,
         ...(scaling.textOnly.newlyClipped.length > 0 ? { firstClipped: scaling.textOnly.newlyClipped.slice(0, MAX_LISTED).map(where) } : {}),
+        textGone: scaling.textOnly.textGone.length,
+        ...(scaling.textOnly.textGone.length > 0 ? { firstGone: scaling.textOnly.textGone.slice(0, MAX_LISTED).map(where) } : {}),
         controlsGone: scaling.textOnly.controlsGone.length,
         horizontalScroll: scaling.textOnly.horizontalScroll,
         image: context.images.relative(picture),
