@@ -4,6 +4,7 @@ import { consistency, contrast, controls, hover, images, keyboard, language, ori
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 import { buildDossier, statesWith } from "../src/lib/dossier.ts";
 import type { Procedure } from "../src/lib/procedures.ts";
+import { sweepCoverageGaps } from "../src/lib/sweep-coverage.ts";
 
 /** What the dossier shows of the measurements that close what a full audit left open, on run data built by hand. */
 
@@ -300,75 +301,138 @@ test("2.4.11: an other address of a page that leads to an anchor, with what the 
   assert.equal((keyboard(runOf([statement], { inventory: older }), "2.4.11") as Anchors).anchorRedirects!.examined, false);
 });
 
-test("1.4.10 and 1.4.4: every opened state is measured at 320 pixels and at 200%, and the dossier names only what the pages do not show", () => {
+test("1.4.10 and 1.4.4: every opened state is measured at 320 pixels and at 200%, and the dossier names only what its own page does not show", () => {
   const offender = (path: string, text: string) => ({ ...element("div", path, text), right: 400, overflowContainer: null });
   const clipped = (path: string, text: string) => ({ ...element("p", path, text), textOverflow: "clip" });
-  const atSize = (extra: Record<string, unknown>) => ({ ...probe(), viewport: { width: 320, height: 256 }, stateStillReachedAfterwards: true, ...extra });
-  // The page already has a table that sticks out and a cut-off title: a state that shows them too adds nothing.
-  const first = page("P1", { reflow: { ...probe(), offenders: [offender("#tabel", "Tarieven")], clipped: [clipped("#titel", "Titel")] }, targets: [element("a", "#zoek", "Zoeken")] });
+  const atSize = (extra: Record<string, unknown>) => ({ ...probe(), viewport: { width: 320, height: 256 }, stateStillReachedAfterwards: true, stateStillReachedAtSize: true, ...extra });
+  const wide = { viewport: { width: 1280, height: 800 } };
+  // The page already has a table that sticks out and a cut-off title. A state that adds a banner shifts their paths: they are still the same elements.
+  const first = page("P1", { reflow: { ...probe(), offenders: [offender("main > div:nth-of-type(2)", "Tarieven")], clipped: [clipped("#titel", "Titel")] }, targets: [element("a", "#zoek", "Zoeken")] });
+  // Another page of the sample with an element the state also has: it does not count, the state was opened on P1.
+  const other = page("P2", { reflow: { ...probe(), offenders: [offender("#menu", "Menu")] } });
   const run = withStates(
-    runOf([first]),
-    [state("component-menu", { files: { reflow: "r.json", reflowScreenshot: "site-states/component-menu/reflow.png", zoom200: "z.json", targets: "t.json" } }), state("process-aanvraag", { kind: "process", files: { reflow: "r.json", targets: "t.json" } }), state("component-chat", { files: {} })],
+    runOf([first, other]),
+    [
+      state("component-menu", { ...wide, url: "https://site.nl/P1/?ref=x", files: { reflow: "r.json", reflowScreenshot: "site-states/component-menu/reflow.png", zoom200: "z.json", targets: "t.json" } }),
+      state("component-zoek", { ...wide, files: { reflow: "r.json", targets: "t.json" } }),
+      state("process-aanvraag", { ...wide, kind: "process", files: { reflow: "r.json", targets: "t.json" } }),
+      state("component-chat", { ...wide, files: {}, measurementsFailed: [{ variant: "reflow", reasonNl: "de pagina staat op volledig scherm", again: false }] }),
+      state("component-smal", { files: { reflow: "r.json", zoom200: "z.json" } }),
+    ],
     {
       "component-menu": {
         targets: [element("a", "#zoek", "Zoeken"), element("button", "#sluit", "Sluiten")],
-        reflow: atSize({ horizontalScroll: true, scrollWidth: 420, offenders: [offender("#tabel", "Tarieven"), offender("#menu", "Menu")], clipped: [clipped("#titel", "Titel")], visibleControls: [] }),
-        zoom200: atSize({ viewport: { width: 180, height: 370 }, visibleControls: ["a:Zoeken", "button:Sluiten"] }),
+        reflow: atSize({ horizontalScroll: true, scrollWidth: 420, offenders: [offender("main > div:nth-of-type(3)", "Tarieven"), offender("#menu", "Menu")], clipped: [clipped("#titel", "Titel")], visibleControls: [] }),
+        zoom200: atSize({ viewport: { width: 640, height: 400 }, visibleControls: ["a:Zoeken", "button:Sluiten"] }),
       },
-      "process-aanvraag": { targets: [], reflow: atSize({}) },
+      // The same new element as in the menu: counted, not shown again.
+      "component-zoek": { targets: [], reflow: atSize({ offenders: [offender("#menu", "Menu")], stateStillReachedAtSize: false }) },
+      // Without the controls of the state in its own window nothing can be said about what it loses: no state without difference.
+      "process-aanvraag": { reflow: atSize({}) },
+      "component-smal": { targets: [], reflow: atSize({}), zoom200: atSize({ viewport: { width: 180, height: 370 } }) },
     },
   );
   type States = { examined: boolean; rows: Record<string, unknown>[]; statesWithoutDifference: string[]; statesNotMeasured?: { state: string; reasonNl: string }[] };
   const at320 = (reflow(run, "1.4.10") as { states: States }).states;
   assert.equal(at320.examined, true);
-  assert.deepEqual(at320.rows.map((row) => row.state), ["component-menu"]);
-  const menu = at320.rows[0]!;
-  assert.deepEqual([menu.horizontalScroll, menu.scrollWidth, menu.pageAlsoScrolls, menu.viewport, menu.screenshot], [true, 420, false, "320x256", "site-states/component-menu/reflow.png"]);
-  assert.deepEqual((menu.elementsWiderThanViewport as { examples: { where: string }[] }).examples.map((row) => row.where), ["#menu"], "the table that already sticks out on the page is left out");
-  assert.equal("clippedText" in menu, false, "the title that is cut off on the page too is left out");
+  assert.deepEqual(at320.rows.map((row) => row.state), ["component-menu", "component-zoek", "process-aanvraag"]);
+  const [menu, zoek, aanvraag] = at320.rows as Record<string, unknown>[];
+  assert.deepEqual([menu!.comparedWith, menu!.horizontalScroll, menu!.scrollWidth, menu!.pageAlsoScrolls, menu!.viewport, menu!.screenshot], ["P1", true, 420, false, "320x256", "site-states/component-menu/reflow.png"], "the address of the state is the page P1, with a query and a closing slash");
+  assert.deepEqual((menu!.elementsWiderThanViewport as { examples: { where: string }[] }).examples.map((row) => row.where), ["#menu"], "the table of the page at a shifted path is left out");
+  assert.equal("clippedText" in menu!, false, "the title that is cut off on the page too is left out");
   // "Zoeken" is missing at 320 on the page as well, so only the control of the state itself is named.
-  assert.deepEqual((menu.controlsNotVisibleAtThisSize as { examples: { control: string }[] }).examples.map((row) => row.control), ["button:Sluiten"]);
-  assert.deepEqual(at320.statesWithoutDifference, ["process-aanvraag"]);
-  assert.deepEqual(at320.statesNotMeasured?.map((row) => row.state), ["component-chat"]);
+  assert.deepEqual((menu!.controlsNotVisibleAtThisSize as { examples: { control: string }[] }).examples.map((row) => row.control), ["button:Sluiten"]);
+  assert.deepEqual(zoek!.elementsWiderThanViewport, { count: 1, examples: [], alsoInAnEarlierState: 1 });
+  assert.equal(zoek!.openAtSize, false, "a state that was closed at 320 pixels is the page without it");
+  assert.equal(aanvraag!.controlsCompared, false);
+  assert.deepEqual(at320.statesWithoutDifference, ["component-smal"]);
+  assert.deepEqual(at320.statesNotMeasured, [{ state: "component-chat", reasonNl: "de pagina staat op volledig scherm" }]);
   const at200 = (zoom(run, "1.4.4") as { states: States }).states;
   assert.deepEqual(at200.statesWithoutDifference, ["component-menu"]);
-  assert.deepEqual(at200.statesNotMeasured?.map((row) => row.state), ["process-aanvraag", "component-chat"]);
-  // A state that closed when the window became smaller is no measurement of the state: it is named, with a note.
-  const closed = withStates(runOf([page("P1")]), [state("component-menu", { files: { reflow: "r.json" } })], { "component-menu": { reflow: atSize({ stateStillReachedAfterwards: false }) } });
-  assert.equal((reflow(closed, "1.4.10") as { states: States }).states.rows[0]!.stillOpenAfterwards, false);
-  // The gate sees a state without these measurements.
-  const without = stateCoverage(state("component-chat") as never, run);
+  assert.deepEqual(at200.statesNotMeasured?.map((row) => row.state), ["component-zoek", "process-aanvraag", "component-chat", "component-smal"]);
+  assert.match(at200.statesNotMeasured!.at(-1)!.reasonNl, /360 pixels breed; op 200% is dat smaller dan 320 pixels/, "a narrow state at 200% belongs to 1.4.10");
+  // Identical elements are counted: of two cut-off "Lees meer" in a state where the page had one, one is new.
+  const twice = withStates(runOf([page("P1", { reflow: { ...probe(), clipped: [clipped("#a", "Lees meer")] } })]), [state("component-lijst", { ...wide, files: { reflow: "r.json", targets: "t.json" } })], { "component-lijst": { targets: [], reflow: atSize({ clipped: [clipped("#a", "Lees meer"), clipped("#b", "Lees meer")] }) } });
+  assert.deepEqual(((reflow(twice, "1.4.10") as { states: States }).states.rows[0]!.clippedText as { count: number }).count, 1);
+  // A state that closed only when the window was put back is told apart from one that closed at the size.
+  const closed = withStates(runOf([page("P1")]), [state("component-menu", { ...wide, files: { reflow: "r.json", targets: "t.json" } })], { "component-menu": { targets: [], reflow: atSize({ stateStillReachedAfterwards: false }) } });
+  const row = (reflow(closed, "1.4.10") as { states: States }).states.rows[0]!;
+  assert.deepEqual([row.openAtSize, row.openAfterRestore], [true, false]);
+  // The gate sees a state without these measurements; a narrow state owes no measurement at 200%.
+  const without = stateCoverage(state("component-chat", wide) as never, run);
   assert.deepEqual([without.reflow320, without.zoom200], [false, false]);
-  const measured = stateCoverage(state("component-menu", { files: { reflow: "r.json", zoom200: "z.json" } }) as never, run);
+  const measured = stateCoverage(state("component-menu", { ...wide, files: { reflow: "r.json", zoom200: "z.json" } }) as never, run);
   assert.deepEqual([measured.reflow320, measured.zoom200], [true, true]);
+  assert.equal(stateCoverage(state("component-smal") as never, run).zoom200, true);
   assert.equal((reflow(runOf([page("P1")]), "1.4.10") as { states: States }).states.examined, false);
   assert.equal("states" in (orientation(run, "1.3.4") as object), false);
+});
+
+test("the gate: a measurement of a state that fails on full screen is a limitation at once, another failure goes back to the sweep once", () => {
+  const states = [
+    state("component-video", { viewport: { width: 1280, height: 800 }, files: { screenshot: "s", engines: "e", facts: "f", tabwalk: "t", zoom200: "z" }, measurementsFailed: [{ variant: "reflow", reasonNl: "de pagina staat op volledig scherm", again: false }] }),
+    state("component-menu", { viewport: { width: 1280, height: 800 }, files: { screenshot: "s", engines: "e", facts: "f", tabwalk: "t", zoom200: "z" }, measurementsFailed: [{ variant: "reflow", reasonNl: "Target closed", again: true }] }),
+  ];
+  const run = withStates(runOf([]), states);
+  const { coverage, limitations } = sweepCoverageGaps(run);
+  const about = (gaps: { state: string; missingNl: string; measured?: Record<string, unknown>; limitationNl?: string; fixedBy?: string }[], id: string) => gaps.filter((gap) => gap.state === id && (gap.measured?.missing as string[] | undefined)?.includes("reflow320"));
+  assert.equal(about(coverage, "component-video").length, 0);
+  assert.match(about(limitations, "component-video")[0]!.missingNl, /reflow320 niet worden gemeten: de pagina staat op volledig scherm/);
+  const retry = about(coverage, "component-menu")[0]!;
+  assert.equal(retry.fixedBy, "sweep");
+  assert.match(retry.limitationNl!, /Target closed/, "after the last new sweep it becomes a limitation, not a return to the explorer");
+  // The other measurements a state owes are still asked for in one gap, without reflow320.
+  const rest = coverage.find((gap) => gap.state === "component-menu" && gap.limitationNl === undefined)!;
+  assert.ok(!(rest.measured!.missing as string[]).includes("reflow320"));
 });
 
 test("applicability: an element that only stands in an opened state keeps the criterion from being inapplicable", () => {
   const procedure = { id: "3.3.8", evidence: [], inapplicableIfZero: ["passwordFields", "forms"] } as unknown as Procedure;
   const base = runOf([], { inventory: { baseUrl: "https://site.nl/", totals: { passwordFields: 0, forms: 0 }, pages: [{ url: "https://site.nl/P1", counts: { passwordFields: 0, forms: 0 } }] }, sample: { items: [], method: "", note: "" } });
-  type Applicability = { inventoryForApplicability: { allZero: boolean; counts: { key: string; total: number; inStates?: { state: string; count: number }[] }[] } };
+  type Applicability = { inventoryForApplicability: { allZero: boolean; counts: { key: string; total: number; inStates?: { state: string; count: number; files: string | null }[] }[] } };
   assert.equal((buildDossier(base, procedure) as Applicability).inventoryForApplicability.allZero, true);
   // The login form of a step of a process: on no page as it loads, but there in the state. Closed states do not count.
-  const run = { ...base, siteStates: { states: [state("process-inlog", { kind: "process" }), state("component-oud", { reached: false })] }, stateEvidence: { "process-inlog": { counts: { passwordFields: 1, forms: 1 } }, "component-oud": { counts: { forms: 3 } } } } as unknown as RunData;
+  const run = {
+    ...base,
+    siteStates: { states: [state("process-inlog", { kind: "process" }), state("component-oud", { reached: false }), state("component-kaart")] },
+    stateEvidence: {
+      "process-inlog": { counts: { passwordFields: 1, forms: 1, runningAnimations: 4 } },
+      "component-oud": { counts: { forms: 3 } },
+      "component-kaart": { counts: { iframe: 1 }, iframes: [{ ...element("iframe", "#kaart", ""), src: "https://kaart.example/embed", title: "Kaart" }] },
+    },
+  } as unknown as RunData;
   const applicability = (buildDossier(run, procedure) as Applicability).inventoryForApplicability;
   assert.equal(applicability.allZero, false);
-  assert.deepEqual(applicability.counts.map((entry) => [entry.key, entry.total, entry.inStates]), [["passwordFields", 0, [{ state: "process-inlog", count: 1 }]], ["forms", 0, [{ state: "process-inlog", count: 1 }]]]);
+  assert.deepEqual(
+    applicability.counts.map((entry) => [entry.key, entry.total, entry.inStates]),
+    [
+      ["passwordFields", 0, [{ state: "process-inlog", count: 1, files: "site-states/process-inlog" }]],
+      ["forms", 0, [{ state: "process-inlog", count: 1, files: "site-states/process-inlog" }]],
+    ],
+  );
   assert.deepEqual(statesWith(run, "video"), []);
+  assert.deepEqual(statesWith(run, "runningAnimations"), [], "animations at the moment of opening say nothing about the state");
+  assert.deepEqual(statesWith(run, "iframe"), [{ state: "component-kaart", count: 1, files: "site-states/component-kaart", iframes: [{ src: "https://kaart.example/embed", title: "Kaart" }] }]);
 });
 
 test("2.4.11 and 1.4.10: fixed layers over the content, wide, narrow and in states, and the narrow ones for reflow", () => {
   const covers = (text: number, controls: number) => ({ top: { text, ofText: 40, controls, ofControls: 10, example: text > 0 ? "Eerste alinea" : null }, scrolled: null });
-  const layer = (path: string, share: number, cover: ReturnType<typeof covers>) => ({ tag: "div", path: [path], text: "Wij gebruiken cookies", position: "fixed", share, covers: cover });
+  const layer = (path: string, share: number, cover: ReturnType<typeof covers>, extra: Record<string, unknown> = {}) => ({ tag: "div", path: [path], text: "Wij gebruiken cookies", position: "fixed", share, covers: cover, ...extra });
   const first = page("P1", { overlays: [layer("#kop", 0.1, covers(0, 0)), layer("#cookie", 0.3, covers(5, 2))], overlaysNarrow: [layer("#cookie", 0.6, covers(12, 3))] });
   const second = page("P2", { overlays: [layer("#cookie", 0.3, covers(5, 2))], overlaysNarrow: [] });
-  const run = withStates(runOf([first, second]), [state("component-chat")], { "component-chat": { overlays: [layer("#cookie", 0.3, covers(5, 2)), layer("#chat", 0.2, covers(3, 1))] } });
-  type Layers = { examined: boolean; rows: { window: string; where: string; pages: string; shareOfWindow: number; coversAtTop: { textLines: string } }[]; inStates?: { state: string; where: string }[]; layersOverNothing: number };
+  const chats = Array.from({ length: 14 }, (_, index) => state(`component-chat${index}`));
+  const run = withStates(runOf([first, second]), [state("component-chat"), state("component-dialoog"), ...chats], {
+    "component-chat": { overlays: [layer("#cookie", 0.3, covers(5, 2)), layer("#chat", 0.2, covers(3, 1))] },
+    // The dialog the state opened, and its backdrop without text, are the state itself.
+    "component-dialoog": { overlays: [layer("#venster", 0.5, covers(8, 2), { modal: true }), layer("#achtergrond", 1, covers(30, 8), { text: "" })] },
+    ...Object.fromEntries(chats.map((entry) => [entry.id, { overlays: [layer(`#${entry.id}`, 0.1, covers(1, 0))] }])),
+  });
+  type Layers = { examined: boolean; rows: { window: string; where: string; pages: string; shareOfWindow: number; coversAtTop: { textLines: string } }[]; inStates?: { state: string; where: string }[]; inStatesCount?: number; layersOverNothing: number };
   const keyboardLayers = (keyboard(run, "2.4.11") as { fixedLayers: Layers }).fixedLayers;
   assert.deepEqual(keyboardLayers.rows.map((row) => [row.window, row.where, row.pages, row.shareOfWindow]), [["1280x800", "#cookie", "P1,P2", 0.3], ["360x740", "#cookie", "P1", 0.6]]);
   assert.equal(keyboardLayers.rows[1]!.coversAtTop.textLines, "12 van 40");
-  assert.deepEqual(keyboardLayers.inStates?.map((row) => [row.state, row.where]), [["component-chat", "#chat"]], "the cookie layer of the pages is not repeated for the state");
+  assert.deepEqual(keyboardLayers.inStates?.slice(0, 2).map((row) => [row.state, row.where]), [["component-chat", "#chat"], ["component-chat0", "#component-chat0"]], "the cookie layer of the pages is not repeated, the dialog and its backdrop are left out");
+  assert.deepEqual([keyboardLayers.inStates?.length, keyboardLayers.inStatesCount], [12, 15]);
   assert.equal(keyboardLayers.layersOverNothing, 1);
   assert.equal("fixedLayers" in (keyboard(run, "2.1.1") as object), false, "only 2.4.11 gets the table");
   const narrow = (reflow(run, "1.4.10") as { fixedLayersNarrow: Layers }).fixedLayersNarrow;

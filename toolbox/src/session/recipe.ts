@@ -267,6 +267,8 @@ export interface Overlay {
    * Absent in a run from before this was measured.
    */
   covers?: { top: Covered; scrolled: Covered | null };
+  /** Whether it is, lies in or holds a dialog (`dialog`, `role=dialog` or `alertdialog`, `aria-modal`): what a state opened, not something over the page. Absent in older runs. */
+  modal?: boolean;
 }
 
 /** Whether an element that stays in place lies over text or controls of the page. A run that did not measure it says yes: that is what the share alone used to mean. */
@@ -356,6 +358,12 @@ export async function overlays(page: Page): Promise<Overlay[]> {
       return counts;
     };
     const top = measure();
+    const DIALOG = "dialog, [role=dialog], [role=alertdialog], [aria-modal=true]";
+    const modal = (element: Element): boolean => {
+      if (element.querySelector(DIALOG) || element.shadowRoot?.querySelector(DIALOG)) return true;
+      for (let current: Node | null = element; current; current = parentOf(current)) if (current instanceof Element && current.matches(DIALOG)) return true;
+      return false;
+    };
     // Further down: half a window, a whole window and the end of the page, each as far as the page goes.
     const left = window.scrollX;
     const was = window.scrollY;
@@ -371,7 +379,7 @@ export async function overlays(page: Page): Promise<Overlay[]> {
     window.scrollTo({ left, top: was, behavior: "instant" });
     return kept.map((entry, index) => {
       const described = loep.describe(entry.element);
-      return { tag: described.tag, path: described.path, text: described.text.slice(0, 80), position: entry.position, share: entry.share, covers: { top: top[index]!, scrolled: scrolled ? scrolled[index]! : null } };
+      return { tag: described.tag, path: described.path, text: described.text.slice(0, 80), position: entry.position, share: entry.share, covers: { top: top[index]!, scrolled: scrolled ? scrolled[index]! : null }, modal: modal(entry.element) };
     });
   });
 }

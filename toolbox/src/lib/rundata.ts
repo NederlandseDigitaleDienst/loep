@@ -80,10 +80,12 @@ export interface StateEvidence {
   focusCovered?: { walks: CoverWalk[]; stateStillReachedAfterwards?: boolean | null };
   /** What the facts counted in this state (forms, video, password fields...), for applicability. Absent in older runs. */
   counts?: Facts["counts"];
+  /** The embedded windows in this state, to name what an iframe in `counts` is. Absent in older runs. */
+  iframes?: Facts["iframes"];
   /** The state at 320 by 256 pixels, as the pages are (1.4.10). Absent in older runs. */
-  reflow?: OverflowProbe & { stateStillReachedAfterwards?: boolean | null };
+  reflow?: OverflowProbe & { stateStillReachedAfterwards?: boolean | null; /** Whether the state still held at the small size itself; absent in older runs. */ stateStillReachedAtSize?: boolean | null };
   /** The state in a window of half the width and height, as at 200% zoom (1.4.4). Absent in older runs. */
-  zoom200?: OverflowProbe & { stateStillReachedAfterwards?: boolean | null };
+  zoom200?: OverflowProbe & { stateStillReachedAfterwards?: boolean | null; /** Whether the state still held at the small size itself; absent in older runs. */ stateStillReachedAtSize?: boolean | null };
   /** Fixed and sticky elements in this state, with what of the page lies under them. */
   overlays?: Overlay[];
 }
@@ -626,6 +628,7 @@ export async function loadRun(dir: string): Promise<RunData> {
         ...(await optional("timeLimits", "timeLimits")),
         ...(await optional("timeLimitsAfterSubmit", "timeLimitsAfterSubmit")),
         ...(facts?.counts ? { counts: facts.counts } : {}),
+        ...(facts?.iframes ? { iframes: facts.iframes } : {}),
         ...(await optional("reflow", "reflow")),
         ...(await optional("zoom200", "zoom200")),
         ...(await optional("overlays", "overlays")),

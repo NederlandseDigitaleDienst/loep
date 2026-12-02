@@ -10,6 +10,7 @@ import { judgeTimer, TIMER_RULE_NL, timerNl, watchNl, type TimeLimitProbe } from
 import { canonicalJson } from "./canonical.ts";
 import { whyCandidateNl } from "./statusmessages.ts";
 import { atNewPlace, contentKey, domName, elementPath, indexOnLoad, mergeOnLoad, newInState, stateWalkValidity, type OnLoadIndex } from "./element-identity.ts";
+import { ZOOM200_MIN_WIDTH } from "../instruments/overflow.ts";
 import { coversContent, type Overlay } from "../session/recipe.ts";
 
 /**
@@ -186,7 +187,8 @@ export function stateCoverage(state: Captured, run: RunData): Record<string, boo
     imageTextRecognised: evidence ? evidence.pictures !== undefined && evidence.pictures.unavailableNl === undefined : Boolean(state.files.pictures),
     focusCoveredBackwardAndArrows: Boolean(state.files.focusCovered),
     reflow320: Boolean(state.files.reflow),
-    zoom200: Boolean(state.files.zoom200),
+    // A narrow state at 200% is narrower than 320 pixels: that is the measurement above.
+    zoom200: Boolean(state.files.zoom200) || (state.viewport != null && state.viewport.width < ZOOM200_MIN_WIDTH),
     // A component is opened on every page type it stands on.
     ...(state.kind === "component" ? { openedPerPageType: state.perPageType !== undefined } : {}),
     ...(keys ? { singleKeys: keys.examined } : {}),
@@ -1225,7 +1227,7 @@ function overflow(name: "reflow" | "zoom200" | "portrait", method: string): Extr
       note: "Bedieningselementen die bij deze afmeting niet zichtbaar zijn, kunnen in een uitklapmenu zitten. Dat is toegestaan als ze daar bereikbaar blijven; controleer dat op de schermafbeelding.",
       content: contentCompared(run, name),
       ...(name === "portrait" ? { rotation: rotation(run), componentsPerPageType: componentsPerPageType(run) } : {}),
-      ...(name === "portrait" ? {} : { states: overflowInStates(run, name, new Set(group(run, lost, (control) => control).map((entry) => entry.example))) }),
+      ...(name === "portrait" ? {} : { states: overflowInStates(run, name, lost) }),
       ...(name === "reflow" ? { fixedLayersNarrow: fixedLayers(run, ["narrow"], false) } : {}),
       screenshots: representativePages(run).map((page) => ({ page: page.label, file: `${page.dir}/probes/${name}.png` })),
     };
@@ -1235,54 +1237,88 @@ function overflow(name: "reflow" | "zoom200" | "portrait", method: string): Extr
 /** At most this many elements per state and kind: a state that loses more says enough with these and the count. */
 const STATE_ROWS = 12;
 
+/** An address without its query, fragment and closing slash: the page a state was opened on, however the recipe wrote it. */
+export function pageAddress(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return url.replace(/[?#].*$/, "").replace(/\/+$/, "");
+  }
+}
+
+/** The page of the sample a state was opened on; undefined for a state opened on a page outside the sample. */
+export const pageOfState = (run: RunData, state: { url: string | null }): PageData | undefined => run.pages.find((page) => pageAddress(page.item.url) === pageAddress(state.url));
+
+/** Why a state has no measurement at this size. */
+function notMeasuredNl(state: Captured, name: "reflow" | "zoom200"): string {
+  if (name === "zoom200" && state.viewport && state.viewport.width < ZOOM200_MIN_WIDTH) return `het venster van deze toestand is ${state.viewport.width} pixels breed; op 200% is dat smaller dan 320 pixels, en dat is de meting op 320 pixels van 1.4.10 (reflow.states)`;
+  return state.measurementsFailed?.find((entry) => entry.variant === name)?.reasonNl ?? state.variantsNotReached?.find((entry) => entry.variant === name)?.reasonNl ?? "in deze run niet gemeten";
+}
+
 /**
  * The measurement at 320 pixels or at 200% in every opened state of the site model. Only what the
- * pages do not already show: an element that sticks out or is cut off on a page of the sample,
- * or a control that is missing there at this size, is left out here. A state where nothing new is
- * found is only named.
+ * page the state was opened on does not already show (`newInState`, by tag and name or text, not
+ * by path: a banner that a state adds shifts the paths of what follows it), and a control that is
+ * missing there at this size too is left out. What an earlier state already showed is counted, not
+ * repeated. A state where nothing new is found is only named.
  */
-function overflowInStates(run: RunData, name: "reflow" | "zoom200", lostOnPages: Set<string>): Record<string, unknown> {
+function overflowInStates(run: RunData, name: "reflow" | "zoom200", lostOf: (page: PageData) => string[]): Record<string, unknown> {
   if (!run.siteModel || !run.siteStates) return { examined: false, note: "Deze run heeft geen sitemodel; er zijn geen geopende toestanden." };
-  const onPages = (select: (page: PageData) => { path: string[] }[]): Set<string> => new Set(run.pages.flatMap((page) => select(page).map(where)));
-  const offendersOnPages = onPages((page) => page[name].offenders);
-  const clippedOnPages = onPages((page) => page[name].clipped);
   const rows: Record<string, unknown>[] = [];
   const withoutDifference: string[] = [];
   const notMeasured: { state: string; reasonNl: string }[] = [];
-  const capped = <T>(items: T[], show: (item: T) => Record<string, unknown>): Record<string, unknown> => ({ count: items.length, examples: items.slice(0, STATE_ROWS).map(show) });
+  const shown = { offenders: new Set<string>(), clipped: new Set<string>(), controls: new Set<string>() };
+  // Examples an earlier state did not show yet, with the count of all of them.
+  const capped = <T>(items: T[], seen: Set<string>, key: (item: T) => string, show: (item: T) => Record<string, unknown>): Record<string, unknown> => {
+    const fresh = items.filter((item) => !seen.has(key(item)));
+    for (const item of fresh.slice(0, STATE_ROWS)) seen.add(key(item));
+    return { count: items.length, examples: fresh.slice(0, STATE_ROWS).map(show), ...(items.length > fresh.length ? { alsoInAnEarlierState: items.length - fresh.length } : {}) };
+  };
   for (const state of reachedStates(run)) {
     const evidence = run.stateEvidence?.[state.id];
-    const measured = evidence?.[name];
+    const measured = name === "zoom200" && state.viewport && state.viewport.width < ZOOM200_MIN_WIDTH ? undefined : evidence?.[name];
     if (!measured) {
-      notMeasured.push({ state: state.id, reasonNl: state.variantsNotReached?.find((entry) => entry.variant === name)?.reasonNl ?? "in deze run niet gemeten" });
+      notMeasured.push({ state: state.id, reasonNl: notMeasuredNl(state, name) });
       continue;
     }
-    const offenders = measured.offenders.filter((element) => !offendersOnPages.has(where(element)));
-    const clipped = measured.clipped.filter((element) => !clippedOnPages.has(where(element)));
+    const page = pageOfState(run, state);
+    const compared = page ? [page] : run.pages;
+    // Over the whole list: of two identical elements in the state where the page had one, one is new.
+    const offenders = newInState(measured.offenders, mergeOnLoad(compared.map((other) => indexOnLoad(other[name].offenders))));
+    const clipped = newInState(measured.clipped, mergeOnLoad(compared.map((other) => indexOnLoad(other[name].clipped))));
+    const lostOnPage = new Set(compared.flatMap(lostOf));
     const present = new Set(measured.visibleControls);
     // Compared with the controls of the state in its own window: what the opened part showed and is gone at this size.
-    const lost = evidence.targets ? [...new Set(evidence.targets.map((target) => `${target.tag}:${target.text}`))].filter((control) => !present.has(control) && !lostOnPages.has(control)).sort() : null;
-    const pageScrolls = run.pages.find((page) => page.item.url === state.url)?.[name].horizontalScroll === true;
-    const closed = measured.stateStillReachedAfterwards === false;
-    if (!(measured.horizontalScroll && !pageScrolls) && offenders.length === 0 && clipped.length === 0 && (lost?.length ?? 0) === 0 && !closed) {
+    const lost = evidence!.targets ? [...new Set(evidence!.targets.map((target) => `${target.tag}:${target.text}`))].filter((control) => !present.has(control) && !lostOnPage.has(control)).sort() : null;
+    const pageScrolls = page ? page[name].horizontalScroll : null;
+    const closedAtSize = measured.stateStillReachedAtSize === false;
+    const closedAfterwards = measured.stateStillReachedAfterwards === false;
+    if (!(measured.horizontalScroll && pageScrolls !== true) && offenders.length === 0 && clipped.length === 0 && lost !== null && lost.length === 0 && !closedAtSize && !closedAfterwards) {
       withoutDifference.push(state.id);
       continue;
     }
     rows.push({
       state: state.id,
+      comparedWith: page ? page.label : "alle pagina's: de toestand ging open op een pagina buiten de steekproef",
       viewport: measured.viewport ? `${measured.viewport.width}x${measured.viewport.height}` : null,
       horizontalScroll: measured.horizontalScroll,
       ...(measured.horizontalScroll ? { scrollWidth: measured.scrollWidth, pageAlsoScrolls: pageScrolls } : {}),
-      ...(offenders.length > 0 ? { elementsWiderThanViewport: capped(offenders, (element) => ({ tag: element.tag, text: element.text.slice(0, 60), right: element.right, ...scrollContainer(element.overflowContainer), where: where(element) })) } : {}),
-      ...(clipped.length > 0 ? { clippedText: capped(clipped, (element) => ({ tag: element.tag, text: element.text.slice(0, 80), textOverflow: element.textOverflow, region: element.region, where: where(element) })) } : {}),
-      ...(lost === null ? { controlsCompared: false } : lost.length > 0 ? { controlsNotVisibleAtThisSize: capped(lost, (control) => ({ control })) } : {}),
-      ...(closed ? { stillOpenAfterwards: false, noteNl: "Na deze meting stond de toestand niet meer open: het verkleinen van het venster kan haar hebben gesloten. Bekijk de schermafbeelding voordat je op deze rij bouwt." } : {}),
+      ...(offenders.length > 0 ? { elementsWiderThanViewport: capped(offenders, shown.offenders, contentKey, (element) => ({ tag: element.tag, text: element.text.slice(0, 60), right: element.right, ...scrollContainer(element.overflowContainer), where: where(element) })) } : {}),
+      ...(clipped.length > 0 ? { clippedText: capped(clipped, shown.clipped, contentKey, (element) => ({ tag: element.tag, text: element.text.slice(0, 80), textOverflow: element.textOverflow, region: element.region, where: where(element) })) } : {}),
+      ...(lost === null ? { controlsCompared: false, controlsNotComparedNl: "van deze toestand zijn de bedieningselementen in haar eigen venster niet vastgelegd, dus niet vast te stellen welke op deze afmeting wegvallen" } : lost.length > 0 ? { controlsNotVisibleAtThisSize: capped(lost, shown.controls, (control) => control, (control) => ({ control })) } : {}),
+      ...(closedAtSize
+        ? { openAtSize: false, noteNl: "Op deze afmeting stond de toestand niet meer open: deze rij is de pagina zonder de toestand. Meet de toestand zelf op deze afmeting." }
+        : closedAfterwards
+          ? { openAtSize: measured.stateStillReachedAtSize ?? null, openAfterRestore: false, noteNl: "Na het terugzetten van het venster stond de toestand niet meer open. Op deze afmeting zelf wel (of dat is niet vastgelegd, in een oudere run): bekijk de schermafbeelding voordat je op deze rij bouwt." }
+          : {}),
       screenshot: state.files[`${name}Screenshot`] ?? null,
     });
   }
   return {
     examined: rows.length + withoutDifference.length > 0,
-    method: `Elke toestand uit het sitemodel die openging, is ${name === "reflow" ? "op 320 bij 256 pixels" : "in een venster van de helft van de breedte en de hoogte, zoals op 200% zoom"} gemeten zoals de pagina's. Een rij noemt alleen wat de pagina's van de steekproef niet al tonen: wat daar ook uitsteekt of is afgekapt, en bedieningselementen die daar op deze afmeting ook ontbreken, staan hierboven en niet hier. \`controlsNotVisibleAtThisSize\` vergelijkt met de bedieningselementen van de toestand in haar eigen venster. \`statesWithoutDifference\` noemt de toestanden waar niets nieuws is gevonden.`,
+    method: `Elke toestand uit het sitemodel die openging, is ${name === "reflow" ? "op 320 bij 256 pixels" : "in een venster van de helft van de breedte en de hoogte, zoals op 200% zoom"} gemeten zoals de pagina's. Een rij noemt alleen wat de pagina waarop de toestand openging (\`comparedWith\`) niet al toont, herkend aan het soort element en de tekst en niet aan de plek in de code: wat daar ook uitsteekt of is afgekapt, en bedieningselementen die daar op deze afmeting ook ontbreken, staan bij de pagina's en niet hier. Wat een eerdere toestand al als voorbeeld gaf, telt mee in \`count\` maar staat er niet nog eens (\`alsoInAnEarlierState\`). \`controlsNotVisibleAtThisSize\` vergelijkt met de bedieningselementen van de toestand in haar eigen venster. \`statesWithoutDifference\` noemt de toestanden waar niets nieuws is gevonden.`,
     rows,
     statesWithoutDifference: withoutDifference,
     ...(notMeasured.length > 0 ? { statesNotMeasured: notMeasured } : {}),
@@ -1320,13 +1356,19 @@ export function fixedLayers(run: RunData, windows: (keyof typeof LAYER_WINDOWS)[
   });
   const overNothing = new Set(measured.flatMap((window) => run.pages.flatMap((page) => (LAYER_WINDOWS[window].select(page) ?? []).filter((overlay) => !coversContent(overlay)).map(where))));
   const inStates = withStates
-    ? reachedStates(run).flatMap((state) => (run.stateEvidence?.[state.id]?.overlays ?? []).filter((overlay) => coversContent(overlay) && !onPages.has(where(overlay))).map((overlay) => ({ state: state.id, window: state.viewport ? `${state.viewport.width}x${state.viewport.height}` : null, ...show(overlay) })))
+    ? reachedStates(run).flatMap((state) => {
+        const layers = run.stateEvidence?.[state.id]?.overlays ?? [];
+        // A dialog the state opened, and the backdrop without text behind it, are the state itself and not a layer over the page.
+        const isDialog = (overlay: Overlay): boolean => overlay.modal ?? (overlay.tag === "dialog" || /dialog/i.test(where(overlay)));
+        const hasDialog = layers.some(isDialog);
+        return layers.filter((overlay) => coversContent(overlay) && !onPages.has(where(overlay)) && !isDialog(overlay) && !(hasDialog && overlay.text.trim() === "")).map((overlay) => ({ state: state.id, window: state.viewport ? `${state.viewport.width}x${state.viewport.height}` : null, ...show(overlay) }));
+      })
     : [];
   return {
     examined: true,
-    method: `Op elke pagina zijn de elementen met \`position: fixed\` of \`sticky\` gemeten (${measured.map((window) => LAYER_WINDOWS[window].size).join(" en ")}${withStates ? ", en in elke toestand uit het sitemodel" : ""}): welk deel van het venster ze innemen en hoeveel regels tekst en bedieningselementen van de pagina eronder liggen, met de pagina bovenaan en verder naar beneden gescrold. Een rij staat er alleen als het element over tekst of bedieningselementen ligt; \`layersOverNothing\` telt de vaste elementen naast de content.`,
+    method: `Op elke pagina zijn de elementen met \`position: fixed\` of \`sticky\` gemeten (${measured.map((window) => LAYER_WINDOWS[window].size).join(" en ")}${withStates ? ", en in elke toestand uit het sitemodel" : ""}): welk deel van het venster ze innemen en hoeveel regels tekst en bedieningselementen van de pagina eronder liggen, met de pagina bovenaan en verder naar beneden gescrold. Een rij staat er alleen als het element over tekst of bedieningselementen ligt; \`layersOverNothing\` telt de vaste elementen naast de content.${withStates ? ` \`inStates\` noemt alleen wat de pagina's niet al hebben, zonder de dialoog die de toestand opende en de achtergrond daarachter, hoogstens ${STATE_ROWS} met het totaal in \`inStatesCount\`.` : ""}`,
     rows,
-    ...(withStates ? { inStates } : {}),
+    ...(withStates ? { inStates: inStates.slice(0, STATE_ROWS), ...(inStates.length > STATE_ROWS ? { inStatesCount: inStates.length } : {}) } : {}),
     layersOverNothing: overNothing.size,
   };
 }
