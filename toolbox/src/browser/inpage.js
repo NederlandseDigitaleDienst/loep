@@ -2428,6 +2428,10 @@
   let shownMarked = false;
   /** The classes of each element at the last `markShown`: a class that changed since is how a carousel marks its slide. */
   let classesBefore = new WeakMap();
+  /** How often `markShown` added to the baseline since it was set; the first time closes the window in which the page is left alone. */
+  let shownAdds = 0;
+  /** The parents of what became visible while the page was left alone (between `markShown` and its first `add`): a carousel turning by itself. */
+  let turnedByItself = new WeakSet();
   const MAX_NEWLY_SHOWN = 3000;
 
   /**
@@ -2438,6 +2442,13 @@
     if (!add) {
       shownBefore = new WeakSet();
       hiddenWithText = new WeakSet();
+      turnedByItself = new WeakSet();
+      shownAdds = 0;
+    } else if (shownAdds++ === 0) {
+      for (const element of newlyShown()) {
+        const parent = composedParent(element);
+        if (parent) turnedByItself.add(parent);
+      }
     }
     shownMarked = true;
     classesBefore = new WeakMap();
@@ -2513,7 +2524,8 @@
       // A swap is between parts of one kind: the same tag, and a class in common, or one of the two without class, or
       // classes that differ only in what changed since `markShown` (`li.active` against a bare `li`). A part that held the
       // trigger is a swap partner too (a carousel with a button in each slide), unless the trigger went away right after
-      // the press on a page where nothing turned by itself (`triggerGoneAtPress`): then the trigger made way for what it showed.
+      // the press (`triggerGoneAtPress`) and nothing under the same parent turned by itself while the page was left alone:
+      // then the trigger made way for what it showed, as a "read on" does.
       const changedClasses = (node) => {
         const was = classesBefore.get(node) ?? new Set();
         const now = new Set(node.classList);
@@ -2528,7 +2540,7 @@
         return [...mine, ...theirs].every((name) => mine.has(name) === theirs.has(name) || changed.has(name));
       };
       const swapped = siblings.some(
-        (sibling) => sibling !== element && sameKind(sibling) && !(options.triggerGoneAtPress && trigger && isComposedAncestor(sibling, trigger)) && shownBefore.has(sibling) && !isVisible(sibling),
+        (sibling) => sibling !== element && sameKind(sibling) && !(options.triggerGoneAtPress && !turnedByItself.has(parent) && trigger && isComposedAncestor(sibling, trigger)) && shownBefore.has(sibling) && !isVisible(sibling),
       );
       if (!swapped) roots.push(element);
     }
@@ -2539,9 +2551,13 @@
   /** A part of the page around which a trigger and what it opens belong together. */
   const SECTION = "section,article,aside,nav,header,footer,form,dialog,details,[role=region],[role=navigation],[role=banner],[role=contentinfo],[role=complementary],[role=dialog]";
 
-  /** Whether the element or a part around it stays put while the page scrolls: a banner or a notice, not what a button opened in its place. */
-  function pinned(element) {
+  /**
+   * Whether the element or a part around it stays put while the page scrolls: a banner or a notice, not what a button opened
+   * in its place. The walk up stops at the first part that also holds the trigger: a menu in a sticky header is the header's.
+   */
+  function pinned(element, trigger) {
     for (let node = element; node && node !== document.body; node = composedParent(node)) {
+      if (isComposedAncestor(node, trigger)) return false;
       const position = getComputedStyle(node).position;
       if (position === "fixed" || position === "sticky") return true;
     }
@@ -2555,17 +2571,19 @@
    */
   function focusInRevealed(chain, options = {}) {
     const active = deepActiveElement();
-    const trigger = chain ? resolve(chain) : null;
+    // The trigger as `activate` holds it: looked up again by its chain only when that is gone.
+    const trigger = registry[0] ?? (chain ? resolve(chain) : null);
     if (active === null || !trigger) return false;
     const root = revealedRegions(chain, options).find((region) => isComposedAncestor(region, active));
-    if (!root || pinned(root)) return false;
+    if (!root) return false;
     const owner = trigger.getRootNode();
     const named = ["aria-controls", "aria-owns"].flatMap((attribute) => (trigger.getAttribute(attribute) ?? "").split(/\s+/).filter(Boolean));
     const targets = named.map((id) => owner.getElementById?.(id) ?? document.getElementById(id)).filter(Boolean);
     if (targets.some((target) => isComposedAncestor(target, root) || isComposedAncestor(root, target))) return true;
+    if (pinned(root, trigger)) return false;
     const section = closestComposed(trigger, SECTION);
     const after = Boolean(trigger.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING);
-    return section !== null && after && closestComposed(root, SECTION) === section;
+    return section !== null && after && isComposedAncestor(section, root);
   }
 
   /** The element a control names in aria-controls, when it is shown now. */

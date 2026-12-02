@@ -7,7 +7,7 @@ import type { Browser, Page } from "playwright";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { call } from "../src/browser/call.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
-import { activate, announcedBy, type Described } from "../src/instruments/activate.ts";
+import { activate, announcedBy, type Activation, type Described } from "../src/instruments/activate.ts";
 import { isMeaningfulWrite, isRefusedWrite, isTrackingHost, registrableDomain } from "../src/lib/meaningful-write.ts";
 import { probeTrigger } from "../src/instruments/dialog.ts";
 import type { DialogState } from "../src/lib/rundata.ts";
@@ -185,6 +185,27 @@ test("revealed text far from the button: focus going into it and a button that g
   // A press that only moves focus elsewhere: Space goes to the trigger again, not to where focus went.
   const away = await run("Focus weg");
   assert.equal(away.pressed.elsewhere, 0, JSON.stringify(away.activation));
+  // A div with a role that takes no focus gets no Space, and the click is still tried.
+  const clickOnly = await run("Toon de uitleg");
+  assert.equal(clickOnly.activation.by, "click", JSON.stringify(clickOnly.activation));
+});
+
+test("focus that goes into a menu of the same header counts, also when the menu is a nav of its own and the header is sticky", async () => {
+  const run = async (name: string): Promise<Activation> => {
+    const page = await open(`${session.origin}/reveal-sections.html`);
+    try {
+      const trigger = (await call<Described[]>(page, "triggers")).find((element) => element.text === name);
+      assert.ok(trigger, `no trigger "${name}"`);
+      await call<number>(page, "markShown");
+      return await activate(page, trigger.path, { blocked: () => 0 });
+    } finally {
+      await page.context().close();
+    }
+  };
+  const nav = await run("Menu in de kop");
+  assert.equal(nav.appeared?.revealedCheck, "focus erin", JSON.stringify(nav));
+  const sticky = await run("Menu in een vaste kop");
+  assert.equal(sticky.appeared?.revealedCheck, "focus erin", JSON.stringify(sticky));
 });
 
 test("what appears by itself next to a button is no reveal of it: a banner that takes focus, a label that counts, a carousel with a button per slide", async () => {
@@ -206,6 +227,11 @@ test("what appears by itself next to a button is no reveal of it: a banner that 
   // A part that a timer shows, next to a button whose label counts down: no reaction, and no "knop veranderde".
   const counting = await run(/^Nog \d+ tellen$/, "/reveal-timers.html");
   assert.equal(counting.by, null, JSON.stringify(counting));
+  // "Read on" in wrappers without class keeps its reaction, also on a page with a counter that ticks.
+  const readOn = await run("Lees verder", "/reveal-timers.html");
+  assert.equal(readOn.by, "Enter", JSON.stringify(readOn));
+  assert.equal(readOn.appeared?.revealedCheck, "knop veranderde");
+  assert.ok(readOn.appeared!.texts.some((text) => text.text === "Hier staat de rest van het bericht."));
   // The slide that holds the button turns away by itself: no reveal of the next slide.
   const slide = await run(/^Lees de .* dia$/, "/carousel-buttons.html");
   assert.equal(slide.by, null, JSON.stringify(slide));

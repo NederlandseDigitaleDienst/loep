@@ -18,6 +18,9 @@
 <button id="read-on" type="button">Lees verder</button>
 <div class="ruimte"></div>
 <div class="ruimte"></div>
+<div role="button" aria-expanded="false" id="click-only">Toon de uitleg</div>
+<p id="click-only-text" hidden>Deze uitleg verschijnt alleen na een klik.</p>
+<div class="ruimte"></div>
 <button id="quiet-send" type="button">Stil versturen</button>
 <div class="ruimte"></div>
 <div class="ruimte"></div>
@@ -49,6 +52,12 @@ document.getElementById("send").addEventListener("click", () => {
 document.getElementById("read-on").addEventListener("click", () => {
   document.getElementById("read-on").hidden = true;
   document.getElementById("rest").hidden = false;
+});
+// A div with a role that takes no focus and reacts to a click only.
+document.getElementById("click-only").addEventListener("click", (event) => {
+  const text = document.getElementById("click-only-text");
+  text.hidden = !text.hidden;
+  event.currentTarget.setAttribute("aria-expanded", String(!text.hidden));
 });
 // A button that only sends, and shows nothing.
 document.getElementById("quiet-send").addEventListener("click", () => {

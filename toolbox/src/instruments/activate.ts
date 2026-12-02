@@ -251,10 +251,11 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
         const first = writes.first();
         return { found: true, by: null, stateChanged: false, appeared: null, requestBlocked: writes.refused(), ...(first ? { stoppedBy: first } : {}) };
       }
-      // Space goes to whatever has focus: put it back on the trigger, and stop when that is no longer possible.
+      // Space goes to whatever has focus: put it back on the trigger. An element that takes no focus (a div with a role, without
+      // tabindex) gets no Space; the click is still tried.
       if (by === "Space" && !(await triggerHasFocus(page))) {
         await page.evaluate(() => (window as unknown as { __loep: { registry: HTMLElement[] } }).__loep.registry[0]?.focus()).catch(() => undefined);
-        if (!(await triggerHasFocus(page))) return { found: true, by: null, stateChanged: false, appeared: null, requestBlocked: writes.refused() };
+        if (!(await triggerHasFocus(page))) continue;
       }
       revealOptions = { triggerGoneAtPress: false };
       if (by === "click") {
@@ -278,7 +279,7 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
       const firstChange = compareChange(before, first, volatile);
       // Right after the press: whether the trigger went or changed, and where focus went. A banner that takes focus later does not count.
       const labelAtFirst = await triggerLabel(page);
-      revealOptions = { triggerGoneAtPress: labelBefore !== null && labelAtPress === null && labelAtFirst === null && watch.patterns.size === 0 && watch.regions.size === 0 };
+      revealOptions = { triggerGoneAtPress: labelBefore !== null && labelAtPress === null && labelAtFirst === null };
       const focusIntoRevealed = await call<boolean>(page, "focusInRevealed", path, revealOptions).catch(() => false);
       // Space scrolls a page: a button that shows on scrolling (back to the top) is no reaction to it.
       if (!textChanged(firstChange) || (by === "Space" && firstChange.scrolled !== null)) {
