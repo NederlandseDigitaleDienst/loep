@@ -75,11 +75,35 @@ export function undoneOnRelease(down: unknown, after: unknown): boolean {
 /** Elements the browser builds itself: their value is the browser's, not the site's code. */
 const NATIVE_TAGS = new Set(["input", "select", "textarea"]);
 
+/**
+ * Roles of an element that is one of a set of peers, of which one is chosen: a tab, an option, a
+ * radio button. Read from the element `distinct` measured, for a record from before `chosen`.
+ */
+const CHOSEN_ROLES = new Set(["tab", "option", "treeitem", "radio", "menuitemradio", "menuitemcheckbox", "checkbox", "switch"]);
+
+/** Whether `distinct` compared a chosen element with a peer that is not: one side has a state of being chosen the other lacks, or the element is a tab, option or radio. */
+function choosesAmongPeers(answer: Record<string, unknown>, target: Record<string, unknown>): boolean {
+  const chosen = (side: unknown): string | null => (isRecord(side) && typeof side.chosen === "string" ? side.chosen : null);
+  if (isRecord(answer.first) && "chosen" in answer.first) return chosen(answer.first) !== chosen(answer.second);
+  return CHOSEN_ROLES.has(String(target.role ?? ""));
+}
+
+/** A slider the browser builds (`input type=range`): it moves its value on pressing by itself. */
+const nativeSlider = (target: Record<string, unknown>): boolean => target.tag === "input" && target.role === "slider";
+
 const OBSERVATION_SOURCES: Record<string, (record: MeasuredRecordLike) => Contradiction[]> = {
-  // 1.4.1: two elements whose colours are 3 to 1 apart as everybody sees them also differ in lightness, which the
-  // Understanding of 1.4.1 counts as an additional visual distinction: they are not told apart by colour alone.
-  distinct: (record) =>
-    answersOf(record.result).flatMap((answer) => {
+  /*
+   * 1.4.1, only for a chosen element against its peers (a chosen tab, the current item): when the
+   * colours are 3 to 1 apart as everybody sees them, they also differ in lightness, which the
+   * Understanding of 1.4.1 counts as an additional visual distinction. Not for a link against the
+   * text around it, which also needs a cue on hover and focus (R2, G183), and not for a colour that
+   * carries a meaning the visitor has to decode (valid or wrong, a status, a category): that needs a
+   * second cue at any ratio, and `distinct` cannot tell it from the markup.
+   */
+  distinct: (record) => {
+    const target = isRecord(record.target) ? record.target : {};
+    return answersOf(record.result).flatMap((answer) => {
+      if (answer.pair === "link-in-text" || !choosesAmongPeers(answer, target)) return [];
       const normal = (Array.isArray(answer.visions) ? answer.visions : []).find((entry) => isRecord(entry) && entry.vision === "normal") as Record<string, unknown> | undefined;
       const first = isRecord(answer.first) ? answer.first : {};
       const second = isRecord(answer.second) ? answer.second : {};
@@ -87,17 +111,26 @@ const OBSERVATION_SOURCES: Record<string, (record: MeasuredRecordLike) => Contra
       return [
         {
           criterion: "1.4.1",
-          textNl: `distinct mat tussen "${String(first.text ?? "").slice(0, 40)}" en "${String(second.text ?? "").slice(0, 40)}" ${normal.ratio}:1 zoals iedereen ze ziet: een verschil in lichtheid van 3:1 of meer, en dat telt onder 1.4.1 als kenmerk naast kleur`,
+          textNl: `distinct mat tussen het gekozen element en een ander van dezelfde soort ("${String(first.text ?? "").slice(0, 40)}" en "${String(second.text ?? "").slice(0, 40)}") ${normal.ratio}:1 zoals iedereen ze ziet: een verschil in lichtheid van 3:1 of meer, en dat telt onder 1.4.1 als kenmerk naast kleur om het gekozen element te onderscheiden`,
           targets: texts(first.where, second.where, first.text, second.text),
         },
       ];
-    }),
-  // 2.5.2: a built-in element whose value came back when the pointer was let go off it can be aborted.
+    });
+  },
+  /*
+   * 2.5.2: a slider of the browser moves its value on pressing by itself. That is the browser
+   * operating its own control, not content that interprets pointer actions (Understanding 2.5.2,
+   * technique G212). And a built-in element whose value came back when the pointer was let go off
+   * it, beside the place it was pressed, can be aborted.
+   */
   press: (record) => {
     const target = isRecord(record.target) ? record.target : {};
+    const path = Array.isArray(target.path) ? target.path.at(-1) : null;
     return answersOf(record.result).flatMap((answer) => {
+      if (nativeSlider(target) && answer.completesOnDown === true) {
+        return [{ criterion: "2.5.2", textNl: `press zag dat de schuifregelaar van de browser ${path ?? ""} bij het indrukken zelf zijn waarde verzet: dat is de browser die zijn eigen bedieningselement bedient, geen inhoud die de aanwijzer uitleest (uitleg bij 2.5.2, techniek G212)`, targets: texts(path, target.text) }];
+      }
       if (answer.mode !== "abort" || !NATIVE_TAGS.has(String(target.tag ?? "")) || !(answer.undoneOnAbort === true || undoneOnRelease(answer.down, answer.afterAbort))) return [];
-      const path = Array.isArray(target.path) ? target.path.at(-1) : null;
       return [{ criterion: "2.5.2", textNl: `press --abort op het ingebouwde element ${path ?? String(target.tag)} zag dat naast het element loslaten de waarde terugzette: afbreken kan`, targets: texts(path, target.text) }];
     });
   },
@@ -115,29 +148,33 @@ const rowsAt = (value: unknown, path: string[]): Record<string, unknown>[] => {
   return values.flatMap((item) => (Array.isArray(item) ? item : [item])).filter(isRecord);
 };
 
+/*
+ * No source for 1.4.1 from `colourOnly`: its groups are items that differ only in colour, which
+ * mostly carries a meaning the visitor has to decode (which bin, which status), and that needs a
+ * second cue at any ratio. Its rows stay candidates.
+ */
 const DOSSIER_SOURCES: Record<string, (evidence: Record<string, unknown>) => DossierContradiction[]> = {
-  "1.4.1": (evidence) =>
-    rowsAt(evidence, ["colourOnly", "apartInLightness", "rows"])
-      .filter((row) => typeof row.selector === "string")
-      .map((row) => ({
-        part: "colourOnly",
-        criterion: "1.4.1",
-        textNl: `colourOnly mat in de groep ${row.selector as string} tussen elke twee kleuren minstens 3:1 (laagste ${String(row.ratio)}:1), zoals iedereen ze ziet: een verschil in lichtheid, en dat telt onder 1.4.1 als kenmerk naast kleur`,
-        targets: texts(row.selector),
-      })),
   "2.5.2": (evidence) =>
     ["actedOnDown", "actedAfterReleaseElsewhere"]
       .flatMap((list) => rowsAt(evidence, ["pointer", "downEventProbe", list]))
-      .filter((row) => row.undoneByReleasingElsewhere === true && typeof row.kind === "string" && NATIVE_TAGS.has(row.kind.split("[")[0]!))
-      .map((row) => {
+      .flatMap((row) => {
+        const kind = typeof row.kind === "string" ? row.kind : "";
+        const native = NATIVE_TAGS.has(kind.split("[")[0]!);
+        const slider = kind === "input[range]";
+        if (!native || !(slider || row.undoneByReleasingElsewhere === true)) return [];
         const details = isRecord(row.details) && isRecord(row.details.onDown) ? row.details.onDown : {};
         const places = [...changesByPlace(details.states).keys()];
-        return {
-          part: "pointer",
-          criterion: "2.5.2",
-          textNl: `de veegronde zag op het ingebouwde element ${places[0] ?? String(row.kind)} dat naast het element loslaten terugdraaide wat het indrukken deed (undoneByReleasingElsewhere)`,
-          targets: texts(...places),
-        };
+        const place = places[0] ?? kind;
+        return [
+          {
+            part: "pointer",
+            criterion: "2.5.2",
+            textNl: slider
+              ? `de veegronde drukte op de schuifregelaar van de browser ${place}; die verzet bij het indrukken zelf zijn waarde: dat is de browser die zijn eigen bedieningselement bedient (uitleg bij 2.5.2, techniek G212)`
+              : `de veegronde zag op het ingebouwde element ${place} dat naast het element loslaten terugdraaide wat het indrukken deed (undoneByReleasingElsewhere)`,
+            targets: texts(...places),
+          },
+        ];
       }),
 };
 
@@ -147,15 +184,16 @@ export function dossierContradictions(evidence: Record<string, unknown>, criteri
 }
 
 const comparable = (text: string): string => text.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
- * Whether a contradiction is about a place of a finding: a selector it measured stands in `where`,
- * or a text it measured is the text or the heading of the place.
+ * Whether a contradiction is about a place of a finding: a selector it measured stands in `where`
+ * as a whole (`.btn` is not `.btn-primary`), or a text it measured is the text of the place.
  */
 export function aboutPlace(contradiction: Contradiction, locations: { where?: unknown; text?: unknown }[]): boolean {
   return locations.some((location) => {
     const where = typeof location?.where === "string" ? location.where : "";
     const text = typeof location?.text === "string" ? comparable(location.text) : "";
-    return contradiction.targets.some((target) => (/[#.[>]/.test(target) && where.includes(target)) || (text !== "" && comparable(target) === text));
+    return contradiction.targets.some((target) => (/[#.[>]/.test(target) && new RegExp(`(?<![\\w-])${escaped(target)}(?![\\w-])`).test(where)) || (text !== "" && comparable(target) === text));
   });
 }

@@ -84,7 +84,7 @@ test("a pair is a row whenever the colours differ, and says whether it is under 
   assert.deepEqual([pair.first.colour, pair.second.colour], ["#2e7d32", "#3c8a2e"]);
   assert.ok(pair.ratio < 1.3 && pair.ratio >= 1.1, `ratio ${pair.ratio}`);
   assert.equal(pair.below, true);
-  // Black and white: 21 to 1, a difference in lightness that 1.4.1 counts as a distinction besides colour.
+  // Black and white: 21 to 1 apart in lightness. Still a row: a meaning carried by colour needs a second cue at any ratio.
   const far = colourPair(group, unit("a"), unit("b"), VISIONS.map((vision) => ratiosOf(vision, side("#000000"), side("#ffffff"))));
   assert.equal(far?.below, false);
   assert.equal(far?.ratio, 21);
@@ -285,7 +285,7 @@ test("a thin line icon in black and one in yellow, drawn in an SVG of another or
   </main></body></html>`;
   const report = await ownPage(html, { "/zwart.svg": { type: "image/svg+xml", body: ring("#000000") }, "/geel.svg": { type: "image/svg+xml", body: ring("#ffd600") }, "/kruis.svg": { type: "image/svg+xml", body: cross } });
   assert.deepEqual(report.groups.map((group) => group.selector), ["ul.zelfde > li > img.ico"], JSON.stringify(report, null, 1));
-  assert.equal(report.groups[0]!.below, false, "black against yellow is far apart in lightness: not colour alone");
+  assert.equal(report.groups[0]!.below, false, "black against yellow is far apart in lightness, and still a row");
 });
 
 test("photos of the same size are two pictures, and two flat swatches of one size differ only in colour", async () => {

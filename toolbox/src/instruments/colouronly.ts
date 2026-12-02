@@ -22,11 +22,11 @@ import { DISTINCT_RATIO, ratiosOf, sideColours, VISIONS, type SideColours, type 
  * background and edge are alike (a two-colour icon whose outline both share), the colours are read
  * where the two pictures differ, pixel by pixel.
  *
- * Every such pair is reported, and `below` decides: under 3 to 1 as everybody sees them, the pair
- * is a candidate for colour alone. At 3 to 1 or more the two also differ in lightness, and the
- * Understanding of WCAG 1.4.1 counts that as an additional visual distinction ("as long as the
- * difference in relative luminance between the colors leads to a contrast ratio of 3:1 or
- * greater"). The ratio in the other kinds of vision is information.
+ * Every such pair is reported, whatever the ratio: items of a list that differ only in colour
+ * mostly carry a meaning the visitor has to decode (which bin, which status), and the Understanding
+ * of WCAG 1.4.1 asks a second cue for that at any ratio. `below` says whether the pair is under 3 to
+ * 1 as everybody sees them; at 3 to 1 or more the two also differ in lightness, which is enough only
+ * to set one element apart from its peers (a chosen item). The other kinds of vision are information.
  *
  * What keeps false leads out: items that differ in text or name are not compared further; an icon
  * the page marks as decorative (alt="", aria-hidden, role=presentation) is left out when the text of
@@ -86,7 +86,7 @@ export interface ColourOnlyGroup {
   ratio: number;
   /** The lowest ratio of any pair in any kind of vision. */
   lowest: { vision: Vision; ratio: number };
-  /** Whether a pair is under 3 to 1 as everybody sees them: then the group is a candidate for colour alone. */
+  /** Whether a pair is under 3 to 1 as everybody sees them. Information: a meaning carried by colour needs a second cue at any ratio. */
   below: boolean;
   /** How many pairs of the measured members differ only in colour. */
   pairs: number;
@@ -108,7 +108,7 @@ export interface ColourOnlyPair {
   ratio: number;
   /** The kind of vision in which the two are closest. */
   lowest: { vision: Vision; ratio: number };
-  /** Whether the two are under 3 to 1 as everybody sees them. At 3 to 1 or more they also differ in lightness, which 1.4.1 counts as a distinction besides colour. */
+  /** Whether the two are under 3 to 1 as everybody sees them. At 3 to 1 or more they also differ in lightness, which sets a chosen element apart from its peers but carries no meaning. */
   below: boolean;
   /** How many parts of the group look the same except for colour, and how many colours they have. */
   inGroup: number;

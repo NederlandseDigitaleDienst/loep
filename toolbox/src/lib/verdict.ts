@@ -470,7 +470,7 @@ export const COMMAND_ALIASES: Record<string, string> = { engines: "rules", tabwa
 export const canonicalCommand = (command: string): string => COMMAND_ALIASES[command] ?? command;
 const SHOWING = new Set<string>([...LOOK_COMMANDS, ...MEASURE_COMMANDS]);
 /** Every word that can follow `session` on the command line as a command in a session (an agent types it as `loep <command>`): the commands that act, look, measure and record, with their older names. */
-export const SESSION_COMMANDS: string[] = [...LOOK_COMMANDS, ...MEASURE_COMMANDS, ...Object.keys(COMMAND_ALIASES), "open", "click", "key", "tab", "type", "select", "hover", "scroll", "back", "state", "replay", "status", "tools", "wait", "sheet", "dossier"];
+export const SESSION_COMMANDS: string[] = [...LOOK_COMMANDS, ...MEASURE_COMMANDS, ...Object.keys(COMMAND_ALIASES), "open", "click", "key", "tab", "type", "select", "hover", "scroll", "back", "state", "replay", "status", "tools", "wait", "sheet", "dossier", "cutout"];
 // "loep" is also an ordinary word, so only the word with a command behind it counts as naming one.
 const NAMES_A_COMMAND = new RegExp(`\\bloep (?:${SESSION_COMMANDS.join("|")})\\b`, "i");
 
@@ -575,6 +575,8 @@ interface InstrumentContext {
   addressedPages?: string[];
   /** What the dossier measured by code that speaks against a finding on this criterion (`dossierContradictions`, #867). Without them, only observations are held against a finding. */
   contradictions?: DossierContradiction[];
+  /** The parts of the dossier with a row that code measured ("aard": "meting"): a finding that cites one may show it with a cutout of the sweep's screenshot when the page no longer loads. */
+  measuredParts?: string[];
 }
 
 /** The rules that a rule engine failed in the dossier part `engine`, each once. */
@@ -677,14 +679,30 @@ export interface PlacedRecordLike {
   page?: { url?: string } | null;
   /** The element it was about; `frame.url` when that sits in an embedded window. */
   target?: unknown;
+  /** For a cutout: `from`, the picture of the run it was cut from. */
+  result?: unknown;
+}
+
+/** The pages of the legend whose files hold a picture of the run: the folder of the page, or of a state opened on it. */
+function pagesOfPicture(from: string, legend: Record<string, unknown>): string[] {
+  const under = (dir: unknown): boolean => typeof dir === "string" && dir !== "" && from.startsWith(`${dir.replace(/\/+$/, "")}/`);
+  return Object.entries(legend).flatMap(([label, entry]) => {
+    const page = entry as { files?: unknown; states?: { files?: unknown; capturedOn?: unknown }[] } | null;
+    if (under(page?.files)) return [label];
+    const state = (Array.isArray(page?.states) ? page.states : []).find((candidate) => under(candidate?.files));
+    return state ? [typeof state.capturedOn === "string" && Object.hasOwn(legend, state.capturedOn) ? state.capturedOn : label] : [];
+  });
 }
 
 /**
  * The pages of the legend an observation was made on: a label it was given (`loep document D05`, `loep open P03`),
- * the address where it started or ended, or the address of the embedded window its element sits in.
+ * the address where it started or ended, or the address of the embedded window its element sits in. A cutout
+ * belongs to the page whose screenshot of the sweep it was cut from, or the page a state of that picture was opened on.
  */
 export function pagesOfObservation(record: PlacedRecordLike | undefined, legend: Record<string, unknown>): string[] {
   if (!record) return [];
+  const from = (record.result as { from?: unknown } | null | undefined)?.from;
+  if (record.command === "cutout" && typeof from === "string") return [...new Set(pagesOfPicture(from, legend))];
   const named = (Array.isArray(record.args) ? record.args : []).filter((arg): arg is string => typeof arg === "string" && Object.hasOwn(legend, arg));
   const start = record.state?.start as { url?: unknown } | undefined;
   const frame = (record.target as { frame?: { url?: unknown } } | null | undefined)?.frame;
@@ -991,13 +1009,13 @@ function recommendationProblems(verdict: Partial<Verdict>, context: InstrumentCo
  * page, or in a document by its label). A finding on pages the legend gives no address for is not
  * held to this, nor a check without the pages of the observations.
  */
-function placeProblems(finding: Partial<Finding>, at: string, refs: string[], context: InstrumentContext, showsOwn: (ref: string) => boolean, whose: string): string[] {
+function placeProblems(finding: Partial<Finding>, at: string, refs: string[], context: InstrumentContext, showsOwn: (ref: string) => boolean, whose: string, onMeasurement: boolean): string[] {
   if (!context.pagesOf) return [];
   const pages = [...new Set((Array.isArray(finding.locations) ? finding.locations : []).map((location) => location?.page).filter((page): page is string => typeof page === "string"))];
   if (!pages.some((page) => context.addressedPages?.includes(page))) return [];
   if (refs.some((ref) => showsOwn(ref) && context.pagesOf!(ref).some((page) => pages.includes(page)))) return [];
   return [
-    `${at}: a finding rests on what you saw yourself at its place, never on a row of the dossier alone: a row with "aard": "kandidaat" is a lead, not a defect. Cite in its evidence an observation${whose} of a look or measure command made on ${pages.join(" or ")} (a page of its locations, or a state opened there) that shows the defect. When you cannot make one, it is no finding: rule the lead "open" with a point in missingNl, or "noIssue" when you saw nothing wrong`,
+    `${at}: a finding rests on what you saw yourself at its place, never on a row of the dossier alone: a row with "aard": "kandidaat" is a lead, not a defect. Cite in its evidence an observation${whose} of a look or measure command made on ${pages.join(" or ")} (a page of its locations, or a state opened there) that shows the defect${onMeasurement ? ", or a cutout of the sweep's screenshot of that page (cutout pages/<page>/...) when the page no longer loads" : ""}. When you cannot make one, it is no finding: a lead you looked at and saw nothing wrong with is "noIssue"; what you could not look at is "open", with a point "niet bereikbaar:" (the page no longer loads) or "proef werkte niet:" (the instrument failed) in missingNl. A row with "aard": "meting" is never set aside as "noIssue" without an observation of your own`,
   ];
 }
 
@@ -1079,9 +1097,12 @@ function instrumentRules(verdict: Partial<Verdict>, context: InstrumentContext, 
     else if (keys.has(finding.key)) problems.push(`${at}: key "${finding.key}" is used twice`);
     else keys.add(finding.key);
     const refs = Array.isArray(finding.evidence) ? finding.evidence.filter((ref): ref is string => typeof ref === "string") : [];
-    if (!refs.some((ref) => shows(ref) && own(ref) && index.get(ref)!.replayable)) {
-      problems.push(`${at}: a finding needs at least one observation${whose} of a look or measure command (${[...SHOWING].join(", ")}) that succeeded and was made in a state that starts with "open"`);
-    } else problems.push(...placeProblems(finding, at, refs, context, (ref) => shows(ref) && own(ref) && index.get(ref)!.replayable, whose));
+    // A measurement of the sweep may be shown in its own screenshot, cut out, when the page no longer loads (#871).
+    const onMeasurement = refs.some((ref) => context.measuredParts?.includes(ref));
+    const showsHere = (ref: string): boolean => (shows(ref) && own(ref) && index.get(ref)!.replayable) || (onMeasurement && own(ref) && index.get(ref)?.command === "cutout" && !index.get(ref)!.failed);
+    if (!refs.some(showsHere)) {
+      problems.push(`${at}: a finding needs at least one observation${whose} of a look or measure command (${[...SHOWING].join(", ")}) that succeeded and was made in a state that starts with "open"${onMeasurement ? ', or a cutout of the screenshot of the sweep where the row measured it' : ""}`);
+    } else problems.push(...placeProblems(finding, at, refs, context, showsHere, whose, onMeasurement));
     problems.push(...contradictionProblems(verdict, finding, at, refs, context, ownSession, whose));
     (Array.isArray(finding.locations) ? finding.locations : []).forEach((location, place) => {
       if (location?.wholePage === true || isText(location?.heading, 2) || isText(location?.text, 2)) return;

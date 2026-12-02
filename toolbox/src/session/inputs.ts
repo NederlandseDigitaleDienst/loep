@@ -92,8 +92,9 @@ export const press: Handler = async (context, _args, options) => {
   if (box.width < 1 || box.height < 1) throw new Error("drukken lukt niet: het element is niet zichtbaar");
   const viewport = page.viewportSize() ?? { width: 1280, height: 800 };
   const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  // A spot off the element to let go on: beside it when there is room, else above or below.
-  const away = box.x + box.width + 60 < viewport.width ? { x: box.x + box.width + 50, y: centre.y } : box.x > 60 ? { x: box.x - 50, y: centre.y } : { x: centre.x, y: box.y > 60 ? box.y - 50 : Math.min(viewport.height - 2, box.y + box.height + 50) };
+  // A spot off the element to let go on: straight above or below the point pressed. Moving sideways drags a slider
+  // to another value (to its end, past the edge), which would look like the press being undone (#867).
+  const away = { x: centre.x, y: box.y > 30 ? box.y - 20 : Math.min(viewport.height - 2, box.y + box.height + 20) };
   const mode = options.abort === true ? "abort" : options.hold === true ? "hold" : "full";
   await page.mouse.move(centre.x, centre.y);
   const down = await phase(context, 350, () => page.mouse.down());

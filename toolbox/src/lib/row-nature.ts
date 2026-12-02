@@ -13,6 +13,11 @@ export type RowNature = (typeof ROW_NATURES)[number];
 /** The nature of one row, or null when the row in this list says nothing on its own (context). */
 type NatureOf = RowNature | ((row: Record<string, unknown>) => RowNature | null);
 
+function pointerRow(row: Record<string, unknown>): RowNature | null {
+  if (row.undoneByReleasingElsewhere === true) return null;
+  return typeof row.kind === "string" && /^(input|select|textarea)\b/.test(row.kind) ? "kandidaat" : "meting";
+}
+
 /**
  * The lists of the dossier whose rows can point at a defect, with the nature of their rows. A path
  * runs through objects and lists, as in `pass_explains`: "readingOrder.wide.jumps" also reaches
@@ -28,8 +33,9 @@ export const ROW_NATURE_PATHS: Record<string, NatureOf> = {
   "targetSize.at320.smallerThanMinimum": "meting",
   "targetSize.states.smallerThanMinimum": "meting",
   "uiContrast.focusIndicators.below3to1": "meting",
-  "pointer.downEventProbe.actedOnDown": "meting",
-  "pointer.downEventProbe.actedAfterReleaseElsewhere": "meting",
+  // What letting go off the element undid is no defect; a slider of the browser moves on pressing by itself, which is for looking (#867).
+  "pointer.downEventProbe.actedOnDown": pointerRow,
+  "pointer.downEventProbe.actedAfterReleaseElsewhere": pointerRow,
   "reflow.pagesWithHorizontalScroll": "meting",
   "reflow.elementsWiderThanViewport": "meting",
   "zoom.pagesWithHorizontalScroll": "meting",
@@ -47,7 +53,6 @@ export const ROW_NATURE_PATHS: Record<string, NatureOf> = {
   "formErrors.afterFilledSubmit.states.messages": (row) => (typeof row.candidateNl === "string" ? "kandidaat" : null),
 
   // Candidates: a pattern code found, that needs looking at.
-  // Only groups under 3 to 1 as everybody sees them; `apartInLightness` is information.
   "colourOnly.groups": "kandidaat",
   "contrast.cantTell": "kandidaat",
   "contrast.hoverAndFocus.cantTell": "kandidaat",
@@ -127,4 +132,15 @@ export function withRowNature(evidence: Record<string, unknown>): Record<string,
     if (keys[0]! in result) result = stampAt(result, keys, nature) as Record<string, unknown>;
   }
   return result;
+}
+
+/** The parts of the evidence with at least one row that code measured. */
+export function partsWithMeasurements(evidence: Record<string, unknown>): string[] {
+  const measured = (node: unknown): boolean => {
+    if (Array.isArray(node)) return node.some(measured);
+    if (node === null || typeof node !== "object") return false;
+    const row = node as Record<string, unknown>;
+    return row.aard === "meting" || Object.values(row).some((child) => child !== null && typeof child === "object" && measured(child));
+  };
+  return Object.keys(evidence).filter((part) => measured(evidence[part]));
 }

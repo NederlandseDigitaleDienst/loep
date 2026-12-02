@@ -561,9 +561,9 @@ test("groups that differ only in colour come from the pages and the reached stat
   assert.equal(lists.skipped.photos, 8);
   assert.deepEqual(lists.unshapedGroups, [{ selector: "ul.merken > li > img.logo", seenIn: ["P1", ...ids.slice(0, 4)] }], "which groups to look at, with at most five places");
   assert.equal(lists.photoGroups[0]!.selector, "ul.nieuws > li > img.foto");
-  assert.equal(found.groups.length, 2, "one row per group and colour that differs under 3 to 1");
+  assert.equal(found.groups.length, 3, "one row per group and colour that differs; a group at 12 to 1 is a row too");
   assert.equal(found.groupsBelow, 2);
-  const [background, bins] = found.groups;
+  const [background, bins, black] = found.groups;
   assert.equal(background!.by, "achtergrond");
   assert.deepEqual(background!.seenIn, ["P1"]);
   assert.equal(bins!.by, "tekst of tekening");
@@ -573,9 +573,9 @@ test("groups that differ only in colour come from the pages and the reached stat
   assert.equal(bins!.seenInMore, 2);
   assert.equal(bins!.screenshot, "site-states/component-afvalwijzer/screenshot-full.png");
   assert.deepEqual(bins!.lowest, { vision: "deuteranopia", ratio: 1 });
-  // Black against yellow, 12 to 1: they differ in lightness too, which 1.4.1 counts besides colour. Information, no candidate.
-  const apart = (found as unknown as { apartInLightness: { count: number; rows: Record<string, unknown>[] } }).apartInLightness;
-  assert.deepEqual(apart, { count: 1, rows: [{ selector: "ul.bakken > li > img.bak", ratio: 12, closest: ["Papier", "Plastic"], seenIn: ["P1"] }] });
+  assert.equal(black!.below, false, "black against yellow is colour only too, at any ratio");
+  assert.equal(black!.lowest, null);
+  assert.equal(black!.screenshot, "pages/P1/screenshot-light.png");
   const old = colourOnly(runOf(page("P1", "https://site.nl/", {})), "1.4.1") as { examined: boolean };
   assert.equal(old.examined, false);
 });
