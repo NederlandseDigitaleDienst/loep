@@ -1294,6 +1294,10 @@ test("explore, check-site, the sweep and the gate work together on a site with a
   assert.ok(measured.find((entry) => entry.text.startsWith("Tekst van de pagina achter"))?.behindOverlay, "the page behind the dialog");
   assert.equal(measured.find((entry) => entry.text.startsWith("Tekst in het venster"))?.behindOverlay, undefined);
   assert.ok(dialog.textBehindALayerLeftOut >= 1);
+  // The same for the boundaries of controls: the button under the dimming layer is marked, the one in the dialog is not (#829).
+  const parts = (JSON.parse(readFileSync(join(run, dialog.files.contrast!), "utf8")) as { controls: { text: string; behindOverlay?: string }[] }).controls;
+  assert.ok(parts.find((entry) => entry.text.startsWith("Open venster"))?.behindOverlay, "the button behind the dialog");
+  assert.equal(parts.find((entry) => entry.text.startsWith("Sluiten"))?.behindOverlay, undefined);
 
   // One name per state: whatever the dossier calls a state opens in a session, on any page it belongs to.
   const daemon = await Daemon.create(run, { hosts: [new URL(origin).host], baseUrl: `${origin}/`, strict: false }, { navigationDelayMs: 20 });

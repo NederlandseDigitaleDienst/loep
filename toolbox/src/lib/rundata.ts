@@ -258,7 +258,7 @@ export interface PageData {
   /** The same walk on the dark colour scheme, for the focus indicator; absent in older runs. */
   tabwalkDark: { outcome: string; stopCount: number; stops: TabStop[] } | null;
   /** The same walk in a window of 360 pixels wide; only in a run with a site model. */
-  tabwalkNarrow?: { outcome: string; stopCount: number; stops: TabStop[] } | null;
+  tabwalkNarrow?: { outcome: string; stopCount: number; stops: TabStop[]; focusThrownAwayBy?: PageData["tabwalk"]["focusThrownAwayBy"] } | null;
   reflow: OverflowProbe;
   zoom200: OverflowProbe;
   portrait: OverflowProbe;

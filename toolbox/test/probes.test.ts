@@ -23,6 +23,7 @@ import type { SkipLinkAim } from "../src/lib/rundata.ts";
 import { mediaReport } from "../src/instruments/media.ts";
 import { downEventTargets, downKind, probeDownEvent } from "../src/instruments/pointer.ts";
 import { coversContent, overlays } from "../src/session/recipe.ts";
+import { textBehindSomething } from "../src/commands/modelsweep.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
 
 let site: FixtureServer;
@@ -639,5 +640,17 @@ test("an element without text gets a name from the DOM: aria-labelledby, title, 
   const facts = await call<{ controls: { path: string[]; text: string; domLabel?: string }[] }>(page, "collectFacts");
   const label = (id: string) => facts.controls.find((control) => control.path.join(" ").endsWith(`#${id}`))?.domLabel;
   assert.deepEqual(["a", "b", "c", "d", "e"].map(label), ["Nieuwsbrief", "Zoeken", "Menu", "Sluiten", undefined], "an element with text of its own needs none");
+  await page.context().close();
+});
+
+test("a control under an open dialog lies behind a layer, a control inside the dialog does not, also under another element there, and a sticky header is no dialog (#829)", async () => {
+  const page = await open("/layer.html");
+  const [inHeader] = await textBehindSomething(page, ["#kop"]);
+  assert.ok(inHeader, "a sticky layer that holds both is no dialog: what lies over the button is reported");
+  await page.click("#opent");
+  const [behind, inside, underBadge] = await textBehindSomething(page, ["#opent", "#sluit", "#onder"]);
+  assert.ok(behind, "the button of the page under the dialog");
+  assert.equal(inside, null);
+  assert.equal(underBadge, null, "the badge is part of the same dialog");
   await page.context().close();
 });

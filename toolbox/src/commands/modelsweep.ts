@@ -280,7 +280,7 @@ export const BLOCKER_VARIANTS = [
 ] as const;
 
 /** For each place: what is painted over the middle of the element there, or null when the element itself is on top. */
-async function textBehindSomething(page: Page, places: string[]): Promise<(string | null)[]> {
+export async function textBehindSomething(page: Page, places: string[]): Promise<(string | null)[]> {
   return page
     .evaluate((list) => {
       const loep = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null; describe: (element: Element) => { path: string[] } } }).__loep;
@@ -297,11 +297,20 @@ async function textBehindSomething(page: Page, places: string[]): Promise<(strin
         const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
         if (!top || related(top, element) || top.shadowRoot) return null;
         // Only something that sits over the page counts: a sibling that overlaps in the normal flow is layout, not a layer.
-        for (let node: Element | null = top; node; node = node.parentElement) {
-          const position: string = getComputedStyle(node).position;
-          if (position === "fixed" || position === "sticky" || node.localName === "dialog" || node.matches(":modal")) return loep.describe(top).path.join(" >>> ");
-        }
-        return null;
+        const layerOf = (start: Element): Element | null => {
+          for (let node: Element | null = start; node; node = node.parentElement) {
+            const position: string = getComputedStyle(node).position;
+            if (position === "fixed" || position === "sticky" || node.localName === "dialog" || node.matches(":modal")) return node;
+          }
+          return null;
+        };
+        const layer = layerOf(top);
+        if (!layer) return null;
+        // Something else in the same dialog, such as a badge over a button in it, is part of where the element is.
+        // A fixed or sticky layer that holds both is not: a page fixed in place for a scroll lock, or a dropdown over a sticky header.
+        const own = layerOf(element);
+        if (own === layer && (layer.localName === "dialog" || layer.matches(":modal"))) return null;
+        return loep.describe(top).path.join(" >>> ");
       });
       window.scrollTo(original[0], original[1]);
       return found;
@@ -621,6 +630,12 @@ export class ModelSweep {
     const behind = await textBehindSomething(page, contrast.measurements.map((entry) => entry.where));
     contrast.measurements.forEach((entry, index) => {
       if (behind[index]) (entry as typeof entry & { behindOverlay?: string }).behindOverlay = behind[index]!;
+    });
+    // The same for boundaries and drawings: a control of the page under the dimming layer of a dialog is not what a visitor uses there.
+    const parts = [...contrast.controls, ...contrast.graphics];
+    const partsBehind = await textBehindSomething(page, parts.map((entry) => entry.where));
+    parts.forEach((entry, index) => {
+      if (partsBehind[index]) (entry as typeof entry & { behindOverlay?: string }).behindOverlay = partsBehind[index]!;
     });
     const inFront = contrast.measurements.filter((entry) => !(entry as { behindOverlay?: string }).behindOverlay);
     const count = (outcome: string): number => inFront.filter((entry) => entry.outcome === outcome).length;
