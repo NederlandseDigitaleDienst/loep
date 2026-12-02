@@ -45,7 +45,7 @@ function shownSignals(file: ListenedFile, key: "words" | "alsoNotInPageText", wh
 
 /** When whisper heard another language than the page gives the element, its words are no ground for comparing: said instead of a signal. */
 const languageNote = (file: ListenedFile): Record<string, unknown> =>
-  file.languageDiffers ? { languageNoteNl: `whisper hoorde ${file.speech?.language ?? "?"}, de pagina geeft het element ${file.elementLanguage}: de vergelijking van woorden is daarom niet als signaal genomen; lees transcript` } : {};
+  file.languageDiffers ? { languageNoteNl: `whisper hoort uit zichzelf ${file.speech?.detected ?? "?"}, de pagina geeft het element ${file.elementLanguage}; het transcript is in ${file.speech?.language ?? "?"} geschreven, zoals media --listen dat doet. De vergelijking van woorden is daarom niet als signaal genomen; lees transcript` } : {};
 
 const UNREAD_TRACK = /^ondertitelspoor niet gelezen: /;
 const COVERAGE = /van de gesproken woorden staat in|van de woorden in de ondertitels .* is gehoord|komen .* (later|eerder) dan de spraak/;
@@ -61,9 +61,16 @@ function rowsFor(criterion: string, all: ListenedFile[]): Record<string, unknown
         .map((file) => {
           if (!examined(file)) return base(file);
           const signalsNl = soundOnly(file)
-            ? speaks(file) && !file.languageDiffers && (file.pageText?.coverage ?? 0) < SPEECH_MARGIN && !file.linksNearby
-              ? [`spraak (${file.speech!.words} woorden) waarvan ${percent(file.pageText?.coverage)} in de tekst rond het element staat, en geen link naar een tekstversie ernaast`]
-              : []
+            ? !speaks(file) || file.linksNearby
+              ? []
+              : !file.languageDiffers
+                ? (file.pageText?.coverage ?? 0) < SPEECH_MARGIN
+                  ? [`spraak (${file.speech!.words} woorden) waarvan ${percent(file.pageText?.coverage)} in de tekst rond het element staat, en geen link naar een tekstversie ernaast`]
+                  : []
+                : // In another language the words are not compared; without any text or link around it, the candidate stays.
+                  (file.pageText?.words ?? 0) === 0
+                  ? [`kandidaat: spraak in een andere taal (${file.speech!.detected ?? "?"}) dan de pagina (${file.elementLanguage}), en geen tekst of link naar een tekstversie ernaast. Lees transcript`]
+                  : []
             : shownSignals(file, "alsoNotInPageText", "niet in de tekst rond het element staat");
           return { ...base(file), ...languageNote(file), kind: soundOnly(file) ? "alleen geluid" : "alleen beeld", speech: file.speech ?? null, sound: file.sound ?? null, pageText: file.pageText ?? null, linksNearby: file.linksNearby ?? [], ...(soundOnly(file) ? {} : { shownNotSpoken: file.shownNotSpoken ?? [] }), signalsNl, ...files(file) };
         });
@@ -119,7 +126,7 @@ export function listening(run: RunData, criterion: string): Record<string, unkno
   const rows = rowsFor(criterion, run.listened.files);
   return {
     examined: true,
-    method: `${run.listened.method} signalsNl noemt wat de code als mogelijk gebrek ziet (bij stilstaande beelden vanaf ${SHOWN_WORDS_MARGIN} woorden, zonder woorden die in de meeste beelden blijven staan zoals een logo: overlayWords); het oordeel blijft bij de beoordelaar. Whisper kiest de taal zelf; hoort het een andere taal dan de pagina opgeeft, dan staat er languageNoteNl en geen signaal dat op woorden rust. Op muziek zonder zang kan whisper woorden verzinnen: lees transcript na bij weinig woorden.`,
+    method: `${run.listened.method} signalsNl noemt wat de code als mogelijk gebrek ziet (bij stilstaande beelden vanaf ${SHOWN_WORDS_MARGIN} woorden, zonder woorden die in de meeste beelden blijven staan zoals een logo: overlayWords); het oordeel blijft bij de beoordelaar. Whisper schrijft uit in de taal die de pagina het element geeft, zoals loep media --listen; daarnaast zegt het welke taal het uit zichzelf hoort (speech.detected). Wijkt die af, dan staat er languageNoteNl en rust er geen signaal op een vergelijking van woorden. Op muziek zonder zang kan whisper woorden verzinnen: lees transcript na bij weinig woorden.`,
     noteNl: NOTE_NL[criterion] ?? "",
     filesInRun: run.listened.files.length,
     files: rows,

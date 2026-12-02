@@ -96,7 +96,8 @@ test("the sweep listens to every media file once, and the dossiers of 1.2.1, 1.2
   for (const criterion of CRITERIA) for (const row of rowsOf(berkenveen, criterion)) assert.deepEqual(row.signalsNl, [], `${criterion}: ${JSON.stringify(row)}`);
   assert.ok(rowsOf(berkenveen, "1.2.2").length === 1 && rowsOf(berkenveen, "1.2.1").length === 1);
 
-  // Whisper chose the language itself and heard the Dutch of the page.
+  // What whisper hears by itself is the Dutch of the page.
+  assert.equal(lindewaard.files[1]!.speech?.detected, "nl");
   assert.ok(lindewaard.files.every((row) => row.languageDiffers === false), JSON.stringify(lindewaard.files.map((row) => [row.speech?.language, row.elementLanguage])));
 
   // A second sweep keeps what it heard: nothing is fetched or listened to again.
@@ -107,10 +108,14 @@ test("the sweep listens to every media file once, and the dossiers of 1.2.1, 1.2
   // A row where a tool gave no answer is tried again, a row listened to in full is not.
   const stored = JSON.parse(readFileSync(join(defect, "media", "listened.json"), "utf8")) as Listened;
   stored.files[0] = { ...stored.files[0]!, noAnswer: ["whisper: geen antwoord binnen de tijd"], durationSeconds: -1 };
+  // A cut by time and a track that could not be read are tried again too.
+  stored.files[1] = { ...stored.files[1]!, cut: ["het ophalen is na 30 seconden gestopt: alleen het begin van het bestand (1 MB)"], durationSeconds: -1 };
+  stored.files[2] = { ...stored.files[2]!, tracks: [{ kind: "captions", language: "nl", label: "", cues: null, reason: "de server antwoordt met 429" }], durationSeconds: -1 };
   writeFileSync(join(defect, "media", "listened.json"), JSON.stringify(stored));
   const retried = await listenToRunMedia(defect);
   assert.equal(retried.files[0]!.durationSeconds, lindewaard.files[0]!.durationSeconds, "the failed row was listened to again");
   assert.equal(retried.files[0]!.noAnswer, undefined);
+  assert.deepEqual(retried.files.map((row) => row.durationSeconds), lindewaard.files.map((row) => row.durationSeconds), "every row with a failure was listened to again");
   assert.deepEqual(fixture.writes(), []);
 });
 
@@ -139,6 +144,10 @@ test("a run whose facts are older than listening, or that has no listening, says
 test("words that stay while the picture changes are an overlay, a slide shown the whole time is not; pictures that follow the speech are burned-in subtitles", () => {
   // The same slide in every still: code cannot tell it from an overlay, so nothing is left out.
   assert.deepEqual([...overlayWords(["Agenda Begroting 14 voor", "Agenda Begroting 14 voor", "Agenda Begroting 14 voor"])], []);
+  // Two slides of three stills each are two pictures: their words stay.
+  assert.deepEqual([...overlayWords(["Agenda Opening Begroting", "Agenda Opening Begroting", "Agenda Opening Begroting", "Stemming 14 voor 5 tegen", "Stemming 14 voor 5 tegen", "Stemming 14 voor 5 tegen"])], []);
+  // A logo on four different slides, and one the logo was off for once.
+  assert.deepEqual([...overlayWords(["Logo Agenda", "Logo Agenda", "Logo Opening", "Logo Stemming", "Begroting"])], ["logo"]);
   // A logo in every still while the rest changes.
   assert.deepEqual([...overlayWords(["Gemeentelogo Welkom", "Gemeentelogo Agenda", "Gemeentelogo Stemming", null])].sort(), ["gemeentelogo"]);
   // Two of three stills is more than half.
@@ -162,7 +171,7 @@ test("a subtitle track that could not be read is said as such, not as missing su
 
 test("the dossier of 1.2.2 turns missing subtitles into burned-in ones when the pictures follow the speech, keeps an unread track apart, and takes no word comparison as a signal in another language", () => {
   const seen = { page: "P01", state: null, url: "https://voorbeeld.example/", viewport: null, where: "main > video", frame: null, autoplay: false, loop: false, muted: false, controls: true };
-  const file = (extra: Partial<ListenedFile>): ListenedFile => ({ src: "https://voorbeeld.example/raad.webm", tag: "video", seenOn: [seen], status: "listened", key: "k", picture: true, soundTrack: true, speechPresent: true, speech: { words: 20, language: "nl", start: "Welkom" }, elementLanguage: "nl", languageDiffers: false, captionTracks: 0, descriptionTracks: 0, subtitlesInFile: 0, shownNotSpoken: [], ...extra });
+  const file = (extra: Partial<ListenedFile>): ListenedFile => ({ src: "https://voorbeeld.example/raad.webm", tag: "video", seenOn: [seen], status: "listened", key: "k", picture: true, soundTrack: true, speechPresent: true, speech: { words: 20, language: "nl", detected: "nl", start: "Welkom" }, elementLanguage: "nl", languageDiffers: false, captionTracks: 0, descriptionTracks: 0, subtitlesInFile: 0, shownNotSpoken: [], ...extra });
   const signals = (row: ListenedFile, criterion = "1.2.2"): string[] => rowsOf({ version: 1, method: "", limits: {} as Listened["limits"], files: [row] }, criterion)[0]!.signalsNl!;
   assert.deepEqual(signals(file({ disagree: ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"] })), ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"]);
   assert.match(signals(file({ burnedInLikely: true, disagree: ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"] }))[0]!, /^mogelijk ingebrande ondertitels: .* Open de beelden/);
@@ -170,9 +179,14 @@ test("the dossier of 1.2.2 turns missing subtitles into burned-in ones when the 
   assert.deepEqual(signals(unread), []);
   assert.deepEqual(rowsOf({ version: 1, method: "", limits: {} as Listened["limits"], files: [unread] }, "1.2.2")[0]!.tracksNotReadNl, ["ondertitelspoor niet gelezen: captions nl, de server antwoordt met 404"]);
   // English speech on a Dutch page: the share of words in the subtitles says nothing, and neither do the words in a picture.
-  const english = file({ languageDiffers: true, speech: { words: 20, language: "en", start: "Welcome" }, captionTracks: 1, disagree: ["40% van de gesproken woorden staat in de ondertitels (captions nl)"], shownNotSpoken: [{ atSeconds: 1, image: "media/01/frames/01.png", text: "Agenda Opening Begroting", words: ["agenda", "opening", "begroting"], alsoNotInPageText: ["agenda", "opening", "begroting"] }] });
+  const english = file({ languageDiffers: true, speech: { words: 20, language: "nl", detected: "en", start: "Welcome" }, captionTracks: 1, disagree: ["40% van de gesproken woorden staat in de ondertitels (captions nl)"], shownNotSpoken: [{ atSeconds: 1, image: "media/01/frames/01.png", text: "Agenda Opening Begroting", words: ["agenda", "opening", "begroting"], alsoNotInPageText: ["agenda", "opening", "begroting"] }] });
   assert.deepEqual(signals(english), []);
   assert.deepEqual(signals(english, "1.2.5"), []);
-  assert.match(String(rowsOf({ version: 1, method: "", limits: {} as Listened["limits"], files: [english] }, "1.2.2")[0]!.languageNoteNl), /^whisper hoorde en, de pagina geeft het element nl/);
+  assert.match(String(rowsOf({ version: 1, method: "", limits: {} as Listened["limits"], files: [english] }, "1.2.2")[0]!.languageNoteNl), /^whisper hoort uit zichzelf en, de pagina geeft het element nl/);
+  // A sound fragment in another language without any text or link around it stays a candidate for 1.2.1; with text around it, it is no signal.
+  const spoken = file({ tag: "audio", picture: false, languageDiffers: true, speech: { words: 20, language: "nl", detected: "en", start: "Welcome" }, pageText: null });
+  assert.deepEqual(signals(spoken, "1.2.1"), ["kandidaat: spraak in een andere taal (en) dan de pagina (nl), en geen tekst of link naar een tekstversie ernaast. Lees transcript"]);
+  assert.deepEqual(signals({ ...spoken, pageText: { coverage: 0.1, words: 80 } }, "1.2.1"), []);
+  assert.deepEqual(signals({ ...spoken, languageDiffers: false, pageText: { coverage: 0.1, words: 80 } }, "1.2.1"), ["spraak (20 woorden) waarvan 10% in de tekst rond het element staat, en geen link naar een tekstversie ernaast"]);
   assert.match(signals({ ...english, languageDiffers: false }, "1.2.5")[0]!, /^kandidaat: op 1s staat tekst in beeld die niet wordt uitgesproken: agenda opening begroting\. Open het beeld/);
 });
