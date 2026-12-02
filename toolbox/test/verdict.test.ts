@@ -21,6 +21,8 @@ import {
   rowsToExplain,
   searchableText,
   validateVerification,
+  pagesOfObservation,
+  addressedPages,
   type CandidateList,
   type Finding,
   type JudgeContext,
@@ -291,6 +293,49 @@ test("a dropped finding is looked at on a page of the finding", () => {
   assert.deepEqual(validateVerification(dropOn("v143-0002"), onPages), []);
   // A legend without addresses cannot say where an observation was made: then it is not checked.
   assert.deepEqual(validateVerification(dropOn("v143-0003"), { ...onPages, addressedPages: [] }), []);
+});
+
+test("an observation belongs to the page it was given, the page it was made on, or the window its element sits in", () => {
+  // The shape of real records of a run, with the addresses of the test site.
+  const legend: Record<string, unknown> = {
+    P01: { url: "http://127.0.0.1:4710/" },
+    P05: { url: "http://127.0.0.1:4710/zoek" },
+    P06: { url: "http://127.0.0.1:4710/nieuws?pagina=2" },
+    P18: { url: "http://127.0.0.1:4710/ondersteuning/faq" },
+    D05: { document: "pdf", url: "http://127.0.0.1:4710/documenten/handreiking.pdf", measured: "read" },
+    E01: { url: "http://kaart.example.net/embed/1", embedded: "iframe" },
+  };
+  const state = (url: string) => ({ id: "dd5a8b5c9ea5", start: { height: 800, scheme: "light", url, width: 360 }, steps: [] });
+  const page = (url: string) => ({ url, title: "Veelgestelde vragen", viewport: { width: 360, height: 800 } });
+  // loep document D05, typed while the browser showed the FAQ page.
+  const document = { command: "document", args: ["D05"], state: state("http://127.0.0.1:4710/ondersteuning/faq"), page: page("http://127.0.0.1:4710/ondersteuning/faq"), target: null };
+  assert.deepEqual(pagesOfObservation(document, legend).sort(), ["D05", "P18"]);
+  // A search on a page is that page; a page with a query of its own is only that page.
+  assert.deepEqual(pagesOfObservation({ command: "look", args: [], state: state("http://127.0.0.1:4710/zoek?search=fietsenstalling#resultaten"), page: page("http://127.0.0.1:4710/zoek/?search=fietsenstalling") }, legend), ["P05"]);
+  assert.deepEqual(pagesOfObservation({ command: "look", args: [], state: state("http://127.0.0.1:4710/nieuws"), page: page("http://127.0.0.1:4710/nieuws") }, legend), []);
+  assert.deepEqual(pagesOfObservation({ command: "look", args: [], state: state("http://127.0.0.1:4710/nieuws?pagina=2&sorteer=datum"), page: null }, legend), ["P06"]);
+  assert.deepEqual(pagesOfObservation({ command: "look", args: [], state: state("http://127.0.0.1:4711/zoek"), page: null }, legend), [], "another origin is another site");
+  // An element in an embedded window, measured on the page the window stands on.
+  const inWindow = { command: "name", args: ["12"], state: state("http://127.0.0.1:4710/"), page: page("http://127.0.0.1:4710/"), target: { ref: 12, path: ["iframe", "button"], tag: "button", role: "button", text: "", frame: { url: "http://kaart.example.net/embed/1", origin: "http://kaart.example.net", title: "Kaart", path: ["iframe"] } } };
+  assert.deepEqual(pagesOfObservation(inWindow, legend).sort(), ["E01", "P01"]);
+  assert.deepEqual(pagesOfObservation({ command: "open", args: ["E01"], state: state("http://kaart.example.net/embed/1"), page: null }, legend), ["E01"]);
+  assert.deepEqual(addressedPages({ ...legend, X: { title: "zonder adres" } }), Object.keys(legend));
+
+  // A finding about a document can be dropped with a reading of that document.
+  const records = indexObservations([record("v111-0001", "open"), { ...record("v111-0047", "document"), ...document, id: "v111-0047", error: null, result: {} }]);
+  const docFinding: Finding = { ...finding, key: "F4", titleNl: "Afbeelding zonder tekst in de handreiking", locations: [{ page: "D05", where: "pagina 4, figuur", heading: "Inleiding" }] };
+  const reading: VerificationContext = {
+    ...verifierContext,
+    criterion: "1.1.1",
+    session: "v111",
+    observations: records,
+    pageLabels: Object.keys(legend),
+    judge: { ...failed, criterion: "1.1.1", findings: [docFinding] },
+    pagesOf: (ref) => pagesOfObservation(ref === "v111-0047" ? document : undefined, legend),
+    addressedPages: addressedPages(legend),
+  };
+  const dropped: Verdict = { ...passed, criterion: "1.1.1", outcome: "cantTell", rule: "R3", missingNl: ["mens nodig: of de figuur op pagina 4 van D05 iets uitbeeldt."], observations: [{ ...seen, evidence: ["v111-0047"], ruling: "open" }], verification: { judgeOutcome: "failed", findings: [{ key: "F4", reproduced: false, evidence: ["v111-0047"], dropped: "notReproduced", reasonNl: "In D05 heeft de figuur op pagina 4 wel een alternatieve tekst." }] } };
+  assert.deepEqual(validateVerification(dropped, reading).filter((problem) => problem.includes("F4")), []);
 });
 
 test("a finding does not move to a criterion where it would be a finding nowhere (#811)", () => {

@@ -610,19 +610,55 @@ export interface VerificationContext extends InstrumentContext {
   cannotReceive?: (criterion: string) => string | null;
 }
 
-const withoutHashOrSlash = (url: string): string => url.replace(/#.*$/, "").replace(/\/+$/, "");
+/** An address as a page of the legend is compared: origin and path without a closing slash, and the query. Null when it is no address. */
+function addressParts(url: string): { place: string; query: URLSearchParams } | null {
+  try {
+    const parsed = new URL(url);
+    return { place: `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`, query: parsed.searchParams };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether an observed address is the page of the legend at `pageUrl`: the same origin and path, and every
+ * query parameter of the page with the same value. More parameters are a search or a filter on that page.
+ */
+function isLegendPage(observed: string, pageUrl: string): boolean {
+  const [seen, page] = [addressParts(observed), addressParts(pageUrl)];
+  return !!seen && !!page && seen.place === page.place && [...page.query].every(([name, value]) => seen.query.getAll(name).includes(value));
+}
 
 /** The pages of the legend that have an address. */
 export const addressedPages = (legend: Record<string, unknown>): string[] => Object.entries(legend).filter(([, entry]) => typeof (entry as { url?: unknown } | null)?.url === "string").map(([label]) => label);
 
-/** The pages of the legend whose address is where an observation started or ended. */
-export function pagesOfObservation(record: { state?: { start?: unknown } | null; page?: { url?: string } | null } | undefined, legend: Record<string, unknown>): string[] {
+/** The part of an observation record that says where it was made. */
+export interface PlacedRecordLike {
+  command?: string;
+  args?: unknown;
+  state?: { start?: unknown } | null;
+  page?: { url?: string } | null;
+  /** The element it was about; `frame.url` when that sits in an embedded window. */
+  target?: unknown;
+}
+
+/**
+ * The pages of the legend an observation was made on: a label it was given (`loep document D05`, `loep open P03`),
+ * the address where it started or ended, or the address of the embedded window its element sits in.
+ */
+export function pagesOfObservation(record: PlacedRecordLike | undefined, legend: Record<string, unknown>): string[] {
   if (!record) return [];
+  const named = (Array.isArray(record.args) ? record.args : []).filter((arg): arg is string => typeof arg === "string" && Object.hasOwn(legend, arg));
   const start = record.state?.start as { url?: unknown } | undefined;
-  const urls = [start?.url, record.page?.url].filter((url): url is string => typeof url === "string").map(withoutHashOrSlash);
-  return Object.entries(legend)
-    .filter(([, entry]) => typeof (entry as { url?: unknown } | null)?.url === "string" && urls.includes(withoutHashOrSlash((entry as { url: string }).url)))
+  const frame = (record.target as { frame?: { url?: unknown } } | null | undefined)?.frame;
+  const urls = [start?.url, record.page?.url, frame?.url].filter((url): url is string => typeof url === "string");
+  const addressed = Object.entries(legend)
+    .filter(([, entry]) => {
+      const url = (entry as { url?: unknown } | null)?.url;
+      return typeof url === "string" && urls.some((observed) => isLegendPage(observed, url));
+    })
     .map(([label]) => label);
+  return [...new Set([...named, ...addressed])];
 }
 
 /** The shortest quotation of the procedure that can carry a drop on the norm: a clause, not a word. */
