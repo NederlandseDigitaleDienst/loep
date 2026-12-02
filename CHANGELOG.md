@@ -6,6 +6,14 @@ Wat er per versie van loep is veranderd. De versie staat op het voorblad en onde
 
 <!-- towncrier: een nieuwe versie komt hieronder -->
 
+## 0.42.1 (2026-12-02)
+
+Deze versie is uitgebracht zonder meting: alleen een aanvulling in de documentatie: hoe je de tokengrens van VLAM in OpenCode instelt.
+
+### Verder
+
+- De uitleg over VLAM via OpenCode zegt nu dat je de tokengrens van het model instelt. Zonder die grens stopte een agent met veel schermafbeeldingen halverwege. ([#820](https://github.com/NederlandseDigitaleDienst/loep/issues/820))
+
 ## 0.42.0 (2026-12-02)
 
 ### Wat een uitkomst kan veranderen
