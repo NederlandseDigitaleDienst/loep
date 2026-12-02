@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -8,7 +8,7 @@ import { startFixture, type FixtureServer as TestSite } from "../fixtures/serve.
 import { call } from "../src/browser/call.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import type { Described } from "../src/instruments/activate.ts";
-import { pointerPath, probeHoverTarget } from "../src/instruments/hover.ts";
+import { pointerPath, probeHoverTarget, STAYS_UNKNOWN_NL } from "../src/instruments/hover.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
 
 /**
@@ -49,6 +49,11 @@ async function targets(page: Page): Promise<Described[]> {
 
 const probe = (page: Page, target: Described) => probeHoverTarget(page, target, { label: "P1", outDir: scratch, screenshot: (trigger) => `${trigger}-${target.path.join("_").replace(/\W+/g, "")}.png` });
 
+test("the procedure of 1.4.13 names the reasons that change what the judge does, word for word", () => {
+  const procedure = readFileSync(new URL("../../procedures/1.4.13.md", import.meta.url), "utf8");
+  for (const reason of [STAYS_UNKNOWN_NL.ownTextOnly, STAYS_UNKNOWN_NL.stayedAway, STAYS_UNKNOWN_NL.timedOut]) assert.ok(procedure.includes(`\`${reason}\``), reason);
+});
+
 test("the pointer path stays on the control and the content where they touch, and crosses only the gap", () => {
   // Content right under the control: from its middle straight down, never off both boxes.
   const touching = pointerPath({ x: 0, y: 0, width: 40, height: 20 }, { x: 0, y: 20, width: 200, height: 40 });
@@ -67,6 +72,9 @@ test("the pointer path stays on the control and the content where they touch, an
   assert.ok(long.length <= 1 + 40 + 5 + 40, `at most 40 steps over each box, ${long.length} in all`);
   const crossing = long.filter((point) => point.y > 20 && point.y < 40);
   assert.ok(crossing.length >= 4, "the gap of 20 pixels in steps of a few pixels");
+  // A gap of thousands of pixels is crossed in at most 100 steps.
+  const wide = pointerPath({ x: 0, y: 0, width: 20, height: 20 }, { x: 0, y: 5020, width: 20, height: 20 });
+  assert.ok(wide.filter((point) => point.y > 20 && point.y < 5020).length <= 100, "the gap in at most 100 steps");
 });
 
 test("content that stays under the pointer is true, content beyond a gap, with a hide delay or a fade-out is false, and what cannot be measured is unknown with a reason", async () => {
@@ -89,12 +97,24 @@ test("content that stays under the pointer is true, content beyond a gap, with a
   assert.equal((await row("#label-button")).staysWhenPointerMovesOntoIt, true);
   const own = await row("#own-button");
   assert.equal(own.staysWhenPointerMovesOntoIt, null);
-  assert.equal(own.staysUnknownNl, "alleen tekst in het element zelf veranderde");
+  assert.equal(own.staysUnknownNl, STAYS_UNKNOWN_NL.ownTextOnly);
+  // Drawn over the wide button but not part of it: its own content, not a label.
+  assert.equal((await row("#portal-button")).staysWhenPointerMovesOntoIt, true);
+  // The panel swaps its lower part once the pointer is on it; what the pointer went to stays.
+  assert.equal((await row("#menu-button")).staysWhenPointerMovesOntoIt, true);
+  // Hidden by a timer a second after it appeared: with the pointer on the button too, so not this requirement.
+  const timed = await row("#timed-button");
+  assert.equal(timed.staysWhenPointerMovesOntoIt, null);
+  assert.equal(timed.staysUnknownNl, STAYS_UNKNOWN_NL.timedOut);
+  // Still there with the pointer away: the pointer cannot make it go.
+  const kept = await row("#kept-button");
+  assert.equal(kept.staysWhenPointerMovesOntoIt, null);
+  assert.equal(kept.staysUnknownNl, STAYS_UNKNOWN_NL.stayedAway);
   // A link over two lines: the pointer starts on its first line, not in the middle of its box.
   assert.equal((await row("#wrapped-link")).staysWhenPointerMovesOntoIt, true);
   const far = await row("#far-button");
   assert.equal(far.staysWhenPointerMovesOntoIt, null);
-  assert.equal(far.staysUnknownNl, "de content staat buiten het venster");
+  assert.equal(far.staysUnknownNl, STAYS_UNKNOWN_NL.outsideWindow);
   await page.context().close();
 });
 

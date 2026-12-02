@@ -1780,8 +1780,9 @@
    * Where text chunks stand in the window: per chunk (as textChunks gives them) the box of the
    * text nodes that make it up, in window coordinates, with the opacity it is drawn with. Only
    * chunks that are shown get a box. With `insideOf` (the chain of an element), `inside` says
-   * whether the text lies within the box of that element: a changed label of the element itself.
-   * By its box and not by the tree: a tooltip is often a child of the element, drawn outside it.
+   * whether the text is the element's own: part of it in the tree and within its box, such as a
+   * changed label. Both: a tooltip is often a child of the element drawn outside it, and a tooltip
+   * in a portal elsewhere in the tree can be drawn over a wide element.
    */
   function chunkBoxes(chunks, insideOf = null) {
     const wanted = new Set(chunks);
@@ -1797,7 +1798,8 @@
         const box = range.getBoundingClientRect();
         if (box.width <= 0 || box.height <= 0) return;
         const within = around !== null && box.x >= around.x - 1 && box.y >= around.y - 1 && box.right <= around.right + 1 && box.bottom <= around.bottom + 1;
-        boxes.push({ chunk, x: box.x, y: box.y, width: box.width, height: box.height, opacity: drawnOpacity(node), inside: within });
+        const owned = within && isComposedAncestor(container, node);
+        boxes.push({ chunk, x: box.x, y: box.y, width: box.width, height: box.height, opacity: drawnOpacity(node), inside: owned });
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return;
