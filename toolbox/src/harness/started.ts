@@ -1,7 +1,8 @@
-import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
-import { basename, dirname, join } from "node:path";
-import { familyOf, isZombie } from "./process.ts";
+import { mkdirSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomInt, randomUUID } from "node:crypto";
+import { homedir, userInfo } from "node:os";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { familyOf, isZombie, signalTree } from "./process.ts";
 import { siteDir } from "./paths.ts";
 import { alive, processStart, stillRuns } from "./state.ts";
 
@@ -47,12 +48,18 @@ function put(dir: string, pid: number, name: string): { file: string; leave: () 
   return { file, leave: () => rmSync(join(dir, file), { force: true }) };
 }
 
+/** The process a file stands for, when it still runs. */
+function runningOf(file: string): Started | null {
+  const [, pid, since, name] = /^(\d+)_(\d+)_(.*)$/.exec(file) ?? [];
+  if (pid === undefined || since === undefined) return null;
+  return stillRuns(Number(pid), new Date(Number(since)).toISOString()) && !isZombie(Number(pid)) ? { pid: Number(pid), name: name ?? "" } : null;
+}
+
 function runningIn(dir: string): Started[] {
   const found = new Map<number, Started>();
   for (const file of namesIn(dir)) {
-    const [, pid, since, name] = /^(\d+)_(\d+)_(.*)$/.exec(file) ?? [];
-    if (pid === undefined || since === undefined || found.has(Number(pid))) continue;
-    if (stillRuns(Number(pid), new Date(Number(since)).toISOString()) && !isZombie(Number(pid))) found.set(Number(pid), { pid: Number(pid), name: name ?? "" });
+    const started = found.has(Number(file.split("_")[0])) ? null : runningOf(file);
+    if (started !== null) found.set(started.pid, started);
   }
   return [...found.values()];
 }
@@ -87,8 +94,8 @@ export function openStarted(slug: string): string {
  * Put down a process with everything under it in its group: an agent behind a start script outlives the
  * script. What left the group, as the watch on the session does, is meant to go on.
  */
-function putFamily(dir: string, { pid, name }: Started, family: number[] = familyOf(pid)): void {
-  for (const one of family) if (one !== pid) put(dir, one, name);
+function putFamily(dir: string, { pid, name }: Started, family: number[] = familyOf(pid), placed: ReturnType<typeof put>[] = []): void {
+  for (const one of family) if (one !== pid) placed.push(put(dir, one, name));
 }
 
 /**
@@ -159,9 +166,148 @@ export function enterStarted(command: string | undefined, sub: string | undefine
   if (command !== "waves") process.on("SIGTERM", () => process.exit(143));
 }
 
-/** Put down an agent the waves started. Its own commands do that themselves. */
-export function putAgent(pid: number): { leave: () => void; putAll: () => void } {
-  const dir = process.env[STARTED_ENV];
-  if (dir === undefined || dir === "") return { leave: () => {}, putAll: () => {} };
-  return { leave: put(dir, pid, "agent").leave, putAll: () => putFamily(dir, { pid, name: "agent" }) };
+/*
+ * The same for the waves on one run (#790): they put themselves in a folder of that run, and look after that
+ * whether anything else is in there. Two that start at the same moment can then both see the other, and never
+ * neither of them. Their agents are in it as well, so a restart waits for agents that still stop.
+ *
+ * The folder is in the home of the person. Not in or beside the run, which can be in a repository of the
+ * owner of a site, and not in LOEP_HOME, which can differ between two starts on the same run.
+ */
+
+/** The folder of the waves on a run, the same for every name of that run. */
+export function wavesFolder(run: string): string {
+  let real = run;
+  try {
+    // The native one also gives the case as it is on disk.
+    real = realpathSync.native(run);
+  } catch {
+    // A run that is not there has no other name.
+  }
+  // An empty HOME would give a path in the folder somebody works in.
+  const home = isAbsolute(homedir()) ? homedir() : userInfo().homedir;
+  return join(home, ".loep", "waves", createHash("sha256").update(real).digest("hex").slice(0, 24));
+}
+
+/** The runs this process has waves on: its own number would not tell two of them apart. */
+const held = new Set<string>();
+
+/**
+ * Take a file out of a folder, with those of processes that are gone. The folder stays: another start can be
+ * putting its file in it, and on macOS that fails with EINVAL while the folder is being removed.
+ */
+function tidy(dir: string, leave: () => void): void {
+  try {
+    leave();
+    // Each file by itself: a start that puts itself down right now must never lose its own.
+    for (const file of namesIn(dir)) if (runningOf(file) === null) rmSync(join(dir, file), { force: true });
+  } catch {
+    // A file of a process that is gone holds nothing up.
+  }
+}
+
+/** How often two starts that met may try again, each after another wait. */
+const TRIES = 8;
+
+/**
+ * Take a run for the waves, or say what already runs on it. The function that comes back gives it free, and
+ * never throws: the outcome of the waves is worth more than a file that stays.
+ */
+export async function takeRun(run: string): Promise<{ running: Started[] } | { release: () => void }> {
+  const dir = wavesFolder(run);
+  if (held.has(dir)) return { running: [{ pid: process.pid, name: "waves" }] };
+  held.add(dir);
+  let running: Started[] = [];
+  try {
+    for (let attempt = 0; attempt < TRIES; attempt += 1) {
+      if (attempt > 0) await new Promise((done) => setTimeout(done, randomInt(20, 250)));
+      let own: ReturnType<typeof put>;
+      try {
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        own = put(dir, process.pid, "waves");
+      } catch (error) {
+        // A person took the folder away just now.
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        continue;
+      }
+      running = runningIn(dir).filter(({ pid }) => pid !== process.pid);
+      if (running.length === 0 && namesIn(dir).includes(own.file)) {
+        return {
+          release: () => {
+            held.delete(dir);
+            tidy(dir, own.leave);
+          },
+        };
+      }
+      tidy(dir, own.leave);
+    }
+  } catch (error) {
+    held.delete(dir);
+    throw new Error(`de golven zijn niet vast te leggen in ${dir}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  held.delete(dir);
+  return { running };
+}
+
+/**
+ * Put down an agent of the waves: for a stop of the regie, when there is one, and for the next waves on this
+ * run. Its own commands do the first themselves. `putAll` adds what runs under it. Neither folder
+ * depends on the other, and `leave` never throws.
+ *
+ * `leave` takes out all of it, so it is for an agent whose output closed: that agent is done, also when its
+ * start script went first. What still runs then is something the script left behind, such as a tunnel, and
+ * that must not hold up the next waves. After a stop of the waves everything stays in. So a stop also asks
+ * what was put down earlier to go (`stopPlaced`): when the start script went first, such a tunnel is no
+ * longer under it, and a Ctrl-C does not reach one that a script started with `&`.
+ */
+export function putAgent(pid: number, run: string): { leave: () => void; putAll: () => void; stopPlaced: (signalled: Set<number>) => void } {
+  const regie = process.env[STARTED_ENV];
+  const waves = wavesFolder(run);
+  const dirs = [...(regie === undefined || regie === "" ? [] : [regie]), ...(held.has(waves) ? [waves] : [])];
+  const placed: ReturnType<typeof put>[] = [];
+  const each = (body: (dir: string) => void): void => {
+    const errors: unknown[] = [];
+    for (const dir of dirs) {
+      try {
+        body(dir);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (errors.length > 0) throw errors[0];
+  };
+  each((dir) => placed.push(put(dir, pid, "agent")));
+  return {
+    leave: () => {
+      for (const { leave } of placed.splice(0)) {
+        try {
+          leave();
+        } catch {
+          // The process is gone, so its file holds nothing up.
+        }
+      }
+    },
+    putAll: () => {
+      const family = familyOf(pid);
+      each((dir) => putFamily(dir, { pid, name: "agent" }, family, placed));
+    },
+    stopPlaced: (signalled) => {
+      // Not what the waves signalled themselves. It can still hear more than one: a Ctrl-C goes to the whole
+      // group, and loep stop signals as well. The number comes first, because looking a process up takes a ps.
+      for (const { file } of [...placed]) {
+        if (signalled.has(Number(file.split("_")[0]))) continue;
+        const started = runningOf(file);
+        // The number can belong to another process by now, and without its start nobody can tell.
+        if (started === null || processStart(started.pid) === null) continue;
+        // What it started after it was put down has to hold up the next waves as well, until it is gone.
+        try {
+          const family = familyOf(started.pid);
+          each((dir) => putFamily(dir, started, family, placed));
+        } catch {
+          // It has to stop, also when that cannot be written down.
+        }
+        for (const one of signalTree(started.pid, "SIGTERM")) signalled.add(one);
+      }
+    },
+  };
 }

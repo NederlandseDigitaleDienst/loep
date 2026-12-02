@@ -242,11 +242,10 @@ test("een agent achter een startscript blijft bekend als het script al weg is (#
     const script = spawn("/bin/sh", ["-c", `node -e 'process.on("SIGTERM",()=>{});require("fs").appendFileSync("${dir}/pids","agent "+process.pid+"\\n");setInterval(()=>{},1000)'; true`], { stdio: "ignore", detached: true });
     const closed = new Promise((done) => script.on("exit", done));
     await until("de agent loopt", () => here.pids("agent").length === 1);
-    const put = putAgent(script.pid!);
+    const put = putAgent(script.pid!, dir);
     put.putAll();
     script.kill("SIGKILL");
     await closed;
-    put.leave();
     assert.deepEqual(startedRuns("voorbeeld.nl").map(({ pid }) => pid), [here.pids("agent")[0]]);
   } finally {
     restore();

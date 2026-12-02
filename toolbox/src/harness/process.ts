@@ -74,8 +74,9 @@ export function familyOf(pid: number): number[] {
 /**
  * Signal a process and everything under it, for agents that stay in the group of the waves. They have to:
  * whoever runs `audit waves` stops it by its group, and an agent in a group of its own would be left behind.
+ * Returns what it signalled.
  */
-export function signalTree(pid: number, signal: NodeJS.Signals): void {
+export function signalTree(pid: number, signal: NodeJS.Signals): number[] {
   const children = new Map<number, number[]>();
   try {
     for (const line of execFileSync("ps", ["-A", "-o", "pid=", "-o", "ppid="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n")) {
@@ -94,6 +95,7 @@ export function signalTree(pid: number, signal: NodeJS.Signals): void {
       // Gone already.
     }
   }
+  return all;
 }
 
 /**

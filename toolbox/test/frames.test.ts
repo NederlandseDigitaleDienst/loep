@@ -3,11 +3,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 import { PNG } from "pngjs";
 import { call } from "../src/browser/call.ts";
 import { frameAsPage } from "../src/browser/frame.ts";
-import { INPAGE_PATH, loadSampled } from "../src/browser/session.ts";
+import { INPAGE_PATH, launchBrowser, loadSampled, newContext } from "../src/browser/session.ts";
 import { pageContrast } from "../src/instruments/contrast.ts";
 import { collectFacts } from "../src/instruments/facts.ts";
 import { tabWalk } from "../src/instruments/keyboard.ts";
@@ -400,6 +400,45 @@ test("contrast --between measures two points inside a frame of another origin, a
   assert.equal(covered.ratio, undefined);
   assert.match(covered.notMeasured as string, /ligt .* iets van de pagina eromheen: div#bar/);
 });
+
+const FRAME_READS: [string, (view: Page) => Promise<unknown>][] = [
+  ["a read in loep's own world", (view) => call(view, "boundaryTargets")],
+  ["a session on the frame that is detached", async (view) => (await view.context().newCDPSession(view)).detach()],
+  ["the facts of the frame", (view) => collectFacts(view)],
+];
+for (const [name, read] of FRAME_READS) {
+  test(`after ${name}, a frame of another origin that is added to the tab still answers (#808)`, async () => {
+    const browser = await launchBrowser();
+    try {
+      const context = await newContext(browser);
+      await context.addInitScript({ path: INPAGE_PATH });
+      const page = await context.newPage();
+      await page.goto(`${site.origin}/toggles.html`);
+      const add = async (src: string): Promise<Page> => {
+        await page.evaluate((address) => {
+          const element = document.createElement("iframe");
+          element.src = address;
+          document.body.replaceChildren(element);
+        }, src);
+        const frame = (await (await page.locator("iframe").elementHandle())!.contentFrame())!;
+        await frame.waitForURL(src);
+        // A frame that does not answer never does: with a limit that is a failed check, not a test that hangs.
+        const view = frameAsPage(page, frame);
+        view.catch(() => undefined);
+        const answered = await Promise.race([view, new Promise<null>((resolve) => setTimeout(() => resolve(null), 8000))]);
+        assert.ok(answered, `${new URL(src).hostname} does not answer`);
+        return answered;
+      };
+      await read(await add(`${site.origin}/radios.html`));
+      const targets = async (view: Page): Promise<number> => (await call<unknown[]>(view, "boundaryTargets")).length;
+      assert.ok((await targets(await add(`${site.otherOrigin}/radios.html`))) > 0);
+      // And a frame in the process of the page again: it is found while Runtime is already enabled.
+      assert.ok((await targets(await add(`${site.origin}/hover-boundary.html`))) > 0);
+    } finally {
+      await browser.close();
+    }
+  });
+}
 
 test("a frame that a zoom around it shows at half its size is pictured, operated and marked where it is shown", async () => {
   const browser = await chromium.launch();

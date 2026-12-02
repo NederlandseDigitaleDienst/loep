@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { test } from "node:test";
+import { isAbsolute, join } from "node:path";
+import { after, test } from "node:test";
 import { AGENTS_LOG, readJudgedOn } from "../../src/lib/judged-on.ts";
 import type { Choice } from "../../src/harness/backend.ts";
-import { signalGroup } from "../../src/harness/process.ts";
 import type { Answer } from "../../src/harness/probe.ts";
+import { familyOf, signalGroup } from "../../src/harness/process.ts";
+import { putAgent, takeRun, wavesFolder } from "../../src/harness/started.ts";
 import { updateSite } from "../../src/harness/state.ts";
 import { choiceOfRun, jsonIn, runAgent, runWaves, workDirFor, workflowFunction } from "../../src/harness/waves.ts";
 
@@ -16,6 +17,11 @@ import { choiceOfRun, jsonIn, runAgent, runWaves, workDirFor, workflowFunction }
  * used to give it. These tests hold that wiring: the script loads, the arguments reach it, and an agent
  * that says nothing pauses the run instead of skipping it.
  */
+
+// What loep keeps about waves is in the home of the person, and these tests stay out of it.
+const HOME = mkdtempSync(join(tmpdir(), "waves-thuis-"));
+process.env["HOME"] = HOME;
+after(() => rmSync(HOME, { recursive: true, force: true }));
 
 const CLAUDE: Choice = { agent: "claude", model: "proefmodel", command: null, passEnv: [] };
 
@@ -242,6 +248,400 @@ esac`);
     assert.equal(existsSync(join(workDirFor(run), "werk")), false);
   });
   rmSync(dir, { recursive: true, force: true });
+});
+
+/** Waves in a process of their own, on fake agents and with a home of their own for what loep keeps about waves. */
+function wavesIn(dir: string): { start: (run: string, loepHome?: string) => ReturnType<typeof spawn>; said: (child: ReturnType<typeof spawn>) => Promise<string>; agents: () => number[]; clean: () => Promise<void> } {
+  const children: ReturnType<typeof spawn>[] = [];
+  const agents = (): number[] => (existsSync(join(dir, "agents")) ? readFileSync(join(dir, "agents"), "utf8").trim().split("\n").map(Number) : []);
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return {
+    agents,
+    start: (run, loepHome = "loep") => {
+      const script = `import { runWaves } from ${JSON.stringify(new URL("../../src/harness/waves.ts", import.meta.url).href)};
+await runWaves({ run: ${JSON.stringify(run)}, choice: ${JSON.stringify(CLAUDE)}, probe: async () => ({ problemNl: null, blind: false }), log: () => {} }).catch((error) => { console.error(error.message); process.exit(1); });`;
+      const env = { ...process.env, HOME: join(dir, "thuis"), LOEP_HOME: join(dir, loepHome), PATH: `${dir}:${process.env["PATH"]}` };
+      const child = spawn(process.execPath, ["--input-type=module", "-e", script], { env, stdio: ["ignore", "ignore", "pipe"], detached: true });
+      children.push(child);
+      return child;
+    },
+    said: async (child) => {
+      let text = "";
+      child.stderr!.on("data", (part) => (text += String(part)));
+      assert.equal(await new Promise((resolve) => child.on("close", resolve)), 1);
+      return text;
+    },
+    clean: async () => {
+      for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      for (const pid of agents()) if (alive(pid)) process.kill(pid, "SIGKILL");
+      for (let turn = 0; turn < 200 && agents().some(alive); turn += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    },
+  };
+}
+
+async function untilTrue(what: string, ready: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 1500 && !ready(); turn += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(ready(), `duurt te lang: ${what}`);
+}
+
+/**
+ * An agent that writes down its number. After a signal it says so, and it stops when the test lets it. The
+ * start script stays between it and the waves, and goes at the signal itself.
+ */
+function slowAgent(dir: string, launcher: "sh" | "node" | "filter" = "sh"): { heard: () => boolean; let: () => void } {
+  writeFileSync(join(dir, "agent.mjs"), `import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+const stop = () => { writeFileSync(${JSON.stringify(join(dir, "signaal"))}, ""); setInterval(() => existsSync(${JSON.stringify(join(dir, "mag"))}) && process.exit(1), 20); };
+process.on("SIGTERM", stop); process.on("SIGINT", stop);
+appendFileSync(${JSON.stringify(join(dir, "agents"))}, process.pid + "\\n");
+setTimeout(() => process.exit(1), 60000);
+`);
+  const agent = join(dir, "agent.mjs");
+  const script = launcher === "filter" ? `#!/bin/sh\n'${process.execPath}' '${agent}' 2>&1 | cat\n` : launcher === "sh" ? `#!/bin/sh\n'${process.execPath}' '${agent}'\nexit $?\n` : `#!${process.execPath}\nrequire("node:child_process").spawnSync(process.execPath, [${JSON.stringify(agent)}], { stdio: "inherit" });\n`;
+  writeFileSync(join(dir, "claude"), script, { mode: 0o755 });
+  return { heard: () => existsSync(join(dir, "signaal")), let: () => writeFileSync(join(dir, "mag"), "") };
+}
+
+test("een tweede golf op dezelfde run begint niet, ook niet met een andere naam of map van loep (#790)", { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "waves-samen-"));
+  const waves = wavesIn(dir);
+  try {
+    slowAgent(dir);
+    const run = join(dir, "repo", "run");
+    mkdirSync(run, { recursive: true });
+    symlinkSync(run, join(dir, "andere-naam"));
+    const first = waves.start(run);
+    await untilTrue("de agent start", () => waves.agents().length === 1);
+    const said = await waves.said(waves.start(join(dir, "andere-naam"), "andere-loep"));
+    assert.match(said, new RegExp(`waves \\(proces ${String(first.pid)}\\).*Er is niets gestart.*over een paar minuten opnieuw`));
+    assert.doesNotMatch(said, /tunnel|Stop het/, "wie golven ziet lopen, krijgt geen raad om iets te stoppen");
+    assert.equal(waves.agents().length, 1);
+    assert.deepEqual(readdirSync(run), []);
+    assert.deepEqual(readdirSync(join(dir, "repo")), ["run"], "er staat niets naast de run");
+    // Een andere run heeft er geen last van.
+    const other = join(dir, "repo", "andere-run");
+    mkdirSync(other);
+    waves.start(other);
+    await untilTrue("de agent van de andere run start", () => waves.agents().length === 2);
+  } finally {
+    await waves.clean();
+  }
+});
+
+// Ctrl-C gaat naar de hele groep. Een startscript in node is dan meteen weg, en de agent eronder niet.
+for (const [how, launcher, signal, group] of [
+  ["een stopsignaal", "sh", "SIGTERM", false],
+  // Het filter stopt meteen, dus de uitvoer sluit terwijl de agent nog stopt.
+  ["een stopsignaal met een filter in het startscript", "filter", "SIGTERM", false],
+  ["Ctrl-C meteen na de start", "node", "SIGINT", true],
+  ["een kill -9 van de golven en hun startscript", "node", "SIGKILL", false],
+] as const) {
+  test(`nieuwe golven beginnen pas als de oude agent weg is, na ${how} (#790)`, { timeout: 90_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "waves-na-stop-"));
+    const waves = wavesIn(dir);
+    try {
+      const agent = slowAgent(dir, launcher);
+      const run = join(dir, "run");
+      mkdirSync(run);
+      const first = waves.start(run);
+      const ended = new Promise((resolve) => first.on("close", resolve));
+      await untilTrue("de agent start", () => waves.agents().length === 1);
+      const pid = waves.agents()[0]!;
+      const files = (): string[] => readdirSync(join(dir, "thuis", ".loep", "waves"), { recursive: true }).map(String);
+      if (signal === "SIGKILL") {
+        // Wat het startscript startte, staat er na twee seconden in. Daarna gaat ook het script weg.
+        await untilTrue("de agent onder het script is vastgelegd", () => files().some((file) => file.includes(`/${String(pid)}_`)));
+        const script = Number(/\/(\d+)_\d+_agent$/.exec(files().find((file) => file.endsWith("_agent") && !file.includes(`/${String(pid)}_`))!)![1]);
+        first.kill("SIGKILL");
+        process.kill(script, "SIGKILL");
+      } else {
+        process.kill(group ? -first.pid! : first.pid!, signal);
+        await untilTrue("de agent hoort het signaal", agent.heard);
+      }
+      const said = await waves.said(waves.start(run));
+      assert.match(said, /op deze run loopt nog (waves|agent) \(proces \d+\)/);
+      assert.deepEqual(waves.agents(), [pid], "er startte geen tweede agent");
+      assert.doesNotThrow(() => process.kill(pid, 0), "de oude agent liep nog");
+      if (signal === "SIGKILL") process.kill(pid, "SIGKILL");
+      else agent.let();
+      await ended;
+      if (signal !== "SIGKILL") assert.equal(first.signalCode, signal, "de golven eindigen met het signaal, en niet met een uitkomst");
+      await untilTrue("de oude agent is weg", () => {
+        try {
+          process.kill(pid, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      });
+      waves.start(run);
+      await untilTrue("de tweede agent start", () => waves.agents().length === 2);
+    } finally {
+      await waves.clean();
+    }
+  });
+}
+
+// Een achtergrondtaak van sh hoort geen Ctrl-C, en met nohup ook het sluiten van de terminal niet. De agent en
+// het script zijn dan al weg als de golven het signaal verwerken, dus de tunnel hangt niet meer onder het script.
+for (const [how, signal, launch] of [
+  ["Ctrl-C", "SIGINT", ""],
+  ["het sluiten van de terminal", "SIGHUP", "nohup "],
+] as const) {
+  test(`een tunnel van het startscript stopt mee, en houdt nieuwe golven niet tegen, na ${how} (#790)`, { timeout: 60_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "waves-tunnel-stop-"));
+    const waves = wavesIn(dir);
+    try {
+      // De tunnel is agent 1, en het script wacht daarna zelf, zoals bij een agent zonder exec.
+      writeFileSync(join(dir, "claude"), `#!/bin/sh\n${launch}sleep 60 </dev/null >/dev/null 2>&1 &\necho $! >> '${dir}/agents'\nsleep 60\n`, { mode: 0o755 });
+      const run = join(dir, "run");
+      mkdirSync(run);
+      const first = waves.start(run);
+      const ended = new Promise((resolve) => first.on("close", resolve));
+      await untilTrue("de tunnel start", () => waves.agents().length === 1);
+      const tunnel = waves.agents()[0]!;
+      const files = (): string[] => readdirSync(join(dir, "thuis", ".loep", "waves"), { recursive: true }).map(String);
+      await untilTrue("de tunnel is vastgelegd", () => files().some((file) => file.includes(`/${String(tunnel)}_`)));
+      process.kill(-first.pid!, signal);
+      await ended;
+      assert.equal(first.signalCode, signal);
+      await untilTrue("de tunnel is weg", () => {
+        try {
+          process.kill(tunnel, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      });
+      waves.start(run);
+      await untilTrue("de nieuwe golven beginnen", () => waves.agents().length === 2);
+    } finally {
+      await waves.clean();
+    }
+  });
+}
+
+test("wat een agent na het vastleggen startte, stopt ook mee als de agent niet meer onder het script hangt (#790)", { timeout: 90_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "waves-laat-kind-"));
+  const waves = wavesIn(dir);
+  try {
+    // De agent hoort Ctrl-C niet en het stopsignaal wel. Zijn kind hoort Ctrl-C ook niet, en
+    // begint pas als loep niets meer vastlegt.
+    writeFileSync(join(dir, "agent.mjs"), `import { appendFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+process.on("SIGINT", () => {});
+appendFileSync(${JSON.stringify(join(dir, "agents"))}, process.pid + "\\n");
+setTimeout(() => spawn("/bin/sh", ["-c", "trap '' INT; echo $$ >> '${dir}/agents'; exec sleep 60"], { stdio: "ignore" }), 16000);
+setTimeout(() => process.exit(1), 60000);
+`);
+    writeFileSync(join(dir, "claude"), `#!${process.execPath}\nrequire("node:child_process").spawnSync(process.execPath, [${JSON.stringify(join(dir, "agent.mjs"))}], { stdio: "inherit" });\n`, { mode: 0o755 });
+    const run = join(dir, "run");
+    mkdirSync(run);
+    const first = waves.start(run);
+    const ended = new Promise((resolve) => first.on("close", resolve));
+    await untilTrue("het late kind start", () => waves.agents().length === 2);
+    const late = waves.agents()[1]!;
+    const files = readdirSync(join(dir, "thuis", ".loep", "waves"), { recursive: true }).map(String);
+    assert.ok(!files.some((file) => file.includes(`/${String(late)}_`)), "het kind was nog niet vastgelegd");
+    process.kill(-first.pid!, "SIGINT");
+    await ended;
+    waves.start(run);
+    await untilTrue("de nieuwe golven beginnen", () => waves.agents().length === 3);
+    assert.throws(() => process.kill(late, 0), "het late kind is weg als er nieuwe golven beginnen");
+  } finally {
+    await waves.clean();
+  }
+});
+
+test("de golven wachten ook op hun agent als niemand hun regels meer leest (#790)", { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "waves-epipe-"));
+  const waves = wavesIn(dir);
+  try {
+    const agent = slowAgent(dir, "node");
+    const run = join(dir, "run");
+    mkdirSync(run);
+    // Na "start" leest niemand meer mee. Zonder de vangst eindigen de golven al bij de volgende regels.
+    const script = `import { existsSync } from "node:fs";
+import { runWaves } from ${JSON.stringify(new URL("../../src/harness/waves.ts", import.meta.url).href)};
+console.error("start");
+while (!existsSync(${JSON.stringify(join(dir, "dicht"))})) await new Promise((done) => setTimeout(done, 20));
+await runWaves({ run: ${JSON.stringify(run)}, choice: ${JSON.stringify(CLAUDE)}, probe: async () => ({ problemNl: null, blind: false }) });`;
+    const env = { ...process.env, HOME: join(dir, "thuis"), LOEP_HOME: join(dir, "loep"), PATH: `${dir}:${process.env["PATH"]}` };
+    const first = spawn(process.execPath, ["--input-type=module", "-e", script], { env, stdio: ["ignore", "ignore", "pipe"], detached: true });
+    const ended = new Promise((resolve) => first.on("close", resolve));
+    try {
+      await new Promise((resolve) => first.stderr!.once("data", resolve));
+      first.stderr!.destroy();
+      writeFileSync(join(dir, "dicht"), "");
+      await untilTrue("de agent start", () => waves.agents().length === 1);
+      process.kill(-first.pid!, "SIGINT");
+      await untilTrue("de agent hoort het signaal", agent.heard);
+      const said = await waves.said(waves.start(run));
+      assert.match(said, /op deze run loopt nog/);
+      assert.equal(first.exitCode, null, "de golven zijn niet met een fout geëindigd");
+      assert.equal(waves.agents().length, 1, "er startte geen tweede agent");
+      agent.let();
+      await ended;
+      assert.equal(first.signalCode, "SIGINT");
+    } finally {
+      if (first.exitCode === null && first.signalCode === null) first.kill("SIGKILL");
+    }
+  } finally {
+    await waves.clean();
+  }
+});
+
+test("van starts op hetzelfde moment krijgt er nooit meer dan één de run (#790)", { timeout: 120_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "waves-tegelijk-"));
+  const run = join(dir, "run");
+  mkdirSync(run);
+  // Elk proces neemt de run steeds even, en schrijft op wanneer hij hem had. Soms ligt er iets van een proces dat weg is.
+  const script = `import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { takeRun, wavesFolder } from ${JSON.stringify(new URL("../../src/harness/started.ts", import.meta.url).href)};
+const name = process.argv[1];
+while (Date.now() < Number(process.argv[2])) await new Promise((done) => setTimeout(done, 1));
+for (let turn = 0; turn < 12; turn += 1) {
+  const taken = await takeRun(${JSON.stringify(run)});
+  if (!("release" in taken)) continue;
+  appendFileSync(${JSON.stringify(join(dir, "log"))}, "in " + name + "\\n");
+  if (turn % 3 === 0) { mkdirSync(wavesFolder(${JSON.stringify(run)}), { recursive: true }); writeFileSync(wavesFolder(${JSON.stringify(run)}) + "/999999_1_waves", ""); }
+  await new Promise((done) => setTimeout(done, 5));
+  appendFileSync(${JSON.stringify(join(dir, "log"))}, "uit " + name + "\\n");
+  taken.release();
+}`;
+  try {
+    const at = String(Date.now() + 1500);
+    const codes = await Promise.all(
+      ["a", "b", "c", "d"].map(
+        (name) =>
+          new Promise((resolve) => {
+            spawn(process.execPath, ["--input-type=module", "-e", script, name, at], { env: { ...process.env, HOME: dir }, stdio: "inherit" }).on("close", resolve);
+          }),
+      ),
+    );
+    assert.deepEqual(codes, [0, 0, 0, 0]);
+    const lines = readFileSync(join(dir, "log"), "utf8").trim().split("\n");
+    assert.ok(lines.length >= 8, "er kreeg wel steeds iemand de run");
+    for (let index = 0; index < lines.length; index += 2) assert.equal(lines[index + 1], lines[index]!.replace("in ", "uit "), `regel ${String(index)}: ${lines.slice(index, index + 4).join(", ")}`);
+    const left = readdirSync(join(dir, ".loep", "waves"), { recursive: true }).map(String);
+    assert.deepEqual(left.filter((file) => file.includes("/")), [], "er blijft geen bestand liggen");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("de run is weer vrij na een pauze en na een fout, en één proces krijgt hem ook maar één keer (#790)", async () => {
+  const dir = fakeClaude("exit 1");
+  const before = process.env["HOME"];
+  process.env["HOME"] = dir;
+  try {
+    await withHome(async (home) => {
+      const run = join(home, "voorbeeld.nl", "2026-12-01");
+      mkdirSync(run, { recursive: true });
+      const [one, two] = await Promise.all([takeRun(run), takeRun(run)]);
+      assert.ok("release" in one && "running" in two);
+      let asked = 0;
+      const probe = async (): Promise<Answer> => {
+        asked += 1;
+        return { problemNl: null, blind: false };
+      };
+      await assert.rejects(withPath(dir, async () => runWaves({ run, choice: CLAUDE, probe, log: () => {} })), /op deze run loopt nog waves/);
+      assert.equal(asked, 0, "een geweigerde start vraagt het model niets");
+      one.release();
+      const result = await withPath(dir, async () => runWaves({ run, choice: CLAUDE, probe: async () => ({ problemNl: null, blind: false }), log: () => {} }));
+      assert.equal(result["last"], "storing");
+      await assert.rejects(withPath(dir, async () => runWaves({ run, choice: { ...CLAUDE, agent: "opencode" }, models: { walks: "sonnet" }, log: () => {} })), /--models werkt alleen bij claude/);
+      assert.deepEqual(readdirSync(wavesFolder(run)), []);
+    });
+  } finally {
+    process.env["HOME"] = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("een lege HOME wijst niet naar de map waar iemand werkt (#790)", () => {
+  const before = process.env["HOME"];
+  process.env["HOME"] = "";
+  try {
+    assert.equal(isAbsolute(wavesFolder("/x/run")), true);
+  } finally {
+    process.env["HOME"] = before;
+  }
+});
+
+test("wat in de ene map niet vast te leggen is, komt wel in de andere, en weghalen geeft nooit een fout (#790)", { skip: process.getuid?.() === 0 ? "root mag overal schrijven" : false }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "waves-twee-"));
+  const run = join(dir, "run");
+  const regie = join(dir, "regie");
+  mkdirSync(run);
+  mkdirSync(regie);
+  const before = process.env["LOEP_STARTED"];
+  process.env["LOEP_STARTED"] = regie;
+  const parent = spawn("/bin/sh", ["-c", "sleep 60 & wait"], { stdio: "ignore", detached: true });
+  const closed = new Promise((resolve) => parent.on("close", resolve));
+  const taken = await takeRun(run);
+  try {
+    assert.ok("release" in taken);
+    const put = putAgent(parent.pid!, run);
+    await untilTrue("het kind loopt", () => familyOf(parent.pid!).length === 2);
+    chmodSync(regie, 0o500);
+    assert.throws(() => put.putAll(), /EACCES/);
+    assert.equal(readdirSync(wavesFolder(run)).filter((file) => file.endsWith("_agent")).length, 2);
+    put.leave();
+    assert.equal(readdirSync(wavesFolder(run)).filter((file) => file.endsWith("_agent")).length, 0);
+  } finally {
+    chmodSync(regie, 0o700);
+    if ("release" in taken) taken.release();
+    if (before === undefined) delete process.env["LOEP_STARTED"];
+    else process.env["LOEP_STARTED"] = before;
+    signalGroup(parent.pid!, "SIGKILL");
+    await closed;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("wat een startscript laat draaien, houdt na een gewone afloop niets tegen (#790)", { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "waves-tunnel-"));
+  const regie = join(dir, "regie");
+  mkdirSync(regie);
+  const before = process.env["LOEP_STARTED"];
+  process.env["LOEP_STARTED"] = regie;
+  // Het script laat een tunnel draaien in zijn eigen groep, zonder de uitvoer vast te houden. De agent duurt
+  // langer dan twee seconden, dus loep heeft de tunnel dan al vastgelegd.
+  writeFileSync(join(dir, "claude"), `#!/bin/sh\nsleep 60 </dev/null >/dev/null 2>&1 &\necho $! >> '${dir}/tunnels'\nsleep 3\nexit 1\n`, { mode: 0o755 });
+  const tunnels = (): number[] => (existsSync(join(dir, "tunnels")) ? readFileSync(join(dir, "tunnels"), "utf8").trim().split("\n").map(Number) : []);
+  const run = join(dir, "run");
+  mkdirSync(run);
+  try {
+    await withHome(async () => {
+      const going = withPath(dir, async () => runWaves({ run, choice: CLAUDE, probe: async () => ({ problemNl: null, blind: false }), log: () => {} }));
+      await untilTrue("de tunnel is vastgelegd", () => tunnels().length === 1 && [wavesFolder(run), regie].every((folder) => readdirSync(folder).some((file) => file.startsWith(`${String(tunnels()[0])}_`))));
+      assert.equal((await going)["last"], "storing");
+      assert.doesNotThrow(() => process.kill(tunnels()[0]!, 0), "de tunnel loopt nog");
+      assert.deepEqual(readdirSync(regie), []);
+      const again = await takeRun(run);
+      assert.ok("release" in again, "de run is vrij");
+      again.release();
+    });
+  } finally {
+    if (before === undefined) delete process.env["LOEP_STARTED"];
+    else process.env["LOEP_STARTED"] = before;
+    for (const pid of tunnels()) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Al gestopt.
+      }
+    }
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 });
 
 test("de golven controleren het model bij elke start, ook als het harnas de run begon (#799)", async () => {

@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, isAbsolute } from "node:path";
 import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
 import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, toChoice, type Choice, type RawChoice } from "./backend.ts";
 import { askModel, type Answer } from "./probe.ts";
 import { signalTree } from "./process.ts";
-import { putAgent } from "./started.ts";
+import { putAgent, startedNl, takeRun } from "./started.ts";
 import { redact } from "./redact.ts";
 import { homeDir, stateDir, statePath, toolboxCli, workflowFile } from "./paths.ts";
 import { readStateOrThrow } from "./state.ts";
@@ -126,6 +126,21 @@ export function jsonIn(answer: string): unknown {
  */
 const live = new Map<ChildProcess, ReturnType<typeof putAgent> | null>();
 
+/** Somebody stopped the waves: nothing starts any more, and the process ends when its agents are gone. */
+let stopping = false;
+
+/** How long after the start of an agent loep puts down what its start script started, also a slow script. */
+const FAMILY_MS = [2_000, 15_000];
+
+/** A start script can pass a Ctrl-C on to the waves, so a second one this soon is the same one. */
+const SAME_SIGNAL_MS = 1_000;
+
+/** For lines that nobody reads any more. One function, so more waves in one process do not add up. */
+const unread = (): void => {};
+
+/** How long stopped waves wait for their agents; those that take longer are put down, as the waves themselves are. */
+const STOP_MS = 60_000;
+
 /**
  * One agent: one question, one answer, nothing kept. An agent that exited with a non-zero code, or whose
  * stream holds an error of the model, has no answer: the promise rejects, and the workflow counts it as
@@ -133,6 +148,8 @@ const live = new Map<ChildProcess, ReturnType<typeof putAgent> | null>();
  */
 export function runAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: string, run: string): Promise<string> {
   const program = programOf(choice);
+  // Never settled: the process ends as soon as the agents that run are gone.
+  if (stopping) return new Promise(() => {});
   return new Promise((resolve, reject) => {
     // The model of the run, unless a person gave this role another one with --models. Only the command line
     // gets that one: a start command can pick its key by the model, and that stays the model of the run.
@@ -142,14 +159,26 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
       env: regieEnvOf(choice),
       stdio: ["ignore", "pipe", "pipe"],
     });
+    let unplaced: Error | null = null;
     live.set(child, null);
     try {
-      if (child.pid !== undefined) live.set(child, putAgent(child.pid));
+      if (child.pid !== undefined) live.set(child, putAgent(child.pid, run));
     } catch (error) {
-      // An agent a stop cannot find must not run.
+      // An agent a stop cannot find must not run. The waves hear it once it is gone, so they do not end before it.
+      unplaced = new Error(`de agent is niet vast te leggen en is gestopt: ${error instanceof Error ? error.message : String(error)}`);
       if (child.pid !== undefined) signalTree(child.pid, "SIGTERM");
-      reject(new Error(`de agent is niet vast te leggen en stopt: ${error instanceof Error ? error.message : String(error)}`));
     }
+    // Before anybody can stop it: a Ctrl-C also reaches the start script, and when that is gone, nothing
+    // leads to the agent under it any more (#790, review).
+    const family = FAMILY_MS.map((ms) =>
+      setTimeout(() => {
+        try {
+          live.get(child)?.putAll();
+        } catch {
+          // The agent itself is down; a stop tries this again.
+        }
+      }, ms).unref(),
+    );
     let out = "";
     let err = "";
     child.stdout.setEncoding("utf8");
@@ -161,7 +190,10 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
       err += chunk;
     });
     const gone = (): void => {
-      live.get(child)?.leave();
+      family.forEach((timer) => clearTimeout(timer));
+      // Not after a stop: that also ends a filter in a start script, which closes the output while the agent
+      // still stops. What is in there then holds up the next waves until it is gone.
+      if (!stopping) live.get(child)?.leave();
       live.delete(child);
     };
     child.on("error", (error) => {
@@ -170,6 +202,7 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
     });
     child.on("close", (code) => {
       gone();
+      if (unplaced !== null) return reject(unplaced);
       const answer = finalTextOf(choice.agent, out);
       const last = redact(err.trim().split("\n").at(-1) ?? "", secretValues(choice));
       if (answer === null || code !== 0) {
@@ -195,6 +228,8 @@ export function workflowFunction(): (...values: unknown[]) => Promise<Record<str
 /** The workflow's `agent()`, with one retry when it asked for a shape and the answer was not that shape. */
 function agentFactory(choice: Choice, cwd: string, run: string, log: (line: string) => void, onUnrecorded: (error: Error) => void): (prompt: string, options?: AgentOptions) => Promise<unknown> {
   return async (prompt: string, options: AgentOptions = {}) => {
+    // Nothing is recorded or said about an agent that does not start, and the workflow waits for the end.
+    if (stopping) return new Promise(() => {});
     const label = options.label ?? "agent";
     const asked = options.schema === undefined ? prompt : schemaPrompt(prompt, options.schema);
     const started = Date.now();
@@ -236,9 +271,35 @@ function agentFactory(choice: Choice, cwd: string, run: string, log: (line: stri
  * four as parameters runs it anywhere, without a copy of the rounds in a second language.
  */
 export async function runWaves(options: WavesOptions): Promise<Record<string, unknown>> {
+  // Without a run there is nothing two could work on, and the workflow itself says what is wrong.
+  if (!existsSync(options.run)) return workWaves(options);
+  // Two pools would take the same tasks and write the same files. Nothing is asked or started before this.
+  const taken = await takeRun(options.run);
+  if ("running" in taken) {
+    throw new Error(
+      taken.running.length === 0
+        ? "op deze run starten op hetzelfde moment nog golven. Er is niets gestart. Draai dit commando over een minuut opnieuw; het begint alleen als er dan niets meer loopt"
+        : `op deze run loopt nog ${startedNl(taken.running)}, van golven die al begonnen. Er is niets gestart. Draai dit commando over een paar minuten opnieuw; het begint pas als er niets meer loopt${taken.running.some(({ name }) => name === "waves") ? "" : ". Blijft hetzelfde proces staan, kijk dan wat het is. Het kan iets zijn dat een startscript liet draaien, zoals een tunnel. Stop het alleen als je dat zeker weet"}`,
+    );
+  }
+  try {
+    return await workWaves(options);
+  } finally {
+    taken.release();
+  }
+}
+
+async function workWaves(options: WavesOptions): Promise<Record<string, unknown>> {
   // stderr, because the answer of the command is the history on stdout: a person reading along sees the
   // same lines, and whoever pipes the answer gets JSON and nothing else.
-  const log = options.log ?? ((line: string): void => console.error(line));
+  // Whoever reads this can go first, as with `| head`. Node hides the first failed line only, and an error on
+  // the next one would end the waves, also while they wait for their agents after a stop.
+  process.stderr.off("error", unread).on("error", unread);
+  // Nothing once somebody stopped the waves: the workflow then takes its stopped agents for an outage.
+  const write = options.log ?? ((line: string): void => console.error(line));
+  const log = (line: string): void => {
+    if (!stopping) write(line);
+  };
   const { choice } = options;
   if (!isClaude(choice.agent) && Object.keys(options.models ?? {}).length > 0) {
     throw new Error(`--models werkt alleen bij claude; op ${choice.agent} draait elke rol op het model van de run (${choice.model})`);
@@ -269,7 +330,18 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
   // A person stops the waves with a signal: the agents it started stop with it. Without this they are
   // reparented and keep measuring the site after the person believes the run stopped.
   const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+  let stoppedAt = 0;
   const forward = (signal: NodeJS.Signals): void => {
+    // loep stop sends its signal more than once, so only a second Ctrl-C means: do not wait.
+    if (stopping && (signal !== "SIGINT" || Date.now() - stoppedAt < SAME_SIGNAL_MS)) return;
+    const end = (): void => {
+      for (const each of signals) process.off(each, forward);
+      process.kill(process.pid, signal);
+    };
+    if (stopping) return end();
+    stopping = true;
+    stoppedAt = Date.now();
+    const signalled = new Set<number>();
     for (const [child, put] of live) {
       // Before the signal: a start script can be gone while its agent still stops.
       try {
@@ -277,10 +349,25 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
       } catch {
         // The agent has to stop, also when that cannot be written down.
       }
-      if (child.pid !== undefined) signalTree(child.pid, "SIGTERM");
+      for (const one of child.pid === undefined ? [] : signalTree(child.pid, "SIGTERM")) signalled.add(one);
     }
-    process.off(signal, forward);
-    process.kill(process.pid, signal);
+    // Only now: looking these up takes time, and every agent has to hear the stop first.
+    for (const put of live.values()) put?.stopPlaced(signalled);
+    if (live.size > 0) {
+      try {
+        write(`gestopt; loep wacht hooguit een minuut tot ${live.size === 1 ? "de agent" : `de ${String(live.size)} agents`} klaar ${live.size === 1 ? "is" : "zijn"}${signal === "SIGINT" ? ". Na een seconde kun je met nog een Ctrl-C het wachten overslaan" : ""}`);
+      } catch {
+        // A log that fails must not hold up the stop.
+      }
+    }
+    // Until their output closes, and not until they exit: an agent holds the output of a start script that is
+    // gone. As long as the waves are there, no others begin on this run.
+    const until = Date.now() + STOP_MS;
+    const wait = (): void => {
+      if (live.size === 0 || Date.now() >= until) end();
+      else setTimeout(wait, 50);
+    };
+    wait();
   };
   for (const signal of signals) process.on(signal, forward);
   const workflow = workflowFunction();
@@ -293,13 +380,20 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
     ...(options.sendingAccepted === true ? { sendingAccepted: true } : {}),
   };
   let unrecorded: Error | null = null;
-  const history = await workflow(
-    args,
-    // With this error as its first answer, the workflow pauses as it does for any outage, and no agent starts.
-    down === null ? agentFactory(choice, cwd, options.run, log, (error) => (unrecorded ??= error)) : () => Promise.reject(new Error(down)),
-    (thunks: Array<() => Promise<unknown>>) => Promise.all(thunks.map((thunk) => thunk())),
-    log,
-  );
+  let history: Record<string, unknown>;
+  try {
+    history = await workflow(
+      args,
+      // With this error as its first answer, the workflow pauses as it does for any outage, and no agent starts.
+      down === null ? agentFactory(choice, cwd, options.run, log, (error) => (unrecorded ??= error)) : () => Promise.reject(new Error(down)),
+      (thunks: Array<() => Promise<unknown>>) => Promise.all(thunks.map((thunk) => thunk())),
+      log,
+    );
+  } finally {
+    // The last agents ended because somebody stopped the waves: that is no outcome and no error, and the
+    // signal ends the process.
+    if (stopping) await new Promise(() => {});
+  }
   if (unrecorded !== null) throw unrecorded;
   return history;
 }
