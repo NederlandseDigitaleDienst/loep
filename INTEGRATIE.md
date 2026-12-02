@@ -159,3 +159,28 @@ Kon de controle op de wissel niet af en bleef alleen tekst met `via: "revealed"`
 - Een dia die de knop bevat, is alleen een verwisseling als onder dezelfde ouder iets vanzelf zichtbaar werd tussen de twee aanroepen van `markShown` waarmee de proef de pagina even met rust laat, of als de knop niet meteen na de druk weg was. De voorwaarde over de hele pagina (de waarneming van tekst die vanzelf verandert) is weg, zodat "Lees verder" op een pagina met een lopende teller zijn reactie houdt.
 - `focusInRevealed` gebruikt de knop die `activate` vasthoudt (`registry[0]`).
 - Tests: een div met een rol zonder tabindex geeft `activatedBy` "click"; op reveal-sections.html een nav in de kop en een menu in een plakkende kop ("focus erin"); "Lees verder" zonder klassen op een pagina met een teller ("knop veranderde"). De tests voor de nav en voor "Lees verder" falen met de oude regels.
+
+## Tweede integratie
+
+Branch `integratie/bewijs-2`, gemaakt van `integratie/bewijs-2026-12-02` (28bddb92, PR #865). Daarop vijf beoordeelde voorstellen, elk met `git merge --no-ff`, in deze volgorde: #869 (fix/knop-onthuld-tekst, f60d63e9), #874 (fix/860-geweigerd-verstuurd, ffbe1a22), #872 (fix/862-waarschuwing-322, f1e2446b), #873 (fix/868-vergelijker-voorbeelden, 4758af4c), #875 (fix/871-kandidaat-bevestigen, 7a691ac4).
+
+### Conflicten en oplossingen
+
+Geen van de vijf samenvoegingen gaf een tekstconflict. Wat git zelf samenvoegde, is nagelopen:
+
+- toolbox/src/instruments/activate.ts (#869 en #874): #869 bouwde `stoppedBy` op de rij en de regel dat de proef na een verstuurd of tegengehouden verzoek niet verder drukt. #874 veranderde alleen de tekst die `first()` geeft bij een tegengehouden verzending, van "SEND (een tegengehouden bericht over een socket)" in "(een tegengehouden verzending)". Die tekst komt nu in `stoppedBy` terecht. De tests in toolbox/test/activate-text.test.ts verwachten al de nieuwe tekst, en de oude komt nergens meer voor in procedures, sjablonen of code.
+- toolbox/src/instruments/dialog.ts (#869 en #874): #869 zet `dialog.stoppedBy`, #874 vult het commentaar bij `socketMessagesBlocked` aan. Verschillende plekken, beide gehouden.
+- toolbox/test/activate-text.test.ts (#869 en #874): de nieuwe tests van #869 en de aangepaste verwachting van #874 staan naast elkaar.
+- toolbox/src/lib/rundata.ts (#869 en #872): #869 voegt `via`, `revealedCheck` en `stoppedBy` toe aan `AppearedText`, `Appeared` en `DialogState`, #872 `warningNl` aan de rij van `settings`. Verschillende plekken, beide gehouden.
+
+### Versies en fragmenten
+
+- `version:` van de procedures: geen procedure is door twee voorstellen geraakt. #869 zet 2.1.1 op 13, 4.1.2 op 20 en 4.1.3 op 17; #872 zet 3.2.2 op 10; #875 zet 1.4.1 op 14 en 2.5.2 op 11. Die nummers blijven zoals in de voorstellen.
+- `SWEEP_STAMP_VERSION` blijft 21: geen van de vijf voorstellen raakt toolbox/src/lib/sweepstamp.ts.
+- Changelog-fragmenten: 860.uitkomst.md (#874), 862.uitkomst.md (#872), 868.verder.md (#873), 867.uitkomst.md en 871.uitkomst.md (#875) staan er alle vijf. #869 heeft geen eigen fragment; het is een reparatie binnen deze integratie.
+- De gedeelde bestanden extractors.ts, verdict.ts, forms.ts, session.ts, states.ts en inpage.js zijn elk door ten hoogste één van de vijf voorstellen geraakt (verdict.ts door #875; forms.ts, session.ts en states.ts door #874; inpage.js door #869). Alleen activate.ts is door twee geraakt, zie hierboven.
+
+### Lokale controle
+
+- `npx tsc --noEmit` in toolbox: exit 0.
+- Testbestanden die de vijf voorstellen raken, een voor een met `node --test --test-concurrency=1`: compare-findings 14 van 14, colouronly 23 van 23, finding-grounds 9 van 9, settings-warning 6 van 6, forms-in-states 12 van 12, trigger-probe 16 van 16, target-inline 3 van 3. activate-text gaf 19 van 20: in "a switcher is no expander, a short message is transient, and a slow load counts its end state" kwam de melding "Gekopieerd." (click-text.html, 700 ms zichtbaar) pas bij de spatiebalk in beeld, niet bij Enter. Op deze machine liep tegelijk een meting. Twee keer opnieuw alleen die test: beide keren geslaagd. Het is een gevoelige timing, geen fout van de samenvoeging.
