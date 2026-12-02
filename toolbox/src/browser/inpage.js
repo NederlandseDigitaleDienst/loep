@@ -1673,53 +1673,117 @@
     return false;
   }
 
+  const INLINE_DISPLAY = /^inline(?:-|$)|^contents$|^ruby/;
+  /** How far a target looks along its line for words around it: enough for any sentence. */
+  const LINE_REACH = 200;
+
+  /**
+   * The inline content of a block in reading order, as one flat list: text, a break where a <br> or a
+   * nested block ends the logical line, and each control as one item whose own text is not read.
+   * Shadow roots and slots are followed as they are rendered, so the text of a component counts where
+   * it shows. Built once per block and measurement.
+   */
+  function lineItems(block) {
+    const items = [];
+    const visit = (node) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        items.push({ text: node });
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return;
+      if (node.nodeType === Node.ELEMENT_NODE && node !== block) {
+        if (node.localName === "br") {
+          items.push({ break: true });
+          return;
+        }
+        const display = getComputedStyle(node).display;
+        if (display === "none") return;
+        if (node.matches(CONTROL) && !node.matches("label,option")) {
+          items.push({ control: node });
+          return;
+        }
+        // An element that only has a tabindex can be a target too; its text is read, but never for itself.
+        if (node.matches(INTERACTIVE)) items.push({ control: node });
+        // A nested block is a line of its own: a target in it has that block as its block.
+        if (node.localName !== "slot" && !INLINE_DISPLAY.test(display)) {
+          items.push({ break: true });
+          return;
+        }
+      }
+      const slotted = node.localName === "slot" ? node.assignedNodes({ flatten: true }) : [];
+      const children = slotted.length > 0 ? slotted : node.shadowRoot ? node.shadowRoot.childNodes : node.childNodes;
+      for (const child of children) visit(child);
+    };
+    visit(block);
+    return items;
+  }
+
   /**
    * The inline exception of WCAG 2.5.8: the target is in a sentence, or its size is constrained by the
    * line-height of text that is not a target. Being inline in a li or span is not enough: a page number
-   * alone in its li sits in no sentence. The target counts as inline only when its block has text of its
-   * own, outside every control, on a line the target also stands on.
+   * alone in its li sits in no sentence. The target counts as inline only when its logical line (the
+   * inline content of its block up to a <br> or a nested block) holds a visible word of two letters or
+   * more outside every control. Digits do not count, so "11 12 13" with the current page as plain text
+   * is no sentence; nor does text with aria-current or aria-hidden (an icon ligature), or text drawn
+   * outside the block. A logical line does not depend on the width of the window, so a sentence that
+   * wraps at 320 pixels keeps its link in it.
    */
-  function inlineInText(element) {
+  function inlineInText(element, cache) {
     if (getComputedStyle(element).display !== "inline") return false;
     let block = composedParent(element);
-    while (block && ["inline", "contents"].includes(getComputedStyle(block).display)) block = composedParent(block);
+    while (block && INLINE_DISPLAY.test(getComputedStyle(block).display)) block = composedParent(block);
     if (!block) return false;
-    const lines = [...element.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
-    if (lines.length === 0) return false;
+    let items = cache.get(block);
+    if (!items) {
+      items = lineItems(block);
+      cache.set(block, items);
+    }
+    const at = items.findIndex((item) => item.control === element);
+    if (at < 0) return false;
+    const blockRect = block.getBoundingClientRect();
     const range = document.createRange();
-    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-    let letters = 0;
-    for (let node = walker.nextNode(), seen = 0; node && seen < 500; node = walker.nextNode(), seen++) {
-      if (element.contains(node) || !/[\p{L}\p{N}]/u.test(node.data)) continue;
-      const parent = node.parentElement;
-      if (!parent || !isVisible(parent)) continue;
+    const isWord = (node) => {
+      if (!/\p{L}{2,}/u.test(node.data) || element.contains(node)) return false;
+      const parent = node.parentElement ?? (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null);
+      if (!parent) return false;
+      for (let up = parent; up; up = composedParent(up)) {
+        if (up.matches("[aria-hidden=true],[aria-current]:not([aria-current=false])")) return false;
+        if (up === block) break;
+      }
+      if (!isVisible(parent)) return false;
       // Text hidden for the eye, such as a 1 pixel "visually hidden" span, constrains no line.
       const own = parent.getBoundingClientRect();
-      if (own.width <= 1 || own.height <= 1) continue;
-      // Text of another control is a target itself, not the text around this one.
-      let inControl = false;
-      for (let up = parent; up && up !== block; up = up.parentElement) {
-        if (up.matches(CONTROL) && !up.matches("label,option")) {
-          inControl = true;
-          break;
-        }
-      }
-      if (inControl) continue;
+      if (own.width <= 1 || own.height <= 1) return false;
       range.selectNodeContents(node);
-      const onSameLine = [...range.getClientRects()].some((text) => text.width > 0 && lines.some((line) => text.top < line.bottom - 1 && text.bottom > line.top + 1));
-      if (!onSameLine) continue;
-      letters += (node.data.match(/[\p{L}\p{N}]/gu) ?? []).length;
-      if (letters >= 2) return true;
+      // Text moved off screen (left: -10000px) is not next to the target.
+      return [...range.getClientRects()].some((rect) => rect.width > 0 && rect.right > blockRect.left && rect.left < blockRect.right && rect.bottom > blockRect.top && rect.top < blockRect.bottom);
+    };
+    // Outward from the target, nearest first, up to the end of the logical line on either side.
+    let left = true;
+    let right = true;
+    for (let step = 1; step <= LINE_REACH && (left || right); step++) {
+      for (const index of [at - step, at + step]) {
+        const goingLeft = index < at;
+        if (goingLeft ? !left : !right) continue;
+        const item = items[index];
+        if (!item || item.break) {
+          if (goingLeft) left = false;
+          else right = false;
+          continue;
+        }
+        if (item.text && isWord(item.text)) return true;
+      }
     }
     return false;
   }
 
   function targetSizes() {
+    const lines = new Map();
     return deepQueryAll(INTERACTIVE)
       .filter((element) => shownAs(element) !== null && !member(element, "disabled"))
       .map((element) => {
         const rect = shownAs(element).getBoundingClientRect();
-        return { ...describe(element), width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10, inlineInText: inlineInText(element) };
+        return { ...describe(element), width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10, inlineInText: inlineInText(element, lines) };
       });
   }
 

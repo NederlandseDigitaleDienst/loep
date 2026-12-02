@@ -1241,6 +1241,8 @@ export const textSpacing: Extractor = (run) => {
 };
 
 export const MINIMUM_TARGET = 24;
+/** How many small targets with room enough the dossier shows as examples next to their count. */
+const ENOUGH_ROOM_EXAMPLES = 5;
 
 type TargetBox = PageData["targets"][number]["box"];
 const boxContains = (outer: TargetBox, inner: TargetBox): boolean => outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.width >= inner.x + inner.width && outer.y + outer.height >= inner.y + inner.height;
@@ -1269,16 +1271,24 @@ export const targetSize: Extractor = (run) => {
   const show = (target: ReturnType<typeof small>[number]) => ({ tag: target.tag, name: axName(target) || target.text.slice(0, 60), size: `${target.width}x${target.height}`, spacing: target.tooCloseTo ? `te dicht bij ${target.tooCloseTo}` : "genoeg ruimte: de cirkel van 24 pixels raakt geen ander doel", region: target.region, where: where(target), box: target.box });
   const rows = (select: (page: PageData) => Target[]) =>
     group(run, (page) => small(select(page)), (target) => `${target.tag}|${target.text.slice(0, 40)}|${target.width}x${target.height}|${target.region}|${target.tooCloseTo !== null}`).map((entry) => ({ ...show(entry.example), occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), firstPage: entry.pages[0] }));
+  // Only a row that is too close asks for a judgement; a small target with room enough is counted, with a few examples.
+  const split = <Row extends { spacing: string; box: unknown }>(all: Row[]) => {
+    const roomy = all.filter((row) => !row.spacing.startsWith("te dicht bij"));
+    return {
+      smallerThanMinimum: all.filter((row) => row.spacing.startsWith("te dicht bij")),
+      enoughRoom: { rows: roomy.length, examples: roomy.slice(0, ENOUGH_ROOM_EXAMPLES).map(({ spacing: _spacing, box: _box, ...rest }) => rest) },
+    };
+  };
   const measuredSmallest = run.pages.filter((page) => page.smallest?.targets !== undefined);
   return {
     pagesExamined: run.pages.length,
     targetsExamined: run.pages.reduce((sum, page) => sum + page.targets.length, 0),
-    method: `Afmeting van elk zichtbaar bedieningselement. Links in lopende tekst vallen onder de uitzondering en zijn niet meegeteld: een link telt als lopende tekst als er op dezelfde regel tekst van hetzelfde blok staat die zelf geen bedieningselement is. Een link die alleen in een lijstitem of alinea staat, zoals een paginanummer, is wel gemeten. Voor elk doel kleiner dan ${MINIMUM_TARGET} bij ${MINIMUM_TARGET} CSS-pixels is de uitzondering voor tussenruimte nagerekend: een cirkel van ${MINIMUM_TARGET} pixels om het midden mag geen ander doel raken en ook niet de cirkel van een ander klein doel (zie spacing). Gemeten in het standaardvenster, op 320 pixels breed (\`at320\`) en in elke toestand uit het sitemodel (\`states\`), elk met de bedieningselementen die daar zichtbaar zijn.`,
-    smallerThanMinimum: rows((page) => page.targets),
-    at320: measuredSmallest.length === 0 ? { examined: false, note: "Op 320 pixels breed zijn de afmetingen in deze run niet gemeten." } : { examined: true, pagesExamined: measuredSmallest.length, targetsExamined: measuredSmallest.reduce((sum, page) => sum + page.smallest!.targets.length, 0), smallerThanMinimum: rows((page) => page.smallest?.targets ?? []) },
+    method: `Afmeting van elk zichtbaar bedieningselement. Links in lopende tekst vallen onder de uitzondering en zijn niet meegeteld: een link telt als lopende tekst als er in zijn blok, op dezelfde regel tot een regeleinde of een ander blok, een zichtbaar woord van minstens twee letters staat dat zelf geen bedieningselement is. Cijfers, de huidige pagina (aria-current), tekst met aria-hidden en tekst buiten het blok tellen niet. Een link die alleen in een lijstitem of alinea staat, zoals een paginanummer, is wel gemeten.Voor elk doel kleiner dan ${MINIMUM_TARGET} bij ${MINIMUM_TARGET} CSS-pixels is de uitzondering voor tussenruimte nagerekend: een cirkel van ${MINIMUM_TARGET} pixels om het midden mag geen ander doel raken en ook niet de cirkel van een ander klein doel (zie spacing). In \`smallerThanMinimum\` staan alleen de doelen die te dicht bij een ander doel liggen; de kleine doelen met genoeg ruimte staan geteld in \`enoughRoom\`, met hooguit ${ENOUGH_ROOM_EXAMPLES} voorbeelden. Gemeten in het standaardvenster, op 320 pixels breed (\`at320\`) en in elke toestand uit het sitemodel (\`states\`), elk met de bedieningselementen die daar zichtbaar zijn.`,
+    ...split(rows((page) => page.targets)),
+    at320: measuredSmallest.length === 0 ? { examined: false, note: "Op 320 pixels breed zijn de afmetingen in deze run niet gemeten." } : { examined: true, pagesExamined: measuredSmallest.length, targetsExamined: measuredSmallest.reduce((sum, page) => sum + page.smallest!.targets.length, 0), ...split(rows((page) => page.smallest?.targets ?? [])) },
     states: reachedStates(run).map((state) => {
       const targets = run.stateEvidence?.[state.id]?.targets;
-      return targets ? { state: state.id, examined: true, viewport: state.viewport ? `${state.viewport.width}x${state.viewport.height}` : null, targetsExamined: targets.length, smallerThanMinimum: small(targets).map(show) } : { state: state.id, examined: false };
+      return targets ? { state: state.id, examined: true, viewport: state.viewport ? `${state.viewport.width}x${state.viewport.height}` : null, targetsExamined: targets.length, ...split(small(targets).map(show)) } : { state: state.id, examined: false };
     }),
   };
 };

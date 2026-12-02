@@ -1004,9 +1004,15 @@ test("the 2.5.8 extractor does not count a focusable region around a small targe
   const small = target("button", "button.small", { x: 100, y: 100, width: 16, height: 16 });
   const far = target("button", "button.far", { x: 400, y: 100, width: 16, height: 16 });
   const near = target("button", "button.near", { x: 120, y: 100, width: 16, height: 16 });
-  const spacing = (targets: unknown[]): string[] => (targetSize(gateRun([{ ...gatePage("P1", "https://site.nl/"), targets } as unknown as PageData]), "2.5.8") as { smallerThanMinimum: { spacing: string }[] }).smallerThanMinimum.map((entry) => entry.spacing);
-  assert.ok(spacing([main, small, far]).every((text) => text.startsWith("genoeg ruimte")), "the main with tabindex=-1 around them is no neighbour");
-  assert.ok(spacing([main, small, near]).every((text) => text.startsWith("te dicht bij button")), "a real neighbour still counts");
+  type Dossier = { smallerThanMinimum: { spacing: string }[]; enoughRoom: { rows: number; examples: Record<string, unknown>[] } };
+  const dossier = (targets: unknown[]): Dossier => targetSize(gateRun([{ ...gatePage("P1", "https://site.nl/"), targets } as unknown as PageData]), "2.5.8") as Dossier;
+  const apart = dossier([main, small, far]);
+  assert.deepEqual(apart.smallerThanMinimum, [], "the main with tabindex=-1 around them is no neighbour");
+  assert.equal(apart.enoughRoom.rows, 2, "small targets with room enough are counted");
+  assert.deepEqual(apart.enoughRoom.examples.map((row) => [row.size, "spacing" in row, "box" in row]), [["16x16", false, false], ["16x16", false, false]], "an example is short: no spacing, no box");
+  const close = dossier([main, small, near]);
+  assert.ok(close.smallerThanMinimum.length === 2 && close.smallerThanMinimum.every((row) => row.spacing.startsWith("te dicht bij button")), "a real neighbour still counts, and each row that is too close is listed in full");
+  assert.equal(close.enoughRoom.rows, 0);
 });
 
 test("the Tab walk goes through a frame with several controls and carries on behind it", async () => {

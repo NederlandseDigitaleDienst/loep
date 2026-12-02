@@ -67,6 +67,8 @@ test("Lindewaard: the page numbers are measured, too small and too close to each
     assert.ok(small(target), `${target.text} is smaller than ${MINIMUM_TARGET} pixels`);
     assert.notEqual(tooClose(target, targets), null, `${target.text} is too close to the next page number`);
   }
+  // The page numbers are plain inline links in a li: the case of #840.
+  assert.ok(pages.every((target) => target.width <= 18 && target.height <= 17), pages.map((target) => `${target.width}x${target.height}`).join(", "));
   // A link in a sentence keeps its exception: "Bel 14 0345 of stuur een bericht".
   assert.equal(targets.find((target) => target.text === "14 0345")?.inlineInText, true);
 });
@@ -96,6 +98,17 @@ test("only a link with text of its block on the same line counts as inline", asy
 <p><span class="verborgen">Ga naar</span> <a href="/z" id="alleen-verborgen">Volgende</a></p>
 <p>Een lange regel tekst die doorloopt.<br><a href="/w" id="eigen-regel">Op een eigen regel</a></p>
 <p><button>Knop</button> <a href="/k" id="naast-knop">Link</a></p>
+<p><a href="/11" id="nummer-11">11</a> <span aria-current="page">Pagina 12</span> <a href="/13" id="nummer-13">13</a></p>
+<p><span aria-hidden="true">chevron_right</span><a href="/v" id="icoon">Volgende</a></p>
+<p><span style="position: relative; left: -10000px">Ga naar pagina</span><a href="/b" id="buiten-beeld">Volgende</a></p>
+<p style="width: 90px">Lees het hele bericht over de <a href="/f" id="omgebroken">fietsenstalling</a></p>
+<p id="lang">${"<span>x</span>".repeat(600)} Lees <a href="/d" id="ver-weg">dit</a></p>
+<p><x-zin><a href="/c" id="in-component">hier</a></x-zin></p>
+<p><x-leeg><a href="/l" id="component-zonder-tekst">Alleen</a></x-leeg></p>
+<script>
+customElements.define("x-zin", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = "Lees <slot></slot> verder"; } });
+customElements.define("x-leeg", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = "<span><slot></slot></span>"; } });
+</script>
 </body></html>`);
     const targets = await call<Measured[]>(page, "targetSizes");
     const inline = (id: string): boolean | undefined => targets.find((target) => target.path.at(-1) === `#${id}`)?.inlineInText;
@@ -109,6 +122,14 @@ test("only a link with text of its block on the same line counts as inline", asy
     assert.equal(inline("alleen-verborgen"), false, "visually hidden text next to the link constrains no line");
     assert.equal(inline("eigen-regel"), false, "text on another line of the block does not count");
     assert.equal(inline("naast-knop"), false, "the text of another control is a target itself");
+    assert.equal(inline("nummer-11"), false, "digits and the current page are no sentence");
+    assert.equal(inline("nummer-13"), false);
+    assert.equal(inline("icoon"), false, "the ligature text of an icon hidden with aria-hidden is no sentence");
+    assert.equal(inline("buiten-beeld"), false, "text moved off screen is not next to the link");
+    assert.equal(inline("omgebroken"), true, "a sentence that wraps keeps its link, at any width");
+    assert.equal(inline("ver-weg"), true, "a link far into its block is read from where it stands");
+    assert.equal(inline("in-component"), true, "the text of a component around its slot counts");
+    assert.equal(inline("component-zonder-tekst"), false, "a component without text around its slot adds none");
   } finally {
     await page.context().close();
   }
