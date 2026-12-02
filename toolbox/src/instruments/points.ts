@@ -3,7 +3,7 @@ import type { CDPSession, Frame, Page } from "playwright";
 import { PNG } from "pngjs";
 import { tabPoint } from "../browser/frame.ts";
 import { ownWorld } from "../browser/world.ts";
-import { contrastRatio, floorRatio, type Rgb } from "../lib/contrast.ts";
+import { contrastRatio, floorRatio, luminance, type Rgb } from "../lib/contrast.ts";
 import { drawMarks } from "../session/marks.ts";
 
 /**
@@ -44,7 +44,7 @@ const STILL_MS = 150;
 export interface PointReading {
   /** The point as given: CSS pixels in the picture that `crop <ref>` makes of the element. */
   at: [number, number];
-  /** The colour there; for a gradient the least contrasting one. Null when it could not be read. */
+  /** The colour there; for a gradient the colour in its middle. Null when it could not be read. */
   colour: string | null;
   /** The lightest and the darkest colour of a gradient at the point; absent where the point has one colour. */
   gradient?: [string, string];
@@ -53,6 +53,7 @@ export interface PointReading {
 }
 
 export type PointsAnswer =
+  /** `foreground` and `background`: the least contrasting pair, of the colours at the points and of those that meet at the boundary between them. */
   | { points: [PointReading, PointReading]; ratio: number; foreground: string; background: string; gradient: boolean }
   | { points: PointReading[]; ratio: null; refused: string };
 
@@ -104,16 +105,32 @@ function lineBetween(image: PNG, from: [number, number], to: [number, number]): 
 }
 
 /**
- * Whether the line between the points crosses one boundary: every step on it lies within one
- * stretch no longer than `transition` pixels. Gives the colours just before and after that stretch,
- * or null when nothing on the line steps, or a reason when more than one boundary lies between them.
+ * The two colours that meet at the boundary between the points, when the line between them crosses
+ * one. Every step on the line must lie within one stretch of at most `transition` pixels. Inside
+ * that stretch, a run of one colour of at least `run` pixels is a line of its own, such as a border
+ * of one CSS pixel; shorter runs are the smoothing of the edge. Such a line "is considered to be
+ * subsumed into the color closest in brightness" (WCAG Understanding 1.4.11, "Adjacent colors"):
+ * it joins the side whose luminance is closest, and the boundary lies where the two sides meet.
+ * Without any step, every colour on the line must be one of the colours at the two points: else the
+ * line runs gradually past colours that the points do not have, and there is no boundary between
+ * them. Also gives the colours on each side of the boundary, from the point up to it. Null when the
+ * points are of one colour; a reason to refuse.
  */
-export function oneBoundary(line: Rgb[], transition: number): { before: Rgb; after: Rgb } | null | string {
+export function boundaryPair(line: Rgb[], transition: number, run: number, atPoints: Rgb[]): { pair: [Rgb, Rgb]; near: Rgb[]; far: Rgb[] } | null | string {
   const steps = line.slice(1).flatMap((colour, index) => (step(colour, line[index]!) > STEP ? [index] : []));
-  if (steps.length === 0) return null;
+  if (steps.length === 0) {
+    if (line.every((colour) => atPoints.some((known) => same(known, colour)))) return null;
+    return "tussen de twee punten ligt geen grens: de kleur verloopt geleidelijk naar kleuren die bij geen van beide punten liggen. Leg de punten aan weerszijden van de grens die je ziet, dicht bij elkaar";
+  }
   const [first, last] = [steps[0]!, steps.at(-1)!];
   if (last - first + 1 > transition) return "tussen de twee punten ligt nog iets anders: de lijn ertussen gaat over meer dan één grens, of over een overgang breder dan een pixel. Leg de punten aan weerszijden van één grens, dicht bij elkaar";
-  return { before: line[first]!, after: line[last + 1]! };
+  // The colours in order: the side of the first point, each line of its own, the side of the second point.
+  const lines = steps.slice(1).flatMap((end, index) => (end - steps[index]! >= run ? [line[Math.round((steps[index]! + 1 + end) / 2)]!] : []));
+  const [near, far] = [line[first]!, line[last + 1]!];
+  // Each line joins the side closest in luminance; the boundary is between the last colour of the one side and the first of the other.
+  const toNear = lines.filter((colour) => Math.abs(luminance(colour) - luminance(near)) <= Math.abs(luminance(colour) - luminance(far)));
+  const toFar = lines.slice(toNear.length);
+  return { pair: [toNear.at(-1) ?? near, toFar[0] ?? far], near: line.slice(0, first + 1), far: line.slice(last + 1) };
 }
 
 interface Placed {
@@ -272,16 +289,16 @@ export async function pointsContrast(tab: Page, page: Page, path: string[], give
       const still = now !== null && later !== null && now.colours.length === later.colours.length && now.colours.every((colour) => later.colours.some((other) => same(colour, other)));
       const lightest = now && [...now.colours].sort((a, b) => contrastRatio(b, [0, 0, 0]) - contrastRatio(a, [0, 0, 0]))[0]!;
       const darkest = now && [...now.colours].sort((a, b) => contrastRatio(a, [0, 0, 0]) - contrastRatio(b, [0, 0, 0]))[0]!;
-      readings.push({ at: given[index]!, colour: now && !now.edge && now.colours.length === 1 ? hex(now.colours[0]!) : null, ...(now && !now.edge && now.colours.length > 1 ? { gradient: [hex(lightest!), hex(darkest!)] as [string, string] } : {}), on: point.on });
+      readings.push({ at: given[index]!, colour: now && !now.edge ? hex(pixel(first, x, y)) : null, ...(now && !now.edge && now.colours.length > 1 ? { gradient: [hex(lightest!), hex(darkest!)] as [string, string] } : {}), on: point.on });
       sides.push(now?.colours ?? []);
       if (refused) continue;
       if (!point.belongs) refused = `punt ${label} ligt op een ander element (${point.on || "niets"}), niet op het element of wat eromheen ligt`;
       else if (!now || now.edge) refused = `bij punt ${label} loopt een rand door het vlak (een rand die vervloeit, of een afbeelding): kies een plek midden in een vlak, en bij een dunne lijn midden op de lijn`;
       else if (!still) refused = `de kleur bij punt ${label} verandert terwijl ze wordt gelezen`;
     }
-    // One CSS pixel of the tab, and one more for rounding.
-    const crossed = refused ? null : oneBoundary(lineBetween(first, centres[0]!, centres[1]!), Math.ceil(scale) + 1);
-    if (typeof crossed === "string") refused = crossed;
+    // One CSS pixel of the tab, and one more for rounding; a run of half a CSS pixel is a colour of its own.
+    const met = refused ? null : boundaryPair(lineBetween(first, centres[0]!, centres[1]!), Math.ceil(scale) + 1, Math.ceil(scale / 2), sides.flat());
+    if (typeof met === "string") refused = met;
     const marked = PNG.sync.read(PNG.sync.write(first));
     drawMarks(
       marked,
@@ -289,12 +306,15 @@ export async function pointsContrast(tab: Page, page: Page, path: string[], give
     );
     await writeFile(picture, PNG.sync.write(marked));
     if (refused) return { points: readings, ratio: null, refused };
-    // The least contrasting pair: of the colours at the two points, and of the colours just on either side of the boundary between them.
-    const pairs: [Rgb, Rgb][] = sides[0]!.flatMap((one) => sides[1]!.map((two): [Rgb, Rgb] => [one, two]));
-    if (crossed && typeof crossed !== "string") pairs.push([crossed.before, crossed.after]);
+    // The adjacent colours are the two that meet at the boundary: what lies further from it, such as the fill behind a border, is not adjacent.
+    // A side that changes, such as a gradient or the fading edge of a shadow, has no one colour at the boundary. Then the colours at the
+    // points count too, where the judge put them in the middle of the area ("take the central color of that area"), and the least
+    // contrasting pair is the answer ("choose the least contrasting area to test"; both WCAG Understanding 1.4.11).
+    const varies = (colours: Rgb[]): boolean => colours.some((colour) => !same(colour, colours[0]!));
+    const gradient = sides.some((colours) => colours.length > 1) || (met !== null && typeof met !== "string" && (varies(met.near) || varies(met.far)));
+    const atBoth = sides[0]!.flatMap((one) => sides[1]!.map((two): [Rgb, Rgb] => [one, two]));
+    const pairs: [Rgb, Rgb][] = met && typeof met !== "string" ? [met.pair, ...(gradient ? atBoth : [])] : atBoth;
     const [foreground, background] = pairs.sort((a, b) => contrastRatio(...a) - contrastRatio(...b))[0]!;
-    const gradient = sides.some((colours) => colours.length > 1);
-    if (gradient) for (const [index, colours] of sides.entries()) if (colours.length > 1) readings[index] = { ...readings[index]!, colour: hex(index === 0 ? foreground : background) };
     return { points: [readings[0]!, readings[1]!], ratio: floorRatio(contrastRatio(foreground, background)), foreground: hex(foreground), background: hex(background), gradient };
   } finally {
     await cdp.detach().catch(() => undefined);

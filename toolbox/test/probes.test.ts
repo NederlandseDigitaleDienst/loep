@@ -194,7 +194,7 @@ test("the hover probe measures the boundary and the drawing of a control while i
 
 test("a slider the browser draws gets no ratio of its own in the sweep or under the pointer, and is a row of its own in the dossier (#804)", async () => {
   const page = await open("/sliders.html");
-  const sliders = ["#volume", "#middle", "#flush", "#gradient", "#hairline", "#under", "#ringed", "#veiled"];
+  const sliders = ["#volume", "#middle", "#flush", "#gradient", "#hairline", "#under", "#ringed", "#mid-border", "#ramp", "#veiled"];
   const atRest = (await pageContrast(page)).controls;
   for (const id of sliders) {
     const measured = atRest.find((control) => control.where === id)!;

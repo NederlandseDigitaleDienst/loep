@@ -418,7 +418,8 @@ test("a slider the browser draws is not measured by itself, and contrast --betwe
   assert.equal((await loep("contrast", [volume])).control && ((await loep("contrast", [volume])).control as { outcome: string }).outcome, "cantTell", "also under the pointer");
   const onTrack = await loep("contrast", [volume], between(thumb, 24, thumb, 13));
   assert.deepEqual([onTrack.colours, onTrack.ratio, onTrack.state], ["#0075ff en #000000", 4.9, "hover"]);
-  assert.deepEqual((await loep("contrast", [volume], between(30, 24, 30, 13))).colours, "#005cc8 en #000000");
+  // The filled track against the black: its border of one pixel is closest to the track in brightness, so the border touches the black.
+  assert.deepEqual((await loep("contrast", [volume], between(30, 24, 30, 13))).colours, "#28568c en #000000");
   const middle = await ref("css:#middle");
   await loep("hover", [middle]);
   const onThumb = await loep("contrast", [middle], between(thumbAt(width, 0.5), 24, thumbAt(width, 0.5), 13));
@@ -453,6 +454,8 @@ test("a slider the browser draws is not measured by itself, and contrast --betwe
   await refused(hairline, between(thumbAt(hairWidth, 0.5) + edge, 16 + 12 - edge, thumbAt(hairWidth, 0.5), 10), /rand door het vlak/);
   // On the top of the circle the border of one pixel is read as its own colour.
   assert.deepEqual((await loep("contrast", [hairline], between(thumbAt(hairWidth, 0.5), 16.5, thumbAt(hairWidth, 0.5), 10))).colours, "#767676 en #ffffff");
+  // From the white fill to the white page across that border: the border is what touches the page, not the fill.
+  assert.deepEqual((await loep("contrast", [hairline], between(thumbAt(hairWidth, 0.5), 20, thumbAt(hairWidth, 0.5), 10))).ratio, 4.5);
   // The points are in the picture crop made: with a margin of 40 they lie 24 pixels further down. Across, crop stops at the edge of the window, 24 pixels before the element.
   const wide = await loep("contrast", [hairline], { ...between(thumbAt(hairWidth, 0.5) + 8, 40.5, thumbAt(hairWidth, 0.5) + 8, 34), margin: "40" });
   assert.deepEqual([wide.colours, (observation(wide.id).result as { margin: number }).margin], ["#767676 en #ffffff", 40]);
@@ -466,6 +469,14 @@ test("a slider the browser draws is not measured by itself, and contrast --betwe
   const ringedWidth = await widthOf(ringed);
   assert.deepEqual((await loep("contrast", [ringed], between(thumbAt(ringedWidth, 0.5), 28, thumbAt(ringedWidth, 0.5) + 10, 28))).ratio, 1.3);
   await refused(ringed, between(thumbAt(ringedWidth, 0.5), 28, thumbAt(ringedWidth, 0.5) + 30, 28), /nog iets anders/);
+  // A border of one pixel between the fill and the page is a colour of its own: the fill against the page across it is the border against the page.
+  const midBorder = await ref("css:#mid-border");
+  const across = await loep("contrast", [midBorder], between(thumbAt(200, 0.5), 24, thumbAt(200, 0.5), 13));
+  assert.deepEqual([across.colours, across.ratio], ["#a0a0a0 en #ffffff", 2.6]);
+  // Without a step on the line, the colours that the points do not have are no boundary: refused. Next to the thumb, the track of its own colour gives 1.
+  const ramp = await ref("css:#ramp");
+  await refused(ramp, between(thumbAt(200, 0.5), 24, thumbAt(200, 0.5) + 40, 24), /geen grens/);
+  assert.equal((await loep("contrast", [ramp], between(thumbAt(200, 0.5), 24, thumbAt(200, 0.5) + 12, 24))).ratio, 1);
   // A block that lets the pointer through lies over the thumb: what is seen there is not the slider.
   await refused(await ref("css:#veiled"), between(thumbAt(200, 0.5), 24, thumbAt(200, 0.5), 10), /pointer-events: none/);
   await refused(await ref("css:#under"), between(thumbAt(200, 0.5), 24, thumbAt(200, 0.5), 30), /ander element/);
