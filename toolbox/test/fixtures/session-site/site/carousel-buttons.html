@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Carrousel met een knop per dia - Testsite sessie</title><link rel="stylesheet" href="/site.css">
+<style>.dia { display: none; } .dia.actief { display: block; }</style></head>
+<body>
+<main><h1>Uitgelicht</h1>
+<div class="dias">
+<div class="dia actief"><p>Eerste dia over de markt.</p><button type="button">Lees de eerste dia</button></div>
+<div class="dia"><p>Tweede dia over het zwembad.</p><button type="button">Lees de tweede dia</button></div>
+<div class="dia"><p>Derde dia over de bibliotheek.</p><button type="button">Lees de derde dia</button></div>
+</div>
+</main>
+<script>
+// A carousel that turns by itself, with a button in each slide that does nothing. It starts on the first key, so the
+// page looks still while it is watched, and turns between presses: 700 ms after the key, then every 1500 ms.
+const slides = [...document.querySelectorAll(".dia")];
+let current = 0;
+const turn = () => {
+  slides[current].classList.remove("actief");
+  current = (current + 1) % slides.length;
+  slides[current].classList.add("actief");
+};
+document.addEventListener("keydown", () => setTimeout(() => { turn(); setInterval(turn, 1500); }, 700), { once: true });
+</script>
+</body>
+</html>

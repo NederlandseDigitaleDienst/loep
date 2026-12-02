@@ -29,6 +29,8 @@ export interface Activation {
   appeared: Appeared | null;
   /** The run refused a request or message while the trigger was activated. */
   requestBlocked: boolean;
+  /** The request or message after which no other way of pressing was tried, when nothing showed before it. */
+  stoppedBy?: string;
 }
 
 /**
@@ -207,9 +209,12 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
   const volatile = watch.patterns;
   const startUrl = page.url();
   const writes = watchWrites(page, options);
+  /** The label of the trigger read at once after the last press, before the page settles: a handler that removes the trigger has run by then, a timer seldom. */
+  let labelAtPress: string | null = null;
   const press = async (by: ActivatedBy): Promise<void> => {
     if (by === "click") await (await handleFor(page, 0))?.click({ timeout: 2000 }).catch(() => undefined);
     else await page.keyboard.press(by);
+    labelAtPress = await triggerLabel(page);
     await page.waitForTimeout(SETTLE_MS);
   };
   const result = (by: ActivatedBy, stateChanged: boolean, appeared: Appeared | null): Activation => ({ found: true, by, stateChanged, appeared, requestBlocked: writes.refused() });
@@ -218,7 +223,9 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
     const first = writes.first();
     return first ? { ...appeared, stoppedBy: first } : appeared;
   };
-  const describe = (change: Change, focus: string | null): Promise<Appeared> => appearedOf(page, path, change, focus, watch);
+  /** Set per press: whether the trigger went away right after it, on a page where nothing turned by itself (see `revealedRegions`). */
+  let revealOptions = { triggerGoneAtPress: false };
+  const describe = (change: Change, focus: string | null): Promise<Appeared> => appearedOf(page, path, change, focus, watch, revealOptions);
   /**
    * Text that is new only because a hidden part became visible away from the trigger (`via: "revealed"`) counts only when
    * pressing again hid it and once more showed it: a part that a timer unhides looks the same. Without that toggle it goes
@@ -239,6 +246,17 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
     await call<number>(page, "markStatusRegions");
     let signalBefore = await snapshot();
     for (const by of ["Enter", "Space", "click"] as const) {
+      // A press that sent or tried to send something, without anything to see: no other way of pressing after it.
+      if (by !== "Enter" && writes.count() > 0) {
+        const first = writes.first();
+        return { found: true, by: null, stateChanged: false, appeared: null, requestBlocked: writes.refused(), ...(first ? { stoppedBy: first } : {}) };
+      }
+      // Space goes to whatever has focus: put it back on the trigger, and stop when that is no longer possible.
+      if (by === "Space" && !(await triggerHasFocus(page))) {
+        await page.evaluate(() => (window as unknown as { __loep: { registry: HTMLElement[] } }).__loep.registry[0]?.focus()).catch(() => undefined);
+        if (!(await triggerHasFocus(page))) return { found: true, by: null, stateChanged: false, appeared: null, requestBlocked: writes.refused() };
+      }
+      revealOptions = { triggerGoneAtPress: false };
       if (by === "click") {
         // A click moves the pointer onto the trigger first: what hovering shows (a tooltip, a menu) is no reaction to the click.
         await (await handleFor(page, 0))?.hover({ timeout: 2000 }).catch(() => undefined);
@@ -258,6 +276,10 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
       }
       const first = await readChangeState(page);
       const firstChange = compareChange(before, first, volatile);
+      // Right after the press: whether the trigger went or changed, and where focus went. A banner that takes focus later does not count.
+      const labelAtFirst = await triggerLabel(page);
+      revealOptions = { triggerGoneAtPress: labelBefore !== null && labelAtPress === null && labelAtFirst === null && watch.patterns.size === 0 && watch.regions.size === 0 };
+      const focusIntoRevealed = await call<boolean>(page, "focusInRevealed", path, revealOptions).catch(() => false);
       // Space scrolls a page: a button that shows on scrolling (back to the top) is no reaction to it.
       if (!textChanged(firstChange) || (by === "Space" && firstChange.scrolled !== null)) {
         before = first;
@@ -288,13 +310,7 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
         continue;
       }
       // A reveal that a timer cannot fake: focus went into the part that became visible, or the trigger went away or changed its label.
-      const oneWay = !hasRevealed(appeared)
-        ? null
-        : (await call<boolean>(page, "focusInRevealed", path).catch(() => false))
-          ? ("focus erin" as const)
-          : (await triggerLabel(page)) !== labelBefore
-            ? ("knop veranderde" as const)
-            : null;
+      const oneWay = !hasRevealed(appeared) ? null : focusIntoRevealed ? ("focus erin" as const) : labelAtFirst !== labelBefore ? ("knop veranderde" as const) : null;
       /**
        * Ends the reaction without a toggle. Revealed text stays when the reveal was one way (`oneWay`). Otherwise it is set aside;
        * when nothing else is left, the next way of pressing is tried, unless something was sent or refused or focus left the
@@ -392,7 +408,7 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
   }
 }
 
-/** The text, name and title of the trigger as it is now; null when it left the page or is not shown. */
+/** The text, name and title of the trigger as it is now, with digits masked; null when it left the page or is not shown. */
 function triggerLabel(page: Page): Promise<string | null> {
   return page
     .evaluate(() => {
@@ -400,7 +416,8 @@ function triggerLabel(page: Page): Promise<string | null> {
       if (!trigger || !trigger.isConnected) return null;
       const rect = trigger.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0 || !trigger.checkVisibility({ visibilityProperty: true })) return null;
-      return [trigger.textContent?.replace(/\s+/g, " ").trim() ?? "", trigger.getAttribute("aria-label") ?? "", trigger.getAttribute("title") ?? ""].join("|");
+      // Digits are masked: a counter or a time in the label changes by itself.
+      return [trigger.textContent ?? "", trigger.getAttribute("aria-label") ?? "", trigger.getAttribute("title") ?? ""].map((part) => part.replace(/\s+/g, " ").trim().replace(/\d+/g, "#")).join("|");
     })
     .catch(() => null);
 }
@@ -445,12 +462,12 @@ const regionName = (role: string | null, ariaLive: string | null): string => [ro
  * status region is taken as the page reports it (`statusMessages`), with how it was before;
  * other text only when it stands near the trigger.
  */
-async function appearedOf(page: Page, path: string[], change: Change, focusAfter: string | null, watch: TextWatch): Promise<Appeared> {
+async function appearedOf(page: Page, path: string[], change: Change, focusAfter: string | null, watch: TextWatch, revealOptions: { triggerGoneAtPress: boolean }): Promise<Appeared> {
   const messages = (await call<{ messages: StatusMessage[] }>(page, "statusMessages").then((report) => report.messages, () => [] as StatusMessage[]))
     // A status region that changed by itself while nothing was pressed says nothing about the trigger.
     .filter((message) => !watch.patterns.has(pattern(message.text)) && !watch.regions.has(message.where));
   const chunks = [...new Set(change.appeared)].slice(0, 60);
-  const places = await call<TextPlace[]>(page, "textPlaces", chunks, path).catch(() => [] as TextPlace[]);
+  const places = await call<TextPlace[]>(page, "textPlaces", chunks, path, revealOptions).catch(() => [] as TextPlace[]);
   const inRegion = (message: StatusMessage): TextPlace | undefined => places.find((place) => place.statusRegion?.where === message.where);
   const all: AppearedText[] = [
     ...messages.map((message) => ({

@@ -145,14 +145,14 @@ test("a carousel that fades one slide into the next, both visible for a moment, 
 });
 
 test("revealed text far from the button: focus going into it and a button that goes count without a toggle, and nothing is pressed after a send or with focus elsewhere", async () => {
-  const run = async (name: string) => {
-    const page = await open(`${session.origin}/reveal-kinds.html`);
+  const run = async (name: string | RegExp, path = "/reveal-kinds.html") => {
+    const page = await open(`${session.origin}${path}`);
     try {
-      const trigger = (await call<Described[]>(page, "triggers")).find((element) => element.text === name);
+      const trigger = (await call<Described[]>(page, "triggers")).find((element) => (typeof name === "string" ? element.text === name : name.test(element.text)));
       assert.ok(trigger, `no trigger "${name}"`);
       await call<number>(page, "markShown");
       const activation = await activate(page, trigger.path, { blocked: () => 0 });
-      const pressed = await page.evaluate(() => (window as unknown as { pressed: { inMenu: number; send: number } }).pressed);
+      const pressed = await page.evaluate(() => (window as unknown as { pressed?: { inMenu: number; send: number; quiet: number; elsewhere: number } }).pressed ?? { inMenu: 0, send: 0, quiet: 0, elsewhere: 0 });
       return { activation, pressed };
     } finally {
       await page.context().close();
@@ -177,6 +177,38 @@ test("revealed text far from the button: focus going into it and a button that g
   assert.equal(readOn.activation.by, "Enter", JSON.stringify(readOn.activation));
   assert.equal(readOn.activation.appeared?.revealedCheck, "knop veranderde");
   assert.ok(readOn.activation.appeared!.texts.some((text) => text.text === "Hier staat de rest van het verhaal."));
+  // A press that only sends: no Space and no click after it, and the request is named.
+  const quiet = await run("Stil versturen");
+  assert.equal(quiet.activation.by, null, JSON.stringify(quiet.activation));
+  assert.equal(quiet.pressed.quiet, 1);
+  assert.match(quiet.activation.stoppedBy ?? "", /^POST /);
+  // A press that only moves focus elsewhere: Space goes to the trigger again, not to where focus went.
+  const away = await run("Focus weg");
+  assert.equal(away.pressed.elsewhere, 0, JSON.stringify(away.activation));
+});
+
+test("what appears by itself next to a button is no reveal of it: a banner that takes focus, a label that counts, a carousel with a button per slide", async () => {
+  const run = async (name: string | RegExp, path: string) => {
+    const page = await open(`${session.origin}${path}`);
+    try {
+      const trigger = (await call<Described[]>(page, "triggers")).find((element) => (typeof name === "string" ? element.text === name : name.test(element.text)));
+      assert.ok(trigger, `no trigger "${String(name)}"`);
+      await call<number>(page, "markShown");
+      return await activate(page, trigger.path, { blocked: () => 0 });
+    } finally {
+      await page.context().close();
+    }
+  };
+  // A banner that stays put and takes focus is not "focus erin": the text is kept as not checked, focus having left the button.
+  const banner = await run("Doet niets", "/reveal-timers.html?banner");
+  assert.notEqual(banner.appeared?.revealedCheck, "focus erin", JSON.stringify(banner));
+  if (banner.appeared) assert.equal(banner.appeared.revealedCheck, "niet opnieuw bediend");
+  // A part that a timer shows, next to a button whose label counts down: no reaction, and no "knop veranderde".
+  const counting = await run(/^Nog \d+ tellen$/, "/reveal-timers.html");
+  assert.equal(counting.by, null, JSON.stringify(counting));
+  // The slide that holds the button turns away by itself: no reveal of the next slide.
+  const slide = await run(/^Lees de .* dia$/, "/carousel-buttons.html");
+  assert.equal(slide.by, null, JSON.stringify(slide));
 });
 
 test("revealedRegions: a hidden part with its text that shows counts; an empty line, a swapped slide, the page, a part around the trigger and a swapped slotted slide do not", async () => {
@@ -196,6 +228,9 @@ test("revealedRegions: a hidden part with its text that shows counts; an empty l
       // Bootstrap: the slides differ in `active`, not in `hidden`.
       document.getElementById("item-1")!.classList.remove("active");
       document.getElementById("item-2")!.classList.add("active");
+      // Classes that differ only in what changed: `active` and `verborgen` traded places.
+      document.getElementById("li-1")!.className = "verborgen";
+      document.getElementById("li-2")!.className = "active";
     });
     const menu = await place("Menu-item verderop");
     assert.deepEqual([menu.near, menu.revealed], [false, true], "far from the button, in a part that was hidden with its text");
@@ -205,6 +240,7 @@ test("revealedRegions: a hidden part with its text that shows counts; an empty l
     assert.equal((await place("Tekst bij de knop binnen", ["#binnen"])).revealed, false, "a part that holds the trigger");
     assert.equal((await place("Tweede geslotte dia")).revealed, false, "a slotted slide that took the place of its sibling");
     assert.equal((await place("Tweede item")).revealed, false, "a slide that took the place of one that shares its class");
+    assert.equal((await place("Tweede tab")).revealed, false, "an item whose classes differ from its sibling's only in what changed");
     assert.equal((await place("Menu-item verderop", null)).revealed, false, "without a trigger nothing is revealed");
   } finally {
     await page.context().close();

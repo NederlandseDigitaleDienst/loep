@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Knoppen naast wat vanzelf verschijnt - Testsite sessie</title><link rel="stylesheet" href="/site.css">
+<style>
+.ruimte { height: 300px; }
+#banner { position: fixed; bottom: 0; left: 0; right: 0; background: #fff; }
+.dia { display: none; } .dia.actief { display: block; }
+</style></head>
+<body>
+<main><h1>Knoppen naast wat vanzelf verschijnt</h1>
+<button id="countdown" type="button">Nog 50 tellen</button>
+<div class="ruimte"></div>
+<div class="ruimte"></div>
+<button id="dead" type="button">Doet niets</button>
+<div class="ruimte"></div>
+<div class="ruimte"></div>
+<div id="later" hidden><p>Dit deel verschijnt na een tijdje vanzelf.</p></div>
+</main>
+<div id="banner" hidden><p>Schrijf u in voor de nieuwsbrief.</p><button id="banner-close" type="button">Nee, dank u</button></div>
+<script>
+// A label with a counter that changes by itself.
+let left = 50;
+setInterval(() => { left = Math.max(0, left - 1); document.getElementById("countdown").textContent = `Nog ${left} tellen`; }, 150);
+// On the first key, after a moment, a banner that stays put takes focus, and a part far below shows by itself.
+const params = new URLSearchParams(location.search);
+document.addEventListener("keydown", () => setTimeout(() => {
+  if (params.has("banner")) {
+    document.getElementById("banner").hidden = false;
+    document.getElementById("banner-close").focus();
+  } else document.getElementById("later").hidden = false;
+}, 150), { once: true });
+</script>
+</body>
+</html>

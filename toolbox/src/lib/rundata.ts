@@ -425,6 +425,8 @@ export interface DialogState {
   stateChanged?: boolean;
   /** While the trigger was activated, the run refused a request or message that would have changed something. What appeared may be how the page reacts to that refusal. Absent when nothing was refused, and in older runs. */
   requestBlocked?: boolean;
+  /** The request or socket message after which the trigger was not pressed in another way, when nothing showed before it. Absent otherwise. */
+  stoppedBy?: string;
   /** The text that appeared or went on activating, with its place and whether a status region tells it. Absent when there was none, and in older runs. */
   appeared?: Appeared;
   /**

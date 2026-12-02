@@ -1,25 +1,38 @@
 <!doctype html>
 <html lang="nl">
 <head><meta charset="utf-8"><title>Knoppen die iets verderop tonen - Testsite sessie</title><link rel="stylesheet" href="/site.css">
-<style>.ruimte { height: 300px; }</style></head>
+<style>
+.ruimte { height: 300px; }
+</style></head>
 <body>
+<header>
+<div class="balk"><button id="focus-menu" type="button">Menu met focus</button></div>
+<div class="ruimte"></div>
+<div class="ruimte"></div>
+<div id="menu-focus" hidden><p>Menu met een eigen knop</p><button id="in-menu" type="button">Eerste keuze</button></div>
+</header>
 <main><h1>Knoppen die iets verderop tonen</h1>
-<button id="focus-menu" type="button">Menu met focus</button>
-<div class="ruimte"></div>
-<div class="ruimte"></div>
 <button id="send" type="button">Opslaan en tonen</button>
 <div class="ruimte"></div>
 <div class="ruimte"></div>
 <button id="read-on" type="button">Lees verder</button>
 <div class="ruimte"></div>
 <div class="ruimte"></div>
-<div id="menu-focus" hidden><p>Menu met een eigen knop</p><button id="in-menu" type="button">Eerste keuze</button></div>
+<button id="quiet-send" type="button">Stil versturen</button>
+<div class="ruimte"></div>
+<div class="ruimte"></div>
+<button id="focus-away" type="button">Focus weg</button>
+<div class="ruimte"></div>
+<div class="ruimte"></div>
+<button id="elsewhere" type="button">Ergens anders</button>
+<div class="ruimte"></div>
+<div class="ruimte"></div>
 <div id="saved" hidden><p>Het bericht is opgeslagen.</p></div>
 <div id="rest" hidden><p>Hier staat de rest van het verhaal.</p></div>
 </main>
 <script>
-window.pressed = { inMenu: 0, send: 0 };
-// A menu far below its button that takes focus on its first control when it opens.
+window.pressed = { inMenu: 0, send: 0, quiet: 0, elsewhere: 0 };
+// A menu far below its button, in the same header, that takes focus on its first control when it opens.
 document.getElementById("focus-menu").addEventListener("click", () => {
   const menu = document.getElementById("menu-focus");
   menu.hidden = !menu.hidden;
@@ -37,6 +50,14 @@ document.getElementById("read-on").addEventListener("click", () => {
   document.getElementById("read-on").hidden = true;
   document.getElementById("rest").hidden = false;
 });
+// A button that only sends, and shows nothing.
+document.getElementById("quiet-send").addEventListener("click", () => {
+  window.pressed.quiet++;
+  fetch("/save", { method: "POST", body: "x" }).catch(() => undefined);
+});
+// A button that only moves focus to another button.
+document.getElementById("focus-away").addEventListener("click", () => document.getElementById("elsewhere").focus());
+document.getElementById("elsewhere").addEventListener("click", () => { window.pressed.elsewhere++; });
 </script>
 </body>
 </html>
