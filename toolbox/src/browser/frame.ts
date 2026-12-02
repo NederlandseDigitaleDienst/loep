@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { BrowserContext, CDPSession, Frame, Keyboard, Mouse, Page } from "playwright";
 import { PNG } from "pngjs";
+import { sharedContext } from "./world.ts";
 
 type Box = { x: number; y: number; width: number; height: number };
 type ScreenshotOptions = NonNullable<Parameters<Page["screenshot"]>[0]>;
@@ -80,31 +81,16 @@ async function frameSession(context: BrowserContext, page: Page, frame: Frame): 
   let session: CDPSession | null = null;
   for (; holder && !session; holder = holder.parentFrame()) session = holder.parentFrame() ? await context.newCDPSession(holder).catch(() => null) : await context.newCDPSession(page);
   if (!session) throw new Error("het ingesloten venster is niet te bereiken");
-  const token = `${Date.now()}-${Math.random()}`;
-  await frame.evaluate((value) => void ((window as unknown as { __loepFrame?: string }).__loepFrame = value), token);
-  try {
-    const candidates: number[] = [];
-    session.on("Runtime.executionContextCreated", (event) => {
-      if ((event.context.auxData as { isDefault?: boolean } | undefined)?.isDefault) candidates.push(event.context.id);
-    });
-    await session.send("Runtime.enable");
-    let contextId: number | null = null;
-    for (const id of candidates) {
-      const found = await session.send("Runtime.evaluate", { expression: "window.__loepFrame", contextId: id, returnByValue: true }).catch(() => null);
-      if (found?.result.value === token) contextId = id;
-    }
-    if (contextId === null) throw new Error("het ingesloten venster is niet te bereiken");
-    const inside = session;
-    return new Proxy(session, {
-      get(target, key) {
-        if (key === "send") return (method: string, parameters?: Record<string, unknown>) => (inside.send as (method: string, parameters?: unknown) => Promise<unknown>)(method, method === "Runtime.evaluate" ? { ...parameters, contextId } : parameters);
-        const value = Reflect.get(target, key) as unknown;
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    });
-  } finally {
-    await frame.evaluate(() => void delete (window as unknown as { __loepFrame?: string }).__loepFrame).catch(() => undefined);
-  }
+  // Not Runtime.enable on this session: whoever asked for it detaches it, and then a later frame of another origin does not answer (#808).
+  const { contextId } = await sharedContext(frame);
+  const inside = session;
+  return new Proxy(session, {
+    get(target, key) {
+      if (key === "send") return (method: string, parameters?: Record<string, unknown>) => (inside.send as (method: string, parameters?: unknown) => Promise<unknown>)(method, method === "Runtime.evaluate" ? { ...parameters, contextId } : parameters);
+      const value = Reflect.get(target, key) as unknown;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }
 
 /**
