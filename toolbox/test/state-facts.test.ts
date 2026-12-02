@@ -111,7 +111,7 @@ test("per state: what can take focus there and was not reached with Tab, and the
   const home = page("P1", "https://site.nl/", { links: [header[0]], controls: [header[1]] });
   const stop = (path: string, text: string) => element("button", path, { text, index: 0, inViewport: true, focusPixelShare: 0.1, coveredBy: null, outline: "auto" });
   const dialog = [button("#dialoog > button:nth-of-type(1)", "Sluiten"), button("#dialoog > button:nth-of-type(2)", "Verstuur"), button("#dialoog > button:nth-of-type(3)", "Annuleren"), button("#dialoog > button:nth-of-type(4)", "")];
-  const back = (outcome: string, stops: { where: string; tag: string; text: string }[]) => ({ walks: [{ key: "Shift+Tab", from: "#dialoog > button:nth-of-type(2)", outcome, stops }] });
+  const back = (outcome: string, stops: { where: string; tag: string; text: string }[]) => ({ walks: [{ key: "Shift+Tab", from: "#dialoog > button:nth-of-type(2)", outcome, ...(outcome === "completed" ? { completedBy: "left-document" } : {}), stops }] });
   const run = runWith([home], [state("component-dialoog"), state("component-grens"), state("component-vooruit"), state("component-dicht"), state("component-oud")], {
     // Focus starts on Verstuur; Tab reaches the nameless button, the walk back (in a second opening, paths shifted) reaches Sluiten by its text. Annuleren is missed.
     "component-dialoog": {
@@ -260,7 +260,7 @@ test("a nameless element is not taken as unreached when the walk back started el
   const found = (keyboard(run, "2.1.1") as { states: { rows: { state: string; notReachedByTab?: number | null }[]; notReachedByTab: { rows: unknown[]; notExamined: { reasonNl: string; elements: number }[] } } }).states;
   assert.deepEqual(found.notReachedByTab.rows, []);
   assert.deepEqual(found.notReachedByTab.notExamined.map((row) => row.elements), [1]);
-  assert.match(found.notReachedByTab.notExamined[0]!.reasonNl, /andere plek/);
+  assert.match(found.notReachedByTab.notExamined[0]!.reasonNl, /niet vanaf dezelfde plek/);
   assert.equal(found.rows[0]!.notReachedByTab, null, "not known: the one missed element could not be found back");
 });
 
@@ -284,11 +284,12 @@ test("a field of a later step with the same label as a field of the first step i
 
 test("of four equal links on the page and five in the state, one is new and it was not hidden on the page", () => {
   const more = (path: string) => link(path, "Lees meer", "https://site.nl/meer");
-  const home = page("P1", "https://site.nl/", { links: [1, 2, 3, 4].map((index) => more(`#k${index} > a`)) });
-  const run = runWith([home], [state("component-lijst")], { "component-lijst": { facts: facts({ links: [1, 2, 3, 4, 5].map((index) => more(`#k${index} > a`)) }) } });
+  const ids = ["#ka", "#kb", "#kc", "#kd", "#ke"];
+  const home = page("P1", "https://site.nl/", { links: ids.slice(0, 4).map((id) => more(`${id} > a`)) });
+  const run = runWith([home], [state("component-lijst")], { "component-lijst": { facts: facts({ links: ids.map((id) => more(`${id} > a`)) }) } });
   const found = (links(run, "2.4.4") as { inStates: { linksOnlyInStates: number; flagged: { hiddenOnPage?: boolean; where: string }[] } }).inStates;
   assert.equal(found.linksOnlyInStates, 1);
-  assert.deepEqual(found.flagged.map((row) => [row.where, row.hiddenOnPage]), [["#k5 > a", undefined]], "the fifth is new on the page too");
+  assert.deepEqual(found.flagged.map((row) => [row.where, row.hiddenOnPage]), [["#ke > a", undefined]], "the fifth is new on the page too");
 });
 
 test("a step that swaps a field into the same container with the same label is a new field", () => {
@@ -316,4 +317,21 @@ test("the comparison with the page is described once per dossier, and only for a
   const method = (controls(run, "4.1.2") as { inStates: { method: string } }).inStates.method;
   assert.ok(!method.includes(STATES_COMPARED_NL.slice(0, 60)), "the section points to the dossier instead of repeating it");
   assert.match(method, /inStatesMethod/);
+});
+
+test("after a walk that went round, an element without text that only a second opening could have reached is not examined", () => {
+  const stop = (path: string, text: string) => element("button", path, { text, index: 0, inViewport: true, focusPixelShare: 0.1, coveredBy: null, outline: "auto" });
+  const icon = button("#dialoog > button:nth-of-type(1)", "", { ax: ax("button", "Sluiten", { focusable: true }) });
+  const run = runWith([page("P1", "https://site.nl/", {})], [state("component-dialoog")], {
+    "component-dialoog": {
+      facts: facts({ controls: [icon, button("#dialoog > button:nth-of-type(2)", "Verstuur"), button("#dialoog > button:nth-of-type(3)", "Annuleren")] }),
+      tabwalk: { outcome: "completed", completedBy: "back-at-first-stop", stopCount: 1, stops: [stop("#dialoog > button:nth-of-type(2)", "Verstuur")], initialFocus: stop("#dialoog > button:nth-of-type(2)", "Verstuur") },
+      focusCovered: { walks: [{ key: "Shift+Tab", from: "#elders", outcome: "completed", stops: [] }] },
+    },
+  });
+  const found = (keyboard(run, "2.1.1") as { states: { rows: { notReachedByTab?: number | null; notReachedAtLeast?: number }[]; notReachedByTab: { rows: { name: string }[]; notExamined: { reasonNl: string; elements: number }[] } } }).states;
+  assert.deepEqual(found.notReachedByTab.rows.map((row) => row.name), ["Annuleren"], "an element with text is not reached");
+  assert.deepEqual(found.notReachedByTab.notExamined.map((row) => row.elements), [1]);
+  assert.match(found.notReachedByTab.notExamined[0]!.reasonNl, /andere plek/);
+  assert.deepEqual([found.rows[0]!.notReachedByTab, found.rows[0]!.notReachedAtLeast], [null, 1]);
 });

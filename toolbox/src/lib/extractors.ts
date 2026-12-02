@@ -246,23 +246,9 @@ interface NewInState<T> {
  * dialog with two equal close buttons where the page had one adds one. An element that the tree hides in the
  * state (the page behind a dialog) is compared by its DOM content, so it is the page's own and not new.
  */
-/**
- * A control has no opening tag in the facts. Its `name` and `autocomplete` attributes stand in for it, so that
- * the billing address field of a second step is not taken for the home address field with the same label.
- * The name also goes on the last step of the path: a step that swaps one field for another in the same
- * container keeps the path and the label, and only the name says it is another field.
- * Local until `element-identity` knows names itself.
- */
-function withControlShape(element: StateElement): StateElement {
-  if (element.html !== undefined) return element;
-  const { name, autocomplete } = element as StateElement & { name?: string | null; autocomplete?: string | null };
-  if (!name && !autocomplete) return element;
-  const path = name ? [...element.path.slice(0, -1), `${element.path.at(-1) ?? ""}[name="${name}"]`] : element.path;
-  return { ...element, path, html: `<${element.tag} name="${name ?? ""}" autocomplete="${autocomplete ?? ""}">` };
-}
-
 function newElementsPerState<T>(run: RunData, section: ElementSection<T>): Map<string, NewInState<T>[]> {
-  const elementOf = (item: T): StateElement => withControlShape(section.element ? section.element(item) : (item as unknown as StateElement));
+  // A field's name and autocomplete are part of its identity (`element-identity`): the billing address of a second step is not the home address of the first.
+  const elementOf = (item: T): StateElement => (section.element ? section.element(item) : (item as unknown as StateElement));
   const visible = (facts: Facts): StateElement[] => section.pick(facts).map(elementOf);
   const everything = (facts: Facts): StateElement[] => (section.all ?? section.pick)(facts).map(elementOf);
   const narrowFacts = (page: PageData): Facts | null => (page.narrow ? ({ ...page.facts, links: page.narrow.links, controls: page.narrow.controls } as Facts) : null);
