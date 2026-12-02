@@ -390,11 +390,12 @@ export const titles: Extractor = (run) => {
   };
 };
 
-export const language: Extractor = (run) => ({
+export const language: Extractor = (run, criterion) => ({
   pagesExamined: run.pages.length,
   pageLanguages: group(run, (page) => [page.facts.lang ?? "(geen lang-attribuut)"], (lang) => lang).map((entry) => ({ lang: entry.example, pages: pagesText(entry.pages, run.pages.length) })),
   elementsWithOwnLanguage: group(run, (page) => page.facts.langParts, (part) => `${part.langValue}|${part.text.slice(0, 60)}`).map((entry) => ({ lang: entry.example.langValue, text: entry.example.text.slice(0, 120), pages: pagesText(entry.pages, run.pages.length) })),
-  textBlocks: pageBlocksLanguage(run),
+  ...(criterion === "3.1.2" ? { textBlocks: pageBlocksLanguage(run) } : {}),
+  ...(criterion === "3.1.1" || criterion === "3.1.2" ? { pagesInAnotherLanguage: pagesInAnotherLanguage(run) } : {}),
   textExcerpts: run.pages.map((page) => ({ page: page.label, text: page.facts.mainText.slice(0, 1200), fullTextFile: `${page.dir}/text.txt` })),
   note: "De uittreksels zijn de eerste 1200 tekens van de hoofdinhoud. De volledige zichtbare tekst van elke pagina staat in het genoemde bestand; lees die als het criterium over alle tekst gaat.",
   textAlternativesAndNames: alternativesLanguage(run),
@@ -423,45 +424,82 @@ function alternativesLanguage(run: RunData): Record<string, unknown> {
   };
 }
 
-/** The one language both detectors agree on for a piece, or null when they do not or are not sure. */
-function agreed(piece: LanguagePiece): string | null {
-  const found = Object.values(piece.detected);
-  return found.length > 0 && found[0] && found.every((language) => language === found[0]) ? found[0] : null;
-}
 const primaryLang = (code: string | null | undefined): string | null => (code ? code.toLowerCase().split(/[-_]/)[0]! || null : null);
-/** The blocks of a page are cut at this many rows in the dossier; the total says how many there were. */
+/** The blocks of a page are cut at this many rows in the dossier; the rest is in the probe file of each page. */
 const BLOCK_ROWS = 60;
+/** From this share of the measured words on, the text of a page is in that language as a whole. */
+export const WHOLE_PAGE_SHARE = 0.8;
 
 /**
- * The language most of the words of a page are in, from the blocks both detectors agree on.
- * Null when no block is long enough for them.
+ * The languages the detectors are sure of for a piece. eld knows no Frisian and reads it as Dutch;
+ * when cld3 is sure of Frisian, eld's Dutch is that same Frisian text and does not count as Dutch.
  */
-export function mainLanguageOf(blocks: LanguagePiece[]): string | null {
+export function sureLanguages(piece: LanguagePiece): string[] {
+  const found = Object.entries(piece.detected).filter((entry): entry is [string, string] => entry[1] !== null);
+  const frisian = found.some(([id, language]) => id === "cld3" && language === "fy");
+  return [...new Set(found.map(([id, language]) => (frisian && id === "eld" && language === "nl" ? "fy" : language)))];
+}
+
+/** The one language the detectors agree on, when every one of them is sure (eld's Dutch for cld3's Frisian counts as agreement). */
+function agreed(piece: LanguagePiece): string | null {
+  const sure = sureLanguages(piece);
+  const all = Object.values(piece.detected);
+  return all.length > 0 && all.every((language) => language !== null) && sure.length === 1 ? sure[0]! : null;
+}
+
+/**
+ * The language most of the words of a page are in, from the blocks the detectors agree on, with the
+ * share of those words it has. Null when no block is long enough for them.
+ */
+export function mainLanguageOf(blocks: LanguagePiece[]): { language: string; share: number } | null {
   const words = new Map<string, number>();
   for (const block of blocks) {
     const language = agreed(block);
     if (language) words.set(language, (words.get(language) ?? 0) + block.words);
   }
-  return [...words.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  const total = [...words.values()].reduce((sum, count) => sum + count, 0);
+  const [language, count] = [...words.entries()].sort((a, b) => b[1] - a[1])[0] ?? [];
+  return language ? { language, share: count! / total } : null;
+}
+
+/** The language the text of a page is in as a whole, when it is not the one its lang names: a matter for 3.1.1. Null otherwise. */
+export function wholePageInOtherLanguage(main: { language: string; share: number } | null, pageLang: string | null): string | null {
+  return main && pageLang && main.share >= WHOLE_PAGE_SHARE && main.language !== primaryLang(pageLang) ? main.language : null;
 }
 
 /**
- * Whether a block of text on a page says something for 3.1.2: the detectors find another language
- * than the one that holds for it. Without any lang in the code the main language of the page is
- * what it is held against, so that a page without lang (a 3.1.1 matter) does not turn every block
- * into a row. A page whose lang names another language than its text is 3.1.1 too: its blocks in
- * the main language are no row. Where the detectors disagree, a long block is a row only when
- * neither of them names the expected language.
+ * How strongly a block of text on a page points at another language than the one expected for it
+ * (WCAG 3.1.2): 2 when every detector is sure of the same other language, 1 when at least one is
+ * sure of another language and none of the expected one, 0 when the block says nothing. The
+ * expected language is the lang that holds in the code, or without any lang the main language of
+ * the page, so that a page without lang (a 3.1.1 matter) does not turn every block into a row. On a
+ * page whose text is wholly in another language than its lang (`wholeOther`), the blocks in that
+ * language are 3.1.1 too. A single sure detector is enough only from SURE_WORDS words on.
  */
-export function blockSaysSomething(block: LanguagePiece, main: string | null, pageLang: string | null): boolean {
-  const language = agreed(block);
-  const declared = primaryLang(block.declared);
-  if (block.verdict === "mismatch") return !(language === main && declared === primaryLang(pageLang));
-  if (block.verdict === "undeclared") return main !== null && language !== main;
-  if (block.verdict !== "cantTell" || block.words < SURE_WORDS) return false;
-  const found = Object.values(block.detected).filter((value): value is string => value !== null);
-  const expected = declared ?? main;
-  return found.length === Object.keys(block.detected).length && found.length > 0 && expected !== null && !found.includes(expected);
+export function blockStrength(block: LanguagePiece, main: string | null, pageLang: string | null, wholeOther: string | null): number {
+  const sure = sureLanguages(block);
+  const expected = primaryLang(block.declared) ?? main;
+  if (sure.length === 0 || expected === null || sure.includes(expected)) return 0;
+  if (wholeOther && sure.every((language) => language === wholeOther) && primaryLang(block.declared) === primaryLang(pageLang)) return 0;
+  if (agreed(block)) return 2;
+  return block.words >= SURE_WORDS ? 1 : 0;
+}
+
+/** The pages whose text is wholly in another language than their lang (3.1.1), from the blocks the detectors read. */
+function pagesInAnotherLanguage(run: RunData): Record<string, unknown> {
+  const measured = run.pages.filter((page) => page.languages?.textBlocks);
+  if (measured.length === 0) return { examined: false, note: "De tekstblokken van de pagina's zijn in deze run niet op hun taal gemeten (de run is ouder dan de meting)." };
+  const rows = measured.flatMap((page) => {
+    const main = mainLanguageOf(page.languages!.textBlocks!);
+    const other = wholePageInOtherLanguage(main, page.facts.lang ?? null);
+    return other ? [{ page: page.label, lang: page.facts.lang, mainLanguage: other, share: Math.round(main!.share * 100) / 100, blocksFile: `${page.dir}/probes/languages.json` }] : [];
+  });
+  return {
+    examined: true,
+    method: `Op elke pagina zijn de zichtbare tekstblokken van ${measured[0]!.languages!.minWords} woorden of meer door twee taalherkenners gelezen. Een pagina staat hier als minstens ${WHOLE_PAGE_SHARE * 100}% van de woorden waarover de herkenners het eens zijn, in een andere taal is dan haar lang-attribuut noemt (\`share\`). Elk blok met wat de herkenners vonden, staat in \`blocksFile\`.`,
+    pagesExamined: measured.length,
+    rows,
+  };
 }
 
 /** The blocks of visible text on the pages in which the detectors find another language than the one that holds there (WCAG 3.1.2). */
@@ -469,22 +507,33 @@ function pageBlocksLanguage(run: RunData): Record<string, unknown> {
   const measured = run.pages.filter((page) => page.languages?.textBlocks);
   if (measured.length === 0) return { examined: false, note: "De tekstblokken van de pagina's zijn in deze run niet op hun taal gemeten (de run is ouder dan de meting). Lees de volledige tekst zoals in stap 2." };
   const mains = new Map(measured.map((page) => [page.label, mainLanguageOf(page.languages!.textBlocks!)]));
-  const flagged = (page: PageData) => page.languages!.textBlocks!.filter((block) => blockSaysSomething(block, mains.get(page.label) ?? null, page.facts.lang ?? null));
-  const rows = group({ ...run, pages: measured }, flagged, (block) => `${block.text}|${block.declared}`)
-    .map((entry) => ({ ...pieceRow(entry.example), tag: entry.example.tag, region: entry.example.region, where: entry.example.path.join(" >>> "), pages: pagesText(entry.pages, measured.length) }))
-    .sort((a, b) => VERDICT_ORDER.indexOf(a.verdict as string) - VERDICT_ORDER.indexOf(b.verdict as string));
-  const otherMain = measured.filter((page) => page.facts.lang && mains.get(page.label) && mains.get(page.label) !== primaryLang(page.facts.lang));
+  const keyOf = (block: LanguagePiece): string => `${block.text}|${block.declared}`;
+  const strengths = new Map<string, number>();
+  const flagged = (page: PageData) =>
+    page.languages!.textBlocks!.filter((block) => {
+      const main = mains.get(page.label) ?? null;
+      const found = blockStrength(block, main?.language ?? null, page.facts.lang ?? null, wholePageInOtherLanguage(main, page.facts.lang ?? null));
+      if (found > 0) strengths.set(keyOf(block), Math.max(found, strengths.get(keyOf(block)) ?? 0));
+      return found > 0;
+    });
+  const rows = group({ ...run, pages: measured }, flagged, keyOf)
+    .map((entry) => ({ strength: strengths.get(keyOf(entry.example))!, words: entry.example.words, row: { ...pieceRow(entry.example), pointsAt: sureLanguages(entry.example), tag: entry.example.tag, region: entry.example.region, where: entry.example.path.join(" >>> "), pages: pagesText(entry.pages, measured.length) } }))
+    .sort((a, b) => b.strength - a.strength || b.words - a.words)
+    .map((entry) => entry.row);
   const cut = measured.filter((page) => page.languages!.maxBlocks !== undefined && page.languages!.textBlocks!.length >= page.languages!.maxBlocks).map((page) => page.label);
+  const mainText = (label: string): string | null => {
+    const main = mains.get(label);
+    return main ? `${main.language} (${Math.round(main.share * 100)}%)` : null;
+  };
   return {
     examined: true,
-    method: `Op elke pagina, in de begintoestand en op de standaardbreedte, is elk zichtbaar tekstblok van ${measured[0]!.languages!.minWords} woorden of meer door twee taalherkenners gelezen, met de taal die er in de code voor geldt (\`declaredLang\`). Hier staan alleen de blokken waarin de herkenners een andere taal vinden: 'mismatch' als beide zeker zijn van een andere taal dan de lang in de code, 'undeclared' als er in de code geen lang geldt en beide een andere taal vinden dan de hoofdtaal van de pagina (\`mainLanguage\`), en 'cantTell' als een blok van ${SURE_WORDS} woorden of meer door geen van beide herkenners in de verwachte taal wordt gelezen. Blokken in de taal die ervoor geldt, en kortere blokken, staan hier niet: die lees je in het tekstbestand. Hetzelfde blok op meer pagina's is één rij.`,
+    method: `Op elke pagina, in de begintoestand en op de standaardbreedte, is elk zichtbaar tekstblok van ${measured[0]!.languages!.minWords} woorden of meer door twee taalherkenners gelezen, met de taal die er in de code voor geldt (\`declaredLang\`). Hier staan alleen de blokken waarin een herkenner zeker een andere taal vindt (\`pointsAt\`) en geen van beide zeker de verwachte taal: de lang in de code, of zonder lang de hoofdtaal van de pagina (\`mainLanguage\`, met het aandeel van de woorden). De sterkste rijen staan eerst: waar beide herkenners het eens zijn, daarna waar één van beide zeker is (alleen bij ${SURE_WORDS} woorden of meer), elk naar lengte. Fries dat de ene herkenner als Nederlands leest en de andere zeker als Fries, telt als Fries. Blokken in de verwachte taal, en kortere blokken, staan hier niet: die lees je in het tekstbestand. Hetzelfde blok op meer pagina's is één rij.`,
     pagesExamined: measured.length,
-    mainLanguage: Object.fromEntries(measured.map((page) => [page.label, mains.get(page.label) ?? null])),
-    ...(otherMain.length > 0 ? { pagesWhoseTextIsInAnotherLanguage: otherMain.map((page) => ({ page: page.label, lang: page.facts.lang, mainLanguage: mains.get(page.label) })), pagesNote: "De tekst van deze pagina's is grotendeels in een andere taal dan hun lang-attribuut zegt. Dat hoort bij 3.1.1; hier staan alleen de blokken die van de hoofdtaal afwijken." } : {}),
+    mainLanguage: Object.fromEntries(measured.map((page) => [page.label, mainText(page.label)])),
     ...(cut.length > 0 ? { notAllBlocks: { pages: cut, note: `Op deze pagina's zijn de eerste ${measured[0]!.languages!.maxBlocks} tekstblokken gemeten; lees de rest in het tekstbestand.` } } : {}),
     rowCount: rows.length,
     rows: rows.slice(0, BLOCK_ROWS),
-    ...(rows.length > BLOCK_ROWS ? { rowsNote: `De eerste ${BLOCK_ROWS} van ${rows.length} rijen; de rest heeft hetzelfde of een minder sterk oordeel.` } : {}),
+    ...(rows.length > BLOCK_ROWS ? { rowsNote: `De eerste ${BLOCK_ROWS} van ${rows.length} rijen, de sterkste eerst. Elk gemeten blok van een pagina staat met wat de herkenners vonden in haar bestand probes/languages.json (veld textBlocks, zie \`blocksFiles\`); lees daar de rest.`, blocksFiles: measured.map((page) => `${page.dir}/probes/languages.json`) } : {}),
   };
 }
 
