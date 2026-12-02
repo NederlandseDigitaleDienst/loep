@@ -2,6 +2,7 @@ import type { MediaElement, MediaReport } from "../instruments/media.ts";
 import type { ContentInventory } from "../instruments/overflow.ts";
 import type { ControlContrast, GraphicContrast } from "../instruments/contrast.ts";
 import type { PasteField } from "../instruments/paste.ts";
+import type { ColourOnlyGroup, ColourOnlyReport } from "../instruments/colouronly.ts";
 import { contrastRatio, floorRatio, type Rgb } from "./contrast.ts";
 import { requestVerdict } from "./sendrefusals.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
@@ -3265,7 +3266,107 @@ function fieldsInStates(run: RunData, criterion: string | undefined): Record<str
   }));
 }
 
+/** Groups listed in the dossier at most, colours and places named per group; the rest is counted. */
+const MAX_COLOUR_ONLY_ROWS = 40;
+const MAX_SEEN_IN = 5;
+const MAX_ROW_COLOURS = 8;
+
+/** A colour read from pixels, rounded so that the edge of a drawing on another page does not count as another colour. */
+const roundedColour = (colour: string): string => [1, 3, 5].map((at) => Math.round(parseInt(colour.slice(at, at + 2), 16) / 16)).join(",");
+
+type ColourOnlyRow = {
+  selector: string;
+  kind: string;
+  by: string;
+  members: { colour: string; text: string; where: string; place: string }[];
+  closest: { texts: [string, string]; place: string };
+  ratio: number;
+  lowest: ColourOnlyGroup["lowest"] | null;
+  below: boolean;
+  coloursMore?: number;
+  screenshot: string | null;
+  seenIn: string[];
+  seenInMore?: number;
+};
+
+/**
+ * Repeated items and icons that differ only in colour (1.4.1), on every page as it loaded and in every
+ * reached state: one row per group, with its colours, the closest pair and where it was seen.
+ */
+export const colourOnly: Extractor = (run) => {
+  const places: { where: string; screenshot: string | null; report: ColourOnlyReport }[] = [
+    ...run.pages.filter((page) => page.colourOnly).map((page) => ({ where: page.label, screenshot: `${page.dir}/screenshot-light.png`, report: page.colourOnly! })),
+    ...reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.colourOnly).map((state) => ({ where: state.id, screenshot: state.files.screenshotFullPage ?? state.files.screenshot ?? null, report: run.stateEvidence![state.id]!.colourOnly! })),
+  ];
+  const pagesMeasured = run.pages.filter((page) => page.colourOnly).length;
+  if (places.length === 0) return { examined: false, note: "In deze run zijn herhaalde onderdelen niet met elkaar vergeleken op kleur: de run is van voor deze meting." };
+  const rows = new Map<string, ColourOnlyRow>();
+  for (const { where: place, screenshot, report } of places) {
+    for (const group of report.groups ?? []) {
+      // The colour that differs (text, background or edge) is part of what the row is: the same list can differ in its icons on one page and in its background on another.
+      const key = `${group.selector}|${group.by}`;
+      const known = rows.get(key);
+      if (!known) {
+        rows.set(key, {
+          selector: group.selector,
+          kind: group.kind === "part" ? "onderdeel in elk item" : "heel item",
+          by: group.by === "ink" ? "tekst of tekening" : group.by === "background" ? "achtergrond" : "rand",
+          members: group.members.slice(0, MAX_ROW_COLOURS).map(({ colour, text, where }) => ({ colour, text, where, place })),
+          closest: { texts: group.closest, place },
+          ratio: group.ratio,
+          lowest: group.lowest.vision === "normal" ? null : group.lowest,
+          below: group.below,
+          ...(group.members.length > MAX_ROW_COLOURS ? { coloursMore: group.members.length - MAX_ROW_COLOURS } : {}),
+          screenshot,
+          seenIn: [place],
+        });
+        continue;
+      }
+      // The same group on another page or in another state: its new colours, a closer pair, and the place.
+      for (const member of group.members) {
+        if (known.members.some((other) => roundedColour(other.colour) === roundedColour(member.colour))) continue;
+        if (known.members.length < MAX_ROW_COLOURS) known.members.push({ colour: member.colour, text: member.text, where: member.where, place });
+        else known.coloursMore = (known.coloursMore ?? 0) + 1;
+      }
+      if (group.ratio < known.ratio) Object.assign(known, { ratio: group.ratio, closest: { texts: group.closest, place } });
+      if (group.lowest.vision !== "normal" && (known.lowest === null || group.lowest.ratio < known.lowest.ratio)) known.lowest = group.lowest;
+      known.below ||= group.below;
+      if (known.seenIn.includes(place)) continue;
+      if (known.seenIn.length < MAX_SEEN_IN) known.seenIn.push(place);
+      else known.seenInMore = (known.seenInMore ?? 0) + 1;
+    }
+  }
+  const all = [...rows.values()].sort((a, b) => Number(b.below) - Number(a.below) || a.ratio - b.ratio);
+  // The groups whose shape could not be compared, with where they are: at most a few places each.
+  const listed = (pick: (report: ColourOnlyReport) => string[] | undefined): { selector: string; seenIn: string[] }[] => {
+    const found = new Map<string, string[]>();
+    for (const { where: place, report } of places) for (const selector of pick(report) ?? []) found.set(selector, [...new Set([...(found.get(selector) ?? []), place])]);
+    return [...found].slice(0, MAX_COLOUR_ONLY_ROWS).map(([selector, seenIn]) => ({ selector, seenIn: seenIn.slice(0, MAX_SEEN_IN) }));
+  };
+  const unshapedGroups = listed((report) => report.unshapedGroups);
+  const photoGroups = listed((report) => report.photoGroups);
+  const failed = places.filter((place) => place.report.failedNl).map((place) => ({ where: place.where, reasonNl: place.report.failedNl }));
+  const sum = (pick: (report: ColourOnlyReport) => number): number => places.reduce((total, place) => total + pick(place.report), 0);
+  return {
+    examined: true,
+    method:
+      "Broers met dezelfde tag en dezelfde eerste klasse vormen een groep: de items van een lijst, de rijen van een tabel, de kaarten van een rooster. Twee items, en de pictogrammen op dezelfde plek in twee items, zijn vergeleken op tekst, naam, aria-attributen en rol, de toestand van het item (aria-current, aria-expanded, aria-selected, een klasse als active), de vorm van een afbeelding (de geometrie van een SVG, ook als achtergrond of masker van het element of van ::before en ::after; een rasterafbeelding of een SVG van een andere origin: hetzelfde bestand is dezelfde vorm, een ander bestand alleen als het een pictogram tot 64 pixels is met hetzelfde silhouet in de schermafbeelding), een teken uit CSS en de maat. Waar dat allemaal gelijk is en de kleur verschilt, is de contrastverhouding tussen de kleuren uit de pixels gelezen, gewoon en bij nagebootste protanopie, deuteranopie, tritanopie en achromatopsie, zoals `loep distinct` doet. Elke groep is een rij, met haar kleuren in `members`, het paar dat het dichtst bij elkaar ligt in `closest` en `ratio`, en de laagste verhouding in een soort zien in `lowest`; ook bij 3:1 of meer. Bewust weggelaten: items die in tekst of naam verschillen, een pictogram dat de pagina als decoratief markeert (alt=\"\", aria-hidden) naast tekst die per item verschilt, en kleuren die strikt om en om wisselen (zebrastrepen). Niet gemeten, en dus een gat: groepen die niet samen in beeld kwamen of onder iets vasts of plakkends lagen (`skipped.notInView`), groepen boven de grens van 8 per pagina of toestand, waarbij groepen in main voorgaan (`skipped.overLimit`), groepen pictogrammen in verschillende bestanden waarvan de vorm niet te vergelijken was en die geen rij gaven (`skipped.unshaped`, met de groepen in `unshapedGroups`), en rijen boven de grens van het dossier (`moreGroups`). Alleen ter informatie: groepen verschillende afbeeldingen groter dan een pictogram of die hun vlak vullen, zoals foto's en avatars, die geen rij gaven (`skipped.photos`, `photoGroups`). Twee effen vlakken van dezelfde maat tot 64 pixels zijn wel vergeleken: hun kleur is alles wat ze tonen. Gemeten in het lichte kleurenschema op 1280 breed, op elke pagina na het laden en in elke bereikte toestand uit siteStates. Een groep bekijk je op `screenshot`, of op de plek (`place`) van een kleur in `members` of van `closest`: open die pagina (`loep open <place>`) of die toestand (zoals `open` bij die toestand in `siteStates` zegt) en maak een uitsnede met `loep crop 'css:<where>'`.",
+    pagesMeasured,
+    statesMeasured: places.length - pagesMeasured,
+    groupsCompared: sum((report) => report.groupsCompared),
+    groupsMeasured: sum((report) => report.groupsMeasured),
+    skipped: { decorative: sum((report) => report.skipped.decorative), alternating: sum((report) => report.skipped.alternating), notInView: sum((report) => report.skipped.notInView), overLimit: sum((report) => report.skipped.overLimit), unshaped: sum((report) => report.skipped.unshaped ?? 0), photos: sum((report) => report.skipped.photos ?? 0) },
+    ...(unshapedGroups.length > 0 ? { unshapedGroups } : {}),
+    ...(photoGroups.length > 0 ? { photoGroups } : {}),
+    ...(failed.length > 0 ? { failed } : {}),
+    groupsBelow: all.filter((row) => row.below).length,
+    groups: all.slice(0, MAX_COLOUR_ONLY_ROWS),
+    ...(all.length > MAX_COLOUR_ONLY_ROWS ? { moreGroups: all.length - MAX_COLOUR_ONLY_ROWS } : {}),
+  };
+};
+
 export const EXTRACTORS: Record<string, Extractor> = {
+  colourOnly,
   readingOrder,
   documents,
   labelInName,

@@ -4,6 +4,7 @@ import type { MediaReport } from "../instruments/media.ts";
 import type { ContentInventory, SpacingControls } from "../instruments/overflow.ts";
 import type { CoverWalk } from "../instruments/keyboard.ts";
 import type { LanguagesFound } from "../instruments/languages.ts";
+import type { ColourOnlyReport } from "../instruments/colouronly.ts";
 import type { OrderReport } from "../instruments/order.ts";
 import type { PictureReport } from "../instruments/pictures.ts";
 import type { BetweenWidths } from "../instruments/widths.ts";
@@ -69,6 +70,8 @@ export interface StateEvidence {
   pictures?: PictureReport;
   /** The language of the text alternatives, names and visible text in this state. Absent in older runs. */
   languages?: LanguagesFound;
+  /** Repeated items and icons in this state that differ only in colour (1.4.1). Absent in older runs. */
+  colourOnly?: ColourOnlyReport;
   /**
    * The Tab walk forward from where focus was after opening. `completedBy` and whether the state held before and after
    * the walk are absent in older runs.
@@ -303,6 +306,8 @@ export interface PageData {
   languages?: LanguagesFound;
   /** Every timer with what it did, the meta refreshes, cookies and stored values (2.2.1). Absent in older runs. */
   timeLimits?: TimeLimitProbe;
+  /** Repeated items and icons that differ only in colour, on the page as it loaded (1.4.1). Absent in older runs. */
+  colourOnly?: ColourOnlyReport;
   /** Every picture on the page with what text recognition read in it. Absent in older runs. */
   pictures?: PictureReport;
   /** The test value pasted into every password field and field for a one-time code (3.3.8). Absent in older runs. */
@@ -596,6 +601,7 @@ export async function loadRun(dir: string): Promise<RunData> {
       ...(existsSync(join(pageDir, "probes", "spacedtext.json")) ? { spacedText: await probe<NonNullable<PageData["spacedText"]>>("spacedtext") } : {}),
       ...(existsSync(join(pageDir, "probes", "languages.json")) ? { languages: await probe<LanguagesFound>("languages") } : {}),
       ...(existsSync(join(pageDir, "probes", "timelimits.json")) ? { timeLimits: await probe<TimeLimitProbe>("timelimits") } : {}),
+      ...(existsSync(join(pageDir, "probes", "colouronly.json")) ? { colourOnly: await probe<ColourOnlyReport>("colouronly") } : {}),
       ...(existsSync(join(pageDir, "probes", "pictures.json")) ? { pictures: await probe<PictureReport>("pictures") } : {}),
       ...(existsSync(join(pageDir, "probes", "paste.json")) ? { paste: await probe<PasteProbe>("paste") } : {}),
       ...(existsSync(join(pageDir, "probes", "widths.json")) ? { widths: await probe<NonNullable<PageData["widths"]>>("widths") } : {}),
@@ -625,6 +631,7 @@ export async function loadRun(dir: string): Promise<RunData> {
         ...(await optional("order", "order")),
         ...(await optional("pictures", "pictures")),
         ...(await optional("languages", "languages")),
+        ...(await optional("colourOnly", "colourOnly")),
         ...(await optional("tabwalk", "tabwalk")),
         ...(state.files.zoom200 && existsSync(join(dir, state.files.zoom200)) ? { heldAfterZoom200: (await readJson<{ stateStillReachedAfterwards?: boolean | null }>(join(dir, state.files.zoom200))).stateStillReachedAfterwards ?? null } : {}),
         ...(await optional("focusCovered", "focusCovered")),

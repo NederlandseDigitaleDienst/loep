@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ariaLabelReplacesText, contrast, controls, focusChanges, frameNotLoaded, headingsAsBypass, HIDDEN_INPUT, keyboard, knownPlayer, labelInName, links, pointer, scrollContainer, singleKeys, textSpacing, uiContrast } from "../src/lib/extractors.ts";
+import { ariaLabelReplacesText, colourOnly, contrast, controls, focusChanges, frameNotLoaded, headingsAsBypass, HIDDEN_INPUT, keyboard, knownPlayer, labelInName, links, pointer, scrollContainer, singleKeys, textSpacing, uiContrast } from "../src/lib/extractors.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 
 const box = { x: 0, y: 0, width: 100, height: 20 };
@@ -540,4 +540,42 @@ test("a state leaves out what its page has by kind, text and colours, counted, a
     ["Sluiten", ["component-menu"], 1],
   ]);
   assert.equal(found.controls.candidates[0]!.open, null, "a component without a recipe has no command; the row names it");
+});
+
+test("groups that differ only in colour come from the pages and the reached states, one row per group with its colours and where it was seen", () => {
+  const member = (text: string, colour: string) => ({ where: `#${text}`, text, colour });
+  const group = (members: ReturnType<typeof member>[], ratio: number, below = true, selector = "ul.afvalwijzer-resultaten > li > img.afval-bak", by = "ink") => ({ selector, kind: "part", by, members, closest: [members[0]!.text, members[1]!.text], ratio, lowest: below ? { vision: "deuteranopia", ratio: 1 } : { vision: "normal", ratio }, below, pairs: 1, inGroup: members.length, coloursInGroup: members.length });
+  const report = (groups: unknown[]) => ({ groupsCompared: 4, groupsMeasured: groups.length, groups, skipped: { decorative: 1, alternating: 0, notInView: 0, overLimit: 0, unshaped: 2, photos: 1 }, unshapedGroups: ["ul.merken > li > img.logo"], photoGroups: ["ul.nieuws > li > img.foto"] });
+  const yellow = group([member("Papier", "#000000"), member("Plastic", "#ffd600")], 12, false, "ul.bakken > li > img.bak");
+  // The same list once more, now differing in its background: another row.
+  const backgrounds = group([member("Glazen potten", "#e8f5e9"), member("Snoeiafval", "#fff8e1")], 1.0, true, "ul.afvalwijzer-resultaten > li > img.afval-bak", "background");
+  const first = page("P1", "https://site.nl/", {}, { colourOnly: report([yellow, backgrounds]) });
+  const ids = ["component-afvalwijzer", "component-zoek", "s3", "s4", "s5", "s6", "s7"];
+  // The same group everywhere; on one state another result adds a colour, and the green is a little off, as the edge of a drawing can be.
+  const states = Object.fromEntries(ids.map((id, index) => [id, { colourOnly: report([index === 1 ? group([member("Snoeiafval", "#3c8a2f"), member("Glazen potten", "#2e7d32"), member("Kleding", "#6a1b9a")], 1.1) : group([member("Glazen potten", "#2e7d32"), member("Snoeiafval", "#3c8a2e")], 1.2)]) }]));
+  const run = withStates(runOf(first), ids.map((id) => capturedState(id, { files: { screenshotFullPage: `site-states/${id}/screenshot-full.png` } })), states);
+  const found = colourOnly(run, "1.4.1") as { examined: boolean; pagesMeasured: number; statesMeasured: number; groupsCompared: number; skipped: { decorative: number; unshaped: number }; groupsBelow: number; groups: { selector: string; by: string; members: { colour: string; text: string; place: string }[]; ratio: number; closest: { texts: string[]; place: string }; below: boolean; seenIn: string[]; seenInMore?: number; lowest: unknown; screenshot: string }[] };
+  assert.equal(found.examined, true);
+  assert.deepEqual([found.pagesMeasured, found.statesMeasured, found.groupsCompared, found.skipped.decorative, found.skipped.unshaped], [1, 7, 32, 8, 16]);
+  const lists = found as unknown as { skipped: { photos: number }; unshapedGroups: { selector: string; seenIn: string[] }[]; photoGroups: { selector: string; seenIn: string[] }[] };
+  assert.equal(lists.skipped.photos, 8);
+  assert.deepEqual(lists.unshapedGroups, [{ selector: "ul.merken > li > img.logo", seenIn: ["P1", ...ids.slice(0, 4)] }], "which groups to look at, with at most five places");
+  assert.equal(lists.photoGroups[0]!.selector, "ul.nieuws > li > img.foto");
+  assert.equal(found.groups.length, 3, "one row per group and colour that differs; a group at 12 to 1 is a row too");
+  assert.equal(found.groupsBelow, 2);
+  const [background, bins, black] = found.groups;
+  assert.equal(background!.by, "achtergrond");
+  assert.deepEqual(background!.seenIn, ["P1"]);
+  assert.equal(bins!.by, "tekst of tekening");
+  assert.deepEqual(bins!.members.map((entry) => [entry.colour, entry.place]), [["#2e7d32", "component-afvalwijzer"], ["#3c8a2e", "component-afvalwijzer"], ["#6a1b9a", "component-zoek"]], "every colour once, with the place to crop it");
+  assert.deepEqual([bins!.ratio, bins!.closest], [1.1, { texts: ["Snoeiafval", "Glazen potten"], place: "component-zoek" }], "the closest pair of any place, and where it is");
+  assert.deepEqual(bins!.seenIn, ids.slice(0, 5), "at most five places by name");
+  assert.equal(bins!.seenInMore, 2);
+  assert.equal(bins!.screenshot, "site-states/component-afvalwijzer/screenshot-full.png");
+  assert.deepEqual(bins!.lowest, { vision: "deuteranopia", ratio: 1 });
+  assert.equal(black!.below, false, "black against yellow is colour only too, at any ratio");
+  assert.equal(black!.lowest, null);
+  assert.equal(black!.screenshot, "pages/P1/screenshot-light.png");
+  const old = colourOnly(runOf(page("P1", "https://site.nl/", {})), "1.4.1") as { examined: boolean };
+  assert.equal(old.examined, false);
 });
