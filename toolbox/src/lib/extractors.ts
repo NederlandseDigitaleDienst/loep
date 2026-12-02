@@ -233,19 +233,49 @@ const SPOKEN_CRITERIA = new Set(["4.1.3", "3.3.1"]);
 /** The criteria whose dossier gives the counts of the text contrast in each state. */
 const CONTRAST_CRITERIA = new Set(["1.4.3", "1.4.11"]);
 
-/** One finding of an engine at one element: the same in a state and on its page when engine, rule, outcome and element agree. */
-const issueKey = (result: { engine: string; rule: string; outcome: string }, target: string): string => `${result.engine}|${result.rule}|${result.outcome}|${target}`;
+/**
+ * One finding of an engine at one element: the same in a state and on its page when engine, rule, outcome,
+ * element and its HTML agree. A selector chain or XPath alone can point at another element after the page
+ * shifted (#852). When #834 lands, the content key of src/lib/element-identity.ts can take this place.
+ */
+const issueKey = (result: { engine: string; rule: string; outcome: string }, node: { target: string; html?: string }): string => `${result.engine}|${result.rule}|${result.outcome}|${node.target}|${node.html ?? ""}`;
 
-/** What the engines failed or could not tell for a criterion on a page in its default state, in both colour schemes, element by element. */
+type IssueResult = { outcome: string; criteria: string[]; nodeCount: number; nodes: { target: string; html?: string; message?: string }[] };
+/** Whether every element of a result is listed: an engine keeps only the first few of a long list. */
+const uncapped = (result: IssueResult): boolean => result.nodeCount <= result.nodes.length;
+const isIssue = (result: IssueResult, criterion: string): boolean => (result.outcome === "failed" || result.outcome === "cantTell") && result.criteria.includes(criterion);
+
+/** What the engines failed or could not tell for a criterion on a page in its default state, in both colour schemes, element by element. Only from results that list every element. */
 function pageIssueKeys(page: PageData | undefined, criterion: string): Set<string> {
   const keys = new Set<string>();
   for (const scheme of ["light", "dark"] as const) {
     for (const result of page?.engines?.[scheme]?.results ?? []) {
-      if ((result.outcome !== "failed" && result.outcome !== "cantTell") || !result.criteria.includes(criterion)) continue;
-      for (const node of result.nodes) keys.add(issueKey(result, node.target));
+      if (!isIssue(result, criterion) || !uncapped(result)) continue;
+      for (const node of result.nodes) keys.add(issueKey(result, node));
     }
   }
   return keys;
+}
+
+/**
+ * The engine findings of a state for a criterion as the dossier gives them. With `onThePage`, the keys of what the
+ * engines found on the page the state was captured on, a result whose every element is among them is left out and
+ * counted; one with some elements among them names only the others. Without it, or for a result whose list of
+ * elements is cut short, everything stays.
+ */
+export function stateEngineIssues<T extends IssueResult & { engine: string; rule: string; description: string; nodes: { target: string; html?: string; message?: string }[] }>(results: T[], criterion: string, onThePage: Set<string> | null): { rows: { engine: string; rule: string; outcome: string; nodes: number; message: string; target: string | null; nodesAlsoOnThePage?: number }[]; alsoOnThePage: number } {
+  let alsoOnThePage = 0;
+  const rows = results.filter((result) => isIssue(result, criterion)).flatMap((result) => {
+    const elsewhere = onThePage && uncapped(result) ? result.nodes.filter((node) => !onThePage.has(issueKey(result, node))) : result.nodes;
+    const shared = result.nodes.length - elsewhere.length;
+    if (result.nodes.length > 0 && elsewhere.length === 0) {
+      alsoOnThePage++;
+      return [];
+    }
+    const first = elsewhere[0];
+    return [{ engine: result.engine, rule: result.rule, outcome: result.outcome, nodes: result.nodeCount - shared, message: first?.message ?? result.description, target: first?.target ?? null, ...(shared > 0 ? { nodesAlsoOnThePage: shared } : {}) }];
+  });
+  return { rows, alsoOnThePage };
 }
 
 /**
@@ -275,7 +305,13 @@ function stateFiles(state: Captured, names: Record<string, string>): Record<stri
   };
 }
 
-export const siteStates: Extractor = (run, criterion) => {
+export const siteStates: Extractor = (run, criterion) => siteStatesOf(run, criterion, { pageEnginesInDossier: false });
+
+/**
+ * `siteStates` for one dossier. `pageEnginesInDossier` says whether the dossier also has `engine`, what the
+ * engines found on every page: only then is a finding of a state that is also on its page left out here.
+ */
+export function siteStatesOf(run: RunData, criterion: string, options: { pageEnginesInDossier: boolean }): unknown {
   const model = run.siteModel;
   const captured = run.siteStates;
   if (!model || !captured) return { examined: false, note: "Deze run heeft geen sitemodel. De pagina's zijn gemeten zoals ze laadden: een cookiemelding is niet gesloten en onderdelen zijn niet volgens een recept geopend." };
@@ -287,17 +323,15 @@ export const siteStates: Extractor = (run, criterion) => {
   const evidence = (id: string, url: string | null): Record<string, unknown> => {
     const found = run.stateEvidence?.[id];
     if (!found) return {};
-    // What the engines also found at the same element on the page the state was captured on is the page, not the state: it stands once, with the page.
-    const onThePage = pageIssueKeys(run.pages.find((page) => page.item.url === url), criterion);
-    const all = found.engines.results.filter((result) => (result.outcome === "failed" || result.outcome === "cantTell") && result.criteria.includes(criterion));
-    const issues = all.filter((result) => result.nodes.length === 0 || !result.nodes.every((node) => onThePage.has(issueKey(result, node.target))));
+    // What the engines also found at the same element on the page the state was captured on is the page, not the state: when the dossier has the engines of the pages, it stands once, with the page.
+    const issues = stateEngineIssues(found.engines.results, criterion, options.pageEnginesInDossier ? pageIssueKeys(run.pages.find((page) => page.item.url === url), criterion) : null);
     // Text behind a layer, such as the page under an open dialog, is not what a visitor reads there: left out.
     const inFront = found.contrast.measurements.filter((entry) => !(entry as { behindOverlay?: string }).behindOverlay);
     const textFailures = inFront.filter((entry) => entry.outcome === "failed");
     const nonTextFailures = [...found.contrast.controls, ...found.contrast.graphics].filter((entry) => entry.outcome !== "duidelijk");
     return {
-      engineIssuesForThisCriterion: issues.slice(0, STATE_ISSUES).map((result) => ({ engine: result.engine, rule: result.rule, outcome: result.outcome, nodes: result.nodeCount, message: result.nodes[0]?.message ?? result.description, target: result.nodes[0]?.target ?? null })),
-      ...(all.length > issues.length ? { engineIssuesAlsoOnThePage: all.length - issues.length } : {}),
+      engineIssuesForThisCriterion: issues.rows.slice(0, STATE_ISSUES),
+      ...(issues.alsoOnThePage > 0 ? { engineIssuesAlsoOnThePage: issues.alsoOnThePage } : {}),
       ...(criterion === "1.4.3" ? { textBehindALayerLeftOut: found.contrast.measurements.length - inFront.length, textContrastFailures: textFailures.slice(0, STATE_ISSUES).map((entry) => ({ text: entry.text, foreground: entry.foreground, background: entry.background, ratio: entry.ratio, required: entry.required, where: entry.where })), textContrastFailureCount: textFailures.length } : {}),
       ...(criterion === "1.4.11" ? { nonTextContrastCandidates: nonTextFailures.length } : {}),
     };
@@ -342,7 +376,7 @@ export const siteStates: Extractor = (run, criterion) => {
   return {
     examined: true,
     method:
-      "Een verkenner heeft vooraf vastgelegd wat over de pagina ligt en welke onderdelen pas na een handeling iets tonen, elk met een recept dat is nagespeeld en gecontroleerd. Alle metingen per pagina zijn gedaan met de blokkades gesloten (toestand 'default'). Daarnaast is elke blokkade per paginatype één keer vastgelegd terwijl ze er staat, en is elk onderdeel en proces één keer geopend volgens het recept. In elke toestand zijn een schermafbeelding, de feiten (met van elke link en elk bedieningselement de zichtbare tekst en de naam), de toegankelijkheidsboom, beide regelengines, het contrast, de afmeting van elk bedieningselement en een Tab-proef met focusmeting vastgelegd, in de map die `files` van de toestand noemt. `filesInEachState` zegt hoe elk bestand in die map heet (de schermafbeelding van `screenshot` is `screenshot.png` in de map); `filesNotThere` noemt wat een toestand niet heeft. Voor de ruimere tekstafstand en voor het contrast in het donkere schema is elke toestand opnieuw geopend: de tekstafstand staat dan al aan voordat de eerste stap van het recept wordt gezet. Een blokkade heeft eigen donkere toestanden. `coverage` noemt per toestand alleen de metingen die ontbreken; staat er geen `coverage`, dan is alles gemeten. Zo staat het ook per pagina in de legenda (`legend`), waar `states` de namen geeft van de toestanden die bij het paginatype van die pagina horen; hun gegevens staan hier. Wat de regelengines in een toestand voor dit criterium vonden (`engineIssuesForThisCriterion`), staat hier zonder wat ze op hetzelfde element ook op de pagina zelf in de begintoestand vonden; `engineIssuesAlsoOnThePage` telt die. Alle uitkomsten van de engines in een toestand staan in `engines.json` in haar map. De Tab-proef begint waar de focus na het openen staat. Tekst die achter een geopend venster of een andere laag ligt, is uit de contrasttellingen gelaten. Elke toestand heeft één naam; `open` geeft wat je achter `loep open` zet om er in een sessie te komen. Een toestand is vastgelegd op één pagina en geldt voor de paginatypen die erbij staan.",
+      "Een verkenner heeft vooraf vastgelegd wat over de pagina ligt en welke onderdelen pas na een handeling iets tonen, elk met een recept dat is nagespeeld en gecontroleerd. Alle metingen per pagina zijn gedaan met de blokkades gesloten (toestand 'default'). Daarnaast is elke blokkade per paginatype één keer vastgelegd terwijl ze er staat, en is elk onderdeel en proces één keer geopend volgens het recept. In elke toestand zijn een schermafbeelding, de feiten (met van elke link en elk bedieningselement de zichtbare tekst en de naam), de toegankelijkheidsboom, beide regelengines, het contrast, de afmeting van elk bedieningselement en een Tab-proef met focusmeting vastgelegd, in de map die `files` van de toestand noemt. `filesInEachState` zegt hoe elk bestand in die map heet (de schermafbeelding van `screenshot` is `screenshot.png` in de map); `filesNotThere` noemt wat een toestand niet heeft. Voor de ruimere tekstafstand en voor het contrast in het donkere schema is elke toestand opnieuw geopend: de tekstafstand staat dan al aan voordat de eerste stap van het recept wordt gezet. Een blokkade heeft eigen donkere toestanden. `coverage` noemt per toestand alleen de metingen die ontbreken; staat er geen `coverage`, dan is alles gemeten. Zo staat het ook per pagina in de legenda (`legend`), waar `states` de namen geeft van de toestanden die bij het paginatype van die pagina horen; hun gegevens staan hier. Wat de regelengines in een toestand voor dit criterium vonden, staat in `engineIssuesForThisCriterion`. Heeft dit dossier `engine`, dan staat hier niet wat ze op hetzelfde element (zelfde plek en dezelfde HTML) ook op de pagina in de begintoestand vonden: `engineIssuesAlsoOnThePage` telt die uitkomsten, en `nodesAlsoOnThePage` bij een rij de elementen die ook op de pagina staan; `target` is dan het eerste element dat er niet staat. Alle uitkomsten van de engines in een toestand staan in `engines.json` in haar map. De Tab-proef begint waar de focus na het openen staat. Tekst die achter een geopend venster of een andere laag ligt, is uit de contrasttellingen gelaten. Elke toestand heeft één naam; `open` geeft wat je achter `loep open` zet om er in een sessie te komen. Een toestand is vastgelegd op één pagina en geldt voor de paginatypen die erbij staan.",
     filesInEachState: fileNames,
     pageTypes: model.pageTypes.map((type) => ({ id: type.id, descriptionNl: type.descriptionNl, representative: labelOf(type.representative) ?? type.representative, pages: pagesText(type.pages.map(labelOf).filter((label): label is string => label !== null), run.pages.length) })),
     blockers: model.blockers.map((blocker) => ({
@@ -379,7 +413,7 @@ export const siteStates: Extractor = (run, criterion) => {
     framesLeftOutOfTheSample: run.sample.excludedFrames ?? [],
     notOpenedOrNotExaminedNl: model.notesNl,
   };
-};
+}
 
 /** Everything the two rule engines concluded for this criterion, in both colour schemes. */
 export const engine: Extractor = (run, criterion) => {

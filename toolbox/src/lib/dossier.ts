@@ -1,4 +1,4 @@
-import { COUNT_UNIT_NL, EXTRACTORS } from "./extractors.ts";
+import { COUNT_UNIT_NL, EXTRACTORS, siteStatesOf } from "./extractors.ts";
 import type { Procedure } from "./procedures.ts";
 import type { RunData } from "./rundata.ts";
 import { criterionById } from "./wcag.ts";
@@ -31,8 +31,8 @@ export function buildDossier(run: RunData, procedure: Procedure): Record<string,
     // Only in a run with a login: the role of the test account, never who it is or how it got in.
     ...(run.login ? { login: { role: run.login.role, noteNl: `${loginNl(run.login)}.` } } : {}),
     legend: EXTRACTORS.legend!(run, procedure.id),
-    // Only when the states of the site model were measured.
-    ...(run.siteModel && run.siteStates ? { siteStates: EXTRACTORS.siteStates!(run, procedure.id) } : {}),
+    // Only when the states of the site model were measured. What the engines found in a state and also on its page stands once only when the dossier has the engines of the pages.
+    ...(run.siteModel && run.siteStates ? { siteStates: siteStatesOf(run, procedure.id, { pageEnginesInDossier: procedure.evidence.includes("engine") }) } : {}),
     ...(zero.length > 0
       ? { inventoryForApplicability: { note: "Tellingen over alle pagina's van de site. Alleen als alles nul is, kan 'niet van toepassing' overwogen worden.", unitNl: COUNT_UNIT_NL, counts: zero, allZero: zero.every((entry) => entry.total === 0) } }
       : {}),

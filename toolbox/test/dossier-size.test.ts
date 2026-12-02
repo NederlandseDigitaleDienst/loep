@@ -4,6 +4,7 @@ import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { buildDossier } from "../src/lib/dossier.ts";
 import { chunksOf } from "../src/lib/dossier-view.ts";
 import { CHARS_PER_TOKEN, DOSSIER_TOKEN_CEILING, dossierSize, dossierSizeProblems } from "../src/lib/dossier-size.ts";
+import { siteStatesOf, stateEngineIssues } from "../src/lib/extractors.ts";
 import { loadAllProcedures } from "../src/lib/procedures.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 
@@ -130,18 +131,45 @@ test("a state names its folder, and how the files in it are called stands once",
   assert.deepEqual([rows[0]!.coverage, states.components[0]!.coverage], [undefined, undefined]);
 });
 
-test("what the engines found in a state on the element they also found on the page stands once, with the page", () => {
-  const rows = rowsOf(buildDossier(run, procedure("4.1.2")));
-  const menu = rows.find((row) => row.state === "component-c1")!;
+test("what the engines found in a state on the element they also found on the page stands once, when the dossier has the engines of the pages", () => {
+  // With `engine` in the dossier, the footer of the page is not repeated in every state.
+  const states = siteStatesOf(run, "4.1.2", { pageEnginesInDossier: true }) as States;
+  const menu = states.components.find((row) => row.state === "component-c1")!;
   assert.deepEqual(menu.engineIssuesForThisCriterion!.map((issue) => issue.target), ["#menu > button"]);
   assert.equal(menu.engineIssuesAlsoOnThePage, 1);
-  const other = rows.find((row) => row.state === "component-c2")!;
+  const other = states.components.find((row) => row.state === "component-c2")!;
   assert.deepEqual([other.engineIssuesForThisCriterion, other.engineIssuesAlsoOnThePage], [[], 1]);
+  // Without it, the state is the only place the judge sees the footer: everything stays.
+  const kept = rowsOf(buildDossier(run, procedure("4.1.2"))).find((row) => row.state === "component-c2")!;
+  assert.deepEqual([kept.engineIssuesForThisCriterion!.map((issue) => issue.target), kept.engineIssuesAlsoOnThePage], [[FOOTER], undefined]);
+  const withEngine = rowsOf(buildDossier(run, { ...procedure("4.1.2"), evidence: ["engine"] })).find((row) => row.state === "component-c2")!;
+  assert.deepEqual([withEngine.engineIssuesForThisCriterion, withEngine.engineIssuesAlsoOnThePage], [[], 1], "the dossier of a procedure with engine leaves it out");
+});
+
+test("a finding of a state stays unless every element of it was found on the page, by place and HTML", () => {
+  const node = (target: string, html = `<a href="#">${target}</a>`) => ({ target, html, message: `bij ${target}` });
+  const result = (nodes: { target: string; html: string }[], nodeCount = nodes.length) => ({ engine: "axe-core", rule: "link-name", ruleUrl: "", outcome: "failed", criteria: ["4.1.2"], description: "Links must have discernible text", nodeCount, nodes });
+  const key = (target: string, html = `<a href="#">${target}</a>`) => `axe-core|link-name|failed|${target}|${html}`;
+  const onThePage = new Set([key("#a"), key("#b")]);
+  const issues = (results: ReturnType<typeof result>[]) => stateEngineIssues(results, "4.1.2", onThePage);
+  assert.deepEqual(issues([result([node("#a"), node("#b")])]), { rows: [], alsoOnThePage: 1 }, "all elements on the page");
+  assert.equal(issues([result([node("#a", "<a href=\"/nieuw\">anders</a>")])]).rows.length, 1, "the same path with other HTML is another element");
+  assert.equal(issues([result([node("#a"), node("#b")], 9)]).rows[0]!.nodes, 9, "a list cut short by the engine is not left out");
+  // Some elements on the page: the row names how many are not, and the first of those.
+  const [partial] = issues([result([node("#a"), node("#c"), node("#d")])]).rows;
+  assert.deepEqual([partial!.nodes, partial!.target, partial!.message, partial!.nodesAlsoOnThePage], [2, "#c", "bij #c", 1]);
+  assert.deepEqual(stateEngineIssues([result([node("#a")])], "4.1.2", null).rows.map((row) => row.target), ["#a"], "without the page nothing is left out");
+});
+
+test("a page result cut short by the engine says nothing about the elements it did not list", () => {
+  const capped = { ...run, pages: run.pages.map((page) => ({ ...page, engines: { light: { results: [{ ...nameless(FOOTER), nodeCount: 30 }] }, dark: { results: [] } } })) } as unknown as RunData;
+  const states = siteStatesOf(capped, "4.1.2", { pageEnginesInDossier: true }) as States;
+  assert.deepEqual(states.components.find((row) => row.state === "component-c2")!.engineIssuesForThisCriterion!.map((issue) => issue.target), [FOOTER]);
 });
 
 test("a state captured on an address outside the sample keeps everything the engines found", () => {
   const elsewhere = { ...run, siteStates: { ...run.siteStates!, states: run.siteStates!.states.map((entry) => ({ ...entry, url: "https://site.test/elders/" })) } } as RunData;
-  const menu = rowsOf(buildDossier(elsewhere, procedure("4.1.2"))).find((row) => row.state === "component-c1")!;
+  const menu = (siteStatesOf(elsewhere, "4.1.2", { pageEnginesInDossier: true }) as States).components.find((row) => row.state === "component-c1")!;
   assert.deepEqual(menu.engineIssuesForThisCriterion!.map((issue) => issue.target), [FOOTER, "#menu > button"]);
   assert.equal(menu.engineIssuesAlsoOnThePage, undefined);
 });

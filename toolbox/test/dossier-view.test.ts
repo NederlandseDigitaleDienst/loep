@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { sha256 } from "../src/lib/canonical.ts";
 import { chunksOf, compactLines, dossierReads, readProgress, readsOfSession, requiredParts, resolvePart, unreadPartsProblems } from "../src/lib/dossier-view.ts";
-import { dossierAnswer, recordDossierRead } from "../src/session/dossier-command.ts";
+import { COVERAGE_NOTE_NL, dossierAnswer, recordDossierRead } from "../src/session/dossier-command.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "loep-dossier-view-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -87,6 +87,7 @@ test("dossier reads the dossier of the session's own task, keeps what it showed,
   assert.equal(overview.print.criterion, "1.1.1");
   assert.match(overview.text, /Telt voor dit criterium[^\n]*\n {2}controls: [\d.]+ tekens in \d+ del(en|)?, gelezen 0 van \d+\. Bevat: pagesExamined, note, rows \(600\)/);
   assert.match(overview.text, /Zoek op waar je het nodig hebt[^\n]*\n {2}legend: /);
+  assert.ok(overview.text.split("\n").slice(0, 3).includes(COVERAGE_NOTE_NL), "a dossier with states says at the top that coverage names only what is missing");
   assert.match(overview.text, /Klein, hier voluit:\n[^]*\ncriterion:\n {2}id: 1\.1\.1/, "small parts are shown in full");
   // keyboard.walk, engine and siteStates are small: the overview shows them, and that counts as read.
   assert.deepEqual(overview.result.read.map((read) => read.path.join("/")).sort(), ["criterion", "evidence/engine", "evidence/keyboard.walk", "site", "siteStates"].sort());
@@ -115,7 +116,7 @@ test("loep dossier prints a line of JSON with the text under it, without a runni
   const cli = new URL("../src/cli.ts", import.meta.url).pathname;
   const output = execFileSync(process.execPath, [cli, "session", "dossier", "legend.P01", "--run", dir, "--session", "v-111"], { encoding: "utf8" });
   const [first, ...rest] = output.split("\n");
-  assert.deepEqual(JSON.parse(first!), { dossier: "legend.P01", part: "deel 1 van 1", note: "een rij in een tabel is een JSON-lijst met de waarden in de volgorde van de kolommen" });
+  assert.deepEqual(JSON.parse(first!), { dossier: "legend.P01", part: "deel 1 van 1", note: "een rij in een tabel is een JSON-lijst met de waarden in de volgorde van de kolommen", coverage: COVERAGE_NOTE_NL });
   assert.match(rest.join("\n"), /^files: pages\/home\nstates: 1 rij, kolommen \["state","open"\]\n {2}\["default","P01"\]/);
   const log = readFileSync(join(dir, "observations", "v-111", "dossier-reads.jsonl"), "utf8").trim().split("\n");
   assert.equal(log.length, 1);
