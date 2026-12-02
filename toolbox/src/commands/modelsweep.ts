@@ -695,9 +695,17 @@ export class ModelSweep {
     await writeJson(file("tabwalk", "tabwalk.json"), await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS }));
     // What can be a time limit in this state (2.2.1). Waiting timers are set off, which changes the page: after everything else but the paste.
     await extra("timeLimits", "timelimits.json", async () => ({ ...(await timeLimits(page, this.seededCookies)) }));
-    // Pasting into every password field and field for a one-time code in this state (3.3.8), the very last thing before the page closes:
-    // a component may keep the pasted value in its own state, and nothing measures on after it. Nothing leaves the page while it pastes.
-    await extra("paste", "paste.json", async () => ({ ...(await pasteProbe(page, this.guard, { passwordFieldsInFacts: passwordFieldsIn((stateFacts.controls as { tag?: string; type?: string | null }[] | undefined) ?? []) })) }));
+    // Pasting into every password field and field for a one-time code in this state (3.3.8). The probe closes the context of this
+    // opening before it lets anything leave again, so it comes after every other measurement of it; whether the state still holds is read before.
+    // Nothing else measures on this opening: what comes after (`reopened`) opens the state anew.
+    try {
+      const reached = await stillThere();
+      const probe = await pasteProbe(page, this.guard, { passwordFieldsInFacts: passwordFieldsIn((stateFacts.controls as { tag?: string; type?: string | null }[] | undefined) ?? []) });
+      await writeJson(file("paste", "paste.json"), { ...probe, stateStillReachedAfterwards: reached });
+    } catch (error) {
+      delete files["paste"];
+      process.stderr.write(`sitemodel: ${id} paste niet gemeten: ${(error as Error).message.split("\n")[0]}\n`);
+    }
     return { dir, files, engineSummary: engines.summary, contrast: counts, largestOverlayShare: covering[0]?.share ?? 0, stillReachedAfterMeasuring: stillReached, clippedBefore };
   }
 

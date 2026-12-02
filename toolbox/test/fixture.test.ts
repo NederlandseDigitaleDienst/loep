@@ -249,28 +249,30 @@ describe("fixture server", () => {
     const found: Record<string, unknown>[] = [];
     for (const key of ["defect", "clean"] as const) {
       const loggedIn = await fetch(`${fixture.origins[key]}/inloggen`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ gebruikersnaam: ACCOUNT.username, wachtwoord: ACCOUNT.password }) });
-      const browserContext = await browser.newContext();
-      // The cookie choice is made, as the sweep makes it: a banner on the twin would keep the focus to itself.
-      await browserContext.addCookies([
-        { name: SESSION_COOKIE, value: /=([a-f0-9]+)/.exec(loggedIn.headers.get("set-cookie") ?? "")![1]!, url: fixture.origins[key] },
-        { name: "cookiekeuze", value: "weigeren", url: fixture.origins[key] },
-      ]);
-      const page = await browserContext.newPage();
-      await page.route("**/vragenlijst/bezoek", (route) => route.abort());
+      const session = /=([a-f0-9]+)/.exec(loggedIn.headers.get("set-cookie") ?? "")![1]!;
+      // The probe closes the context of the page it pasted in: each page gets one of its own, as in the sweep.
       for (const [path, id] of [["/inloggen.html", "wachtwoord"], ["/mijn/gegevens.html", "huidig-wachtwoord"]] as const) {
+        const browserContext = await browser.newContext();
+        // The cookie choice is made, as the sweep makes it: a banner on the twin would keep the focus to itself.
+        await browserContext.addCookies([
+          { name: SESSION_COOKIE, value: session, url: fixture.origins[key] },
+          { name: "cookiekeuze", value: "weigeren", url: fixture.origins[key] },
+        ]);
+        const page = await browserContext.newPage();
+        await page.route("**/vragenlijst/bezoek", (route) => route.abort());
         await page.goto(`${fixture.origins[key]}${path}`, { waitUntil: "load" });
         const probe = await pasteProbe(page);
         const field = probe.fields.find((entry) => entry.where === `input#${id}`)!;
         assert.ok(field, `${key} ${path}: #${id} is pasted into`);
-        found.push({ key, id, arrived: field.arrived, prevented: field.prevented, onpaste: field.onpaste, restored: field.restored, value: await page.inputValue(`#${id}`) });
+        found.push({ key, id, arrived: field.arrived, prevented: field.prevented, onpaste: field.onpaste, restored: field.restored, closed: page.isClosed() });
+        await browserContext.close().catch(() => undefined);
       }
-      await browserContext.close();
     }
     assert.deepEqual(found, [
-      { key: "defect", id: "wachtwoord", arrived: false, prevented: "paste", onpaste: "return false", restored: true, value: "" },
-      { key: "defect", id: "huidig-wachtwoord", arrived: false, prevented: "paste", onpaste: "return false", restored: true, value: "" },
-      { key: "clean", id: "wachtwoord", arrived: true, prevented: null, onpaste: null, restored: true, value: "" },
-      { key: "clean", id: "huidig-wachtwoord", arrived: true, prevented: null, onpaste: null, restored: true, value: "" },
+      { key: "defect", id: "wachtwoord", arrived: false, prevented: "paste", onpaste: "return false", restored: true, closed: true },
+      { key: "defect", id: "huidig-wachtwoord", arrived: false, prevented: "paste", onpaste: "return false", restored: true, closed: true },
+      { key: "clean", id: "wachtwoord", arrived: true, prevented: null, onpaste: null, restored: true, closed: true },
+      { key: "clean", id: "huidig-wachtwoord", arrived: true, prevented: null, onpaste: null, restored: true, closed: true },
     ]);
     assert.deepEqual(fixture.writes(), [], "pasting sends nothing");
   });

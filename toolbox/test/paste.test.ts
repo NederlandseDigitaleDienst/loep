@@ -28,6 +28,8 @@ const PAGE = `<!doctype html><html lang="nl"><head><title>Velden</title></head><
   <label for="lang">Wachtwoord</label><input id="lang" type="password" maxlength="32">
   <label for="getal">Sms-code</label><input id="getal" type="number">
   <label for="kaart">Security code (CVC)</label><input id="kaart" name="cvc">
+  <label for="vol">Activeringscode</label><input id="vol" autocomplete="one-time-code" maxlength="2" value="34">
+  <div id="login-card"><label for="kaartlezer">Code van de bankkaartlezer</label><input id="kaartlezer" name="respons" autocomplete="one-time-code"></div>
   <label for="zelf">Inlogcode</label><input id="zelf" name="zelf">
   <label for="staat">Toegangscode</label><input id="staat" autocomplete="one-time-code">
   <button>Inloggen</button>
@@ -41,6 +43,10 @@ const PAGE = `<!doctype html><html lang="nl"><head><title>Velden</title></head><
     fetch("/controle?code=" + encodeURIComponent(event.target.value)).catch(() => {});
     fetch("/controle", { method: "POST", body: event.target.value }).catch(() => {});
     navigator.sendBeacon("/baken", "x");
+    new Image().src = "/plaatje.png";
+    window.open("/venster");
+    // A check put off until the visitor stops typing: it comes after the probe, when the page is gone.
+    setTimeout(() => fetch("/later", { method: "POST", body: "x" }).catch(() => {}), 1500);
   });
   // A component that keeps its own copy of the value and puts it back.
   let kept = "";
@@ -98,6 +104,8 @@ test("the sweep pastes into every password and code field, records what happened
     "input#getal": tried("code", true),
     "input#zelf": tried("code", true),
     "input#staat": tried("code", true),
+    "input#vol": skipped("code", "niet geprobeerd: het veld is al vol (maxlength)"),
+    "input#kaartlezer": tried("code", true),
     // Two password fields without id or name: each has its own place.
     'input[type="password"] >> nth=4': tried("password", true),
     'input[type="password"] >> nth=5': tried("password", true),
@@ -108,19 +116,16 @@ test("the sweep pastes into every password and code field, records what happened
   assert.ok(probe.fields.filter((field) => field.arrived !== null).every((field) => field.eventOnField === true));
   // The component put the pasted value back: the field was not restored, and the dossier says so.
   assert.deepEqual(probe.fields.filter((field) => field.arrived !== null && field.restored !== true).map((field) => field.where), ["input#staat"]);
-  // Every other field holds what it held, the form was not sent, and nothing the page tried to send left it.
-  assert.deepEqual(await page.evaluate(() => ["ww", "geen", "code", "sms", "invoer", "kort", "lang", "getal", "zelf"].map((id) => (document.getElementById(id) as HTMLInputElement).value)), ["", "", "12", "", "", "", "", "", ""]);
-  assert.equal(await page.evaluate(() => (window as unknown as { submits?: number }).submits ?? 0), 0);
+  // The probe closed the page before it lifted the hold: the check that was put off never leaves, nor does anything else.
+  assert.equal(page.isClosed(), true);
+  await new Promise((resolve) => setTimeout(resolve, 2000));
   assert.deepEqual(asked, []);
-  assert.equal(probe.heldBack!.requests, 3, "the check by GET, the one by POST and the beacon");
-  assert.deepEqual(probe.heldBack!.examples.map((entry) => entry.split(" ")[0]).sort(), ["GET", "POST", "POST"]);
-  assert.equal(page.url(), `${origin}/`);
+  // Everything the page asked for while it was held was refused and counted: the checks, the beacon, the picture and the window.
+  const examples = probe.heldBack!.examples.map((entry) => entry.replace(origin, ""));
+  assert.ok(probe.heldBack!.requests >= 5, `${probe.heldBack!.requests} held back`);
+  for (const wanted of ["GET /controle", "POST /controle", "POST /baken", "GET /plaatje.png"]) assert.ok(examples.includes(wanted), `${wanted} in ${examples.join(", ")}`);
   // The facts counted one password field more than the probe found (one in a frame, say): the probe says so.
   assert.match(probe.notFoundNl!, /De feiten tellen 8 wachtwoordvelden, de proef vond er 7/);
-  // After the probe the page may ask again: the hold is gone.
-  assert.equal(await page.evaluate(async () => (await fetch("/na")).status), 200);
-  assert.deepEqual(asked, ["GET /na"]);
-  await context.close();
 });
 
 test("a context that is held keeps back every socket frame and counts it, until it is released", async () => {
@@ -129,8 +134,14 @@ test("a context that is held keeps back every socket frame and counts it, until 
   assert.equal(holdsFrame(context), true);
   assert.equal(holdsFrame(context), true);
   assert.equal(count.frames, 2);
+  // A second hold on the same context: the first release does not end it.
+  holdSockets(context);
+  releaseSockets(context);
+  assert.equal(holdsFrame(context), true);
   releaseSockets(context);
   assert.equal(holdsFrame(context), false);
+  releaseSockets(context);
+  assert.equal(holdsFrame(context), false, "a release too many changes nothing");
   await context.close();
 });
 
@@ -140,6 +151,10 @@ test("a page whose facts show no password or code field is not loaded again for 
   assert.equal(mayHoldPasteField([{ tag: "input", type: "text", autocomplete: "one-time-code" }]), true);
   assert.equal(mayHoldPasteField([{ tag: "input", type: "tel", labelText: "Sms-code" }]), true);
   assert.equal(mayHoldPasteField([{ tag: "input", type: "text", path: ["form > input#otp"] }]), true, "the id is in the path");
+  assert.equal(mayHoldPasteField([{ tag: "input", type: "text", path: ["div#login-code > input#naam"] }]), false, "the id of what is around the field does not count");
+  assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Inlogcode van de bankkaartlezer" }]), true, "a code from the card reader of a bank is one to log in with");
+  assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Beveiligingscode van de creditcard" }]), false);
+  assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Beveiligingscode betaalkaart" }]), false);
   assert.equal(mayHoldPasteField([{ tag: "input", type: "checkbox", labelText: "Stuur mij een sms-code" }]), false, "a checkbox holds no code");
   assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Security code (CVC)", name: "cvc" }]), false, "the security code of a card");
   assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Beveiligingscode", autocomplete: "cc-csc" }]), false);

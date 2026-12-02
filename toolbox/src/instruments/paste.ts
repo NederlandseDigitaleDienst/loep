@@ -22,8 +22,8 @@ export const CODE_PASTE_KIND = "number";
  */
 export const CODE_FIELD_PATTERN = String.raw`(?:eenmalige|verificatie|bevestigings|beveiligings|inlog|sms|toegangs|activerings|authenticatie|verification|security|authentication|login|access)[\s_-]*code|one[\s_-]*time|\botp\b|\btotp\b|\b2fa\b|\bmfa\b|tweestaps|two[\s_-]*factor`;
 
-/** What marks a field by its name as part of a payment card, such as the security code of a card (CVC): no code to log in with. */
-export const CARD_FIELD_PATTERN = String.raw`cvc|cvv|\bcsc\b|card|kaart|\bcc[\s_-]`;
+/** What marks a field by its name as part of a payment card, such as the security code of a card (CVC): no code to log in with. A code from a card reader of a bank is one. */
+export const CARD_FIELD_PATTERN = String.raw`cvc|cvv|\bcsc\b|\bcard\b|creditcard|\b(?:bank|betaal|credit)kaart(?!lezer)|\bcc[\s_-]`;
 
 /** Input types that hold typed text; a code field among other types (a checkbox named "sms-code") is no field to paste a code in. */
 const TEXT_TYPES = ["", "text", "password", "tel", "number", "email", "search", "url"];
@@ -227,7 +227,7 @@ export interface PasteProbe {
 }
 
 export const PASTE_NOTE =
-  "Per wachtwoordveld is de vaste testwaarde `text` op het klembord gezet en met Ctrl+V (Cmd+V) geplakt, zoals een gebruiker plakt; per veld voor een eenmalige code de cijfers van `number`, ingekort tot wat het veld toelaat. Vastgelegd is of de waarde aankwam (`arrived`, ook als het veld alleen het begin of de cijfers hield en de focus hield), of een handler van de pagina het plakken tegenhield (`prevented`), wat `autocomplete` zegt en of er een `onpaste` in de code staat. Er is geen toets behalve plakken ingedrukt en niets aangeklikt. Zolang er geplakt werd, hield loep elk verzoek tegen dat geen GET of HEAD is, elk fetch- en XHR-verzoek, elke navigatie en elk bericht over een socket (`heldBack`). Daarna kreeg het veld zijn oude waarde terug, zonder gebeurtenis; `restored` zegt of het die na even wachten nog had.";
+  "Per wachtwoordveld is de vaste testwaarde `text` op het klembord gezet en met Ctrl+V (Cmd+V) geplakt, zoals een gebruiker plakt; per veld voor een eenmalige code de cijfers van `number`, ingekort tot wat het veld toelaat. Vastgelegd is of de waarde aankwam (`arrived`, ook als het veld alleen het begin of de cijfers hield en de focus hield), of een handler van de pagina het plakken tegenhield (`prevented`), wat `autocomplete` zegt en of er een `onpaste` in de code staat. Er is geen toets behalve plakken ingedrukt en niets aangeklikt. Vanaf het begin van het plakken tot de pagina gesloten was, hield loep elk verzoek van de pagina en van een venster dat ze opende tegen, ook naar een testomgeving, en elk bericht over een socket (`heldBack`); een navigatie kreeg een leeg antwoord. Daarna kreeg het veld zijn oude waarde terug, zonder gebeurtenis; `restored` zegt of het die na even wachten nog had. De pagina is daarna gesloten.";
 
 /**
  * The words of a control in the facts that can make it a field for a one-time code, or its password type: whether the
@@ -239,10 +239,17 @@ export function mayHoldPasteField(controls: { tag?: string; type?: string | null
     const type = (control.type ?? "").toLowerCase();
     if (type === "password") return true;
     if (!TEXT_TYPES.includes(type)) return false;
-    // The path holds the id of the field, which the page also reads.
-    const words = [control.name, control.labelText, control.placeholder, control.ariaLabel, control.ax?.name, ...(control.path ?? [])].filter(Boolean).join(" ");
+    // The id of the field itself, which the page also reads, from the last step of its path; the ids of what is around it do not count.
+    const words = [control.name, control.labelText, control.placeholder, control.ariaLabel, control.ax?.name, ownId(control.path)].filter(Boolean).join(" ");
     return isCodeField(words, control.autocomplete ?? null, CODE_FIELD_PATTERN, CARD_FIELD_PATTERN);
   });
+}
+
+/** The id of an element from the last step of its path in the facts (`form#a > input#otp` gives `otp`), or null. */
+export function ownId(path: string[] | undefined): string | null {
+  const last = (path?.at(-1) ?? "").trim().split(/\s*>\s*|\s+/).at(-1) ?? "";
+  const found = /#((?:\\.|[\w-])+)/.exec(last);
+  return found ? found[1]!.replace(/\\(.)/g, "$1") : null;
 }
 
 /** The password fields in the facts of a page: what the probe should find. */
@@ -303,18 +310,18 @@ export async function pasteCandidates(page: Page): Promise<{ candidate: PasteCan
 /** How long the page gets after the paste, and after the old value is back, before the field is read again. */
 const SETTLE_MS = 300;
 
-/** Request types that a page sends from script: during the paste none of them leaves, also not a GET (a check of a code can be one). */
-const SCRIPT_REQUESTS = new Set(["fetch", "xhr", "eventsource", "ping", "websocket"]);
-
 /** The browser context the page really is in: a frame measured as a page gives a wrapper of it. */
 const contextOf = (page: Page): BrowserContext => page.mainFrame().page().context();
 
 /**
  * Paste the harmless test values into every password field and field for a one-time code on the page. Nothing is sent:
- * no key but the paste shortcut is pressed, and nothing is clicked. While it runs, every request that is no GET or HEAD,
- * every request from script, every navigation and every socket message of the page is held back, also to a write origin
- * of a test environment, and counted. Afterwards the field gets back what it held, without an event. A field that is
- * hidden, disabled, read-only or does not take the focus is noted and not tried.
+ * no key but the paste shortcut is pressed, and nothing is clicked. From the start, every request of the context of the
+ * page (also of a window it opens) and every socket message is held back, also to a write origin of a test environment,
+ * and counted; a navigation gets an empty answer. Afterwards the field gets back what it held, without an event. A field
+ * that is hidden, disabled, read-only, already full or does not take the focus is noted and not tried.
+ *
+ * The probe ends by closing the context of the page, before it lifts the hold: a check of a code that the page put off
+ * (a debounce) would otherwise leave once the hold is gone. The page cannot be used after this; give it a context of its own.
  */
 export async function pasteProbe(page: Page, guard?: WriteGuard, options: { passwordFieldsInFacts?: number } = {}): Promise<PasteProbe> {
   const textValue = TEST_VALUES[PASTE_KIND]!;
@@ -324,18 +331,15 @@ export async function pasteProbe(page: Page, guard?: WriteGuard, options: { pass
   const real = page.mainFrame().page();
   const context = contextOf(page);
   const held = { requests: 0, examples: [] as string[] };
+  // Every request: the page is thrown away after this, so nothing it asks for is needed, and a GET can check a code too.
   const holdRequest = (route: Route): Promise<void> => {
     const request = route.request();
-    const method = request.method();
-    const fromScript = SCRIPT_REQUESTS.has(request.resourceType());
-    if (method === "GET" || method === "HEAD") {
-      if (!fromScript && !request.isNavigationRequest()) return route.fallback();
-    }
     held.requests++;
-    if (held.examples.length < 5) held.examples.push(`${method} ${request.url().split("?")[0]!.slice(0, 200)}`);
+    if (held.examples.length < 5) held.examples.push(`${request.method()} ${request.url().split("?")[0]!.slice(0, 200)}`);
     return (request.isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient")).catch(() => undefined);
   };
-  await real.route("**/*", holdRequest);
+  // On the context, registered last so it goes first: a window the page opens is held too.
+  await context.route("**/*", holdRequest);
   const sockets = holdSockets(context);
   const fields: PasteField[] = [];
   try {
@@ -364,6 +368,10 @@ export async function pasteProbe(page: Page, guard?: WriteGuard, options: { pass
         const before = await readPasteField(handle, textValue);
         if (before.disabled || before.readOnly) {
           notTried(`niet geprobeerd: het veld is ${before.disabled ? "uitgeschakeld" : "alleen-lezen"}`);
+          continue;
+        }
+        if (before.maxLength !== null && before.maxLength > 0 && before.length >= before.maxLength) {
+          notTried("niet geprobeerd: het veld is al vol (maxlength)");
           continue;
         }
         const kind = candidate.kind === "code" ? CODE_PASTE_KIND : PASTE_KIND;
@@ -405,8 +413,10 @@ export async function pasteProbe(page: Page, guard?: WriteGuard, options: { pass
       await Promise.all(candidates.map(({ handle }) => handle.dispose().catch(() => undefined)));
     }
   } finally {
+    // The page goes while the hold is on; only then is the hold lifted.
+    await context.close().catch(() => undefined);
     releaseSockets(context);
-    await real.unroute("**/*", holdRequest).catch(() => undefined);
+    await context.unroute("**/*", holdRequest).catch(() => undefined);
     if (guard) guard.active = wasActive;
   }
   const foundPasswords = fields.filter((field) => field.kind === "password").length;
