@@ -683,7 +683,7 @@ export interface States {
     states?: { state: string; viewport: string | null; examined: boolean; reasonNl: string | null; kindsFound: number; pressed: number }[];
   };
   /** What happens when a checkbox, switch, radio button or select list is changed: does the state reach assistive technology, and does the context stay put. */
-  settings?: { page: string; openedVia: string | null; /** The state of the site model the control was found in; absent for a control on a page. */ state?: string; control: string; kind: string; stateBefore: string; stateAfter: string; stateChanged: boolean; contextChange: string | null; /** Set for a setting in a dialog that only opens in the narrow window. */ viewport?: "smal" }[];
+  settings?: { page: string; openedVia: string | null; /** The state of the site model the control was found in; absent for a control on a page. */ state?: string; control: string; kind: string; stateBefore: string; stateAfter: string; stateChanged: boolean; contextChange: string | null; /** Only with a contextChange: whether the text near the control names that change, or that no warning was found there (a candidate, not a decision). */ warningNl?: string; /** Set for a setting in a dialog that only opens in the narrow window. */ viewport?: "smal" }[];
   /**
    * Only in a run with a site model: per state, whether the form and settings probes reached it and how many forms and
    * settings were new there (not on a page of the sample). A form that was tried on a page is never tried again in a state.

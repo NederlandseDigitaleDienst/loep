@@ -8,6 +8,54 @@ import { contextState, SETTLE_MS, type Described } from "./activate.ts";
 
 export const MAX_SETTINGS = 60;
 
+/**
+ * Phrases with which a text names a change of context itself, such as "de pagina wordt meteen bijgewerkt", "u gaat direct
+ * naar" or "opens in a new window". A word that also means something else ("opnieuw" in "probeer het opnieuw", "opent" in
+ * "het loket opent om 9.00 uur") counts only with what it says of the page, screen or window.
+ */
+const CHANGE_PHRASES: RegExp[] = [
+  /\b(?:pagina|scherm|venster|overzicht|inhoud|resultaten)\b[^.!?]{0,40}?\b(?:opnieuw|bijgewerkt|herla(?:den|adt|ad)|ververst|vernieuwd|geladen|aangepast)\b/i,
+  /\b(?:meteen|direct|automatisch|onmiddellijk|gelijk)\s+(?:\S+\s+){0,3}?(?:toegepast|bijgewerkt|ververst|vernieuwd|herladen|geladen|doorgestuurd|verstuurd|opgeslagen|getoond)\b/i,
+  /\b(?:herlaadt|herladen|doorgestuurd|ververst)\b/i,
+  /\b(?:gaat|gaan|springt|springen|doorgestuurd)\b[^.!?]{0,30}?\bnaar\b/i,
+  /\b(?:opent|openen|geopend)\s+(?:zich\s+)?in\b|\bnieuw(?:e)? (?:venster|tabblad)\b/i,
+  /\b(?:reload(?:s|ed)?|refresh(?:es|ed)?|redirect(?:s|ed)?)\b|\b(?:is|are|will be|gets?) updated\b|\bupdates? (?:automatically|immediately|instantly)\b/i,
+  /\b(?:goes|will go|you go|takes you|go(?:es)? directly) to\b|\bopens? in a new (?:window|tab)\b/i,
+];
+
+/** A sentence with a date or "laatst" in it says when something was changed, not that a choice changes the page. */
+const DATED = /\b(?:laatst|last)\b|\b\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b|\b\d{1,2} (?:jan|feb|maart|mrt|apr|mei|jun|jul|aug|sep|okt|oct|nov|dec)[a-z]*\b/i;
+
+/** The tail of both marks: the judge decides, the probe only points. */
+const CANDIDATE = "(kandidaat, geen oordeel)";
+
+/** Said on a row whose change of context no text near the control names: a candidate for the judge, not a decision. */
+export const NO_WARNING_NL = `geen waarschuwing gevonden in de tekst bij het element ${CANDIDATE}`;
+
+/** Said when the text near the control could not be read. */
+export const NOT_READ_NL = "tekst bij het element niet gelezen";
+
+/**
+ * Whether the text near a control names the change of context; read for a row whose context changed.
+ * A sentence that only explains the purpose ("Kies uw wijk om uw ophaaldag te zien.") names none.
+ * The quote is a window around the matched phrase, so it always holds the words that matched.
+ */
+export function changeWarning(nearText: string | null): string {
+  if (nearText === null) return NOT_READ_NL;
+  for (const sentence of nearText.split(/(?<=[.!?:])\s+/)) {
+    if (DATED.test(sentence)) continue;
+    for (const phrase of CHANGE_PHRASES) {
+      const match = phrase.exec(sentence);
+      if (!match) continue;
+      const start = Math.max(0, match.index - 70);
+      const end = Math.min(sentence.length, match.index + match[0].length + 70);
+      const quote = `${start > 0 ? "..." : ""}${sentence.slice(start, end).trim()}${end < sentence.length ? "..." : ""}`;
+      return `tekst bij het element noemt mogelijk de verandering: "${quote}" ${CANDIDATE}`;
+    }
+  }
+  return NO_WARNING_NL;
+}
+
 export interface SettingsProbeOptions {
   label: string;
   openedVia: string | null;
@@ -91,6 +139,50 @@ export async function probeSettings(page: Page, options: SettingsProbeOptions): 
     };
     try {
       const contextBefore = await contextState(page);
+      // Read before the change: a control that takes the visitor elsewhere leaves nothing to read after.
+      const nearText = await page
+        .evaluate((chain) => {
+          const element = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain);
+          if (!element) return null;
+          const clean = (node: Element): string => {
+            const copy = node.cloneNode(true) as Element;
+            copy.querySelectorAll("option, script, style, template").forEach((child) => child.remove());
+            return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+          };
+          const own = [
+            ...[...((element as HTMLInputElement).labels ?? [])].map(clean),
+            element.getAttribute("aria-label") ?? "",
+            element.getAttribute("title") ?? "",
+            ...(element.getAttribute("aria-describedby") ?? "").split(/\s+/).map((id) => (id ? document.getElementById(id) : null)).map((node) => (node ? clean(node) : "")),
+          ];
+          // The text that stands before or at the control: the wrapper of the control when its text is as short as a label with
+          // a hint, the legend of its fieldset, a short block directly after the control or its wrapper, and the block just before
+          // the control and before each of its nearest few ancestors, such as an introduction, up to the main content. Text
+          // further on, in the header or navigation (such as "Ga naar de inhoud") or elsewhere on the page warns of nothing here.
+          const ASIDE = "header, nav, footer, aside, [role=banner], [role=navigation]";
+          const short = (node: Element | null, limit: number): string => {
+            // The raw length first: a long block is not cloned only to be dropped. Options are removed after, so allow for them.
+            if (!node || node.matches(ASIDE) || node.querySelector("nav, [role=navigation]") || (node.textContent ?? "").length > limit * 4) return "";
+            const text = clean(node);
+            return text.length <= limit ? text : "";
+          };
+          const around = short(element.parentElement, 200);
+          const legend = short(element.closest("fieldset")?.querySelector("legend") ?? null, 200);
+          const after = [short(element.nextElementSibling, 200), short(element.parentElement?.nextElementSibling ?? null, 200)];
+          const before: string[] = [];
+          let node: Element | null = element;
+          for (let level = 0; node && node !== document.body && level < 4; level++, node = node.parentElement) {
+            if (node.matches("main, [role=main]")) break;
+            before.push(short(node.previousElementSibling, 400));
+            if (node.matches("form, fieldset")) break;
+          }
+          // Each part ends a sentence, so a label without a full stop is not read as one sentence with the text after it.
+          return [...own, legend, ...before, ...after, around]
+            .filter(Boolean)
+            .map((part) => (/[.!?:]$/.test(part) ? part : `${part}.`))
+            .join(" ");
+        }, control.path)
+        .catch(() => null);
       const stateBefore = await read();
       const handle = (await page.evaluateHandle((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain), control.path)).asElement();
       if (!handle) continue;
@@ -107,6 +199,7 @@ export async function probeSettings(page: Page, options: SettingsProbeOptions): 
       const sentNl = writes.stop();
       const stateAfter = await read().catch(() => "onbekend");
       const contextAfter = await contextState(page).catch(() => `adres ${page.url()}`);
+      const contextChange = [contextBefore === contextAfter ? null : contextAfter, sentNl].filter(Boolean).join("; ") || null;
       results.push({
         page: label,
         openedVia,
@@ -115,7 +208,8 @@ export async function probeSettings(page: Page, options: SettingsProbeOptions): 
         stateBefore,
         stateAfter,
         stateChanged: stateBefore !== stateAfter,
-        contextChange: [contextBefore === contextAfter ? null : contextAfter, sentNl].filter(Boolean).join("; ") || null,
+        contextChange,
+        ...(contextChange ? { warningNl: changeWarning(nearText) } : {}),
       });
     } finally {
       await cdp.detach().catch(() => undefined);
