@@ -1111,7 +1111,7 @@
       "selector": ".paginering a",
       "selectorInClean": true,
       "whereNl": "De paginanummers onder de nieuwsberichten.",
-      "wrongNl": "De links zijn 18 bij 18 pixels en staan 3 pixels uit elkaar.",
+      "wrongNl": "De links zijn hooguit 18 bij 17 pixels en staan 3 pixels uit elkaar.",
       "cleanNl": "De links zijn 44 bij 44 pixels.",
       "state": "initial",
       "stateNl": "Direct na het laden.",
