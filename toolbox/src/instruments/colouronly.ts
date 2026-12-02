@@ -122,10 +122,14 @@ export interface ColourOnlyReport {
   /**
    * Groups left out. On purpose: decorative icons next to differing text, strictly alternating colours. Gaps in the
    * measurement: members not in view together or covered by something fixed or sticky (`notInView`), over the limit of groups
-   * (`overLimit`), and pairs of different pictures whose shape could not be compared (`unshaped`): larger than an icon, pictures
-   * that fill their box, or one flat colour, such as avatars and colour swatches.
+   * (`overLimit`), and groups of icon-sized pictures in different files whose shape could not be compared and that gave no
+   * row (`unshaped`). Information only: groups of different pictures larger than an icon or filling their box, such as photos
+   * and avatars, that gave no row (`photos`); a missing text alternative for them belongs to 1.1.1.
    */
-  skipped: { decorative: number; alternating: number; notInView: number; overLimit: number; unshaped: number };
+  skipped: { decorative: number; alternating: number; notInView: number; overLimit: number; unshaped: number; photos: number };
+  /** The groups counted in `unshaped` (a gap: look at them on the screenshot) and in `photos` (information: pictures larger than an icon or filling their box). */
+  unshapedGroups?: string[];
+  photoGroups?: string[];
   /** Why the page could not be read, when it could not. */
   failedNl?: string;
 }
@@ -135,7 +139,7 @@ export async function colourOnlyOrReason(page: Page): Promise<ColourOnlyReport> 
   try {
     return await colourOnly(page);
   } catch (error) {
-    return { groupsCompared: 0, groupsMeasured: 0, groups: [], skipped: { decorative: 0, alternating: 0, notInView: 0, overLimit: 0, unshaped: 0 }, failedNl: (error as Error).message.split("\n")[0]! };
+    return { groupsCompared: 0, groupsMeasured: 0, groups: [], skipped: { decorative: 0, alternating: 0, notInView: 0, overLimit: 0, unshaped: 0, photos: 0 }, failedNl: (error as Error).message.split("\n")[0]! };
   }
 }
 
@@ -211,29 +215,67 @@ export function sameSilhouette(first: Silhouette, second: Silhouette): boolean {
 
 /** Two parts this many pixels apart in colour, at the same place in their boxes, count as a difference in the drawing. */
 const DIFFERING_SHARE = 0.05;
+/** A pixel this close to the line between background and ink is a blend of the two, the soft edge of the drawing. */
+const BLEND = 24;
+/** A pixel at least this far along that line counts as ink itself. */
+const SOLID_INK = 0.85;
+
+/**
+ * Whether a pixel is solidly part of a drawing: drawn (DRAWN of the way from background to ink), and not a blend of ink
+ * and background on the soft edge of a line. A second colour of the drawing (a yellow lid in a black outline) lies off
+ * that line and counts.
+ */
+function solid(pixel: [number, number, number], colours: Pick<SideColours, "ink" | "background">): boolean {
+  if (!colours.ink || !colours.background) return false;
+  const ink = hexToRgb(colours.ink);
+  const background = hexToRgb(colours.background);
+  const reach = apart(colours.ink, colours.background);
+  const distance = Math.abs(pixel[0] - background[0]) + Math.abs(pixel[1] - background[1]) + Math.abs(pixel[2] - background[2]);
+  if (reach === 0 || distance <= DRAWN * reach) return false;
+  const line = [0, 1, 2].map((channel) => ink[channel]! - background[channel]!);
+  const along = [0, 1, 2].reduce((sum, channel) => sum + (pixel[channel]! - background[channel]!) * line[channel]!, 0) / line.reduce((sum, value) => sum + value * value, 0);
+  if (along >= SOLID_INK) return true;
+  const off = Math.hypot(...[0, 1, 2].map((channel) => pixel[channel]! - (background[channel]! + along * line[channel]!)));
+  return off > BLEND;
+}
 
 /**
  * The colours in which two parts of the same shape differ: at the same place in their boxes, the pair of colours that
- * occurs most where the two are not painted alike. Null when they differ in fewer than DIFFERING_SHARE of their pixels.
+ * occurs most where both are solidly drawn and painted differently. What only one of them draws (a dot for something
+ * unread) and the soft edges of lines do not count, and the second box may lie a pixel aside: of the nine positions the
+ * one with the fewest differences counts. Null when they differ in fewer than DIFFERING_SHARE of their pixels.
  */
-export function differingColours(image: PNG, first: Region, second: Region): [string, string] | null {
+export function differingColours(image: PNG, first: Region, second: Region, firstColours: Pick<SideColours, "ink" | "background">, secondColours: Pick<SideColours, "ink" | "background">): [string, string] | null {
   const width = Math.min(first.width, second.width, image.width - first.x, image.width - second.x);
   const height = Math.min(first.height, second.height, image.height - first.y, image.height - second.y);
   if (width <= 0 || height <= 0) return null;
-  const hex = (at: number): string => `#${[0, 1, 2].map((channel) => image.data[at + channel]!.toString(16).padStart(2, "0")).join("")}`;
-  const counts = new Map<string, number>();
-  let differing = 0;
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const a = hex(((first.y + y) * image.width + first.x + x) * 4);
-      const b = hex(((second.y + y) * image.width + second.x + x) * 4);
-      if (apart(a, b) <= SAME_COLOUR) continue;
-      differing++;
-      counts.set(`${a}${b}`, (counts.get(`${a}${b}`) ?? 0) + 1);
+  const pixel = (x: number, y: number): [number, number, number] | null => {
+    if (x < 0 || y < 0 || x >= image.width || y >= image.height) return null;
+    const at = (y * image.width + x) * 4;
+    return [image.data[at]!, image.data[at + 1]!, image.data[at + 2]!];
+  };
+  const hex = (colour: [number, number, number]): string => `#${colour.map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+  let best: { differing: number; counts: Map<string, number> } | null = null;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const counts = new Map<string, number>();
+      let differing = 0;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const a = pixel(first.x + x, first.y + y);
+          const b = pixel(second.x + x + dx, second.y + y + dy);
+          if (!a || !b || !solid(a, firstColours) || !solid(b, secondColours)) continue;
+          const [ha, hb] = [hex(a), hex(b)];
+          if (apart(ha, hb) <= SAME_COLOUR) continue;
+          differing++;
+          counts.set(`${ha}${hb}`, (counts.get(`${ha}${hb}`) ?? 0) + 1);
+        }
+      }
+      if (!best || differing < best.differing) best = { differing, counts };
     }
   }
-  if (differing < DIFFERING_SHARE * width * height) return null;
-  const most = [...counts].reduce((best, entry) => (entry[1] > best[1] ? entry : best))[0];
+  if (!best || best.differing < DIFFERING_SHARE * width * height) return null;
+  const most = [...best.counts].reduce((top, entry) => (entry[1] > top[1] ? entry : top))[0];
   return [most.slice(0, 7), most.slice(7)];
 }
 
@@ -502,7 +544,7 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
  */
 export async function colourOnly(page: Page): Promise<ColourOnlyReport> {
   const found = await findCandidates(page, { groups: MAX_GROUPS, colours: MAX_COLOURS });
-  const report: ColourOnlyReport = { groupsCompared: found.groupsCompared, groupsMeasured: 0, groups: [], skipped: { ...found.skipped, notInView: 0, unshaped: 0 } };
+  const report: ColourOnlyReport = { groupsCompared: found.groupsCompared, groupsMeasured: 0, groups: [], skipped: { ...found.skipped, notInView: 0, unshaped: 0, photos: 0 } };
   if (found.candidates.length === 0) return report;
   const scroll = await page.evaluate(() => [window.scrollX, window.scrollY] as [number, number]);
   const emulation = await page
@@ -559,25 +601,30 @@ export async function colourOnly(page: Page): Promise<ColourOnlyReport> {
       // A picture whose geometry could not be read is the same shape when it is the same file, or an icon that paints the same silhouette.
       const normal = painted[0]!;
       const silhouettes = shown.map((entry, index) => (entry.raster ? silhouetteOf(normal.image, inClip[index]!, normal.sides[index]!) : null));
-      const sameShape = (first: number, second: number): "same" | "different" | "unshaped" => {
+      const sameShape = (first: number, second: number): "same" | "different" | "unshaped" | "photo" => {
         if (shown[first]!.raster === shown[second]!.raster) return "same";
         const [a, b] = [silhouettes[first]!, silhouettes[second]!];
         const box = shown[first]!.box;
-        if (box.width > SILHOUETTE_MAX || box.height > SILHOUETTE_MAX) return "unshaped";
-        if ((fillsBox(a) && fillsBox(b)) || !hasDrawing(a) || !hasDrawing(b)) return "unshaped";
+        if (box.width > SILHOUETTE_MAX || box.height > SILHOUETTE_MAX) return "photo";
+        // Two flat swatches of one size: the colour is all they show.
+        if (!hasDrawing(a) && !hasDrawing(b)) return "same";
+        if (fillsBox(a) && fillsBox(b)) return "photo";
+        if (!hasDrawing(a) || !hasDrawing(b)) return "unshaped";
         return sameSilhouette(a, b) ? "same" : "different";
       };
+      const seen = { unshaped: false, photo: false };
       const pairs: { first: number; second: number; pair: ColourOnlyPair }[] = [];
       for (let first = 0; first < shown.length; first++) {
         for (let second = first + 1; second < shown.length; second++) {
           const shape = sameShape(first, second);
-          if (shape === "unshaped") report.skipped.unshaped++;
+          if (shape === "unshaped") seen.unshaped = true;
+          if (shape === "photo") seen.photo = true;
           if (shape !== "same") continue;
           const visions = painted.map((entry) => ratiosOf(entry.vision, entry.sides[first]!, entry.sides[second]!));
           // The ink is the colour furthest from the background. In a two-colour icon that is often the outline both share,
           // and the colour that differs is the other one: read it where the two pictures differ, pixel by pixel.
           const inner = (): VisionRatios[] | null => {
-            const found = painted.map((entry) => differingColours(entry.image, inClip[first]!, inClip[second]!));
+            const found = painted.map((entry) => differingColours(entry.image, inClip[first]!, inClip[second]!, entry.sides[first]!, entry.sides[second]!));
             if (found[0] === null) return null;
             // In a kind of vision where the two are painted alike, they are one colour: a ratio of 1.
             return painted.map((entry, index) => {
@@ -592,7 +639,17 @@ export async function colourOnly(page: Page): Promise<ColourOnlyReport> {
           if (pair) pairs.push({ first, second, pair });
         }
       }
-      if (pairs.length === 0) continue;
+      // A group that gave no row and had pictures whose shape could not be compared: a gap for icons, information for photos.
+      if (pairs.length === 0) {
+        if (seen.unshaped) {
+          report.skipped.unshaped++;
+          (report.unshapedGroups ??= []).push(candidate.selector);
+        } else if (seen.photo) {
+          report.skipped.photos++;
+          (report.photoGroups ??= []).push(candidate.selector);
+        }
+        continue;
+      }
       const closest = pairs.reduce((best, entry) => (entry.pair.ratio < best.pair.ratio ? entry : best));
       const lowest = pairs.reduce((best, entry) => (entry.pair.lowest.ratio < best.pair.lowest.ratio ? entry : best)).pair.lowest;
       const by = closest.pair.by;

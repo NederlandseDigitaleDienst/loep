@@ -7,7 +7,7 @@ import { PNG } from "pngjs";
 import type { Browser, Page } from "playwright";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { INPAGE_PATH, launchBrowser } from "../src/browser/session.ts";
-import { alternates, colourOnly, colourPair, fillsBox, sameSilhouette, silhouetteOf, type ColourOnlyReport } from "../src/instruments/colouronly.ts";
+import { alternates, colourOnly, colourPair, differingColours, fillsBox, sameSilhouette, silhouetteOf, type ColourOnlyReport } from "../src/instruments/colouronly.ts";
 import { ratiosOf, VISIONS } from "../src/instruments/distinct.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "loep-colouronly-"));
@@ -121,6 +121,29 @@ test("a silhouette is the same shape when few pixels are drawn by only one of th
   // A photo fills its box: two photos are two pictures, not one drawing in two colours.
   assert.equal(fillsBox(silhouetteOf(picture(() => true, [90, 120, 60]), box, { ink: "#5a783c", background: "#ffffff" })), true);
   assert.equal(fillsBox(red), false);
+});
+
+test("colours are read where both drawings are solid, not on soft edges or where only one draws", () => {
+  // Two pictures side by side in one image of 40 by 20: the left box at x 0, the right box at x 20.
+  const image = (left: (x: number, y: number) => number[], right: (x: number, y: number) => number[]): PNG => {
+    const png = new PNG({ width: 40, height: 20 });
+    for (let y = 0; y < 20; y++) for (let x = 0; x < 40; x++) png.data.set([...(x < 20 ? left(x, y) : right(x - 20, y)), 255], (y * 40 + x) * 4);
+    return png;
+  };
+  const [a, b] = [{ x: 0, y: 0, width: 20, height: 20 }, { x: 20, y: 0, width: 20, height: 20 }];
+  const white = [255, 255, 255];
+  const grey = { ink: "#333333", background: "#ffffff" };
+  // A line two pixels high, the second one a fraction lower: its edges are blends of grey and white.
+  const sharp = (x: number, y: number): number[] => (y === 9 || y === 10 ? [51, 51, 51] : white);
+  const soft = (x: number, y: number): number[] => (y === 9 ? [120, 120, 120] : y === 10 ? [51, 51, 51] : y === 11 ? [190, 190, 190] : white);
+  assert.equal(differingColours(image(sharp, soft), a, b, grey, grey), null);
+  // A dot that only one of them draws.
+  const dot = (x: number, y: number): number[] => (x >= 12 && x < 18 && y >= 2 && y < 8 ? [211, 47, 47] : sharp(x, y));
+  assert.equal(differingColours(image(sharp, dot), a, b, grey, { ink: "#333333", background: "#ffffff" }), null);
+  // A black outline with a yellow or a green lid.
+  const bin = (lid: number[]) => (x: number, y: number): number[] => (x === 3 || x === 16 || y === 3 || y === 16 ? [0, 0, 0] : x > 3 && x < 16 && y > 3 && y < 16 ? lid : white);
+  const black = { ink: "#000000", background: "#ffffff" };
+  assert.deepEqual(differingColours(image(bin([255, 214, 0]), bin([46, 125, 50])), a, b, black, black), ["#ffd600", "#2e7d32"]);
 });
 
 test("Lindewaard: after typing in the waste guide the bins differ only in colour, glass and garden waste about 1.2 to 1", async () => {
@@ -265,7 +288,7 @@ test("a thin line icon in black and one in yellow, drawn in an SVG of another or
   assert.equal(report.groups[0]!.below, false, "black against yellow is far apart in lightness, and still colour only");
 });
 
-test("photos of the same size are two pictures, not one drawing in two colours", async () => {
+test("photos of the same size are two pictures, and two flat swatches of one size differ only in colour", async () => {
   const photo = (colour: [number, number, number]): Buffer => {
     const image = new PNG({ width: 120, height: 80 });
     for (let y = 0; y < 80; y++) for (let x = 0; x < 120; x++) image.data.set([colour[0] + (x % 7), colour[1] + (y % 5), colour[2], 255], (y * 120 + x) * 4);
@@ -281,8 +304,35 @@ test("photos of the same size are two pictures, not one drawing in two colours",
     <ul class="duim"><li><img class="foto" src="/c.png" width="20" height="20"> Een</li><li><img class="foto" src="/d.png" width="20" height="20"> Twee</li></ul>
   </main></body></html>`;
   const report = await ownPage(html, { "/a.png": { type: "image/png", body: photo([120, 90, 40]) }, "/b.png": { type: "image/png", body: photo([40, 90, 120]) }, "/c.png": { type: "image/png", body: small([120, 90, 40]) }, "/d.png": { type: "image/png", body: small([40, 90, 120]) } });
+  assert.deepEqual(report.groups.map((group) => [group.selector, group.by]), [["ul.duim > li > img.foto", "background"]], JSON.stringify(report.groups, null, 1));
+  assert.equal(report.skipped.photos, 1, "the photos: information, counted once for the group");
+  assert.deepEqual(report.photoGroups, ["ul.nieuws > li > img.foto"]);
+  assert.equal(report.skipped.unshaped, 0);
+});
+
+test("the same line icon a fraction of a pixel lower, in a link of another colour, is not a difference in colour", async () => {
+  const line = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2 8h12M8 2v12" stroke="#333333" stroke-width="1.5" fill="none"/></svg>';
+  const item = (colour: string, shift: string, text: string): string => `<li><a class="link" href="#${text}" style="color:${colour}">${text} <img class="ico" src="http://andere.test/lijn.svg" width="16" height="16" style="position:relative;top:${shift}"></a></li>`;
+  const html = `<!doctype html><html lang="nl"><body style="font: 16px sans-serif"><main>
+    <ul class="links">${item("#1565c0", "0.3px", "Een")}${item("#6a1b9a", "0.7px", "Twee")}</ul>
+  </main></body></html>`;
+  const report = await ownPage(html, { "/lijn.svg": { type: "image/svg+xml", body: line } });
+  assert.deepEqual(report.groups.filter((group) => group.selector.includes("img.ico")), [], JSON.stringify(report.groups, null, 1));
+  assert.ok(report.groupsMeasured >= 1, "the icons were pictured and compared");
+});
+
+test("a bell with a red dot for something unread and one without are not a difference in colour only", async () => {
+  const bell = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 2c-3 0-4 2-4 5v3l-1 2h10l-1-2V7c0-3-1-5-4-5z" fill="#333333"/></svg>';
+  const html = `<!doctype html><html lang="nl"><head><style>
+    .bel { display: inline-block; position: relative; width: 24px; height: 24px; background: url(http://andere.test/bel.svg) center / 16px no-repeat }
+    .bel::after { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 3px; background: #ffffff }
+    .bel.nieuw::after { background: #d32f2f }
+  </style></head><body style="font: 16px sans-serif"><main>
+    <ul class="meldingen"><li><span class="bel nieuw"></span> Een</li><li><span class="bel"></span> Twee</li></ul>
+  </main></body></html>`;
+  const report = await ownPage(html, { "/bel.svg": { type: "image/svg+xml", body: bell } });
   assert.deepEqual(report.groups, [], JSON.stringify(report.groups, null, 1));
-  assert.equal(report.skipped.unshaped, 2, "the photos and the flat swatches could not be compared on shape: a gap, not a pass");
+  assert.equal(report.groupsMeasured, 1, "the bells were pictured and compared");
 });
 
 test("two bins with a black outline and a yellow or a green lid are the same shape", async () => {
