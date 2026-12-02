@@ -3,7 +3,7 @@ import type { Page, Request } from "playwright";
 import { axInfo, call } from "../browser/call.ts";
 import { clipboardLine, clipboardMark, clipboardSince, COPIES_BY_NAME, NOTHING_WRITTEN_NL, refusedByBrowser } from "../browser/clipboard.ts";
 import { slugForUrl } from "../lib/canonical.ts";
-import { withWritesHeld } from "../browser/session.ts";
+import { holdWritesUntilClosed, withWritesHeld } from "../browser/session.ts";
 import { runEngines, type EngineRun } from "../lib/engines.ts";
 import type { DialogState, FormErrorState, RevealedRegion, States, TriggerAttributes, UnknownDialogMeasurements } from "../lib/rundata.ts";
 import type { Postcondition } from "../lib/sitemodel.ts";
@@ -458,6 +458,9 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
 /** Escape first; when that leaves it open, the close control of what opened. Records how it closed and whether focus came back. */
 async function closeAndReturn(page: Page, ref: number, triggerRef: number, dialog: DialogState, isOpen: () => Promise<boolean | null>): Promise<void> {
   // Escape goes where a visitor has focus: inside what opened.
+  // From here to the end of this page nothing is written: closing never needs to, and a timer the page starts on
+  // Escape or on its close button may only fire after the last key. The page is closed after this step.
+  await holdWritesUntilClosed(page);
   if (!(await call<boolean>(page, "contains", ref).catch(() => false))) await call<boolean>(page, "focusFirstWithin", ref).catch(() => false);
   // Escape never needs a write either.
   await withWritesHeld(page.context(), async () => {

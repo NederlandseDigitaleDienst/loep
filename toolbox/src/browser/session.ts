@@ -459,23 +459,47 @@ const heldWrites = new WeakMap<BrowserContext, { holds: number; held: number }>(
  * held back since the hold began. The route is registered last, so it goes before every other route of the context.
  */
 export async function withWritesHeld<T>(context: BrowserContext, work: (held: () => number) => Promise<T>): Promise<T> {
+  const hold = await startHold(context);
+  try {
+    return await work(hold.held);
+  } finally {
+    await hold.release();
+  }
+}
+
+/** Start a hold as `withWritesHeld` does; it lasts until `release`. Holds nest: writes pass again when the last one ends. */
+async function startHold(context: BrowserContext): Promise<{ held: () => number; release: () => Promise<void> }> {
   const state = heldWrites.get(context) ?? { holds: 0, held: 0 };
   heldWrites.set(context, state);
   const start = state.held;
-  const hold = (route: Route): Promise<void> => {
-    const request = route.request();
-    if (["GET", "HEAD", "OPTIONS"].includes(request.method())) return route.fallback();
+  const route = (entry: Route): Promise<void> => {
+    const request = entry.request();
+    if (["GET", "HEAD", "OPTIONS"].includes(request.method())) return entry.fallback();
     state.held++;
-    return request.isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient");
+    return request.isNavigationRequest() ? entry.fulfill({ status: 204, body: "" }) : entry.abort("blockedbyclient");
   };
   state.holds++;
-  await context.route("**/*", hold);
-  try {
-    return await work(() => state.held - start);
-  } finally {
-    state.holds--;
-    await context.unroute("**/*", hold).catch(() => undefined);
-  }
+  await context.route("**/*", route);
+  let released = false;
+  return {
+    held: () => state.held - start,
+    release: async () => {
+      if (released) return;
+      released = true;
+      state.holds--;
+      await context.unroute("**/*", route).catch(() => undefined);
+    },
+  };
+}
+
+/**
+ * Hold back every write of the context of a page until that page is closed: for the last step on a page, after
+ * which a timer of the page can still send (a request half a second after Escape). The page closes with its timers.
+ */
+export async function holdWritesUntilClosed(page: Page): Promise<void> {
+  const hold = await startHold(page.context());
+  if (page.isClosed()) return hold.release();
+  page.once("close", () => void hold.release());
 }
 
 export async function newContext(browser: Browser, options: ContextOptions = {}, guard?: WriteGuard): Promise<BrowserContext> {

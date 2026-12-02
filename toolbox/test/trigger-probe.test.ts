@@ -156,7 +156,7 @@ test("a dialog that Escape leaves open closes with its own button, and one no st
 });
 
 /** Probe one trigger on a page of the session test site; `sent` is what the page marked as sent, and what reached the server. */
-async function onSessionSite(path: string, triggerText: string, parts: ModelPart[] = [], mayWrite = false): Promise<{ dialog: DialogState; sent: string | null; posted: string[] }> {
+async function onSessionSite(path: string, triggerText: string, parts: ModelPart[] = [], mayWrite = false, lingerMs = 0): Promise<{ dialog: DialogState; sent: string | null; posted: string[] }> {
   const context = mayWrite ? await writingContext() : await newContext(browser);
   await context.addInitScript({ path: INPAGE_PATH });
   const page = await context.newPage();
@@ -166,6 +166,8 @@ async function onSessionSite(path: string, triggerText: string, parts: ModelPart
     const trigger = (await call<Described[]>(page, "triggers")).find((entry) => entry.text === triggerText)!;
     const { dialog } = await probeTrigger(page, trigger, { label: "P02", url: page.url(), outDir: scratch, viewport: "1280x800", socketMessagesBlocked: () => 0, seenSettings: new Set(), modelParts: parts });
     probed.push(dialog);
+    // The page stays open a while, as it may between two steps: a timer it started can fire.
+    if (lingerMs > 0) await page.waitForTimeout(lingerMs);
     const sent = await page.evaluate(() => document.body.dataset.sent ?? null);
     return { dialog, sent, posted: session.requests.slice(before).filter((request) => request.method !== "GET" && request.method !== "HEAD").map((request) => request.path) };
   } finally {
@@ -271,6 +273,14 @@ test("on a run that may send, a request of a close button never reaches the site
   assert.deepEqual(posted, []);
 });
 
+test("on a run that may send, a write a timer starts half a second after Escape never reaches the site (#831)", async () => {
+  const { dialog, sent, posted } = await onSessionSite("/escape-delayed.html", "Toon bericht", [], true, 1500);
+  assert.equal(dialog.closedBy, "Escape");
+  // The timer ran: the page marked it. Its request was held back.
+  assert.equal(sent, "na-escape");
+  assert.deepEqual(posted, []);
+});
+
 test("a close button that asks for confirmation is pressed with Enter only: Space would confirm, so the probe stops (#831)", async () => {
   const { dialog, sent, posted } = await onSessionSite("/confirm-dialog.html", "Afspraak wijzigen");
   assert.equal(dialog.escapeCloses, false);
@@ -290,7 +300,7 @@ test("the dossier gives each criterion its part of what the triggers opened, and
   assert.equal(structure.inModel, 3);
   assert.deepEqual(structure.rows.map((row) => [row.trigger, row.boldOnly]), [["Wanneer wordt mijn afval opgehaald?", ["Restafval en papier", "Grofvuil"]]]);
   const contrast = revealedContent(run, "1.4.3") as { dialogsOutsideModel: number; rows: { trigger: string; rows: { text: string }[] }[] };
-  assert.equal(contrast.dialogsOutsideModel, 6);
+  assert.equal(contrast.dialogsOutsideModel, 7);
   const sticky = contrast.rows.find((row) => row.trigger === "Meer uitleg")!;
   assert.ok(sticky.rows.some((row) => row.text.includes("lastig te lezen")));
   const targets = revealedContent(run, "2.5.8") as { rows: { trigger: string; small: unknown[] }[] };
