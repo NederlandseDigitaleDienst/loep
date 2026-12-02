@@ -178,7 +178,8 @@
     if (type === "click" && frozenListeners === null && this instanceof Element) clickTargets.add(this);
     // Also after the counts were frozen: a component that only starts to listen when it is first drawn or opened is found in the state it is opened in.
     if (DOWN_EVENT_TYPES.includes(type) && this instanceof Element) downTargets.add(this);
-    if ((DOWN_EVENT_TYPES.includes(type) || HOVER_FOCUS_TYPES.includes(type)) && this instanceof Element) {
+    // A click or submit listener too: the form probe leaves a form without fields alone when a script of its own handles the click (WCAG 3.3.4).
+    if ((DOWN_EVENT_TYPES.includes(type) || HOVER_FOCUS_TYPES.includes(type) || type === "click" || type === "submit") && this instanceof Element) {
       const known = listenerCode.get(this) ?? new Set();
       known.add(`${type}:${codeOf(rest[0])}`);
       listenerCode.set(this, known);
@@ -1846,7 +1847,16 @@
     const form = registered(formRef);
     if (!form) return null;
     const controls = [...form.querySelectorAll("button,input[type=submit],input[type=image],input[type=button],[role=button],a[href]")];
-    const submitNames = [...new Set(controls.filter(isSubmitControl).map(ownName).filter(Boolean))].slice(0, 5);
+    const submits = controls.filter(isSubmitControl);
+    const submitNames = [...new Set(submits.map(ownName).filter(Boolean))].slice(0, 5);
+    // The control that submits the form: the first one that is shown, else the first one, as a hidden last step of a form in steps has it.
+    const primary = submits.find(isVisible) ?? submits[0] ?? null;
+    let actionUrl = null;
+    try {
+      actionUrl = new URL(primary?.getAttribute("formaction") || form.getAttribute("action") || location.href, document.baseURI).href;
+    } catch {
+      actionUrl = null;
+    }
     const otherNames = [...new Set(controls.filter((control) => !isSubmitControl(control)).map(ownName).filter(Boolean))].slice(0, 10);
     const headings = [...form.querySelectorAll(`${HEADING},legend`)].map((heading) => heading.textContent.replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 8);
     const labelledBy = (form.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
@@ -1866,6 +1876,11 @@
     const handlers = [form.getAttribute("onsubmit") ?? "", ...controls.filter(isSubmitControl).map((control) => control.getAttribute("onclick") ?? "")].join(" ");
     return {
       submitNames,
+      primarySubmit: primary ? ownName(primary) : null,
+      actionUrl,
+      // The button decides itself where or how the form goes, or a script of the page handles the click or the submission.
+      ownRoute: primary !== null && (primary.hasAttribute("formmethod") || primary.hasAttribute("formaction")),
+      listens: (primary ? listenerSignature(primary, ["click", "submit"]) : "") !== "" || listenerSignature(form, ["click", "submit"]) !== "" || /\S/.test(handlers),
       headings,
       formName,
       textBefore: before.join(" ").slice(-500),
@@ -1879,13 +1894,24 @@
   }
 
   /** The visible controls that take the user back to change the input, and which of the given values the page now shows as text. */
-  function reviewSignals(values) {
+  function reviewSignals(values, formRef = null) {
+    const form = formRef === null ? null : registered(formRef);
     const edit = deepQueryAll("button,a[href],[role=button],input[type=button],input[type=submit]")
       .filter(isVisible)
+      // Only in the main content or in the form itself: a link back in a menu or footer is no step to change the input.
+      .filter((element) => closestComposed(element, "main,[role=main]") !== null || (form?.isConnected === true && isComposedAncestor(form, element)))
       .map((element) => text(element, 80) || ownName(element))
       .filter((name) => EDIT_WORDS.test(name));
     const shown = textChunks().join(" | ");
     return { editControls: [...new Set(edit)], valuesShown: values.filter((value) => value.length >= 3 && shown.includes(value)).length };
+  }
+
+  /** Whether the checkbox of a form with which the user confirms is checked; null when the form has none. */
+  function confirmationBoxChecked(formRef) {
+    const form = registered(formRef);
+    const box = form ? [...form.querySelectorAll("input[type=checkbox],[role=checkbox]")].find((entry) => CHECK_LABEL.test(labelOfBox(entry))) : null;
+    if (!box) return null;
+    return box.localName === "input" ? box.checked : box.getAttribute("aria-checked") === "true";
   }
 
   /**
@@ -2796,6 +2822,7 @@
     formsReport,
     confirmationFacts,
     reviewSignals,
+    confirmationBoxChecked,
     submitTarget,
     markStatusRegions,
     statusMessages,

@@ -1,10 +1,10 @@
 import { join } from "node:path";
-import type { Dialog, ElementHandle, Frame, Page, Request, Response } from "playwright";
+import type { Dialog, ElementHandle, Frame, Page, Request, Response, Route } from "playwright";
 import { axInfo, call, handleFor } from "../browser/call.ts";
 import { loadPage } from "../browser/session.ts";
 import { bodyOf } from "../browser/session.ts";
 import { readDecision, runReads } from "../lib/reads.ts";
-import { isWriteOrigin, runWrites } from "../lib/writes.ts";
+import { isWriteOrigin, runWrites, type WriteAccess } from "../lib/writes.ts";
 import { slugForUrl } from "../lib/canonical.ts";
 import { isLogout } from "../lib/login.ts";
 import { fittingTestValue, readConstraints } from "../lib/fitting-value.ts";
@@ -34,6 +34,14 @@ interface FormReport extends Described {
 export interface ConfirmationFacts {
   /** The names of every control that submits the form, hidden ones included. */
   submitNames: string[];
+  /** The control that submits the form: the first one shown, else the first one (the hidden last step of a form in steps). */
+  primarySubmit: string | null;
+  /** Where the form sends to, as a full address. */
+  actionUrl: string | null;
+  /** Whether the button names its own method or address (formmethod, formaction). */
+  ownRoute: boolean;
+  /** Whether a script of the page listens for a click or submission on the button, the form or what holds them, or an attribute does. */
+  listens: boolean;
   headings: string[];
   formName: string;
   textBefore: string;
@@ -155,12 +163,15 @@ async function fillRegularPath(page: Page, fields: Field[]): Promise<string[]> {
  * (any more). The page may be another page afterwards: `navigated` says so, and what is
  * recorded then is what that page shows.
  */
-async function attemptSubmit(page: Page, input: Input, formIndex: number, state: FormErrorState, real: boolean, options: FormProbeOptions): Promise<Attempt | null> {
+async function attemptSubmit(page: Page, input: Input, formIndex: number, state: FormErrorState, real: boolean, options: FormProbeOptions, strict = false): Promise<Attempt | null> {
   const { url, outDir, openedVia, socketMessagesBlocked } = options;
   // Look the form up again: every call re-registers elements.
   const current = (await call<FormReport[]>(page, "formsReport", true))[formIndex];
   if (!current?.submit) return null;
+  // Forms come and go between attempts (a notice, a menu, a form without fields): only the same form, sending to the same place, is this one.
+  if (where(current) !== state.form || (current.action ?? null) !== (state.action ?? null)) return null;
   const formRef = current.ref;
+  const actionPath = current.action?.split(" ")[1] ?? null;
   if (input === "ongeldige invoer") {
     const before = await contextState(page);
     for (const field of current.fields) {
@@ -197,9 +208,20 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
   let blocked = 0;
   // A read request of the site model (a question to a search service) passes and is no write.
   const isWrite = (request: Request): boolean => request.method() !== "GET" && request.method() !== "HEAD" && readDecision(runReads(), request.method(), request.url(), request.headers(), bodyOf(request))?.pass !== true;
+  /**
+   * A write that is the form going out (WCAG 3.3.4): to the action of the form, as a new page, or by a script of the
+   * site itself. A count of the visit sent to another party on the same click (analytics) is not.
+   */
+  const isFormWrite = (request: Request): boolean => isWrite(request) && writeSendsForm({ url: request.url(), mainFrameNavigation: request.isNavigationRequest() && request.frame() === page.mainFrame(), resourceType: request.resourceType() }, origin, actionPath);
+  let formWrites = 0;
+  let formWriteElsewhere = false;
   let announced = false;
   const onRequest = (request: Request): void => {
     if (isWrite(request)) writesTried++;
+    if (isFormWrite(request)) {
+      formWrites++;
+      if (new URL(request.url()).origin !== origin) formWriteElsewhere = true;
+    }
     // The moment the submission leaves. What follows takes seconds, and a step that runs out in that
     // time must already know the form may have been sent, or another page sends the same thing again (#723).
     if (real && !announced && isWrite(request)) {
@@ -232,7 +254,16 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     .map((field) => (field.value ?? "").trim())
     .filter((value) => value.length >= 3);
   const dialogsBefore = (await call<unknown[]>(page, "visibleDialogs")).length;
-  const editBefore = new Set((await call<{ editControls: string[] }>(page, "reviewSignals", [])).editControls);
+  const editBefore = new Set((await call<{ editControls: string[] }>(page, "reviewSignals", [], formRef)).editControls);
+  const boxChecked = await call<boolean | null>(page, "confirmationBoxChecked", formRef).catch(() => null);
+  // A form without fields is clicked with nothing leaving: no new page and no fetch of a script, whatever its method (WCAG 3.3.4).
+  const strictRoute = (route: Route): Promise<void> => {
+    const request = route.request();
+    if ((request.isNavigationRequest() && request.frame() === page.mainFrame()) || ["xhr", "fetch", "eventsource"].includes(request.resourceType()))
+      return request.isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient");
+    return route.fallback();
+  };
+  if (strict) await page.route("**/*", strictRoute);
   const nativeDialogs: string[] = [];
   // A window of the browser itself is dismissed, never accepted: accepting a confirm() could send.
   const onDialog = (dialog: Dialog): void => {
@@ -284,6 +315,7 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     page.off("framenavigated", onNavigated);
     page.off("requestfailed", onFailed);
     page.off("dialog", onDialog);
+    if (strict) await page.unroute("**/*", strictRoute).catch(() => undefined);
   }
   blocked += socketMessagesBlocked() - socketMessagesBefore;
   // Null when the submission replaced the page: the reader went with the page it listened to.
@@ -310,13 +342,20 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
   const confirmation = confirmationSeen({
     nativeDialogs,
     dialogOpened: !navigated && (await call<unknown[]>(page, "visibleDialogs")).length > dialogsBefore,
-    review: await call<{ editControls: string[]; valuesShown: number }>(page, "reviewSignals", typedValues),
+    review: await call<{ editControls: string[]; valuesShown: number }>(page, "reviewSignals", typedValues, navigated ? null : formRef),
     editBefore,
     navigated,
     invalid: invalidFields.length > 0,
     newChunks: newVisibleMessages,
-    wrote: writesTried > 0 || sent.length > 0,
+    wrote: formWrites > 0,
   });
+  if (confirmation?.seen === "write") {
+    confirmation.elsewhere = formWriteElsewhere;
+    confirmation.heldBack = requestBlocked;
+    if (boxChecked !== null) confirmation.boxChecked = boxChecked;
+    // Complete valid input: what a visitor fills in, with nothing left that the probe had no value for, and nothing marked invalid. A form without fields has nothing to fill in.
+    confirmation.complete = invalidFields.length === 0 && (current.fields.length === 0 || ((input === REGULAR_PATH || input === "geldige testwaarden") && unfilled.length === 0));
+  }
   const pageChanged = navigated || page.url() !== addressBefore || [...chunksBefore].some((chunk) => !present.has(chunk)) || JSON.stringify(fieldsAfter.map((field) => field.value)) !== valuesBefore;
   return {
     input,
@@ -344,6 +383,23 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
 }
 
 type Outcome = NonNullable<Attempt["outcome"]>;
+
+/**
+ * Whether a write that a click set in motion is the form going out: to the action of the form on its own
+ * site, as a new page in the main frame, or a fetch or XHR to the site itself. A beacon or POST of a
+ * tracking service on another origin is not, and a socket frame never comes here.
+ */
+export function writeSendsForm(write: { url: string; mainFrameNavigation: boolean; resourceType: string }, origin: string, actionPath: string | null): boolean {
+  if (write.mainFrameNavigation) return true;
+  let target: URL;
+  try {
+    target = new URL(write.url);
+  } catch {
+    return false;
+  }
+  if (target.origin !== origin) return false;
+  return ["xhr", "fetch"].includes(write.resourceType) || (actionPath !== null && target.pathname === actionPath);
+}
 type SeenConfirmation = NonNullable<Attempt["confirmation"]>;
 
 /** A new text that announces a step to read back the input (WCAG 3.3.4). */
@@ -354,19 +410,22 @@ const NEXT_STEP = /volgende|verder|doorgaan|ga door|controleer|naar (?:het )?ove
 const STRONG_WORDS = /\p{L}*(?:intrek|ingetrokken|betal|betaal|afreken|bestel|definitief|annuleer|annuler|opzeg|verwijder|onderteken|machtig|bezwaar|doneer|doneren|onherroepelijk)\p{L}*/giu;
 /** Words for sending that are a transaction only when the text around the form names a consequence. */
 const WEAK_WORDS = /\p{L}*(?:aanvragen|aanvraag|indienen|verzenden|versturen|insturen)\p{L}*/giu;
-/** A consequence in the text before the form. */
-const CONSEQUENCE = /niet (?:meer )?(?:terug|ongedaan)|onherroepelijk|definitief|leges|kosten|euro|€|verplicht (?:om )?te betalen|rechtsgevolg/giu;
+/** A consequence in the text before the form, as whole words: "geen kosten" is none, and "Europese" holds no euro. */
+const CONSEQUENCE = /(?<!\p{L})(?:niet (?:meer )?(?:terug|ongedaan)\p{L}*|onherroepelijk\p{L}*|definitie(?:f|ve)|leges|(?<!geen )kosten|euro|€|verplicht (?:om )?te betalen|rechtsgevolg\p{L}*)(?!\p{L})/giu;
 
 const wordsIn = (texts: string[], pattern: RegExp): string[] => [...new Set(texts.flatMap((entry) => [...entry.matchAll(pattern)].map((match) => match[0].toLowerCase())))];
 
 /**
- * The words that make a form a transaction for WCAG 3.3.4: a strong word in the name of a control that
+ * The words that make a form a transaction for WCAG 3.3.4: a strong word in the name of the control that
  * submits it, its name or a heading in it; or a word for sending there together with a consequence in
- * the text just before it. A search form, a form that only reads (GET) and a form with a password are none.
+ * the text just before it. The other submit controls do not count: "Annuleren" next to "Opslaan" is no
+ * transaction. A search form and a form with a password are none, and a form that reads (GET) neither,
+ * unless it has fields and an attempt saw it write all the same.
  */
-export function transactionWords(facts: ConfirmationFacts): string[] {
-  if (facts.search || facts.method === "get" || facts.hasPassword) return [];
-  const own = [...facts.submitNames, facts.formName, ...facts.headings];
+export function transactionWords(facts: ConfirmationFacts, seen: { fieldless?: boolean; wrote?: boolean } = {}): string[] {
+  if (facts.search || facts.hasPassword) return [];
+  if (facts.method === "get" && (seen.fieldless === true || seen.wrote !== true)) return [];
+  const own = [facts.primarySubmit ?? "", facts.formName, ...facts.headings];
   const strong = wordsIn(own, STRONG_WORDS);
   if (strong.length > 0) return strong;
   const weak = wordsIn(own, WEAK_WORDS);
@@ -375,43 +434,64 @@ export function transactionWords(facts: ConfirmationFacts): string[] {
   return context.length > 0 ? [...weak, ...context] : [];
 }
 
+/** Whether a form may really send: the page and the address it sends to must both be on a test environment where the run may write. */
+export const mayWrite = (access: WriteAccess | null | undefined, pageUrl: string, actionUrl: string | null): boolean => isWriteOrigin(access, pageUrl) && (actionUrl === null || isWriteOrigin(access, actionUrl));
+
 /** What one attempt showed between the click and sending; null when nothing of it. */
 export function confirmationSeen(seen: { nativeDialogs: string[]; dialogOpened: boolean; review: { editControls: string[]; valuesShown: number }; editBefore: Set<string>; navigated: boolean; invalid: boolean; newChunks: string[]; wrote: boolean }): Omit<SeenConfirmation, "control"> | null {
   if (seen.nativeDialogs.includes("confirm")) return { seen: "nativeConfirm", detail: "een venster van de browser vroeg om bevestiging; de proef koos annuleren" };
   const newEdit = seen.review.editControls.filter((name) => seen.navigated || !seen.editBefore.has(name));
-  if (!seen.invalid && newEdit.length > 0 && (seen.review.valuesShown > 0 || seen.newChunks.some((chunk) => REVIEW_TEXT.test(chunk))))
-    return { seen: "reviewPage", detail: `de invoer werd getoond met een knop om te wijzigen (${newEdit.slice(0, 2).join(", ")})` };
+  // On a new page the input itself has to be there again: a page with a link to change something is not yet a step to check.
+  const shows = seen.navigated ? seen.review.valuesShown > 0 : seen.review.valuesShown > 0 || seen.newChunks.some((chunk) => REVIEW_TEXT.test(chunk));
+  if (!seen.invalid && newEdit.length > 0 && shows) return { seen: "reviewPage", detail: `de invoer werd getoond met een knop om te wijzigen (${newEdit.slice(0, 2).join(", ")})` };
   if (seen.dialogOpened && !seen.wrote) return { seen: "dialog", detail: "er opende een dialoog van de pagina zonder dat er iets werd verstuurd" };
   if (seen.wrote) return { seen: "write" };
   return null;
 }
 
+const originOf = (address: string | null | undefined): string | null => {
+  try {
+    return address ? new URL(address).origin : null;
+  } catch {
+    return null;
+  }
+};
+
 /**
  * The step before sending of one form (WCAG 3.3.4): what the attempts showed, and where they showed
- * nothing, what the markup says. A request that was held back right at the first click on a control that
- * is itself the transaction means no step; one on a control to a next step leaves it open (`cannotTell`).
+ * nothing, what the markup says. A write to the form's own site decides `none` when it reached a test
+ * environment, or when it was held back but the input was complete and valid and the control that sent
+ * it is the transaction itself; a held back write on a control to a next step, or on incomplete input,
+ * decides nothing. A form that goes to another origin (a payment provider) is `cannotTell`: that party can show the step.
  */
-export function decideConfirmation(facts: ConfirmationFacts | null, attempts: Attempt[]): Pick<FormErrorState, "confirmationStep" | "confirmation"> {
-  const transaction = facts ? transactionWords(facts) : [];
+export function decideConfirmation(facts: ConfirmationFacts | null, attempts: Attempt[], pageUrl: string | null = null, fieldless = false): Pick<FormErrorState, "confirmationStep" | "confirmation"> {
+  const writes = attempts.filter((attempt) => attempt.confirmation?.seen === "write");
+  const transaction = facts ? transactionWords(facts, { fieldless, wrote: writes.length > 0 }) : [];
   const submittedAttempts = attempts.filter((attempt) => attempt.submitted && !attempt.failed);
   const first = submittedAttempts[0];
-  const firstSubmitWrote = first ? first.confirmation?.seen === "write" || first.requestBlocked || (first.sent?.length ?? 0) > 0 : null;
-  const result = (step: ConfirmationStep, seenBy: "proef" | "opmaak" | null, nl: string): Pick<FormErrorState, "confirmationStep" | "confirmation"> => ({ confirmationStep: step, confirmation: { seenBy, firstSubmitWrote, transactionWords: transaction, nl } });
+  const firstSubmitWrote = first ? first.confirmation?.seen === "write" : null;
+  const result = (step: ConfirmationStep, seenBy: "proef" | "opmaak" | null, nl: string, writeHeldBack: boolean | null = null): Pick<FormErrorState, "confirmationStep" | "confirmation"> => ({ confirmationStep: step, confirmation: { seenBy, firstSubmitWrote, writeHeldBack, transactionWords: transaction, nl } });
   const shown = attempts.map((attempt) => attempt.confirmation).find((entry) => entry !== undefined && entry.seen !== "write");
   if (shown) return result(shown.seen as ConfirmationStep, "proef", `na een klik op ${shown.control}: ${shown.detail ?? shown.seen}`);
+  // A checkbox to confirm that did not stop the form from going out is no step.
+  const pastBox = writes.find((attempt) => attempt.confirmation!.boxChecked === false && !attempt.confirmation!.elsewhere);
+  if (pastBox) return result("none", "proef", `een klik op ${pastBox.confirmation!.control} verstuurde het formulier terwijl het selectievakje om te bevestigen niet was aangevinkt${pastBox.confirmation!.heldBack ? " (tegengehouden)" : ""}`, pastBox.confirmation!.heldBack ?? null);
   if (facts?.checkbox) return result("checkbox", "opmaak", `het formulier heeft een selectievakje om te bevestigen: "${facts.checkbox}"`);
   if (facts?.review) return result("reviewPage", "opmaak", `het formulier heeft een stap om de invoer na te lezen en te wijzigen (${facts.review})`);
   if (facts?.inlineConfirm) return result("nativeConfirm", "opmaak", "het formulier of zijn verzendknop roept confirm() aan");
-  const writing = attempts.find((attempt) => attempt.confirmation?.seen === "write");
-  if (writing) {
-    const control = writing.confirmation!.control;
-    if (writing.requestBlocked && NEXT_STEP.test(control)) return result("cannotTell", null, `een klik op ${control} wilde versturen; de bewaking hield het verzoek tegen, en wat de server daarna toont (misschien een controlestap) is niet gezien`);
-    return result("none", "proef", `een klik op ${control} zette meteen een verzoek in gang dat iets kan veranderen${writing.requestBlocked ? " (tegengehouden)" : ""}, zonder venster, dialoog of stap om de invoer na te lezen ervoor`);
+  const elsewhere = writes.find((attempt) => attempt.confirmation!.elsewhere) ?? null;
+  const actionElsewhere = facts?.actionUrl && pageUrl ? originOf(facts.actionUrl) !== originOf(pageUrl) : false;
+  if (elsewhere || actionElsewhere) return result("cannotTell", null, "het formulier gaat naar een andere partij (bijvoorbeeld een betaaldienst); die kan zelf een stap om te controleren of te bevestigen tonen, en die is niet gezien");
+  const decisive = writes.find((attempt) => !attempt.confirmation!.heldBack || (attempt.confirmation!.complete === true && !NEXT_STEP.test(attempt.confirmation!.control)));
+  if (decisive) {
+    const heldBack = decisive.confirmation!.heldBack === true;
+    return result("none", "proef", `een klik op ${decisive.confirmation!.control} verstuurde het formulier meteen${heldBack ? " (de bewaking hield het verzoek tegen)" : " (op de testomgeving)"}, zonder venster, dialoog of stap om de invoer na te lezen ervoor`, heldBack);
   }
-  const names = facts?.submitNames ?? [];
-  if (transaction.length > 0 && names.length > 0 && names.some((name) => wordsIn([name], STRONG_WORDS).length > 0 || wordsIn([name], WEAK_WORDS).length > 0) && !names.some((name) => NEXT_STEP.test(name)))
-    return result("none", "opmaak", `de verzendknop ${names.map((name) => `"${name}"`).join(", ")} voert de handeling zelf uit, en het formulier heeft geen selectievakje, stap om na te lezen of aanroep van confirm(); de proef kwam niet tot versturen`);
-  return result("cannotTell", null, first ? "de pogingen lieten geen stap zien en ook geen verzoek dat iets kan veranderen" : "geen poging kwam tot versturen, en de opmaak zegt niet of er een stap is");
+  const primary = facts?.primarySubmit ?? null;
+  if (transaction.length > 0 && primary !== null && wordsIn([primary], STRONG_WORDS).length + wordsIn([primary], WEAK_WORDS).length > 0 && !NEXT_STEP.test(primary))
+    return result("none", "opmaak", `de verzendknop "${primary}" voert de handeling zelf uit, en het formulier heeft geen selectievakje, stap om na te lezen of aanroep van confirm(); wat de server na het versturen toont, is niet gezien`);
+  const heldBack = writes.find((attempt) => attempt.confirmation!.heldBack);
+  return result("cannotTell", null, heldBack ? `een klik op ${heldBack.confirmation!.control} wilde versturen; de bewaking hield het verzoek tegen, en wat de server daarna toont (misschien een controlestap) is niet gezien` : first ? "de pogingen lieten geen stap zien en ook geen verzoek dat het formulier verstuurde" : "geen poging kwam tot versturen, en de opmaak zegt niet of er een stap is");
 }
 
 /** Say in one sentence what a submission led to. Nothing at all is the signal: the visitor cannot tell whether the form was sent. */
@@ -444,12 +524,13 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
   const restore = options.restore ?? (async (left: Page): Promise<void> => void (await loadPage(left, url)));
   const results: FormErrorState[] = [];
   const keep = (form: FormErrorState, facts: ConfirmationFacts | null): void => {
-    Object.assign(form, decideConfirmation(facts, form.attempts));
+    Object.assign(form, decideConfirmation(facts, form.attempts, url, form.fields.length === 0));
     results.push(form);
     options.onDone?.(form);
   };
-  const real = options.writes ?? isWriteOrigin(runWrites(), page.url());
-  const allInputs = ["leeg verstuurd", "ongeldige invoer", REGULAR_PATH, ...(real ? ["geldige testwaarden"] : [])] as Input[];
+  const pageUrl = page.url();
+  /** Whether a form really sends: its page and the address it sends to both on a test environment where the run may write. */
+  const realFor = (facts: ConfirmationFacts | null): boolean => options.writes ?? mayWrite(runWrites(), pageUrl, facts?.actionUrl ?? null);
   const reports = await call<FormReport[]>(page, "formsReport", true);
   // The fields of every form are read before the first attempt: an attempt can load the page again, and the references of the forms after it then point into a page that is gone.
   const cdp = await page.context().newCDPSession(page);
@@ -470,8 +551,13 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
     const fields = fieldsPerForm[formIndex]!;
     const facts = factsPerForm[formIndex] ?? null;
     const fieldless = initial.fields.length === 0;
+    const real = realFor(facts);
+    const allInputs = ["leeg verstuurd", "ongeldige invoer", REGULAR_PATH, ...(real ? ["geldige testwaarden"] : [])] as Input[];
     // A form without fields is only taken on when it is a transaction (WCAG 3.3.4), and never when its button or address logs out.
-    if (fieldless && (openedVia !== null || !facts || transactionWords(facts).length === 0 || facts.submitNames.some((name) => isLogout({ text: name })) || isLogout({ text: initial.submit?.text ?? null, href: initial.action?.split(" ")[1] ?? null }))) continue;
+    if (fieldless && (openedVia !== null || !facts || transactionWords(facts, { fieldless: true }).length === 0 || facts.submitNames.some((name) => isLogout({ text: name })) || isLogout({ text: initial.submit?.text ?? null, href: facts.actionUrl ?? initial.action?.split(" ")[1] ?? null }))) continue;
+    // Its one click is made only where nothing can leave: no test environment for the page or for where the form goes, no method or address of
+    // the button's own, and no script of the page that handles the click or the submission (it could go anywhere, also with a GET).
+    const clickable = fieldless && facts !== null && options.writes !== true && !isWriteOrigin(runWrites(), pageUrl) && !(facts.actionUrl !== null && isWriteOrigin(runWrites(), facts.actionUrl)) && facts.method !== "get" && !facts.ownRoute && !facts.listens && !facts.inlineConfirm;
     const state: FormErrorState = {
       page: label,
       form: where(initial),
@@ -484,12 +570,12 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
     if (options.claim && !options.claim(state)) continue;
     // A form that marks nothing as required has no path of its own to try: submitting it empty is that path.
     // A form without fields is submitted once, and only where the request is held back: on a test environment it would really withdraw or pay, so there only its markup is read.
-    const inputs = fieldless ? (real || facts?.method === "get" ? [] : (["leeg verstuurd"] as Input[])) : initial.fields.some((field) => field.required) ? allInputs : allInputs.filter((input) => input !== REGULAR_PATH);
+    const inputs = fieldless ? (clickable ? (["leeg verstuurd"] as Input[]) : []) : initial.fields.some((field) => field.required) ? allInputs : allInputs.filter((input) => input !== REGULAR_PATH);
     // Whether this form's attempts send something on: what a step that runs out reports as submitted.
     let sentSomething = false;
     const watched: FormProbeOptions = options.onSend === undefined ? options : { ...options, onSend: (form: FormErrorState) => { sentSomething = true; options.onSend!(form); } };
     for (const input of inputs) {
-      const attempt = await attemptSubmit(page, input, formIndex, state, real, watched).catch((error: Error) => ({
+      const attempt = await attemptSubmit(page, input, formIndex, state, real && !fieldless, watched, fieldless).catch((error: Error) => ({
         // A page that the run itself closed is no failure of the site: the step ran out while this attempt was under way.
         threw: page.isClosed() ? STEP_ENDED_NL : (error.message ?? String(error)).split("\n")[0]!,
         sentSomething,

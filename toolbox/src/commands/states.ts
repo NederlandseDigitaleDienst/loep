@@ -1056,7 +1056,8 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
     await own?.install(context);
     return context;
   };
-  const result: States = { dialogs: [], formErrors: [], singleKeys: { pagesExamined: 0, keysPressed: KEYS, reactions: [] }, hover: [], examined: { triggers: 0, forms: 0, hoverTargets: 0 } };
+  // confirmationProbe: the form probe records the step before sending (WCAG 3.3.4); the dossier tells such a run from an older one by it.
+  const result: States = { dialogs: [], formErrors: [], confirmationProbe: 1, singleKeys: { pagesExamined: 0, keysPressed: KEYS, reactions: [] }, hover: [], examined: { triggers: 0, forms: 0, hoverTargets: 0 } };
   try {
     seenSettings.clear();
     // The forms, the buttons and the settings. Each distinct trigger is activated once, on the first page that has it.

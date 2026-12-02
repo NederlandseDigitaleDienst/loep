@@ -1769,8 +1769,12 @@ function regularPath(forms: FormErrorState[]): { note: string; silentForms: numb
 /** What a form does when it is submitted empty, with invalid input and the way a visitor fills it in; without permission the request itself is blocked. */
 export const formErrors: Extractor = (run) =>
   run.states
-    ? { examined: true, method: "Elk formulier is leeg en met ongeldige invoer verstuurd, en daarna zoals een bezoeker het doet: de verplichte velden gevuld met de vaste testwaarden en de optionele leeg (zie `regularPath`). Het verzoek naar de server is tegengehouden, behalve op een testomgeving waar versturen mag. Vastgelegd is welke velden als ongeldig zijn gemarkeerd, welke tekst erbij kwam, wat er in live-regio's werd gemeld, waar de focus heen ging en of het versturen een uitkomst had (`outcome`).", formsExamined: run.states.examined.forms, stepsNotExamined: run.states.skipped ?? [], regularPath: regularPath(run.states.formErrors), afterFilledSubmit: afterFilledSubmit(run), forms: run.states.formErrors, confirmation: confirmationRows(run.states.formErrors) }
+    ? { examined: true, method: "Elk formulier is leeg en met ongeldige invoer verstuurd, en daarna zoals een bezoeker het doet: de verplichte velden gevuld met de vaste testwaarden en de optionele leeg (zie `regularPath`). Het verzoek naar de server is tegengehouden, behalve op een testomgeving waar versturen mag. Vastgelegd is welke velden als ongeldig zijn gemarkeerd, welke tekst erbij kwam, wat er in live-regio's werd gemeld, waar de focus heen ging en of het versturen een uitkomst had (`outcome`).", formsExamined: run.states.examined.forms, stepsNotExamined: run.states.skipped ?? [], regularPath: regularPath(run.states.formErrors), afterFilledSubmit: afterFilledSubmit(run), forms: run.states.formErrors, confirmation: run.states.confirmationProbe ? confirmationRows(run.states.formErrors) : { examined: false, note: "De run is van voor deze meting: van geen formulier is vastgelegd of er een stap voor het versturen is." } }
     : NOT_EXAMINED;
+
+/** How much a result says, to keep the strongest of one form seen on several pages: a step seen by an attempt, a step in the markup, no step seen by an attempt, no step by the markup, and nothing. */
+export const confirmationWeight = (form: Pick<FormErrorState, "confirmationStep" | "confirmation">): number =>
+  form.confirmationStep === undefined || form.confirmationStep === "cannotTell" ? 0 : form.confirmationStep === "none" ? (form.confirmation?.seenBy === "proef" ? 2 : 1) : form.confirmation?.seenBy === "proef" ? 4 : 3;
 
 /**
  * Per form that points at a transaction (WCAG 3.3.4), whether a step to check or confirm comes before it
@@ -1779,13 +1783,16 @@ export const formErrors: Extractor = (run) =>
  */
 export function confirmationRows(forms: FormErrorState[]): Record<string, unknown> {
   const judged = forms.filter((form) => form.confirmationStep !== undefined && (form.confirmation?.transactionWords.length ?? 0) > 0);
-  if (!forms.some((form) => form.confirmationStep !== undefined)) return { examined: false, note: "De run is van voor deze meting: van geen formulier is vastgelegd of er een stap voor het versturen is." };
+  // One form on several pages is one entry, with what the strongest of its results says.
   const grouped = new Map<string, { form: FormErrorState; pages: string[] }>();
   for (const form of judged) {
-    const key = `${form.form}|${form.submitControl}|${form.openedVia}|${form.confirmationStep}`;
+    const key = `${form.form}|${form.submitControl}|${form.openedVia}`;
     const entry = grouped.get(key);
-    if (entry) entry.pages.includes(form.page) || entry.pages.push(form.page);
-    else grouped.set(key, { form, pages: [form.page] });
+    if (!entry) grouped.set(key, { form, pages: [form.page] });
+    else {
+      if (!entry.pages.includes(form.page)) entry.pages.push(form.page);
+      if (confirmationWeight(form) > confirmationWeight(entry.form)) entry.form = form;
+    }
   }
   const row = ({ form, pages }: { form: FormErrorState; pages: string[] }): Record<string, unknown> => ({
     pages,
@@ -1796,6 +1803,7 @@ export function confirmationRows(forms: FormErrorState[]): Record<string, unknow
     confirmationStep: form.confirmationStep,
     seenBy: form.confirmation!.seenBy,
     firstSubmitWrote: form.confirmation!.firstSubmitWrote,
+    writeHeldBack: form.confirmation!.writeHeldBack,
     nl: form.confirmation!.nl,
   });
   const entries = [...grouped.values()];

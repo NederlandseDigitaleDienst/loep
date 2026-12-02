@@ -346,8 +346,10 @@ export interface FormErrorState {
   confirmation?: {
     /** `proef` when an attempt showed it, `opmaak` when the markup of the form says it, null with `cannotTell`. */
     seenBy: "proef" | "opmaak" | null;
-    /** Whether the first attempt that submitted already set a request in motion that can change something (held back or sent). Null when no attempt submitted. */
+    /** Whether the first attempt that submitted already sent the form on (held back or sent): to its action, as a new page or by a script of the site; a count for another party and socket messages are left out. Null when no attempt submitted. */
     firstSubmitWrote: boolean | null;
+    /** Whether the write that decided `none` was held back by the guard (true) or reached a test environment (false); null when no write decided it. */
+    writeHeldBack: boolean | null;
     /** Words in the name of a submit control, a heading of the form or the text before it that point at a transaction with a legal or financial consequence, or one that cannot be undone. */
     transactionWords: string[];
     nl: string;
@@ -372,7 +374,16 @@ export interface FormErrorState {
      * of the page, a step that shows the input with a control to change it, or a request that can change something
      * (`write`). `control` is the control that was clicked. Absent in older runs and when nothing of this was seen.
      */
-    confirmation?: { seen: "nativeConfirm" | "dialog" | "reviewPage" | "write"; control: string; detail?: string };
+    confirmation?: {
+      seen: "nativeConfirm" | "dialog" | "reviewPage" | "write";
+      control: string;
+      detail?: string;
+      /** With `write`: whether it went to another origin (a payment provider), whether the guard held it back, whether the checkbox to confirm was checked, and whether the input was complete and valid. */
+      elsewhere?: boolean;
+      heldBack?: boolean;
+      boxChecked?: boolean;
+      complete?: boolean;
+    };
     /** What a simulated screen reader said by itself after the submission. Absent in older runs and when the submission replaced the page. */
     spokenByItself?: SpokenByItself;
     focusAfterSubmit: string | null;
@@ -398,6 +409,8 @@ export interface FormErrorState {
 export interface States {
   dialogs: DialogState[];
   formErrors: FormErrorState[];
+  /** Set when the form probe recorded the step before sending (`confirmationStep`, WCAG 3.3.4); absent in older runs. */
+  confirmationProbe?: number;
   singleKeys: {
     pagesExamined: number;
     keysPressed: string[];

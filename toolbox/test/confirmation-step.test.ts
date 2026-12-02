@@ -1,24 +1,32 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import type { Browser } from "playwright";
+import type { Browser, Page } from "playwright";
 import { ACCOUNT } from "../fixtures/account.ts";
 import { startFixture, type FixtureServer, type SiteKey } from "../fixtures/serve.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
-import { confirmationSeen, decideConfirmation, probeForms, transactionWords, type ConfirmationFacts } from "../src/instruments/forms.ts";
-import { confirmationRows } from "../src/lib/extractors.ts";
-import type { FormErrorState } from "../src/lib/rundata.ts";
+import { confirmationSeen, decideConfirmation, mayWrite, probeForms, transactionWords, writeSendsForm, type ConfirmationFacts } from "../src/instruments/forms.ts";
+import { confirmationRows, confirmationWeight, formErrors } from "../src/lib/extractors.ts";
+import type { FormErrorState, RunData } from "../src/lib/rundata.ts";
+import { decideWrites, writeAccess } from "../src/lib/writes.ts";
 
 /**
  * Whether a form asks to check or confirm before it sends (WCAG 3.3.4, #826). On Lindewaard the
  * application for a parking permit sends right after step 2 and the withdrawal has no step at all;
  * on Berkenveen the application has a step to check it and the withdrawal a checkbox to confirm.
+ * A form without fields is clicked only where nothing can leave the browser.
  */
 
 const facts = (overrides: Partial<ConfirmationFacts> = {}): ConfirmationFacts => ({
   submitNames: ["Versturen"],
+  primarySubmit: "Versturen",
+  actionUrl: "https://gemeente.example/formulier",
+  ownRoute: false,
+  listens: false,
   headings: [],
   formName: "",
   textBefore: "",
@@ -30,92 +38,207 @@ const facts = (overrides: Partial<ConfirmationFacts> = {}): ConfirmationFacts =>
   method: "post",
   ...overrides,
 });
+const submit = (name: string): Partial<ConfirmationFacts> => ({ submitNames: [name], primarySubmit: name });
 
 type Attempt = FormErrorState["attempts"][number];
 const attempt = (overrides: Partial<Attempt> = {}): Attempt => ({ input: "leeg verstuurd", submitted: true, requestBlocked: false, invalidFields: [], newVisibleMessages: [], liveRegionMessages: [], focusAfterSubmit: null, screenshot: null, ...overrides });
+const write = (control: string, extra: Partial<NonNullable<Attempt["confirmation"]>> = {}): Attempt => attempt({ requestBlocked: extra.heldBack ?? true, confirmation: { seen: "write", control, heldBack: true, complete: false, elsewhere: false, ...extra } });
+const PAGE = "https://gemeente.example/aanvragen";
 
-test("a form is a transaction by a strong word in its button or heading, or by a word for sending with a consequence before it", () => {
-  assert.deepEqual(transactionWords(facts({ submitNames: ["Parkeervergunning intrekken"] })), ["intrekken"]);
-  assert.deepEqual(transactionWords(facts({ submitNames: ["Volgende stap", "Aanvragen en betalen"] })), ["betalen"]);
-  // A contact form sends, but nothing around it names a consequence.
-  assert.deepEqual(transactionWords(facts({ submitNames: ["Bericht versturen"], textBefore: "Heeft u een vraag, een melding of een klacht? Stuur ons een bericht." })), []);
-  assert.deepEqual(transactionWords(facts({ submitNames: ["Aanvraag indienen"], textBefore: "De leges zijn 45 euro." })), ["aanvraag", "indienen", "leges", "euro"]);
-  // Searching, reading and logging in are no transaction, whatever the button says.
-  assert.deepEqual(transactionWords(facts({ submitNames: ["Verwijderen"], method: "get" })), []);
-  assert.deepEqual(transactionWords(facts({ submitNames: ["Verwijderen"], hasPassword: true })), []);
-  assert.deepEqual(transactionWords(facts({ submitNames: ["Verwijderen"], search: true })), []);
+test("a form is a transaction by a strong word in its own submit control or heading, or by a word for sending with a consequence before it", () => {
+  assert.deepEqual(transactionWords(facts(submit("Parkeervergunning intrekken"))), ["intrekken"]);
+  assert.deepEqual(transactionWords(facts({ submitNames: ["Volgende stap", "Aanvragen en betalen"], primarySubmit: "Aanvragen en betalen" })), ["betalen"]);
+  // A lone "Verwijderen" next to the control that submits is no transaction.
+  assert.deepEqual(transactionWords(facts({ submitNames: ["Opslaan", "Verwijderen"], primarySubmit: "Opslaan" })), []);
+  assert.deepEqual(transactionWords(facts({ ...submit("Bericht versturen"), textBefore: "Heeft u een vraag, een melding of een klacht? Stuur ons een bericht." })), []);
+  assert.deepEqual(transactionWords(facts({ ...submit("Aanvraag indienen"), textBefore: "De leges zijn 45 euro." })), ["aanvraag", "indienen", "leges", "euro"]);
+  assert.deepEqual(transactionWords(facts({ ...submit("Aanvraag indienen"), textBefore: "U kunt de aanvraag hierna niet terugzetten." })), ["aanvraag", "indienen", "niet terugzetten"]);
+  // Whole words: no costs, and the European Union holds no euro.
+  assert.deepEqual(transactionWords(facts({ ...submit("Aanvraag indienen"), textBefore: "Aan deze aanvraag zijn geen kosten verbonden. Volgens de Europese regels." })), []);
+  assert.deepEqual(transactionWords(facts({ ...submit("Verwijderen"), hasPassword: true })), []);
+  assert.deepEqual(transactionWords(facts({ ...submit("Verwijderen"), search: true })), []);
+  // A form that names no method is GET: with fields an attempt that saw it write overrides that, without fields never.
+  assert.deepEqual(transactionWords(facts({ ...submit("Verwijderen"), method: "get" })), []);
+  assert.deepEqual(transactionWords(facts({ ...submit("Verwijderen"), method: "get" }), { wrote: true }), ["verwijderen"]);
+  assert.deepEqual(transactionWords(facts({ ...submit("Verwijderen"), method: "get" }), { wrote: true, fieldless: true }), []);
 });
 
-test("what an attempt showed comes first, then the markup, then a request at the first click", () => {
-  const write = (control: string, blocked = true): Attempt => attempt({ requestBlocked: blocked, confirmation: { seen: "write", control } });
-  const intrekken = facts({ submitNames: ["Parkeervergunning intrekken"] });
-  const none = decideConfirmation(intrekken, [write('button "Parkeervergunning intrekken"')]);
+test("only a write of the form itself counts: its action, a new page, or a script of the site; never a tracking service elsewhere", () => {
+  const origin = "https://gemeente.example";
+  assert.equal(writeSendsForm({ url: "https://www.google-analytics.com/g/collect", mainFrameNavigation: false, resourceType: "ping" }, origin, "/intrekken"), false);
+  assert.equal(writeSendsForm({ url: "https://gemeente.piwik.pro/ppms.php", mainFrameNavigation: false, resourceType: "xhr" }, origin, "/intrekken"), false);
+  assert.equal(writeSendsForm({ url: `${origin}/teller`, mainFrameNavigation: false, resourceType: "ping" }, origin, "/intrekken"), false);
+  assert.equal(writeSendsForm({ url: `${origin}/intrekken`, mainFrameNavigation: false, resourceType: "ping" }, origin, "/intrekken"), true);
+  assert.equal(writeSendsForm({ url: `${origin}/api/aanvraag`, mainFrameNavigation: false, resourceType: "fetch" }, origin, null), true);
+  assert.equal(writeSendsForm({ url: "https://betalen.example/ideal", mainFrameNavigation: true, resourceType: "document" }, origin, null), true);
+});
+
+test("a form sends for real only when its page and the address it sends to are both on the test environment", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "loep-maywrite-"));
+  try {
+    const access = writeAccess(scratch, { ...decideWrites("http://127.0.0.1:4799/", { allowWrites: true })!, maxWrites: 5, spacingSeconds: 0 }, "test");
+    assert.equal(mayWrite(access, "http://127.0.0.1:4799/a.html", "http://127.0.0.1:4799/send"), true);
+    assert.equal(mayWrite(access, "http://127.0.0.1:4799/a.html", "https://www.gemeente.example/send"), false);
+    assert.equal(mayWrite(access, "https://www.gemeente.example/a.html", "http://127.0.0.1:4799/send"), false);
+    assert.equal(mayWrite(null, "http://127.0.0.1:4799/a.html", null), false);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("what an attempt showed comes first; a held back write decides only on complete valid input, and another party leaves it open", () => {
+  const intrekken = facts(submit("Parkeervergunning intrekken"));
+  // Held back on complete input (a form without fields) on the control that is the transaction: no step, seen by the probe.
+  const none = decideConfirmation(intrekken, [write('button "Parkeervergunning intrekken"', { complete: true })], PAGE, true);
   assert.equal(none.confirmationStep, "none");
   assert.equal(none.confirmation!.seenBy, "proef");
   assert.equal(none.confirmation!.firstSubmitWrote, true);
-  // A checkbox to confirm is a step, also when the submission then sends.
-  assert.equal(decideConfirmation({ ...intrekken, checkbox: "Ik weet dat ik de aanvraag hierna niet kan terugzetten" }, [write('button "Parkeervergunning intrekken"')]).confirmationStep, "checkbox");
-  // A window of the browser or a review step that an attempt showed.
-  assert.equal(decideConfirmation(intrekken, [attempt({ confirmation: { seen: "nativeConfirm", control: 'button "x"' } })]).confirmationStep, "nativeConfirm");
-  assert.equal(decideConfirmation(intrekken, [attempt(), attempt({ confirmation: { seen: "reviewPage", control: 'button "Controleer"' } }), write('button "Aanvragen"')]).confirmationStep, "reviewPage");
+  assert.equal(none.confirmation!.writeHeldBack, true);
+  // Held back on incomplete input proves nothing; the markup then speaks.
+  const incomplete = decideConfirmation(intrekken, [write('button "Parkeervergunning intrekken"')], PAGE);
+  assert.equal(incomplete.confirmation!.seenBy, "opmaak");
+  // A write that reached a test environment decides.
+  const real = decideConfirmation(intrekken, [write('button "Parkeervergunning intrekken"', { heldBack: false })], PAGE);
+  assert.deepEqual([real.confirmationStep, real.confirmation!.seenBy, real.confirmation!.writeHeldBack], ["none", "proef", false]);
   // A held back request on a button to a next step: what the server shows then is not seen.
-  assert.equal(decideConfirmation(facts({ submitNames: ["Volgende"], textBefore: "leges" }), [write('button "Volgende"')]).confirmationStep, "cannotTell");
-  // Not submitted, but the button performs the transaction itself and the markup has no step.
-  const markup = decideConfirmation(facts({ submitNames: ["Aanvragen en betalen"] }), [attempt({ submitted: false })]);
-  assert.equal(markup.confirmationStep, "none");
-  assert.equal(markup.confirmation!.seenBy, "opmaak");
-  assert.equal(markup.confirmation!.firstSubmitWrote, null);
-  assert.equal(decideConfirmation(facts({ submitNames: ["Aanvragen en betalen"], review: "Stap 3: controleer uw aanvraag; Gegevens wijzigen" }), []).confirmationStep, "reviewPage");
-  assert.equal(decideConfirmation(facts({ submitNames: ["Volgende stap"] }), []).confirmationStep, "cannotTell");
+  assert.equal(decideConfirmation(facts({ ...submit("Volgende"), textBefore: "leges" }), [write('button "Volgende"', { complete: true })], PAGE).confirmationStep, "cannotTell");
+  // A payment handed to another party is no "no step": that party can show one.
+  assert.equal(decideConfirmation(facts(submit("Betalen")), [write('button "Betalen"', { heldBack: false, elsewhere: true })], PAGE).confirmationStep, "cannotTell");
+  assert.equal(decideConfirmation(facts({ ...submit("Betalen"), actionUrl: "https://betaal.example/start" }), [], PAGE).confirmationStep, "cannotTell");
+  // A checkbox to confirm is a step, unless the form went out with it unchecked.
+  const box = { ...intrekken, checkbox: "Ik weet dat ik de aanvraag hierna niet kan terugzetten" };
+  assert.equal(decideConfirmation(box, [write('button "Parkeervergunning intrekken"', { boxChecked: true, complete: true })], PAGE).confirmationStep, "checkbox");
+  const past = decideConfirmation(box, [write('button "Parkeervergunning intrekken"', { boxChecked: false })], PAGE);
+  assert.deepEqual([past.confirmationStep, past.confirmation!.seenBy], ["none", "proef"]);
+  assert.equal(decideConfirmation(intrekken, [attempt({ confirmation: { seen: "nativeConfirm", control: 'button "x"' } })], PAGE).confirmationStep, "nativeConfirm");
+  assert.equal(decideConfirmation(intrekken, [attempt(), attempt({ confirmation: { seen: "reviewPage", control: 'button "Controleer"' } }), write('button "Aanvragen"', { complete: true })], PAGE).confirmationStep, "reviewPage");
+  const markup = decideConfirmation(facts(submit("Aanvragen en betalen")), [attempt({ submitted: false })], PAGE);
+  assert.deepEqual([markup.confirmationStep, markup.confirmation!.seenBy, markup.confirmation!.firstSubmitWrote], ["none", "opmaak", null]);
+  assert.equal(decideConfirmation(facts({ ...submit("Aanvragen en betalen"), review: "Stap 3: controleer uw aanvraag; Gegevens wijzigen" }), [], PAGE).confirmationStep, "reviewPage");
+  assert.equal(decideConfirmation(facts(submit("Volgende stap")), [], PAGE).confirmationStep, "cannotTell");
 });
 
-test("an attempt shows a review step only with a new control to change the input and no invalid field", () => {
+test("an attempt shows a review step only with a new control to change the input, no invalid field, and on a new page the input itself", () => {
   const base = { nativeDialogs: [], dialogOpened: false, editBefore: new Set<string>(), navigated: false, invalid: false, newChunks: ["Stap 3: controleer uw aanvraag"], wrote: false };
   assert.equal(confirmationSeen({ ...base, review: { editControls: ["Gegevens wijzigen"], valuesShown: 0 } })?.seen, "reviewPage");
   assert.equal(confirmationSeen({ ...base, review: { editControls: ["Gegevens wijzigen"], valuesShown: 0 }, invalid: true }), null);
   assert.equal(confirmationSeen({ ...base, review: { editControls: ["Gegevens wijzigen"], valuesShown: 0 }, editBefore: new Set(["Gegevens wijzigen"]) }), null);
+  assert.equal(confirmationSeen({ ...base, navigated: true, review: { editControls: ["Gegevens wijzigen"], valuesShown: 0 } }), null);
+  assert.equal(confirmationSeen({ ...base, navigated: true, review: { editControls: ["Gegevens wijzigen"], valuesShown: 2 } })?.seen, "reviewPage");
   assert.equal(confirmationSeen({ ...base, nativeDialogs: ["confirm"], review: { editControls: [], valuesShown: 0 } })?.seen, "nativeConfirm");
   assert.equal(confirmationSeen({ ...base, dialogOpened: true, review: { editControls: [], valuesShown: 0 } })?.seen, "dialog");
   assert.equal(confirmationSeen({ ...base, wrote: true, review: { editControls: [], valuesShown: 0 } })?.seen, "write");
 });
 
+test("one form on several pages is one entry that keeps its strongest result", () => {
+  const form = (page: string, step: FormErrorState["confirmationStep"], seenBy: "proef" | "opmaak" | null): FormErrorState => ({
+    page, form: "#aanvraag", action: "post /aanvraag", openedVia: null, fields: [], submitControl: 'button "Aanvragen en betalen"', attempts: [],
+    confirmationStep: step, confirmation: { seenBy, firstSubmitWrote: null, writeHeldBack: null, transactionWords: ["betalen"], nl: "" },
+  });
+  const summary = confirmationRows([form("P1", "none", "opmaak"), form("P2", "reviewPage", "proef"), form("P3", "cannotTell", null)]);
+  assert.deepEqual(summary.rows, []);
+  assert.deepEqual(summary.undecided, []);
+  const [kept] = summary.withStep as { pages: string[]; confirmationStep: string }[];
+  assert.deepEqual([kept!.pages, kept!.confirmationStep], [["P1", "P2", "P3"], "reviewPage"]);
+  assert.ok(confirmationWeight(form("x", "none", "proef")) > confirmationWeight(form("x", "none", "opmaak")));
+});
+
+test("the dossier tells a run before this measurement by the mark of the probe, not by an empty list of forms", () => {
+  const run = (mark: boolean): RunData => ({ pages: [], states: { dialogs: [], formErrors: [], ...(mark ? { confirmationProbe: 1 } : {}), examined: { triggers: 0, forms: 0, hoverTargets: 0 } } }) as unknown as RunData;
+  const older = (formErrors(run(false), "3.3.4") as { confirmation: { examined: boolean } }).confirmation;
+  const current = (formErrors(run(true), "3.3.4") as { confirmation: { examined: boolean; rows: unknown[] } }).confirmation;
+  assert.equal(older.examined, false);
+  assert.deepEqual([current.examined, current.rows], [true, []]);
+});
+
 let fixture: FixtureServer;
 let browser: Browser;
 let scratch: string;
+let own: Server;
+let ownOrigin: string;
+/** Every request the own test server received, as "METHOD /path". */
+const received: string[] = [];
+
+/** Pages for the safety of the click on a form without fields, and for a form that disappears between attempts. */
+const PAGES: Record<string, string> = {
+  "/veilig.html": `<!doctype html><html lang="nl"><head><title>Veilig</title></head><body><main>
+<h1>Uw zaken</h1>
+<form id="eigen-route" method="post" action="/intrekken-a"><button type="submit" formmethod="get" formaction="/weg-a">Aanvraag intrekken</button></form>
+<form id="luistert" method="post" action="/intrekken-b"><button type="submit" id="knop-b">Abonnement opzeggen</button></form>
+<form id="document-fetch" method="post" action="/intrekken-c"><button type="submit">Machtiging intrekken</button></form>
+<form id="document-weg" method="post" action="/intrekken-d"><button type="submit">Inschrijving annuleren</button></form>
+<script>
+document.getElementById("knop-b").addEventListener("click", function (event) { event.preventDefault(); location.href = "/weg-b"; });
+document.addEventListener("click", function (event) {
+  if (event.target.closest("#document-fetch")) fetch("/weg-c");
+  if (event.target.closest("#document-weg")) { event.preventDefault(); location.href = "/weg-d"; }
+});
+</script></main></body></html>`,
+  "/verschuif.html": `<!doctype html><html lang="nl"><head><title>Verschuif</title></head><body><main>
+<form id="eerste" method="post" action="/eerste"><label for="a">Naam</label><input id="a" name="a"><button type="submit">Versturen</button></form>
+<form id="tweede" method="post" action="/tweede"><label for="b">Plaats</label><input id="b" name="b"><button type="submit">Versturen</button></form>
+<script>
+window.secondSubmits = 0;
+document.getElementById("eerste").addEventListener("submit", function (event) { event.preventDefault(); this.remove(); });
+document.getElementById("tweede").addEventListener("submit", function (event) { event.preventDefault(); window.secondSubmits++; });
+</script></main></body></html>`,
+  "/teller.html": `<!doctype html><html lang="nl"><head><title>Teller</title></head><body><main>
+<form id="contact" method="post" action="/contact"><label for="c">Bericht</label><input id="c" name="c"><button type="submit">Bericht versturen</button></form>
+<script>
+document.getElementById("contact").addEventListener("submit", function (event) { event.preventDefault(); navigator.sendBeacon("TRACKER/collect", "klik"); });
+</script></main></body></html>`,
+};
 
 before(async () => {
   scratch = mkdtempSync(join(tmpdir(), "loep-confirmation-"));
   mkdirSync(join(scratch, "states"));
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log") });
+  own = createServer((request, response) => {
+    const path = new URL(request.url ?? "/", "http://x").pathname;
+    received.push(`${request.method} ${path}`);
+    const page = PAGES[path];
+    if (page) return void response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(page.replace("TRACKER", `http://localhost:${(own.address() as AddressInfo).port}`));
+    response.writeHead(204).end();
+  });
+  await new Promise<void>((resolve) => own.listen(0, "127.0.0.1", resolve));
+  ownOrigin = `http://127.0.0.1:${(own.address() as AddressInfo).port}`;
   browser = await launchBrowser();
 });
 
 after(async () => {
   await browser?.close();
   await fixture?.close();
+  await new Promise<void>((resolve) => (own ? own.close(() => resolve()) : resolve()));
   rmSync(scratch, { recursive: true, force: true });
 });
 
-/** The forms of the permit page and of the withdrawal behind the login, probed where nothing may be sent. */
-async function probeSite(key: SiteKey): Promise<FormErrorState[]> {
-  const origin = fixture.origins[key];
+/** A page where nothing may be sent, as in a run without a test environment. */
+async function guardedPage(origin: string): Promise<Page> {
   const context = await newContext(browser, { writes: null }, { active: true, blocked: 0 });
   await context.addInitScript({ path: INPAGE_PATH });
   // The cookie notice was answered before, as the sweep does before a probe: an open notice covers the form.
   await context.addCookies([{ name: "cookiekeuze", value: "weigeren", url: origin }]);
+  return context.newPage();
+}
+
+/** The forms of the permit page and of the withdrawal behind the login, probed where nothing may be sent. */
+async function probeSite(key: SiteKey): Promise<FormErrorState[]> {
+  const origin = fixture.origins[key];
+  const page = await guardedPage(origin);
   // Logging in goes past the guard of the pages: it is how a person starts a run with a login.
-  const login = await context.request.post(`${origin}/inloggen`, { form: { gebruikersnaam: ACCOUNT.username, wachtwoord: ACCOUNT.password }, maxRedirects: 0 });
+  const login = await page.context().request.post(`${origin}/inloggen`, { form: { gebruikersnaam: ACCOUNT.username, wachtwoord: ACCOUNT.password }, maxRedirects: 0 });
   assert.equal(login.status(), 303);
-  const page = await context.newPage();
   const forms: FormErrorState[] = [];
   for (const [label, path] of [["P1", "/vergunning.html"], ["P2", "/mijn/aanvragen.html"]] as const) {
     const url = `${origin}${path}`;
     await loadPage(page, url);
     forms.push(...(await probeForms(page, { label, url, outDir: scratch, openedVia: null, socketMessagesBlocked: () => 0, writes: false })));
   }
-  await context.close();
+  await page.context().close();
   return forms;
 }
+
+const summaryOf = (forms: FormErrorState[]): string => JSON.stringify(forms.map((form) => [form.form, form.confirmationStep, form.confirmation, form.attempts.map((entry) => entry.confirmation)]));
 
 test("Lindewaard: the permit application and the withdrawal have no step before sending, and nothing reached the site (#826)", async () => {
   const before = fixture.writes().length;
@@ -123,15 +246,15 @@ test("Lindewaard: the permit application and the withdrawal have no step before 
   const rows = confirmationRows(forms).rows as { form: string; pages: string[]; confirmationStep: string; nl: string }[];
   const permit = rows.find((row) => row.form.includes("#vergunningformulier"));
   const withdrawal = rows.find((row) => row.form.includes("#intrekformulier"));
-  assert.ok(permit, JSON.stringify(forms.map((form) => [form.form, form.confirmationStep, form.confirmation])));
+  assert.ok(permit, summaryOf(forms));
   assert.deepEqual(permit.pages, ["P1"]);
-  assert.ok(withdrawal, JSON.stringify(forms.map((form) => [form.form, form.confirmationStep, form.confirmation])));
+  assert.ok(withdrawal, summaryOf(forms));
   assert.deepEqual(withdrawal.pages, ["P2"]);
-  // The withdrawal has no fields: it was submitted once, with the request held back, and that click went straight to sending.
+  // The withdrawal has no fields: it was submitted once, with nothing leaving, and that click went straight to sending.
   const withdrawn = forms.find((form) => form.form.includes("#intrekformulier"))!;
-  assert.deepEqual(withdrawn.attempts.map((entry) => entry.input), ["leeg verstuurd"]);
-  assert.equal(withdrawn.attempts[0]!.requestBlocked, true);
+  assert.deepEqual(withdrawn.attempts.map((entry) => entry.input), ["leeg verstuurd"], summaryOf(forms));
   assert.equal(withdrawn.confirmation!.firstSubmitWrote, true);
+  assert.equal(withdrawn.confirmation!.writeHeldBack, true);
   assert.equal(withdrawn.confirmation!.seenBy, "proef");
   // The guard held back every request that can change something: only the login reached the site.
   assert.deepEqual(fixture.writes().slice(before), []);
@@ -140,10 +263,56 @@ test("Lindewaard: the permit application and the withdrawal have no step before 
 test("Berkenveen: a step to check the application and a checkbox to confirm the withdrawal give no row (#826)", async () => {
   const forms = await probeSite("clean");
   const summary = confirmationRows(forms);
-  assert.deepEqual(summary.rows, [], JSON.stringify(forms.map((form) => [form.form, form.confirmationStep, form.confirmation])));
+  assert.deepEqual(summary.rows, [], summaryOf(forms));
   const steps = Object.fromEntries((summary.withStep as { form: string; confirmationStep: string }[]).map((row) => [row.form.includes("#vergunningformulier") ? "permit" : row.form.includes("#intrekformulier") ? "withdrawal" : row.form, row.confirmationStep]));
   assert.equal(steps.permit, "reviewPage");
+  assert.equal(steps.withdrawal, "checkbox");
   // The step to check was seen by an attempt: the click on "Controleer uw aanvraag" showed the input with a button to change it.
   assert.equal(forms.find((form) => form.form.includes("#vergunningformulier"))!.confirmation!.seenBy, "proef");
-  assert.equal(steps.withdrawal, "checkbox");
+});
+
+test("a form without fields is not clicked when its button or a script of its own decides where it goes, and a click lets nothing leave, GET included", async () => {
+  received.length = 0;
+  const page = await guardedPage(ownOrigin);
+  const url = `${ownOrigin}/veilig.html`;
+  await loadPage(page, url);
+  const forms = await probeForms(page, { label: "P1", url, outDir: scratch, openedVia: null, socketMessagesBlocked: () => 0, writes: false });
+  await page.waitForTimeout(500);
+  await page.context().close();
+  const byId = (id: string): FormErrorState => forms.find((form) => form.form.includes(`#${id}`))!;
+  // formmethod and formaction on the button, and a click listener on it: read from the markup only.
+  assert.deepEqual(byId("eigen-route").attempts, [], summaryOf(forms));
+  assert.deepEqual(byId("luistert").attempts, [], summaryOf(forms));
+  // A listener on the document is not seen beforehand: the click is made, and what it sets in motion is refused, also a GET.
+  assert.equal(byId("document-fetch").attempts.length, 1, summaryOf(forms));
+  assert.equal(byId("document-weg").attempts.length, 1, summaryOf(forms));
+  const leaked = received.filter((line) => line !== "GET /veilig.html");
+  assert.deepEqual(leaked, [], "nothing but the page itself reached the server");
+});
+
+test("an attempt that finds another form at the same place stops instead of clicking that one", async () => {
+  received.length = 0;
+  const page = await guardedPage(ownOrigin);
+  const url = `${ownOrigin}/verschuif.html`;
+  await loadPage(page, url);
+  // The page is not loaded again after the first form removed itself: the index of that form then holds the second.
+  const forms = await probeForms(page, { label: "P1", url, outDir: scratch, openedVia: null, socketMessagesBlocked: () => 0, writes: false, restore: async () => undefined });
+  const first = forms.find((form) => form.form.includes("#eerste"))!;
+  assert.equal(first.attempts.length, 1, summaryOf(forms));
+  const second = forms.find((form) => form.form.includes("#tweede"));
+  const secondSubmits = await page.evaluate(() => (window as unknown as { secondSubmits: number }).secondSubmits);
+  // Every submission of the second form is one of its own attempts, none of the first form's.
+  assert.equal(secondSubmits, second?.attempts.filter((entry) => entry.submitted).length ?? 0, summaryOf(forms));
+  await page.context().close();
+});
+
+test("a count sent to a tracking service on the click is not the form going out", async () => {
+  const page = await guardedPage(ownOrigin);
+  const url = `${ownOrigin}/teller.html`;
+  await loadPage(page, url);
+  const [form] = await probeForms(page, { label: "P1", url, outDir: scratch, openedVia: null, socketMessagesBlocked: () => 0, writes: false });
+  await page.context().close();
+  assert.ok(form!.attempts.length > 0);
+  assert.ok(form!.attempts.every((entry) => entry.confirmation?.seen !== "write"), summaryOf([form!]));
+  assert.equal(form!.confirmation!.firstSubmitWrote, false);
 });
