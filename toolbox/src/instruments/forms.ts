@@ -65,9 +65,9 @@ export function lookOnlyChanges(pristine: FieldLook[], after: FieldLook[], inval
 }
 
 /** How the fields of a form look with the pointer away from them, read without focus (see `fieldLooks`). */
-async function readLooks(page: Page, formRef: number): Promise<FieldLook[] | null> {
+async function readLooks(page: Page, formRef: number, blur = true): Promise<FieldLook[] | null> {
   await page.mouse.move(0, 0).catch(() => undefined);
-  return call<FieldLook[]>(page, "fieldLooks", formRef).catch(() => null);
+  return call<FieldLook[] | null>(page, "fieldLooks", formRef, blur).catch(() => null);
 }
 
 interface FormReport extends Described {
@@ -396,7 +396,8 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
   // How the fields look before any attempt: a field that only loses the red of the attempt before has not changed look.
   const pristinePerForm: FieldLook[][] = [];
   for (const report of reports) {
-    pristinePerForm.push((await readLooks(page, report.ref)) ?? []);
+    // Without taking focus away: a field with autofocus that checks itself when it is left keeps its focus, and is not compared.
+    pristinePerForm.push((await readLooks(page, report.ref, false)) ?? []);
     const fields: FormErrorState["fields"] = [];
     for (const field of report.fields) {
       const info = await axInfo(cdp, field.ref);

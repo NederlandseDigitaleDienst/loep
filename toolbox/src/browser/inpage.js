@@ -1952,14 +1952,16 @@
    * How each field of a form looks now, in the order of `fieldStates`: its border, outline, shadow,
    * background, text colour and height, the colour of its label, whether it still has focus, and the
    * visible text of its group and of what it names with aria-describedby. Compared before and after a
-   * submission, it shows a field that only changed colour. Focus is taken away first and transitions
+   * submission, it shows a field that only changed colour. Focus is taken away first (not with `blur`
+   * false: before the first attempt a field with autofocus that checks itself when it is left would turn
+   * red, so it keeps focus, is marked so and is not compared), and transitions
    * are run to their end, so that neither a focus ring nor a colour halfway through a fade counts.
    * The width is left out: a scrollbar that comes or goes changes it.
    */
-  function fieldLooks(formRef) {
+  function fieldLooks(formRef, blur = true) {
     const form = registered(formRef);
-    if (!form) return [];
-    deepActiveElement()?.blur?.();
+    if (!form?.isConnected) return null;
+    if (blur) deepActiveElement()?.blur?.();
     const active = deepActiveElement();
     const settled = (element) => {
       for (const animation of element.getAnimations?.() ?? []) {
@@ -1974,7 +1976,7 @@
       }
       return getComputedStyle(element);
     };
-    return fieldsWithin(form).map((field) => {
+    return fieldsWithin(form).filter((field) => field.isConnected).map((field) => {
       const label = field.labels?.[0] ?? null;
       const style = settled(field);
       const labelStyle = label ? settled(label) : null;

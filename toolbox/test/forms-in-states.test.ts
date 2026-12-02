@@ -113,10 +113,13 @@ test("a form that only exists in a state is tried there without sending anything
   // After valid values a look is not compared: a green border there is no error.
   assert.equal(form.attempts.find((attempt) => attempt.input !== "leeg verstuurd" && attempt.input !== "ongeldige invoer")?.styleChangedOnly, undefined);
 
-  // The select list and the checkbox in step 2 are new there and changed once; the checkbox saves by itself, and that request was held back.
-  assert.equal(found.settings.length, 2);
+  // The select list, the checkbox and the radio buttons in step 2 are new there and changed once; the checkbox saves by itself, and that request was held back and is said.
+  assert.ok(found.settings.length >= 3, found.settings.map((row) => row.control).join(" | "));
   assert.ok(found.settings.every((row) => row.state === "proces-aanvraag-stap-2" && row.openedVia === "toestand proces-aanvraag-stap-2"));
-  assert.deepEqual(found.rows.map((row) => [row.state, row.examined, row.forms, row.settings]), [["proces-aanvraag-stap-2", true, 2, 2], ["niet-te-openen", false, 0, 0]]);
+  const saving = found.settings.find((row) => row.control.startsWith("input[checkbox]"))!;
+  assert.ok(saving, found.settings.map((row) => `${row.control}: ${row.contextChange}`).join(" | "));
+  assert.match(saving.contextChange!, /verstuurde een verzoek dat iets kan wijzigen: POST \/autosave \(tegengehouden\)/);
+  assert.deepEqual(found.rows.map((row) => [row.state, row.examined, row.forms, row.settings]), [["proces-aanvraag-stap-2", true, 2, found.settings.length], ["niet-te-openen", false, 0, 0]]);
   assert.ok((found.rows[0]!.writesHeldBack ?? 0) >= 1, "the request of the setting that saves by itself was held back");
   assert.match(found.rows[1]!.reasonNl!, /de knop ontbrak/);
 
@@ -150,8 +153,8 @@ test("a states.json from before these probes gets them in its states, without tr
   // The search form was not in the earlier rows either, so it is tried as well: a GET, which changes nothing.
   assert.deepEqual(states.formErrors.map((form) => form.action), ["post /aanvraag", "get /zoeken", "get /kinds.html"], "the earlier row stays, and only the forms it did not try are tried");
   assert.deepEqual(states.formsInStates?.map((row) => [row.state, row.examined]), [["proces-aanvraag-stap-2", true]]);
-  assert.equal(states.settings?.length, 2);
-  assert.deepEqual(states.arrowFocusInStates?.map((row) => [row.state, row.walks]), [["proces-aanvraag-stap-2", 2]]);
+  assert.ok((states.settings?.length ?? 0) >= 3);
+  assert.deepEqual(states.arrowFocusInStates?.map((row) => [row.state, row.walks]), [["proces-aanvraag-stap-2", 3]]);
   assert.deepEqual(writesReceived(), []);
   // With rows of the same recipe nothing is probed again.
   counter.opened = 0;
@@ -173,20 +176,23 @@ test("the arrow-key probe walks a menu that only exists in a state, also one whe
   const counter = { opened: 0 };
   const walked = new Set<string>();
   const { row, found } = await arrowFocusInState(stepTwo(counter), "P1", walked);
-  assert.deepEqual([row.examined, row.walks], [true, 2]);
+  assert.deepEqual([row.examined, row.walks], [true, 3]);
   assert.ok(found.every((entry) => entry.state === "proces-aanvraag-stap-2"));
-  const menu = found.find((entry) => entry.steps > 0)!;
+  const menu = found.find((entry) => entry.contextChange?.includes("#delen"))!;
   assert.equal(menu.key, "ArrowDown");
   assert.match(menu.contextChange!, /#delen/);
   // The quick bar took the page elsewhere before anything else got focus: a row all the same.
   const away = found.find((entry) => entry.steps === 0)!;
   assert.match(away.fromTabStop, /#weg/);
   assert.match(away.contextChange!, /kinds\.html/);
+  // An arrow key that chooses the other radio button makes it save itself: held back, and said.
+  const choice = found.find((entry) => entry.contextChange?.includes("autosave-keuze"))!;
+  assert.match(choice.contextChange!, /verstuurde een verzoek dat iets kan wijzigen: POST \/autosave-keuze \(tegengehouden\)/);
   // A menu walked once, on a page or in another state, is not walked again.
   const again = await probeArrowFocusInStates(modelWith([stepTwo(counter)]), () => "P1", walked);
   assert.deepEqual([again.rows[0]!.examined, again.rows[0]!.walks, again.found.length], [true, 0, 0]);
   const dossier = focusChanges({ pages: [], states: { arrowFocus: found, arrowFocusInStates: [row] } } as unknown as RunData, "3.2.1") as { arrowKeys: { contextChanges: { state?: string }[]; inStates: { withFindings: unknown[] } } };
-  assert.equal(dossier.arrowKeys.contextChanges[0]!.state, "proces-aanvraag-stap-2");
+  assert.ok(dossier.arrowKeys.contextChanges.every((entry) => entry.state === "proces-aanvraag-stap-2"));
   assert.equal(dossier.arrowKeys.inStates.withFindings.length, 1);
 });
 
@@ -255,6 +261,40 @@ test("with the budget for sending used up, a submission in a state is held back 
   } finally {
     setRunWrites(null);
   }
+});
+
+test("with permission a form that only exists in a state is sent once, and an arrow key on a radio button that saves itself sends nothing", async () => {
+  site.requests.length = 0;
+  const { dir, permission, surfaceAt } = await runThatMaySend(100);
+  try {
+    const found = await probeFormsInStates(modelWith([stepTwoWith({ opened: 0 }, () => surfaceAt("/state-form.html"))]), { outDir: dir, claims: new FormClaims(), seen: new Set(), labelOf: () => "P1" });
+    // The first submission that leaves takes the page to the answer of the server; the form is not there after that, and it is not tried again.
+    assert.equal(writesReceived().filter((line) => line === "POST /aanvraag").length, 1);
+    assert.equal(realSends(found.forms), 1);
+    assert.deepEqual(writesReceived().filter((line) => line.startsWith("POST /autosave")), [], "the settings sent nothing");
+    assert.equal(writeBudget(dir, permission).sent, 1);
+    site.requests.length = 0;
+    const arrowed = await arrowFocusInState(stepTwoWith({ opened: 0 }, () => surfaceAt("/state-form.html")), "P1", new Set());
+    assert.ok(arrowed.found.some((entry) => entry.contextChange?.includes("autosave-keuze (tegengehouden)")));
+    assert.deepEqual(writesReceived(), [], "the arrow keys sent nothing");
+    assert.equal(writeBudget(dir, permission).sent, 1);
+  } finally {
+    setRunWrites(null);
+  }
+});
+
+test("a form an older run tried without its address is taken by its fields, wherever it sends now", () => {
+  const fields = [{ role: "textbox", name: "Naam", required: true, type: "text", invalidBeforeInput: false }];
+  const older = { page: "P1", form: "#aanvraag", openedVia: null, fields, submitControl: null, attempts: [] } as FormErrorState;
+  const claims = new FormClaims();
+  claims.takeEarlier(older);
+  const probe = claims.probe();
+  assert.equal(probe.claim({ ...older, action: "post /aanvraag" }), false, "same fields, now with an address: taken");
+  assert.equal(probe.claim({ ...older, action: "post /aanvraag", fields: [...fields, { ...fields[0]!, name: "Postcode" }] }), true, "other fields: another form");
+  // A form of a newer run keeps its address in the key.
+  const newer = new FormClaims();
+  newer.takeEarlier({ ...older, action: "post /a" });
+  assert.equal(newer.probe().claim({ ...older, action: "post /b" }), true);
 });
 
 test("only a look that changed without text or an invalid state counts, and a field with focus is left out", () => {

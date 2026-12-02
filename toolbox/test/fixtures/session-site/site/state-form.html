@@ -18,6 +18,7 @@ input.fout { border: 2px solid #d40000; }
 </form>
 <p><label for="taal">Taal</label> <select id="taal"><option>Nederlands</option><option>English</option></select></p>
 <p><label><input type="checkbox" id="bewaar"> Automatisch bewaren</label></p>
+<fieldset><legend>Bezorging</legend><label><input type="radio" name="bezorging" value="post" checked> Per post</label> <label><input type="radio" name="bezorging" value="mail"> Per e-mail</label></fieldset>
 <div role="menu" aria-label="Acties">
 <button type="button" role="menuitem" tabindex="0">Opslaan</button>
 <button type="button" role="menuitem" tabindex="-1">Afdrukken</button>
@@ -41,6 +42,8 @@ document.getElementById("aanvraag").addEventListener("submit", (event) => {
 });
 // A setting that saves by itself: changing it sends a request.
 document.getElementById("bewaar").addEventListener("change", () => void fetch("/autosave", { method: "POST", body: "bewaar" }).catch(() => undefined));
+// A choice that saves itself as soon as it changes, also when an arrow key changes it.
+for (const radio of document.querySelectorAll("input[name=bezorging]")) radio.addEventListener("change", () => void fetch("/autosave-keuze", { method: "POST", body: radio.value }).catch(() => undefined));
 // Arrow keys move focus within the menu; focus on the third item alone changes the address.
 const items = [...document.querySelectorAll("[role=menu] [role=menuitem]")];
 for (const [index, item] of items.entries()) {

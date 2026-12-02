@@ -455,7 +455,7 @@ export interface States {
    */
   formsInStates?: { state: string; viewport: string | null; examined: boolean; reasonNl: string | null; forms: number; settings: number; /** Requests that could change something and were held back while settings were changed: only the form probe sends. */ writesHeldBack?: number }[];
   /** Only in a run with a site model: per state, whether the arrow-key probe reached it and how many lists, menus and tab sets it walked there. Absent in older runs. */
-  arrowFocusInStates?: { state: string; viewport: string | null; examined: boolean; reasonNl: string | null; walks: number }[];
+  arrowFocusInStates?: { state: string; viewport: string | null; examined: boolean; reasonNl: string | null; walks: number; /** Lists, menus and tab sets left unwalked past the limit of 5 per state. */ notWalked?: number }[];
   /** Probe steps that did not finish; what they would have examined is unexamined. */
   skipped?: { page: string; step: string }[];
   /**
