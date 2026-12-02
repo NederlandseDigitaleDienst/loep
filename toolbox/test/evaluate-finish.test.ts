@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { readDossierInFull } from "./fixtures/dossier-reads.ts";
-import { openScreenshots } from "./fixtures/screenshots-seen.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -70,7 +69,7 @@ const sessionFile = (session: string, extensions = 0): void =>
 const digits = (id: string): string => id.replaceAll(".", "");
 const task = async (id: string): Promise<InstrumentTask> => (await loadInstrumentIndex(run)).tasks.find((entry) => entry.criterion === id)!;
 const seen = (evidence: string[], ruling: "noIssue" | "open" | "finding" = "noIssue", finding?: string): Verdict["observations"][number] => ({ checkedNl: "De pagina's van de steekproef", howNl: "Bekeken en gemeten in de sessie", observedNl: "Wat er op de pagina staat, zoals gemeten", evidence, ruling, ...(finding ? { finding } : {}) });
-const passEvidence = async (id: string, session: string): Promise<string[]> => (readDossierInFull(run, session, id), openScreenshots(run, session, id), [observe(session, "look"), ...(await task(id)).passCommands.map((command) => observe(session, command))]);
+const passEvidence = async (id: string, session: string): Promise<string[]> => (readDossierInFull(run, session, id), [observe(session, "look"), ...(await task(id)).passCommands.map((command) => observe(session, command))]);
 const valid = async (id: string, round: "judge" | "final" | "finish"): Promise<void> => assert.deepEqual(await checkInstrumentVerdict(run, id, round), [], `${id} ${round}`);
 
 test("evaluate on a run with a finishing round: its verdict is the outcome, what asks a person stays open, and the extensions are counted", { timeout: 600_000 }, async () => {
@@ -102,7 +101,6 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
     // A point about the budget is accepted from a session that extended twice.
     sessionFile(session, points.includes(BUDGET) ? 2 : 0);
     write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: "cantTell", rule: "R9", summaryNl: "Er is geen afwijking gezien, maar niet alles is vastgesteld.", observations: [seen([observe(session, "look")], "open")], findings: [], missingNl: points } satisfies Verdict);
-    openScreenshots(run, session, id);
     await valid(id, "judge");
   }
   sessionFile(`b-${digits(CRITERIA.verified)}`);

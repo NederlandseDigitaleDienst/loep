@@ -45,12 +45,6 @@ export interface Procedure {
    * A path runs through lists, so "textSpacing.states.newlyClippedText" takes the rows of every state.
    */
   passExplains: string[];
-  /**
-   * Screenshots in the dossier that the procedure asks a judge to open, as "part.path.field": the
-   * path runs through lists and the field holds the file ("screenshots.pages.light"). check-verdict
-   * holds a verdict back until the judge has passed back the code `view` put on each of them.
-   */
-  screenshotsToOpen: string[];
   body: string;
   /** Hash of the whole file: recorded with every verdict that was reached with it. */
   sha256: string;
@@ -88,9 +82,6 @@ export function parseProcedure(text: string, expectedId?: string): Procedure {
   const passExplains = (front.pass_explains ?? []) as string[];
   if (!Array.isArray(passExplains) || passExplains.some((entry) => typeof entry !== "string" || !/^[A-Za-z0-9]+(\.[A-Za-z0-9]+)+(:[A-Za-z0-9]+)?$/.test(entry))) problems.push('pass_explains must be a list of dossier paths, such as "textSpacing.newlyClippedText:textLost"');
   else for (const entry of passExplains) if (!evidence.includes(entry.split(".")[0]!)) problems.push(`pass_explains: "${entry}" is not in a part this procedure has in evidence`);
-  const screenshotsToOpen = (front.screenshots_to_open ?? []) as string[];
-  if (!Array.isArray(screenshotsToOpen) || screenshotsToOpen.some((entry) => typeof entry !== "string" || !/^[A-Za-z0-9]+(\.[A-Za-z0-9]+)+$/.test(entry))) problems.push('screenshots_to_open must be a list of dossier paths to a file, such as "screenshots.pages.light"');
-  else for (const entry of screenshotsToOpen) if (!evidence.includes(entry.split(".")[0]!)) problems.push(`screenshots_to_open: "${entry}" is not in a part this procedure has in evidence`);
   for (const section of REQUIRED_SECTIONS) if (!body.includes(`## ${section}`)) problems.push(`missing section "## ${section}"`);
   if (!/kan niet bepalen|cantTell/i.test(body.split("## Beslisregels")[1] ?? "")) problems.push('the decision rules must end in "kan niet bepalen"');
   if (typeof front.limits === "string" && /[{}|]/.test(front.limits.replace(LIMIT_MARK, ""))) problems.push(`limits: a part that depends on the run is written as {${LIMIT_CONDITIONS.join(": ...} or {")}: ...}, with "|" before the text that takes its place otherwise`);
@@ -116,7 +107,6 @@ export function parseProcedure(text: string, expectedId?: string): Procedure {
     decisiveCommands: Array.isArray(decisive) ? decisive : Array.isArray(passCommands) ? passCommands : [],
     recommendationRules,
     passExplains: Array.isArray(passExplains) ? passExplains : [],
-    screenshotsToOpen: Array.isArray(screenshotsToOpen) ? screenshotsToOpen : [],
     body,
     sha256: sha256(text),
   };
