@@ -622,6 +622,12 @@ export class ModelSweep {
     contrast.measurements.forEach((entry, index) => {
       if (behind[index]) (entry as typeof entry & { behindOverlay?: string }).behindOverlay = behind[index]!;
     });
+    // The same for boundaries and drawings: a control of the page under the dimming layer of a dialog is not what a visitor uses there.
+    const parts = [...contrast.controls, ...contrast.graphics];
+    const partsBehind = await textBehindSomething(page, parts.map((entry) => entry.where));
+    parts.forEach((entry, index) => {
+      if (partsBehind[index]) (entry as typeof entry & { behindOverlay?: string }).behindOverlay = partsBehind[index]!;
+    });
     const inFront = contrast.measurements.filter((entry) => !(entry as { behindOverlay?: string }).behindOverlay);
     const count = (outcome: string): number => inFront.filter((entry) => entry.outcome === outcome).length;
     return { contrast, counts: { measured: inFront.length, failed: count("failed"), cantTell: count("cantTell"), behindOverlay: contrast.measurements.length - inFront.length } };

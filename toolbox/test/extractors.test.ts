@@ -363,45 +363,77 @@ test("focus measured in the narrow window and in each state reaches the focus ta
   const walk = (stops: unknown[], extra: Record<string, unknown> = {}) => ({ outcome: "completed", stopCount: stops.length, stops, ...extra });
   const first = page("P1", "https://site.nl/", {}, {
     scrollRegions: [],
-    tabwalk: walk([stop("#logo", { focusPixelShare: 0.001, focusScreenshot: "probes/focus/001.png" })]),
+    tabwalk: walk([stop("#logo", { focusPixelShare: 0.001, focusScreenshot: "probes/focus/001.png" }), stop("#contact", { focusPixelShare: 0 })]),
     tabwalkDark: null,
-    // In the narrow window the same logo has no visible focus either, and a link in the closed menu gets focus while hidden.
-    tabwalkNarrow: walk([stop("#logo", { focusPixelShare: 0.002, focusScreenshot: "probes/focus-narrow/001.png" }), stop("#menu-link", { visible: false, focusScreenshot: "probes/focus-narrow/002.png" }), stop("#onder", { coveredBy: ["header"] })], { outcome: "navigated-on-focus", focusThrownAwayBy: [{ where: "#weg", tag: "a", text: "Weg", afterStop: 1 }] }),
+    // In the narrow window the same logo, at a path shifted by a banner, has no visible focus either, and a link in the closed menu gets focus while hidden.
+    tabwalkNarrow: walk([stop("#banner + #logo", { text: "#logo", focusPixelShare: 0.002, focusScreenshot: "probes/focus-narrow/001.png" }), stop("#menu-link", { visible: false, focusScreenshot: "probes/focus-narrow/002.png" }), stop("#onder", { coveredBy: ["header"] })], { outcome: "navigated-on-focus", focusThrownAwayBy: [{ where: "#weg", tag: "a", text: "Weg", afterStop: 1 }] }),
   });
-  const run = withStates(runOf(first), [capturedState("component-menu")], {
-    "component-menu": { contrast: { measurements: [], controls: [], graphics: [] }, tabwalk: walk([stop("#sluit", { focusPixelShare: 0, indicatorRatio: 1.5, indicatorColour: "#eeeeee", indicatorOver: "#ffffff", focusScreenshot: "site-states/component-menu/focus/001.png" })], { focusThrownAwayBy: [{ where: "#weg", tag: "a", text: "Weg", afterStop: 0 }] }) },
+  const sluit = stop("#sluit", { focusPixelShare: 0, indicatorRatio: 1.5, indicatorColour: "#eeeeee", indicatorOver: "#ffffff", focusScreenshot: "site-states/component-menu/focus/001.png" });
+  const run = withStates(runOf(first), [capturedState("component-menu"), capturedState("component-dicht")], {
+    // The walk left the menu and went on through the page: the contact link is a row of the page, not of the state.
+    "component-menu": { contrast: { measurements: [], controls: [], graphics: [] }, tabwalk: walk([sluit, stop("#contact", { focusPixelShare: 0 }), stop("#bewogen", { clipVerified: false, focusPixelShare: null, focusNotMeasured: "verschoven" })], { stateStillReachedAfterwards: true, focusThrownAwayBy: [{ where: "#weg", tag: "a", text: "Weg", afterStop: 0 }] }) },
+    // A state that was closed after the walk says nothing about itself.
+    "component-dicht": { contrast: { measurements: [], controls: [], graphics: [] }, tabwalk: walk([stop("#elders", { focusPixelShare: 0 })], { stateStillReachedAfterwards: false }) },
   });
-  type Row = { where: string; seenAt: string[]; screenshot: string | null; elsewhere?: { seenAt: string; pixelShare: number; screenshot: string }[] };
-  const found = keyboard(run, "2.4.7") as { noVisibleFocusChange: Row[]; focusOnElementThatIsNotVisible: Row[]; focusCoveredByOtherContent: Row[]; focusThrownAwayBy: { where: string; seenAt: string[] }[]; tabStopsExaminedElsewhere: { narrowWindow: number; states: number } };
-  assert.deepEqual(found.noVisibleFocusChange.map((row) => [row.where, row.seenAt, row.screenshot]), [["#logo", ["standaard", "360 breed"], "pages/P1/probes/focus/001.png"], ["#sluit", ["component-menu"], "site-states/component-menu/focus/001.png"]]);
-  assert.deepEqual(found.noVisibleFocusChange[0]!.elsewhere, [{ seenAt: "360 breed", pixelShare: 0.002, screenshot: "pages/P1/probes/focus-narrow/001.png" }], "the narrow crop is there to open as well");
+  type Row = { where: string; seenAt: string[]; screenshot: string | null; reason?: string; elsewhere?: { seenAt: string; pixelShare: number; screenshot: string }[] };
+  const found = keyboard(run, "2.4.7") as { noVisibleFocusChange: Row[]; focusOnElementThatIsNotVisible: Row[]; focusNotMeasured: Row[]; focusCoveredByOtherContent: Row[]; focusThrownAwayBy: { where: string; seenAt: string[] }[]; tabStopsExaminedElsewhere: { narrowWindow: number; states: number }; stateWalksLeftOut: { state: string; reasonNl: string }[] };
+  assert.deepEqual(found.noVisibleFocusChange.map((row) => [row.where, row.seenAt, row.screenshot]), [["#contact", ["standaard"], null], ["#logo", ["standaard", "360 breed"], "pages/P1/probes/focus/001.png"], ["#sluit", ["component-menu"], "site-states/component-menu/focus/001.png"]]);
+  assert.deepEqual(found.noVisibleFocusChange[1]!.elsewhere, [{ seenAt: "360 breed", pixelShare: 0.002, screenshot: "pages/P1/probes/focus-narrow/001.png" }], "the narrow crop is there to open as well");
   assert.deepEqual(found.focusOnElementThatIsNotVisible.map((row) => [row.where, row.seenAt]), [["#menu-link", ["360 breed"]]]);
+  assert.deepEqual(found.focusNotMeasured.map((row) => [row.where, row.reason]), [["#bewogen", "niet gemeten in toestand component-menu: verschoven"]]);
   assert.deepEqual(found.focusCoveredByOtherContent.map((row) => [row.where, row.seenAt]), [["#onder", ["360 breed"]]]);
   assert.deepEqual(found.focusThrownAwayBy.map((row) => [row.where, row.seenAt]), [["#weg", ["360 breed", "component-menu"]]]);
-  assert.deepEqual(found.tabStopsExaminedElsewhere, { narrowWindow: 3, states: 1 });
+  assert.deepEqual(found.tabStopsExaminedElsewhere, { narrowWindow: 3, states: 3 });
+  assert.deepEqual(found.stateWalksLeftOut.map((row) => row.state), ["component-dicht"]);
   const indicators = (uiContrast({ ...run, contrast: [] } as unknown as RunData, "1.4.11") as { focusIndicators: { below3to1: { seenAt: string[]; screenshot: string }[] } }).focusIndicators;
   assert.deepEqual(indicators.below3to1.map((row) => [row.seenAt, row.screenshot]), [[["component-menu"], "site-states/component-menu/focus/001.png"]]);
   const changes = (focusChanges(run, "3.2.1") as { tabWalk: { pagesWhereFocusNavigated: { page: string; seenAt: string; at: string }[] } }).tabWalk;
   assert.deepEqual(changes.pagesWhereFocusNavigated, [{ page: "P1", seenAt: "360 breed", at: "#onder" }]);
 });
 
+test("a state walk that navigates on a stop of the page is a row of the page, and other places of a row are capped (#829)", () => {
+  const stop = (path: string, extra: Record<string, unknown> = {}) => element("button", path, { index: 0, inViewport: true, visible: true, focusPixelShare: 0, clipVerified: true, coveredBy: null, outline: "none", text: "", ...extra });
+  const walk = (stops: unknown[], extra: Record<string, unknown> = {}) => ({ outcome: "completed", stopCount: stops.length, stops, stateStillReachedAfterwards: true, ...extra });
+  const home = (index: number) => element("a", "#home", { index, inViewport: true, focusPixelShare: 0.3, clipVerified: true, coveredBy: null, outline: "auto", text: "Home" });
+  // Two buttons with only an icon and no name: told apart by their place.
+  const first = page("P1", "https://site.nl/", {}, { scrollRegions: [], tabwalkDark: null, tabwalk: walk([stop("#icoon-a"), stop("#icoon-b"), home(2)]) });
+  const ids = ["s1", "s2", "s3", "s4", "s5", "s6", "s7"];
+  const zoek = () => walk([stop("#zoek", { ax: { role: "button", name: "Zoeken", ignored: false, properties: {} } })]);
+  const states: Record<string, unknown> = Object.fromEntries(ids.map((id) => [id, { contrast: { measurements: [], controls: [], graphics: [] }, tabwalk: zoek() }]));
+  states["s1"] = { contrast: { measurements: [], controls: [], graphics: [] }, tabwalk: walk([home(0)], { outcome: "navigated-on-focus", stateStillReachedAfterwards: false }) };
+  const run = withStates(runOf(first), ids.map((id) => capturedState(id)), states);
+  const found = keyboard(run, "2.4.7") as { noVisibleFocusChange: { where: string; seenAt: string[]; elsewhere?: unknown[]; elsewhereCount?: number }[] };
+  assert.deepEqual(found.noVisibleFocusChange.map((row) => row.where), ["#icoon-a", "#icoon-b", "#zoek"]);
+  const searched = found.noVisibleFocusChange[2]!;
+  assert.deepEqual([searched.seenAt.length, searched.elsewhere?.length, searched.elsewhereCount], [6, 5, undefined], "five other places fit");
+  const more = withStates(runOf(first), [...ids, "s8"].map((id) => capturedState(id)), { ...states, s8: { contrast: { measurements: [], controls: [], graphics: [] }, tabwalk: zoek() } });
+  const capped = (keyboard(more, "2.4.7") as { noVisibleFocusChange: { elsewhere?: unknown[]; elsewhereCount?: number }[] }).noVisibleFocusChange[2]!;
+  assert.deepEqual([capped.elsewhere?.length, capped.elsewhereCount], [5, 6]);
+  const changes = (focusChanges(run, "3.2.1") as { tabWalk: { pagesWhereFocusNavigated: unknown[] } }).tabWalk;
+  assert.deepEqual(changes.pagesWhereFocusNavigated, [], "the home link navigated from the state, and the page walk had it too");
+});
+
 test("non-text contrast at 320 wide and in each state is in the tables, without the page behind a state (#829)", () => {
-  const control = (where: string, edge: string, outcome: string) => ({ tag: "button", text: "Menu", region: "header", where, box, outside: "#ffffff", edge, fill: "#ffffff", edgeRatio: outcome === "duidelijk" ? 4 : 1.2, fillRatio: 1, outcome });
+  const control = (where: string, edge: string, outcome: string, extra: Record<string, unknown> = {}) => ({ tag: "button", text: "Menu", region: "header", where, box, outside: "#ffffff", edge, fill: "#ffffff", edgeRatio: outcome === "duidelijk" ? 4 : 1.2, fillRatio: 1, outcome, ...extra });
   const first = page("P1", "https://site.nl/", {});
   const entry = (scheme: string, width: number | undefined, controls: unknown[]) => ({ url: first.item.url, slug: first.item.slug, scheme, ...(width ? { width } : {}), measurements: [], controls, graphics: [] });
   const run = withStates(
-    { ...runOf(first), contrast: [entry("light", undefined, [control("#zoek", "#dddddd", "kandidaat")]), entry("light", 320, [control("#zoek", "#dddddd", "kandidaat"), control("#menuknop", "#eeeeee", "kandidaat")]), entry("dark", undefined, [])] } as unknown as RunData,
+    { ...runOf(first), contrast: [entry("light", undefined, [control("#zoek", "#dddddd", "kandidaat"), control("#logo", "#000000", "duidelijk")]), entry("light", 320, [control("#zoek", "#dddddd", "kandidaat"), control("#menuknop", "#eeeeee", "kandidaat")]), entry("dark", undefined, [])] } as unknown as RunData,
     [capturedState("component-menu")],
-    // In the state the search button is the page behind the menu, dimmed: left out. The close button is new.
-    { "component-menu": { contrast: { measurements: [], controls: [control("#zoek", "#777777", "kandidaat"), control("#sluit", "#f0f0f0", "kandidaat")], graphics: [] }, contrastDark: { measurements: [], controls: [control("#sluit", "#111111", "kandidaat")], graphics: [] } } },
+    // In the state the search button lies under the dimming layer, and the logo is the page as it was: both left out. The close button is new.
+    { "component-menu": { contrast: { measurements: [], controls: [control("#zoek", "#777777", "kandidaat", { behindOverlay: "#laag" }), control("#logo", "#000000", "duidelijk"), control("#sluit", "#f0f0f0", "kandidaat")], graphics: [] }, contrastDark: { measurements: [], controls: [control("#sluit", "#111111", "kandidaat")], graphics: [] } } },
   );
-  const found = uiContrast(run, "1.4.11") as { statesMeasured: { light: number; dark: number }; controls: { candidates: { where: string; scheme: string; windows: string[]; occurrences: number }[] } };
+  const found = uiContrast(run, "1.4.11") as { statesMeasured: { light: number; dark: number }; controls: { totals: Record<string, number>; totalsAllWindows: Record<string, number>; candidates: { where: string; scheme: string; windows: string[]; occurrences: number; standardOccurrences?: number }[]; clearExamples: { windows: string[]; occurrences: number }[] } };
   assert.deepEqual(found.controls.candidates.map((row) => [row.where, row.scheme, row.windows, row.occurrences]), [
     ["#sluit", "dark", ["component-menu"], 1],
     ["#zoek", "light", ["standaard", "320 breed"], 2],
     ["#menuknop", "light", ["320 breed"], 1],
     ["#sluit", "light", ["component-menu"], 1],
   ]);
+  assert.deepEqual(found.controls.clearExamples.map((row) => [row.windows, row.occurrences]), [[["standaard"], 1]]);
+  assert.equal(found.controls.candidates[0]!.standardOccurrences, undefined, "the count per window is only for the totals");
+  assert.deepEqual([found.controls.totals.kandidaat, found.controls.totals.duidelijk], [1, 1], "the totals count the default window, as before");
+  assert.deepEqual([found.controls.totalsAllWindows.kandidaat, found.controls.totalsAllWindows.duidelijk], [5, 1]);
   assert.deepEqual(found.statesMeasured, { light: 1, dark: 1 });
 });
 
@@ -409,8 +441,10 @@ test("links and controls that are only on screen in a narrower window get the ch
   const named = (tag: string, path: string, name: string, extra: Record<string, unknown> = {}) => element(tag, path, { text: "", ax: { role: tag === "a" ? "link" : "button", name, ignored: false, properties: {} }, ...extra });
   const home = named("a", "#home", "Home", { href: "/", text: "Home" });
   const hidden = { ...named("button", "#menuknop", ""), visible: false };
+  // In the narrow load a banner shifted the paths: the same home link and search button are not narrow-only.
+  const shifted = <T extends { path: string[] }>(item: T): T => ({ ...item, path: ["#banner", ...item.path] });
   const first = page("P1", "https://site.nl/", { links: [home], controls: [named("button", "#zoek", "Zoeken"), hidden], clickables: [] }, {
-    narrow: { links: [home, named("a", "#mobiel", "", { href: "/mobiel" })], controls: [named("button", "#zoek", "Zoeken"), { ...hidden, visible: true }] },
+    narrow: { links: [shifted(home), named("a", "#mobiel", "", { href: "/mobiel" })], controls: [shifted(named("button", "#zoek", "Zoeken")), { ...hidden, visible: true }] },
     smallest: { viewport: { width: 320, height: 640 }, targets: [], links: [home], controls: [{ ...hidden, visible: true }], textspacing: {} },
   });
   const found = controls(runOf(first), "4.1.2") as { controlsExamined: number; flagged: { accessibleName: string | null; flags: string[]; seenAt?: string[] }[]; rows: { accessibleName: string | null; seenAt?: string[] }[] };

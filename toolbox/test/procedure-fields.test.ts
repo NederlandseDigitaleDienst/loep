@@ -100,7 +100,7 @@ test("the focus, name and contrast procedures name where a row was seen, and the
   const run = { pages: [page], states: null, contrast: [{ url: "https://site.nl/", slug: "p1", scheme: "light", width: 320, measurements: [], controls: [control], graphics: [] }], inventory: { pages: [] }, sample: {} } as unknown as RunData;
   namedAndThere("2.4.7", keyboard(run, "2.4.7"), ["seenAt", "elsewhere", "keyboard.tabStopsExaminedElsewhere"]);
   namedAndThere("2.4.11", keyboard(run, "2.4.11"), ["seenAt", "elsewhere"]);
-  namedAndThere("1.4.11", uiContrast(run, "1.4.11"), ["windows", "uiContrast.statesMeasured", "seenAt", "elsewhere"]);
+  namedAndThere("1.4.11", uiContrast(run, "1.4.11"), ["windows", "uiContrast.statesMeasured", "totalsAllWindows", "seenAt", "elsewhere"]);
   namedAndThere("3.2.1", focusChanges(run, "3.2.1"), ["focusChanges.tabWalk.pagesWhereFocusNavigated", "seenAt", "at"]);
   namedAndThere("4.1.2", controls(run, "4.1.2"), ["controls.flagged", "seenAt"]);
   namedAndThere("2.4.4", links(run, "2.4.4"), ["links.flagged", "seenAt"]);
