@@ -79,7 +79,7 @@ const NATIVE_TAGS = new Set(["input", "select", "textarea"]);
  * Roles of an element that is one of a set of peers, of which one is chosen: a tab, an option, a
  * radio button. Read from the element `distinct` measured, for a record from before `chosen`.
  */
-const CHOSEN_ROLES = new Set(["tab", "option", "treeitem", "radio", "menuitemradio", "menuitemcheckbox", "checkbox", "switch"]);
+const CHOSEN_ROLES = new Set(["tab", "option", "treeitem", "radio"]);
 
 /** Whether `distinct` compared a chosen element with a peer that is not: one side has a state of being chosen the other lacks, or the element is a tab, option or radio. */
 function choosesAmongPeers(answer: Record<string, unknown>, target: Record<string, unknown>): boolean {
@@ -90,6 +90,27 @@ function choosesAmongPeers(answer: Record<string, unknown>, target: Record<strin
 
 /** A slider the browser builds (`input type=range`): it moves its value on pressing by itself. */
 const nativeSlider = (target: Record<string, unknown>): boolean => target.tag === "input" && target.role === "slider";
+
+const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+/**
+ * Whether what a press did on a slider of the browser stayed inside the slider: only its own value
+ * changed. A page that went elsewhere, a window that opened, text or a message that came or went,
+ * or a state elsewhere is the site's script reacting to the press, and that is content again.
+ */
+function onlyOwnValue(down: unknown, place: string | null): boolean {
+  if (!isRecord(down) || down.navigated === true || down.urlChanged === true) return false;
+  if (typeof down.dialogsAfter === "number" && down.dialogsAfter !== down.dialogsBefore) return false;
+  if (listOf(down.appeared).length > 0 || listOf(down.disappeared).length > 0 || listOf(down.liveRegionMessages).length > 0) return false;
+  const places = [...changesByPlace(down.stateChanges).keys()];
+  return places.length > 0 && place !== null && places.every((changed) => changed === place);
+}
+
+/** The same for a row of the sweep: its effect on the press was only a state, and only of the slider itself. */
+function rowOnlyOwnValue(row: Record<string, unknown>, places: string[]): boolean {
+  const effects = listOf(row.effectOnDown).map(String);
+  return effects.length > 0 && effects.every((effect) => effect === "toestand") && new Set(places).size === 1;
+}
 
 const OBSERVATION_SOURCES: Record<string, (record: MeasuredRecordLike) => Contradiction[]> = {
   /*
@@ -127,8 +148,8 @@ const OBSERVATION_SOURCES: Record<string, (record: MeasuredRecordLike) => Contra
     const target = isRecord(record.target) ? record.target : {};
     const path = Array.isArray(target.path) ? target.path.at(-1) : null;
     return answersOf(record.result).flatMap((answer) => {
-      if (nativeSlider(target) && answer.completesOnDown === true) {
-        return [{ criterion: "2.5.2", textNl: `press zag dat de schuifregelaar van de browser ${path ?? ""} bij het indrukken zelf zijn waarde verzet: dat is de browser die zijn eigen bedieningselement bedient, geen inhoud die de aanwijzer uitleest (uitleg bij 2.5.2, techniek G212)`, targets: texts(path, target.text) }];
+      if (nativeSlider(target) && answer.completesOnDown === true && onlyOwnValue(answer.down, typeof path === "string" ? path : null)) {
+        return [{ criterion: "2.5.2", textNl: `press zag dat de schuifregelaar van de browser ${path ?? ""} bij het indrukken alleen zijn eigen waarde verzette, zonder ander adres, venster, tekst of melding: dat is de browser die zijn eigen bedieningselement bedient, geen inhoud die de aanwijzer uitleest (uitleg bij 2.5.2, techniek G212)`, targets: texts(path, target.text) }];
       }
       if (answer.mode !== "abort" || !NATIVE_TAGS.has(String(target.tag ?? "")) || !(answer.undoneOnAbort === true || undoneOnRelease(answer.down, answer.afterAbort))) return [];
       return [{ criterion: "2.5.2", textNl: `press --abort op het ingebouwde element ${path ?? String(target.tag)} zag dat naast het element loslaten de waarde terugzette: afbreken kan`, targets: texts(path, target.text) }];
@@ -160,17 +181,17 @@ const DOSSIER_SOURCES: Record<string, (evidence: Record<string, unknown>) => Dos
       .flatMap((row) => {
         const kind = typeof row.kind === "string" ? row.kind : "";
         const native = NATIVE_TAGS.has(kind.split("[")[0]!);
-        const slider = kind === "input[range]";
-        if (!native || !(slider || row.undoneByReleasingElsewhere === true)) return [];
         const details = isRecord(row.details) && isRecord(row.details.onDown) ? row.details.onDown : {};
         const places = [...changesByPlace(details.states).keys()];
+        const slider = kind === "input[range]" && rowOnlyOwnValue(row, places);
+        if (!native || !(slider || row.undoneByReleasingElsewhere === true)) return [];
         const place = places[0] ?? kind;
         return [
           {
             part: "pointer",
             criterion: "2.5.2",
             textNl: slider
-              ? `de veegronde drukte op de schuifregelaar van de browser ${place}; die verzet bij het indrukken zelf zijn waarde: dat is de browser die zijn eigen bedieningselement bedient (uitleg bij 2.5.2, techniek G212)`
+              ? `de veegronde drukte op de schuifregelaar van de browser ${place}; die verzette bij het indrukken alleen zijn eigen waarde, zonder ander adres, venster of tekst: dat is de browser die zijn eigen bedieningselement bedient (uitleg bij 2.5.2, techniek G212)`
               : `de veegronde zag op het ingebouwde element ${place} dat naast het element loslaten terugdraaide wat het indrukken deed (undoneByReleasingElsewhere)`,
             targets: texts(...places),
           },

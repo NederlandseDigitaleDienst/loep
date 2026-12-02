@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { aboutPlace, dossierContradictions, observationContradictions, undoneOnRelease } from "../src/lib/contradictions.ts";
-import { partsWithMeasurements, ROW_NATURE_PATHS, withRowNature } from "../src/lib/row-nature.ts";
+import { pagesWithMeasurements, ROW_NATURE_PATHS, withRowNature } from "../src/lib/row-nature.ts";
 import { EXTRACTORS } from "../src/lib/extractors.ts";
 import { indexObservations, pagesOfObservation, validateJudgeVerdict, validateVerification, type Finding, type JudgeContext, type ObservationRecordLike, type Verdict, type VerificationContext } from "../src/lib/verdict.ts";
 
@@ -138,6 +138,11 @@ test("a finding the verifier adds in its attack is held to the same rule, and to
   assert.ok(copied.some((problem) => /speaks against this finding.*\(j-141-0003\)/.test(problem)), copied.join("\n"));
   assert.deepEqual(validateVerification(failedOn("1.4.1", tabFinding, { resolved: [{ observations: ["j-141-0003", "v-141-0026"], by: ["v-141-0027"], howNl: "Mijn uitsnede toont de legenda die per kleur een bak noemt." }], verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: true, evidence: ["v-141-0027"] }] } }), { ...verifier, observations: withJudgeCrop, judge: judgeRefuted }), []);
 
+  // Another distinct refutes nothing: the measurement is refuted by another kind of observation.
+  const again = indexObservations([...[...observations].map(([id]) => record(id, observations.get(id)!.command, id === "v-141-0002" ? "/" : id.startsWith("b-") ? "/producten.html" : "/afval.html", id === "v-141-0026" ? { result: tabsApart, target: { path: ["#tab-rest"], tag: "button", role: "tab", text: "Restafval" } } : {})), record("v-141-0030", "distinct", "/afval.html", { result: tabsClose, target: { path: ["#tab-glas"] } })]);
+  const byDistinct = validateVerification(failedOn("1.4.1", v1(["v-141-0009", "v-141-0026"]), { ...refuted, resolved: [{ ...refuted.resolved[0]!, observations: ["v-141-0026"], by: ["v-141-0030"] }] }), { ...verifier, observations: again, judge: { ...passedByJudge, observations: [{ ...passedByJudge.observations[0]!, evidence: ["v-141-0009"] }] } });
+  assert.match(byDistinct.join(), /speaks against this finding.*\(v-141-0026\).*another command than the measurement/);
+
   // The same measurement again refutes nothing, and neither does a reason without an observation.
   assert.equal(validateVerification(failedOn("1.4.1", v1(["v-141-0009", "v-141-0026"]), { ...refuted, resolved: [{ ...refuted.resolved[0]!, by: ["v-141-0026"] }] }), verifier).length, 2);
   assert.equal(validateVerification(failedOn("1.4.1", v1(["v-141-0009", "v-141-0026"]), { ...refuted, resolved: [{ ...refuted.resolved[0]!, by: [] }] }), verifier).length, 2);
@@ -166,7 +171,15 @@ const judge252: JudgeContext = { ...base, criterion: "2.5.2", session: "b-252" }
 test("2.5.2: a finding on a slider of the browser, or on a built-in element whose value came back, is refused without counter-evidence (#867)", () => {
   const problems = validateJudgeVerdict(failedOn("2.5.2", priceFinding), judge252);
   assert.equal(problems.length, 1, problems.join("\n"));
-  assert.match(problems[0]!, /press zag dat de schuifregelaar van de browser #maxprijs bij het indrukken zelf zijn waarde verzet: .*G212\) \(b-252-0008\)/);
+  // The record of the twin, made with the old release beside the slider, which dragged it back: an abort as recorded.
+  assert.match(problems[0]!, /press --abort op het ingebouwde element #maxprijs zag dat naast het element loslaten de waarde terugzette: afbreken kan \(b-252-0008\)/);
+  // A slider of the browser that only moved its own value: the browser operates its own control (G212).
+  const ownValue = { mode: "hold", completesOnDown: true, down: { navigated: false, urlChanged: false, dialogsBefore: 0, dialogsAfter: 0, appeared: [], disappeared: [], liveRegionMessages: [], stateChanges: ['#maxprijs: value="150" -> value="80"'] } };
+  assert.match(observationContradictions({ command: "press", error: null, result: ownValue, target: slider }).map((entry) => entry.textNl).join(), /schuifregelaar van de browser #maxprijs bij het indrukken alleen zijn eigen waarde verzette, zonder ander adres, venster, tekst of melding/);
+  // As soon as the site's script reacts on the press, it is content again: text, another address, a window, another state.
+  for (const reaction of [{ appeared: ["80 euro"] }, { navigated: true }, { urlChanged: true }, { dialogsAfter: 1 }, { liveRegionMessages: ["Gefilterd"] }, { stateChanges: ['#maxprijs: value="150" -> value="80"', '#lijst: aria-busy="false" -> aria-busy="true"'] }]) {
+    assert.deepEqual(observationContradictions({ command: "press", error: null, result: { ...ownValue, down: { ...ownValue.down, ...reaction } }, target: slider }), [], JSON.stringify(reaction));
+  }
   // A list box of the browser whose value came back when the pointer was let go above it: it can be aborted.
   const select = { path: ["#wijk"], tag: "select", role: "combobox", text: "Wijk" };
   const back = observationContradictions({ command: "press", error: null, result: { ...sliderAbort, down: { stateChanges: ['#wijk: value="a" -> value="b"'] }, afterAbort: { stateChanges: ['#wijk: value="b" -> value="a"'] } }, target: select });
@@ -186,23 +199,27 @@ test("2.5.2: the sweep row that saw letting go off a built-in element undo the p
     pointer: {
       downEventProbe: {
         actedOnDown: [
-          { kind: "input[range]", control: 'input "" [main]', undoneByReleasingElsewhere: true, details: { onDown: { states: ['#maxprijs: value="150" -> value="80"'] } } },
-          { kind: "div", control: "div [main]", undoneByReleasingElsewhere: true, details: { onDown: { states: ['#eigen: value="1" -> value="2"'] } } },
-          { kind: "input[range]", control: 'input "" [main]', undoneByReleasingElsewhere: false, details: { onDown: { states: ['#andere: value="1" -> value="2"'] } } },
+          { kind: "input[range]", control: 'input "" [main]', effectOnDown: ["toestand", "tekst"], undoneByReleasingElsewhere: true, details: { onDown: { states: ['#maxprijs: value="150" -> value="80"'] } } },
+          { kind: "div", control: "div [main]", effectOnDown: ["toestand"], undoneByReleasingElsewhere: true, details: { onDown: { states: ['#eigen: value="1" -> value="2"'] } } },
+          { kind: "input[range]", control: 'input "" [main]', effectOnDown: ["toestand"], undoneByReleasingElsewhere: false, details: { onDown: { states: ['#andere: value="1" -> value="2"'] } } },
+          { kind: "input[range]", control: 'input "" [main]', effectOnDown: ["toestand", "tekst"], undoneByReleasingElsewhere: false, details: { onDown: { states: ['#derde: value="1" -> value="2"'] } } },
+          { kind: "input[range]", control: 'input "" [main]', effectOnDown: ["adres"], undoneByReleasingElsewhere: false, details: { onDown: { states: ['#vierde: value="1" -> value="2"'] } } },
         ],
       },
     },
   };
   const found = dossierContradictions(evidence, "2.5.2");
-  // Both sliders of the browser, whatever letting go did; not the element the site built itself.
+  // The slider whose press letting go undid, and the slider that only moved its own value. Not the element the site
+  // built itself, and not a slider whose press made the site show text or go elsewhere: that is the site's script.
   assert.deepEqual(found.map((entry) => entry.targets), [["#maxprijs"], ["#andere"]]);
+  assert.match(found[1]!.textNl, /verzette bij het indrukken alleen zijn eigen waarde/);
   assert.equal(found[0]!.part, "pointer");
   const select = (undone: boolean) => ({ pointer: { downEventProbe: { actedOnDown: [{ kind: "select", undoneByReleasingElsewhere: undone, details: { onDown: { states: ['#wijk: value="a" -> value="b"'] } } }] } } });
   assert.match(dossierContradictions(select(true), "2.5.2")[0]!.textNl, /de veegronde zag op het ingebouwde element #wijk dat naast het element loslaten terugdraaide/);
   assert.deepEqual(dossierContradictions(select(false), "2.5.2"), []);
   const withRow: JudgeContext = { ...judge252, contradictions: found, observations: indexObservations([record("b-252-0004", "look", "/producten.html")]) };
   const onRow = { ...priceFinding, evidence: ["pointer", "b-252-0004"] };
-  assert.match(validateJudgeVerdict(failedOn("2.5.2", onRow), withRow).join(), /de veegronde drukte op de schuifregelaar van de browser #maxprijs.*\(pointer\)/);
+  assert.match(validateJudgeVerdict(failedOn("2.5.2", onRow), withRow).join(), /de veegronde zag op het ingebouwde element #maxprijs dat naast het element loslaten terugdraaide .*\(pointer\)/);
   assert.deepEqual(validateJudgeVerdict(failedOn("2.5.2", onRow, { resolved: [{ observations: ["pointer"], by: ["b-252-0004"], howNl: "Na het loslaten blijft de lijst gefilterd op 80 euro." }] }), withRow), []);
   // A finding at another place is not about that row.
   assert.deepEqual(validateJudgeVerdict(failedOn("2.5.2", { ...onRow, locations: [{ ...onRow.locations[0]!, where: "de knop `#filter`", text: "Filter" }] }), withRow), []);
@@ -220,6 +237,7 @@ test("1.4.1: 3 to 1 is enough only to set a chosen element apart from its peers,
   // A record from before `chosen` falls back on the role of the element.
   assert.equal(measure(tabsApart.methods[0]!.result, { role: "tab" }).length, 1);
   assert.deepEqual(measure(tabsApart.methods[0]!.result, { role: "img" }), []);
+  for (const role of ["checkbox", "switch", "menuitemcheckbox"]) assert.deepEqual(measure(tabsApart.methods[0]!.result, { role }), [], role);
   // colourOnly compares items of a list, which mostly carry a meaning: no contradiction from the dossier.
   assert.deepEqual(dossierContradictions({ colourOnly: { groups: [{ selector: "ul.tabs > li", below: false, ratio: 10 }] } }, "1.4.1"), []);
 });
@@ -239,17 +257,27 @@ test("when the page no longer loads, a cutout of the sweep's screenshot shows a 
   assert.deepEqual(pagesOfObservation(cut("site-states/component-afval-tabs/screenshot-full.png"), legendWithFiles), ["P02"]);
   assert.deepEqual(pagesOfObservation(cut("pages/afval-html-10b1c682x/screenshot-light.png"), legendWithFiles), []);
 
-  const cutouts = indexObservations([{ id: "b-2581-0004", command: "cutout", error: null, state: null, result: { from: "pages/afval-html-10b1c682/screenshot-light.png" } }]);
-  const context: JudgeContext = { ...base, criterion: "2.5.8", session: "b-2581", observations: cutouts, evidenceNames: ["targetSize", "colourOnly"], pagesOf: (ref) => pagesOfObservation(ref === "b-2581-0004" ? cut("pages/afval-html-10b1c682/screenshot-light.png") : undefined, legendWithFiles), addressedPages: ["P02", "P03"], measuredParts: ["targetSize"] };
+  const records = [
+    { id: "b-2581-0003", command: "open", error: "de pagina laadt niet: time-out na 30 seconden", args: ["P02"], state: null, result: null },
+    { id: "b-2581-0004", command: "cutout", error: null, args: ["pages/afval-html-10b1c682/screenshot-light.png"], state: null, result: { from: "pages/afval-html-10b1c682/screenshot-light.png" } },
+  ];
+  const placed = new Map(records.map((entry) => [entry.id, entry]));
+  const context: JudgeContext = { ...base, criterion: "2.5.8", session: "b-2581", observations: indexObservations(records), evidenceNames: ["targetSize", "colourOnly"], pagesOf: (ref) => pagesOfObservation(placed.get(ref), legendWithFiles), addressedPages: ["P02", "P03"], measuredPages: { targetSize: ["P02", "P07"] } };
   const small: Finding = { ...tabFinding, titleNl: "Het sluitkruisje is te klein", evidence: ["targetSize", "b-2581-0004"] };
-  // On a measured row (a target under 24 pixels), the cutout of P02 shows it.
+  // On a row that measured a target under 24 pixels on P02, after P02 failed to open: the cutout of P02 shows it.
   assert.deepEqual(validateJudgeVerdict(failedOn("2.5.8", small), context), []);
+  // Without an open of P02 that failed, the page is to be looked at itself.
+  const opened = indexObservations([{ ...records[0]!, error: null, state: at("/afval.html") }, records[1]!]);
+  assert.match(validateJudgeVerdict(failedOn("2.5.8", small), { ...context, observations: opened }).join(), /a finding needs at least one observation of session "b-2581"/);
+  // A row that measured on other pages only does not unlock P02.
+  assert.match(validateJudgeVerdict(failedOn("2.5.8", small), { ...context, measuredPages: { targetSize: ["P07"] } }).join(), /a finding needs at least one observation of session "b-2581"/);
   // On a candidate alone it does not: that needs a look of one's own, or an open point.
   const onCandidate = validateJudgeVerdict(failedOn("2.5.8", { ...small, evidence: ["colourOnly", "b-2581-0004"] }), context);
   assert.match(onCandidate.join(), /a finding needs at least one observation of session "b-2581" of a look or measure command/);
   // A cutout of another page is not this place; the point to write is named.
-  const elsewhere = validateJudgeVerdict(failedOn("2.5.8", { ...small, locations: [{ ...small.locations[0]!, page: "P03" }] }), context);
-  assert.match(elsewhere.join(), /or a cutout of the sweep's screenshot of that page .*"niet bereikbaar:" .*"proef werkte niet:"/);
+  const ofP03 = indexObservations([records[0]!, { ...records[1]!, result: { from: "pages/contact-html-613f88e5/screenshot-light.png" } }]);
+  const elsewhere = validateJudgeVerdict(failedOn("2.5.8", small), { ...context, observations: ofP03, pagesOf: (ref) => (ref === "b-2581-0004" ? ["P03"] : pagesOfObservation(placed.get(ref), legendWithFiles)) });
+  assert.match(elsewhere.join(), /a cutout of the sweep's screenshot of the page where the row measured it.*"niet bereikbaar:" .*"proef werkte niet:"/);
 });
 
 test("letting go off the element undoes the press only when every state and text is back", () => {
@@ -266,9 +294,9 @@ test("letting go off the element undoes the press only when every state and text
 
 test("rows of the dossier that can point at a defect say whether code measured them or found a candidate (#871)", () => {
   const evidence = {
-    targetSize: { method: "Afmeting", smallerThanMinimum: [{ name: "x", size: "20x20" }], states: [{ state: "menu", smallerThanMinimum: [{ name: "y" }] }] },
+    targetSize: { method: "Afmeting", smallerThanMinimum: [{ name: "x", size: "20x20", firstPage: "P02", pages: "P02, P05" }], states: [{ state: "menu", smallerThanMinimum: [{ name: "y", seenIn: ["P11"] }] }] },
     colourOnly: { examined: true, groups: [{ selector: "ul.tabs > li", below: true }] },
-    pointer: { downEventProbe: { actedOnDown: [{ kind: "button", undoneByReleasingElsewhere: false }, { kind: "input[range]", undoneByReleasingElsewhere: false }, { kind: "button", undoneByReleasingElsewhere: true }] } },
+    pointer: { downEventProbe: { actedOnDown: [{ kind: "button", undoneByReleasingElsewhere: false, page: "P04" }, { kind: "input[range]", undoneByReleasingElsewhere: false, page: "P15" }, { kind: "button", undoneByReleasingElsewhere: true, page: "P16" }] } },
     engine: { results: [{ rule: "aria-roles", outcome: "failed" }, { rule: "color-contrast", outcome: "cantTell" }, { rule: "other", outcome: "passed" }] },
     keyboard: { pages: [{ page: "P01" }] },
   };
@@ -279,7 +307,8 @@ test("rows of the dossier that can point at a defect say whether code measured t
   assert.equal((stamped.colourOnly.groups[0] as Record<string, unknown>).aard, "kandidaat");
   // A press that went off on down is measured; on a built-in element it is for looking; what letting go undid is no defect.
   assert.deepEqual(stamped.pointer.downEventProbe.actedOnDown.map((row) => (row as Record<string, unknown>).aard), ["meting", "kandidaat", undefined]);
-  assert.deepEqual(partsWithMeasurements(stamped), ["targetSize", "engine", "pointer"].filter((part) => part in stamped).sort((a, b) => Object.keys(stamped).indexOf(a) - Object.keys(stamped).indexOf(b)));
+  // The pages where a measured row was seen; a candidate or a row without nature unlocks nothing.
+  assert.deepEqual(pagesWithMeasurements(stamped), { targetSize: ["P02", "P05", "P11"], pointer: ["P04"] });
   assert.deepEqual(stamped.engine.results.map((row) => (row as Record<string, unknown>).aard), ["meting", "kandidaat", undefined]);
   assert.equal((stamped.keyboard.pages[0] as Record<string, unknown>).aard, undefined, "a list not named is context");
   assert.equal(stamped.keyboard, evidence.keyboard, "what is not stamped stays the same object");

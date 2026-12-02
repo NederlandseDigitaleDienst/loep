@@ -26,7 +26,7 @@ import { readTemplate } from "../lib/templates.ts";
 import { endOf, readBlockades, siteGivenUpNl, siteOutageNl, sitePauseNl, siteRefusalNl } from "../session/blockade.ts";
 import { loadRun, type RunData } from "../lib/rundata.ts";
 import { dossierContradictions } from "../lib/contradictions.ts";
-import { partsWithMeasurements } from "../lib/row-nature.ts";
+import { pagesWithMeasurements } from "../lib/row-nature.ts";
 import {
   canonicalCommand,
   citedObservations,
@@ -1560,7 +1560,7 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
     pagesOf: (ref: string) => pagesOfObservation(observations.records.get(ref), dossier.legend),
     addressedPages: addressedPages(dossier.legend),
     contradictions: dossierContradictions(dossier.evidence, criterionId),
-    measuredParts: partsWithMeasurements(dossier.evidence),
+    measuredPages: pagesWithMeasurements(dossier.evidence),
     fileExists: (ref: string) => !ref.includes("..") && existsSync(join(runDir, ref)),
     sourceText: sourceTexts(runDir, observations.records, dossier),
     ...(dossier.site?.baseUrl ? { siteHosts: siteHosts(dossier.site) } : {}),

@@ -134,13 +134,31 @@ export function withRowNature(evidence: Record<string, unknown>): Record<string,
   return result;
 }
 
-/** The parts of the evidence with at least one row that code measured. */
-export function partsWithMeasurements(evidence: Record<string, unknown>): string[] {
-  const measured = (node: unknown): boolean => {
-    if (Array.isArray(node)) return node.some(measured);
-    if (node === null || typeof node !== "object") return false;
-    const row = node as Record<string, unknown>;
-    return row.aard === "meting" || Object.values(row).some((child) => child !== null && typeof child === "object" && measured(child));
-  };
-  return Object.keys(evidence).filter((part) => measured(evidence[part]));
+/** A label of the legend: a page, a document or an embedded window. */
+const LABEL = /\b[PDE]\d{2,}\b/g;
+
+/**
+ * Per part of the evidence, the pages on which a row says code measured something: the labels in
+ * the row's own fields that say where (`page`, `pages`, `firstPage`, `seenIn`, `on`, `seenAt`).
+ * A part without such a row is left out.
+ */
+export function pagesWithMeasurements(evidence: Record<string, unknown>): Record<string, string[]> {
+  const result: Record<string, string[]> = {};
+  for (const [part, value] of Object.entries(evidence)) {
+    const pages = new Set<string>();
+    const walk = (node: unknown): void => {
+      if (Array.isArray(node)) return node.forEach(walk);
+      if (node === null || typeof node !== "object") return;
+      const row = node as Record<string, unknown>;
+      if (row.aard === "meting") {
+        for (const field of ["page", "pages", "firstPage", "seenIn", "on", "seenAt"]) {
+          for (const text of [row[field]].flat()) if (typeof text === "string") for (const label of text.match(LABEL) ?? []) pages.add(label);
+        }
+      }
+      for (const child of Object.values(row)) if (child !== null && typeof child === "object") walk(child);
+    };
+    walk(value);
+    if (pages.size > 0) result[part] = [...pages].sort();
+  }
+  return result;
 }

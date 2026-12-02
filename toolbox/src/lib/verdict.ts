@@ -575,8 +575,12 @@ interface InstrumentContext {
   addressedPages?: string[];
   /** What the dossier measured by code that speaks against a finding on this criterion (`dossierContradictions`, #867). Without them, only observations are held against a finding. */
   contradictions?: DossierContradiction[];
-  /** The parts of the dossier with a row that code measured ("aard": "meting"): a finding that cites one may show it with a cutout of the sweep's screenshot when the page no longer loads. */
-  measuredParts?: string[];
+  /**
+   * Per part of the dossier, the pages on which a row says code measured something ("aard": "meting",
+   * `pagesWithMeasurements`). A finding that cites such a part may show it on such a page with a
+   * cutout of the sweep's screenshot, once an `open` of that page failed in the same session.
+   */
+  measuredPages?: Record<string, string[]>;
 }
 
 /** The rules that a rule engine failed in the dossier part `engine`, each once. */
@@ -1015,7 +1019,7 @@ function placeProblems(finding: Partial<Finding>, at: string, refs: string[], co
   if (!pages.some((page) => context.addressedPages?.includes(page))) return [];
   if (refs.some((ref) => showsOwn(ref) && context.pagesOf!(ref).some((page) => pages.includes(page)))) return [];
   return [
-    `${at}: a finding rests on what you saw yourself at its place, never on a row of the dossier alone: a row with "aard": "kandidaat" is a lead, not a defect. Cite in its evidence an observation${whose} of a look or measure command made on ${pages.join(" or ")} (a page of its locations, or a state opened there) that shows the defect${onMeasurement ? ", or a cutout of the sweep's screenshot of that page (cutout pages/<page>/...) when the page no longer loads" : ""}. When you cannot make one, it is no finding: a lead you looked at and saw nothing wrong with is "noIssue"; what you could not look at is "open", with a point "niet bereikbaar:" (the page no longer loads) or "proef werkte niet:" (the instrument failed) in missingNl. A row with "aard": "meting" is never set aside as "noIssue" without an observation of your own`,
+    `${at}: a finding rests on what you saw yourself at its place, never on a row of the dossier alone: a row with "aard": "kandidaat" is a lead, not a defect. Cite in its evidence an observation${whose} of a look or measure command made on ${pages.join(" or ")} (a page of its locations, or a state opened there) that shows the defect${onMeasurement ? ", or a cutout of the sweep's screenshot of that page (cutout pages/<page>/...) after an open of that page failed in your session" : ""}. When you cannot make one, it is no finding: a lead you looked at and saw nothing wrong with is "noIssue"; what you could not look at is "open", with a point "niet bereikbaar:" (the page no longer loads) or "proef werkte niet:" (the instrument failed) in missingNl. A row with "aard": "meting" is never set aside as "noIssue" without an observation of your own`,
   ];
 }
 
@@ -1062,9 +1066,11 @@ function contradictionProblems(verdict: Partial<Verdict>, finding: Partial<Findi
     if (seen.has(ref)) continue;
     seen.add(ref);
     const entry = resolved.find((candidate) => Array.isArray(candidate?.observations) && candidate.observations.includes(ref));
-    if (entry && isText(entry.howNl, 10) && Array.isArray(entry.by) && entry.by.some((by) => by !== ref && refutes(by))) continue;
+    // What refutes a measurement is another kind of observation: a crop, a look in another kind of vision, not the same command again.
+    const measuredBy = index.get(ref)?.command;
+    if (entry && isText(entry.howNl, 10) && Array.isArray(entry.by) && entry.by.some((by) => by !== ref && refutes(by) && index.get(by)!.command !== measuredBy)) continue;
     problems.push(
-      `${at}: a measurement by code speaks against this finding: ${textNl} (${ref}). The finding stands only when an observation${whose} refutes that measurement: add an entry to "resolved" with "${ref}" in observations, that observation in "by" (a look or measure command, not one that measures the same again) and in howNl what it shows that the measurement missed. Without one, it is no finding: drop it, or rule what you saw "noIssue"`,
+      `${at}: a measurement by code speaks against this finding: ${textNl} (${ref}). The finding stands only when an observation${whose} refutes that measurement: add an entry to "resolved" with "${ref}" in observations, that observation in "by" (another command than the measurement, such as a crop or a look with --vision achromatopsia, not the same command again) and in howNl what it shows that the measurement missed. Without one, it is no finding: drop it, or rule what you saw "noIssue"`,
     );
   }
   return problems;
@@ -1098,10 +1104,15 @@ function instrumentRules(verdict: Partial<Verdict>, context: InstrumentContext, 
     else keys.add(finding.key);
     const refs = Array.isArray(finding.evidence) ? finding.evidence.filter((ref): ref is string => typeof ref === "string") : [];
     // A measurement of the sweep may be shown in its own screenshot, cut out, when the page no longer loads (#871).
-    const onMeasurement = refs.some((ref) => context.measuredParts?.includes(ref));
-    const showsHere = (ref: string): boolean => (shows(ref) && own(ref) && index.get(ref)!.replayable) || (onMeasurement && own(ref) && index.get(ref)?.command === "cutout" && !index.get(ref)!.failed);
+    // Only on a page of the finding where a cited row measured it, and only after the page failed to open in this session.
+    const findingPages = (Array.isArray(finding.locations) ? finding.locations : []).map((location) => location?.page).filter((page): page is string => typeof page === "string");
+    const measuredHere = findingPages.filter((page) => refs.some((ref) => context.measuredPages?.[ref]?.includes(page)));
+    const unreachable = context.pagesOf ? measuredHere.filter((page) => [...index].some(([id, entry]) => entry.command === "open" && entry.failed && own(id) && context.pagesOf!(id).includes(page))) : [];
+    const onMeasurement = measuredHere.length > 0;
+    const showsHere = (ref: string): boolean =>
+      (shows(ref) && own(ref) && index.get(ref)!.replayable) || (unreachable.length > 0 && own(ref) && index.get(ref)?.command === "cutout" && !index.get(ref)!.failed && context.pagesOf!(ref).some((page) => unreachable.includes(page)));
     if (!refs.some(showsHere)) {
-      problems.push(`${at}: a finding needs at least one observation${whose} of a look or measure command (${[...SHOWING].join(", ")}) that succeeded and was made in a state that starts with "open"${onMeasurement ? ', or a cutout of the screenshot of the sweep where the row measured it' : ""}`);
+      problems.push(`${at}: a finding needs at least one observation${whose} of a look or measure command (${[...SHOWING].join(", ")}) that succeeded and was made in a state that starts with "open"${onMeasurement ? ", or, when an open of that page failed in your session, a cutout of the sweep's screenshot of the page where the row measured it" : ""}. When you cannot make one, it is no finding: what you could not look at is "open", with a point "niet bereikbaar:" (the page no longer loads) or "proef werkte niet:" (the instrument failed) in missingNl`);
     } else problems.push(...placeProblems(finding, at, refs, context, showsHere, whose, onMeasurement));
     problems.push(...contradictionProblems(verdict, finding, at, refs, context, ownSession, whose));
     (Array.isArray(finding.locations) ? finding.locations : []).forEach((location, place) => {
