@@ -9,11 +9,16 @@ const CLOSE_LIMIT_MS = 5_000;
  * the step works on; one that is followed after the step stopped closes at once.
  */
 export class StepStop {
-  private stopped = false;
+  private ended = false;
+
+  /** Whether the step ran out: work that is still going on after that opens nothing new. */
+  get stopped(): boolean {
+    return this.ended;
+  }
   private readonly open: { close(): Promise<unknown> }[] = [];
 
   watch(target: { close(): Promise<unknown> }): void {
-    if (this.stopped) {
+    if (this.ended) {
       void target.close().catch(() => undefined);
       return;
     }
@@ -26,8 +31,8 @@ export class StepStop {
    * `limitMs` for it: the step ended at its limit, and closing goes on without it.
    */
   async stop(limitMs = CLOSE_LIMIT_MS): Promise<void> {
-    if (this.stopped) return;
-    this.stopped = true;
+    if (this.ended) return;
+    this.ended = true;
     const open = this.open.splice(0);
     const closing = Promise.all(open.map((target) => target.close().catch(() => undefined)));
     let timer: NodeJS.Timeout | undefined;

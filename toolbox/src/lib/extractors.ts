@@ -2537,6 +2537,32 @@ function timeLimitsFound(run: RunData): Record<string, unknown> {
   };
 }
 
+/** How many attempts with a field that only changed look the dossier lists; `count` says how many there are. */
+const LOOK_ROWS = 25;
+
+/** Every attempt with a field that only changed look when its form was submitted, with where: the page, the state and the attempt. At most 25, with the count of all. */
+function fieldsOnlyChangedLook(forms: FormErrorState[]): { count: number; rows: Record<string, unknown>[] } {
+  const rows = forms.flatMap((form) =>
+    form.attempts
+      .filter((attempt) => (attempt.styleChangedOnly ?? []).length > 0)
+      .map((attempt) => ({ page: form.page, ...(form.state ? { state: form.state } : {}), form: form.form, input: attempt.input, fields: attempt.styleChangedOnly, screenshot: attempt.screenshot })),
+  );
+  return { count: rows.length, rows: rows.slice(0, LOOK_ROWS) };
+}
+
+/**
+ * What a probe did in the states of the site model, with only the rows that say something: the states
+ * it could not reach and those where it found something. A component or process of the model without a
+ * row was not examined either. Absent rows (an older run) say it was not done.
+ */
+function inStatesSummary<R extends { state: string; examined: boolean }>(run: RunData, rows: R[] | undefined, found: (row: R) => boolean): Record<string, unknown> {
+  if (rows === undefined) return { examined: false, note: "Niet gedaan in de toestanden van het sitemodel: de run is van voor deze meting, of heeft geen sitemodel." };
+  const withRow = new Set(rows.map((row) => row.state));
+  // A blocker has a state per size and scheme, of which only the first is probed: those are not listed as missing.
+  const withoutRow = (run.siteStates?.states ?? []).filter((state) => state.kind !== "blocker" && !withRow.has(state.id)).map((state) => ({ state: state.id, examined: false, reasonNl: "geen rij van de proef voor deze toestand" }));
+  return { examined: true, states: rows.length + withoutRow.length, reached: rows.filter((row) => row.examined).length, notReached: [...rows.filter((row) => !row.examined), ...withoutRow], withFindings: rows.filter((row) => row.examined && found(row)) };
+}
+
 /** Per state whose recipe fills in a form: whether it was sent, what that did, and the timers sending started. */
 function afterSubmitRows(run: RunData): Record<string, unknown>[] {
   return reachedStates(run).flatMap((state): Record<string, unknown>[] => {
@@ -2727,7 +2753,7 @@ function regularPath(forms: FormErrorState[]): { note: string; silentForms: numb
 /** What a form does when it is submitted empty, with invalid input and the way a visitor fills it in; without permission the request itself is blocked. */
 export const formErrors: Extractor = (run) =>
   run.states
-    ? { examined: true, method: "Elk formulier is leeg en met ongeldige invoer verstuurd, en daarna zoals een bezoeker het doet: de verplichte velden gevuld met de vaste testwaarden en de optionele leeg (zie `regularPath`). Het verzoek naar de server is tegengehouden, behalve op een testomgeving waar versturen mag. Vastgelegd is welke velden als ongeldig zijn gemarkeerd, welke tekst erbij kwam, wat er in live-regio's werd gemeld, waar de focus heen ging en of het versturen een uitkomst had (`outcome`).", formsExamined: run.states.examined.forms, stepsNotExamined: run.states.skipped ?? [], regularPath: regularPath(run.states.formErrors), afterFilledSubmit: afterFilledSubmit(run), forms: run.states.formErrors }
+    ? { examined: true, method: "Elk formulier is leeg en met ongeldige invoer verstuurd, en daarna zoals een bezoeker het doet: de verplichte velden gevuld met de vaste testwaarden en de optionele leeg (zie `regularPath`). Het verzoek naar de server is tegengehouden, behalve op een testomgeving waar versturen mag. Vastgelegd is welke velden als ongeldig zijn gemarkeerd, welke tekst erbij kwam, wat er in live-regio's werd gemeld, waar de focus heen ging en of het versturen een uitkomst had (`outcome`). Na leeg en ongeldig versturen staat in `styleChangedOnly` welke velden alleen van uiterlijk veranderden ten opzichte van vóór de eerste poging (rand, omlijning, schaduw, achtergrond, tekstkleur, hoogte of kleur van het label), gelezen zonder focus en met de muis weg, zonder aria-invalid, zonder ongeldige toestand van de browser en zonder nieuwe tekst bij het veld; `fieldsOnlyChangedLook` zet de eerste 25 op een rij, `count` zegt hoeveel er zijn. Een formulier dat alleen in een toestand van het sitemodel staat (een latere stap, een geopend paneel) is daar op dezelfde manier getest en heeft `state`; een formulier dat al op een pagina is getest, is niet nog eens verstuurd (`inStates`).", formsExamined: run.states.examined.forms, stepsNotExamined: run.states.skipped ?? [], regularPath: regularPath(run.states.formErrors), afterFilledSubmit: afterFilledSubmit(run), fieldsOnlyChangedLook: fieldsOnlyChangedLook(run.states.formErrors), inStates: inStatesSummary(run, run.states.formsInStates, (row) => row.forms > 0), forms: run.states.formErrors }
     : NOT_EXAMINED;
 
 /** Per state whose recipe fills in a form: the messages that appeared when the sweep sent it, with their region and the focus (4.1.3). */
@@ -3122,6 +3148,8 @@ export const focusChanges: Extractor = (run) => ({
         listsExamined: run.states.arrowFocus.length,
         elementsFocused: run.states.arrowFocus.reduce((sum, entry) => sum + entry.steps, 0),
         contextChanges: run.states.arrowFocus.filter((entry) => entry.contextChange !== null),
+        // Lists and menus that only exist in a state of the site model, such as an opened menu; a row with `state` was walked there.
+        inStates: inStatesSummary(run, run.states.arrowFocusInStates, (row) => row.walks > 0),
       }
     : { examined: false, note: "Niet gemeten of focus via de pijltjestoetsen de context verandert." },
 });
@@ -3131,8 +3159,9 @@ export const settings: Extractor = (run) =>
   run.states?.settings
     ? {
         examined: true,
-        method: "Elk soort selectievakje, schakelaar, keuzerondje en keuzelijst is één keer gewijzigd: met de spatiebalk, of door een andere optie te kiezen. Vastgelegd is wat de toegankelijkheidsboom vóór en na meldt, en of het adres of het aantal open vensters veranderde. Dat is gedaan op de pagina zelf en in elke dialoog die de proef kon openen (openedVia).",
+        method: "Elk soort selectievakje, schakelaar, keuzerondje en keuzelijst is één keer gewijzigd: met de spatiebalk, of door een andere optie te kiezen. Vastgelegd is wat de toegankelijkheidsboom vóór en na meldt, en of het adres of het aantal open vensters veranderde. Dat is gedaan op de pagina zelf, in elke dialoog die de proef kon openen (openedVia) en in elke toestand van het sitemodel voor wat daar nieuw was (state).",
         controlsExamined: run.states.settings.length,
+        inStates: inStatesSummary(run, run.states.formsInStates, (row) => row.settings > 0),
         stateNotReported: run.states.settings.filter((entry) => !entry.stateChanged),
         contextChanged: run.states.settings.filter((entry) => entry.contextChange !== null),
         examples: run.states.settings.filter((entry) => entry.stateChanged && entry.contextChange === null).slice(0, 12),

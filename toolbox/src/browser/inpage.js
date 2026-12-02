@@ -1960,6 +1960,102 @@
     return form ? fieldsWithin(form).map(describeField) : [];
   }
 
+  /**
+   * The group of a field: the largest ancestor, up to four levels and inside the form, that holds
+   * no other field. Its text is where an error message for that field would appear.
+   */
+  function fieldGroup(field, form) {
+    let group = field;
+    for (let node = composedParent(field), depth = 0; node && node !== form && depth < 4; node = composedParent(node), depth++) {
+      if (node.querySelectorAll(FIELD).length > 1) break;
+      group = node;
+    }
+    return group;
+  }
+
+  /**
+   * How each field of a form looks now, in the order of `fieldStates`: its border, outline, shadow,
+   * background, text colour and height, the colour of its label, whether it still has focus, and the
+   * visible text of its group and of what it names with aria-describedby. Compared before and after a
+   * submission, it shows a field that only changed colour. Focus is taken away first (not with `blur`
+   * false: before the first attempt a field with autofocus that checks itself when it is left would turn
+   * red, so it keeps focus, is marked so and is not compared), and transitions
+   * are run to their end, so that neither a focus ring nor a colour halfway through a fade counts.
+   * The width is left out: a scrollbar that comes or goes changes it.
+   */
+  function fieldLooks(formRef, blur = true) {
+    const form = registered(formRef);
+    if (!form?.isConnected) return null;
+    if (blur) deepActiveElement()?.blur?.();
+    const active = deepActiveElement();
+    const settled = (element) => {
+      for (const animation of element.getAnimations?.() ?? []) {
+        // Only a transition: a running animation can be endless, and finishing it throws.
+        if (typeof CSSTransition !== "undefined" && animation instanceof CSSTransition) {
+          try {
+            animation.finish();
+          } catch {
+            // A transition that cannot finish keeps its look of now.
+          }
+        }
+      }
+      return getComputedStyle(element);
+    };
+    return fieldsWithin(form).filter((field) => field.isConnected).map((field) => {
+      const label = field.labels?.[0] ?? null;
+      const style = settled(field);
+      const labelStyle = label ? settled(label) : null;
+      const rect = field.getBoundingClientRect();
+      const sides = ["Top", "Right", "Bottom", "Left"];
+      const border = sides.map((side) => `${style[`border${side}Width`]} ${style[`border${side}Style`]} ${style[`border${side}Color`]}`);
+      const root = field.getRootNode();
+      const described = (field.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean).map((id) => root.getElementById?.(id) ?? null).filter(Boolean);
+      const texts = [fieldGroup(field, form), ...(label ? [label] : []), ...described].flatMap((element) => flatText(element)).map((chunk) => chunk.replace(/\s+/g, " ").trim()).filter(Boolean);
+      return {
+        look: {
+          border: new Set(border).size === 1 ? border[0] : border.join(" / "),
+          outline: `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`,
+          boxShadow: style.boxShadow,
+          background: style.backgroundColor,
+          color: style.color,
+          height: `${Math.round(rect.height)}`,
+          labelColor: labelStyle ? labelStyle.color : null,
+        },
+        focused: active === field,
+        text: [...new Set(texts)],
+      };
+    });
+  }
+
+  /** Roles whose items are reached with the arrow keys from one Tab stop. */
+  const ARROW_COMPOSITES = "[role=menu],[role=menubar],[role=tablist],[role=listbox],[role=radiogroup],[role=tree],[role=treegrid],[role=grid],[role=toolbar]";
+
+  /**
+   * Where an arrow-key walk can start in the page as it is now: per list, menu, tab set or group of
+   * radio buttons that is visible, the item that takes focus with Tab (the first one otherwise).
+   */
+  function arrowStarts() {
+    const starts = [];
+    const seen = new Set();
+    for (const container of deepQueryAll(ARROW_COMPOSITES)) {
+      if (!isVisible(container)) continue;
+      const items = [...container.querySelectorAll("a[href],button,input,[tabindex],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=tab],[role=option],[role=treeitem],[role=gridcell],[role=radio]")].filter((item) => isVisible(item) && !member(item, "disabled"));
+      const first = items.find((item) => item.tabIndex >= 0) ?? null;
+      if (!first || seen.has(first)) continue;
+      seen.add(first);
+      starts.push({ path: path(first), tag: first.localName, inputType: first.getAttribute("type") });
+    }
+    for (const radio of deepQueryAll("input[type=radio]")) {
+      if (!shownAs(radio)) continue;
+      const name = radio.getAttribute("name");
+      const key = `radio|${radio.form ? path(radio.form).join(">>>") : ""}|${name ?? path(radio).join(">>>")}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      starts.push({ path: path(radio), tag: "input", inputType: "radio" });
+    }
+    return starts;
+  }
+
   function contains(containerRef, element = deepActiveElement()) {
     return element ? isComposedAncestor(registered(containerRef), element) : false;
   }
@@ -2757,6 +2853,8 @@
     markStatusRegions,
     statusMessages,
     fieldStates,
+    fieldLooks,
+    arrowStarts,
     contains,
     triggers,
     hoverTargets,
