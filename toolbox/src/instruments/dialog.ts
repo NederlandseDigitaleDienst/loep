@@ -4,10 +4,10 @@ import { axInfo, call } from "../browser/call.ts";
 import { clipboardLine, clipboardMark, clipboardSince, COPIES_BY_NAME, NOTHING_WRITTEN_NL, refusedByBrowser } from "../browser/clipboard.ts";
 import { slugForUrl } from "../lib/canonical.ts";
 import { holdWritesUntilClosed, withWritesHeld } from "../browser/session.ts";
-import { runEngines, type EngineRun } from "../lib/engines.ts";
+import { allNodesOf, runEngines, type EngineRun } from "../lib/engines.ts";
 import type { DialogState, FormErrorState, RevealedRegion, States, TriggerAttributes, UnknownDialogMeasurements } from "../lib/rundata.ts";
 import type { Postcondition } from "../lib/sitemodel.ts";
-import { criterionById } from "../lib/wcag.ts";
+import { compareCriterionIds, criterionById } from "../lib/wcag.ts";
 import { holds } from "../session/recipe.ts";
 import { activate, namesWithin, revealedScreenshot, SETTLE_MS, where, type Described, type TextWatch } from "./activate.ts";
 import { pageContrast } from "./contrast.ts";
@@ -75,16 +75,41 @@ async function heldParts(page: Page, parts: ModelPart[]): Promise<Set<string>> {
   return held;
 }
 
-/** Engine failures and open questions on elements inside a region: what the engines say about what opened, without the page around it. */
-async function failuresWithin(page: Page, ref: number, engines: EngineRun): Promise<DialogState["engineFailures"]> {
+const TARGETS_NAMED = 3;
+/** The rule of the one row that says the engines' findings could not be placed inside or outside what opened. */
+export const NOT_PLACED_RULE = "binnen-niet-vast-te-stellen";
+
+/**
+ * Engine failures and open questions on elements inside a region: what the engines say about what opened, without
+ * the page around it. Every element a rule named counts, also past what a result keeps (`allNodesOf`). An element
+ * that cannot be found back in the page is kept as `notLocated`: it may be inside. When the region itself cannot be
+ * asked, one row says so for every criterion the engines had something for, instead of a row per rule.
+ * Never throws: a failure here does not lose the row of what opened.
+ */
+export async function failuresWithin(page: Page, ref: number, engines: EngineRun): Promise<DialogState["engineFailures"]> {
+  const failing = engines.results.filter((result) => (result.outcome === "failed" || result.outcome === "cantTell") && result.criteria.some((id) => criterionById(id) && criterionById(id)?.level !== "AAA"));
   const found: DialogState["engineFailures"] = [];
-  for (const result of engines.results) {
-    if (result.outcome !== "failed" && result.outcome !== "cantTell") continue;
-    if (!result.criteria.some((id) => criterionById(id) && criterionById(id)?.level !== "AAA")) continue;
-    const inside = await call<boolean[]>(page, "targetsWithin", ref, result.nodes.map((node) => node.target)).catch(() => [] as boolean[]);
-    const nodes = result.nodes.filter((_node, index) => inside[index]);
-    if (nodes.length === 0) continue;
-    found.push({ engine: result.engine, rule: result.rule, outcome: result.outcome, criteria: result.criteria, nodes: nodes.length, message: nodes[0]?.message ?? result.description });
+  for (const result of failing) {
+    const every = allNodesOf(result);
+    const places = await call<(boolean | null)[] | null>(page, "targetsWithin", ref, every.map((node) => ({ target: node.target, deep: node.deep ?? null }))).catch(() => null);
+    if (places === null) {
+      const criteria = [...new Set(failing.flatMap((entry) => entry.criteria))].sort(compareCriterionIds);
+      return [{ engine: "loep", rule: NOT_PLACED_RULE, outcome: "cantTell", criteria, nodes: 0, message: "binnen het venster niet vast te stellen: wat openging, was niet meer in de pagina te vinden toen de uitkomsten van de engines werden geplaatst" }];
+    }
+    const inside = every.filter((_node, index) => places[index] === true);
+    const notLocated = every.filter((_node, index) => places[index] === null || places[index] === undefined).length;
+    if (inside.length === 0 && notLocated === 0) continue;
+    found.push({
+      engine: result.engine,
+      rule: result.rule,
+      outcome: result.outcome,
+      criteria: result.criteria,
+      nodes: inside.length,
+      // Only the elements a result keeps have a message; past those, the first one stands for the rule.
+      message: inside.find((node) => node.message)?.message ?? result.nodes[0]?.message ?? result.description,
+      targets: inside.slice(0, TARGETS_NAMED).map((node) => node.target),
+      ...(notLocated > 0 ? { notLocated } : {}),
+    });
   }
   return found;
 }
@@ -426,10 +451,8 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   // describe() registered more elements; the dialog keeps the reference it was given.
   dialog.focusMovedInto = await call<boolean>(browserPage, "contains", opened.ref);
 
-  const engines = await runEngines(browserPage);
-  dialog.engineFailures = engines.results
-    .filter((result) => (result.outcome === "failed" || result.outcome === "cantTell") && result.criteria.some((id) => criterionById(id)?.level !== "AAA" && criterionById(id)))
-    .map((result) => ({ engine: result.engine, rule: result.rule, outcome: result.outcome, criteria: result.criteria, nodes: result.nodeCount, message: result.nodes[0]?.message ?? result.description }));
+  // The engines look at the whole page: only what they found inside the dialog is the dialog's.
+  dialog.engineFailures = await failuresWithin(browserPage, opened.ref, await runEngines(browserPage)).catch(() => []);
 
   const walked = await walkInside(browserPage, opened.ref, dialog.focusMovedInto ? focus : null);
   if (walked.leftTo !== undefined) dialog.focusLeftTo = walked.leftTo;
@@ -531,7 +554,7 @@ async function probeRevealed(page: Page, trigger: Described, triggerRef: number,
       budget.left--;
       (budget.perPage ??= new Map()).set(options.label, onPage + 1);
     }
-    dialog.engineFailures = await failuresWithin(page, region.ref, await runEngines(page));
+    dialog.engineFailures = await failuresWithin(page, region.ref, await runEngines(page)).catch(() => []);
   }
 
   const toOpened = await focusToOpened(page, triggerRef, region);

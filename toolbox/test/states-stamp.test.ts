@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formsSent, stampWrites, statesStampStands } from "../src/commands/states.ts";
+import { blockerStoodInTheWay, formsSent, stampWrites, statesStampStands } from "../src/commands/states.ts";
 import { decideWrites } from "../src/lib/writes.ts";
 
 type StatesStamp = NonNullable<Parameters<typeof statesStampStands>[0]>;
@@ -37,4 +37,14 @@ test("an earlier form probe counts as having sent only when it tried a form with
   assert.equal(formsSent({ formErrors: [] }), false);
   assert.equal(formsSent({ formErrors: [form("leeg verstuurd", "ongeldige invoer")] }), false);
   assert.equal(formsSent({ formErrors: [form("leeg verstuurd"), form("leeg verstuurd", "geldige testwaarden")] }), true);
+});
+
+test("a probe a blocker stood in the way of is not taken over, so a new sweep can close that gap", () => {
+  const blocker = (reasonNl: string | null) => ({ blockers: { closedOnPage: 0, notClosed: [{ url: "https://site.nl/", blocker: "enquete", reasonNl }] } });
+  assert.equal(blockerStoodInTheWay(blocker("stap 1 (click) vond het element niet")), true);
+  assert.equal(blockerStoodInTheWay(blocker(null)), true);
+  assert.equal(blockerStoodInTheWay(blocker("de site weigert de rest van de run niets meer")), false, "refused for the rest of the run: no blocker");
+  assert.equal(blockerStoodInTheWay({ blockers: { closedOnPage: 3, notClosed: [] } }), false);
+  assert.equal(blockerStoodInTheWay({}), false, "an older run kept no blockers");
+  assert.equal(blockerStoodInTheWay(undefined), false);
 });

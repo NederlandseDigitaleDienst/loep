@@ -386,7 +386,13 @@ export interface DialogState {
   escapeCloses: boolean | null;
   focusReturnsToTrigger: boolean | null;
   controlsInside: { role: string | null; name: string | null }[];
-  engineFailures: { engine: string; rule: string; outcome: string; criteria: string[]; nodes: number; message: string }[];
+  /**
+   * What the engines found inside what opened: `nodes` counts the elements inside it, `targets` names up to three.
+   * `notLocated` counts elements of the rule that could not be found back in the page (kept: they may be inside).
+   * One row of engine "loep" says that what opened could not be asked at all, for every criterion at once.
+   * In a run from before `targets`, `nodes` of a dialog counted the whole page with the dialog open.
+   */
+  engineFailures: { engine: string; rule: string; outcome: string; criteria: string[]; nodes: number; message: string; targets?: string[]; notLocated?: number }[];
   screenshot: string | null;
   /**
    * Only for a trigger whose name says it copies: what the page wrote to the clipboard while the
@@ -494,6 +500,8 @@ export interface FormErrorState {
   openedVia: string | null;
   /** The state of the site model the form was found in, when it was on no page of the sample. Absent for a form on a page. */
   state?: string;
+  /** Set for a form in a dialog that only opens in the narrow window. */
+  viewport?: "smal";
   fields: { role: string | null; name: string | null; required: boolean; type: string | null; invalidBeforeInput: boolean }[];
   submitControl: string | null;
   /** Whether filling in a field and leaving it changed the address or opened a window. */
@@ -610,7 +618,7 @@ export interface States {
     states?: { state: string; viewport: string | null; examined: boolean; reasonNl: string | null; kindsFound: number; pressed: number }[];
   };
   /** What happens when a checkbox, switch, radio button or select list is changed: does the state reach assistive technology, and does the context stay put. */
-  settings?: { page: string; openedVia: string | null; /** The state of the site model the control was found in; absent for a control on a page. */ state?: string; control: string; kind: string; stateBefore: string; stateAfter: string; stateChanged: boolean; contextChange: string | null }[];
+  settings?: { page: string; openedVia: string | null; /** The state of the site model the control was found in; absent for a control on a page. */ state?: string; control: string; kind: string; stateBefore: string; stateAfter: string; stateChanged: boolean; contextChange: string | null; /** Set for a setting in a dialog that only opens in the narrow window. */ viewport?: "smal" }[];
   /**
    * Only in a run with a site model: per state, whether the form and settings probes reached it and how many forms and
    * settings were new there (not on a page of the sample). A form that was tried on a page is never tried again in a state.
@@ -630,7 +638,11 @@ export interface States {
   /** Whether moving focus with the arrow keys inside a list or menu changed the address or opened a window (WCAG 3.2.1). */
   arrowFocus?: { page: string; /** The state of the site model the walk was made in; absent for a walk on a page. */ state?: string; fromTabStop: string; key: string; steps: number; contextChange: string | null }[];
   /** Only in a run with a site model: blockers that came up during the probe although they were closed before, and whether they were closed again. */
-  blockers?: { closedOnPage: number; notClosed: { url: string; blocker: string; reasonNl: string | null }[] };
+  blockers?: {
+    closedOnPage: number;
+    /** `where` names the group of probes that loaded the page, such as "states:forms"; absent in older runs, where it was not kept. */
+    notClosed: { url: string; blocker: string; reasonNl: string | null; where?: string }[];
+  };
   /** Listeners the test browser registers on an empty page; these are not the site's. */
   browserListeners?: Record<string, Record<string, number>>;
   /** What happens when the pointer goes down on a control and is released somewhere else (WCAG 2.5.2). */

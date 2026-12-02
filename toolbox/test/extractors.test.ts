@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ariaLabelReplacesText, colourOnly, contrast, controls, focusChanges, frameNotLoaded, headingsAsBypass, HIDDEN_INPUT, keyboard, knownPlayer, labelInName, links, pointer, scrollContainer, singleKeys, textSpacing, uiContrast } from "../src/lib/extractors.ts";
+import { ariaLabelReplacesText, colourOnly, contrast, controls, dialogs, engine, focusChanges, formErrors, frameNotLoaded, headingsAsBypass, HIDDEN_INPUT, hover, keyboard, knownPlayer, labelInName, links, pointer, scrollContainer, settings, singleKeys, textSpacing, uiContrast } from "../src/lib/extractors.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 
 const box = { x: 0, y: 0, width: 100, height: 20 };
@@ -578,4 +578,61 @@ test("groups that differ only in colour come from the pages and the reached stat
   assert.equal(black!.screenshot, "pages/P1/screenshot-light.png");
   const old = colourOnly(runOf(page("P1", "https://site.nl/", {})), "1.4.1") as { examined: boolean };
   assert.equal(old.examined, false);
+});
+
+test("the engine table adds what the engines found inside a probed window, for this criterion alone", () => {
+  const rule = (rule: string, outcome: string, criteria: string[], nodeCount: number) => ({ engine: "axe", rule, ruleUrl: "", outcome, description: rule, criteria, nodeCount, nodes: [] });
+  const engines = { light: { results: [rule("region", "failed", ["1.3.1"], 3)] }, dark: { results: [] } };
+  type Failure = { engine: string; rule: string; outcome: string; criteria: string[]; nodes: number; message: string; targets?: string[]; notLocated?: number };
+  const dialog = (trigger: string, viewport: string, engineFailures: Failure[]) => ({ page: "P1", viewport, trigger, triggerWhere: "#meer", opened: true, activatedBy: "Enter", kind: "dialoog of zijpaneel", dialogName: null, focusMovedInto: false, focusAfterOpen: null, tabStopsInside: 0, focusStaysInside: false, escapeCloses: false, focusReturnsToTrigger: null, controlsInside: [], engineFailures, screenshot: `states/${trigger}.png` });
+  const unnamed: Failure = { engine: "axe", rule: "aria-dialog-name", outcome: "failed", criteria: ["4.1.2"], nodes: 1, message: "venster zonder naam", targets: [".venster"] };
+  const run = (dialogs: unknown[]) => ({ ...runOf(page("P1", "https://example.nl/", {}, { engines })), states: { dialogs } }) as unknown as RunData;
+  type Rows = { inDialogs?: { rows: { rule: string; nodes: number; nodesOnPageWithoutWindow?: number; targets?: string[]; viewport?: string; screenshot: string; window: string; trigger: string; alsoOpenedBy?: string[] }[] } };
+  // What the probe found inside the window: one row per finding and window, the other buttons that opened it named.
+  const found = (engine(run([dialog("paspoort", "1280x800", [unnamed, { ...unnamed, rule: "heading-order", outcome: "cantTell", criteria: ["1.3.1"], targets: [".venster h4"] }]), dialog("rijbewijs", "1280x800", [unnamed])]), "4.1.2") as Rows).inDialogs!.rows;
+  assert.deepEqual(found.map((row) => [row.rule, row.nodes, row.targets, row.window, row.trigger, row.screenshot, row.alsoOpenedBy]), [["aria-dialog-name", 1, [".venster"], "(zonder naam)", "paspoort", "states/paspoort.png", ["P1: rijbewijs"]]]);
+  // What could not be placed stays as a row that says so.
+  const unsure = (engine(run([dialog("chat", "1280x800", [{ ...unnamed, rule: "sia-r2", engine: "alfa", criteria: ["1.1.1"], nodes: 0, targets: [], notLocated: 2 }])]), "1.1.1") as { inDialogs: { rows: Record<string, unknown>[] } }).inDialogs.rows;
+  assert.deepEqual([unsure[0]!.nodes, unsure[0]!.notLocated], [0, 2]);
+  // An expander outside the site model is under revealedContent for 1.1.1 and 1.3.1, and here for the rest.
+  const expander = { ...dialog("faq", "1280x800", [{ ...unnamed, rule: "region", criteria: ["1.3.1", "2.4.4"], targets: [".antwoord"] }]), kind: "uitklapper", revealed: { where: ".antwoord" }, modelState: null };
+  assert.equal((engine(run([expander]), "1.3.1") as Rows).inDialogs, undefined);
+  assert.deepEqual((engine(run([expander]), "2.4.4") as Rows).inDialogs!.rows.map((row) => row.window), [".antwoord"]);
+  assert.equal((engine(run([{ ...expander, modelState: "component-faq" }]), "1.3.1") as Rows).inDialogs!.rows.length, 1, "one the model knows has only counts in siteStates");
+  // An older run counted the whole page with the window open: only what the window added is a row.
+  const older = run([
+    dialog("meer", "1280x800", [
+      { engine: "axe", rule: "region", outcome: "failed", criteria: ["1.3.1"], nodes: 3, message: "buiten een landmark" },
+      { engine: "axe", rule: "heading-order", outcome: "cantTell", criteria: ["1.3.1"], nodes: 2, message: "kop springt" },
+    ]),
+    dialog("meer", "360x740", [{ engine: "axe", rule: "region", outcome: "failed", criteria: ["1.3.1"], nodes: 5, message: "buiten een landmark" }]),
+  ]);
+  const structure = (engine(older, "1.3.1") as Rows).inDialogs!.rows;
+  assert.deepEqual(structure.map((row) => [row.rule, row.nodes, row.nodesOnPageWithoutWindow, row.viewport ?? null]), [["heading-order", 2, 0, null], ["region", 5, 3, "smal (360x740)"]]);
+  assert.equal((engine(older, "1.4.3") as Rows).inDialogs, undefined, "no window had anything for this criterion");
+  assert.equal((engine(runOf(page("P1", "https://example.nl/", {}, { engines })), "1.3.1") as Rows).inDialogs, undefined, "a run without the probe");
+});
+
+test("a blocker that stayed during the interaction probe is a step not examined in the tables of the probes it stood in the way of", () => {
+  const notClosed = [
+    { url: "https://example.nl/", blocker: "cookies", reasonNl: "stap 1 (click) vond het element niet.", where: "states:forms" },
+    { url: "https://example.nl/", blocker: "cookies", reasonNl: "stap 1 (click) vond het element niet", where: "states:forms" },
+    { url: "https://example.nl/b", blocker: "nieuwsbrief", reasonNl: null, where: "states:pointer" },
+  ];
+  const states = { examined: { triggers: 1, forms: 0, downEventTargets: 0 }, skipped: [{ page: "P1", step: 'knop "x"' }], dialogs: [], formErrors: [], settings: [], downEvents: [], hover: [], singleKeys: { pagesExamined: 1, keysPressed: [], reactions: [] }, arrowFocus: [], blockers: { closedOnPage: 0, notClosed } };
+  const run = { ...runOf(page("P1", "https://example.nl/", { listeners: {} }), page("P2", "https://example.nl/b", { listeners: {} })), states } as unknown as RunData;
+  const steps = (dialogs(run, "2.1.1") as { stepsNotExamined: { page: string; step: string }[] }).stepsNotExamined;
+  assert.deepEqual(steps.map((row) => row.page), ["P1", "P1"], "the skipped step, and the blocker once");
+  assert.match(steps[1]!.step, /^de proef knoppen, vensters, formulieren en instellingen: de blokkade "cookies" kwam tijdens de proef op en ging niet meer dicht \(stap 1 \(click\) vond het element niet\)\./);
+  assert.equal((formErrors(run, "3.3.1") as { stepsNotExamined: unknown[] }).stepsNotExamined.length, 2);
+  assert.equal((settings(run, "4.1.2") as { stepsNotExamined: unknown[] }).stepsNotExamined.length, 1);
+  assert.deepEqual((pointer(run, "2.5.2") as { downEventProbe: { stepsNotExamined: { page: string }[] } }).downEventProbe.stepsNotExamined.map((row) => row.page), ["P2"]);
+  assert.equal((hover(run, "1.4.13") as { stepsNotExamined: unknown[] }).stepsNotExamined.length, 1);
+  assert.equal((singleKeys(run, "2.1.4") as { stepsNotExamined?: unknown[] }).stepsNotExamined, undefined, "the key probes ran without a blocker");
+  // An older run did not keep which probes: the blocker then counts for every one.
+  const older = { ...run, states: { ...states, blockers: { closedOnPage: 0, notClosed: [{ url: "https://example.nl/", blocker: "cookies", reasonNl: null }] } } } as unknown as RunData;
+  assert.match((singleKeys(older, "2.1.4") as { stepsNotExamined: { step: string }[] }).stepsNotExamined[0]!.step, /^de interactieproeven: de blokkade "cookies"/);
+  // So does a blocker outside every group of probes.
+  const outside = { ...run, states: { ...states, blockers: { closedOnPage: 0, notClosed: [{ url: "https://example.nl/", blocker: "cookies", reasonNl: null, where: "states:other" }] } } } as unknown as RunData;
+  assert.equal((singleKeys(outside, "2.1.4") as { stepsNotExamined: unknown[] }).stepsNotExamined.length, 1);
 });

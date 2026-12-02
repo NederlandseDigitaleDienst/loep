@@ -6,6 +6,7 @@ import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadPage, loadSa
 import { isLogout, LoginExpired, runLoginMark, throwIfLoginExpired } from "../lib/login.ts";
 import { canonicalJson, sha256, slugForUrl, writeJson } from "../lib/canonical.ts";
 import { measuredPages, pageKey, readStamp, STATES_STAMP } from "../lib/sweepstamp.ts";
+import { REFUSED_FOR_RUN } from "../lib/sweep-coverage.ts";
 import { inOrder, Slots, sweepAtOnce, Turns, withSpacing } from "../lib/atonce.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadRun, type FormErrorState, type PageData, type RunData, type States } from "../lib/rundata.ts";
@@ -56,6 +57,8 @@ const lanes = new AsyncLocalStorage<Lane>();
 const lane = (): Lane => lanes.getStore() ?? mainLane;
 const socketMessagesBlocked = (): number => lane().guard.blocked;
 const socketMessagesSent = (): number => lane().guard.sent ?? 0;
+/** Where a blocker came up again: the group of probes that loaded the page, so the dossier can name the probes it stood in the way of. */
+const dismissedDuring = (): string => `states:${lane().group ?? "other"}`;
 
 /** A browser context in the group that runs now, in the default window or in another size. */
 type OpenContext = (viewport?: { width: number; height: number }) => Promise<BrowserContext>;
@@ -206,7 +209,7 @@ async function freshPage(context: BrowserContext, data: PageData): Promise<Page>
     // Watched before the load: a page that redirects into an excluded path is not opened at all (#739).
     await sweep?.watchRedirects(tab);
     try {
-      return await loadSampled(tab, data.item, async (loaded) => void (await sweep?.dismiss(context, loaded, "states")));
+      return await loadSampled(tab, data.item, async (loaded) => void (await sweep?.dismiss(context, loaded, dismissedDuring())));
     } catch (error) {
       await tab.close().catch(() => undefined);
       throw error;
@@ -237,7 +240,7 @@ const restore = (context: BrowserContext, data: PageData) => async (page: Page):
     await settlePage(page);
   } else {
     await loadPage(page, data.item.url, data.item.embeddedOn?.[0]);
-    await sweep?.dismiss(context, page, "states");
+    await sweep?.dismiss(context, page, dismissedDuring());
   }
   guard.active = true;
 };
@@ -1277,6 +1280,12 @@ export const formsSent = (before: Pick<States, "formErrors"> | undefined): boole
  * Whether what an earlier `states` found on the pages stands: no page changed, and the run may send to the same origins as then.
  * A stamp from before the origins were kept counts as made with the permission of now when its form probe really sent, and as made without permission when it did not.
  */
+/**
+ * Whether a blocker came up during the earlier probe and stayed: what the probes found on that page is no
+ * measurement of it, so the earlier result is not taken over. A refusal for the rest of the run is not a blocker.
+ */
+export const blockerStoodInTheWay = (before: Pick<States, "blockers"> | undefined): boolean => (before?.blockers?.notClosed ?? []).some((entry) => !REFUSED_FOR_RUN.test(entry.reasonNl ?? ""));
+
 export const statesStampStands = (stamp: StatesStamp | null, pagesNow: string | null, writesNow: string[], sentBefore: boolean): stamp is StatesStamp =>
   stamp !== null && pagesNow !== null && stamp.pages === pagesNow && (stamp.writes === undefined ? sentBefore === writesNow.length > 0 : canonicalJson(stamp.writes) === canonicalJson(writesNow));
 
@@ -1315,7 +1324,7 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
   const stamp = options.fresh ? null : await readStamp<StatesStamp>(join(runDir, STATES_STAMP));
   // A states.json from before the non-text contrast under the pointer was measured is not taken over: its pages would count as measured with nothing found.
   const writesNow = stampWrites(writesForRun(runDir));
-  if (run.states && run.states.hoverNonText !== undefined && statesStampStands(stamp, pagesNow, writesNow, formsSent(run.states))) {
+  if (run.states && run.states.hoverNonText !== undefined && !blockerStoodInTheWay(run.states) && statesStampStands(stamp, pagesNow, writesNow, formsSent(run.states))) {
     try {
       const before = run.states.singleKeys.states ?? [];
       let pressedAgain = 0;
@@ -1437,14 +1446,16 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
             if (seenTriggers.has(key)) continue;
             seenTriggers.add(key);
             if (logsOut(data.label, trigger)) continue;
-            // A form in a dialog that only opens here is not kept, but one the wide screen already tried is not sent again either.
+            // A form in a dialog that only opens here is kept as the wide screen keeps it; one the wide screen already tried is claimed and not sent again.
             const inDialog = formClaims.probe();
             const stop = new StepStop();
             const formsDuring: FormsDuringStep = { done: [], sent: [] };
             const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}" (smal)`, null, () => triggerOnFreshPage(mobile, data, trigger, runDir, `${MOBILE.width}x${MOBILE.height}`, inDialog.claim, stop, formsDuring), STEP_TIMEOUT_MS, stop);
             inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
+            formErrors.push(...[...new Set([...formsDuring.done, ...formsDuring.sent])].map((form) => ({ ...form, viewport: "smal" as const })));
             if (!probed) continue;
             dialogs.push(probed.dialog);
+            allSettings.push(...probed.settings.map((setting) => ({ ...setting, viewport: "smal" as const })));
             process.stderr.write(`states ${data.label} smal "${probed.dialog.trigger}" -> ${probed.dialog.kind ?? "geen reactie"}\n`);
           }
         }
@@ -1533,7 +1544,7 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
     if (mainLane.windows.size > 0) result.embedded = [...mainLane.windows.values()];
     // What a probe did not reach because the session ran out is not written down as not there.
     await confirmLogin(browser);
-    result.blockers = { closedOnPage: sweep.dismissals.filter((entry) => entry.dismissed).length, notClosed: sweep.dismissals.filter((entry) => !entry.dismissed).map((entry) => ({ url: entry.url, blocker: entry.blocker, reasonNl: entry.reasonNl })) };
+    result.blockers = { closedOnPage: sweep.dismissals.filter((entry) => entry.dismissed).length, notClosed: sweep.dismissals.filter((entry) => !entry.dismissed).map((entry) => ({ url: entry.url, blocker: entry.blocker, reasonNl: entry.reasonNl, where: entry.where })) };
     await writeJson(join(runDir, "states.json"), result);
     await writeJson(join(runDir, STATES_STAMP), { pages: pagesNow, states: stateKeys, writes: writesNow } satisfies StatesStamp);
     await writeManifest(runDir, { command: "states", startedAt, ...result.examined, ...(atOnce > 1 ? { atOnce } : {}), laneSeconds: tracked.finish() }, browser.version());

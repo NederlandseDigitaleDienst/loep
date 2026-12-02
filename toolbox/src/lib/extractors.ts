@@ -523,13 +523,79 @@ export const engine: Extractor = (run, criterion) => {
     .map((row) => ({ ...row, pages: pagesText([...row.pages], run.pages.length), schemes: [...row.schemes].join("+") }));
   // An engine that gave no answer on a page found nothing there because it did not run: that is not passing (#143).
   const withoutResult = run.pages.flatMap((page) => (["light", "dark"] as const).flatMap((scheme) => enginesWithoutResult(page.engines?.[scheme]).map((entry) => ({ page: `${page.label}/${scheme}`, engine: entry.engine, error: entry.error.slice(0, 200) }))));
+  const inDialogs = engineInDialogs(run, criterion);
   return {
     note: "Geen bevinding van een engine is geen bewijs dat aan het criterium is voldaan. 'cantTell' betekent dat de engine het niet kon vaststellen.",
     rulesForThisCriterion: results.length,
     results,
     ...(withoutResult.length > 0 ? { enginesWithoutResult: withoutResult, enginesWithoutResultNl: "Op deze pagina's gaf een regelset geen uitslag. Wat die regelset daar zou vinden, kan niet worden vastgesteld; zijn zwijgen is geen voldoende." } : {}),
+    ...(inDialogs ? { inDialogs } : {}),
   };
 };
+
+const ENGINE_DIALOG_ROWS = 40;
+/** The window size the interaction probe activates triggers at first (`DESKTOP` in instruments/dialog.ts). */
+const DESKTOP_VIEWPORT = "1280x800";
+
+/** Criteria for which `revealedContent` already lists what the engines found in an expander outside the site model. */
+const REVEALED_ENGINES = new Set(["1.1.1", "1.3.1"]);
+
+/**
+ * What the engines found for this criterion inside what the interaction probe opened (a dialog, side panel or
+ * expander). The same finding in the same place, opened by another button, is one row. An expander outside the site
+ * model is left out where `revealedContent` lists its findings already. In a run from before the probe kept which
+ * elements were inside (`targets` absent on a dialog), the engines counted the whole page with the dialog open: such a
+ * rule counts only when the dialog added elements to the count of the page in the wide window, light scheme.
+ * Null when nothing opened had anything for this criterion.
+ */
+function engineInDialogs(run: RunData, criterion: string): Record<string, unknown> | null {
+  if (!run.states) return null;
+  const onPage = new Map<string, number>();
+  for (const page of run.pages) for (const result of page.engines?.light?.results ?? []) onPage.set(`${page.label}|${result.engine}:${result.rule}:${result.outcome}`, result.nodeCount);
+  const rows = new Map<string, Record<string, unknown> & { alsoOpenedBy: string[] }>();
+  for (const dialog of run.states.dialogs) {
+    if (dialog.revealed && !dialog.modelState && REVEALED_ENGINES.has(criterion)) continue;
+    for (const failure of dialog.engineFailures ?? []) {
+      if (!failure.criteria.includes(criterion)) continue;
+      const older = failure.targets === undefined && !dialog.revealed;
+      const without = older ? (onPage.get(`${dialog.page}|${failure.engine}:${failure.rule}:${failure.outcome}`) ?? 0) : 0;
+      if (older && failure.nodes <= without) continue;
+      const window = dialog.dialogName ?? dialog.revealed?.where ?? "(zonder naam)";
+      const key = canonicalJson([failure.engine, failure.rule, failure.outcome, window, dialog.viewport, failure.targets ?? failure.nodes, failure.notLocated ?? 0]);
+      const opener = `${dialog.page}: ${dialog.trigger}`;
+      const known = rows.get(key);
+      if (known) {
+        if (known.alsoOpenedBy.length < EXAMPLES) known.alsoOpenedBy.push(opener);
+        continue;
+      }
+      rows.set(key, {
+        engine: failure.engine,
+        rule: failure.rule,
+        outcome: failure.outcome,
+        message: failure.message,
+        window,
+        kind: dialog.kind,
+        page: dialog.page,
+        trigger: dialog.trigger,
+        triggerWhere: dialog.triggerWhere,
+        ...(dialog.viewport !== DESKTOP_VIEWPORT ? { viewport: `smal (${dialog.viewport})` } : {}),
+        nodes: failure.nodes,
+        ...(failure.targets ? { targets: failure.targets } : {}),
+        ...(older ? { nodesOnPageWithoutWindow: without } : {}),
+        ...(failure.notLocated ? { notLocated: failure.notLocated } : {}),
+        screenshot: dialog.screenshot,
+        alsoOpenedBy: [],
+      });
+    }
+  }
+  if (rows.size === 0) return null;
+  const all = [...rows.values()].map(({ alsoOpenedBy, ...row }) => (alsoOpenedBy.length > 0 ? { ...row, alsoOpenedBy } : row));
+  return {
+    note: "Fouten en twijfels van de engines binnen wat de interactieproef opende: een dialoog, zijpaneel of uitklapper (`kind`, `window`). `nodes` telt de elementen daarbinnen, `targets` noemt er tot drie. `notLocated` telt elementen van dezelfde regel die niet in de pagina terug te vinden waren: ze kunnen binnen staan, zoek ze zelf op. Een rij met `rule` \"binnen-niet-vast-te-stellen\" zegt dat voor dat geopende deel niet is vast te stellen wat binnen staat. Het geopende deel staat op de schermafbeelding (`screenshot`); de knop die het opende staat in `trigger`, andere knoppen die hetzelfde opende met dezelfde melding in `alsoOpenedBy`. Wat alleen op een smal scherm opent, heeft `viewport`. Staat er `nodesOnPageWithoutWindow`, dan is de run ouder: de engines telden toen de hele pagina met het venster open, en de rij staat er omdat dat meer elementen gaf dan dezelfde pagina zonder venster in het brede venster, licht schema.",
+    rows: all.slice(0, ENGINE_DIALOG_ROWS),
+    ...(all.length > ENGINE_DIALOG_ROWS ? { rowsLeftOut: all.length - ENGINE_DIALOG_ROWS } : {}),
+  };
+}
 
 /** Site-wide counts of content types, on every page: the proof under a "not applicable". */
 /** What a total of the inventory counts: said with every total, so a number is never read as a number of different things. */
@@ -2689,6 +2755,7 @@ export const pointer: Extractor = (run, criterion) => ({
         actedOnDown: run.states.downEvents.filter((entry) => entry.changeOnDown !== null),
         actedAfterReleaseElsewhere: run.states.downEvents.filter((entry) => entry.changeAfterReleaseElsewhere !== null),
         noReaction: run.states.downEvents.filter((entry) => entry.changeOnDown === null && entry.changeAfterReleaseElsewhere === null).length,
+        ...blockedStepsField(run, ["pointer"]),
       }
     : { examined: false },
 });
@@ -2734,7 +2801,7 @@ const NOT_EXAMINED = { examined: false, note: "Het gedrag na interactie is in de
 /** Dialogs, side sheets and expanders: what happens to focus when they open and close. */
 export const dialogs: Extractor = (run) =>
   run.states
-    ? { examined: true, method: "Elke unieke knop die geen formulier verstuurt is één keer geactiveerd, eerst met Enter, dan met de spatiebalk, en pas daarna met een muisklik (zie activatedBy). Een reactie is een dialoog, een andere aria-expanded of aria-selected op de knop, een details dat opengaat, een ander adres, of tekst die verschijnt bij de knop (in wat aria-controls noemt, ernaast of in hetzelfde blok; een blok met een landmark of met meer dan een derde van de tekst van de pagina telt niet als blok) of in een statusgebied. Tekst en statusgebieden die veranderen terwijl er niets wordt ingedrukt (een klok, een carrousel die elke dia meldt; eenmaal per pagina twee seconden bekeken), tekst die verschijnt nadat de spatiebalk de pagina scrolde, en wat de muis bij aanwijzen al toont voor de klik, tellen niet. Tekst verder weg op de pagina telt niet mee (elsewhere). Na een reactie is de pagina gelezen tot de tekst twee keer achter elkaar gelijk bleef, hooguit anderhalve seconde, zodat resultaten na \"Laden...\" meetellen. stateChanged is onwaar als alleen tekst veranderde; een aria-expanded die pas na een animatie wisselt, telt als toestand. In appeared staat de tekst die verscheen (hooguit vijf stukken), met where en region; bij een statusgebied de rol en aria-live (statusRegion), hoe het gebied ervoor was (regionBefore) en of het de tekst uit zichzelf voorleest (announced; leeg als het gebied verborgen was of er niet stond en geen alert is). focusAfter zegt waar de focus daarna staat, transient dat de tekst binnen een seconde vanzelf wegging. Verscheen alleen tekst en is er niets verstuurd of tegengehouden, dan is de knop nog twee keer op dezelfde manier bediend: closesAgain is waar als de pagina na de tweede keer weer was als ervoor en de tekst na de derde keer terug was. Alleen een verzoek aan de site zelf (hetzelfde domein) of aan een adres waar de run mag versturen telt als versturen, en elk bericht over een socket; een telling van bezoeken bij een andere partij niet. Ging er zo iets weg of werd het tegengehouden, dan is de knop niet nog een keer bediend en noemt stoppedBy het eerste verzoek. requestBlocked zegt dat de run tijdens het bedienen een verzoek of bericht tegenhield; de tekst kan dan de reactie op het tegenhouden zijn. kind is dan \"uitklapper\" (closesAgain waar), \"tekst verschenen\" (closesAgain onwaar) of \"tekst verschenen, niet opnieuw bediend\". In runs van vóór deze toevoeging ontbreken stateChanged, appeared en requestBlocked, en telde alleen tekst niet als reactie. Dat is gedaan op een breed scherm en, voor knoppen die alleen op een smal scherm bestaan, op 360 pixels breed (zie viewport). Opende er een dialoog, zijpaneel of uitklapper, dan is vastgelegd waar de focus heen ging, of Tab binnen bleef, of Escape sluit en of de focus terugkeert. Van elke geopende dialoog, uitklapper en elk geopend tabblad is een schermafbeelding gemaakt (screenshot); bij een uitklapper of tabblad staat de knop bovenaan en de geopende inhoud eronder. In runs van vóór deze toevoeging is screenshot bij uitklappers leeg. Bij een knop met kopiëren in naam of titel staat in clipboard wat de pagina tijdens het activeren naar het klembord schreef en of de browser het aannam; het klembord zelf is niet gelezen. `triggerState` geeft van de knop `aria-expanded` (bij een summary of de details open zijn), `aria-selected` en `aria-pressed` vóór en na het bedienen; null is niet gezet. Bij een uitklapper of tabblad zegt `revealed` welk deel zichtbaar werd: het element dat `aria-controls` noemt, of anders het grootste deel dat zichtbaar werd (`where`), met de bedieningselementen erin en hun rol en naam (`controls`). Bij een uitklapper staan in `engineFailures` alleen de fouten en open vragen van de regel-engines op elementen in dat deel. `focusToOpened` zegt of de focus bij openen naar binnen ging (`movedOnOpen`) en anders na hoeveel Tab-stops vanaf de knop hij daar aankwam (`stopsBefore`, de eerste stops ertussen in `between`); `reached` onwaar wil zeggen: niet binnen `stopsWalked` keer Tab. Neemt wat openging de focus, dan is daarbinnen ook getabd en Escape geprobeerd, zoals bij een dialoog. Sluit Escape een dialoog of paneel niet, dan is de eigen sluitknop (een naam met sluit, close of ×) met Enter en daarna met de spatiebalk bediend: `closedBy` is \"Escape\", \"sluitknop\" of null, en `closeControl` noemt die knop, of het toetsenbord hem bereikt (`keyboard`), of hij sloot (`closes`) en of de focus naar de knop terugging. Een sluitknop die het toetsenbord niet bereikt, is niet aangeklikt. `modelState` is de toestand uit het sitemodel die de knop opende, null als het geen enkele is. In oudere runs ontbreken deze velden.", triggersExamined: run.states.examined.triggers, stepsNotExamined: run.states.skipped ?? [], dialogs: run.states.dialogs.map(dialogRow) }
+    ? { examined: true, method: "Elke unieke knop die geen formulier verstuurt is één keer geactiveerd, eerst met Enter, dan met de spatiebalk, en pas daarna met een muisklik (zie activatedBy). Een reactie is een dialoog, een andere aria-expanded of aria-selected op de knop, een details dat opengaat, een ander adres, of tekst die verschijnt bij de knop (in wat aria-controls noemt, ernaast of in hetzelfde blok; een blok met een landmark of met meer dan een derde van de tekst van de pagina telt niet als blok) of in een statusgebied. Tekst en statusgebieden die veranderen terwijl er niets wordt ingedrukt (een klok, een carrousel die elke dia meldt; eenmaal per pagina twee seconden bekeken), tekst die verschijnt nadat de spatiebalk de pagina scrolde, en wat de muis bij aanwijzen al toont voor de klik, tellen niet. Tekst verder weg op de pagina telt niet mee (elsewhere). Na een reactie is de pagina gelezen tot de tekst twee keer achter elkaar gelijk bleef, hooguit anderhalve seconde, zodat resultaten na \"Laden...\" meetellen. stateChanged is onwaar als alleen tekst veranderde; een aria-expanded die pas na een animatie wisselt, telt als toestand. In appeared staat de tekst die verscheen (hooguit vijf stukken), met where en region; bij een statusgebied de rol en aria-live (statusRegion), hoe het gebied ervoor was (regionBefore) en of het de tekst uit zichzelf voorleest (announced; leeg als het gebied verborgen was of er niet stond en geen alert is). focusAfter zegt waar de focus daarna staat, transient dat de tekst binnen een seconde vanzelf wegging. Verscheen alleen tekst en is er niets verstuurd of tegengehouden, dan is de knop nog twee keer op dezelfde manier bediend: closesAgain is waar als de pagina na de tweede keer weer was als ervoor en de tekst na de derde keer terug was. Alleen een verzoek aan de site zelf (hetzelfde domein) of aan een adres waar de run mag versturen telt als versturen, en elk bericht over een socket; een telling van bezoeken bij een andere partij niet. Ging er zo iets weg of werd het tegengehouden, dan is de knop niet nog een keer bediend en noemt stoppedBy het eerste verzoek. requestBlocked zegt dat de run tijdens het bedienen een verzoek of bericht tegenhield; de tekst kan dan de reactie op het tegenhouden zijn. kind is dan \"uitklapper\" (closesAgain waar), \"tekst verschenen\" (closesAgain onwaar) of \"tekst verschenen, niet opnieuw bediend\". In runs van vóór deze toevoeging ontbreken stateChanged, appeared en requestBlocked, en telde alleen tekst niet als reactie. Dat is gedaan op een breed scherm en, voor knoppen die alleen op een smal scherm bestaan, op 360 pixels breed (zie viewport). Opende er een dialoog, zijpaneel of uitklapper, dan is vastgelegd waar de focus heen ging, of Tab binnen bleef, of Escape sluit en of de focus terugkeert. Van elke geopende dialoog, uitklapper en elk geopend tabblad is een schermafbeelding gemaakt (screenshot); bij een uitklapper of tabblad staat de knop bovenaan en de geopende inhoud eronder. In runs van vóór deze toevoeging is screenshot bij uitklappers leeg. Bij een knop met kopiëren in naam of titel staat in clipboard wat de pagina tijdens het activeren naar het klembord schreef en of de browser het aannam; het klembord zelf is niet gelezen. `triggerState` geeft van de knop `aria-expanded` (bij een summary of de details open zijn), `aria-selected` en `aria-pressed` vóór en na het bedienen; null is niet gezet. Bij een uitklapper of tabblad zegt `revealed` welk deel zichtbaar werd: het element dat `aria-controls` noemt, of anders het grootste deel dat zichtbaar werd (`where`), met de bedieningselementen erin en hun rol en naam (`controls`). Bij een uitklapper staan in `engineFailures` alleen de fouten en open vragen van de regel-engines op elementen in dat deel. `focusToOpened` zegt of de focus bij openen naar binnen ging (`movedOnOpen`) en anders na hoeveel Tab-stops vanaf de knop hij daar aankwam (`stopsBefore`, de eerste stops ertussen in `between`); `reached` onwaar wil zeggen: niet binnen `stopsWalked` keer Tab. Neemt wat openging de focus, dan is daarbinnen ook getabd en Escape geprobeerd, zoals bij een dialoog. Sluit Escape een dialoog of paneel niet, dan is de eigen sluitknop (een naam met sluit, close of ×) met Enter en daarna met de spatiebalk bediend: `closedBy` is \"Escape\", \"sluitknop\" of null, en `closeControl` noemt die knop, of het toetsenbord hem bereikt (`keyboard`), of hij sloot (`closes`) en of de focus naar de knop terugging. Een sluitknop die het toetsenbord niet bereikt, is niet aangeklikt. `modelState` is de toestand uit het sitemodel die de knop opende, null als het geen enkele is. In oudere runs ontbreken deze velden.", triggersExamined: run.states.examined.triggers, stepsNotExamined: notExaminedSteps(run, ["forms"]), dialogs: run.states.dialogs.map(dialogRow) }
     : NOT_EXAMINED;
 
 /** A dialog row without what belongs to other criteria: the structure and images of what opened, and the measurements in an unknown dialog, are under `revealedContent`. */
@@ -2813,6 +2880,46 @@ function groupedRows(rows: Record<string, unknown>[]): { rows: Record<string, un
   return { rows: grouped.slice(0, REVEALED_ROWS), ...(grouped.length > REVEALED_ROWS ? { moreRows: grouped.length - REVEALED_ROWS } : {}) };
 }
 
+const PROBES_OF_GROUP_NL: Record<string, string> = {
+  forms: "knoppen, vensters, formulieren en instellingen",
+  keys: "losse toetsen",
+  keysInStates: "losse toetsen in de toestanden van het sitemodel",
+  pointer: "aanwijzen en indrukken",
+  arrows: "pijltjestoetsen",
+};
+
+/**
+ * The probes on a page that ran under a blocker that came up again and could not be closed, such as a
+ * cookie banner: what they saw there, or did not see, is no measurement of the page. Only the
+ * blockers of the given groups of probes; in an older run the group was not kept and every one counts.
+ */
+function blockedSteps(run: RunData, groups: string[]): { page: string; step: string }[] {
+  const seen = new Set<string>();
+  const rows: { page: string; step: string }[] = [];
+  for (const entry of run.states?.blockers?.notClosed ?? []) {
+    // A group the probes do not name, or none, says nothing about which probes it stood in the way of: then every one counts.
+    const named = entry.where?.startsWith("states:") ? entry.where.slice("states:".length) : null;
+    const group = named !== null && named in PROBES_OF_GROUP_NL ? named : null;
+    if (group !== null && !groups.includes(group)) continue;
+    const page = run.pages.find((candidate) => candidate.item.url === entry.url)?.label ?? entry.url;
+    const key = `${page}|${entry.blocker}|${group}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const probes = group !== null ? `de proef ${PROBES_OF_GROUP_NL[group]}` : "de interactieproeven";
+    rows.push({ page, step: `${probes}: de blokkade "${entry.blocker}" kwam tijdens de proef op en ging niet meer dicht (${(entry.reasonNl ?? "onbekende reden").replace(/[.\s]+$/, "")}). Wat de proef op deze pagina zag of niet zag, is gemeten met de blokkade ervoor en zegt niets over de pagina zelf.` });
+  }
+  return rows;
+}
+
+/** The steps of the probe that did not finish, and those that ran under a blocker that stayed. */
+const notExaminedSteps = (run: RunData, groups: string[]): { page: string; step: string }[] => [...(run.states?.skipped ?? []), ...blockedSteps(run, groups)];
+
+/** Only when a blocker stood in the way: `stepsNotExamined` for a table that had none before. */
+function blockedStepsField(run: RunData, groups: string[]): { stepsNotExamined?: { page: string; step: string }[] } {
+  const rows = blockedSteps(run, groups);
+  return rows.length > 0 ? { stepsNotExamined: rows } : {};
+}
+
 /**
  * The attempt a visitor makes, per form: what the form asks for filled in, the rest left empty.
  * A form without a field marked as required has no such attempt; its empty submission is that path.
@@ -2839,7 +2946,7 @@ function regularPath(forms: FormErrorState[]): { note: string; silentForms: numb
 /** What a form does when it is submitted empty, with invalid input and the way a visitor fills it in; without permission the request itself is blocked. */
 export const formErrors: Extractor = (run) =>
   run.states
-    ? { examined: true, method: "Elk formulier is leeg en met ongeldige invoer verstuurd, en daarna zoals een bezoeker het doet: de verplichte velden gevuld met de vaste testwaarden en de optionele leeg (zie `regularPath`). Het verzoek naar de server is tegengehouden, behalve op een testomgeving waar versturen mag. Vastgelegd is welke velden als ongeldig zijn gemarkeerd, welke tekst erbij kwam, wat er in live-regio's werd gemeld, waar de focus heen ging en of het versturen een uitkomst had (`outcome`). Na leeg en ongeldig versturen staat in `styleChangedOnly` welke velden alleen van uiterlijk veranderden ten opzichte van vóór de eerste poging (rand, omlijning, schaduw, achtergrond, tekstkleur, hoogte of kleur van het label), gelezen zonder focus en met de muis weg, zonder aria-invalid, zonder ongeldige toestand van de browser en zonder nieuwe tekst bij het veld; `fieldsOnlyChangedLook` zet de eerste 25 op een rij, `count` zegt hoeveel er zijn. Een formulier dat alleen in een toestand van het sitemodel staat (een latere stap, een geopend paneel) is daar op dezelfde manier getest en heeft `state`; een formulier dat al op een pagina is getest, is niet nog eens verstuurd (`inStates`).", formsExamined: run.states.examined.forms, stepsNotExamined: run.states.skipped ?? [], regularPath: regularPath(run.states.formErrors), afterFilledSubmit: afterFilledSubmit(run), fieldsOnlyChangedLook: fieldsOnlyChangedLook(run.states.formErrors), inStates: inStatesSummary(run, run.states.formsInStates, (row) => row.forms > 0), forms: run.states.formErrors }
+    ? { examined: true, method: "Elk formulier is leeg en met ongeldige invoer verstuurd, en daarna zoals een bezoeker het doet: de verplichte velden gevuld met de vaste testwaarden en de optionele leeg (zie `regularPath`). Het verzoek naar de server is tegengehouden, behalve op een testomgeving waar versturen mag. Vastgelegd is welke velden als ongeldig zijn gemarkeerd, welke tekst erbij kwam, wat er in live-regio's werd gemeld, waar de focus heen ging en of het versturen een uitkomst had (`outcome`). Na leeg en ongeldig versturen staat in `styleChangedOnly` welke velden alleen van uiterlijk veranderden ten opzichte van vóór de eerste poging (rand, omlijning, schaduw, achtergrond, tekstkleur, hoogte of kleur van het label), gelezen zonder focus en met de muis weg, zonder aria-invalid, zonder ongeldige toestand van de browser en zonder nieuwe tekst bij het veld; `fieldsOnlyChangedLook` zet de eerste 25 op een rij, `count` zegt hoeveel er zijn. Een formulier dat alleen in een toestand van het sitemodel staat (een latere stap, een geopend paneel) is daar op dezelfde manier getest en heeft `state`; een formulier dat al op een pagina is getest, is niet nog eens verstuurd (`inStates`).", formsExamined: run.states.examined.forms, stepsNotExamined: notExaminedSteps(run, ["forms"]), regularPath: regularPath(run.states.formErrors), afterFilledSubmit: afterFilledSubmit(run), fieldsOnlyChangedLook: fieldsOnlyChangedLook(run.states.formErrors), inStates: inStatesSummary(run, run.states.formsInStates, (row) => row.forms > 0), forms: run.states.formErrors }
     : NOT_EXAMINED;
 
 /** Per state whose recipe fills in a form: the messages that appeared when the sweep sent it, with their region and the focus (4.1.3). */
@@ -2875,7 +2982,7 @@ function afterFilledSubmit(run: RunData): Record<string, unknown> {
 }
 
 /** Reactions to single printable keys pressed with focus on the page body. */
-export const singleKeys: Extractor = (run) => (run.states ? { examined: true, method: "Op elke pagina zijn, met de focus op de pagina zelf, alle letters, cijfers en gangbare leestekens één voor één ingedrukt. Elke reactie is vastgelegd: tekst die verschijnt of verdwijnt, een statusmelding, een toestand die wisselt (uitgeklapt, ingedrukt, aangevinkt, waarde), een dialoog, focus, scrollpositie of adres. Tekst die vanzelf verandert, zoals een klok, telt niet. Na elke reactie is verder gegaan op een verse pagina. In een run met een sitemodel zijn dezelfde toetsen ook ingedrukt in elke toestand uit dat model (`states`): elk onderdeel en proces zoals het recept het opent, en elke blokkade één keer. De focus blijft waar ze na het openen staat; staat ze in een invoerveld, dan is ze er eerst uit gehaald, omdat een letter daar invoer is en geen sneltoets. Na een reactie is de toestand opnieuw geopend voor de overige toetsen.", pagesExamined: run.states.singleKeys.pagesExamined, keysPressed: run.states.singleKeys.keysPressed, reactions: run.states.singleKeys.reactions.map(({ details: _details, ...reaction }) => reaction), states: run.siteModel ? (run.states.singleKeys.states ?? { examined: false, note: "In de toestanden van het sitemodel zijn in deze run geen toetsen ingedrukt." }) : { examined: false, note: "Deze run heeft geen sitemodel; er zijn geen toestanden om toetsen in te drukken." } } : NOT_EXAMINED);
+export const singleKeys: Extractor = (run) => (run.states ? { examined: true, method: "Op elke pagina zijn, met de focus op de pagina zelf, alle letters, cijfers en gangbare leestekens één voor één ingedrukt. Elke reactie is vastgelegd: tekst die verschijnt of verdwijnt, een statusmelding, een toestand die wisselt (uitgeklapt, ingedrukt, aangevinkt, waarde), een dialoog, focus, scrollpositie of adres. Tekst die vanzelf verandert, zoals een klok, telt niet. Na elke reactie is verder gegaan op een verse pagina. In een run met een sitemodel zijn dezelfde toetsen ook ingedrukt in elke toestand uit dat model (`states`): elk onderdeel en proces zoals het recept het opent, en elke blokkade één keer. De focus blijft waar ze na het openen staat; staat ze in een invoerveld, dan is ze er eerst uit gehaald, omdat een letter daar invoer is en geen sneltoets. Na een reactie is de toestand opnieuw geopend voor de overige toetsen.", pagesExamined: run.states.singleKeys.pagesExamined, keysPressed: run.states.singleKeys.keysPressed, reactions: run.states.singleKeys.reactions.map(({ details: _details, ...reaction }) => reaction), states: run.siteModel ? (run.states.singleKeys.states ?? { examined: false, note: "In de toestanden van het sitemodel zijn in deze run geen toetsen ingedrukt." }) : { examined: false, note: "Deze run heeft geen sitemodel; er zijn geen toestanden om toetsen in te drukken." }, ...blockedStepsField(run, ["keys", "keysInStates"]) } : NOT_EXAMINED);
 
 const HOVER_METHOD_ALL = "Elk uniek bedieningselement op alle pagina's is met de muis aangewezen en met het toetsenbord gefocust. Verscheen er nieuwe content, dan is vastgelegd of Escape die sluit en of die blijft staan als de muis erop komt.";
 const HOVER_METHOD_KINDS =
@@ -2884,9 +2991,13 @@ const HOVER_METHOD_KINDS =
 /** Content that appears on hover or focus, such as tooltips. */
 export const hover: Extractor = (run) => {
   if (!run.states) return NOT_EXAMINED;
-  const coverage = run.states.hoverCoverage;
-  if (!coverage) return { examined: true, method: HOVER_METHOD_ALL, targetsExamined: run.states.examined.hoverTargets, appearances: run.states.hover };
-  if (coverage.kinds === undefined) return { examined: true, method: HOVER_METHOD_ALL, targetsExamined: run.states.examined.hoverTargets, targetsFound: coverage.found, targetsNotExamined: coverage.notExamined, notExaminedExamples: coverage.notExaminedExamples, limit: coverage.limit, appearances: run.states.hover };
+  return { ...hoverTable(run.states), ...blockedStepsField(run, ["pointer"]) };
+};
+
+function hoverTable(states: NonNullable<RunData["states"]>): Record<string, unknown> {
+  const coverage = states.hoverCoverage;
+  if (!coverage) return { examined: true, method: HOVER_METHOD_ALL, targetsExamined: states.examined.hoverTargets, appearances: states.hover };
+  if (coverage.kinds === undefined) return { examined: true, method: HOVER_METHOD_ALL, targetsExamined: states.examined.hoverTargets, targetsFound: coverage.found, targetsNotExamined: coverage.notExamined, notExaminedExamples: coverage.notExaminedExamples, limit: coverage.limit, appearances: states.hover };
   return {
     examined: true,
     method: HOVER_METHOD_KINDS,
@@ -2901,9 +3012,9 @@ export const hover: Extractor = (run) => {
     iconOnlyAndDescribed: (coverage.iconOnly ?? []).map((entry) => ({ ...entry, contentAppeared: entry.contentAppeared.length > 0 ? entry.contentAppeared : "niets, bij aanwijzen noch bij focus" })),
     narrowPages: coverage.narrowPages ?? { examined: false, note: "In deze run is de proef niet herhaald in het smalle venster." },
     states: coverage.states ?? { examined: false, note: "In deze run is de proef niet gedaan in de toestanden van het sitemodel." },
-    appearances: run.states.hover,
+    appearances: states.hover,
   };
-};
+}
 
 const UNEVEN_BACKGROUND = {
   failed: "de achtergrond is niet egaal (foto of verloop); ook tegen de gunstigste achtergrondkleur onder de tekst haalt deze tekstkleur de eis niet (ratio is hier het beste geval)",
@@ -3236,6 +3347,7 @@ export const focusChanges: Extractor = (run) => ({
         contextChanges: run.states.arrowFocus.filter((entry) => entry.contextChange !== null),
         // Lists and menus that only exist in a state of the site model, such as an opened menu; a row with `state` was walked there.
         inStates: inStatesSummary(run, run.states.arrowFocusInStates, (row) => row.walks > 0),
+        ...blockedStepsField(run, ["arrows"]),
       }
     : { examined: false, note: "Niet gemeten of focus via de pijltjestoetsen de context verandert." },
 });
@@ -3245,12 +3357,13 @@ export const settings: Extractor = (run) =>
   run.states?.settings
     ? {
         examined: true,
-        method: "Elk soort selectievakje, schakelaar, keuzerondje en keuzelijst is één keer gewijzigd: met de spatiebalk, of door een andere optie te kiezen. Vastgelegd is wat de toegankelijkheidsboom vóór en na meldt, en of het adres of het aantal open vensters veranderde. Dat is gedaan op de pagina zelf, in elke dialoog die de proef kon openen (openedVia) en in elke toestand van het sitemodel voor wat daar nieuw was (state).",
+        method: "Elk soort selectievakje, schakelaar, keuzerondje en keuzelijst is één keer gewijzigd: met de spatiebalk, of door een andere optie te kiezen. Vastgelegd is wat de toegankelijkheidsboom vóór en na meldt, en of het adres of het aantal open vensters veranderde. Dat is gedaan op de pagina zelf, in elke dialoog die de proef kon openen (openedVia), ook in een dialoog die alleen op een smal scherm opent (viewport: smal), en in elke toestand van het sitemodel voor wat daar nieuw was (state).",
         controlsExamined: run.states.settings.length,
         inStates: inStatesSummary(run, run.states.formsInStates, (row) => row.settings > 0),
         stateNotReported: run.states.settings.filter((entry) => !entry.stateChanged),
         contextChanged: run.states.settings.filter((entry) => entry.contextChange !== null),
         examples: run.states.settings.filter((entry) => entry.stateChanged && entry.contextChange === null).slice(0, 12),
+        ...blockedStepsField(run, ["forms"]),
       }
     : { examined: false, note: "Niet gemeten wat er gebeurt als de waarde van een selectievakje, schakelaar of keuzelijst verandert." };
 
