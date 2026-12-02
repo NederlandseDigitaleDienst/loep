@@ -7,6 +7,16 @@ import { siteOrigins } from "./origins.ts";
 import { readsAllowedNl } from "./reads.ts";
 import { grantsOf, WRITES_BLOCKED_NL, writeOriginsOf, writesAfterRaises, writesAllowedNl } from "./writes.ts";
 
+const APPLICABILITY_NOTE_NL = "Tellingen over alle pagina's van de site, zoals ze laden. `inStates` noemt de geopende toestanden uit het sitemodel (een dialoog, een stap van een proces) waar het element wel staat, met het aantal daar. Alleen als alles nul is en geen toestand het element heeft, kan 'niet van toepassing' overwogen worden.";
+
+/** The opened states of the site model in which the facts counted this element, with how many. */
+export function statesWith(run: Pick<RunData, "siteStates" | "stateEvidence">, key: string): { state: string; count: number }[] {
+  return (run.siteStates?.states ?? []).flatMap((state) => {
+    const count = state.reached ? run.stateEvidence?.[state.id]?.counts?.[key] : undefined;
+    return typeof count === "number" && count > 0 ? [{ state: state.id, count }] : [];
+  });
+}
+
 /** Everything the scripts gathered that bears on one criterion. Nothing here judges anything. */
 export function buildDossier(run: RunData, procedure: Procedure): Record<string, unknown> {
   const criterion = criterionById(procedure.id)!;
@@ -17,7 +27,10 @@ export function buildDossier(run: RunData, procedure: Procedure): Record<string,
     evidence[name] = EXTRACTORS[name]!(run, procedure.id);
   }
   const counted = run.inventory.pages.length;
-  const zero = procedure.inapplicableIfZero.map((key) => ({ key, total: run.inventory.totals[key] ?? 0, onPages: run.inventory.pages.filter((page) => typeof page.counts[key] === "number" && (page.counts[key] as number) > 0).length, ofPages: counted }));
+  const zero = procedure.inapplicableIfZero.map((key) => {
+    const inStates = statesWith(run, key);
+    return { key, total: run.inventory.totals[key] ?? 0, onPages: run.inventory.pages.filter((page) => typeof page.counts[key] === "number" && (page.counts[key] as number) > 0).length, ofPages: counted, ...(inStates.length > 0 ? { inStates } : {}) };
+  });
   return {
     criterion: { id: criterion.id, titleNl: criterion.titleNl, level: criterion.level },
     // A site on more than one origin names each: an address on any of them is one of the site.
@@ -34,7 +47,7 @@ export function buildDossier(run: RunData, procedure: Procedure): Record<string,
     // Only when the states of the site model were measured.
     ...(run.siteModel && run.siteStates ? { siteStates: EXTRACTORS.siteStates!(run, procedure.id) } : {}),
     ...(zero.length > 0
-      ? { inventoryForApplicability: { note: "Tellingen over alle pagina's van de site. Alleen als alles nul is, kan 'niet van toepassing' overwogen worden.", unitNl: COUNT_UNIT_NL, counts: zero, allZero: zero.every((entry) => entry.total === 0) } }
+      ? { inventoryForApplicability: { note: APPLICABILITY_NOTE_NL, unitNl: COUNT_UNIT_NL, counts: zero, allZero: zero.every((entry) => entry.total === 0 && entry.inStates === undefined) } }
       : {}),
     evidence,
   };

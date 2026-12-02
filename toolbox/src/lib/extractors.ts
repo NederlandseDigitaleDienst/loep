@@ -10,6 +10,7 @@ import { judgeTimer, TIMER_RULE_NL, timerNl, watchNl, type TimeLimitProbe } from
 import { canonicalJson } from "./canonical.ts";
 import { whyCandidateNl } from "./statusmessages.ts";
 import { atNewPlace, contentKey, domName, elementPath, indexOnLoad, mergeOnLoad, newInState, stateWalkValidity, type OnLoadIndex } from "./element-identity.ts";
+import { coversContent, type Overlay } from "../session/recipe.ts";
 
 /**
  * Extractors turn the raw evidence of a run into compact, deduplicated tables for
@@ -184,6 +185,8 @@ export function stateCoverage(state: Captured, run: RunData): Record<string, boo
     textAndLanguage: Boolean(state.files.text && state.files.languages),
     imageTextRecognised: evidence ? evidence.pictures !== undefined && evidence.pictures.unavailableNl === undefined : Boolean(state.files.pictures),
     focusCoveredBackwardAndArrows: Boolean(state.files.focusCovered),
+    reflow320: Boolean(state.files.reflow),
+    zoom200: Boolean(state.files.zoom200),
     // A component is opened on every page type it stands on.
     ...(state.kind === "component" ? { openedPerPageType: state.perPageType !== undefined } : {}),
     ...(keys ? { singleKeys: keys.examined } : {}),
@@ -1076,7 +1079,7 @@ export const keyboard: Extractor = (run, criterion) => {
       : {}),
     narrow: narrowWalk(run),
     states: focusInStates(run),
-    ...(criterion === "2.4.11" ? { anchorRedirects: anchorRedirects(run) } : {}),
+    ...(criterion === "2.4.11" ? { anchorRedirects: anchorRedirects(run), fixedLayers: fixedLayers(run, ["wide", "narrow"], true) } : {}),
     firstStops: run.pages.slice(0, 3).map((page) => ({ page: page.label, order: page.tabwalk.stops.slice(0, 40).map((stop) => `${stop.index + 1}. ${stop.ax?.role ?? stop.tag} "${(axName(stop) || stop.text).slice(0, 40)}" [${stop.region ?? "-"}]`) })),
   };
 };
@@ -1222,8 +1225,109 @@ function overflow(name: "reflow" | "zoom200" | "portrait", method: string): Extr
       note: "Bedieningselementen die bij deze afmeting niet zichtbaar zijn, kunnen in een uitklapmenu zitten. Dat is toegestaan als ze daar bereikbaar blijven; controleer dat op de schermafbeelding.",
       content: contentCompared(run, name),
       ...(name === "portrait" ? { rotation: rotation(run), componentsPerPageType: componentsPerPageType(run) } : {}),
+      ...(name === "portrait" ? {} : { states: overflowInStates(run, name, new Set(group(run, lost, (control) => control).map((entry) => entry.example))) }),
+      ...(name === "reflow" ? { fixedLayersNarrow: fixedLayers(run, ["narrow"], false) } : {}),
       screenshots: representativePages(run).map((page) => ({ page: page.label, file: `${page.dir}/probes/${name}.png` })),
     };
+  };
+}
+
+/** At most this many elements per state and kind: a state that loses more says enough with these and the count. */
+const STATE_ROWS = 12;
+
+/**
+ * The measurement at 320 pixels or at 200% in every opened state of the site model. Only what the
+ * pages do not already show: an element that sticks out or is cut off on a page of the sample,
+ * or a control that is missing there at this size, is left out here. A state where nothing new is
+ * found is only named.
+ */
+function overflowInStates(run: RunData, name: "reflow" | "zoom200", lostOnPages: Set<string>): Record<string, unknown> {
+  if (!run.siteModel || !run.siteStates) return { examined: false, note: "Deze run heeft geen sitemodel; er zijn geen geopende toestanden." };
+  const onPages = (select: (page: PageData) => { path: string[] }[]): Set<string> => new Set(run.pages.flatMap((page) => select(page).map(where)));
+  const offendersOnPages = onPages((page) => page[name].offenders);
+  const clippedOnPages = onPages((page) => page[name].clipped);
+  const rows: Record<string, unknown>[] = [];
+  const withoutDifference: string[] = [];
+  const notMeasured: { state: string; reasonNl: string }[] = [];
+  const capped = <T>(items: T[], show: (item: T) => Record<string, unknown>): Record<string, unknown> => ({ count: items.length, examples: items.slice(0, STATE_ROWS).map(show) });
+  for (const state of reachedStates(run)) {
+    const evidence = run.stateEvidence?.[state.id];
+    const measured = evidence?.[name];
+    if (!measured) {
+      notMeasured.push({ state: state.id, reasonNl: state.variantsNotReached?.find((entry) => entry.variant === name)?.reasonNl ?? "in deze run niet gemeten" });
+      continue;
+    }
+    const offenders = measured.offenders.filter((element) => !offendersOnPages.has(where(element)));
+    const clipped = measured.clipped.filter((element) => !clippedOnPages.has(where(element)));
+    const present = new Set(measured.visibleControls);
+    // Compared with the controls of the state in its own window: what the opened part showed and is gone at this size.
+    const lost = evidence.targets ? [...new Set(evidence.targets.map((target) => `${target.tag}:${target.text}`))].filter((control) => !present.has(control) && !lostOnPages.has(control)).sort() : null;
+    const pageScrolls = run.pages.find((page) => page.item.url === state.url)?.[name].horizontalScroll === true;
+    const closed = measured.stateStillReachedAfterwards === false;
+    if (!(measured.horizontalScroll && !pageScrolls) && offenders.length === 0 && clipped.length === 0 && (lost?.length ?? 0) === 0 && !closed) {
+      withoutDifference.push(state.id);
+      continue;
+    }
+    rows.push({
+      state: state.id,
+      viewport: measured.viewport ? `${measured.viewport.width}x${measured.viewport.height}` : null,
+      horizontalScroll: measured.horizontalScroll,
+      ...(measured.horizontalScroll ? { scrollWidth: measured.scrollWidth, pageAlsoScrolls: pageScrolls } : {}),
+      ...(offenders.length > 0 ? { elementsWiderThanViewport: capped(offenders, (element) => ({ tag: element.tag, text: element.text.slice(0, 60), right: element.right, ...scrollContainer(element.overflowContainer), where: where(element) })) } : {}),
+      ...(clipped.length > 0 ? { clippedText: capped(clipped, (element) => ({ tag: element.tag, text: element.text.slice(0, 80), textOverflow: element.textOverflow, region: element.region, where: where(element) })) } : {}),
+      ...(lost === null ? { controlsCompared: false } : lost.length > 0 ? { controlsNotVisibleAtThisSize: capped(lost, (control) => ({ control })) } : {}),
+      ...(closed ? { stillOpenAfterwards: false, noteNl: "Na deze meting stond de toestand niet meer open: het verkleinen van het venster kan haar hebben gesloten. Bekijk de schermafbeelding voordat je op deze rij bouwt." } : {}),
+      screenshot: state.files[`${name}Screenshot`] ?? null,
+    });
+  }
+  return {
+    examined: rows.length + withoutDifference.length > 0,
+    method: `Elke toestand uit het sitemodel die openging, is ${name === "reflow" ? "op 320 bij 256 pixels" : "in een venster van de helft van de breedte en de hoogte, zoals op 200% zoom"} gemeten zoals de pagina's. Een rij noemt alleen wat de pagina's van de steekproef niet al tonen: wat daar ook uitsteekt of is afgekapt, en bedieningselementen die daar op deze afmeting ook ontbreken, staan hierboven en niet hier. \`controlsNotVisibleAtThisSize\` vergelijkt met de bedieningselementen van de toestand in haar eigen venster. \`statesWithoutDifference\` noemt de toestanden waar niets nieuws is gevonden.`,
+    rows,
+    statesWithoutDifference: withoutDifference,
+    ...(notMeasured.length > 0 ? { statesNotMeasured: notMeasured } : {}),
+  };
+}
+
+/** The windows the fixed elements of a page were measured in. */
+const LAYER_WINDOWS = { wide: { size: "1280x800", select: (page: PageData) => page.overlays }, narrow: { size: "360x740", select: (page: PageData) => page.overlaysNarrow } } as const;
+
+/**
+ * Fixed and sticky elements that lie over text or controls of the page, with the share of the window
+ * they take and what lies under them at the top and further down. One row per element and window, with
+ * the pages it is on. An element in an opened state is named only when the pages do not already have it.
+ */
+export function fixedLayers(run: RunData, windows: (keyof typeof LAYER_WINDOWS)[], withStates: boolean): Record<string, unknown> {
+  const measured = windows.filter((window) => run.pages.some((page) => LAYER_WINDOWS[window].select(page)));
+  if (measured.length === 0) return { examined: false, note: "Vaste en meeschuivende elementen zijn in deze run niet gemeten." };
+  const show = (overlay: Overlay): Record<string, unknown> => ({
+    tag: overlay.tag,
+    text: overlay.text.replace(/\s+/g, " ").trim().slice(0, 60),
+    position: overlay.position,
+    shareOfWindow: overlay.share,
+    ...(overlay.covers ? { coversAtTop: covered(overlay.covers.top), coversScrolled: overlay.covers.scrolled ? covered(overlay.covers.scrolled) : null } : { covers: "niet gemeten" }),
+    where: where(overlay),
+  });
+  const covered = (count: NonNullable<Overlay["covers"]>["top"]): Record<string, unknown> => ({ textLines: `${count.text} van ${count.ofText}`, controls: `${count.controls} van ${count.ofControls}`, ...(count.example ? { example: count.example } : {}) });
+  const onPages = new Set<string>();
+  const rows = measured.flatMap((window) => {
+    const { size, select } = LAYER_WINDOWS[window];
+    const pagesMeasured = run.pages.filter((page) => select(page));
+    return group({ ...run, pages: pagesMeasured }, (page) => (select(page) ?? []).filter(coversContent), (overlay) => where(overlay)).map((entry) => {
+      onPages.add(where(entry.example));
+      return { window: size, ...show(entry.example), pages: pagesText(entry.pages, pagesMeasured.length) };
+    });
+  });
+  const overNothing = new Set(measured.flatMap((window) => run.pages.flatMap((page) => (LAYER_WINDOWS[window].select(page) ?? []).filter((overlay) => !coversContent(overlay)).map(where))));
+  const inStates = withStates
+    ? reachedStates(run).flatMap((state) => (run.stateEvidence?.[state.id]?.overlays ?? []).filter((overlay) => coversContent(overlay) && !onPages.has(where(overlay))).map((overlay) => ({ state: state.id, window: state.viewport ? `${state.viewport.width}x${state.viewport.height}` : null, ...show(overlay) })))
+    : [];
+  return {
+    examined: true,
+    method: `Op elke pagina zijn de elementen met \`position: fixed\` of \`sticky\` gemeten (${measured.map((window) => LAYER_WINDOWS[window].size).join(" en ")}${withStates ? ", en in elke toestand uit het sitemodel" : ""}): welk deel van het venster ze innemen en hoeveel regels tekst en bedieningselementen van de pagina eronder liggen, met de pagina bovenaan en verder naar beneden gescrold. Een rij staat er alleen als het element over tekst of bedieningselementen ligt; \`layersOverNothing\` telt de vaste elementen naast de content.`,
+    rows,
+    ...(withStates ? { inStates } : {}),
+    layersOverNothing: overNothing.size,
   };
 }
 
