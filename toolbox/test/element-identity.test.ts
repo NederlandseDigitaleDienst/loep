@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { atNewPlace, contentKey, contentKeyAt, indexOnLoad, isNewInState, mergeOnLoad, nameOrText, parentShape, stateWalkValidity, withoutPageStops, type IdentifiableElement } from "../src/lib/element-identity.ts";
+import { atNewPlace, contentKey, contentKeyAt, domName, indexOnLoad, isNewInState, mergeOnLoad, newInState, openingTagShape, parentShape, stateWalkValidity, withoutPageStops, type IdentifiableElement } from "../src/lib/element-identity.ts";
 
-const el = (tag: string, path: string, extra: Partial<IdentifiableElement> = {}): IdentifiableElement => ({ tag, path: [path], text: "", ...extra });
+const el = (tag: string, path: string, extra: Partial<IdentifiableElement> & Record<string, unknown> = {}): IdentifiableElement => ({ tag, path: [path], text: "", ...extra });
 
-test("the name of an element is its accessible name, or its text when that is empty, normalised", () => {
-  assert.equal(nameOrText(el("a", "#a", { text: "  Lees   MEER ", ax: { name: "" } })), "lees meer");
-  assert.equal(nameOrText(el("a", "#a", { text: "Lees meer", ax: { name: "Lees meer over afval" } })), "lees meer over afval");
-  assert.equal(nameOrText(el("div", "#x")), "");
+test("what an element says comes from the DOM: its text, label or aria-label, normalised", () => {
+  assert.equal(domName(el("a", "#a", { text: "  Lees   MEER " })), "lees meer");
+  assert.equal(domName(el("input", "#i", { labelText: "E-mailadres" })), "e-mailadres");
+  assert.equal(domName(el("button", "#b", { ariaLabel: "Sluiten" })), "sluiten");
+  assert.equal(domName(el("div", "#x")), "");
+});
+
+test("the opening tag loses the ids a framework generates, and keeps the ones a person wrote", () => {
+  assert.equal(openingTagShape('<button id=":r3:" aria-controls="menu-4711" class="knop">'), '<button id="" aria-controls="" class="knop">');
+  assert.equal(openingTagShape('<div id="menu" class="open">'), '<div id="menu" class="open">');
 });
 
 test("the shape of the parent leaves out the sibling counts and the element itself", () => {
@@ -22,6 +28,7 @@ test("the content key of an element does not change when a sibling is added, and
   assert.equal(contentKey(before), contentKey(after));
   assert.notEqual(contentKeyAt(before), contentKeyAt(after), "the path breaks a tie");
   const link = (href: string) => el("a", "#l", { text: "Meer", href });
+  assert.equal(contentKey(el("a", "#l", { text: "Meer", ax: { role: "link", name: "Meer over afval" } })), contentKey(el("a", "#l", { text: "Meer", ax: { role: "none", name: null, ignored: true } })), "the accessibility tree does not count");
   assert.notEqual(contentKey(link("/a")), contentKey(link("/b")), "a link is also its target");
   const cookieCross = el("span", "#cookies > span", { html: '<span class="sluit">' });
   const dialogCross = el("span", "#dialoog > span:nth-of-type(2)", { html: '<span class="sluit">' });
@@ -39,6 +46,24 @@ test("an element of a state is new only when its own page did not have it on loa
   assert.equal(atNewPlace(el("div", "body > div:nth-of-type(1)"), page), false);
   const both = mergeOnLoad([page, indexOnLoad([el("div", "#kaart", { html: '<div class="kaart">', text: "Kaart" })])]);
   assert.equal(isNewInState(el("div", "#kaart", { html: '<div class="kaart">', text: "Kaart" }), both), false);
+});
+
+test("behind a modal dialog, the page's elements are the same though the accessibility tree ignores them", () => {
+  const onPage = [el("a", "body > a:nth-of-type(1)", { text: "Home", href: "/", region: "header", ax: { role: "link", name: "Home", ignored: false } }), el("button", "#zoek", { text: "", ariaLabel: "Zoeken", type: "submit", ax: { role: "button", name: "Zoeken", ignored: false } })];
+  const behindDialog = [el("a", "body > a:nth-of-type(2)", { text: "Home", href: "/", region: "header", ax: { role: "none", name: null, ignored: true } }), el("button", "#zoek", { text: "", ariaLabel: "Zoeken", type: "submit", ax: { role: "none", name: null, ignored: true } }), el("button", "#dialoog > button", { text: "Sluiten", ax: { role: "button", name: "Sluiten", ignored: false } })];
+  assert.deepEqual(newInState(behindDialog, indexOnLoad(onPage)).map((element) => element.text), ["Sluiten"]);
+});
+
+test("identical elements are counted: only what the state has more of than the page is new, and that falls on the new places", () => {
+  const more = (path: string) => el("a", path, { text: "Lees meer", href: "/nieuws", html: '<a class="meer">' });
+  const page = indexOnLoad([more("main > a:nth-of-type(1)"), more("main > a:nth-of-type(2)")]);
+  // The state put a fresh one in front: all paths shifted, and one of the three is at a place the page did not have.
+  const state = [more("main > a:nth-of-type(1)"), more("main > a:nth-of-type(2)"), more("main > a:nth-of-type(3)")];
+  assert.deepEqual(newInState(state, page).map((element) => element.path[0]), ["main > a:nth-of-type(3)"]);
+  assert.deepEqual(newInState(state.slice(0, 2), page), [], "no more than the page had: nothing new");
+  const close = (path: string) => el("button", path, { text: "Sluiten", html: "<button>" });
+  const twoDialogs = indexOnLoad([close("#cookies > button")]);
+  assert.equal(newInState([close("#cookies > button"), close("#chat > button")], twoDialogs).length, 1, "a second Sluiten is new");
 });
 
 test("a Tab walk in a state saw all of it only when it came round, and counts only when the state held around it", () => {

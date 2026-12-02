@@ -4,12 +4,14 @@
  *
  * A path from the in-page library counts siblings (`div:nth-of-type(3)`), so a window that a state
  * adds to the page shifts the paths of everything after it. A path is therefore no identity across
- * loads: what an element is comes from its tag, its name or text, its link target and its opening
- * tag. The path only breaks a tie, and the path of the parent without the sibling counts stands in
- * for the text of an element that has none.
+ * loads. Neither is the accessibility tree: when a modal dialog opens, Chrome marks the rest of the
+ * page as ignored, so the same element of the page then has role "none" and no name. What an
+ * element is comes from the DOM alone: its tag, type, text, label, aria-label, link target, region
+ * and its opening tag without generated ids. The path only breaks a tie, and the path of the parent
+ * without the sibling counts stands in for the text of an element that has none.
  */
 
-/** What the helpers need of an element as the in-page library records it. */
+/** What the helpers need of an element as the in-page library records it. Only DOM properties count. */
 export interface IdentifiableElement {
   tag: string;
   path: string[];
@@ -17,21 +19,33 @@ export interface IdentifiableElement {
   /** The opening tag, for clickables. */
   html?: string;
   href?: string | null;
-  ax?: { name?: string | null } | null;
+  type?: string | null;
+  labelText?: string | null;
+  ariaLabel?: string | null;
+  region?: string | null;
 }
 
 /** Characters of the opening tag that count: enough for the class and the attributes that say what it is. */
 const OPENING_TAG_PREFIX = 120;
-/** Characters of the name or text that count. */
-const NAME_LENGTH = 80;
+/** Characters of a text that count. */
+const TEXT_LENGTH = 80;
 
 export const elementPath = (element: { path: string[] }): string => element.path.join(" >>> ");
 
-const normalised = (text: string | null | undefined): string => (text ?? "").replace(/\s+/g, " ").trim().toLowerCase().slice(0, NAME_LENGTH);
+const normalised = (text: string | null | undefined): string => (text ?? "").replace(/\s+/g, " ").trim().toLowerCase().slice(0, TEXT_LENGTH);
 
-/** The accessible name, or the visible text when the name is empty, normalised. Empty when the element has neither. */
-export function nameOrText(element: IdentifiableElement): string {
-  return normalised(element.ax?.name) || normalised(element.text);
+/** Attributes whose value a framework often generates anew on every load: `:r3:`, `ember412`, `a1b2c3d4`. */
+const ID_ATTRIBUTES = /\b(id|for|aria-controls|aria-labelledby|aria-describedby|aria-owns|aria-activedescendant)="([^"]*)"/g;
+const GENERATED = /\d{2,}|:|[0-9a-f]{6,}/i;
+
+/** The opening tag with generated ids blanked, cut to the part that counts. */
+export function openingTagShape(html: string | null | undefined): string {
+  return (html ?? "").replace(ID_ATTRIBUTES, (whole, name: string, value: string) => (GENERATED.test(value) ? `${name}=""` : whole)).slice(0, OPENING_TAG_PREFIX);
+}
+
+/** What an element says in the DOM: its text, label or aria-label, normalised. Empty when it has none. */
+export function domName(element: IdentifiableElement): string {
+  return normalised(element.text) || normalised(element.labelText) || normalised(element.ariaLabel);
 }
 
 /** The path of the parent without the sibling counts: what stays the same when an element is added beside it. */
@@ -42,62 +56,90 @@ export function parentShape(element: { path: string[] }): string {
 }
 
 /**
- * The key of an element across loads: tag, name or text, link target and the start of the opening
- * tag. An element without name and text (a close button with only a cross) adds the shape of its
- * parent, so the cross of a cookie banner is not taken for the cross of a dialog.
+ * The key of an element across loads, from the DOM only: tag, type, text, label, aria-label, link
+ * target, region and the opening tag without generated ids. An element that says nothing (a close
+ * button with only a cross) adds the shape of its parent, so the cross of a cookie banner is not
+ * taken for the cross of a dialog. Identical elements share the key: count them (`newInState`).
  */
 export function contentKey(element: IdentifiableElement): string {
-  const name = nameOrText(element);
-  const parts = [element.tag, name, element.href ?? "", (element.html ?? "").slice(0, OPENING_TAG_PREFIX)];
-  return (name ? parts : [...parts, parentShape(element)]).join("|");
+  const parts = [element.tag, element.type ?? "", normalised(element.text), normalised(element.labelText), normalised(element.ariaLabel), element.href ?? "", element.region ?? "", openingTagShape(element.html)];
+  return (domName(element) ? parts : [...parts, parentShape(element)]).join("|");
 }
 
 /** The key with the path as tie-breaker, for elements that share a content key on one load. */
 export const contentKeyAt = (element: IdentifiableElement): string => `${contentKey(element)}|${elementPath(element)}`;
 
 /**
- * The keys under which an element counts as one that was there already: its content key, and for
- * an element with a name or text also its place with that name (a class or attribute can change
- * when a state opens). An element without name or text has no place key: at a shifted path, an
- * empty element would match another empty one.
+ * The key of an element at its place with what it says: the same element when its class or another
+ * attribute changed as the state opened. Null for an element that says nothing, since at a shifted
+ * path an empty element would match another empty one.
  */
-export function identityKeys(element: IdentifiableElement): string[] {
-  const name = nameOrText(element);
-  return name ? [`content:${contentKey(element)}`, `place:${elementPath(element)}|${element.tag}|${name}`] : [`content:${contentKey(element)}`];
+export function placeKey(element: IdentifiableElement): string | null {
+  const name = domName(element);
+  return name ? `${elementPath(element)}|${element.tag}|${name}` : null;
 }
 
-/** What a page had when it loaded, for comparing the elements of a state opened on it. */
+/** What a page had when it loaded, counted per key, for comparing the elements of a state opened on it. */
 export interface OnLoadIndex {
-  keys: Set<string>;
+  content: Map<string, number>;
+  place: Map<string, number>;
   paths: Set<string>;
 }
 
+const count = (map: Map<string, number>, key: string | null): void => {
+  if (key !== null) map.set(key, (map.get(key) ?? 0) + 1);
+};
+
 export function indexOnLoad(elements: Iterable<IdentifiableElement>): OnLoadIndex {
-  const index: OnLoadIndex = { keys: new Set(), paths: new Set() };
+  const index: OnLoadIndex = { content: new Map(), place: new Map(), paths: new Set() };
   for (const element of elements) {
-    for (const key of identityKeys(element)) index.keys.add(key);
+    count(index.content, contentKey(element));
+    count(index.place, placeKey(element));
     index.paths.add(elementPath(element));
   }
   return index;
 }
 
-/** Several pages as one: for a state opened on a page outside the sample. */
+/** Several pages as one, for a state opened on a page outside the sample: per key the most any of them had. */
 export function mergeOnLoad(indexes: Iterable<OnLoadIndex>): OnLoadIndex {
-  const merged: OnLoadIndex = { keys: new Set(), paths: new Set() };
+  const merged: OnLoadIndex = { content: new Map(), place: new Map(), paths: new Set() };
   for (const index of indexes) {
-    for (const key of index.keys) merged.keys.add(key);
+    for (const [key, n] of index.content) merged.content.set(key, Math.max(merged.content.get(key) ?? 0, n));
+    for (const [key, n] of index.place) merged.place.set(key, Math.max(merged.place.get(key) ?? 0, n));
     for (const path of index.paths) merged.paths.add(path);
   }
   return merged;
 }
 
-/** Whether an element of a state was not on its own page when that page loaded. */
-export function isNewInState(element: IdentifiableElement, page: OnLoadIndex): boolean {
-  return !identityKeys(element).some((key) => page.keys.has(key));
+/** Whether an element stands at a path the page did not have: a window added to the page, not a sibling that shifted. */
+export const atNewPlace = (element: { path: string[] }, page: OnLoadIndex): boolean => !page.paths.has(elementPath(element));
+
+/**
+ * The elements of a state that its own page did not have when it loaded. Identical elements are
+ * counted: of five "Lees meer" links in a state where the page had four, one is new, and which one
+ * does not depend on paths that shifted. Among identical ones, those at a place the page did not
+ * have count as the new ones first. What is left is matched by place and text, for an element whose
+ * class changed as the state opened. The order of the state is kept.
+ */
+export function newInState<T extends IdentifiableElement>(elements: T[], page: OnLoadIndex): T[] {
+  const content = new Map(page.content);
+  const place = new Map(page.place);
+  const take = (map: Map<string, number>, key: string | null): boolean => {
+    const left = key === null ? 0 : (map.get(key) ?? 0);
+    if (left <= 0) return false;
+    map.set(key!, left - 1);
+    return true;
+  };
+  // Elements at a known place claim the page's copies first, so the surplus falls on the new places.
+  const order = [...elements.keys()].sort((a, b) => Number(atNewPlace(elements[a]!, page)) - Number(atNewPlace(elements[b]!, page)) || a - b);
+  const known = new Set<number>();
+  for (const i of order) if (take(content, contentKey(elements[i]!))) known.add(i);
+  for (const i of order) if (!known.has(i) && take(place, placeKey(elements[i]!))) known.add(i);
+  return elements.filter((_, i) => !known.has(i));
 }
 
-/** Whether a new element stands at a path the page did not have: a window added to the page, not a sibling that shifted. */
-export const atNewPlace = (element: { path: string[] }, page: OnLoadIndex): boolean => !page.paths.has(elementPath(element));
+/** Whether one element of a state was not on its own page when that page loaded. */
+export const isNewInState = (element: IdentifiableElement, page: OnLoadIndex): boolean => newInState([element], page).length === 1;
 
 /** The Tab walk forward in a state, as `tabwalk.json` of the state records it. */
 export interface StateTabWalk {
