@@ -7,7 +7,7 @@ import { PNG } from "pngjs";
 import type { Browser, Page } from "playwright";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { INPAGE_PATH, launchBrowser } from "../src/browser/session.ts";
-import { alternates, colourOnly, colourPair, sameSilhouette, silhouetteOf, type ColourOnlyReport } from "../src/instruments/colouronly.ts";
+import { alternates, colourOnly, colourPair, fillsBox, sameSilhouette, silhouetteOf, type ColourOnlyReport } from "../src/instruments/colouronly.ts";
 import { ratiosOf, VISIONS } from "../src/instruments/distinct.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "loep-colouronly-"));
@@ -43,7 +43,8 @@ async function ownPage(html: string, files: Record<string, { type: string; body:
   const context = await browser.newContext({ viewport: size });
   await context.addInitScript({ path: INPAGE_PATH });
   const page = await context.newPage();
-  await page.route("http://loep.test/**", (route) => {
+  // A second origin, andere.test, serves pictures without CORS: the page cannot read them, as with an SVG from a CDN.
+  await page.route(/^http:\/\/(loep|andere)\.test\//, (route) => {
     const path = new URL(route.request().url()).pathname;
     const file = files[path];
     return route.fulfill(file ? { contentType: file.type, body: file.body } : { contentType: "text/html", body: html });
@@ -97,7 +98,7 @@ test("a pair is a row whenever the colours differ, and says whether it is under 
   assert.equal(simulated?.below, true);
 });
 
-test("a silhouette is the same shape when it overlaps for most of what either draws", () => {
+test("a silhouette is the same shape when few pixels are drawn by only one of the two", () => {
   const picture = (draw: (x: number, y: number) => boolean, colour: [number, number, number]): PNG => {
     const png = new PNG({ width: 20, height: 20 });
     for (let y = 0; y < 20; y++) for (let x = 0; x < 20; x++) png.data.set([...(draw(x, y) ? colour : [255, 255, 255]), 255], (y * 20 + x) * 4);
@@ -106,30 +107,42 @@ test("a silhouette is the same shape when it overlaps for most of what either dr
   const box = { x: 0, y: 0, width: 20, height: 20 };
   const square = (x: number, y: number): boolean => x >= 4 && x < 16 && y >= 4 && y < 16;
   const circle = (x: number, y: number): boolean => (x - 10) ** 2 + (y - 10) ** 2 < 36;
-  const red = silhouetteOf(picture(square, [200, 0, 0]), box, "#ffffff");
-  const green = silhouetteOf(picture(square, [0, 150, 0]), box, "#ffffff");
-  const round = silhouetteOf(picture(circle, [0, 150, 0]), box, "#ffffff");
+  const red = silhouetteOf(picture(square, [200, 0, 0]), box, { ink: "#c80000", background: "#ffffff" });
+  const green = silhouetteOf(picture(square, [0, 150, 0]), box, { ink: "#009600", background: "#ffffff" });
+  const round = silhouetteOf(picture(circle, [0, 150, 0]), box, { ink: "#009600", background: "#ffffff" });
   assert.equal(sameSilhouette(red, green), true);
   assert.equal(sameSilhouette(red, round), false);
+  // A filled circle with an "i" cut out against one with a "!": nearly the same pixels, another sign.
+  const disc = (x: number, y: number): boolean => (x - 10) ** 2 + (y - 10) ** 2 < 64;
+  const info = (x: number, y: number): boolean => disc(x, y) && !(x >= 9 && x < 11 && ((y >= 4 && y < 6) || (y >= 8 && y < 16)));
+  const warning = (x: number, y: number): boolean => disc(x, y) && !(x >= 9 && x < 11 && ((y >= 4 && y < 12) || (y >= 13 && y < 15)));
+  const blue = { ink: "#1565c0", background: "#ffffff" };
+  assert.equal(sameSilhouette(silhouetteOf(picture(info, [21, 101, 192]), box, blue), silhouetteOf(picture(warning, [21, 101, 192]), box, blue)), false);
+  // A photo fills its box: two photos are two pictures, not one drawing in two colours.
+  assert.equal(fillsBox(silhouetteOf(picture(() => true, [90, 120, 60]), box, { ink: "#5a783c", background: "#ffffff" })), true);
+  assert.equal(fillsBox(red), false);
 });
 
 test("Lindewaard: after typing in the waste guide the bins differ only in colour, glass and garden waste about 1.2 to 1", async () => {
   const { report, close } = await opened(fixture.origins.defect, "/afval.html", typeInGuide);
   await close();
-  const bins = report.pairs.filter((pair) => pair.selector.includes("img.afval-bak"));
-  assert.ok(bins.length > 0, JSON.stringify(report, null, 1));
-  assert.ok(bins.every((pair) => pair.selector === "ul.afvalwijzer-resultaten > li > img.afval-bak" && pair.kind === "part"));
-  const greens = report.pairs.find((pair) => [pair.first.text, pair.second.text].sort().join("|") === "Glazen potten|Snoeiafval");
-  assert.ok(greens, `glass against garden waste: ${JSON.stringify(bins)}`);
-  assert.ok(greens.ratio < 1.5, `ratio ${greens.ratio}`);
-  assert.deepEqual([greens.first.colour, greens.second.colour].sort(), ["#2e7d32", "#3c8a2e"]);
-  assert.equal(bins[0]!.coloursInGroup, 5, "five bins, the two kinds of chemical waste share one");
+  const bins = report.groups.filter((group) => group.selector.includes("img.afval-bak"));
+  assert.equal(bins.length, 1, JSON.stringify(report, null, 1));
+  const [group] = bins;
+  assert.equal(group!.selector, "ul.afvalwijzer-resultaten > li > img.afval-bak");
+  assert.equal(group!.kind, "part");
+  assert.equal(group!.coloursInGroup, 5, "five bins, the two kinds of chemical waste share one");
+  assert.equal(group!.members.length, 5);
+  const colourOf = (text: string): string | undefined => group!.members.find((member) => member.text === text)?.colour;
+  assert.deepEqual([colourOf("Glazen potten"), colourOf("Snoeiafval")], ["#2e7d32", "#3c8a2e"], "glass and garden waste are both green");
+  assert.ok(group!.ratio < 1.5, `ratio ${group!.ratio}`);
+  assert.equal(group!.below, true);
 });
 
 test("Berkenveen: the same results name the bin in text, and nothing differs only in colour on that page", async () => {
   const { report, close } = await opened(fixture.origins.clean, "/afval.html", typeInGuide);
   await close();
-  assert.deepEqual(report.pairs, []);
+  assert.deepEqual(report.groups, []);
   assert.ok(report.skipped.decorative >= 1, "the bins are marked decorative next to their name in text");
   assert.ok(report.groupsCompared > 5);
 });
@@ -137,7 +150,7 @@ test("Berkenveen: the same results name the bin in text, and nothing differs onl
 test("Lindewaard: before typing there are no results to compare on the waste page", async () => {
   const { report, close } = await opened(fixture.origins.defect, "/afval.html");
   await close();
-  assert.equal(report.pairs.filter((pair) => pair.selector.includes("afval-bak")).length, 0);
+  assert.equal(report.groups.filter((group) => group.selector.includes("afval-bak")).length, 0);
 });
 
 test("no page of either test site has repeated items that differ only in colour on load", async () => {
@@ -146,7 +159,7 @@ test("no page of either test site has repeated items that differ only in colour 
     for (const name of pages) {
       const { report, close } = await opened(origin, `/${name}`);
       await close();
-      assert.deepEqual(report.pairs, [], `${site}/${name}: ${JSON.stringify(report.pairs, null, 1)}`);
+      assert.deepEqual(report.groups, [], `${site}/${name}: ${JSON.stringify(report.groups, null, 1)}`);
     }
   }
 });
@@ -162,9 +175,9 @@ test("status dots without text are found; zebra rows, named icons and a current 
     <nav><a class="item" href="#a" aria-current="page" style="color:#1565c0">Menu</a> <a class="item" href="#b" style="color:#333333">Menu</a></nav>
   </body></html>`;
   const report = await ownPage(html);
-  assert.deepEqual([...new Set(report.pairs.map((pair) => pair.selector))], ["ul.status > li > span.dot"], JSON.stringify(report, null, 1));
-  assert.deepEqual([report.pairs[0]!.first.text, report.pairs[0]!.second.text], ["Server A", "Server B"]);
-  assert.equal(report.pairs[0]!.by, "background");
+  assert.deepEqual(report.groups.map((group) => group.selector), ["ul.status > li > span.dot"], JSON.stringify(report, null, 1));
+  assert.deepEqual(report.groups[0]!.closest, ["Server A", "Server B"]);
+  assert.equal(report.groups[0]!.by, "background");
   assert.equal(report.skipped.alternating, 1, "the rows of the table are striped");
 });
 
@@ -179,7 +192,7 @@ test("an icon that takes its colour from the state of its item is not a differen
     <ul class="tabs"><li class="tab tab--active" style="color:#c62828">Rest ${chevron}</li><li class="tab" style="color:#333333">Papier ${chevron}</li></ul>
   </main></body></html>`;
   const report = await ownPage(html);
-  assert.deepEqual(report.pairs, [], JSON.stringify(report.pairs, null, 1));
+  assert.deepEqual(report.groups, [], JSON.stringify(report.groups, null, 1));
 });
 
 test("icons drawn with a mask or a background on ::before are compared by the shape of their picture", async () => {
@@ -193,9 +206,9 @@ test("icons drawn with a mask or a background on ::before are compared by the sh
     <ul class="pseudo"><li><span class="voor"></span> Een</li><li><span class="voor groen"></span> Twee</li><li><span class="voor rond"></span> Drie</li></ul>
   </main></body></html>`;
   const report = await ownPage(html, { "/vierkant.svg": svgFile(SQUARE.replace("/>", ' fill="#c62828"/>')), "/vierkant-groen.svg": svgFile(SQUARE.replace("/>", ' fill="#2e7d32"/>')), "/rond.svg": svgFile(ROUND) });
-  const selectors = [...new Set(report.pairs.map((pair) => pair.selector))].sort();
+  const selectors = report.groups.map((group) => group.selector).sort();
   assert.deepEqual(selectors, ["ul.pseudo > li > span.voor", "ul.zelfde > li > span.ico"], JSON.stringify(report, null, 1));
-  assert.deepEqual(report.pairs.filter((pair) => pair.selector.startsWith("ul.pseudo")).map((pair) => [pair.first.text, pair.second.text]), [["Een", "Twee"]], "the round one is another shape");
+  assert.deepEqual(report.groups.find((group) => group.selector.startsWith("ul.pseudo"))!.members.map((member) => member.text), ["Een", "Twee"], "the round one is another shape");
 });
 
 test("raster icons of the same size are compared by their silhouette", async () => {
@@ -212,7 +225,7 @@ test("raster icons of the same size are compared by their silhouette", async () 
     <ul class="anders"><li>${image("/rood.png")} Een</li><li>${image("/rond.png")} Twee</li></ul>
   </main></body></html>`;
   const report = await ownPage(html, { "/rood.png": { type: "image/png", body: png(square, [198, 40, 40]) }, "/groen.png": { type: "image/png", body: png(square, [46, 125, 50]) }, "/rond.png": { type: "image/png", body: png(round, [46, 125, 50]) } });
-  assert.deepEqual([...new Set(report.pairs.map((pair) => pair.selector))], ["ul.zelfde > li > img.bak"], JSON.stringify(report, null, 1));
+  assert.deepEqual(report.groups.map((group) => group.selector), ["ul.zelfde > li > img.bak"], JSON.stringify(report, null, 1));
 });
 
 test("a group under something fixed is a gap in the measurement, not a pass", async () => {
@@ -222,7 +235,7 @@ test("a group under something fixed is a gap in the measurement, not a pass", as
     <main><ul class="status"><li>${dot("#d32f2f")} A</li><li>${dot("#388e3c")} B</li></ul></main>
   </body></html>`;
   const report = await ownPage(html);
-  assert.deepEqual(report.pairs, []);
+  assert.deepEqual(report.groups, []);
   assert.equal(report.skipped.notInView, 1);
 });
 
@@ -233,8 +246,68 @@ test("groups in the main content go first, and a group further out does not meas
   const html = `<!doctype html><html lang="nl"><body style="font: 16px sans-serif"><header>${header}</header>
     <main><div class="kaarten">${card}${card}</div></main></body></html>`;
   const report = await ownPage(html, {}, { width: 1280, height: 1200 });
-  const selectors = report.pairs.map((pair) => pair.selector);
+  const selectors = report.groups.map((group) => group.selector);
   assert.equal(selectors.filter((selector) => selector === "ul.regels > li > span.dot").length, 2, JSON.stringify(selectors));
   assert.ok(!selectors.some((selector) => selector.startsWith("div.kaarten")), "the dots of the cards are measured in their own lists");
   assert.equal(report.skipped.overLimit, 3, "two lists in main and six of the nine in the header make eight");
+});
+
+test("a thin line icon in black and one in yellow, drawn in an SVG of another origin, are the same shape", async () => {
+  const ring = (colour: string): string => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="${colour}" stroke-width="1.5"/></svg>`;
+  const cross = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 3l10 10M13 3L3 13" stroke="#000000" stroke-width="1.5"/></svg>';
+  const image = (file: string): string => `<img class="ico" src="http://andere.test${file}" width="16" height="16">`;
+  const html = `<!doctype html><html lang="nl"><body style="font: 16px sans-serif"><main>
+    <ul class="zelfde"><li>${image("/zwart.svg")} Een</li><li>${image("/geel.svg")} Twee</li></ul>
+    <ul class="anders"><li>${image("/zwart.svg")} Een</li><li>${image("/kruis.svg")} Twee</li></ul>
+  </main></body></html>`;
+  const report = await ownPage(html, { "/zwart.svg": { type: "image/svg+xml", body: ring("#000000") }, "/geel.svg": { type: "image/svg+xml", body: ring("#ffd600") }, "/kruis.svg": { type: "image/svg+xml", body: cross } });
+  assert.deepEqual(report.groups.map((group) => group.selector), ["ul.zelfde > li > img.ico"], JSON.stringify(report, null, 1));
+  assert.equal(report.groups[0]!.below, false, "black against yellow is far apart in lightness, and still colour only");
+});
+
+test("photos of the same size are two pictures, not one drawing in two colours", async () => {
+  const photo = (colour: [number, number, number]): Buffer => {
+    const image = new PNG({ width: 120, height: 80 });
+    for (let y = 0; y < 80; y++) for (let x = 0; x < 120; x++) image.data.set([colour[0] + (x % 7), colour[1] + (y % 5), colour[2], 255], (y * 120 + x) * 4);
+    return PNG.sync.write(image);
+  };
+  const small = (colour: [number, number, number]): Buffer => {
+    const image = new PNG({ width: 20, height: 20 });
+    for (let y = 0; y < 20; y++) for (let x = 0; x < 20; x++) image.data.set([...colour, 255], (y * 20 + x) * 4);
+    return PNG.sync.write(image);
+  };
+  const html = `<!doctype html><html lang="nl"><body style="font: 16px sans-serif"><main>
+    <ul class="nieuws"><li><img class="foto" src="/a.png" width="120" height="80"> Een</li><li><img class="foto" src="/b.png" width="120" height="80"> Twee</li></ul>
+    <ul class="duim"><li><img class="foto" src="/c.png" width="20" height="20"> Een</li><li><img class="foto" src="/d.png" width="20" height="20"> Twee</li></ul>
+  </main></body></html>`;
+  const report = await ownPage(html, { "/a.png": { type: "image/png", body: photo([120, 90, 40]) }, "/b.png": { type: "image/png", body: photo([40, 90, 120]) }, "/c.png": { type: "image/png", body: small([120, 90, 40]) }, "/d.png": { type: "image/png", body: small([40, 90, 120]) } });
+  assert.deepEqual(report.groups, [], JSON.stringify(report.groups, null, 1));
+});
+
+test("an icon under a link stretched over its own card is in view", async () => {
+  const card = (colour: string, text: string): string => `<li class="kaart" style="position:relative;padding:8px"><span class="dot" style="display:inline-block;width:12px;height:12px;background:${colour}"></span> <a href="#${text}" style="position:static">${text}</a></li>`;
+  const html = `<!doctype html><html lang="nl"><head><style>.kaart a::after { content: ""; position: absolute; inset: 0 }</style></head><body style="font: 16px sans-serif"><main>
+    <ul class="kaarten">${card("#d32f2f", "Een")}${card("#388e3c", "Twee")}</ul>
+  </main></body></html>`;
+  const report = await ownPage(html);
+  assert.deepEqual(report.groups.map((group) => group.selector), ["ul.kaarten > li.kaart > span.dot"], JSON.stringify(report, null, 1));
+  assert.equal(report.skipped.notInView, 0);
+});
+
+test("an SVG that does not answer stops being waited for after three seconds", async () => {
+  const html = `<!doctype html><html lang="nl"><body style="font: 16px sans-serif"><main>
+    <ul class="lijst"><li><span class="ico" style="display:inline-block;width:16px;height:16px;background:url(/hangt.svg) #c62828"></span> Een</li><li><span class="ico" style="display:inline-block;width:16px;height:16px;background:url(/hangt.svg) #2e7d32"></span> Twee</li></ul>
+  </main></body></html>`;
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await context.addInitScript({ path: INPAGE_PATH });
+  const page = await context.newPage();
+  // The picture never answers; the page itself does.
+  await page.route("http://loep.test/hangt.svg", () => undefined);
+  await page.route("http://loep.test/", (route) => route.fulfill({ contentType: "text/html", body: html }));
+  await page.goto("http://loep.test/", { waitUntil: "domcontentloaded" });
+  const started = Date.now();
+  const report = await colourOnly(page);
+  await context.close();
+  assert.ok(Date.now() - started < 15_000, `took ${Date.now() - started} ms`);
+  assert.ok(report.groupsCompared >= 1);
 });

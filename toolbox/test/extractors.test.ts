@@ -198,28 +198,31 @@ test("the dossier says what the press probe and the key probe examined and what 
   assert.equal((singleKeys({ ...run, states: { ...states, singleKeys: { ...states.singleKeys, states: undefined } } } as unknown as RunData, "2.1.4") as { states: { examined: boolean } }).states.examined, false);
 });
 
-test("pairs that differ only in colour come from the pages and the reached states, one row per pair with where it was seen", () => {
-  const pair = (first: string, second: string, ratio: number, below = true) => ({ selector: "ul.afvalwijzer-resultaten > li > img.afval-bak", kind: "part", first: { where: "#a", text: "Glazen potten", colour: first }, second: { where: "#b", text: "Snoeiafval", colour: second }, by: "ink", ratio, lowest: { vision: "deuteranopia", ratio: below ? 1 : ratio }, below, inGroup: 6, coloursInGroup: 5, pairsInGroup: 10 });
-  const report = (pairs: unknown[]) => ({ groupsCompared: 4, groupsMeasured: pairs.length > 0 ? 1 : 0, pairs, skipped: { decorative: 1, alternating: 0, notInView: 0, overLimit: 0 } });
-  const first = page("P1", "https://site.nl/", {}, { colourOnly: report([pair("#000000", "#ffd600", 12, false)]) });
+test("groups that differ only in colour come from the pages and the reached states, one row per group with its colours and where it was seen", () => {
+  const member = (text: string, colour: string) => ({ where: `#${text}`, text, colour });
+  const group = (members: ReturnType<typeof member>[], ratio: number, below = true, selector = "ul.afvalwijzer-resultaten > li > img.afval-bak") => ({ selector, kind: "part", by: "ink", members, closest: [members[0]!.text, members[1]!.text], ratio, lowest: below ? { vision: "deuteranopia", ratio: 1 } : { vision: "normal", ratio }, below, pairs: 1, inGroup: members.length, coloursInGroup: members.length });
+  const report = (groups: unknown[]) => ({ groupsCompared: 4, groupsMeasured: groups.length, groups, skipped: { decorative: 1, alternating: 0, notInView: 0, overLimit: 0 } });
+  const yellow = group([member("Papier", "#000000"), member("Plastic", "#ffd600")], 12, false, "ul.bakken > li > img.bak");
+  const first = page("P1", "https://site.nl/", {}, { colourOnly: report([yellow]) });
   const ids = ["component-afvalwijzer", "component-zoek", "s3", "s4", "s5", "s6", "s7"];
-  // The same pair everywhere, its colours a little off on one state as the edge of a drawing can be.
-  const run = withStates(runOf(first), ids.map((id) => capturedState(id, { files: { screenshotFullPage: `site-states/${id}/screenshot-full.png` } })), Object.fromEntries(ids.map((id, index) => [id, { colourOnly: report([index === 1 ? pair("#3c8a2f", "#2e7d32", 1.1) : pair("#2e7d32", "#3c8a2e", 1.1)]) }])));
-  const found = colourOnly(run, "1.4.1") as { examined: boolean; pagesMeasured: number; statesMeasured: number; groupsCompared: number; skipped: { decorative: number }; pairsBelow: number; pairs: { colours: string[]; ratio: number; below: boolean; seenIn: string[]; seenInMore?: number; by: string; lowest: unknown; screenshot: string; pairsInGroup?: number }[] };
+  // The same group everywhere; on one state another result adds a colour, and the green is a little off, as the edge of a drawing can be.
+  const states = Object.fromEntries(ids.map((id, index) => [id, { colourOnly: report([index === 1 ? group([member("Snoeiafval", "#3c8a2f"), member("Glazen potten", "#2e7d32"), member("Kleding", "#6a1b9a")], 1.1) : group([member("Glazen potten", "#2e7d32"), member("Snoeiafval", "#3c8a2e")], 1.2)]) }]));
+  const run = withStates(runOf(first), ids.map((id) => capturedState(id, { files: { screenshotFullPage: `site-states/${id}/screenshot-full.png` } })), states);
+  const found = colourOnly(run, "1.4.1") as { examined: boolean; pagesMeasured: number; statesMeasured: number; groupsCompared: number; skipped: { decorative: number }; groupsBelow: number; groups: { selector: string; members: { colour: string; text: string }[]; ratio: number; closest: string[]; below: boolean; seenIn: string[]; seenInMore?: number; lowest: unknown; screenshot: string }[] };
   assert.equal(found.examined, true);
   assert.deepEqual([found.pagesMeasured, found.statesMeasured, found.groupsCompared, found.skipped.decorative], [1, 7, 32, 8]);
-  assert.equal(found.pairs.length, 2, "the same pair in seven states is one row; a pair at 12 to 1 is a row too");
-  assert.equal(found.pairsBelow, 1);
-  const [close, far] = found.pairs;
-  assert.deepEqual(close!.seenIn, ids.slice(0, 5), "at most five places by name");
-  assert.equal(close!.seenInMore, 2);
-  assert.equal(close!.screenshot, "site-states/component-afvalwijzer/screenshot-full.png");
-  assert.deepEqual(close!.colours, ["#2e7d32", "#3c8a2e"]);
-  assert.equal(close!.by, "tekst of tekening");
-  assert.deepEqual(close!.lowest, { vision: "deuteranopia", ratio: 1 });
-  assert.equal(close!.pairsInGroup, undefined, "all pairs of the group are listed");
-  assert.equal(far!.below, false, "black against yellow is colour only too, at any ratio");
-  assert.equal(far!.screenshot, "pages/P1/screenshot-light.png");
+  assert.equal(found.groups.length, 2, "one row per group; a group at 12 to 1 is a row too");
+  assert.equal(found.groupsBelow, 1);
+  const [bins, black] = found.groups;
+  assert.deepEqual(bins!.members.map((entry) => entry.colour), ["#2e7d32", "#3c8a2e", "#6a1b9a"], "every colour once");
+  assert.deepEqual([bins!.ratio, bins!.closest], [1.1, ["Snoeiafval", "Glazen potten"]], "the closest pair of any place");
+  assert.deepEqual(bins!.seenIn, ids.slice(0, 5), "at most five places by name");
+  assert.equal(bins!.seenInMore, 2);
+  assert.equal(bins!.screenshot, "site-states/component-afvalwijzer/screenshot-full.png");
+  assert.deepEqual(bins!.lowest, { vision: "deuteranopia", ratio: 1 });
+  assert.equal(black!.below, false, "black against yellow is colour only too, at any ratio");
+  assert.equal(black!.lowest, null);
+  assert.equal(black!.screenshot, "pages/P1/screenshot-light.png");
   const old = colourOnly(runOf(page("P1", "https://site.nl/", {})), "1.4.1") as { examined: boolean };
   assert.equal(old.examined, false);
 });

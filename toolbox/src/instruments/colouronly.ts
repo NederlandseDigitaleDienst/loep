@@ -35,20 +35,56 @@ import { DISTINCT_RATIO, ratiosOf, sideColours, VISIONS, type SideColours, type 
 /** At most this many groups of a page or state are pictured (those in the main content first), and this many colours of one group compared. */
 export const MAX_GROUPS = 8;
 export const MAX_COLOURS = 8;
-/** Pairs reported per group: the closest in colour as everybody sees them. */
-export const MAX_PAIRS_PER_GROUP = 10;
 /** Two painted colours closer than this (sum of the channel differences) are the same colour. */
 const SAME_COLOUR = 12;
-/** A pixel this far from the background (sum of the channel differences) belongs to the drawing. */
-const DRAWN = 60;
-/** Two silhouettes that overlap at least this share of their union have the same shape. */
-const SAME_SHAPE = 0.9;
+/** A pixel more than this share of the way from the background to the ink of its own icon belongs to the drawing. */
+const DRAWN = 0.5;
+/**
+ * Two silhouettes are the same shape when the pixels only one of them draws are under this share of the smaller one. Measured
+ * relative to its own ink, the same drawing gives the same pixels in any colour, also along the soft edge of a thin line;
+ * widening by a pixel would hide the difference between an "i" and a "!" in a 16 pixel icon.
+ */
+const SAME_SHAPE = 0.02;
+/** Only an icon is compared by its silhouette: a larger picture, such as a photo, is a picture of its own. */
+const SILHOUETTE_MAX = 64;
+/** A silhouette that fills more than this share of its box is a full picture, not a drawing on a background: two of them are two pictures. */
+const FULL_PICTURE = 0.8;
 
 export interface ColourOnlyUnit {
   /** Selector chain of the element, as `loep` refers to elements. */
   where: string;
   /** The text of the item it stands in, to find it back. */
   text: string;
+}
+
+/** One member of a group as it is painted: the colour that sets it apart from the others. */
+export interface ColourOnlyMember extends ColourOnlyUnit {
+  colour: string;
+}
+
+/**
+ * A group of repeated parts that differ only in colour: every colour measured, and the closest pair.
+ * The ratio is information: a meaning carried by colour alone fails 1.4.1 at any ratio.
+ */
+export interface ColourOnlyGroup {
+  selector: string;
+  kind: "item" | "part";
+  /** Which colour differs most in the closest pair: the ink (letters or drawing), the background, or the edge. */
+  by: "ink" | "background" | "edge";
+  /** Each colour of the group once, with a member that has it. */
+  members: ColourOnlyMember[];
+  /** The texts of the two members closest in colour as everybody sees them, and their ratio, rounded down. */
+  closest: [string, string];
+  ratio: number;
+  /** The lowest ratio of any pair in any kind of vision. */
+  lowest: { vision: Vision; ratio: number };
+  /** Whether a pair is under 3 to 1 in some kind of vision. */
+  below: boolean;
+  /** How many pairs of the measured members differ only in colour. */
+  pairs: number;
+  /** How many parts of the group look the same except for colour, and how many colours they have; more than MAX_COLOURS are not all measured. */
+  inGroup: number;
+  coloursInGroup: number;
 }
 
 export interface ColourOnlyPair {
@@ -69,8 +105,6 @@ export interface ColourOnlyPair {
   /** How many parts of the group look the same except for colour, and how many colours they have. */
   inGroup: number;
   coloursInGroup: number;
-  /** How many pairs of the group differ only in colour; at most MAX_PAIRS_PER_GROUP of them are listed. */
-  pairsInGroup?: number;
 }
 
 export interface ColourOnlyReport {
@@ -78,7 +112,7 @@ export interface ColourOnlyReport {
   groupsCompared: number;
   /** Groups whose members were the same besides colour and whose colours were measured. */
   groupsMeasured: number;
-  pairs: ColourOnlyPair[];
+  groups: ColourOnlyGroup[];
   /**
    * Groups left out. On purpose: decorative icons next to differing text, strictly alternating colours. Gaps in the
    * measurement: members not in view together or covered by something fixed or sticky (`notInView`), over the limit of groups (`overLimit`).
@@ -93,7 +127,7 @@ export async function colourOnlyOrReason(page: Page): Promise<ColourOnlyReport> 
   try {
     return await colourOnly(page);
   } catch (error) {
-    return { groupsCompared: 0, groupsMeasured: 0, pairs: [], skipped: { decorative: 0, alternating: 0, notInView: 0, overLimit: 0 }, failedNl: (error as Error).message.split("\n")[0]! };
+    return { groupsCompared: 0, groupsMeasured: 0, groups: [], skipped: { decorative: 0, alternating: 0, notInView: 0, overLimit: 0 }, failedNl: (error as Error).message.split("\n")[0]! };
   }
 }
 
@@ -102,8 +136,8 @@ interface Candidate {
   kind: "item" | "part";
   inGroup: number;
   coloursInGroup: number;
-  /** One unit per colour key, in the order of the page. `silhouette`: its picture is compared by the shape it paints. */
-  units: (ColourOnlyUnit & { path: string[]; silhouette: boolean })[];
+  /** One unit per colour key, in the order of the page, with the item it stands in. `silhouette`: its picture is compared by the shape it paints. */
+  units: (ColourOnlyUnit & { path: string[]; itemPath: string[]; silhouette: boolean })[];
 }
 
 interface Found {
@@ -125,36 +159,41 @@ const apart = (first: string | null, second: string | null): number => {
   return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
 };
 
-/** Which pixels of a box are drawn: those far enough from the background colour of the box. */
-export function silhouetteOf(image: PNG, box: Region, background: string | null): { width: number; height: number; drawn: Uint8Array } {
-  const [r, g, b] = background ? hexToRgb(background) : [255, 255, 255];
+/** Which pixels of a box are drawn: those more than half the way from the background to the ink of this icon. */
+export function silhouetteOf(image: PNG, box: Region, colours: Pick<SideColours, "ink" | "background">): { width: number; height: number; drawn: Uint8Array } {
+  const [r, g, b] = colours.background ? hexToRgb(colours.background) : [255, 255, 255];
+  const reach = colours.ink && colours.background ? apart(colours.ink, colours.background) : 0;
   const width = Math.max(0, Math.min(box.width, image.width - box.x));
   const height = Math.max(0, Math.min(box.height, image.height - box.y));
   const drawn = new Uint8Array(width * height);
+  if (reach === 0) return { width, height, drawn };
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const at = ((box.y + y) * image.width + box.x + x) * 4;
-      drawn[y * width + x] = Math.abs(image.data[at]! - r) + Math.abs(image.data[at + 1]! - g) + Math.abs(image.data[at + 2]! - b) > DRAWN ? 1 : 0;
+      drawn[y * width + x] = Math.abs(image.data[at]! - r) + Math.abs(image.data[at + 1]! - g) + Math.abs(image.data[at + 2]! - b) > DRAWN * reach ? 1 : 0;
     }
   }
   return { width, height, drawn };
 }
 
-/** Whether two silhouettes have the same shape: they overlap for most of what either draws. */
-export function sameSilhouette(first: ReturnType<typeof silhouetteOf>, second: ReturnType<typeof silhouetteOf>): boolean {
+type Silhouette = ReturnType<typeof silhouetteOf>;
+const drawnCount = (shape: Silhouette): number => shape.drawn.reduce((sum, value) => sum + value, 0);
+/** Whether a silhouette fills its box: a photo or a full picture, not an icon on a background. */
+export function fillsBox(shape: Silhouette): boolean {
+  return shape.width * shape.height > 0 && drawnCount(shape) / (shape.width * shape.height) > FULL_PICTURE;
+}
+
+/**
+ * Whether two silhouettes have the same shape: the pixels only one of them draws are a small share of the smaller of
+ * the two. A picture that draws nothing against its own background (one flat colour) has no shape to compare.
+ */
+export function sameSilhouette(first: Silhouette, second: Silhouette): boolean {
   const width = Math.min(first.width, second.width);
   const height = Math.min(first.height, second.height);
-  let both = 0;
   let either = 0;
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const a = first.drawn[y * first.width + x]!;
-      const b = second.drawn[y * second.width + x]!;
-      both += a & b;
-      either += a | b;
-    }
-  }
-  return either === 0 || both / either >= SAME_SHAPE;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) either += first.drawn[y * first.width + x]! ^ second.drawn[y * second.width + x]!;
+  const smaller = Math.min(drawnCount(first), drawnCount(second));
+  return smaller > 0 && either / smaller < SAME_SHAPE;
 }
 
 /**
@@ -219,12 +258,13 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
           address,
           !svg
             ? Promise.resolve("raster")
-            : fetch(address)
+            : fetch(address, { signal: AbortSignal.timeout(3000) })
                 .then((response) => (response.ok ? response.text() : Promise.reject(new Error(String(response.status)))))
                 .then((source) => {
                   const parsed = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
                   return parsed && parsed.localName === "svg" ? `svg:${geometry(parsed)}` : "raster";
                 })
+                // Unreadable, of another origin or too slow: compared by its silhouette.
                 .catch(() => "raster"),
         );
       }
@@ -334,7 +374,7 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
     }
 
     type Found = { order: number; depth: number; inMain: boolean; elements: Element[]; candidate: Candidate };
-    type Candidate = { selector: string; kind: "item" | "part"; inGroup: number; coloursInGroup: number; units: { path: string[]; where: string; text: string; silhouette: boolean }[] };
+    type Candidate = { selector: string; kind: "item" | "part"; inGroup: number; coloursInGroup: number; units: { path: string[]; itemPath: string[]; where: string; text: string; silhouette: boolean }[] };
     const found: Found[] = [];
     const skipped = { decorative: 0, alternating: 0, overLimit: 0 };
     let groupsCompared = 0;
@@ -376,7 +416,7 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
           depth: depthOf(container),
           inMain: container.closest("main,[role=main]") !== null,
           elements: representatives.map((unit) => unit.element),
-          candidate: { selector, kind, inGroup: bucket.length, coloursInGroup: distinct.length, units: representatives.map((unit) => ({ path: library.describe(unit.element).path, where: library.describe(unit.element).path.join(" >>> "), text: textOf(unit.item).slice(0, 80), silhouette: units.get(unit.element) ?? false })) },
+          candidate: { selector, kind, inGroup: bucket.length, coloursInGroup: distinct.length, units: representatives.map((unit) => ({ path: library.describe(unit.element).path, itemPath: library.describe(unit.item).path, where: library.describe(unit.element).path.join(" >>> "), text: textOf(unit.item).slice(0, 80), silhouette: units.get(unit.element) ?? false })) },
         });
       }
     };
@@ -420,7 +460,7 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
  */
 export async function colourOnly(page: Page): Promise<ColourOnlyReport> {
   const found = await findCandidates(page, { groups: MAX_GROUPS, colours: MAX_COLOURS });
-  const report: ColourOnlyReport = { groupsCompared: found.groupsCompared, groupsMeasured: 0, pairs: [], skipped: { ...found.skipped, notInView: 0 } };
+  const report: ColourOnlyReport = { groupsCompared: found.groupsCompared, groupsMeasured: 0, groups: [], skipped: { ...found.skipped, notInView: 0 } };
   if (found.candidates.length === 0) return report;
   const scroll = await page.evaluate(() => [window.scrollX, window.scrollY] as [number, number]);
   const emulation = await page
@@ -429,52 +469,86 @@ export async function colourOnly(page: Page): Promise<ColourOnlyReport> {
     .catch(() => null);
   try {
     for (const candidate of found.candidates) {
-      // The group is brought to the middle of the window; a member outside it, or covered by something else such as a sticky header, is left out.
-      const boxes = await page.evaluate((paths) => {
+      // The group is brought to the middle of the window. A member outside it, or under something that is not part of its
+      // own item, is left out: a sticky header covers, a link stretched over the card it stands in does not.
+      const boxes = await page.evaluate((members) => {
         const library = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep;
-        const elements = paths.map((path) => library.resolve(path));
-        const present = elements.filter((element): element is HTMLElement => element !== null);
+        const elements = members.map((member) => ({ element: library.resolve(member.path), item: library.resolve(member.itemPath) }));
+        const present = elements.flatMap((entry) => (entry.element ? [entry.element] : []));
         if (present.length === 0) return elements.map(() => null);
         const rects = present.map((element) => element.getBoundingClientRect());
         const top = Math.min(...rects.map((rect) => rect.top)) + window.scrollY;
         const bottom = Math.max(...rects.map((rect) => rect.bottom)) + window.scrollY;
         window.scrollTo({ left: window.scrollX, top: bottom - top < innerHeight ? (top + bottom) / 2 - innerHeight / 2 : top - innerHeight / 4, behavior: "instant" });
-        return elements.map((element) => {
+        return elements.map(({ element, item }) => {
           if (!element) return null;
           const rect = element.getBoundingClientRect();
           const box = { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
           if (box.width <= 0 || box.height <= 0 || box.x < 0 || box.y < 0 || box.x + box.width > innerWidth || box.y + box.height > innerHeight) return null;
           const root = element.getRootNode() as Document | ShadowRoot;
-          const hit = root.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
-          return hit && (hit === element || element.contains(hit) || hit.contains(element)) ? box : null;
+          const stack = root.elementsFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+          const at = stack.findIndex((hit) => hit === element || element.contains(hit));
+          if (at === -1) return null;
+          return stack.slice(0, at).every((hit) => item?.contains(hit) || hit.contains(element)) ? box : null;
         });
-      }, candidate.units.map((unit) => unit.path));
+      }, candidate.units.map((unit) => ({ path: unit.path, itemPath: unit.itemPath })));
       const shown = candidate.units.flatMap((unit, index) => (boxes[index] ? [{ unit: { where: unit.where, text: unit.text }, silhouette: unit.silhouette, box: boxes[index]! }] : []));
       if (shown.length < 2) {
         report.skipped.notInView++;
         continue;
       }
       report.groupsMeasured++;
+      // Only the part of the window the group stands in is pictured.
+      const size = page.viewportSize() ?? { width: 1280, height: 800 };
+      const left = Math.max(0, Math.min(...shown.map((entry) => entry.box.x)) - 2);
+      const top = Math.max(0, Math.min(...shown.map((entry) => entry.box.y)) - 2);
+      const clip = { x: left, y: top, width: Math.min(size.width, Math.max(...shown.map((entry) => entry.box.x + entry.box.width)) + 2) - left, height: Math.min(size.height, Math.max(...shown.map((entry) => entry.box.y + entry.box.height)) + 2) - top };
+      const inClip = shown.map((entry) => ({ ...entry.box, x: entry.box.x - left, y: entry.box.y - top }));
       const painted: { vision: Vision; sides: SideColours[]; image: PNG }[] = [];
       for (const vision of emulation ? VISIONS : (["normal"] as const)) {
         if (emulation) await emulation.send("Emulation.setEmulatedVisionDeficiency", { type: vision === "normal" ? "none" : vision });
-        const image = PNG.sync.read(await page.screenshot({ animations: "disabled", scale: "css" }));
-        painted.push({ vision, image, sides: shown.map((entry) => sideColours(image, entry.box, entry.box)) });
+        const image = PNG.sync.read(await page.screenshot({ animations: "disabled", scale: "css", clip }));
+        painted.push({ vision, image, sides: inClip.map((box) => sideColours(image, box, box)) });
       }
-      // A picture whose geometry could not be read is the same shape only when it paints the same silhouette.
+      // A picture whose geometry could not be read is the same shape only when it is an icon that paints the same silhouette.
       const normal = painted[0]!;
-      const silhouettes = shown.map((entry, index) => (entry.silhouette ? silhouetteOf(normal.image, entry.box, normal.sides[index]!.background) : null));
-      const pairs: ColourOnlyPair[] = [];
+      const silhouettes = shown.map((entry, index) => (entry.silhouette ? silhouetteOf(normal.image, inClip[index]!, normal.sides[index]!) : null));
+      const sameShape = (first: number, second: number): boolean => {
+        const [a, b] = [silhouettes[first], silhouettes[second]];
+        if (!a && !b) return true;
+        if (!a || !b) return false;
+        const box = shown[first]!.box;
+        if (box.width > SILHOUETTE_MAX || box.height > SILHOUETTE_MAX) return false;
+        if (fillsBox(a) && fillsBox(b)) return false;
+        return sameSilhouette(a, b);
+      };
+      const pairs: { first: number; second: number; pair: ColourOnlyPair }[] = [];
       for (let first = 0; first < shown.length; first++) {
         for (let second = first + 1; second < shown.length; second++) {
-          const [a, b] = [silhouettes[first], silhouettes[second]];
-          if ((a || b) && !(a && b && sameSilhouette(a, b))) continue;
+          if (!sameShape(first, second)) continue;
           const visions = painted.map((entry) => ratiosOf(entry.vision, entry.sides[first]!, entry.sides[second]!));
           const pair = colourPair(candidate, shown[first]!.unit, shown[second]!.unit, visions);
-          if (pair) pairs.push(pair);
+          if (pair) pairs.push({ first, second, pair });
         }
       }
-      report.pairs.push(...pairs.sort((a, b) => a.ratio - b.ratio || a.lowest.ratio - b.lowest.ratio).slice(0, MAX_PAIRS_PER_GROUP).map((pair) => ({ ...pair, pairsInGroup: pairs.length })));
+      if (pairs.length === 0) continue;
+      const closest = pairs.reduce((best, entry) => (entry.pair.ratio < best.pair.ratio ? entry : best));
+      const lowest = pairs.reduce((best, entry) => (entry.pair.lowest.ratio < best.pair.lowest.ratio ? entry : best)).pair.lowest;
+      const by = closest.pair.by;
+      const involved = [...new Set(pairs.flatMap((entry) => [entry.first, entry.second]))].sort((a, b) => a - b);
+      report.groups.push({
+        selector: candidate.selector,
+        kind: candidate.kind,
+        by,
+        members: involved.map((index) => ({ ...shown[index]!.unit, colour: normal.sides[index]![by] ?? "" })),
+        closest: [closest.pair.first.text, closest.pair.second.text],
+        ratio: closest.pair.ratio,
+        lowest,
+        below: pairs.some((entry) => entry.pair.below),
+        pairs: pairs.length,
+        inGroup: candidate.inGroup,
+        coloursInGroup: candidate.coloursInGroup,
+      });
     }
   } finally {
     if (emulation) {
