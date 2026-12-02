@@ -1,3 +1,4 @@
+import { LISTEN_LIMITS } from "./listen-limits.ts";
 import type { StepProgress, SweepCommand } from "./progress.ts";
 
 /**
@@ -51,6 +52,11 @@ export interface SweepWork {
   navigationDelaySeconds: number;
   /** The limits of the probes of `states` over all pages: kinds of control pressed, and controls pointed at. */
   limits: { press: number; hover: number };
+  /**
+   * The audio and video files `documents` listens to, once each: the duration of each as the browser read it,
+   * null when it did not. Absent before `collect` found them, or when the run has none.
+   */
+  mediaFiles?: (number | null)[];
 }
 
 /**
@@ -131,6 +137,14 @@ export const SWEEP_COEFFICIENTS = {
      */
     groupsWithPagesAtOnce: ["keys", "pointer", "arrows"],
   },
+  /**
+   * Listening to one audio or video file in `documents`: fetching, ffmpeg and whisper (ggml-small) at the same
+   * time. On the test site three files of 5 to 12 seconds took 5.5 seconds together on a busy machine, about
+   * 1.5 seconds a file and 0.1 a second of sound; per second of sound twice that is taken, as whisper was not
+   * timed on long files yet. A file of unknown length is reckoned at three minutes. Listening stops at the limits
+   * of `LISTEN_LIMITS`: a number of files, and a time for the run.
+   */
+  listen: { perFile: 2, perMediaSecond: 0.2, typicalSeconds: 180, maxMediaSeconds: 600 },
   /**
    * How much slower one page, pass or group gets when more run at once: `1 + (at once − 1) × slowdown`.
    * The browsers share this machine and the site. From the run elsewhere with six at once: `states` took
@@ -415,4 +429,11 @@ export function runningStep(plan: StepPlan, progress: StepProgress, now?: string
     slowest: holding ? { id: holding.entry.lane.id, part: holding.entry.at?.part ?? null, done: holding.entry.at?.done ?? 0, total: holding.entry.at?.total ?? 0, remainingSeconds: Math.round(holding.seconds) } : null,
     pages: plan.spread === "pages" ? { done: pagesLane?.done ?? 0, total: pagesLane?.total ?? plan.lanes[0]?.parts[0]?.units.length ?? 0 } : null,
   };
+}
+
+/** Seconds `documents` takes to listen to the audio and video files of the run, within the limits of listening. Zero without files. */
+export function listenSeconds(work: Pick<SweepWork, "mediaFiles">): number {
+  const c = SWEEP_COEFFICIENTS.listen;
+  const each = (work.mediaFiles ?? []).slice(0, LISTEN_LIMITS.maxFiles).map((duration) => c.perFile + c.perMediaSecond * Math.min(c.maxMediaSeconds, duration ?? c.typicalSeconds));
+  return Math.round(Math.min(LISTEN_LIMITS.runMs / 1000, each.reduce((total, seconds) => total + seconds, 0)));
 }

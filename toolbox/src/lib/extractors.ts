@@ -11,6 +11,7 @@ import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemo
 import { enginesWithoutResult, type EngineOutcome } from "./engines.ts";
 import { REGULAR_PATH, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates } from "./rundata.ts";
 import { documents } from "./document-evidence.ts";
+import { listening } from "./listening-evidence.ts";
 import { judgeTimer, TIMER_RULE_NL, timerNl, watchNl, type TimeLimitProbe } from "./timelimits.ts";
 import { canonicalJson } from "./canonical.ts";
 import { whyCandidateNl } from "./statusmessages.ts";
@@ -4025,6 +4026,7 @@ export const EXTRACTORS: Record<string, Extractor> = {
   hover,
   bypass,
   motion,
+  listening,
   timing,
   pointer,
   keyShortcuts,

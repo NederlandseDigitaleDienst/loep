@@ -46,6 +46,8 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * 21: the form probe records the step before sending (`confirmationStep`, WCAG 3.3.4) and takes on a form without fields
  * that points at a transaction.
  * 21: per page and per state only the text larger (the default font size doubled), against the default size and next to 200% zoom (1.4.4).
+ * 21: per audio and video element, on a page and in a state, the address of its file and of its tracks, its language and the
+ * text and links around it (`MediaElement.listen`), so that `documents` can listen to each file once.
  */
 export const SWEEP_STAMP_VERSION = 21;
 
