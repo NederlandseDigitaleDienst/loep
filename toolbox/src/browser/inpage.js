@@ -796,8 +796,32 @@
     return `${landmark.getAttribute("role") ?? landmark.localName}${label ? `:${label}` : ""}`;
   }
 
+  /**
+   * What names an element without text of its own, from the DOM alone: the text that
+   * aria-labelledby points at, the title, the alt of an image inside it or the label of an icon
+   * inside it. The accessibility tree is not asked: behind an open modal it is empty. Empty when
+   * the element has text, or none of these.
+   */
+  function domLabel(element, shown) {
+    const root = element.getRootNode();
+    const labelled = (element.getAttribute("aria-labelledby") ?? "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((id) => (typeof root.getElementById === "function" ? root.getElementById(id) : document.getElementById(id))?.textContent ?? "")
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (labelled) return labelled.slice(0, 80);
+    if (shown) return "";
+    const icon = element.querySelector("img[alt]:not([alt='']), svg[aria-label], svg > title");
+    const fromIcon = icon ? (icon.localName === "img" ? icon.getAttribute("alt") : icon.localName === "title" ? icon.textContent : icon.getAttribute("aria-label")) : "";
+    return ((element.getAttribute("title") ?? "").trim() || (fromIcon ?? "").trim()).slice(0, 80);
+  }
+
   function describe(element) {
     const style = getComputedStyle(element);
+    const shown = text(element);
+    const label = domLabel(element, shown);
     return {
       region: region(element),
       ref: register(element),
@@ -805,9 +829,10 @@
       path: path(element),
       box: box(shownAs(element) ?? element),
       visible: shownAs(element) !== null,
-      text: text(element),
+      text: shown,
       roleAttr: element.getAttribute("role"),
       ariaLabel: element.getAttribute("aria-label"),
+      ...(label ? { domLabel: label } : {}),
       ariaHidden: closestComposed(element, '[aria-hidden="true"]') !== null,
       lang: element.getAttribute("lang"),
       fontSizePx: Number.parseFloat(style.fontSize),

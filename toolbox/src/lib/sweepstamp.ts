@@ -36,8 +36,10 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * that an animation on scroll hides again once it is out of view keeps its shown state when the page is back at the top.
  * 20: a read of data (fetch, XHR) with GET or HEAD from a host outside the scope of the run passes again, as it now does in a
  * session, so what it fills is measured; the POST of an embedded player that a fixed read rule covers passes too (`FIXED_READS`).
+ * 21: the Tab walk in a state says how it completed (back at its first stop or out of the document) and whether the state
+ * held before and after it, so 2.1.1 only calls a clickable of the state no Tab stop after a walk that saw all of the state.
  */
-export const SWEEP_STAMP_VERSION = 20;
+export const SWEEP_STAMP_VERSION = 21;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,

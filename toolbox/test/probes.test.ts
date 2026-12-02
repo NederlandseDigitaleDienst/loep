@@ -548,6 +548,27 @@ test("the tab walk of a page that puts focus in its search field on load starts 
   await page.locator("input").focus();
   const fromFocus = (await tabWalk(page, { focusDir: join(dir, "focus-on"), focusPath: "focus-on" })) as { stops: { text: string }[] };
   assert.equal(fromFocus.stops[0]!.text, "Aangedreven door een zoekdienst");
+  assert.equal((fromFocus as { completedBy?: string }).completedBy, "left-document", "a walk that left the document from the middle saw only what came after its start");
+  // A dialog that keeps focus inside: the walk comes back to its first stop and has seen all of it.
+  await page.evaluate(() => {
+    document.body.innerHTML = '<div role="dialog"><button id="een">Een</button><button id="twee">Twee</button></div>';
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Tab" && document.activeElement?.id === "twee") {
+        event.preventDefault();
+        document.getElementById("een")!.focus();
+      }
+    });
+    document.getElementById("een")!.focus();
+  });
+  let focusWhenAsked: string | null = null;
+  const stillOpen = async (): Promise<boolean> => {
+    focusWhenAsked = await page.evaluate(() => document.activeElement?.id ?? null);
+    return true;
+  };
+  const trapped = (await tabWalk(page, { focusDir: join(dir, "focus-trap"), focusPath: "focus-trap", stillOpen })) as { outcome: string; completedBy?: string; stateStillReachedAfterwards?: boolean };
+  assert.deepEqual([trapped.outcome, trapped.completedBy, trapped.stateStillReachedAfterwards], ["completed", "back-at-first-stop", true]);
+  // The walk began on Een; its first stop is Twee, and it ends when Tab brings focus back there.
+  assert.equal(focusWhenAsked, "twee", "asked right after the last Tab, before the walk takes focus away");
   await page.context().close();
 });
 
@@ -601,5 +622,22 @@ test("the boundary of a radio button clipped to a pixel is measured on the label
   assert.equal(controls.find((control) => control.where === "#hidden-box")!.box.width, labelWidth);
   assert.equal((await elementContrast(page, ["#box-label"]))!.control!.where, "#hidden-box");
   assert.equal(controls.find((control) => control.where === "#by-mail")!.box.width, 13);
+  await page.context().close();
+});
+
+test("an element without text gets a name from the DOM: aria-labelledby, title, the alt of an image or the label of an icon", async () => {
+  const page = await open("/search-focus.html");
+  await page.evaluate(() => {
+    document.body.innerHTML = `
+      <span id="kop">Nieuwsbrief</span>
+      <button id="a" aria-labelledby="kop"></button>
+      <button id="b" title="Zoeken"></button>
+      <button id="c"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="Menu" width="16" height="16"></button>
+      <button id="d"><svg role="img" aria-label="Sluiten" width="16" height="16"></svg></button>
+      <button id="e">Verder</button>`;
+  });
+  const facts = await call<{ controls: { path: string[]; text: string; domLabel?: string }[] }>(page, "collectFacts");
+  const label = (id: string) => facts.controls.find((control) => control.path.join(" ").endsWith(`#${id}`))?.domLabel;
+  assert.deepEqual(["a", "b", "c", "d", "e"].map(label), ["Nieuwsbrief", "Zoeken", "Menu", "Sluiten", undefined], "an element with text of its own needs none");
   await page.context().close();
 });
