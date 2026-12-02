@@ -118,3 +118,7 @@ De volledige controle (run 46858771631) en een lokale run vonden acht problemen.
 - toolbox/test/target-inline.test.ts en toolbox/test/trigger-probe.test.ts: de maat van tekst hangt af van de lettertypen van het systeem (18,2 bij 17 op Linux, 18 bij 17 op macOS; de link "Verder lezen" 17 of 18 hoog). De tests vragen nu kleiner dan 24 pixels in plaats van een vaste maat.
 
 De twee houdgrepen (`hold.ts` van #842 en `withWritesHeld` van #855) zijn niet samengevoegd. Ze tellen anders (een object met frames en verbindingen tegen een functie `held`), #842 weigert ook nieuwe sockets en #855 ook verzoeken; samenvoegen raakt de plakproef en het sluiten van dialogen tegelijk. Dat blijft voor een vervolgvoorstel.
+
+### Tweede CI (run 46873915751)
+
+Alle tests uit de lijst hierboven slaagden. Eén nieuwe fout, niet uit de zeventien voorstellen: toolbox/test/harness/started.test.ts (#797, op main) gaf `kill ESRCH` bij het opruimen. Een zombie verdwijnt als haar ouder stopt, en dat kan tussen `isAlive` en `process.kill` vallen. Het opruimen slaat zo'n proces nu over. Dezelfde reparatie hoort ook op main.
