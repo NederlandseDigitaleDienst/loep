@@ -329,6 +329,8 @@ export interface FormErrorState {
   /** Where the form sends to: its method and the path of its action without the query. Null when it names no action; absent in an older run. */
   action?: string | null;
   openedVia: string | null;
+  /** The state of the site model the form was found in, when it was on no page of the sample. Absent for a form on a page. */
+  state?: string;
   fields: { role: string | null; name: string | null; required: boolean; type: string | null; invalidBeforeInput: boolean }[];
   submitControl: string | null;
   /** Whether filling in a field and leaving it changed the address or opened a window. */
@@ -346,6 +348,14 @@ export interface FormErrorState {
     /** Set when the attempt could not be completed; nothing else in it was examined. */
     failed?: string;
     invalidFields: { name: string | null; describedBy: string | null; browserValidation: string | null }[];
+    /**
+     * Fields whose border, outline, shadow, background, text colour, size or label colour changed with
+     * the submission, with no aria-invalid, no invalid state of the browser and no new text in their
+     * group, label or description: an error shown by colour alone (WCAG 3.3.1, 1.4.1). Each change as
+     * "property: before -> after". Empty when the fields were compared and none changed only in look;
+     * absent in older runs and when the submission replaced the page.
+     */
+    styleChangedOnly?: { name: string | null; changes: string[] }[];
     newVisibleMessages: string[];
     liveRegionMessages: string[];
     /** What a simulated screen reader said by itself after the submission. Absent in older runs and when the submission replaced the page. */
@@ -436,7 +446,15 @@ export interface States {
     states?: { state: string; viewport: string | null; examined: boolean; reasonNl: string | null; kindsFound: number; pressed: number }[];
   };
   /** What happens when a checkbox, switch, radio button or select list is changed: does the state reach assistive technology, and does the context stay put. */
-  settings?: { page: string; openedVia: string | null; control: string; kind: string; stateBefore: string; stateAfter: string; stateChanged: boolean; contextChange: string | null }[];
+  settings?: { page: string; openedVia: string | null; /** The state of the site model the control was found in; absent for a control on a page. */ state?: string; control: string; kind: string; stateBefore: string; stateAfter: string; stateChanged: boolean; contextChange: string | null }[];
+  /**
+   * Only in a run with a site model: per state, whether the form and settings probes reached it and how many forms and
+   * settings were new there (not on a page of the sample). A form that was tried on a page is never tried again in a state.
+   * Absent in older runs.
+   */
+  formsInStates?: { state: string; viewport: string | null; examined: boolean; reasonNl: string | null; forms: number; settings: number }[];
+  /** Only in a run with a site model: per state, whether the arrow-key probe reached it and how many lists, menus and tab sets it walked there. Absent in older runs. */
+  arrowFocusInStates?: { state: string; viewport: string | null; examined: boolean; reasonNl: string | null; walks: number }[];
   /** Probe steps that did not finish; what they would have examined is unexamined. */
   skipped?: { page: string; step: string }[];
   /**
@@ -446,7 +464,7 @@ export interface States {
    */
   embedded?: { page: string; url: string; inPlaceOn: string | null; apartNl: string | null; failedNl: string[] }[];
   /** Whether moving focus with the arrow keys inside a list or menu changed the address or opened a window (WCAG 3.2.1). */
-  arrowFocus?: { page: string; fromTabStop: string; key: string; steps: number; contextChange: string | null }[];
+  arrowFocus?: { page: string; /** The state of the site model the walk was made in; absent for a walk on a page. */ state?: string; fromTabStop: string; key: string; steps: number; contextChange: string | null }[];
   /** Only in a run with a site model: blockers that came up during the probe although they were closed before, and whether they were closed again. */
   blockers?: { closedOnPage: number; notClosed: { url: string; blocker: string; reasonNl: string | null }[] };
   /** Listeners the test browser registers on an empty page; these are not the site's. */

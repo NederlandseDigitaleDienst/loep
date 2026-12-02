@@ -23,6 +23,45 @@ interface Field extends Described {
   value: string | null;
 }
 
+/** How a field looks, from `fieldLooks` in the page. */
+export interface FieldLook {
+  look: Record<string, string | null>;
+  focused: boolean;
+  /** The visible text of the field's group, its label and what it names with aria-describedby. */
+  text: string[];
+}
+
+/** What a field shows with focus and without: a change there that comes with focus is the focus indicator, not an error. */
+const FOCUS_LOOK = new Set(["outline", "boxShadow", "border"]);
+
+/**
+ * The fields whose look changed with a submission while nothing else says something is wrong with
+ * them: no aria-invalid, no invalid state of the browser, and no new text in their group, label or
+ * description. `invalid` says per field whether it is listed as invalid already. A field whose focus
+ * changed only counts with a change apart from outline, shadow and border. Empty when the number of
+ * fields changed: the form was built anew and fields can no longer be paired. With `pristine`, how
+ * the fields looked before the first attempt, a field that went back to that look (the red of the
+ * attempt before went away) is no change.
+ */
+export function lookOnlyChanges(before: FieldLook[], after: FieldLook[], invalid: boolean[], pristine?: FieldLook[]): { index: number; changes: string[] }[] {
+  if (before.length !== after.length) return [];
+  const baseline = pristine?.length === after.length ? pristine : null;
+  const found: { index: number; changes: string[] }[] = [];
+  for (const [index, now] of after.entries()) {
+    const was = before[index]!;
+    if (invalid[index]) continue;
+    const known = new Set(was.text);
+    if (now.text.some((chunk) => !known.has(chunk))) continue;
+    const changes = Object.keys(now.look)
+      .filter((property) => now.look[property] !== was.look[property])
+      .filter((property) => baseline === null || now.look[property] !== baseline[index]!.look[property])
+      .filter((property) => was.focused === now.focused || !FOCUS_LOOK.has(property))
+      .map((property) => `${property}: ${was.look[property] ?? "geen"} -> ${now.look[property] ?? "geen"}`);
+    if (changes.length > 0) found.push({ index, changes });
+  }
+  return found;
+}
+
 interface FormReport extends Described {
   fields: Field[];
   submit: Described | null;
@@ -136,7 +175,7 @@ async function fillRegularPath(page: Page, fields: Field[]): Promise<string[]> {
  * (any more). The page may be another page afterwards: `navigated` says so, and what is
  * recorded then is what that page shows.
  */
-async function attemptSubmit(page: Page, input: Input, formIndex: number, state: FormErrorState, real: boolean, options: FormProbeOptions): Promise<Attempt | null> {
+async function attemptSubmit(page: Page, input: Input, formIndex: number, state: FormErrorState, real: boolean, options: FormProbeOptions, pristine: FieldLook[] = []): Promise<Attempt | null> {
   const { url, outDir, openedVia, socketMessagesBlocked } = options;
   // Look the form up again: every call re-registers elements.
   const current = (await call<FormReport[]>(page, "formsReport"))[formIndex];
@@ -204,6 +243,8 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
   const document = (): Promise<number> => page.evaluate(() => performance.timeOrigin);
   const chunksBefore = new Set(await call<string[]>(page, "textChunks"));
   const valuesBefore = JSON.stringify((await call<Field[]>(page, "fieldStates", formRef)).map((field) => field.value));
+  // How every field looks just before the click: a field that only turns red is otherwise only on the screenshot.
+  const looksBefore = await call<FieldLook[]>(page, "fieldLooks", formRef).catch(() => [] as FieldLook[]);
   const addressBefore = page.url();
   const origin = new URL(addressBefore).origin;
   const liveBefore = new Set(await call<string[]>(page, "liveRegionTexts"));
@@ -262,6 +303,13 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     const info = await axInfo(cdpAfter, field.ref);
     invalidFields.push({ name: info?.name ?? null, describedBy: info?.description || null, browserValidation: field.nativeInvalid ? field.validationMessage : null });
   }
+  // On the same page only: after a navigation the fields are those of another page.
+  const looksAfter = navigated || looksBefore.length === 0 ? null : await call<FieldLook[]>(page, "fieldLooks", formRef).catch(() => null);
+  const styleChangedOnly: NonNullable<Attempt["styleChangedOnly"]> = [];
+  for (const { index, changes } of looksAfter ? lookOnlyChanges(looksBefore, looksAfter, fieldsAfter.map((field) => field.ariaInvalid || field.nativeInvalid), pristine) : []) {
+    const info = fieldsAfter[index] ? await axInfo(cdpAfter, fieldsAfter[index].ref) : null;
+    styleChangedOnly.push({ name: info?.name ?? null, changes });
+  }
   await cdpAfter.detach();
   const focus = await call<Described | null>(page, "focusState");
   const shot = join("states", `${slugForUrl(url)}-form${formIndex + 1}-${SHOT_NAMES[input]}${openedVia ? `-${slugForUrl(`https://x/${openedVia}`)}` : ""}.png`);
@@ -282,6 +330,7 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     ...(unanswered ? { failed: `de server gaf binnen ${NAVIGATION_WAIT_MS / 1000} seconden geen antwoord op het versturen` } : {}),
     ...(navigated ? { urlAfterSubmit: page.url(), titleAfterSubmit: await page.title() } : {}),
     invalidFields,
+    ...(looksAfter ? { styleChangedOnly } : {}),
     newVisibleMessages,
     liveRegionMessages,
     ...(heard ? { spokenByItself: spokenByItself([heard]) } : {}),
@@ -290,7 +339,7 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     outcome: outcomeOf({
       request: requestBlocked ? "tegengehouden" : tried.length > 0 ? "verstuurd" : "geen",
       requests: [...new Set(tried)].slice(0, 5),
-      message: newVisibleMessages.length > 0 || liveRegionMessages.length > 0 || invalidFields.length > 0,
+      message: newVisibleMessages.length > 0 || liveRegionMessages.length > 0 || invalidFields.length > 0 || styleChangedOnly.length > 0,
       pageChanged,
       unfilled,
     }),
@@ -338,7 +387,10 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
   // The fields of every form are read before the first attempt: an attempt can load the page again, and the references of the forms after it then point into a page that is gone.
   const cdp = await page.context().newCDPSession(page);
   const fieldsPerForm: FormErrorState["fields"][] = [];
+  // How the fields look before any attempt: a field that only loses the red of the attempt before has not changed look.
+  const pristinePerForm: FieldLook[][] = [];
   for (const report of reports) {
+    pristinePerForm.push(await call<FieldLook[]>(page, "fieldLooks", report.ref).catch(() => [] as FieldLook[]));
     const fields: FormErrorState["fields"] = [];
     for (const field of report.fields) {
       const info = await axInfo(cdp, field.ref);
@@ -365,7 +417,7 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
     let sentSomething = false;
     const watched: FormProbeOptions = options.onSend === undefined ? options : { ...options, onSend: (form: FormErrorState) => { sentSomething = true; options.onSend!(form); } };
     for (const input of inputs) {
-      const attempt = await attemptSubmit(page, input, formIndex, state, real, watched).catch((error: Error) => ({
+      const attempt = await attemptSubmit(page, input, formIndex, state, real, watched, pristinePerForm[formIndex]!).catch((error: Error) => ({
         // A page that the run itself closed is no failure of the site: the step ran out while this attempt was under way.
         threw: page.isClosed() ? STEP_ENDED_NL : (error.message ?? String(error)).split("\n")[0]!,
         sentSomething,

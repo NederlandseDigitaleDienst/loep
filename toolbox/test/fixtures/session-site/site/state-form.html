@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Aanvraag in stappen - Testsite sessie</title><link rel="stylesheet" href="/site.css">
+<style>
+input { border: 1px solid #767676; }
+input.fout { border: 2px solid #d40000; }
+</style></head>
+<body>
+<header><form id="zoeken" action="/zoeken" method="get" role="search"><label for="q">Zoeken</label> <input type="search" id="q" name="q"> <button type="submit">Zoek</button></form></header>
+<main><h1>Aanvraag</h1>
+<p><button type="button" id="verder" aria-expanded="false">Naar stap 2</button></p>
+<div id="stap2" hidden>
+<form id="aanvraag" action="/aanvraag" method="post">
+<p><label for="naam">Naam</label> <input type="text" id="naam" name="naam" aria-required="true"></p>
+<p><label for="postcode">Postcode</label> <input type="text" id="postcode" name="postcode"></p>
+<p><button type="submit">Versturen</button></p>
+</form>
+<p><label for="taal">Taal</label> <select id="taal"><option>Nederlands</option><option>English</option></select></p>
+<div role="menu" aria-label="Acties">
+<button type="button" role="menuitem" tabindex="0">Opslaan</button>
+<button type="button" role="menuitem" tabindex="-1">Afdrukken</button>
+<button type="button" role="menuitem" tabindex="-1" id="derde">Delen</button>
+</div>
+</div>
+</main>
+<script>
+const next = document.getElementById("verder");
+const step = document.getElementById("stap2");
+next.addEventListener("click", () => { step.hidden = false; next.setAttribute("aria-expanded", "true"); });
+// The name only turns red when it is left empty: no text, no aria-invalid.
+document.getElementById("aanvraag").addEventListener("submit", (event) => {
+  const name = document.getElementById("naam");
+  name.classList.toggle("fout", name.value.trim() === "");
+  if (name.value.trim() === "") event.preventDefault();
+});
+// Arrow keys move focus within the menu; focus on the third item alone changes the address.
+const items = [...document.querySelectorAll("[role=menuitem]")];
+for (const [index, item] of items.entries()) {
+  item.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown") return;
+    event.preventDefault();
+    items[(index + 1) % items.length].focus();
+  });
+}
+document.getElementById("derde").addEventListener("focus", () => { location.hash = "delen"; });
+</script>
+</body>
+</html>
