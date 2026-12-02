@@ -5,6 +5,7 @@ import type { PageData, RunData } from "../src/lib/rundata.ts";
 import { buildDossier, statesWith } from "../src/lib/dossier.ts";
 import type { Procedure } from "../src/lib/procedures.ts";
 import { sweepCoverageGaps } from "../src/lib/sweep-coverage.ts";
+import { resizeOwedNl } from "../src/commands/modelsweep.ts";
 
 /** What the dossier shows of the measurements that close what a full audit left open, on run data built by hand. */
 
@@ -417,7 +418,7 @@ test("applicability: an element that only stands in an opened state keeps the cr
 
 test("2.4.11 and 1.4.10: fixed layers over the content, wide, narrow and in states, and the narrow ones for reflow", () => {
   const covers = (text: number, controls: number) => ({ top: { text, ofText: 40, controls, ofControls: 10, example: text > 0 ? "Eerste alinea" : null }, scrolled: null });
-  const layer = (path: string, share: number, cover: ReturnType<typeof covers>, extra: Record<string, unknown> = {}) => ({ tag: "div", path: [path], text: "Wij gebruiken cookies", position: "fixed", share, covers: cover, ...extra });
+  const layer = (path: string, share: number, cover: ReturnType<typeof covers>, extra: Record<string, unknown> = {}) => ({ tag: "div", path: [path], text: "Wij gebruiken cookies", position: "fixed", share, covers: cover, modal: false, ...extra });
   const first = page("P1", { overlays: [layer("#kop", 0.1, covers(0, 0)), layer("#cookie", 0.3, covers(5, 2))], overlaysNarrow: [layer("#cookie", 0.6, covers(12, 3))] });
   const second = page("P2", { overlays: [layer("#cookie", 0.3, covers(5, 2))], overlaysNarrow: [] });
   const chats = Array.from({ length: 14 }, (_, index) => state(`component-chat${index}`));
@@ -439,4 +440,20 @@ test("2.4.11 and 1.4.10: fixed layers over the content, wide, narrow and in stat
   assert.deepEqual(narrow.rows.map((row) => [row.window, row.where]), [["360x740", "#cookie"]]);
   assert.equal("inStates" in narrow, false);
   assert.equal((reflow(runOf([page("P1")]), "1.4.10") as { fixedLayersNarrow: Layers }).fixedLayersNarrow.examined, false);
+  // A run whose layers do not say whether they are a dialog cannot tell the opened dialog from a layer over the page: no rows for states.
+  const older = withStates(runOf([first]), [state("component-dialoog")], { "component-dialoog": { overlays: [{ ...layer("#venster", 0.5, covers(8, 2)), modal: undefined }] } });
+  const unflagged = (keyboard(older, "2.4.11") as { fixedLayers: Layers & { inStatesNotShownNl?: string } }).fixedLayers;
+  assert.equal("inStates" in unflagged, false);
+  assert.match(unflagged.inStatesNotShownNl!, /niet te scheiden/);
+});
+
+test("a resweep measures a state again for a failed size measurement it can change, or one an older sweep did not take", () => {
+  const wide = { width: 1280, height: 800 };
+  const files = { reflow: "r.json", zoom200: "z.json" };
+  assert.equal(resizeOwedNl({ files, viewport: wide }), null);
+  assert.match(resizeOwedNl({ files: { zoom200: "z.json" }, viewport: wide, measurementsFailed: [{ variant: "reflow", reasonNl: "Target closed", again: true }] })!, /reflow mislukte de vorige keer: Target closed/);
+  assert.equal(resizeOwedNl({ files: { zoom200: "z.json" }, viewport: wide, measurementsFailed: [{ variant: "reflow", reasonNl: "volledig scherm", again: false }] }), null, "full screen fails every time");
+  assert.match(resizeOwedNl({ files: {}, viewport: wide })!, /geen meting op 320 pixels/, "an older stamp without the measurement");
+  assert.match(resizeOwedNl({ files: { reflow: "r.json" }, viewport: wide })!, /geen meting op 200%/);
+  assert.equal(resizeOwedNl({ files: { reflow: "r.json" }, viewport: { width: 360, height: 740 } }), null, "a narrow state owes no 200%");
 });

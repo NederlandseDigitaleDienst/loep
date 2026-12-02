@@ -38,8 +38,11 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * session, so what it fills is measured; the POST of an embedded player that a fixed read rule covers passes too (`FIXED_READS`).
  * 21: the Tab walk in a state says how it completed (back at its first stop or out of the document) and whether the state
  * held before and after it, so 2.1.1 only calls a clickable of the state no Tab stop after a walk that saw all of the state.
+ * 22: a state is measured at 200% in half the window of the tab, also inside an embedded window (before: half the window
+ * of the frame), not at all below 640 pixels wide, and says whether it was still open at the small size; a fixed layer says
+ * whether it is a dialog.
  */
-export const SWEEP_STAMP_VERSION = 21;
+export const SWEEP_STAMP_VERSION = 22;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,

@@ -29,6 +29,21 @@ import { adoptPage, frameAt, holds, installReplay, loadRecipes, onceMoreAfterTim
 import { watchRedirectsOn, type Guard } from "../session/safety.ts";
 import { openSurface, type Env, type Surface } from "../session/surface.ts";
 
+/**
+ * Why a captured state has to be measured again for its sizes (320 pixels, 200%): a measurement that
+ * failed in a way a new sweep can change, or one an older sweep did not take. A failure that comes
+ * back every time (a page on full screen) is not tried again. Null when nothing is owed.
+ */
+export function resizeOwedNl(state: Pick<CapturedState, "files" | "viewport" | "measurementsFailed">): string | null {
+  const failed = state.measurementsFailed ?? [];
+  const retry = failed.find((entry) => entry.again);
+  if (retry) return `de meting ${retry.variant} mislukte de vorige keer: ${retry.reasonNl}`;
+  const owed = (variant: string): boolean => !state.files[variant] && !failed.some((entry) => entry.variant === variant);
+  if (owed("reflow")) return "de vorige opname heeft geen meting op 320 pixels";
+  if ((state.viewport?.width ?? 0) >= ZOOM200_MIN_WIDTH && owed("zoom200")) return "de vorige opname heeft geen meting op 200%";
+  return null;
+}
+
 /** A measurement of a state that threw, and whether a new sweep can change that. */
 export interface MeasurementFailed {
   variant: string;
@@ -999,7 +1014,9 @@ export class ModelSweep {
     // A state whose picture the review of the gate rejected is captured again, also when the explorer left its recipe as it was.
     const shot = stamp?.state.files.screenshot;
     const refused = shot !== undefined && rejected.has(opener.base.id) && existsSync(join(this.runDir, shot)) && rejected.get(opener.base.id)!.has(await sha256File(join(this.runDir, shot)));
-    const reused = stamp !== null && stamp.key === opener.key && stamp.state.reached && timedOut.length === 0 && missed.length === 0 && !refused;
+    // A measurement at another size that failed in a way a new sweep can change, or that an older sweep never took, is taken again.
+    const resize = stamp !== null ? resizeOwedNl(stamp.state) : null;
+    const reused = stamp !== null && stamp.key === opener.key && stamp.state.reached && timedOut.length === 0 && missed.length === 0 && !refused && resize === null;
     if (reused) {
       // The measurement stands; what the model says about the state (the page types it belongs to) is taken from the model as it is now.
       state = { ...stamp.state, ...opener.base };
@@ -1009,6 +1026,7 @@ export class ModelSweep {
       if (retry) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${retry}\n`);
       if (refused && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: de poort keurde het beeld van de vorige opname af\n`);
       if (missed.length > 0 && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: bij de vorige opname ${missedNl(missed)}\n`);
+      if (resize !== null && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${resize}\n`);
       await rm(join(root, opener.base.id), { recursive: true, force: true });
       state = await this.capture({ ...opener, open: opener.open }, timedOut.length > 0);
       // A state that did not open is tried again by the next sweep.

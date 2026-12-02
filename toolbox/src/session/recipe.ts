@@ -358,9 +358,11 @@ export async function overlays(page: Page): Promise<Overlay[]> {
       return counts;
     };
     const top = measure();
-    const DIALOG = "dialog, [role=dialog], [role=alertdialog], [aria-modal=true]";
+    const DIALOG = "dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]";
+    // A dialog that is closed or hidden inside a fixed bar (a help text behind a button) does not make the bar a dialog.
+    const shown = (element: Element): boolean => (typeof element.checkVisibility === "function" ? element.checkVisibility() : true);
     const modal = (element: Element): boolean => {
-      if (element.querySelector(DIALOG) || element.shadowRoot?.querySelector(DIALOG)) return true;
+      if ([...element.querySelectorAll(DIALOG), ...(element.shadowRoot?.querySelectorAll(DIALOG) ?? [])].some(shown)) return true;
       for (let current: Node | null = element; current; current = parentOf(current)) if (current instanceof Element && current.matches(DIALOG)) return true;
       return false;
     };

@@ -1355,20 +1355,23 @@ export function fixedLayers(run: RunData, windows: (keyof typeof LAYER_WINDOWS)[
     });
   });
   const overNothing = new Set(measured.flatMap((window) => run.pages.flatMap((page) => (LAYER_WINDOWS[window].select(page) ?? []).filter((overlay) => !coversContent(overlay)).map(where))));
-  const inStates = withStates
-    ? reachedStates(run).flatMap((state) => {
-        const layers = run.stateEvidence?.[state.id]?.overlays ?? [];
-        // A dialog the state opened, and the backdrop without text behind it, are the state itself and not a layer over the page.
-        const isDialog = (overlay: Overlay): boolean => overlay.modal ?? (overlay.tag === "dialog" || /dialog/i.test(where(overlay)));
-        const hasDialog = layers.some(isDialog);
-        return layers.filter((overlay) => coversContent(overlay) && !onPages.has(where(overlay)) && !isDialog(overlay) && !(hasDialog && overlay.text.trim() === "")).map((overlay) => ({ state: state.id, window: state.viewport ? `${state.viewport.width}x${state.viewport.height}` : null, ...show(overlay) }));
-      })
-    : [];
+  // A run from before layers said whether they are a dialog cannot tell the dialog a state opened from a layer over the page.
+  const flagged = reachedStates(run).every((state) => (run.stateEvidence?.[state.id]?.overlays ?? []).every((overlay) => overlay.modal !== undefined));
+  const inStates =
+    withStates && flagged
+      ? reachedStates(run).flatMap((state) => {
+          const layers = run.stateEvidence?.[state.id]?.overlays ?? [];
+          // A dialog the state opened, and the backdrop without text behind it, are the state itself and not a layer over the page.
+          const hasDialog = layers.some((overlay) => overlay.modal === true);
+          return layers.filter((overlay) => coversContent(overlay) && !onPages.has(where(overlay)) && overlay.modal !== true && !(hasDialog && overlay.text.trim() === "")).map((overlay) => ({ state: state.id, window: state.viewport ? `${state.viewport.width}x${state.viewport.height}` : null, ...show(overlay) }));
+        })
+      : [];
   return {
     examined: true,
     method: `Op elke pagina zijn de elementen met \`position: fixed\` of \`sticky\` gemeten (${measured.map((window) => LAYER_WINDOWS[window].size).join(" en ")}${withStates ? ", en in elke toestand uit het sitemodel" : ""}): welk deel van het venster ze innemen en hoeveel regels tekst en bedieningselementen van de pagina eronder liggen, met de pagina bovenaan en verder naar beneden gescrold. Een rij staat er alleen als het element over tekst of bedieningselementen ligt; \`layersOverNothing\` telt de vaste elementen naast de content.${withStates ? ` \`inStates\` noemt alleen wat de pagina's niet al hebben, zonder de dialoog die de toestand opende en de achtergrond daarachter, hoogstens ${STATE_ROWS} met het totaal in \`inStatesCount\`.` : ""}`,
     rows,
-    ...(withStates ? { inStates: inStates.slice(0, STATE_ROWS), ...(inStates.length > STATE_ROWS ? { inStatesCount: inStates.length } : {}) } : {}),
+    ...(withStates && flagged ? { inStates: inStates.slice(0, STATE_ROWS), ...(inStates.length > STATE_ROWS ? { inStatesCount: inStates.length } : {}) } : {}),
+    ...(withStates && !flagged ? { inStatesNotShownNl: "In deze run zeggen de vaste lagen in de toestanden niet of ze een dialoog zijn, dus is de dialoog die een toestand opende niet te scheiden van een laag over de pagina. Vaste lagen in toestanden staan daarom niet in deze tabel; de bedekte focus in toestanden staat in `keyboard.states`." } : {}),
     layersOverNothing: overNothing.size,
   };
 }
