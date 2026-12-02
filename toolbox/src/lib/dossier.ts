@@ -5,6 +5,7 @@ import { criterionById } from "./wcag.ts";
 import { loginNl } from "./login.ts";
 import { siteOrigins } from "./origins.ts";
 import { readsAllowedNl } from "./reads.ts";
+import { ROW_NATURE_NL, withRowNature } from "./row-nature.ts";
 import { grantsOf, WRITES_BLOCKED_NL, writeOriginsOf, writesAfterRaises, writesAllowedNl } from "./writes.ts";
 
 const APPLICABILITY_NOTE_NL = "Tellingen over alle pagina's van de site, zoals ze laden. `inStates` noemt de geopende toestanden uit het sitemodel (een dialoog, een stap van een proces) waar het element wel staat, met het aantal daar en de map met de bestanden van die toestand (`files`); bij een iframe ook adres en titel. Lopende animaties tellen in een toestand niet mee: dat is vaak het openen zelf. Alleen als alles nul is en geen toestand het element heeft, kan 'niet van toepassing' overwogen worden.";
@@ -34,12 +35,14 @@ export function statesWith(run: Pick<RunData, "siteStates" | "stateEvidence">, k
 /** Everything the scripts gathered that bears on one criterion. Nothing here judges anything. */
 export function buildDossier(run: RunData, procedure: Procedure): Record<string, unknown> {
   const criterion = criterionById(procedure.id)!;
-  const evidence: Record<string, unknown> = {};
+  const extracted: Record<string, unknown> = {};
   for (const name of procedure.evidence) {
     // A run without documents gets the dossier it always had.
     if (name === "documents" && (run.documents ?? []).length === 0) continue;
-    evidence[name] = EXTRACTORS[name]!(run, procedure.id);
+    extracted[name] = EXTRACTORS[name]!(run, procedure.id);
   }
+  // Every row that can point at a defect says whether code measured it or found a candidate (#871).
+  const evidence = withRowNature(extracted);
   const counted = run.inventory.pages.length;
   const zero = procedure.inapplicableIfZero.map((key) => {
     const inStates = statesWith(run, key);
@@ -62,6 +65,8 @@ export function buildDossier(run: RunData, procedure: Procedure): Record<string,
     ...(run.siteModel && run.siteStates ? { siteStates: siteStatesOf(run, procedure.id, { pageEnginesInDossier: procedure.evidence.includes("engine") }) } : {}),
     // Once for every state section in the evidence: how a state is compared with its page.
     ...(run.siteModel && run.siteStates && readsAnyStateSection(procedure.id, procedure.evidence) ? { inStatesMethod: STATES_COMPARED_NL } : {}),
+    // Once, next to the evidence: what `aard` in a row means.
+    rowNature: ROW_NATURE_NL,
     ...(zero.length > 0
       ? { inventoryForApplicability: { note: APPLICABILITY_NOTE_NL, unitNl: COUNT_UNIT_NL, counts: zero, allZero: zero.every((entry) => entry.total === 0 && entry.inStates === undefined) } }
       : {}),

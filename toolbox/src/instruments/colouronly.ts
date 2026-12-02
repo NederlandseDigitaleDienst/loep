@@ -22,9 +22,11 @@ import { DISTINCT_RATIO, ratiosOf, sideColours, VISIONS, type SideColours, type 
  * background and edge are alike (a two-colour icon whose outline both share), the colours are read
  * where the two pictures differ, pixel by pixel.
  *
- * Every such pair is reported: under 1.4.1 a meaning carried by colour alone fails whatever the
- * contrast between the colours. The ratio is information; `below` says whether it is under 3 to 1
- * in some kind of vision.
+ * Every such pair is reported, whatever the ratio: items of a list that differ only in colour
+ * mostly carry a meaning the visitor has to decode (which bin, which status), and the Understanding
+ * of WCAG 1.4.1 asks a second cue for that at any ratio. `below` says whether the pair is under 3 to
+ * 1 as everybody sees them; at 3 to 1 or more the two also differ in lightness, which is enough only
+ * to set one element apart from its peers (a chosen item). The other kinds of vision are information.
  *
  * What keeps false leads out: items that differ in text or name are not compared further; an icon
  * the page marks as decorative (alt="", aria-hidden, role=presentation) is left out when the text of
@@ -84,7 +86,7 @@ export interface ColourOnlyGroup {
   ratio: number;
   /** The lowest ratio of any pair in any kind of vision. */
   lowest: { vision: Vision; ratio: number };
-  /** Whether a pair is under 3 to 1 in some kind of vision. */
+  /** Whether a pair is under 3 to 1 as everybody sees them. Information: a meaning carried by colour needs a second cue at any ratio. */
   below: boolean;
   /** How many pairs of the measured members differ only in colour. */
   pairs: number;
@@ -106,7 +108,7 @@ export interface ColourOnlyPair {
   ratio: number;
   /** The kind of vision in which the two are closest. */
   lowest: { vision: Vision; ratio: number };
-  /** Whether the two are under 3 to 1 in at least one kind of vision. Information only: colour alone fails 1.4.1 at any ratio. */
+  /** Whether the two are under 3 to 1 as everybody sees them. At 3 to 1 or more they also differ in lightness, which sets a chosen element apart from its peers but carries no meaning. */
   below: boolean;
   /** How many parts of the group look the same except for colour, and how many colours they have. */
   inGroup: number;
@@ -281,7 +283,7 @@ export function differingColours(image: PNG, first: Region, second: Region, firs
 
 /**
  * A pair of the same parts in different colours, as a row of the report, or null when the two are
- * painted the same. Whatever the ratio, the pair is reported; `below` says whether it is under 3 to 1.
+ * painted the same. Whatever the ratio, the pair is reported; `below` says whether it is under 3 to 1 as everybody sees them.
  */
 export function colourPair(candidate: Pick<Candidate, "selector" | "kind" | "inGroup" | "coloursInGroup">, first: ColourOnlyUnit, second: ColourOnlyUnit, visions: VisionRatios[]): ColourOnlyPair | null {
   const normal = visions.find((entry) => entry.vision === "normal");
@@ -303,7 +305,7 @@ export function colourPair(candidate: Pick<Candidate, "selector" | "kind" | "inG
     by,
     ratio: normal.ratio,
     lowest: { vision: lowest.vision, ratio: lowest.ratio },
-    below: lowest.ratio < DISTINCT_RATIO,
+    below: normal.ratio < DISTINCT_RATIO,
     inGroup: candidate.inGroup,
     coloursInGroup: candidate.coloursInGroup,
   };

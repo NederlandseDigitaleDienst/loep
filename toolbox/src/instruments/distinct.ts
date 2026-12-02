@@ -17,6 +17,8 @@ export interface Side {
   tag: string;
   text: string;
   where: string;
+  /** The state that marks it as the chosen one among its peers (`aria-selected=true`, `aria-current=page`, `aria-pressed=true`, `checked`), or null. */
+  chosen?: string | null;
 }
 
 export interface SideColours {
@@ -170,11 +172,17 @@ export async function distinctByColour(page: Page, target: string[], against: st
           return inner !== null && candidate.contains(inner);
         })()));
         const box = { x: Math.round(now.x), y: Math.round(now.y), width: Math.round(now.width), height: Math.round(now.height) };
+        const chosenBy = (["aria-selected", "aria-current", "aria-pressed", "aria-checked"] as const).find((name) => {
+          const value = candidate.getAttribute(name);
+          return value !== null && value !== "false";
+        });
+        const chosen = chosenBy ? `${chosenBy}=${candidate.getAttribute(chosenBy)}` : (candidate as HTMLInputElement).checked === true ? "checked" : null;
         const borders = ["Top", "Right", "Bottom", "Left"].map((edge) => (style.getPropertyValue(`border-${edge.toLowerCase()}-style`) !== "none" && Number.parseFloat(style.getPropertyValue(`border-${edge.toLowerCase()}-width`)) > 0 ? edge[0] : "")).join("");
         return {
           tag: described.tag,
           text: described.text.slice(0, 60),
           where: key,
+          chosen,
           box,
           inkBox: run ? { x: run.box.x - window.scrollX, y: run.box.y - window.scrollY, width: run.box.width, height: run.box.height } : box,
           features: {
@@ -224,6 +232,6 @@ export async function distinctByColour(page: Page, target: string[], against: st
   const other = otherFeatures(first.features, second.features);
   const measured = visions.filter((entry): entry is VisionRatios & { ratio: number } => entry.ratio !== null);
   const lowest = measured.length > 0 ? measured.reduce((low, entry) => (entry.ratio < low.ratio ? entry : low)) : null;
-  const say = (side: Found): Side => ({ tag: side.tag, text: side.text, where: side.where });
+  const say = (side: Found): Side => ({ tag: side.tag, text: side.text, where: side.where, chosen: side.chosen ?? null });
   return { pair: against ? "two-elements" : "link-in-text", first: say(first), second: say(second), visions, lowest: lowest ? { vision: lowest.vision, ratio: lowest.ratio } : null, other, lead: isLead(visions, other) };
 }
