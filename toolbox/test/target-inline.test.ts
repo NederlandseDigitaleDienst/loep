@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import type { Browser, Page } from "playwright";
+import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
+import { call } from "../src/browser/call.ts";
+import { INPAGE_PATH, launchBrowser, loadPage, newContext, settlePage } from "../src/browser/session.ts";
+import { MINIMUM_TARGET, tooClose } from "../src/instruments/target.ts";
+
+// WCAG 2.5.8 excepts a target in a sentence, or one whose size the line-height of other text constrains.
+// A link that is alone in its li or span is in no sentence: page numbers in a list are measured (#840).
+
+interface Measured {
+  tag: string;
+  text: string;
+  path: string[];
+  box: { x: number; y: number; width: number; height: number };
+  width: number;
+  height: number;
+  inlineInText: boolean;
+}
+
+let fixture: FixtureServer;
+let dir: string;
+let browser: Browser;
+
+before(async () => {
+  dir = mkdtempSync(join(tmpdir(), "loep-target-inline-"));
+  // Random ports: a live measurement may hold the default ones.
+  fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(dir, "server.log") });
+  browser = await launchBrowser();
+});
+
+after(async () => {
+  await browser.close();
+  await fixture.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function open(): Promise<Page> {
+  const context = await newContext(browser, { writes: null });
+  await context.addInitScript({ path: INPAGE_PATH });
+  return context.newPage();
+}
+
+async function measure(url: string): Promise<Measured[]> {
+  const page = await open();
+  try {
+    await loadPage(page, url);
+    await settlePage(page);
+    return await call<Measured[]>(page, "targetSizes");
+  } finally {
+    await page.context().close();
+  }
+}
+
+const small = (target: Measured): boolean => !target.inlineInText && (target.width < MINIMUM_TARGET || target.height < MINIMUM_TARGET);
+
+test("Lindewaard: the page numbers are measured, too small and too close to each other", async () => {
+  const targets = await measure(`${fixture.origins.defect}/nieuws/`);
+  const pages = targets.filter((target) => /^Pagina \d$/.test(target.text));
+  assert.equal(pages.length, 3, "the three page numbers are targets");
+  for (const target of pages) {
+    assert.equal(target.inlineInText, false, `${target.text} is alone in its li, in no sentence`);
+    assert.ok(small(target), `${target.text} is smaller than ${MINIMUM_TARGET} pixels`);
+    assert.notEqual(tooClose(target, targets), null, `${target.text} is too close to the next page number`);
+  }
+  // A link in a sentence keeps its exception: "Bel 14 0345 of stuur een bericht".
+  assert.equal(targets.find((target) => target.text === "14 0345")?.inlineInText, true);
+});
+
+test("Berkenveen: no target that is too small and too close, on the news list or elsewhere", async () => {
+  for (const path of ["/nieuws/", "/", "/sitemap.html", "/raadsvergadering.html", "/zoeken.html", "/contact.html"]) {
+    const targets = await measure(`${fixture.origins.clean}${path}`);
+    const rows = targets.filter(small).filter((target) => tooClose(target, targets) !== null);
+    assert.deepEqual(rows.map((target) => `${target.text} ${target.width}x${target.height}`), [], `${path} has no row`);
+    if (path === "/nieuws/") assert.ok(targets.some((target) => /^Pagina \d$/.test(target.text) && target.width >= MINIMUM_TARGET && target.height >= MINIMUM_TARGET), "the page numbers of Berkenveen are measured and large enough");
+  }
+});
+
+test("only a link with text of its block on the same line counts as inline", async () => {
+  const page = await open();
+  try {
+    await page.setContent(`<!doctype html><html lang="nl"><head><style>
+.verborgen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.rij { display: flex; gap: 4px; list-style: none; padding: 0; }
+.rij li { display: block; }
+</style></head><body>
+<p id="zin">Lees <a href="/a" id="in-zin">hier</a> verder.</p>
+<ul class="rij"><li><a href="/1" id="los-1">1</a></li><li><a href="/2" id="los-2"><span class="verborgen">Pagina </span>2</a></li></ul>
+<span><a href="/s" id="in-span">Alleen</a></span>
+<p><a href="/x" id="streep-1">Privacy</a> | <a href="/y" id="streep-2">Cookies</a></p>
+<ul><li>Telefoon: <a href="tel:140345" id="na-label">14 0345</a></li></ul>
+<p><span class="verborgen">Ga naar</span> <a href="/z" id="alleen-verborgen">Volgende</a></p>
+<p>Een lange regel tekst die doorloopt.<br><a href="/w" id="eigen-regel">Op een eigen regel</a></p>
+<p><button>Knop</button> <a href="/k" id="naast-knop">Link</a></p>
+</body></html>`);
+    const targets = await call<Measured[]>(page, "targetSizes");
+    const inline = (id: string): boolean | undefined => targets.find((target) => target.path.at(-1) === `#${id}`)?.inlineInText;
+    assert.equal(inline("in-zin"), true, "a link in a sentence");
+    assert.equal(inline("na-label"), true, "a link after text on its line in a li");
+    assert.equal(inline("los-1"), false, "a page number alone in its li");
+    assert.equal(inline("los-2"), false, "visually hidden text in the link itself is no text around it");
+    assert.equal(inline("in-span"), false, "a link alone in a span");
+    assert.equal(inline("streep-1"), false, "a separator without letters is no sentence");
+    assert.equal(inline("streep-2"), false);
+    assert.equal(inline("alleen-verborgen"), false, "visually hidden text next to the link constrains no line");
+    assert.equal(inline("eigen-regel"), false, "text on another line of the block does not count");
+    assert.equal(inline("naast-knop"), false, "the text of another control is a target itself");
+  } finally {
+    await page.context().close();
+  }
+});

@@ -189,7 +189,11 @@ export const EVIDENCE: Evidence[] = [
   { defect: "2.5.2-feedback", whereNl: "states.json, downEvents: de knop doet al iets bij indrukken en loslaten ernaast maakt het niet ongedaan", found: (look) => list(look.run("states.json")?.downEvents).some((row) => row.page === look.label && row.changeOnDown !== null && row.undoneByReleasingElsewhere === false) },
   { defect: "2.5.3-zoekknop", whereNl: ENGINES_NL, found: engines(["2.5.3"]) },
   { defect: "2.5.7-schuif", agentNl: "Dat alleen slepen werkt, blijkt pas bij proberen met een aanwijzer." },
-  { defect: "2.5.8-paginering", whereNl: ENGINES_NL, found: engines(["2.5.8"]) },
+  {
+    defect: "2.5.8-paginering",
+    whereNl: "probes/targetsize.json: de link is kleiner dan 24 pixels en staat niet in lopende tekst",
+    found: (look) => list(look.page("probes/targetsize.json")).some((target) => look.at(target.path) && target.inlineInText === false && (target.width < 24 || target.height < 24)),
+  },
   // 3.x
   { defect: "3.1.1-taal", whereNl: ENGINES_NL, pages: [ARTICLE, NOT_FOUND], found: engines(["3.1.1"]) },
   { defect: "3.1.2-engels", agentNl: "Welke taal een zin heeft, vraagt lezen; de herkenning van taal is een hulp, geen bewijs." },

@@ -1673,13 +1673,53 @@
     return false;
   }
 
+  /**
+   * The inline exception of WCAG 2.5.8: the target is in a sentence, or its size is constrained by the
+   * line-height of text that is not a target. Being inline in a li or span is not enough: a page number
+   * alone in its li sits in no sentence. The target counts as inline only when its block has text of its
+   * own, outside every control, on a line the target also stands on.
+   */
+  function inlineInText(element) {
+    if (getComputedStyle(element).display !== "inline") return false;
+    let block = composedParent(element);
+    while (block && ["inline", "contents"].includes(getComputedStyle(block).display)) block = composedParent(block);
+    if (!block) return false;
+    const lines = [...element.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
+    if (lines.length === 0) return false;
+    const range = document.createRange();
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    let letters = 0;
+    for (let node = walker.nextNode(), seen = 0; node && seen < 500; node = walker.nextNode(), seen++) {
+      if (element.contains(node) || !/[\p{L}\p{N}]/u.test(node.data)) continue;
+      const parent = node.parentElement;
+      if (!parent || !isVisible(parent)) continue;
+      // Text hidden for the eye, such as a 1 pixel "visually hidden" span, constrains no line.
+      const own = parent.getBoundingClientRect();
+      if (own.width <= 1 || own.height <= 1) continue;
+      // Text of another control is a target itself, not the text around this one.
+      let inControl = false;
+      for (let up = parent; up && up !== block; up = up.parentElement) {
+        if (up.matches(CONTROL) && !up.matches("label,option")) {
+          inControl = true;
+          break;
+        }
+      }
+      if (inControl) continue;
+      range.selectNodeContents(node);
+      const onSameLine = [...range.getClientRects()].some((text) => text.width > 0 && lines.some((line) => text.top < line.bottom - 1 && text.bottom > line.top + 1));
+      if (!onSameLine) continue;
+      letters += (node.data.match(/[\p{L}\p{N}]/gu) ?? []).length;
+      if (letters >= 2) return true;
+    }
+    return false;
+  }
+
   function targetSizes() {
     return deepQueryAll(INTERACTIVE)
       .filter((element) => shownAs(element) !== null && !member(element, "disabled"))
       .map((element) => {
         const rect = shownAs(element).getBoundingClientRect();
-        const inline = getComputedStyle(element).display === "inline" && closestComposed(composedParent(element) ?? element, "p,li,td,dd,span") !== null;
-        return { ...describe(element), width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10, inlineInText: inline };
+        return { ...describe(element), width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10, inlineInText: inlineInText(element) };
       });
   }
 
