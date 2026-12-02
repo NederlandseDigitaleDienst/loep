@@ -455,3 +455,68 @@ test("links and controls that are only on screen in a narrower window get the ch
   assert.deepEqual(linked.flagged.map((row) => [row.href, row.flags, row.seenAt]), [["/mobiel", ["geen toegankelijke naam"], ["360 breed"]]]);
   assert.deepEqual(linked.unflagged, ["Home -> /"]);
 });
+
+test("a state row says how to open the state, a narrow state and a state outside the sample are compared with the right walk (#829)", () => {
+  const stop = (path: string, text: string, extra: Record<string, unknown> = {}) => element("a", path, { index: 0, inViewport: true, visible: true, focusPixelShare: 0, clipVerified: true, coveredBy: null, outline: "none", href: "/", text, ...extra });
+  const walk = (stops: unknown[], extra: Record<string, unknown> = {}) => ({ outcome: "completed", stopCount: stops.length, stops, ...extra });
+  const first = page("P1", "https://site.nl/", {}, {
+    scrollRegions: [],
+    tabwalkDark: null,
+    tabwalk: walk([stop("#home", "Home")], { focusThrownAwayBy: [{ where: "#weg", tag: "a", text: "Weg", afterStop: 0 }] }),
+    // The menu links are only in the narrow walk: a narrow state that walks them adds nothing.
+    tabwalkNarrow: walk([stop("#menu-a", "Afval")]),
+  });
+  const blocker = capturedState("blocker-cookies", { kind: "blocker", modelId: "cookies" });
+  const narrow = capturedState("component-menu", { viewport: { width: 360, height: 740 }, recipe: "menu" });
+  // Opened on a page that is not in the sample: compared with the walks of every page.
+  const elsewhere = capturedState("process-zoeken", { url: "https://site.nl/zoeken", recipe: "zoeken" });
+  const run = withStates(runOf(first), [blocker, narrow, elsewhere], {
+    "blocker-cookies": { contrast: { measurements: [], controls: [], graphics: [] }, tabwalk: walk([stop("#akkoord", "Akkoord")]) },
+    "component-menu": { contrast: { measurements: [], controls: [], graphics: [] }, tabwalk: walk([stop("#menu-a", "Afval"), stop("#sluit", "Sluit menu")]) },
+    "process-zoeken": { contrast: { measurements: [], controls: [], graphics: [] }, tabwalk: walk([stop("#home", "Home")], { outcome: "navigated-on-focus", focusThrownAwayBy: [{ where: "#weg", tag: "a", text: "Weg", afterStop: 0 }] }) },
+  });
+  const found = keyboard(run, "2.4.7") as { noVisibleFocusChange: { where: string; seenAt: string[]; open?: string | null }[]; focusThrownAwayBy: { seenAt: string[] }[] };
+  assert.deepEqual(found.noVisibleFocusChange.map((row) => [row.where, row.seenAt, row.open]), [
+    ["#menu-a", ["360 breed"], undefined],
+    ["#akkoord", ["blocker-cookies"], "P1 --with-blockers"],
+    ["#home", ["standaard"], undefined],
+    ["#sluit", ["component-menu"], "--state menu"],
+  ]);
+  assert.deepEqual(found.focusThrownAwayBy.map((row) => row.seenAt), [["standaard"]], "the page outside the sample throws the same focus away as the pages do");
+  const changes = (focusChanges(run, "3.2.1") as { tabWalk: { pagesWhereFocusNavigated: unknown[] } }).tabWalk;
+  assert.deepEqual(changes.pagesWhereFocusNavigated, [], "the home link is on the walk of the pages");
+});
+
+test("the focus tables leave the link target out of a row and are cut short with a count (#829)", () => {
+  const stop = (path: string, text: string, href: string) => element("a", path, { index: 0, inViewport: true, visible: true, focusPixelShare: 0, clipVerified: true, coveredBy: null, outline: "none", href, text });
+  const stops = [stop("#a1", "Lees meer", "/een"), stop("#a2", "Lees meer", "/twee"), ...Array.from({ length: 44 }, (_, index) => stop(`#n${index}`, `Onderwerp ${String.fromCharCode(97 + (index % 26))}${String.fromCharCode(97 + Math.floor(index / 26))}`, "/"))];
+  const first = page("P1", "https://site.nl/", {}, { scrollRegions: [], tabwalkDark: null, tabwalk: { outcome: "completed", stopCount: stops.length, stops } });
+  const found = keyboard(runOf(first), "2.4.7") as { noVisibleFocusChange: { name: string; occurrences: number }[]; rowsLeftOut: Record<string, number> };
+  assert.equal(found.noVisibleFocusChange.length, 40);
+  assert.deepEqual(found.rowsLeftOut, { noVisibleFocusChange: 5 }, "45 rows: two links with the same text and another target are one row");
+  assert.equal(found.noVisibleFocusChange.find((row) => row.name === "Lees meer")?.occurrences, 2);
+});
+
+test("a state leaves out what its page has by kind, text and colours, counted, and in the narrow window at 320 wide (#829)", () => {
+  const control = (where: string, text: string, edge = "#eeeeee") => ({ tag: "a", text, region: "main", where, box, outside: "#ffffff", edge, fill: "#ffffff", edgeRatio: 1.2, fillRatio: 1, outcome: "kandidaat" });
+  const first = page("P1", "https://site.nl/", {});
+  const entry = (width: number | undefined, controls: unknown[]) => ({ url: first.item.url, slug: first.item.slug, scheme: "light", ...(width ? { width } : {}), measurements: [], controls, graphics: [] });
+  const fourOnPage = [1, 2, 3, 4].map((index) => control(`#kaart${index}`, "Lees meer"));
+  const run = withStates(
+    { ...runOf(first), contrast: [entry(undefined, fourOnPage), entry(320, [control("#hamburger", "Menu")])] } as unknown as RunData,
+    [capturedState("component-filter"), capturedState("component-menu", { viewport: { width: 360, height: 740 } })],
+    {
+      // The filter shifted every card: five at new places, of which four are the cards of the page and one is new.
+      "component-filter": { contrast: { measurements: [], controls: [1, 2, 3, 4, 5].map((index) => control(`#filter + #kaart${index}`, "Lees meer")), graphics: [] } },
+      // The menu opened narrow still shows the hamburger of the page at 320 wide.
+      "component-menu": { contrast: { measurements: [], controls: [control("#hamburger", "Menu"), control("#sluit", "Sluiten")], graphics: [] } },
+    },
+  );
+  const found = uiContrast(run, "1.4.11") as { controls: { candidates: { text: string; windows: string[]; occurrences: number; open?: string | null }[] } };
+  assert.deepEqual(found.controls.candidates.map((row) => [row.text, row.windows, row.occurrences]), [
+    ["Lees meer", ["standaard", "component-filter"], 5],
+    ["Menu", ["320 breed"], 1],
+    ["Sluiten", ["component-menu"], 1],
+  ]);
+  assert.equal(found.controls.candidates[0]!.open, null, "a component without a recipe has no command; the row names it");
+});

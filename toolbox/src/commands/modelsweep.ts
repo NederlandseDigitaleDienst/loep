@@ -280,7 +280,7 @@ export const BLOCKER_VARIANTS = [
 ] as const;
 
 /** For each place: what is painted over the middle of the element there, or null when the element itself is on top. */
-async function textBehindSomething(page: Page, places: string[]): Promise<(string | null)[]> {
+export async function textBehindSomething(page: Page, places: string[]): Promise<(string | null)[]> {
   return page
     .evaluate((list) => {
       const loep = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null; describe: (element: Element) => { path: string[] } } }).__loep;
@@ -297,9 +297,10 @@ async function textBehindSomething(page: Page, places: string[]): Promise<(strin
         const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
         if (!top || related(top, element) || top.shadowRoot) return null;
         // Only something that sits over the page counts: a sibling that overlaps in the normal flow is layout, not a layer.
+        // A layer that holds the element itself, such as the dialog a close button is in, is where the element is, not over it.
         for (let node: Element | null = top; node; node = node.parentElement) {
           const position: string = getComputedStyle(node).position;
-          if (position === "fixed" || position === "sticky" || node.localName === "dialog" || node.matches(":modal")) return loep.describe(top).path.join(" >>> ");
+          if (position === "fixed" || position === "sticky" || node.localName === "dialog" || node.matches(":modal")) return node.contains(element) ? null : loep.describe(top).path.join(" >>> ");
         }
         return null;
       });

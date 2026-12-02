@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Laag - Testsite sessie</title>
+<style>
+  dialog { width: 600px; height: 400px; }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+  .wrap { position: relative; }
+  .badge { position: absolute; inset: 0; background: rgba(255, 255, 255, 0.4); }
+</style></head>
+<body>
+<main>
+  <h1>Laag</h1>
+  <button type="button" id="opent">Open venster</button>
+  <dialog id="venster">
+    <h2>Venster</h2>
+    <button type="button" id="sluit">Sluiten</button>
+    <!-- A button in the dialog under another element of the same dialog: it is in the layer, not behind it. -->
+    <div class="wrap"><button type="button" id="onder">Onder de badge</button><span class="badge"></span></div>
+  </dialog>
+</main>
+<script>document.getElementById("opent").addEventListener("click", () => document.getElementById("venster").showModal());</script>
+</body>
+</html>
