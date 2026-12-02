@@ -10,7 +10,7 @@ import { inOrder, Slots, sweepAtOnce, Turns, withSpacing } from "../lib/atonce.t
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadRun, type FormErrorState, type PageData, type States } from "../lib/rundata.ts";
 import { writeOriginsOf, writesForRun, type WritePermission } from "../lib/writes.ts";
-import type { Described, TextWatch } from "../instruments/activate.ts";
+import { newTextWatch, type Described, type TextWatch } from "../instruments/activate.ts";
 import { DESKTOP, probeTrigger } from "../instruments/dialog.ts";
 import { probeForms } from "../instruments/forms.ts";
 import { probeHoverTarget } from "../instruments/hover.ts";
@@ -53,6 +53,7 @@ const mainLane: Lane = { guard: { active: false, blocked: 0 }, sweep: null, skip
 const lanes = new AsyncLocalStorage<Lane>();
 const lane = (): Lane => lanes.getStore() ?? mainLane;
 const socketMessagesBlocked = (): number => lane().guard.blocked;
+const socketMessagesSent = (): number => lane().guard.sent ?? 0;
 
 /** A browser context in the group that runs now, in the default window or in another size. */
 type OpenContext = (viewport?: { width: number; height: number }) => Promise<BrowserContext>;
@@ -272,13 +273,12 @@ interface FormsDuringStep {
   sent: FormErrorState[];
 }
 
-/** Per page and window size: the text that changes by itself, watched once and shared by the triggers there (#836). */
+/** Per page: what changes by itself, watched once and shared by the triggers there, at every window size (#836). */
 const textWatches = new Map<string, TextWatch>();
 
 async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigger: Described, runDir: string, viewport: string, claimForm: (form: FormErrorState) => boolean, stop?: StepStop, forms?: FormsDuringStep): ReturnType<typeof probeTrigger> {
-  const watchKey = `${data.label} ${viewport}`;
-  const textWatch = textWatches.get(watchKey) ?? { patterns: new Set<string>(), watched: false };
-  textWatches.set(watchKey, textWatch);
+  const textWatch = textWatches.get(data.label) ?? newTextWatch();
+  textWatches.set(data.label, textWatch);
   const page = await freshPage(context, data);
   // A button can submit a form: when the step runs out of time, this window closes (#723).
   stop?.watch(page);
@@ -289,6 +289,7 @@ async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigg
       outDir: runDir,
       viewport,
       socketMessagesBlocked,
+      socketMessagesSent,
       seenSettings,
       claimForm,
       textWatch,

@@ -1894,11 +1894,14 @@
 
   const PAGE_LEVEL = "html,body,main,[role=main]";
   const BLOCK = "section,article,aside,details,li,form,dialog,[role=region],[role=dialog],[role=tabpanel]";
+  /** A part of the page around a trigger that holds more than this share of the text of the page is the page, not the trigger's block. */
+  const MAX_BLOCK_SHARE = 0.3;
 
   /**
    * The parts of the page that belong to the trigger at the selector chain: the trigger itself, what its
-   * aria-controls names, its parent (unless that is the page or main), its neighbours, and the
-   * nearest section, article or other block around it.
+   * aria-controls names, its parent, its neighbours, and the nearest section, article or other block
+   * around it. A parent, neighbour or block is left out when it is the page or main, holds a landmark
+   * (main, header, nav and the like), or holds more than a third of the text of the page.
    */
   function triggerBlocks(chain) {
     const trigger = chain ? resolve(chain) : null;
@@ -1909,12 +1912,17 @@
       const target = root.getElementById?.(id) ?? document.getElementById(id);
       if (target) blocks.push(target);
     }
+    const pageText = Math.max(1, flatText(document.body).join("").length);
+    const small = (candidate) =>
+      candidate !== null &&
+      !candidate.matches(PAGE_LEVEL) &&
+      candidate.querySelector(LANDMARK) === null &&
+      flatText(candidate).join("").length <= pageText * MAX_BLOCK_SHARE;
     const parent = composedParent(trigger);
-    if (parent && !parent.matches(PAGE_LEVEL)) blocks.push(parent);
-    if (trigger.previousElementSibling) blocks.push(trigger.previousElementSibling);
-    for (let next = trigger.nextElementSibling, count = 0; next && count < 2; next = next.nextElementSibling, count++) blocks.push(next);
-    const block = parent ? closestComposed(parent, BLOCK) : null;
-    if (block && !block.matches(PAGE_LEVEL)) blocks.push(block);
+    const candidates = [parent, trigger.previousElementSibling];
+    for (let next = trigger.nextElementSibling, count = 0; next && count < 2; next = next.nextElementSibling, count++) candidates.push(next);
+    candidates.push(parent ? closestComposed(parent, BLOCK) : null);
+    for (const candidate of candidates) if (small(candidate)) blocks.push(candidate);
     return blocks;
   }
 

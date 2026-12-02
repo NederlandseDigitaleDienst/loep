@@ -40,6 +40,24 @@
 <p id="up-line"></p>
 </section>
 
+<section><h2>Telling</h2>
+<button id="counted" type="button">Toon de route</button>
+<p id="counted-line" hidden>De route loopt via de markt.</p>
+</section>
+
+<section><h2>Langzaam</h2>
+<button id="slow" type="button" aria-expanded="false">Toon de tijden</button>
+<p id="slow-line" hidden>Open van negen tot vijf.</p>
+</section>
+
+<div class="wrap">
+<nav aria-label="Snel"><a href="/index.html">Begin</a></nav>
+<button id="wide" type="button">Wijd</button>
+<p>Een regel.</p>
+<p>Nog een regel.</p>
+<p id="wide-line"></p>
+</div>
+
 <section><h2>Melding</h2>
 <button id="announce" type="button">Controleer</button>
 <p id="announce-line" role="status" hidden></p>
@@ -72,6 +90,21 @@ document.getElementById("announce").addEventListener("click", () => {
   line.textContent = "Alles is in orde.";
   line.hidden = false;
 });
+// A toggle that also tells a counter of visits on another host: no write of the site.
+document.getElementById("counted").addEventListener("click", () => {
+  const line = document.getElementById("counted-line");
+  line.hidden = !line.hidden;
+  fetch(`http://localhost:${location.port}/collect`, { method: "POST", body: "event=click", mode: "no-cors" }).catch(() => undefined);
+});
+// An animated accordion: the answer shows at once, aria-expanded follows when the animation ends.
+document.getElementById("slow").addEventListener("click", () => {
+  const button = document.getElementById("slow");
+  const line = document.getElementById("slow-line");
+  line.hidden = !line.hidden;
+  setTimeout(() => button.setAttribute("aria-expanded", String(!line.hidden)), 700);
+});
+// Text far from the button inside a wrapper that also holds a nav: the wrapper is not the button's block.
+document.getElementById("wide").addEventListener("click", () => { document.getElementById("wide-line").textContent = "Dit staat verderop."; });
 // A div that only reacts to a click: Space scrolls the page instead, and scrolling shows a line next to it.
 document.getElementById("map").addEventListener("click", () => { document.getElementById("map-line").textContent = "De kaart is geladen."; });
 window.addEventListener("scroll", () => { document.getElementById("up-line").textContent = window.scrollY > 0 ? "Terug naar boven" : ""; });

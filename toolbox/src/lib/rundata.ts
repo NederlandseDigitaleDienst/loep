@@ -330,6 +330,8 @@ export interface Appeared {
    * the address, sent or tried to send something, or focus was no longer on it.
    */
   closesAgain: boolean | null;
+  /** The request or socket message (method and address without the query) after which the trigger was not activated again. Absent when nothing stopped it. */
+  stoppedBy?: string;
 }
 
 /** One dialog, sheet or expander that the states probe opened by activating a trigger. */

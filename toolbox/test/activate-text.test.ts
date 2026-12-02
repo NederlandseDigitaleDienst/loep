@@ -8,6 +8,7 @@ import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { call } from "../src/browser/call.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import { announcedBy, type Described } from "../src/instruments/activate.ts";
+import { isMeaningfulWrite, registrableDomain } from "../src/lib/meaningful-write.ts";
 import { probeTrigger } from "../src/instruments/dialog.ts";
 import type { DialogState } from "../src/lib/rundata.ts";
 import { startServer, type FixtureServer as SessionServer } from "./fixtures/session-site/server.ts";
@@ -39,15 +40,17 @@ after(async () => {
   await rm(scratch, { recursive: true, force: true });
 });
 
-/** A fresh page; every request that could change something is refused and counted, as the guard of a run does. */
-async function open(url: string): Promise<{ page: Page; blocked: () => number }> {
+/**
+ * A fresh page; every request that could change something is refused with "blockedbyclient", as
+ * the guard of a run does. The guard counts only refused socket messages, so the probe has to see
+ * a refused request itself.
+ */
+async function open(url: string): Promise<Page> {
   const context = await newContext(browser);
   await context.addInitScript({ path: INPAGE_PATH });
-  let blocked = 0;
   await context.route("**/*", (route) => {
     if (["GET", "HEAD"].includes(route.request().method())) return route.continue();
-    blocked++;
-    return route.abort();
+    return route.abort("blockedbyclient");
   });
   const page = await context.newPage();
   await loadPage(page, url);
@@ -55,15 +58,15 @@ async function open(url: string): Promise<{ page: Page; blocked: () => number }>
   const refuse = page.locator("[data-keuze=weigeren]");
   if (await refuse.isVisible().catch(() => false)) await refuse.click();
   await page.waitForTimeout(200);
-  return { page, blocked: () => blocked };
+  return page;
 }
 
-async function probe(url: string, name: string): Promise<DialogState> {
-  const { page, blocked } = await open(url);
+async function probe(url: string, name: string, counters: { socketMessagesSent?: () => number } = {}): Promise<DialogState> {
+  const page = await open(url);
   try {
     const trigger = (await call<Described[]>(page, "triggers")).find((element) => element.text === name);
     assert.ok(trigger, `no trigger "${name}"`);
-    const { dialog } = await probeTrigger(page, trigger, { label: "P01", url: page.url(), outDir: scratch, viewport: "1280x800", socketMessagesBlocked: blocked, seenSettings: new Set() });
+    const { dialog } = await probeTrigger(page, trigger, { label: "P01", url: page.url(), outDir: scratch, viewport: "1280x800", socketMessagesBlocked: () => 0, ...counters, seenSettings: new Set() });
     return dialog;
   } finally {
     await page.context().close();
@@ -175,4 +178,48 @@ test("announcedBy: off is never announced, an alert always, a region that was hi
   assert.equal(announcedBy(null, "polite", "verborgen"), null);
   assert.equal(announcedBy(null, "polite", "niet in de pagina"), null);
   assert.equal(announcedBy("alert", null, "niet in de pagina"), true);
+});
+
+test("a counter of visits on another host does not stop the toggle check; a socket message does, and says so", async () => {
+  const counted = await probe(`${session.origin}/click-text.html`, "Toon de route");
+  assert.equal(counted.activatedBy, "Enter", JSON.stringify(counted));
+  assert.equal(counted.requestBlocked, undefined);
+  assert.equal(counted.appeared?.closesAgain, true);
+  assert.equal(counted.kind, "uitklapper");
+
+  // The session counts a message on a socket that was open before the trigger was activated.
+  let sent = 0;
+  const chat = await probe(`${session.origin}/click-text.html`, "Toon de route", { socketMessagesSent: () => sent++ });
+  assert.equal(chat.appeared?.closesAgain, null);
+  assert.equal(chat.appeared?.stoppedBy, "SEND (een bericht over een socket)");
+});
+
+test("aria-expanded that follows an animation counts as a change of state", async () => {
+  const slow = await probe(`${session.origin}/click-text.html`, "Toon de tijden");
+  assert.equal(slow.activatedBy, "Enter", JSON.stringify(slow));
+  assert.equal(slow.stateChanged, true);
+  assert.equal(slow.kind, "uitklapper");
+});
+
+test("a wrapper that holds a nav is not the block of the button", async () => {
+  const wide = await probe(`${session.origin}/click-text.html`, "Wijd");
+  assert.equal(wide.activatedBy, null, JSON.stringify(wide));
+});
+
+test("a carousel that announces its slides by itself is set aside", async () => {
+  const nothing = await probe(`${session.origin}/click-carousel.html`, "Doet niets");
+  assert.equal(nothing.activatedBy, null, JSON.stringify(nothing));
+});
+
+test("isMeaningfulWrite: a write to the site itself counts, a counter of visits elsewhere and a read do not", () => {
+  const request = (method: string, url: string) => ({ method: () => method, url: () => url, headers: () => ({}), postData: () => null });
+  assert.equal(registrableDomain("www.gemeente.nl"), "gemeente.nl");
+  assert.equal(registrableDomain("formulieren.gemeente.nl:8443"), "gemeente.nl");
+  assert.equal(registrableDomain("site.gov.uk"), "site.gov.uk");
+  assert.equal(registrableDomain("127.0.0.1"), "127.0.0.1");
+  const page = "https://www.gemeente.nl/contact";
+  assert.equal(isMeaningfulWrite(page, request("POST", "https://formulieren.gemeente.nl/verstuur")), true);
+  assert.equal(isMeaningfulWrite(page, request("POST", "https://region1.google-analytics.com/g/collect?v=2")), false);
+  assert.equal(isMeaningfulWrite(page, request("POST", "https://gemeente.piwik.pro/ppms.php")), false);
+  assert.equal(isMeaningfulWrite(page, request("GET", "https://www.gemeente.nl/zoek")), false);
 });
