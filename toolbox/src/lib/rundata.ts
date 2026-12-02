@@ -51,7 +51,7 @@ export interface StateEvidence {
   /** The wider text spacing, in force before the state was opened. Absent in older runs, where it was applied afterwards. */
   textSpacing?: Partial<PageData["textspacing"]> & { appliedBeforeOpening?: boolean; reachedWithSpacing?: boolean; reasonNl?: string | null; stateStillReachedAfterwards?: boolean | null };
   /** Only the text larger (the default font size doubled) in the window of this state, against the state at the default size (1.4.4). Absent in older runs. */
-  textScaling?: TextScaling & { viewport?: { width: number; height: number }; stateStillReachedAfterwards?: boolean | null };
+  textScaling?: (TextScaling & { viewport?: { width: number; height: number }; stateStillReachedAfterwards?: boolean | null }) | { viewport?: { width: number; height: number }; failedNl: string };
   /** Links and controls as they were in this state, for the comparison of visible text and name. */
   links?: Facts["links"];
   controls?: Facts["controls"];

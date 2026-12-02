@@ -244,7 +244,8 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
     const context = await open({ viewport: probe.viewport, deviceScaleFactor: probe.deviceScaleFactor });
     try {
       await measureLoaded(entry.url, sampledIn(context, `collect:${probe.name}`), async ({ page }) => {
-        if (probe.name === "zoom200") zoomSizes = await textSizes(page);
+        // Optional: a page that does not answer this keeps its zoom measurement, and only the text larger is then not laid next to zoom.
+        if (probe.name === "zoom200") zoomSizes = await textSizes(page).catch(() => []);
         const { report, visibleControls, clickables, content } = await overflowProbe(page, join(dir, "probes", `${probe.name}.png`));
         await writeJson(join(dir, "probes", `${probe.name}.json`), { ...probe, ...report, visibleControls, clickables, content });
         summary[probe.name] = { horizontalScroll: report.horizontalScroll, offenders: (report.offenders as unknown[]).length, clipped: (report.clipped as unknown[]).length };
@@ -335,7 +336,7 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
     try {
       await measureLoaded(entry.url, sampledIn(context, "collect:textscaling"), async ({ page }) => {
         // A page that does not let its font size be set (an embedded window measured in its place can refuse) keeps the rest of its measurements and says why.
-        const scaling = await textScaling(page, await textSizes(page), zoomSizes, join(dir, "probes", "textscaling.png")).catch((error: Error) => ({ failedNl: `alleen de tekst vergroten lukte niet: ${firstLineOf(error)}` }));
+        const scaling = await (async () => textScaling(page, await textSizes(page), zoomSizes, join(dir, "probes", "textscaling.png")))().catch((error: Error) => ({ failedNl: `alleen de tekst vergroten lukte niet: ${firstLineOf(error)}` }));
         await writeJson(join(dir, "probes", "textscaling.json"), scaling);
         summary.textScaling = "failedNl" in scaling ? { failed: true } : { newlyClipped: scaling.textOnly.newlyClipped.length, textGone: scaling.textOnly.textGone.length, byNeither: scaling.byNeither.length };
       });

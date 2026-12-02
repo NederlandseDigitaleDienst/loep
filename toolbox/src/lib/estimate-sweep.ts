@@ -75,8 +75,11 @@ export const SWEEP_COEFFICIENTS = {
      */
     perLink: 1.15,
     perControl: 0.2,
-    /** A state of the site model is opened by its recipe and measured with less than a page: this share of the mean page. 14 seconds a state on the test site, about 55 elsewhere. */
-    capturedStateShare: 0.45,
+    /**
+     * A state of the site model is opened by its recipe and measured with less than a page: this share of the mean page. 14 seconds a state on the test site, about 55 elsewhere,
+     * measured before each state also got only the text larger (two waits of a quarter second and a picture of the whole page), reckoned at 0.05 more.
+     */
+    capturedStateShare: 0.5,
   },
   contrast: {
     /** One page in one pass, besides its load: 0.36 seconds at 320 wide on 223 pages elsewhere. */

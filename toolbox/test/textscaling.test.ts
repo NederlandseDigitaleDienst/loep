@@ -8,7 +8,7 @@ import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import { VIEWPORT_PROBES } from "../src/instruments/overflow.ts";
 import { textScaling, textSizes, type TextScaling, type TextSize } from "../src/instruments/textsize.ts";
-import { zoom } from "../src/lib/extractors.ts";
+import { pageCoverage, stateCoverage, zoom } from "../src/lib/extractors.ts";
 import { loadProcedure } from "../src/lib/procedures.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 
@@ -66,6 +66,7 @@ test("1.4.4-inleiding: with only the text larger, the introduction of fixed heig
   assert.equal(intro.tag, "p");
   assert.equal(intro.textCut?.lost, true, "lines of the text themselves fall outside the paragraph");
   assert.ok(scaling.blocks > 0 && scaling.doubledByTextOnly > 0, "the site sizes its text in rem: it grows with the default font size");
+  assert.equal(scaling.comparedWithZoom, scaling.blocks, "every piece of text is laid next to its size at 200% zoom");
 });
 
 test("1.4.4-inleiding: Berkenveen, whose introduction grows with its text, gives no row", async () => {
@@ -75,12 +76,22 @@ test("1.4.4-inleiding: Berkenveen, whose introduction grows with its text, gives
   assert.deepEqual(scaling.textOnly.newlyClipped, [], "nothing else on the page is cut off by the larger text either");
 });
 
-const page = (label: string, scaling: PageData["textScaling"], clippedAtZoom: { path: string[] }[] = []): PageData =>
-  ({ label, dir: `pages/${label}`, item: { url: `https://example.org/${label}`, templateHash: label, kind: "page" }, facts: { counts: { elements: 10 } }, targets: [], zoom200: { visibleControls: [], horizontalScroll: false, offenders: [], clipped: clippedAtZoom }, textScaling: scaling }) as unknown as PageData;
+type Zoomed = { clipped?: { path: string[] }[]; visibleControls?: string[]; content?: { headings: string[]; textBlocks: string[] }; targets?: { tag: string; text: string }[] };
+const page = (label: string, scaling: PageData["textScaling"], zoomed: Zoomed = {}): PageData =>
+  ({
+    label,
+    dir: `pages/${label}`,
+    item: { url: `https://example.org/${label}`, templateHash: label, kind: "page" },
+    facts: { counts: { elements: 10 } },
+    targets: zoomed.targets ?? [],
+    zoom200: { visibleControls: zoomed.visibleControls ?? [], horizontalScroll: false, offenders: [], clipped: zoomed.clipped ?? [], ...(zoomed.content ? { content: zoomed.content } : {}) },
+    textScaling: scaling,
+  }) as unknown as PageData;
 
 const scaled = (parts: Partial<TextScaling["textOnly"]> = {}, rest: Partial<TextScaling> = {}): TextScaling => ({
   note: "",
   blocks: 10,
+  comparedWithZoom: 10,
   doubledByZoom: 10,
   doubledByTextOnly: 9,
   onlyByTextOnly: [],
@@ -91,23 +102,43 @@ const scaled = (parts: Partial<TextScaling["textOnly"]> = {}, rest: Partial<Text
 
 const intro = { tag: "p", text: "Hier vindt u wat u bij de gemeente kunt aanvragen.", path: ["main", "p.inleiding"], region: "main", textOverflow: "clip", textCut: { lost: true, linesCut: 1, linesHidden: 2, pixels: 40 } };
 
-type Section = { examined: boolean; newlyClippedText: { where: string; alsoClippedAt200PercentZoom: unknown; textLost: boolean | null; pages: string }[]; textGone: { where: string }[]; controlsGone: { control: string }[]; byNeither: { where: string }[]; pagesWithHorizontalScroll: string[]; states: { state: string; newlyClippedText: { where: string }[]; textGone: { where: string }[] }[]; statesWithoutLoss: string[]; statesNotMeasured: string[]; notMeasured?: { page: string; reasonNl: string }[] };
+type Row = { where: string; region: string | null; alsoClippedAt200PercentZoom: unknown; alsoNotVisibleAt200PercentZoom: unknown; textLost: boolean | null; pages: string; control: string; rows?: number; examples: string[] };
+type Section = {
+  examined: boolean;
+  newlyClippedText: Row[];
+  textGone: Row[];
+  controlsGone: Row[];
+  byNeither: Row[];
+  pagesWithHorizontalScroll: string[];
+  notComparedWithZoom: string[];
+  states: { state: string; newlyClippedText: Row[]; textGone: Row[]; controlsGone: string[]; notComparedWithZoom: boolean }[];
+  statesWithoutLoss: string[];
+  statesNotMeasured: { state: string; reasonNl: string }[];
+  notMeasured?: { page: string; reasonNl: string }[];
+};
 const section = (run: RunData): Section => (zoom(run, "1.4.4") as { textScaling: Section }).textScaling;
 
 test("the zoom dossier groups what only the larger text cuts off, says whether 200% zoom cuts it off too, and lists a state only for what is new", () => {
-  const menuItem = { tag: "li", text: "Alles over ons", path: ["nav", "li"] };
+  const menuItem = { tag: "li", text: "Alles over ons", path: ["nav", "li"], region: "navigation" };
   const run = {
-    pages: [page("P1", scaled({ newlyClipped: [intro], controlsGone: ["a:Contact"] }), [intro]), page("P2", scaled({ newlyClipped: [intro], horizontalScroll: true })), page("P3", { failedNl: "alleen de tekst vergroten lukte niet: geen sessie" })],
+    pages: [
+      page("P1", scaled({ newlyClipped: [intro], controlsGone: ["a|Contact|navigation"], horizontalScroll: true }), { clipped: [intro] }),
+      page("P2", scaled({ newlyClipped: [intro] })),
+      page("P3", { failedNl: "alleen de tekst vergroten lukte niet: geen sessie" }),
+    ],
     siteStates: {
       states: [
         { id: "component-menu", reached: true, files: { textScaling: "site-states/component-menu/textscaling.json", textScalingScreenshot: "site-states/component-menu/textscaling.png" } },
         { id: "component-dialoog", reached: true, files: { textScaling: "site-states/component-dialoog/textscaling.json" } },
+        { id: "component-zijmenu", reached: true, files: { textScaling: "site-states/component-zijmenu/textscaling.json" } },
         { id: "process-zoeken", reached: true, files: {} },
       ],
     },
     stateEvidence: {
-      "component-menu": { textScaling: { ...scaled({ newlyClipped: [intro], textGone: [menuItem] }), viewport: { width: 1280, height: 800 }, stateStillReachedAfterwards: true } },
-      "component-dialoog": { textScaling: scaled({ newlyClipped: [intro] }) },
+      "component-menu": { textScaling: { ...scaled({ newlyClipped: [intro], textGone: [menuItem], controlsGone: ["a|Contact|navigation", "button|Sluiten|null"] }), viewport: { width: 1280, height: 800 }, stateStillReachedAfterwards: true } },
+      // Sideways scrolling that a page already shows says nothing new in a state.
+      "component-dialoog": { textScaling: scaled({ newlyClipped: [intro], horizontalScroll: true }) },
+      "component-zijmenu": { textScaling: { failedNl: "alleen de tekst vergroten lukte niet: frame weg" } },
     },
   } as unknown as RunData;
   const found = section(run);
@@ -117,16 +148,60 @@ test("the zoom dossier groups what only the larger text cuts off, says whether 2
     [["main >>> p.inleiding", "P1", true, "P1,P2"]],
     "one row for both pages; at 200% zoom only P1 cut it off too",
   );
-  assert.deepEqual(found.controlsGone, [{ control: "a:Contact", pages: "P1" }]);
-  assert.deepEqual(found.pagesWithHorizontalScroll, ["P2"]);
+  assert.deepEqual(found.controlsGone.map((row) => [row.control, row.region, row.pages]), [["a|Contact|navigation", "navigation", "P1"]]);
+  assert.deepEqual(found.pagesWithHorizontalScroll, ["P1"]);
   assert.deepEqual(found.notMeasured, [{ page: "P3", reasonNl: "alleen de tekst vergroten lukte niet: geen sessie" }]);
-  // The introduction the pages already show is not repeated for a state; what only the state shows is.
+  // The introduction and the control the pages already show are not repeated for a state; what only the state shows is.
   assert.deepEqual(
-    found.states.map((row) => [row.state, row.newlyClippedText.length, row.textGone.map((entry) => entry.where)]),
-    [["component-menu", 0, ["nav >>> li"]]],
+    found.states.map((row) => [row.state, row.newlyClippedText.length, row.textGone.map((entry) => entry.where), row.controlsGone]),
+    [["component-menu", 0, ["nav >>> li"], ["button|Sluiten|null"]]],
   );
   assert.deepEqual(found.statesWithoutLoss, ["component-dialoog"]);
-  assert.deepEqual(found.statesNotMeasured, ["process-zoeken"]);
+  assert.deepEqual(found.statesNotMeasured, [
+    { state: "component-zijmenu", reasonNl: "alleen de tekst vergroten lukte niet: frame weg" },
+    { state: "process-zoeken", reasonNl: "niet gemeten in deze run" },
+  ]);
+});
+
+test("a page or state where only the larger text failed counts as measured, so the gate does not send the sweep back for it", () => {
+  const failedPage = page("P1", { failedNl: "alleen de tekst vergroten lukte niet: weigert" });
+  const run = { pages: [failedPage], siteStates: { states: [] } } as unknown as RunData;
+  assert.equal(pageCoverage(failedPage, run).textOnlyLarger, true);
+  assert.equal(pageCoverage(page("P2", undefined), run).textOnlyLarger, false, "a page without the file is a gap");
+  const state = { id: "component-menu", kind: "component", reached: true, files: { textScaling: "site-states/component-menu/textscaling.json" } };
+  assert.equal(stateCoverage(state as never, { ...run, stateEvidence: { "component-menu": { textScaling: { failedNl: "weg" } } } } as unknown as RunData).textOnlyLarger, true);
+});
+
+test("lost text comes first and the main content before the navigation; a region with many rows becomes one row", () => {
+  const header = { tag: "span", text: "Zoeken", path: ["header", "span"], region: "banner", textCut: { lost: false, linesCut: 0, linesHidden: 0, pixels: 2 } };
+  const aside = { tag: "p", text: "Let op", path: ["aside", "p"], region: "complementary", textCut: { lost: true, linesCut: 1, linesHidden: 0, pixels: 10 } };
+  const menu = Array.from({ length: 5 }, (_, index) => ({ tag: "li", text: `Punt ${index}`, path: ["nav", `li:nth-child(${index + 1})`], region: "navigation" }));
+  const body = { tag: "p", text: "Inleiding", path: ["main", "p"], region: "main" };
+  const found = section({ pages: [page("P1", scaled({ newlyClipped: [header, aside, intro], textGone: [...menu, body] }), { content: { headings: [], textBlocks: ["Punt 0", "Punt 1", "Punt 2", "Punt 3", "Punt 4"] } })] } as unknown as RunData);
+  assert.deepEqual(found.newlyClippedText.map((row) => row.where), ["main >>> p.inleiding", "aside >>> p", "header >>> span"]);
+  assert.deepEqual(
+    found.textGone.map((row) => [row.region, row.rows ?? 1, row.alsoNotVisibleAt200PercentZoom]),
+    [["main", 1, true], ["navigation", 5, false]],
+    "the menu is one row, and at 200% zoom its items are visible: no loss for R5",
+  );
+  assert.deepEqual(found.textGone[1]!.examples, ["Punt 0", "Punt 1", "Punt 2"]);
+});
+
+test("a control gone with the larger text says whether 200% zoom shows it, from the controls of the zoom probe", () => {
+  const targets = [{ tag: "a", text: "Contact" }, { tag: "a", text: "Over ons" }];
+  const found = section({ pages: [page("P1", scaled({ controlsGone: ["a|Contact|navigation", "a|Over ons|navigation"] }), { targets, visibleControls: ["a:Contact"] })] } as unknown as RunData);
+  assert.deepEqual(found.controlsGone.map((row) => [row.control, row.alsoNotVisibleAt200PercentZoom]), [["a|Contact|navigation", false], ["a|Over ons|navigation", true]]);
+});
+
+test("a page or state whose text was not laid next to 200% zoom says so", () => {
+  const run = {
+    pages: [page("P1", scaled({}, { comparedWithZoom: 0 })), page("P2", scaled({}, { blocks: 0, comparedWithZoom: 0 }))],
+    siteStates: { states: [{ id: "component-menu", reached: true, files: { textScaling: "x.json" } }] },
+    stateEvidence: { "component-menu": { textScaling: scaled({}, { comparedWithZoom: 0 }) } },
+  } as unknown as RunData;
+  const found = section(run);
+  assert.deepEqual(found.notComparedWithZoom, ["P1"], "a page without text has nothing to compare");
+  assert.deepEqual(found.states.map((row) => [row.state, row.notComparedWithZoom]), [["component-menu", true]]);
 });
 
 test("a run from before the sweep measured only the larger text says so in the dossier", () => {
@@ -137,7 +212,7 @@ test("a run from before the sweep measured only the larger text says so in the d
 });
 
 test("a long list is cut at thirty rows and says how many more there are", () => {
-  const many = Array.from({ length: 35 }, (_, index) => ({ tag: "li", text: `Punt ${index}`, path: ["nav", `li:nth-child(${index + 1})`] }));
+  const many = Array.from({ length: 35 }, (_, index) => ({ tag: "p", text: `Alinea ${index}`, path: ["main", `p:nth-child(${index + 1})`], region: `region-${index}` }));
   const found = section({ pages: [page("P1", scaled({ textGone: many }))] } as unknown as RunData) as unknown as { textGone: unknown[]; textGoneNotListed: number };
   assert.equal(found.textGone.length, 30);
   assert.equal(found.textGoneNotListed, 5);
@@ -145,11 +220,10 @@ test("a long list is cut at thirty rows and says how many more there are", () =>
 
 test("1.4.4 names every field the dossier gives under zoom.textScaling", () => {
   const body = loadProcedure("1.4.4").body;
-  const run = { pages: [page("P1", scaled({ newlyClipped: [intro] }))] } as unknown as RunData;
+  const run = { pages: [page("P1", scaled({ newlyClipped: [intro], textGone: [intro] }))], siteStates: { states: [{ id: "x", reached: true, files: {} }] } } as unknown as RunData;
   const there = JSON.stringify(section(run));
-  for (const field of ["newlyClippedText", "alsoClippedAt200PercentZoom", "textGone", "controlsGone", "byNeither", "onlyByTextOnly", "statesWithoutLoss", "notMeasured"]) {
-    assert.ok(body.includes(`\`${field}\``), `1.4.4 does not name \`${field}\``);
-    if (field !== "notMeasured") assert.ok(there.includes(`"${field}"`), `the dossier has no ${field}`);
-  }
+  const named = ["newlyClippedText", "alsoClippedAt200PercentZoom", "alsoNotVisibleAt200PercentZoom", "textGone", "controlsGone", "byNeither", "onlyByTextOnly", "notComparedWithZoom", "statesWithoutLoss", "statesNotMeasured", "notMeasured", "newlyClippedTextNotListed"];
+  for (const field of named) assert.ok(body.includes(`\`${field}\``), `1.4.4 does not name ${field}`);
+  for (const field of named.filter((name) => !["notMeasured", "newlyClippedTextNotListed"].includes(name))) assert.ok(there.includes(`"${field}"`), `the dossier has no ${field}`);
   assert.ok(body.includes("`zoom.textScaling`"));
 });

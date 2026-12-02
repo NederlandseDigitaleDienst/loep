@@ -18,6 +18,8 @@ export interface TextSize {
   tag: string;
   text: string;
   path: string[];
+  /** The landmark the text stands in (main, header, navigation and so on); absent in older measurements. */
+  region?: string | null;
   drawn: number;
 }
 
@@ -25,6 +27,7 @@ export interface TextGrowth {
   tag: string;
   text: string;
   path: string[];
+  region?: string | null;
   /** The size at which the text is drawn in the default window, in CSS pixels. */
   drawn: number;
   /** How many times larger it is drawn with zoom of the whole page to 200%; null when it is not there at that size. */
@@ -36,6 +39,8 @@ export interface TextGrowth {
 export interface TextScaling {
   note: string;
   blocks: number;
+  /** Pieces of text whose size at 200% zoom was known: 0 with text on the page means zoom was not laid next to it. Absent in older measurements. */
+  comparedWithZoom?: number;
   doubledByZoom: number;
   doubledByTextOnly: number;
   /** Text that zoom does not bring to 200% and the larger default font size does. */
@@ -46,7 +51,7 @@ export interface TextScaling {
    * What the larger default font size does to the page in the default window, against the same page
    * at the default size: the text it cuts off, the text that is no longer shown, and which controls it takes away.
    */
-  textOnly: { newlyClipped: ClippedText[]; textGone: { tag: string; text: string; path: string[] }[]; controlsGone: string[]; horizontalScroll: boolean };
+  textOnly: { newlyClipped: ClippedText[]; textGone: { tag: string; text: string; path: string[]; region?: string | null }[]; controlsGone: string[]; horizontalScroll: boolean };
 }
 
 /** Text in an element that cuts off its overflow, as `overflowReport` describes it. */
@@ -101,11 +106,12 @@ export async function textScaling(page: Page, before: TextSize[], atZoom: TextSi
   });
   const zoomed = new Map(atZoom.map((size) => [key(size.path), size.drawn * 2]));
   const larger = new Map(raised.sizes.map((size) => [key(size.path), size.drawn]));
-  const growth: TextGrowth[] = before.map((size) => ({ tag: size.tag, text: size.text, path: size.path, drawn: size.drawn, byZoom: ratio(zoomed.get(key(size.path)), size.drawn), byTextOnly: ratio(larger.get(key(size.path)), size.drawn) }));
+  const growth: TextGrowth[] = before.map((size) => ({ tag: size.tag, text: size.text, path: size.path, region: size.region ?? null, drawn: size.drawn, byZoom: ratio(zoomed.get(key(size.path)), size.drawn), byTextOnly: ratio(larger.get(key(size.path)), size.drawn) }));
   const doubled = (value: number | null): boolean => value !== null && value >= DOUBLED;
   return {
     note: TEXT_SCALING_NOTE,
     blocks: growth.length,
+    comparedWithZoom: growth.filter((entry) => entry.byZoom !== null).length,
     doubledByZoom: growth.filter((entry) => doubled(entry.byZoom)).length,
     doubledByTextOnly: growth.filter((entry) => doubled(entry.byTextOnly)).length,
     onlyByTextOnly: growth.filter((entry) => entry.byZoom !== null && !doubled(entry.byZoom) && doubled(entry.byTextOnly)),
@@ -115,7 +121,7 @@ export async function textScaling(page: Page, before: TextSize[], atZoom: TextSi
         .filter((item) => !clippedBefore.has(key(item.path)))
         .map((item) => ({ tag: item.tag, text: item.text, path: item.path, region: item.region ?? null, ...(item.textOverflow !== undefined ? { textOverflow: item.textOverflow } : {}), ...(item.textCut ? { textCut: item.textCut } : {}) })),
       // A block of text that was shown at the default size and is not with the larger one: hidden, or taken out by the page.
-      textGone: growth.filter((entry) => entry.byTextOnly === null).map((entry) => ({ tag: entry.tag, text: entry.text, path: entry.path })),
+      textGone: growth.filter((entry) => entry.byTextOnly === null).map((entry) => ({ tag: entry.tag, text: entry.text, path: entry.path, region: entry.region ?? null })),
       controlsGone: [...new Set(controlsBefore.filter((control) => !raised.controls.has(control)))],
       horizontalScroll: raised.report.horizontalScroll,
     },

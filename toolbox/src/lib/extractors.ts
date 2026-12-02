@@ -140,8 +140,8 @@ export function pageCoverage(page: PageData, run: RunData): Record<string, boole
     portrait: page.portrait !== undefined,
     contentComparedAt320: page.content !== undefined && page.reflow?.content !== undefined,
     contentComparedAt200Percent: page.content !== undefined && page.zoom200?.content !== undefined,
-    // An embedded window measured in its place may not let its font size be set; it says why.
-    textOnlyLarger: page.textScaling !== undefined && (!("failedNl" in page.textScaling) || page.item.kind === "embedded"),
+    // A page on which the measurement failed says why, and the dossier lists it under notMeasured: measuring again would not change it.
+    textOnlyLarger: page.textScaling !== undefined,
     contentComparedInPortrait: page.content !== undefined && page.portrait?.content !== undefined,
     controlsInNarrowWindow: page.narrow !== undefined,
     textSpacing: page.textspacing !== undefined,
@@ -1146,8 +1146,46 @@ function overflow(name: "reflow" | "zoom200" | "portrait", method: string): Extr
 
 /** Rows of one list of the dossier at most: a site that switches to its narrow layout with larger text can lose its whole menu on every page. */
 const TEXT_SCALING_ROWS = 30;
+/** More rows than this from one region become one row with examples: a menu that goes behind a button is one thing to look at. */
+const REGION_ROWS = 3;
 
 const capped = <T>(rows: T[]): { rows: T[]; more: number } => ({ rows: rows.slice(0, TEXT_SCALING_ROWS), more: Math.max(0, rows.length - TEXT_SCALING_ROWS) });
+
+/** The main content first, then what has no landmark, then header, navigation, footer and the rest around it. */
+const regionRank = (region: string | null | undefined): number => (region === "main" ? 0 : region === null || region === undefined ? 1 : 2);
+
+/** One answer over the pages a row stands on: true or false when all agree, the pages where it holds when they differ, null when no page could tell. */
+function acrossPages(pages: string[], total: number, holds: (label: string) => boolean | null): boolean | string | null {
+  const known = pages.map((label) => [label, holds(label)] as const).filter(([, value]) => value !== null);
+  if (known.length === 0) return null;
+  const yes = known.filter(([, value]) => value).map(([label]) => label);
+  return yes.length === known.length ? true : yes.length === 0 ? false : pagesText(yes, total);
+}
+
+type RegionRow = { region: string | null; pages: string; alsoNotVisibleAt200PercentZoom: boolean | string | null };
+
+/** Rows sorted with the main content first; a region with more than a few rows becomes one row that counts them and shows the first. */
+function byRegion<T extends RegionRow>(rows: T[], label: (row: T) => string): (T | Record<string, unknown>)[] {
+  const regions = new Map<string, T[]>();
+  for (const row of rows) regions.set(row.region ?? "", [...(regions.get(row.region ?? "") ?? []), row]);
+  const out: { rank: number; row: T | Record<string, unknown> }[] = [];
+  for (const [region, inRegion] of regions) {
+    if (inRegion.length > REGION_ROWS) {
+      const flags = [...new Set(inRegion.map((row) => JSON.stringify(row.alsoNotVisibleAt200PercentZoom)))];
+      out.push({
+        rank: regionRank(region || null),
+        row: { region: region || null, rows: inRegion.length, examples: inRegion.slice(0, REGION_ROWS).map(label), pages: [...new Set(inRegion.map((row) => row.pages))].join(" | "), alsoNotVisibleAt200PercentZoom: flags.length === 1 ? (JSON.parse(flags[0]!) as boolean | string | null) : "verschilt per rij" },
+      });
+    } else for (const row of inRegion) out.push({ rank: regionRank(row.region), row });
+  }
+  return out.sort((a, b) => a.rank - b.rank).map((entry) => entry.row);
+}
+
+/** A control as `controlKey` writes it: element, the first 40 characters of its text, region. */
+const parseControl = (key: string): { tag: string; text: string; region: string | null } => {
+  const [tag = "", text = "", region = ""] = key.split("|");
+  return { tag, text, region: region === "" || region === "null" ? null : region };
+};
 
 /**
  * Text at 200% the other way a browser offers (WCAG 1.4.4): the default font size doubled in the
@@ -1162,61 +1200,109 @@ function textOnlyLarger(run: RunData): Record<string, unknown> {
   const states = reachedStates(run);
   const stateScaling = states.flatMap((state) => {
     const evidence = run.stateEvidence?.[state.id]?.textScaling;
-    return evidence ? [{ state, evidence }] : [];
+    return evidence && !("failedNl" in evidence) ? [{ state, evidence }] : [];
+  });
+  const statesNotMeasured = states.flatMap((state) => {
+    const evidence = run.stateEvidence?.[state.id]?.textScaling;
+    if (evidence === undefined) return [{ state: state.id, reasonNl: "niet gemeten in deze run" }];
+    return "failedNl" in evidence ? [{ state: state.id, reasonNl: evidence.failedNl }] : [];
   });
   if (measured.length === 0 && stateScaling.length === 0) {
-    return { examined: false, note: "Alleen de tekst vergroten (de standaardlettergrootte verdubbeld) is in deze run niet door de veegronde gemeten. Meet het zelf met `loep zoom`.", ...(failed.length > 0 ? { notMeasured: failed } : {}) };
+    return { examined: false, note: "Alleen de tekst vergroten (de standaardlettergrootte verdubbeld) is in deze run niet door de veegronde gemeten. Meet het zelf met `loep zoom`.", ...(failed.length > 0 ? { notMeasured: failed } : {}), ...(statesNotMeasured.length > 0 ? { statesNotMeasured } : {}) };
   }
+  const total = measured.length;
   const of = { ...run, pages: measured };
   const byLabel = new Map(measured.map((page) => [page.label, page]));
+  // Without the sizes at 200% zoom the two ways are not laid next to each other: byNeither and onlyByTextOnly then say nothing there.
+  const notCompared = (scaling: TextScaling): boolean => scaling.blocks > 0 && (scaling.comparedWithZoom ?? 0) === 0;
   const clippedAtZoom = (label: string, key: string): boolean => byLabel.get(label)!.zoom200.clipped.some((element) => where(element) === key);
-  const clippedRows = group(of, (page) => scalingOf(page)!.textOnly.newlyClipped, (element) => where(element)).map((entry) => {
-    const atZoom = entry.pages.filter((label) => clippedAtZoom(label, where(entry.example)));
-    return {
+  const squash = (text: string): string => text.replace(/\s+/g, " ").trim();
+  // Not shown at 200% zoom: not among the headings and text blocks of the zoom probe. Null in a run without that content.
+  const textGoneAtZoom = (label: string, text: string): boolean | null => {
+    const content = byLabel.get(label)!.zoom200.content;
+    return content ? !content.headings.includes(squash(text)) && !content.textBlocks.includes(squash(text)) : null;
+  };
+  // Not visible at 200% zoom: what `controlsNotVisibleAtThisSize` lists for the page. Null when the control is not among the targets of the page.
+  const controlGoneAtZoom = (label: string, key: string): boolean | null => {
+    const page = byLabel.get(label)!;
+    const control = parseControl(key);
+    const present = new Set(page.zoom200.visibleControls);
+    const wide = page.targets.filter((target) => target.tag === control.tag && target.text.slice(0, 40) === control.text);
+    if (wide.length === 0) return null;
+    return wide.every((target) => !present.has(`${target.tag}:${target.text}`));
+  };
+  const lostFirst = (row: { textLost: boolean | null }): number => (row.textLost === true ? 0 : row.textLost === null ? 1 : 2);
+  const clippedRows = group(of, (page) => scalingOf(page)!.textOnly.newlyClipped, (element) => where(element))
+    .map((entry) => ({
       tag: entry.example.tag,
       text: entry.example.text.slice(0, 80),
       ...(entry.example.textOverflow !== undefined ? { textOverflow: entry.example.textOverflow } : {}),
       ...textCutOf(entry.example as unknown as Record<string, unknown>),
       region: entry.example.region ?? null,
       // Lost with both ways of enlarging: what R2 asks. Only with the larger font size: zoom may still be the way that works.
-      alsoClippedAt200PercentZoom: atZoom.length === entry.pages.length ? true : atZoom.length === 0 ? false : pagesText(atZoom, measured.length),
-      pages: pagesText(entry.pages, measured.length),
+      alsoClippedAt200PercentZoom: acrossPages(entry.pages, total, (label) => clippedAtZoom(label, where(entry.example))),
+      pages: pagesText(entry.pages, total),
       where: where(entry.example),
-    };
-  });
-  const goneRows = group(of, (page) => scalingOf(page)!.textOnly.textGone, (element) => where(element)).map((entry) => ({ tag: entry.example.tag, text: entry.example.text.slice(0, 80), pages: pagesText(entry.pages, measured.length), where: where(entry.example) }));
-  const controlRows = group(of, (page) => scalingOf(page)!.textOnly.controlsGone, (control) => control).map((entry) => ({ control: entry.example, pages: pagesText(entry.pages, measured.length) }));
+    }))
+    // Lines of text that fall outside first, then the main content before what stands around it.
+    .sort((a, b) => lostFirst(a) - lostFirst(b) || regionRank(a.region) - regionRank(b.region));
+  const goneRows = group(of, (page) => scalingOf(page)!.textOnly.textGone, (element) => where(element)).map((entry) => ({
+    tag: entry.example.tag,
+    text: entry.example.text.slice(0, 80),
+    region: entry.example.region ?? null,
+    alsoNotVisibleAt200PercentZoom: acrossPages(entry.pages, total, (label) => textGoneAtZoom(label, entry.example.text)),
+    pages: pagesText(entry.pages, total),
+    where: where(entry.example),
+  }));
+  const controlRows = group(of, (page) => scalingOf(page)!.textOnly.controlsGone, (control) => control).map((entry) => ({
+    control: entry.example,
+    region: parseControl(entry.example).region,
+    alsoNotVisibleAt200PercentZoom: acrossPages(entry.pages, total, (label) => controlGoneAtZoom(label, entry.example)),
+    pages: pagesText(entry.pages, total),
+  }));
   const growthRows = (select: (scaling: TextScaling) => TextGrowth[]) =>
-    group(of, (page) => select(scalingOf(page)!), (entry) => where(entry)).map((entry) => ({ tag: entry.example.tag, text: entry.example.text.slice(0, 60), drawn: entry.example.drawn, byZoom: entry.example.byZoom, byTextOnly: entry.example.byTextOnly, pages: pagesText(entry.pages, measured.length), where: where(entry.example) }));
+    group(of, (page) => select(scalingOf(page)!), (entry) => where(entry)).map((entry) => ({ tag: entry.example.tag, text: entry.example.text.slice(0, 60), drawn: entry.example.drawn, byZoom: entry.example.byZoom, byTextOnly: entry.example.byTextOnly, pages: pagesText(entry.pages, total), where: where(entry.example) }));
   const clipped = capped(clippedRows);
-  const gone = capped(goneRows);
-  const controls = capped(controlRows);
+  const gone = capped(byRegion(goneRows, (row) => row.text));
+  const controls = capped(byRegion(controlRows, (row) => row.control));
   const neither = capped(growthRows((scaling) => scaling.byNeither));
   const onlyText = capped(growthRows((scaling) => scaling.onlyByTextOnly));
+  const pagesScroll = measured.filter((page) => scalingOf(page)!.textOnly.horizontalScroll).map((page) => page.label);
   // What a page already shows is not said again for a state.
   const onPages = new Set([...clippedRows, ...goneRows].map((row) => row.where));
+  const controlsOnPages = new Set(controlRows.map((row) => row.control));
   const stateRows = stateScaling.map(({ state, evidence }) => {
     const newlyClipped = evidence.textOnly.newlyClipped.filter((element) => !onPages.has(where(element)));
     const textGone = evidence.textOnly.textGone.filter((element) => !onPages.has(where(element)));
+    const controlsGone = evidence.textOnly.controlsGone.filter((control) => !controlsOnPages.has(control));
     return {
       state: state.id,
       viewport: evidence.viewport ? `${evidence.viewport.width}x${evidence.viewport.height}` : null,
+      comparedWithZoom: evidence.comparedWithZoom ?? 0,
+      notComparedWithZoom: notCompared(evidence),
       newlyClippedText: newlyClipped.slice(0, TEXT_SCALING_ROWS).map((element) => ({ tag: element.tag, text: element.text.slice(0, 80), ...(element.textOverflow !== undefined ? { textOverflow: element.textOverflow } : {}), ...textCutOf(element as unknown as Record<string, unknown>), region: element.region ?? null, where: where(element) })),
-      textGone: textGone.slice(0, TEXT_SCALING_ROWS).map((element) => ({ tag: element.tag, text: element.text.slice(0, 80), where: where(element) })),
-      controlsGone: evidence.textOnly.controlsGone.slice(0, TEXT_SCALING_ROWS),
+      textGone: textGone.slice(0, TEXT_SCALING_ROWS).map((element) => ({ tag: element.tag, text: element.text.slice(0, 80), region: element.region ?? null, where: where(element) })),
+      controlsGone: controlsGone.slice(0, TEXT_SCALING_ROWS),
       byNeither: evidence.byNeither.length,
       horizontalScroll: evidence.textOnly.horizontalScroll,
       stillInThisStateAfterwards: evidence.stateStillReachedAfterwards ?? null,
       screenshot: state.files.textScalingScreenshot ?? null,
     };
   });
-  const saysSomething = (row: (typeof stateRows)[number]): boolean => row.newlyClippedText.length > 0 || row.textGone.length > 0 || row.controlsGone.length > 0 || row.byNeither > 0 || row.horizontalScroll;
+  // Sideways scrolling in a state says something only when the pages do not already scroll sideways.
+  const saysSomething = (row: (typeof stateRows)[number]): boolean => row.newlyClippedText.length > 0 || row.textGone.length > 0 || row.controlsGone.length > 0 || row.byNeither > 0 || row.notComparedWithZoom || (row.horizontalScroll && pagesScroll.length === 0);
   return {
     examined: true,
-    method: `${TEXT_SCALING_NOTE}. Op elke pagina is de pagina met de grotere lettergrootte gelegd naast dezelfde pagina op de gewone lettergrootte, in hetzelfde venster: \`newlyClippedText\` is tekst die pas met de grotere letters wordt afgekapt, \`textGone\` tekst die op de gewone grootte te zien was en met de grotere letters niet meer, \`controlsGone\` bedieningselementen die dan niet meer te zien zijn. \`alsoClippedAt200PercentZoom\` zegt of dezelfde tekst ook op 200% zoom is afgekapt (\`zoom.clippedText\`): dan gaat ze met beide manieren verloren. \`byNeither\` is tekst die met geen van beide manieren twee keer zo groot wordt, \`onlyByTextOnly\` tekst die het alleen met de grotere lettergrootte haalt. Een menu dat met grotere letters achter een knop gaat, staat onder \`textGone\` en \`controlsGone\`; dat is toegestaan als het daar bereikbaar is. Tekst die over andere tekst heen valt, meet dit niet: bekijk daarvoor de schermafbeeldingen. In elke toestand uit het sitemodel is hetzelfde gemeten in het venster van die toestand (\`states\`); daar staat alleen wat de pagina's niet al tonen.`,
+    method: `${TEXT_SCALING_NOTE}. Op elke pagina is de pagina met de grotere lettergrootte gelegd naast dezelfde pagina op de gewone lettergrootte, in hetzelfde venster: \`newlyClippedText\` is tekst die pas met de grotere letters wordt afgekapt (regels die echt wegvallen eerst, de hoofdinhoud voor kop, navigatie en voet), \`textGone\` tekst die op de gewone grootte te zien was en met de grotere letters niet meer, \`controlsGone\` bedieningselementen die dan niet meer te zien zijn. Heeft één gebied (\`region\`) meer dan ${REGION_ROWS} rijen, dan staat het als één rij met het aantal en de eerste voorbeelden. \`alsoClippedAt200PercentZoom\` zegt of dezelfde tekst ook op 200% zoom is afgekapt (\`zoom.clippedText\`), \`alsoNotVisibleAt200PercentZoom\` of de tekst of het bedieningselement ook op 200% zoom niet te zien is (\`zoom.content\`, \`zoom.controlsNotVisibleAtThisSize\`). Waar: het gaat met beide manieren verloren. Onwaar: met zoom is het wel te zien. Een lijst van pagina's: het geldt alleen op die pagina's. Null: niet na te gaan. \`byNeither\` is tekst die met geen van beide manieren twee keer zo groot wordt, \`onlyByTextOnly\` tekst die het alleen met de grotere lettergrootte haalt; \`notComparedWithZoom\` noemt pagina's met tekst waar de grootte op 200% zoom niet bekend was, zodat die twee lijsten daar niets zeggen. Tekst die over andere tekst heen valt, meet dit niet: bekijk daarvoor de schermafbeeldingen. In elke toestand uit het sitemodel is hetzelfde gemeten in het venster van die toestand (\`states\`); daar staat alleen wat de pagina's niet al tonen.`,
     pagesExamined: measured.length,
     ...(failed.length > 0 ? { notMeasured: failed } : {}),
-    pieces: { measured: measured.reduce((sum, page) => sum + scalingOf(page)!.blocks, 0), doubledByZoom: measured.reduce((sum, page) => sum + scalingOf(page)!.doubledByZoom, 0), doubledByTextOnly: measured.reduce((sum, page) => sum + scalingOf(page)!.doubledByTextOnly, 0) },
+    pieces: {
+      measured: measured.reduce((sum, page) => sum + scalingOf(page)!.blocks, 0),
+      comparedWithZoom: measured.reduce((sum, page) => sum + (scalingOf(page)!.comparedWithZoom ?? 0), 0),
+      doubledByZoom: measured.reduce((sum, page) => sum + scalingOf(page)!.doubledByZoom, 0),
+      doubledByTextOnly: measured.reduce((sum, page) => sum + scalingOf(page)!.doubledByTextOnly, 0),
+    },
+    notComparedWithZoom: measured.filter((page) => notCompared(scalingOf(page)!)).map((page) => page.label),
     newlyClippedText: clipped.rows,
     ...(clipped.more > 0 ? { newlyClippedTextNotListed: clipped.more } : {}),
     textGone: gone.rows,
@@ -1227,11 +1313,11 @@ function textOnlyLarger(run: RunData): Record<string, unknown> {
     ...(neither.more > 0 ? { byNeitherNotListed: neither.more } : {}),
     onlyByTextOnly: onlyText.rows,
     ...(onlyText.more > 0 ? { onlyByTextOnlyNotListed: onlyText.more } : {}),
-    pagesWithHorizontalScroll: measured.filter((page) => scalingOf(page)!.textOnly.horizontalScroll).map((page) => page.label),
+    pagesWithHorizontalScroll: pagesScroll,
     screenshots: representativePages(of).map((page) => ({ page: page.label, file: `${page.dir}/probes/textscaling.png` })),
     states: stateRows.filter(saysSomething),
     statesWithoutLoss: stateRows.filter((row) => !saysSomething(row)).map((row) => row.state),
-    statesNotMeasured: states.filter((state) => !stateScaling.some((entry) => entry.state.id === state.id)).map((state) => state.id),
+    statesNotMeasured,
   };
 }
 

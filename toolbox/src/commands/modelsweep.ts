@@ -696,7 +696,14 @@ export class ModelSweep {
       return { viewport: half, ...measured.report, visibleControls: measured.visibleControls };
     });
     // Only the text larger, in the window of the state (1.4.4): no new load, the font size is put back afterwards.
-    await extra("textScaling", "textscaling.json", async () => ({ viewport: size, ...(await textScaling(page, sizesBefore, sizesAtZoom, file("textScalingScreenshot", "textscaling.png"))) }));
+    // A failure is written down too: the state was tried, and the gate does not send the sweep back for it.
+    try {
+      const scaling = await textScaling(page, sizesBefore, sizesAtZoom, file("textScalingScreenshot", "textscaling.png"));
+      await writeJson(file("textScaling", "textscaling.json"), { viewport: size, ...scaling, stateStillReachedAfterwards: await stillThere() });
+    } catch (error) {
+      delete files.textScalingScreenshot;
+      await writeJson(file("textScaling", "textscaling.json"), { viewport: size, failedNl: `alleen de tekst vergroten lukte niet: ${(error as Error).message.split("\n")[0]}` });
+    }
     // The Tab walk comes last: it moves focus, which can close what was opened. It starts where focus is, so inside an opened dialog it stays there.
     await writeJson(file("tabwalk", "tabwalk.json"), await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS }));
     // What can be a time limit in this state (2.2.1). Waiting timers are set off, which changes the page: after everything else.
