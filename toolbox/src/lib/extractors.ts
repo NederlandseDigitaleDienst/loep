@@ -4,7 +4,7 @@ import { contrastRatio, floorRatio, type Rgb } from "./contrast.ts";
 import { requestVerdict } from "./sendrefusals.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
 import { enginesWithoutResult, type EngineOutcome } from "./engines.ts";
-import { REGULAR_PATH, type Clickable, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim } from "./rundata.ts";
+import { REGULAR_PATH, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim } from "./rundata.ts";
 import { documents } from "./document-evidence.ts";
 import { judgeTimer, TIMER_RULE_NL, timerNl, watchNl, type TimeLimitProbe } from "./timelimits.ts";
 import { canonicalJson } from "./canonical.ts";
@@ -1740,8 +1740,61 @@ const NOT_EXAMINED = { examined: false, note: "Het gedrag na interactie is in de
 /** Dialogs, side sheets and expanders: what happens to focus when they open and close. */
 export const dialogs: Extractor = (run) =>
   run.states
-    ? { examined: true, method: "Elke unieke knop die geen formulier verstuurt is één keer geactiveerd, eerst met Enter, dan met de spatiebalk, en pas daarna met een muisklik (zie activatedBy). Een reactie is een dialoog, een andere aria-expanded of aria-selected op de knop, een details dat opengaat, een ander adres, of tekst die verschijnt of verdwijnt. Tekst die ook verandert terwijl er niets wordt ingedrukt (een klok, een carrousel), telt niet. stateChanged is onwaar als alleen tekst veranderde. In appeared staat de tekst die verscheen (hooguit vijf stukken), met where en region, en of ze in een statusgebied staat (statusRegion met rol en aria-live, regionBefore) en dus uit zichzelf wordt voorgelezen (announced). focusAfter zegt waar de focus daarna staat. closesAgain zegt of nog een keer bedienen op dezelfde manier de tekst weer liet verdwijnen; dan is de knop daarna nog een keer bediend, zodat de tekst weer staat. Verscheen alleen tekst en ging die niet weer weg, dan is kind \"tekst verschenen\" (of \"tekst verdwenen\"). In runs van vóór deze toevoeging ontbreken stateChanged en appeared, en telde alleen tekst niet als reactie. Dat is gedaan op een breed scherm en, voor knoppen die alleen op een smal scherm bestaan, op 360 pixels breed (zie viewport). Opende er een dialoog, zijpaneel of uitklapper, dan is vastgelegd waar de focus heen ging, of Tab binnen bleef, of Escape sluit en of de focus terugkeert. Van elke geopende dialoog, uitklapper en elk geopend tabblad is een schermafbeelding gemaakt (screenshot); bij een uitklapper of tabblad staat de knop bovenaan en de geopende inhoud eronder. In runs van vóór deze toevoeging is screenshot bij uitklappers leeg. Bij een knop met kopiëren in naam of titel staat in clipboard wat de pagina tijdens het activeren naar het klembord schreef en of de browser het aannam; het klembord zelf is niet gelezen.", triggersExamined: run.states.examined.triggers, stepsNotExamined: run.states.skipped ?? [], dialogs: run.states.dialogs }
+    ? { examined: true, method: "Elke unieke knop die geen formulier verstuurt is één keer geactiveerd, eerst met Enter, dan met de spatiebalk, en pas daarna met een muisklik (zie activatedBy). Een reactie is een dialoog, een andere aria-expanded of aria-selected op de knop, een details dat opengaat, een ander adres, of tekst die verschijnt of verdwijnt. Tekst die ook verandert terwijl er niets wordt ingedrukt (een klok, een carrousel), telt niet. stateChanged is onwaar als alleen tekst veranderde. In appeared staat de tekst die verscheen (hooguit vijf stukken), met where en region, en of ze in een statusgebied staat (statusRegion met rol en aria-live, regionBefore) en dus uit zichzelf wordt voorgelezen (announced). focusAfter zegt waar de focus daarna staat. closesAgain zegt of nog een keer bedienen op dezelfde manier de tekst weer liet verdwijnen; dan is de knop daarna nog een keer bediend, zodat de tekst weer staat. Verscheen alleen tekst en ging die niet weer weg, dan is kind \"tekst verschenen\" (of \"tekst verdwenen\"). In runs van vóór deze toevoeging ontbreken stateChanged en appeared, en telde alleen tekst niet als reactie. Dat is gedaan op een breed scherm en, voor knoppen die alleen op een smal scherm bestaan, op 360 pixels breed (zie viewport). Opende er een dialoog, zijpaneel of uitklapper, dan is vastgelegd waar de focus heen ging, of Tab binnen bleef, of Escape sluit en of de focus terugkeert. Van elke geopende dialoog, uitklapper en elk geopend tabblad is een schermafbeelding gemaakt (screenshot); bij een uitklapper of tabblad staat de knop bovenaan en de geopende inhoud eronder. In runs van vóór deze toevoeging is screenshot bij uitklappers leeg. Bij een knop met kopiëren in naam of titel staat in clipboard wat de pagina tijdens het activeren naar het klembord schreef en of de browser het aannam; het klembord zelf is niet gelezen. `triggerState` geeft van de knop `aria-expanded` (bij een summary of de details open zijn), `aria-selected` en `aria-pressed` vóór en na het bedienen; null is niet gezet. Bij een uitklapper of tabblad zegt `revealed` welk deel zichtbaar werd: het element dat `aria-controls` noemt, of anders het grootste deel dat zichtbaar werd (`where`), met de bedieningselementen erin en hun rol en naam (`controls`). Bij een uitklapper staan in `engineFailures` alleen de fouten en open vragen van de regel-engines op elementen in dat deel. `focusToOpened` zegt of de focus bij openen naar binnen ging (`movedOnOpen`) en anders na hoeveel Tab-stops vanaf de knop hij daar aankwam (`stopsBefore`, de eerste stops ertussen in `between`); `reached` onwaar wil zeggen: niet binnen `stopsWalked` keer Tab. Neemt wat openging de focus, dan is daarbinnen ook getabd en Escape geprobeerd, zoals bij een dialoog. Sluit Escape een dialoog of paneel niet, dan is de eigen sluitknop (een naam met sluit, close of ×) met Enter en daarna met de spatiebalk bediend: `closedBy` is \"Escape\", \"sluitknop\" of null, en `closeControl` noemt die knop, of het toetsenbord hem bereikt (`keyboard`), of hij sloot (`closes`) en of de focus naar de knop terugging. Een sluitknop die het toetsenbord niet bereikt, is niet aangeklikt. `modelState` is de toestand uit het sitemodel die de knop opende, null als het geen enkele is. In oudere runs ontbreken deze velden.", triggersExamined: run.states.examined.triggers, stepsNotExamined: run.states.skipped ?? [], dialogs: run.states.dialogs.map(dialogRow) }
     : NOT_EXAMINED;
+
+/** A dialog row without what belongs to other criteria: the structure and images of what opened, and the measurements in an unknown dialog, are under `revealedContent`. */
+function dialogRow(dialog: DialogState): Record<string, unknown> {
+  const { revealed, unknownDialog: _measured, ...rest } = dialog;
+  if (!revealed) return revealed === undefined ? rest : { ...rest, revealed };
+  const { headings: _headings, boldOnly: _boldOnly, lists: _lists, tables: _tables, images: _images, ...kept } = revealed;
+  return { ...rest, revealed: kept };
+}
+
+const REVEALED_METHOD: Record<string, string> = {
+  "1.3.1": "Elke knop buiten een formulier is één keer bediend (zie `dialogs` bij 4.1.2). Liet hij een deel van de pagina verschijnen dat geen dialoog is, zoals het antwoord bij een vraag of een menu, dan staan hier de koppen in dat deel (`headings`, met niveau), alinea's waarvan alle tekst vet is (`boldOnly`: ze zien eruit als een tussenkop en zijn er geen voor hulpsoftware), het aantal lijsten en tabellen, en wat de regel-engines voor dit criterium op elementen in dat deel vonden (`engineFailures`). Alleen delen met iets daarvan staan erin. Wat een toestand uit het sitemodel opende, staat bij `siteStates` en hier niet; `inModel` telt die.",
+  "1.1.1": "Elke knop buiten een formulier is één keer bediend (zie `dialogs` bij 4.1.2). Liet hij een deel van de pagina verschijnen dat geen dialoog is, zoals het antwoord bij een vraag, dan staan hier de afbeeldingen in dat deel met `alt`, de toegankelijke naam uit de toegankelijkheidsboom (`accessibleName`), of hulpsoftware ze overslaat (`ignored`) en of ze in een link of knop staan (`inControl`), en wat de regel-engines voor dit criterium op elementen in dat deel vonden. Een afbeelding die met dezelfde bron en alt al zichtbaar op een pagina staat, staat bij `images` en hier niet. Wat een toestand uit het sitemodel opende, staat bij `siteStates`; `inModel` telt die.",
+  "1.4.3": "Opende een knop een dialoog die met geen enkele toestand uit het sitemodel overeenkomt, dan is het contrast van de tekst in die dialoog gemeten zoals op een pagina, in licht. Hier staat per dialoog hoeveel tekst erin is gemeten (`measured`) en elke tekst die de eis niet haalt of niet te bepalen was (`rows`). Dialogen die het sitemodel wel kent, staan onder `contrast.states`.",
+  "2.5.8": "Opende een knop een dialoog die met geen enkele toestand uit het sitemodel overeenkomt, dan is van elk doel in die dialoog de afmeting gemeten zoals op een pagina. Hier staat per dialoog hoeveel doelen erin zijn gemeten (`measured`) en elk doel kleiner dan 24 bij 24 pixels dat niet in lopende tekst staat (`small`), met het dichtstbijzijnde doel binnen de cirkel van 24 pixels (`tooCloseTo`, null: ruimte genoeg). Dialogen die het sitemodel wel kent, staan onder `targetSize.states`.",
+  "2.4.7": "Opende een knop een dialoog die met geen enkele toestand uit het sitemodel overeenkomt, dan is vanaf de plek van de focus na het openen een korte Tab-wandeling gemaakt zoals op een pagina. Per stop: of het element in de dialoog staat (`inDialog`), of de browser `:focus-visible` gaf (`focusVisible`), de outline, of de stijl verandert met focus (`styleChanges`), het deel van de uitsnede dat met focus anders is (`focusPixelShare`), het contrast van de aanduiding (`indicatorRatio`) en de uitsnede met focus (`focusScreenshot`). `focusNotMeasured` zegt waarom een stop geen meting heeft.",
+};
+
+/**
+ * What a trigger opened that no other probe looks at, per criterion: the structure and images of what an expander
+ * revealed (1.3.1, 1.1.1), and contrast, target size and focus in a dialog that no state of the site model covers.
+ */
+export const revealedContent: Extractor = (run, criterion) => {
+  if (!run.states) return NOT_EXAMINED;
+  const method = REVEALED_METHOD[criterion];
+  if (!method) return { examined: false, note: `Voor ${criterion} levert dit onderdeel niets.` };
+  const opened = run.states.dialogs.filter((dialog) => dialog.opened);
+  if (!opened.some((dialog) => dialog.triggerState !== undefined)) return { examined: false, note: "In deze run is niet vastgelegd wat een bediende knop liet verschijnen; dat kwam in een latere versie van loep." };
+  const at = (dialog: DialogState): Record<string, unknown> => ({ page: dialog.page, viewport: dialog.viewport, trigger: dialog.trigger, kind: dialog.kind, screenshot: dialog.screenshot });
+  const failures = (dialog: DialogState): DialogState["engineFailures"] => dialog.engineFailures.filter((failure) => failure.criteria.includes(criterion));
+  if (criterion === "1.3.1" || criterion === "1.1.1") {
+    const revealed = opened.filter((dialog) => dialog.revealed);
+    const inModel = revealed.filter((dialog) => dialog.modelState).length;
+    const shownOnPages = new Set(run.pages.flatMap((page) => page.facts.images.filter((image) => image.visible).map((image) => `${image.src?.split("/").pop() ?? ""}|${image.alt}`)));
+    const rows = revealed
+      .filter((dialog) => !dialog.modelState)
+      .flatMap((dialog): Record<string, unknown>[] => {
+        const region = dialog.revealed!;
+        const found = failures(dialog);
+        if (criterion === "1.3.1") {
+          if (region.headings.length === 0 && region.boldOnly.length === 0 && found.length === 0) return [];
+          return [{ ...at(dialog), where: region.where, headings: region.headings, boldOnly: region.boldOnly, lists: region.lists, tables: region.tables, engineFailures: found }];
+        }
+        const images = region.images.filter((image) => !shownOnPages.has(`${image.src ?? ""}|${image.alt}`));
+        if (images.length === 0 && found.length === 0) return [];
+        return [{ ...at(dialog), where: region.where, images, engineFailures: found }];
+      });
+    return { examined: true, method, revealedParts: revealed.length, inModel, rows };
+  }
+  const unknown = opened.filter((dialog) => dialog.unknownDialog);
+  const part = criterion === "1.4.3" ? "contrast" : criterion === "2.5.8" ? "targets" : "focus";
+  const rows = unknown.map((dialog) => ({ ...at(dialog), dialogName: dialog.dialogName, ...dialog.unknownDialog![part] }));
+  return { examined: true, method, dialogsOutsideModel: unknown.length, rows };
+};
 
 /**
  * The attempt a visitor makes, per form: what the form asks for filled in, the rest left empty.
@@ -2222,6 +2275,7 @@ export const EXTRACTORS: Record<string, Extractor> = {
   uiContrast,
   contrast,
   dialogs,
+  revealedContent,
   formErrors,
   singleKeys,
   hover,

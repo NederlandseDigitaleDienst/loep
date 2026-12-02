@@ -11,7 +11,7 @@ import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadRun, type FormErrorState, type PageData, type States } from "../lib/rundata.ts";
 import { writeOriginsOf, writesForRun, type WritePermission } from "../lib/writes.ts";
 import type { Described } from "../instruments/activate.ts";
-import { DESKTOP, probeTrigger } from "../instruments/dialog.ts";
+import { DESKTOP, probeTrigger, type ModelPart } from "../instruments/dialog.ts";
 import { probeForms } from "../instruments/forms.ts";
 import { probeHoverTarget } from "../instruments/hover.ts";
 import { browserListeners, firstKeyReaction, KEYS, leaveTextEntry, probeArrowFocus } from "../instruments/keys.ts";
@@ -272,6 +272,17 @@ interface FormsDuringStep {
   sent: FormErrorState[];
 }
 
+/** How often a run lets the rule engines look at what an expander revealed: an FAQ of many questions shares one build. */
+const REVEALED_ENGINE_RUNS = 30;
+const revealedEngines = { left: REVEALED_ENGINE_RUNS };
+
+/** The states of the site model a trigger can open on the page itself: a component with a recipe and a postcondition outside an embedded window. */
+function modelParts(): ModelPart[] {
+  const model = lane().sweep?.model;
+  if (!model) return [];
+  return model.components.flatMap((component) => (component.recipe && component.postcondition && !component.frame && !component.postcondition.frame ? [{ id: component.id, postcondition: component.postcondition }] : []));
+}
+
 async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigger: Described, runDir: string, viewport: string, claimForm: (form: FormErrorState) => boolean, stop?: StepStop, forms?: FormsDuringStep): ReturnType<typeof probeTrigger> {
   const page = await freshPage(context, data);
   // A button can submit a form: when the step runs out of time, this window closes (#723).
@@ -285,6 +296,8 @@ async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigg
       socketMessagesBlocked,
       seenSettings,
       claimForm,
+      modelParts: modelParts(),
+      revealedEngines,
       ...(forms !== undefined ? { onFormDone: (form: FormErrorState) => forms.done.push(form), onFormSend: (form: FormErrorState) => forms.sent.push(form) } : {}),
     });
   } finally {
@@ -1059,6 +1072,7 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
   const result: States = { dialogs: [], formErrors: [], singleKeys: { pagesExamined: 0, keysPressed: KEYS, reactions: [] }, hover: [], examined: { triggers: 0, forms: 0, hoverTargets: 0 } };
   try {
     seenSettings.clear();
+    revealedEngines.left = REVEALED_ENGINE_RUNS;
     // The forms, the buttons and the settings. Each distinct trigger is activated once, on the first page that has it.
     const triggersAndForms = async (): Promise<{ dialogs: States["dialogs"]; formErrors: States["formErrors"]; settings: NonNullable<States["settings"]>; triggers: number }> => {
       const allSettings: NonNullable<States["settings"]> = [];

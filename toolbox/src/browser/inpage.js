@@ -1967,6 +1967,169 @@
     return element ? isComposedAncestor(registered(containerRef), element) : false;
   }
 
+  // The elements that were visible before a control was activated. What is visible afterwards and not in here, the control revealed.
+  let shownBefore = new WeakSet();
+  const MAX_NEWLY_SHOWN = 3000;
+
+  /** Remember every element that is visible now; `newlyShown` then names what became visible since. */
+  function markShown() {
+    shownBefore = new WeakSet();
+    let count = 0;
+    for (const element of deepElements(document.body)) {
+      if (!isVisible(element)) continue;
+      shownBefore.add(element);
+      count++;
+    }
+    return count;
+  }
+
+  function newlyShown() {
+    const found = [];
+    for (const element of deepElements(document.body)) {
+      if (shownBefore.has(element) || !isVisible(element)) continue;
+      found.push(element);
+      if (found.length >= MAX_NEWLY_SHOWN) break;
+    }
+    return found;
+  }
+
+  /** How many elements became visible since `markShown`. */
+  function shownSince() {
+    return newlyShown().length;
+  }
+
+  /** The outermost elements that became visible since `markShown`: each one whose container was visible already. */
+  function revealedRoots(limit = 5) {
+    const fresh = new Set(newlyShown());
+    const roots = [];
+    for (const element of fresh) {
+      let inner = false;
+      for (let parent = composedParent(element); parent && !inner; parent = composedParent(parent)) inner = fresh.has(parent);
+      if (!inner) roots.push(element);
+    }
+    // The largest first: a panel before a stray icon that came along.
+    const area = (element) => {
+      const rect = element.getBoundingClientRect();
+      return rect.width * rect.height;
+    };
+    return roots
+      .sort((first, second) => area(second) - area(first))
+      .slice(0, limit)
+      .map((element) => ({ ...describe(element), focusables: composedWithin(element, INTERACTIVE).filter((inner) => inner.tabIndex >= 0).length }));
+  }
+
+  /** The element a control names in aria-controls, when it is shown now. */
+  function controlledRegion(chain) {
+    const trigger = resolve(chain);
+    if (!trigger) return null;
+    for (const id of (trigger.getAttribute("aria-controls") ?? "").split(/\s+/).filter(Boolean)) {
+      const root = trigger.getRootNode();
+      const element = (typeof root.getElementById === "function" ? root.getElementById(id) : null) ?? document.getElementById(id);
+      if (element && isVisible(element)) return { ...describe(element), focusables: composedWithin(element, INTERACTIVE).filter((inner) => inner.tabIndex >= 0).length };
+    }
+    return null;
+  }
+
+  /** The state a control shows assistive technology through its attributes, and an open <details> around a summary. */
+  function triggerState(chain) {
+    const element = resolve(chain);
+    if (!element) return null;
+    const details = element.localName === "summary" ? element.closest("details") : null;
+    return {
+      expanded: details ? String(details.open) : element.getAttribute("aria-expanded"),
+      selected: element.getAttribute("aria-selected"),
+      pressed: element.getAttribute("aria-pressed"),
+    };
+  }
+
+  const MAX_REGION_ITEMS = 12;
+
+  /** What an opened region holds for structure and images: headings, paragraphs of only bold text, lists, tables and images. */
+  function regionContent(ref) {
+    const region = registered(ref);
+    if (!region) return null;
+    const within = (selector) => [...(region.matches(selector) ? [region] : []), ...composedWithin(region, selector)].filter(isVisible);
+    const headings = within(HEADING)
+      .slice(0, MAX_REGION_ITEMS)
+      .map((element) => ({ level: Number(element.getAttribute("aria-level")) || Number(element.localName.slice(1)) || null, text: text(element, 80), tag: element.localName }));
+    // A paragraph whose whole text is bold looks like a heading to a sighted reader, and is none for assistive technology.
+    const boldOnly = within("p,div,li")
+      .filter((element) => {
+        const own = text(element, 120);
+        if (!own || own.length > 100) return false;
+        const bold = [...element.querySelectorAll("b,strong")].map((inner) => text(inner, 120)).join(" ").trim();
+        return bold === own && element.querySelector(HEADING) === null;
+      })
+      .slice(0, MAX_REGION_ITEMS)
+      .map((element) => text(element, 80));
+    const images = within("img,svg,[role=img],input[type=image]")
+      .filter((element) => !(element.localName === "svg" && closestComposed(composedParent(element) ?? element, "svg")))
+      .slice(0, MAX_REGION_ITEMS)
+      .map((element) => ({
+        ref: register(element),
+        tag: element.localName,
+        src: (element.getAttribute("src") ?? "").split("/").pop() || null,
+        alt: element.getAttribute("alt"),
+        ariaLabel: element.getAttribute("aria-label"),
+        size: `${Math.round(element.getBoundingClientRect().width)}x${Math.round(element.getBoundingClientRect().height)}`,
+        inControl: closestComposed(composedParent(element) ?? element, "a[href],button,[role=button],[role=link]") ? text(closestComposed(composedParent(element) ?? element, "a[href],button,[role=button],[role=link]"), 60) : null,
+      }));
+    return { headings, boldOnly, lists: within("ul,ol,dl,[role=list]").length, tables: within("table,[role=table],[role=grid]").length, images };
+  }
+
+  /** The element an engine names: a selector chain of axe (through shadow roots with " >>> ") or an XPath of Alfa. */
+  function elementForTarget(target) {
+    try {
+      if (target.startsWith("/")) return document.evaluate(target, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+      // A target in an embedded frame is not in this document.
+      if (target.includes(" | ")) return null;
+      let root = document;
+      let element = null;
+      for (const part of target.split(" >>> ")) {
+        element = root.querySelector(part);
+        if (!element) return null;
+        root = element.shadowRoot ?? element;
+      }
+      return element;
+    } catch {
+      return null;
+    }
+  }
+
+  /** For each engine target: whether it stands inside the registered region. */
+  function targetsWithin(ref, targets) {
+    const region = registered(ref);
+    return targets.map((target) => {
+      const element = elementForTarget(target);
+      return region !== undefined && region !== null && element !== null && element.nodeType === Node.ELEMENT_NODE && isComposedAncestor(region, element);
+    });
+  }
+
+  /** For each selector chain of path(): whether that element stands inside the registered region. */
+  function pathsWithin(ref, chains) {
+    const region = registered(ref);
+    return chains.map((chain) => {
+      const element = resolve(chain);
+      return region !== undefined && region !== null && element !== null && isComposedAncestor(region, element);
+    });
+  }
+
+  /** Elements in a region whose name says they close it, also those a keyboard cannot reach. Never a control that submits a form. */
+  function closeControls(ref) {
+    const region = registered(ref);
+    if (!region) return [];
+    const CLOSES = /^(sluit|sluiten|close|dismiss|annuleer|annuleren|cancel|[×✕✖xX])(\b|\s|$)|\bsluit/i;
+    return composedWithin(region, "*")
+      .filter((element) => isVisible(element) && !(element.localName === "button" && element.type === "submit" && element.form) && !(element.localName === "input" && ["submit", "image"].includes(element.type)))
+      .filter((element) => {
+        const name = `${element.getAttribute("aria-label") ?? ""} ${element.getAttribute("title") ?? ""} ${element.children.length === 0 || element.matches(INTERACTIVE) ? text(element, 40) : ""}`.trim();
+        return name !== "" && CLOSES.test(name);
+      })
+      .filter((element, index, all) => !all.some((other, at) => at !== index && other.matches(INTERACTIVE) && isComposedAncestor(other, element) && other !== element))
+      .slice(0, 3)
+      .map((element) => ({ ...describe(element), keyboard: element.matches(INTERACTIVE) && element.tabIndex >= 0 && !member(element, "disabled") }));
+  }
+
   function triggers() {
     // A tab that is not selected reveals its panel when activated; the selected one has nothing to show.
     return deepQueryAll("button,[role=button],summary,[aria-haspopup],[aria-expanded],[role=tab]")
@@ -2758,6 +2921,15 @@
     textPlaces,
     fieldStates,
     contains,
+    markShown,
+    shownSince,
+    revealedRoots,
+    controlledRegion,
+    triggerState,
+    regionContent,
+    targetsWithin,
+    pathsWithin,
+    closeControls,
     triggers,
     hoverTargets,
     boundaryTargets,
