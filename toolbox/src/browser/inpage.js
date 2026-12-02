@@ -1766,6 +1766,44 @@
     return flatText(document.body).map((chunk) => chunk.replace(/\s+/g, " ").trim()).filter(Boolean);
   }
 
+  /**
+   * Where text chunks stand in the window: per chunk (as textChunks gives them) the box of the
+   * text nodes that make it up, in window coordinates. Only chunks that are shown get a box.
+   */
+  function chunkBoxes(chunks) {
+    const wanted = new Set(chunks);
+    const boxes = [];
+    const walk = (node) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const chunk = node.textContent.replace(/\s+/g, " ").trim();
+        if (!chunk || !wanted.has(chunk)) return;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const box = range.getBoundingClientRect();
+        if (box.width > 0 && box.height > 0) boxes.push({ chunk, x: box.x, y: box.y, width: box.width, height: box.height });
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return;
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if (["script", "style", "noscript", "template"].includes(node.localName)) return;
+        const style = getComputedStyle(node);
+        if (style.display === "none" || style.visibility === "hidden" || node.getAttribute("aria-hidden") === "true") return;
+        if (node.localName === "slot") {
+          const assigned = node.assignedNodes({ flatten: true });
+          for (const child of assigned.length ? assigned : node.childNodes) walk(child);
+          return;
+        }
+        if (node.shadowRoot) {
+          for (const child of node.shadowRoot.childNodes) walk(child);
+          return;
+        }
+      }
+      for (const child of node.childNodes) walk(child);
+    };
+    walk(document.body);
+    return boxes;
+  }
+
   function liveRegionTexts() {
     return deepQueryAll("[aria-live],[role=status],[role=alert],[role=log],output")
       .map((element) => flatText(element).join(" ").replace(/\s+/g, " ").trim())
@@ -2722,6 +2760,7 @@
     resolve,
     visibleDialogs,
     textChunks,
+    chunkBoxes,
     liveRegionTexts,
     formsReport,
     submitTarget,

@@ -381,7 +381,7 @@ export interface States {
     states?: { state: string; examined: boolean; reasonNl: string | null; /** Where focus was after opening; in a text field it was taken out first. */ focusAfterOpening: string | null; focusTakenOutOfTextField: boolean; keysPressed: number; reactions: { key: string; change: string }[]; /** Keys left when the probe stopped after many reactions. */ keysNotPressed?: string[] }[];
   };
   /** `state` is set for what was found in a state of the site model, `viewport` for what was found in the narrow window. */
-  hover: { page: string; control: string; newContent: string; trigger: "hover" | "focus"; dismissedByEscape: boolean | null; staysWhenPointerMovesOntoIt: boolean | null; screenshot: string | null; state?: string; viewport?: "smal" }[];
+  hover: { page: string; control: string; newContent: string; trigger: "hover" | "focus"; dismissedByEscape: boolean | null; staysWhenPointerMovesOntoIt: boolean | null; staysUnknownNl?: string; screenshot: string | null; state?: string; viewport?: "smal" }[];
   examined: { triggers: number; forms: number; hoverTargets: number; downEventTargets?: number };
   /**
    * What the hover probe pointed at and what it left out: nothing is cut off silently. Absent in older runs.

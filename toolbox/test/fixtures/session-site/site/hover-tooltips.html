@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Uitleg bij aanwijzen - Testsite sessie</title><link rel="stylesheet" href="/site.css">
+<style>
+.tip { position: relative; display: inline-block; margin: 0 0 160px 0; }
+.tip .note { display: none; position: absolute; left: 0; width: 14rem; background: #1a1a1a; color: #ffffff; padding: 8px; }
+/* Stays: the note hangs right under the button and is part of what is pointed at. */
+#stays .note { top: 100%; }
+#stays:hover .note { display: block; }
+/* Gap: the note is 20 pixels below the button; moving there leaves the button. */
+#gap .note { top: calc(100% + 20px); }
+#gap button:hover + .note { display: block; }
+/* Far: the note sits below the window. */
+#far .note { top: 2000px; }
+#far button:hover + .note { display: block; }
+</style></head>
+<body>
+<main><h1>Uitleg bij aanwijzen</h1>
+<div class="tip" id="stays"><button type="button" id="stays-button">Blijft</button><span class="note">Deze uitleg blijft staan als de muis erop komt.</span></div>
+<div class="tip" id="gap"><button type="button" id="gap-button">Gat</button><span class="note">Deze uitleg verdwijnt over het gat.</span></div>
+<div class="tip" id="far"><button type="button" id="far-button">Ver</button><span class="note">Deze uitleg staat buiten het venster.</span></div>
+</main>
+</body>
+</html>

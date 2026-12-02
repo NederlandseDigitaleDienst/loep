@@ -18,6 +18,75 @@ export interface HoverProbeOptions {
   nonText?: NonNullable<States["hoverNonText"]>;
 }
 
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Pixels per pointer step on the way from the control to the content that appeared. */
+const STEP_PX = 4;
+/** How far inside a box the pointer goes, so it is on the box and not on its edge. */
+const INSET_PX = 2;
+
+const clamp = (value: number, low: number, high: number): number => Math.min(Math.max(value, low), Math.max(low, high));
+const centre = (box: Box): { x: number; y: number } => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+/** The point of a box, a little inside its edge, that is nearest to a point. */
+const nearestIn = (box: Box, point: { x: number; y: number }): { x: number; y: number } => ({
+  x: clamp(point.x, box.x + Math.min(INSET_PX, box.width / 2), box.x + box.width - Math.min(INSET_PX, box.width / 2)),
+  y: clamp(point.y, box.y + Math.min(INSET_PX, box.height / 2), box.y + box.height - Math.min(INSET_PX, box.height / 2)),
+});
+
+/**
+ * The way a user moves the pointer from a control to the content it showed: from the middle of
+ * the control to the edge of the control nearest the content, straight across to the nearest
+ * point of the content, and on to its middle. The pointer stays on the control or the content
+ * wherever the two touch; only a gap between them is crossed. Returned as small steps (WCAG 1.4.13).
+ */
+export function pointerPath(control: Box, content: Box, step = STEP_PX): { x: number; y: number }[] {
+  const start = centre(control);
+  const end = centre(content);
+  const entry = nearestIn(content, start);
+  const exit = nearestIn(control, entry);
+  const corners = [start, exit, entry, end];
+  const points: { x: number; y: number }[] = [start];
+  for (let index = 1; index < corners.length; index++) {
+    const from = corners[index - 1]!;
+    const to = corners[index]!;
+    const count = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / step));
+    for (let part = 1; part <= count; part++) points.push({ x: from.x + ((to.x - from.x) * part) / count, y: from.y + ((to.y - from.y) * part) / count });
+  }
+  return points.map((point) => ({ x: Math.round(point.x * 10) / 10, y: Math.round(point.y * 10) / 10 }));
+}
+
+/**
+ * Show the content again by pointing at the control, then move the pointer onto it in small steps
+ * and read whether it is still there. `null` with a reason when that could not be done.
+ */
+async function staysUnderPointer(page: Page, path: string[], appeared: string[]): Promise<{ stays: boolean | null; reasonNl?: string }> {
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(250);
+  const element = (await page.evaluateHandle((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain), path)).asElement();
+  if (!element) return { stays: null, reasonNl: "het element was niet meer te vinden" };
+  await element.hover({ timeout: 1500 }).catch(() => undefined);
+  await page.waitForTimeout(700);
+  const shown = new Set(await call<string[]>(page, "textChunks"));
+  if (!appeared.every((chunk) => shown.has(chunk))) return { stays: null, reasonNl: "de content verscheen niet opnieuw bij nog eens aanwijzen" };
+  const control = await element.boundingBox();
+  const boxes = await call<(Box & { chunk: string })[]>(page, "chunkBoxes", appeared);
+  if (!control || boxes.length === 0) return { stays: null, reasonNl: "de plek van het element of van de content is niet bekend" };
+  const from = centre(control);
+  const content = boxes.reduce((best, box) => (Math.hypot(centre(box).x - from.x, centre(box).y - from.y) < Math.hypot(centre(best).x - from.x, centre(best).y - from.y) ? box : best));
+  const viewport = page.viewportSize();
+  const route = pointerPath(control, content);
+  if (viewport && route.some((point) => point.x < 0 || point.y < 0 || point.x >= viewport.width || point.y >= viewport.height)) return { stays: null, reasonNl: "de content staat buiten het venster" };
+  for (const point of route) await page.mouse.move(point.x, point.y);
+  await page.waitForTimeout(300);
+  const after = new Set(await call<string[]>(page, "textChunks"));
+  return { stays: appeared.every((chunk) => after.has(chunk)) };
+}
+
 /** Point at one control and give it focus, and record content that appears and whether Escape dismisses it (WCAG 1.4.13). */
 export async function probeHoverTarget(page: Page, target: Described, options: HoverProbeOptions): Promise<States["hover"]> {
   const hover: States["hover"] = [];
@@ -53,14 +122,16 @@ export async function probeHoverTarget(page: Page, target: Described, options: H
     await page.keyboard.press("Escape");
     await page.waitForTimeout(250);
     const afterEscape = new Set(await call<string[]>(page, "textChunks"));
+    // Content that shows on focus only need not stay under the pointer; a dialog without new text has nothing to point at.
+    const pointer = trigger === "hover" && appeared.length > 0 ? await staysUnderPointer(page, target.path, appeared).catch(() => ({ stays: null, reasonNl: "de muis kon niet naar de content bewegen" })) : null;
     hover.push({
       page: options.label,
       control: `${target.tag} "${target.text.slice(0, 40)}" [${target.region ?? "-"}]`,
       newContent: appeared.join(" | ").slice(0, 300),
       trigger,
       dismissedByEscape: appeared.length > 0 ? appeared.every((chunk) => !afterEscape.has(chunk)) : null,
-      // Moving the pointer onto content that sits elsewhere on the page needs its position, which is not recorded yet.
-      staysWhenPointerMovesOntoIt: null,
+      staysWhenPointerMovesOntoIt: pointer?.stays ?? null,
+      ...(pointer?.reasonNl ? { staysUnknownNl: pointer.reasonNl } : {}),
       screenshot: shot,
     });
   }
