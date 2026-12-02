@@ -398,7 +398,7 @@ test("a state walk that navigates on a stop of the page is a row of the page, an
   // Two buttons with only an icon and no name: told apart by their place.
   const first = page("P1", "https://site.nl/", {}, { scrollRegions: [], tabwalkDark: null, tabwalk: walk([stop("#icoon-a"), stop("#icoon-b"), home(2)]) });
   const ids = ["s1", "s2", "s3", "s4", "s5", "s6", "s7"];
-  const zoek = () => walk([stop("#zoek", { ax: { role: "button", name: "Zoeken", ignored: false, properties: {} } })]);
+  const zoek = () => walk([stop("#zoek", { ariaLabel: "Zoeken", ax: { role: "button", name: "Zoeken", ignored: false, properties: {} } })]);
   const states: Record<string, unknown> = Object.fromEntries(ids.map((id) => [id, { contrast: { measurements: [], controls: [], graphics: [] }, tabwalk: zoek() }]));
   states["s1"] = { contrast: { measurements: [], controls: [], graphics: [] }, tabwalk: walk([home(0)], { outcome: "navigated-on-focus", stateStillReachedAfterwards: false }) };
   const run = withStates(runOf(first), ids.map((id) => capturedState(id)), states);
@@ -443,8 +443,8 @@ test("links and controls that are only on screen in a narrower window get the ch
   const hidden = { ...named("button", "#menuknop", ""), visible: false };
   // In the narrow load a banner shifted the paths: the same home link and search button are not narrow-only.
   const shifted = <T extends { path: string[] }>(item: T): T => ({ ...item, path: ["#banner", ...item.path] });
-  const first = page("P1", "https://site.nl/", { links: [home], controls: [named("button", "#zoek", "Zoeken"), hidden], clickables: [] }, {
-    narrow: { links: [shifted(home), named("a", "#mobiel", "", { href: "/mobiel" })], controls: [shifted(named("button", "#zoek", "Zoeken")), { ...hidden, visible: true }] },
+  const first = page("P1", "https://site.nl/", { links: [home], controls: [named("button", "#zoek", "Zoeken", { ariaLabel: "Zoeken" }), hidden], clickables: [] }, {
+    narrow: { links: [shifted(home), named("a", "#mobiel", "", { href: "/mobiel" })], controls: [shifted(named("button", "#zoek", "Zoeken", { ariaLabel: "Zoeken" })), { ...hidden, visible: true }] },
     smallest: { viewport: { width: 320, height: 640 }, targets: [], links: [home], controls: [{ ...hidden, visible: true }], textspacing: {} },
   });
   const found = controls(runOf(first), "4.1.2") as { controlsExamined: number; flagged: { accessibleName: string | null; flags: string[]; seenAt?: string[] }[]; rows: { accessibleName: string | null; seenAt?: string[] }[] };
