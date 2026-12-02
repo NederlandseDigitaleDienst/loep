@@ -425,8 +425,28 @@ function alternativesLanguage(run: RunData): Record<string, unknown> {
 }
 
 const primaryLang = (code: string | null | undefined): string | null => (code ? code.toLowerCase().split(/[-_]/)[0]! || null : null);
-/** The blocks of a page are cut at this many rows in the dossier; the rest is in the probe file of each page. */
+/** The blocks of a page are cut at this many rows in the dossier; every row is in a file next to it. */
 const BLOCK_ROWS = 60;
+/** Where every row of `language.textBlocks` goes when there are more than the dossier shows, relative to the run. */
+export const BLOCK_ROWS_FILE = "tasks/3.1.2/taalblokken.json";
+
+/**
+ * A file that belongs with a part of the dossier, too large to hold in it: its path relative to
+ * the run and its content. Under a symbol, so the dossier itself never holds the content; whoever
+ * writes the dossier writes these files next to it.
+ */
+export const SIDE_FILE = Symbol("sideFile");
+export interface SideFile {
+  path: string;
+  content: unknown;
+}
+
+/** Every side file in a dossier, wherever a part put it. */
+export function sideFilesOf(value: unknown): SideFile[] {
+  if (value === null || typeof value !== "object") return [];
+  const own = (value as { [SIDE_FILE]?: SideFile })[SIDE_FILE];
+  return [...(own ? [own] : []), ...Object.values(value).flatMap(sideFilesOf)];
+}
 /** From this share of the measured words on, the text of a page is in that language as a whole. */
 export const WHOLE_PAGE_SHARE = 0.8;
 
@@ -475,13 +495,22 @@ export function wholePageInOtherLanguage(main: { language: string; share: number
  * the page, so that a page without lang (a 3.1.1 matter) does not turn every block into a row. On a
  * page whose text is wholly in another language than its lang (`wholeOther`), the blocks in that
  * language are 3.1.1 too. A single sure detector is enough only from SURE_WORDS words on.
+ *
+ * eld takes Frisian for Dutch. Where Frisian is expected, its Dutch is that known error and does
+ * not count. Where eld says Dutch and cld3 Frisian, the block may be either: it counts as Frisian,
+ * but as one sure answer, not as agreement.
  */
 export function blockStrength(block: LanguagePiece, main: string | null, pageLang: string | null, wholeOther: string | null): number {
-  const sure = sureLanguages(block);
   const expected = primaryLang(block.declared) ?? main;
-  if (sure.length === 0 || expected === null || sure.includes(expected)) return 0;
+  if (expected === null) return 0;
+  const { eld, cld3 } = block.detected;
+  const mixed = eld === "nl" && cld3 === "fy";
+  const counted = Object.entries(block.detected).filter(([id, language]) => language !== null && !(id === "eld" && language === "nl" && (expected === "fy" || mixed))).map(([, language]) => language!);
+  const sure = [...new Set(counted)];
+  if (sure.length === 0 || sure.includes(expected)) return 0;
   if (wholeOther && sure.every((language) => language === wholeOther) && primaryLang(block.declared) === primaryLang(pageLang)) return 0;
-  if (agreed(block)) return 2;
+  const all = Object.values(block.detected);
+  if (!mixed && counted.length === all.length && sure.length === 1) return 2;
   return block.words >= SURE_WORDS ? 1 : 0;
 }
 
@@ -525,7 +554,9 @@ function pageBlocksLanguage(run: RunData): Record<string, unknown> {
     const main = mains.get(label);
     return main ? `${main.language} (${Math.round(main.share * 100)}%)` : null;
   };
+  const many = rows.length > BLOCK_ROWS;
   return {
+    ...(many ? { [SIDE_FILE]: { path: BLOCK_ROWS_FILE, content: { criterion: "3.1.2", noteNl: "Elke rij van language.textBlocks, in dezelfde volgorde als in het dossier: de sterkste eerst.", rowCount: rows.length, rows } } satisfies SideFile } : {}),
     examined: true,
     method: `Op elke pagina, in de begintoestand en op de standaardbreedte, is elk zichtbaar tekstblok van ${measured[0]!.languages!.minWords} woorden of meer door twee taalherkenners gelezen, met de taal die er in de code voor geldt (\`declaredLang\`). Hier staan alleen de blokken waarin een herkenner zeker een andere taal vindt (\`pointsAt\`) en geen van beide zeker de verwachte taal: de lang in de code, of zonder lang de hoofdtaal van de pagina (\`mainLanguage\`, met het aandeel van de woorden). De sterkste rijen staan eerst: waar beide herkenners het eens zijn, daarna waar één van beide zeker is (alleen bij ${SURE_WORDS} woorden of meer), elk naar lengte. Fries dat de ene herkenner als Nederlands leest en de andere zeker als Fries, telt als Fries. Blokken in de verwachte taal, en kortere blokken, staan hier niet: die lees je in het tekstbestand. Hetzelfde blok op meer pagina's is één rij.`,
     pagesExamined: measured.length,
@@ -533,7 +564,7 @@ function pageBlocksLanguage(run: RunData): Record<string, unknown> {
     ...(cut.length > 0 ? { notAllBlocks: { pages: cut, note: `Op deze pagina's zijn de eerste ${measured[0]!.languages!.maxBlocks} tekstblokken gemeten; lees de rest in het tekstbestand.` } } : {}),
     rowCount: rows.length,
     rows: rows.slice(0, BLOCK_ROWS),
-    ...(rows.length > BLOCK_ROWS ? { rowsNote: `De eerste ${BLOCK_ROWS} van ${rows.length} rijen, de sterkste eerst. Elk gemeten blok van een pagina staat met wat de herkenners vonden in haar bestand probes/languages.json (veld textBlocks, zie \`blocksFiles\`); lees daar de rest.`, blocksFiles: measured.map((page) => `${page.dir}/probes/languages.json`) } : {}),
+    ...(many ? { rowsNote: `De eerste ${BLOCK_ROWS} van ${rows.length} rijen, de sterkste eerst. Alle ${rows.length} rijen staan in dezelfde volgorde in \`allRowsFile\`; lees daar de rest.`, allRowsFile: BLOCK_ROWS_FILE } : {}),
   };
 }
 

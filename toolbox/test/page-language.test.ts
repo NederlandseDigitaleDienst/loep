@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
+import { EVIDENCE, type Look, type ScriptEvidence } from "../fixtures/evidence.ts";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { call } from "../src/browser/call.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import { languagesOf, type LanguagePieceFound, type LanguagesFound } from "../src/instruments/languages.ts";
-import { blockStrength, language, mainLanguageOf, sureLanguages, wholePageInOtherLanguage } from "../src/lib/extractors.ts";
+import { BLOCK_ROWS_FILE, blockStrength, language, sideFilesOf, mainLanguageOf, sureLanguages, wholePageInOtherLanguage } from "../src/lib/extractors.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 
 /**
@@ -101,12 +102,19 @@ test("only blocks that point at another language are rows, the strongest first",
   assert.equal(blockStrength(piece("x", 14, "nl", "match", "nl", "nl"), "nl", "nl", null), 0);
 });
 
-test("Frisian that eld reads as Dutch is Frisian when cld3 is sure of it", () => {
+test("Frisian that eld reads as Dutch is one sure answer for Frisian, and eld's Dutch does not count where Frisian is expected", () => {
   const frisian = piece("Wolkom op de webside fan de gemeente, hjir fine jo alle ynformaasje", 12, "nl", "cantTell", "nl", "fy");
   assert.deepEqual(sureLanguages(frisian), ["fy"]);
-  assert.equal(blockStrength(frisian, "nl", "nl", null), 2);
-  assert.equal(blockStrength({ ...frisian, declared: null, verdict: "cantTell" }, "nl", null, null), 2, "without lang too");
+  assert.equal(mainLanguageOf([frisian])!.language, "fy", "for the main language of a page the two count as agreement");
+  assert.equal(blockStrength(frisian, "nl", "nl", null), 1, "eld nl with cld3 fy is no agreement: one sure answer");
+  assert.equal(blockStrength({ ...frisian, words: 11 }, "nl", "nl", null), 0, "and so only from 12 words on");
+  assert.equal(blockStrength({ ...frisian, declared: null }, "nl", null, null), 1, "without lang too");
   assert.equal(blockStrength({ ...frisian, declared: "fy" }, "nl", "nl", null), 0, "with lang=fy it is in order");
+  // On a Frisian page eld's Dutch is its known error, not a sign of Dutch.
+  const onFrisianPage = piece("Wolkom op de webside fan de gemeente, hjir fine jo alle ynformaasje", 14, "fy", "cantTell", "nl", null);
+  assert.equal(blockStrength(onFrisianPage, "fy", "fy", null), 0);
+  assert.equal(blockStrength({ ...onFrisianPage, declared: null }, "fy", null, null), 0, "also when Frisian is the main language of a page without lang");
+  assert.equal(blockStrength({ ...onFrisianPage, detected: { eld: "nl", cld3: "nl" } }, "fy", "fy", null), 1, "cld3 sure of Dutch still is a row");
 });
 
 test("a page is only wholly in another language from 80% of its words on; a Dutch page with a long English part keeps its rows", () => {
@@ -133,15 +141,24 @@ test("3.1.1 gets the pages whose text is in another language, not the rows of 3.
   assert.equal((language(runOf(english), "3.3.7") as { textBlocks?: unknown; pagesInAnotherLanguage?: unknown }).pagesInAnotherLanguage, undefined, "other criteria get neither");
 });
 
-test("beyond 60 rows the dossier points at the file with every block", () => {
+test("beyond 60 rows the dossier shows the strongest and every row goes to a file next to it", () => {
   const blocks = Array.from({ length: 65 }, (_, index) => piece(`English sentence number ${index} about the parking`, 7 + (index % 3), "nl", "mismatch", "en", "en"));
-  const many = { label: "P1", item: { url: "https://site.nl/" }, dir: "pages/P1", facts: { lang: "nl", langParts: [], mainText: "" }, languages: { minWords: 5, textAlternatives: [], maxBlocks: 1000, textBlocks: [...blocks, piece("Nederlands", 2000, "nl", "match", "nl", "nl")] } } as unknown as PageData;
-  const found = (language(runOf(many), "3.1.2") as { textBlocks: Blocks & { rowCount: number; rowsNote: string; blocksFiles: string[] } }).textBlocks;
+  const pageWith = (textBlocks: LanguagePieceFound[]) => ({ label: "P1", item: { url: "https://site.nl/" }, dir: "pages/P1", facts: { lang: "nl", langParts: [], mainText: "" }, languages: { minWords: 5, textAlternatives: [], maxBlocks: 1000, textBlocks: [...textBlocks, piece("Nederlands", 2000, "nl", "match", "nl", "nl")] } }) as unknown as PageData;
+  const dossier = language(runOf(pageWith(blocks)), "3.1.2") as { textBlocks: Blocks & { rowCount: number; rowsNote: string; allRowsFile: string } };
+  const found = dossier.textBlocks;
   assert.equal(found.rowCount, 65);
   assert.equal(found.rows.length, 60);
-  assert.match(found.rowsNote, /probes\/languages\.json/);
-  assert.deepEqual(found.blocksFiles, ["pages/P1/probes/languages.json"]);
+  assert.equal(found.allRowsFile, BLOCK_ROWS_FILE);
+  assert.match(found.rowsNote, /allRowsFile/);
   assert.ok(found.rows.every((row, index) => index === 0 || found.rows[index - 1]!.words >= row.words), "the longest first");
+  const files = sideFilesOf({ evidence: { language: dossier } });
+  assert.equal(files.length, 1);
+  assert.equal(files[0]!.path, "tasks/3.1.2/taalblokken.json");
+  const content = files[0]!.content as { rowCount: number; rows: { text: string }[] };
+  assert.equal(content.rows.length, 65);
+  assert.deepEqual(content.rows.slice(0, 60), found.rows, "the same rows in the same order");
+  assert.equal(JSON.stringify(dossier).includes(content.rows[64]!.text), false, "the dossier itself does not hold the file");
+  assert.equal(sideFilesOf(language(runOf(pageWith(blocks.slice(0, 3))), "3.1.2")).length, 0, "no file when every row is shown");
 });
 
 test("a run from before the measurement says the blocks were not examined, and a state does not repeat a block of a page", () => {
@@ -154,4 +171,14 @@ test("a run from before the measurement says the blocks were not examined, and a
   const result = language(run, "3.1.2") as { textBlocks: Blocks; states: { rows: { newPieces: number }[] } };
   assert.equal(result.textBlocks.rows.length, 1, "the block is a row on the page");
   assert.equal(result.states.rows[0]!.newPieces, 0, "and not again in the state");
+});
+
+test("the regression check finds the quote with and without a lang on the page, never with lang=en", () => {
+  const check = EVIDENCE.find((entry) => entry.defect === "3.1.2-engels") as ScriptEvidence;
+  const look = (blocks: unknown[]) => ({ page: () => ({ textBlocks: blocks }), at: (path: unknown) => JSON.stringify(path) === '["blockquote > p"]' }) as unknown as Look;
+  const quote = { path: ["blockquote > p"], detected: { eld: "en", cld3: "en" } };
+  assert.equal(check.found(look([{ ...quote, verdict: "undeclared", declared: null }])), true, "the page without lang (3.1.1-taal)");
+  assert.equal(check.found(look([{ ...quote, verdict: "mismatch", declared: "nl" }])), true, "the page with lang=nl");
+  assert.equal(check.found(look([{ ...quote, verdict: "match", declared: "en" }])), false, "the twin");
+  assert.equal(check.found(look([{ ...quote, path: ["p"], verdict: "undeclared", declared: null }])), false, "another block");
 });

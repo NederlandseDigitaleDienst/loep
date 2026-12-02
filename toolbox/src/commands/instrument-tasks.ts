@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { EXTENSION, extensionsOf, finishBudget, judgeBudget, verifyBudget, walkBudget, type Coverage } from "../lib/budget.ts";
 import { canonicalJson, pageLabels, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { buildDossier } from "../lib/dossier.ts";
+import { sideFilesOf } from "../lib/extractors.ts";
 import { dossierReads, nameOf, readsOfSession, requiredParts, unreadPartsProblems } from "../lib/dossier-view.ts";
 import { cliCall } from "../lib/commands.ts";
 
@@ -1016,6 +1017,8 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     const dossierPath = join(dir, "dossier.json");
     const dossier = (options.buildDossier ?? buildDossier)(run, procedure);
     const dossierSha256 = await writeJson(join(runDir, dossierPath), dossier);
+    // What a part of the dossier holds too much of to show in it, such as every row of the language of the blocks.
+    for (const file of sideFilesOf(dossier)) await writeJson(join(runDir, file.path), file.content);
     const earlier = previous?.tasks.find((entry) => entry.criterion === procedure.id);
     const judgeSession = earlier?.judge.session ?? SESSION_BASE.judges(procedure.id);
     // Besides the walks, the sweep: what it measured that the role alone does not settle.
