@@ -23,18 +23,29 @@ export interface LanguagesFound {
   minWords: number;
   /** Text alternatives and names that are no visible text. */
   textAlternatives: LanguagePieceFound[];
-  /** In a state of the site model: the blocks of visible text, with what the opened component shows among them. */
+  /**
+   * The blocks of visible text. In a state of the site model every block, with what the opened
+   * component shows among them; on a page only the blocks of at least `minWords` words, since a
+   * shorter block is "cannot tell" for the detectors and the full text of a page is read from its
+   * text file anyway. Absent in a run from before pages had them.
+   */
   textBlocks?: LanguagePieceFound[];
+  /** On a page: the number of blocks it is cut off at, so a reader knows when not every block was measured. */
+  maxBlocks?: number;
 }
+
+/** In a state every block, short ones too; on a page the long blocks only, up to this many. */
+export const BLOCKS = { state: { max: 300, minWords: 0 }, page: { max: 1000, minWords: MIN_WORDS } } as const;
 
 /**
  * The language of what assistive technology reads and a sighted user does not see as text (text
- * alternatives, aria-label, titles), and in a state also of the visible text: each piece with the
- * lang that holds for it and what two detectors found (WCAG 3.1.2). Nothing is judged.
+ * alternatives, aria-label, titles) and of the visible text: each piece with the lang that holds
+ * for it and what two detectors found (WCAG 3.1.2). Nothing is judged.
  */
-export async function languagesOf(page: Page, options: { blocks: boolean }): Promise<LanguagesFound> {
+export async function languagesOf(page: Page, options: { blocks: keyof typeof BLOCKS }): Promise<LanguagesFound> {
   type Piece = Omit<LanguagePieceFound, "verdict" | "detected" | "reason">;
   const alternatives = await languageOfPieces(await call<Piece[]>(page, "textAlternatives"));
-  const blocks = options.blocks ? await languageOfPieces(await call<Piece[]>(page, "textBlocksWithLang", 300)) : null;
-  return { minWords: MIN_WORDS, textAlternatives: alternatives, ...(blocks ? { textBlocks: blocks } : {}) };
+  const { max, minWords } = BLOCKS[options.blocks];
+  const blocks = await languageOfPieces(await call<Piece[]>(page, "textBlocksWithLang", max, minWords));
+  return { minWords: MIN_WORDS, textAlternatives: alternatives, textBlocks: blocks, ...(options.blocks === "page" ? { maxBlocks: max } : {}) };
 }

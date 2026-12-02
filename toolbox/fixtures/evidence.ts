@@ -192,7 +192,8 @@ export const EVIDENCE: Evidence[] = [
   { defect: "2.5.8-paginering", whereNl: ENGINES_NL, found: engines(["2.5.8"]) },
   // 3.x
   { defect: "3.1.1-taal", whereNl: ENGINES_NL, pages: [ARTICLE, NOT_FOUND], found: engines(["3.1.1"]) },
-  { defect: "3.1.2-engels", agentNl: "Welke taal een zin heeft, vraagt lezen; de herkenning van taal is een hulp, geen bewijs." },
+  // Whether the page has a lang (3.1.1-taal takes it away) decides between undeclared and mismatch; either way no lang="en" holds for the quote.
+  { defect: "3.1.2-engels", whereNl: "probes/languages.json, textBlocks: beide taalherkenners lezen het citaat als Engels, en er geldt geen lang=\"en\"", found: (look) => list(look.page("probes/languages.json")?.textBlocks).some((entry) => (entry.verdict === "undeclared" || (entry.verdict === "mismatch" && !/^en\b/i.test(String(entry.declared)))) && entry.detected?.eld === "en" && entry.detected?.cld3 === "en" && look.at(entry.path)) },
   { defect: "3.2.1-voetlink", whereNl: "probes/tabwalk.json, focusThrownAwayBy: de link gooit de focus weg", found: (look) => list(look.page("probes/tabwalk.json")?.focusThrownAwayBy).length > 0 },
   { defect: "3.2.2-wijk", whereNl: "states.json, settings: een andere keuze in de lijst verandert de context", found: (look) => list(look.run("states.json")?.settings).some((row) => row.page === look.label && /^select /.test(String(row.control)) && Boolean(row.contextChange)) },
   {

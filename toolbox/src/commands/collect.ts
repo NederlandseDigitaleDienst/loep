@@ -209,8 +209,8 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
           // The order of the code against the order on screen, and text laid out with spaces or line breaks (1.3.2).
           await writeJson(join(dir, "probes", "order.json"), await visualOrder(page));
           await writeJson(join(dir, "probes", "spacedtext.json"), { candidates: await call(page, "spacedText") });
-          // The language of text alternatives and names, which the text of the page does not hold (3.1.2).
-          await writeJson(join(dir, "probes", "languages.json"), await languagesOf(page, { blocks: false }));
+          // The language of text alternatives and names, which the text of the page does not hold, and of its longer blocks of text (3.1.2).
+          await writeJson(join(dir, "probes", "languages.json"), await languagesOf(page, { blocks: "page" }));
           // Repeated items and icons that differ only in colour, with the ratio between the colours (1.4.1). It scrolls and scrolls back.
           await writeJson(join(dir, "probes", "colouronly.json"), await colourOnlyOrReason(page));
           // The walk draws its numbered picture itself, before any other key is pressed.

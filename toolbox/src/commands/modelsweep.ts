@@ -730,7 +730,7 @@ export class ModelSweep {
     await extra("order", "order.json", async () => ({ ...(await visualOrder(page)) }));
     // The text of the opened state, and the language of that text and of every text alternative and name in it (3.1.2).
     await writeFileAtomic(file("text", "text.txt"), `${await call<string>(page, "bodyText")}\n`);
-    await extra("languages", "languages.json", async () => ({ ...(await languagesOf(page, { blocks: true })) }));
+    await extra("languages", "languages.json", async () => ({ ...(await languagesOf(page, { blocks: "state" })) }));
     // Repeated items and icons in the opened state that differ only in colour, such as the results of a search (1.4.1).
     await extra("colourOnly", "colouronly.json", async () => ({ ...(await colourOnly(page)) }));
     // Every picture in the state, cut out and read with text recognition (1.1.1, 1.4.5): a picture a page had is not read again.

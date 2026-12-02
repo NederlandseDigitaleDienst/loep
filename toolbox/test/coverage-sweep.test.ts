@@ -115,7 +115,7 @@ test("the order of code and screen is measured per page and at 320 wide, and tex
 
 test("the language of a text alternative is recorded with the lang that holds for it and what the detectors find", async () => {
   const page = await open("/between.html");
-  const found = await languagesOf(page, { blocks: true });
+  const found = await languagesOf(page, { blocks: "state" });
   const alt = found.textAlternatives.find((piece) => piece.kind === "alt")!;
   assert.equal(alt.text, "The town hall seen from the market square at night");
   assert.equal(alt.declared, "nl", "the lang of the page holds for the image");
