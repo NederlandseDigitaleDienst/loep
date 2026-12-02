@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ariaLabelReplacesText, contrast, controls, frameNotLoaded, headingsAsBypass, HIDDEN_INPUT, keyboard, knownPlayer, labelInName, links, pointer, scrollContainer, singleKeys, textSpacing } from "../src/lib/extractors.ts";
+import { ariaLabelReplacesText, contrast, controls, frameNotLoaded, headingsAsBypass, HIDDEN_INPUT, keyboard, knownPlayer, labelInName, links, pointer, scrollContainer, singleKeys, siteStates, textSpacing } from "../src/lib/extractors.ts";
+import { loadProcedure } from "../src/lib/procedures.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 
 const box = { x: 0, y: 0, width: 100, height: 20 };
@@ -196,4 +197,20 @@ test("the dossier says what the press probe and the key probe examined and what 
   const keys = singleKeys(run, "2.1.4") as { states: { state: string; reactions: { key: string }[] }[] };
   assert.deepEqual(keys.states.map((row) => [row.state, row.reactions.map((reaction) => reaction.key)]), [["component-zoek", ["k"]]]);
   assert.equal((singleKeys({ ...run, states: { ...states, singleKeys: { ...states.singleKeys, states: undefined } } } as unknown as RunData, "2.1.4") as { states: { examined: boolean } }).states.examined, false);
+});
+
+test("each opened component and process in siteStates names its screenshot at the top of its row, and 1.4.1 asks to open it (#815)", () => {
+  const first = page("P1", "https://site.nl/", {});
+  const opened = (id: string, kind: string, files: Record<string, string>) => ({ ...capturedState(id, { kind, modelId: id.replace(/^(component|process)-/, "") }), files });
+  const run = {
+    ...runOf(first),
+    siteModel: { blockers: [], pageTypes: [], components: [{ id: "afvalwijzer", type: "search", descriptionNl: "Zoekt tijdens het typen.", pageTypes: ["start"], recipe: "component-afvalwijzer", postcondition: null }, { id: "oud", type: "menu", descriptionNl: "Ging niet open.", pageTypes: ["start"], recipe: "component-oud", postcondition: null }], processes: [{ id: "zoeken", descriptionNl: "Zoeken met Enter.", recipe: "process-zoeken", postcondition: null }], frames: [], notesNl: [] },
+    siteStates: { siteSha256: "", seeded: { blockers: [], cookies: 0, storedValues: 0 }, dismissals: [], states: [opened("component-afvalwijzer", "component", { screenshot: "site-states/component-afvalwijzer/screenshot.png", facts: "site-states/component-afvalwijzer/facts.json" }), { ...opened("component-oud", "component", {}), reached: false, reasonNl: "stap 1 vond het element niet" }, opened("process-zoeken", "process", { screenshot: "site-states/process-zoeken/screenshot.png" })] },
+    stateEvidence: {},
+  } as unknown as RunData;
+  const found = siteStates(run, "1.4.1") as { components: Record<string, unknown>[]; processes: Record<string, unknown>[] };
+  assert.deepEqual(found.components.map((row) => Object.keys(row).slice(Object.keys(row).indexOf("state"), Object.keys(row).indexOf("state") + 2)), [["state", "screenshot"], ["state", "screenshot"]], "right after the name of the state");
+  assert.deepEqual([...found.components, ...found.processes].map((row) => [row.state, row.screenshot]), [["component-afvalwijzer", "site-states/component-afvalwijzer/screenshot.png"], ["component-oud", null], ["process-zoeken", "site-states/process-zoeken/screenshot.png"]]);
+  const steps = loadProcedure("1.4.1").body.split("## Werkwijze")[1]!.split("## ")[0]!;
+  assert.match(steps, /van elk onderdeel en elk proces in `siteStates` \(`components` en `processes`\) dat is bereikt \(`reached`\) de schermafbeelding `screenshot`/);
 });
