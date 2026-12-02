@@ -75,8 +75,8 @@ test("2.1.1: the Tab walk in the narrow window is laid next to what there is to 
 test("2.2.1: timers that a step of a recipe started are told apart from the ones the page starts when it loads", () => {
   const first = page("P1", { facts: { headings: [], landmarks: [], links: [], controls: [], iframes: [], listeners: {}, timers: { intervals: [1000], longTimeouts: [] }, counts: { elements: 1 } } });
   const run = withStates(runOf([first], { inventory: { totals: { metaRefresh: 0, passwordFields: 0 } } }), [state("process-inlog", { kind: "process" }), state("component-menu"), state("component-oud")], {
-    "process-inlog": { timers: { intervals: [1000, 5000], longTimeouts: [1800000] } },
-    "component-menu": { timers: { intervals: [1000], longTimeouts: [] } },
+    "process-inlog": { facts: { timers: { intervals: [1000, 5000], longTimeouts: [1800000] } } },
+    "component-menu": { facts: { timers: { intervals: [1000], longTimeouts: [] } } },
   });
   const after = (timing(run, "2.2.1") as { afterAction: { examined: boolean; statesExamined: number; statesWithTimersAfterAction: { state: string; comparedWithPage: string; intervalsStartedAfterAction: number[]; longTimeoutsStartedAfterAction: number[] }[]; statesWithoutTimersAfterAction: string[] } }).afterAction;
   assert.deepEqual([after.examined, after.statesExamined], [true, 2], "a state without the count is not said to have none");
@@ -179,7 +179,7 @@ test("1.1.1 and 1.4.5: the images of every opened state, and the text recognised
   const first = page("P1", { facts: facts({ images: [logo] }), pictures: { pictures: [picture("aaa", read), picture("", { notReadNl: "kleiner dan 16 pixels" }, { sha256: null, crop: null, box: { x: 0, y: 0, width: 10, height: 10 } })], recognised: 1 } });
   const second = page("P2", { facts: facts({ images: [logo] }), pictures: { pictures: [picture("aaa", read)], recognised: 0 } });
   const banner = image("img", "#banner", "Welkom in het menu");
-  const run = withStates(runOf([first, second]), [state("component-menu")], { "component-menu": { images: [logo, banner], backgroundImages: [], pictures: { pictures: [picture("bbb", { hasText: false, text: "", words: 0, confidence: null }, { where: "#banner" })], recognised: 1 } } });
+  const run = withStates(runOf([first, second]), [state("component-menu")], { "component-menu": { facts: { images: [logo, banner], backgroundImages: [] }, pictures: { pictures: [picture("bbb", { hasText: false, text: "", words: 0, confidence: null }, { where: "#banner" })], recognised: 1 } } });
   const found = images(run, "1.4.5") as { rows: unknown[]; inStates: { examined: boolean; imagesOnlyInStates: { alt: string; states: string[] }[] }; textInPictures: { examined: boolean; picturesRead: number; picturesWithText: number; withText: { recognisedText: string; seenOn: string; crop: string }[]; withoutText: { seenOn: string }[]; notRead: unknown[] } };
   assert.equal(found.rows.length, 1);
   assert.deepEqual(found.inStates.imagesOnlyInStates.map((row) => [row.alt, row.states]), [["Welkom in het menu", ["component-menu"]]], "the logo is on the pages already; the image in the menu is new");

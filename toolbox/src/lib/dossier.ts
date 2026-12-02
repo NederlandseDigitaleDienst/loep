@@ -1,4 +1,4 @@
-import { COUNT_UNIT_NL, EXTRACTORS } from "./extractors.ts";
+import { COUNT_UNIT_NL, EXTRACTORS, readsAnyStateSection, STATES_COMPARED_NL } from "./extractors.ts";
 import type { Procedure } from "./procedures.ts";
 import type { RunData } from "./rundata.ts";
 import { criterionById } from "./wcag.ts";
@@ -33,6 +33,8 @@ export function buildDossier(run: RunData, procedure: Procedure): Record<string,
     legend: EXTRACTORS.legend!(run, procedure.id),
     // Only when the states of the site model were measured.
     ...(run.siteModel && run.siteStates ? { siteStates: EXTRACTORS.siteStates!(run, procedure.id) } : {}),
+    // Once for every state section in the evidence: how a state is compared with its page.
+    ...(run.siteModel && run.siteStates && readsAnyStateSection(procedure.id, procedure.evidence) ? { inStatesMethod: STATES_COMPARED_NL } : {}),
     ...(zero.length > 0
       ? { inventoryForApplicability: { note: "Tellingen over alle pagina's van de site. Alleen als alles nul is, kan 'niet van toepassing' overwogen worden.", unitNl: COUNT_UNIT_NL, counts: zero, allZero: zero.every((entry) => entry.total === 0) } }
       : {}),

@@ -1240,8 +1240,8 @@ test("explore, check-site, the sweep and the gate work together on a site with a
   for (const name of ["orderComparedWide", "orderCompared320", "spacedTextSearched", "textAlternativesLanguage", "imageTextRecognised", "controlsBetweenWidthsSearched"]) assert.equal(startLegend.coverage[name], true, name);
   assert.ok(start.widths!.widthsTried.length > 3);
   assert.deepEqual(start.widths!.controls, [], "nothing on this site only shows between the measured widths");
-  assert.equal(data.stateEvidence!["component-menu"]!.links!.length > 0, true);
-  assert.ok(Array.isArray(data.stateEvidence!["component-menu"]!.clickables), "the clickables of a state travel with its evidence (2.1.1)");
+  assert.equal(data.stateEvidence!["component-menu"]!.facts!.links.length > 0, true);
+  assert.ok(Array.isArray(data.stateEvidence!["component-menu"]!.facts!.clickables), "the clickables of a state travel with its evidence (2.1.1)");
   const menuWalk = data.stateEvidence!["component-menu"]!.tabwalk!;
   assert.ok(menuWalk.stateStillReachedBefore !== undefined && menuWalk.stateStillReachedAfterwards !== undefined, "the Tab walk of a state says whether the state held around it");
   assert.ok(menuWalk.outcome !== "completed" || menuWalk.completedBy !== undefined, "a completed walk says how it completed");
