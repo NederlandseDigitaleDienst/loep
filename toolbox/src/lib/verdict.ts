@@ -598,6 +598,24 @@ export interface VerificationContext extends InstrumentContext {
   session: string;
   /** The verdict of the judge, already validated. */
   judge: Verdict;
+  /** The procedure of this criterion as the verifier's task gave it. Without it, the passage a drop on the norm quotes is not checked. */
+  procedureText?: string;
+}
+
+/** The shortest quotation of the procedure that can carry a drop on the norm: a clause, not a word. */
+export const MIN_PROCEDURE_QUOTE = 25;
+
+/** Text of a procedure or a quotation of it as it is compared: without the marks of markdown, in lower case. */
+const procedureComparable = (text: string): string => comparableText(text.replace(/[`*]/g, "")).toLowerCase();
+
+/** Whether a text quotes, between quotation marks, a passage of at least `MIN_PROCEDURE_QUOTE` characters of the procedure. */
+export function quotesProcedure(text: string, procedure: string): boolean {
+  const source = procedureComparable(procedure);
+  // Backticks inside a quotation are code to quotedFragments; here they are only the procedure's markdown.
+  return quotedFragments(text.replace(/`/g, "")).some((fragment) => {
+    const passage = procedureComparable(fragment).replace(/[.,;:]$/, "");
+    return passage.length >= MIN_PROCEDURE_QUOTE && source.includes(passage);
+  });
 }
 
 const CRITERION_ID = /^\d\.\d\.\d{1,2}$/;
@@ -1169,6 +1187,17 @@ export function validateVerification(input: unknown, context: VerificationContex
     } else if (check.reproduced === false) {
       if (!DROP_REASONS.includes(check.dropped as (typeof DROP_REASONS)[number])) problems.push(`${at}: dropped must be one of ${DROP_REASONS.join(", ")}`);
       if (!isText(check.reasonNl, 20)) problems.push(`${at}: reasonNl must say why the finding was dropped`);
+      // A drop rests on what the verifier saw itself, never on reading the judge's verdict alone. Only a session
+      // that ran out of budget may leave a finding it did not get to without one, and then says so in "budget op:".
+      const ranOut = (Array.isArray(verdict.missingNl) ? verdict.missingNl : []).some((point) => typeof point === "string" && openPoint(point).kind?.prefix === "budget op");
+      if (!(Array.isArray(check.evidence) && check.evidence.some(ownShowing)) && !(check.dropped === "notReproduced" && ranOut)) {
+        problems.push(`${at}: a dropped finding needs in evidence at least one look or measure observation of session "${context.session}": where you looked for the defect and did not see it, or where you saw it and the procedure allows it or places it elsewhere. A claim about the site in reasonNl rests on such an observation too. Without one the finding stays, or, when your budget ran out after two extensions, it is "notReproduced" next to a point "budget op:"`);
+      }
+      // That the norm does not call it a defect, or that it belongs elsewhere, is a reading. It rests on a passage of
+      // the procedure, which is the reading of the norm this evaluation holds to, not on the verifier's own.
+      if ((check.dropped === "notSupported" || check.dropped === "wrongCriterion") && typeof context.procedureText === "string" && isText(check.reasonNl) && !quotesProcedure(check.reasonNl, context.procedureText)) {
+        problems.push(`${at}: a finding dropped as ${check.dropped} rests on the procedure, not on your own reading: quote in reasonNl, between quotation marks and word for word (at least ${MIN_PROCEDURE_QUOTE} characters), the passage of the procedure for this criterion that ${check.dropped === "notSupported" ? "allows the deviation" : "places it under another criterion"}, from "Wat het criterium vraagt", a decision rule, the way of working or the pitfalls. Is there no such passage, keep the finding`);
+      }
       if (check.dropped === "wrongCriterion" && !(typeof check.belongsTo === "string" && CRITERION_ID.test(check.belongsTo) && check.belongsTo !== context.criterion)) problems.push(`${at}: belongsTo must name the criterion the finding does belong to`);
       else if (check.dropped === "wrongCriterion" && !(Array.isArray(verdict.crossCandidates) && verdict.crossCandidates.some((cross) => cross?.criterion === check.belongsTo))) problems.push(`${at}: a finding that belongs to criterion ${check.belongsTo} reaches that criterion only through an entry for it in crossCandidates, with an observation of your own`);
       if (finalKeys.has(key)) problems.push(`${at}: a dropped finding cannot stay in findings`);

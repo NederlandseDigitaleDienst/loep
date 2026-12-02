@@ -1557,7 +1557,7 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
   }
   else if (round === "finish") problems = validateFinish(verdict, { ...context, session: part.session, openPoints: task.finish!.points });
   else if (!(await instrumentVerdictIsCurrent(runDir, task, "judge", observations))) problems = ["the verdict of the judge must be validated, and unchanged since, before the verification"];
-  else problems = validateVerification(verdict, { ...context, session: part.session, judge: await readJson<Verdict>(join(runDir, task.judge.output)) });
+  else problems = validateVerification(verdict, { ...context, session: part.session, judge: await readJson<Verdict>(join(runDir, task.judge.output)), ...procedureOfTask(runDir, part.prompt) });
   problems.push(...budgetPointProblems(runDir, verdict, part.session));
   // Read only once the verdict has its form: it walks the findings and what they cite.
   if (problems.length === 0) problems.push(...frameFocusProblems(verdict, dossier.legend, observations.records));
@@ -1574,6 +1574,18 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
   if (scope) problems.push(...outsideScopePointProblems(verdict.missingNl, (url) => inScope(scope, url)));
   if (problems.length === 0) await stampNow(runDir, part.output, (await verdictStamp(runDir, task, round, observations))!);
   return problems;
+}
+
+/** The heading under which a task file gives the procedure of its criterion, as the templates write it. */
+export const PROCEDURE_HEADING = "## Procedure voor dit criterium";
+
+/** The procedure a task file gave its agent: what follows the heading. Nothing when the file or the heading is not there, so an older run is not checked against it. */
+export function procedureOfTask(runDir: string, prompt: string): { procedureText?: string } {
+  const path = join(runDir, prompt);
+  if (!existsSync(path)) return {};
+  const text = readFileSync(path, "utf8");
+  const at = text.lastIndexOf(PROCEDURE_HEADING);
+  return at < 0 ? {} : { procedureText: text.slice(at + PROCEDURE_HEADING.length) };
 }
 
 /**

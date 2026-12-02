@@ -179,14 +179,14 @@ test("a finding that is not reproduced is dropped with a reason, and never becom
     missingNl: ["proef werkte niet: de datum op P01 gaf bij een nieuwe meting 4,6 op 1; de bevinding is niet gereproduceerd."],
     attempts: [{ missing: 1, triedNl: "De datum op P01 twee keer gemeten op een verse pagina, met contrast en met een uitsnede.", evidence: ["v143-0002", "v143-0003"] }],
     observations: [{ ...seen, evidence: ["v143-0002"] }],
-    verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: false, evidence: [], dropped: "notReproduced", reasonNl: "Op een verse pagina meet de datum 4,6 op 1." }] },
+    verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: false, evidence: ["v143-0002"], dropped: "notReproduced", reasonNl: "Op een verse pagina meet de datum 4,6 op 1." }] },
   };
   assert.deepEqual(validateVerification(dropped, verifierContext), []);
   assert.match(validateVerification({ ...dropped, outcome: "passed", missingNl: undefined }, verifierContext).join(), /the final outcome can only be failed, cantTell/);
   assert.match(validateVerification({ ...dropped, verification: { ...dropped.verification!, findings: [{ key: "F1", reproduced: false, evidence: [] }] } }, verifierContext).join(), /dropped must be one of/);
   assert.match(validateVerification({ ...dropped, verification: { ...dropped.verification!, findings: [{ key: "F1", reproduced: false, evidence: [], dropped: "wrongCriterion", reasonNl: "Dit gaat over de rand van het veld." }] } }, verifierContext).join(), /belongsTo/);
   // Dropped because it belongs elsewhere: it is passed on there, with an observation of the verifier's own.
-  const elsewhere = { ...dropped.verification!, findings: [{ key: "F1", reproduced: false, evidence: [], dropped: "wrongCriterion" as const, belongsTo: "1.4.11", reasonNl: "Dit gaat over de rand van het veld, niet over tekst." }] };
+  const elsewhere = { ...dropped.verification!, findings: [{ key: "F1", reproduced: false, evidence: ["v143-0003"], dropped: "wrongCriterion" as const, belongsTo: "1.4.11", reasonNl: "Dit gaat over de rand van het veld, niet over tekst." }] };
   assert.match(validateVerification({ ...dropped, verification: elsewhere }, verifierContext).join(), /belongs to criterion 1\.4\.11 reaches that criterion only through an entry for it in crossCandidates/);
   assert.deepEqual(validateVerification({ ...dropped, verification: elsewhere, crossCandidates: [{ criterion: "1.4.11", page: "P01", where: "rand van het zoekveld", evidence: ["v143-0003"], noteNl: "De rand van het zoekveld is lichtgrijs op wit." }] }, verifierContext), []);
   assert.match(validateVerification({ ...reproduced, verification: { ...reproduced.verification!, findings: dropped.verification!.findings } }, verifierContext).join(), /a dropped finding cannot stay/);
@@ -216,6 +216,51 @@ test("how to read the norm is the verifier's own judgment, never a choice handed
   assert.deepEqual(validateVerification(handedOn, judgeChose), []);
   // A finding that was not reproduced is not a reading of the norm; the rule does not reach it.
   assert.deepEqual(validateVerification({ ...handedOn, verification: { judgeOutcome: "failed", findings: [{ ...notSupported, dropped: "notReproduced", reasonNl: "Op een verse pagina meet de datum 4,6 op 1." }] } }, verifierContext), []);
+});
+
+test("a dropped finding rests on an observation of the verifier's own, not on reading the verdict", () => {
+  // As a verifier of 2.4.3 did in a blind test: the menu after the footer, dropped on a reading, citing nothing of its own.
+  const read: Verdict = {
+    ...passed,
+    outcome: "cantTell",
+    rule: "R5",
+    missingNl: ["mens nodig: of de volgorde in het menu op een smal scherm de betekenis behoudt."],
+    observations: [{ ...seen, evidence: ["v143-0002"], ruling: "open" }],
+    verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: false, evidence: [], dropped: "notReproduced", reasonNl: "Het menu staat op het scherm ook onderaan, dus de volgorde volgt de leesvolgorde." }] },
+  };
+  const needsOwn = /a dropped finding needs in evidence at least one look or measure observation of session "v143"/;
+  assert.match(validateVerification(read, verifierContext).join(), needsOwn);
+  // The judge's own observation, or an action of the verifier's, shows nothing new.
+  assert.match(validateVerification({ ...read, verification: { judgeOutcome: "failed", findings: [{ ...read.verification!.findings[0]!, evidence: ["j143-0003", "v143-0001"] }] } }, verifierContext).join(), needsOwn);
+  // Where the verifier looked itself and did not see the defect: the drop stands.
+  assert.deepEqual(validateVerification({ ...read, verification: { judgeOutcome: "failed", findings: [{ ...read.verification!.findings[0]!, evidence: ["v143-0003"] }] } }, verifierContext), []);
+  // A session that ran out of budget leaves a finding it did not get to with a point that says so.
+  const ranOut: Verdict = { ...read, missingNl: ["budget op: bevinding F1 op P01 is niet nagemaakt; de sessie is twee keer verlengd."] };
+  assert.deepEqual(validateVerification(ranOut, verifierContext), []);
+  // That is no way out for a reading: notSupported and wrongCriterion say the defect is there, so the verifier saw it.
+  assert.match(validateVerification({ ...ranOut, verification: { judgeOutcome: "failed", findings: [{ ...read.verification!.findings[0]!, dropped: "notSupported" }] } }, verifierContext).join(), needsOwn);
+});
+
+test("a drop on the norm quotes the procedure, and a drop it does quote stays possible", () => {
+  const procedureText = "## Wat het criterium vraagt\n\nTekst heeft een contrast van 4,5 op 1. **Tekst die deel uitmaakt van een logo of merknaam** heeft geen eis voor contrast.\n\n## Beslisregels\n\n- R1. Een kleur in `contrast` onder de eis: `failed`.";
+  const quoting: VerificationContext = { ...verifierContext, procedureText };
+  const drop = (dropped: "notSupported" | "wrongCriterion", reasonNl: string) => ({ key: "F1", reproduced: false, evidence: ["v143-0002"], dropped, reasonNl, ...(dropped === "wrongCriterion" ? { belongsTo: "1.4.11" } : {}) });
+  const base: Verdict = { ...passed, outcome: "cantTell", rule: "R3", missingNl: ["mens nodig: wat een schermlezer voorleest bij de datum op P01."], observations: [{ ...seen, evidence: ["v143-0002"], ruling: "open" }] };
+  const own = { ...base, verification: { judgeOutcome: "failed" as const, findings: [drop("notSupported", "De datum staat in het logo, dus het geeft niet dat de kleur licht is.")] } };
+  assert.match(validateVerification(own, quoting).join(), /a finding dropped as notSupported rests on the procedure, not on your own reading/);
+  // A quotation that is not in the procedure, or a word of it, does not carry the drop.
+  assert.match(validateVerification({ ...own, verification: { judgeOutcome: "failed", findings: [drop("notSupported", "De procedure zegt \u201etekst in een logo hoeft nooit contrast te hebben\u201d, en de datum staat in het logo.")] } }, quoting).join(), /rests on the procedure/);
+  assert.match(validateVerification({ ...own, verification: { judgeOutcome: "failed", findings: [drop("notSupported", "De procedure noemt een \u201elogo\u201d, en de datum staat in het logo van de kop.")] } }, quoting).join(), /rests on the procedure/);
+  // Word for word, markdown and capitals aside: the drop stands.
+  const quoted = drop("notSupported", "De datum staat in het beeldmerk; de procedure zegt: \u201etekst die deel uitmaakt van een logo of merknaam heeft geen eis voor contrast\u201d.");
+  assert.deepEqual(validateVerification({ ...own, verification: { judgeOutcome: "failed", findings: [quoted] } }, quoting), []);
+  // The same for a finding that belongs elsewhere: a passage, and the finding passed on to that criterion.
+  const cross = { criterion: "1.4.11", page: "P01", where: "rand van het zoekveld", evidence: ["v143-0003"], noteNl: "De rand van het zoekveld is lichtgrijs op wit." };
+  const moved = { ...base, crossCandidates: [cross], verification: { judgeOutcome: "failed" as const, findings: [drop("wrongCriterion", "Het gaat om de rand van het veld; dat is geen tekst.")] } };
+  assert.match(validateVerification(moved, quoting).join(), /a finding dropped as wrongCriterion rests on the procedure/);
+  assert.deepEqual(validateVerification({ ...moved, verification: { judgeOutcome: "failed", findings: [drop("wrongCriterion", "Het gaat om de rand van het veld; de procedure vraagt alleen dat \u201eTekst heeft een contrast van 4,5 op 1\u201d.")] } }, quoting), []);
+  // A notReproduced drop is no reading: it needs no passage.
+  assert.deepEqual(validateVerification({ ...own, verification: { judgeOutcome: "failed", findings: [{ ...drop("notSupported", "Op een verse pagina meet de datum 4,6 op 1."), dropped: "notReproduced" as const }] } }, quoting), []);
 });
 
 test("a pass survives only an attack that used instruments, and a counterexample fails it", () => {
@@ -654,7 +699,7 @@ test("a finding the verifier drops does not come back as a recommendation at its
     attempts: [{ missing: 1, triedNl: "De datum op P01 twee keer gemeten op een verse pagina, met contrast en met een uitsnede.", evidence: ["v143-0002", "v143-0003"] }],
     observations: [{ ...seen, evidence: ["v143-0002"] }],
     recommendations: [{ ...recommendation, locations: finding.locations, evidence: ["v143-0003"] }],
-    verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: false, evidence: [], dropped: "notReproduced", reasonNl: "Op een verse pagina meet de datum 4,6 op 1." }] },
+    verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: false, evidence: ["v143-0002"], dropped: "notReproduced", reasonNl: "Op een verse pagina meet de datum 4,6 op 1." }] },
   };
   const recommendingVerifier: VerificationContext = { ...verifierContext, recommendationRules: ["A1"] };
   assert.match(validateVerification(notSeenAgain, recommendingVerifier).join(), /finding F1 of the judge at this place .* was dropped; it does not come back as a recommendation/);
