@@ -8,9 +8,9 @@ import { canonicalJson, sha256, slugForUrl, writeJson } from "../lib/canonical.t
 import { measuredPages, pageKey, readStamp, STATES_STAMP } from "../lib/sweepstamp.ts";
 import { inOrder, Slots, sweepAtOnce, Turns, withSpacing } from "../lib/atonce.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
-import { loadRun, type FormErrorState, type PageData, type States } from "../lib/rundata.ts";
+import { loadRun, type FormErrorState, type PageData, type RunData, type States } from "../lib/rundata.ts";
 import { writeOriginsOf, writesForRun, type WritePermission } from "../lib/writes.ts";
-import type { Described } from "../instruments/activate.ts";
+import { contextState, type Described } from "../instruments/activate.ts";
 import { DESKTOP, probeTrigger } from "../instruments/dialog.ts";
 import { probeForms } from "../instruments/forms.ts";
 import { probeHoverTarget } from "../instruments/hover.ts";
@@ -19,9 +19,10 @@ import { arrowReach } from "../instruments/keyboard.ts";
 import { progressLine, sayingItRuns, StepStop, STILL_RUNNING_MS, withinTime as limited } from "../instruments/limit.ts";
 import { ProgressFile } from "../lib/progress.ts";
 import { DELEGATING, DOWN_EVENTS, downEventTargets, downKind, probeDownEvent, type DownTarget } from "../instruments/pointer.ts";
-import { probeSettings } from "../instruments/settings.ts";
+import { MAX_SETTINGS, probeSettings } from "../instruments/settings.ts";
 import { OriginBlocked } from "../session/blockade.ts";
 import { holds } from "../session/recipe.ts";
+import type { Surface } from "../session/surface.ts";
 import { ModelSweep, type StateOpener } from "./modelsweep.ts";
 
 /** Where the probes reached each embedded window of the sample: on the page it stands on, or on its own and why. */
@@ -694,10 +695,10 @@ type OpenableState = StateOpener & { open: NonNullable<StateOpener["open"]> };
  * recipe; when a step of the probe closed it (Escape after a tooltip, a press that acted), it is
  * opened again from a clean page and the probe goes on with the next control.
  */
-export async function inState<T extends { complete: boolean }>(opener: OpenableState, work: (source: PageSource, narrow: boolean, socketsBlocked: () => number) => Promise<T>, stop?: StepStop): Promise<{ examined: boolean; reasonNl: string | null; viewport: string | null; found: T | null }> {
-  const now: { opened: Awaited<ReturnType<OpenableState["open"]>> | null; openings: number; reasonNl: string | null; viewport: string | null } = { opened: null, openings: 0, reasonNl: null, viewport: null };
-  // The socket messages the guard of the open window held back so far, for the form probe to tell a held-back submission.
-  const socketsBlocked = (): number => (now.opened?.surface?.guard?.blocked ?? []).filter((entry) => entry.resourceType === "websocket" || entry.kind === "socket").length;
+export async function inState<T extends { complete: boolean }>(opener: OpenableState, work: (source: PageSource, narrow: boolean, writesHeldBack: () => number) => Promise<T>, stop?: StepStop, options: { holdWrites?: boolean } = {}): Promise<{ examined: boolean; reasonNl: string | null; viewport: string | null; found: T | null; heldBack: number }> {
+  const now: { opened: Awaited<ReturnType<OpenableState["open"]>> | null; openings: number; reasonNl: string | null; viewport: string | null; heldBack: number } = { opened: null, openings: 0, reasonNl: null, viewport: null, heldBack: 0 };
+  // What the guard of the open window held back so far that could have changed something: a write, also a navigation it answered with "no content", and a socket message. The form probe tells a held-back submission by it.
+  const writesHeldBack = (): number => (now.opened?.surface?.guard?.blocked ?? []).filter((entry) => entry.method !== "GET" && entry.method !== "HEAD").length;
   const close = async (): Promise<void> => {
     await now.opened?.surface?.context.close().catch(() => undefined);
     now.opened = null;
@@ -709,6 +710,11 @@ export async function inState<T extends { complete: boolean }>(opener: OpenableS
       return current.surface.page;
     }
     await close();
+    // A step that ran out does not play its recipe again: the window it would open could still send something (#723).
+    if (stop?.stopped) {
+      now.reasonNl = "de stap liep af op zijn tijdslimiet";
+      return null;
+    }
     if (now.openings >= MAX_REOPENINGS) {
       now.reasonNl = `gestopt nadat de toestand ${MAX_REOPENINGS} keer was geopend`;
       return null;
@@ -720,6 +726,7 @@ export async function inState<T extends { complete: boolean }>(opener: OpenableS
       await next.surface?.context.close().catch(() => undefined);
       return null;
     }
+    if (options.holdWrites) await holdWritesIn(next.surface, () => now.heldBack++);
     now.opened = next;
     // The window of this step, so that a step that runs out of time closes it: a page that is closed presses nothing (#723).
     stop?.watch(next.surface.context);
@@ -729,13 +736,32 @@ export async function inState<T extends { complete: boolean }>(opener: OpenableS
   };
   try {
     const first = await source();
-    if (!first) return { examined: false, reasonNl: now.reasonNl, viewport: now.viewport, found: null };
+    if (!first) return { examined: false, reasonNl: now.reasonNl, viewport: now.viewport, found: null, heldBack: now.heldBack };
     const narrow = (first.viewportSize()?.width ?? DEFAULT_WIDTH) < NARROW_BELOW;
-    const found = await work(source, narrow, socketsBlocked);
-    return { examined: found.complete, reasonNl: found.complete ? null : now.reasonNl, viewport: now.viewport, found };
+    const found = await work(source, narrow, writesHeldBack);
+    return { examined: found.complete, reasonNl: found.complete ? null : now.reasonNl, viewport: now.viewport, found, heldBack: now.heldBack };
   } finally {
     await close();
   }
+}
+
+const HELD_BACK_IN_STATE_NL = "tijdens het wijzigen van instellingen en de pijltjesproef in een toestand gaat geen verzoek weg dat iets kan wijzigen: dat doet alleen de formulierproef, één keer per formulier";
+
+/**
+ * Hold back every request of a window that can change something, before the guard of the run gets
+ * to decide: a select list or radio button in a later step of a process can send its form by itself,
+ * and only the form probe may send, once per form under its claim (#832). A navigation is answered
+ * with "no content", so the page stays; what was held back is noted with the guard.
+ */
+async function holdWritesIn(surface: Pick<Surface, "context"> & { guard?: Surface["guard"] }, held: () => void): Promise<void> {
+  await surface.context.route("**/*", async (route) => {
+    const request = route.request();
+    const method = request.method();
+    if (method === "GET" || method === "HEAD") return route.fallback();
+    held();
+    surface.guard?.blocked.push({ at: new Date().toISOString(), kind: "method", method, url: request.url().slice(0, 300), resourceType: request.resourceType(), reasonNl: HELD_BACK_IN_STATE_NL });
+    return request.isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient");
+  });
 }
 
 /** Whether the document or the window of a page as it is now listens for a press, apart from what the browser itself registers. */
@@ -884,6 +910,9 @@ export async function probePointerInStates(model: ModelSweep, hovering: HoverRun
 type FormsInStateRow = NonNullable<States["formsInStates"]>[number];
 type SettingRow = NonNullable<States["settings"]>[number];
 
+/** How many kinds of setting the states of the model may change between them, apart from what the pages changed. */
+export const MAX_SETTINGS_IN_STATES = MAX_SETTINGS;
+
 /** What the form and settings probes share over the states of a run. */
 export interface FormsInStatesRun {
   outDir: string;
@@ -891,6 +920,8 @@ export interface FormsInStatesRun {
   claims: FormClaims;
   /** The kinds of setting changed so far: a setting that was on a page is not changed again in a state. */
   seen: Set<string>;
+  /** How many kinds `seen` may hold before the states change no more; set by `probeFormsInStates` when left out. */
+  cap?: number;
   /** The label of the page of the sample a state starts from, for the rows of what was found in it. */
   labelOf: (opener: StateOpener) => string;
 }
@@ -899,8 +930,10 @@ export interface FormsInStatesRun {
  * The form and settings probes in one state of the model, such as a later step of a process or an
  * opened panel. A form goes through `probeForms` as on a page, with the same claim, so a form that
  * was tried on a page or in another state is left alone, and whether a submission really leaves is
- * decided by the permission of the run as everywhere else. A setting is changed when no page had
- * the same kind. The forms the probe finished or sent are in `during`, also when the step runs out.
+ * decided by the permission of the run as everywhere else. When an attempt took the page elsewhere,
+ * the state is opened again for the forms that are left. A setting is changed when no page had the
+ * same kind, and while that happens nothing that can change something leaves the window: only the
+ * form probe sends. The forms the probe finished or sent are in `during`, also when the step runs out.
  */
 export async function formsInState(opener: OpenableState, shared: FormsInStatesRun, claim: (form: FormErrorState) => boolean, during: FormsDuringStep, stop?: StepStop): Promise<{ row: FormsInStateRow; settings: SettingRow[] }> {
   const id = opener.base.id;
@@ -908,31 +941,40 @@ export async function formsInState(opener: OpenableState, shared: FormsInStatesR
   const openedVia = `toestand ${id}`;
   const formed = await inState(
     opener,
-    async (source, _narrow, socketsBlocked) => {
-      const page = await source();
-      if (!page) return { complete: false };
-      // A form that a submission took away is not back after a reload of the address: openedVia makes the probe stop there, as for a form in a dialog.
-      await probeForms(page, { label, url: page.url(), outDir: shared.outDir, openedVia, socketMessagesBlocked: socketsBlocked, claim, onDone: (form) => during.done.push(form), onSend: (form) => during.sent.push(form) });
-      return { complete: true };
+    async (source, _narrow, writesHeldBack) => {
+      for (let round = 0; ; round++) {
+        if (stop?.stopped) return { complete: false };
+        const page = await source(round > 0);
+        if (!page) return { complete: false };
+        let claimed = 0;
+        // A form that a submission took away is not back after a reload of the address: openedVia makes the probe stop there, and the next round opens the state again for the forms that are left.
+        await probeForms(page, { label, url: page.url(), outDir: shared.outDir, openedVia, socketMessagesBlocked: writesHeldBack, claim: (form) => claim(form) && ++claimed > 0, onDone: (form) => during.done.push(form), onSend: (form) => during.sent.push(form) });
+        if (claimed === 0) return { complete: true };
+      }
     },
     stop,
   );
+  // A step that ran out changes nothing more.
+  if (stop?.stopped) return { row: { state: id, viewport: formed.viewport, examined: false, reasonNl: "de stap liep af op zijn tijdslimiet", forms: new Set([...during.done, ...during.sent]).size, settings: 0 }, settings: [] };
+  const capped = { hit: false };
   const changed = await inState(
     opener,
     async (source) => {
       const page = await source();
       if (!page) return { complete: false, rows: [] as SettingRow[] };
       // Without openedVia in the kind: a setting the pages already had is the same setting here.
-      const rows = await probeSettings(page, { label, openedVia: null, seen: shared.seen });
+      const rows = await probeSettings(page, { label, openedVia: null, seen: shared.seen, ...(shared.cap !== undefined ? { cap: shared.cap } : {}), capped });
       return { complete: true, rows: rows.map((row) => ({ ...row, openedVia, state: id })) };
     },
     stop,
+    { holdWrites: true },
   );
   const forms = new Set([...during.done, ...during.sent]);
   for (const form of forms) form.state = id;
-  const examined = formed.examined && changed.examined;
+  const examined = formed.examined && changed.examined && !capped.hit;
+  const reasonNl = capped.hit ? `limiet van ${MAX_SETTINGS_IN_STATES} instellingen in de toestanden bereikt: niet elke instelling in deze toestand is gewijzigd` : (formed.reasonNl ?? changed.reasonNl ?? "de toestand is niet bereikt");
   return {
-    row: { state: id, viewport: formed.viewport ?? changed.viewport, examined, reasonNl: examined ? null : (formed.reasonNl ?? changed.reasonNl ?? "de toestand is niet bereikt"), forms: forms.size, settings: changed.found?.rows.length ?? 0 },
+    row: { state: id, viewport: formed.viewport ?? changed.viewport, examined, reasonNl: examined ? null : reasonNl, forms: forms.size, settings: changed.found?.rows.length ?? 0, ...(changed.heldBack > 0 ? { writesHeldBack: changed.heldBack } : {}) },
     settings: changed.found?.rows ?? [],
   };
 }
@@ -940,12 +982,16 @@ export async function formsInState(opener: OpenableState, shared: FormsInStatesR
 /**
  * The form and settings probes in every state of the model, each state once, after the pages: a
  * form the pages already tried is claimed and not tried again. What a step finished before it ran
- * out of time is kept, and what it claimed but did not finish is given back (#723).
+ * out of time is kept, and what it claimed but did not finish is given back (#723). A state for
+ * which `kept` says yes is left alone: an earlier sweep probed it with the same recipe.
  */
-export async function probeFormsInStates(model: ModelSweep, shared: FormsInStatesRun): Promise<{ rows: FormsInStateRow[]; forms: FormErrorState[]; settings: SettingRow[] }> {
+export async function probeFormsInStates(model: ModelSweep, shared: FormsInStatesRun, kept: (opener: StateOpener) => boolean = () => false): Promise<{ rows: FormsInStateRow[]; forms: FormErrorState[]; settings: SettingRow[] }> {
   const found = { rows: [] as FormsInStateRow[], forms: [] as FormErrorState[], settings: [] as SettingRow[] };
+  // The states have a limit of their own, on top of what the pages changed: the limit of the pages does not leave them without.
+  const run = { ...shared, cap: shared.cap ?? shared.seen.size + MAX_SETTINGS_IN_STATES };
   const openers = model.openers().filter((entry) => entry.primary);
   for (const [index, opener] of openers.entries()) {
+    if (kept(opener)) continue;
     const id = opener.base.id;
     const notExamined = (reasonNl: string): FormsInStateRow => ({ state: id, viewport: null, examined: false, reasonNl, forms: 0, settings: 0 });
     const open = opener.open;
@@ -957,7 +1003,7 @@ export async function probeFormsInStates(model: ModelSweep, shared: FormsInState
     const inStep = shared.claims.probe();
     const during: FormsDuringStep = { done: [], sent: [] };
     const stop = new StepStop();
-    const done = await withinTime(id, "formulieren en instellingen in toestand", null, () => formsInState({ ...opener, open }, shared, inStep.claim, during, stop), STATE_PROBE_TIMEOUT_MS, stop);
+    const done = await withinTime(id, "formulieren en instellingen in toestand", null, () => formsInState({ ...opener, open }, run, inStep.claim, during, stop), STATE_PROBE_TIMEOUT_MS, stop);
     const forms = [...new Set([...during.done, ...during.sent])];
     inStep.settle(forms);
     for (const form of forms) form.state = id;
@@ -979,9 +1025,11 @@ export const arrowWalkedOnPages = (pages: PageData[]): Set<string> =>
 
 /**
  * The arrow-key probe in one state of the model: every list, menu, tab set or group of radio buttons
- * in the state that no page had is walked with the arrow keys, and each walk is repeated on a freshly
- * opened state to see whether focus alone changes the context (WCAG 3.2.1). `walked` holds where a
- * walk started before, on the pages and in other states, and gets the starts of this state.
+ * in the state that no page had is walked with the arrow keys from a freshly opened state, and each
+ * walk is repeated on a freshly opened state to see whether focus alone changes the context (WCAG
+ * 3.2.1). A walk that changed the context before it reached anything is a row all the same. Nothing
+ * that can change something leaves the window meanwhile. `walked` holds where a walk started before,
+ * on the pages and in other states, and gets each start of this state once it was walked.
  */
 export async function arrowFocusInState(opener: OpenableState, label: string, walked: Set<string>, stop?: StepStop): Promise<{ row: ArrowInStateRow; found: ArrowRow[] }> {
   const id = opener.base.id;
@@ -989,30 +1037,51 @@ export async function arrowFocusInState(opener: OpenableState, label: string, wa
     opener,
     async (source) => {
       const rows: ArrowRow[] = [];
-      const page = await source();
-      if (!page) return { complete: false, rows, walks: 0 };
-      const starts = (await call<{ path: string[]; tag: string; inputType: string | null }[]>(page, "arrowStarts")).filter((start) => !walked.has(start.path.join(" >>> "))).slice(0, MAX_ARROW_STARTS_IN_STATE);
-      for (const start of starts) walked.add(start.path.join(" >>> "));
-      const walks = (await arrowReach(page, starts)) as Parameters<typeof probeArrowFocus>[1][];
-      for (const walk of walks) {
-        // Each walk from the state as it opens: the walk before may have moved focus or changed the page.
-        const fresh = await source(true);
-        if (!fresh) return { complete: false, rows, walks: walks.length };
-        const result = await probeArrowFocus(fresh, walk, label);
-        if (result) rows.push({ ...result, state: id });
+      const first = await source();
+      if (!first) return { complete: false, rows, walks: 0 };
+      const starts = (await call<{ path: string[]; tag: string; inputType: string | null }[]>(first, "arrowStarts")).filter((start) => !walked.has(start.path.join(" >>> "))).slice(0, MAX_ARROW_STARTS_IN_STATE);
+      let walks = 0;
+      for (const [at, start] of starts.entries()) {
+        if (stop?.stopped) return { complete: false, rows, walks };
+        // Each start from the state as it opens: a walk before may have moved focus, changed the page or left it.
+        const page = at === 0 ? first : await source(true);
+        if (!page) return { complete: false, rows, walks };
+        const from = start.path.join(" >>> ");
+        const before = await contextState(page).catch(() => null);
+        // A walk that took the page elsewhere cannot be read on: what it reached is then nothing, and the changed context says what happened.
+        const reached = (await arrowReach(page, [start]).catch(() => [])) as Parameters<typeof probeArrowFocus>[1][];
+        await page.waitForLoadState("load", { timeout: 5000 }).catch(() => undefined);
+        const after = await contextState(page).catch(() => `adres ${page.url()}`);
+        walked.add(from);
+        if (reached.length === 0) {
+          if (before !== null && after !== before) {
+            walks++;
+            rows.push({ page: label, state: id, fromTabStop: from, key: "ArrowDown, ArrowRight", steps: 0, contextChange: `met de pijltjestoetsen, voordat een ander element focus kreeg: ${after}` });
+          }
+          continue;
+        }
+        for (const walk of reached) {
+          walks++;
+          const fresh = await source(true);
+          if (!fresh) return { complete: false, rows, walks };
+          const result = await probeArrowFocus(fresh, walk, label).catch(() => null);
+          if (result) rows.push({ ...result, state: id });
+        }
       }
-      return { complete: true, rows, walks: walks.length };
+      return { complete: true, rows, walks };
     },
     stop,
+    { holdWrites: true },
   );
   return { row: { state: id, viewport: done.viewport, examined: done.examined, reasonNl: done.reasonNl, walks: done.found?.walks ?? 0 }, found: done.found?.rows ?? [] };
 }
 
-/** The arrow-key probe in every state of the model, each state once: menus are where arrow navigation lives. */
-export async function probeArrowFocusInStates(model: ModelSweep, labelOf: (opener: StateOpener) => string, walked: Set<string>): Promise<{ rows: ArrowInStateRow[]; found: ArrowRow[] }> {
+/** The arrow-key probe in every state of the model, each state once: menus are where arrow navigation lives. A state for which `kept` says yes is left alone. */
+export async function probeArrowFocusInStates(model: ModelSweep, labelOf: (opener: StateOpener) => string, walked: Set<string>, kept: (opener: StateOpener) => boolean = () => false): Promise<{ rows: ArrowInStateRow[]; found: ArrowRow[] }> {
   const all = { rows: [] as ArrowInStateRow[], found: [] as ArrowRow[] };
   const openers = model.openers().filter((entry) => entry.primary);
   for (const [index, opener] of openers.entries()) {
+    if (kept(opener)) continue;
     const id = opener.base.id;
     const notExamined = (reasonNl: string): ArrowInStateRow => ({ state: id, viewport: null, examined: false, reasonNl, walks: 0 });
     const open = opener.open;
@@ -1027,6 +1096,39 @@ export async function probeArrowFocusInStates(model: ModelSweep, labelOf: (opene
     all.found.push(...done.found);
   }
   return all;
+}
+
+/**
+ * When what was found on the pages is taken over: the form, settings and arrow-key probes in the
+ * states that an earlier sweep did not probe with the same recipe, also all of them when that sweep
+ * was from before these probes. Every form the earlier sweep tried is claimed first, so nothing it
+ * sent is sent again; its rows stay. What the earlier sweep found in a state that is probed again is
+ * replaced, apart from the forms.
+ */
+export async function formsAndArrowsInStatesAgain(sweep: ModelSweep, run: RunData & { states: States }, runDir: string, stands: (opener: StateOpener, rows: { state: string; examined: boolean }[] | undefined) => boolean): Promise<void> {
+  const states = run.states;
+  const claims = new FormClaims();
+  const earlier = claims.probe();
+  for (const form of states.formErrors) earlier.claim(form);
+  earlier.settle(states.formErrors);
+  const formsKept = (opener: StateOpener): boolean => stands(opener, states.formsInStates);
+  const formed = await probeFormsInStates(sweep, { outDir: runDir, claims, seen: new Set(), labelOf: startLabel(run.pages) }, formsKept);
+  const formsRedone = new Set(formed.rows.map((row) => row.state));
+  // A setting on a page stays the one row of its kind: the kinds of the earlier sweep are not known here, its rows are.
+  const settingsBefore = (states.settings ?? []).filter((row) => row.state === undefined || !formsRedone.has(row.state));
+  const knownControls = new Set(settingsBefore.map((row) => row.control));
+  states.formErrors = [...states.formErrors, ...formed.forms];
+  states.examined.forms = states.formErrors.length;
+  states.settings = [...settingsBefore, ...formed.settings.filter((row) => !knownControls.has(row.control))];
+  states.formsInStates = [...(states.formsInStates ?? []).filter((row) => !formsRedone.has(row.state)), ...formed.rows];
+  const arrowsKept = (opener: StateOpener): boolean => stands(opener, states.arrowFocusInStates);
+  const keptArrows = (states.arrowFocus ?? []).filter((row) => row.state === undefined || sweep.openers().some((opener) => opener.base.id === row.state && arrowsKept(opener)));
+  const walked = arrowWalkedOnPages(run.pages);
+  for (const row of keptArrows) walked.add(row.fromTabStop);
+  const arrowed = await probeArrowFocusInStates(sweep, startLabel(run.pages), walked, arrowsKept);
+  const arrowsRedone = new Set(arrowed.rows.map((row) => row.state));
+  states.arrowFocus = [...keptArrows, ...arrowed.found];
+  states.arrowFocusInStates = [...(states.arrowFocusInStates ?? []).filter((row) => !arrowsRedone.has(row.state)), ...arrowed.rows];
 }
 
 /** The label of the page of the sample a state starts from; the id of the state when it starts elsewhere. */
@@ -1193,6 +1295,7 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
         run.states.hoverCoverage = { ...run.states.hoverCoverage!, iconOnly: [...(run.states.hoverCoverage!.iconOnly ?? []).filter(stands), ...hovering.iconOnly], states: [...hoverBefore.filter(stands), ...again.hover] };
         run.states.downEventCoverage = { ...run.states.downEventCoverage!, states: [...downBefore.filter(stands), ...again.down] };
       }
+      await formsAndArrowsInStatesAgain(sweep, { ...run, states: run.states }, runDir, (opener, rows) => stamp.states[opener.base.id] === opener.key && (rows ?? []).some((row) => row.state === opener.base.id && (row.examined || !opener.open)));
       process.stderr.write(`states: geen pagina is veranderd; overgenomen wat op de pagina's is gevonden, en in ${pressedAgain} toestanden de toetsen opnieuw ingedrukt\n`);
       await writeJson(join(runDir, "states.json"), run.states);
       await writeJson(join(runDir, STATES_STAMP), { pages: pagesNow, states: stateKeys, writes: writesNow } satisfies StatesStamp);

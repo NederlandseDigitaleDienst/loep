@@ -3,13 +3,17 @@ import { axInfo, call } from "../browser/call.ts";
 import type { States } from "../lib/rundata.ts";
 import { contextState, SETTLE_MS, type Described } from "./activate.ts";
 
-const MAX_SETTINGS = 60;
+export const MAX_SETTINGS = 60;
 
 export interface SettingsProbeOptions {
   label: string;
   openedVia: string | null;
   /** Kinds of control that were changed before; shared by the caller, so each kind is changed once in a run. */
   seen: Set<string>;
+  /** How many kinds `seen` may hold before the probe stops changing more; left out, 60. The states of the site model get a limit of their own. */
+  cap?: number;
+  /** Set to true when a kind was left alone because the limit was reached. */
+  capped?: { hit: boolean };
 }
 
 /**
@@ -22,7 +26,11 @@ export async function probeSettings(page: Page, options: SettingsProbeOptions): 
   const controls = await call<(Described & { type: string | null; options: number | null })[]>(page, "settingControls");
   for (const control of controls) {
     const key = `${control.tag}|${control.type}|${control.region}|${openedVia}|${control.text.slice(0, 30)}|${String(control.ariaLabel).slice(0, 30)}`;
-    if (seen.has(key) || seen.size >= MAX_SETTINGS) continue;
+    if (seen.has(key)) continue;
+    if (seen.size >= (options.cap ?? MAX_SETTINGS)) {
+      if (options.capped) options.capped.hit = true;
+      continue;
+    }
     seen.add(key);
     const cdp = await page.context().newCDPSession(page);
     const read = async (): Promise<string> => {

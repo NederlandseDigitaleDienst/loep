@@ -10,31 +10,39 @@ input.fout { border: 2px solid #d40000; }
 <main><h1>Aanvraag</h1>
 <p><button type="button" id="verder" aria-expanded="false">Naar stap 2</button></p>
 <div id="stap2" hidden>
+<form id="filteren" action="/kinds.html" method="get"><label for="filter">Filter</label> <input type="text" id="filter" name="filter"> <button type="submit">Filteren</button></form>
 <form id="aanvraag" action="/aanvraag" method="post">
 <p><label for="naam">Naam</label> <input type="text" id="naam" name="naam" aria-required="true"></p>
 <p><label for="postcode">Postcode</label> <input type="text" id="postcode" name="postcode"></p>
 <p><button type="submit">Versturen</button></p>
 </form>
 <p><label for="taal">Taal</label> <select id="taal"><option>Nederlands</option><option>English</option></select></p>
+<p><label><input type="checkbox" id="bewaar"> Automatisch bewaren</label></p>
 <div role="menu" aria-label="Acties">
 <button type="button" role="menuitem" tabindex="0">Opslaan</button>
 <button type="button" role="menuitem" tabindex="-1">Afdrukken</button>
 <button type="button" role="menuitem" tabindex="-1" id="derde">Delen</button>
 </div>
+<div role="menubar" aria-label="Snel"><a role="menuitem" href="/kinds.html" id="weg">Naar soorten</a></div>
 </div>
 </main>
 <script>
 const next = document.getElementById("verder");
 const step = document.getElementById("stap2");
-next.addEventListener("click", () => { step.hidden = false; next.setAttribute("aria-expanded", "true"); });
+const open = () => { step.hidden = false; next.setAttribute("aria-expanded", "true"); };
+next.addEventListener("click", open);
+// The page can also be opened at step 2, as a page of the sample.
+if (new URLSearchParams(location.search).get("stap") === "2") open();
 // The name only turns red when it is left empty: no text, no aria-invalid.
 document.getElementById("aanvraag").addEventListener("submit", (event) => {
   const name = document.getElementById("naam");
   name.classList.toggle("fout", name.value.trim() === "");
   if (name.value.trim() === "") event.preventDefault();
 });
+// A setting that saves by itself: changing it sends a request.
+document.getElementById("bewaar").addEventListener("change", () => void fetch("/autosave", { method: "POST", body: "bewaar" }).catch(() => undefined));
 // Arrow keys move focus within the menu; focus on the third item alone changes the address.
-const items = [...document.querySelectorAll("[role=menuitem]")];
+const items = [...document.querySelectorAll("[role=menu] [role=menuitem]")];
 for (const [index, item] of items.entries()) {
   item.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowDown") return;
@@ -43,6 +51,10 @@ for (const [index, item] of items.entries()) {
   });
 }
 document.getElementById("derde").addEventListener("focus", () => { location.hash = "delen"; });
+// An arrow key on the quick bar takes the visitor to another page before anything else gets focus.
+document.getElementById("weg").addEventListener("keydown", (event) => {
+  if (event.key === "ArrowDown" || event.key === "ArrowRight") location.assign("/kinds.html");
+});
 </script>
 </body>
 </html>

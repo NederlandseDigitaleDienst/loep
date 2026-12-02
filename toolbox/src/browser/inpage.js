@@ -1950,20 +1950,37 @@
 
   /**
    * How each field of a form looks now, in the order of `fieldStates`: its border, outline, shadow,
-   * background, text colour and size, the colour of its label, whether it has focus, and the visible
-   * text of its group and of what it names with aria-describedby. Compared before and after a
-   * submission, it shows a field that only changed colour.
+   * background, text colour and height, the colour of its label, whether it still has focus, and the
+   * visible text of its group and of what it names with aria-describedby. Compared before and after a
+   * submission, it shows a field that only changed colour. Focus is taken away first and transitions
+   * are run to their end, so that neither a focus ring nor a colour halfway through a fade counts.
+   * The width is left out: a scrollbar that comes or goes changes it.
    */
   function fieldLooks(formRef) {
     const form = registered(formRef);
     if (!form) return [];
+    deepActiveElement()?.blur?.();
     const active = deepActiveElement();
+    const settled = (element) => {
+      for (const animation of element.getAnimations?.() ?? []) {
+        // Only a transition: a running animation can be endless, and finishing it throws.
+        if (typeof CSSTransition !== "undefined" && animation instanceof CSSTransition) {
+          try {
+            animation.finish();
+          } catch {
+            // A transition that cannot finish keeps its look of now.
+          }
+        }
+      }
+      return getComputedStyle(element);
+    };
     return fieldsWithin(form).map((field) => {
-      const style = getComputedStyle(field);
+      const label = field.labels?.[0] ?? null;
+      const style = settled(field);
+      const labelStyle = label ? settled(label) : null;
       const rect = field.getBoundingClientRect();
       const sides = ["Top", "Right", "Bottom", "Left"];
       const border = sides.map((side) => `${style[`border${side}Width`]} ${style[`border${side}Style`]} ${style[`border${side}Color`]}`);
-      const label = field.labels?.[0] ?? null;
       const root = field.getRootNode();
       const described = (field.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean).map((id) => root.getElementById?.(id) ?? null).filter(Boolean);
       const texts = [fieldGroup(field, form), ...(label ? [label] : []), ...described].flatMap((element) => flatText(element)).map((chunk) => chunk.replace(/\s+/g, " ").trim()).filter(Boolean);
@@ -1974,8 +1991,8 @@
           boxShadow: style.boxShadow,
           background: style.backgroundColor,
           color: style.color,
-          size: `${Math.round(rect.width)}x${Math.round(rect.height)}`,
-          labelColor: label ? getComputedStyle(label).color : null,
+          height: `${Math.round(rect.height)}`,
+          labelColor: labelStyle ? labelStyle.color : null,
         },
         focused: active === field,
         text: [...new Set(texts)],

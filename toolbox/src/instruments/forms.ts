@@ -31,35 +31,43 @@ export interface FieldLook {
   text: string[];
 }
 
-/** What a field shows with focus and without: a change there that comes with focus is the focus indicator, not an error. */
-const FOCUS_LOOK = new Set(["outline", "boxShadow", "border"]);
+/**
+ * The attempts after which a changed look can be an error shown by colour alone. After valid values a
+ * field may turn green: that is no error, so those attempts are not compared.
+ */
+const LOOK_COMPARED: ReadonlySet<string> = new Set(["leeg verstuurd", "ongeldige invoer"]);
 
 /**
- * The fields whose look changed with a submission while nothing else says something is wrong with
- * them: no aria-invalid, no invalid state of the browser, and no new text in their group, label or
- * description. `invalid` says per field whether it is listed as invalid already. A field whose focus
- * changed only counts with a change apart from outline, shadow and border. Empty when the number of
- * fields changed: the form was built anew and fields can no longer be paired. With `pristine`, how
- * the fields looked before the first attempt, a field that went back to that look (the red of the
- * attempt before went away) is no change.
+ * The fields whose look after a submission differs from how they looked before the first attempt,
+ * while nothing else says something is wrong with them: no aria-invalid, no invalid state of the
+ * browser, and no new text in their group, label or description. `invalid` says per field whether it
+ * is listed as invalid already. Both looks are read without focus and with the pointer away; a field
+ * that still had focus in one of them is left out altogether, because whatever changed may be its
+ * focus indicator. Empty when the number of fields changed: the form was built anew and fields can no
+ * longer be paired. The look before the first attempt is the one compared with, also for invalid
+ * input: a field that turns red when it is left (on blur) counts, and the red of an attempt before
+ * that went away again does not.
  */
-export function lookOnlyChanges(before: FieldLook[], after: FieldLook[], invalid: boolean[], pristine?: FieldLook[]): { index: number; changes: string[] }[] {
-  if (before.length !== after.length) return [];
-  const baseline = pristine?.length === after.length ? pristine : null;
+export function lookOnlyChanges(pristine: FieldLook[], after: FieldLook[], invalid: boolean[]): { index: number; changes: string[] }[] {
+  if (pristine.length !== after.length) return [];
   const found: { index: number; changes: string[] }[] = [];
   for (const [index, now] of after.entries()) {
-    const was = before[index]!;
-    if (invalid[index]) continue;
+    const was = pristine[index]!;
+    if (invalid[index] || was.focused !== now.focused || now.focused) continue;
     const known = new Set(was.text);
     if (now.text.some((chunk) => !known.has(chunk))) continue;
     const changes = Object.keys(now.look)
       .filter((property) => now.look[property] !== was.look[property])
-      .filter((property) => baseline === null || now.look[property] !== baseline[index]!.look[property])
-      .filter((property) => was.focused === now.focused || !FOCUS_LOOK.has(property))
       .map((property) => `${property}: ${was.look[property] ?? "geen"} -> ${now.look[property] ?? "geen"}`);
     if (changes.length > 0) found.push({ index, changes });
   }
   return found;
+}
+
+/** How the fields of a form look with the pointer away from them, read without focus (see `fieldLooks`). */
+async function readLooks(page: Page, formRef: number): Promise<FieldLook[] | null> {
+  await page.mouse.move(0, 0).catch(() => undefined);
+  return call<FieldLook[]>(page, "fieldLooks", formRef).catch(() => null);
 }
 
 interface FormReport extends Described {
@@ -243,8 +251,6 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
   const document = (): Promise<number> => page.evaluate(() => performance.timeOrigin);
   const chunksBefore = new Set(await call<string[]>(page, "textChunks"));
   const valuesBefore = JSON.stringify((await call<Field[]>(page, "fieldStates", formRef)).map((field) => field.value));
-  // How every field looks just before the click: a field that only turns red is otherwise only on the screenshot.
-  const looksBefore = await call<FieldLook[]>(page, "fieldLooks", formRef).catch(() => [] as FieldLook[]);
   const addressBefore = page.url();
   const origin = new URL(addressBefore).origin;
   const liveBefore = new Set(await call<string[]>(page, "liveRegionTexts"));
@@ -303,20 +309,20 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     const info = await axInfo(cdpAfter, field.ref);
     invalidFields.push({ name: info?.name ?? null, describedBy: info?.description || null, browserValidation: field.nativeInvalid ? field.validationMessage : null });
   }
-  // On the same page only: after a navigation the fields are those of another page.
-  const looksAfter = navigated || looksBefore.length === 0 ? null : await call<FieldLook[]>(page, "fieldLooks", formRef).catch(() => null);
-  const styleChangedOnly: NonNullable<Attempt["styleChangedOnly"]> = [];
-  for (const { index, changes } of looksAfter ? lookOnlyChanges(looksBefore, looksAfter, fieldsAfter.map((field) => field.ariaInvalid || field.nativeInvalid), pristine) : []) {
-    const info = fieldsAfter[index] ? await axInfo(cdpAfter, fieldsAfter[index].ref) : null;
-    styleChangedOnly.push({ name: info?.name ?? null, changes });
-  }
-  await cdpAfter.detach();
   const focus = await call<Described | null>(page, "focusState");
   const shot = join("states", `${slugForUrl(url)}-form${formIndex + 1}-${SHOT_NAMES[input]}${openedVia ? `-${slugForUrl(`https://x/${openedVia}`)}` : ""}.png`);
   await page.screenshot({ path: join(outDir, shot), animations: "disabled" });
   const chunksAfter = await call<string[]>(page, "textChunks");
   const newVisibleMessages = chunksAfter.filter((chunk) => !chunksBefore.has(chunk)).slice(0, 20);
   const liveRegionMessages = (await call<string[]>(page, "liveRegionTexts")).filter((chunk) => !liveBefore.has(chunk)).slice(0, 20);
+  // Last, because reading the look takes focus away: compared with how the fields looked before the first attempt, after an empty or invalid submission on the same page only.
+  const looksAfter = !navigated && pristine.length > 0 && LOOK_COMPARED.has(input) ? await readLooks(page, formRef) : null;
+  const styleChangedOnly: NonNullable<Attempt["styleChangedOnly"]> = [];
+  for (const { index, changes } of looksAfter ? lookOnlyChanges(pristine, looksAfter, fieldsAfter.map((field) => field.ariaInvalid || field.nativeInvalid)) : []) {
+    const info = fieldsAfter[index] ? await axInfo(cdpAfter, fieldsAfter[index].ref) : null;
+    styleChangedOnly.push({ name: info?.name ?? null, changes });
+  }
+  await cdpAfter.detach();
   // Without a test environment every request that can change something is refused, whatever the page was told.
   const requestBlocked = blocked > 0 || (!real && writesTried > 0);
   const present = new Set(chunksAfter);
@@ -339,7 +345,7 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     outcome: outcomeOf({
       request: requestBlocked ? "tegengehouden" : tried.length > 0 ? "verstuurd" : "geen",
       requests: [...new Set(tried)].slice(0, 5),
-      message: newVisibleMessages.length > 0 || liveRegionMessages.length > 0 || invalidFields.length > 0 || styleChangedOnly.length > 0,
+      message: newVisibleMessages.length > 0 || liveRegionMessages.length > 0 || invalidFields.length > 0,
       pageChanged,
       unfilled,
     }),
@@ -390,7 +396,7 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
   // How the fields look before any attempt: a field that only loses the red of the attempt before has not changed look.
   const pristinePerForm: FieldLook[][] = [];
   for (const report of reports) {
-    pristinePerForm.push(await call<FieldLook[]>(page, "fieldLooks", report.ref).catch(() => [] as FieldLook[]));
+    pristinePerForm.push((await readLooks(page, report.ref)) ?? []);
     const fields: FormErrorState["fields"] = [];
     for (const field of report.fields) {
       const info = await axInfo(cdp, field.ref);

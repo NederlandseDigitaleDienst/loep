@@ -349,11 +349,12 @@ export interface FormErrorState {
     failed?: string;
     invalidFields: { name: string | null; describedBy: string | null; browserValidation: string | null }[];
     /**
-     * Fields whose border, outline, shadow, background, text colour, size or label colour changed with
-     * the submission, with no aria-invalid, no invalid state of the browser and no new text in their
-     * group, label or description: an error shown by colour alone (WCAG 3.3.1, 1.4.1). Each change as
-     * "property: before -> after". Empty when the fields were compared and none changed only in look;
-     * absent in older runs and when the submission replaced the page.
+     * Fields whose border, outline, shadow, background, text colour, height or label colour differ after
+     * an empty or invalid submission from how they looked before the first attempt, read without focus
+     * and with the pointer away, with no aria-invalid, no invalid state of the browser and no new text in
+     * their group, label or description: an error shown by colour alone (WCAG 3.3.1, 1.4.1). Each change
+     * as "property: before -> after". Empty when the fields were compared and none changed only in look;
+     * absent in older runs, after valid values and when the submission replaced the page.
      */
     styleChangedOnly?: { name: string | null; changes: string[] }[];
     newVisibleMessages: string[];
@@ -452,7 +453,7 @@ export interface States {
    * settings were new there (not on a page of the sample). A form that was tried on a page is never tried again in a state.
    * Absent in older runs.
    */
-  formsInStates?: { state: string; viewport: string | null; examined: boolean; reasonNl: string | null; forms: number; settings: number }[];
+  formsInStates?: { state: string; viewport: string | null; examined: boolean; reasonNl: string | null; forms: number; settings: number; /** Requests that could change something and were held back while settings were changed: only the form probe sends. */ writesHeldBack?: number }[];
   /** Only in a run with a site model: per state, whether the arrow-key probe reached it and how many lists, menus and tab sets it walked there. Absent in older runs. */
   arrowFocusInStates?: { state: string; viewport: string | null; examined: boolean; reasonNl: string | null; walks: number }[];
   /** Probe steps that did not finish; what they would have examined is unexamined. */
