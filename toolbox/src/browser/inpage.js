@@ -2087,8 +2087,9 @@
   /**
    * The element an engine names, and the frame element in this document it stands in when it is inside an
    * embedded frame (`host`, null otherwise). A deep path of Alfa crosses shadow roots (`#shadow`) and frames
-   * (`#document`); a selector chain of axe goes through shadow roots with " >>> "; an XPath of Alfa without a
-   * deep path is followed step by step as well. Null when it does not resolve.
+   * (`#document`); a selector chain of axe goes through shadow roots with " >>> " and into frames with " | ";
+   * an XPath of Alfa without a deep path is followed step by step as well. A frame this document cannot look
+   * into (another origin) settles the question by the frame itself: the element is then the frame. Null when it does not resolve.
    */
   function elementForTarget(target) {
     try {
@@ -2105,6 +2106,8 @@
           } else if (step === "#document") {
             host ??= current;
             current = current.contentDocument;
+            // A frame of another origin: where the frame stands says where what is in it stands.
+            if (!current) return { element: host, host };
           } else {
             const [, name, nth] = /^(.+?)\[(\d+)\]$/.exec(step) ?? [];
             current = [...(current?.children ?? [])].filter((child) => child.localName === name)[Number(nth) - 1] ?? null;
@@ -2113,16 +2116,17 @@
         }
         return { element: current, host };
       }
-      // A target in an embedded frame is not in this document.
-      if (plain.includes(" | ")) return null;
+      // A target in an embedded frame: the frame stands in this document, and where it stands settles it.
+      const frames = plain.split(" | ");
+      const own = frames.length > 1 ? frames[0] : plain;
       let root = document;
       let element = null;
-      for (const part of plain.split(" >>> ")) {
+      for (const part of own.split(" >>> ")) {
         element = root.querySelector(part);
         if (!element) return null;
         root = element.shadowRoot ?? element;
       }
-      return { element, host: null };
+      return { element, host: frames.length > 1 ? element : null };
     } catch {
       return null;
     }
@@ -2131,10 +2135,11 @@
   /**
    * For each engine target: true when it stands inside the registered region, false when it stands elsewhere
    * or is the document itself, and null when it could not be found back. A null is not outside: the caller keeps it.
+   * Null for the whole list when the region itself is gone: then nothing can be settled.
    */
   function targetsWithin(ref, targets) {
     const region = registered(ref);
-    if (!region) return targets.map(() => null);
+    if (!region || !region.isConnected) return null;
     return targets.map((target) => {
       const plain = typeof target === "object" && target !== null ? String(target.target) : String(target);
       if (plain === "document") return false;
@@ -2144,14 +2149,6 @@
       if (element.nodeType !== Node.ELEMENT_NODE) return null;
       return isComposedAncestor(region, element);
     });
-  }
-
-  /** axe-core on the registered region only, for the given rules; null when axe is not loaded in this world. */
-  function axeWithin(ref, rules) {
-    const region = registered(ref);
-    const axe = globalThis.axe;
-    if (!region || !axe || typeof axe.run !== "function") return null;
-    return axe.run(region, { runOnly: { type: "rule", values: rules }, resultTypes: ["violations", "incomplete"] });
   }
 
   /** For each selector chain of path(): whether that element stands inside the registered region. */
@@ -3058,7 +3055,6 @@
     triggerState,
     regionContent,
     targetsWithin,
-    axeWithin,
     pathsWithin,
     closeCandidates,
     regionShown,

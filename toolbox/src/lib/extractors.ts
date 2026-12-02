@@ -414,7 +414,6 @@ function engineInDialogs(run: RunData, criterion: string): Record<string, unknow
         ...(failure.targets ? { targets: failure.targets } : {}),
         ...(older ? { nodesOnPageWithoutWindow: without } : {}),
         ...(failure.notLocated ? { notLocated: failure.notLocated } : {}),
-        ...(failure.countIncomplete ? { countIncomplete: "telling onvolledig" } : {}),
         screenshot: dialog.screenshot,
         alsoOpenedBy: [],
       });
@@ -423,7 +422,7 @@ function engineInDialogs(run: RunData, criterion: string): Record<string, unknow
   if (rows.size === 0) return null;
   const all = [...rows.values()].map(({ alsoOpenedBy, ...row }) => (alsoOpenedBy.length > 0 ? { ...row, alsoOpenedBy } : row));
   return {
-    note: "Fouten en twijfels van de engines binnen wat de interactieproef opende: een dialoog, zijpaneel of uitklapper (`kind`, `window`). `nodes` telt de elementen daarbinnen, `targets` noemt er tot drie. `notLocated` telt elementen van dezelfde regel die niet in de pagina terug te vinden waren, bijvoorbeeld in een ingesloten venster: ze kunnen binnen staan, zoek ze zelf op. `countIncomplete` zegt dat de engine op de hele pagina meer elementen vond dan ze bewaarde, zodat er binnen meer kunnen zijn dan `nodes`. Het geopende deel staat op de schermafbeelding (`screenshot`); de knop die het opende staat in `trigger`, andere knoppen die hetzelfde opende met dezelfde melding in `alsoOpenedBy`. Wat alleen op een smal scherm opent, heeft `viewport`. Staat er `nodesOnPageWithoutWindow`, dan is de run ouder: de engines telden toen de hele pagina met het venster open, en de rij staat er omdat dat meer elementen gaf dan dezelfde pagina zonder venster in het brede venster, licht schema.",
+    note: "Fouten en twijfels van de engines binnen wat de interactieproef opende: een dialoog, zijpaneel of uitklapper (`kind`, `window`). `nodes` telt de elementen daarbinnen, `targets` noemt er tot drie. `notLocated` telt elementen van dezelfde regel die niet in de pagina terug te vinden waren: ze kunnen binnen staan, zoek ze zelf op. Een rij met `rule` \"binnen-niet-vast-te-stellen\" zegt dat voor dat geopende deel niet is vast te stellen wat binnen staat. Het geopende deel staat op de schermafbeelding (`screenshot`); de knop die het opende staat in `trigger`, andere knoppen die hetzelfde opende met dezelfde melding in `alsoOpenedBy`. Wat alleen op een smal scherm opent, heeft `viewport`. Staat er `nodesOnPageWithoutWindow`, dan is de run ouder: de engines telden toen de hele pagina met het venster open, en de rij staat er omdat dat meer elementen gaf dan dezelfde pagina zonder venster in het brede venster, licht schema.",
     rows: all.slice(0, ENGINE_DIALOG_ROWS),
     ...(all.length > ENGINE_DIALOG_ROWS ? { rowsLeftOut: all.length - ENGINE_DIALOG_ROWS } : {}),
   };

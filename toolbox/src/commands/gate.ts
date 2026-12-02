@@ -462,7 +462,8 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
     seenProbeBlockers.add(`${entry.url}|${entry.blocker}`);
     const page = run.pages.find((candidate) => candidate.item.url === entry.url);
     const reason = (entry.reasonNl ?? "onbekende reden").replace(/[.\s]+$/, "");
-    // A blocker that comes up at random, such as a survey, may stay away in a new probe; one that keeps coming is a property of the site the explorer cannot change.
+    // A blocker that comes up at random, such as a survey, may stay away in a new probe (`states` does not take over a probe a blocker stood in the way of);
+    // one that keeps coming is a property of the site the explorer cannot change.
     probeBlockerGaps.push({
       check: "blocker-closed-during-probes",
       page: page?.label ?? null,

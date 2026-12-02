@@ -6,6 +6,7 @@ import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadPage, loadSa
 import { isLogout, LoginExpired, runLoginMark, throwIfLoginExpired } from "../lib/login.ts";
 import { canonicalJson, sha256, slugForUrl, writeJson } from "../lib/canonical.ts";
 import { measuredPages, pageKey, readStamp, STATES_STAMP } from "../lib/sweepstamp.ts";
+import { REFUSED_FOR_RUN } from "../lib/sweep-coverage.ts";
 import { inOrder, Slots, sweepAtOnce, Turns, withSpacing } from "../lib/atonce.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadRun, type FormErrorState, type PageData, type States } from "../lib/rundata.ts";
@@ -991,6 +992,12 @@ export const formsSent = (before: Pick<States, "formErrors"> | undefined): boole
  * Whether what an earlier `states` found on the pages stands: no page changed, and the run may send to the same origins as then.
  * A stamp from before the origins were kept counts as made with the permission of now when its form probe really sent, and as made without permission when it did not.
  */
+/**
+ * Whether a blocker came up during the earlier probe and stayed: what the probes found on that page is no
+ * measurement of it, so the earlier result is not taken over. A refusal for the rest of the run is not a blocker.
+ */
+export const blockerStoodInTheWay = (before: Pick<States, "blockers"> | undefined): boolean => (before?.blockers?.notClosed ?? []).some((entry) => !REFUSED_FOR_RUN.test(entry.reasonNl ?? ""));
+
 export const statesStampStands = (stamp: StatesStamp | null, pagesNow: string | null, writesNow: string[], sentBefore: boolean): stamp is StatesStamp =>
   stamp !== null && pagesNow !== null && stamp.pages === pagesNow && (stamp.writes === undefined ? sentBefore === writesNow.length > 0 : canonicalJson(stamp.writes) === canonicalJson(writesNow));
 
@@ -1029,7 +1036,7 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
   const stamp = options.fresh ? null : await readStamp<StatesStamp>(join(runDir, STATES_STAMP));
   // A states.json from before the non-text contrast under the pointer was measured is not taken over: its pages would count as measured with nothing found.
   const writesNow = stampWrites(writesForRun(runDir));
-  if (run.states && run.states.hoverNonText !== undefined && statesStampStands(stamp, pagesNow, writesNow, formsSent(run.states))) {
+  if (run.states && run.states.hoverNonText !== undefined && !blockerStoodInTheWay(run.states) && statesStampStands(stamp, pagesNow, writesNow, formsSent(run.states))) {
     try {
       const before = run.states.singleKeys.states ?? [];
       let pressedAgain = 0;

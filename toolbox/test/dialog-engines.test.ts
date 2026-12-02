@@ -8,7 +8,7 @@ import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { call } from "../src/browser/call.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import type { Described } from "../src/instruments/activate.ts";
-import { DESKTOP, failuresWithin, probeTrigger } from "../src/instruments/dialog.ts";
+import { DESKTOP, failuresWithin, NOT_PLACED_RULE, probeTrigger } from "../src/instruments/dialog.ts";
 import { runEngines } from "../src/lib/engines.ts";
 import { engine } from "../src/lib/extractors.ts";
 import type { DialogState, RunData } from "../src/lib/rundata.ts";
@@ -75,32 +75,37 @@ test("on the clean site, a window the probe opens adds no failing row: what fail
 
 /** A page of its own, served on an address no site has, with what is inside and outside a dialog that is open. */
 const BUSY = `<!doctype html><html lang="nl"><head><title>Venster</title></head><body>
-<main><h1>Pagina</h1>${Array.from({ length: 120 }, (_, index) => `<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="20" height="20" data-n="${index}">`).join("")}</main>
+<main><h1>Pagina</h1>${Array.from({ length: 120 }, (_, index) => `<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="20" height="20" data-n="${index}">`).join("")}<iframe id="buiten" title="Buiten" src="http://ander.invalid/"></iframe></main>
 <div role="dialog" aria-modal="true" aria-label="Uitleg" id="venster">
   <p>Uitleg</p>
   <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="20" height="20" id="binnen">
   <svg width="20" height="20" role="img"><circle cx="10" cy="10" r="5"></circle></svg>
   <span id="host"></span>
+  <iframe id="kaart" title="Kaart" src="http://ander.invalid/"></iframe>
 </div>
 <script>document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = '<button></button>';</script>
 </body></html>`;
 
-test("the engines' findings inside a dialog are found back through shadow roots and SVG, and a busy page loses none of them", async () => {
+/** A browser context that serves the page and, on another origin, the frames in it. */
+async function busyContext() {
   const context = await newContext(browser);
   await context.addInitScript({ path: INPAGE_PATH });
   await context.route("http://venster.invalid/**", (route) => route.fulfill({ contentType: "text/html", body: BUSY }));
+  await context.route("http://ander.invalid/**", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><html lang=nl><title>Kaart</title><body><button></button></body></html>" }));
+  return context;
+}
+
+test("the engines' findings inside a dialog are found back through shadow roots and SVG, and a busy page loses none of them", async () => {
+  const context = await busyContext();
   const page = await context.newPage();
   try {
     await loadPage(page, "http://venster.invalid/");
     const [dialog] = await call<{ ref: number }[]>(page, "visibleDialogs");
     const failures = await failuresWithin(page, dialog!.ref, await runEngines(page));
     const rule = (engine: string, name: string) => failures.find((failure) => failure.engine === engine && failure.rule === name);
-    // 121 images without alt on the page, more than a result keeps: axe-core runs again on the dialog and finds its one.
-    assert.deepEqual([rule("axe-core", "image-alt")?.nodes, rule("axe-core", "image-alt")?.targets, rule("axe-core", "image-alt")?.countIncomplete], [1, ["#binnen"], undefined]);
-    // Alfa keeps the first hundred: the row says the count is incomplete instead of leaving it out.
-    const alfaImages = rule("alfa", "sia-r2");
-    assert.ok(alfaImages, "the Alfa rule for images is kept");
-    assert.equal(alfaImages!.countIncomplete, true);
+    // 121 images without alt on the page, more than a result keeps: every element the engines named is placed, so the one in the dialog is found.
+    assert.deepEqual([rule("axe-core", "image-alt")?.nodes, rule("axe-core", "image-alt")?.targets], [1, ["#binnen"]]);
+    assert.equal(rule("alfa", "sia-r2")?.nodes, 1, "Alfa's image rule too, past the hundred it keeps");
     // The button without a name in a shadow root is inside the dialog: Alfa's deep path finds it back.
     const button = failures.find((failure) => failure.engine === "alfa" && failure.criteria.includes("4.1.2") && (failure.targets ?? []).some((target) => target.includes("button")));
     assert.ok(button, `a nameless button in the shadow root: ${JSON.stringify(failures.filter((failure) => failure.engine === "alfa").map((failure) => [failure.rule, failure.targets, failure.notLocated]))}`);
@@ -112,10 +117,8 @@ test("the engines' findings inside a dialog are found back through shadow roots 
   }
 });
 
-test("a target that cannot be found back counts as unknown, not as outside", async () => {
-  const context = await newContext(browser);
-  await context.addInitScript({ path: INPAGE_PATH });
-  await context.route("http://venster.invalid/**", (route) => route.fulfill({ contentType: "text/html", body: BUSY }));
+test("a target that cannot be found back counts as unknown, not as outside, and a frame settles where what is in it stands", async () => {
+  const context = await busyContext();
   const page = await context.newPage();
   try {
     await loadPage(page, "http://venster.invalid/");
@@ -127,11 +130,22 @@ test("a target that cannot be found back counts as unknown, not as outside", asy
       { target: "/html[1]/body[1]/div[1]/svg[1]/circle[1]", deep: null },
       { target: "/html[1]/body[1]/div[1]/span[1]/button[1]", deep: null },
       { target: "iframe#kaart | button", deep: null },
+      { target: "#buiten | button", deep: null },
+      { target: "#nergens | button", deep: null },
+      { target: "/html[1]/body[1]/button[1]", deep: "/html[1]/body[1]/div[1]/iframe[1]/#document/html[1]/body[1]/button[1]" },
+      { target: "/html[1]/body[1]/button[1]", deep: "/html[1]/body[1]/main[1]/iframe[1]/#document/html[1]/body[1]/button[1]" },
       { target: "#weg", deep: null },
       { target: "document", deep: null },
     ]);
     // An SVG element by its local name is inside; Alfa's path into a shadow root without the deep path does not resolve: unknown.
-    assert.deepEqual(places, [true, false, true, true, null, null, null, false]);
+    // A frame of another origin, by selector or by deep path: where the frame stands says it.
+    assert.deepEqual(places, [true, false, true, true, null, true, false, null, true, false, null, false]);
+    // When what opened is gone, nothing can be placed: one row says so, not one per rule.
+    const engines = await runEngines(page);
+    await page.evaluate(() => document.getElementById("venster")!.remove());
+    const failures = await failuresWithin(page, dialog!.ref, engines);
+    assert.deepEqual(failures.map((failure) => [failure.engine, failure.rule, failure.outcome]), [["loep", NOT_PLACED_RULE, "cantTell"]]);
+    assert.ok(failures[0]!.criteria.includes("1.1.1"));
   } finally {
     await context.close();
   }

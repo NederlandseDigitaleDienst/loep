@@ -1,6 +1,5 @@
 import { createRequire } from "node:module";
 import type { Page } from "playwright";
-import { call } from "../browser/call.ts";
 import { ownWorld } from "../browser/world.ts";
 import { axeSource } from "../instruments/methods/capsule.ts";
 import { auditInWorker } from "../instruments/methods/alfa-audit.ts";
@@ -85,28 +84,41 @@ function axeTarget(target: unknown[]): string {
   return target.map((part) => (Array.isArray(part) ? part.join(" >>> ") : String(part))).join(" | ");
 }
 
+/**
+ * Every element a failed or open result named, also past the `MAX_NODES_PER_RULE` a result keeps: the limit is one of
+ * storage, not of what the engine found. Only for results of this process; a result read back from a file has none.
+ */
+const everyNode = new WeakMap<EngineResult, EngineNode[]>();
+
+/** Every element the result named: all of them when the run is of this process, else the ones the result kept. */
+export const allNodesOf = (result: EngineResult): EngineNode[] => everyNode.get(result) ?? result.nodes;
+
 function fromAxe(results: AxeResults): EngineResult[] {
   const convert = (rules: AxeRule[], outcome: EngineOutcome): EngineResult[] =>
-    rules.map((rule) => ({
-      engine: "axe-core" as const,
-      rule: rule.id,
-      ruleUrl: rule.helpUrl.split("?")[0]!,
-      outcome,
-      criteria: rule.tags.map(criterionIdFromAxeTag).filter((id): id is string => id !== undefined).sort(compareCriterionIds),
-      description: rule.help,
-      impact: rule.impact,
-      nodeCount: rule.nodes.length,
-      nodes: rule.nodes.slice(0, MAX_NODES_PER_RULE).map((node) => ({
-        target: axeTarget(node.target),
-        ...(outcome === "failed" || outcome === "cantTell"
-          ? {
-              // Comments carry no meaning and some libraries put a random marker in them on every load.
-              html: node.html.replace(/<!--[\s\S]*?-->/g, "").slice(0, 400),
-              message: [...node.any, ...node.all, ...node.none].map((check) => check.message).join(" ").slice(0, 600),
-            }
-          : {}),
-      })),
-    }));
+    rules.map((rule) => {
+      const result: EngineResult = {
+        engine: "axe-core" as const,
+        rule: rule.id,
+        ruleUrl: rule.helpUrl.split("?")[0]!,
+        outcome,
+        criteria: rule.tags.map(criterionIdFromAxeTag).filter((id): id is string => id !== undefined).sort(compareCriterionIds),
+        description: rule.help,
+        impact: rule.impact,
+        nodeCount: rule.nodes.length,
+        nodes: rule.nodes.slice(0, MAX_NODES_PER_RULE).map((node) => ({
+          target: axeTarget(node.target),
+          ...(outcome === "failed" || outcome === "cantTell"
+            ? {
+                // Comments carry no meaning and some libraries put a random marker in them on every load.
+                html: node.html.replace(/<!--[\s\S]*?-->/g, "").slice(0, 400),
+                message: [...node.any, ...node.all, ...node.none].map((check) => check.message).join(" ").slice(0, 600),
+              }
+            : {}),
+        })),
+      };
+      if ((outcome === "failed" || outcome === "cantTell") && rule.nodes.length > result.nodes.length) everyNode.set(result, [...result.nodes, ...rule.nodes.slice(MAX_NODES_PER_RULE).map((node) => ({ target: axeTarget(node.target) }))]);
+      return result;
+    });
   return [
     ...convert(results.violations, "failed"),
     ...convert(results.incomplete, "cantTell"),
@@ -166,17 +178,25 @@ function fromAlfa(outcomes: AlfaOutcome[]): EngineResult[] {
       grouped.set(key, result);
     }
     result.nodeCount++;
-    if (json.outcome === "inapplicable" || result.nodes.length >= MAX_NODES_PER_RULE) continue;
+    if (json.outcome === "inapplicable") continue;
+    const kept = result.nodes.length < MAX_NODES_PER_RULE;
+    if (!kept && json.outcome !== "failed" && json.outcome !== "cantTell") continue;
     const messages = (json.expectations ?? [])
       .map(([, expectation]) => (expectation.type === "err" ? expectation.error?.message : undefined))
       .filter(Boolean);
     const target = alfaTarget(outcome);
     const deep = alfaDeep(outcome);
-    result.nodes.push({
+    const node: EngineNode = {
       target,
       ...(deep !== null && deep !== target ? { deep } : {}),
       ...(json.outcome === "failed" || json.outcome === "cantTell" ? { message: messages.join(" ").slice(0, 600) } : {}),
-    });
+    };
+    if (json.outcome === "failed" || json.outcome === "cantTell") {
+      const every = everyNode.get(result) ?? [];
+      every.push(node);
+      everyNode.set(result, every);
+    }
+    if (kept) result.nodes.push(node);
   }
   return [...grouped.values()];
 }
@@ -210,16 +230,6 @@ export function enginesToRetry(runs: (Pick<EngineRun, "status" | "retriedAfterTi
 }
 
 const OUTCOME_ORDER: EngineOutcome[] = ["failed", "cantTell", "passed", "inapplicable"];
-
-/**
- * axe-core again, on the registered element `ref` and what is inside it only, for the given rules: for a rule
- * that found more elements on the whole page than a result keeps, so none inside the element is lost. Needs a
- * `runEngines` on the page before it (axe stays in loep's own world). Null when axe is not there.
- */
-export async function axeWithin(page: Page, ref: number, rules: string[]): Promise<EngineResult[] | null> {
-  const results = await call<AxeResults | null>(page, "axeWithin", ref, rules);
-  return results ? fromAxe(results) : null;
-}
 
 /** Run both rule engines on the page as it is now and keep every outcome, including passes. */
 export async function runEngines(page: Page): Promise<EngineRun> {

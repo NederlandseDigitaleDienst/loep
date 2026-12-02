@@ -201,7 +201,7 @@ test("the dossier says what the press probe and the key probe examined and what 
 test("the engine table adds what the engines found inside a probed window, for this criterion alone", () => {
   const rule = (rule: string, outcome: string, criteria: string[], nodeCount: number) => ({ engine: "axe", rule, ruleUrl: "", outcome, description: rule, criteria, nodeCount, nodes: [] });
   const engines = { light: { results: [rule("region", "failed", ["1.3.1"], 3)] }, dark: { results: [] } };
-  type Failure = { engine: string; rule: string; outcome: string; criteria: string[]; nodes: number; message: string; targets?: string[]; notLocated?: number; countIncomplete?: true };
+  type Failure = { engine: string; rule: string; outcome: string; criteria: string[]; nodes: number; message: string; targets?: string[]; notLocated?: number };
   const dialog = (trigger: string, viewport: string, engineFailures: Failure[]) => ({ page: "P1", viewport, trigger, triggerWhere: "#meer", opened: true, activatedBy: "Enter", kind: "dialoog of zijpaneel", dialogName: null, focusMovedInto: false, focusAfterOpen: null, tabStopsInside: 0, focusStaysInside: false, escapeCloses: false, focusReturnsToTrigger: null, controlsInside: [], engineFailures, screenshot: `states/${trigger}.png` });
   const unnamed: Failure = { engine: "axe", rule: "aria-dialog-name", outcome: "failed", criteria: ["4.1.2"], nodes: 1, message: "venster zonder naam", targets: [".venster"] };
   const run = (dialogs: unknown[]) => ({ ...runOf(page("P1", "https://example.nl/", {}, { engines })), states: { dialogs } }) as unknown as RunData;
@@ -209,9 +209,9 @@ test("the engine table adds what the engines found inside a probed window, for t
   // What the probe found inside the window: one row per finding and window, the other buttons that opened it named.
   const found = (engine(run([dialog("paspoort", "1280x800", [unnamed, { ...unnamed, rule: "heading-order", outcome: "cantTell", criteria: ["1.3.1"], targets: [".venster h4"] }]), dialog("rijbewijs", "1280x800", [unnamed])]), "4.1.2") as Rows).inDialogs!.rows;
   assert.deepEqual(found.map((row) => [row.rule, row.nodes, row.targets, row.window, row.trigger, row.screenshot, row.alsoOpenedBy]), [["aria-dialog-name", 1, [".venster"], "(zonder naam)", "paspoort", "states/paspoort.png", ["P1: rijbewijs"]]]);
-  // What could not be placed, or a count the engine cut off, stays as a row that says so.
-  const unsure = (engine(run([dialog("chat", "1280x800", [{ ...unnamed, rule: "sia-r2", engine: "alfa", criteria: ["1.1.1"], nodes: 0, targets: [], notLocated: 2, countIncomplete: true }])]), "1.1.1") as { inDialogs: { rows: Record<string, unknown>[] } }).inDialogs.rows;
-  assert.deepEqual([unsure[0]!.nodes, unsure[0]!.notLocated, unsure[0]!.countIncomplete], [0, 2, "telling onvolledig"]);
+  // What could not be placed stays as a row that says so.
+  const unsure = (engine(run([dialog("chat", "1280x800", [{ ...unnamed, rule: "sia-r2", engine: "alfa", criteria: ["1.1.1"], nodes: 0, targets: [], notLocated: 2 }])]), "1.1.1") as { inDialogs: { rows: Record<string, unknown>[] } }).inDialogs.rows;
+  assert.deepEqual([unsure[0]!.nodes, unsure[0]!.notLocated], [0, 2]);
   // An expander outside the site model is under revealedContent for 1.1.1 and 1.3.1, and here for the rest.
   const expander = { ...dialog("faq", "1280x800", [{ ...unnamed, rule: "region", criteria: ["1.3.1", "2.4.4"], targets: [".antwoord"] }]), kind: "uitklapper", revealed: { where: ".antwoord" }, modelState: null };
   assert.equal((engine(run([expander]), "1.3.1") as Rows).inDialogs, undefined);

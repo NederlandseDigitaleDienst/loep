@@ -345,11 +345,11 @@ export interface DialogState {
   controlsInside: { role: string | null; name: string | null }[];
   /**
    * What the engines found inside what opened: `nodes` counts the elements inside it, `targets` names up to three.
-   * `notLocated` counts elements of the rule that could not be found back in the page (kept: they may be inside),
-   * and `countIncomplete` says the rule found more elements on the page than the engine kept, so some inside may be missing.
+   * `notLocated` counts elements of the rule that could not be found back in the page (kept: they may be inside).
+   * One row of engine "loep" says that what opened could not be asked at all, for every criterion at once.
    * In a run from before `targets`, `nodes` of a dialog counted the whole page with the dialog open.
    */
-  engineFailures: { engine: string; rule: string; outcome: string; criteria: string[]; nodes: number; message: string; targets?: string[]; notLocated?: number; countIncomplete?: true }[];
+  engineFailures: { engine: string; rule: string; outcome: string; criteria: string[]; nodes: number; message: string; targets?: string[]; notLocated?: number }[];
   screenshot: string | null;
   /**
    * Only for a trigger whose name says it copies: what the page wrote to the clipboard while the
