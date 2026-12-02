@@ -343,7 +343,7 @@ Alles van één onderzoek staat in één map. Elk JSON-bestand wordt geschreven 
   antwoorden/<criterium>.json  wat een persoon vastlegde over een open punt, met naam en functie
   evaluation.json          de evaluatie: uitkomst per criterium en gebreken, zonder handtekening
   report/                  het conceptrapport: rapport.md, rapport.html, rapport.pdf, rapport-kort.pdf
-  compare/                 alleen na compare --findings tasks: invoer, twee opdrachten en twee indelingen met hun stempel
+  compare/                 alleen na compare --findings tasks: invoer, een kopie van de procedures, twee opdrachten, twee indelingen met hun stempel en, met --previous, vorige.json
   writes.jsonl             elk verzoek dat naar een testomgeving is doorgelaten; de telling voor het budget voor versturen
   evidence-index.json      het zegel: sha256 van het bewijs hierboven, geschreven door seal; report/ staat erbuiten
   signed/                  na het tekenen, buiten het zegel: signature.json en het afgetekende rapport
