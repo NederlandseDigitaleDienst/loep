@@ -354,9 +354,13 @@ export interface FormErrorState {
     transactionWords: string[];
     nl: string;
   };
+  /** Why the form got no (more) attempts: a form without fields is never submitted, and a form that was gone or changed at a later attempt is not looked for elsewhere. Absent when every attempt was made. */
+  notAttemptedNl?: string;
   attempts: {
     input: string;
     submitted: boolean;
+    /** Whether the input was complete and valid: the required fields filled in, nothing the probe had no value for, nothing marked invalid. Absent in older runs. */
+    completeInput?: boolean;
     requestBlocked: boolean;
     /** Only on a test environment where the run may write: what the server answered to the submission. */
     sent?: { method: string; path: string; status: number }[];
@@ -378,11 +382,14 @@ export interface FormErrorState {
       seen: "nativeConfirm" | "dialog" | "reviewPage" | "write";
       control: string;
       detail?: string;
-      /** With `write`: whether it went to another origin (a payment provider), whether the guard held it back, whether the checkbox to confirm was checked, and whether the input was complete and valid. */
+      /** Whether the input of the attempt was complete and valid, and whether the clicked control submits the form to where the form goes (not formtarget or another window); a script of its own listening to it is noted. */
+      complete?: boolean;
+      submitControl?: boolean;
+      listens?: boolean;
+      /** With `write`: whether it went to another origin (a payment provider), whether the guard held it back, and whether the checkbox to confirm was checked. */
       elsewhere?: boolean;
       heldBack?: boolean;
       boxChecked?: boolean;
-      complete?: boolean;
     };
     /** What a simulated screen reader said by itself after the submission. Absent in older runs and when the submission replaced the page. */
     spokenByItself?: SpokenByItself;

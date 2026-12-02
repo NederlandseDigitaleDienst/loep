@@ -1878,9 +1878,7 @@
       submitNames,
       primarySubmit: primary ? ownName(primary) : null,
       actionUrl,
-      // The button decides itself where or how the form goes, or a script of the page handles the click or the submission.
-      ownRoute: primary !== null && (primary.hasAttribute("formmethod") || primary.hasAttribute("formaction")),
-      listens: (primary ? listenerSignature(primary, ["click", "submit"]) : "") !== "" || listenerSignature(form, ["click", "submit"]) !== "" || /\S/.test(handlers),
+      dialogTrigger: primary !== null && (primary.getAttribute("aria-haspopup") === "dialog" || (primary.getAttribute("aria-controls") ?? "").split(/\s+/).some((id) => document.getElementById(id)?.matches?.("dialog,[role=dialog],[role=alertdialog]") === true)),
       headings,
       formName,
       textBefore: before.join(" ").slice(-500),
@@ -1904,6 +1902,22 @@
       .filter((name) => EDIT_WORDS.test(name));
     const shown = textChunks().join(" | ");
     return { editControls: [...new Set(edit)], valuesShown: values.filter((value) => value.length >= 3 && shown.includes(value)).length };
+  }
+
+  /**
+   * The control a form probe clicks: whether it submits that form, whether it sends the form elsewhere than the form says or to
+   * another window (formmethod, formaction, formtarget, or a target on the form), and whether a script listens for its click or the submission.
+   */
+  function clickedControlFacts(controlRef, formRef) {
+    const control = registered(controlRef);
+    const form = registered(formRef);
+    if (!control || !form) return null;
+    const target = (form.getAttribute("target") ?? "").trim().toLowerCase();
+    return {
+      submits: isSubmitControl(control) && (control.form === form || isComposedAncestor(form, control)),
+      ownRoute: ["formmethod", "formaction", "formtarget"].some((name) => control.hasAttribute(name)) || (target !== "" && target !== "_self"),
+      listens: listenerSignature(control, ["click", "submit"]) !== "" || listenerSignature(form, ["click", "submit"]) !== "",
+    };
   }
 
   /** Whether the checkbox of a form with which the user confirms is checked; null when the form has none. */
@@ -2823,6 +2837,7 @@
     confirmationFacts,
     reviewSignals,
     confirmationBoxChecked,
+    clickedControlFacts,
     submitTarget,
     markStatusRegions,
     statusMessages,

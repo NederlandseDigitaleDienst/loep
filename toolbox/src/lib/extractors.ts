@@ -1781,6 +1781,9 @@ export const confirmationWeight = (form: Pick<FormErrorState, "confirmationStep"
  * sends. `rows` are the forms without such a step, `undecided` those where it could not be told without
  * sending, `withStep` those with one. The same form on several pages is one entry with its pages.
  */
+/** A form without fields, never submitted, whose markup shows no step: a candidate for the judge, with the rows without a step. */
+const unsentCandidate = (form: FormErrorState): boolean => form.fields.length === 0 && form.confirmationStep === "cannotTell" && form.confirmation?.seenBy === "opmaak";
+
 export function confirmationRows(forms: FormErrorState[]): Record<string, unknown> {
   const judged = forms.filter((form) => form.confirmationStep !== undefined && (form.confirmation?.transactionWords.length ?? 0) > 0);
   // One form on several pages is one entry, with what the strongest of its results says.
@@ -1804,15 +1807,16 @@ export function confirmationRows(forms: FormErrorState[]): Record<string, unknow
     seenBy: form.confirmation!.seenBy,
     firstSubmitWrote: form.confirmation!.firstSubmitWrote,
     writeHeldBack: form.confirmation!.writeHeldBack,
+    ...(form.fields.length === 0 ? { submitted: false } : {}),
     nl: form.confirmation!.nl,
   });
   const entries = [...grouped.values()];
   return {
     examined: true,
-    method: "Van elk formulier is gelezen of de naam van een verzendknop (ook een verborgen knop van een latere stap), een kop in het formulier of de tekst ervoor op een transactie wijst: intrekken, betalen, bestellen, definitief, annuleren, verwijderen, of aanvragen, indienen en verzenden met een gevolg in de tekst ervoor (leges, kosten, niet terug te draaien). Een formulier zonder velden met zo'n knop is meegenomen en, waar de run niet mag versturen, één keer verstuurd met het verzoek tegengehouden. Per formulier staat in `confirmationStep` welke stap er voor het versturen is: `none`, `nativeConfirm` (een venster van de browser, geannuleerd), `dialog`, `reviewPage` (de invoer getoond met een knop om te wijzigen), `checkbox` (een selectievakje om te bevestigen) of `cannotTell`. `seenBy` zegt of een poging het liet zien (`proef`) of de opmaak (`opmaak`); `firstSubmitWrote` of de eerste klik meteen een verzoek in gang zette dat iets kan veranderen.",
+    method: "Van elk formulier is gelezen of de gekozen verzendknop (ook een verborgen knop van een latere stap), de naam of een kop van het formulier op een transactie wijst: intrekken, betalen, bestellen, definitief, annuleren, verwijderen, of aanvragen, indienen en verzenden met een gevolg in de tekst ervoor (leges, kosten, niet terug te draaien). Per formulier staat in `confirmationStep` welke stap er voor het versturen is: `none`, `nativeConfirm` (een venster van de browser, geannuleerd), `dialog`, `reviewPage` (de invoer getoond met een knop om te wijzigen), `checkbox` (een selectievakje om te bevestigen) of `cannotTell`. `seenBy` zegt of een poging met volledige geldige invoer het liet zien (`proef`) of de opmaak (`opmaak`); `firstSubmitWrote` of de eerste poging met volledige geldige invoer het formulier meteen verstuurde, en `writeHeldBack` of de bewaking dat tegenhield (dan is het antwoord van de server niet gezien). Een formulier zonder velden (een knop om in te trekken of te annuleren) wordt nooit verstuurd: alleen de opmaak is gelezen, en zonder stap in de opmaak staat het als kandidaat in `rows` met `submitted: false`.",
     transactionForms: entries.length,
-    rows: entries.filter((entry) => entry.form.confirmationStep === "none").map(row),
-    undecided: entries.filter((entry) => entry.form.confirmationStep === "cannotTell").map(row),
+    rows: entries.filter((entry) => entry.form.confirmationStep === "none" || unsentCandidate(entry.form)).map(row),
+    undecided: entries.filter((entry) => entry.form.confirmationStep === "cannotTell" && !unsentCandidate(entry.form)).map(row),
     withStep: entries.filter((entry) => !["none", "cannotTell"].includes(entry.form.confirmationStep!)).map(row),
   };
 }
