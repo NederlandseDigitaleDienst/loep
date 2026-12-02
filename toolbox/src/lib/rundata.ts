@@ -52,6 +52,8 @@ export interface StateEvidence {
   /** Links and controls as they were in this state, for the comparison of visible text and name. */
   links?: Facts["links"];
   controls?: Facts["controls"];
+  /** Elements that respond to a click without being a control, as they were in this state (2.1.1). Absent in older runs. */
+  clickables?: Facts["clickables"];
   /** Timers counted from the load of the page until the state was open and measured: what a step of the recipe started is among them. Absent in older runs. */
   timers?: Facts["timers"];
   /** Every timer with what it did, the meta refreshes, cookies and stored values in this state (2.2.1). Absent in older runs. */
@@ -592,7 +594,7 @@ export async function loadRun(dir: string): Promise<RunData> {
         engines: await readJson(join(dir, state.files.engines)),
         contrast: await readJson(join(dir, state.files.contrast)),
         ...(facts?.media ? { media: facts.media } : {}),
-        ...(facts ? { links: facts.links, controls: facts.controls, timers: facts.timers, images: facts.images, backgroundImages: facts.backgroundImages } : {}),
+        ...(facts ? { links: facts.links, controls: facts.controls, ...(facts.clickables ? { clickables: facts.clickables } : {}), timers: facts.timers, images: facts.images, backgroundImages: facts.backgroundImages } : {}),
         ...(await optional("contrastDark", "contrastDark")),
         ...(await optional("targets", "targets")),
         ...(await optional("textSpacing", "textSpacing")),

@@ -762,13 +762,70 @@ function clickableNotFocusable(run: RunData): Record<string, unknown> {
       box: item.box,
     };
   });
+  const inStates = clickablesInStates(run, new Map(run.pages.map((page) => [page.item.url, new Set(perPage(page).map((item) => where(item)))])));
   return {
     examined: true,
-    method: "Op elke pagina is elk zichtbaar element verzameld dat op een klik reageert zonder een bedieningselement te zijn: het heeft een klik-listener, een onclick-attribuut, een attribuut als data-toggle of een handje als muisaanwijzer, of het is een a zonder href. Niet meegenomen zijn echte bedieningselementen (a met href, button, invoervelden, elementen met een bedieningsrol of tabindex), wat daarbinnen staat, en omhulsels om een echt bedieningselement. `role` en `accessibleName` komen uit de toegankelijkheidsboom. `tabStop` zegt of de Tab-proef of de pijltjestoetsen het element bereikten (gemeten op 1280 pixels breed). `seenAt` noemt de vensterafmetingen waarop het element zichtbaar was; op de smallere afmetingen is niet met Tab gelopen, daar zegt `focusable` of het element focus kan krijgen. Een handler die op een omringend element of op het document is gezet, is alleen via het attribuut of de muisaanwijzer herkend.",
-    elementsExamined: run.pages.reduce((sum, page) => sum + perPage(page).length, 0),
-    uniqueElements: rows.length,
-    rows,
+    method: "Op elke pagina is elk zichtbaar element verzameld dat op een klik reageert zonder een bedieningselement te zijn: het heeft een klik-listener, een onclick-attribuut, een attribuut als data-toggle of een handje als muisaanwijzer, of het is een a zonder href. Niet meegenomen zijn echte bedieningselementen (a met href, button, invoervelden, elementen met een bedieningsrol of tabindex), wat daarbinnen staat, en omhulsels om een echt bedieningselement. `role` en `accessibleName` komen uit de toegankelijkheidsboom. `tabStop` zegt of de Tab-proef of de pijltjestoetsen het element bereikten (gemeten op 1280 pixels breed). `seenAt` noemt de vensterafmetingen waarop het element zichtbaar was; op de smallere afmetingen is niet met Tab gelopen, daar zegt `focusable` of het element focus kan krijgen. Een handler die op een omringend element of op het document is gezet, is alleen via het attribuut of de muisaanwijzer herkend. Hetzelfde is verzameld in elke geopende toestand uit het sitemodel, zoals een chatvenster, een dialoog of een uitgeklapt menu. Een rij met `states` stond niet op de pagina's zoals ze laadden en verscheen pas in de genoemde toestanden; `capturedOn` noemt de pagina waarop de toestand werd geopend en `seenAt` het venster van de toestand. Bij zo'n rij zegt `tabStop` of de Tab-loop in die toestand het element bereikte (vooruit, en in een tweede opening terug en met de pijltjestoetsen). Is in die toestand niet met Tab gelopen, dan is `tabStop` null. `statesExamined` zegt per toestand hoe de Tab-loop daar eindigde: bij `limit-reached` kan een element voorbij de laatste stop liggen.",
+    elementsExamined: run.pages.reduce((sum, page) => sum + perPage(page).length, 0) + inStates.examined,
+    uniqueElements: rows.length + inStates.rows.length,
+    ...(inStates.states.length > 0 ? { statesExamined: inStates.states } : {}),
+    rows: [...rows, ...inStates.rows],
   };
+}
+
+/**
+ * The clickables of every opened state of the site model that are not among those of the pages:
+ * what appears only after an interaction, such as the close button of a chat window. Whether it
+ * is a Tab stop comes from the walks in that state. What the page of the state already had when
+ * it loaded is a row of that page and is left out here.
+ */
+function clickablesInStates(run: RunData, onPages: Map<string, Set<string>>): { examined: number; states: Record<string, unknown>[]; rows: Record<string, unknown>[] } {
+  const onAnyPage = new Set([...onPages.values()].flatMap((paths) => [...paths]));
+  const states = reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.clickables !== undefined);
+  const found = new Map<string, { item: Clickable; tabStop: boolean | null; states: string[]; capturedOn: string[]; seenAt: string[]; count: number }>();
+  let examined = 0;
+  for (const state of states) {
+    const evidence = run.stateEvidence![state.id]!;
+    const walked = evidence.tabwalk !== undefined || evidence.focusCovered !== undefined;
+    const reached = new Set([...(evidence.tabwalk?.stops ?? []).map((stop) => where(stop)), ...(evidence.focusCovered?.walks ?? []).flatMap((walk) => walk.stops.map((stop) => stop.where))]);
+    const viewport = state.viewport ? `${state.viewport.width}x${state.viewport.height}` : "1280x800";
+    const capturedOn = run.pages.find((page) => page.item.url === state.url)?.label ?? state.url;
+    // A state opened on a page outside the sample is compared with every page.
+    const onLoad = (state.url ? onPages.get(state.url) : undefined) ?? onAnyPage;
+    for (const item of evidence.clickables ?? []) {
+      examined++;
+      // What was there when the page loaded is a row of the page already.
+      if (onLoad.has(where(item))) continue;
+      const tabStop = walked ? reached.has(where(item)) : null;
+      const key = [where(item), item.html, tabStop].join("|");
+      const row = found.get(key) ?? { item, tabStop, states: [], capturedOn: [], seenAt: [], count: 0 };
+      found.set(key, row);
+      row.count++;
+      if (!row.states.includes(state.id)) row.states.push(state.id);
+      if (capturedOn && !row.capturedOn.includes(capturedOn)) row.capturedOn.push(capturedOn);
+      if (!row.seenAt.includes(viewport)) row.seenAt.push(viewport);
+    }
+  }
+  const rows = [...found.values()].map(({ item, tabStop, states: seenIn, capturedOn, seenAt, count }) => ({
+    tag: item.tag,
+    html: item.html,
+    visibleText: item.text.slice(0, 80) || null,
+    role: item.ax?.role ?? null,
+    accessibleName: axName(item) || null,
+    hiddenFromAssistiveTech: item.ax?.ignored ?? null,
+    tabindex: item.tabindex,
+    focusable: item.ax?.properties.focusable === true || item.focusable,
+    tabStop,
+    clickableBecause: item.signals.map((signal) => SIGNALS_NL[signal] ?? `attribuut ${signal}`),
+    seenAt,
+    region: item.region,
+    occurrences: count,
+    states: seenIn,
+    capturedOn,
+    where: where(item),
+    box: item.box,
+  }));
+  return { examined, states: states.map((state) => ({ state: state.id, tabWalk: run.stateEvidence?.[state.id]?.tabwalk?.outcome ?? "niet gemeten" })), rows };
 }
 
 /**

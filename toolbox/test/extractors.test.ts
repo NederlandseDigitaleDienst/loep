@@ -141,6 +141,42 @@ test("no visible focus change is only reported for an element that was painted i
 const capturedState = (id: string, extra: Record<string, unknown> = {}) => ({ id, kind: "component", modelId: id, pageTypes: ["start"], url: "https://site.nl/", viewport: { width: 1280, height: 800 }, reached: true, reasonNl: null, stillReachedAfterMeasuring: true, dir: `site-states/${id}`, files: { textSpacingScreenshot: `site-states/${id}/textspacing.png` }, engineSummary: null, contrast: { measured: 1, failed: 0, cantTell: 0 }, largestOverlayShare: 0, ...extra });
 const withStates = (run: RunData, states: unknown[], stateEvidence: Record<string, unknown>): RunData => ({ ...run, siteModel: { blockers: [], pageTypes: [], components: [], processes: [], frames: [], notesNl: [] }, siteStates: { siteSha256: "", seeded: { blockers: [], cookies: 0, storedValues: 0 }, dismissals: [], states }, stateEvidence }) as unknown as RunData;
 
+test("a clickable that only appears in a state of the site model is a row, with its Tab stop from the walk in that state", () => {
+  const clickable = (path: string, html: string) => element("div", path, { html, signals: ["click-listener"], tabindex: null, focusable: false, ax: { role: "generic", name: "", description: null, ignored: false, properties: {} } });
+  const banner = clickable("#banner", '<div class="banner"></div>');
+  const close = clickable("#chat-sluit", '<div class="chat-sluit"></div>');
+  const send = clickable("#chat-send", '<div class="chat-send"></div>');
+  const first = page("P1", "https://site.nl/", { clickables: [banner] });
+  const stop = (path: string) => element("div", path, { index: 0, inViewport: true, focusPixelShare: 0.1, coveredBy: null, outline: "auto", href: null });
+  const run = withStates(runOf(first), [capturedState("component-chat"), capturedState("process-chat"), capturedState("component-old")], {
+    "component-chat": { clickables: [banner, close, send], tabwalk: { outcome: "completed", stopCount: 1, stops: [stop("#chat-send")] } },
+    "process-chat": { clickables: [close], tabwalk: { outcome: "limit-reached", stopCount: 0, stops: [] } },
+    "component-old": {},
+  });
+  const result = (controls(run, "2.1.1") as { clickableNotFocusable: { elementsExamined: number; uniqueElements: number; statesExamined: { state: string; tabWalk: string }[]; rows: { html: string; tabStop: boolean | null; states?: string[]; capturedOn?: string[]; seenAt: string[] }[] } }).clickableNotFocusable;
+  assert.equal(result.rows.filter((row) => row.html.includes("banner")).length, 1, "what was there on load stays one row of the page");
+  assert.equal(result.rows.find((row) => row.html.includes("banner"))!.states, undefined);
+  const inState = result.rows.filter((row) => row.states);
+  assert.deepEqual(
+    inState.map((row) => [row.html, row.tabStop, row.states, row.capturedOn, row.seenAt]),
+    [
+      ['<div class="chat-sluit"></div>', false, ["component-chat", "process-chat"], ["P1"], ["1280x800"]],
+      ['<div class="chat-send"></div>', true, ["component-chat"], ["P1"], ["1280x800"]],
+    ],
+  );
+  assert.deepEqual(result.statesExamined, [{ state: "component-chat", tabWalk: "completed" }, { state: "process-chat", tabWalk: "limit-reached" }], "a state from an older run without clickables is not examined");
+  assert.equal(result.elementsExamined, 5);
+  assert.equal(result.uniqueElements, 3);
+  const unwalked = withStates(runOf(first), [capturedState("component-chat")], { "component-chat": { clickables: [close] } });
+  const row = (controls(unwalked, "2.1.1") as { clickableNotFocusable: { rows: { html: string; tabStop: boolean | null }[] } }).clickableNotFocusable.rows.find((entry) => entry.html.includes("chat-sluit"))!;
+  assert.equal(row.tabStop, null, "without a Tab walk in the state, nothing is said about a Tab stop");
+  // The same path on another page is another element: the state is compared with its own page.
+  const other = page("P2", "https://site.nl/contact", { clickables: [clickable("#chat-sluit", '<div class="iets-anders"></div>')] });
+  const twoPages = withStates(runOf(first, other), [capturedState("component-chat")], { "component-chat": { clickables: [close], tabwalk: { outcome: "completed", stopCount: 0, stops: [] } } });
+  const rowsOfTwo = (controls(twoPages, "2.1.1") as { clickableNotFocusable: { rows: { html: string; states?: string[] }[] } }).clickableNotFocusable.rows;
+  assert.deepEqual(rowsOfTwo.find((entry) => entry.html.includes("chat-sluit"))?.states, ["component-chat"]);
+});
+
 test("visible text and name are set side by side for every link and control, per window and per state", () => {
   const named = (tag: string, path: string, text: string, name: string, extra: Record<string, unknown> = {}) => element(tag, path, { text, ax: { role: tag === "a" ? "link" : "button", name, ignored: false, properties: {} }, ...extra });
   const wide = [named("a", "#home", "Home", "Home"), named("a", "#more", "Lees meer", "Lees meer over afval"), named("a", "#x", "Contact", "Stuur een bericht")];
