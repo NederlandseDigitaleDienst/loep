@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { Dialog, ElementHandle, Frame, Page, Request, Response } from "playwright";
 import { axInfo, call, handleFor } from "../browser/call.ts";
 import { loadPage } from "../browser/session.ts";
-import { bodyOf } from "../browser/session.ts";
+import { bodyOf, wasRefused } from "../browser/session.ts";
 import { readDecision, runReads } from "../lib/reads.ts";
 import { isWriteOrigin, runWrites, type WriteAccess } from "../lib/writes.ts";
 import { slugForUrl } from "../lib/canonical.ts";
@@ -109,7 +109,10 @@ export interface FormProbeOptions {
   outDir: string;
   /** Trigger that revealed the form, or null when it is on the page itself. */
   openedVia: string | null;
-  /** How many WebSocket messages the browser has held back so far. */
+  /**
+   * How many writes the run has refused so far that the browser does not see fail: socket messages, and
+   * navigations that could change something, answered with "no content" so the page stays (#860).
+   */
   socketMessagesBlocked: () => number;
   /**
    * Whether a submission really reaches the server: only on a test environment where the run
@@ -282,7 +285,8 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     }
   };
   const onResponse = (response: Response): void => {
-    if (!real || !isWrite(response.request())) return;
+    // The "no content" with which the run refuses a navigation looks like an answer of the server, and is none (#860).
+    if (!real || !isWrite(response.request()) || wasRefused(response.request())) return;
     sent.push({ method: response.request().method(), path: new URL(response.url()).pathname, status: response.status() });
   };
   const onNavigated = (frame: Frame): void => void (frame === page.mainFrame() && navigations++);
@@ -356,6 +360,7 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     page.off("requestfailed", onFailed);
     page.off("dialog", onDialog);
   }
+  // A refused navigation fails in no browser: the run answers it with "no content" and counts it with the guard (#860).
   blocked += socketMessagesBlocked() - socketMessagesBefore;
   // Null when the submission replaced the page: the reader went with the page it listened to.
   const heard = listening ? await stopListening(page) : null;

@@ -128,7 +128,7 @@ function watchWrites(page: Page, options: ActivateOptions): WriteWatch {
   return {
     count: () => writes + refusals + socketMessages() + blocked(),
     refused: () => refusals > 0 || blocked() > 0,
-    first: () => first ?? (socketMessages() > 0 ? "SEND (een bericht over een socket)" : blocked() > 0 ? "SEND (een tegengehouden bericht over een socket)" : null),
+    first: () => first ?? (socketMessages() > 0 ? "SEND (een bericht over een socket)" : blocked() > 0 ? "(een tegengehouden verzending)" : null),
     stop: () => {
       page.off("request", onRequest);
       page.off("requestfailed", onFailed);

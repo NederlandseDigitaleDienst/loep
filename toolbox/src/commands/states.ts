@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { call } from "../browser/call.ts";
-import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadPage, loadSampled, newContext, retryOnce, settlePage, type WriteGuard } from "../browser/session.ts";
+import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadPage, loadSampled, markRefused, newContext, refusedSoFar, retryOnce, settlePage, type WriteGuard } from "../browser/session.ts";
 import { isLogout, LoginExpired, runLoginMark, throwIfLoginExpired } from "../lib/login.ts";
 import { canonicalJson, sha256, slugForUrl, writeJson } from "../lib/canonical.ts";
 import { measuredPages, pageKey, readStamp, STATES_STAMP } from "../lib/sweepstamp.ts";
@@ -55,7 +55,8 @@ let progress: ProgressFile | null = null;
 const mainLane: Lane = { guard: { active: false, blocked: 0 }, sweep: null, skipped: [], windows: new Map() };
 const lanes = new AsyncLocalStorage<Lane>();
 const lane = (): Lane => lanes.getStore() ?? mainLane;
-const socketMessagesBlocked = (): number => lane().guard.blocked;
+// What the guard of the lane refused so far: socket messages, and navigations it answered with "no content" that a probe cannot see fail (#860).
+const refusedInLane = (): number => refusedSoFar(lane().guard);
 const socketMessagesSent = (): number => lane().guard.sent ?? 0;
 /** Where a blocker came up again: the group of probes that loaded the page, so the dossier can name the probes it stood in the way of. */
 const dismissedDuring = (): string => `states:${lane().group ?? "other"}`;
@@ -308,7 +309,7 @@ async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigg
       url: data.item.url,
       outDir: runDir,
       viewport,
-      socketMessagesBlocked,
+      socketMessagesBlocked: refusedInLane,
       socketMessagesSent,
       seenSettings,
       claimForm,
@@ -788,6 +789,7 @@ async function holdWritesIn(surface: Pick<Surface, "context"> & { guard?: Surfac
     if (method === "GET" || method === "HEAD") return route.fallback();
     held();
     surface.guard?.blocked.push({ at: new Date().toISOString(), kind: "method", method, url: request.url().slice(0, 300), resourceType: request.resourceType(), reasonNl: HELD_BACK_IN_STATE_NL });
+    markRefused(request);
     return request.isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient");
   });
 }
@@ -1399,7 +1401,7 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
             const page = await freshPage(context, data);
             formsStop.watch(page);
             const found = await call<Described[]>(page, "triggers");
-            const forms = await probeForms(page, { label: data.label, url: data.item.url, outDir: runDir, openedVia: null, socketMessagesBlocked, restore: restore(context, data), claim: inPage.claim, onDone: (form) => formsDuringPage.done.push(form), onSend: (form) => formsDuringPage.sent.push(form) });
+            const forms = await probeForms(page, { label: data.label, url: data.item.url, outDir: runDir, openedVia: null, socketMessagesBlocked: refusedInLane, restore: restore(context, data), claim: inPage.claim, onDone: (form) => formsDuringPage.done.push(form), onSend: (form) => formsDuringPage.sent.push(form) });
             await page.close();
             return { triggers: found, inPageForms: forms };
           }, STEP_TIMEOUT_MS, formsStop);

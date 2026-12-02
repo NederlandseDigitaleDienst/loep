@@ -44,6 +44,7 @@ export interface TriggerProbeOptions {
   outDir: string;
   /** Window size as text, e.g. "1280x800"; part of the screenshot name when it is not the desktop size. */
   viewport: string;
+  /** Writes the run refused so far that the browser does not see fail: socket messages and navigations answered with "no content". */
   socketMessagesBlocked: () => number;
   /** Socket messages that went to a server so far in this group, also on sockets opened before the trigger was activated. */
   socketMessagesSent?: () => number;

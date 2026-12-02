@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Stil opslaan - Testsite sessie</title><link rel="stylesheet" href="/site.css"></head>
+<body>
+<main><h1>Notitie opslaan</h1>
+<form id="notitie" action="/opslaan-stil" method="post">
+<p><label for="notitie-tekst">Notitie</label> <input type="text" id="notitie-tekst" name="notitie" aria-required="true"></p>
+<p><button type="submit">Opslaan</button></p>
+</form>
+</main>
+<script>
+// The same click also tells another party about it, which the run never lets through.
+document.getElementById("notitie").addEventListener("submit", () => void fetch("https://teller.example.invalid/klik", { method: "POST", body: "opslaan", mode: "no-cors" }).catch(() => undefined));
+</script>
+</body>
+</html>

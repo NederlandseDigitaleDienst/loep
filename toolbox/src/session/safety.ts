@@ -1,7 +1,7 @@
 import { createWriteStream, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, CDPSession, Frame, Page, Request } from "playwright";
-import { answeredByCloudflare, bodyOf, fulfillAnswer, opensNoConnection, PAUSE_IN_PAGE_SECONDS, passOn, proceed, sendOrReplay } from "../browser/session.ts";
+import { answeredByCloudflare, bodyOf, fulfillAnswer, opensNoConnection, markRefused, PAUSE_IN_PAGE_SECONDS, passOn, proceed, sendOrReplay } from "../browser/session.ts";
 import { LOCAL_ONLY_ENV, REFUSED_HEADER, REFUSED_STATUS, requireBoundary, shieldedFetch, shieldOf } from "../browser/boundary.ts";
 import { REFUSED_ANSWER } from "../browser/onward.ts";
 import { holdsConnection, holdsFrame } from "../browser/hold.ts";
@@ -452,7 +452,10 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
     const url = request.url();
     const type = request.resourceType();
     // An aborted navigation replaces the page with an error page. "No content" leaves the page as it was.
-    const refuse = (): Promise<void> => (request.isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient"));
+    const refuse = (): Promise<void> => {
+      markRefused(request);
+      return request.isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient");
+    };
     // The next step of a redirect that is fetched or repeated here carries the headers of this request, and a repeat its body: off the hosts of the site, it is asked again whether a secret of the run goes with it.
     const keepsSecrets = (allowed: (target: string) => boolean) => async (target: string): Promise<boolean> => {
       if (!allowed(target)) return false;

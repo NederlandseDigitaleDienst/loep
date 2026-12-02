@@ -212,6 +212,20 @@ async function forward(route: Route, context: BrowserContext, mayRepeat: MayGo, 
   }
 }
 
+/**
+ * The navigations the run answered with "no content" instead of sending them: that answer looks like one of the
+ * server and is none. A probe asks per request (`wasRefused`), so a real 204 next to a refusal stays an answer.
+ */
+const refusedNavigations = new WeakSet<Request>();
+
+/** Note a navigation that the run is about to answer with "no content" instead of sending it. */
+export const markRefused = (request: Request): void => {
+  if (request.isNavigationRequest()) refusedNavigations.add(request);
+};
+
+/** Whether the run answered this request itself with "no content" because it refused it. */
+export const wasRefused = (request: Request): boolean => refusedNavigations.has(request);
+
 export type WriteOutcome =
   | { kind: "sent"; entry: PassedWrite; repeated: PassedWrite | null }
   | { kind: "replayed"; replay: PassedReplay; noteNl: string }
@@ -224,8 +238,9 @@ export type WriteOutcome =
  * browser next has to be allowed by `mayFollow`; a redirect that repeats the request (307, 308) only goes
  * to the test environment, and that repeat is noted, not counted again. `sender`: the session whose page it is.
  * `until`: a write held back only for the spacing waits for its turn until then (see `claimInTurn`); absent, it does not wait.
+ * `onRefused`: called for a refused write before the browser gets its answer, so a probe that reads a count then sees it.
  */
-export async function sendOrReplay(context: BrowserContext, route: Route, writes: WriteAccess, options: { sender?: string | undefined; mayFollow?: (url: string) => boolean; until?: SendDeadline } = {}): Promise<WriteOutcome> {
+export async function sendOrReplay(context: BrowserContext, route: Route, writes: WriteAccess, options: { sender?: string | undefined; mayFollow?: (url: string) => boolean; until?: SendDeadline; onRefused?: () => void } = {}): Promise<WriteOutcome> {
   const request = route.request();
   const method = request.method();
   const url = request.url();
@@ -242,6 +257,8 @@ export async function sendOrReplay(context: BrowserContext, route: Route, writes
   }
   const claim = await claimInTurn(writes, method, url, { sender: options.sender }, options.until ?? null);
   if (!claim.ok) {
+    options.onRefused?.();
+    markRefused(request);
     await (request.isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient")).catch(() => undefined);
     return { kind: "refused", budget: claim.budget, reasonNl: claim.reasonNl };
   }
@@ -392,7 +409,24 @@ export interface WriteGuard {
   blocked: number;
   /** Socket messages of the page that went to the server, also on a socket opened before a probe watched. Absent until the first. */
   sent?: number;
+  /**
+   * Navigations that could change something (no GET or HEAD) that the context refused, whatever the reason: past the budget,
+   * to an origin where the run may not send, to a site that refused the run. They are answered with "no content", so the
+   * browser sees no failed request and the page stays. Absent until the first.
+   */
+  refusedNavigations?: number;
 }
+
+/** Count a navigation that could change something and that the context refused: it is answered, so no probe sees it fail. */
+const countRefusal = (guard: WriteGuard | undefined, request: Request): void => {
+  if (!request.isNavigationRequest() || request.method() === "GET" || request.method() === "HEAD") return;
+  markRefused(request);
+  if (!guard) return;
+  guard.refusedNavigations = (guard.refusedNavigations ?? 0) + 1;
+};
+
+/** What a guard refused so far: socket messages and navigations that could change something. A probe tells a refused write by its growth. */
+export const refusedSoFar = (guard: WriteGuard): number => guard.blocked + (guard.refusedNavigations ?? 0);
 
 /** Count a socket message that went to the server. */
 const sentBy = (guard: WriteGuard | undefined): void => {
@@ -484,6 +518,7 @@ async function startHold(context: BrowserContext): Promise<{ held: () => number;
     const request = entry.request();
     if (["GET", "HEAD", "OPTIONS"].includes(request.method())) return entry.fallback();
     state.held++;
+    markRefused(request);
     return request.isNavigationRequest() ? entry.fulfill({ status: 204, body: "" }) : entry.abort("blockedbyclient");
   };
   state.holds++;
@@ -577,7 +612,10 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   };
   await context.route("**/*", async (route) => {
     const method = route.request().method();
-    const refuse = (): Promise<void> => (route.request().isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient"));
+    const refuse = (): Promise<void> => {
+      countRefusal(guard, route.request());
+      return route.request().isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient");
+    };
     // Logging out ends the session for everything that comes after: such a request never leaves, whatever its method.
     const personal = writes?.runDir !== undefined && shieldForRun(writes.runDir)?.touchesGuarded(route.request().url());
     if (logsOut(route.request().url()) && !personal) return refuse();
@@ -614,9 +652,9 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     if (read?.pass) return passOn(route, context, (target) => readRuleFor(reads, method, target)?.service === read.rule.service).then(() => undefined);
     if (read) noteRefusedRead({ method, address: addressOf(route.request().url()), rule: read.rule.id, reasonNl: read.reasonNl });
     // An aborted navigation replaces the page with an error page. "No content" leaves the page as it was.
-    if (!isWriteOrigin(writes, route.request().url())) return route.request().isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient");
+    if (!isWriteOrigin(writes, route.request().url())) return refuse();
     // The sweep shares the budget for sending with the sessions: a write past it, or too soon after the previous one, is held back. The same request as one sent before is answered from its recording.
-    return sendOrReplay(context, route, writes!).then(() => undefined);
+    return sendOrReplay(context, route, writes!, { onRefused: () => countRefusal(guard, route.request()) }).then(() => undefined);
   });
   if (guard || writes) {
     await context.routeWebSocket(/.*/, (socket) => {
