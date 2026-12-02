@@ -1791,6 +1791,63 @@
     return flatText(document.body).map((chunk) => chunk.replace(/\s+/g, " ").trim()).filter(Boolean);
   }
 
+  /** The opacity a node is drawn with: its own and that of everything around it, multiplied. */
+  function drawnOpacity(node) {
+    let opacity = 1;
+    for (let current = node.nodeType === Node.ELEMENT_NODE ? node : composedParent(node); current; current = composedParent(current)) {
+      opacity *= Number.parseFloat(getComputedStyle(current).opacity) || 0;
+      if (opacity === 0) break;
+    }
+    return opacity;
+  }
+
+  /**
+   * Where text chunks stand in the window: per chunk (as textChunks gives them) the box of the
+   * text nodes that make it up, in window coordinates, with the opacity it is drawn with. Only
+   * chunks that are shown get a box. With `insideOf` (the chain of an element), `inside` says
+   * whether the text is the element's own: part of it in the tree and within its box, such as a
+   * changed label. Both: a tooltip is often a child of the element drawn outside it, and a tooltip
+   * in a portal elsewhere in the tree can be drawn over a wide element.
+   */
+  function chunkBoxes(chunks, insideOf = null) {
+    const wanted = new Set(chunks);
+    const container = insideOf ? resolve(insideOf) : null;
+    const around = container ? container.getBoundingClientRect() : null;
+    const boxes = [];
+    const walk = (node) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const chunk = node.textContent.replace(/\s+/g, " ").trim();
+        if (!chunk || !wanted.has(chunk)) return;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const box = range.getBoundingClientRect();
+        if (box.width <= 0 || box.height <= 0) return;
+        const within = around !== null && box.x >= around.x - 1 && box.y >= around.y - 1 && box.right <= around.right + 1 && box.bottom <= around.bottom + 1;
+        const owned = within && isComposedAncestor(container, node);
+        boxes.push({ chunk, x: box.x, y: box.y, width: box.width, height: box.height, opacity: drawnOpacity(node), inside: owned });
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return;
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if (["script", "style", "noscript", "template"].includes(node.localName)) return;
+        const style = getComputedStyle(node);
+        if (style.display === "none" || style.visibility === "hidden" || node.getAttribute("aria-hidden") === "true") return;
+        if (node.localName === "slot") {
+          const assigned = node.assignedNodes({ flatten: true });
+          for (const child of assigned.length ? assigned : node.childNodes) walk(child);
+          return;
+        }
+        if (node.shadowRoot) {
+          for (const child of node.shadowRoot.childNodes) walk(child);
+          return;
+        }
+      }
+      for (const child of node.childNodes) walk(child);
+    };
+    walk(document.body);
+    return boxes;
+  }
+
   function liveRegionTexts() {
     return deepQueryAll("[aria-live],[role=status],[role=alert],[role=log],output")
       .map((element) => flatText(element).join(" ").replace(/\s+/g, " ").trim())
@@ -2847,6 +2904,7 @@
     resolve,
     visibleDialogs,
     textChunks,
+    chunkBoxes,
     liveRegionTexts,
     formsReport,
     submitTarget,
