@@ -13,7 +13,15 @@ test("what an element says comes from the DOM: its text, label or aria-label, no
 
 test("the opening tag loses the ids a framework generates, and keeps the ones a person wrote", () => {
   assert.equal(openingTagShape('<button id=":r3:" aria-controls="menu-4711" class="knop">'), '<button id="" aria-controls="" class="knop">');
-  assert.equal(openingTagShape('<div id="menu" class="open">'), '<div id="menu" class="open">');
+  assert.equal(openingTagShape('<div id="menu" class="open">'), '<div id="menu">');
+});
+
+test("the opening tag says what an element is, not how it is now", () => {
+  assert.equal(openingTagShape('<div class="menu is-open menu-active show" style="top: 4px" aria-expanded="true" hidden data-reactid=".0.1">'), '<div class="menu">');
+  assert.equal(openingTagShape('<details open class="faq">'), '<details class="faq">');
+  assert.equal(openingTagShape('<div id="ember412" class="kaart-12">'), '<div id="" class="kaart-0">');
+  assert.equal(openingTagShape('<li id="ui-id-5">'), '<li id="">');
+  assert.equal(contentKey(el("div", "#ember412", { text: "Stap 3 van 7", html: '<div id="ember412">' })), contentKey(el("div", "#ember977", { text: "Stap 4 van 7", html: '<div id="ember977">' })), "numbers in text, ids and paths count as 0");
 });
 
 test("the shape of the parent leaves out the sibling counts and the element itself", () => {
@@ -42,10 +50,28 @@ test("an element of a state is new only when its own page did not have it on loa
   assert.equal(isNewInState(el("div", "#menu", { html: '<div id="menu" class="open">', text: "Menu" }), page), false, "its class changed when the state opened");
   assert.equal(isNewInState(el("span", "#dialoog > span", { html: '<span class="sluit">' }), page), true, "the cross of a dialog is not that of the cookie banner");
   assert.equal(isNewInState(el("div", "body > div:nth-of-type(1)", { html: '<div class="chat-sluit">' }), page), true, "an empty element at the place of another is not that one");
+  assert.equal(isNewInState(el("span", "#cookies > span", { html: '<span class="sluit is-active">' }), page), false, "a class that says how it is now does not count");
   assert.equal(atNewPlace(el("div", "body > div:nth-of-type(9)"), page), true);
   assert.equal(atNewPlace(el("div", "body > div:nth-of-type(1)"), page), false);
   const both = mergeOnLoad([page, indexOnLoad([el("div", "#kaart", { html: '<div class="kaart">', text: "Kaart" })])]);
   assert.equal(isNewInState(el("div", "#kaart", { html: '<div class="kaart">', text: "Kaart" }), both), false);
+});
+
+test("a form field is also its name and autocomplete, and a generated name does not count", () => {
+  const field = (name: string, autocomplete: string | null = null) => el("input", "#stap > input", { type: "text", labelText: "Straat", name, autocomplete });
+  assert.notEqual(contentKey(field("straat")), contentKey(field("factuurstraat")));
+  assert.notEqual(contentKey(field("straat", "address-line1")), contentKey(field("straat", "billing address-line1")));
+  assert.equal(contentKey(field("field_8f3a2c1d9e")), contentKey(field("field_77aa01bc33")), "a generated name is blanked as an id is");
+  assert.equal(contentKey(field(":r4:")), contentKey(field("")));
+});
+
+test("a field at the place of another with another name is new: a next step of a form", () => {
+  const field = (name: string | null, html = "<input>") => el("input", "#stap > input", { type: "text", labelText: "Straat", name, html });
+  const page = indexOnLoad([field("straat", '<input class="veld">')]);
+  // The class changed and the name too: the same container now holds the billing address.
+  assert.equal(isNewInState(field("factuurstraat", '<input class="veld is-active fout">'), page), true, "both have a name and they differ");
+  assert.equal(isNewInState(field("straat", '<input class="veld fout">'), page), false, "the same name at the same place with a changed class");
+  assert.equal(isNewInState(field(null, '<input class="veld fout">'), page), false, "one side without a name does not refuse the place");
 });
 
 test("behind a modal dialog, the page's elements are the same though the accessibility tree ignores them", () => {
@@ -68,13 +94,17 @@ test("identical elements are counted: only what the state has more of than the p
 
 test("a Tab walk in a state saw all of it only when it came round, and counts only when the state held around it", () => {
   const forward = (extra: Record<string, unknown> = {}) => ({ outcome: "completed", completedBy: "back-at-first-stop" as const, stateStillReachedBefore: true, stateStillReachedAfterwards: true, ...extra });
-  const back = (outcome: string, held: boolean | null = true) => ({ walks: [{ key: "Shift+Tab", outcome }], stateStillReachedAfterwards: held });
+  const back = (outcome: string, held: boolean | null = true, completedBy = "left-document", from: string | null = "#chat > input") => ({ walks: [{ key: "Shift+Tab", from, outcome, completedBy }], stateStillReachedAfterwards: held });
   assert.deepEqual(stateWalkValidity(forward(), undefined), { forwardValid: true, backValid: false, sawAll: true, reasonNl: null });
-  const left = forward({ completedBy: "left-document" });
+  const left = forward({ completedBy: "left-document", initialFocus: { path: ["#chat > input"] } });
   assert.equal(stateWalkValidity(left, undefined).sawAll, false, "from the middle out of the document is half the state");
   assert.equal(stateWalkValidity(left, back("completed")).sawAll, true, "with Shift+Tab round as well, it is all of it");
-  assert.equal(stateWalkValidity(left, back("limit-reached")).sawAll, false);
-  assert.deepEqual(stateWalkValidity(left, back("completed", false)), { forwardValid: true, backValid: false, sawAll: false, reasonNl: "de Tab-loop verliet het document vanaf het midden en de loop terug met Shift+Tab ging niet rond" });
+  assert.equal(stateWalkValidity(left, back("limit-reached", true, "")).sawAll, false);
+  assert.equal(stateWalkValidity(left, back("completed", true, "stuck")).sawAll, false, "a walk back that did not move says nothing about what lies before");
+  assert.equal(stateWalkValidity(left, back("completed", true, "revisited")).sawAll, false, "nor one that came to a stop it had seen");
+  assert.equal(stateWalkValidity(left, back("completed", true, "left-document", "#elders")).sawAll, false, "a walk back from another place does not join the walk forward");
+  assert.equal(stateWalkValidity(forward({ completedBy: "left-document", initialFocus: null }), back("completed", true, "left-document", null)).sawAll, true, "both from the document itself");
+  assert.deepEqual(stateWalkValidity(left, back("completed", false)), { forwardValid: true, backValid: false, sawAll: false, reasonNl: "de Tab-loop verliet het document vanaf het midden en de loop terug met Shift+Tab verliet het document niet vanaf dezelfde plek" });
   const closedAfter = stateWalkValidity(forward({ stateStillReachedAfterwards: false }), back("completed"));
   assert.deepEqual([closedAfter.forwardValid, closedAfter.sawAll], [false, false], "a walk after which the state was gone walked the page");
   assert.equal(stateWalkValidity(forward({ stateStillReachedBefore: false }), undefined).forwardValid, false);
@@ -91,4 +121,7 @@ test("the stops of a state walk without the stops of the page's own walk are wha
   const pageStops = [el("a", "body > a:nth-of-type(1)", { text: "Home", href: "/" }), el("button", "#zoek", { text: "Zoeken" })];
   const stateStops = [el("button", "#chat > button", { text: "Sluiten" }), el("a", "body > a:nth-of-type(2)", { text: "Home", href: "/" }), el("button", "#zoek", { text: "Zoeken" })];
   assert.deepEqual(withoutPageStops(stateStops, pageStops).map((stop) => stop.text), ["Sluiten"]);
+  // A dialog with its own Sluiten on a page that has one: the stops are counted, not merged.
+  const close = (path: string) => el("button", path, { text: "Sluiten", region: null });
+  assert.deepEqual(withoutPageStops([close("#cookies > button"), close("#dialoog > button")], [close("#cookies > button")]).map((stop) => stop.path[0]), ["#dialoog > button"]);
 });

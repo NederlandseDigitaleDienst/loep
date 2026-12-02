@@ -692,8 +692,9 @@ export class ModelSweep {
     // The Tab walk comes last: it moves focus, which can close what was opened. It starts where focus is, so inside an opened dialog it stays there.
     // Whether the state held before and after the walk: what resized the window before it can have closed it, and so can the walk itself.
     const heldBefore = await stillThere();
-    const walked = await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS });
-    await writeJson(file("tabwalk", "tabwalk.json"), { ...walked, stateStillReachedBefore: heldBefore, stateStillReachedAfterwards: await stillThere() });
+    // Whether it held after is asked right after the last Tab, before the walk takes focus away to compare.
+    const walked = await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS, stillOpen: stillThere });
+    await writeJson(file("tabwalk", "tabwalk.json"), { ...walked, stateStillReachedBefore: heldBefore });
     // What can be a time limit in this state (2.2.1). Waiting timers are set off, which changes the page: after everything else.
     await extra("timeLimits", "timelimits.json", async () => ({ ...(await timeLimits(page, this.seededCookies)) }));
     return { dir, files, engineSummary: engines.summary, contrast: counts, largestOverlayShare: covering[0]?.share ?? 0, stillReachedAfterMeasuring: stillReached, clippedBefore };
@@ -721,8 +722,11 @@ export class ModelSweep {
     const keys = await open({ keys: true });
     if (keys.reached && keys.surface) {
       const { view } = await this.viewOf(keys.surface.page, opener.frame);
-      const walked = await focusCoveredInState(view, join(this.runDir, "site-states", opener.base.id, "focus-covered"), join("site-states", opener.base.id, "focus-covered"));
-      await writeJson(file("focusCovered", "focus-covered.json"), { ...walked, stateStillReachedAfterwards: keys.post ? (await holds(keys.surface.page, keys.post)).holds : null });
+      // Whether the state held is asked right after the walk back with Shift+Tab, before focus is put elsewhere for the arrow keys.
+      const post = keys.post;
+      const outer = keys.surface.page;
+      const walked = await focusCoveredInState(view, join(this.runDir, "site-states", opener.base.id, "focus-covered"), join("site-states", opener.base.id, "focus-covered"), async () => (post ? (await holds(outer, post)).holds : null));
+      await writeJson(file("focusCovered", "focus-covered.json"), { ...walked, stateStillReachedAfterwards: walked.stateStillReachedAfterwards ?? null });
     } else notReached.push({ variant: "focusCovered", reasonNl: keys.reasonNl });
     await keys.surface?.context.close().catch(() => undefined);
     // A form the recipe filled in and did not send: sent now, as a visitor does, and the timers that starts measured (2.2.1).

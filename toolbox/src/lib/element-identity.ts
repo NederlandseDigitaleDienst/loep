@@ -23,6 +23,9 @@ export interface IdentifiableElement {
   labelText?: string | null;
   ariaLabel?: string | null;
   region?: string | null;
+  /** The name attribute of a form field. */
+  name?: string | null;
+  autocomplete?: string | null;
 }
 
 /** Characters of the opening tag that count: enough for the class and the attributes that say what it is. */
@@ -30,17 +33,41 @@ const OPENING_TAG_PREFIX = 120;
 /** Characters of a text that count. */
 const TEXT_LENGTH = 80;
 
-export const elementPath = (element: { path: string[] }): string => element.path.join(" >>> ");
+/** A number in a text or an id changes between loads (a count, a date, `ember412`, `:r3:`, `ui-id-5`): every run of digits counts as 0. */
+const digitsAsZero = (text: string): string => text.replace(/\d+/g, "0");
 
-const normalised = (text: string | null | undefined): string => (text ?? "").replace(/\s+/g, " ").trim().toLowerCase().slice(0, TEXT_LENGTH);
+/** The path with the digits in its ids set to 0; the sibling counts stay, they are the place. */
+export function elementPath(element: { path: string[] }): string {
+  return element.path.map((chain) => chain.split(" > ").map((part) => (part.startsWith("#") ? digitsAsZero(part) : part)).join(" > ")).join(" >>> ");
+}
 
-/** Attributes whose value a framework often generates anew on every load: `:r3:`, `ember412`, `a1b2c3d4`. */
+const normalised = (text: string | null | undefined): string => digitsAsZero((text ?? "").replace(/\s+/g, " ").trim().toLowerCase()).slice(0, TEXT_LENGTH);
+
+/** Attributes that say how an element is now, not what it is, and the ones a framework numbers itself. */
+const STATE_ATTRIBUTES = /\s(style|aria-expanded|aria-pressed|aria-selected|aria-hidden|aria-current|open|hidden|data-reactid|tabindex)(="[^"]*")?(?=[\s>/])/g;
+/** Class names that say how an element is now: `is-open`, `has-focus`, `menu-active`, `show`. */
+const STATE_CLASS = /^(is-|has-)|(^|-)(open|opened|active|expanded|show|shown|visible|selected|current|focus|focused)$/;
 const ID_ATTRIBUTES = /\b(id|for|aria-controls|aria-labelledby|aria-describedby|aria-owns|aria-activedescendant)="([^"]*)"/g;
-const GENERATED = /\d{2,}|:|[0-9a-f]{6,}/i;
 
-/** The opening tag with generated ids blanked, cut to the part that counts. */
+/** Whether an id or a field name looks made by a framework (`:r3:`, `ember412`, `field_a1b2c3d4`): such a value is blanked. */
+const generated = (value: string): boolean => /:|\d|[0-9a-f]{8,}/i.test(value);
+/** A field name as what it says, or empty when it was generated. */
+const fieldName = (element: IdentifiableElement): string => (element.name && !generated(element.name) ? element.name.toLowerCase() : "");
+
+/**
+ * The opening tag as what the element is: without the attributes that say how it is now (`style`,
+ * `aria-expanded`, `hidden`, a class like `is-open`), with generated ids blanked and every number 0.
+ */
 export function openingTagShape(html: string | null | undefined): string {
-  return (html ?? "").replace(ID_ATTRIBUTES, (whole, name: string, value: string) => (GENERATED.test(value) ? `${name}=""` : whole)).slice(0, OPENING_TAG_PREFIX);
+  return digitsAsZero(
+    (html ?? "")
+      .replace(STATE_ATTRIBUTES, "")
+      .replace(/\sclass="([^"]*)"/, (_whole, classes: string) => {
+        const kept = classes.split(/\s+/).filter((name) => name && !STATE_CLASS.test(name));
+        return kept.length > 0 ? ` class="${kept.join(" ")}"` : "";
+      })
+      .replace(ID_ATTRIBUTES, (whole, name: string, value: string) => (generated(value) ? `${name}=""` : whole)),
+  ).slice(0, OPENING_TAG_PREFIX);
 }
 
 /** What an element says in the DOM: its text, label or aria-label, normalised. Empty when it has none. */
@@ -56,13 +83,13 @@ export function parentShape(element: { path: string[] }): string {
 }
 
 /**
- * The key of an element across loads, from the DOM only: tag, type, text, label, aria-label, link
- * target, region and the opening tag without generated ids. An element that says nothing (a close
- * button with only a cross) adds the shape of its parent, so the cross of a cookie banner is not
- * taken for the cross of a dialog. Identical elements share the key: count them (`newInState`).
+ * The key of an element across loads, from the DOM only: tag, type, field name and autocomplete,
+ * text, label, aria-label, link target, region and the shape of the opening tag. An element that says nothing (a close button
+ * with only a cross) adds the shape of its parent. Identical elements share the key: they are
+ * counted, not merged (`newInState`, `withoutPageStops`).
  */
 export function contentKey(element: IdentifiableElement): string {
-  const parts = [element.tag, element.type ?? "", normalised(element.text), normalised(element.labelText), normalised(element.ariaLabel), element.href ?? "", element.region ?? "", openingTagShape(element.html)];
+  const parts = [element.tag, element.type ?? "", fieldName(element), (element.autocomplete ?? "").toLowerCase(), normalised(element.text), normalised(element.labelText), normalised(element.ariaLabel), element.href ? digitsAsZero(element.href) : "", element.region ?? "", openingTagShape(element.html)];
   return (domName(element) ? parts : [...parts, parentShape(element)]).join("|");
 }
 
@@ -70,31 +97,33 @@ export function contentKey(element: IdentifiableElement): string {
 export const contentKeyAt = (element: IdentifiableElement): string => `${contentKey(element)}|${elementPath(element)}`;
 
 /**
- * The key of an element at its place with what it says: the same element when its class or another
- * attribute changed as the state opened. Null for an element that says nothing, since at a shifted
- * path an empty element would match another empty one.
+ * The key of an element at its place: the same element when its class or another attribute changed
+ * as the state opened. With what it says, or for an element that says nothing with the shape of its
+ * opening tag, so that at a shifted path an empty element does not match another empty one. The
+ * field name is left out of the key: `newInState` refuses a match when both have a name and the
+ * names differ (a next step of a form that puts "factuurstraat" where "straat" was).
  */
-export function placeKey(element: IdentifiableElement): string | null {
-  const name = domName(element);
-  return name ? `${elementPath(element)}|${element.tag}|${name}` : null;
+export function placeKey(element: IdentifiableElement): string {
+  return `${elementPath(element)}|${element.tag}|${domName(element) || openingTagShape(element.html)}`;
 }
 
 /** What a page had when it loaded, counted per key, for comparing the elements of a state opened on it. */
 export interface OnLoadIndex {
   content: Map<string, number>;
-  place: Map<string, number>;
+  /** Per place key the field names of the page's elements there, "" for one without. */
+  place: Map<string, string[]>;
   paths: Set<string>;
 }
 
-const count = (map: Map<string, number>, key: string | null): void => {
-  if (key !== null) map.set(key, (map.get(key) ?? 0) + 1);
+const count = (map: Map<string, number>, key: string): void => {
+  map.set(key, (map.get(key) ?? 0) + 1);
 };
 
 export function indexOnLoad(elements: Iterable<IdentifiableElement>): OnLoadIndex {
   const index: OnLoadIndex = { content: new Map(), place: new Map(), paths: new Set() };
   for (const element of elements) {
     count(index.content, contentKey(element));
-    count(index.place, placeKey(element));
+    index.place.set(placeKey(element), [...(index.place.get(placeKey(element)) ?? []), fieldName(element)]);
     index.paths.add(elementPath(element));
   }
   return index;
@@ -105,7 +134,7 @@ export function mergeOnLoad(indexes: Iterable<OnLoadIndex>): OnLoadIndex {
   const merged: OnLoadIndex = { content: new Map(), place: new Map(), paths: new Set() };
   for (const index of indexes) {
     for (const [key, n] of index.content) merged.content.set(key, Math.max(merged.content.get(key) ?? 0, n));
-    for (const [key, n] of index.place) merged.place.set(key, Math.max(merged.place.get(key) ?? 0, n));
+    for (const [key, names] of index.place) if (names.length > (merged.place.get(key)?.length ?? 0)) merged.place.set(key, names);
     for (const path of index.paths) merged.paths.add(path);
   }
   return merged;
@@ -123,18 +152,26 @@ export const atNewPlace = (element: { path: string[] }, page: OnLoadIndex): bool
  */
 export function newInState<T extends IdentifiableElement>(elements: T[], page: OnLoadIndex): T[] {
   const content = new Map(page.content);
-  const place = new Map(page.place);
-  const take = (map: Map<string, number>, key: string | null): boolean => {
-    const left = key === null ? 0 : (map.get(key) ?? 0);
+  const place = new Map([...page.place].map(([key, names]) => [key, [...names]]));
+  const takePlace = (element: IdentifiableElement): boolean => {
+    const names = place.get(placeKey(element));
+    const own = fieldName(element);
+    const at = names?.findIndex((name) => !name || !own || name === own) ?? -1;
+    if (at < 0) return false;
+    names!.splice(at, 1);
+    return true;
+  };
+  const take = (map: Map<string, number>, key: string): boolean => {
+    const left = map.get(key) ?? 0;
     if (left <= 0) return false;
-    map.set(key!, left - 1);
+    map.set(key, left - 1);
     return true;
   };
   // Elements at a known place claim the page's copies first, so the surplus falls on the new places.
   const order = [...elements.keys()].sort((a, b) => Number(atNewPlace(elements[a]!, page)) - Number(atNewPlace(elements[b]!, page)) || a - b);
   const known = new Set<number>();
   for (const i of order) if (take(content, contentKey(elements[i]!))) known.add(i);
-  for (const i of order) if (!known.has(i) && take(place, placeKey(elements[i]!))) known.add(i);
+  for (const i of order) if (!known.has(i) && takePlace(elements[i]!)) known.add(i);
   return elements.filter((_, i) => !known.has(i));
 }
 
@@ -144,6 +181,8 @@ export const isNewInState = (element: IdentifiableElement, page: OnLoadIndex): b
 /** The Tab walk forward in a state, as `tabwalk.json` of the state records it. */
 export interface StateTabWalk {
   outcome: string;
+  /** Where focus was when the walk began; null on the document itself. */
+  initialFocus?: { path: string[] } | null;
   /** Absent in older runs. */
   completedBy?: "back-at-first-stop" | "left-document";
   /** Whether the state still held just before and just after the walk; null without a postcondition, absent in older runs. */
@@ -153,7 +192,7 @@ export interface StateTabWalk {
 
 /** The walks back with Shift+Tab and the arrow keys in a state, from a second opening (`focus-covered.json`). */
 export interface StateBackWalks {
-  walks: { key: string; outcome: string }[];
+  walks: { key: string; from?: string | null; outcome: string; completedBy?: string }[];
   stateStillReachedAfterwards?: boolean | null;
 }
 
@@ -172,10 +211,11 @@ const COMPLETED = new Set(["completed", "focus-lost-continued"]);
 
 /**
  * What the Tab walks in a state are worth. The walk forward starts where focus was after opening,
- * not at the top, so one that left the document saw only what came after its start; it saw all of
- * the state when it came back to its first stop, or when a walk back with Shift+Tab also went
- * round. A walk after which the state was gone, or that started when it was gone already, walked
- * the page: its stops say nothing about the state. `heldBeforeFallback` is for older runs whose
+ * not at the top, so one that left the document saw only what came after its start. It saw all of
+ * the state when it came back to its first stop, or when the walk back with Shift+Tab began at the
+ * same place and also left the document: a walk back that ended on a stop it had seen, or did not
+ * move, says nothing about what lies before. A walk after which the state was gone, or that started
+ * when it was gone already, may have walked the page. `heldBeforeFallback` is for older runs whose
  * walk does not say whether the state held: whether it held after the measurement just before.
  */
 export function stateWalkValidity(forward: StateTabWalk | undefined, back: StateBackWalks | undefined, heldBeforeFallback?: boolean | null): StateWalkValidity {
@@ -188,17 +228,17 @@ export function stateWalkValidity(forward: StateTabWalk | undefined, back: State
   if (!COMPLETED.has(forward.outcome)) return result(false, `de Tab-loop eindigde met ${forward.outcome}`);
   if (forward.completedBy === "back-at-first-stop") return result(true, null);
   if (forward.completedBy === undefined) return result(false, "de Tab-loop zegt niet hoe hij rond ging (oudere run)");
-  if (backValid && back!.walks.some((walk) => walk.key === "Shift+Tab" && COMPLETED.has(walk.outcome))) return result(true, null);
-  return result(false, "de Tab-loop verliet het document vanaf het midden en de loop terug met Shift+Tab ging niet rond");
+  const shiftTab = back?.walks.find((walk) => walk.key === "Shift+Tab");
+  const start = forward.initialFocus ? forward.initialFocus.path.join(" >>> ") : null;
+  if (backValid && shiftTab?.completedBy === "left-document" && (shiftTab.from ?? null) === start) return result(true, null);
+  return result(false, "de Tab-loop verliet het document vanaf het midden en de loop terug met Shift+Tab verliet het document niet vanaf dezelfde plek");
 }
 
 /**
  * The stops of a walk in a state without those that are stops of the default walk of the same
- * page: what is left is what the state added, where a walk that wandered out of the state into the
+ * page, counted as in `newInState`: what is left is what the state added, where a walk that wandered out of the state into the
  * page has stops of the page as it always is.
  */
 export function withoutPageStops<T extends IdentifiableElement>(stateStops: T[], pageStops: Iterable<IdentifiableElement>): T[] {
-  const onPage = new Set<string>();
-  for (const stop of pageStops) onPage.add(contentKey(stop));
-  return stateStops.filter((stop) => !onPage.has(contentKey(stop)));
+  return newInState(stateStops, indexOnLoad(pageStops));
 }

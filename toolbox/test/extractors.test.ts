@@ -233,10 +233,29 @@ test("a Tab walk that did not go round says nothing about an element it did not 
   assert.equal(clickableIn(unwalked).rows[0]!.tabStop, null, "without a Tab walk in the state, nothing is said about a Tab stop");
 });
 
+test("an element only the state has that got focus is a Tab stop, also when the state closed later, and a walk back from a second opening finds it by place and text", () => {
+  const close = clickableDiv("#ember412 > div", '<div class="chat-sluit">', "Sluiten");
+  const closedAfter = { ...walk("completed", "#ember412 > div"), stateStillReachedAfterwards: false };
+  const rowOf = (evidence: Record<string, unknown>) => clickableIn(withStates(runOf(page("P1", "https://site.nl/", { clickables: [] })), [capturedState("component-chat")], { "component-chat": { clickables: [close], ...evidence } })).rows[0]!;
+  (closedAfter.stops[0] as Record<string, unknown>).text = "Sluiten";
+  assert.equal(rowOf({ tabwalk: closedAfter }).tabStop, true, "focus on it proves the state was open then");
+  const backWalk = { walks: [{ key: "Shift+Tab", from: null, outcome: "limit-reached", stops: [{ index: 0, tag: "div", text: "Sluiten", where: "#ember977 > div", region: null, roleAttr: null }] }], stateStillReachedAfterwards: true };
+  assert.equal(rowOf({ tabwalk: walk("limit-reached"), focusCovered: backWalk }).tabStop, true, "a generated id differs in the second opening");
+});
+
+test("one element in two states with a class that says it is open is one row", () => {
+  const plain = clickableDiv("#chat > div", '<div class="chat-sluit">', "Sluiten");
+  const open = clickableDiv("#chat > div", '<div class="chat-sluit is-open" style="opacity: 1">', "Sluiten");
+  const run = withStates(runOf(page("P1", "https://site.nl/", { clickables: [] })), [capturedState("component-chat"), capturedState("process-chat")], { "component-chat": { clickables: [plain], tabwalk: walk("completed") }, "process-chat": { clickables: [open], tabwalk: walk("completed") } });
+  assert.deepEqual(clickableIn(run).rows.map((row) => row.states), [["component-chat", "process-chat"]]);
+});
+
 test("a state that adds many clickables gives at most 30 rows, the ones where the page had nothing first, and names what it left out", () => {
   // A page that the state rebuilt: 34 shifted clickables whose path the page had, then the close button of the chat at the end of body.
-  const onLoad = Array.from({ length: 34 }, (_, index) => clickableDiv(`body > div:nth-of-type(${index + 1})`, `<div class="oud-${index}">`));
-  const shifted = Array.from({ length: 34 }, (_, index) => clickableDiv(`body > div:nth-of-type(${index + 1})`, `<div class="nieuw-${index}">`));
+  // Class names without digits: a number counts as 0 and would make them one element.
+  const word = (index: number) => String.fromCharCode(97 + Math.floor(index / 26), 97 + (index % 26));
+  const onLoad = Array.from({ length: 34 }, (_, index) => clickableDiv(`body > div:nth-of-type(${index + 1})`, `<div class="oud-${word(index)}">`));
+  const shifted = Array.from({ length: 34 }, (_, index) => clickableDiv(`body > div:nth-of-type(${index + 1})`, `<div class="nieuw-${word(index)}">`));
   const close = clickableDiv("body > div:nth-of-type(35)", '<div class="chat-sluit">');
   const run = withStates(runOf(page("P1", "https://site.nl/", { clickables: onLoad })), [capturedState("component-chat")], { "component-chat": { clickables: [...shifted, close], tabwalk: walk("completed") } });
   const result = clickableIn(run);
@@ -244,7 +263,7 @@ test("a state that adds many clickables gives at most 30 rows, the ones where th
   assert.equal(inState.length, 30);
   assert.equal(inState[0]!.html, '<div class="chat-sluit">', "the element at a place the page did not have is kept");
   const state = result.statesExamined[0] as { newClickables: number; leftOut: number; leftOutHtml: string[]; collectorLimitReached?: boolean };
-  assert.deepEqual([state.newClickables, state.leftOut, state.leftOutHtml], [35, 5, ['<div class="nieuw-29">', '<div class="nieuw-30">', '<div class="nieuw-31">', '<div class="nieuw-32">', '<div class="nieuw-33">']]);
+  assert.deepEqual([state.newClickables, state.leftOut, state.leftOutHtml], [35, 5, ['<div class="nieuw-bd">', '<div class="nieuw-be">', '<div class="nieuw-bf">', '<div class="nieuw-bg">', '<div class="nieuw-bh">']]);
   assert.equal(state.collectorLimitReached, undefined);
   const full = Array.from({ length: 150 }, (_, index) => clickableDiv(`#v${index}`, `<div class="v-${index}">`));
   const capped = withStates(runOf(page("P1", "https://site.nl/", { clickables: [] })), [capturedState("component-chat")], { "component-chat": { clickables: full, tabwalk: walk("completed") } });
@@ -268,8 +287,8 @@ test("a close button without text is the one of the page only under the same par
 test("a walk that left the document from the middle of a state, or ran after the state closed, does not make a clickable no Tab stop", () => {
   const close = clickableDiv("#chat-sluit", '<div class="chat-sluit">');
   const tabStopOf = (evidence: Record<string, unknown>) => clickableIn(withStates(runOf(page("P1", "https://site.nl/", { clickables: [] })), [capturedState("component-chat")], { "component-chat": { clickables: [close], ...evidence } })).rows[0]!.tabStop;
-  const leftDocument = { ...walk("completed"), completedBy: "left-document" };
-  const back = (outcome: string, held: boolean | null = true) => ({ walks: [{ key: "Shift+Tab", from: null, outcome, stops: [] }], stateStillReachedAfterwards: held });
+  const leftDocument = { ...walk("completed"), completedBy: "left-document", initialFocus: null };
+  const back = (outcome: string, held: boolean | null = true) => ({ walks: [{ key: "Shift+Tab", from: null, outcome, ...(outcome === "completed" ? { completedBy: "left-document" } : {}), stops: [] }], stateStillReachedAfterwards: held });
   assert.equal(tabStopOf({ tabwalk: leftDocument }), null, "only what came after the start was walked");
   assert.equal(tabStopOf({ tabwalk: leftDocument, focusCovered: back("completed") }), false, "with the walk back round too, all of the state was walked");
   assert.equal(tabStopOf({ tabwalk: leftDocument, focusCovered: back("limit-reached") }), null);

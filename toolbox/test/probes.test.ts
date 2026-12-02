@@ -560,8 +560,15 @@ test("the tab walk of a page that puts focus in its search field on load starts 
     });
     document.getElementById("een")!.focus();
   });
-  const trapped = (await tabWalk(page, { focusDir: join(dir, "focus-trap"), focusPath: "focus-trap" })) as { outcome: string; completedBy?: string };
-  assert.deepEqual([trapped.outcome, trapped.completedBy], ["completed", "back-at-first-stop"]);
+  let focusWhenAsked: string | null = null;
+  const stillOpen = async (): Promise<boolean> => {
+    focusWhenAsked = await page.evaluate(() => document.activeElement?.id ?? null);
+    return true;
+  };
+  const trapped = (await tabWalk(page, { focusDir: join(dir, "focus-trap"), focusPath: "focus-trap", stillOpen })) as { outcome: string; completedBy?: string; stateStillReachedAfterwards?: boolean };
+  assert.deepEqual([trapped.outcome, trapped.completedBy, trapped.stateStillReachedAfterwards], ["completed", "back-at-first-stop", true]);
+  // The walk began on Een; its first stop is Twee, and it ends when Tab brings focus back there.
+  assert.equal(focusWhenAsked, "twee", "asked right after the last Tab, before the walk takes focus away");
   await page.context().close();
 });
 
