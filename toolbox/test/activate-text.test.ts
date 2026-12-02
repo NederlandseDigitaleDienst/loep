@@ -127,8 +127,49 @@ test("a thank-you that appears outside a status region is not announced (4.1.3-b
 test("what hovering shows is no reaction to the click, and late text far from the button is not counted", async () => {
   const tip = await probe(`${session.origin}/click-text.html`, "Uitleg");
   assert.equal(tip.activatedBy, null);
+  // On the first key a timer fills an empty line in the footer and shows a hidden one with its text: no button did that.
   const nothing = await probe(`${session.origin}/click-text.html`, "Doet niets");
-  assert.equal(nothing.activatedBy, null);
+  assert.equal(nothing.activatedBy, null, JSON.stringify(nothing));
+});
+
+test("a part a timer shows next to a toggle is set aside, and the toggle still counts as one", async () => {
+  const counted = await probe(`${session.origin}/click-text.html`, "Toon de route");
+  assert.equal(counted.kind, "uitklapper", JSON.stringify(counted));
+  assert.deepEqual(texts(counted), ["De route loopt via de markt."]);
+  assert.ok(counted.appeared!.texts.every((text) => text.via === undefined));
+});
+
+test("a carousel that fades one slide into the next, both visible for a moment, is no reaction to a button", async () => {
+  const nothing = await probe(`${session.origin}/click-carousel-fade.html`, "Doet niets");
+  assert.equal(nothing.activatedBy, null, JSON.stringify(nothing));
+});
+
+test("revealedRegions: a hidden part with its text that shows counts; an empty line, a swapped slide, the page, a part around the trigger and a swapped slotted slide do not", async () => {
+  const page = await open(`${session.origin}/revealed.html`);
+  try {
+    const place = async (text: string, chain: string[] | null = ["#knop"]): Promise<{ near: boolean; revealed: boolean }> => (await call<{ near: boolean; revealed: boolean }[]>(page, "textPlaces", [text], chain))[0]!;
+    await call<number>(page, "markShown");
+    await page.evaluate(() => {
+      document.getElementById("menu")!.hidden = false;
+      document.getElementById("leeg")!.textContent = "Nieuwe regel";
+      document.getElementById("dia-1")!.hidden = true;
+      document.getElementById("dia-2")!.hidden = false;
+      document.getElementById("paginadeel")!.hidden = false;
+      document.getElementById("omhulsel")!.hidden = false;
+      document.getElementById("slot-1")!.hidden = true;
+      document.getElementById("slot-2")!.hidden = false;
+    });
+    const menu = await place("Menu-item verderop");
+    assert.deepEqual([menu.near, menu.revealed], [false, true], "far from the button, in a part that was hidden with its text");
+    assert.equal((await place("Nieuwe regel")).revealed, false, "an element that was empty and got text");
+    assert.equal((await place("Tweede dia")).revealed, false, "a slide that took the place of a visible sibling");
+    assert.equal((await place("Tekst van het hele deel")).revealed, false, "role=main is the page");
+    assert.equal((await place("Tekst bij de knop binnen", ["#binnen"])).revealed, false, "a part that holds the trigger");
+    assert.equal((await place("Tweede geslotte dia")).revealed, false, "a slotted slide that took the place of its sibling");
+    assert.equal((await place("Menu-item verderop", null)).revealed, false, "without a trigger nothing is revealed");
+  } finally {
+    await page.context().close();
+  }
 });
 
 test("text that shows because Space scrolled the page is no reaction to Space", async () => {

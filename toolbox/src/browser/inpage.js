@@ -2252,7 +2252,8 @@
     const wanted = new Set(texts);
     const places = new Map();
     const blocks = triggerBlocks(chain);
-    // What the trigger revealed is its own, wherever it stands: a menu at the foot of the page is the menu button's.
+    // What the trigger may have revealed, wherever it stands: a menu at the foot of the page. The caller counts it only
+    // when pressing again hides it (see `activate`): a part a timer unhid looks the same.
     const revealed = revealedRegions(chain);
     eachVisibleTextNode(document.body, (node) => {
       const chunk = node.textContent.replace(/\s+/g, " ").trim();
@@ -2263,11 +2264,12 @@
       places.set(chunk, {
         where: path(element).join(" >>> "),
         region: region(element),
-        near: blocks.some((block) => isComposedAncestor(block, element)) || revealed.some((root) => isComposedAncestor(root, element)),
+        near: blocks.some((block) => isComposedAncestor(block, element)),
+        revealed: revealed.some((root) => isComposedAncestor(root, element)),
         statusRegion: status ? { where: path(status).join(" >>> "), role: status.getAttribute("role") ?? (status.localName === "output" ? "status" : null), ariaLive: status.getAttribute("aria-live") } : null,
       });
     });
-    return texts.map((chunk) => ({ text: chunk, ...(places.get(chunk) ?? { where: null, region: null, near: false, statusRegion: null }) }));
+    return texts.map((chunk) => ({ text: chunk, ...(places.get(chunk) ?? { where: null, region: null, near: false, revealed: false, statusRegion: null }) }));
   }
 
   /** Remember every status region, hidden ones included, and the visible text, before a form is sent. */
@@ -2492,8 +2494,8 @@
    * that took the place of a sibling that was shown and is hidden now: that is a carousel turning by itself.
    */
   function revealedRegions(chain) {
-    if (!shownMarked) return [];
-    const trigger = chain ? resolve(chain) : null;
+    if (!shownMarked || !chain) return [];
+    const trigger = resolve(chain);
     const fresh = new Set(newlyShown());
     const roots = [];
     for (const element of fresh) {
@@ -2502,7 +2504,9 @@
       for (let parent = composedParent(element); parent && !inner; parent = composedParent(parent)) inner = fresh.has(parent);
       if (inner) continue;
       const parent = composedParent(element);
-      const swapped = parent ? [...parent.children].some((sibling) => sibling !== element && shownBefore.has(sibling) && !isVisible(sibling)) : false;
+      // The siblings of a slotted element are what its slot was given, not the fallback content of the slot.
+      const siblings = !parent ? [] : parent.localName === "slot" ? parent.assignedElements() : [...parent.children];
+      const swapped = siblings.some((sibling) => sibling !== element && shownBefore.has(sibling) && !isVisible(sibling));
       if (!swapped) roots.push(element);
     }
     return roots;

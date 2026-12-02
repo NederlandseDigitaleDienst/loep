@@ -122,3 +122,13 @@ De twee houdgrepen (`hold.ts` van #842 en `withWritesHeld` van #855) zijn niet s
 ### Tweede CI (run 46873915751)
 
 Alle tests uit de lijst hierboven slaagden. Eén nieuwe fout, niet uit de zeventien voorstellen: toolbox/test/harness/started.test.ts (#797, op main) gaf `kill ESRCH` bij het opruimen. Een zombie verdwijnt als haar ouder stopt, en dat kan tussen `isAlive` en `process.kill` vallen. Het opruimen slaat zo'n proces nu over. Dezelfde reparatie hoort ook op main.
+
+### Na de review van de reparaties
+
+Een onafhankelijke review vond twee fouten in `revealedRegions`.
+
+- Een element dat verborgen met tekst in de pagina stond en dat een timer later toont, telde als zichtbaar gemaakt door de knop. Zo leek een knop die niets doet te werken. Tekst die alleen via `revealedRegions` bij de knop hoort (niet in het blok van de knop, niet in een statusgebied), telt nu alleen als een tweede keer bedienen haar verbergt en een derde keer haar weer toont (toolbox/src/instruments/activate.ts, `unconfirmed` en de controle op de wissel). Anders gaat ze naar `elsewhere`. Zo'n tekst heeft `via: "revealed"` op de rij (`AppearedText` in rundata.ts). `textPlaces` geeft `near` en `revealed` nu apart.
+- `probeTrigger` nam de basislijn van wat zichtbaar is vóór de twee seconden van `watchIdle` en vóór het aanwijzen met de muis; wat in die tijd verscheen, gold als zichtbaar gemaakt. `activate` roept nu `markShown(true)` aan vlak voor elke eerste druk van Enter, spatie en klik.
+- Kleiner: `revealedRegions` geeft niets zonder knop (de aanroep vanuit `watchIdle`), en een geslot element vergelijkt met wat zijn slot kreeg in plaats van met de kinderen van de slot.
+- Tests in toolbox/test/activate-text.test.ts: een verborgen regel die een timer toont (`late2` in click-text.html) laat "Doet niets" zonder reactie, en blijft bij "Toon de route" buiten de tekst; een carrousel met een overgang zoals Bootstrap, waarin beide dia's 600 ms zichtbaar zijn (click-carousel-fade.html), geeft geen reactie; en op revealed.html de uitsluitingen een voor een (leeg element dat tekst kreeg, verwisselde dia, `role=main`, een deel rond de knop, verwisselde geslotte dia, geen knop). toolbox/test/trigger-probe.test.ts controleert dat de tekst van het menu `via: "revealed"` heeft. target-inline vraagt nu ten hoogste 19 bij 18.
+- Procedures: 2.1.1 (versie 13), 4.1.3 (17) en 4.1.2 (20) noemen `via: "revealed"`.

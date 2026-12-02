@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Zichtbaar geworden delen - Testsite sessie</title><link rel="stylesheet" href="/site.css"></head>
+<body>
+<main><h1>Delen die zichtbaar worden</h1>
+<button id="knop" type="button">Menu</button>
+<div style="height: 400px"></div>
+<p>Een regel.</p>
+<p>Nog een regel.</p>
+<div id="menu" hidden><p>Menu-item verderop</p></div>
+<p id="leeg"></p>
+<div id="dias"><p id="dia-1">Eerste dia</p><p id="dia-2" hidden>Tweede dia</p></div>
+<div role="main" id="paginadeel" hidden><p>Tekst van het hele deel</p></div>
+<div id="omhulsel" hidden><button id="binnen" type="button">Binnen</button><p>Tekst bij de knop binnen</p></div>
+<lijst-met-dias id="geslot"><p id="slot-1">Eerste geslotte dia</p><p id="slot-2" hidden>Tweede geslotte dia</p></lijst-met-dias>
+</main>
+<script>
+customElements.define("lijst-met-dias", class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" }).innerHTML = "<div><slot></slot></div>";
+  }
+});
+</script>
+</body>
+</html>

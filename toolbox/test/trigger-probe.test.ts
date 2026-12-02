@@ -74,6 +74,8 @@ test("the menu button on a narrow screen opens content without saying it is open
   assert.equal(dialog.kind, "uitklapper");
   assert.equal(dialog.stateChanged, false);
   assert.equal(dialog.appeared?.closesAgain, true);
+  // The menu stands after the footer, far from the button: its text counts because pressing again hid it and once more showed it.
+  assert.ok(dialog.appeared!.texts.length > 0 && dialog.appeared!.texts.every((text) => text.via === "revealed"), JSON.stringify(dialog.appeared));
   assert.deepEqual(dialog.triggerState, { before: { expanded: null, selected: null, pressed: null }, after: { expanded: null, selected: null, pressed: null } });
   assert.equal(dialog.modelState, "menu-smal");
   // 4.1.2-menuknop: the button has no name.

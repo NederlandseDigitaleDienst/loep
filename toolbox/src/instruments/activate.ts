@@ -219,6 +219,20 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
     return first ? { ...appeared, stoppedBy: first } : appeared;
   };
   const describe = (change: Change, focus: string | null): Promise<Appeared> => appearedOf(page, path, change, focus, watch);
+  /**
+   * Text that is new only because a hidden part became visible away from the trigger (`via: "revealed"`) counts only when
+   * pressing again hid it and once more showed it: a part that a timer unhides looks the same. Without that toggle it goes
+   * to `elsewhere`; null when nothing near the trigger or in a status region is left.
+   */
+  const unconfirmed = (appeared: Appeared): Appeared | null => {
+    const kept = appeared.texts.filter((text) => text.via !== "revealed");
+    if (kept.length === appeared.texts.length) return appeared;
+    if (kept.length === 0) return null;
+    // Revealed text is listed after the rest: what did not fit was revealed text too.
+    return { ...appeared, texts: kept, moreTexts: 0, elsewhere: appeared.elsewhere + appeared.texts.length - kept.length + appeared.moreTexts };
+  };
+  /** Remember what is visible right before a press: what showed while the page was watched or the pointer moved is no reveal. */
+  const markBeforePress = (): Promise<number> => call<number>(page, "markShown", true).catch(() => 0);
   try {
     let before = await readChangeState(page);
     await call<number>(page, "markStatusRegions");
@@ -232,6 +246,7 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
         await call<number>(page, "markStatusRegions");
         signalBefore = await snapshot();
       }
+      await markBeforePress();
       await press(by);
       if ((await snapshot().catch(() => null)) !== signalBefore) {
         // Text is compared only while the document stayed: a new address can be a page that is still loading.
@@ -261,35 +276,92 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
       const change = compareChange(before, after, volatile);
       const appeared = textChanged(change) ? await describe(change, after.focus) : null;
       if (stateLater) return result(by, true, appeared && appeared.texts.length > 0 ? appeared : null);
+      // Not toggled: revealed text alone does not count. The same holds for each return below that did not toggle.
+      // Nothing near the trigger or in a status region now, but there was a moment ago: a short message that went by itself.
+      const went = early.texts.length > 0 ? unconfirmed(early) : null;
+      const nearNow = appeared ? appeared.texts.filter((text) => text.via !== "revealed").length : 0;
+      if (went && nearNow === 0) return result(by, false, { ...went, transient: true, closesAgain: false });
       if (!appeared || appeared.texts.length === 0) {
-        // Nothing near the trigger or in a status region now, but there was a moment ago: a short message that went by itself.
-        if (early.texts.length > 0) return result(by, false, { ...early, transient: true, closesAgain: false });
         before = after;
         continue;
       }
-      if (writes.count() > 0) return result(by, false, stopped(appeared));
-      // The text of a status region is its pieces joined; each listed text is shortened from the front.
-      const stillShown = (chunks: string[]): boolean => {
-        const shown = chunks.join(" ");
-        return appeared.texts.every((text) => shown.includes(text.text));
+      // Ends the reaction without a toggle: what is left after revealed text is set aside, or on to the next way of pressing.
+      const endWith = async (shown: Appeared, make: (kept: Appeared) => Appeared): Promise<Activation | null> => {
+        const kept = unconfirmed(shown);
+        if (kept) return result(by, false, make(kept));
+        before = await readChangeState(page);
+        return null;
       };
+      if (writes.count() > 0) {
+        const ended = await endWith(appeared, stopped);
+        if (ended) return ended;
+        continue;
+      }
+      // The text of a status region is its pieces joined; each listed text is shortened from the front.
+      const shownIn = (chunks: string[], text: AppearedText): boolean => chunks.join(" ").includes(text.text);
+      // What the toggle is judged on: the text near the trigger or in a status region, or else the revealed text.
+      const near = appeared.texts.filter((text) => text.via !== "revealed");
+      let core = near.length > 0 ? near : appeared.texts;
+      const stillShown = (chunks: string[]): boolean => core.every((text) => shownIn(chunks, text));
       await page.waitForTimeout(TRANSIENT_MS);
-      if (!stillShown((await readChangeState(page)).chunks)) return result(by, false, { ...appeared, transient: true, closesAgain: false });
+      if (!stillShown((await readChangeState(page)).chunks)) {
+        const ended = await endWith(appeared, (kept) => ({ ...kept, transient: true, closesAgain: false }));
+        if (ended) return ended;
+        continue;
+      }
       // A key goes to whatever has focus: only press it again while that is still the trigger, and never once something was sent or refused.
-      if (writes.count() > 0) return result(by, false, stopped(appeared));
+      if (writes.count() > 0) {
+        const ended = await endWith(appeared, stopped);
+        if (ended) return ended;
+        continue;
+      }
       const mayPress = async (): Promise<boolean> => writes.count() === 0 && (by === "click" || (await triggerHasFocus(page)));
-      if (!(await mayPress())) return result(by, false, appeared);
+      if (!(await mayPress())) {
+        const ended = await endWith(appeared, (kept) => kept);
+        if (ended) return ended;
+        continue;
+      }
       await press(by);
       const second = await readAfter(page, after, volatile);
-      if (writes.count() > 0) return result(by, false, stopped(appeared));
+      if (writes.count() > 0) {
+        const ended = await endWith(appeared, stopped);
+        if (ended) return ended;
+        continue;
+      }
+      // Revealed text that the second press left standing is not the trigger's (a part a timer unhid): it goes to elsewhere.
+      const hidden = appeared.texts.filter((text) => text.via === "revealed" && !shownIn(second.chunks, text));
+      const dropped = appeared.texts.length - near.length - hidden.length;
+      let shown: Appeared = dropped === 0 ? appeared : { ...appeared, texts: [...near, ...hidden], moreTexts: 0, elsewhere: appeared.elsewhere + dropped + appeared.moreTexts };
+      if (shown.texts.length === 0) {
+        before = await readChangeState(page);
+        continue;
+      }
+      if (near.length === 0) core = hidden;
       // A real toggle brings the text near the trigger back to how it was; a switcher (next slide, next tip) shows something else there.
-      // Text further away (a banner that came late) is left out, as it was when the reaction was seen.
-      const backAgain = !stillShown(second.chunks) && (await describe(compareChange(before, second, volatile), second.focus)).texts.length === 0;
-      if (!backAgain) return result(by, false, { ...appeared, closesAgain: false });
-      if (!(await mayPress())) return result(by, false, writes.count() > 0 ? stopped(appeared) : appeared);
+      // Text further away (a banner that came late, a part a timer unhid) is left out, as it was when the reaction was seen.
+      const newAfterSecond = (await describe(compareChange(before, second, volatile), second.focus)).texts.filter((text) => text.via !== "revealed");
+      const backAgain = !stillShown(second.chunks) && newAfterSecond.length === 0;
+      if (!backAgain) {
+        const ended = await endWith(shown, (kept) => ({ ...kept, closesAgain: false }));
+        if (ended) return ended;
+        continue;
+      }
+      if (!(await mayPress())) {
+        const ended = await endWith(shown, (kept) => (writes.count() > 0 ? stopped(kept) : kept));
+        if (ended) return ended;
+        continue;
+      }
       await press(by);
       const third = await readAfter(page, second, volatile);
-      return result(by, false, { ...appeared, closesAgain: stillShown(third.chunks) });
+      const closesAgain = stillShown(third.chunks);
+      // Revealed text that did not come back on the third press was not the trigger's either (a carousel that turned meanwhile).
+      if (!closesAgain) {
+        const ended = await endWith(shown, (kept) => ({ ...kept, closesAgain: false }));
+        if (ended) return ended;
+        continue;
+      }
+      shown = { ...shown, closesAgain };
+      return result(by, false, shown);
     }
     return { found: true, by: null, stateChanged: false, appeared: null, requestBlocked: writes.refused() };
   } finally {
@@ -309,6 +381,8 @@ interface TextPlace {
   where: string | null;
   region: string | null;
   near: boolean;
+  /** In a part of the page that was hidden with this text and became visible since the last `markShown` (see `revealedRegions`). */
+  revealed?: boolean;
   statusRegion: { where: string; role: string | null; ariaLive: string | null } | null;
 }
 
@@ -354,11 +428,15 @@ async function appearedOf(page: Page, path: string[], change: Change, focusAfter
     ...places
       .filter((place): place is TextPlace & { where: string } => place.where !== null && place.statusRegion === null && place.near)
       .map((place) => ({ text: place.text.slice(0, MAX_TEXT_LENGTH), where: place.where, region: place.region, statusRegion: null, announced: false })),
+    // Text away from the trigger in a part that became visible: `activate` keeps it only when pressing again hides it.
+    ...places
+      .filter((place): place is TextPlace & { where: string } => place.where !== null && place.statusRegion === null && !place.near && place.revealed === true)
+      .map((place) => ({ text: place.text.slice(0, MAX_TEXT_LENGTH), where: place.where, region: place.region, statusRegion: null, announced: false, via: "revealed" as const })),
   ];
   return {
     texts: all.slice(0, MAX_TEXTS),
     moreTexts: Math.max(0, all.length - MAX_TEXTS),
-    elsewhere: places.filter((place) => place.where !== null && place.statusRegion === null && !place.near).length,
+    elsewhere: places.filter((place) => place.where !== null && place.statusRegion === null && !place.near && place.revealed !== true).length,
     disappeared: change.disappeared.length,
     focusAfter,
     transient: false,

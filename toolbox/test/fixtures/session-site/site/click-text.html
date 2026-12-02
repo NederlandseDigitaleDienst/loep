@@ -69,7 +69,7 @@
 </section>
 <div style="height: 3000px"></div>
 </main>
-<footer><p id="late"></p></footer>
+<footer><p id="late"></p><p id="late2" hidden>Nieuw: het stadhuis is zaterdag open.</p></footer>
 <script>
 let ticks = 0;
 setInterval(() => { document.getElementById("clock").textContent = String(++ticks); }, 100);
@@ -119,6 +119,8 @@ document.getElementById("map").addEventListener("click", () => { document.getEle
 window.addEventListener("scroll", () => { document.getElementById("up-line").textContent = window.scrollY > 0 ? "Terug naar boven" : ""; });
 // Content that arrives late, once, far from every button: a banner at the foot of the page.
 document.addEventListener("keydown", () => setTimeout(() => { document.getElementById("late").textContent = "Nieuw: de gemeente heeft een app."; }, 100), { once: true });
+// Content that stood in the page hidden, with its text, and that a timer shows: it looks like a revealed part, but no button showed it.
+document.addEventListener("keydown", () => setTimeout(() => { document.getElementById("late2").hidden = false; }, 150), { once: true });
 </script>
 </body>
 </html>

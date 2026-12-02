@@ -339,6 +339,11 @@ export interface AppearedText {
   announced: boolean | null;
   /** How that status region was before the activation: `leeg`, `verborgen`, `andere tekst` or `niet in de pagina`. Absent outside a status region. */
   regionBefore?: string;
+  /**
+   * `revealed`: the text stands away from the trigger, in a part of the page that was hidden with this text in it and
+   * became visible, and pressing the trigger again hid it and once more showed it. Absent for text near the trigger or in a status region.
+   */
+  via?: "revealed";
 }
 
 /** What an activation changed in the text of the page, apart from a dialog, a state or the address. */
