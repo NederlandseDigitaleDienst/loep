@@ -109,7 +109,10 @@ export interface FormProbeOptions {
   outDir: string;
   /** Trigger that revealed the form, or null when it is on the page itself. */
   openedVia: string | null;
-  /** How many WebSocket messages the browser has held back so far. */
+  /**
+   * How many writes the run has refused so far that the browser does not see fail: socket messages, and
+   * navigations that could change something, answered with "no content" so the page stays (#860).
+   */
   socketMessagesBlocked: () => number;
   /**
    * Whether a submission really reaches the server: only on a test environment where the run
@@ -245,7 +248,7 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     unfilled = await fillRegularPath(page, current.fields);
     await page.waitForTimeout(SETTLE_MS);
   }
-  const sent: { method: string; path: string; status: number }[] = [];
+  const sent: { method: string; path: string; status: number; refusable?: true }[] = [];
   /** Every request the submission set in motion that can carry the form: a write, another page, or a call by a script. */
   const tried: string[] = [];
   let writesTried = 0;
@@ -283,7 +286,9 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
   };
   const onResponse = (response: Response): void => {
     if (!real || !isWrite(response.request())) return;
-    sent.push({ method: response.request().method(), path: new URL(response.url()).pathname, status: response.status() });
+    // The "no content" with which the run refuses a navigation looks like an answer of the server; it is told apart below.
+    const refusable = response.status() === 204 && response.request().isNavigationRequest();
+    sent.push({ method: response.request().method(), path: new URL(response.url()).pathname, status: response.status(), ...(refusable ? { refusable: true as const } : {}) });
   };
   const onNavigated = (frame: Frame): void => void (frame === page.mainFrame() && navigations++);
   // Only a request that could change something counts: leaving a page also cuts off whatever it was still fetching.
@@ -356,7 +361,11 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     page.off("requestfailed", onFailed);
     page.off("dialog", onDialog);
   }
-  blocked += socketMessagesBlocked() - socketMessagesBefore;
+  // A refused navigation fails in no browser: the run answers it with "no content" and counts it with the guard (#860).
+  const refusedMeanwhile = socketMessagesBlocked() - socketMessagesBefore;
+  blocked += refusedMeanwhile;
+  // Such an answer is no answer of the server. A 204 of the server itself next to a refusal in the same attempt is left out too; the attempt then reads held back all the same.
+  const answered = sent.filter((entry) => !(entry.refusable && refusedMeanwhile > 0)).map(({ refusable: _refusable, ...entry }) => entry);
   // Null when the submission replaced the page: the reader went with the page it listened to.
   const heard = listening ? await stopListening(page) : null;
 
@@ -414,7 +423,7 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     submitted,
     completeInput,
     requestBlocked,
-    ...(real ? { sent } : {}),
+    ...(real ? { sent: answered } : {}),
     navigated,
     ...(unanswered ? { failed: `de server gaf binnen ${NAVIGATION_WAIT_MS / 1000} seconden geen antwoord op het versturen` } : {}),
     ...(navigated ? { urlAfterSubmit: page.url(), titleAfterSubmit: await page.title() } : {}),

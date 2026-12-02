@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
-import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
+import { INPAGE_PATH, launchBrowser, loadPage, newContext, refusedSoFar, type WriteGuard } from "../src/browser/session.ts";
 import { arrowFocusInState, FormClaims, formsAndArrowsInStatesAgain, inState, probeArrowFocusInStates, probeFormsInStates } from "../src/commands/states.ts";
 import type { ModelSweep, StateOpener } from "../src/commands/modelsweep.ts";
 import { lookOnlyChanges, probeForms, type FieldLook } from "../src/instruments/forms.ts";
@@ -256,8 +256,66 @@ test("with the budget for sending used up, a submission in a state is held back 
     for (const attempt of wanted) {
       assert.equal(attempt.requestBlocked, true, attempt.input);
       assert.equal(attempt.outcome?.request, "tegengehouden", attempt.input);
+      assert.deepEqual(attempt.sent ?? [], [], `the "no content" of the guard is no answer of the server: ${attempt.input}`);
     }
     assert.equal(writeBudget(dir, permission).sent, 1);
+  } finally {
+    setRunWrites(null);
+  }
+});
+
+/** A page of the sample in a context of the sweep, with the guard of its lane, on a run that may send to the fixture site. */
+async function sweepPage(path: string): Promise<{ page: Page; guard: WriteGuard }> {
+  const guard: WriteGuard = { active: false, blocked: 0 };
+  const context = await newContext(browser, {}, guard);
+  await context.addInitScript({ path: INPAGE_PATH });
+  const page = await context.newPage();
+  await loadPage(page, `${site.origin}${path}`);
+  return { page, guard };
+}
+
+test("on a page with the budget for sending used up, a submission is held back and says so, not sent (#860)", async () => {
+  site.requests.length = 0;
+  const { dir, permission, scope } = await runThatMaySend(1);
+  try {
+    assert.equal(scope.writes!.claim("POST", `${site.origin}/vooraf`).ok, true);
+    const { page, guard } = await sweepPage("/state-form.html?stap=2");
+    const forms = await probeForms(page, { label: "P1", url: page.url(), outDir: dir, openedVia: null, socketMessagesBlocked: () => refusedSoFar(guard) });
+    await page.context().close();
+    assert.deepEqual(writesReceived().filter((line) => line === "POST /aanvraag"), [], "nothing reached the server past the budget");
+    assert.ok((guard.refusedNavigations ?? 0) > 0, "the guard counted the navigations it answered with no content");
+    const form = forms.find((entry) => entry.action === "post /aanvraag")!;
+    const wanted = form.attempts.filter((attempt) => attempt.input !== "leeg verstuurd");
+    assert.ok(wanted.length > 0);
+    for (const attempt of wanted) {
+      assert.equal(attempt.requestBlocked, true, attempt.input);
+      assert.equal(attempt.outcome?.request, "tegengehouden", attempt.input);
+      assert.deepEqual(attempt.sent ?? [], [], `the "no content" of the guard is no answer of the server: ${attempt.input}`);
+    }
+    assert.equal(writeBudget(dir, permission).sent, 1, "counting a refusal sends nothing and takes nothing from the budget");
+  } finally {
+    setRunWrites(null);
+  }
+});
+
+test("on a page with budget left, a submission is sent and reads sent, with the answer of the server", async () => {
+  site.requests.length = 0;
+  const { dir, permission } = await runThatMaySend(100);
+  try {
+    const { page, guard } = await sweepPage("/state-form.html?stap=2");
+    const forms = await probeForms(page, { label: "P1", url: page.url(), outDir: dir, openedVia: null, socketMessagesBlocked: () => refusedSoFar(guard) });
+    await page.context().close();
+    const received = writesReceived().filter((line) => line === "POST /aanvraag").length;
+    assert.ok(received > 0, "the page sent the form for real");
+    assert.equal(guard.refusedNavigations ?? 0, 0);
+    const form = forms.find((entry) => entry.action === "post /aanvraag")!;
+    const real = form.attempts.filter((attempt) => (attempt.sent?.length ?? 0) > 0);
+    assert.equal(real.length, received);
+    for (const attempt of real) {
+      assert.equal(attempt.requestBlocked, false, attempt.input);
+      assert.equal(attempt.outcome?.request, "verstuurd", attempt.input);
+    }
+    assert.equal(writeBudget(dir, permission).sent, realSends(forms));
   } finally {
     setRunWrites(null);
   }
