@@ -164,8 +164,9 @@ async function fillRegularPath(page: Page, fields: Field[]): Promise<string[]> {
 async function attemptSubmit(page: Page, input: Input, formIndex: number, state: FormErrorState, real: boolean, options: FormProbeOptions): Promise<Attempt | string> {
   const { url, outDir, openedVia, socketMessagesBlocked } = options;
   // Look the form up again: every call re-registers elements. Forms come and go between attempts (a notice, a menu),
-  // so it is looked up by where it is and where it sends to, never by its place in the list.
-  const current = (await call<FormReport[]>(page, "formsReport", true)).find((report) => where(report) === state.form && (report.action ?? null) === (state.action ?? null));
+  // so it is looked up by where it is and where it sends to, never by its place in the list. A form without fields is never
+  // the one: an inserted sibling can move one (an "Intrekken" button posting to the same action) onto the path of this form.
+  const current = (await call<FormReport[]>(page, "formsReport", true)).find((report) => where(report) === state.form && (report.action ?? null) === (state.action ?? null) && report.fields.length > 0);
   if (!current) return "het formulier stond bij deze poging niet meer op de pagina, of niet meer met dezelfde bestemming";
   if (!current.submit) return "het formulier had bij deze poging geen knop om te versturen";
   const formRef = current.ref;

@@ -196,6 +196,22 @@ window.secondSubmits = 0;
 document.getElementById("eerste").addEventListener("submit", function (event) { event.preventDefault(); this.remove(); });
 document.getElementById("tweede").addEventListener("submit", function (event) { event.preventDefault(); window.secondSubmits++; });
 </script></main></body></html>`,
+  "/ingevoegd.html": `<!doctype html><html lang="nl"><head><title>Ingevoegd</title></head><body><main>
+<form method="post" action="/aanvraag"><button type="submit">Aanvraag intrekken</button></form>
+<form method="post" action="/aanvraag"><label for="k">Kenteken</label><input id="k" name="k"><button type="submit">Opslaan</button></form>
+<script>
+window.withdrawals = 0;
+const [withdraw, edit] = document.querySelectorAll("form");
+withdraw.addEventListener("submit", function (event) { event.preventDefault(); window.withdrawals++; });
+edit.addEventListener("submit", function (event) {
+  event.preventDefault();
+  if (document.querySelector("form[action='/elders']")) return;
+  const added = document.createElement("form");
+  added.setAttribute("action", "/elders");
+  added.innerHTML = "<p>Nieuw</p>";
+  document.querySelector("main").prepend(added);
+});
+</script></main></body></html>`,
   "/teller.html": `<!doctype html><html lang="nl"><head><title>Teller</title></head><body><main>
 <form id="contact" method="post" action="/contact"><label for="c">Bericht</label><input id="c" name="c"><button type="submit">Bericht versturen</button></form>
 <script>
@@ -315,6 +331,22 @@ test("an attempt that finds another form at the same place stops instead of clic
   // Every submission of the second form is one of its own attempts, none of the first form's.
   assert.equal(secondSubmits, second?.attempts.filter((entry) => entry.submitted).length ?? 0, summaryOf(forms));
   await page.context().close();
+});
+
+test("a sibling form inserted between attempts never makes the probe click a form without fields that sends to the same action", async () => {
+  received.length = 0;
+  const page = await guardedPage(ownOrigin);
+  const url = `${ownOrigin}/ingevoegd.html`;
+  await loadPage(page, url);
+  // The page is not loaded again: after the first attempt a new first form moves the withdrawal onto the path the edit form had.
+  const forms = await probeForms(page, { label: "P1", url, outDir: scratch, openedVia: null, socketMessagesBlocked: () => 0, writes: false, restore: async () => undefined });
+  const withdrawals = await page.evaluate(() => (window as unknown as { withdrawals: number }).withdrawals);
+  await page.context().close();
+  assert.equal(withdrawals, 0, summaryOf(forms));
+  const edit = forms.find((form) => form.fields.length > 0)!;
+  assert.equal(edit.attempts.length, 1, summaryOf(forms));
+  assert.match(edit.notAttemptedNl ?? "", /niet meer op de pagina/);
+  assert.deepEqual(received.filter((line) => line !== "GET /ingevoegd.html"), []);
 });
 
 test("a count sent to a tracking service on the click is not the form going out", async () => {
