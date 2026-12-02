@@ -5,7 +5,8 @@ import { wholePageScreenshot } from "../browser/screenshot.ts";
 import { collectClickables, type Described } from "./facts.ts";
 
 export interface ViewportProbe {
-  name: string;
+  // Each is a probe of its own in lib/evidence-files.ts.
+  name: "reflow" | "zoom200" | "portrait";
   viewport: { width: number; height: number };
   deviceScaleFactor: number;
   note: string;

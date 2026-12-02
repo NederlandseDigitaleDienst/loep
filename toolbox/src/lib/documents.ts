@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { readJsonSync } from "./canonical.ts";
 import { isInScope, originsNl, scopePrefix, siteOrigins, type OriginSource } from "./origins.ts";
 
 /**
@@ -486,7 +487,7 @@ export interface DocumentData {
 export function loadDocuments(runDir: string, chosen: SampleDocument[] | undefined): DocumentData[] {
   return (chosen ?? []).map((item) => {
     const path = join(runDir, documentDir(item), "facts.json");
-    return { label: item.label, item, dir: documentDir(item), facts: existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as DocumentFacts) : null };
+    return { label: item.label, item, dir: documentDir(item), facts: existsSync(path) ? readJsonSync<DocumentFacts>(path) : null };
   });
 }
 

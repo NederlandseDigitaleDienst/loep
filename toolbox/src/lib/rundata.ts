@@ -24,6 +24,7 @@ import { mergeWidths, type OperableGroup, type RecipeSteps } from "./operables.t
 import type { Inventory } from "../commands/inventory.ts";
 import type { Sample, SampleItem } from "../commands/sample.ts";
 import { pageLabels, readJson } from "./canonical.ts";
+import { probeFile, STATE_FILES_LOADED, type PageProbe } from "./evidence-files.ts";
 import { loadDocuments, type DocumentData } from "./documents.ts";
 import type { PageContrast } from "../commands/contrast.ts";
 import type { ControlContrast, GraphicContrast, ShapeContrast } from "../instruments/contrast.ts";
@@ -539,7 +540,7 @@ export async function loadRun(dir: string): Promise<RunData> {
     if (!existsSync(join(pageDir, "probes", "textspacing.json"))) {
       throw new Error(`no collected evidence for ${item.url}; run "collect" first`);
     }
-    const probe = <T>(name: string): Promise<T> => readJson<T>(join(pageDir, "probes", `${name}.json`));
+    const probe = <T>(name: PageProbe): Promise<T> => readJson<T>(join(pageDir, probeFile(name)));
     pages.push({
       label: labels[index]!,
       item,
@@ -593,16 +594,7 @@ export async function loadRun(dir: string): Promise<RunData> {
         contrast: await readJson(join(dir, state.files.contrast)),
         ...(facts?.media ? { media: facts.media } : {}),
         ...(facts ? { links: facts.links, controls: facts.controls, timers: facts.timers, images: facts.images, backgroundImages: facts.backgroundImages } : {}),
-        ...(await optional("contrastDark", "contrastDark")),
-        ...(await optional("targets", "targets")),
-        ...(await optional("textSpacing", "textSpacing")),
-        ...(await optional("order", "order")),
-        ...(await optional("pictures", "pictures")),
-        ...(await optional("languages", "languages")),
-        ...(await optional("tabwalk", "tabwalk")),
-        ...(await optional("focusCovered", "focusCovered")),
-        ...(await optional("timeLimits", "timeLimits")),
-        ...(await optional("timeLimitsAfterSubmit", "timeLimitsAfterSubmit")),
+        ...Object.assign({}, ...(await Promise.all(STATE_FILES_LOADED.map(([file, key]) => optional(key, file))))),
       };
     }
   }

@@ -16,6 +16,7 @@ import { visualOrder } from "../instruments/order.ts";
 import { controlKey, overflowAtSize, spacingEffect, spacingFromLoad, TEXT_SPACING_NOTE, type ContentInventory, type Control } from "../instruments/overflow.ts";
 import { withinTime } from "../instruments/limit.ts";
 import { readJson, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { STATE_FILES, type StateFile } from "../lib/evidence-files.ts";
 import { inOrder } from "../lib/atonce.ts";
 import { enginesToRetry, runEngines, type EngineRun } from "../lib/engines.ts";
 import type { RecipeSteps } from "../lib/operables.ts";
@@ -606,9 +607,10 @@ export class ModelSweep {
   }
 
   /** Where a measurement of a state is written; the file is noted in the state's list of files. */
-  private fileIn(id: string, files: Record<string, string>): (key: string, name: string) => string {
+  private fileIn(id: string, files: Record<string, string>): (key: StateFile) => string {
     const dir = join("site-states", id);
-    return (key, name) => {
+    return (key) => {
+      const name = STATE_FILES[key].file;
       files[key] = join(dir, name);
       return join(this.runDir, dir, name);
     };
@@ -649,50 +651,50 @@ export class ModelSweep {
     const absolute = join(this.runDir, dir);
     const file = this.fileIn(id, files);
     await showPostcondition(outer, post);
-    await page.screenshot({ path: file("screenshot", "screenshot.png"), animations: "disabled" });
-    await wholePageScreenshot(page, { path: file("screenshotFullPage", "screenshot-full.png") });
+    await page.screenshot({ path: file("screenshot"), animations: "disabled" });
+    await wholePageScreenshot(page, { path: file("screenshotFullPage") });
     const covering = await overlays(page);
-    await writeJson(file("overlays", "overlays.json"), covering);
+    await writeJson(file("overlays"), covering);
     const engines = await runEngines(page);
-    await writeJson(file("engines", "engines.json"), retriedAfterTimeout ? { ...engines, retriedAfterTimeout: true } : engines);
-    await writeJson(file("facts", "facts.json"), await collectFacts(page));
-    await writeFileAtomic(file("accessibilityTree", "aria.yaml"), `${await page.locator("body").ariaSnapshot()}\n`);
-    await writeJson(file("targets", "targets.json"), await call(page, "targetSizes"));
+    await writeJson(file("engines"), retriedAfterTimeout ? { ...engines, retriedAfterTimeout: true } : engines);
+    await writeJson(file("facts"), await collectFacts(page));
+    await writeFileAtomic(file("accessibilityTree"), `${await page.locator("body").ariaSnapshot()}\n`);
+    await writeJson(file("targets"), await call(page, "targetSizes"));
     // What is cut off in this state as it is: the wider text spacing is compared with this, on the state opened again.
     const clippedBefore = (await call<{ clipped: { path: string[] }[] }>(page, "overflowReport")).clipped;
     const { contrast, counts } = await this.contrastOf(page);
-    await writeJson(file("contrast", "contrast.json"), contrast);
+    await writeJson(file("contrast"), contrast);
     const stillReached = post ? (await holds(outer, post)).holds : null;
     // The measurements that resize the window come after the ones that count most: they can close what was opened, and say so.
     const stillThere = async (): Promise<boolean | null> => (post ? (await holds(outer, post)).holds : null);
-    const extra = async (key: string, name: string, work: () => Promise<Record<string, unknown>>): Promise<void> => {
+    const extra = async (key: StateFile, work: () => Promise<Record<string, unknown>>): Promise<void> => {
       try {
-        await writeJson(file(key, name), { ...(await work()), stateStillReachedAfterwards: await stillThere() });
+        await writeJson(file(key), { ...(await work()), stateStillReachedAfterwards: await stillThere() });
       } catch (error) {
         delete files[key];
         process.stderr.write(`sitemodel: ${id} ${key} niet gemeten: ${(error as Error).message.split("\n")[0]}\n`);
       }
     };
     const size = page.viewportSize() ?? DEFAULT_VIEWPORT;
-    await extra("order", "order.json", async () => ({ ...(await visualOrder(page)) }));
+    await extra("order", async () => ({ ...(await visualOrder(page)) }));
     // The text of the opened state, and the language of that text and of every text alternative and name in it (3.1.2).
-    await writeFileAtomic(file("text", "text.txt"), `${await call<string>(page, "bodyText")}\n`);
-    await extra("languages", "languages.json", async () => ({ ...(await languagesOf(page, { blocks: true })) }));
+    await writeFileAtomic(file("text"), `${await call<string>(page, "bodyText")}\n`);
+    await extra("languages", async () => ({ ...(await languagesOf(page, { blocks: true })) }));
     // Every picture in the state, cut out and read with text recognition (1.1.1, 1.4.5): a picture a page had is not read again.
-    await extra("pictures", "pictures.json", async () => ({ ...(await picturesWithText(page, join(absolute, "pictures"), join(dir, "pictures"), this.pictureCache)) }));
-    await extra("reflow", "reflow.json", async () => {
-      const measured = await overflowAtSize(page, { width: 320, height: 256 }, file("reflowScreenshot", "reflow.png"));
+    await extra("pictures", async () => ({ ...(await picturesWithText(page, join(absolute, "pictures"), join(dir, "pictures"), this.pictureCache)) }));
+    await extra("reflow", async () => {
+      const measured = await overflowAtSize(page, { width: 320, height: 256 }, file("reflowScreenshot"));
       return { viewport: { width: 320, height: 256 }, ...measured.report, visibleControls: measured.visibleControls };
     });
-    await extra("zoom200", "zoom200.json", async () => {
+    await extra("zoom200", async () => {
       const half = { width: Math.round(size.width / 2), height: Math.round(size.height / 2) };
-      const measured = await overflowAtSize(page, half, file("zoom200Screenshot", "zoom200.png"));
+      const measured = await overflowAtSize(page, half, file("zoom200Screenshot"));
       return { viewport: half, ...measured.report, visibleControls: measured.visibleControls };
     });
     // The Tab walk comes last: it moves focus, which can close what was opened. It starts where focus is, so inside an opened dialog it stays there.
-    await writeJson(file("tabwalk", "tabwalk.json"), await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS }));
+    await writeJson(file("tabwalk"), await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS }));
     // What can be a time limit in this state (2.2.1). Waiting timers are set off, which changes the page: after everything else.
-    await extra("timeLimits", "timelimits.json", async () => ({ ...(await timeLimits(page, this.seededCookies)) }));
+    await extra("timeLimits", async () => ({ ...(await timeLimits(page, this.seededCookies)) }));
     return { dir, files, engineSummary: engines.summary, contrast: counts, largestOverlayShare: covering[0]?.share ?? 0, stillReachedAfterMeasuring: stillReached, clippedBefore };
   }
 
@@ -706,12 +708,12 @@ export class ModelSweep {
     const wide = await open({ spaced: true });
     if (wide.reached && wide.surface) {
       await showPostcondition(wide.surface.page, wide.post);
-      const effect = await spacingEffect((await this.viewOf(wide.surface.page, opener.frame)).view, clippedBefore, file("textSpacingScreenshot", "textspacing.png"));
-      await writeJson(file("textSpacing", "textspacing.json"), { ...effect, appliedBeforeOpening: true, reachedWithSpacing: true, stateStillReachedAfterwards: wide.post ? (await holds(wide.surface.page, wide.post)).holds : null });
+      const effect = await spacingEffect((await this.viewOf(wide.surface.page, opener.frame)).view, clippedBefore, file("textSpacingScreenshot"));
+      await writeJson(file("textSpacing"), { ...effect, appliedBeforeOpening: true, reachedWithSpacing: true, stateStillReachedAfterwards: wide.post ? (await holds(wide.surface.page, wide.post)).holds : null });
     } else {
       // A state that does not open any more with the wider spacing is itself what the measurement found.
       notReached.push({ variant: "textSpacing", reasonNl: wide.reasonNl });
-      await writeJson(file("textSpacing", "textspacing.json"), { note: TEXT_SPACING_NOTE, appliedBeforeOpening: true, reachedWithSpacing: false, reasonNl: wide.reasonNl });
+      await writeJson(file("textSpacing"), { note: TEXT_SPACING_NOTE, appliedBeforeOpening: true, reachedWithSpacing: false, reasonNl: wide.reasonNl });
     }
     await wide.surface?.context.close().catch(() => undefined);
     // Back with Shift+Tab and along with the arrow keys from where focus is after opening: does a fixed bar cover what has focus (2.4.11)?
@@ -719,7 +721,7 @@ export class ModelSweep {
     if (keys.reached && keys.surface) {
       const { view } = await this.viewOf(keys.surface.page, opener.frame);
       const walked = await focusCoveredInState(view, join(this.runDir, "site-states", opener.base.id, "focus-covered"), join("site-states", opener.base.id, "focus-covered"));
-      await writeJson(file("focusCovered", "focus-covered.json"), { ...walked, stateStillReachedAfterwards: keys.post ? (await holds(keys.surface.page, keys.post)).holds : null });
+      await writeJson(file("focusCovered"), { ...walked, stateStillReachedAfterwards: keys.post ? (await holds(keys.surface.page, keys.post)).holds : null });
     } else notReached.push({ variant: "focusCovered", reasonNl: keys.reasonNl });
     await keys.surface?.context.close().catch(() => undefined);
     // A form the recipe filled in and did not send: sent now, as a visitor does, and the timers that starts measured (2.2.1).
@@ -731,7 +733,7 @@ export class ModelSweep {
         const permission = writesForRun(this.runDir);
         const mayWrite = (url: string): boolean => permission !== null && URL.canParse(url) && writeOriginsOf(permission).includes(new URL(url).origin);
         try {
-          await writeJson(file("timeLimitsAfterSubmit", "timelimits-after-submit.json"), { ...(await timeLimitsAfterSubmit(view, fields, mayWrite, this.seededCookies)) });
+          await writeJson(file("timeLimitsAfterSubmit"), { ...(await timeLimitsAfterSubmit(view, fields, mayWrite, this.seededCookies)) });
         } catch (error) {
           delete files["timeLimitsAfterSubmit"];
           notReached.push({ variant: "timeLimitsAfterSubmit", reasonNl: `versturen en meten mislukte: ${(error as Error).message.split("\n")[0]}` });
@@ -746,9 +748,9 @@ export class ModelSweep {
     if (dark.reached && dark.surface) {
       await showPostcondition(dark.surface.page, dark.post);
       const { view } = await this.viewOf(dark.surface.page, opener.frame);
-      await view.screenshot({ path: file("screenshotDark", "screenshot-dark.png"), animations: "disabled" });
+      await view.screenshot({ path: file("screenshotDark"), animations: "disabled" });
       const { contrast, counts } = await this.contrastOf(view);
-      await writeJson(file("contrastDark", "contrast-dark.json"), contrast);
+      await writeJson(file("contrastDark"), contrast);
       contrastDark = counts;
     } else notReached.push({ variant: "contrastDark", reasonNl: dark.reasonNl });
     await dark.surface?.context.close().catch(() => undefined);

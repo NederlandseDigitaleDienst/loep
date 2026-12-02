@@ -42,6 +42,8 @@ Zonder taalmodel en zonder verkenner. De toets logt elke variant eerst in met he
 
 De uitkomst is een tabel per gebrek (gevonden, ontbreekt, niet door een script te zien) in `sweep-check.md` en `sweep-check.json`. De toets faalt als de veegronde iets verstuurde, uitlogde of meer dan één keer per variant inlogde, als een gebrek dat in de basislijn (`sweep/baseline.json`) werd gevonden nu ontbreekt, of als er op Berkenveen bewijs bijkomt. Wordt iets beter, dan zegt de tabel dat; werk dan de basislijn bij. Doe dat met de uitkomst van de CI, niet van een eigen machine, want lettertypen en hulpprogramma's verschillen: haal de artefacten `veegronde-Lindewaard` en `veegronde-Berkenveen` op en draai `just sweep-check --from-report <lindewaard>/sweep-check.json --from-report <berkenveen>/sweep-check.json --update-baseline`.
 
+De toets faalt ook als de veegronde een veld schrijft dat geen dossier leest en dat niet met een reden op de lijst in `toolbox/src/lib/evidence-ignored.ts` staat (`toolbox/src/lib/evidence-use.ts`). Lever zo'n veld aan een extractor, of zet het op de lijst met de reden en, als het een gat is, het issue dat het oplost. Leest een dossier alles onder een regel van de lijst, dan meldt de tabel dat de regel weg kan; haal hem weg als dat op beide varianten zo is. Dezelfde toets op een eigen run: `LOEP_EVIDENCE_RUNS=<run>,<run> node --test test/evidence-use.test.ts` in `toolbox/`.
+
 | Pad | Inhoud |
 |---|---|
 | `evidence.ts` | Per gebrek waar het bewijs in het dossier staat, of waarom alleen een agent het ziet |

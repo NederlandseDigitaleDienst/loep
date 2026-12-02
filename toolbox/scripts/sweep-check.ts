@@ -25,7 +25,8 @@
  * Writes sweep-check.md and sweep-check.json to --out, and fails when a defect the baseline found is
  * now missing, when the twin shows evidence the baseline did not have, when the sweep sent
  * anything to the fixture site (a write request or a chat message) that the permission of the run does not account for
- * (without --allow-writes: anything at all), or when it logged out.
+ * (without --allow-writes: anything at all), when it logged out, or when a field the sweep wrote reaches no dossier
+ * and src/lib/evidence-ignored.ts does not say why (src/lib/evidence-use.ts).
  */
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -49,6 +50,7 @@ import { inventory } from "../src/commands/inventory.ts";
 import { sample } from "../src/commands/sample.ts";
 import { states } from "../src/commands/states.ts";
 import { canonicalJson, pageLabels, sha256 } from "../src/lib/canonical.ts";
+import { evidenceUse, evidenceUseNl, type EvidenceUse } from "../src/lib/evidence-use.ts";
 import { setRunLogin } from "../src/lib/login.ts";
 import { EXTRA_FIXED_READS_ENV, EXTRA_FIXED_READS_FILE, setFixedReads } from "../src/lib/reads.ts";
 import { decideWrites, recordWrites, setRunWrites, WRITES_LOG, writeAccess, writeOriginsOf, type PassedWrite, type WritePermission } from "../src/lib/writes.ts";
@@ -493,7 +495,11 @@ async function main(): Promise<void> {
   const rows = problems.length > 0 ? [] : reports.length > 0 ? mergeRows(reports.map((file) => (readJsonOrNull(resolve(file)) as Report | null)?.rows ?? [])) : await evaluate(runs, plan.pages);
   const baseline = readJsonOrNull(BASELINE) as Baseline | null;
   const outcome = compareWithBaseline(rows, baseline);
-  const report: Report = { ok: problems.length === 0 && outcome.regressions.length === 0, problems, ...outcome, seconds, rows, ...(plan.partial ? { onlyDisruptions: true } : {}) };
+  // Every field the sweep wrote reaches a dossier, or src/lib/evidence-ignored.ts says why not (issue 833).
+  const evidence: NonNullable<Report["evidence"]> = {};
+  if (problems.length === 0 && reports.length === 0) for (const variant of measured) evidence[variant] = await evidenceUse(runs[variant]!);
+  const unread = Object.values(evidence).some((use) => use.unread.length > 0);
+  const report: Report = { ok: problems.length === 0 && outcome.regressions.length === 0 && !unread, problems, ...outcome, seconds, rows, ...(Object.keys(evidence).length > 0 ? { evidence } : {}), ...(plan.partial ? { onlyDisruptions: true } : {}) };
   writeFileSync(join(out, "sweep-check.json"), `${JSON.stringify(report, null, 2)}\n`);
   writeFileSync(join(out, "sweep-check.md"), reportMarkdown(report));
   if (values["update-baseline"] && problems.length === 0) {
@@ -601,6 +607,8 @@ export interface Report {
   rows: Row[];
   /** Measured with --only-disruptions: the cases were checked, and the key on their pages only. */
   onlyDisruptions?: true;
+  /** Per variant measured: the fields the sweep wrote that no dossier reads and the list does not account for. Absent with --from-report. */
+  evidence?: Partial<Record<Variant, EvidenceUse>>;
 }
 
 /**
@@ -657,7 +665,9 @@ export function summaryLine(report: Report): string {
   const twin = scripted.filter((row) => row.twin).length;
   const defect = scripted.some((row) => row.found !== null) ? `Lindewaard: ${found} van de ${scripted.length} gebreken die een script kan zien${report.onlyDisruptions ? " op die pagina's" : ""} staan in het dossier; ${report.rows.filter((row) => row.kind === "agent").length} kan alleen een agent zien.` : "Lindewaard is niet gemeten.";
   const clean = scripted.some((row) => row.twin !== null) ? `Berkenveen: ${twin === 0 ? "geen bewijs op de plekken van de gebreken" : `bewijs bij ${twin} gebreken`}.` : "Berkenveen is niet gemeten.";
-  return `${only}${defect} ${clean} ${report.regressions.length === 0 ? "Geen achteruitgang tegenover de basislijn." : `${report.regressions.length} keer achteruit tegenover de basislijn.`}`;
+  const unread = Object.values(report.evidence ?? {}).reduce((sum, use) => sum + use.unread.length, 0);
+  const evidence = report.evidence ? (unread === 0 ? " Elk veld dat de veegronde schreef, leest een dossier of staat met een reden op de lijst." : ` ${unread} ${unread === 1 ? "veld" : "velden"} die de veegronde schreef, leest geen dossier en ${unread === 1 ? "staat" : "staan"} niet op de lijst.`) : "";
+  return `${only}${defect} ${clean} ${report.regressions.length === 0 ? "Geen achteruitgang tegenover de basislijn." : `${report.regressions.length} keer achteruit tegenover de basislijn.`}${evidence}`;
 }
 
 const cell = (text: string): string => text.replaceAll("|", "\\|").replaceAll("\n", " ");
@@ -669,6 +679,10 @@ export function reportMarkdown(report: Report): string {
   if (report.improvements.length > 0) lines.push("### Beter dan de basislijn", "", "Werk de basislijn bij met de uitkomst van de CI: `just sweep-check --from-report <lindewaard>/sweep-check.json --from-report <berkenveen>/sweep-check.json --update-baseline` (zie toolbox/fixtures/README.md).", "", ...report.improvements.map((line) => `- ${cell(line)}`), "");
   const times = VARIANTS.filter((variant) => Object.keys(report.seconds[variant]).length > 0).map((variant) => `${VARIANT_NL[variant]}: ${Object.entries(report.seconds[variant]).map(([step, value]) => `${step} ${value} s`).join(", ")}`);
   if (times.length > 0) lines.push(`Duur per stap. ${times.join(". ")}.`, "");
+  for (const [variant, use] of Object.entries(report.evidence ?? {}) as [Variant, EvidenceUse][]) {
+    if (use.unread.length > 0) lines.push(`### ${VARIANT_NL[variant]}: verzameld bewijs dat geen dossier leest`, "", ...evidenceUseNl({ ...use, read: [] }).map((line) => `- ${cell(line)}`), "");
+    if (use.read.length > 0) lines.push(`### ${VARIANT_NL[variant]}: op de lijst, maar nu gelezen`, "", "Een regel kan weg als ook de andere variant het veld leest.", "", ...evidenceUseNl({ ...use, unread: [] }).map((line) => `- ${cell(line)}`), "");
+  }
   if (report.rows.length > 0) {
     lines.push("| Gebrek | Criterium | Lindewaard | Berkenveen | Waar in het dossier |", "|---|---|---|---|---|");
     for (const row of report.rows) {
