@@ -73,7 +73,7 @@ export interface StateEvidence {
    * The Tab walk forward from where focus was after opening. `completedBy` and whether the state held before and after
    * the walk are absent in older runs.
    */
-  tabwalk?: StateTabWalk & { stopCount: number; stops: TabStop[] };
+  tabwalk?: StateTabWalk & { stopCount: number; stops: TabStop[]; focusThrownAwayBy?: PageData["tabwalk"]["focusThrownAwayBy"] };
   /** Whether the state still held after the measurement at half the window size, which ran just before the Tab walk. For older runs, whose walk does not say so itself. */
   heldAfterZoom200?: boolean | null;
   /** Walks back with Shift+Tab and along with the arrow keys, with what lay over each stop. Absent in older runs. */
@@ -261,7 +261,7 @@ export interface PageData {
   /** The same walk on the dark colour scheme, for the focus indicator; absent in older runs. */
   tabwalkDark: { outcome: string; stopCount: number; stops: TabStop[] } | null;
   /** The same walk in a window of 360 pixels wide; only in a run with a site model. */
-  tabwalkNarrow?: { outcome: string; stopCount: number; stops: TabStop[] } | null;
+  tabwalkNarrow?: { outcome: string; stopCount: number; stops: TabStop[]; focusThrownAwayBy?: PageData["tabwalk"]["focusThrownAwayBy"] } | null;
   reflow: OverflowProbe;
   zoom200: OverflowProbe;
   portrait: OverflowProbe;

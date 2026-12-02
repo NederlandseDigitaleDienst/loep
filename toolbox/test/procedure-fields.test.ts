@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { documents } from "../src/lib/document-evidence.ts";
 import { KIND_NAME_NL } from "../src/lib/documents.ts";
-import { uiContrast } from "../src/lib/extractors.ts";
+import { controls, focusChanges, keyboard, links, uiContrast } from "../src/lib/extractors.ts";
 import { loadAllProcedures, loadProcedure } from "../src/lib/procedures.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 
@@ -88,4 +88,20 @@ test("1.4.1 opens each opened component and process on the screenshot of the who
   assert.match(steps, /van elk onderdeel en elk proces in `siteStates` \(`components` en `processes`\) dat is bereikt \(`reached`\) de schermafbeelding van de hele pagina, `files\.screenshotFullPage`/);
   assert.match(steps, /geen `files\.screenshotFullPage`, open haar dan zelf met `loep open <label>` gevolgd door wat onder `open` staat/);
   assert.match(readFileSync(new URL("../src/commands/modelsweep.ts", import.meta.url), "utf8"), /file\("screenshotFullPage", /, "the sweep keeps that screenshot under this name in the files of each state");
+});
+
+test("the focus, name and contrast procedures name where a row was seen, and the dossier has it (#829)", () => {
+  const box = { x: 0, y: 0, width: 100, height: 20 };
+  const stop = (path: string, extra: Record<string, unknown> = {}) => ({ tag: "a", path: [path], box, visible: true, text: path, region: "main", ax: { role: "link", name: "", ignored: false, properties: {} }, index: 0, inViewport: true, focusPixelShare: 0, clipVerified: true, coveredBy: ["header"], outline: "none", href: "/", indicatorRatio: 1.2, focusScreenshot: "probes/focus/001.png", ...extra });
+  const walk = { outcome: "navigated-on-focus", stopCount: 1, stops: [stop("#a")] };
+  const unnamed = { tag: "button", path: ["#menu"], box, visible: true, text: "", region: "header", ax: { role: "button", name: "", ignored: false, properties: {} } };
+  const page = { label: "P1", dir: "pages/P1", item: { url: "https://site.nl/", slug: "p1" }, facts: { links: [], controls: [], clickables: [] }, scrollRegions: [], tabwalk: walk, tabwalkDark: null, tabwalkNarrow: walk, narrow: { links: [{ ...unnamed, tag: "a", href: "/m" }], controls: [unnamed] }, reflow: {}, zoom200: {}, portrait: {} };
+  const control = { tag: "button", text: "", region: "header", where: "#menu", box, outside: "#ffffff", edge: "#eeeeee", fill: "#ffffff", edgeRatio: 1.1, fillRatio: 1, outcome: "kandidaat" };
+  const run = { pages: [page], states: null, contrast: [{ url: "https://site.nl/", slug: "p1", scheme: "light", width: 320, measurements: [], controls: [control], graphics: [] }], inventory: { pages: [] }, sample: {} } as unknown as RunData;
+  namedAndThere("2.4.7", keyboard(run, "2.4.7"), ["seenAt", "elsewhere", "keyboard.tabStopsExaminedElsewhere"]);
+  namedAndThere("2.4.11", keyboard(run, "2.4.11"), ["seenAt", "elsewhere"]);
+  namedAndThere("1.4.11", uiContrast(run, "1.4.11"), ["windows", "uiContrast.statesMeasured", "seenAt", "elsewhere"]);
+  namedAndThere("3.2.1", focusChanges(run, "3.2.1"), ["focusChanges.tabWalk.pagesWhereFocusNavigated", "seenAt", "at"]);
+  namedAndThere("4.1.2", controls(run, "4.1.2"), ["controls.flagged", "seenAt"]);
+  namedAndThere("2.4.4", links(run, "2.4.4"), ["links.flagged", "seenAt"]);
 });
