@@ -89,3 +89,17 @@ test("1.4.1 opens each opened component and process on the screenshot of the who
   assert.match(steps, /geen `files\.screenshotFullPage`, open haar dan zelf met `loep open <label>` gevolgd door wat onder `open` staat/);
   assert.match(readFileSync(new URL("../src/commands/modelsweep.ts", import.meta.url), "utf8"), /file\("screenshotFullPage", /, "the sweep keeps that screenshot under this name in the files of each state");
 });
+
+test("the procedures on audio and video name what the sweep heard in each file, as the dossier gives it (#841)", async () => {
+  const { listening } = await import("../src/lib/listening-evidence.ts");
+  const seen = { page: "P02", state: null, url: "https://voorbeeld.example/raad.html", viewport: null, where: "main > video", frame: null, autoplay: true, loop: true, muted: false, controls: true };
+  const heard = { src: "https://voorbeeld.example/raad.webm", seenOn: [seen], status: "listened", key: "k", durationSeconds: 12, soundTrack: true, speech: { words: 30, language: "nl", start: "Welkom" }, speechPresent: true, sound: { soundSeconds: 12, silentSeconds: 0, withoutSpeechSeconds: 0, loudestDb: -3 }, tracks: [], captionTracks: 0, descriptionTracks: 0, subtitlesInFile: 0, captions: { track: "captions nl", coverage: 1, heard: 1, offsetSeconds: 0 }, pageText: { coverage: 0.2, words: 4 }, linksNearby: [], shownNotSpoken: [{ atSeconds: 1, image: "media/01/frames/01.png", text: "Agenda", words: ["agenda"], alsoNotInPageText: ["agenda"] }], transcript: "media/01/transcript.vtt", result: "media/01/listen.json" };
+  const listened = { version: 1, method: "", limits: {}, files: [{ ...heard, tag: "video", picture: true }, { ...heard, src: "https://voorbeeld.example/gesprek.ogg", tag: "audio", picture: false }] };
+  const read = { listened } as unknown as RunData;
+  const common = ["listening.files", "seenOn", "status", "durationSeconds", "signalsNl", "result", "transcript"];
+  namedAndThere("1.2.1", listening(read, "1.2.1"), [...common, "speech", "sound", "pageText", "linksNearby"]);
+  namedAndThere("1.2.2", listening(read, "1.2.2"), [...common, "speech", "tracks", "captionTracks", "subtitlesInFile", "captions"]);
+  namedAndThere("1.2.3", listening(read, "1.2.3"), [...common, "speech", "descriptionTracks", "pageText", "linksNearby", "shownNotSpoken", "alsoNotInPageText"]);
+  namedAndThere("1.2.5", listening(read, "1.2.5"), [...common, "speech", "descriptionTracks", "shownNotSpoken"]);
+  namedAndThere("1.4.2", listening(read, "1.4.2"), ["listening.files", "seenOn", "loop", "sound", "signalsNl"]);
+});

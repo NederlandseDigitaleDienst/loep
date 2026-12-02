@@ -73,6 +73,13 @@ const documentFacts = (look: Look, path: string): Entry | null => {
   const item = list(look.run("sample.json")?.documents).find((entry) => new URL(entry.url).pathname === new URL(path, look.url).pathname);
   return item ? (look.run(`documents/${item.slug}/facts.json`) as Entry | null) : null;
 };
+const LISTENED_NL = "media/listened.json (documents beluistert elk bestand)";
+/** Words in a picture that are said nowhere, from this many: as the dossier signals it (`SHOWN_WORDS_MARGIN` in listening-evidence.ts). */
+const SHOWN_WORDS_MARGIN = 3;
+/** Share of the spoken words that counts as written out (`SPEECH_MARGIN`). */
+const SPEECH_MARGIN = 0.85;
+/** The files the sweep listened to that stand on this page, as an element of this tag. */
+const heardOn = (look: Look, tag: string): Entry[] => list(look.run("media/listened.json")?.files).filter((file) => file.status === "listened" && file.tag === tag && list(file.seenOn).some((seen) => seen.page === look.label && look.at(seen.where)));
 const control = (look: Look): Entry[] => list(look.page("facts.json")?.controls).filter((entry) => look.at(entry.path));
 
 export const EVIDENCE: Evidence[] = [
@@ -89,10 +96,10 @@ export const EVIDENCE: Evidence[] = [
   { defect: "1.1.1-regioblok", whereNl: `${ENGINES_NL}; het blok is met GET bij een andere partij opgehaald`, found: engines(["1.1.1"]) },
   { defect: "1.1.1-afvalwijzer", agentNl: "Alleen na een zoekvraag te zien, en die POST gaat pas door met een leesverzoek dat de verkenner in een sessie vastlegt; het vaste sitemodel van de toets heeft geen sessie om dat leesverzoek op te baseren." },
   // 1.2.x
-  { defect: "1.2.1-gesprek", agentNl: "Of er een uitgeschreven tekst bij het gesprek staat, vraagt luisteren en lezen." },
-  { defect: "1.2.2-ondertitels", agentNl: "Of de video gesproken tekst heeft die ondertitels nodig heeft, vraagt luisteren." },
-  { defect: "1.2.3-beschrijving", agentNl: "Wat alleen in beeld staat, vraagt kijken en luisteren." },
-  { defect: "1.2.5-audiodescriptie", agentNl: "Wat alleen in beeld staat, vraagt kijken en luisteren." },
+  { defect: "1.2.1-gesprek", whereNl: `${LISTENED_NL}: het gesprek heeft spraak die niet in de tekst rond het element staat`, found: (look) => heardOn(look, "audio").some((file) => file.picture === false && file.speechPresent === true && (file.pageText?.coverage ?? 0) < SPEECH_MARGIN && !file.linksNearby) },
+  { defect: "1.2.2-ondertitels", whereNl: `${LISTENED_NL}: de video heeft spraak en geen ondertitels`, found: (look) => heardOn(look, "video").some((file) => file.speechPresent === true && file.captionTracks === 0 && file.subtitlesInFile === 0) },
+  { defect: "1.2.3-beschrijving", whereNl: `${LISTENED_NL}: tekst in beeld die niet wordt uitgesproken en niet in de tekst rond de video staat`, found: (look) => heardOn(look, "video").some((file) => list(file.shownNotSpoken).some((still) => list(still.alsoNotInPageText).length >= SHOWN_WORDS_MARGIN)) },
+  { defect: "1.2.5-audiodescriptie", whereNl: `${LISTENED_NL}: tekst in beeld die niet wordt uitgesproken, zonder beschrijvingsspoor`, found: (look) => heardOn(look, "video").some((file) => file.descriptionTracks === 0 && list(file.shownNotSpoken).some((still) => list(still.words).length >= SHOWN_WORDS_MARGIN)) },
   // 1.3.x
   { defect: "1.3.1-vette-tussenkop", agentNl: "Of een vette alinea een kop is, is een oordeel over de tekst." },
   { defect: "1.3.1-lijst-als-alinea", agentNl: "Of regels met streepjes een lijst zijn, is een oordeel over de tekst." },

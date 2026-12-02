@@ -1,3 +1,4 @@
+import { elementFactsIn, type ElementFacts } from "./listen-media.ts";
 import { withinTime } from "./limit.ts";
 import type { Frame, Page } from "playwright";
 
@@ -46,6 +47,8 @@ export interface MediaElement {
    */
   canBePausedOrMuted: boolean | null;
   error: string | null;
+  /** Where its file and tracks are and the text around it, as listening needs them (`listenFacts`); absent when not read. */
+  listen?: ElementFacts;
 }
 
 export interface MediaReport {
@@ -204,13 +207,19 @@ async function readFrameWithin(frame: Frame, target: string[] | null): Promise<R
   return read.value;
 }
 
+/** What listening to the element needs, or nothing when it could not be read in time. */
+async function listenFactsOf(frame: Frame, path: string[]): Promise<{ listen?: ElementFacts }> {
+  const read = await withinTime(FRAME_LIMIT_MS, () => elementFactsIn(frame, path));
+  return read.ok && read.value ? { listen: read.value } : {};
+}
+
 /**
  * Every audio and video element on the page as it is now, in every frame that can be read:
  * what the code says, what the file is, whether it plays, and what a visitor can stop it
  * with (WCAG 1.2.x, 1.4.2, 2.2.2). With `tryControls` the candidate controls are used, which
  * changes the page. With `target` only that element is reported.
  */
-export async function mediaReport(page: Page, options: { target?: string[]; tryControls?: boolean; waitMs?: number } = {}): Promise<MediaReport> {
+export async function mediaReport(page: Page, options: { target?: string[]; tryControls?: boolean; waitMs?: number; listenFacts?: boolean } = {}): Promise<MediaReport> {
   const waitMs = options.waitMs ?? WAIT_MS;
   const framesNotInspected: MediaReport["framesNotInspected"] = [];
   const first: { frame: Frame; readings: Reading[] }[] = [];
@@ -256,6 +265,7 @@ export async function mediaReport(page: Page, options: { target?: string[]; tryC
         pageControls,
         canBePausedOrMuted: ownControls || works ? true : untried ? null : false,
         error: later.error,
+        ...(options.listenFacts ? await listenFactsOf(frame, reading.path) : {}),
       });
     }
   }

@@ -73,6 +73,7 @@ export interface StateEvidence {
   focusCovered?: { walks: CoverWalk[]; stateStillReachedAfterwards?: boolean | null };
 }
 import type { SiteStates } from "../commands/modelsweep.ts";
+import type { Listened } from "../commands/listen-media.ts";
 import type { Overlay } from "../session/recipe.ts";
 import { readBlockades, type BlockadeEntry } from "../session/blockade.ts";
 import type { EngineRun } from "./engines.ts";
@@ -520,6 +521,8 @@ export interface RunData {
   collectFailed?: { label: string; item: SampleItem; error: string }[];
   /** Origins that refused the evaluation (`blockades.json`): the sweep and the sessions asked them nothing after that. Absent in data built by hand. */
   blockades?: BlockadeEntry[];
+  /** Every audio and video file the sweep listened to (`media/listened.json`); null in a run from before that. Absent in data built by hand. */
+  listened?: Listened | null;
 }
 
 export async function loadRun(dir: string): Promise<RunData> {
@@ -616,5 +619,7 @@ export async function loadRun(dir: string): Promise<RunData> {
   // refusals came before its right: the observations are read for nothing otherwise.
   const namesBlocked = Array.isArray(siteModel?.components) && siteModel.components.some((component) => Array.isArray(component.blockedRequests) && component.blockedRequests.length > 0);
   const evidence = namesBlocked ? { sendRefusals: await sendRefusalsForRun(dir, writes), writesSent: writesSentForRun(dir) } : {};
-  return { states, contrast, dir, inventory, sample, pages, sessionWatch, writes, ...evidence, reads: readsForRun(dir), login: loginForRun(dir), siteModel, siteStates, stateEvidence, documents: loadDocuments(dir, sample.documents), recipes, collectFailed, blockades: readBlockades(dir) };
+  const listenedPath = join(dir, "media", "listened.json");
+  const listened = existsSync(listenedPath) ? await readJson<Listened>(listenedPath).catch(() => null) : null;
+  return { states, contrast, dir, inventory, sample, pages, sessionWatch, writes, ...evidence, reads: readsForRun(dir), login: loginForRun(dir), siteModel, siteStates, stateEvidence, documents: loadDocuments(dir, sample.documents), recipes, collectFailed, blockades: readBlockades(dir), listened };
 }
