@@ -141,40 +141,103 @@ test("no visible focus change is only reported for an element that was painted i
 const capturedState = (id: string, extra: Record<string, unknown> = {}) => ({ id, kind: "component", modelId: id, pageTypes: ["start"], url: "https://site.nl/", viewport: { width: 1280, height: 800 }, reached: true, reasonNl: null, stillReachedAfterMeasuring: true, dir: `site-states/${id}`, files: { textSpacingScreenshot: `site-states/${id}/textspacing.png` }, engineSummary: null, contrast: { measured: 1, failed: 0, cantTell: 0 }, largestOverlayShare: 0, ...extra });
 const withStates = (run: RunData, states: unknown[], stateEvidence: Record<string, unknown>): RunData => ({ ...run, siteModel: { blockers: [], pageTypes: [], components: [], processes: [], frames: [], notesNl: [] }, siteStates: { siteSha256: "", seeded: { blockers: [], cookies: 0, storedValues: 0 }, dismissals: [], states }, stateEvidence }) as unknown as RunData;
 
+type StateRow = { html: string; tabStop: boolean | null; states?: string[]; capturedOn?: string[]; seenAt: string[]; screenshots?: string[] };
+type ClickableResult = { elementsExamined: number; uniqueElements: number; statesExamined: Record<string, unknown>[]; rows: StateRow[] };
+const clickableIn = (run: RunData): ClickableResult => (controls(run, "2.1.1") as { clickableNotFocusable: ClickableResult }).clickableNotFocusable;
+const clickableDiv = (path: string, html: string, text = "") => element("div", path, { html, text, signals: ["click-listener"], tabindex: null, focusable: false, ax: { role: "generic", name: "", description: null, ignored: false, properties: {} } });
+const tabStopAt = (path: string) => element("div", path, { index: 0, inViewport: true, focusPixelShare: 0.1, coveredBy: null, outline: "auto", href: null });
+const walk = (outcome: string, ...paths: string[]) => ({ outcome, stopCount: paths.length, stops: paths.map(tabStopAt) });
+
 test("a clickable that only appears in a state of the site model is a row, with its Tab stop from the walk in that state", () => {
-  const clickable = (path: string, html: string) => element("div", path, { html, signals: ["click-listener"], tabindex: null, focusable: false, ax: { role: "generic", name: "", description: null, ignored: false, properties: {} } });
-  const banner = clickable("#banner", '<div class="banner"></div>');
-  const close = clickable("#chat-sluit", '<div class="chat-sluit"></div>');
-  const send = clickable("#chat-send", '<div class="chat-send"></div>');
+  const banner = clickableDiv("#banner", '<div class="banner"></div>');
+  const close = clickableDiv("#chat-sluit", '<div class="chat-sluit"></div>');
+  const send = clickableDiv("#chat-send", '<div class="chat-send"></div>');
   const first = page("P1", "https://site.nl/", { clickables: [banner] });
-  const stop = (path: string) => element("div", path, { index: 0, inViewport: true, focusPixelShare: 0.1, coveredBy: null, outline: "auto", href: null });
-  const run = withStates(runOf(first), [capturedState("component-chat"), capturedState("process-chat"), capturedState("component-old")], {
-    "component-chat": { clickables: [banner, close, send], tabwalk: { outcome: "completed", stopCount: 1, stops: [stop("#chat-send")] } },
-    "process-chat": { clickables: [close], tabwalk: { outcome: "limit-reached", stopCount: 0, stops: [] } },
+  const run = withStates(runOf(first), [capturedState("component-chat", { files: { screenshot: "site-states/component-chat/screenshot.png" } }), capturedState("component-old")], {
+    "component-chat": { clickables: [banner, close, send], tabwalk: walk("completed", "#chat-send") },
     "component-old": {},
   });
-  const result = (controls(run, "2.1.1") as { clickableNotFocusable: { elementsExamined: number; uniqueElements: number; statesExamined: { state: string; tabWalk: string }[]; rows: { html: string; tabStop: boolean | null; states?: string[]; capturedOn?: string[]; seenAt: string[] }[] } }).clickableNotFocusable;
+  const result = clickableIn(run);
   assert.equal(result.rows.filter((row) => row.html.includes("banner")).length, 1, "what was there on load stays one row of the page");
   assert.equal(result.rows.find((row) => row.html.includes("banner"))!.states, undefined);
-  const inState = result.rows.filter((row) => row.states);
   assert.deepEqual(
-    inState.map((row) => [row.html, row.tabStop, row.states, row.capturedOn, row.seenAt]),
+    result.rows.filter((row) => row.states).map((row) => [row.html, row.tabStop, row.states, row.capturedOn, row.seenAt, row.screenshots]),
     [
-      ['<div class="chat-sluit"></div>', false, ["component-chat", "process-chat"], ["P1"], ["1280x800"]],
-      ['<div class="chat-send"></div>', true, ["component-chat"], ["P1"], ["1280x800"]],
+      ['<div class="chat-sluit"></div>', false, ["component-chat"], ["P1"], ["1280x800"], ["site-states/component-chat/screenshot.png"]],
+      ['<div class="chat-send"></div>', true, ["component-chat"], ["P1"], ["1280x800"], ["site-states/component-chat/screenshot.png"]],
     ],
   );
-  assert.deepEqual(result.statesExamined, [{ state: "component-chat", tabWalk: "completed" }, { state: "process-chat", tabWalk: "limit-reached" }], "a state from an older run without clickables is not examined");
-  assert.equal(result.elementsExamined, 5);
+  assert.deepEqual(result.statesExamined, [{ state: "component-chat", tabWalk: "completed", walksBack: "niet gemeten", newClickables: 2 }], "a state from an older run without clickables is not examined");
+  assert.equal(result.elementsExamined, 4);
   assert.equal(result.uniqueElements, 3);
-  const unwalked = withStates(runOf(first), [capturedState("component-chat")], { "component-chat": { clickables: [close] } });
-  const row = (controls(unwalked, "2.1.1") as { clickableNotFocusable: { rows: { html: string; tabStop: boolean | null }[] } }).clickableNotFocusable.rows.find((entry) => entry.html.includes("chat-sluit"))!;
-  assert.equal(row.tabStop, null, "without a Tab walk in the state, nothing is said about a Tab stop");
-  // The same path on another page is another element: the state is compared with its own page.
-  const other = page("P2", "https://site.nl/contact", { clickables: [clickable("#chat-sluit", '<div class="iets-anders"></div>')] });
-  const twoPages = withStates(runOf(first, other), [capturedState("component-chat")], { "component-chat": { clickables: [close], tabwalk: { outcome: "completed", stopCount: 0, stops: [] } } });
-  const rowsOfTwo = (controls(twoPages, "2.1.1") as { clickableNotFocusable: { rows: { html: string; states?: string[] }[] } }).clickableNotFocusable.rows;
-  assert.deepEqual(rowsOfTwo.find((entry) => entry.html.includes("chat-sluit"))?.states, ["component-chat"]);
+});
+
+test("a page clickable whose path shifted in a state is not a row of the state", () => {
+  // The chat window was put in front of the other divs of body: every nth-of-type behind it moved one up.
+  const onLoad = [clickableDiv("body > div:nth-of-type(1)", '<div class="tegel">', "Afval"), clickableDiv("body > div:nth-of-type(2)", '<div class="tegel">', "Paspoort")];
+  const inState = [clickableDiv("body > div:nth-of-type(1)", '<div class="chat-sluit">'), clickableDiv("body > div:nth-of-type(2)", '<div class="tegel">', "Afval"), clickableDiv("body > div:nth-of-type(3)", '<div class="tegel">', "Paspoort")];
+  const run = withStates(runOf(page("P1", "https://site.nl/", { clickables: onLoad })), [capturedState("component-chat")], { "component-chat": { clickables: inState, tabwalk: walk("completed") } });
+  const result = clickableIn(run);
+  assert.deepEqual(result.rows.filter((row) => row.states).map((row) => row.html), ['<div class="chat-sluit">']);
+  assert.equal((result.statesExamined[0] as { newClickables: number }).newClickables, 1);
+  // An element of the page whose class changed when the state opened is still the element of the page.
+  const toggled = withStates(runOf(page("P1", "https://site.nl/", { clickables: [clickableDiv("#menu", '<div id="menu">', "Menu")] })), [capturedState("component-menu")], { "component-menu": { clickables: [clickableDiv("#menu", '<div id="menu" class="open">', "Menu")], tabwalk: walk("completed") } });
+  assert.deepEqual(clickableIn(toggled).rows.filter((row) => row.states), []);
+});
+
+test("a state on a page outside the sample is compared with every page and named by its address", () => {
+  const close = clickableDiv("#chat-sluit", '<div class="chat-sluit">');
+  const pages = [page("P1", "https://site.nl/", { clickables: [clickableDiv("#a", '<div class="banner">')] }), page("P2", "https://site.nl/contact", { clickables: [clickableDiv("#b", '<div class="kaart">')] })];
+  const run = withStates(runOf(...pages), [capturedState("component-chat", { url: "https://site.nl/elders" })], { "component-chat": { clickables: [close, clickableDiv("#x", '<div class="kaart">')], tabwalk: walk("completed") } });
+  const rows = clickableIn(run).rows.filter((row) => row.states);
+  assert.deepEqual(rows.map((row) => [row.html, row.capturedOn]), [['<div class="chat-sluit">', ["https://site.nl/elders"]]], "what another page had on load is no row; the state is named by its address");
+  // The same path on a page of the sample is another element: a state is compared with its own page.
+  const other = page("P2", "https://site.nl/contact", { clickables: [clickableDiv("#chat-sluit", '<div class="iets-anders">')] });
+  const own = withStates(runOf(page("P1", "https://site.nl/", { clickables: [] }), other), [capturedState("component-chat")], { "component-chat": { clickables: [close], tabwalk: walk("completed") } });
+  assert.deepEqual(clickableIn(own).rows.find((row) => row.html.includes("chat-sluit"))?.states, ["component-chat"]);
+});
+
+test("a state at a narrow window says so, and one element in two states keeps a row per Tab stop", () => {
+  const close = clickableDiv("#chat-sluit", '<div class="chat-sluit">');
+  const run = withStates(runOf(page("P1", "https://site.nl/", { clickables: [] })), [capturedState("component-chat"), capturedState("component-chat-smal", { viewport: { width: 320, height: 256 } }), capturedState("process-chat", { viewport: { width: 800, height: 1280 } })], {
+    "component-chat": { clickables: [close], tabwalk: walk("completed", "#chat-sluit") },
+    "component-chat-smal": { clickables: [close], tabwalk: walk("completed") },
+    "process-chat": { clickables: [close], tabwalk: walk("completed") },
+  });
+  assert.deepEqual(
+    clickableIn(run).rows.map((row) => [row.tabStop, row.states, row.seenAt]),
+    [
+      [true, ["component-chat"], ["1280x800"]],
+      [false, ["component-chat-smal", "process-chat"], ["320x256", "800x1280"]],
+    ],
+  );
+});
+
+test("a Tab walk that did not go round says nothing about an element it did not reach", () => {
+  const close = clickableDiv("#chat-sluit", '<div class="chat-sluit">');
+  const send = clickableDiv("#chat-send", '<div class="chat-send">');
+  const back = { walks: [{ key: "Shift+Tab", from: null, outcome: "completed", stops: [{ index: 0, tag: "div", text: "", where: "#chat-send", region: null, roleAttr: null }] }] };
+  const run = withStates(runOf(page("P1", "https://site.nl/", { clickables: [] })), [capturedState("component-chat"), capturedState("component-faq")], {
+    "component-chat": { clickables: [close, send], tabwalk: walk("limit-reached", "#elders") },
+    "component-faq": { clickables: [clickableDiv("#faq", '<div class="faq">')], focusCovered: back },
+  });
+  const result = clickableIn(run);
+  assert.deepEqual(result.rows.map((row) => [row.html, row.tabStop]), [['<div class="chat-sluit">', null], ['<div class="chat-send">', null], ['<div class="faq">', null]]);
+  assert.deepEqual(
+    result.statesExamined.map((state) => [state.state, state.tabWalk, state.walksBack]),
+    [["component-chat", "limit-reached", "niet gemeten"], ["component-faq", "niet gemeten", ["Shift+Tab: completed"]]],
+    "a walk back alone is no walk forward",
+  );
+  const unwalked = withStates(runOf(page("P1", "https://site.nl/", { clickables: [] })), [capturedState("component-chat")], { "component-chat": { clickables: [close] } });
+  assert.equal(clickableIn(unwalked).rows[0]!.tabStop, null, "without a Tab walk in the state, nothing is said about a Tab stop");
+});
+
+test("a state that adds many clickables gives at most 30 rows and says how many it left out", () => {
+  const many = Array.from({ length: 35 }, (_, index) => clickableDiv(`#n${index}`, `<div class="nieuw-${index}">`));
+  const run = withStates(runOf(page("P1", "https://site.nl/", { clickables: [] })), [capturedState("component-chat")], { "component-chat": { clickables: many, tabwalk: walk("completed") } });
+  const result = clickableIn(run);
+  assert.equal(result.rows.length, 30);
+  assert.deepEqual([result.statesExamined[0]!.newClickables, result.statesExamined[0]!.leftOut], [35, 5]);
 });
 
 test("visible text and name are set side by side for every link and control, per window and per state", () => {
