@@ -72,6 +72,8 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   }
   dialog.activatedBy = activation.by;
   if (!activation.found || activation.by === null) return { dialog, forms, settings };
+  dialog.stateChanged = activation.stateChanged;
+  if (activation.appeared) dialog.appeared = activation.appeared;
   if (browserPage.url() !== startUrl) {
     dialog.kind = "navigatie";
     return { dialog, forms, settings };
@@ -80,7 +82,9 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   dialog.opened = true;
   const slug = `${slugForUrl(url)}-${slugForUrl(`https://x/${label}`)}${viewport === DESKTOP ? "" : `-${viewport}`}`;
   if (dialogsAfter.length <= dialogsBefore) {
-    dialog.kind = trigger.roleAttr === "tab" ? "tabblad" : "uitklapper";
+    // Only text appeared or went, and activating again did not take it back: no expander, a message or a change of content.
+    const textOnly = !activation.stateChanged && activation.appeared?.closesAgain !== true;
+    dialog.kind = trigger.roleAttr === "tab" ? "tabblad" : textOnly ? (activation.appeared?.texts.length ? "tekst verschenen" : "tekst verdwenen") : "uitklapper";
     dialog.screenshot = await revealedScreenshot(browserPage, outDir, join("states", `${slug}.png`));
     return { dialog, forms, settings };
   }

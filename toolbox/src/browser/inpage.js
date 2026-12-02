@@ -693,27 +693,32 @@
   }
 
   /** Rendered text of the flattened tree: follows shadow roots and slots, skips what is not displayed. */
-  function flatText(node, parts = []) {
+  /** Each text node with text that is shown and given to assistive technology, in reading order. */
+  function eachVisibleTextNode(node, visit) {
     if (node.nodeType === Node.TEXT_NODE) {
-      if (node.textContent.trim()) parts.push(node.textContent);
-      return parts;
+      if (node.textContent.trim()) visit(node);
+      return;
     }
     if (node.nodeType === Node.ELEMENT_NODE) {
-      if (["script", "style", "noscript", "template"].includes(node.localName)) return parts;
+      if (["script", "style", "noscript", "template"].includes(node.localName)) return;
       // Not checkVisibility(): an element with display:contents has no box but its children are rendered.
       const style = getComputedStyle(node);
-      if (style.display === "none" || style.visibility === "hidden" || node.getAttribute("aria-hidden") === "true") return parts;
+      if (style.display === "none" || style.visibility === "hidden" || node.getAttribute("aria-hidden") === "true") return;
       if (node.localName === "slot") {
         const assigned = node.assignedNodes({ flatten: true });
-        for (const child of assigned.length ? assigned : node.childNodes) flatText(child, parts);
-        return parts;
+        for (const child of assigned.length ? assigned : node.childNodes) eachVisibleTextNode(child, visit);
+        return;
       }
       if (node.shadowRoot) {
-        for (const child of node.shadowRoot.childNodes) flatText(child, parts);
-        return parts;
+        for (const child of node.shadowRoot.childNodes) eachVisibleTextNode(child, visit);
+        return;
       }
     }
-    for (const child of node.childNodes) flatText(child, parts);
+    for (const child of node.childNodes) eachVisibleTextNode(child, visit);
+  }
+
+  function flatText(node, parts = []) {
+    eachVisibleTextNode(node, (text) => parts.push(text.textContent));
     return parts;
   }
 
@@ -1887,6 +1892,29 @@
 
   const regionText = (element) => flatText(element).join(" ").replace(/\s+/g, " ").trim();
 
+  /**
+   * Where each of the given pieces of visible text (as `textChunks` gives them) stands: the
+   * element that holds it, its landmark, and the status region around it with its role and
+   * aria-live. A piece that is no longer shown has no place.
+   */
+  function textPlaces(texts) {
+    const wanted = new Set(texts);
+    const places = new Map();
+    eachVisibleTextNode(document.body, (node) => {
+      const chunk = node.textContent.replace(/\s+/g, " ").trim();
+      if (!wanted.has(chunk) || places.has(chunk)) return;
+      const element = node.parentElement ?? node.parentNode?.host ?? null;
+      if (!element) return;
+      const status = closestComposed(element, STATUS_REGION);
+      places.set(chunk, {
+        where: path(element).join(" >>> "),
+        region: region(element),
+        statusRegion: status ? { where: path(status).join(" >>> "), role: status.getAttribute("role") ?? (status.localName === "output" ? "status" : null), ariaLive: status.getAttribute("aria-live") } : null,
+      });
+    });
+    return texts.map((chunk) => ({ text: chunk, ...(places.get(chunk) ?? { where: null, region: null, statusRegion: null }) }));
+  }
+
   /** Remember every status region, hidden ones included, and the visible text, before a form is sent. */
   function markStatusRegions() {
     regionsBefore = new Map(deepQueryAll(STATUS_REGION).map((element) => [element, { text: regionText(element), hidden: hiddenHow(element), source: (element.textContent ?? "").replace(/\s+/g, " ").trim() }]));
@@ -2727,6 +2755,7 @@
     submitTarget,
     markStatusRegions,
     statusMessages,
+    textPlaces,
     fieldStates,
     contains,
     triggers,
