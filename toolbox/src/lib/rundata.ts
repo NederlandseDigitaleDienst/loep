@@ -372,6 +372,13 @@ export interface Appeared {
   closesAgain: boolean | null;
   /** The request or socket message (method and address without the query) after which the trigger was not activated again. Absent when nothing stopped it. */
   stoppedBy?: string;
+  /**
+   * Only with text that has `via: "revealed"`: why it counts as the trigger's. `wisselt`: pressing again hid it and once more
+   * showed it. `focus erin`: focus went into the part that became visible. `knop veranderde`: the trigger went away or changed
+   * its text or name. `niet opnieuw bediend`: none of these, and the trigger was not pressed again because something was sent or
+   * refused or focus left it; the text may also have come by itself.
+   */
+  revealedCheck?: "wisselt" | "focus erin" | "knop veranderde" | "niet opnieuw bediend";
 }
 
 /** One dialog, sheet or expander that the states probe opened by activating a trigger. */

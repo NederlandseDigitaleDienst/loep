@@ -132,3 +132,14 @@ Een onafhankelijke review vond twee fouten in `revealedRegions`.
 - Kleiner: `revealedRegions` geeft niets zonder knop (de aanroep vanuit `watchIdle`), en een geslot element vergelijkt met wat zijn slot kreeg in plaats van met de kinderen van de slot.
 - Tests in toolbox/test/activate-text.test.ts: een verborgen regel die een timer toont (`late2` in click-text.html) laat "Doet niets" zonder reactie, en blijft bij "Toon de route" buiten de tekst; een carrousel met een overgang zoals Bootstrap, waarin beide dia's 600 ms zichtbaar zijn (click-carousel-fade.html), geeft geen reactie; en op revealed.html de uitsluitingen een voor een (leeg element dat tekst kreeg, verwisselde dia, `role=main`, een deel rond de knop, verwisselde geslotte dia, geen knop). toolbox/test/trigger-probe.test.ts controleert dat de tekst van het menu `via: "revealed"` heeft. target-inline vraagt nu ten hoogste 19 bij 18.
 - Procedures: 2.1.1 (versie 13), 4.1.3 (17) en 4.1.2 (20) noemen `via: "revealed"`.
+
+### Na de review van PR #869
+
+Kon de controle op de wissel niet af en bleef alleen tekst met `via: "revealed"` over, dan ging de proef door met de volgende manier van bedienen. Een menu dat de focus naar zich toe trekt, kreeg zo een spatie op zijn eerste knop, en na een verstuurd of tegengehouden verzoek werd nog eens gedrukt.
+
+- De proef drukt niet verder als er iets is verstuurd of tegengehouden, of als de focus niet meer op de knop staat. De zichtbaar geworden tekst blijft dan staan met `revealedCheck: "niet opnieuw bediend"`, `closesAgain` leeg en zo nodig `stoppedBy`.
+- Een onthulling zonder wissel telt ook als de focus in het zichtbaar geworden deel ging (`revealedCheck: "focus erin"`) of als de knop wegging of een andere tekst kreeg (`"knop veranderde"`, een knop "Lees verder"). Een timer doet geen van beide. Bij een wissel staat er `"wisselt"`.
+- Naast tekst bij de knop telt zichtbaar geworden tekst alleen als ze bij de derde keer ook terugkwam.
+- Een verwisseling, die een deel uitsluit als carrousel, telt alleen tussen delen van dezelfde soort: dezelfde tag en een klasse gemeen (of geen van beide een klasse). Een knop die verdwijnt naast het deel dat hij toont, is geen verwisseling meer. Een dia van Bootstrap, die alleen `active` wisselt, wel.
+- Tests in toolbox/test/activate-text.test.ts op een nieuwe pagina reveal-kinds.html: het menu dat de focus neemt (geen druk op zijn eerste knop, "focus erin"), een knop die verstuurt (één druk, `stoppedBy`, "niet opnieuw bediend") en "Lees verder" ("knop veranderde"); op revealed.html de dia's van Bootstrap.
+- 2.1.1, 4.1.2 en 4.1.3 noemen `revealedCheck`; 2.1.1 zegt dat een menu ver van de knop dat niet dichtgaat `activatedBy` `null` geeft en met N2 wordt vastgesteld.

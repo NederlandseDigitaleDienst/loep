@@ -233,6 +233,7 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
   };
   /** Remember what is visible right before a press: what showed while the page was watched or the pointer moved is no reveal. */
   const markBeforePress = (): Promise<number> => call<number>(page, "markShown", true).catch(() => 0);
+  const hasRevealed = (appeared: Appeared): boolean => appeared.texts.some((text) => text.via === "revealed");
   try {
     let before = await readChangeState(page);
     await call<number>(page, "markStatusRegions");
@@ -247,6 +248,7 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
         signalBefore = await snapshot();
       }
       await markBeforePress();
+      const labelBefore = await triggerLabel(page);
       await press(by);
       if ((await snapshot().catch(() => null)) !== signalBefore) {
         // Text is compared only while the document stayed: a new address can be a page that is still loading.
@@ -285,10 +287,27 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
         before = after;
         continue;
       }
-      // Ends the reaction without a toggle: what is left after revealed text is set aside, or on to the next way of pressing.
+      // A reveal that a timer cannot fake: focus went into the part that became visible, or the trigger went away or changed its label.
+      const oneWay = !hasRevealed(appeared)
+        ? null
+        : (await call<boolean>(page, "focusInRevealed", path).catch(() => false))
+          ? ("focus erin" as const)
+          : (await triggerLabel(page)) !== labelBefore
+            ? ("knop veranderde" as const)
+            : null;
+      /**
+       * Ends the reaction without a toggle. Revealed text stays when the reveal was one way (`oneWay`). Otherwise it is set aside;
+       * when nothing else is left, the next way of pressing is tried, unless something was sent or refused or focus left the
+       * trigger: then the revealed text is returned as not checked, and the trigger is not pressed again.
+       */
       const endWith = async (shown: Appeared, make: (kept: Appeared) => Appeared): Promise<Activation | null> => {
+        if (oneWay && hasRevealed(shown)) return result(by, false, make({ ...shown, revealedCheck: oneWay }));
         const kept = unconfirmed(shown);
         if (kept) return result(by, false, make(kept));
+        const unchecked: Appeared = { ...shown, closesAgain: null, revealedCheck: "niet opnieuw bediend" };
+        if (writes.count() > 0) return result(by, false, stopped(unchecked));
+        // Space and a click after Enter go to whatever has focus now: not pressed when that is no longer the trigger.
+        if (by !== "click" && !(await triggerHasFocus(page))) return result(by, false, unchecked);
         before = await readChangeState(page);
         return null;
       };
@@ -333,7 +352,8 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
       const dropped = appeared.texts.length - near.length - hidden.length;
       let shown: Appeared = dropped === 0 ? appeared : { ...appeared, texts: [...near, ...hidden], moreTexts: 0, elsewhere: appeared.elsewhere + dropped + appeared.moreTexts };
       if (shown.texts.length === 0) {
-        before = await readChangeState(page);
+        const ended = await endWith(appeared, (kept) => ({ ...kept, closesAgain: false }));
+        if (ended) return ended;
         continue;
       }
       if (near.length === 0) core = hidden;
@@ -360,13 +380,29 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
         if (ended) return ended;
         continue;
       }
-      shown = { ...shown, closesAgain };
+      // Next to text near the trigger, revealed text counts only when it came back with it.
+      const back = near.length > 0 ? hidden.filter((text) => shownIn(third.chunks, text)) : hidden;
+      if (back.length < hidden.length) shown = { ...shown, texts: [...near, ...back], elsewhere: shown.elsewhere + hidden.length - back.length };
+      shown = { ...shown, closesAgain, ...(back.length > 0 ? { revealedCheck: "wisselt" as const } : {}) };
       return result(by, false, shown);
     }
     return { found: true, by: null, stateChanged: false, appeared: null, requestBlocked: writes.refused() };
   } finally {
     writes.stop();
   }
+}
+
+/** The text, name and title of the trigger as it is now; null when it left the page or is not shown. */
+function triggerLabel(page: Page): Promise<string | null> {
+  return page
+    .evaluate(() => {
+      const trigger = (window as unknown as { __loep: { registry: Element[] } }).__loep.registry[0];
+      if (!trigger || !trigger.isConnected) return null;
+      const rect = trigger.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0 || !trigger.checkVisibility({ visibilityProperty: true })) return null;
+      return [trigger.textContent?.replace(/\s+/g, " ").trim() ?? "", trigger.getAttribute("aria-label") ?? "", trigger.getAttribute("title") ?? ""].join("|");
+    })
+    .catch(() => null);
 }
 
 function triggerHasFocus(page: Page): Promise<boolean> {

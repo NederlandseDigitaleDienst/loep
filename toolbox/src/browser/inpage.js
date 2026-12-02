@@ -2491,7 +2491,7 @@
    * The regions the trigger at the selector chain revealed since `markShown`: the outermost elements that stood in the
    * page with their text but hidden, and are shown now. An element that was empty and got text (a late banner, a line
    * far from the trigger) is no revealed region, nor the page, main, or a part that holds the trigger. Nor is a part
-   * that took the place of a sibling that was shown and is hidden now: that is a carousel turning by itself.
+   * that took the place of a sibling of the same kind that was shown and is hidden now: that is a carousel turning by itself.
    */
   function revealedRegions(chain) {
     if (!shownMarked || !chain) return [];
@@ -2506,10 +2506,20 @@
       const parent = composedParent(element);
       // The siblings of a slotted element are what its slot was given, not the fallback content of the slot.
       const siblings = !parent ? [] : parent.localName === "slot" ? parent.assignedElements() : [...parent.children];
-      const swapped = siblings.some((sibling) => sibling !== element && shownBefore.has(sibling) && !isVisible(sibling));
+      // A swap is between parts of one kind: the same tag, and a class in common or no class at all (`carousel-item` with
+      // and without `active`). The trigger going away is no swap.
+      const kind = new Set(element.classList);
+      const sameKind = (sibling) => sibling.localName === element.localName && (kind.size === 0 ? sibling.classList.length === 0 : [...sibling.classList].some((name) => kind.has(name)));
+      const swapped = siblings.some((sibling) => sibling !== element && sameKind(sibling) && !(trigger && isComposedAncestor(sibling, trigger)) && shownBefore.has(sibling) && !isVisible(sibling));
       if (!swapped) roots.push(element);
     }
     return roots;
+  }
+
+  /** Whether focus stands in a part that the trigger at the selector chain revealed (see `revealedRegions`): a timer does not move focus. */
+  function focusInRevealed(chain) {
+    const active = deepActiveElement();
+    return active !== null && revealedRegions(chain).some((root) => isComposedAncestor(root, active));
   }
 
   /** The element a control names in aria-controls, when it is shown now. */
@@ -3551,6 +3561,7 @@
     markShown,
     shownSince,
     revealedRoots,
+    focusInRevealed,
     controlledRegion,
     triggerState,
     regionContent,

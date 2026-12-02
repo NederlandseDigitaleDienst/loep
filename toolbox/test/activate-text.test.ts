@@ -7,7 +7,7 @@ import type { Browser, Page } from "playwright";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { call } from "../src/browser/call.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
-import { announcedBy, type Described } from "../src/instruments/activate.ts";
+import { activate, announcedBy, type Described } from "../src/instruments/activate.ts";
 import { isMeaningfulWrite, isRefusedWrite, isTrackingHost, registrableDomain } from "../src/lib/meaningful-write.ts";
 import { probeTrigger } from "../src/instruments/dialog.ts";
 import type { DialogState } from "../src/lib/rundata.ts";
@@ -144,6 +144,41 @@ test("a carousel that fades one slide into the next, both visible for a moment, 
   assert.equal(nothing.activatedBy, null, JSON.stringify(nothing));
 });
 
+test("revealed text far from the button: focus going into it and a button that goes count without a toggle, and nothing is pressed after a send or with focus elsewhere", async () => {
+  const run = async (name: string) => {
+    const page = await open(`${session.origin}/reveal-kinds.html`);
+    try {
+      const trigger = (await call<Described[]>(page, "triggers")).find((element) => element.text === name);
+      assert.ok(trigger, `no trigger "${name}"`);
+      await call<number>(page, "markShown");
+      const activation = await activate(page, trigger.path, { blocked: () => 0 });
+      const pressed = await page.evaluate(() => (window as unknown as { pressed: { inMenu: number; send: number } }).pressed);
+      return { activation, pressed };
+    } finally {
+      await page.context().close();
+    }
+  };
+  // The menu takes focus: Space is not pressed on its first control, and focus going in is the proof.
+  const menu = await run("Menu met focus");
+  assert.equal(menu.activation.by, "Enter", JSON.stringify(menu.activation));
+  assert.equal(menu.activation.appeared?.revealedCheck, "focus erin");
+  assert.ok(menu.activation.appeared!.texts.some((text) => text.text === "Menu met een eigen knop" && text.via === "revealed"));
+  assert.equal(menu.pressed.inMenu, 0, "nothing in the menu was pressed");
+  // A send ends the pressing: one press, the request named, the revealed text kept as not checked.
+  const send = await run("Opslaan en tonen");
+  assert.equal(send.activation.by, "Enter", JSON.stringify(send.activation));
+  assert.equal(send.pressed.send, 1);
+  assert.equal(send.activation.requestBlocked, true);
+  assert.equal(send.activation.appeared?.revealedCheck, "niet opnieuw bediend");
+  assert.equal(send.activation.appeared?.closesAgain, null);
+  assert.match(send.activation.appeared?.stoppedBy ?? "", /^POST /);
+  // "Read on" goes away and shows the rest: one way, no toggle to wait for.
+  const readOn = await run("Lees verder");
+  assert.equal(readOn.activation.by, "Enter", JSON.stringify(readOn.activation));
+  assert.equal(readOn.activation.appeared?.revealedCheck, "knop veranderde");
+  assert.ok(readOn.activation.appeared!.texts.some((text) => text.text === "Hier staat de rest van het verhaal."));
+});
+
 test("revealedRegions: a hidden part with its text that shows counts; an empty line, a swapped slide, the page, a part around the trigger and a swapped slotted slide do not", async () => {
   const page = await open(`${session.origin}/revealed.html`);
   try {
@@ -158,6 +193,9 @@ test("revealedRegions: a hidden part with its text that shows counts; an empty l
       document.getElementById("omhulsel")!.hidden = false;
       document.getElementById("slot-1")!.hidden = true;
       document.getElementById("slot-2")!.hidden = false;
+      // Bootstrap: the slides differ in `active`, not in `hidden`.
+      document.getElementById("item-1")!.classList.remove("active");
+      document.getElementById("item-2")!.classList.add("active");
     });
     const menu = await place("Menu-item verderop");
     assert.deepEqual([menu.near, menu.revealed], [false, true], "far from the button, in a part that was hidden with its text");
@@ -166,6 +204,7 @@ test("revealedRegions: a hidden part with its text that shows counts; an empty l
     assert.equal((await place("Tekst van het hele deel")).revealed, false, "role=main is the page");
     assert.equal((await place("Tekst bij de knop binnen", ["#binnen"])).revealed, false, "a part that holds the trigger");
     assert.equal((await place("Tweede geslotte dia")).revealed, false, "a slotted slide that took the place of its sibling");
+    assert.equal((await place("Tweede item")).revealed, false, "a slide that took the place of one that shares its class");
     assert.equal((await place("Menu-item verderop", null)).revealed, false, "without a trigger nothing is revealed");
   } finally {
     await page.context().close();
