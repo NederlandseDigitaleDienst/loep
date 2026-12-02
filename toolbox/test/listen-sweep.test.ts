@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { INPAGE_PATH, launchBrowser, loadSampled } from "../src/browser/session.ts";
-import { listenToRunMedia, type Listened, type ListenedFile } from "../src/commands/listen-media.ts";
+import { burnedIn, listenToRunMedia, overlayWords, type Listened, type ListenedFile } from "../src/commands/listen-media.ts";
+import { weighListening } from "../src/instruments/listen-media.ts";
 import { collectFacts } from "../src/instruments/facts.ts";
-import { binary } from "../src/instruments/methods/registry.ts";
+import { binary, methodById } from "../src/instruments/methods/registry.ts";
 import { listening } from "../src/lib/listening-evidence.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 
@@ -54,7 +55,7 @@ async function runOf(variant: "defect" | "clean"): Promise<string> {
   return run;
 }
 
-type Row = Record<string, unknown> & { file: string; signalsNl?: string[]; status: string };
+type Row = Record<string, unknown> & { file: string; signalsNl?: string[]; status: string; tracksNotReadNl?: string[] };
 const rowsOf = (listened: Listened, criterion: string): Row[] => (listening({ listened } as unknown as RunData, criterion).files as Row[]) ?? [];
 const fileOf = (rows: Row[], name: string): Row | undefined => rows.find((row) => row.file.endsWith(`/media/${name}`));
 
@@ -83,7 +84,7 @@ test("the sweep listens to every media file once, and the dossiers of 1.2.1, 1.2
   assert.ok(ondertitels && ondertitels.signalsNl!.some((signal) => /het element heeft geen ondertitels$/.test(signal)), JSON.stringify(ondertitels));
   for (const criterion of ["1.2.3", "1.2.5"]) {
     const video = fileOf(rowsOf(lindewaard, criterion), "raadsvergadering.webm");
-    assert.ok(video && video.signalsNl!.some((signal) => /tekst in beeld .* aangenomen/.test(signal)), `${criterion}: ${JSON.stringify(video)}`);
+    assert.ok(video && video.signalsNl!.some((signal) => /^kandidaat: op .* tekst in beeld .* aangenomen.*\. Open het beeld \(media\/.*\.png\)/.test(signal)), `${criterion}: ${JSON.stringify(video)}`);
   }
   const melodie = fileOf(rowsOf(lindewaard, "1.4.2"), "melodie.ogg");
   assert.ok(melodie && /^start vanzelf .* en herhaalt \(loop\)$/.test(melodie.signalsNl![0]!), JSON.stringify(melodie));
@@ -95,11 +96,21 @@ test("the sweep listens to every media file once, and the dossiers of 1.2.1, 1.2
   for (const criterion of CRITERIA) for (const row of rowsOf(berkenveen, criterion)) assert.deepEqual(row.signalsNl, [], `${criterion}: ${JSON.stringify(row)}`);
   assert.ok(rowsOf(berkenveen, "1.2.2").length === 1 && rowsOf(berkenveen, "1.2.1").length === 1);
 
+  // Whisper chose the language itself and heard the Dutch of the page.
+  assert.ok(lindewaard.files.every((row) => row.languageDiffers === false), JSON.stringify(lindewaard.files.map((row) => [row.speech?.language, row.elementLanguage])));
+
   // A second sweep keeps what it heard: nothing is fetched or listened to again.
   const started = Date.now();
   const again = await listenToRunMedia(defect);
   assert.deepEqual(again.files.map((row) => row.key), lindewaard.files.map((row) => row.key));
   assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
+  // A row where a tool gave no answer is tried again, a row listened to in full is not.
+  const stored = JSON.parse(readFileSync(join(defect, "media", "listened.json"), "utf8")) as Listened;
+  stored.files[0] = { ...stored.files[0]!, noAnswer: ["whisper: geen antwoord binnen de tijd"], durationSeconds: -1 };
+  writeFileSync(join(defect, "media", "listened.json"), JSON.stringify(stored));
+  const retried = await listenToRunMedia(defect);
+  assert.equal(retried.files[0]!.durationSeconds, lindewaard.files[0]!.durationSeconds, "the failed row was listened to again");
+  assert.equal(retried.files[0]!.noAnswer, undefined);
   assert.deepEqual(fixture.writes(), []);
 });
 
@@ -123,4 +134,45 @@ test("a run whose facts are older than listening, or that has no listening, says
   } finally {
     rmSync(run, { recursive: true, force: true });
   }
+});
+
+test("words that stay while the picture changes are an overlay, a slide shown the whole time is not; pictures that follow the speech are burned-in subtitles", () => {
+  // The same slide in every still: code cannot tell it from an overlay, so nothing is left out.
+  assert.deepEqual([...overlayWords(["Agenda Begroting 14 voor", "Agenda Begroting 14 voor", "Agenda Begroting 14 voor"])], []);
+  // A logo in every still while the rest changes.
+  assert.deepEqual([...overlayWords(["Gemeentelogo Welkom", "Gemeentelogo Agenda", "Gemeentelogo Stemming", null])].sort(), ["gemeentelogo"]);
+  // Two of three stills is more than half.
+  assert.deepEqual([...overlayWords(["NOS Stemming", "NOS Agenda", "Begroting"])], ["nos"]);
+  assert.equal(burnedIn([{ text: "Welkom bij de raadsvergadering", said: "Welkom bij de raadsvergadering" }, { text: "De raad stemt in met de begroting", said: "De raad stemt in met de begroting" }, { text: "Agenda", said: "Goedemiddag allemaal" }]), true);
+  assert.equal(burnedIn([{ text: "Raadsvergadering 12 maart Agenda Opening Begroting", said: "Welkom bij de raads vergadering van donderdag, de raad stemt vandaag over de begroting." }]), false);
+  assert.equal(burnedIn([]), false);
+});
+
+test("a subtitle track that could not be read is said as such, not as missing subtitles (#859)", async () => {
+  const transcript = { language: "nl", languageFrom: "detected", segments: [{ from: 0, to: 3, text: "Welkom bij de vergadering van de raad" }], sounds: [], words: 7, text: "Welkom bij de vergadering van de raad" };
+  const streams = { container: "webm", durationSeconds: 3, audio: [{ codec: "opus", channels: 1, language: null }], video: [{ codec: "vp9", width: 640, height: 360, framesPerSecond: 25 }], subtitles: [] };
+  const ran = (id: string, result: unknown) => ({ ok: true as const, value: { method: methodById(id).method, implementation: methodById(id).implementation, version: "test", result } });
+  const decoded = { streams, sound: null, embedded: [], sceneChanges: [], flashes: null, stills: [], stillsNote: null };
+  const facts = { tag: "video", src: "https://voorbeeld.example/raad.webm", sources: [], tracks: [], lang: "nl", section: { text: "", links: [] } };
+  const unreadTrack = { kind: "captions", language: "nl", label: "Nederlands", src: "https://elders.example/raad.vtt", cues: null, source: "track" as const, reason: "elders.example ligt buiten de scope van de run" };
+  const weigh = (tracks: unknown[]) => weighListening({ facts, tracks: ran("text-tracks", tracks) as never, answers: [ran("whisper", transcript), ran("ffmpeg", decoded)], pending: [], notRead: null, streams, fileRecord: null });
+  assert.deepEqual(weigh([unreadTrack]).differences, ["ondertitelspoor niet gelezen: captions nl, elders.example ligt buiten de scope van de run"]);
+  assert.deepEqual(weigh([]).differences, ["whisper hoort spraak (7 woorden); het element heeft geen ondertitels"]);
+});
+
+test("the dossier of 1.2.2 turns missing subtitles into burned-in ones when the pictures follow the speech, keeps an unread track apart, and takes no word comparison as a signal in another language", () => {
+  const seen = { page: "P01", state: null, url: "https://voorbeeld.example/", viewport: null, where: "main > video", frame: null, autoplay: false, loop: false, muted: false, controls: true };
+  const file = (extra: Partial<ListenedFile>): ListenedFile => ({ src: "https://voorbeeld.example/raad.webm", tag: "video", seenOn: [seen], status: "listened", key: "k", picture: true, soundTrack: true, speechPresent: true, speech: { words: 20, language: "nl", start: "Welkom" }, elementLanguage: "nl", languageDiffers: false, captionTracks: 0, descriptionTracks: 0, subtitlesInFile: 0, shownNotSpoken: [], ...extra });
+  const signals = (row: ListenedFile, criterion = "1.2.2"): string[] => rowsOf({ version: 1, method: "", limits: {} as Listened["limits"], files: [row] }, criterion)[0]!.signalsNl!;
+  assert.deepEqual(signals(file({ disagree: ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"] })), ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"]);
+  assert.match(signals(file({ burnedInLikely: true, disagree: ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"] }))[0]!, /^mogelijk ingebrande ondertitels: .* Open de beelden/);
+  const unread = file({ captionTracks: 1, disagree: ["ondertitelspoor niet gelezen: captions nl, de server antwoordt met 404"] });
+  assert.deepEqual(signals(unread), []);
+  assert.deepEqual(rowsOf({ version: 1, method: "", limits: {} as Listened["limits"], files: [unread] }, "1.2.2")[0]!.tracksNotReadNl, ["ondertitelspoor niet gelezen: captions nl, de server antwoordt met 404"]);
+  // English speech on a Dutch page: the share of words in the subtitles says nothing, and neither do the words in a picture.
+  const english = file({ languageDiffers: true, speech: { words: 20, language: "en", start: "Welcome" }, captionTracks: 1, disagree: ["40% van de gesproken woorden staat in de ondertitels (captions nl)"], shownNotSpoken: [{ atSeconds: 1, image: "media/01/frames/01.png", text: "Agenda Opening Begroting", words: ["agenda", "opening", "begroting"], alsoNotInPageText: ["agenda", "opening", "begroting"] }] });
+  assert.deepEqual(signals(english), []);
+  assert.deepEqual(signals(english, "1.2.5"), []);
+  assert.match(String(rowsOf({ version: 1, method: "", limits: {} as Listened["limits"], files: [english] }, "1.2.2")[0]!.languageNoteNl), /^whisper hoorde en, de pagina geeft het element nl/);
+  assert.match(signals({ ...english, languageDiffers: false }, "1.2.5")[0]!, /^kandidaat: op 1s staat tekst in beeld die niet wordt uitgesproken: agenda opening begroting\. Open het beeld/);
 });

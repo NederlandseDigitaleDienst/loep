@@ -12,7 +12,7 @@ import { join, relative } from "node:path";
 import { decodeMedia, fetchMediaFile, FFMPEG_LIMIT_MS, hearMedia, languageOf, MAX_MEDIA_BYTES, MEDIA_DOWNLOAD_MS, MIN_SPEECH_WORDS, readTracks, SPEECH_MARGIN, weighListening, WHISPER_LIMIT_MS, workFile, type ElementFacts, type FetchFile, type Listening, type ListenPlaces } from "../instruments/listen-media.ts";
 import type { MediaElement, MediaReport } from "../instruments/media.ts";
 import { agreementLine } from "../instruments/methods.ts";
-import { MAX_MEDIA_SECONDS, notSpoken } from "../instruments/methods/listen.ts";
+import { MAX_MEDIA_SECONDS, notSpoken, words } from "../instruments/methods/listen.ts";
 import { idOf, type Ran } from "../instruments/methods/registry.ts";
 import { canonicalJson, pageLabels, readJson, sha256, writeJson } from "../lib/canonical.ts";
 import { LISTEN_LIMITS } from "../lib/listen-limits.ts";
@@ -55,7 +55,11 @@ export interface ListenedFile {
   durationSeconds?: number | null;
   picture?: boolean | null;
   soundTrack?: boolean | null;
+  /** What whisper heard. It chooses the language itself in the sweep; `languageDiffers` says when that is not the language of the element or page. */
   speech?: { words: number; language: string; start: string } | null;
+  /** The language the page gives the element (two letters), or null. */
+  elementLanguage?: string | null;
+  languageDiffers?: boolean;
   speechPresent?: boolean | null;
   sound?: { soundSeconds: number; silentSeconds: number; withoutSpeechSeconds: number | null; loudestDb: number | null } | null;
   tracks?: { kind: string; language: string; label: string; cues: number | null; reason?: string }[];
@@ -67,6 +71,10 @@ export interface ListenedFile {
   linksNearby?: { text: string; href: string }[];
   /** Still pictures whose text has words that are said nowhere: what only the picture tells. `alsoNotInPageText` are the words of those that the text around the element does not have either. */
   shownNotSpoken?: { atSeconds: number; image: string; text: string; words: string[]; alsoNotInPageText: string[] }[];
+  /** Words in the pictures that stay while the rest of the picture changes (a logo, a watermark, a fixed bar): left out of `shownNotSpoken`. */
+  overlayWords?: string[];
+  /** Most stills show the words that are said at that moment: subtitles may be burned into the picture. */
+  burnedInLikely?: boolean;
   flashesPerSecond?: number | null;
   cut?: string[];
   disagree?: string[];
@@ -140,11 +148,19 @@ export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | 
   const notRead = typeof result.notRead === "string" ? result.notRead : null;
   if (notRead) return { ...base, status: "notRead", reasonNl: notRead, result: files.result };
   const sectionAsSpeech = [...(heard?.segments ?? []), { from: 0, to: 0, text: facts.section.text }];
+  const overlay = overlayWords(pictures.map((still) => still.text));
   const shown = pictures
     .filter((still) => still.text && (still.notSpoken ?? []).length > 0)
     // A picture with the same text as the one before it says nothing new.
     .filter((still, index, all) => index === 0 || still.text !== all[index - 1]!.text)
-    .map((still) => ({ atSeconds: still.atSeconds, image: still.image, text: short(still.text!, 120), words: still.notSpoken!.slice(0, 12), alsoNotInPageText: notSpoken(still.notSpoken!.join(" "), sectionAsSpeech).slice(0, 12) }));
+    .map((still) => {
+      const own = still.notSpoken!.filter((word) => !overlay.has(word));
+      return { atSeconds: still.atSeconds, image: still.image, text: short(still.text!, 120), words: own.slice(0, 12), alsoNotInPageText: notSpoken(own.join(" "), sectionAsSpeech).slice(0, 12) };
+    })
+    .filter((still) => still.words.length > 0);
+  const elementLanguage = languageOf(facts);
+  // Too few words to speak of a language: whisper names one for music as well.
+  const languageDiffers = heard !== null && heard.words >= MIN_SPEECH_WORDS && elementLanguage !== null && heard.language.slice(0, 2).toLowerCase() !== elementLanguage.slice(0, 2);
   return {
     ...base,
     status: "listened",
@@ -152,6 +168,8 @@ export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | 
     picture: known ? known.video.length > 0 : null,
     soundTrack: known ? known.audio.length > 0 : null,
     speech: heard ? { words: heard.words, language: heard.language, start: short(heard.text, 160) } : null,
+    elementLanguage,
+    languageDiffers,
     speechPresent: heard ? heard.words >= MIN_SPEECH_WORDS : known && known.audio.length === 0 ? false : null,
     sound: decoded?.sound ? { soundSeconds: decoded.sound.soundSeconds, silentSeconds: decoded.sound.silentSeconds, withoutSpeechSeconds: otherSound ? round(otherSound.reduce((sum, part) => sum + part.to - part.from, 0)) : null, loudestDb: decoded.sound.maxVolumeDb } : null,
     tracks: pageTracks.map((track) => ({ kind: track.kind, language: track.language, label: track.label, cues: track.cues === null ? null : track.cues.length, ...(track.reason ? { reason: track.reason } : {}) })),
@@ -162,6 +180,8 @@ export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | 
     pageText: onPage ? { coverage: onPage.coverage, words: onPage.otherWords } : null,
     ...(nearby.length > 0 ? { linksNearby: nearby.slice(0, 3) } : {}),
     shownNotSpoken: shown,
+    ...(overlay.size > 0 ? { overlayWords: [...overlay].slice(0, 12) } : {}),
+    burnedInLikely: burnedIn(pictures),
     flashesPerSecond: decoded?.flashes?.quarterOfPicture.perSecond ?? null,
     ...(cut.length > 0 ? { cut } : {}),
     ...(differences.length > 0 ? { disagree: differences } : {}),
@@ -170,6 +190,33 @@ export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | 
     transcript: heard ? files.transcript : null,
     result: files.result,
   };
+}
+
+/** At least this share of what is said at a still must be in its picture for the still to show what is said. */
+const BURNED_IN_SHARE = 0.6;
+
+/**
+ * Words that stay in the pictures while the rest changes: a logo, a watermark, a fixed bar. Only
+ * when the stills show at least two different texts can code tell these from a slide that is shown
+ * the whole time; then a word in three or more stills, or in more than half of them, is left out.
+ */
+export function overlayWords(texts: (string | null)[]): Set<string> {
+  const read = texts.filter((text): text is string => !!text);
+  if (new Set(read).size < 2) return new Set();
+  const count = new Map<string, number>();
+  for (const text of read) for (const word of new Set(words(text))) count.set(word, (count.get(word) ?? 0) + 1);
+  return new Set([...count].filter(([, n]) => n >= 3 || n > read.length / 2).map(([word]) => word));
+}
+
+/** Whether most stills show the words said at that moment: subtitles burned into the picture. */
+export function burnedIn(pictures: { text: string | null; said: string | null }[]): boolean {
+  const compared = pictures.filter((still) => still.text && still.said);
+  if (compared.length === 0) return false;
+  const showing = compared.filter((still) => {
+    const said = [...new Set(words(still.said!).filter((word) => word.length >= 3))];
+    return said.length > 0 && 1 - notSpoken(still.said!, [{ from: 0, to: 0, text: still.text! }]).length / said.length >= BURNED_IN_SHARE;
+  });
+  return showing.length > compared.length / 2;
 }
 
 const NO_FACTS_NL = "van dit element zijn het adres van de ondertitels en de tekst eromheen niet vastgelegd: een meting van een eerdere versie van loep, of het element was niet uit te lezen. Draai collect opnieuw, of meet het element met loep media <ref> --listen";
@@ -183,7 +230,8 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: boolea
   const found = await mediaOfRun(runDir);
   const path = join(runDir, LISTENED_FILE);
   const before = !options.fresh && existsSync(path) ? await readJson<Listened>(path).catch(() => null) : null;
-  const kept = new Map((before?.version === LISTEN_VERSION ? before.files : []).filter((row) => row.status !== "notExamined").map((row) => [row.key, row]));
+  // Only a row that was listened to in full is kept: a file that could not be fetched, a tool that gave no answer, or one that ran out of time is tried again.
+  const kept = new Map((before?.version === LISTEN_VERSION ? before.files : []).filter((row) => row.status === "listened" && !row.noAnswer).map((row) => [row.key, row]));
   const started = Date.now();
   let bytes = 0;
   const rows: ListenedFile[] = [];
@@ -235,7 +283,7 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: boolea
       if (fetched.notRead === null) {
         const rest = Math.max(10_000, fileLimit - (Date.now() - fileStart));
         const hearing = fetched.streams === null || fetched.streams.audio.length > 0;
-        answers.push(...(await Promise.all([decodeMedia(file, work, places, {}, Math.min(FFMPEG_LIMIT_MS, rest)), ...(hearing ? [hearMedia(file, work, languageOf(facts), places, {}, Math.min(WHISPER_LIMIT_MS, rest))] : [])])));
+        answers.push(...(await Promise.all([decodeMedia(file, work, places, {}, Math.min(FFMPEG_LIMIT_MS, rest)), ...(hearing ? [hearMedia(file, work, null, places, {}, Math.min(WHISPER_LIMIT_MS, rest))] : [])])));
       }
       const listening = weighListening({ facts, tracks, answers, pending: [], notRead: fetched.notRead, streams: fetched.streams, fileRecord: fetched.fileRecord });
       const resultFile = join(dir, "listen.json");

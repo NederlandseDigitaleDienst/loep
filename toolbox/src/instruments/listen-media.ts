@@ -311,7 +311,10 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
   if (speaks && subtitles.length === 0 && (decoded !== null || failed.some((failure) => idOf(failure) === "ffmpeg"))) {
     // Sound without picture needs its words as text, not as subtitles: there the text around the element is the other source.
     const soundOnly = known ? known.video.length === 0 : facts.tag === "audio";
-    if (!soundOnly) differences.push(`whisper hoort spraak (${heard.words} woorden); het element heeft geen ondertitels`);
+    // A track the page names but that could not be read is no proof that there are no subtitles.
+    const unread = pageTracks.filter((track) => (track.kind === "captions" || track.kind === "subtitles") && track.cues === null);
+    if (!soundOnly && unread.length > 0) differences.push(...unread.map((track) => `ondertitelspoor niet gelezen: ${trackName(track)}, ${track.reason ?? "geen reden bekend"}`));
+    else if (!soundOnly) differences.push(`whisper hoort spraak (${heard.words} woorden); het element heeft geen ondertitels`);
     else if ((onPage?.coverage ?? 0) < SPEECH_MARGIN) differences.push(`whisper hoort spraak (${heard.words} woorden); het element heeft geen ondertitels en ${onPage ? percent(onPage.coverage) : "niets"} ervan staat in de tekst rond het element`);
   }
   if (speaks && best) {

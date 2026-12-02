@@ -39,9 +39,17 @@ const pictureWithSound = (file: ListenedFile): boolean => (file.picture === true
 const speaks = (file: ListenedFile): boolean => file.speechPresent === true;
 
 function shownSignals(file: ListenedFile, key: "words" | "alsoNotInPageText", what: string): string[] {
-  if ((file.descriptionTracks ?? 0) > 0) return [];
-  return (file.shownNotSpoken ?? []).filter((still) => still[key].length >= SHOWN_WORDS_MARGIN).map((still) => `op ${still.atSeconds}s staat tekst in beeld die ${what}: ${still[key].join(" ")} (${still.image})`);
+  if ((file.descriptionTracks ?? 0) > 0 || file.languageDiffers) return [];
+  return (file.shownNotSpoken ?? []).filter((still) => still[key].length >= SHOWN_WORDS_MARGIN).map((still) => `kandidaat: op ${still.atSeconds}s staat tekst in beeld die ${what}: ${still[key].join(" ")}. Open het beeld (${still.image}) en kijk of het informatie is`);
 }
+
+/** When whisper heard another language than the page gives the element, its words are no ground for comparing: said instead of a signal. */
+const languageNote = (file: ListenedFile): Record<string, unknown> =>
+  file.languageDiffers ? { languageNoteNl: `whisper hoorde ${file.speech?.language ?? "?"}, de pagina geeft het element ${file.elementLanguage}: de vergelijking van woorden is daarom niet als signaal genomen; lees transcript` } : {};
+
+const UNREAD_TRACK = /^ondertitelspoor niet gelezen: /;
+const COVERAGE = /van de gesproken woorden staat in|van de woorden in de ondertitels .* is gehoord|komen .* (later|eerder) dan de spraak/;
+const NO_CAPTIONS = /het element heeft geen ondertitels$/;
 
 /** The rows of one criterion. */
 function rowsFor(criterion: string, all: ListenedFile[]): Record<string, unknown>[] {
@@ -53,20 +61,25 @@ function rowsFor(criterion: string, all: ListenedFile[]): Record<string, unknown
         .map((file) => {
           if (!examined(file)) return base(file);
           const signalsNl = soundOnly(file)
-            ? speaks(file) && (file.pageText?.coverage ?? 0) < SPEECH_MARGIN && !file.linksNearby
+            ? speaks(file) && !file.languageDiffers && (file.pageText?.coverage ?? 0) < SPEECH_MARGIN && !file.linksNearby
               ? [`spraak (${file.speech!.words} woorden) waarvan ${percent(file.pageText?.coverage)} in de tekst rond het element staat, en geen link naar een tekstversie ernaast`]
               : []
             : shownSignals(file, "alsoNotInPageText", "niet in de tekst rond het element staat");
-          return { ...base(file), kind: soundOnly(file) ? "alleen geluid" : "alleen beeld", speech: file.speech ?? null, sound: file.sound ?? null, pageText: file.pageText ?? null, linksNearby: file.linksNearby ?? [], ...(soundOnly(file) ? {} : { shownNotSpoken: file.shownNotSpoken ?? [] }), signalsNl, ...files(file) };
+          return { ...base(file), ...languageNote(file), kind: soundOnly(file) ? "alleen geluid" : "alleen beeld", speech: file.speech ?? null, sound: file.sound ?? null, pageText: file.pageText ?? null, linksNearby: file.linksNearby ?? [], ...(soundOnly(file) ? {} : { shownNotSpoken: file.shownNotSpoken ?? [] }), signalsNl, ...files(file) };
         });
     case "1.2.2":
       return all
         .filter((file) => (!examined(file) ? file.tag === "video" : pictureWithSound(file)))
         .map((file) => {
           if (!examined(file)) return base(file);
-          // The differences of speech and subtitles that a listening names, for a picture with sound.
-          const signalsNl = speaks(file) ? (file.disagree ?? []) : [];
-          return { ...base(file), speech: file.speech ?? null, tracks: file.tracks ?? [], captionTracks: file.captionTracks ?? 0, subtitlesInFile: file.subtitlesInFile ?? 0, captions: file.captions ?? null, signalsNl, ...files(file) };
+          // The differences of speech and subtitles that a listening names, for a picture with sound. A track that
+          // could not be read is no signal; pictures that follow the speech may be subtitles burned into them.
+          const disagree = speaks(file) ? (file.disagree ?? []) : [];
+          const signalsNl = disagree
+            .filter((line) => !UNREAD_TRACK.test(line) && !(file.languageDiffers && COVERAGE.test(line)))
+            .map((line) => (NO_CAPTIONS.test(line) && file.burnedInLikely ? "mogelijk ingebrande ondertitels: de tekst in de meeste stilstaande beelden volgt de spraak, en er is geen ondertitelspoor. Open de beelden uit result (stills) en kijk of het ondertitels zijn" : line));
+          const unread = disagree.filter((line) => UNREAD_TRACK.test(line));
+          return { ...base(file), ...languageNote(file), ...(unread.length > 0 ? { tracksNotReadNl: unread } : {}), burnedInLikely: file.burnedInLikely ?? false, speech: file.speech ?? null, tracks: file.tracks ?? [], captionTracks: file.captionTracks ?? 0, subtitlesInFile: file.subtitlesInFile ?? 0, captions: file.captions ?? null, signalsNl, ...files(file) };
         });
     case "1.2.3":
     case "1.2.5":
@@ -75,7 +88,7 @@ function rowsFor(criterion: string, all: ListenedFile[]): Record<string, unknown
         .map((file) => {
           if (!examined(file)) return base(file);
           const signalsNl = criterion === "1.2.3" ? shownSignals(file, "alsoNotInPageText", "niet wordt uitgesproken en niet in de tekst rond het element staat") : shownSignals(file, "words", "niet wordt uitgesproken");
-          return { ...base(file), speech: file.speech ?? null, descriptionTracks: file.descriptionTracks ?? 0, tracks: file.tracks ?? [], ...(criterion === "1.2.3" ? { pageText: file.pageText ?? null, linksNearby: file.linksNearby ?? [] } : {}), shownNotSpoken: file.shownNotSpoken ?? [], signalsNl, ...files(file) };
+          return { ...base(file), ...languageNote(file), speech: file.speech ?? null, descriptionTracks: file.descriptionTracks ?? 0, tracks: file.tracks ?? [], ...(criterion === "1.2.3" ? { pageText: file.pageText ?? null, linksNearby: file.linksNearby ?? [] } : {}), shownNotSpoken: file.shownNotSpoken ?? [], ...(file.overlayWords ? { overlayWords: file.overlayWords } : {}), signalsNl, ...files(file) };
         });
     case "1.4.2":
       return all
@@ -106,7 +119,7 @@ export function listening(run: RunData, criterion: string): Record<string, unkno
   const rows = rowsFor(criterion, run.listened.files);
   return {
     examined: true,
-    method: `${run.listened.method} signalsNl noemt wat de code als mogelijk gebrek ziet (bij stilstaande beelden vanaf ${SHOWN_WORDS_MARGIN} woorden); het oordeel blijft bij de beoordelaar.`,
+    method: `${run.listened.method} signalsNl noemt wat de code als mogelijk gebrek ziet (bij stilstaande beelden vanaf ${SHOWN_WORDS_MARGIN} woorden, zonder woorden die in de meeste beelden blijven staan zoals een logo: overlayWords); het oordeel blijft bij de beoordelaar. Whisper kiest de taal zelf; hoort het een andere taal dan de pagina opgeeft, dan staat er languageNoteNl en geen signaal dat op woorden rust. Op muziek zonder zang kan whisper woorden verzinnen: lees transcript na bij weinig woorden.`,
     noteNl: NOTE_NL[criterion] ?? "",
     filesInRun: run.listened.files.length,
     files: rows,
