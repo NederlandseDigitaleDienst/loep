@@ -1,4 +1,4 @@
-import { COUNT_UNIT_NL, EXTRACTORS, readsAnyStateSection, STATES_COMPARED_NL } from "./extractors.ts";
+import { COUNT_UNIT_NL, EXTRACTORS, readsAnyStateSection, siteStatesOf, STATES_COMPARED_NL } from "./extractors.ts";
 import type { Procedure } from "./procedures.ts";
 import type { RunData } from "./rundata.ts";
 import { criterionById } from "./wcag.ts";
@@ -58,8 +58,8 @@ export function buildDossier(run: RunData, procedure: Procedure): Record<string,
     // Only in a run with a login: the role of the test account, never who it is or how it got in.
     ...(run.login ? { login: { role: run.login.role, noteNl: `${loginNl(run.login)}.` } } : {}),
     legend: EXTRACTORS.legend!(run, procedure.id),
-    // Only when the states of the site model were measured.
-    ...(run.siteModel && run.siteStates ? { siteStates: EXTRACTORS.siteStates!(run, procedure.id) } : {}),
+    // Only when the states of the site model were measured. What the engines found in a state and also on its page stands once only when the dossier has the engines of the pages.
+    ...(run.siteModel && run.siteStates ? { siteStates: siteStatesOf(run, procedure.id, { pageEnginesInDossier: procedure.evidence.includes("engine") }) } : {}),
     // Once for every state section in the evidence: how a state is compared with its page.
     ...(run.siteModel && run.siteStates && readsAnyStateSection(procedure.id, procedure.evidence) ? { inStatesMethod: STATES_COMPARED_NL } : {}),
     ...(zero.length > 0
