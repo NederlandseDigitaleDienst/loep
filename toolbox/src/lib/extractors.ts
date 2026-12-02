@@ -10,7 +10,7 @@ import { documents } from "./document-evidence.ts";
 import { judgeTimer, TIMER_RULE_NL, timerNl, watchNl, type TimeLimitProbe } from "./timelimits.ts";
 import { canonicalJson } from "./canonical.ts";
 import { whyCandidateNl } from "./statusmessages.ts";
-import { atNewPlace, contentKey, domName, elementPath, indexOnLoad, mergeOnLoad, newInState, stateWalkValidity, type OnLoadIndex } from "./element-identity.ts";
+import { atNewPlace, contentKey, contentKeyAt, domName, elementPath, indexOnLoad, mergeOnLoad, newInState, stateWalkValidity, withoutPageStops, type IdentifiableElement, type OnLoadIndex } from "./element-identity.ts";
 
 /**
  * Extractors turn the raw evidence of a run into compact, deduplicated tables for
@@ -661,9 +661,10 @@ export function ariaLabelReplacesText(name: string, ariaLabel: string | null, vi
 /**
  * The links or controls of a page with, after them, those that were on screen only in the narrow window
  * or at 320 wide: a menu button, or the links of a mobile menu. Those carry `seenAt`. Each window is a load
- * of its own, where a banner or a generated id can shift paths, so an element counts as the same by `content`.
+ * of its own, where a banner or a generated id can shift paths, so an element counts as the same by its content key.
  */
-function withNarrowOnly<T extends { path: string[] }>(standard: T[], narrower: [string, T[] | undefined][], content: (item: T) => string): (T & { seenAt?: string[] })[] {
+function withNarrowOnly<T extends IdentifiableElement>(standard: T[], narrower: [string, T[] | undefined][]): (T & { seenAt?: string[] })[] {
+  const content = contentKey;
   const wide = new Set(standard.map(content));
   const only = new Map<string, T & { seenAt: string[] }>();
   for (const [seenAt, items] of narrower) {
@@ -680,9 +681,8 @@ function withNarrowOnly<T extends { path: string[] }>(standard: T[], narrower: [
 
 export const links: Extractor = (run) => {
   const shown = (link: PageData["facts"]["links"][number]): boolean => link.visible && !link.ax?.ignored;
-  const content = (link: PageData["facts"]["links"][number]): string => `${norm(axName(link))}|${link.href}`;
-  const visible = (page: PageData) => withNarrowOnly(page.facts.links.filter(shown), [[NARROW_SEEN, page.narrow?.links.filter(shown)], [`${SMALLEST_WIDTH} breed`, page.smallest?.links.filter(shown)]], content);
-  const grouped = group(run, visible, (link) => `${content(link)}|${link.seenAt?.join(",") ?? ""}`);
+  const visible = (page: PageData) => withNarrowOnly(page.facts.links.filter(shown), [[NARROW_SEEN, page.narrow?.links.filter(shown)], [`${SMALLEST_WIDTH} breed`, page.smallest?.links.filter(shown)]]);
+  const grouped = group(run, visible, (link) => `${norm(axName(link))}|${link.href}|${link.seenAt?.join(",") ?? ""}`);
   const byName = new Map<string, Set<string>>();
   for (const entry of grouped) byName.set(norm(axName(entry.example)), new Set([...(byName.get(norm(axName(entry.example))) ?? []), entry.example.href ?? ""]));
   // Older runs recorded the text of the parent element as `sentence`, whatever that parent was.
@@ -924,7 +924,7 @@ export const controls: Extractor = (run) => {
   const rebuilt = (control: PageData["facts"]["controls"][number]): boolean => Boolean(control.hiddenBy) && control.labelVisible === true;
   const shown = (control: PageData["facts"]["controls"][number]): boolean => control.visible || rebuilt(control);
   const content = (control: PageData["facts"]["controls"][number]): string => [control.tag, control.type, control.ax?.role, axName(control), control.text.slice(0, 60), control.region, control.autocomplete, rebuilt(control) ? control.labelText : ""].join("|");
-  const visible = (page: PageData) => withNarrowOnly(page.facts.controls.filter(shown), [[NARROW_SEEN, page.narrow?.controls.filter(shown)], [`${SMALLEST_WIDTH} breed`, page.smallest?.controls.filter(shown)]], content);
+  const visible = (page: PageData) => withNarrowOnly(page.facts.controls.filter(shown), [[NARROW_SEEN, page.narrow?.controls.filter(shown)], [`${SMALLEST_WIDTH} breed`, page.smallest?.controls.filter(shown)]]);
   const rows = group(run, visible, (control) => `${content(control)}|${control.seenAt?.join(",") ?? ""}`).map((entry) => {
     const control = entry.example;
     const name = axName(control);
@@ -996,28 +996,28 @@ interface PlacedStop {
 }
 
 /**
- * What a Tab stop is, apart from where it stands: a path counts siblings, so a banner added to the page shifts it.
- * Two buttons with only an icon have no text: their name tells them apart, and without a name their place does.
+ * What a Tab stop is across loads and windows: the shared content key, which holds its region. Two buttons with
+ * only an icon and no name share their parent, so for an element without name or text the path tells them apart.
  */
-export const stopKey = (stop: Stop): string => {
-  const name = norm(axName(stop));
-  const text = norm(stop.text).slice(0, 40);
-  return [stop.tag, text, stop.region, name, !name && !text ? where(stop) : ""].join("|");
-};
+export const stopKey = (stop: Stop): string => (domName(stop) ? contentKey(stop) : contentKeyAt(stop));
 
 /** The page a state was opened on, when it is in the sample. */
 const pageOfState = (run: RunData, state: Captured): PageData | undefined => run.pages.find((page) => page.item.url === state.url);
 
 /**
- * Whether the forward walk of a state can stand for that state: the state was still open after it.
- * An older run did not record that; its walk is left out, with the reason.
+ * Why the forward walk of a state does not stand for that state, or null when it does: the state held before
+ * and after the walk (the shared rule of `stateWalkValidity`).
  */
 export function stateWalkLeftOut(run: RunData, state: Captured): string | null {
-  const walk = run.stateEvidence?.[state.id]?.tabwalk;
-  if (!walk) return "in deze toestand is niet met Tab gelopen";
-  if (walk.stateStillReachedAfterwards === true) return null;
-  if (walk.stateStillReachedAfterwards === false) return "de toestand was na de Tab-loop niet meer open: de loop kan buiten de toestand zijn beland";
-  return "deze run legde niet vast of de toestand na de Tab-loop nog open was";
+  const evidence = run.stateEvidence?.[state.id];
+  const validity = stateWalkValidity(evidence?.tabwalk, evidence?.focusCovered, evidence?.heldAfterZoom200);
+  return validity.forwardValid ? null : (validity.reasonNl ?? "de Tab-loop telt niet voor deze toestand");
+}
+
+/** The stops of the forward walk of a state that the default walk of its page did not have; every page when it is outside the sample. */
+function stateOwnStops(run: RunData, state: Captured): Stop[] {
+  const own = pageOfState(run, state);
+  return withoutPageStops(run.stateEvidence?.[state.id]?.tabwalk?.stops ?? [], own ? own.tabwalk.stops : run.pages.flatMap((page) => page.tabwalk.stops));
 }
 
 /**
@@ -1036,14 +1036,7 @@ function placedStops(run: RunData): PlacedStop[] {
     add(page.tabwalkDark?.stops, "dark", STANDARD_SEEN, page.label, page.dir);
     add(page.tabwalkNarrow?.stops, "light", NARROW_SEEN, page.label, page.dir);
   }
-  const onAnyPage = new Set(run.pages.flatMap((page) => page.tabwalk.stops.map(stopKey)));
-  for (const state of reachedStates(run)) {
-    if (stateWalkLeftOut(run, state)) continue;
-    const own = pageOfState(run, state);
-    // A state opened on a page outside the sample is compared with the walks of every page.
-    const onPage = own ? new Set(own.tabwalk.stops.map(stopKey)) : onAnyPage;
-    add(run.stateEvidence![state.id]!.tabwalk!.stops.filter((stop) => !onPage.has(stopKey(stop))), "light", state.id, null, null);
-  }
+  for (const state of reachedStates(run)) if (!stateWalkLeftOut(run, state)) add(stateOwnStops(run, state), "light", state.id, null, null);
   return placed;
 }
 
@@ -2368,7 +2361,7 @@ export const focusChanges: Extractor = (run) => ({
         if (walk?.outcome !== "navigated-on-focus" || walk.stops.length === 0) return [];
         const page = pageOfState(run, state);
         const last = walk.stops.at(-1)!;
-        if (page?.tabwalk.stops.some((stop) => stopKey(stop) === stopKey(last))) return [];
+        if (page && withoutPageStops([last], page.tabwalk.stops).length === 0) return [];
         return [{ page: page?.label ?? state.url, seenAt: state.id, at: where(last) }];
       }),
     ],
