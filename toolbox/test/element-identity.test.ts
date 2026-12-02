@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { atNewPlace, contentKey, contentKeyAt, domName, indexOnLoad, isNewInState, mergeOnLoad, newInState, openingTagShape, parentShape, stateWalkValidity, withoutPageStops, type IdentifiableElement } from "../src/lib/element-identity.ts";
+import { atNewPlace, contentKey, contentKeyAt, domName, hrefShape, indexOnLoad, nameOrText, isNewInState, mergeOnLoad, newInState, openingTagShape, parentShape, stateWalkValidity, withoutPageStops, type IdentifiableElement } from "../src/lib/element-identity.ts";
 
 const el = (tag: string, path: string, extra: Partial<IdentifiableElement> & Record<string, unknown> = {}): IdentifiableElement => ({ tag, path: [path], text: "", ...extra });
 
@@ -57,11 +57,34 @@ test("an element of a state is new only when its own page did not have it on loa
   assert.equal(isNewInState(el("div", "#kaart", { html: '<div class="kaart">', text: "Kaart" }), both), false);
 });
 
+test("more attributes and classes that say how an element is now drop out of the opening tag", () => {
+  assert.equal(openingTagShape('<div class="panel collapsed closed in ng-touched ng-dirty ng-invalid menu--open-left card--active" data-state="open" data-headlessui-state="open" aria-checked="true" inert aria-busy="false" data-focus-visible-added>'), '<div class="panel">');
+  assert.equal(openingTagShape('<div class="fade-in login">'), '<div class="fade-in login">', "a class that only ends in -in is a name");
+});
+
+test("a link target keeps the digits of its path and loses what changes between loads", () => {
+  assert.equal(hrefShape("/nieuws/12"), "/nieuws/12");
+  assert.notEqual(contentKey(el("a", "#a", { text: "Lees meer", href: "/nieuws/12" })), contentKey(el("a", "#a", { text: "Lees meer", href: "/nieuws/13" })));
+  assert.equal(hrefShape("/zoek?q=afval&_=1733131234567"), "/zoek?q=afval&_=0");
+  assert.equal(hrefShape("/a;jsessionid=AB12CD?x=1"), "/a;jsessionid=0?x=1");
+  assert.equal(hrefShape("/agenda?van=20261202"), "/agenda?van=0", "a run of eight digits is a date or a timestamp");
+  assert.equal(nameOrText, domName, "the old name stays as an alias");
+});
+
+test("a field name with digits a person wrote stays, one a framework made is blanked", () => {
+  const key = (name: string) => contentKey(el("input", "#f > input", { labelText: "Adres", name }));
+  assert.notEqual(key("adres[0][straat]"), key("adres[1][straat]"));
+  assert.notEqual(key("huisnummer2"), key("huisnummer"));
+  assert.equal(key("ember-412"), key("ember-977"));
+  assert.equal(key("mat-input-3"), key(""));
+  assert.equal(key("ui-id-5"), key(""));
+});
+
 test("a form field is also its name and autocomplete, and a generated name does not count", () => {
   const field = (name: string, autocomplete: string | null = null) => el("input", "#stap > input", { type: "text", labelText: "Straat", name, autocomplete });
   assert.notEqual(contentKey(field("straat")), contentKey(field("factuurstraat")));
   assert.notEqual(contentKey(field("straat", "address-line1")), contentKey(field("straat", "billing address-line1")));
-  assert.equal(contentKey(field("field_8f3a2c1d9e")), contentKey(field("field_77aa01bc33")), "a generated name is blanked as an id is");
+  assert.equal(contentKey(field("field_8f3a2c1d9e")), contentKey(field("field_77aa01bc33")), "a name with a long hexadecimal run is generated");
   assert.equal(contentKey(field(":r4:")), contentKey(field("")));
 });
 
@@ -92,6 +115,16 @@ test("identical elements are counted: only what the state has more of than the p
   assert.equal(newInState([close("#cookies > button"), close("#chat > button")], twoDialogs).length, 1, "a second Sluiten is new");
 });
 
+test("a surplus of something the page had is new, also at a place the page had", () => {
+  // Five posts with a Lees meer each; the ids number the posts, so every place normalises to #post-0 > a.
+  const more = (post: number) => el("a", `#post-${post} > a`, { text: "Lees meer", href: "/nieuws", html: '<a class="meer">' });
+  const page = indexOnLoad([12, 13, 14, 15, 16].map(more));
+  assert.deepEqual(newInState([12, 13, 14, 15, 16, 17].map(more), page).map((element) => element.path[0]), ["#post-17 > a"], "the sixth is new, not swallowed by a place match");
+  // An element the page did not have by content still matches its place, but a place used by a content match is gone.
+  const menuPage = indexOnLoad([el("div", "#menu", { html: '<div class="menu">', text: "Menu" })]);
+  assert.deepEqual(newInState([el("div", "#menu", { html: '<div class="menu">', text: "Menu" }), el("div", "#menu", { html: '<div class="menu extra">', text: "Menu" })], menuPage).length, 1);
+});
+
 test("a Tab walk in a state saw all of it only when it came round, and counts only when the state held around it", () => {
   const forward = (extra: Record<string, unknown> = {}) => ({ outcome: "completed", completedBy: "back-at-first-stop" as const, stateStillReachedBefore: true, stateStillReachedAfterwards: true, ...extra });
   const back = (outcome: string, held: boolean | null = true, completedBy = "left-document", from: string | null = "#chat > input") => ({ walks: [{ key: "Shift+Tab", from, outcome, completedBy }], stateStillReachedAfterwards: held });
@@ -104,6 +137,7 @@ test("a Tab walk in a state saw all of it only when it came round, and counts on
   assert.equal(stateWalkValidity(left, back("completed", true, "revisited")).sawAll, false, "nor one that came to a stop it had seen");
   assert.equal(stateWalkValidity(left, back("completed", true, "left-document", "#elders")).sawAll, false, "a walk back from another place does not join the walk forward");
   assert.equal(stateWalkValidity(forward({ completedBy: "left-document", initialFocus: null }), back("completed", true, "left-document", null)).sawAll, true, "both from the document itself");
+  assert.equal(stateWalkValidity(forward({ completedBy: "left-document", initialFocus: { path: ["#ember412 > input"] } }), back("completed", true, "left-document", "#ember977 > input")).sawAll, true, "a generated id differs between the two openings");
   assert.deepEqual(stateWalkValidity(left, back("completed", false)), { forwardValid: true, backValid: false, sawAll: false, reasonNl: "de Tab-loop verliet het document vanaf het midden en de loop terug met Shift+Tab verliet het document niet vanaf dezelfde plek" });
   const closedAfter = stateWalkValidity(forward({ stateStillReachedAfterwards: false }), back("completed"));
   assert.deepEqual([closedAfter.forwardValid, closedAfter.sawAll], [false, false], "a walk after which the state was gone walked the page");

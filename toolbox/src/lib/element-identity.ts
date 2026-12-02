@@ -44,15 +44,33 @@ export function elementPath(element: { path: string[] }): string {
 const normalised = (text: string | null | undefined): string => digitsAsZero((text ?? "").replace(/\s+/g, " ").trim().toLowerCase()).slice(0, TEXT_LENGTH);
 
 /** Attributes that say how an element is now, not what it is, and the ones a framework numbers itself. */
-const STATE_ATTRIBUTES = /\s(style|aria-expanded|aria-pressed|aria-selected|aria-hidden|aria-current|open|hidden|data-reactid|tabindex)(="[^"]*")?(?=[\s>/])/g;
-/** Class names that say how an element is now: `is-open`, `has-focus`, `menu-active`, `show`. */
-const STATE_CLASS = /^(is-|has-)|(^|-)(open|opened|active|expanded|show|shown|visible|selected|current|focus|focused)$/;
+const STATE_ATTRIBUTES = /\s(style|aria-expanded|aria-pressed|aria-selected|aria-checked|aria-hidden|aria-current|aria-busy|open|hidden|inert|data-reactid|data-state|data-headlessui-state|data-focus-visible-added|tabindex)(="[^"]*")?(?=[\s>/])/g;
+/** Class names that say how an element is now: `is-open`, `has-focus`, `menu-active`, `show`, `in`, `menu--open-left`, `ng-touched`. */
+const STATE_WORDS = "open|opened|closed|active|expanded|collapsed|show|shown|visible|selected|current|focus|focused";
+const STATE_CLASS = new RegExp(`^(is-|has-)|(^|-)(${STATE_WORDS})$|^in$|^[a-z0-9-]+--(${STATE_WORDS})(-\\w+)?$|^ng-(touched|untouched|dirty|pristine|valid|invalid)$`);
 const ID_ATTRIBUTES = /\b(id|for|aria-controls|aria-labelledby|aria-describedby|aria-owns|aria-activedescendant)="([^"]*)"/g;
 
-/** Whether an id or a field name looks made by a framework (`:r3:`, `ember412`, `field_a1b2c3d4`): such a value is blanked. */
+/** Whether an id looks made by a framework (`:r3:`, `ember412`, `a1b2c3d4e5`): such a value is blanked. Any digit counts. */
 const generated = (value: string): boolean => /:|\d|[0-9a-f]{8,}/i.test(value);
+/**
+ * Whether a field name looks made by a framework. Stricter than for an id: a person writes digits
+ * in a name too (`adres[0][straat]`, `huisnummer2`), so only the patterns of a framework count.
+ */
+const generatedName = (value: string): boolean => /:|[0-9a-f]{8,}|^(ember|ui-id|mat-input)-?\d+$/i.test(value);
 /** A field name as what it says, or empty when it was generated. */
-const fieldName = (element: IdentifiableElement): string => (element.name && !generated(element.name) ? element.name.toLowerCase() : "");
+const fieldName = (element: IdentifiableElement): string => (element.name && !generatedName(element.name) ? element.name.toLowerCase() : "");
+
+/**
+ * A link target with what changes between loads set to 0: the value of a cache buster or session in
+ * the query (`?_=`, `jsessionid`) and runs of 8 digits or more (a timestamp). The digits of the
+ * path stay: `/nieuws/12` is another page than `/nieuws/13`.
+ */
+export function hrefShape(href: string): string {
+  return href
+    .replace(/;jsessionid=[^?#]*/gi, ";jsessionid=0")
+    .replace(/([?&](?:_|jsessionid|sid|phpsessid|cb|ts|timestamp)=)[^&#]*/gi, "$10")
+    .replace(/\d{8,}/g, "0");
+}
 
 /**
  * The opening tag as what the element is: without the attributes that say how it is now (`style`,
@@ -75,6 +93,9 @@ export function domName(element: IdentifiableElement): string {
   return normalised(element.text) || normalised(element.labelText) || normalised(element.ariaLabel);
 }
 
+/** @deprecated The accessibility tree no longer counts: use `domName`. */
+export const nameOrText = domName;
+
 /** The path of the parent without the sibling counts: what stays the same when an element is added beside it. */
 export function parentShape(element: { path: string[] }): string {
   const full = elementPath(element);
@@ -89,7 +110,7 @@ export function parentShape(element: { path: string[] }): string {
  * counted, not merged (`newInState`, `withoutPageStops`).
  */
 export function contentKey(element: IdentifiableElement): string {
-  const parts = [element.tag, element.type ?? "", fieldName(element), (element.autocomplete ?? "").toLowerCase(), normalised(element.text), normalised(element.labelText), normalised(element.ariaLabel), element.href ? digitsAsZero(element.href) : "", element.region ?? "", openingTagShape(element.html)];
+  const parts = [element.tag, element.type ?? "", fieldName(element), (element.autocomplete ?? "").toLowerCase(), normalised(element.text), normalised(element.labelText), normalised(element.ariaLabel), element.href ? hrefShape(element.href) : "", element.region ?? "", openingTagShape(element.html)];
   return (domName(element) ? parts : [...parts, parentShape(element)]).join("|");
 }
 
@@ -147,8 +168,10 @@ export const atNewPlace = (element: { path: string[] }, page: OnLoadIndex): bool
  * The elements of a state that its own page did not have when it loaded. Identical elements are
  * counted: of five "Lees meer" links in a state where the page had four, one is new, and which one
  * does not depend on paths that shifted. Among identical ones, those at a place the page did not
- * have count as the new ones first. What is left is matched by place and text, for an element whose
- * class changed as the state opened. The order of the state is kept.
+ * have count as the new ones first. An element whose content the page did not have at all is
+ * then matched by place and text, for an element whose class changed as the state opened; a
+ * surplus of content the page had is new by definition, also at a place the page had (five
+ * "Lees meer" in `#post-12` on the page, a sixth in the state). The order of the state is kept.
  */
 export function newInState<T extends IdentifiableElement>(elements: T[], page: OnLoadIndex): T[] {
   const content = new Map(page.content);
@@ -170,12 +193,22 @@ export function newInState<T extends IdentifiableElement>(elements: T[], page: O
   // Elements at a known place claim the page's copies first, so the surplus falls on the new places.
   const order = [...elements.keys()].sort((a, b) => Number(atNewPlace(elements[a]!, page)) - Number(atNewPlace(elements[b]!, page)) || a - b);
   const known = new Set<number>();
-  for (const i of order) if (take(content, contentKey(elements[i]!))) known.add(i);
-  for (const i of order) if (!known.has(i) && takePlace(elements[i]!)) known.add(i);
+  for (const i of order) {
+    // A content match also uses up the page's element at that place, so that no other element claims it by place.
+    if (take(content, contentKey(elements[i]!))) {
+      known.add(i);
+      takePlace(elements[i]!);
+    }
+  }
+  for (const i of order) if (!known.has(i) && !page.content.has(contentKey(elements[i]!)) && takePlace(elements[i]!)) known.add(i);
   return elements.filter((_, i) => !known.has(i));
 }
 
-/** Whether one element of a state was not on its own page when that page loaded. */
+/**
+ * Whether one element of a state was not on its own page when that page loaded, looked at alone:
+ * it does not count, so of identical elements it says "not new" for each. For the elements of a
+ * state together, use `newInState`.
+ */
 export const isNewInState = (element: IdentifiableElement, page: OnLoadIndex): boolean => newInState([element], page).length === 1;
 
 /** The Tab walk forward in a state, as `tabwalk.json` of the state records it. */
@@ -229,8 +262,10 @@ export function stateWalkValidity(forward: StateTabWalk | undefined, back: State
   if (forward.completedBy === "back-at-first-stop") return result(true, null);
   if (forward.completedBy === undefined) return result(false, "de Tab-loop zegt niet hoe hij rond ging (oudere run)");
   const shiftTab = back?.walks.find((walk) => walk.key === "Shift+Tab");
-  const start = forward.initialFocus ? forward.initialFocus.path.join(" >>> ") : null;
-  if (backValid && shiftTab?.completedBy === "left-document" && (shiftTab.from ?? null) === start) return result(true, null);
+  // Both sides as `elementPath`, so a generated id in the second opening does not make them differ.
+  const start = forward.initialFocus ? elementPath(forward.initialFocus) : null;
+  const from = shiftTab?.from ? elementPath({ path: shiftTab.from.split(" >>> ") }) : null;
+  if (backValid && shiftTab?.completedBy === "left-document" && from === start) return result(true, null);
   return result(false, "de Tab-loop verliet het document vanaf het midden en de loop terug met Shift+Tab verliet het document niet vanaf dezelfde plek");
 }
 
