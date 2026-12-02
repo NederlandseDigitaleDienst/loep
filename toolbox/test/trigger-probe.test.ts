@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import type { Browser, Page } from "playwright";
+import type { Browser, BrowserContext, Page } from "playwright";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { startServer, type FixtureServer as SessionSite } from "./fixtures/session-site/server.ts";
 import { call } from "../src/browser/call.ts";
@@ -11,6 +11,7 @@ import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser
 import type { Described } from "../src/instruments/activate.ts";
 import { closeControlOf, probeTrigger, type ModelPart } from "../src/instruments/dialog.ts";
 import { dialogs, revealedContent } from "../src/lib/extractors.ts";
+import { decideWrites, writeAccess, type WritePermission } from "../src/lib/writes.ts";
 import type { DialogState, RunData } from "../src/lib/rundata.ts";
 
 // The cases of the Lindewaard key (fixtures/reference-lindewaard.json) that live in what a button opens:
@@ -155,8 +156,8 @@ test("a dialog that Escape leaves open closes with its own button, and one no st
 });
 
 /** Probe one trigger on a page of the session test site; `sent` is what the page marked as sent, and what reached the server. */
-async function onSessionSite(path: string, triggerText: string, parts: ModelPart[] = []): Promise<{ dialog: DialogState; sent: string | null; posted: string[] }> {
-  const context = await newContext(browser);
+async function onSessionSite(path: string, triggerText: string, parts: ModelPart[] = [], mayWrite = false): Promise<{ dialog: DialogState; sent: string | null; posted: string[] }> {
+  const context = mayWrite ? await writingContext() : await newContext(browser);
   await context.addInitScript({ path: INPAGE_PATH });
   const page = await context.newPage();
   const before = session.requests.length;
@@ -240,9 +241,34 @@ test("a bare Annuleren in \"Wilt u uw afspraak annuleren?\" is never pressed (#8
 test("a close button whose Enter sends a request is not pressed again with Space (#831)", async () => {
   const { dialog, posted } = await onSessionSite("/closing-sends.html", "Toon melding");
   assert.equal(dialog.closeControl?.closes, null);
-  assert.match(dialog.closeControl!.reasonNl!, /verzoek naar de site/);
+  assert.match(dialog.closeControl!.reasonNl!, /naar de site sturen/);
   // At most the one request of Enter (the test browser may hold it back); Space did not add a second.
   assert.ok(posted.length <= 1, JSON.stringify(posted));
+});
+
+/** A context of a run that may send to the session test site, with the guard a probe of the sweep has. */
+async function writingContext(): Promise<BrowserContext> {
+  const permission: WritePermission = { ...decideWrites(`${session.origin}/`, { allowWrites: true })!, maxWrites: 100, spacingSeconds: 0 };
+  return newContext(browser, { writes: writeAccess(scratch, permission, "test") }, { active: true, blocked: 0 });
+}
+
+test("on a run that may send, a request of a close button never reaches the site: closing holds every write back (#831)", async () => {
+  // The permission is real: outside the close step the same request does reach the site.
+  const context = await writingContext();
+  try {
+    const page = await context.newPage();
+    await loadPage(page, `${session.origin}/closing-sends.html`);
+    const before = session.requests.length;
+    await page.evaluate(() => fetch("/melding-gelezen", { method: "POST", body: "ja" }).catch(() => undefined));
+    await page.waitForTimeout(300);
+    assert.deepEqual(session.requests.slice(before).filter((request) => request.method === "POST").map((request) => request.path), ["/melding-gelezen"]);
+  } finally {
+    await context.close();
+  }
+  const { dialog, posted } = await onSessionSite("/closing-sends.html", "Toon melding", [], true);
+  assert.equal(dialog.closeControl?.closes, null);
+  assert.match(dialog.closeControl!.reasonNl!, /tegengehouden/);
+  assert.deepEqual(posted, []);
 });
 
 test("a close button that asks for confirmation is pressed with Enter only: Space would confirm, so the probe stops (#831)", async () => {
@@ -264,7 +290,7 @@ test("the dossier gives each criterion its part of what the triggers opened, and
   assert.equal(structure.inModel, 3);
   assert.deepEqual(structure.rows.map((row) => [row.trigger, row.boldOnly]), [["Wanneer wordt mijn afval opgehaald?", ["Restafval en papier", "Grofvuil"]]]);
   const contrast = revealedContent(run, "1.4.3") as { dialogsOutsideModel: number; rows: { trigger: string; rows: { text: string }[] }[] };
-  assert.equal(contrast.dialogsOutsideModel, 5);
+  assert.equal(contrast.dialogsOutsideModel, 6);
   const sticky = contrast.rows.find((row) => row.trigger === "Meer uitleg")!;
   assert.ok(sticky.rows.some((row) => row.text.includes("lastig te lezen")));
   const targets = revealedContent(run, "2.5.8") as { rows: { trigger: string; small: unknown[] }[] };

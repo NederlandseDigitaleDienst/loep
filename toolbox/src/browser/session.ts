@@ -449,6 +449,35 @@ const cloudflareHosts = new WeakMap<BrowserContext, Set<string>>();
 /** Whether a host answered through Cloudflare in this context. */
 export const answeredByCloudflare = (context: BrowserContext, host: string): boolean => cloudflareHosts.get(context)?.has(host) ?? false;
 
+/** Per context: how many holds are on (see `withWritesHeld`), and how many requests and socket frames they held back. */
+const heldWrites = new WeakMap<BrowserContext, { holds: number; held: number }>();
+
+/**
+ * Hold back every request that is no GET or HEAD, and every socket frame the page sends, in a whole context while
+ * `work` runs, whatever the run may send: for a step that never needs to write, such as closing a dialog. A held
+ * navigation is answered with "no content", so the page stays; any other request is aborted. `held` counts what was
+ * held back since the hold began. The route is registered last, so it goes before every other route of the context.
+ */
+export async function withWritesHeld<T>(context: BrowserContext, work: (held: () => number) => Promise<T>): Promise<T> {
+  const state = heldWrites.get(context) ?? { holds: 0, held: 0 };
+  heldWrites.set(context, state);
+  const start = state.held;
+  const hold = (route: Route): Promise<void> => {
+    const request = route.request();
+    if (["GET", "HEAD", "OPTIONS"].includes(request.method())) return route.fallback();
+    state.held++;
+    return request.isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient");
+  };
+  state.holds++;
+  await context.route("**/*", hold);
+  try {
+    return await work(() => state.held - start);
+  } finally {
+    state.holds--;
+    await context.unroute("**/*", hold).catch(() => undefined);
+  }
+}
+
 export async function newContext(browser: Browser, options: ContextOptions = {}, guard?: WriteGuard): Promise<BrowserContext> {
   // A run with a login starts every context with the session a person left behind; any other run starts clean, as it did.
   const login = options.storageState ?? runLoginState();
@@ -583,6 +612,13 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
         });
       }
       socket.onMessage((message) => {
+        // While a hold is on (`withWritesHeld`) no frame leaves, whatever the run may send.
+        const hold = heldWrites.get(context);
+        if (hold && hold.holds > 0) {
+          hold.held++;
+          if (guard) guard.blocked++;
+          return;
+        }
         if (challenge) return void server.send(message);
         if (free) {
           // A frame takes one from the budget of the run, and past it, or too soon, it is held back; only a heartbeat or a message of the protocol is just noted.

@@ -3,6 +3,7 @@ import type { Page, Request } from "playwright";
 import { axInfo, call } from "../browser/call.ts";
 import { clipboardLine, clipboardMark, clipboardSince, COPIES_BY_NAME, NOTHING_WRITTEN_NL, refusedByBrowser } from "../browser/clipboard.ts";
 import { slugForUrl } from "../lib/canonical.ts";
+import { withWritesHeld } from "../browser/session.ts";
 import { runEngines, type EngineRun } from "../lib/engines.ts";
 import type { DialogState, FormErrorState, RevealedRegion, States, TriggerAttributes, UnknownDialogMeasurements } from "../lib/rundata.ts";
 import type { Postcondition } from "../lib/sitemodel.ts";
@@ -216,52 +217,55 @@ async function closeWithOwnControl(page: Page, ref: number, triggerRef: number, 
     if (!["GET", "HEAD", "OPTIONS"].includes(request.method())) sent.push(`${request.method()} ${request.url().split("?")[0]}`);
   };
   page.on("request", onRequest);
-  try {
-    const loaded = await documentOf(page);
-    const address = page.url().split("#")[0];
-    const dialogsBefore = (await call<unknown[]>(page, "visibleDialogs")).length;
-    await call<number>(page, "markShown").catch(() => 0);
-    for (const key of ["Enter", "Space"] as const) {
-      if (!(await call<boolean>(page, "focusIs", candidate.ref).catch(() => false))) {
-        row.reasonNl = `niet vastgesteld: de focus stond niet meer op de sluitknop, en ${key === "Enter" ? "Enter" : "de spatiebalk"} is niet ingedrukt`;
-        return row;
+  // Closing never needs a write: while the keys are pressed, nothing the page sends leaves the browser.
+  return withWritesHeld(page.context(), async (held) => {
+    try {
+      const loaded = await documentOf(page);
+      const address = page.url().split("#")[0];
+      const dialogsBefore = (await call<unknown[]>(page, "visibleDialogs")).length;
+      await call<number>(page, "markShown").catch(() => 0);
+      for (const key of ["Enter", "Space"] as const) {
+        if (!(await call<boolean>(page, "focusIs", candidate.ref).catch(() => false))) {
+          row.reasonNl = `niet vastgesteld: de focus stond niet meer op de sluitknop, en ${key === "Enter" ? "Enter" : "de spatiebalk"} is niet ingedrukt`;
+          return row;
+        }
+        await page.keyboard.press(key);
+        await page.waitForTimeout(SETTLE_MS);
+        if (sent.length > 0 || held() > 0) {
+          row.reasonNl = `niet vastgesteld: na de toets wilde de pagina iets naar de site sturen (${sent[0] ?? "een bericht over een open verbinding"}); dat is tegengehouden, en er is niets meer ingedrukt`;
+          return row;
+        }
+        if ((await documentOf(page)) !== loaded || page.url().split("#")[0] !== address) {
+          row.reasonNl = "niet vastgesteld: de sluitknop ging naar een ander adres";
+          return row;
+        }
+        const open = await isOpen().catch(() => null);
+        if (open === null) {
+          row.reasonNl = "niet vastgesteld: na de toets was niet na te gaan of het nog open was";
+          return row;
+        }
+        if (!open) {
+          row.closes = true;
+          row.focusReturnsToTrigger = await call<boolean>(page, "focusIs", triggerRef).catch(() => false);
+          return row;
+        }
+        if (key === "Space") break;
+        // Enter left it open. Space only when nothing else changed: a confirmation that opened could be confirmed by it.
+        const cdp = await page.context().newCDPSession(page);
+        const nameNow = squashName((await axInfo(cdp, candidate.ref).finally(() => cdp.detach()))?.name);
+        const dialogsNow = (await call<unknown[]>(page, "visibleDialogs").catch(() => [])).length;
+        const shown = await call<number>(page, "shownSince").catch(() => 1);
+        if (dialogsNow !== dialogsBefore || shown > 0 || nameNow !== name || !(await call<boolean>(page, "focusIs", candidate.ref).catch(() => false))) {
+          row.reasonNl = "niet vastgesteld: Enter op de sluitknop opende iets, liet iets verschijnen of zette de focus elders, en de spatiebalk is niet ingedrukt";
+          return row;
+        }
       }
-      await page.keyboard.press(key);
-      await page.waitForTimeout(SETTLE_MS);
-      if (sent.length > 0) {
-        row.reasonNl = `niet vastgesteld: na de toets ging er een verzoek naar de site (${sent[0]}), en er is niets meer ingedrukt`;
-        return row;
-      }
-      if ((await documentOf(page)) !== loaded || page.url().split("#")[0] !== address) {
-        row.reasonNl = "niet vastgesteld: de sluitknop ging naar een ander adres";
-        return row;
-      }
-      const open = await isOpen().catch(() => null);
-      if (open === null) {
-        row.reasonNl = "niet vastgesteld: na de toets was niet na te gaan of het nog open was";
-        return row;
-      }
-      if (!open) {
-        row.closes = true;
-        row.focusReturnsToTrigger = await call<boolean>(page, "focusIs", triggerRef).catch(() => false);
-        return row;
-      }
-      if (key === "Space") break;
-      // Enter left it open. Space only when nothing else changed: a confirmation that opened could be confirmed by it.
-      const cdp = await page.context().newCDPSession(page);
-      const nameNow = squashName((await axInfo(cdp, candidate.ref).finally(() => cdp.detach()))?.name);
-      const dialogsNow = (await call<unknown[]>(page, "visibleDialogs").catch(() => [])).length;
-      const shown = await call<number>(page, "shownSince").catch(() => 1);
-      if (dialogsNow !== dialogsBefore || shown > 0 || nameNow !== name || !(await call<boolean>(page, "focusIs", candidate.ref).catch(() => false))) {
-        row.reasonNl = "niet vastgesteld: Enter op de sluitknop opende iets, liet iets verschijnen of zette de focus elders, en de spatiebalk is niet ingedrukt";
-        return row;
-      }
+    } finally {
+      page.off("request", onRequest);
     }
-  } finally {
-    page.off("request", onRequest);
-  }
-  row.closes = false;
-  return row;
+    row.closes = false;
+    return row;
+  });
 }
 
 /** Contrast, target size and a short Tab walk in a dialog that no state of the site model covers: no other probe looks there. */
@@ -455,8 +459,11 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
 async function closeAndReturn(page: Page, ref: number, triggerRef: number, dialog: DialogState, isOpen: () => Promise<boolean | null>): Promise<void> {
   // Escape goes where a visitor has focus: inside what opened.
   if (!(await call<boolean>(page, "contains", ref).catch(() => false))) await call<boolean>(page, "focusFirstWithin", ref).catch(() => false);
-  await page.keyboard.press("Escape");
-  await page.waitForTimeout(SETTLE_MS);
+  // Escape never needs a write either.
+  await withWritesHeld(page.context(), async () => {
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(SETTLE_MS);
+  });
   const open = await isOpen().catch(() => null);
   // Gone from the document: whether Escape closed it, or the page replaced it, cannot be told.
   if (open === null) return;
