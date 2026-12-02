@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { documents } from "../src/lib/document-evidence.ts";
 import { KIND_NAME_NL } from "../src/lib/documents.ts";
@@ -79,4 +80,12 @@ test("every procedure with documents names the limitation document-limit of the 
   const part = documents({ documents: [tooLarge], sample: {} } as unknown as RunData, "1.1.1") as { notRead: { document: string; reasonNl: string }[] };
   assert.deepEqual(part.notRead.map((entry) => entry.document), ["D02"]);
   assert.match(part.notRead[0]!.reasonNl, /de grens is/);
+});
+
+test("1.4.1 opens each opened component and process on the screenshot of the whole page, which the sweep writes for every state (#815)", () => {
+  const steps = loadProcedure("1.4.1").body.split("## Werkwijze")[1]!.split("\n## ")[0]!;
+  // The screenshot of the window stops at its lower edge: results after typing can stand below it.
+  assert.match(steps, /van elk onderdeel en elk proces in `siteStates` \(`components` en `processes`\) dat is bereikt \(`reached`\) de schermafbeelding van de hele pagina, `files\.screenshotFullPage`/);
+  assert.match(steps, /geen `files\.screenshotFullPage`, open haar dan zelf met wat onder `open` staat/);
+  assert.match(readFileSync(new URL("../src/commands/modelsweep.ts", import.meta.url), "utf8"), /file\("screenshotFullPage", /, "the sweep keeps that screenshot under this name in the files of each state");
 });

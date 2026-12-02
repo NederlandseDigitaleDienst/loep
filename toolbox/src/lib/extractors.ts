@@ -252,8 +252,6 @@ export const siteStates: Extractor = (run, criterion) => {
   };
   const stateRow = (state: (typeof captured.states)[number]): Record<string, unknown> => ({
     state: state.id,
-    // The screenshot of the state as it stands open, at the top of the row: a judge who has to look at it finds it without going through `files`.
-    screenshot: state.files.screenshot ?? null,
     open: openCommand(state, run),
     reached: state.reached,
     ...(state.reached ? {} : { notReachedNl: state.reasonNl }),
