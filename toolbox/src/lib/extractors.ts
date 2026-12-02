@@ -1,5 +1,6 @@
 import type { MediaElement, MediaReport } from "../instruments/media.ts";
 import type { ContentInventory } from "../instruments/overflow.ts";
+import type { ColourOnlyReport } from "../instruments/colouronly.ts";
 import { contrastRatio, floorRatio, type Rgb } from "./contrast.ts";
 import { requestVerdict } from "./sendrefusals.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
@@ -2212,7 +2213,66 @@ export const readingOrder: Extractor = (run) => {
   };
 };
 
+/** Pairs listed in the dossier at most; the rest is counted. */
+const MAX_COLOUR_ONLY_ROWS = 40;
+
+/**
+ * Repeated items and icons that differ only in colour (1.4.1), on every page as it loaded and in every
+ * reached state, one row per pair of colours in a group, with every page and state it was seen in.
+ */
+export const colourOnly: Extractor = (run) => {
+  const places: { where: string; report: ColourOnlyReport }[] = [
+    ...run.pages.filter((page) => page.colourOnly).map((page) => ({ where: page.label, report: page.colourOnly! })),
+    ...reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.colourOnly).map((state) => ({ where: state.id, report: run.stateEvidence![state.id]!.colourOnly! })),
+  ];
+  const pagesMeasured = run.pages.filter((page) => page.colourOnly).length;
+  if (places.length === 0) return { examined: false, note: "In deze run zijn herhaalde onderdelen niet met elkaar vergeleken op kleur: de run is van voor deze meting." };
+  const rows = new Map<string, Record<string, unknown> & { seenIn: string[] }>();
+  for (const { where: place, report } of places) {
+    for (const pair of report.pairs) {
+      const colours = [pair.first.colour, pair.second.colour];
+      const key = canonicalJson([pair.selector, pair.by, [...colours].sort()]);
+      const known = rows.get(key);
+      if (known) {
+        if (!known.seenIn.includes(place)) known.seenIn.push(place);
+        continue;
+      }
+      rows.set(key, {
+        selector: pair.selector,
+        kind: pair.kind === "part" ? "onderdeel in elk item" : "heel item",
+        colours,
+        by: pair.by === "ink" ? "tekst of tekening" : pair.by === "background" ? "achtergrond" : "rand",
+        ratio: pair.ratio,
+        lowest: pair.lowest.vision === "normal" ? null : pair.lowest,
+        texts: [pair.first.text, pair.second.text],
+        where: [pair.first.where, pair.second.where],
+        sameExceptColour: pair.inGroup,
+        coloursInGroup: pair.coloursInGroup,
+        ...(pair.pairsBelowInGroup !== undefined && pair.pairsBelowInGroup > 10 ? { pairsBelowInGroup: pair.pairsBelowInGroup } : {}),
+        seenIn: [place],
+      });
+    }
+  }
+  const all = [...rows.values()].sort((a, b) => (a.ratio as number) - (b.ratio as number));
+  const failed = places.filter((place) => place.report.failedNl).map((place) => ({ where: place.where, reasonNl: place.report.failedNl }));
+  const sum = (pick: (report: ColourOnlyReport) => number): number => places.reduce((total, place) => total + pick(place.report), 0);
+  return {
+    examined: true,
+    method:
+      "Broers met dezelfde tag en dezelfde eerste klasse vormen een groep: de items van een lijst, de rijen van een tabel, de kaarten van een rooster. Twee items, en de pictogrammen op dezelfde plek in twee items, zijn vergeleken op tekst, naam, aria-attributen en rol, de vorm van een afbeelding (de geometrie van een SVG, anders het adres van de afbeelding), een achtergrondafbeelding, een teken uit CSS en de maat. Waar dat allemaal gelijk is en de kleur verschilt, is de contrastverhouding tussen de kleuren uit de pixels gelezen, gewoon en bij nagebootste protanopie, deuteranopie, tritanopie en achromatopsie, zoals `loep distinct` doet. Een paar onder 3:1 in minstens één soort zien is een rij. Weggelaten: items die in tekst of naam verschillen, een pictogram dat de pagina als decoratief markeert (alt=\"\", aria-hidden) naast tekst die per item verschilt, en kleuren die strikt om en om wisselen (zebrastrepen). Gemeten in het lichte kleurenschema op 1280 breed, op elke pagina na het laden en in elke bereikte toestand uit siteStates.",
+    pagesMeasured,
+    statesMeasured: places.length - pagesMeasured,
+    groupsCompared: sum((report) => report.groupsCompared),
+    groupsMeasured: sum((report) => report.groupsMeasured),
+    skipped: { decorative: sum((report) => report.skipped.decorative), alternating: sum((report) => report.skipped.alternating), notInView: sum((report) => report.skipped.notInView), overLimit: sum((report) => report.skipped.overLimit) },
+    ...(failed.length > 0 ? { failed } : {}),
+    pairs: all.slice(0, MAX_COLOUR_ONLY_ROWS),
+    ...(all.length > MAX_COLOUR_ONLY_ROWS ? { morePairs: all.length - MAX_COLOUR_ONLY_ROWS } : {}),
+  };
+};
+
 export const EXTRACTORS: Record<string, Extractor> = {
+  colourOnly,
   readingOrder,
   documents,
   labelInName,

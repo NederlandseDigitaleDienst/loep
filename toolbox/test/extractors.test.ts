@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ariaLabelReplacesText, contrast, controls, frameNotLoaded, headingsAsBypass, HIDDEN_INPUT, keyboard, knownPlayer, labelInName, links, pointer, scrollContainer, singleKeys, textSpacing } from "../src/lib/extractors.ts";
+import { ariaLabelReplacesText, colourOnly, contrast, controls, frameNotLoaded, headingsAsBypass, HIDDEN_INPUT, keyboard, knownPlayer, labelInName, links, pointer, scrollContainer, singleKeys, textSpacing } from "../src/lib/extractors.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 
 const box = { x: 0, y: 0, width: 100, height: 20 };
@@ -196,4 +196,22 @@ test("the dossier says what the press probe and the key probe examined and what 
   const keys = singleKeys(run, "2.1.4") as { states: { state: string; reactions: { key: string }[] }[] };
   assert.deepEqual(keys.states.map((row) => [row.state, row.reactions.map((reaction) => reaction.key)]), [["component-zoek", ["k"]]]);
   assert.equal((singleKeys({ ...run, states: { ...states, singleKeys: { ...states.singleKeys, states: undefined } } } as unknown as RunData, "2.1.4") as { states: { examined: boolean } }).states.examined, false);
+});
+
+test("pairs that differ only in colour come from the pages and the reached states, one row per pair with where it was seen", () => {
+  const pair = (first: string, second: string, ratio: number) => ({ selector: "ul.afvalwijzer-resultaten > li > img.afval-bak", kind: "part", first: { where: "#a", text: "Glazen potten", colour: first }, second: { where: "#b", text: "Snoeiafval", colour: second }, by: "ink", ratio, lowest: { vision: "deuteranopia", ratio: 1 }, inGroup: 6, coloursInGroup: 5, pairsBelowInGroup: 10 });
+  const report = (pairs: unknown[]) => ({ groupsCompared: 4, groupsMeasured: pairs.length > 0 ? 1 : 0, pairs, skipped: { decorative: 1, alternating: 0, notInView: 0, overLimit: 0 } });
+  const first = page("P1", "https://site.nl/", {}, { colourOnly: report([]) });
+  const run = withStates(runOf(first), [capturedState("component-afvalwijzer"), capturedState("component-zoek")], { "component-afvalwijzer": { colourOnly: report([pair("#2e7d32", "#3c8a2e", 1.1)]) }, "component-zoek": { colourOnly: report([pair("#3c8a2e", "#2e7d32", 1.1)]) } });
+  const found = colourOnly(run, "1.4.1") as { examined: boolean; pagesMeasured: number; statesMeasured: number; groupsCompared: number; skipped: { decorative: number }; pairs: { colours: string[]; ratio: number; seenIn: string[]; by: string; lowest: unknown; pairsBelowInGroup?: number }[] };
+  assert.equal(found.examined, true);
+  assert.deepEqual([found.pagesMeasured, found.statesMeasured, found.groupsCompared, found.skipped.decorative], [1, 2, 12, 3]);
+  assert.equal(found.pairs.length, 1, "the same pair in two states is one row");
+  assert.deepEqual(found.pairs[0]!.seenIn, ["component-afvalwijzer", "component-zoek"]);
+  assert.deepEqual(found.pairs[0]!.colours, ["#2e7d32", "#3c8a2e"]);
+  assert.equal(found.pairs[0]!.by, "tekst of tekening");
+  assert.deepEqual(found.pairs[0]!.lowest, { vision: "deuteranopia", ratio: 1 });
+  assert.equal(found.pairs[0]!.pairsBelowInGroup, undefined, "all pairs of the group are listed");
+  const old = colourOnly(runOf(page("P1", "https://site.nl/", {})), "1.4.1") as { examined: boolean };
+  assert.equal(old.examined, false);
 });

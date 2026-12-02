@@ -11,6 +11,7 @@ import { timeLimits, timeLimitsAfterSubmit } from "../instruments/timelimits.ts"
 import { pageContrast } from "../instruments/contrast.ts";
 import { focusCoveredInState, tabWalk } from "../instruments/keyboard.ts";
 import { languagesOf } from "../instruments/languages.ts";
+import { colourOnly } from "../instruments/colouronly.ts";
 import { picturesWithText, recountRecognised, type PictureCache, type PictureReport } from "../instruments/pictures.ts";
 import { visualOrder } from "../instruments/order.ts";
 import { controlKey, overflowAtSize, spacingEffect, spacingFromLoad, TEXT_SPACING_NOTE, type ContentInventory, type Control } from "../instruments/overflow.ts";
@@ -678,6 +679,8 @@ export class ModelSweep {
     // The text of the opened state, and the language of that text and of every text alternative and name in it (3.1.2).
     await writeFileAtomic(file("text", "text.txt"), `${await call<string>(page, "bodyText")}\n`);
     await extra("languages", "languages.json", async () => ({ ...(await languagesOf(page, { blocks: true })) }));
+    // Repeated items and icons in the opened state that differ only in colour, such as the results of a search (1.4.1).
+    await extra("colourOnly", "colouronly.json", async () => ({ ...(await colourOnly(page)) }));
     // Every picture in the state, cut out and read with text recognition (1.1.1, 1.4.5): a picture a page had is not read again.
     await extra("pictures", "pictures.json", async () => ({ ...(await picturesWithText(page, join(absolute, "pictures"), join(dir, "pictures"), this.pictureCache)) }));
     await extra("reflow", "reflow.json", async () => {
