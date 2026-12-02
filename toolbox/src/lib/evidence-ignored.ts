@@ -1,233 +1,52 @@
-/** Why a field the sweep writes reaches no dossier, and the issue that delivers it when there is one. */
+import { readFileSync } from "node:fs";
+
+/**
+ * Why a field the sweep writes does not arrive in a dossier. The list itself is
+ * evidence-ignored.json next to this file, one entry per path that lib/evidence-use.ts names, or
+ * one entry with the exact children it stands for. `scripts/evidence-list.ts --write` rebuilds it
+ * from runs and keeps what was there; a new path gets a guess that a person checks.
+ */
+export const WHY = {
+  // Deliberate: no issue.
+  IDENTITY: "identity and bookkeeping of the file; the dossier names the page, state or document by its label",
+  PROBE: "settings and notes of the probe itself; the method text of the extractor states them",
+  ENGINE_META: "versions, summaries and rule texts of the rule engines; the engine extractor gives rule, criteria and elements",
+  SOMETIMES: "arrives on a run where it says something (a failure, a candidate, a difference) and stays away where it does not: the extractor keeps only rows that say something",
+  // Gaps, each with the issue that delivers them or decides they can stay away.
+  GATE: "read by the gate only, for coverage or scope, and in no dossier",
+  DERIVED: "read to work out a row, a count or a filter, but the value itself is in no dossier",
+  DETAIL: "where an element sits and how it is marked up (box, path, ref, aria attributes, font size, language): the rows name an element without it",
+  ROWS: "these rows of a list never reach a dossier, while other rows of the same list do",
+  STATE_FACTS: "a field of the facts of a state that no extractor reads: rundata copies part of the facts, and of links and controls only labelInName reads some fields",
+  STATE_CLICKABLES: "clickables that appear only after an action: rundata does not copy them from the facts of a state",
+  STATE_COUNTS: "what a state contains (forms, video, password fields): applicability counts the pages only",
+  STATE_RESIZE: "reflow at 320 by 256 and zoom 200% per state: written, read by nothing",
+  OVERLAYS: "fixed and sticky layers: read by the gate at most, in no dossier",
+  STATE_FOCUS: "the focus measurement of the Tab walk in a state: the extractor uses only outcome, stop count and coveredBy",
+  NARROW_FOCUS: "the focus measurement of the Tab walk in the narrow window: only reach and trap reach the dossier",
+  NARROW_NAMES: "controls and links that exist only narrow or at 320 wide get no check on name or role",
+  NON_TEXT_CONTRAST: "non-text contrast in a state or at 320 wide: counted or filtered away, no rows",
+  BLOCKERS: "blockers that came up during the states probe, closed or not: read by nothing, so a probe under a banner looks measured",
+  NOT_JUDGED: "no extractor delivers it, and nobody has judged yet whether a criterion needs it",
+} as const;
+
+export type Why = keyof typeof WHY;
+
+/** The reasons that need no issue: they are deliberate. */
+export const DELIBERATE: Why[] = ["IDENTITY", "PROBE", "ENGINE_META", "SOMETIMES"];
+
 export interface NotInDossier {
-  reason: string;
+  why: Why;
+  /** The issue that delivers the field or decides it may stay away. Required unless `why` is deliberate. */
   issue?: number;
+  /** The exact children of the key this entry stands for; a child that is not named here is not covered. */
+  children?: string[];
+  /** What the reason does not say for this field. */
+  note?: string;
 }
 
-/*
- * Reasons that many entries share. An entry names a field as lib/evidence-use.ts does
- * (`<file>:<key>`, with `*` for the directory of a page, state or document) and covers what lies
- * inside it. Seeded from the Lindewaard and Berkenveen runs of measurement 0.42: an entry with an
- * issue goes, or gets narrower, when that issue delivers the field to a dossier. An entry without
- * an issue is either deliberate, or a gap nobody has judged yet (NOT_JUDGED): those are the ones
- * to look at first when a criterion misses something.
- */
-const DETAIL: NotInDossier = { reason: "where each element sits and how it is marked up (box, path, ref, aria attributes, font size, language): the rows of the extractor name an element without these" };
-const PROBE: NotInDossier = { reason: "settings and notes of the probe itself; the method text of the extractor states them" };
-const IDENTITY: NotInDossier = { reason: "identity and bookkeeping of the file; the dossier names the page, state or document by its label" };
-const ENGINE_META: NotInDossier = { reason: "versions, summaries and rule texts of the rule engines; the engine extractor gives rule, criteria and elements" };
-const STILL_OPEN: NotInDossier = { reason: "whether the state was still open after this measurement; the gate and the dossier do not use it per measurement" };
-const NOT_JUDGED: NotInDossier = { reason: "no extractor reads it, and nobody has judged yet whether a criterion needs it" };
-const STATE_FACTS: NotInDossier = { reason: "facts of a state that rundata does not copy into the state evidence", issue: 827 };
-const STATE_FOCUS: NotInDossier = { reason: "the focus measurement of the Tab walk in a state: the extractor uses only outcome, stop count and coveredBy", issue: 829 };
-const NARROW_FOCUS: NotInDossier = { reason: "the focus measurement of the Tab walk in the narrow window: only reach and trap reach the dossier", issue: 829 };
-const NARROW_NAMES: NotInDossier = { reason: "controls and links that exist only narrow or at 320 wide get no check on name or role", issue: 829 };
-const STATE_NON_TEXT: NotInDossier = { reason: "non-text contrast in a state: only counted, no rows", issue: 829 };
-const VIEWPORT_DETAIL: NotInDossier = { reason: "details of clickables, cut-off and overflowing elements at another window size: the extractors keep the rows that differ from the default window" };
-const TIME_DETAIL: NotInDossier = { reason: "details of the time-limit probe (cookies, storage, timings) that the rows of 2.2.1 summarise" };
+export const IGNORED_FILE = new URL("./evidence-ignored.json", import.meta.url);
 
-export const NOT_IN_DOSSIER: Record<string, NotInDossier> = {
-  // The run as a whole.
-  "contrast.json:[].url": IDENTITY,
-  "contrast.json:[].forced": { reason: "how long the forced-colours measurement took" },
-  "contrast.json:[].hoverFocus": NOT_JUDGED,
-  "contrast.json:[].measurements": DETAIL,
-  "site-states.json:seeded": { reason: "cookies and stored values the sweep set before measuring the states; the dossier says which blockers were closed" },
-  "site-states.json:siteSha256": IDENTITY,
-  "site-states.json:states": { reason: "reasons in Dutch next to fields the extractors already turn into rows (frame, perPageType)" },
-  "states.json:arrowFocus": NOT_JUDGED,
-  "states.json:blockers": { reason: "blockers that came up during the states probe, closed or not: read by nothing, so a probe under a banner looks measured", issue: 830 },
-  "states.json:downEvents": NOT_JUDGED,
-  "states.json:embedded": NOT_JUDGED,
-  "states.json:examined": NOT_JUDGED,
-  "states.json:hoverCoverage": NOT_JUDGED,
-  "states.json:hoverNonText": DETAIL,
-  "states.json:singleKeys": NOT_JUDGED,
-
-  // Documents.
-  "documents/*/facts.json:bytes": IDENTITY,
-  "documents/*/facts.json:label": IDENTITY,
-  "documents/*/facts.json:limit": IDENTITY,
-  "documents/*/facts.json:measuredAt": IDENTITY,
-  "documents/*/facts.json:sha256": IDENTITY,
-  "documents/*/facts.json:image": { reason: "details of a document that lib/document-evidence.ts routes to no criterion" },
-  "documents/*/facts.json:pdf": { reason: "details of a document that lib/document-evidence.ts routes to no criterion" },
-
-  // A page.
-  "pages/*/engines-light.json:results": ENGINE_META,
-  "pages/*/engines-light.json:status": ENGINE_META,
-  "pages/*/engines-light.json:summary": ENGINE_META,
-  "pages/*/engines-dark.json:results": ENGINE_META,
-  "pages/*/engines-dark.json:status": ENGINE_META,
-  "pages/*/engines-dark.json:summary": ENGINE_META,
-  "pages/*/facts.json:backgroundImages": DETAIL,
-  "pages/*/facts.json:clickables": DETAIL,
-  "pages/*/facts.json:controls": DETAIL,
-  "pages/*/facts.json:dir": { reason: "the dir attribute of the document; no criterion asks for it yet" },
-  "pages/*/facts.json:frameListeners": NOT_JUDGED,
-  "pages/*/facts.json:headings": DETAIL,
-  "pages/*/facts.json:iframes": DETAIL,
-  "pages/*/facts.json:images": DETAIL,
-  "pages/*/facts.json:landmarks": DETAIL,
-  "pages/*/facts.json:langParts": DETAIL,
-  "pages/*/facts.json:links": DETAIL,
-  "pages/*/facts.json:listeners": NOT_JUDGED,
-  "pages/*/facts.json:media": { reason: "the media probe (probes/media.json) measures the same with the controls tried; the dossier takes that" },
-  "pages/*/facts.json:structure": DETAIL,
-  "pages/*/facts.json:tables": DETAIL,
-  "pages/*/facts.json:url": IDENTITY,
-  "pages/*/probes/content.json:viewport": PROBE,
-  "pages/*/probes/hosts.json": { reason: "read by the gate only: what the page requested, for the scope of the run" },
-  "pages/*/probes/languages.json:textAlternatives": DETAIL,
-  "pages/*/probes/media.json:elements": NOT_JUDGED,
-  "pages/*/probes/media.json:note": PROBE,
-  "pages/*/probes/motion.json:intervals": NOT_JUDGED,
-  "pages/*/probes/motion.json:longOrInfinite": NOT_JUDGED,
-  "pages/*/probes/motion.json:longTimeouts": NOT_JUDGED,
-  "pages/*/probes/named-narrow.json:controls": NARROW_NAMES,
-  "pages/*/probes/named-narrow.json:links": NARROW_NAMES,
-  "pages/*/probes/operables.json": { reason: "read by the gate only: what there is to operate, laid next to the site model" },
-  "pages/*/probes/operables-narrow.json": { reason: "read by the gate only: what there is to operate, laid next to the site model" },
-  "pages/*/probes/order.json:cssOrder": DETAIL,
-  "pages/*/probes/order.json:note": PROBE,
-  "pages/*/probes/order.json:positioned": DETAIL,
-  "pages/*/probes/order.json:positiveTabindex": NOT_JUDGED,
-  "pages/*/probes/order.json:reversed": DETAIL,
-  "pages/*/probes/order.json:sequence": DETAIL,
-  "pages/*/probes/order-320.json:cssOrder": DETAIL,
-  "pages/*/probes/order-320.json:note": PROBE,
-  "pages/*/probes/order-320.json:positioned": DETAIL,
-  "pages/*/probes/order-320.json:positiveTabindex": NOT_JUDGED,
-  "pages/*/probes/order-320.json:reversed": DETAIL,
-  "pages/*/probes/order-320.json:sequence": DETAIL,
-  "pages/*/probes/overlays.json": { reason: "fixed and sticky layers: read by the gate only, in no dossier", issue: 828 },
-  "pages/*/probes/overlays-narrow.json": { reason: "fixed layers in the narrow window: read by nothing", issue: 828 },
-  "pages/*/probes/pictures.json:pictures": DETAIL,
-  "pages/*/probes/pictures.json:recognised": { reason: "a count of what the rows per picture already hold" },
-  "pages/*/probes/placement.json:apartNl": NOT_JUDGED,
-  "pages/*/probes/portrait.json:clickables": VIEWPORT_DETAIL,
-  "pages/*/probes/portrait.json:clipped": VIEWPORT_DETAIL,
-  "pages/*/probes/portrait.json:content": PROBE,
-  "pages/*/probes/portrait.json:deviceScaleFactor": PROBE,
-  "pages/*/probes/portrait.json:name": PROBE,
-  "pages/*/probes/portrait.json:note": PROBE,
-  "pages/*/probes/portrait.json:scrollWidth": PROBE,
-  "pages/*/probes/portrait.json:viewport": PROBE,
-  "pages/*/probes/portrait.json:viewportWidth": PROBE,
-  "pages/*/probes/reflow.json:clickables": VIEWPORT_DETAIL,
-  "pages/*/probes/reflow.json:clipped": VIEWPORT_DETAIL,
-  "pages/*/probes/reflow.json:content": PROBE,
-  "pages/*/probes/reflow.json:deviceScaleFactor": PROBE,
-  "pages/*/probes/reflow.json:name": PROBE,
-  "pages/*/probes/reflow.json:note": PROBE,
-  "pages/*/probes/reflow.json:offenders": VIEWPORT_DETAIL,
-  "pages/*/probes/reflow.json:viewport": PROBE,
-  "pages/*/probes/skiplink.json:aim": DETAIL,
-  "pages/*/probes/skiplink.json:before": DETAIL,
-  "pages/*/probes/skiplink.json:firstTabStop": NOT_JUDGED,
-  "pages/*/probes/skiplink.json:focusAfterActivation": NOT_JUDGED,
-  "pages/*/probes/skiplink.json:nextTabStop": NOT_JUDGED,
-  "pages/*/probes/smallest.json:controls": NARROW_NAMES,
-  "pages/*/probes/smallest.json:links": NARROW_NAMES,
-  "pages/*/probes/smallest.json:textspacing": VIEWPORT_DETAIL,
-  "pages/*/probes/smallest.json:viewport": PROBE,
-  "pages/*/probes/tabwalk.json:arrowReach": DETAIL,
-  "pages/*/probes/tabwalk.json:focusThrownAwayBy": DETAIL,
-  "pages/*/probes/tabwalk.json:stops": DETAIL,
-  "pages/*/probes/tabwalk-dark.json:focusThrownAwayBy": { reason: "the walk on the dark scheme is there for the focus indicator; the rest is in the walk on the light scheme" },
-  "pages/*/probes/tabwalk-dark.json:initialFocus": { reason: "the walk on the dark scheme is there for the focus indicator; the rest is in the walk on the light scheme" },
-  "pages/*/probes/tabwalk-dark.json:outcome": { reason: "the walk on the dark scheme is there for the focus indicator; the rest is in the walk on the light scheme" },
-  "pages/*/probes/tabwalk-dark.json:stopCount": { reason: "the walk on the dark scheme is there for the focus indicator; the rest is in the walk on the light scheme" },
-  "pages/*/probes/tabwalk-dark.json:stops": { reason: "the walk on the dark scheme is there for the focus indicator; the rest is in the walk on the light scheme" },
-  "pages/*/probes/tabwalk-narrow.json:focusThrownAwayBy": NARROW_FOCUS,
-  "pages/*/probes/tabwalk-narrow.json:initialFocus": NARROW_FOCUS,
-  "pages/*/probes/tabwalk-narrow.json:stops": NARROW_FOCUS,
-  "pages/*/probes/textspacing.json:clippedBefore": { reason: "what was cut off before the spacing; the rows are what the spacing newly cut off" },
-  "pages/*/probes/textspacing.json:newlyClipped": DETAIL,
-  "pages/*/probes/textspacing.json:note": PROBE,
-  "pages/*/probes/timelimits.json:cookies": TIME_DETAIL,
-  "pages/*/probes/timelimits.json:dropped": TIME_DETAIL,
-  "pages/*/probes/timelimits.json:elapsedMs": TIME_DETAIL,
-  "pages/*/probes/timelimits.json:fieldsFilledBeforeFiring": TIME_DETAIL,
-  "pages/*/probes/timelimits.json:storage": TIME_DETAIL,
-  "pages/*/probes/timelimits.json:timers": TIME_DETAIL,
-  "pages/*/probes/widths.json:breakpoints": PROBE,
-  "pages/*/probes/widths.json:measuredAt": PROBE,
-  "pages/*/probes/zoom200.json:clickables": VIEWPORT_DETAIL,
-  "pages/*/probes/zoom200.json:clipped": VIEWPORT_DETAIL,
-  "pages/*/probes/zoom200.json:content": PROBE,
-  "pages/*/probes/zoom200.json:deviceScaleFactor": PROBE,
-  "pages/*/probes/zoom200.json:name": PROBE,
-  "pages/*/probes/zoom200.json:note": PROBE,
-  "pages/*/probes/zoom200.json:offenders": VIEWPORT_DETAIL,
-  "pages/*/probes/zoom200.json:scrollWidth": PROBE,
-  "pages/*/probes/zoom200.json:viewport": PROBE,
-  "pages/*/probes/zoom200.json:viewportWidth": PROBE,
-
-  // A state of the site model.
-  "site-states/*/contrast.json:controls": STATE_NON_TEXT,
-  "site-states/*/contrast.json:graphics": STATE_NON_TEXT,
-  "site-states/*/contrast.json:measurements": { reason: "text contrast in a state: the dossier takes the failed rows, the rest is counted" },
-  "site-states/*/contrast-dark.json:controls": STATE_NON_TEXT,
-  "site-states/*/contrast-dark.json:graphics": STATE_NON_TEXT,
-  "site-states/*/contrast-dark.json:measurements": { reason: "text contrast in a state: the dossier takes the failed rows, the rest is counted" },
-  "site-states/*/engines.json:results": ENGINE_META,
-  "site-states/*/engines.json:status": ENGINE_META,
-  "site-states/*/engines.json:summary": ENGINE_META,
-  "site-states/*/facts.json:backgroundImages": DETAIL,
-  "site-states/*/facts.json:clickables": { reason: "clickables that appear only after an action: rundata does not copy them", issue: 822 },
-  "site-states/*/facts.json:controls": STATE_FACTS,
-  "site-states/*/facts.json:counts": { reason: "what a state contains (forms, video, password fields): applicability counts the pages only", issue: 828 },
-  "site-states/*/facts.json:dir": STATE_FACTS,
-  "site-states/*/facts.json:frameListeners": STATE_FACTS,
-  "site-states/*/facts.json:framesNotInspected": STATE_FACTS,
-  "site-states/*/facts.json:headings": STATE_FACTS,
-  "site-states/*/facts.json:iframes": STATE_FACTS,
-  "site-states/*/facts.json:images": DETAIL,
-  "site-states/*/facts.json:landmarks": STATE_FACTS,
-  "site-states/*/facts.json:lang": STATE_FACTS,
-  "site-states/*/facts.json:langParts": STATE_FACTS,
-  "site-states/*/facts.json:links": STATE_FACTS,
-  "site-states/*/facts.json:listeners": STATE_FACTS,
-  "site-states/*/facts.json:mainText": STATE_FACTS,
-  "site-states/*/facts.json:media": DETAIL,
-  "site-states/*/facts.json:structure": STATE_FACTS,
-  "site-states/*/facts.json:tables": STATE_FACTS,
-  "site-states/*/facts.json:title": STATE_FACTS,
-  "site-states/*/facts.json:url": IDENTITY,
-  "site-states/*/facts.json:viewportMeta": STATE_FACTS,
-  "site-states/*/focus-covered.json:walks": DETAIL,
-  "site-states/*/languages.json:minWords": PROBE,
-  "site-states/*/languages.json:stateStillReachedAfterwards": STILL_OPEN,
-  "site-states/*/languages.json:textAlternatives": DETAIL,
-  "site-states/*/languages.json:textBlocks": DETAIL,
-  "site-states/*/order.json:cssOrder": DETAIL,
-  "site-states/*/order.json:note": PROBE,
-  "site-states/*/order.json:positioned": DETAIL,
-  "site-states/*/order.json:positiveTabindex": NOT_JUDGED,
-  "site-states/*/order.json:sequence": DETAIL,
-  "site-states/*/order.json:stateStillReachedAfterwards": STILL_OPEN,
-  "site-states/*/overlays.json": { reason: "summarised while measuring as largestOverlayShare in site-states.json, which the gate reads" },
-  "site-states/*/pictures.json:pictures": DETAIL,
-  "site-states/*/pictures.json:recognised": { reason: "a count of what the rows per picture already hold" },
-  "site-states/*/pictures.json:stateStillReachedAfterwards": STILL_OPEN,
-  "site-states/*/reflow.json": { reason: "reflow at 320 by 256 per state: read by nothing", issue: 828 },
-  "site-states/*/tabwalk.json:focusThrownAwayBy": STATE_FOCUS,
-  "site-states/*/tabwalk.json:initialFocus": STATE_FOCUS,
-  "site-states/*/tabwalk.json:stops": STATE_FOCUS,
-  "site-states/*/textspacing.json:clippedBefore": { reason: "what was cut off before the spacing; the rows are what the spacing newly cut off" },
-  "site-states/*/textspacing.json:newlyClipped": DETAIL,
-  "site-states/*/textspacing.json:note": PROBE,
-  "site-states/*/textspacing.json:shadowRootsStyled": PROBE,
-  "site-states/*/textspacing.json:textWithoutSpacing": PROBE,
-  "site-states/*/timelimits.json:cookies": TIME_DETAIL,
-  "site-states/*/timelimits.json:dropped": TIME_DETAIL,
-  "site-states/*/timelimits.json:elapsedMs": TIME_DETAIL,
-  "site-states/*/timelimits.json:fieldsFilledBeforeFiring": TIME_DETAIL,
-  "site-states/*/timelimits.json:stateStillReachedAfterwards": STILL_OPEN,
-  "site-states/*/timelimits.json:storage": TIME_DETAIL,
-  "site-states/*/timelimits.json:timers": TIME_DETAIL,
-  "site-states/*/timelimits-after-submit.json:action": TIME_DETAIL,
-  "site-states/*/timelimits-after-submit.json:probe": TIME_DETAIL,
-  "site-states/*/zoom200.json": { reason: "zoom 200% per state: read by nothing", issue: 828 },
-};
+export function loadIgnored(): Record<string, NotInDossier> {
+  return JSON.parse(readFileSync(IGNORED_FILE, "utf8")) as Record<string, NotInDossier>;
+}

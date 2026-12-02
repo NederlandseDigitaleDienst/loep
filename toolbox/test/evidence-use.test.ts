@@ -1,71 +1,167 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { canonicalJson } from "../src/lib/canonical.ts";
-import { PAGE_PROBES, STATE_FILES, STATE_FILES_LOADED } from "../src/lib/evidence-files.ts";
-import { NOT_IN_DOSSIER } from "../src/lib/evidence-ignored.ts";
-import { compareUse, evidenceFile, evidenceUse, evidenceUseNl, fieldPaths, keyName, PATH_DEPTH, ReadRecorder, within } from "../src/lib/evidence-use.ts";
+import { bookkeeping, DOCUMENT_FILES, PAGE_FILES, PAGE_PROBES, PAGE_PROBES_LOADED, RUN_FILES, STATE_FILES, STATE_FILES_LOADED } from "../src/lib/evidence-files.ts";
+import { DELIBERATE, loadIgnored, WHY, type NotInDossier } from "../src/lib/evidence-ignored.ts";
+import { addFields, addOutput, arrival, compareUse, delivered, distinctive, emptyWritten, entryPaths, evidenceFile, evidenceFilesIn, evidenceUse, evidenceUseNl, keyName, parentOf, PATH_DEPTH, readEverywhere, ReadRecorder, type Reading } from "../src/lib/evidence-use.ts";
 import type { RunData } from "../src/lib/rundata.ts";
+import { rebuild } from "../scripts/evidence-list.ts";
 
-test("evidence files are named without the directory of their page, state or document; bookkeeping is no evidence", () => {
-  assert.equal(evidenceFile("pages/home-1234abcd/facts.json"), "pages/*/facts.json");
-  assert.equal(evidenceFile("pages/home-1234abcd/probes/tabwalk.json"), "pages/*/probes/tabwalk.json");
-  assert.equal(evidenceFile("site-states/menu-open/tabwalk.json"), "site-states/*/tabwalk.json");
-  assert.equal(evidenceFile("documents/plan-pdf-1/facts.json"), "documents/*/facts.json");
-  assert.equal(evidenceFile("states.json"), "states.json");
-  assert.equal(evidenceFile("pages/home-1234abcd/sweep.stamp.json"), null);
-  assert.equal(evidenceFile("site-states/menu-open/pictures/1.json"), null);
-  assert.equal(evidenceFile("inventory.json"), null);
-  assert.equal(evidenceFile("pages/home-1234abcd/aria.yaml"), null);
+const reading = (): Reading => ({ touched: new Set(), serialized: new Set(), touchedRows: new WeakSet(), rows: new WeakSet(), strings: new Set(), text: "", numbers: new Set() });
+
+test("every JSON file of a run is evidence unless the bookkeeping list names it, so a new file is followed", () => {
+  const run = mkdtempSync(join(tmpdir(), "loep-evidence-files-"));
+  try {
+    const files = {
+      "pages/home-1/facts.json": "pages/*/facts.json",
+      "pages/home-1/probes/tabwalk.json": "pages/*/probes/tabwalk.json",
+      "pages/home-1/sweep.stamp.json": null,
+      "site-states/menu/tabwalk.json": "site-states/*/tabwalk.json",
+      "site-states/menu/pictures/p1.json": "site-states/*/pictures/p1.json",
+      "documents/plan-1/facts.json": "documents/*/facts.json",
+      "documents/blocked.json": "documents/blocked.json",
+      "states.json": "states.json",
+      "contrast.json": "contrast.json",
+      "site-states.json": "site-states.json",
+      "something-new.json": "something-new.json",
+      "inventory.json": null,
+      "sample.json": null,
+      "manifest.json": null,
+      "session-watch.json": null,
+      "login-session.json": null,
+      "secrets.json": null,
+      "gate.json": null,
+      "recipes/component-menu.json": null,
+      "tasks/1.1.1/dossier.json": null,
+      "verdicts/1.1.1/final.json": null,
+      "observations/s1/0001.json": null,
+      "rondgang/start.json": null,
+      "gate/answers.json": null,
+      "besluiten/index.json": null,
+      "contrast.stamp.json": null,
+    } satisfies Record<string, string | null>;
+    for (const path of Object.keys(files)) {
+      mkdirSync(dirname(join(run, path)), { recursive: true });
+      writeFileSync(join(run, path), "{}");
+    }
+    const found = new Map(evidenceFilesIn(run).map(([name, path]) => [relative(run, path), name]));
+    for (const [path, name] of Object.entries(files)) assert.equal(found.get(path) ?? null, name, path);
+    // Every file of the run has been decided: evidence or bookkeeping with a reason.
+    const all = (dir: string): string[] => readdirSync(dir).flatMap((entry) => (statSync(join(dir, entry)).isDirectory() ? all(join(dir, entry)) : [relative(run, join(dir, entry))]));
+    for (const path of all(run)) assert.ok(found.has(path) !== (bookkeeping(path) !== null), `${path}: evidence or bookkeeping, not both or neither`);
+  } finally {
+    rmSync(run, { recursive: true, force: true });
+  }
 });
 
-test("a key that is data becomes *, lists become [], and paths stop at the depth limit", () => {
+test("a key that is data becomes *, lists become [], paths stop at the depth limit, and each field knows its parent", () => {
   assert.equal(keyName("focusPixelShare"), "focusPixelShare");
   assert.equal(keyName("axe-core"), "axe-core");
   assert.equal(keyName("H1"), "*");
-  assert.equal(keyName("https://site.nl/"), "*");
-  const deep = { a: { b: { c: { d: { e: 1 } } } } };
-  const paths = [...fieldPaths("f.json", { stops: [{ box: { x: 1 } }, { visible: true }], empty: [], tags: { H1: 2, P: 3 }, ...deep })];
-  assert.deepEqual(paths.sort(), ["f.json", "f.json:a", "f.json:a.b", "f.json:a.b.c", "f.json:a.b.c.d", "f.json:empty", "f.json:stops", "f.json:stops[].box", "f.json:stops[].box.x", "f.json:stops[].visible", "f.json:tags", "f.json:tags.*"]);
+  assert.equal(evidenceFile("pages/home-1234abcd/probes/tabwalk.json"), "pages/*/probes/tabwalk.json");
+  const written = addFields("f.json", { stops: [{ box: { x: 1 } }, { visible: true }], tags: { H1: 2 }, a: { b: { c: { d: { e: "deep value" } } } } });
+  assert.deepEqual([...written.fields.keys()].sort(), ["f.json", "f.json:a", "f.json:a.b", "f.json:a.b.c", "f.json:a.b.c.d", "f.json:stops", "f.json:stops[].box", "f.json:stops[].box.x", "f.json:stops[].visible", "f.json:tags", "f.json:tags.*"]);
   assert.equal(PATH_DEPTH, 4);
-  assert.deepEqual([...fieldPaths("r.json", [{ url: "x" }])].sort(), ["r.json", "r.json:[].url"]);
+  assert.deepEqual(written.fields.get("f.json:a.b.c.d")!.values, ["deep value"], "what lies below the depth limit counts for the field at the limit");
+  assert.equal(parentOf("f.json:stops[].box.x"), "f.json:stops[].box");
+  assert.equal(parentOf("f.json:stops[].box"), "f.json:stops");
+  assert.equal(parentOf("f.json:stops"), "f.json");
+  assert.equal(parentOf("r.json:[].url"), "r.json");
+  assert.equal(parentOf("f.json"), null);
 });
 
-test("the recorder notes what is read after loading, not what loading picked", () => {
+test("a value is recognised when it is distinctive, also cut short or rounded", () => {
+  assert.ok(distinctive("Contact") && !distinctive("ok") && distinctive(4.537) && !distinctive(320) && !distinctive(0.5) && !distinctive(true));
+  const out = reading();
+  addOutput(out, JSON.stringify({ text: "De knop Verstuur aanvraag nu heeft geen naam", ratio: 4.54 }));
+  assert.ok(delivered(out, "Verstuur aanvraag nu"));
+  assert.ok(delivered(out, 4.537));
+  assert.ok(!delivered(out, 4.61));
+  assert.ok(!delivered(out, "Niet in het dossier"));
+});
+
+test("the recorder notes nothing while loading, then what is touched apart from what is written out", () => {
   const recorder = new ReadRecorder();
-  const facts = recorder.wrap({ links: [{ name: "a", box: { x: 1 } }], hosts: ["a.nl"], counts: { forms: 1 }, url: "u" }, "facts.json:") as { links: { name: string; box: { x: number } }[]; hosts: string[]; counts: Record<string, number>; url: string };
-  // As rundata does: a part taken out while nothing is noted.
+  const raw = { links: [{ name: "a", box: { x: 1 } }], hosts: ["a.nl"], counts: { forms: 1 }, url: "u" };
+  const facts = recorder.wrap(raw, "facts.json:") as typeof raw;
   const hosts = facts.hosts;
-  const reads = new Set<string>();
-  recorder.reads = reads;
+  const touched = { paths: new Set<string>(), rows: new WeakSet<object>() };
+  recorder.into = touched;
   assert.equal(facts.links.map((link) => link.name).join(), "a");
-  assert.equal(hosts.includes("a.nl"), true, "a list of strings counts as read when anything of it is read");
+  assert.equal(hosts.includes("a.nl"), true, "a list that rundata took out counts as read when anything of it is read");
   assert.equal("forms" in facts.counts, true);
-  assert.equal(Array.isArray(facts.links), true);
-  assert.equal(facts.links, facts.links, "the same value read twice is the same object, so comparisons and sets keep working");
-  assert.deepEqual([...reads].sort(), ["facts.json", "facts.json:counts", "facts.json:counts.forms", "facts.json:hosts", "facts.json:links", "facts.json:links[].name"]);
-  // Written out whole, as a dossier is: every field in it is read.
+  assert.equal(facts.links, facts.links, "the same value read twice is the same object");
+  assert.deepEqual([...touched.paths].sort(), ["facts.json", "facts.json:counts", "facts.json:counts.forms", "facts.json:hosts", "facts.json:links", "facts.json:links[].name"]);
+  assert.ok(touched.rows.has(raw.links[0]!));
+  const serialized = { paths: new Set<string>(), rows: new WeakSet<object>() };
+  recorder.into = serialized;
   canonicalJson({ evidence: facts });
-  assert.ok(reads.has("facts.json:links[].box.x") && reads.has("facts.json:url"));
+  assert.ok(serialized.paths.has("facts.json:links[].box.x") && serialized.paths.has("facts.json:url"));
 });
 
-test("the comparison names the outermost unread field, honours the list, and says which entries are done", () => {
-  const written = new Set(["s.json", "s.json:stops", "s.json:stops[].focus", "s.json:stops[].box", "s.json:stops[].box.x", "s.json:outcome", "g.json", "g.json:hosts", "r.json", "r.json:done", "n.json", "n.json:x"]);
-  const reads = { dossiers: new Set(["s.json", "s.json:stops", "s.json:outcome", "r.json", "r.json:done"]), gate: new Set(["g.json", "g.json:hosts"]) };
-  const list = { "s.json:stops[].box": { reason: "detail" }, "r.json:done": { reason: "fixed by now", issue: 1 }, "gone.json": { reason: "not written" } };
-  const use = compareUse(written, reads, list);
-  assert.deepEqual(use.unread, [
-    { path: "g.json", gate: true },
-    { path: "n.json", gate: false },
-    { path: "s.json:stops[].focus", gate: false },
-  ]);
-  assert.deepEqual(use.read.map((entry) => entry.path), ["r.json:done"]);
-  assert.deepEqual(use.notWritten, ["gone.json"]);
-  assert.ok(within("s.json:stops[].box.x", "s.json:stops[].box") && within("s.json:stops", "s.json") && !within("s.json:stopsAll", "s.json:stops"));
-  assert.match(evidenceUseNl(use).join("\n"), /g\.json: geschreven, maar geen dossier leest het \(alleen de poort\)/);
-  assert.match(evidenceUseNl(use).join("\n"), /r\.json:done: staat op de lijst \(#1\), maar een dossier leest het nu helemaal/);
+test("read and not in a dossier is derived; in a dossier only when the reader read it; rows that never arrive for one window are named", () => {
+  const written = emptyWritten();
+  const rows = [
+    { width: undefined, scheme: "light", controls: [{ where: "nav > button.menu", fill: 1.73 }] },
+    { width: 320, scheme: "light", controls: [{ where: "nav > button.menu", fill: 1.73 }] },
+  ];
+  addFields("c.json", rows, written);
+  addFields("s.json", { stops: [{ text: "Menu openen", focusPixelShare: 0.0123 }], copied: "Een tekst die elders staat" }, written);
+  const dossiers = reading();
+  dossiers.touched = new Set(["c.json", "c.json:[].controls", "c.json:[].controls[].where", "c.json:[].controls[].fill", "s.json", "s.json:stops", "s.json:stops[].text", "s.json:stops[].focusPixelShare"]);
+  dossiers.touchedRows.add(rows[0]!.controls[0]!);
+  addOutput(dossiers, JSON.stringify({ rows: [{ where: "nav > button.menu", fill: 1.73, text: "Menu openen", other: "Een tekst die elders staat" }] }));
+  const of = arrival(written, dossiers);
+  assert.equal(of("s.json:stops[].text"), "delivered");
+  assert.equal(of("s.json:stops[].focusPixelShare"), "derived");
+  assert.equal(of("s.json:copied"), "unread", "the same text elsewhere in a dossier does not make a field nobody read arrive");
+  const use = compareUse(written, dossiers, reading(), {});
+  assert.deepEqual(
+    use.unread.map((entry) => `${entry.kind} ${entry.path}`),
+    ["unread c.json:[].scheme", "unread c.json:[].width", 'rows c.json:[].controls{scheme="light",width=320}', "unread s.json:copied", "derived s.json:stops[].focusPixelShare"].sort((a, b) => a.split(" ")[1]!.localeCompare(b.split(" ")[1]!)),
+  );
+});
+
+test("the list covers a path exactly or through its named children; a child it does not name is not covered", () => {
+  const written = addFields("s.json", { stops: [{ text: "Menu openen", outline: "2px solid", focusContrastRatio: 2.53 }] });
+  const dossiers = reading();
+  dossiers.touched = new Set(["s.json", "s.json:stops", "s.json:stops[].text"]);
+  addOutput(dossiers, JSON.stringify(["Menu openen"]));
+  const list: Record<string, NotInDossier> = { "s.json:stops": { why: "DETAIL", issue: 1, children: ["[].outline"] }, "s.json:gone": { why: "NOT_JUDGED", issue: 1 } };
+  assert.deepEqual(entryPaths("s.json:stops", list["s.json:stops"]!), ["s.json:stops[].outline"]);
+  const use = compareUse(written, dossiers, reading(), list);
+  assert.deepEqual(use.unread.map((entry) => entry.path), ["s.json:stops[].focusContrastRatio"]);
+  assert.deepEqual(use.notWritten, ["s.json:gone"]);
+  // Delivered now: the line can go, and with two variants that both deliver it, it has to.
+  const now = reading();
+  now.touched = new Set(["s.json", "s.json:stops", "s.json:stops[].text", "s.json:stops[].outline", "s.json:stops[].focusContrastRatio"]);
+  addOutput(now, JSON.stringify(["Menu openen", "2px solid", 2.53]));
+  const fixed = compareUse(written, now, reading(), list);
+  assert.deepEqual(fixed.read.map((entry) => entry.path), ["s.json:stops[].outline"]);
+  assert.match(evidenceUseNl(fixed).join("\n"), /s\.json:stops\[\]\.outline: staat op de lijst \(#1\), maar bereikt nu een dossier/);
+  assert.deepEqual(readEverywhere([fixed, fixed]), ["s.json:stops[].outline"]);
+  assert.deepEqual(readEverywhere([fixed, use]), []);
+  assert.deepEqual(readEverywhere([fixed]), [], "one variant alone cannot tell");
+});
+
+test("the list is rebuilt from what runs miss: kept reasons, guesses for new paths, groups with children", () => {
+  const written = addFields("site-states/*/tabwalk.json", { stops: [{ outline: "2px solid", inViewport: true }], outcome: "end" });
+  const old = { "site-states/*/tabwalk.json": { why: "NOT_JUDGED", issue: 9 }, "x.json:sometimes": { why: "GATE", issue: 9 } } satisfies Record<string, NotInDossier>;
+  const use = compareUse(written, reading(), reading(), old);
+  assert.deepEqual(rebuild(old, [use], 854), { "site-states/*/tabwalk.json": { why: "NOT_JUDGED", issue: 9 }, "x.json:sometimes": { why: "GATE", issue: 9 } });
+  const partly = reading();
+  partly.touched = new Set(["site-states/*/tabwalk.json", "site-states/*/tabwalk.json:outcome", "site-states/*/tabwalk.json:stops"]);
+  const narrower = rebuild(old, [compareUse(written, partly, reading(), old)], 854);
+  // Read, but nothing of it arrives: the list as a whole is the gap.
+  assert.deepEqual(narrower["site-states/*/tabwalk.json:stops"], { why: "STATE_FOCUS", issue: 829 });
+  const someArrive = reading();
+  someArrive.touched = new Set([...partly.touched, "site-states/*/tabwalk.json:stops[].inViewport"]);
+  const children = rebuild(old, [compareUse(written, someArrive, reading(), old)], 854);
+  assert.deepEqual(children["site-states/*/tabwalk.json:stops[].outline"], { why: "STATE_FOCUS", issue: 829 });
+  assert.equal(narrower["site-states/*/tabwalk.json"], undefined);
 });
 
 /** A run as collect and the sweep of the site model leave it, as small as loadRun takes it. */
@@ -77,75 +173,80 @@ function smallRun(): string {
   };
   write("inventory.json", { baseUrl: "https://site.nl/", pages: [], totals: {} });
   write("sample.json", { method: "fixed-list", note: "", items: [{ id: "P1", url: "https://site.nl/", slug: "home", kind: "page", reason: "test", aliases: [] }] });
-  write("pages/home/facts.json", { url: "https://site.nl/", title: "Home", links: [{ name: "Contact", box: { x: 1 } }] });
+  write("pages/home/facts.json", { url: "https://site.nl/", title: "Gemeente Home", links: [{ name: "Contact opnemen", box: { x: 1 } }] });
   write("pages/home/engines-light.json", { results: [] });
   write("pages/home/engines-dark.json", { results: [] });
-  for (const name of ["tabwalk", "reflow", "zoom200", "portrait", "textspacing", "targetsize", "skiplink", "motion", "scrollregions"]) write(`pages/home/probes/${name}.json`, { measured: true });
+  for (const { probe, required } of PAGE_PROBES_LOADED) if (required) write(`pages/home/${PAGE_PROBES[probe].file}`, { measured: true });
   write("pages/home/sweep.stamp.json", { key: "k" });
   write("site-states.json", { states: [{ id: "menu", reached: true, files: { engines: "site-states/menu/engines.json", contrast: "site-states/menu/contrast.json", tabwalk: "site-states/menu/tabwalk.json", reflow: "site-states/menu/reflow.json" } }] });
   write("site-states/menu/engines.json", { results: [] });
   write("site-states/menu/contrast.json", { measurements: [] });
-  write("site-states/menu/tabwalk.json", { outcome: "end", stops: [{ focusPixelShare: 0.2, text: "Menu" }] });
+  write("site-states/menu/tabwalk.json", { outcome: "end", stops: [{ focusPixelShare: 0.0123, text: "Menu openen" }] });
   write("site-states/menu/reflow.json", { horizontalScroll: true });
+  write("recipes/menu.json", { steps: [] });
   return run;
 }
 
-test("on a run: a whole file nobody loads, a field nobody reads, and what loading took out but no reader used", async () => {
+test("on a run: a file nobody loads, a field nobody reads, a field read and not delivered, and what only the gate uses", async () => {
   const run = smallRun();
   try {
     const readers = {
-      dossiers: (data: RunData): void => {
-        canonicalJson({ title: data.pages[0]!.facts.title, links: data.pages[0]!.facts.links.map((link) => link.name), stops: data.stateEvidence!.menu!.tabwalk!.stops.map((stop) => stop.text) });
-        for (const name of ["tabwalk", "reflow", "zoom200", "portrait", "textspacing", "targets", "skiplink", "motion", "scrollRegions"] as const) canonicalJson(data.pages[0]![name]);
-        canonicalJson([data.pages[0]!.engines, data.stateEvidence!.menu!.engines, data.stateEvidence!.menu!.contrast, data.siteStates]);
+      dossiers: (data: RunData): unknown[] => {
+        const page = data.pages[0]!;
+        const state = data.stateEvidence!.menu!;
+        const used = state.tabwalk!.stops.filter((stop) => (stop as { focusPixelShare?: number }).focusPixelShare! < 0.5).length;
+        return [{ title: page.facts.title, links: page.facts.links.map((link) => link.name), stops: state.tabwalk!.stops.map((stop) => stop.text), used }, ...PAGE_PROBES_LOADED.filter((entry) => entry.required).map((entry) => page[entry.as]), page.engines, state.engines, state.contrast, data.siteStates];
       },
-      gate: (data: RunData): void => void data.stateEvidence!.menu!.tabwalk!.outcome,
+      gate: (data: RunData): unknown => ({ outcome: data.stateEvidence!.menu!.tabwalk!.outcome }),
     };
-    const use = await evidenceUse(run, readers, { "site-states/*/reflow.json": { reason: "read by nothing", issue: 828 } });
-    assert.deepEqual(use.unread, [
-      { path: "pages/*/facts.json:links[].box", gate: false },
-      { path: "pages/*/facts.json:url", gate: false },
-      { path: "site-states/*/tabwalk.json:outcome", gate: true },
-      { path: "site-states/*/tabwalk.json:stops[].focusPixelShare", gate: false },
-    ]);
-    assert.deepEqual(use.read, []);
-    // Without the entry the file that rundata does not load is named whole.
+    const use = await evidenceUse(run, readers, { "site-states/*/reflow.json": { why: "STATE_RESIZE", issue: 828 } });
+    assert.deepEqual(
+      use.unread.map((entry) => `${entry.kind}${entry.gate ? " gate" : ""} ${entry.path}`),
+      ["unread pages/*/facts.json:links[].box", "unread pages/*/facts.json:url", "unread gate site-states/*/tabwalk.json:outcome", "derived site-states/*/tabwalk.json:stops[].focusPixelShare"],
+    );
     const bare = await evidenceUse(run, readers, {});
-    assert.ok(bare.unread.some((entry) => entry.path === "site-states/*/reflow.json"));
-    // The run is left as it was, and reading it again outside the check gives plain values.
+    assert.ok(bare.unread.some((entry) => entry.path === "site-states/*/reflow.json" && entry.kind === "unread"));
     const { loadRun } = await import("../src/lib/rundata.ts");
-    assert.equal(JSON.stringify((await loadRun(run)).pages[0]!.facts.links), JSON.stringify([{ box: { x: 1 }, name: "Contact" }]));
+    assert.equal(JSON.stringify((await loadRun(run)).pages[0]!.facts.links), JSON.stringify([{ box: { x: 1 }, name: "Contact opnemen" }]), "outside the check the run reads as plain values");
   } finally {
     rmSync(run, { recursive: true, force: true });
   }
 });
 
-test("every file a page or state writes has a place in the tables, and the writers take their names from them", () => {
+test("every evidence file has one place in the tables, and only writeEvidence writes one", () => {
+  const tables = [PAGE_FILES, PAGE_PROBES, STATE_FILES, RUN_FILES, DOCUMENT_FILES];
   const names = Object.values(STATE_FILES).map((entry) => entry.file);
   assert.equal(new Set(names).size, names.length, "two keys of a state write the same file");
-  for (const [key, loadedAs] of STATE_FILES_LOADED) assert.equal(key, loadedAs, `site-states.json lists ${key}; the state evidence calls it ${loadedAs}, which the loop in rundata assumes is the same`);
-  for (const [name, entry] of [...Object.entries(PAGE_PROBES), ...Object.entries(STATE_FILES).map(([key, value]) => [key, value.use] as const)]) {
-    if ("notLoaded" in entry) assert.ok(entry.notLoaded.length > 10, `${name}: say why it is not loaded`);
+  for (const [key, loadedAs] of STATE_FILES_LOADED) assert.equal(key, loadedAs, `site-states.json lists ${key}; the loop in rundata loads it as ${loadedAs}`);
+  for (const table of tables) for (const [key, entry] of Object.entries(table)) if ("notLoaded" in entry.use) assert.ok(entry.use.notLoaded.length > 10, `${key}: say why it is not loaded`);
+  const evidenceNames = new Set(tables.flatMap((table) => Object.values(table).map((entry) => entry.file.split("/").pop()!)).filter((name) => name.endsWith(".json")));
+  const sources = (dir: string): string[] => readdirSync(dir).flatMap((entry) => (statSync(join(dir, entry)).isDirectory() ? sources(join(dir, entry)) : entry.endsWith(".ts") ? [join(dir, entry)] : []));
+  const offenders: string[] = [];
+  const src = new URL("../src", import.meta.url).pathname;
+  for (const file of sources(src)) {
+    for (const [index, line] of readFileSync(file, "utf8").split("\n").entries()) {
+      if (!/\b(writeJson|writeFileAtomic|writeFile|writeFileSync)\(/.test(line)) continue;
+      for (const literal of line.match(/["'`][^"'`]*\.json["'`]/g) ?? []) {
+        if (evidenceNames.has(literal.slice(1, -1).split("/").pop()!) || /probes/.test(literal)) offenders.push(`${relative(src, file)}:${index + 1}: ${literal}`);
+      }
+    }
   }
-  // A probe written with a name of its own, past the table, would not need an entry.
-  const collect = readFileSync(new URL("../src/commands/collect.ts", import.meta.url), "utf8");
-  assert.deepEqual(collect.match(/"probes", "[\w-]+\.json"|"probes", `[^`]*\.json`/g) ?? [], []);
-  const sweep = readFileSync(new URL("../src/commands/modelsweep.ts", import.meta.url), "utf8");
-  assert.deepEqual(sweep.match(/file\("\w+", "/g) ?? [], []);
+  assert.deepEqual(offenders, [], "an evidence file written past writeEvidence");
 });
 
-test("every entry of the list says why, and names an issue as a number", () => {
-  for (const [path, entry] of Object.entries(NOT_IN_DOSSIER)) {
-    assert.ok(evidenceFile(path.split(":")[0]!.replaceAll("*", "x")), `${path}: not an evidence file`);
-    assert.ok(entry.reason.length > 10, `${path}: say why`);
-    if (entry.issue !== undefined) assert.ok(Number.isInteger(entry.issue) && entry.issue > 0, `${path}: issue`);
+test("every entry of the list says why, names an issue unless it is deliberate, and names its children exactly", () => {
+  for (const [path, entry] of Object.entries(loadIgnored())) {
+    assert.ok(entry.why in WHY, `${path}: unknown reason ${entry.why}`);
+    if (!DELIBERATE.includes(entry.why)) assert.ok(Number.isInteger(entry.issue) && entry.issue! > 0, `${path}: a gap needs the issue that decides it`);
+    if (entry.children) assert.ok(entry.children.length > 1 && new Set(entry.children).size === entry.children.length, `${path}: children`);
+    for (const full of entryPaths(path, entry)) assert.ok(evidenceFile(full.split(":")[0]!.replaceAll("*", "x")), `${full}: not an evidence file`);
   }
 });
 
 /** The check on runs of a real sweep, when there are any: LOEP_EVIDENCE_RUNS names run directories, separated by commas. */
-test("on the runs named in LOEP_EVIDENCE_RUNS, every field written reaches a dossier or the list", { skip: !process.env.LOEP_EVIDENCE_RUNS, timeout: 600_000 }, async () => {
+test("on the runs named in LOEP_EVIDENCE_RUNS, every field written arrives in a dossier or is on the list", { skip: !process.env.LOEP_EVIDENCE_RUNS, timeout: 600_000 }, async () => {
   for (const run of process.env.LOEP_EVIDENCE_RUNS!.split(",")) {
     const use = await evidenceUse(run);
-    assert.deepEqual(evidenceUseNl({ ...use, read: [] }), [], run);
+    assert.deepEqual(evidenceUseNl({ unread: use.unread, read: [] }), [], run);
   }
 });

@@ -1,0 +1,2128 @@
+{
+  "contrast.json:[].controls{scheme=\"dark\",width=320}": {
+    "issue": 829,
+    "why": "NON_TEXT_CONTRAST"
+  },
+  "contrast.json:[].controls{scheme=\"light\",width=320}": {
+    "issue": 829,
+    "why": "NON_TEXT_CONTRAST"
+  },
+  "contrast.json:[].forced.ms": {
+    "why": "PROBE"
+  },
+  "contrast.json:[].graphics{scheme=\"dark\",width=320}": {
+    "issue": 829,
+    "why": "NON_TEXT_CONTRAST"
+  },
+  "contrast.json:[].graphics{scheme=\"light\",width=320}": {
+    "issue": 829,
+    "why": "NON_TEXT_CONTRAST"
+  },
+  "contrast.json:[].hoverFocus": {
+    "children": [
+      "controls",
+      "fromPicture"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "contrast.json:[].measurements": {
+    "children": [
+      "[].box",
+      "[].region",
+      "[].tag"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "contrast.json:[].measurements[].range": {
+    "children": [
+      "darkest",
+      "lightest",
+      "worstRatio"
+    ],
+    "why": "SOMETIMES"
+  },
+  "contrast.json:[].url": {
+    "why": "IDENTITY"
+  },
+  "documents/*/facts.json:": {
+    "children": [
+      "bytes",
+      "label",
+      "sha256"
+    ],
+    "why": "IDENTITY"
+  },
+  "documents/*/facts.json:image.format": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "documents/*/facts.json:limit": {
+    "why": "PROBE"
+  },
+  "documents/*/facts.json:measuredAt": {
+    "why": "PROBE"
+  },
+  "documents/*/facts.json:pdf": {
+    "children": [
+      "pdfVersion",
+      "producer"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "documents/*/facts.json:pdf.counts": {
+    "children": [
+      "fields",
+      "headings",
+      "tables"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "documents/*/facts.json:pdf.pageText": {
+    "children": [
+      "[].recognisedWords",
+      "[].scanOnly"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "documents/*/facts.json:pdf.pdfUa.reasonNl": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "documents/blocked.json": {
+    "issue": 854,
+    "note": "requests the documents step held back",
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/engines-dark.json:results": {
+    "children": [
+      "[].description",
+      "[].impact",
+      "[].nodeCount",
+      "[].ruleUrl"
+    ],
+    "why": "ENGINE_META"
+  },
+  "pages/*/engines-dark.json:results[].nodes[].html": {
+    "why": "ENGINE_META"
+  },
+  "pages/*/engines-dark.json:results[].nodes[].target": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/engines-dark.json:retriedAfterTimeout": {
+    "note": "written only after a rule engine ran out of time",
+    "why": "ENGINE_META"
+  },
+  "pages/*/engines-dark.json:status.alfa.version": {
+    "why": "ENGINE_META"
+  },
+  "pages/*/engines-dark.json:status.axe-core.version": {
+    "why": "ENGINE_META"
+  },
+  "pages/*/engines-dark.json:summary": {
+    "why": "ENGINE_META"
+  },
+  "pages/*/engines-light.json:results[].impact": {
+    "why": "ENGINE_META"
+  },
+  "pages/*/engines-light.json:results[].nodes[].target": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/engines-light.json:retriedAfterTimeout": {
+    "note": "written only after a rule engine ran out of time",
+    "why": "ENGINE_META"
+  },
+  "pages/*/engines-light.json:status.alfa.version": {
+    "why": "ENGINE_META"
+  },
+  "pages/*/engines-light.json:status.axe-core.version": {
+    "why": "ENGINE_META"
+  },
+  "pages/*/engines-light.json:summary": {
+    "why": "ENGINE_META"
+  },
+  "pages/*/facts.json:": {
+    "children": [
+      "dir",
+      "media"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/facts.json:backgroundImages": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].fontSizePx",
+      "[].lang",
+      "[].path",
+      "[].ref",
+      "[].region",
+      "[].roleAttr",
+      "[].tag",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:clickables[].ax.description": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:collectError": {
+    "issue": 854,
+    "note": "loadRun leaves the page out and names it in collectFailed, which the gate reads",
+    "why": "GATE"
+  },
+  "pages/*/facts.json:controls": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].fontSizePx",
+      "[].labelBox",
+      "[].labelPath",
+      "[].lang",
+      "[].ref",
+      "[].roleAttr"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:controls[].ax.properties": {
+    "children": [
+      "controls",
+      "pressed",
+      "selected"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:controls[].hiddenBy": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/facts.json:frameListeners[].depth": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:frameListeners[].listeners": {
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "pages/*/facts.json:headings": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].fontSizePx",
+      "[].lang",
+      "[].path",
+      "[].ref",
+      "[].region",
+      "[].roleAttr",
+      "[].tag"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:headings[].ax": {
+    "children": [
+      "description",
+      "properties",
+      "role"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:iframes": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].fontSizePx",
+      "[].lang",
+      "[].path",
+      "[].ref",
+      "[].region",
+      "[].roleAttr",
+      "[].tag",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:iframes[].ax": {
+    "children": [
+      "description",
+      "ignored",
+      "properties",
+      "role"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:iframes[].text": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/facts.json:images": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].region",
+      "[].roleAttr"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:images[].ax": {
+    "children": [
+      "description",
+      "properties"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:images[].src": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/facts.json:images[].svgTitle": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/facts.json:images[].text": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/facts.json:landmarks": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].fontSizePx",
+      "[].lang",
+      "[].path",
+      "[].ref",
+      "[].region",
+      "[].roleAttr",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:landmarks[].ax": {
+    "children": [
+      "description",
+      "ignored",
+      "properties"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:landmarks[].text": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/facts.json:langParts": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].fontSizePx",
+      "[].lang",
+      "[].path",
+      "[].ref",
+      "[].region",
+      "[].roleAttr",
+      "[].tag",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:links": {
+    "children": [
+      "[].ariaHidden",
+      "[].box",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].roleAttr"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:links[].ax.description": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:links[].ax.properties.url": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:links[].contextFrom": {
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "pages/*/facts.json:links[].target": {
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "pages/*/facts.json:listeners": {
+    "children": [
+      "change",
+      "click",
+      "input",
+      "submit"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/facts.json:notLoaded": {
+    "issue": 854,
+    "note": "a stylesheet or script that did not arrive while measuring",
+    "why": "GATE"
+  },
+  "pages/*/facts.json:notLoadedAgain": {
+    "issue": 854,
+    "note": "a stylesheet or script that did not arrive while measuring",
+    "why": "GATE"
+  },
+  "pages/*/facts.json:structure.beforeHeading[].tag": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:structure.boldLeads[].kind": {
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "pages/*/facts.json:structure.headingsWithoutContent[].tag": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:tables": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].ax",
+      "[].box",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].region",
+      "[].roleAttr",
+      "[].tag",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:tables[].layoutRole": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/facts.json:tables[].text": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/facts.json:url": {
+    "why": "IDENTITY"
+  },
+  "pages/*/probes/content.json:images": {
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "pages/*/probes/content.json:viewport": {
+    "why": "PROBE"
+  },
+  "pages/*/probes/hosts.json": {
+    "issue": 854,
+    "why": "GATE"
+  },
+  "pages/*/probes/languages.json:textAlternatives": {
+    "children": [
+      "[].region",
+      "[].tag"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/media.json:elements[].attributes": {
+    "children": [
+      "loop",
+      "muted",
+      "preload"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/media.json:elements[].currentTime": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/media.json:note": {
+    "why": "PROBE"
+  },
+  "pages/*/probes/motion.json:": {
+    "children": [
+      "intervals",
+      "longOrInfinite",
+      "longTimeouts"
+    ],
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/named-narrow.json:controls": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].autocomplete",
+      "[].box",
+      "[].drawnBox",
+      "[].fontSizePx",
+      "[].hiddenBy",
+      "[].inForm",
+      "[].labelBackground",
+      "[].labelBox",
+      "[].labelPath",
+      "[].labelText",
+      "[].labelVisible",
+      "[].lang",
+      "[].name",
+      "[].placeholder",
+      "[].ref",
+      "[].required",
+      "[].roleAttr",
+      "[].text",
+      "[].type"
+    ],
+    "issue": 829,
+    "why": "NARROW_NAMES"
+  },
+  "pages/*/probes/named-narrow.json:controls[].ax": {
+    "children": [
+      "name",
+      "role"
+    ],
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/named-narrow.json:controls[].ax.description": {
+    "issue": 829,
+    "why": "NARROW_NAMES"
+  },
+  "pages/*/probes/named-narrow.json:controls[].ax.properties": {
+    "children": [
+      "checked",
+      "controls",
+      "describedby",
+      "editable",
+      "expanded",
+      "hasPopup",
+      "invalid",
+      "multiline",
+      "orientation",
+      "pressed",
+      "readonly",
+      "required",
+      "selected",
+      "settable",
+      "valuemax",
+      "valuemin",
+      "valuetext"
+    ],
+    "issue": 829,
+    "why": "NARROW_NAMES"
+  },
+  "pages/*/probes/named-narrow.json:controls[].region": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/named-narrow.json:controls[].tag": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/named-narrow.json:links": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].context",
+      "[].contextFrom",
+      "[].coveredText",
+      "[].fontSizePx",
+      "[].href",
+      "[].lang",
+      "[].parentTag",
+      "[].ref",
+      "[].roleAttr",
+      "[].sentence",
+      "[].sentenceFrom",
+      "[].target",
+      "[].text"
+    ],
+    "issue": 829,
+    "why": "NARROW_NAMES"
+  },
+  "pages/*/probes/named-narrow.json:links[].ax": {
+    "children": [
+      "name",
+      "role"
+    ],
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/named-narrow.json:links[].ax.description": {
+    "issue": 829,
+    "why": "NARROW_NAMES"
+  },
+  "pages/*/probes/named-narrow.json:links[].ax.properties.url": {
+    "issue": 829,
+    "why": "NARROW_NAMES"
+  },
+  "pages/*/probes/named-narrow.json:links[].region": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/named-narrow.json:links[].tag": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/named-narrow.json:screenshotClippedAt": {
+    "issue": 854,
+    "note": "where the narrow screenshot stops; the screenshots extractor names only the default one",
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/operables-narrow.json": {
+    "issue": 854,
+    "why": "GATE"
+  },
+  "pages/*/probes/operables.json": {
+    "issue": 854,
+    "why": "GATE"
+  },
+  "pages/*/probes/order-320.json:cssOrder[].box": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/order-320.json:note": {
+    "why": "PROBE"
+  },
+  "pages/*/probes/order-320.json:positioned[].box": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/order-320.json:positiveTabindex": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/order-320.json:reversed[].box": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/order-320.json:sequence": {
+    "children": [
+      "[].box",
+      "[].index",
+      "[].region"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/order.json:cssOrder[].box": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/order.json:note": {
+    "why": "PROBE"
+  },
+  "pages/*/probes/order.json:positioned[].box": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/order.json:positiveTabindex": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/order.json:reversed[].box": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/order.json:sequence": {
+    "children": [
+      "[].box",
+      "[].index",
+      "[].region"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/overlays-narrow.json": {
+    "issue": 828,
+    "why": "OVERLAYS"
+  },
+  "pages/*/probes/overlays.json": {
+    "issue": 828,
+    "why": "OVERLAYS"
+  },
+  "pages/*/probes/pictures.json:pictures": {
+    "children": [
+      "[].region",
+      "[].tag"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/pictures.json:pictures[].box": {
+    "children": [
+      "x",
+      "y"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/pictures.json:pictures[].sha256": {
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "pages/*/probes/pictures.json:recognised": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/placement.json:apartNl": {
+    "issue": 854,
+    "why": "GATE"
+  },
+  "pages/*/probes/portrait.json:": {
+    "children": [
+      "deviceScaleFactor",
+      "name",
+      "note",
+      "scrollWidth",
+      "viewport",
+      "viewportWidth"
+    ],
+    "why": "PROBE"
+  },
+  "pages/*/probes/portrait.json:clickables": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].ax",
+      "[].box",
+      "[].fontSizePx",
+      "[].html",
+      "[].lang",
+      "[].ref",
+      "[].region",
+      "[].roleAttr",
+      "[].tag",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/portrait.json:clickables[].focusable": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/portrait.json:clickables[].signals": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/portrait.json:clickables[].tabindex": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/portrait.json:clickables[].text": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/portrait.json:clipped": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].client",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].roleAttr",
+      "[].scroll",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/portrait.json:clipped[].textCut": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/portrait.json:content.images": {
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "pages/*/probes/portrait.json:content.viewport": {
+    "why": "PROBE"
+  },
+  "pages/*/probes/portrait.json:visibleControls": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/reflow.json:": {
+    "children": [
+      "deviceScaleFactor",
+      "name",
+      "note",
+      "viewport"
+    ],
+    "why": "PROBE"
+  },
+  "pages/*/probes/reflow.json:clickables": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].ax",
+      "[].box",
+      "[].fontSizePx",
+      "[].html",
+      "[].lang",
+      "[].ref",
+      "[].region",
+      "[].roleAttr",
+      "[].tag",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/reflow.json:clickables[].focusable": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/reflow.json:clickables[].signals": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/reflow.json:clickables[].tabindex": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/reflow.json:clickables[].text": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/reflow.json:clipped": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].client",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].roleAttr",
+      "[].scroll",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/reflow.json:clipped[].textCut": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/reflow.json:content": {
+    "children": [
+      "orientationRules",
+      "rotatedQuarterTurn"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/reflow.json:content.images": {
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "pages/*/probes/reflow.json:content.viewport": {
+    "why": "PROBE"
+  },
+  "pages/*/probes/reflow.json:offenders": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].region",
+      "[].roleAttr",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/reflow.json:visibleControls": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/skiplink.json:aim.following.path": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/skiplink.json:aim.target.path": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/skiplink.json:before.hash": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:firstTabStop": {
+    "children": [
+      "ariaHidden",
+      "ariaLabel",
+      "box",
+      "fontSizePx",
+      "lang",
+      "path",
+      "ref",
+      "region",
+      "roleAttr",
+      "scroll",
+      "viewportBox",
+      "visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/skiplink.json:firstTabStop.boxShadow": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:firstTabStop.coveredBy": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:firstTabStop.focusVisible": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:firstTabStop.href": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:firstTabStop.inViewport": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:firstTabStop.inputType": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:firstTabStop.outline": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:firstTabStop.outlineOffset": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:focusAfterActivation": {
+    "children": [
+      "ariaHidden",
+      "ariaLabel",
+      "box",
+      "fontSizePx",
+      "lang",
+      "path",
+      "ref",
+      "roleAttr",
+      "scroll",
+      "viewportBox",
+      "visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/skiplink.json:focusAfterActivation.boxShadow": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:focusAfterActivation.coveredBy": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:focusAfterActivation.focusVisible": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:focusAfterActivation.href": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:focusAfterActivation.inViewport": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:focusAfterActivation.inputType": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:focusAfterActivation.outline": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:focusAfterActivation.outlineOffset": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:focusAfterActivation.text": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:nextTabStop": {
+    "children": [
+      "ariaHidden",
+      "ariaLabel",
+      "box",
+      "fontSizePx",
+      "lang",
+      "path",
+      "ref",
+      "roleAttr",
+      "scroll",
+      "viewportBox",
+      "visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/skiplink.json:nextTabStop.boxShadow": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:nextTabStop.coveredBy": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:nextTabStop.focusVisible": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:nextTabStop.href": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:nextTabStop.inViewport": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:nextTabStop.inputType": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:nextTabStop.outline": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/skiplink.json:nextTabStop.outlineOffset": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/smallest.json:controls": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].autocomplete",
+      "[].box",
+      "[].disabled",
+      "[].drawnBox",
+      "[].fontSizePx",
+      "[].hiddenBy",
+      "[].inForm",
+      "[].labelBackground",
+      "[].labelBox",
+      "[].labelPath",
+      "[].labelVisible",
+      "[].lang",
+      "[].name",
+      "[].placeholder",
+      "[].ref",
+      "[].required",
+      "[].roleAttr",
+      "[].tabindex"
+    ],
+    "issue": 829,
+    "why": "NARROW_NAMES"
+  },
+  "pages/*/probes/smallest.json:controls[].ax": {
+    "children": [
+      "description",
+      "properties"
+    ],
+    "issue": 829,
+    "why": "NARROW_NAMES"
+  },
+  "pages/*/probes/smallest.json:links": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].context",
+      "[].contextFrom",
+      "[].fontSizePx",
+      "[].href",
+      "[].lang",
+      "[].parentTag",
+      "[].path",
+      "[].ref",
+      "[].roleAttr",
+      "[].sentence",
+      "[].sentenceFrom",
+      "[].target"
+    ],
+    "issue": 829,
+    "why": "NARROW_NAMES"
+  },
+  "pages/*/probes/smallest.json:links[].ax": {
+    "children": [
+      "description",
+      "properties",
+      "role"
+    ],
+    "issue": 829,
+    "why": "NARROW_NAMES"
+  },
+  "pages/*/probes/smallest.json:targets": {
+    "children": [
+      "[].height",
+      "[].width"
+    ],
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "pages/*/probes/smallest.json:textspacing": {
+    "children": [
+      "clippedBefore",
+      "shadowRootsStyled"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/smallest.json:textspacing.newlyClipped": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].client",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].roleAttr",
+      "[].scroll",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/smallest.json:textspacing.note": {
+    "why": "PROBE"
+  },
+  "pages/*/probes/smallest.json:viewport": {
+    "why": "PROBE"
+  },
+  "pages/*/probes/tabwalk-dark.json:": {
+    "children": [
+      "focusThrownAwayBy",
+      "initialFocus",
+      "outcome",
+      "stopCount"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops": {
+    "children": [
+      "[].box",
+      "[].viewportBox"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].focusScreenshot": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].frameStops": {
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "pages/*/probes/tabwalk-narrow.json:": {
+    "children": [
+      "focusThrownAwayBy",
+      "initialFocus"
+    ],
+    "issue": 829,
+    "why": "NARROW_FOCUS"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].boxShadow",
+      "[].clipVerified",
+      "[].coveredBy",
+      "[].focusNotMeasured",
+      "[].focusPixelShare",
+      "[].focusScreenshot",
+      "[].focusVisible",
+      "[].fontSizePx",
+      "[].frameStops",
+      "[].href",
+      "[].inViewport",
+      "[].index",
+      "[].indicatorColour",
+      "[].indicatorOver",
+      "[].indicatorRatio",
+      "[].inputType",
+      "[].internalStops",
+      "[].lang",
+      "[].onlyWithFocus",
+      "[].outline",
+      "[].outlineOffset",
+      "[].reachedAfterFocusLoss",
+      "[].ref",
+      "[].region",
+      "[].roleAttr",
+      "[].scroll",
+      "[].styleChanges",
+      "[].tag",
+      "[].text",
+      "[].unfocusedBoxShadow",
+      "[].unfocusedOutline",
+      "[].viewportBox",
+      "[].visible"
+    ],
+    "issue": 829,
+    "why": "NARROW_FOCUS"
+  },
+  "pages/*/probes/tabwalk.json:arrowReach[].reached[].region": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/tabwalk.json:focusThrownAwayBy[].afterStop": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk.json:stops[].box": {
+    "children": [
+      "width",
+      "x"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/tabwalk.json:stops[].frameStops[].path": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/tabwalk.json:stops[].viewportBox": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/targetsize.json:": {
+    "children": [
+      "[].height",
+      "[].width"
+    ],
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "pages/*/probes/textspacing.json:clippedBefore": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/textspacing.json:newlyClipped": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].client",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].roleAttr",
+      "[].scroll",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/textspacing.json:note": {
+    "why": "PROBE"
+  },
+  "pages/*/probes/timelimits.json:": {
+    "children": [
+      "dropped",
+      "fieldsFilledBeforeFiring"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/timelimits.json:cookies": {
+    "children": [
+      "[].expires",
+      "[].setBy"
+    ],
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "pages/*/probes/timelimits.json:cookies[].httpOnly": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/timelimits.json:elapsedMs": {
+    "why": "PROBE"
+  },
+  "pages/*/probes/timelimits.json:storage": {
+    "children": [
+      "atStart",
+      "clears",
+      "cookieWrites",
+      "removals"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/timelimits.json:timers": {
+    "children": [
+      "[].effects",
+      "[].kind"
+    ],
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "pages/*/probes/timelimits.json:timers[].firstFiredAtMs": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/timelimits.json:timers[].startedAtMs": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/widths.json:breakpoints": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/widths.json:measuredAt": {
+    "why": "PROBE"
+  },
+  "pages/*/probes/zoom200.json:": {
+    "children": [
+      "deviceScaleFactor",
+      "name",
+      "note",
+      "viewport"
+    ],
+    "why": "PROBE"
+  },
+  "pages/*/probes/zoom200.json:clickables": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].ax",
+      "[].box",
+      "[].fontSizePx",
+      "[].html",
+      "[].lang",
+      "[].ref",
+      "[].region",
+      "[].roleAttr",
+      "[].tag",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/zoom200.json:clickables[].focusable": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/zoom200.json:clickables[].signals": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/zoom200.json:clickables[].tabindex": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/zoom200.json:clickables[].text": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/zoom200.json:clipped": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].client",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].roleAttr",
+      "[].scroll",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/zoom200.json:clipped[].textCut": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/zoom200.json:content": {
+    "children": [
+      "orientationRules",
+      "rotatedQuarterTurn"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/zoom200.json:content.images": {
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "pages/*/probes/zoom200.json:content.viewport": {
+    "why": "PROBE"
+  },
+  "pages/*/probes/zoom200.json:offenders": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].region",
+      "[].roleAttr",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/zoom200.json:scrollWidth": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/zoom200.json:viewportWidth": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/zoom200.json:visibleControls": {
+    "why": "SOMETIMES"
+  },
+  "site-states.json:seeded": {
+    "children": [
+      "cookies",
+      "storedValues"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states.json:siteSha256": {
+    "why": "IDENTITY"
+  },
+  "site-states.json:states[].frame.reasonNl": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states.json:states[].notLoaded": {
+    "issue": 854,
+    "note": "a stylesheet or script that did not arrive while measuring a state",
+    "why": "GATE"
+  },
+  "site-states.json:states[].perPageType[].reasonNl": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/contrast-dark.json:": {
+    "children": [
+      "controls",
+      "graphics"
+    ],
+    "issue": 829,
+    "why": "NON_TEXT_CONTRAST"
+  },
+  "site-states/*/contrast-dark.json:measurements": {
+    "children": [
+      "[].background",
+      "[].foreground",
+      "[].ratio",
+      "[].required",
+      "[].text",
+      "[].where"
+    ],
+    "why": "SOMETIMES"
+  },
+  "site-states/*/contrast-dark.json:measurements[].bold": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/contrast-dark.json:measurements[].box": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/contrast-dark.json:measurements[].fontSizePx": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/contrast-dark.json:measurements[].range": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/contrast-dark.json:measurements[].reason": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/contrast-dark.json:measurements[].region": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/contrast-dark.json:measurements[].tag": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/contrast.json:controls": {
+    "children": [
+      "[].box",
+      "[].edge",
+      "[].edgeRatio",
+      "[].fill",
+      "[].fillRatio",
+      "[].outside",
+      "[].region",
+      "[].tag",
+      "[].text",
+      "[].where"
+    ],
+    "issue": 829,
+    "why": "NON_TEXT_CONTRAST"
+  },
+  "site-states/*/contrast.json:graphics": {
+    "children": [
+      "[].background",
+      "[].box",
+      "[].controlHasText",
+      "[].foreground",
+      "[].inControl",
+      "[].ratio",
+      "[].region",
+      "[].tag",
+      "[].where"
+    ],
+    "issue": 829,
+    "why": "NON_TEXT_CONTRAST"
+  },
+  "site-states/*/contrast.json:measurements": {
+    "children": [
+      "[].background",
+      "[].foreground",
+      "[].ratio",
+      "[].required",
+      "[].text",
+      "[].where"
+    ],
+    "why": "SOMETIMES"
+  },
+  "site-states/*/contrast.json:measurements[].bold": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/contrast.json:measurements[].box": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/contrast.json:measurements[].fontSizePx": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/contrast.json:measurements[].range": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/contrast.json:measurements[].reason": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/contrast.json:measurements[].region": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/contrast.json:measurements[].tag": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/engines.json:": {
+    "children": [
+      "status",
+      "summary"
+    ],
+    "why": "ENGINE_META"
+  },
+  "site-states/*/engines.json:results": {
+    "children": [
+      "[].description",
+      "[].impact",
+      "[].ruleUrl"
+    ],
+    "why": "ENGINE_META"
+  },
+  "site-states/*/engines.json:results[].nodes[].html": {
+    "why": "ENGINE_META"
+  },
+  "site-states/*/engines.json:results[].nodes[].target": {
+    "why": "SOMETIMES"
+  },
+  "site-states/*/engines.json:retriedAfterTimeout": {
+    "note": "written only after a rule engine ran out of time",
+    "why": "ENGINE_META"
+  },
+  "site-states/*/facts.json:": {
+    "children": [
+      "dir",
+      "frameListeners",
+      "framesNotInspected",
+      "headings",
+      "iframes",
+      "landmarks",
+      "lang",
+      "langParts",
+      "listeners",
+      "mainText",
+      "structure",
+      "tables",
+      "title",
+      "viewportMeta"
+    ],
+    "issue": 827,
+    "why": "STATE_FACTS"
+  },
+  "site-states/*/facts.json:backgroundImages": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].fontSizePx",
+      "[].lang",
+      "[].path",
+      "[].ref",
+      "[].region",
+      "[].roleAttr",
+      "[].tag",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/facts.json:clickables": {
+    "issue": 822,
+    "why": "STATE_CLICKABLES"
+  },
+  "site-states/*/facts.json:controls": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].autocomplete",
+      "[].box",
+      "[].disabled",
+      "[].drawnBox",
+      "[].fontSizePx",
+      "[].hiddenBy",
+      "[].inForm",
+      "[].labelBackground",
+      "[].labelBox",
+      "[].labelPath",
+      "[].labelVisible",
+      "[].lang",
+      "[].placeholder",
+      "[].ref",
+      "[].required",
+      "[].roleAttr",
+      "[].tabindex"
+    ],
+    "issue": 827,
+    "why": "STATE_FACTS"
+  },
+  "site-states/*/facts.json:controls[].ax": {
+    "children": [
+      "description",
+      "properties"
+    ],
+    "issue": 827,
+    "why": "STATE_FACTS"
+  },
+  "site-states/*/facts.json:controls[].name": {
+    "why": "PROBE"
+  },
+  "site-states/*/facts.json:counts": {
+    "issue": 828,
+    "why": "STATE_COUNTS"
+  },
+  "site-states/*/facts.json:images": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].region",
+      "[].roleAttr"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/facts.json:images[].ax": {
+    "children": [
+      "description",
+      "properties"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/facts.json:images[].src": {
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "site-states/*/facts.json:images[].svgTitle": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/facts.json:images[].text": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/facts.json:links": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].context",
+      "[].contextFrom",
+      "[].fontSizePx",
+      "[].href",
+      "[].lang",
+      "[].parentTag",
+      "[].ref",
+      "[].roleAttr",
+      "[].sentence",
+      "[].sentenceFrom",
+      "[].target"
+    ],
+    "issue": 827,
+    "why": "STATE_FACTS"
+  },
+  "site-states/*/facts.json:links[].ax": {
+    "children": [
+      "description",
+      "properties"
+    ],
+    "issue": 827,
+    "why": "STATE_FACTS"
+  },
+  "site-states/*/facts.json:media.elements[].attributes": {
+    "children": [
+      "loop",
+      "muted",
+      "preload"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/facts.json:media.elements[].currentTime": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/facts.json:media.framesNotInspected": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/facts.json:media.note": {
+    "why": "PROBE"
+  },
+  "site-states/*/facts.json:url": {
+    "why": "IDENTITY"
+  },
+  "site-states/*/focus-covered.json:walks[].stops": {
+    "children": [
+      "[].index",
+      "[].region",
+      "[].roleAttr"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/focus-covered.json:walks[].stops[].inViewport": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/focus-covered.json:walks[].stops[].tag": {
+    "why": "SOMETIMES"
+  },
+  "site-states/*/focus-covered.json:walks[].stops[].text": {
+    "why": "SOMETIMES"
+  },
+  "site-states/*/focus-covered.json:walks[].stops[].where": {
+    "why": "SOMETIMES"
+  },
+  "site-states/*/languages.json:minWords": {
+    "why": "PROBE"
+  },
+  "site-states/*/languages.json:stateStillReachedAfterwards": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/languages.json:textAlternatives": {
+    "children": [
+      "[].path",
+      "[].region",
+      "[].tag"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/languages.json:textBlocks": {
+    "children": [
+      "[].path",
+      "[].region",
+      "[].tag"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/order.json:cssOrder[].box": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/order.json:note": {
+    "why": "PROBE"
+  },
+  "site-states/*/order.json:positioned[].box": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/order.json:positiveTabindex": {
+    "why": "SOMETIMES"
+  },
+  "site-states/*/order.json:sequence": {
+    "children": [
+      "[].box",
+      "[].index",
+      "[].region"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/order.json:stateStillReachedAfterwards": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/overlays.json": {
+    "issue": 828,
+    "why": "OVERLAYS"
+  },
+  "site-states/*/pictures.json:": {
+    "children": [
+      "recognised",
+      "stateStillReachedAfterwards"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/pictures.json:pictures": {
+    "children": [
+      "[].region",
+      "[].tag"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/pictures.json:pictures[].box": {
+    "children": [
+      "x",
+      "y"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/pictures.json:pictures[].sha256": {
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "site-states/*/reflow.json": {
+    "issue": 828,
+    "why": "STATE_RESIZE"
+  },
+  "site-states/*/tabwalk.json:": {
+    "children": [
+      "focusThrownAwayBy",
+      "initialFocus"
+    ],
+    "issue": 829,
+    "why": "STATE_FOCUS"
+  },
+  "site-states/*/tabwalk.json:stops": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].boxShadow",
+      "[].clipVerified",
+      "[].focusNotMeasured",
+      "[].focusPixelShare",
+      "[].focusVisible",
+      "[].fontSizePx",
+      "[].frameStops",
+      "[].href",
+      "[].inViewport",
+      "[].index",
+      "[].indicatorColour",
+      "[].indicatorOver",
+      "[].indicatorRatio",
+      "[].inputType",
+      "[].internalStops",
+      "[].lang",
+      "[].outline",
+      "[].outlineOffset",
+      "[].reachedAfterFocusLoss",
+      "[].ref",
+      "[].region",
+      "[].roleAttr",
+      "[].scroll",
+      "[].styleChanges",
+      "[].unfocusedBoxShadow",
+      "[].unfocusedOutline",
+      "[].viewportBox",
+      "[].visible"
+    ],
+    "issue": 829,
+    "why": "STATE_FOCUS"
+  },
+  "site-states/*/tabwalk.json:stops[].focusScreenshot": {
+    "why": "SOMETIMES"
+  },
+  "site-states/*/tabwalk.json:stops[].path": {
+    "why": "SOMETIMES"
+  },
+  "site-states/*/tabwalk.json:stops[].tag": {
+    "why": "SOMETIMES"
+  },
+  "site-states/*/tabwalk.json:stops[].text": {
+    "why": "SOMETIMES"
+  },
+  "site-states/*/targets.json:": {
+    "children": [
+      "[].height",
+      "[].width"
+    ],
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "site-states/*/textspacing.json:": {
+    "children": [
+      "clippedBefore",
+      "shadowRootsStyled",
+      "textWithoutSpacing"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/textspacing.json:newlyClipped": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].box",
+      "[].client",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].roleAttr",
+      "[].scroll",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/textspacing.json:note": {
+    "why": "PROBE"
+  },
+  "site-states/*/timelimits-after-submit.json:action": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/timelimits-after-submit.json:probe.cookies[].httpOnly": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/timelimits-after-submit.json:probe.cookies[].setBy": {
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "site-states/*/timelimits-after-submit.json:probe.storage": {
+    "children": [
+      "atStart",
+      "clears",
+      "cookieWrites",
+      "removals"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/timelimits.json:": {
+    "children": [
+      "dropped",
+      "fieldsFilledBeforeFiring",
+      "stateStillReachedAfterwards"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/timelimits.json:cookies": {
+    "children": [
+      "[].expires",
+      "[].setBy"
+    ],
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "site-states/*/timelimits.json:cookies[].httpOnly": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/timelimits.json:elapsedMs": {
+    "why": "PROBE"
+  },
+  "site-states/*/timelimits.json:storage": {
+    "children": [
+      "atStart",
+      "clears",
+      "cookieWrites",
+      "removals"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/timelimits.json:timers": {
+    "children": [
+      "[].effects",
+      "[].kind"
+    ],
+    "issue": 854,
+    "why": "DERIVED"
+  },
+  "site-states/*/timelimits.json:timers[].firstFiredAtMs": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/timelimits.json:timers[].startedAtMs": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/zoom200.json": {
+    "issue": 828,
+    "why": "STATE_RESIZE"
+  },
+  "states.json:arrowFocus": {
+    "children": [
+      "[].fromTabStop",
+      "[].key",
+      "[].page"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "states.json:blockers": {
+    "issue": 830,
+    "why": "BLOCKERS"
+  },
+  "states.json:downEvents": {
+    "children": [
+      "[].control",
+      "[].details",
+      "[].kind",
+      "[].listenerOn",
+      "[].page",
+      "[].state",
+      "[].via",
+      "[].viewport"
+    ],
+    "why": "SOMETIMES"
+  },
+  "states.json:embedded": {
+    "children": [
+      "[].apartNl",
+      "[].url"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "states.json:examined.hoverTargets": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "states.json:hoverCoverage.limit": {
+    "why": "PROBE"
+  },
+  "states.json:hoverCoverage.notExaminedExamples": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "states.json:hoverNonText[].boundary": {
+    "children": [
+      "box",
+      "region",
+      "tag",
+      "where"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "states.json:hoverNonText[].boundary.text": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "states.json:hoverNonText[].graphic": {
+    "children": [
+      "box",
+      "region",
+      "tag",
+      "where"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "states.json:hoverNonText[].graphic.controlHasText": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "states.json:hoverNonText[].graphic.inControl": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "states.json:hoverNonText[].shapes": {
+    "children": [
+      "[].box",
+      "[].tag",
+      "[].where"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "states.json:hoverNonText[].shapes[].dashed": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "states.json:hoverNonText[].shapes[].strokeWidth": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "states.json:singleKeys.reactions[].details": {
+    "issue": 854,
+    "why": "DERIVED"
+  }
+}
