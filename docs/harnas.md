@@ -63,11 +63,17 @@ loep setup --agent opencode --model vlam/vlam-code-vast --command vlam-code
 
 `vlam-code` is een script dat de sleutel en de tunnel klaarzet en daarna OpenCode start. Het hoort niet bij loep. Werkt VLAM zonder dat script in je OpenCode, laat `--command` dan weg. Staat de sleutel in een variabele, kijk dan of `pass-env` nodig is; `VLAM_KEY` en `VLAM_KEY_PREPAID` geeft loep vanzelf door. Gebruik je Claude Code met het script `vlam-claude`, dan is het `--agent claude --model vlam-code-vast --command vlam-claude`.
 
-Zet in OpenCode ook de grens van het model. VLAM weigert een vraag boven 240.000 tokens, en zonder grens weet OpenCode niet wanneer het een lange sessie moet samenvatten. Een agent met veel schermafbeeldingen stopt dan halverwege. Zet het bij het model in je configuratie van OpenCode, naast de rest van de provider:
+Zet in OpenCode ook de grens van het model. VLAM weigert een vraag boven 240.000 tokens, en zonder grens weet OpenCode niet wanneer het een lange sessie moet samenvatten. Een agent met veel schermafbeeldingen stopt dan halverwege. Zet hem in je configuratie van OpenCode bij het model, onder de provider `vlam`. De naam van het model is dezelfde als in de rest van je provider:
 
 ```json
-"vlam-code-vast": {
-  "limit": { "context": 240000, "output": 32000 }
+"provider": {
+  "vlam": {
+    "models": {
+      "vlam-code-vast": {
+        "limit": { "context": 240000, "output": 32000 }
+      }
+    }
+  }
 }
 ```
 
