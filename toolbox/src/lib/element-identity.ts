@@ -22,6 +22,8 @@ export interface IdentifiableElement {
   type?: string | null;
   labelText?: string | null;
   ariaLabel?: string | null;
+  /** What names it without text of its own, from the DOM: aria-labelledby, title, the alt or label of an icon inside it. */
+  domLabel?: string | null;
   region?: string | null;
   /** The name attribute of a form field. */
   name?: string | null;
@@ -45,9 +47,9 @@ const normalised = (text: string | null | undefined): string => digitsAsZero((te
 
 /** Attributes that say how an element is now, not what it is, and the ones a framework numbers itself. */
 const STATE_ATTRIBUTES = /\s(style|aria-expanded|aria-pressed|aria-selected|aria-checked|aria-hidden|aria-current|aria-busy|open|hidden|inert|data-reactid|data-state|data-headlessui-state|data-focus-visible-added|tabindex)(="[^"]*")?(?=[\s>/])/g;
-/** Class names that say how an element is now: `is-open`, `has-focus`, `menu-active`, `show`, `in`, `menu--open-left`, `ng-touched`. */
+/** Class names that say how an element is now: `is-open`, `has-focus`, `menu-active`, `show`, `in`, `menu--open-left`, `ng-touched`. `btn--show-more` is a name. */
 const STATE_WORDS = "open|opened|closed|active|expanded|collapsed|show|shown|visible|selected|current|focus|focused";
-const STATE_CLASS = new RegExp(`^(is-|has-)|(^|-)(${STATE_WORDS})$|^in$|^[a-z0-9-]+--(${STATE_WORDS})(-\\w+)?$|^ng-(touched|untouched|dirty|pristine|valid|invalid)$`);
+const STATE_CLASS = new RegExp(`^(is-|has-)|(^|-)(${STATE_WORDS})$|^in$|^[a-z0-9-]+--(${STATE_WORDS})(-(left|right|up|down))?$|^ng-(touched|untouched|dirty|pristine|valid|invalid)$`);
 const ID_ATTRIBUTES = /\b(id|for|aria-controls|aria-labelledby|aria-describedby|aria-owns|aria-activedescendant)="([^"]*)"/g;
 
 /** Whether an id looks made by a framework (`:r3:`, `ember412`, `a1b2c3d4e5`): such a value is blanked. Any digit counts. */
@@ -62,14 +64,18 @@ const fieldName = (element: IdentifiableElement): string => (element.name && !ge
 
 /**
  * A link target with what changes between loads set to 0: the value of a cache buster or session in
- * the query (`?_=`, `jsessionid`) and runs of 8 digits or more (a timestamp). The digits of the
- * path stay: `/nieuws/12` is another page than `/nieuws/13`.
+ * the query (`?_=`, `jsessionid`) and runs of 8 digits or more (a timestamp). A fragment a framework
+ * made is blanked. The digits of the path stay: `/nieuws/12` is another page than `/nieuws/13`.
  */
 export function hrefShape(href: string): string {
-  return href
+  // A fragment a framework made (`#ember412`, `#:r3:`, `#collapse-3f2a1b9c`) is blanked; `#post-17` stays.
+  const hash = href.indexOf("#");
+  const fragment = hash < 0 ? "" : href.slice(hash + 1);
+  const base = hash < 0 ? href : href.slice(0, hash);
+  return `${base
     .replace(/;jsessionid=[^?#]*/gi, ";jsessionid=0")
     .replace(/([?&](?:_|jsessionid|sid|phpsessid|cb|ts|timestamp)=)[^&#]*/gi, "$10")
-    .replace(/\d{8,}/g, "0");
+    .replace(/\d{8,}/g, "0")}${hash < 0 ? "" : `#${generatedName(fragment) ? "" : fragment}`}`;
 }
 
 /**
@@ -88,9 +94,13 @@ export function openingTagShape(html: string | null | undefined): string {
   ).slice(0, OPENING_TAG_PREFIX);
 }
 
-/** What an element says in the DOM: its text, label or aria-label, normalised. Empty when it has none. */
+/**
+ * What an element says in the DOM: its text, label, aria-label, or what names it otherwise
+ * (aria-labelledby, title, the alt of an image or the label of an icon inside it), normalised.
+ * Empty when it has none. Never from the accessibility tree, which is empty behind a modal.
+ */
 export function domName(element: IdentifiableElement): string {
-  return normalised(element.text) || normalised(element.labelText) || normalised(element.ariaLabel);
+  return normalised(element.text) || normalised(element.labelText) || normalised(element.ariaLabel) || normalised(element.domLabel);
 }
 
 /** @deprecated The accessibility tree no longer counts: use `domName`. */
@@ -110,7 +120,7 @@ export function parentShape(element: { path: string[] }): string {
  * counted, not merged (`newInState`, `withoutPageStops`).
  */
 export function contentKey(element: IdentifiableElement): string {
-  const parts = [element.tag, element.type ?? "", fieldName(element), (element.autocomplete ?? "").toLowerCase(), normalised(element.text), normalised(element.labelText), normalised(element.ariaLabel), element.href ? hrefShape(element.href) : "", element.region ?? "", openingTagShape(element.html)];
+  const parts = [element.tag, element.type ?? "", fieldName(element), (element.autocomplete ?? "").toLowerCase(), normalised(element.text), normalised(element.labelText), normalised(element.ariaLabel), normalised(element.domLabel), element.href ? hrefShape(element.href) : "", element.region ?? "", openingTagShape(element.html)];
   return (domName(element) ? parts : [...parts, parentShape(element)]).join("|");
 }
 

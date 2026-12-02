@@ -111,6 +111,8 @@ export interface Element {
   region: string | null;
   roleAttr: string | null;
   ariaLabel: string | null;
+  /** What names an element without text of its own in the DOM: aria-labelledby, title, the alt or label of an icon inside it. Absent when it has none, and in older runs. */
+  domLabel?: string;
   ariaHidden: boolean;
   lang: string | null;
   ax?: AxInfo | null;

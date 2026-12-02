@@ -60,6 +60,7 @@ test("an element of a state is new only when its own page did not have it on loa
 test("more attributes and classes that say how an element is now drop out of the opening tag", () => {
   assert.equal(openingTagShape('<div class="panel collapsed closed in ng-touched ng-dirty ng-invalid menu--open-left card--active" data-state="open" data-headlessui-state="open" aria-checked="true" inert aria-busy="false" data-focus-visible-added>'), '<div class="panel">');
   assert.equal(openingTagShape('<div class="fade-in login">'), '<div class="fade-in login">', "a class that only ends in -in is a name");
+  assert.equal(openingTagShape('<a class="btn--show-more link--open-external">'), '<a class="btn--show-more link--open-external">', "a modifier that only starts with a state word is a name");
 });
 
 test("a link target keeps the digits of its path and loses what changes between loads", () => {
@@ -69,6 +70,10 @@ test("a link target keeps the digits of its path and loses what changes between 
   assert.equal(hrefShape("/a;jsessionid=AB12CD?x=1"), "/a;jsessionid=0?x=1");
   assert.equal(hrefShape("/agenda?van=20261202"), "/agenda?van=0", "a run of eight digits is a date or a timestamp");
   assert.equal(nameOrText, domName, "the old name stays as an alias");
+  assert.equal(hrefShape("/pagina#ember412"), "/pagina#");
+  assert.equal(hrefShape("#:r3:"), "#");
+  assert.equal(hrefShape("/faq#collapse-3f2a1b9c"), "/faq#");
+  assert.equal(hrefShape("/nieuws#post-17"), "/nieuws#post-17", "a fragment a person wrote stays");
 });
 
 test("a field name with digits a person wrote stays, one a framework made is blanked", () => {
@@ -78,6 +83,14 @@ test("a field name with digits a person wrote stays, one a framework made is bla
   assert.equal(key("ember-412"), key("ember-977"));
   assert.equal(key("mat-input-3"), key(""));
   assert.equal(key("ui-id-5"), key(""));
+});
+
+test("an element without text is named by what names it in the DOM, so two icon buttons stay two", () => {
+  const icon = (domLabel: string | null) => el("button", "#balk > button", { html: '<button class="icoon">', domLabel });
+  assert.notEqual(contentKey(icon("Zoeken")), contentKey(icon("Menu")));
+  assert.equal(domName(icon("Zoeken")), "zoeken");
+  assert.deepEqual(newInState([icon("Zoeken"), icon("Menu")], indexOnLoad([icon("Zoeken")])).map((element) => element.domLabel), ["Menu"]);
+  assert.equal(domName(icon(null)), "");
 });
 
 test("a form field is also its name and autocomplete, and a generated name does not count", () => {

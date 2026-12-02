@@ -624,3 +624,20 @@ test("the boundary of a radio button clipped to a pixel is measured on the label
   assert.equal(controls.find((control) => control.where === "#by-mail")!.box.width, 13);
   await page.context().close();
 });
+
+test("an element without text gets a name from the DOM: aria-labelledby, title, the alt of an image or the label of an icon", async () => {
+  const page = await open("/search-focus.html");
+  await page.evaluate(() => {
+    document.body.innerHTML = `
+      <span id="kop">Nieuwsbrief</span>
+      <button id="a" aria-labelledby="kop"></button>
+      <button id="b" title="Zoeken"></button>
+      <button id="c"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="Menu" width="16" height="16"></button>
+      <button id="d"><svg role="img" aria-label="Sluiten" width="16" height="16"></svg></button>
+      <button id="e">Verder</button>`;
+  });
+  const facts = await call<{ controls: { path: string[]; text: string; domLabel?: string }[] }>(page, "collectFacts");
+  const label = (id: string) => facts.controls.find((control) => control.path.join(" ").endsWith(`#${id}`))?.domLabel;
+  assert.deepEqual(["a", "b", "c", "d", "e"].map(label), ["Nieuwsbrief", "Zoeken", "Menu", "Sluiten", undefined], "an element with text of its own needs none");
+  await page.context().close();
+});
