@@ -492,6 +492,14 @@ export interface UnknownDialogMeasurements {
 /** The attempt on a form that a visitor makes: only what the form asks for, the rest left empty. */
 export const REGULAR_PATH = "verplichte velden gevuld, optionele leeg";
 
+/**
+ * Whether a form asks the user to check or confirm before it sends (WCAG 3.3.4): no step (`none`), a
+ * window of the browser itself (`nativeConfirm`), a dialog of the page (`dialog`), a step or page that
+ * shows the input with a way to change it (`reviewPage`), a checkbox with which the user confirms
+ * (`checkbox`), or not to tell from what could be seen without sending (`cannotTell`).
+ */
+export type ConfirmationStep = "none" | "nativeConfirm" | "dialog" | "reviewPage" | "checkbox" | "cannotTell";
+
 export interface FormErrorState {
   page: string;
   form: string;
@@ -506,9 +514,26 @@ export interface FormErrorState {
   submitControl: string | null;
   /** Whether filling in a field and leaving it changed the address or opened a window. */
   changeOnInput?: string;
+  /** The step before sending, from what the attempts showed and else from the markup of the form. Absent in older runs. */
+  confirmationStep?: ConfirmationStep;
+  confirmation?: {
+    /** `proef` when an attempt showed it, `opmaak` when the markup of the form says it, null with `cannotTell`. */
+    seenBy: "proef" | "opmaak" | null;
+    /** Whether the first attempt that submitted already sent the form on (held back or sent): to its action, as a new page or by a script of the site; a count for another party and socket messages are left out. Null when no attempt submitted. */
+    firstSubmitWrote: boolean | null;
+    /** Whether the write that decided `none` was held back by the guard (true) or reached a test environment (false); null when no write decided it. */
+    writeHeldBack: boolean | null;
+    /** Words in the name of a submit control, a heading of the form or the text before it that point at a transaction with a legal or financial consequence, or one that cannot be undone. */
+    transactionWords: string[];
+    nl: string;
+  };
+  /** Why the form got no (more) attempts: a form without fields is never submitted, and a form that was gone or changed at a later attempt is not looked for elsewhere. Absent when every attempt was made. */
+  notAttemptedNl?: string;
   attempts: {
     input: string;
     submitted: boolean;
+    /** Whether the input was complete and valid: the required fields filled in, nothing the probe had no value for, nothing marked invalid. Absent in older runs. */
+    completeInput?: boolean;
     requestBlocked: boolean;
     /** Only on a test environment where the run may write: what the server answered to the submission. */
     sent?: { method: string; path: string; status: number }[];
@@ -530,6 +555,24 @@ export interface FormErrorState {
     styleChangedOnly?: { name: string | null; changes: string[] }[];
     newVisibleMessages: string[];
     liveRegionMessages: string[];
+    /**
+     * What came between the click and sending: a window of the browser (dismissed, so nothing was sent by it), a dialog
+     * of the page, a step that shows the input with a control to change it, or a request that can change something
+     * (`write`). `control` is the control that was clicked. Absent in older runs and when nothing of this was seen.
+     */
+    confirmation?: {
+      seen: "nativeConfirm" | "dialog" | "reviewPage" | "write";
+      control: string;
+      detail?: string;
+      /** Whether the input of the attempt was complete and valid, and whether the clicked control submits the form to where the form goes (not formtarget or another window); a script of its own listening to it is noted. */
+      complete?: boolean;
+      submitControl?: boolean;
+      listens?: boolean;
+      /** With `write`: whether it went to another origin (a payment provider), whether the guard held it back, and whether the checkbox to confirm was checked. */
+      elsewhere?: boolean;
+      heldBack?: boolean;
+      boxChecked?: boolean;
+    };
     /** What a simulated screen reader said by itself after the submission. Absent in older runs and when the submission replaced the page. */
     spokenByItself?: SpokenByItself;
     focusAfterSubmit: string | null;
@@ -555,6 +598,8 @@ export interface FormErrorState {
 export interface States {
   dialogs: DialogState[];
   formErrors: FormErrorState[];
+  /** Set when the form probe recorded the step before sending (`confirmationStep`, WCAG 3.3.4); absent in older runs. */
+  confirmationProbe?: number;
   singleKeys: {
     pagesExamined: number;
     keysPressed: string[];

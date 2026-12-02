@@ -43,6 +43,8 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * whether it is a dialog.
  * 21: per page and per state the harmless test value pasted into every password field and field for a one-time code (3.3.8).
  * 21: per page and per state the repeated items and icons that differ only in colour, with the ratio between the colours (1.4.1).
+ * 21: the form probe records the step before sending (`confirmationStep`, WCAG 3.3.4) and takes on a form without fields
+ * that points at a transaction.
  */
 export const SWEEP_STAMP_VERSION = 21;
 

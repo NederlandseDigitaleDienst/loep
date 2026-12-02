@@ -2946,8 +2946,57 @@ function regularPath(forms: FormErrorState[]): { note: string; silentForms: numb
 /** What a form does when it is submitted empty, with invalid input and the way a visitor fills it in; without permission the request itself is blocked. */
 export const formErrors: Extractor = (run) =>
   run.states
-    ? { examined: true, method: "Elk formulier is leeg en met ongeldige invoer verstuurd, en daarna zoals een bezoeker het doet: de verplichte velden gevuld met de vaste testwaarden en de optionele leeg (zie `regularPath`). Het verzoek naar de server is tegengehouden, behalve op een testomgeving waar versturen mag. Vastgelegd is welke velden als ongeldig zijn gemarkeerd, welke tekst erbij kwam, wat er in live-regio's werd gemeld, waar de focus heen ging en of het versturen een uitkomst had (`outcome`). Na leeg en ongeldig versturen staat in `styleChangedOnly` welke velden alleen van uiterlijk veranderden ten opzichte van vóór de eerste poging (rand, omlijning, schaduw, achtergrond, tekstkleur, hoogte of kleur van het label), gelezen zonder focus en met de muis weg, zonder aria-invalid, zonder ongeldige toestand van de browser en zonder nieuwe tekst bij het veld; `fieldsOnlyChangedLook` zet de eerste 25 op een rij, `count` zegt hoeveel er zijn. Een formulier dat alleen in een toestand van het sitemodel staat (een latere stap, een geopend paneel) is daar op dezelfde manier getest en heeft `state`; een formulier dat al op een pagina is getest, is niet nog eens verstuurd (`inStates`).", formsExamined: run.states.examined.forms, stepsNotExamined: notExaminedSteps(run, ["forms"]), regularPath: regularPath(run.states.formErrors), afterFilledSubmit: afterFilledSubmit(run), fieldsOnlyChangedLook: fieldsOnlyChangedLook(run.states.formErrors), inStates: inStatesSummary(run, run.states.formsInStates, (row) => row.forms > 0), forms: run.states.formErrors }
+    ? { examined: true, method: "Elk formulier is leeg en met ongeldige invoer verstuurd, en daarna zoals een bezoeker het doet: de verplichte velden gevuld met de vaste testwaarden en de optionele leeg (zie `regularPath`). Het verzoek naar de server is tegengehouden, behalve op een testomgeving waar versturen mag. Vastgelegd is welke velden als ongeldig zijn gemarkeerd, welke tekst erbij kwam, wat er in live-regio's werd gemeld, waar de focus heen ging en of het versturen een uitkomst had (`outcome`). Na leeg en ongeldig versturen staat in `styleChangedOnly` welke velden alleen van uiterlijk veranderden ten opzichte van vóór de eerste poging (rand, omlijning, schaduw, achtergrond, tekstkleur, hoogte of kleur van het label), gelezen zonder focus en met de muis weg, zonder aria-invalid, zonder ongeldige toestand van de browser en zonder nieuwe tekst bij het veld; `fieldsOnlyChangedLook` zet de eerste 25 op een rij, `count` zegt hoeveel er zijn. Een formulier dat alleen in een toestand van het sitemodel staat (een latere stap, een geopend paneel) is daar op dezelfde manier getest en heeft `state`; een formulier dat al op een pagina is getest, is niet nog eens verstuurd (`inStates`).", formsExamined: run.states.examined.forms, stepsNotExamined: notExaminedSteps(run, ["forms"]), regularPath: regularPath(run.states.formErrors), afterFilledSubmit: afterFilledSubmit(run), fieldsOnlyChangedLook: fieldsOnlyChangedLook(run.states.formErrors), inStates: inStatesSummary(run, run.states.formsInStates, (row) => row.forms > 0), forms: run.states.formErrors, confirmation: run.states.confirmationProbe ? confirmationRows(run.states.formErrors) : { examined: false, note: "De run is van voor deze meting: van geen formulier is vastgelegd of er een stap voor het versturen is." } }
     : NOT_EXAMINED;
+
+/** How much a result says, to keep the strongest of one form seen on several pages: a step seen by an attempt, a step in the markup, no step seen by an attempt, no step by the markup, and nothing. */
+export const confirmationWeight = (form: Pick<FormErrorState, "confirmationStep" | "confirmation">): number =>
+  form.confirmationStep === undefined || form.confirmationStep === "cannotTell" ? 0 : form.confirmationStep === "none" ? (form.confirmation?.seenBy === "proef" ? 2 : 1) : form.confirmation?.seenBy === "proef" ? 4 : 3;
+
+/**
+ * Per form that points at a transaction (WCAG 3.3.4), whether a step to check or confirm comes before it
+ * sends. `rows` are the forms without such a step, `undecided` those where it could not be told without
+ * sending, `withStep` those with one. The same form on several pages is one entry with its pages.
+ */
+/** A form without fields, never submitted, whose markup shows no step: a candidate for the judge, with the rows without a step. */
+const unsentCandidate = (form: FormErrorState): boolean => form.fields.length === 0 && form.confirmationStep === "cannotTell" && form.confirmation?.seenBy === "opmaak";
+
+export function confirmationRows(forms: FormErrorState[]): Record<string, unknown> {
+  const judged = forms.filter((form) => form.confirmationStep !== undefined && (form.confirmation?.transactionWords.length ?? 0) > 0);
+  // One form on several pages is one entry, with what the strongest of its results says.
+  const grouped = new Map<string, { form: FormErrorState; pages: string[] }>();
+  for (const form of judged) {
+    const key = `${form.form}|${form.submitControl}|${form.openedVia}`;
+    const entry = grouped.get(key);
+    if (!entry) grouped.set(key, { form, pages: [form.page] });
+    else {
+      if (!entry.pages.includes(form.page)) entry.pages.push(form.page);
+      if (confirmationWeight(form) > confirmationWeight(entry.form)) entry.form = form;
+    }
+  }
+  const row = ({ form, pages }: { form: FormErrorState; pages: string[] }): Record<string, unknown> => ({
+    pages,
+    form: form.form,
+    ...(form.openedVia ? { openedVia: form.openedVia } : {}),
+    submitControl: form.submitControl,
+    transactionWords: form.confirmation!.transactionWords,
+    confirmationStep: form.confirmationStep,
+    seenBy: form.confirmation!.seenBy,
+    firstSubmitWrote: form.confirmation!.firstSubmitWrote,
+    writeHeldBack: form.confirmation!.writeHeldBack,
+    ...(form.fields.length === 0 ? { submitted: false } : {}),
+    nl: form.confirmation!.nl,
+  });
+  const entries = [...grouped.values()];
+  return {
+    examined: true,
+    method: "Van elk formulier is gelezen of de gekozen verzendknop (ook een verborgen knop van een latere stap), de naam of een kop van het formulier op een transactie wijst: intrekken, betalen, bestellen, definitief, annuleren, verwijderen, of aanvragen, indienen en verzenden met een gevolg in de tekst ervoor (leges, kosten, niet terug te draaien). Per formulier staat in `confirmationStep` welke stap er voor het versturen is: `none`, `nativeConfirm` (een venster van de browser, geannuleerd), `dialog`, `reviewPage` (de invoer getoond met een knop om te wijzigen), `checkbox` (een selectievakje om te bevestigen) of `cannotTell`. `seenBy` zegt of een poging met volledige geldige invoer het liet zien (`proef`) of de opmaak (`opmaak`); `firstSubmitWrote` of de eerste poging met volledige geldige invoer het formulier meteen verstuurde, en `writeHeldBack` of de bewaking dat tegenhield (dan is het antwoord van de server niet gezien). Een formulier zonder velden (een knop om in te trekken of te annuleren) wordt nooit verstuurd: alleen de opmaak is gelezen, en zonder stap in de opmaak staat het als kandidaat in `rows` met `submitted: false`.",
+    transactionForms: entries.length,
+    rows: entries.filter((entry) => entry.form.confirmationStep === "none" || unsentCandidate(entry.form)).map(row),
+    undecided: entries.filter((entry) => entry.form.confirmationStep === "cannotTell" && !unsentCandidate(entry.form)).map(row),
+    withStep: entries.filter((entry) => !["none", "cannotTell"].includes(entry.form.confirmationStep!)).map(row),
+  };
+}
 
 /** Per state whose recipe fills in a form: the messages that appeared when the sweep sent it, with their region and the focus (4.1.3). */
 function afterFilledSubmit(run: RunData): Record<string, unknown> {
