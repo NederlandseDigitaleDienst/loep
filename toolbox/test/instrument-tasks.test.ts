@@ -414,6 +414,23 @@ test("a drop on the norm is checked against the procedure the verifier's task ga
   assert.match((await checkInstrumentVerdict(dir, "1.4.3", "final")).join(), /a finding dropped as notSupported rests on the procedure/);
   write(verify.output, dropAs("De datum hoort bij de merknaam in de kop; de procedure zegt: \u201eUitgezonderd zijn tekst in een uitgeschakeld bedieningselement\u201d en \u201etekst in een logo of merknaam\u201d."));
   assert.deepEqual(await checkInstrumentVerdict(dir, "1.4.3", "final"), []);
+
+  // Moved to another criterion with the passage that places it there: only where a round can still take it as a finding (#811).
+  const cross = { criterion: "1.4.11", page: "P1", where: "rand om de kop", evidence: [again], noteNl: "De rand om de kop is lichtgrijs op wit." };
+  const moveTo = (belongsTo: string): Verdict => ({ ...final, crossCandidates: [{ ...cross, criterion: belongsTo }], verification: { judgeOutcome: "failed", findings: [final.verification!.findings[0]!, { key: "F2", reproduced: false, evidence: [again], dropped: "wrongCriterion", belongsTo, reasonNl: "Het gaat om de rand; de procedure zegt \u201eContrast van randen, pictogrammen en de focusaanduiding hoort bij 1.4.11\u201d." }] } });
+  write(verify.output, moveTo("1.4.11"));
+  assert.deepEqual(await checkInstrumentVerdict(dir, "1.4.3", "final"), [], "the judge of 1.4.11 passed: its verifier rules on what is passed on");
+  write(verify.output, moveTo("1.4.5"));
+  assert.match((await checkInstrumentVerdict(dir, "1.4.3", "final")).join(), /criterion 1\.4\.5 is not in this run/);
+  const judgePath = join(dir, "verdicts", "1.4.11", "oordeel.json");
+  const passedJudge = readFileSync(judgePath, "utf8");
+  const shown = observe("b-1411", "contrast");
+  write(join("verdicts", "1.4.11", "oordeel.json"), { criterion: "1.4.11", outcome: "failed", rule: "R1", summaryNl: "De rand van het zoekveld steekt te weinig af op de startpagina.", observations: [seen([shown])], findings: [finding("F1", [shown])] });
+  assert.deepEqual(await checkInstrumentVerdict(dir, "1.4.11", "judge"), []);
+  write(verify.output, moveTo("1.4.11"));
+  assert.match((await checkInstrumentVerdict(dir, "1.4.3", "final")).join(), /the judge of 1\.4\.11 failed it, and a failed criterion gets no finishing round/);
+  writeFileSync(judgePath, passedJudge);
+  assert.deepEqual(await checkInstrumentVerdict(dir, "1.4.11", "judge"), []);
   write(verify.output, final);
   assert.deepEqual(await checkInstrumentVerdict(dir, "1.4.3", "final"), []);
 });

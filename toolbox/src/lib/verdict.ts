@@ -600,23 +600,53 @@ export interface VerificationContext extends InstrumentContext {
   judge: Verdict;
   /** The procedure of this criterion as the verifier's task gave it. Without it, the passage a drop on the norm quotes is not checked. */
   procedureText?: string;
+  /** The pages of the legend an observation was made on, and the pages the legend gives an address for. Without them, whether a drop looked at the finding's own page is not checked. */
+  pagesOf?: (ref: string) => string[];
+  addressedPages?: string[];
+  /**
+   * Why a finding cannot move to this criterion as a finding, or null when it can: its judge failed it, so it gets
+   * no finishing round to rule on what is passed on (#811). Without it, where a finding moves is not checked.
+   */
+  cannotReceive?: (criterion: string) => string | null;
+}
+
+const withoutHashOrSlash = (url: string): string => url.replace(/#.*$/, "").replace(/\/+$/, "");
+
+/** The pages of the legend that have an address. */
+export const addressedPages = (legend: Record<string, unknown>): string[] => Object.entries(legend).filter(([, entry]) => typeof (entry as { url?: unknown } | null)?.url === "string").map(([label]) => label);
+
+/** The pages of the legend whose address is where an observation started or ended. */
+export function pagesOfObservation(record: { state?: { start?: unknown } | null; page?: { url?: string } | null } | undefined, legend: Record<string, unknown>): string[] {
+  if (!record) return [];
+  const start = record.state?.start as { url?: unknown } | undefined;
+  const urls = [start?.url, record.page?.url].filter((url): url is string => typeof url === "string").map(withoutHashOrSlash);
+  return Object.entries(legend)
+    .filter(([, entry]) => typeof (entry as { url?: unknown } | null)?.url === "string" && urls.includes(withoutHashOrSlash((entry as { url: string }).url)))
+    .map(([label]) => label);
 }
 
 /** The shortest quotation of the procedure that can carry a drop on the norm: a clause, not a word. */
 export const MIN_PROCEDURE_QUOTE = 25;
 
 /** Text of a procedure or a quotation of it as it is compared: without the marks of markdown, in lower case. */
-const procedureComparable = (text: string): string => comparableText(text.replace(/[`*]/g, "")).toLowerCase();
+const procedureComparable = (text: string): string =>
+  comparableText(text.replace(/[`*]/g, "").replace(/[\u2018\u2019\u201a\u201b\u2032]/g, "'").replace(/[\u2010-\u2015\u2212]/g, "-")).toLowerCase();
 
-/** Whether a text quotes, between quotation marks, a passage of at least `MIN_PROCEDURE_QUOTE` characters of the procedure. */
-export function quotesProcedure(text: string, procedure: string): boolean {
+/**
+ * Whether a text quotes, between quotation marks, a passage of at least `MIN_PROCEDURE_QUOTE` characters of the procedure.
+ * With `naming`, the passage itself names that criterion: a sentence that places a defect there, not one about what this criterion asks.
+ */
+export function quotesProcedure(text: string, procedure: string, naming?: string): boolean {
   const source = procedureComparable(procedure);
   // Backticks inside a quotation are code to quotedFragments; here they are only the procedure's markdown.
   return quotedFragments(text.replace(/`/g, "")).some((fragment) => {
     const passage = procedureComparable(fragment).replace(/[.,;:]$/, "");
-    return passage.length >= MIN_PROCEDURE_QUOTE && source.includes(passage);
+    return passage.length >= MIN_PROCEDURE_QUOTE && source.includes(passage) && (naming === undefined || new RegExp(`(^|[^\\d.])${naming.replaceAll(".", "\\.")}(?![\\d])`).test(passage));
   });
 }
+
+/** Whether an open point names a finding: by its key, or by a page of its places. */
+const namesFinding = (point: string, key: string, pages: string[]): boolean => [key, ...pages].some((name) => new RegExp(`(^|[^\\w])${name}(?![\\w])`).test(point));
 
 const CRITERION_ID = /^\d\.\d\.\d{1,2}$/;
 
@@ -1189,15 +1219,25 @@ export function validateVerification(input: unknown, context: VerificationContex
       if (!isText(check.reasonNl, 20)) problems.push(`${at}: reasonNl must say why the finding was dropped`);
       // A drop rests on what the verifier saw itself, never on reading the judge's verdict alone. Only a session
       // that ran out of budget may leave a finding it did not get to without one, and then says so in "budget op:".
-      const ranOut = (Array.isArray(verdict.missingNl) ? verdict.missingNl : []).some((point) => typeof point === "string" && openPoint(point).kind?.prefix === "budget op");
-      if (!(Array.isArray(check.evidence) && check.evidence.some(ownShowing)) && !(check.dropped === "notReproduced" && ranOut)) {
-        problems.push(`${at}: a dropped finding needs in evidence at least one look or measure observation of session "${context.session}": where you looked for the defect and did not see it, or where you saw it and the procedure allows it or places it elsewhere. A claim about the site in reasonNl rests on such an observation too. Without one the finding stays, or, when your budget ran out after two extensions, it is "notReproduced" next to a point "budget op:"`);
+      const judgeFinding = judge.findings.find((finding, position) => (finding.key ?? `F${position + 1}`) === key);
+      const findingPages = [...new Set((judgeFinding?.locations ?? []).map((location) => location?.page).filter((page): page is string => typeof page === "string"))];
+      const ranOut = (Array.isArray(verdict.missingNl) ? verdict.missingNl : []).some((point) => typeof point === "string" && openPoint(point).kind?.prefix === "budget op" && namesFinding(point, key, findingPages));
+      const own = Array.isArray(check.evidence) ? check.evidence.filter(ownShowing) : [];
+      if (own.length === 0 && !(check.dropped === "notReproduced" && ranOut)) {
+        problems.push(`${at}: a dropped finding needs in evidence at least one look or measure observation of session "${context.session}": where you looked for the defect and did not see it, or where you saw it and the procedure allows it or places it elsewhere. A claim about the site in reasonNl rests on such an observation too. Without one the finding stays, or, when your budget ran out after two extensions, it is "notReproduced" next to a point "budget op:" that names it (${[key, ...findingPages].join(" or ")})`);
+      } else if (own.length > 0 && context.pagesOf && findingPages.some((page) => context.addressedPages?.includes(page)) && !own.some((ref) => context.pagesOf!(ref as string).some((page) => findingPages.includes(page)))) {
+        problems.push(`${at}: a dropped finding is looked at where the judge saw it: cite an observation of your own made on ${findingPages.join(" or ")}, a page of its places`);
       }
       // That the norm does not call it a defect, or that it belongs elsewhere, is a reading. It rests on a passage of
       // the procedure, which is the reading of the norm this evaluation holds to, not on the verifier's own.
-      if ((check.dropped === "notSupported" || check.dropped === "wrongCriterion") && typeof context.procedureText === "string" && isText(check.reasonNl) && !quotesProcedure(check.reasonNl, context.procedureText)) {
-        problems.push(`${at}: a finding dropped as ${check.dropped} rests on the procedure, not on your own reading: quote in reasonNl, between quotation marks and word for word (at least ${MIN_PROCEDURE_QUOTE} characters), the passage of the procedure for this criterion that ${check.dropped === "notSupported" ? "allows the deviation" : "places it under another criterion"}, from "Wat het criterium vraagt", a decision rule, the way of working or the pitfalls. Is there no such passage, keep the finding`);
+      if (check.dropped === "notSupported" && typeof context.procedureText === "string" && isText(check.reasonNl) && !quotesProcedure(check.reasonNl, context.procedureText)) {
+        problems.push(`${at}: a finding dropped as notSupported rests on the procedure, not on your own reading: quote in reasonNl, between quotation marks and word for word (at least ${MIN_PROCEDURE_QUOTE} characters), the passage of the procedure for this criterion that allows the deviation, from "Wat het criterium vraagt", a decision rule, the way of working or the pitfalls. Is there no such passage, keep the finding`);
       }
+      if (check.dropped === "wrongCriterion" && typeof check.belongsTo === "string" && typeof context.procedureText === "string" && isText(check.reasonNl) && !quotesProcedure(check.reasonNl, context.procedureText, check.belongsTo)) {
+        problems.push(`${at}: a finding dropped as wrongCriterion rests on the procedure, not on your own reading: quote in reasonNl, between quotation marks and word for word (at least ${MIN_PROCEDURE_QUOTE} characters), the passage of the procedure for this criterion that places this defect under ${check.belongsTo} and names it. Is there no such passage, keep the finding`);
+      }
+      const unreceived = check.dropped === "wrongCriterion" && typeof check.belongsTo === "string" ? (context.cannotReceive?.(check.belongsTo) ?? null) : null;
+      if (unreceived) problems.push(`${at}: ${unreceived}; passed on there it is a finding nowhere. Keep the finding under this criterion, and pass it on in crossCandidates as well if you want ${check.belongsTo} to see it`);
       if (check.dropped === "wrongCriterion" && !(typeof check.belongsTo === "string" && CRITERION_ID.test(check.belongsTo) && check.belongsTo !== context.criterion)) problems.push(`${at}: belongsTo must name the criterion the finding does belong to`);
       else if (check.dropped === "wrongCriterion" && !(Array.isArray(verdict.crossCandidates) && verdict.crossCandidates.some((cross) => cross?.criterion === check.belongsTo))) problems.push(`${at}: a finding that belongs to criterion ${check.belongsTo} reaches that criterion only through an entry for it in crossCandidates, with an observation of your own`);
       if (finalKeys.has(key)) problems.push(`${at}: a dropped finding cannot stay in findings`);

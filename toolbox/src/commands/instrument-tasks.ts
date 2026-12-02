@@ -42,6 +42,8 @@ import {
   validateFinish,
   validateJudgeVerdict,
   validateVerification,
+  pagesOfObservation,
+  addressedPages,
   type Candidate,
   type CandidateList,
   type CrossCandidate,
@@ -1557,7 +1559,18 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
   }
   else if (round === "finish") problems = validateFinish(verdict, { ...context, session: part.session, openPoints: task.finish!.points });
   else if (!(await instrumentVerdictIsCurrent(runDir, task, "judge", observations))) problems = ["the verdict of the judge must be validated, and unchanged since, before the verification"];
-  else problems = validateVerification(verdict, { ...context, session: part.session, judge: await readJson<Verdict>(join(runDir, task.judge.output)), ...procedureOfTask(runDir, part.prompt) });
+  else {
+    const receiving = await receivingCriteria(runDir, index, verdict, observations);
+    problems = validateVerification(verdict, {
+      ...context,
+      session: part.session,
+      judge: await readJson<Verdict>(join(runDir, task.judge.output)),
+      ...procedureOfTask(runDir, part.prompt),
+      pagesOf: (ref) => pagesOfObservation(observations.records.get(ref), dossier.legend),
+      addressedPages: addressedPages(dossier.legend),
+      cannotReceive: (criterion) => receiving.get(criterion) ?? null,
+    });
+  }
   problems.push(...budgetPointProblems(runDir, verdict, part.session));
   // Read only once the verdict has its form: it walks the findings and what they cite.
   if (problems.length === 0) problems.push(...frameFocusProblems(verdict, dossier.legend, observations.records));
@@ -1574,6 +1587,24 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
   if (scope) problems.push(...outsideScopePointProblems(verdict.missingNl, (url) => inScope(scope, url)));
   if (problems.length === 0) await stampNow(runDir, part.output, (await verdictStamp(runDir, task, round, observations))!);
   return problems;
+}
+
+/**
+ * Why the criteria a final verdict moves a finding to with "wrongCriterion" cannot take it as a finding, by criterion.
+ * A criterion its judge failed gets no finishing round for what is passed on (`passedOnPoints`), so there the finding
+ * would only be a limit; a criterion outside the run has no round at all. A stopgap until a moved finding stays one (#811).
+ */
+async function receivingCriteria(runDir: string, index: InstrumentIndex, verdict: Verdict, observations: ReturnType<typeof loadObservations>): Promise<Map<string, string>> {
+  const targets = new Set((verdict.verification?.findings ?? []).filter((check) => check?.dropped === "wrongCriterion" && typeof check.belongsTo === "string").map((check) => check.belongsTo!));
+  const reasons = new Map<string, string>();
+  for (const criterion of targets) {
+    const target = index.tasks.find((entry) => entry.criterion === criterion);
+    if (!target) reasons.set(criterion, `criterion ${criterion} is not in this run, so no round rules on what is passed on to it`);
+    else if ((await instrumentVerdictIsCurrent(runDir, target, "judge", observations)) && (await readJson<Verdict>(join(runDir, target.judge.output))).outcome === "failed") {
+      reasons.set(criterion, `the judge of ${criterion} failed it, and a failed criterion gets no finishing round for what other criteria pass on`);
+    }
+  }
+  return reasons;
 }
 
 /** The heading under which a task file gives the procedure of its criterion, as the templates write it. */
