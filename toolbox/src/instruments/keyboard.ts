@@ -219,6 +219,9 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
   let firstKey: string | null = null;
   const thrownAway: { where: string; tag: string; text: string; afterStop: number }[] = [];
   let outcome = "limit-reached";
+  // How a complete walk ended: focus came back to the first stop, or it left the document. A walk
+  // that did not start at the top and left the document has only seen the part after its start.
+  let completedBy: "back-at-first-stop" | "left-document" | null = null;
   for (let index = 0; index < maxStops; index++) {
     await page.keyboard.press("Tab");
     let state = await call<(Record<string, unknown> & { path: string[] }) | null>(page, "focusState");
@@ -229,6 +232,7 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
       const lost = options.continueAfterFocusLoss && thrownAway.length < MAX_FOCUS_LOSSES ? await focusThrownAway(page, stops as { path: string[] }[]) : null;
       if (!lost) {
         outcome = thrownAway.length > 0 ? "focus-lost-continued" : "completed";
+        completedBy = "left-document";
         break;
       }
       thrownAway.push({ ...lost.thrower, afterStop: stops.length });
@@ -265,6 +269,7 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
     firstKey ??= key;
     if (visits === 2 && stops.length > 0 && key === firstKey) {
       outcome = "completed";
+      completedBy = "back-at-first-stop";
       break;
     }
     if (visits >= 3) {
@@ -325,7 +330,7 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
     }
   }
   if (options.orderPicture) await tabOrderScreenshot(page, stops, options.orderPicture);
-  return { outcome, stopCount: stops.length, initialFocus, stops, ...(thrownAway.length > 0 ? { focusThrownAwayBy: thrownAway } : {}) };
+  return { outcome, ...(completedBy ? { completedBy } : {}), stopCount: stops.length, initialFocus, stops, ...(thrownAway.length > 0 ? { focusThrownAwayBy: thrownAway } : {}) };
 }
 
 const MAX_ARROW_STEPS = 40;

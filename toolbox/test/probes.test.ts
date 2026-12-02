@@ -548,6 +548,20 @@ test("the tab walk of a page that puts focus in its search field on load starts 
   await page.locator("input").focus();
   const fromFocus = (await tabWalk(page, { focusDir: join(dir, "focus-on"), focusPath: "focus-on" })) as { stops: { text: string }[] };
   assert.equal(fromFocus.stops[0]!.text, "Aangedreven door een zoekdienst");
+  assert.equal((fromFocus as { completedBy?: string }).completedBy, "left-document", "a walk that left the document from the middle saw only what came after its start");
+  // A dialog that keeps focus inside: the walk comes back to its first stop and has seen all of it.
+  await page.evaluate(() => {
+    document.body.innerHTML = '<div role="dialog"><button id="een">Een</button><button id="twee">Twee</button></div>';
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Tab" && document.activeElement?.id === "twee") {
+        event.preventDefault();
+        document.getElementById("een")!.focus();
+      }
+    });
+    document.getElementById("een")!.focus();
+  });
+  const trapped = (await tabWalk(page, { focusDir: join(dir, "focus-trap"), focusPath: "focus-trap" })) as { outcome: string; completedBy?: string };
+  assert.deepEqual([trapped.outcome, trapped.completedBy], ["completed", "back-at-first-stop"]);
   await page.context().close();
 });
 

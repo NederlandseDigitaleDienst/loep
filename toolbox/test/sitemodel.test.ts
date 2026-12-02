@@ -1242,6 +1242,9 @@ test("explore, check-site, the sweep and the gate work together on a site with a
   assert.deepEqual(start.widths!.controls, [], "nothing on this site only shows between the measured widths");
   assert.equal(data.stateEvidence!["component-menu"]!.links!.length > 0, true);
   assert.ok(Array.isArray(data.stateEvidence!["component-menu"]!.clickables), "the clickables of a state travel with its evidence (2.1.1)");
+  const menuWalk = data.stateEvidence!["component-menu"]!.tabwalk!;
+  assert.ok(menuWalk.stateStillReachedBefore !== undefined && menuWalk.stateStillReachedAfterwards !== undefined, "the Tab walk of a state says whether the state held around it");
+  assert.ok(menuWalk.outcome !== "completed" || menuWalk.completedBy !== undefined, "a completed walk says how it completed");
   // The component on each page type it stands on, in a portrait window, with what it opened and a picture.
   assert.deepEqual(menu.perPageType!.map((row) => [row.pageType, row.viewport.width, row.reached, row.opened]), [["type-1", 800, true, ["Alles over ons"]]]);
   assert.ok(existsSync(join(run, menu.perPageType![0]!.screenshot!)));

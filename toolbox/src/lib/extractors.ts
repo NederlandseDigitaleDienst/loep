@@ -9,6 +9,7 @@ import { documents } from "./document-evidence.ts";
 import { judgeTimer, TIMER_RULE_NL, timerNl, watchNl, type TimeLimitProbe } from "./timelimits.ts";
 import { canonicalJson } from "./canonical.ts";
 import { whyCandidateNl } from "./statusmessages.ts";
+import { atNewPlace, indexOnLoad, isNewInState, mergeOnLoad, stateWalkValidity, type OnLoadIndex } from "./element-identity.ts";
 
 /**
  * Extractors turn the raw evidence of a run into compact, deduplicated tables for
@@ -762,10 +763,10 @@ function clickableNotFocusable(run: RunData): Record<string, unknown> {
       box: item.box,
     };
   });
-  const inStates = clickablesInStates(run, new Map(run.pages.map((page) => [page.item.url, onLoadKeys(perPage(page))])));
+  const inStates = clickablesInStates(run, new Map(run.pages.map((page) => [page.item.url, indexOnLoad(perPage(page))])));
   return {
     examined: true,
-    method: "Op elke pagina is elk zichtbaar element verzameld dat op een klik reageert zonder een bedieningselement te zijn: het heeft een klik-listener, een onclick-attribuut, een attribuut als data-toggle of een handje als muisaanwijzer, of het is een a zonder href. Niet meegenomen zijn echte bedieningselementen (a met href, button, invoervelden, elementen met een bedieningsrol of tabindex), wat daarbinnen staat, en omhulsels om een echt bedieningselement. `role` en `accessibleName` komen uit de toegankelijkheidsboom. `tabStop` zegt of de Tab-proef of de pijltjestoetsen het element bereikten (gemeten op 1280 pixels breed). `seenAt` noemt de vensterafmetingen waarop het element zichtbaar was; op de smallere afmetingen is niet met Tab gelopen, daar zegt `focusable` of het element focus kan krijgen. Een handler die op een omringend element of op het document is gezet, is alleen via het attribuut of de muisaanwijzer herkend. Hetzelfde is verzameld in elke geopende toestand uit het sitemodel, zoals een chatvenster, een dialoog of een uitgeklapt menu. Een rij met `states` stond niet op de pagina's zoals ze laadden en verscheen pas in de genoemde toestanden; `capturedOn` noemt de pagina waarop de toestand werd geopend, `seenAt` het venster van de toestand en `screenshots` de schermafbeelding van de toestand. Een element telt als al aanwezig als de pagina bij het laden een element had met dezelfde openingstag en tekst, of op dezelfde plek met dezelfde tekst. Bij zo'n rij is `tabStop` waar als een Tab-loop in die toestand het element bereikte (vooruit, of in een tweede opening terug en met de pijltjestoetsen), en onwaar als de loop vooruit helemaal rond ging zonder het te bereiken. Ging geen loop rond, omdat hij na 60 stops ophield, vastliep, de focus verloor of niet is gedaan, dan is `tabStop` null. `statesExamined` zegt per toestand hoe de loop vooruit (`tabWalk`) en de lopen terug (`walksBack`) eindigden, hoeveel klikbare elementen nieuw waren (`newClickables`) en hoeveel daarvan boven de 30 per toestand zijn weggelaten (`leftOut`).",
+    method: "Op elke pagina is elk zichtbaar element verzameld dat op een klik reageert zonder een bedieningselement te zijn: het heeft een klik-listener, een onclick-attribuut, een attribuut als data-toggle of een handje als muisaanwijzer, of het is een a zonder href. Niet meegenomen zijn echte bedieningselementen (a met href, button, invoervelden, elementen met een bedieningsrol of tabindex), wat daarbinnen staat, en omhulsels om een echt bedieningselement. `role` en `accessibleName` komen uit de toegankelijkheidsboom. `tabStop` zegt of de Tab-proef of de pijltjestoetsen het element bereikten (gemeten op 1280 pixels breed). `seenAt` noemt de vensterafmetingen waarop het element zichtbaar was; op de smallere afmetingen is niet met Tab gelopen, daar zegt `focusable` of het element focus kan krijgen. Een handler die op een omringend element of op het document is gezet, is alleen via het attribuut of de muisaanwijzer herkend. Hetzelfde is verzameld in elke geopende toestand uit het sitemodel, zoals een chatvenster, een dialoog of een uitgeklapt menu. Een rij met `states` stond niet op de pagina's zoals ze laadden en verscheen pas in de genoemde toestanden; `capturedOn` noemt de pagina waarop de toestand werd geopend, `seenAt` het venster van de toestand en `screenshots` de schermafbeelding van dat venster en van de hele pagina in die toestand. Een element met een naam of tekst telt als al aanwezig als de pagina bij het laden een element had met dezelfde naam of tekst en dezelfde openingstag, of op dezelfde plek met dezelfde naam of tekst; een element zonder naam en tekst alleen als de pagina dezelfde openingstag onder hetzelfde omringende element had. Bij zo'n rij is `tabStop` waar als een Tab-loop in de toestand het element bereikte. Onwaar is het alleen als de loop de hele toestand zag (`sawAllOfState`): de loop vooruit kwam terug bij zijn eerste stop, of verliet het document terwijl ook de loop terug met Shift+Tab rond ging, en de toestand stond voor en na de loop nog open. Anders is `tabStop` null, bijvoorbeeld na 60 stops, als de loop vastliep of als de toestand voor of na de loop dicht was. Als bereikt telt alleen een loop waarbij de toestand ervoor en erna open stond. `statesExamined` zegt per toestand hoe de lopen eindigden, met in `why` waarom ze niet de hele toestand zagen, hoeveel klikbare elementen nieuw waren (`newClickables`) en, boven de 30 per toestand, hoeveel er zijn weggelaten (`leftOut`, met de openingstags in `leftOutHtml`); wat op een plek staat waar de pagina niets had, gaat daarbij voor. Per pagina en per toestand verzamelt de browser hoogstens 150 klikbare elementen, in de volgorde van de code; `collectorLimitReached` zegt dat die grens is bereikt en dat er verderop meer kan staan.",
     elementsExamined: run.pages.reduce((sum, page) => sum + perPage(page).length, 0) + inStates.examined,
     uniqueElements: rows.length + inStates.rows.length,
     ...(inStates.states.length > 0 ? { statesExamined: inStates.states } : {}),
@@ -773,57 +774,62 @@ function clickableNotFocusable(run: RunData): Record<string, unknown> {
   };
 }
 
-/** What a clickable is, apart from where it stands: a path counts siblings, so an element added to the page shifts the paths of others. */
-const clickableContent = (item: Clickable): string => [item.tag, item.text.slice(0, 40), item.html].join("|");
-const clickablePlace = (item: Clickable): string => [where(item), item.tag, item.text.slice(0, 40)].join("|");
-const onLoadKeys = (items: Clickable[]): Set<string> => new Set(items.flatMap((item) => [`content:${clickableContent(item)}`, `place:${clickablePlace(item)}`]));
-
 /** Rows per state at most: a state that rebuilds the page would otherwise fill the dossier with what was there already. */
 const MAX_STATE_CLICKABLES = 30;
-/** Outcomes of a Tab walk that went all the way round: an element it did not reach is not a Tab stop. */
-const WALKED_ROUND = new Set(["completed", "focus-lost-continued"]);
+/** Clickables the browser script collects per page or state at most, in the order of the document (`MAX_CLICKABLES` in inpage.js). */
+const COLLECTED_CLICKABLES = 150;
 
 /**
  * The clickables of every opened state of the site model that are not among those of the pages:
  * what appears only after an interaction, such as the close button of a chat window. What the
- * page of the state already had when it loaded is a row of that page and is left out here, by its
- * content or by its place, since an element added to the page can shift the paths of the others.
- * Whether it is a Tab stop comes from the walks in that state: false only after a forward walk that
- * went all the way round, null when no walk reached it and none went round.
+ * page of the state already had when it loaded is a row of that page and is left out here
+ * (`isNewInState`). Whether it is a Tab stop comes from the walks in that state: true when one
+ * reached it, false only after a walk that saw all of the state, null otherwise.
  */
-function clickablesInStates(run: RunData, onPages: Map<string, Set<string>>): { examined: number; states: Record<string, unknown>[]; rows: Record<string, unknown>[] } {
-  const onAnyPage = new Set([...onPages.values()].flatMap((keys) => [...keys]));
+function clickablesInStates(run: RunData, onPages: Map<string, OnLoadIndex>): { examined: number; states: Record<string, unknown>[]; rows: Record<string, unknown>[] } {
+  const onAnyPage = mergeOnLoad(onPages.values());
   const states = reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.clickables !== undefined);
   const found = new Map<string, { item: Clickable; tabStop: boolean | null; states: string[]; capturedOn: string[]; seenAt: string[]; screenshots: string[]; count: number }>();
   const examinedStates: Record<string, unknown>[] = [];
   let examined = 0;
   for (const state of states) {
     const evidence = run.stateEvidence![state.id]!;
-    const wentRound = evidence.tabwalk !== undefined && WALKED_ROUND.has(evidence.tabwalk.outcome);
-    const reached = new Set([...(evidence.tabwalk?.stops ?? []).map((stop) => where(stop)), ...(evidence.focusCovered?.walks ?? []).flatMap((walk) => walk.stops.map((stop) => stop.where))]);
+    const walks = stateWalkValidity(evidence.tabwalk, evidence.focusCovered, evidence.heldAfterZoom200);
+    const wentRound = walks.sawAll;
+    // Only a walk around which the state held reached elements of the state.
+    const reached = new Set([...(walks.forwardValid ? (evidence.tabwalk?.stops ?? []) : []).map((stop) => where(stop)), ...(walks.backValid ? (evidence.focusCovered?.walks ?? []) : []).flatMap((walk) => walk.stops.map((stop) => stop.where))]);
     const viewport = state.viewport ? `${state.viewport.width}x${state.viewport.height}` : "1280x800";
     const capturedOn = run.pages.find((page) => page.item.url === state.url)?.label ?? state.url;
     // A state opened on a page outside the sample is compared with every page.
     const onLoad = (state.url ? onPages.get(state.url) : undefined) ?? onAnyPage;
-    const added = (evidence.clickables ?? []).filter((item) => !onLoad.has(`content:${clickableContent(item)}`) && !onLoad.has(`place:${clickablePlace(item)}`));
-    examined += evidence.clickables?.length ?? 0;
-    for (const item of added.slice(0, MAX_STATE_CLICKABLES)) {
+    const collected = evidence.clickables ?? [];
+    const added = collected.filter((item) => isNewInState(item, onLoad));
+    examined += collected.length;
+    // Over the cap, what stands where the page had nothing goes first: a window added to the page, not a shifted sibling.
+    const ranked = [...added.filter((item) => atNewPlace(item, onLoad)), ...added.filter((item) => !atNewPlace(item, onLoad))];
+    const kept = ranked.slice(0, MAX_STATE_CLICKABLES);
+    const left = ranked.slice(MAX_STATE_CLICKABLES);
+    const pictures = [state.files.screenshot, state.files.screenshotFullPage].filter((file): file is string => typeof file === "string");
+    for (const item of kept) {
       const tabStop = reached.has(where(item)) ? true : wentRound ? false : null;
-      const key = [clickableContent(item), tabStop].join("|");
+      const key = [item.tag, item.text.slice(0, 40), item.html, tabStop].join("|");
       const row = found.get(key) ?? { item, tabStop, states: [], capturedOn: [], seenAt: [], screenshots: [], count: 0 };
       found.set(key, row);
       row.count++;
       if (!row.states.includes(state.id)) row.states.push(state.id);
       if (capturedOn && !row.capturedOn.includes(capturedOn)) row.capturedOn.push(capturedOn);
       if (!row.seenAt.includes(viewport)) row.seenAt.push(viewport);
-      if (state.files.screenshot && !row.screenshots.includes(state.files.screenshot)) row.screenshots.push(state.files.screenshot);
+      for (const picture of pictures) if (!row.screenshots.includes(picture)) row.screenshots.push(picture);
     }
     examinedStates.push({
       state: state.id,
-      tabWalk: evidence.tabwalk?.outcome ?? "niet gemeten",
+      tabWalk: evidence.tabwalk ? (evidence.tabwalk.completedBy ? `${evidence.tabwalk.outcome} (${evidence.tabwalk.completedBy})` : evidence.tabwalk.outcome) : "niet gemeten",
       walksBack: evidence.focusCovered ? evidence.focusCovered.walks.map((walk) => `${walk.key}: ${walk.outcome}`) : "niet gemeten",
+      sawAllOfState: wentRound,
+      ...(walks.reasonNl ? { why: walks.reasonNl } : {}),
       newClickables: added.length,
-      ...(added.length > MAX_STATE_CLICKABLES ? { leftOut: added.length - MAX_STATE_CLICKABLES } : {}),
+      ...(left.length > 0 ? { leftOut: left.length, leftOutHtml: left.slice(0, 10).map((item) => item.html) } : {}),
+      ...(collected.length >= COLLECTED_CLICKABLES ? { collectorLimitReached: true } : {}),
     });
   }
   const rows = [...found.values()].map(({ item, tabStop, states: seenIn, capturedOn, seenAt, screenshots, count }) => ({

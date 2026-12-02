@@ -690,7 +690,10 @@ export class ModelSweep {
       return { viewport: half, ...measured.report, visibleControls: measured.visibleControls };
     });
     // The Tab walk comes last: it moves focus, which can close what was opened. It starts where focus is, so inside an opened dialog it stays there.
-    await writeJson(file("tabwalk", "tabwalk.json"), await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS }));
+    // Whether the state held before and after the walk: what resized the window before it can have closed it, and so can the walk itself.
+    const heldBefore = await stillThere();
+    const walked = await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS });
+    await writeJson(file("tabwalk", "tabwalk.json"), { ...walked, stateStillReachedBefore: heldBefore, stateStillReachedAfterwards: await stillThere() });
     // What can be a time limit in this state (2.2.1). Waiting timers are set off, which changes the page: after everything else.
     await extra("timeLimits", "timelimits.json", async () => ({ ...(await timeLimits(page, this.seededCookies)) }));
     return { dir, files, engineSummary: engines.summary, contrast: counts, largestOverlayShare: covering[0]?.share ?? 0, stillReachedAfterMeasuring: stillReached, clippedBefore };

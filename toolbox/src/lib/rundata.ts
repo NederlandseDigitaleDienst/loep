@@ -69,14 +69,20 @@ export interface StateEvidence {
   pictures?: PictureReport;
   /** The language of the text alternatives, names and visible text in this state. Absent in older runs. */
   languages?: LanguagesFound;
-  /** The Tab walk forward from where focus was after opening. */
-  tabwalk?: { outcome: string; stopCount: number; stops: TabStop[] };
+  /**
+   * The Tab walk forward from where focus was after opening. `completedBy` and whether the state held before and after
+   * the walk are absent in older runs.
+   */
+  tabwalk?: StateTabWalk & { stopCount: number; stops: TabStop[] };
+  /** Whether the state still held after the measurement at half the window size, which ran just before the Tab walk. For older runs, whose walk does not say so itself. */
+  heldAfterZoom200?: boolean | null;
   /** Walks back with Shift+Tab and along with the arrow keys, with what lay over each stop. Absent in older runs. */
   focusCovered?: { walks: CoverWalk[]; stateStillReachedAfterwards?: boolean | null };
 }
 import type { SiteStates } from "../commands/modelsweep.ts";
 import type { Overlay } from "../session/recipe.ts";
 import { readBlockades, type BlockadeEntry } from "../session/blockade.ts";
+import type { StateTabWalk } from "./element-identity.ts";
 import type { EngineRun } from "./engines.ts";
 import { readSiteModel, type SiteModel } from "./sitemodel.ts";
 
@@ -602,6 +608,7 @@ export async function loadRun(dir: string): Promise<RunData> {
         ...(await optional("pictures", "pictures")),
         ...(await optional("languages", "languages")),
         ...(await optional("tabwalk", "tabwalk")),
+        ...(state.files.zoom200 && existsSync(join(dir, state.files.zoom200)) ? { heldAfterZoom200: (await readJson<{ stateStillReachedAfterwards?: boolean | null }>(join(dir, state.files.zoom200))).stateStillReachedAfterwards ?? null } : {}),
         ...(await optional("focusCovered", "focusCovered")),
         ...(await optional("timeLimits", "timeLimits")),
         ...(await optional("timeLimitsAfterSubmit", "timeLimitsAfterSubmit")),
