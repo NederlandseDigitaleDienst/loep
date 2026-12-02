@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { checkClassification, classificationIsCurrent, compareTasks, documentOutOfReach, mergeRun, validateClassification, type Classification, type CompareInput } from "../src/commands/compare-findings.ts";
 import type { ReferenceAudit } from "../src/commands/compare.ts";
 import { readJson } from "../src/lib/canonical.ts";
+import type { Evaluation } from "../src/lib/evaluation.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 
 const REFERENCE: ReferenceAudit = {
@@ -32,9 +33,10 @@ interface Run {
 }
 
 /** A run directory with an evaluation and one page of evidence: enough for the comparison, no browser involved. */
-async function makeRun(reference: ReferenceAudit = REFERENCE, taskCriteria?: string[]): Promise<Run> {
+async function makeRun(reference: ReferenceAudit = REFERENCE, taskCriteria?: string[], change?: (evaluation: Evaluation) => void, previous?: string): Promise<Run> {
   const dir = mkdtempSync(join(tmpdir(), "compare-findings-"));
   const evaluation = exampleEvaluation();
+  change?.(evaluation);
   await writeFile(join(dir, "evaluation.json"), JSON.stringify(evaluation));
   const slug = evaluation.sample.items[0]!.slug;
   await mkdir(join(dir, "pages", slug, "probes"), { recursive: true });
@@ -44,7 +46,7 @@ async function makeRun(reference: ReferenceAudit = REFERENCE, taskCriteria?: str
   writeFileSync(join(dir, "tasks", "2.4.2", "dossier.json"), "{}");
   writeFileSync(join(dir, "reference.json"), JSON.stringify(reference));
   if (taskCriteria) writeFileSync(join(dir, "tasks", "index.json"), JSON.stringify({ tasks: taskCriteria.map((criterion) => ({ criterion })) }));
-  await compareTasks(dir, join(dir, "reference.json"));
+  await compareTasks(dir, join(dir, "reference.json"), previous);
   const input = await readJson<CompareInput>(join(dir, "compare", "invoer.json"));
   const ids: Record<string, string> = {};
   for (const finding of input.ours) ids[`${finding.criterion}:${finding.titleNl.split(" ")[0]}`] = finding.id;
@@ -335,4 +337,72 @@ test("a run with tasks for part of the criteria classifies only the findings und
   assert.equal(full.input.reference.length, 6);
   assert.equal(full.input.scope, undefined);
   assert.deepEqual(full.input.audit.failed, REFERENCE.failed);
+});
+
+/** A comparison of the run classified by A and B as `classification` does, with a current stamp for both. */
+async function classifiedRun(change?: (evaluation: Evaluation) => void, previous?: string, changes: Parameters<typeof classification>[1] = {}): Promise<Run> {
+  const run = await makeRun(REFERENCE, undefined, change, previous);
+  for (const round of ["a", "b"] as const) {
+    await write(run, round, classification(run, round === "b" ? changes : {}));
+    assert.deepEqual(await checkClassification(run.dir, round), []);
+  }
+  return run;
+}
+
+test("tasks --previous: a finding of ours at the same place carries how an earlier comparison classified it", async () => {
+  // Then: B called the search field terecht where A called it onterecht.
+  const then = await classifiedRun(undefined, undefined, { ours: {} });
+  await write(then, "b", classification(then, { ours: { [then.ids["4.1.2:Zoekveld"]!]: { class: "terecht", reasonNl: "Toen gezien als een veld zonder naam." } } }));
+  assert.deepEqual(await checkClassification(then.dir, "b"), []);
+  // Now: the menu button moved to the footer, so it is another place and has no earlier classification.
+  const now = await classifiedRun((evaluation) => {
+    const finding = evaluation.criteria.flatMap((criterion) => criterion.findings).find((entry) => entry.titleNl.startsWith("Menuknop"))!;
+    finding.component = "nieuwsbrief";
+    finding.locations = [{ page: "P03", where: "footer >>> form.aanmelden > button" }];
+  }, then.dir);
+
+  const byTitle = (prefix: string) => now.input.ours.find((finding) => finding.titleNl.startsWith(prefix))!;
+  assert.deepEqual(byTitle("Zoekveld").previous, {
+    id: then.ids["4.1.2:Zoekveld"],
+    titleNl: "Zoekveld heeft geen naam",
+    a: { class: "onterecht", reasonNl: "Het veld heeft een label dat visueel verborgen is." },
+    b: { class: "terecht", reasonNl: "Toen gezien als een veld zonder naam." },
+  });
+  // A finding named under a reference finding was a counterpart, and says of which one.
+  assert.deepEqual(byTitle("Statuspictogram").previous?.a, { class: "tegenhanger", reasonNl: "Zelfde bolletje op de statuspagina.", referenceId: "R1" });
+  assert.equal(byTitle("Menuknop").previous, undefined);
+  assert.deepEqual(now.input.previous, { run: then.dir, evaluatedAt: exampleEvaluation().evaluatedAt, rounds: ["a", "b"], matched: 5 });
+  // The prompt explains the field, and is the same with or without it.
+  const prompt = await readFile(join(now.dir, "compare", "opdracht-a.md"), "utf8");
+  assert.match(prompt, /### Een eerdere indeling/);
+  // The fixed prompt draws the line between discutabel and onterecht, with worked examples.
+  assert.match(prompt, /\*\*De grens tussen discutabel en onterecht\.\*\*/);
+  assert.equal((prompt.match(/^\| [^|]+ \| `(terecht|discutabel|onterecht)` \|/gm) ?? []).length, 8);
+  assert.equal(prompt.replaceAll(now.dir, "RUN"), (await readFile(join(then.dir, "compare", "opdracht-a.md"), "utf8")).replaceAll(then.dir, "RUN"));
+
+  const summary = await mergeRun(now.dir, join(now.dir, "out"));
+  assert.deepEqual(summary.previous, { evaluatedAt: exampleEvaluation().evaluatedAt, matched: 5 });
+  assert.deepEqual(summary.ownFindings.find((finding) => finding.titleNl.startsWith("Zoekveld"))!.previous, { id: then.ids["4.1.2:Zoekveld"], a: "onterecht", b: "terecht" });
+  const markdown = await readFile(join(now.dir, "out", "bevindingen.md"), "utf8");
+  assert.match(markdown, /\| Nr\. \| SC \| Kern \| Klasse \| Vorige keer \|/);
+  assert.match(markdown, /Zoekveld heeft geen naam \| Onterecht \| [^|]+: Onterecht \/ Terecht \|/);
+  // Four of ours had a counterpart or a class both times, agreed now and then; all four kept it.
+  assert.match(markdown, /5 van onze bevindingen stonden daar ook in.*Bij 4 daarvan waren A en B het nu en toen eens; 4 kregen dezelfde klasse als toen, 0 een andere/);
+  const written = markdown + (await readFile(join(now.dir, "out", "bevindingen.json"), "utf8"));
+  assert.ok(!written.includes(then.dir) && !written.includes(now.dir));
+  assert.ok(!written.includes(String.fromCharCode(0x2014)));
+});
+
+test("tasks --previous refuses a run that is not a finished earlier comparison", async () => {
+  const then = await makeRun();
+  // No classification with a current stamp yet.
+  await assert.rejects(compareTasks(then.dir, join(then.dir, "reference.json"), (await makeRun()).dir), /no classification with a current stamp/);
+  const done = await classifiedRun();
+  await assert.rejects(compareTasks(done.dir, join(done.dir, "reference.json"), done.dir), /names the run itself/);
+  await assert.rejects(compareTasks(then.dir, join(then.dir, "reference.json"), join(done.dir, "pages")), /needs the run of an earlier comparison/);
+  // An evaluation changed after the earlier comparison: its classifications no longer belong to it.
+  const evaluation = JSON.parse(await readFile(join(done.dir, "evaluation.json"), "utf8")) as Evaluation;
+  evaluation.criteria[0]!.summaryNl = "Achteraf aangepast.";
+  await writeFile(join(done.dir, "evaluation.json"), JSON.stringify(evaluation));
+  await assert.rejects(compareTasks(then.dir, join(then.dir, "reference.json"), done.dir), /evaluation\.json changed/);
 });
