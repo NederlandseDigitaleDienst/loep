@@ -1,5 +1,6 @@
 import type { Page } from "playwright";
 import { PNG } from "pngjs";
+import type { Region } from "../lib/contrast.ts";
 import { DISTINCT_RATIO, ratiosOf, sideColours, VISIONS, type SideColours, type Vision, type VisionRatios } from "./distinct.ts";
 
 /**
@@ -8,29 +9,40 @@ import { DISTINCT_RATIO, ratiosOf, sideColours, VISIONS, type SideColours, type 
  *
  * Siblings with the same tag and the same first class form a group: the items of a list, the rows
  * of a table, the cards of a grid. Two items of a group are compared on what can carry meaning
- * besides colour: the text, the name, the aria attributes and role, the images by their shape
- * (the geometry of an SVG, inline or loaded, or else the address of a picture), a background
- * image, a character drawn by CSS, and the size. The icon-like parts inside the items (img, svg,
- * role=img, i, and small empty blocks such as a coloured dot) are compared the same way with the
- * part at the same place in the other items. Where all of that is equal and the colours differ,
- * the two are pictured as everybody sees them and in the four kinds of colour vision deficiency
- * Chromium can imitate, and the ratio between their colours is read from the pixels, as `loep
- * distinct` does. A pair below 3 to 1 in at least one kind of vision is reported.
+ * besides colour: the text, the name, the aria attributes and role, the state of the item (aria
+ * states and classes such as `--active`), the images by their shape (the geometry of an SVG,
+ * inline or loaded, also as a background or mask image of the element or of `::before` and
+ * `::after`), a character drawn by CSS, and the size. A picture whose geometry cannot be read (a
+ * raster image, an SVG of another origin) is compared by its silhouette in the screenshot. The
+ * icon-like parts inside the items (img, svg, role=img, i, and small empty blocks such as a
+ * coloured dot or a masked icon) are compared the same way with the part at the same place in the
+ * other items. Where all of that is equal and the colours differ, the two are pictured as
+ * everybody sees them and in the four kinds of colour vision deficiency Chromium can imitate, and
+ * the ratio between their colours is read from the pixels, as `loep distinct` does.
+ *
+ * Every such pair is reported: under 1.4.1 a meaning carried by colour alone fails whatever the
+ * contrast between the colours. The ratio is information; `below` says whether it is under 3 to 1
+ * in some kind of vision.
  *
  * What keeps false leads out: items that differ in text or name are not compared further; an icon
  * the page marks as decorative (alt="", aria-hidden, role=presentation) is left out when the text of
  * its items differs, because the text then carries what the icon shows; colours that alternate
- * strictly from item to item (zebra rows) are decoration; and two parts that are painted the same
- * are not a difference.
+ * strictly from item to item (zebra rows) are decoration; an icon in an item with another state
+ * (current, expanded, selected, active) takes its colour from that state; and two parts that are
+ * painted the same, or whose silhouettes differ, are not a difference in colour only.
  */
 
-/** At most this many groups of a page or state are pictured, and this many colours of one group compared. */
+/** At most this many groups of a page or state are pictured (those in the main content first), and this many colours of one group compared. */
 export const MAX_GROUPS = 8;
 export const MAX_COLOURS = 8;
 /** Pairs reported per group: the closest in colour as everybody sees them. */
 export const MAX_PAIRS_PER_GROUP = 10;
 /** Two painted colours closer than this (sum of the channel differences) are the same colour. */
 const SAME_COLOUR = 12;
+/** A pixel this far from the background (sum of the channel differences) belongs to the drawing. */
+const DRAWN = 60;
+/** Two silhouettes that overlap at least this share of their union have the same shape. */
+const SAME_SHAPE = 0.9;
 
 export interface ColourOnlyUnit {
   /** Selector chain of the element, as `loep` refers to elements. */
@@ -52,11 +64,13 @@ export interface ColourOnlyPair {
   ratio: number;
   /** The kind of vision in which the two are closest. */
   lowest: { vision: Vision; ratio: number };
+  /** Whether the two are under 3 to 1 in at least one kind of vision. Information only: colour alone fails 1.4.1 at any ratio. */
+  below: boolean;
   /** How many parts of the group look the same except for colour, and how many colours they have. */
   inGroup: number;
   coloursInGroup: number;
-  /** How many pairs of the group are under 3 to 1; at most MAX_PAIRS_PER_GROUP of them are listed. */
-  pairsBelowInGroup?: number;
+  /** How many pairs of the group differ only in colour; at most MAX_PAIRS_PER_GROUP of them are listed. */
+  pairsInGroup?: number;
 }
 
 export interface ColourOnlyReport {
@@ -65,7 +79,10 @@ export interface ColourOnlyReport {
   /** Groups whose members were the same besides colour and whose colours were measured. */
   groupsMeasured: number;
   pairs: ColourOnlyPair[];
-  /** Groups left out, with the reason: decorative icons next to differing text, strictly alternating colours, not in view together, over the limit. */
+  /**
+   * Groups left out. On purpose: decorative icons next to differing text, strictly alternating colours. Gaps in the
+   * measurement: members not in view together or covered by something fixed or sticky (`notInView`), over the limit of groups (`overLimit`).
+   */
   skipped: { decorative: number; alternating: number; notInView: number; overLimit: number };
   /** Why the page could not be read, when it could not. */
   failedNl?: string;
@@ -85,8 +102,8 @@ interface Candidate {
   kind: "item" | "part";
   inGroup: number;
   coloursInGroup: number;
-  /** One unit per colour key, in the order of the page. */
-  units: (ColourOnlyUnit & { path: string[] })[];
+  /** One unit per colour key, in the order of the page. `silhouette`: its picture is compared by the shape it paints. */
+  units: (ColourOnlyUnit & { path: string[]; silhouette: boolean })[];
 }
 
 interface Found {
@@ -108,9 +125,41 @@ const apart = (first: string | null, second: string | null): number => {
   return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
 };
 
+/** Which pixels of a box are drawn: those far enough from the background colour of the box. */
+export function silhouetteOf(image: PNG, box: Region, background: string | null): { width: number; height: number; drawn: Uint8Array } {
+  const [r, g, b] = background ? hexToRgb(background) : [255, 255, 255];
+  const width = Math.max(0, Math.min(box.width, image.width - box.x));
+  const height = Math.max(0, Math.min(box.height, image.height - box.y));
+  const drawn = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const at = ((box.y + y) * image.width + box.x + x) * 4;
+      drawn[y * width + x] = Math.abs(image.data[at]! - r) + Math.abs(image.data[at + 1]! - g) + Math.abs(image.data[at + 2]! - b) > DRAWN ? 1 : 0;
+    }
+  }
+  return { width, height, drawn };
+}
+
+/** Whether two silhouettes have the same shape: they overlap for most of what either draws. */
+export function sameSilhouette(first: ReturnType<typeof silhouetteOf>, second: ReturnType<typeof silhouetteOf>): boolean {
+  const width = Math.min(first.width, second.width);
+  const height = Math.min(first.height, second.height);
+  let both = 0;
+  let either = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const a = first.drawn[y * first.width + x]!;
+      const b = second.drawn[y * second.width + x]!;
+      both += a & b;
+      either += a | b;
+    }
+  }
+  return either === 0 || both / either >= SAME_SHAPE;
+}
+
 /**
- * A pair of the same parts in different colours, as a row of the report, or null: when the two are
- * painted the same, or are 3 to 1 or more apart in every kind of vision.
+ * A pair of the same parts in different colours, as a row of the report, or null when the two are
+ * painted the same. Whatever the ratio, the pair is reported; `below` says whether it is under 3 to 1.
  */
 export function colourPair(candidate: Pick<Candidate, "selector" | "kind" | "inGroup" | "coloursInGroup">, first: ColourOnlyUnit, second: ColourOnlyUnit, visions: VisionRatios[]): ColourOnlyPair | null {
   const normal = visions.find((entry) => entry.vision === "normal");
@@ -122,7 +171,6 @@ export function colourPair(candidate: Pick<Candidate, "selector" | "kind" | "inG
   const measured = visions.filter((entry): entry is VisionRatios & { ratio: number } => entry.ratio !== null);
   if (measured.length === 0 || normal.ratio === null) return null;
   const lowest = measured.reduce((low, entry) => (entry.ratio < low.ratio ? entry : low));
-  if (lowest.ratio >= DISTINCT_RATIO) return null;
   // The part that differs most names the two colours: the ratio of the pair is the largest of the three.
   const by = differing.reduce((best, part) => ((normal[part] ?? 0) > (normal[best] ?? 0) ? part : best));
   return {
@@ -133,6 +181,7 @@ export function colourPair(candidate: Pick<Candidate, "selector" | "kind" | "inG
     by,
     ratio: normal.ratio,
     lowest: { vision: lowest.vision, ratio: lowest.ratio },
+    below: lowest.ratio < DISTINCT_RATIO,
     inGroup: candidate.inGroup,
     coloursInGroup: candidate.coloursInGroup,
   };
@@ -143,6 +192,8 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
   return page.evaluate(async ({ maxGroups, maxColours }) => {
     const library = (window as unknown as { __loep: { describe: (element: Element) => { path: string[] }; isVisible: (element: Element) => boolean; deepQueryAll: (selector: string) => HTMLElement[] } }).__loep;
     const ID_REFERENCES = new Set(["aria-controls", "aria-labelledby", "aria-describedby", "aria-owns", "aria-activedescendant", "aria-details", "aria-errormessage", "aria-flowto"]);
+    const STATE_ATTRIBUTES = ["aria-current", "aria-expanded", "aria-selected", "aria-pressed", "aria-checked", "aria-disabled", "aria-invalid", "open", "disabled", "checked"];
+    const STATE_CLASS = /active|current|selected|open|expanded|checked|disabled|^is-|^has-/i;
     const GEOMETRY = ["d", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "width", "height", "points", "transform", "viewBox", "href", "xlink:href", "font-size", "text-anchor"];
     const ICON = "img,svg,[role=img],i";
     const clean = (text: string | null | undefined): string => (text ?? "").replace(/\s+/g, " ").trim();
@@ -159,6 +210,7 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
         .filter((node) => !["title", "desc", "style", "defs", "metadata", "lineargradient", "radialgradient", "stop"].includes(node.localName.toLowerCase()))
         .map((node) => `${node.localName}(${GEOMETRY.map((name) => node.getAttribute(name)).filter((value) => value !== null).join(",")})${node.children.length === 0 ? clean(node.textContent) : ""}`)
         .join(";");
+    // A picture whose geometry cannot be read is "raster": its shape is compared later, from the screenshot.
     const shapes = new Map<string, Promise<string>>();
     const shapeOfAddress = (address: string): Promise<string> => {
       if (!shapes.has(address)) {
@@ -166,78 +218,107 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
         shapes.set(
           address,
           !svg
-            ? Promise.resolve(`picture:${address}`)
+            ? Promise.resolve("raster")
             : fetch(address)
                 .then((response) => (response.ok ? response.text() : Promise.reject(new Error(String(response.status)))))
                 .then((source) => {
                   const parsed = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
-                  return parsed && parsed.localName === "svg" ? `svg:${geometry(parsed)}` : `picture:${address}`;
+                  return parsed && parsed.localName === "svg" ? `svg:${geometry(parsed)}` : "raster";
                 })
-                // A picture that cannot be read counts by its address: two addresses are then two shapes.
-                .catch(() => `picture:${address}`),
+                .catch(() => "raster"),
         );
       }
       return shapes.get(address)!;
     };
-    const backgroundAddress = (style: CSSStyleDeclaration): string | null => /url\(["']?([^"')]+)["']?\)/.exec(style.backgroundImage)?.[1] ?? null;
+    // The addresses of the pictures a style paints: background and mask, also the prefixed mask.
+    const urlsOf = (style: CSSStyleDeclaration): string[] =>
+      [style.backgroundImage, style.maskImage, style.getPropertyValue("-webkit-mask-image")].flatMap((value) => [...(value ?? "").matchAll(/url\(["']?([^"')]+)["']?\)/g)].map((match) => new URL(match[1]!, document.baseURI).href));
     const nameOf = (element: Element): string => {
       const labelledBy = (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).map((id) => textOf(document.getElementById(id) ?? document.createElement("i"))).join(" ");
       return clean(element.getAttribute("aria-label") || labelledBy || element.getAttribute("alt") || element.getAttribute("title") || element.querySelector(":scope > title")?.textContent || "");
     };
     const decorative = (element: Element): boolean => element.getAttribute("alt") === "" || element.closest('[aria-hidden="true"]') !== null || ["presentation", "none"].includes(element.getAttribute("role") ?? "");
+    // What ::before and ::after draw: a character in a font, or an empty box with a background or mask.
     const glyph = (element: Element): string =>
       ["::before", "::after"]
         .map((pseudo) => {
           const style = getComputedStyle(element, pseudo);
-          return ["none", "normal", '""', "''"].includes(style.content) ? "" : `${style.content}/${style.fontFamily}/${Math.round(Number.parseFloat(style.width) || 0)}x${Math.round(Number.parseFloat(style.height) || 0)}`;
+          if (["none", "normal"].includes(style.content)) return "";
+          const empty = ['""', "''"].includes(style.content);
+          const painted = urlsOf(style).length > 0 || style.backgroundColor !== "rgba(0, 0, 0, 0)";
+          if (empty && !painted) return "";
+          return `${empty ? "" : style.content}/${empty ? "" : style.fontFamily}/${Math.round(Number.parseFloat(style.width) || 0)}x${Math.round(Number.parseFloat(style.height) || 0)}`;
         })
         .join("|");
     const colours = (element: Element): string => {
       const style = getComputedStyle(element);
-      return [style.color, style.backgroundColor, style.borderTopColor, style.borderLeftColor, style.fill, style.stroke, style.outlineColor, getComputedStyle(element, "::before").color, getComputedStyle(element, "::before").backgroundColor].join(",");
+      const pseudos = ["::before", "::after"].map((pseudo) => getComputedStyle(element, pseudo)).flatMap((own) => [own.color, own.backgroundColor]);
+      return [style.color, style.backgroundColor, style.borderTopColor, style.borderLeftColor, style.fill, style.stroke, style.outlineColor, ...pseudos].join(",");
     };
-    // What the page can say besides colour, for an element and what is inside it.
-    const signature = async (element: Element): Promise<string> => {
+    // The state of an item and of what lies between it and a part: an icon takes its colour from the state of its item.
+    const stateOf = (element: Element, item: Element): string[] => {
+      const found: string[] = [];
+      for (let node: Element | null = element; node; node = node.parentElement) {
+        for (const name of STATE_ATTRIBUTES) if (node.hasAttribute(name)) found.push(`${name}=${node.getAttribute(name)}`);
+        for (const name of node.classList) if (STATE_CLASS.test(name)) found.push(`.${name}`);
+        if (node === item) break;
+      }
+      return found.sort();
+    };
+    const units = new Map<Element, boolean>();
+    // What the page can say besides colour, for an element and what is inside it. Notes whether a picture in it is compared by silhouette.
+    const signature = async (element: Element, item: Element): Promise<string> => {
       const style = getComputedStyle(element);
       const inside = [element, ...element.querySelectorAll("*")].slice(0, 40);
       const aria = inside.flatMap((node) => [...node.attributes].filter((attribute) => (attribute.name.startsWith("aria-") && !ID_REFERENCES.has(attribute.name)) || attribute.name === "role").map((attribute) => `${attribute.name}=${attribute.value}`)).sort();
-      const pictures = await Promise.all(
-        inside.map(async (node) => {
-          if (node.localName === "img") return shapeOfAddress((node as HTMLImageElement).currentSrc || (node as HTMLImageElement).src);
-          if (node.localName === "svg" && !node.parentElement?.closest("svg")) return `inline:${geometry(node)}`;
-          if (node.localName === "use") return "";
-          const address = backgroundAddress(getComputedStyle(node));
-          return address ? shapeOfAddress(new URL(address, document.baseURI).href) : "";
-        }),
-      );
+      const pictures = (
+        await Promise.all(
+          inside.map(async (node) => {
+            const own: Promise<string>[] = [];
+            if (node.localName === "img") own.push(shapeOfAddress((node as HTMLImageElement).currentSrc || (node as HTMLImageElement).src));
+            if (node.localName === "svg" && !node.parentElement?.closest("svg")) own.push(Promise.resolve(`inline:${geometry(node)}`));
+            for (const style of [getComputedStyle(node), getComputedStyle(node, "::before"), getComputedStyle(node, "::after")]) for (const address of urlsOf(style)) own.push(shapeOfAddress(address));
+            return Promise.all(own);
+          }),
+        )
+      ).flat();
+      units.set(element, pictures.includes("raster"));
       const rect = element.getBoundingClientRect();
       return JSON.stringify([
         textOf(element),
         nameOf(element),
         aria,
-        pictures.filter(Boolean),
+        stateOf(element, item),
+        pictures,
         inside.map(glyph).filter((value) => value.replace(/\|/g, "")).join(";"),
         [style.textDecorationLine, Number(style.fontWeight) >= 600, style.fontStyle, style.fontSize, style.borderTopStyle, style.borderTopWidth, style.borderRadius, style.boxShadow === "none" ? "" : "shadow"],
         `${Math.round(rect.width)}x${Math.round(rect.height)}`,
       ]);
     };
-    // The key of what is painted: the computed colours of the element and of what is inside it, and the picture it shows.
+    // The key of what is painted: the computed colours of the element and of what is inside it, and the pictures it shows.
     const colourKey = (element: Element): string =>
       [element, ...element.querySelectorAll("*")]
         .slice(0, 40)
-        .map((node) => `${colours(node)}|${node.localName === "img" ? (node as HTMLImageElement).currentSrc : ""}|${getComputedStyle(node).backgroundImage}`)
+        .map((node) => `${colours(node)}|${node.localName === "img" ? (node as HTMLImageElement).currentSrc : ""}|${urlsOf(getComputedStyle(node)).join(" ")}|${["::before", "::after"].map((pseudo) => urlsOf(getComputedStyle(node, pseudo)).join(" ")).join("|")}`)
         .join(";");
-    // An icon-like part: a picture, a drawing, an icon font, or a small empty block such as a coloured dot.
+    // An icon-like part: a picture, a drawing, an icon font, or a small empty block such as a coloured dot or a masked icon.
     const iconLike = (element: Element): boolean => {
       if (!library.isVisible(element)) return false;
       if (element.matches(ICON)) return true;
       const rect = element.getBoundingClientRect();
-      return element.children.length === 0 && textOf(element) === "" && rect.width <= 64 && rect.height <= 64 && (glyph(element) !== "|" || getComputedStyle(element).backgroundColor !== "rgba(0, 0, 0, 0)");
+      if (element.children.length > 0 || textOf(element) !== "" || rect.width > 64 || rect.height > 64) return false;
+      const style = getComputedStyle(element);
+      return glyph(element) !== "|" || style.backgroundColor !== "rgba(0, 0, 0, 0)" || urlsOf(style).length > 0;
     };
     const relative = (part: Element, item: Element): string => {
       const steps: string[] = [];
       for (let node: Element | null = part; node && node !== item; node = node.parentElement) steps.unshift(step(node));
       return steps.join(" > ");
+    };
+    const depthOf = (element: Element): number => {
+      let depth = 0;
+      for (let node = element.parentElement; node; node = node.parentElement) depth++;
+      return depth;
     };
 
     const groups: { container: Element; items: Element[] }[] = [];
@@ -252,15 +333,19 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
       for (const items of byKey.values()) if (items.length >= 2) groups.push({ container, items: items.slice(0, 60) });
     }
 
-    const candidates: Found["candidates"] = [];
+    type Found = { order: number; depth: number; inMain: boolean; elements: Element[]; candidate: Candidate };
+    type Candidate = { selector: string; kind: "item" | "part"; inGroup: number; coloursInGroup: number; units: { path: string[]; where: string; text: string; silhouette: boolean }[] };
+    const found: Found[] = [];
     const skipped = { decorative: 0, alternating: 0, overLimit: 0 };
     let groupsCompared = 0;
-    const consider = async (selector: string, kind: "item" | "part", units: { element: Element; item: Element }[]): Promise<void> => {
-      if (units.length < 2) return;
+    // The same test as `alternates` outside the page, which the page cannot import.
+    const alternatesInPage = (keys: string[]): boolean => keys.length >= 3 && new Set(keys).size === 2 && keys.every((key, index) => key === keys[index % 2]);
+    const consider = async (container: Element, selector: string, kind: "item" | "part", members: { element: Element; item: Element }[]): Promise<void> => {
+      if (members.length < 2) return;
       groupsCompared++;
       // First what is cheap to read: most items differ in text or name, and are not looked at further.
       const rough = new Map<string, { element: Element; item: Element }[]>();
-      for (const unit of units) {
+      for (const unit of members) {
         const rect = unit.element.getBoundingClientRect();
         const key = `${textOf(unit.element)}|${nameOf(unit.element)}|${Math.round(rect.width)}x${Math.round(rect.height)}`;
         rough.set(key, [...(rough.get(key) ?? []), unit]);
@@ -268,7 +353,7 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
       const buckets = new Map<string, { element: Element; item: Element }[]>();
       for (const same of rough.values()) {
         if (same.length < 2) continue;
-        const signatures = await Promise.all(same.map((unit) => signature(unit.element)));
+        const signatures = await Promise.all(same.map((unit) => signature(unit.element, unit.item)));
         same.forEach((unit, index) => buckets.set(signatures[index]!, [...(buckets.get(signatures[index]!) ?? []), unit]));
       }
       for (const bucket of buckets.values()) {
@@ -285,20 +370,20 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
           skipped.decorative++;
           continue;
         }
-        if (candidates.length >= maxGroups) {
-          skipped.overLimit++;
-          continue;
-        }
         const representatives = distinct.slice(0, maxColours).map((key) => bucket[keys.indexOf(key)]!);
-        candidates.push({ selector, kind, inGroup: bucket.length, coloursInGroup: distinct.length, units: representatives.map((unit) => ({ path: library.describe(unit.element).path, where: library.describe(unit.element).path.join(" >>> "), text: textOf(unit.item).slice(0, 80) })) });
+        found.push({
+          order: found.length,
+          depth: depthOf(container),
+          inMain: container.closest("main,[role=main]") !== null,
+          elements: representatives.map((unit) => unit.element),
+          candidate: { selector, kind, inGroup: bucket.length, coloursInGroup: distinct.length, units: representatives.map((unit) => ({ path: library.describe(unit.element).path, where: library.describe(unit.element).path.join(" >>> "), text: textOf(unit.item).slice(0, 80), silhouette: units.get(unit.element) ?? false })) },
+        });
       }
     };
-    // The same test as `alternates` outside the page, which the page cannot import.
-    const alternatesInPage = (keys: string[]): boolean => keys.length >= 3 && new Set(keys).size === 2 && keys.every((key, index) => key === keys[index % 2]);
 
     for (const { container, items } of groups) {
       const base = `${readable(container)} > ${step(items[0]!)}`;
-      await consider(base, "item", items.map((item) => ({ element: item, item })));
+      await consider(container, base, "item", items.map((item) => ({ element: item, item })));
       // Parts at the same place in the items: the icons of a result list, the dots of a status column.
       const parts = new Map<string, { element: Element; item: Element }[]>();
       for (const item of items) {
@@ -311,9 +396,21 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
           if (!parts.get(key)?.some((entry) => entry.item === item)) parts.set(key, [...(parts.get(key) ?? []), { element: part, item }]);
         }
       }
-      for (const [key, units] of parts) await consider(`${base} > ${key}`, "part", units);
+      for (const [key, members] of parts) await consider(container, `${base} > ${key}`, "part", members);
     }
-    return { groupsCompared, candidates, skipped };
+    // The deepest group that holds an element measures it: the same icons seen from a group further out are not measured twice.
+    const measured = new Set<Element>();
+    const kept = [...found]
+      .sort((a, b) => b.depth - a.depth || a.order - b.order)
+      .filter((entry) => {
+        if (entry.elements.every((element) => measured.has(element))) return false;
+        for (const element of entry.elements) measured.add(element);
+        return true;
+      })
+      // The main content first, in the order of the page: a header or menu does not use up the limit.
+      .sort((a, b) => Number(b.inMain) - Number(a.inMain) || a.order - b.order);
+    skipped.overLimit = Math.max(0, kept.length - maxGroups);
+    return { groupsCompared, candidates: kept.slice(0, maxGroups).map((entry) => entry.candidate), skipped };
   }, { maxGroups: limits.groups, maxColours: limits.colours });
 }
 
@@ -332,39 +429,52 @@ export async function colourOnly(page: Page): Promise<ColourOnlyReport> {
     .catch(() => null);
   try {
     for (const candidate of found.candidates) {
-      // The group is brought into view from its first member; members that do not fit with it are left out.
+      // The group is brought to the middle of the window; a member outside it, or covered by something else such as a sticky header, is left out.
       const boxes = await page.evaluate((paths) => {
         const library = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep;
         const elements = paths.map((path) => library.resolve(path));
-        elements[0]?.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
+        const present = elements.filter((element): element is HTMLElement => element !== null);
+        if (present.length === 0) return elements.map(() => null);
+        const rects = present.map((element) => element.getBoundingClientRect());
+        const top = Math.min(...rects.map((rect) => rect.top)) + window.scrollY;
+        const bottom = Math.max(...rects.map((rect) => rect.bottom)) + window.scrollY;
+        window.scrollTo({ left: window.scrollX, top: bottom - top < innerHeight ? (top + bottom) / 2 - innerHeight / 2 : top - innerHeight / 4, behavior: "instant" });
         return elements.map((element) => {
           if (!element) return null;
           const rect = element.getBoundingClientRect();
           const box = { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
-          return box.width > 0 && box.height > 0 && box.x >= 0 && box.y >= 0 && box.x + box.width <= innerWidth && box.y + box.height <= innerHeight ? box : null;
+          if (box.width <= 0 || box.height <= 0 || box.x < 0 || box.y < 0 || box.x + box.width > innerWidth || box.y + box.height > innerHeight) return null;
+          const root = element.getRootNode() as Document | ShadowRoot;
+          const hit = root.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+          return hit && (hit === element || element.contains(hit) || hit.contains(element)) ? box : null;
         });
       }, candidate.units.map((unit) => unit.path));
-      const shown = candidate.units.flatMap((unit, index) => (boxes[index] ? [{ unit: { where: unit.where, text: unit.text }, box: boxes[index]! }] : []));
+      const shown = candidate.units.flatMap((unit, index) => (boxes[index] ? [{ unit: { where: unit.where, text: unit.text }, silhouette: unit.silhouette, box: boxes[index]! }] : []));
       if (shown.length < 2) {
         report.skipped.notInView++;
         continue;
       }
       report.groupsMeasured++;
-      const painted: { vision: Vision; sides: SideColours[] }[] = [];
+      const painted: { vision: Vision; sides: SideColours[]; image: PNG }[] = [];
       for (const vision of emulation ? VISIONS : (["normal"] as const)) {
         if (emulation) await emulation.send("Emulation.setEmulatedVisionDeficiency", { type: vision === "normal" ? "none" : vision });
         const image = PNG.sync.read(await page.screenshot({ animations: "disabled", scale: "css" }));
-        painted.push({ vision, sides: shown.map((entry) => sideColours(image, entry.box, entry.box)) });
+        painted.push({ vision, image, sides: shown.map((entry) => sideColours(image, entry.box, entry.box)) });
       }
+      // A picture whose geometry could not be read is the same shape only when it paints the same silhouette.
+      const normal = painted[0]!;
+      const silhouettes = shown.map((entry, index) => (entry.silhouette ? silhouetteOf(normal.image, entry.box, normal.sides[index]!.background) : null));
       const pairs: ColourOnlyPair[] = [];
       for (let first = 0; first < shown.length; first++) {
         for (let second = first + 1; second < shown.length; second++) {
+          const [a, b] = [silhouettes[first], silhouettes[second]];
+          if ((a || b) && !(a && b && sameSilhouette(a, b))) continue;
           const visions = painted.map((entry) => ratiosOf(entry.vision, entry.sides[first]!, entry.sides[second]!));
           const pair = colourPair(candidate, shown[first]!.unit, shown[second]!.unit, visions);
           if (pair) pairs.push(pair);
         }
       }
-      report.pairs.push(...pairs.sort((a, b) => a.ratio - b.ratio || a.lowest.ratio - b.lowest.ratio).slice(0, MAX_PAIRS_PER_GROUP).map((pair) => ({ ...pair, pairsBelowInGroup: pairs.length })));
+      report.pairs.push(...pairs.sort((a, b) => a.ratio - b.ratio || a.lowest.ratio - b.lowest.ratio).slice(0, MAX_PAIRS_PER_GROUP).map((pair) => ({ ...pair, pairsInGroup: pairs.length })));
     }
   } finally {
     if (emulation) {

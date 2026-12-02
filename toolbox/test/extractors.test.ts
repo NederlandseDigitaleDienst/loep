@@ -199,19 +199,27 @@ test("the dossier says what the press probe and the key probe examined and what 
 });
 
 test("pairs that differ only in colour come from the pages and the reached states, one row per pair with where it was seen", () => {
-  const pair = (first: string, second: string, ratio: number) => ({ selector: "ul.afvalwijzer-resultaten > li > img.afval-bak", kind: "part", first: { where: "#a", text: "Glazen potten", colour: first }, second: { where: "#b", text: "Snoeiafval", colour: second }, by: "ink", ratio, lowest: { vision: "deuteranopia", ratio: 1 }, inGroup: 6, coloursInGroup: 5, pairsBelowInGroup: 10 });
+  const pair = (first: string, second: string, ratio: number, below = true) => ({ selector: "ul.afvalwijzer-resultaten > li > img.afval-bak", kind: "part", first: { where: "#a", text: "Glazen potten", colour: first }, second: { where: "#b", text: "Snoeiafval", colour: second }, by: "ink", ratio, lowest: { vision: "deuteranopia", ratio: below ? 1 : ratio }, below, inGroup: 6, coloursInGroup: 5, pairsInGroup: 10 });
   const report = (pairs: unknown[]) => ({ groupsCompared: 4, groupsMeasured: pairs.length > 0 ? 1 : 0, pairs, skipped: { decorative: 1, alternating: 0, notInView: 0, overLimit: 0 } });
-  const first = page("P1", "https://site.nl/", {}, { colourOnly: report([]) });
-  const run = withStates(runOf(first), [capturedState("component-afvalwijzer"), capturedState("component-zoek")], { "component-afvalwijzer": { colourOnly: report([pair("#2e7d32", "#3c8a2e", 1.1)]) }, "component-zoek": { colourOnly: report([pair("#3c8a2e", "#2e7d32", 1.1)]) } });
-  const found = colourOnly(run, "1.4.1") as { examined: boolean; pagesMeasured: number; statesMeasured: number; groupsCompared: number; skipped: { decorative: number }; pairs: { colours: string[]; ratio: number; seenIn: string[]; by: string; lowest: unknown; pairsBelowInGroup?: number }[] };
+  const first = page("P1", "https://site.nl/", {}, { colourOnly: report([pair("#000000", "#ffd600", 12, false)]) });
+  const ids = ["component-afvalwijzer", "component-zoek", "s3", "s4", "s5", "s6", "s7"];
+  // The same pair everywhere, its colours a little off on one state as the edge of a drawing can be.
+  const run = withStates(runOf(first), ids.map((id) => capturedState(id, { files: { screenshotFullPage: `site-states/${id}/screenshot-full.png` } })), Object.fromEntries(ids.map((id, index) => [id, { colourOnly: report([index === 1 ? pair("#3c8a2f", "#2e7d32", 1.1) : pair("#2e7d32", "#3c8a2e", 1.1)]) }])));
+  const found = colourOnly(run, "1.4.1") as { examined: boolean; pagesMeasured: number; statesMeasured: number; groupsCompared: number; skipped: { decorative: number }; pairsBelow: number; pairs: { colours: string[]; ratio: number; below: boolean; seenIn: string[]; seenInMore?: number; by: string; lowest: unknown; screenshot: string; pairsInGroup?: number }[] };
   assert.equal(found.examined, true);
-  assert.deepEqual([found.pagesMeasured, found.statesMeasured, found.groupsCompared, found.skipped.decorative], [1, 2, 12, 3]);
-  assert.equal(found.pairs.length, 1, "the same pair in two states is one row");
-  assert.deepEqual(found.pairs[0]!.seenIn, ["component-afvalwijzer", "component-zoek"]);
-  assert.deepEqual(found.pairs[0]!.colours, ["#2e7d32", "#3c8a2e"]);
-  assert.equal(found.pairs[0]!.by, "tekst of tekening");
-  assert.deepEqual(found.pairs[0]!.lowest, { vision: "deuteranopia", ratio: 1 });
-  assert.equal(found.pairs[0]!.pairsBelowInGroup, undefined, "all pairs of the group are listed");
+  assert.deepEqual([found.pagesMeasured, found.statesMeasured, found.groupsCompared, found.skipped.decorative], [1, 7, 32, 8]);
+  assert.equal(found.pairs.length, 2, "the same pair in seven states is one row; a pair at 12 to 1 is a row too");
+  assert.equal(found.pairsBelow, 1);
+  const [close, far] = found.pairs;
+  assert.deepEqual(close!.seenIn, ids.slice(0, 5), "at most five places by name");
+  assert.equal(close!.seenInMore, 2);
+  assert.equal(close!.screenshot, "site-states/component-afvalwijzer/screenshot-full.png");
+  assert.deepEqual(close!.colours, ["#2e7d32", "#3c8a2e"]);
+  assert.equal(close!.by, "tekst of tekening");
+  assert.deepEqual(close!.lowest, { vision: "deuteranopia", ratio: 1 });
+  assert.equal(close!.pairsInGroup, undefined, "all pairs of the group are listed");
+  assert.equal(far!.below, false, "black against yellow is colour only too, at any ratio");
+  assert.equal(far!.screenshot, "pages/P1/screenshot-light.png");
   const old = colourOnly(runOf(page("P1", "https://site.nl/", {})), "1.4.1") as { examined: boolean };
   assert.equal(old.examined, false);
 });
