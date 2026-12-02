@@ -10,7 +10,7 @@ export interface Mark {
 
 // Digits as 5 by 7 bitmaps, one string per row. Drawn by hand so that marking a
 // screenshot never touches the page: an overlay in the DOM would change what is measured.
-const DIGITS: Record<string, string[]> = {
+export const DIGITS: Record<string, string[]> = {
   "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
   "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
   "2": ["01110", "10001", "00001", "00010", "00100", "01000", "11111"],

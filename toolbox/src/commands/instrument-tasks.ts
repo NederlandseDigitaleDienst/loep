@@ -18,6 +18,12 @@ function dossierPartsNl(dossier: Record<string, unknown>): string {
   return names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} en ${names.at(-1)}`;
 }
 
+/** The sentence in the task of a judge about the screenshots its procedure asks it to open; empty when it asks none. */
+export function screenshotsToOpenNl(count: number): string {
+  if (count === 0) return "";
+  return `\n- Schermafbeeldingen: de procedure vraagt je er ${count} uit het dossier te openen. Haal ze op met \`loep view\`: dat geeft van elke schermafbeelding een kopie met bovenaan een code van ${CODE_LENGTH} cijfers. Open elke kopie, bekijk haar zoals de procedure vraagt, en geef de codes die je las door met \`loep view <code> <code> ...\`. Net als \`loep dossier\` kost het niets van je budget en werkt het ook voordat je sessie loopt. Je oordeel gaat pas door de controle als je van elke schermafbeelding de code hebt doorgegeven.`;
+}
+
 const dossierPartsOfFile = (runDir: string, path: string): string => dossierPartsNl(JSON.parse(readFileSync(join(runDir, path), "utf8")) as Record<string, unknown>);
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadAllProcedures, type Procedure } from "../lib/procedures.ts";
@@ -60,6 +66,8 @@ import { readsAllowedNl } from "../lib/reads.ts";
 import { budgetEmptyNl, criterionSender, DEFAULT_MAX_WRITES, DEFAULT_WRITE_SPACING_SECONDS, grantOriginsOf, grantsOf, reservedNl, reservedWrites, spacingNl, WRITES_BLOCKED_NL, writeBudget, writeBudgets, writeBudgetsNl, writesAfterRaises, writesAllowedNl, writesForRun, writesLow, type WriteBudget, type WriteGrant, type WritePermission } from "../lib/writes.ts";
 import { sweepCandidates } from "../lib/statusmessages.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
+import { CODE_LENGTH, screenshotsToOpen } from "../lib/view-code.ts";
+import { unseenScreenshotsProblems } from "../session/view-command.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
 import { siteHosts, siteLabel } from "../lib/origins.ts";
 import { sweepIncompleteNl } from "../lib/sweep-coverage.ts";
@@ -129,6 +137,8 @@ export interface InstrumentTask {
   recommendationRules?: string[];
   /** The lists in the dossier whose rows a pass explains one by one (`pass_explains`). Absent in an index from before: then none. */
   passExplains?: string[];
+  /** The screenshots in the dossier the procedure asks the judge to open (`screenshots_to_open`). Absent in an index from before: then none. */
+  screenshotsToOpen?: string[];
   judge: TaskPart;
   /** Written once every judge verdict of the run is in: only then is it known what other criteria hand over. */
   verify: TaskPart | null;
@@ -1025,9 +1035,9 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     const shared = { ...base, id: criterion.id, title: criterion.titleNl, level: criterion.level, dossier: join(absoluteRun, dossierPath), dossierParts: dossierPartsNl(dossier), gate: join(absoluteRun, "gate.json"), procedure: procedure.body };
     const writeJudge = async (): Promise<void> => writeFileAtomic(
       join(runDir, judge.prompt),
-      fill(templates.beoordeel, { ...shared, writes: writesNlFor(judge), session: judge.session, workDir: await makeWorkDir(runDir, judge.session), workName: judge.session, maxCommands: String(judge.maxCommands), maxMinutes: String(judge.maxMinutes), candidates: join(absoluteRun, judge.candidates), notWalked: join(absoluteRun, NOT_WALKED), output: join(absoluteRun, judge.output), check: cliCall(cli, "check-verdict", "--run", absoluteRun, "--criterion", criterion.id, "--round", "judge") }),
+      fill(templates.beoordeel, { ...shared, writes: writesNlFor(judge), session: judge.session, workDir: await makeWorkDir(runDir, judge.session), workName: judge.session, maxCommands: String(judge.maxCommands), maxMinutes: String(judge.maxMinutes), candidates: join(absoluteRun, judge.candidates), notWalked: join(absoluteRun, NOT_WALKED), output: join(absoluteRun, judge.output), screenshotsToOpen: screenshotsToOpenNl(screenshotsToOpen(dossier.evidence as Record<string, unknown>, procedure.screenshotsToOpen).filter((image) => existsSync(join(runDir, image))).length), check: cliCall(cli, "check-verdict", "--run", absoluteRun, "--criterion", criterion.id, "--round", "judge") }),
     );
-    const task: InstrumentTask = { criterion: criterion.id, titleNl: criterion.titleNl, procedureVersion: procedure.version, procedureSha256: procedure.sha256, dossier: dossierPath, dossierSha256, passCommands: procedure.passCommands, ...(Object.keys(procedure.failCommands).length > 0 ? { failCommands: procedure.failCommands } : {}), decisiveCommands: procedure.decisiveCommands, recommendationRules: procedure.recommendationRules, ...(procedure.passExplains.length > 0 ? { passExplains: procedure.passExplains } : {}), judge, verify: null };
+    const task: InstrumentTask = { criterion: criterion.id, titleNl: criterion.titleNl, procedureVersion: procedure.version, procedureSha256: procedure.sha256, dossier: dossierPath, dossierSha256, passCommands: procedure.passCommands, ...(Object.keys(procedure.failCommands).length > 0 ? { failCommands: procedure.failCommands } : {}), decisiveCommands: procedure.decisiveCommands, recommendationRules: procedure.recommendationRules, ...(procedure.passExplains.length > 0 ? { passExplains: procedure.passExplains } : {}), ...(procedure.screenshotsToOpen.length > 0 ? { screenshotsToOpen: procedure.screenshotsToOpen } : {}), judge, verify: null };
     await writeJudge();
     await renew(judge, SESSION_BASE.judges(procedure.id), () => instrumentVerdictIsCurrent(runDir, task, "judge", observations), writeJudge);
     tasks.push(task);
@@ -1554,6 +1564,8 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
     problems = validateJudgeVerdict(verdict, { ...context, session: part.session });
     // The task says to read the dossier in full: a pass rests on it, so the parts the criterion counts on must have been read.
     if (verdict.outcome === "passed") problems.push(...unreadPartsProblems(dossier as unknown as Record<string, unknown>, dossierReads(readsOfSession(runDir, part.session), task.dossier, sha256(dossierText)), part.session));
+    // The procedure asks to open these screenshots whatever the outcome: a failure found elsewhere does not say there is nothing more to see on them.
+    problems.push(...unseenScreenshotsProblems(runDir, task, part.session));
   }
   else if (round === "finish") problems = validateFinish(verdict, { ...context, session: part.session, openPoints: task.finish!.points });
   else if (!(await instrumentVerdictIsCurrent(runDir, task, "judge", observations))) problems = ["the verdict of the judge must be validated, and unchanged since, before the verification"];

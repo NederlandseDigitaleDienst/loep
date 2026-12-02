@@ -379,6 +379,15 @@ export async function sessionCli(argv: string[]): Promise<number> {
       writeAnswer(`${JSON.stringify(answer.print)}\n${answer.text}\n`);
       return 0;
     }
+    if (group === "session" && command === "view") {
+      // Like the dossier: the screenshots are files of the run, and handing them out is no measurement.
+      if (!/^[a-z0-9][a-z0-9_-]{0,30}$/.test(session)) return fail(`"${session}" is geen geldige sessienaam (kleine letters, cijfers, - en _)`);
+      if (values.criterion !== undefined && !/^\d\.\d\.\d{1,2}$/.test(values.criterion)) return fail(`--criterion verwacht het nummer van een succescriterium, zoals 1.1.1, niet "${values.criterion}"`);
+      const { viewAnswer } = await import("./view-command.ts");
+      const answer = viewAnswer(run, session, rest, values.criterion);
+      writeAnswer(`${JSON.stringify(answer.print)}\n${answer.text}\n`);
+      return 0;
+    }
     const socket = runningSocket(run);
     if (!socket || !(await alive(socket))) return fail(`er loopt geen sessie voor deze run; start er een met: session start --run ${run}`);
     if (group === "session" && command === "stop") return print(await send(socket, { op: "stop", ...(values.session ? { session: values.session } : {}) }));
