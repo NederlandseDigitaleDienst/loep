@@ -460,6 +460,44 @@ setTimeout(() => process.exit(1), 60000);
   }
 });
 
+test("de golven wachten ook op hun agent als niemand hun regels meer leest (#790)", { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "waves-epipe-"));
+  const waves = wavesIn(dir);
+  try {
+    const agent = slowAgent(dir, "node");
+    const run = join(dir, "run");
+    mkdirSync(run);
+    // Node verbergt alleen de eerste regel die niet aankomt. Die komt hier vóór de stop, dus de wachtregel is de tweede.
+    const script = `import { existsSync } from "node:fs";
+import { runWaves } from ${JSON.stringify(new URL("../../src/harness/waves.ts", import.meta.url).href)};
+console.error("start");
+while (!existsSync(${JSON.stringify(join(dir, "dicht"))})) await new Promise((done) => setTimeout(done, 20));
+await runWaves({ run: ${JSON.stringify(run)}, choice: ${JSON.stringify(CLAUDE)}, probe: async () => ({ problemNl: null, blind: false }) });`;
+    const env = { ...process.env, HOME: join(dir, "thuis"), LOEP_HOME: join(dir, "loep"), PATH: `${dir}:${process.env["PATH"]}` };
+    const first = spawn(process.execPath, ["--input-type=module", "-e", script], { env, stdio: ["ignore", "ignore", "pipe"], detached: true });
+    const ended = new Promise((resolve) => first.on("close", resolve));
+    try {
+      await new Promise((resolve) => first.stderr!.once("data", resolve));
+      first.stderr!.destroy();
+      writeFileSync(join(dir, "dicht"), "");
+      await untilTrue("de agent start", () => waves.agents().length === 1);
+      process.kill(-first.pid!, "SIGINT");
+      await untilTrue("de agent hoort het signaal", agent.heard);
+      const said = await waves.said(waves.start(run));
+      assert.match(said, /op deze run loopt nog/);
+      assert.equal(first.exitCode, null, "de golven zijn niet met een fout geëindigd");
+      assert.equal(waves.agents().length, 1, "er startte geen tweede agent");
+      agent.let();
+      await ended;
+      assert.equal(first.signalCode, "SIGINT");
+    } finally {
+      if (first.exitCode === null && first.signalCode === null) first.kill("SIGKILL");
+    }
+  } finally {
+    await waves.clean();
+  }
+});
+
 test("van starts op hetzelfde moment krijgt er nooit meer dan één de run (#790)", { timeout: 120_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "waves-tegelijk-"));
   const run = join(dir, "run");

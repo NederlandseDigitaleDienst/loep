@@ -135,6 +135,9 @@ const FAMILY_MS = [2_000, 15_000];
 /** A start script can pass a Ctrl-C on to the waves, so a second one this soon is the same one. */
 const SAME_SIGNAL_MS = 1_000;
 
+/** For lines that nobody reads any more. One function, so more waves in one process do not add up. */
+const unread = (): void => {};
+
 /** How long stopped waves wait for their agents; those that take longer are put down, as the waves themselves are. */
 const STOP_MS = 60_000;
 
@@ -289,6 +292,9 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
 async function workWaves(options: WavesOptions): Promise<Record<string, unknown>> {
   // stderr, because the answer of the command is the history on stdout: a person reading along sees the
   // same lines, and whoever pipes the answer gets JSON and nothing else.
+  // Whoever reads this can go first, as with `| head`. Node hides the first failed line only, and an error on
+  // the next one would end the waves, also while they wait for their agents after a stop.
+  process.stderr.off("error", unread).on("error", unread);
   // Nothing once somebody stopped the waves: the workflow then takes its stopped agents for an outage.
   const write = options.log ?? ((line: string): void => console.error(line));
   const log = (line: string): void => {
@@ -349,9 +355,9 @@ async function workWaves(options: WavesOptions): Promise<Record<string, unknown>
     for (const put of live.values()) put?.stopPlaced(signalled);
     if (live.size > 0) {
       try {
-        write(`gestopt; loep wacht hooguit een minuut tot ${live.size === 1 ? "de agent" : `de ${String(live.size)} agents`} klaar ${live.size === 1 ? "is" : "zijn"}. Met nog een Ctrl-C wacht loep niet`);
+        write(`gestopt; loep wacht hooguit een minuut tot ${live.size === 1 ? "de agent" : `de ${String(live.size)} agents`} klaar ${live.size === 1 ? "is" : "zijn"}${signal === "SIGINT" ? ". Na een seconde kun je met nog een Ctrl-C het wachten overslaan" : ""}`);
       } catch {
-        // The terminal can be gone, and that must not hold up the stop.
+        // A log that fails must not hold up the stop.
       }
     }
     // Until their output closes, and not until they exit: an agent holds the output of a start script that is
