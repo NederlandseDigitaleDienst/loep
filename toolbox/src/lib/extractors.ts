@@ -2225,8 +2225,8 @@ type ColourOnlyRow = {
   selector: string;
   kind: string;
   by: string;
-  members: { colour: string; text: string; where: string }[];
-  closest: [string, string];
+  members: { colour: string; text: string; where: string; place: string }[];
+  closest: { texts: [string, string]; place: string };
   ratio: number;
   lowest: ColourOnlyGroup["lowest"] | null;
   below: boolean;
@@ -2250,14 +2250,16 @@ export const colourOnly: Extractor = (run) => {
   const rows = new Map<string, ColourOnlyRow>();
   for (const { where: place, screenshot, report } of places) {
     for (const group of report.groups ?? []) {
-      const known = rows.get(group.selector);
+      // The colour that differs (text, background or edge) is part of what the row is: the same list can differ in its icons on one page and in its background on another.
+      const key = `${group.selector}|${group.by}`;
+      const known = rows.get(key);
       if (!known) {
-        rows.set(group.selector, {
+        rows.set(key, {
           selector: group.selector,
           kind: group.kind === "part" ? "onderdeel in elk item" : "heel item",
           by: group.by === "ink" ? "tekst of tekening" : group.by === "background" ? "achtergrond" : "rand",
-          members: group.members.slice(0, MAX_ROW_COLOURS).map(({ colour, text, where }) => ({ colour, text, where })),
-          closest: group.closest,
+          members: group.members.slice(0, MAX_ROW_COLOURS).map(({ colour, text, where }) => ({ colour, text, where, place })),
+          closest: { texts: group.closest, place },
           ratio: group.ratio,
           lowest: group.lowest.vision === "normal" ? null : group.lowest,
           below: group.below,
@@ -2270,10 +2272,10 @@ export const colourOnly: Extractor = (run) => {
       // The same group on another page or in another state: its new colours, a closer pair, and the place.
       for (const member of group.members) {
         if (known.members.some((other) => roundedColour(other.colour) === roundedColour(member.colour))) continue;
-        if (known.members.length < MAX_ROW_COLOURS) known.members.push({ colour: member.colour, text: member.text, where: member.where });
+        if (known.members.length < MAX_ROW_COLOURS) known.members.push({ colour: member.colour, text: member.text, where: member.where, place });
         else known.coloursMore = (known.coloursMore ?? 0) + 1;
       }
-      if (group.ratio < known.ratio) Object.assign(known, { ratio: group.ratio, closest: group.closest });
+      if (group.ratio < known.ratio) Object.assign(known, { ratio: group.ratio, closest: { texts: group.closest, place } });
       if (group.lowest.vision !== "normal" && (known.lowest === null || group.lowest.ratio < known.lowest.ratio)) known.lowest = group.lowest;
       known.below ||= group.below;
       if (known.seenIn.includes(place)) continue;
@@ -2287,12 +2289,12 @@ export const colourOnly: Extractor = (run) => {
   return {
     examined: true,
     method:
-      "Broers met dezelfde tag en dezelfde eerste klasse vormen een groep: de items van een lijst, de rijen van een tabel, de kaarten van een rooster. Twee items, en de pictogrammen op dezelfde plek in twee items, zijn vergeleken op tekst, naam, aria-attributen en rol, de toestand van het item (aria-current, aria-expanded, aria-selected, een klasse als active), de vorm van een afbeelding (de geometrie van een SVG, ook als achtergrond of masker van het element of van ::before en ::after; een pictogram tot 64 pixels als rasterafbeelding of als SVG van een andere origin op zijn silhouet in de schermafbeelding), een teken uit CSS en de maat. Waar dat allemaal gelijk is en de kleur verschilt, is de contrastverhouding tussen de kleuren uit de pixels gelezen, gewoon en bij nagebootste protanopie, deuteranopie, tritanopie en achromatopsie, zoals `loep distinct` doet. Elke groep is een rij, met haar kleuren in `members`, het paar dat het dichtst bij elkaar ligt in `closest` en `ratio`, en de laagste verhouding in een soort zien in `lowest`; ook bij 3:1 of meer. Bewust weggelaten: items die in tekst of naam verschillen, een pictogram dat de pagina als decoratief markeert (alt=\"\", aria-hidden) naast tekst die per item verschilt, en kleuren die strikt om en om wisselen (zebrastrepen). Niet gemeten, en dus een gat: groepen die niet samen in beeld kwamen of onder iets vasts of plakkends lagen (`skipped.notInView`), groepen boven de grens van 8 per pagina of toestand, waarbij groepen in main voorgaan (`skipped.overLimit`), en rijen boven de grens van het dossier (`moreGroups`). Gemeten in het lichte kleurenschema op 1280 breed, op elke pagina na het laden en in elke bereikte toestand uit siteStates. Een groep bekijk je op `screenshot`, of met `loep open <plek uit seenIn>` en `loep crop 'css:<where>'`.",
+      "Broers met dezelfde tag en dezelfde eerste klasse vormen een groep: de items van een lijst, de rijen van een tabel, de kaarten van een rooster. Twee items, en de pictogrammen op dezelfde plek in twee items, zijn vergeleken op tekst, naam, aria-attributen en rol, de toestand van het item (aria-current, aria-expanded, aria-selected, een klasse als active), de vorm van een afbeelding (de geometrie van een SVG, ook als achtergrond of masker van het element of van ::before en ::after; een rasterafbeelding of een SVG van een andere origin: hetzelfde bestand is dezelfde vorm, een ander bestand alleen als het een pictogram tot 64 pixels is met hetzelfde silhouet in de schermafbeelding), een teken uit CSS en de maat. Waar dat allemaal gelijk is en de kleur verschilt, is de contrastverhouding tussen de kleuren uit de pixels gelezen, gewoon en bij nagebootste protanopie, deuteranopie, tritanopie en achromatopsie, zoals `loep distinct` doet. Elke groep is een rij, met haar kleuren in `members`, het paar dat het dichtst bij elkaar ligt in `closest` en `ratio`, en de laagste verhouding in een soort zien in `lowest`; ook bij 3:1 of meer. Bewust weggelaten: items die in tekst of naam verschillen, een pictogram dat de pagina als decoratief markeert (alt=\"\", aria-hidden) naast tekst die per item verschilt, en kleuren die strikt om en om wisselen (zebrastrepen). Niet gemeten, en dus een gat: groepen die niet samen in beeld kwamen of onder iets vasts of plakkends lagen (`skipped.notInView`), groepen boven de grens van 8 per pagina of toestand, waarbij groepen in main voorgaan (`skipped.overLimit`), paren van verschillende afbeeldingen waarvan de vorm niet te vergelijken was, zoals foto's, avatars en kleurvlakken (`skipped.unshaped`), en rijen boven de grens van het dossier (`moreGroups`). Gemeten in het lichte kleurenschema op 1280 breed, op elke pagina na het laden en in elke bereikte toestand uit siteStates. Een groep bekijk je op `screenshot`, of op de plek (`place`) van een kleur in `members` of van `closest`: open die pagina (`loep open <place>`) of die toestand (zoals `open` bij die toestand in `siteStates` zegt) en maak een uitsnede met `loep crop 'css:<where>'`.",
     pagesMeasured,
     statesMeasured: places.length - pagesMeasured,
     groupsCompared: sum((report) => report.groupsCompared),
     groupsMeasured: sum((report) => report.groupsMeasured),
-    skipped: { decorative: sum((report) => report.skipped.decorative), alternating: sum((report) => report.skipped.alternating), notInView: sum((report) => report.skipped.notInView), overLimit: sum((report) => report.skipped.overLimit) },
+    skipped: { decorative: sum((report) => report.skipped.decorative), alternating: sum((report) => report.skipped.alternating), notInView: sum((report) => report.skipped.notInView), overLimit: sum((report) => report.skipped.overLimit), unshaped: sum((report) => report.skipped.unshaped ?? 0) },
     ...(failed.length > 0 ? { failed } : {}),
     groupsBelow: all.filter((row) => row.below).length,
     groups: all.slice(0, MAX_COLOUR_ONLY_ROWS),

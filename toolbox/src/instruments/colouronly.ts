@@ -18,7 +18,9 @@ import { DISTINCT_RATIO, ratiosOf, sideColours, VISIONS, type SideColours, type 
  * coloured dot or a masked icon) are compared the same way with the part at the same place in the
  * other items. Where all of that is equal and the colours differ, the two are pictured as
  * everybody sees them and in the four kinds of colour vision deficiency Chromium can imitate, and
- * the ratio between their colours is read from the pixels, as `loep distinct` does.
+ * the ratio between their colours is read from the pixels, as `loep distinct` does. When the ink,
+ * background and edge are alike (a two-colour icon whose outline both share), the colours are read
+ * where the two pictures differ, pixel by pixel.
  *
  * Every such pair is reported: under 1.4.1 a meaning carried by colour alone fails whatever the
  * contrast between the colours. The ratio is information; `below` says whether it is under 3 to 1
@@ -37,8 +39,12 @@ export const MAX_GROUPS = 8;
 export const MAX_COLOURS = 8;
 /** Two painted colours closer than this (sum of the channel differences) are the same colour. */
 const SAME_COLOUR = 12;
-/** A pixel more than this share of the way from the background to the ink of its own icon belongs to the drawing. */
-const DRAWN = 0.5;
+/**
+ * A pixel more than this share of the way from the background to the ink of its own icon belongs to the drawing. The ink is
+ * the colour furthest from the background; low enough that the other colours of a two-colour icon (a yellow lid inside a black
+ * outline) are drawn too, and the soft edge of a thin line falls the same way in any colour.
+ */
+const DRAWN = 0.2;
 /**
  * Two silhouettes are the same shape when the pixels only one of them draws are under this share of the smaller one. Measured
  * relative to its own ink, the same drawing gives the same pixels in any colour, also along the soft edge of a thin line;
@@ -115,9 +121,11 @@ export interface ColourOnlyReport {
   groups: ColourOnlyGroup[];
   /**
    * Groups left out. On purpose: decorative icons next to differing text, strictly alternating colours. Gaps in the
-   * measurement: members not in view together or covered by something fixed or sticky (`notInView`), over the limit of groups (`overLimit`).
+   * measurement: members not in view together or covered by something fixed or sticky (`notInView`), over the limit of groups
+   * (`overLimit`), and pairs of different pictures whose shape could not be compared (`unshaped`): larger than an icon, pictures
+   * that fill their box, or one flat colour, such as avatars and colour swatches.
    */
-  skipped: { decorative: number; alternating: number; notInView: number; overLimit: number };
+  skipped: { decorative: number; alternating: number; notInView: number; overLimit: number; unshaped: number };
   /** Why the page could not be read, when it could not. */
   failedNl?: string;
 }
@@ -127,7 +135,7 @@ export async function colourOnlyOrReason(page: Page): Promise<ColourOnlyReport> 
   try {
     return await colourOnly(page);
   } catch (error) {
-    return { groupsCompared: 0, groupsMeasured: 0, groups: [], skipped: { decorative: 0, alternating: 0, notInView: 0, overLimit: 0 }, failedNl: (error as Error).message.split("\n")[0]! };
+    return { groupsCompared: 0, groupsMeasured: 0, groups: [], skipped: { decorative: 0, alternating: 0, notInView: 0, overLimit: 0, unshaped: 0 }, failedNl: (error as Error).message.split("\n")[0]! };
   }
 }
 
@@ -136,8 +144,8 @@ interface Candidate {
   kind: "item" | "part";
   inGroup: number;
   coloursInGroup: number;
-  /** One unit per colour key, in the order of the page, with the item it stands in. `silhouette`: its picture is compared by the shape it paints. */
-  units: (ColourOnlyUnit & { path: string[]; itemPath: string[]; silhouette: boolean })[];
+  /** One unit per colour key, in the order of the page, with the item it stands in. `raster`: the addresses of its pictures whose geometry could not be read, compared by the shape they paint. */
+  units: (ColourOnlyUnit & { path: string[]; itemPath: string[]; raster: string })[];
 }
 
 interface Found {
@@ -178,6 +186,11 @@ export function silhouetteOf(image: PNG, box: Region, colours: Pick<SideColours,
 
 type Silhouette = ReturnType<typeof silhouetteOf>;
 const drawnCount = (shape: Silhouette): number => shape.drawn.reduce((sum, value) => sum + value, 0);
+/** Whether a silhouette draws anything against its own background: a picture in one flat colour does not. */
+export function hasDrawing(shape: Silhouette): boolean {
+  return drawnCount(shape) > 0;
+}
+
 /** Whether a silhouette fills its box: a photo or a full picture, not an icon on a background. */
 export function fillsBox(shape: Silhouette): boolean {
   return shape.width * shape.height > 0 && drawnCount(shape) / (shape.width * shape.height) > FULL_PICTURE;
@@ -194,6 +207,34 @@ export function sameSilhouette(first: Silhouette, second: Silhouette): boolean {
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) either += first.drawn[y * first.width + x]! ^ second.drawn[y * second.width + x]!;
   const smaller = Math.min(drawnCount(first), drawnCount(second));
   return smaller > 0 && either / smaller < SAME_SHAPE;
+}
+
+/** Two parts this many pixels apart in colour, at the same place in their boxes, count as a difference in the drawing. */
+const DIFFERING_SHARE = 0.05;
+
+/**
+ * The colours in which two parts of the same shape differ: at the same place in their boxes, the pair of colours that
+ * occurs most where the two are not painted alike. Null when they differ in fewer than DIFFERING_SHARE of their pixels.
+ */
+export function differingColours(image: PNG, first: Region, second: Region): [string, string] | null {
+  const width = Math.min(first.width, second.width, image.width - first.x, image.width - second.x);
+  const height = Math.min(first.height, second.height, image.height - first.y, image.height - second.y);
+  if (width <= 0 || height <= 0) return null;
+  const hex = (at: number): string => `#${[0, 1, 2].map((channel) => image.data[at + channel]!.toString(16).padStart(2, "0")).join("")}`;
+  const counts = new Map<string, number>();
+  let differing = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const a = hex(((first.y + y) * image.width + first.x + x) * 4);
+      const b = hex(((second.y + y) * image.width + second.x + x) * 4);
+      if (apart(a, b) <= SAME_COLOUR) continue;
+      differing++;
+      counts.set(`${a}${b}`, (counts.get(`${a}${b}`) ?? 0) + 1);
+    }
+  }
+  if (differing < DIFFERING_SHARE * width * height) return null;
+  const most = [...counts].reduce((best, entry) => (entry[1] > best[1] ? entry : best))[0];
+  return [most.slice(0, 7), most.slice(7)];
 }
 
 /**
@@ -257,15 +298,15 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
         shapes.set(
           address,
           !svg
-            ? Promise.resolve("raster")
+            ? Promise.resolve(`raster:${address}`)
             : fetch(address, { signal: AbortSignal.timeout(3000) })
                 .then((response) => (response.ok ? response.text() : Promise.reject(new Error(String(response.status)))))
                 .then((source) => {
                   const parsed = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
-                  return parsed && parsed.localName === "svg" ? `svg:${geometry(parsed)}` : "raster";
+                  return parsed && parsed.localName === "svg" ? `svg:${geometry(parsed)}` : `raster:${address}`;
                 })
                 // Unreadable, of another origin or too slow: compared by its silhouette.
-                .catch(() => "raster"),
+                .catch(() => `raster:${address}`),
         );
       }
       return shapes.get(address)!;
@@ -305,7 +346,7 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
       }
       return found.sort();
     };
-    const units = new Map<Element, boolean>();
+    const units = new Map<Element, string>();
     // What the page can say besides colour, for an element and what is inside it. Notes whether a picture in it is compared by silhouette.
     const signature = async (element: Element, item: Element): Promise<string> => {
       const style = getComputedStyle(element);
@@ -322,14 +363,15 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
           }),
         )
       ).flat();
-      units.set(element, pictures.includes("raster"));
+      // Which pictures are compared by their silhouette: the same file is the same shape; another file only when it paints the same.
+      units.set(element, pictures.filter((shape) => shape.startsWith("raster:")).join(" "));
       const rect = element.getBoundingClientRect();
       return JSON.stringify([
         textOf(element),
         nameOf(element),
         aria,
         stateOf(element, item),
-        pictures,
+        pictures.map((shape) => (shape.startsWith("raster:") ? "raster" : shape)),
         inside.map(glyph).filter((value) => value.replace(/\|/g, "")).join(";"),
         [style.textDecorationLine, Number(style.fontWeight) >= 600, style.fontStyle, style.fontSize, style.borderTopStyle, style.borderTopWidth, style.borderRadius, style.boxShadow === "none" ? "" : "shadow"],
         `${Math.round(rect.width)}x${Math.round(rect.height)}`,
@@ -374,7 +416,7 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
     }
 
     type Found = { order: number; depth: number; inMain: boolean; elements: Element[]; candidate: Candidate };
-    type Candidate = { selector: string; kind: "item" | "part"; inGroup: number; coloursInGroup: number; units: { path: string[]; itemPath: string[]; where: string; text: string; silhouette: boolean }[] };
+    type Candidate = { selector: string; kind: "item" | "part"; inGroup: number; coloursInGroup: number; units: { path: string[]; itemPath: string[]; where: string; text: string; raster: string }[] };
     const found: Found[] = [];
     const skipped = { decorative: 0, alternating: 0, overLimit: 0 };
     let groupsCompared = 0;
@@ -416,7 +458,7 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
           depth: depthOf(container),
           inMain: container.closest("main,[role=main]") !== null,
           elements: representatives.map((unit) => unit.element),
-          candidate: { selector, kind, inGroup: bucket.length, coloursInGroup: distinct.length, units: representatives.map((unit) => ({ path: library.describe(unit.element).path, itemPath: library.describe(unit.item).path, where: library.describe(unit.element).path.join(" >>> "), text: textOf(unit.item).slice(0, 80), silhouette: units.get(unit.element) ?? false })) },
+          candidate: { selector, kind, inGroup: bucket.length, coloursInGroup: distinct.length, units: representatives.map((unit) => ({ path: library.describe(unit.element).path, itemPath: library.describe(unit.item).path, where: library.describe(unit.element).path.join(" >>> "), text: textOf(unit.item).slice(0, 80), raster: units.get(unit.element) ?? "" })) },
         });
       }
     };
@@ -460,7 +502,7 @@ async function findCandidates(page: Page, limits: { groups: number; colours: num
  */
 export async function colourOnly(page: Page): Promise<ColourOnlyReport> {
   const found = await findCandidates(page, { groups: MAX_GROUPS, colours: MAX_COLOURS });
-  const report: ColourOnlyReport = { groupsCompared: found.groupsCompared, groupsMeasured: 0, groups: [], skipped: { ...found.skipped, notInView: 0 } };
+  const report: ColourOnlyReport = { groupsCompared: found.groupsCompared, groupsMeasured: 0, groups: [], skipped: { ...found.skipped, notInView: 0, unshaped: 0 } };
   if (found.candidates.length === 0) return report;
   const scroll = await page.evaluate(() => [window.scrollX, window.scrollY] as [number, number]);
   const emulation = await page
@@ -471,7 +513,7 @@ export async function colourOnly(page: Page): Promise<ColourOnlyReport> {
     for (const candidate of found.candidates) {
       // The group is brought to the middle of the window. A member outside it, or under something that is not part of its
       // own item, is left out: a sticky header covers, a link stretched over the card it stands in does not.
-      const boxes = await page.evaluate((members) => {
+      const boxes = await page.evaluate(async (members) => {
         const library = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep;
         const elements = members.map((member) => ({ element: library.resolve(member.path), item: library.resolve(member.itemPath) }));
         const present = elements.flatMap((entry) => (entry.element ? [entry.element] : []));
@@ -480,6 +522,9 @@ export async function colourOnly(page: Page): Promise<ColourOnlyReport> {
         const top = Math.min(...rects.map((rect) => rect.top)) + window.scrollY;
         const bottom = Math.max(...rects.map((rect) => rect.bottom)) + window.scrollY;
         window.scrollTo({ left: window.scrollX, top: bottom - top < innerHeight ? (top + bottom) / 2 - innerHeight / 2 : top - innerHeight / 4, behavior: "instant" });
+        // A picture that is loaded but not yet decoded is painted empty: wait for it, two seconds at most.
+        const pictures = present.flatMap((element) => [...(element.localName === "img" ? [element] : []), ...element.querySelectorAll("img")] as HTMLImageElement[]);
+        await Promise.race([Promise.all(pictures.map((picture) => picture.decode().catch(() => undefined))), new Promise((resolve) => setTimeout(resolve, 2000))]);
         return elements.map(({ element, item }) => {
           if (!element) return null;
           const rect = element.getBoundingClientRect();
@@ -487,12 +532,13 @@ export async function colourOnly(page: Page): Promise<ColourOnlyReport> {
           if (box.width <= 0 || box.height <= 0 || box.x < 0 || box.y < 0 || box.x + box.width > innerWidth || box.y + box.height > innerHeight) return null;
           const root = element.getRootNode() as Document | ShadowRoot;
           const stack = root.elementsFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
-          const at = stack.findIndex((hit) => hit === element || element.contains(hit));
+          // An icon with pointer-events: none is not hit itself: the element around it is.
+          const at = stack.findIndex((hit) => hit === element || element.contains(hit) || hit.contains(element));
           if (at === -1) return null;
           return stack.slice(0, at).every((hit) => item?.contains(hit) || hit.contains(element)) ? box : null;
         });
       }, candidate.units.map((unit) => ({ path: unit.path, itemPath: unit.itemPath })));
-      const shown = candidate.units.flatMap((unit, index) => (boxes[index] ? [{ unit: { where: unit.where, text: unit.text }, silhouette: unit.silhouette, box: boxes[index]! }] : []));
+      const shown = candidate.units.flatMap((unit, index) => (boxes[index] ? [{ unit: { where: unit.where, text: unit.text }, raster: unit.raster, box: boxes[index]! }] : []));
       if (shown.length < 2) {
         report.skipped.notInView++;
         continue;
@@ -510,24 +556,39 @@ export async function colourOnly(page: Page): Promise<ColourOnlyReport> {
         const image = PNG.sync.read(await page.screenshot({ animations: "disabled", scale: "css", clip }));
         painted.push({ vision, image, sides: inClip.map((box) => sideColours(image, box, box)) });
       }
-      // A picture whose geometry could not be read is the same shape only when it is an icon that paints the same silhouette.
+      // A picture whose geometry could not be read is the same shape when it is the same file, or an icon that paints the same silhouette.
       const normal = painted[0]!;
-      const silhouettes = shown.map((entry, index) => (entry.silhouette ? silhouetteOf(normal.image, inClip[index]!, normal.sides[index]!) : null));
-      const sameShape = (first: number, second: number): boolean => {
-        const [a, b] = [silhouettes[first], silhouettes[second]];
-        if (!a && !b) return true;
-        if (!a || !b) return false;
+      const silhouettes = shown.map((entry, index) => (entry.raster ? silhouetteOf(normal.image, inClip[index]!, normal.sides[index]!) : null));
+      const sameShape = (first: number, second: number): "same" | "different" | "unshaped" => {
+        if (shown[first]!.raster === shown[second]!.raster) return "same";
+        const [a, b] = [silhouettes[first]!, silhouettes[second]!];
         const box = shown[first]!.box;
-        if (box.width > SILHOUETTE_MAX || box.height > SILHOUETTE_MAX) return false;
-        if (fillsBox(a) && fillsBox(b)) return false;
-        return sameSilhouette(a, b);
+        if (box.width > SILHOUETTE_MAX || box.height > SILHOUETTE_MAX) return "unshaped";
+        if ((fillsBox(a) && fillsBox(b)) || !hasDrawing(a) || !hasDrawing(b)) return "unshaped";
+        return sameSilhouette(a, b) ? "same" : "different";
       };
       const pairs: { first: number; second: number; pair: ColourOnlyPair }[] = [];
       for (let first = 0; first < shown.length; first++) {
         for (let second = first + 1; second < shown.length; second++) {
-          if (!sameShape(first, second)) continue;
+          const shape = sameShape(first, second);
+          if (shape === "unshaped") report.skipped.unshaped++;
+          if (shape !== "same") continue;
           const visions = painted.map((entry) => ratiosOf(entry.vision, entry.sides[first]!, entry.sides[second]!));
-          const pair = colourPair(candidate, shown[first]!.unit, shown[second]!.unit, visions);
+          // The ink is the colour furthest from the background. In a two-colour icon that is often the outline both share,
+          // and the colour that differs is the other one: read it where the two pictures differ, pixel by pixel.
+          const inner = (): VisionRatios[] | null => {
+            const found = painted.map((entry) => differingColours(entry.image, inClip[first]!, inClip[second]!));
+            if (found[0] === null) return null;
+            // In a kind of vision where the two are painted alike, they are one colour: a ratio of 1.
+            return painted.map((entry, index) => {
+              const [a, b] = found[index] ?? [entry.sides[first]!.ink, entry.sides[first]!.ink];
+              return ratiosOf(entry.vision, { ...entry.sides[first]!, ink: a }, { ...entry.sides[second]!, ink: b });
+            });
+          };
+          const pair = colourPair(candidate, shown[first]!.unit, shown[second]!.unit, visions) ?? (() => {
+            const other = inner();
+            return other ? colourPair(candidate, shown[first]!.unit, shown[second]!.unit, other) : null;
+          })();
           if (pair) pairs.push({ first, second, pair });
         }
       }

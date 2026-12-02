@@ -282,6 +282,50 @@ test("photos of the same size are two pictures, not one drawing in two colours",
   </main></body></html>`;
   const report = await ownPage(html, { "/a.png": { type: "image/png", body: photo([120, 90, 40]) }, "/b.png": { type: "image/png", body: photo([40, 90, 120]) }, "/c.png": { type: "image/png", body: small([120, 90, 40]) }, "/d.png": { type: "image/png", body: small([40, 90, 120]) } });
   assert.deepEqual(report.groups, [], JSON.stringify(report.groups, null, 1));
+  assert.equal(report.skipped.unshaped, 2, "the photos and the flat swatches could not be compared on shape: a gap, not a pass");
+});
+
+test("two bins with a black outline and a yellow or a green lid are the same shape", async () => {
+  const bin = (lid: [number, number, number]): Buffer => {
+    const image = new PNG({ width: 16, height: 16 });
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const outline = (y === 3 || y === 14) && x >= 3 && x <= 12 ? true : (x === 3 || x === 12) && y >= 3 && y <= 14;
+        const inside = x > 3 && x < 12 && y > 3 && y < 14;
+        image.data.set(outline ? [0, 0, 0, 255] : inside ? [...lid, 255] : [255, 255, 255, 0], (y * 16 + x) * 4);
+      }
+    }
+    return PNG.sync.write(image);
+  };
+  const image = (file: string): string => `<img class="bak" src="${file}" width="16" height="16">`;
+  const html = `<!doctype html><html lang="nl"><body style="font: 16px sans-serif"><main>
+    <ul class="bakken"><li>${image("/geel.png")} Plastic</li><li>${image("/groen.png")} Groente</li></ul>
+  </main></body></html>`;
+  const report = await ownPage(html, { "/geel.png": { type: "image/png", body: bin([255, 214, 0]) }, "/groen.png": { type: "image/png", body: bin([46, 125, 50]) } });
+  assert.deepEqual(report.groups.map((group) => group.selector), ["ul.bakken > li > img.bak"], JSON.stringify(report, null, 1));
+  assert.equal(report.skipped.unshaped, 0);
+});
+
+test("an icon with pointer-events: none is in view", async () => {
+  const dot = (colour: string): string => `<span class="dot" style="display:inline-block;width:12px;height:12px;pointer-events:none;background:${colour}"></span>`;
+  const html = `<!doctype html><html lang="nl"><body style="font: 16px sans-serif"><main>
+    <ul class="status"><li>${dot("#d32f2f")} A</li><li>${dot("#388e3c")} B</li></ul>
+  </main></body></html>`;
+  const report = await ownPage(html);
+  assert.deepEqual(report.groups.map((group) => group.selector), ["ul.status > li > span.dot"], JSON.stringify(report, null, 1));
+  assert.equal(report.skipped.notInView, 0);
+});
+
+test("large items with the same picture are compared, the picture being one file", async () => {
+  const day = (colour: string): string => `<li class="dag" style="display:block;width:200px;height:90px;background:${colour}"><img src="/zon.png" width="80" height="80"> Open</li>`;
+  const sun = new PNG({ width: 80, height: 80 });
+  for (let y = 0; y < 80; y++) for (let x = 0; x < 80; x++) sun.data.set([200 + (x % 30), 160 + (y % 40), 40, 255], (y * 80 + x) * 4);
+  const html = `<!doctype html><html lang="nl"><body style="font: 16px sans-serif"><main>
+    <ul class="dagen">${day("#c8e6c9")}${day("#ffcdd2")}</ul>
+  </main></body></html>`;
+  const report = await ownPage(html, { "/zon.png": { type: "image/png", body: PNG.sync.write(sun) } });
+  assert.ok(report.groups.some((group) => group.selector === "ul.dagen > li.dag" && group.kind === "item"), JSON.stringify(report, null, 1));
+  assert.equal(report.skipped.unshaped, 0);
 });
 
 test("an icon under a link stretched over its own card is in view", async () => {
