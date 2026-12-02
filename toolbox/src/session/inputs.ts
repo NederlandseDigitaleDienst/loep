@@ -37,7 +37,7 @@ export const paste: Handler = async (context, args) => {
   });
   const after = acted.result.navigated ? null : await readPasteField(handle, value).catch(() => null);
   const seen = watched as PasteWatched | null;
-  const { arrived, prevented, reasonNl: why } = pasteOutcome(before, after, seen);
+  const { arrived, prevented, reasonNl: why } = pasteOutcome(before, after, seen, value);
   const result = { ...acted.result, kind, pasted: value, clipboard: wrote, arrived, lengthBefore: before.length, lengthAfter: after?.length ?? null, pasteEvent: seen?.paste ?? null, beforeinputEvent: seen?.beforeinput ?? null, prevented, fieldType: before.type, reason: why };
   const { changed: _changed, ...print } = acted.print as { changed?: boolean };
   return { result, print: { pasted: short(value, 40), arrived, length: `${before.length} -> ${after?.length ?? "?"}`, ...(prevented ? { prevented: `${prevented}-handler` } : {}), ...(why ? { reason: why } : {}), ...print } };

@@ -75,6 +75,12 @@ export const SWEEP_COEFFICIENTS = {
      */
     perLink: 1.15,
     perControl: 0.2,
+    /**
+     * A page with a form is loaded once more to paste into its password and code fields (3.3.8), with about a
+     * second for the pastes. Which pages have such a field is not known before `collect`: a form stands for it.
+     */
+    pasteLoadsIfForms: 1,
+    pastePerPage: 1,
     /** A state of the site model is opened by its recipe and measured with less than a page: this share of the mean page. 14 seconds a state on the test site, about 55 elsewhere. */
     capturedStateShare: 0.45,
   },
@@ -222,7 +228,7 @@ export function sweepPlans(work: SweepWork, atOnce: number, local: boolean): Rec
   const meanLoad = pages.length > 0 ? sum(pages.map((page) => page.load)) / pages.length : SWEEP_COEFFICIENTS.loadSeconds[local ? "local" : "remote"];
   const c = SWEEP_COEFFICIENTS;
 
-  const collectPage = (page: (typeof pages)[number]): number => c.collect.loads * page.load + c.collect.perPage + c.collect.perLink * page.links + c.collect.perControl * page.controls;
+  const collectPage = (page: (typeof pages)[number]): number => c.collect.loads * page.load + c.collect.perPage + c.collect.perLink * page.links + c.collect.perControl * page.controls + (page.page.forms > 0 ? c.collect.pasteLoadsIfForms * page.load + c.collect.pastePerPage : 0);
   const meanPage = pages.length > 0 ? sum(pages.map(collectPage)) / pages.length : c.collect.loads * meanLoad + c.collect.perPage;
   const collectAtOnce = Math.max(1, Math.min(atOnce, pages.length || 1));
   const collect = layout({

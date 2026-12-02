@@ -24,7 +24,7 @@ import { picturesWithText, recountRecognised, type PictureReport } from "../inst
 import { Crowd, inOrder, sweepAtOnce, withSpacing } from "../lib/atonce.ts";
 import { betweenWidths } from "../instruments/widths.ts";
 import { timeLimits } from "../instruments/timelimits.ts";
-import { mayHoldPasteField, PASTE_KIND, PASTE_NOTE, pasteProbe, type PasteProbe } from "../instruments/paste.ts";
+import { mayHoldPasteField, passwordFieldsIn, PASTE_KIND, PASTE_NOTE, pasteProbe, type PasteProbe } from "../instruments/paste.ts";
 import { ModelSweep } from "./modelsweep.ts";
 import { SESSION_WATCH_FILE, startSessionWatch } from "./watch-session.ts";
 import type { Sample, SampleItem } from "./sample.ts";
@@ -335,7 +335,7 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
       const context = await open({});
       try {
         await measureLoaded(entry.url, sampledIn(context, "collect:paste"), async ({ page }) => {
-          const probe = await pasteProbe(page, sweep.guard);
+          const probe = await pasteProbe(page, sweep.guard, { passwordFieldsInFacts: passwordFieldsIn(facts?.controls ?? []) });
           await writeJson(join(dir, "probes", "paste.json"), probe);
           summary.paste = { fields: probe.fields.length, arrived: probe.fields.filter((field) => field.arrived === true).length, refused: probe.fields.filter((field) => field.arrived === false).length };
         });

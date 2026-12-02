@@ -1,4 +1,5 @@
-import type { ElementHandle, Page } from "playwright";
+import type { BrowserContext, ElementHandle, Page, Route } from "playwright";
+import { holdSockets, releaseSockets } from "../browser/hold.ts";
 import type { WriteGuard } from "../browser/session.ts";
 import { TEST_VALUES } from "../session/safety.ts";
 
@@ -6,11 +7,14 @@ import { TEST_VALUES } from "../session/safety.ts";
  * Pasting into a field the way a user does (WCAG 3.3.8): the value goes on the clipboard and the
  * paste shortcut is pressed, so whatever the page does on a paste happens. The session command
  * `paste` and the sweep share these steps; the sweep goes over every password field and every
- * field for a one-time code, and restores what the field held.
+ * field for a one-time code, holds back every request and socket message of the page while it
+ * pastes, and puts back what the field held.
  */
 
-/** The value the sweep pastes: the harmless word of `loep paste <ref> text`, which says it comes from loep. */
+/** What the sweep pastes in a password field: the harmless sentence of `loep paste <ref> text`, which says it comes from loep. */
 export const PASTE_KIND = "text";
+/** What the sweep pastes in a field for a one-time code: the digits of `loep paste <ref> number`, cut to the length the field takes. A code field often takes only digits. */
+export const CODE_PASTE_KIND = "number";
 
 /**
  * What in the name, id, label or placeholder of a text field marks it as a field for a one-time code. Passed to the
@@ -18,21 +22,36 @@ export const PASTE_KIND = "text";
  */
 export const CODE_FIELD_PATTERN = String.raw`(?:eenmalige|verificatie|bevestigings|beveiligings|inlog|sms|toegangs|activerings|authenticatie|verification|security|authentication|login|access)[\s_-]*code|one[\s_-]*time|\botp\b|\btotp\b|\b2fa\b|\bmfa\b|tweestaps|two[\s_-]*factor`;
 
+/** What marks a field by its name as part of a payment card, such as the security code of a card (CVC): no code to log in with. */
+export const CARD_FIELD_PATTERN = String.raw`cvc|cvv|\bcsc\b|card|kaart|\bcc[\s_-]`;
+
 /** Input types that hold typed text; a code field among other types (a checkbox named "sms-code") is no field to paste a code in. */
 const TEXT_TYPES = ["", "text", "password", "tel", "number", "email", "search", "url"];
 
+/** Whether the words of a text field and its autocomplete make it a field for a one-time code. The same in the page and in Node. */
+function isCodeField(words: string, autocomplete: string | null, codePattern: string, cardPattern: string): boolean {
+  if (/\bone-time-code\b/i.test(autocomplete ?? "")) return true;
+  if (/\bcc-/i.test(autocomplete ?? "")) return false;
+  return new RegExp(codePattern, "i").test(words) && !new RegExp(cardPattern, "i").test(words);
+}
+
 export interface PasteWatched {
-  paste: { fired: boolean; prevented: boolean };
+  /** `onField`: whether the paste event went to the field itself, and not to something else that had the focus. */
+  paste: { fired: boolean; prevented: boolean; onField?: boolean };
   beforeinput: { fired: boolean; prevented: boolean };
 }
 
 export interface PasteFieldState {
+  /** What the field holds. Only compared here; it is not written to any file. */
+  value: string;
   length: number;
   holds: boolean;
   focused: boolean;
   readOnly: boolean;
   disabled: boolean;
   type: string;
+  /** The maxlength of the field; null when it has none. */
+  maxLength: number | null;
 }
 
 /** Put a value on the clipboard of the browser, through the page: its own API where the page may use it, the old copy command where it may not. Null when neither worked. */
@@ -70,19 +89,21 @@ export function readPasteField(handle: ElementHandle, value: string): Promise<Pa
     const held = typeof field.value === "string" ? field.value : (element.textContent ?? "");
     let active: Element | null = document.activeElement;
     while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-    return { length: held.length, holds: held.includes(wanted), focused: active === element, readOnly: field.readOnly === true, disabled: field.disabled === true, type: field.type ?? (element as Element).localName };
+    const maxLength = typeof field.maxLength === "number" && field.maxLength >= 0 ? field.maxLength : null;
+    return { value: held, length: held.length, holds: held.includes(wanted), focused: active === element, readOnly: field.readOnly === true, disabled: field.disabled === true, type: field.type ?? (element as Element).localName, maxLength };
   }, value);
 }
 
-/** Focus the field and watch the paste from the window: after the page's own handlers ran, whether one of them refused it. */
+/** Focus the field and watch the paste from the window: after the page's own handlers ran, whether one of them refused it, and whether it went to the field. */
 export async function watchPasteOn(handle: ElementHandle): Promise<void> {
   await handle.evaluate((element) => {
     (element as HTMLElement).focus();
-    const watched = { paste: { fired: false, prevented: false }, beforeinput: { fired: false, prevented: false } };
+    const watched = { paste: { fired: false, prevented: false, onField: false }, beforeinput: { fired: false, prevented: false } };
     const note = (event: Event): void => {
       if (event.type === "beforeinput" && (event as InputEvent).inputType !== "insertFromPaste") return;
       const record = watched[event.type as "paste" | "beforeinput"];
       record.fired = true;
+      if (event.type === "paste") watched.paste.onField = event.composedPath().includes(element);
       setTimeout(() => void (record.prevented = event.defaultPrevented), 0);
     };
     window.addEventListener("paste", note, true);
@@ -125,9 +146,24 @@ export interface PasteOutcome {
   reasonNl: string | null;
 }
 
-/** Whether the pasted value arrived, and when it did not, why. `after` is null when the page navigated. */
-export function pasteOutcome(before: PasteFieldState, after: PasteFieldState | null, watched: PasteWatched | null): PasteOutcome {
-  const arrived = after !== null && after.holds && after.length > before.length;
+/** What the paste added to the field: the new value without what was there before. */
+function insertedBy(before: string, after: string): string {
+  if (after.startsWith(before)) return after.slice(before.length);
+  if (after.endsWith(before)) return after.slice(0, after.length - before.length);
+  return after;
+}
+
+/**
+ * Whether the pasted value arrived, and when it did not, why. `after` is null when the page navigated. A field
+ * that holds only the start of the value, or only its digits, took the paste too: a maxlength cuts it, and a
+ * field for digits keeps only those. That counts when the field kept the focus, so it was this paste that did it.
+ */
+export function pasteOutcome(before: PasteFieldState, after: PasteFieldState | null, watched: PasteWatched | null, pasted: string): PasteOutcome {
+  const whole = after !== null && after.holds && after.length > before.length;
+  const part = after !== null && after.value !== before.value ? insertedBy(before.value, after.value) : "";
+  const digits = pasted.replace(/\D/g, "");
+  const cut = after !== null && after.focused && part.length > 0 && (pasted.startsWith(part) || (digits.length > 0 && digits.startsWith(part)));
+  const arrived = whole || cut;
   const prevented = watched?.paste.prevented ? "paste" : watched?.beforeinput.prevented ? "beforeinput" : null;
   const reasonNl = arrived
     ? null
@@ -143,14 +179,16 @@ export function pasteOutcome(before: PasteFieldState, after: PasteFieldState | n
               ? "de pagina kreeg geen plakgebeurtenis"
               : after === null
                 ? "de pagina navigeerde bij het plakken"
-                : "de waarde staat er niet, zonder dat een handler het plakken tegenhield (mogelijk daarna weggehaald door script)";
+                : !after.focused
+                  ? "het veld verloor de focus bij het plakken"
+                  : "de waarde staat er niet, zonder dat een handler het plakken tegenhield (mogelijk daarna weggehaald door script)";
   return { arrived, prevented, reasonNl };
 }
 
 /** A password field or a field for a one-time code, as the page has it. */
 export interface PasteCandidate {
   kind: "password" | "code";
-  /** A selector that finds the field again: its id, its name, or its type. */
+  /** A selector that finds the field again: its id, its name, or its type, with `>> nth=` when more fields match it. */
   where: string;
   type: string;
   name: string | null;
@@ -162,42 +200,54 @@ export interface PasteCandidate {
 
 /** One field the sweep pasted into, or tried to. */
 export interface PasteField extends PasteCandidate {
+  /** The test value that was pasted, by its name (`text` or `number`). Absent when it was not tried. */
+  pasted?: string;
   /** Null when it was not tried; `notTriedNl` then says why. */
   arrived: boolean | null;
   prevented: "paste" | "beforeinput" | null;
   reasonNl: string | null;
   notTriedNl?: string;
-  /** Whether the field holds what it held before the paste again. */
+  /** Whether the paste event went to the field itself. */
+  eventOnField?: boolean;
+  /** Whether the field holds what it held before the paste again, read once more after the page had time to put its own value back. */
   restored?: boolean;
 }
 
 export interface PasteProbe {
   note: string;
-  /** The test value that was pasted, by its name. */
+  /** The test value for a password field, by its name. Per field in `pasted`. */
   pasted: string;
   fields: PasteField[];
+  /** What the page tried to send while the sweep pasted, and that never left: requests and socket messages. */
+  heldBack?: { requests: number; socketMessages: number; examples: string[] };
   /** Set when the page had no field to paste in, according to the facts, so it was not loaded for this. */
   skippedNl?: string;
+  /** Set when the facts count more password fields than the probe found (in a frame, for instance): those were not tried. */
+  notFoundNl?: string;
 }
 
 export const PASTE_NOTE =
-  "Per wachtwoordveld en per veld voor een eenmalige code is de vaste testwaarde `text` op het klembord gezet en met Ctrl+V (Cmd+V) geplakt, zoals een gebruiker plakt. Vastgelegd is of de waarde aankwam (`arrived`), of een handler van de pagina het plakken tegenhield (`prevented`), wat `autocomplete` zegt en of er een `onpaste` in de code staat. Er is niets verstuurd: geen Enter, geen klik, en het veld kreeg daarna zijn oude waarde terug.";
+  "Per wachtwoordveld is de vaste testwaarde `text` op het klembord gezet en met Ctrl+V (Cmd+V) geplakt, zoals een gebruiker plakt; per veld voor een eenmalige code de cijfers van `number`, ingekort tot wat het veld toelaat. Vastgelegd is of de waarde aankwam (`arrived`, ook als het veld alleen het begin of de cijfers hield en de focus hield), of een handler van de pagina het plakken tegenhield (`prevented`), wat `autocomplete` zegt en of er een `onpaste` in de code staat. Er is geen toets behalve plakken ingedrukt en niets aangeklikt. Zolang er geplakt werd, hield loep elk verzoek tegen dat geen GET of HEAD is, elk fetch- en XHR-verzoek, elke navigatie en elk bericht over een socket (`heldBack`). Daarna kreeg het veld zijn oude waarde terug, zonder gebeurtenis; `restored` zegt of het die na even wachten nog had.";
 
 /**
  * The words of a control in the facts that can make it a field for a one-time code, or its password type: whether the
  * page has a field the sweep pastes into. What the page decides is in `pasteCandidates`; this only spares a load.
  */
 export function mayHoldPasteField(controls: { tag?: string; type?: string | null; autocomplete?: string | null; name?: string | null; labelText?: string | null; placeholder?: string | null; ariaLabel?: string | null; ax?: { name?: string } | null; path?: string[] }[]): boolean {
-  const code = new RegExp(CODE_FIELD_PATTERN, "i");
   return controls.some((control) => {
     if (control.tag !== undefined && control.tag !== "input") return false;
     const type = (control.type ?? "").toLowerCase();
     if (type === "password") return true;
     if (!TEXT_TYPES.includes(type)) return false;
-    if (/\bone-time-code\b/i.test(control.autocomplete ?? "")) return true;
     // The path holds the id of the field, which the page also reads.
-    return code.test([control.name, control.labelText, control.placeholder, control.ariaLabel, control.ax?.name, ...(control.path ?? [])].filter(Boolean).join(" "));
+    const words = [control.name, control.labelText, control.placeholder, control.ariaLabel, control.ax?.name, ...(control.path ?? [])].filter(Boolean).join(" ");
+    return isCodeField(words, control.autocomplete ?? null, CODE_FIELD_PATTERN, CARD_FIELD_PATTERN);
   });
+}
+
+/** The password fields in the facts of a page: what the probe should find. */
+export function passwordFieldsIn(controls: { tag?: string; type?: string | null }[]): number {
+  return controls.filter((control) => (control.tag === undefined || control.tag === "input") && (control.type ?? "").toLowerCase() === "password").length;
 }
 
 /** Every password field and field for a one-time code on the page, also in open shadow roots, with a handle to it. */
@@ -207,7 +257,7 @@ export async function pasteCandidates(page: Page): Promise<{ candidate: PasteCan
   for (const handle of handles) {
     const candidate = await handle
       .evaluate(
-        (element, [pattern, textTypes]) => {
+        (element, [codePattern, cardPattern, textTypes]) => {
           const input = element as HTMLInputElement;
           const type = (input.getAttribute("type") ?? "").toLowerCase();
           const autocomplete = input.getAttribute("autocomplete");
@@ -220,7 +270,9 @@ export async function pasteCandidates(page: Page): Promise<{ candidate: PasteCan
           const labels = input.labels ? [...input.labels].map((label) => label.textContent?.trim() ?? "").join(" ") : "";
           const name = input.getAttribute("aria-label")?.trim() || labelledBy.trim() || labels.trim() || input.getAttribute("placeholder")?.trim() || input.getAttribute("title")?.trim() || null;
           const words = [name, input.getAttribute("name"), input.id, input.getAttribute("placeholder")].filter(Boolean).join(" ");
-          const kind = type === "password" ? "password" : (textTypes as string[]).includes(type) && (/\bone-time-code\b/i.test(autocomplete ?? "") || new RegExp(pattern as string, "i").test(words)) ? "code" : null;
+          // The same decision as `isCodeField` in Node; written out here, as a page may forbid building a function from text.
+          const codeField = /\bone-time-code\b/i.test(autocomplete ?? "") || (!/\bcc-/i.test(autocomplete ?? "") && new RegExp(codePattern as string, "i").test(words) && !new RegExp(cardPattern as string, "i").test(words));
+          const kind = type === "password" ? "password" : (textTypes as string[]).includes(type) && codeField ? "code" : null;
           if (!kind) return null;
           const box = input.getBoundingClientRect();
           const style = getComputedStyle(input);
@@ -229,28 +281,62 @@ export async function pasteCandidates(page: Page): Promise<{ candidate: PasteCan
           const where = input.id ? `input#${CSS.escape(input.id)}` : fieldName ? `input[name="${fieldName.replace(/"/g, '\\"')}"]` : `input[type="${type || "text"}"]`;
           return { kind, where, type: type || "text", name, autocomplete, onpaste: input.getAttribute("onpaste"), visible } as const;
         },
-        [CODE_FIELD_PATTERN, TEXT_TYPES] as const,
+        [CODE_FIELD_PATTERN, CARD_FIELD_PATTERN, TEXT_TYPES] as const,
       )
       .catch(() => null);
     if (candidate) found.push({ candidate: { ...candidate }, handle });
     else await handle.dispose().catch(() => undefined);
   }
+  // A selector that more fields on the page match (an unnamed password field, an id used twice) gets the place of this field among them.
+  for (const entry of found) {
+    const matching = await page.locator(entry.candidate.where).elementHandles().catch(() => []);
+    if (matching.length > 1) {
+      for (const [index, other] of matching.entries()) {
+        if (await entry.handle.evaluate((element, that) => element === that, other).catch(() => false)) entry.candidate.where = `${entry.candidate.where} >> nth=${index}`;
+      }
+    }
+    await Promise.all(matching.map((other) => other.dispose().catch(() => undefined)));
+  }
   return found;
 }
 
-/** How long the page gets after the paste before the field is read again. */
+/** How long the page gets after the paste, and after the old value is back, before the field is read again. */
 const SETTLE_MS = 300;
 
+/** Request types that a page sends from script: during the paste none of them leaves, also not a GET (a check of a code can be one). */
+const SCRIPT_REQUESTS = new Set(["fetch", "xhr", "eventsource", "ping", "websocket"]);
+
+/** The browser context the page really is in: a frame measured as a page gives a wrapper of it. */
+const contextOf = (page: Page): BrowserContext => page.mainFrame().page().context();
+
 /**
- * Paste the harmless test value into every password field and field for a one-time code on the page. Nothing is sent:
- * no key but the paste shortcut is pressed, nothing is clicked, and afterwards the field gets back what it held, without
- * an event. While it runs, the guard keeps the sockets of the page silent. A field that is hidden, disabled or read-only
- * is noted and not tried; after a paste that navigated, no other field on the page is tried.
+ * Paste the harmless test values into every password field and field for a one-time code on the page. Nothing is sent:
+ * no key but the paste shortcut is pressed, and nothing is clicked. While it runs, every request that is no GET or HEAD,
+ * every request from script, every navigation and every socket message of the page is held back, also to a write origin
+ * of a test environment, and counted. Afterwards the field gets back what it held, without an event. A field that is
+ * hidden, disabled, read-only or does not take the focus is noted and not tried.
  */
-export async function pasteProbe(page: Page, guard?: WriteGuard): Promise<PasteProbe> {
-  const value = TEST_VALUES[PASTE_KIND]!;
+export async function pasteProbe(page: Page, guard?: WriteGuard, options: { passwordFieldsInFacts?: number } = {}): Promise<PasteProbe> {
+  const textValue = TEST_VALUES[PASTE_KIND]!;
+  const codeDigits = TEST_VALUES[CODE_PASTE_KIND]!;
   const wasActive = guard?.active ?? false;
   if (guard) guard.active = true;
+  const real = page.mainFrame().page();
+  const context = contextOf(page);
+  const held = { requests: 0, examples: [] as string[] };
+  const holdRequest = (route: Route): Promise<void> => {
+    const request = route.request();
+    const method = request.method();
+    const fromScript = SCRIPT_REQUESTS.has(request.resourceType());
+    if (method === "GET" || method === "HEAD") {
+      if (!fromScript && !request.isNavigationRequest()) return route.fallback();
+    }
+    held.requests++;
+    if (held.examples.length < 5) held.examples.push(`${method} ${request.url().split("?")[0]!.slice(0, 200)}`);
+    return (request.isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient")).catch(() => undefined);
+  };
+  await real.route("**/*", holdRequest);
+  const sockets = holdSockets(context);
   const fields: PasteField[] = [];
   try {
     const candidates = await pasteCandidates(page);
@@ -258,7 +344,7 @@ export async function pasteProbe(page: Page, guard?: WriteGuard): Promise<PasteP
     const onNavigation = (frame: unknown): void => {
       if (frame === page.mainFrame()) navigated = true;
     };
-    page.on("framenavigated", onNavigation);
+    real.on("framenavigated", onNavigation);
     try {
       for (const { candidate, handle } of candidates) {
         const notTried = (notTriedNl: string): void => void fields.push({ ...candidate, arrived: null, prevented: null, reasonNl: null, notTriedNl });
@@ -275,14 +361,17 @@ export async function pasteProbe(page: Page, guard?: WriteGuard): Promise<PasteP
           notTried("niet geprobeerd: het veld is van de pagina verdwenen");
           continue;
         }
+        const before = await readPasteField(handle, textValue);
+        if (before.disabled || before.readOnly) {
+          notTried(`niet geprobeerd: het veld is ${before.disabled ? "uitgeschakeld" : "alleen-lezen"}`);
+          continue;
+        }
+        const kind = candidate.kind === "code" ? CODE_PASTE_KIND : PASTE_KIND;
+        const room = before.maxLength !== null && before.maxLength > 0 ? before.maxLength : Infinity;
+        const value = candidate.kind === "code" ? codeDigits.slice(0, room) : textValue;
         const wrote = await fillClipboard(page, value).catch(() => null);
         if (!wrote) {
           notTried("niet geprobeerd: het klembord kon in deze pagina niet gevuld worden");
-          continue;
-        }
-        const before = await readPasteField(handle, value);
-        if (before.disabled || before.readOnly) {
-          notTried(`niet geprobeerd: het veld is ${before.disabled ? "uitgeschakeld" : "alleen-lezen"}`);
           continue;
         }
         await watchPasteOn(handle);
@@ -296,25 +385,37 @@ export async function pasteProbe(page: Page, guard?: WriteGuard): Promise<PasteP
         const watched = await pressPaste(page);
         await page.waitForTimeout(SETTLE_MS);
         const after = navigated ? null : await readPasteField(handle, value).catch(() => null);
-        const outcome = pasteOutcome(focused, after, watched);
+        const outcome = pasteOutcome(focused, after, watched, value);
         // Back to what the field held, through the setter of the element itself and without an event: no handler of the page sees it.
-        const restored = navigated
-          ? false
-          : await handle
-              .evaluate((element, earlier) => {
-                const input = element as HTMLInputElement;
-                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, earlier);
-                return input.value === earlier;
-              }, original)
-              .catch(() => false);
-        fields.push({ ...candidate, ...outcome, restored });
+        // Read again after a while: a component that keeps its own copy of the value can put the pasted one back.
+        let restored = false;
+        if (!navigated) {
+          await handle
+            .evaluate((element, earlier) => {
+              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(element as HTMLInputElement, earlier);
+            }, original)
+            .catch(() => undefined);
+          await page.waitForTimeout(SETTLE_MS);
+          restored = !navigated && (await handle.evaluate((element, earlier) => (element as HTMLInputElement).value === earlier, original).catch(() => false));
+        }
+        fields.push({ ...candidate, pasted: kind, ...outcome, ...(watched ? { eventOnField: watched.paste.onField === true } : {}), restored });
       }
     } finally {
-      page.off("framenavigated", onNavigation);
+      real.off("framenavigated", onNavigation);
       await Promise.all(candidates.map(({ handle }) => handle.dispose().catch(() => undefined)));
     }
   } finally {
+    releaseSockets(context);
+    await real.unroute("**/*", holdRequest).catch(() => undefined);
     if (guard) guard.active = wasActive;
   }
-  return { note: PASTE_NOTE, pasted: PASTE_KIND, fields };
+  const foundPasswords = fields.filter((field) => field.kind === "password").length;
+  const expected = options.passwordFieldsInFacts ?? 0;
+  return {
+    note: PASTE_NOTE,
+    pasted: PASTE_KIND,
+    fields,
+    heldBack: { requests: held.requests, socketMessages: sockets.frames, examples: held.examples },
+    ...(expected > foundPasswords ? { notFoundNl: `De feiten tellen ${expected} wachtwoordvelden, de proef vond er ${foundPasswords}: de andere (bijvoorbeeld in een ingesloten venster) zijn niet geprobeerd.` } : {}),
+  };
 }

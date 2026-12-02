@@ -12,6 +12,7 @@ import { shieldForRun, type Shield } from "../lib/secrets.ts";
 import { readableFrame } from "./call.ts";
 import { refusedByBrowser, type ClipboardWrite } from "./clipboard.ts";
 import { frameAsPage } from "./frame.ts";
+import { holdsFrame } from "./hold.ts";
 import { gotoEnd, ONWARD_HEADER, onwardPage, passOnwardPage, REFUSED_ANSWER } from "./onward.ts";
 import { boundaryForContext, markInsideBoundary, shieldedFetch, shieldOf } from "./boundary.ts";
 import { trackRequests, waitForQuietNetwork, type SettleNote } from "./settle.ts";
@@ -583,6 +584,8 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
         });
       }
       socket.onMessage((message) => {
+        // A probe that acts on a field holds back every frame, also to a write origin (see hold.ts).
+        if (holdsFrame(context)) return void (guard && guard.blocked++);
         if (challenge) return void server.send(message);
         if (free) {
           // A frame takes one from the budget of the run, and past it, or too soon, it is held back; only a heartbeat or a message of the protocol is just noted.

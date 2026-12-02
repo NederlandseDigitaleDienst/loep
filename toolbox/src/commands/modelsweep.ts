@@ -7,7 +7,7 @@ import { wholePageScreenshot } from "../browser/screenshot.ts";
 import { frameAsPage } from "../browser/frame.ts";
 import type { WriteGuard } from "../browser/session.ts";
 import { collectFacts } from "../instruments/facts.ts";
-import { pasteProbe } from "../instruments/paste.ts";
+import { passwordFieldsIn, pasteProbe } from "../instruments/paste.ts";
 import { timeLimits, timeLimitsAfterSubmit } from "../instruments/timelimits.ts";
 import { pageContrast } from "../instruments/contrast.ts";
 import { focusCoveredInState, tabWalk } from "../instruments/keyboard.ts";
@@ -656,7 +656,8 @@ export class ModelSweep {
     await writeJson(file("overlays", "overlays.json"), covering);
     const engines = await runEngines(page);
     await writeJson(file("engines", "engines.json"), retriedAfterTimeout ? { ...engines, retriedAfterTimeout: true } : engines);
-    await writeJson(file("facts", "facts.json"), await collectFacts(page));
+    const stateFacts = await collectFacts(page);
+    await writeJson(file("facts", "facts.json"), stateFacts);
     await writeFileAtomic(file("accessibilityTree", "aria.yaml"), `${await page.locator("body").ariaSnapshot()}\n`);
     await writeJson(file("targets", "targets.json"), await call(page, "targetSizes"));
     // What is cut off in this state as it is: the wider text spacing is compared with this, on the state opened again.
@@ -692,11 +693,11 @@ export class ModelSweep {
     });
     // The Tab walk comes last: it moves focus, which can close what was opened. It starts where focus is, so inside an opened dialog it stays there.
     await writeJson(file("tabwalk", "tabwalk.json"), await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS }));
-    // Pasting into every password field and field for a one-time code in this state (3.3.8). Focus moves to such a field, so it comes after the Tab walk;
-    // the field gets back what it held, and nothing is sent.
-    await extra("paste", "paste.json", async () => ({ ...(await pasteProbe(page, this.guard)) }));
-    // What can be a time limit in this state (2.2.1). Waiting timers are set off, which changes the page: after everything else.
+    // What can be a time limit in this state (2.2.1). Waiting timers are set off, which changes the page: after everything else but the paste.
     await extra("timeLimits", "timelimits.json", async () => ({ ...(await timeLimits(page, this.seededCookies)) }));
+    // Pasting into every password field and field for a one-time code in this state (3.3.8), the very last thing before the page closes:
+    // a component may keep the pasted value in its own state, and nothing measures on after it. Nothing leaves the page while it pastes.
+    await extra("paste", "paste.json", async () => ({ ...(await pasteProbe(page, this.guard, { passwordFieldsInFacts: passwordFieldsIn((stateFacts.controls as { tag?: string; type?: string | null }[] | undefined) ?? []) })) }));
     return { dir, files, engineSummary: engines.summary, contrast: counts, largestOverlayShare: covering[0]?.share ?? 0, stillReachedAfterMeasuring: stillReached, clippedBefore };
   }
 
