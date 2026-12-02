@@ -129,27 +129,14 @@ test("the answer with the fee table shows its image with an empty alt, and the e
 });
 
 test("a dialog that Escape leaves open closes with its own button, and one no state of the model covers gets contrast, target size and a Tab walk (#831)", async () => {
-  const run = async (parts: ModelPart[]): Promise<DialogState> => {
-    const context = await newContext(browser);
-    await context.addInitScript({ path: INPAGE_PATH });
-    const page = await context.newPage();
-    try {
-      await loadPage(page, `${session.origin}/sticky-dialog.html`);
-      const trigger = (await call<Described[]>(page, "triggers")).find((entry) => entry.text === "Meer uitleg")!;
-      const { dialog } = await probeTrigger(page, trigger, { label: "P02", url: page.url(), outDir: scratch, viewport: "1280x800", socketMessagesBlocked: () => 0, seenSettings: new Set(), modelParts: parts });
-      probed.push(dialog);
-      return dialog;
-    } finally {
-      await context.close();
-    }
-  };
+  const run = async (parts: ModelPart[]): Promise<DialogState> => (await onSessionSite("/sticky-dialog.html", "Meer uitleg", parts)).dialog;
   const unknown = await run([]);
   assert.equal(unknown.kind, "dialoog of zijpaneel");
   assert.equal(unknown.modelState, null);
   // D4: Escape leaves it open; the button named Sluiten closes it with Enter, and focus goes back to the trigger.
   assert.equal(unknown.escapeCloses, false);
   assert.equal(unknown.closedBy, "sluitknop");
-  assert.deepEqual(unknown.closeControl, { control: 'button "×"', keyboard: true, closes: true, focusReturnsToTrigger: true });
+  assert.deepEqual(unknown.closeControl, { control: 'button "Sluiten"', keyboard: true, closes: true, focusReturnsToTrigger: true });
   assert.equal(unknown.focusReturnsToTrigger, true);
   // D6: what only this probe sees.
   const measured = unknown.unknownDialog!;
@@ -167,6 +154,63 @@ test("a dialog that Escape leaves open closes with its own button, and one no st
   assert.equal(known.closedBy, "sluitknop");
 });
 
+/** Probe one trigger on a page of the session test site; `sent` is what the page marked as sent, and what reached the server. */
+async function onSessionSite(path: string, triggerText: string, parts: ModelPart[] = []): Promise<{ dialog: DialogState; sent: string | null; posted: string[] }> {
+  const context = await newContext(browser);
+  await context.addInitScript({ path: INPAGE_PATH });
+  const page = await context.newPage();
+  const before = session.requests.length;
+  try {
+    await loadPage(page, `${session.origin}${path}`);
+    const trigger = (await call<Described[]>(page, "triggers")).find((entry) => entry.text === triggerText)!;
+    const { dialog } = await probeTrigger(page, trigger, { label: "P02", url: page.url(), outDir: scratch, viewport: "1280x800", socketMessagesBlocked: () => 0, seenSettings: new Set(), modelParts: parts });
+    probed.push(dialog);
+    const sent = await page.evaluate(() => document.body.dataset.sent ?? null);
+    return { dialog, sent, posted: session.requests.slice(before).filter((request) => request.method !== "GET" && request.method !== "HEAD").map((request) => request.path) };
+  } finally {
+    await context.close();
+  }
+}
+
+test("the close control is the one whose whole name says it closes: not Annuleer aanvraag, not a share link X, not running text with sluit (#831)", async () => {
+  const { dialog, sent, posted } = await onSessionSite("/close-choice.html", "Meer over de aanvraag");
+  assert.equal(dialog.escapeCloses, false);
+  assert.deepEqual(dialog.closeControl, { control: 'button "Sluiten"', keyboard: true, closes: true, focusReturnsToTrigger: true });
+  assert.equal(dialog.closedBy, "sluitknop");
+  // Nothing that cancels the application was pressed, and nothing was sent.
+  assert.equal(sent, null);
+  assert.deepEqual(posted, []);
+});
+
+test("in that dialog only Sluiten is a close candidate; a region holding the trigger is never searched (#831)", async () => {
+  const context = await newContext(browser);
+  await context.addInitScript({ path: INPAGE_PATH });
+  const page = await context.newPage();
+  try {
+    await loadPage(page, `${session.origin}/close-choice.html`);
+    await page.click("#open");
+    const [dialog] = await call<Described[]>(page, "visibleDialogs");
+    const names = (await call<{ name: string }[]>(page, "closeControls", dialog!.ref)).map((entry) => entry.name);
+    assert.deepEqual(names, ["Sluiten"]);
+    // The main element around the trigger lies over nothing: no close control is looked for there.
+    const main = await call<number>(page, "refFor", ["main"]);
+    assert.deepEqual(await call<unknown[]>(page, "closeControls", main), []);
+  } finally {
+    await context.close();
+  }
+});
+
+test("a close button that asks for confirmation is pressed with Enter only: Space would confirm, so the probe stops (#831)", async () => {
+  const { dialog, sent, posted } = await onSessionSite("/confirm-dialog.html", "Afspraak wijzigen");
+  assert.equal(dialog.escapeCloses, false);
+  assert.equal(dialog.closeControl?.control, 'button "Annuleren"');
+  assert.equal(dialog.closeControl?.closes, null);
+  assert.match(dialog.closeControl!.reasonNl!, /spatiebalk is niet ingedrukt/);
+  assert.equal(dialog.closedBy, null);
+  assert.equal(sent, null);
+  assert.deepEqual(posted, []);
+});
+
 test("the dossier gives each criterion its part of what the triggers opened, and the dialogs rows leave that part out (#831)", () => {
   const run = { states: { dialogs: probed, examined: { triggers: probed.length }, skipped: [] }, pages: [{ label: "P01", facts: { images: [] } }] } as unknown as RunData;
   const structure = revealedContent(run, "1.3.1") as { examined: boolean; inModel: number; rows: { trigger: string; boldOnly: string[] }[] };
@@ -175,13 +219,13 @@ test("the dossier gives each criterion its part of what the triggers opened, and
   assert.equal(structure.inModel, 3);
   assert.deepEqual(structure.rows.map((row) => [row.trigger, row.boldOnly]), [["Wanneer wordt mijn afval opgehaald?", ["Restafval en papier", "Grofvuil"]]]);
   const contrast = revealedContent(run, "1.4.3") as { dialogsOutsideModel: number; rows: { trigger: string; rows: { text: string }[] }[] };
-  assert.equal(contrast.dialogsOutsideModel, 1);
-  assert.equal(contrast.rows[0]!.trigger, "Meer uitleg");
-  assert.ok(contrast.rows[0]!.rows.some((row) => row.text.includes("lastig te lezen")));
-  const targets = revealedContent(run, "2.5.8") as { rows: { small: unknown[] }[] };
-  assert.equal(targets.rows[0]!.small.length, 2);
-  const focus = revealedContent(run, "2.4.7") as { rows: { stops: { inDialog: boolean }[] }[] };
-  assert.ok(focus.rows[0]!.stops.some((stop) => stop.inDialog));
+  assert.equal(contrast.dialogsOutsideModel, 3);
+  const sticky = contrast.rows.find((row) => row.trigger === "Meer uitleg")!;
+  assert.ok(sticky.rows.some((row) => row.text.includes("lastig te lezen")));
+  const targets = revealedContent(run, "2.5.8") as { rows: { trigger: string; small: unknown[] }[] };
+  assert.equal(targets.rows.find((row) => row.trigger === "Meer uitleg")!.small.length, 2);
+  const focus = revealedContent(run, "2.4.7") as { rows: { trigger: string; stops: { inDialog: boolean }[] }[] };
+  assert.ok(focus.rows.find((row) => row.trigger === "Meer uitleg")!.stops.some((stop) => stop.inDialog));
   assert.equal((revealedContent(run, "3.1.1") as { examined: boolean }).examined, false);
   // The rows for 4.1.2, 2.4.3 and 2.1.2 keep the state, what opened with its names and how it closed, and not the rest.
   const rows = (dialogs(run, "4.1.2") as { dialogs: Record<string, unknown>[] }).dialogs;
@@ -193,4 +237,16 @@ test("the dossier gives each criterion its part of what the triggers opened, and
   // A run from before these measurements says so instead of giving empty rows.
   const older = { states: { dialogs: probed.map(({ triggerState: _state, ...rest }) => rest), examined: { triggers: 1 }, skipped: [] }, pages: [] } as unknown as RunData;
   assert.equal((revealedContent(older, "1.3.1") as { examined: boolean }).examined, false);
+});
+
+test("identical rows from several pages are one row with the places where they were seen (#831)", () => {
+  const row = (page: string): DialogState => ({ page, viewport: "1280x800", trigger: "Vraag", triggerWhere: "#v", opened: true, activatedBy: "Enter", kind: "uitklapper", dialogName: null, focusMovedInto: false, focusAfterOpen: null, tabStopsInside: null, focusStaysInside: null, escapeCloses: null, focusReturnsToTrigger: null, controlsInside: [], engineFailures: [], screenshot: `${page}.png`, triggerState: { before: null, after: null }, modelState: null, revealed: { foundBy: "nieuw zichtbaar", where: "#antwoord", parts: 1, controls: [], headings: [], boldOnly: ["Kop"], lists: 0, tables: 0, images: [{ tag: "img", src: null, alt: "", accessibleName: null, role: null, ignored: true, size: "10x10", inControl: null }] } });
+  const run = { states: { dialogs: [row("P01"), row("P02")], examined: { triggers: 2 }, skipped: [] }, pages: [{ label: "P01", facts: { images: [{ visible: true, src: "", alt: "" }] } }] } as unknown as RunData;
+  const structure = revealedContent(run, "1.3.1") as { rows: { seenOn: string[]; screenshot: string }[] };
+  assert.equal(structure.rows.length, 1);
+  assert.deepEqual(structure.rows[0]!.seenOn, ["P01 (1280x800)", "P02 (1280x800)"]);
+  assert.equal(structure.rows[0]!.screenshot, "P01.png");
+  // An image without a source is never taken for one on a page that also has none.
+  const images = revealedContent(run, "1.1.1") as { rows: { images: unknown[] }[] };
+  assert.equal(images.rows[0]!.images.length, 1);
 });

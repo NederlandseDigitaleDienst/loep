@@ -1971,9 +1971,12 @@
   let shownBefore = new WeakSet();
   const MAX_NEWLY_SHOWN = 3000;
 
-  /** Remember every element that is visible now; `newlyShown` then names what became visible since. */
-  function markShown() {
-    shownBefore = new WeakSet();
+  /**
+   * Remember every element that is visible now; `newlyShown` then names what became visible since. With `add` the
+   * elements visible now are added to those of the earlier call: what showed by itself meanwhile (a carousel, a late banner) is no reveal.
+   */
+  function markShown(add = false) {
+    if (!add) shownBefore = new WeakSet();
     let count = 0;
     for (const element of deepElements(document.body)) {
       if (!isVisible(element)) continue;
@@ -1999,13 +2002,15 @@
   }
 
   /** The outermost elements that became visible since `markShown`: each one whose container was visible already. */
-  function revealedRoots(limit = 5) {
+  function revealedRoots(limit = 5, triggerChain = null) {
+    const trigger = triggerChain ? resolve(triggerChain) : null;
     const fresh = new Set(newlyShown());
     const roots = [];
     for (const element of fresh) {
       let inner = false;
       for (let parent = composedParent(element); parent && !inner; parent = composedParent(parent)) inner = fresh.has(parent);
-      if (!inner) roots.push(element);
+      // A part that holds the trigger is a re-render of the page around it, not what the trigger opened.
+      if (!inner && !(trigger && isComposedAncestor(element, trigger))) roots.push(element);
     }
     // The largest first: a panel before a stray icon that came along.
     const area = (element) => {
@@ -2025,7 +2030,7 @@
     for (const id of (trigger.getAttribute("aria-controls") ?? "").split(/\s+/).filter(Boolean)) {
       const root = trigger.getRootNode();
       const element = (typeof root.getElementById === "function" ? root.getElementById(id) : null) ?? document.getElementById(id);
-      if (element && isVisible(element)) return { ...describe(element), focusables: composedWithin(element, INTERACTIVE).filter((inner) => inner.tabIndex >= 0).length };
+      if (element && isVisible(element)) return { ...describe(element), focusables: composedWithin(element, INTERACTIVE).filter((inner) => inner.tabIndex >= 0).length, wasShown: shownBefore.has(element), containsTrigger: isComposedAncestor(element, trigger) };
     }
     return null;
   }
@@ -2053,22 +2058,24 @@
       .slice(0, MAX_REGION_ITEMS)
       .map((element) => ({ level: Number(element.getAttribute("aria-level")) || Number(element.localName.slice(1)) || null, text: text(element, 80), tag: element.localName }));
     // A paragraph whose whole text is bold looks like a heading to a sighted reader, and is none for assistive technology.
-    const boldOnly = within("p,div,li")
-      .filter((element) => {
-        const own = text(element, 120);
-        if (!own || own.length > 100) return false;
-        const bold = [...element.querySelectorAll("b,strong")].map((inner) => text(inner, 120)).join(" ").trim();
-        return bold === own && element.querySelector(HEADING) === null;
-      })
-      .slice(0, MAX_REGION_ITEMS)
-      .map((element) => text(element, 80));
+    const allBold = (element) => {
+      const own = text(element, 120);
+      if (!own || own.length > 100 || element.querySelector(HEADING) !== null) return false;
+      const bold = [...element.querySelectorAll("b,strong")];
+      if (bold.length === 0) return false;
+      // Bold by the tag, and drawn bold too: a stylesheet can make a <b> look like any other text.
+      return bold.map((inner) => text(inner, 120)).join(" ").trim() === own && bold.every((inner) => Number(getComputedStyle(inner).fontWeight) >= 600);
+    };
+    const boldBlocks = within("p,div,li").filter(allBold);
+    // The innermost block only: a div around the paragraph says the same.
+    const boldOnly = [...new Set(boldBlocks.filter((element) => !boldBlocks.some((other) => other !== element && isComposedAncestor(element, other))).map((element) => text(element, 80)))].slice(0, MAX_REGION_ITEMS);
     const images = within("img,svg,[role=img],input[type=image]")
       .filter((element) => !(element.localName === "svg" && closestComposed(composedParent(element) ?? element, "svg")))
       .slice(0, MAX_REGION_ITEMS)
       .map((element) => ({
         ref: register(element),
         tag: element.localName,
-        src: (element.getAttribute("src") ?? "").split("/").pop() || null,
+        src: (member(element, "currentSrc") || element.getAttribute("src") || "").split("/").pop().split("?")[0] || null,
         alt: element.getAttribute("alt"),
         ariaLabel: element.getAttribute("aria-label"),
         size: `${Math.round(element.getBoundingClientRect().width)}x${Math.round(element.getBoundingClientRect().height)}`,
@@ -2114,20 +2121,88 @@
     });
   }
 
-  /** Elements in a region whose name says they close it, also those a keyboard cannot reach. Never a control that submits a form. */
+  // The whole name says close: "Sluiten", "Sluit venster", "Close dialog", "×". Never the start of a longer name such as
+  // "Annuleer aanvraag", "Close account" or "Sluitingstijden": those do something else.
+  const CLOSE_NAME = /^(sluit(en)?|close|dismiss|annuleren|cancel|×|✕|✖|x)( (het )?(venster|dialoog|menu|popup|pop-up|melding|scherm|chat))?$/i;
+  const CANCEL_NAME = /^(annuleren|cancel)$/i;
+  const CLOSE_GLYPH = /^[×✕✖]$/;
+
+  /** Whether an element lays over the page as a dialog does: a dialog role, aria-modal, or fixed or absolute positioning on it or around it. */
+  function overlayLike(element) {
+    if (element.matches?.("dialog,[role=dialog],[role=alertdialog],[aria-modal=true]")) return true;
+    for (let current = element; current && current !== document.body && current !== document.documentElement; current = composedParent(current)) {
+      const position = getComputedStyle(current).position;
+      if (position === "fixed" || (current === element && position === "absolute")) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Elements in a dialog or overlay whose whole name says they close it, also those a keyboard cannot reach, the
+   * clearest first. Never a control that submits a form, a link that goes somewhere, or running text: a candidate
+   * that is no control counts only by its aria-label or title, or by a single close sign.
+   */
   function closeControls(ref) {
     const region = registered(ref);
-    if (!region) return [];
-    const CLOSES = /^(sluit|sluiten|close|dismiss|annuleer|annuleren|cancel|[×✕✖xX])(\b|\s|$)|\bsluit/i;
-    return composedWithin(region, "*")
-      .filter((element) => isVisible(element) && !(element.localName === "button" && element.type === "submit" && element.form) && !(element.localName === "input" && ["submit", "image"].includes(element.type)))
-      .filter((element) => {
-        const name = `${element.getAttribute("aria-label") ?? ""} ${element.getAttribute("title") ?? ""} ${element.children.length === 0 || element.matches(INTERACTIVE) ? text(element, 40) : ""}`.trim();
-        return name !== "" && CLOSES.test(name);
-      })
-      .filter((element, index, all) => !all.some((other, at) => at !== index && other.matches(INTERACTIVE) && isComposedAncestor(other, element) && other !== element))
+    if (!region || !overlayLike(region)) return [];
+    const squash = (value) => (value ?? "").replace(/\s+/g, " ").trim().replace(/[.:!]$/, "");
+    const found = [];
+    for (const element of composedWithin(region, "*")) {
+      if (!isVisible(element)) continue;
+      if ((element.localName === "button" && element.type === "submit" && element.form) || (element.localName === "input" && ["submit", "image", "reset"].includes(element.type))) continue;
+      if (element.localName === "a" && element.hasAttribute("href") && !["", "#"].includes(element.getAttribute("href").trim())) continue;
+      const control = element.matches(INTERACTIVE);
+      const labelled = squash(element.getAttribute("aria-label") || element.getAttribute("title"));
+      const own = squash(text(element, 40));
+      let name = null;
+      let rank = 0;
+      if (labelled) {
+        if (CLOSE_NAME.test(labelled)) {
+          name = labelled;
+          rank = CANCEL_NAME.test(labelled) ? 3 : 1;
+        }
+      } else if (control && CLOSE_NAME.test(own)) {
+        name = own;
+        rank = CLOSE_GLYPH.test(own) ? 1 : CANCEL_NAME.test(own) ? 3 : 2;
+      } else if (!control && element.children.length === 0 && CLOSE_GLYPH.test(own)) {
+        name = own;
+        rank = 4;
+      }
+      if (name === null) continue;
+      found.push({ element, name, rank });
+    }
+    return found
+      .filter((entry) => !found.some((other) => other !== entry && other.element.matches(INTERACTIVE) && isComposedAncestor(other.element, entry.element)))
+      .sort((first, second) => first.rank - second.rank)
       .slice(0, 3)
-      .map((element) => ({ ...describe(element), keyboard: element.matches(INTERACTIVE) && element.tabIndex >= 0 && !member(element, "disabled") }));
+      .map(({ element, name }) => ({ ...describe(element), name, keyboard: element.matches(INTERACTIVE) && element.tabIndex >= 0 && !member(element, "disabled") }));
+  }
+
+  /** The reference number of the element at a selector chain, registered now; -1 when it is not in the page. */
+  function refFor(chain) {
+    const element = resolve(chain);
+    return element ? register(element) : -1;
+  }
+
+  /** Put focus on a registered element and say whether it got there. */
+  function focusRef(ref) {
+    const element = registered(ref);
+    if (!element) return false;
+    element.focus({ preventScroll: false });
+    return deepActiveElement() === element;
+  }
+
+  /** Whether focus stands on a registered element itself. */
+  function focusIs(ref) {
+    const element = registered(ref);
+    return element !== undefined && element !== null && deepActiveElement() === element;
+  }
+
+  /** Whether the first registered element holds the second, or is it. */
+  function holdsRef(outerRef, innerRef) {
+    const outer = registered(outerRef);
+    const inner = registered(innerRef);
+    return Boolean(outer && inner && isComposedAncestor(outer, inner));
   }
 
   function triggers() {
@@ -2930,6 +3005,10 @@
     targetsWithin,
     pathsWithin,
     closeControls,
+    refFor,
+    focusRef,
+    focusIs,
+    holdsRef,
     triggers,
     hoverTargets,
     boundaryTargets,

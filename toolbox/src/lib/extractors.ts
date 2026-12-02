@@ -1765,8 +1765,8 @@ const REVEALED_METHOD: Record<string, string> = {
  */
 export const revealedContent: Extractor = (run, criterion) => {
   if (!run.states) return NOT_EXAMINED;
-  const method = REVEALED_METHOD[criterion];
-  if (!method) return { examined: false, note: `Voor ${criterion} levert dit onderdeel niets.` };
+  const method = `${REVEALED_METHOD[criterion] ?? ""} Rijen die op meer pagina's of breedtes hetzelfde zeggen, staan één keer, met de plekken in \`seenOn\`; na ${REVEALED_ROWS} rijen telt \`moreRows\` de rest.`;
+  if (!REVEALED_METHOD[criterion]) return { examined: false, note: `Voor ${criterion} levert dit onderdeel niets.` };
   const opened = run.states.dialogs.filter((dialog) => dialog.opened);
   if (!opened.some((dialog) => dialog.triggerState !== undefined)) return { examined: false, note: "In deze run is niet vastgelegd wat een bediende knop liet verschijnen; dat kwam in een latere versie van loep." };
   const at = (dialog: DialogState): Record<string, unknown> => ({ page: dialog.page, viewport: dialog.viewport, trigger: dialog.trigger, kind: dialog.kind, screenshot: dialog.screenshot });
@@ -1774,7 +1774,9 @@ export const revealedContent: Extractor = (run, criterion) => {
   if (criterion === "1.3.1" || criterion === "1.1.1") {
     const revealed = opened.filter((dialog) => dialog.revealed);
     const inModel = revealed.filter((dialog) => dialog.modelState).length;
-    const shownOnPages = new Set(run.pages.flatMap((page) => page.facts.images.filter((image) => image.visible).map((image) => `${image.src?.split("/").pop() ?? ""}|${image.alt}`)));
+    // The file name of what the browser showed (currentSrc on both sides); an image without a source is never taken for another.
+    const fileOf = (src: string | null | undefined): string => (src ?? "").split("/").pop()!.split("?")[0]!;
+    const shownOnPages = new Set(run.pages.flatMap((page) => page.facts.images.filter((image) => image.visible && fileOf(image.src) !== "").map((image) => `${fileOf(image.src)}|${image.alt}`)));
     const rows = revealed
       .filter((dialog) => !dialog.modelState)
       .flatMap((dialog): Record<string, unknown>[] => {
@@ -1784,17 +1786,38 @@ export const revealedContent: Extractor = (run, criterion) => {
           if (region.headings.length === 0 && region.boldOnly.length === 0 && found.length === 0) return [];
           return [{ ...at(dialog), where: region.where, headings: region.headings, boldOnly: region.boldOnly, lists: region.lists, tables: region.tables, engineFailures: found }];
         }
-        const images = region.images.filter((image) => !shownOnPages.has(`${image.src ?? ""}|${image.alt}`));
+        const images = region.images.filter((image) => !image.src || !shownOnPages.has(`${image.src}|${image.alt}`));
         if (images.length === 0 && found.length === 0) return [];
         return [{ ...at(dialog), where: region.where, images, engineFailures: found }];
       });
-    return { examined: true, method, revealedParts: revealed.length, inModel, rows };
+    return { examined: true, method, revealedParts: revealed.length, inModel, ...groupedRows(rows) };
   }
   const unknown = opened.filter((dialog) => dialog.unknownDialog);
   const part = criterion === "1.4.3" ? "contrast" : criterion === "2.5.8" ? "targets" : "focus";
   const rows = unknown.map((dialog) => ({ ...at(dialog), dialogName: dialog.dialogName, ...dialog.unknownDialog![part] }));
-  return { examined: true, method, dialogsOutsideModel: unknown.length, rows };
+  return { examined: true, method, dialogsOutsideModel: unknown.length, ...groupedRows(rows) };
 };
+
+const REVEALED_ROWS = 25;
+
+/**
+ * Rows that say the same apart from where they were seen are one row, with every page and window size in `seenOn`;
+ * the screenshot of the first stays. At most `REVEALED_ROWS`; `moreRows` counts the rest.
+ */
+function groupedRows(rows: Record<string, unknown>[]): { rows: Record<string, unknown>[]; moreRows?: number } {
+  const groups = new Map<string, Record<string, unknown> & { seenOn: string[] }>();
+  for (const row of rows) {
+    const { page, viewport, screenshot, focusScreenshot: _shot, ...rest } = row;
+    // Focus pictures differ per page by their name only.
+    const key = canonicalJson({ ...rest, stops: Array.isArray(rest.stops) ? (rest.stops as Record<string, unknown>[]).map(({ focusScreenshot: _focus, ...stop }) => stop) : rest.stops });
+    const at = `${String(page)} (${String(viewport)})`;
+    const group = groups.get(key);
+    if (group) group.seenOn.push(at);
+    else groups.set(key, { ...row, page, viewport, screenshot, seenOn: [at] });
+  }
+  const grouped = [...groups.values()];
+  return { rows: grouped.slice(0, REVEALED_ROWS), ...(grouped.length > REVEALED_ROWS ? { moreRows: grouped.length - REVEALED_ROWS } : {}) };
+}
 
 /**
  * The attempt a visitor makes, per form: what the form asks for filled in, the rest left empty.

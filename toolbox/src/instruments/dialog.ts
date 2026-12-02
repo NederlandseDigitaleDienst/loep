@@ -7,6 +7,7 @@ import { runEngines, type EngineRun } from "../lib/engines.ts";
 import type { DialogState, FormErrorState, RevealedRegion, States, TriggerAttributes, UnknownDialogMeasurements } from "../lib/rundata.ts";
 import type { Postcondition } from "../lib/sitemodel.ts";
 import { criterionById } from "../lib/wcag.ts";
+import { isLogout } from "../lib/login.ts";
 import { holds } from "../session/recipe.ts";
 import { activate, namesWithin, revealedScreenshot, SETTLE_MS, where, type Described } from "./activate.ts";
 import { pageContrast } from "./contrast.ts";
@@ -24,6 +25,10 @@ const BETWEEN_NAMED = 6;
 const MAX_CONTROLS_NAMED = 20;
 const UNKNOWN_DIALOG_TAB_STOPS = 12;
 const UNKNOWN_DIALOG_ROWS = 15;
+/** How often the rule engines look at what an expander revealed on one page: an FAQ of many questions shares one build. */
+const REVEALED_ENGINES_PER_PAGE = 5;
+/** How long the page is left alone before the baseline of what is visible is taken a second time. */
+const IDLE_BASELINE_MS = 400;
 
 /** A state of the site model that a trigger may open: the probe says which one it opened by its postcondition. */
 export interface ModelPart {
@@ -53,11 +58,11 @@ export interface TriggerProbeOptions {
    */
   modelParts?: ModelPart[];
   /** How many more times the rule engines may run on what an expander revealed; shared by every trigger of a run. Unlimited when absent. */
-  revealedEngines?: { left: number };
+  revealedEngines?: { left: number; perPage?: Map<string, number> };
 }
 
 const place = (state: Described): string => `${state.tag} "${state.text.slice(0, 40)}" ${where(state)}`;
-const named = (state: Described): string => `${state.tag} "${state.text.slice(0, 40)}"`;
+const controlLabel = (state: Described): string => `${state.tag} "${state.text.slice(0, 40)}"`;
 
 /** The ids of the model states whose postcondition holds on the page now. */
 async function heldParts(page: Page, parts: ModelPart[]): Promise<Set<string>> {
@@ -112,49 +117,93 @@ async function walkInside(page: Page, ref: number, start: Described | null): Pro
   return { stops: [...reached], left, ...(leftTo !== undefined ? { leftTo } : {}) };
 }
 
+type ToOpened = NonNullable<DialogState["focusToOpened"]>;
+
 /**
- * Whether focus gets into what opened, and after how many Tab stops from the trigger (#824). A region with
- * nothing that takes focus has no answer: null.
+ * Tab (or Shift+Tab) from the trigger until focus is inside what opened. Counts the stops on the page in between;
+ * leaving the page for the browser is no stop, and a second time ends the walk. Null when focus could not be put on the trigger.
  */
-async function focusToOpened(page: Page, trigger: Described, region: { ref: number; focusables: number }): Promise<NonNullable<DialogState["focusToOpened"]> | null> {
-  if (region.focusables === 0) return null;
-  if (await call<boolean>(page, "contains", region.ref)) return { movedOnOpen: true, stopsBefore: 0, reached: true, stopsWalked: 0, between: [] };
-  // From the trigger, as a keyboard user who just pressed it goes on.
-  await page.evaluate((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain)?.focus(), trigger.path);
+async function walkToOpened(page: Page, triggerRef: number, regionRef: number, key: "Tab" | "Shift+Tab"): Promise<{ reached: boolean; stopsBefore: number | null; stopsWalked: number; between: string[] } | null> {
+  // From the trigger, as a keyboard user who just pressed it goes on. Without focus on it the count would start elsewhere.
+  if (!(await call<boolean>(page, "focusRef", triggerRef).catch(() => false))) return null;
   const between: string[] = [];
   let outside = 0;
   for (let index = 0; index < MAX_TABS_TO_OPENED; index++) {
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(key);
     const state = await call<Described | null>(page, "focusState");
-    if (state && (await call<boolean>(page, "contains", region.ref))) return { movedOnOpen: false, stopsBefore: index, reached: true, stopsWalked: index + 1, between: between.slice(0, BETWEEN_NAMED) };
     if (!state) {
-      // Out of the page into the browser; a second time means the whole page went round without reaching it.
-      if (++outside > 1) return { movedOnOpen: false, stopsBefore: null, reached: false, stopsWalked: index + 1, between: between.slice(0, BETWEEN_NAMED) };
+      if (++outside > 1) break;
       continue;
     }
-    between.push(named(state));
+    if (await call<boolean>(page, "contains", regionRef)) return { reached: true, stopsBefore: between.length, stopsWalked: between.length + 1, between: between.slice(0, BETWEEN_NAMED) };
+    between.push(controlLabel(state));
   }
-  return { movedOnOpen: false, stopsBefore: null, reached: false, stopsWalked: MAX_TABS_TO_OPENED, between: between.slice(0, BETWEEN_NAMED) };
+  return { reached: false, stopsBefore: null, stopsWalked: between.length, between: between.slice(0, BETWEEN_NAMED) };
+}
+
+/**
+ * Whether focus gets into what opened, and after how many Tab stops from the trigger (#824). When Tab does not get
+ * there, Shift+Tab is tried as well. A region with nothing that takes focus has no answer: null. Focus is put back
+ * on the trigger afterwards, where a visitor who pressed it has it.
+ */
+async function focusToOpened(page: Page, triggerRef: number, region: { ref: number; focusables: number }): Promise<ToOpened | null> {
+  if (region.focusables === 0) return null;
+  const now = await call<Described | null>(page, "focusState");
+  // Focus inside what opened counts only when it is not on the trigger, or inside it.
+  if (now && (await call<boolean>(page, "contains", region.ref)) && !(await call<boolean>(page, "holdsRef", triggerRef, now.ref))) return { movedOnOpen: true, stopsBefore: 0, reached: true, stopsWalked: 0, between: [] };
+  const forward = await walkToOpened(page, triggerRef, region.ref, "Tab");
+  if (!forward) return { movedOnOpen: false, stopsBefore: null, reached: false, stopsWalked: 0, between: [], reasonNl: "de focus kwam niet op de knop; er is niet getabd" };
+  const result: ToOpened = { movedOnOpen: false, ...forward };
+  if (!forward.reached) {
+    const backward = await walkToOpened(page, triggerRef, region.ref, "Shift+Tab");
+    if (backward) result.backward = { reached: backward.reached, stopsBefore: backward.stopsBefore };
+  }
+  await call<boolean>(page, "focusRef", triggerRef).catch(() => false);
+  return result;
 }
 
 /**
  * Operate the close control of what opened with Enter, then Space, and see whether it closes and where focus goes.
- * A control whose name says it closes but that the keyboard cannot reach is recorded and not clicked.
+ * Only a control in a dialog or overlay whose whole name says it closes, never one that logs out. Before each key
+ * focus must stand on that control itself; after Enter changed something other than closing (another dialog, focus
+ * elsewhere, a new address), Space is not pressed: it could confirm what Enter asked.
  */
-async function closeWithOwnControl(page: Page, ref: number, trigger: Described, isOpen: () => Promise<boolean>): Promise<DialogState["closeControl"]> {
-  const controls = await call<(Described & { keyboard: boolean })[]>(page, "closeControls", ref).catch(() => []);
+async function closeWithOwnControl(page: Page, ref: number, triggerRef: number, isOpen: () => Promise<boolean>): Promise<DialogState["closeControl"]> {
+  const controls = (await call<(Described & { keyboard: boolean; name: string })[]>(page, "closeControls", ref).catch(() => [])).filter((entry) => !isLogout({ text: entry.name }));
   const control = controls.find((entry) => entry.keyboard) ?? controls[0];
   if (!control) return null;
-  const row: NonNullable<DialogState["closeControl"]> = { control: named(control), keyboard: control.keyboard, closes: null, focusReturnsToTrigger: null };
+  const row: NonNullable<DialogState["closeControl"]> = { control: `${control.tag} "${control.name.slice(0, 40)}"`, keyboard: control.keyboard, closes: null, focusReturnsToTrigger: null };
   if (!control.keyboard) return row;
-  await page.evaluate((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain)?.focus(), control.path);
+  if (!(await call<boolean>(page, "focusRef", control.ref).catch(() => false))) {
+    row.reasonNl = "de focus kwam niet op de sluitknop; er is geen toets ingedrukt";
+    return row;
+  }
+  const startUrl = page.url();
+  const dialogsBefore = (await call<unknown[]>(page, "visibleDialogs")).length;
   for (const key of ["Enter", "Space"] as const) {
+    if (!(await call<boolean>(page, "focusIs", control.ref).catch(() => false))) {
+      row.reasonNl = `de focus stond niet meer op de sluitknop; ${key === "Enter" ? "Enter" : "de spatiebalk"} is niet ingedrukt`;
+      return row;
+    }
     await page.keyboard.press(key);
     await page.waitForTimeout(SETTLE_MS);
-    if (!(await isOpen().catch(() => false))) {
+    if (page.url() !== startUrl) {
+      row.reasonNl = "de sluitknop navigeerde naar een ander adres";
+      return row;
+    }
+    const open = await isOpen().catch(() => null);
+    if (open === null) {
+      row.reasonNl = "na de toets was niet na te gaan of het nog open was";
+      return row;
+    }
+    if (!open) {
       row.closes = true;
-      const after = await call<Described | null>(page, "focusState").catch(() => null);
-      row.focusReturnsToTrigger = after !== null && where(after) === where(trigger);
+      row.focusReturnsToTrigger = await call<boolean>(page, "focusIs", triggerRef).catch(() => false);
+      return row;
+    }
+    const dialogsNow = (await call<unknown[]>(page, "visibleDialogs").catch(() => [])).length;
+    if (key === "Enter" && (dialogsNow !== dialogsBefore || !(await call<boolean>(page, "focusIs", control.ref).catch(() => false)))) {
+      row.reasonNl = "Enter op de sluitknop opende iets anders of zette de focus elders; de spatiebalk is niet ingedrukt";
       return row;
     }
   }
@@ -175,7 +224,7 @@ async function measureUnknownDialog(page: Page, ref: number, startAt: string[] |
       .slice(0, UNKNOWN_DIALOG_ROWS)
       .map((target) => {
         const close = tooClose(target, all);
-        return { control: named(target), width: target.width, height: target.height, inlineInText: target.inlineInText, tooCloseTo: close ? `${close.tag} "${close.text}" op ${close.distance} pixels` : null };
+        return { control: controlLabel(target), width: target.width, height: target.height, inlineInText: target.inlineInText, tooCloseTo: close ? `${close.tag} "${close.text}" op ${close.distance} pixels` : null };
       });
     return { measured: own.length, small };
   })().catch((error: Error) => ({ error: error.message.split("\n")[0]! }));
@@ -188,7 +237,7 @@ async function measureUnknownDialog(page: Page, ref: number, startAt: string[] |
     return {
       outcome: walk.outcome,
       stops: walk.stops.map((stop, index) => ({
-        control: named(stop),
+        control: controlLabel(stop),
         inDialog: within[index] ?? false,
         focusVisible: value<boolean>(stop.focusVisible),
         outline: value<string>(stop.outline),
@@ -251,8 +300,11 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   // A button that says it copies is the one cheap place to see whether it does: what it writes is recorded in the page.
   const copies = COPIES_BY_NAME.test(`${trigger.text} ${String(trigger.ariaLabel ?? "")} ${String(trigger.title ?? "")}`);
   const clipboardBefore = copies ? await clipboardMark(browserPage) : null;
-  // What is visible now: what is visible after the activation and not before, the trigger revealed.
+  // What is visible now: what is visible after the activation and not before, the trigger revealed. What shows by
+  // itself while the page is left alone (a carousel, a late banner) joins the baseline.
   await call<number>(browserPage, "markShown").catch(() => 0);
+  await browserPage.waitForTimeout(IDLE_BASELINE_MS);
+  await call<number>(browserPage, "markShown", true).catch(() => 0);
   const activation = await activate(browserPage, trigger.path);
   if (clipboardBefore && activation.found) {
     // Enter, Space and a click may each have copied: every write counts, and none at all is the signal.
@@ -269,13 +321,17 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   }
   const stateAfter = await call<TriggerAttributes | null>(browserPage, "triggerState", trigger.path).catch(() => null);
   dialog.triggerState = { before: stateBefore, after: stateAfter };
-  {
-    // activate() left the trigger first in the registry.
+  // The trigger as it is now, looked up again by its place: focus goes back to it and its name is read from it.
+  const triggerRef = await call<number>(browserPage, "refFor", trigger.path).catch(() => -1);
+  if (triggerRef >= 0) {
     const cdp = await browserPage.context().newCDPSession(browserPage);
-    const info = await axInfo(cdp, 0);
+    const info = await axInfo(cdp, triggerRef);
     await cdp.detach();
     dialog.triggerRole = info?.role ?? null;
     dialog.triggerName = info?.name ?? null;
+  } else {
+    dialog.triggerRole = null;
+    dialog.triggerName = null;
   }
   if (heldBefore && options.modelParts) {
     const heldAfter = await heldParts(browserPage, options.modelParts);
@@ -290,7 +346,7 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
     dialog.kind = trigger.roleAttr === "tab" ? "tabblad" : textOnly ? (activation.appeared?.texts.length ? "tekst verschenen" : "tekst verdwenen") : "uitklapper";
     dialog.screenshot = await revealedScreenshot(browserPage, outDir, join("states", `${slug}.png`));
     // A message or a change of content has no region to look into; what shows and hides again does.
-    if (dialog.kind === "uitklapper" || dialog.kind === "tabblad") await probeRevealed(browserPage, trigger, dialog, options);
+    if (dialog.kind === "uitklapper" || dialog.kind === "tabblad") await probeRevealed(browserPage, trigger, triggerRef, dialog, options);
     return { dialog, forms, settings };
   }
 
@@ -320,7 +376,7 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   dialog.focusStaysInside = !walked.left;
   // Focus stayed behind: how many Tab stops from the trigger before it gets into the dialog (#824).
   if (!dialog.focusMovedInto) {
-    const toOpened = await focusToOpened(browserPage, trigger, { ref: opened.ref, focusables: dialog.controlsInside.length });
+    const toOpened = await focusToOpened(browserPage, triggerRef, { ref: opened.ref, focusables: dialog.controlsInside.length });
     if (toOpened) dialog.focusToOpened = toOpened;
   }
 
@@ -328,7 +384,7 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   if (options.modelParts && dialog.modelState === null) {
     dialog.unknownDialog = await measureUnknownDialog(browserPage, opened.ref, dialog.focusMovedInto && focus ? focus.path : null, outDir, slug);
     // The walk took focus off the page; Escape is pressed where a visitor would, in the dialog.
-    if (dialog.focusMovedInto && focus) await browserPage.evaluate((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain)?.focus(), focus.path);
+    if (dialog.focusMovedInto && focus) await call<boolean>(browserPage, "focusRef", focus.ref).catch(() => false);
   }
 
   // A form in the dialog is tried after focus was measured: submitting it can replace the page (a search form does).
@@ -338,22 +394,21 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   if (still.length < dialogsAfter.length) return { dialog, forms, settings };
   settings.push(...(await probeSettings(browserPage, { label: pageLabel, openedVia: label, seen: options.seenSettings })));
   const isOpen = async (): Promise<boolean> => (await call<unknown[]>(browserPage, "visibleDialogs")).length >= dialogsAfter.length;
-  await closeAndReturn(browserPage, opened.ref, trigger, dialog, isOpen);
+  await closeAndReturn(browserPage, opened.ref, triggerRef, dialog, isOpen);
   return { dialog, forms, settings };
 }
 
 /** Escape first; when that leaves it open, the close control of what opened. Records how it closed and whether focus came back. */
-async function closeAndReturn(page: Page, ref: number, trigger: Described, dialog: DialogState, isOpen: () => Promise<boolean>): Promise<void> {
+async function closeAndReturn(page: Page, ref: number, triggerRef: number, dialog: DialogState, isOpen: () => Promise<boolean>): Promise<void> {
   await page.keyboard.press("Escape");
   await page.waitForTimeout(SETTLE_MS);
   dialog.escapeCloses = !(await isOpen());
   if (dialog.escapeCloses) {
-    const after = await call<Described | null>(page, "focusState");
-    dialog.focusReturnsToTrigger = after !== null && where(after) === where(trigger);
+    dialog.focusReturnsToTrigger = await call<boolean>(page, "focusIs", triggerRef).catch(() => false);
     dialog.closedBy = "Escape";
     return;
   }
-  dialog.closeControl = await closeWithOwnControl(page, ref, trigger, isOpen);
+  dialog.closeControl = await closeWithOwnControl(page, ref, triggerRef, isOpen);
   dialog.closedBy = dialog.closeControl?.closes ? "sluitknop" : null;
   if (dialog.closeControl?.closes) dialog.focusReturnsToTrigger = dialog.closeControl.focusReturnsToTrigger;
 }
@@ -363,10 +418,12 @@ async function closeAndReturn(page: Page, ref: number, trigger: Described, dialo
  * largest part that became visible), its controls, headings and images, the engine results inside it, and where focus
  * goes from the trigger. A region that took focus on opening is treated as a panel: Tab inside it, Escape and its close control.
  */
-async function probeRevealed(page: Page, trigger: Described, dialog: DialogState, options: TriggerProbeOptions): Promise<void> {
+async function probeRevealed(page: Page, trigger: Described, triggerRef: number, dialog: DialogState, options: TriggerProbeOptions): Promise<void> {
   type Region = Described & { focusables: number };
-  const controlled = await call<Region | null>(page, "controlledRegion", trigger.path).catch(() => null);
-  const roots = await call<Region[]>(page, "revealedRoots").catch(() => [] as Region[]);
+  const named = await call<(Region & { wasShown: boolean; containsTrigger: boolean }) | null>(page, "controlledRegion", trigger.path).catch(() => null);
+  // What aria-controls names counts when it opened now, or when the trigger said it changed; never the part around the trigger.
+  const controlled = named && !named.containsTrigger && (!named.wasShown || dialog.stateChanged === true) ? named : null;
+  const roots = await call<Region[]>(page, "revealedRoots", 5, trigger.path).catch(() => [] as Region[]);
   const region = controlled ?? roots[0] ?? null;
   if (!region) {
     dialog.revealed = null;
@@ -392,25 +449,34 @@ async function probeRevealed(page: Page, trigger: Described, dialog: DialogState
     images,
   };
   dialog.revealed = revealed;
-  if (options.revealedEngines && options.revealedEngines.left <= 0) revealed.enginesNotRunNl = "de regel-engines zijn in deze run al op het maximum aantal geopende onderdelen gedraaid";
+  const budget = options.revealedEngines;
+  const onPage = budget?.perPage?.get(options.label) ?? 0;
+  if (budget && budget.left <= 0) revealed.enginesNotRunNl = "de regel-engines zijn in deze run al op het maximum aantal geopende onderdelen gedraaid";
+  else if (budget && onPage >= REVEALED_ENGINES_PER_PAGE) revealed.enginesNotRunNl = `de regel-engines zijn op deze pagina al op ${REVEALED_ENGINES_PER_PAGE} geopende onderdelen gedraaid`;
   else {
-    if (options.revealedEngines) options.revealedEngines.left--;
+    if (budget) {
+      budget.left--;
+      (budget.perPage ??= new Map()).set(options.label, onPage + 1);
+    }
     dialog.engineFailures = await failuresWithin(page, region.ref, await runEngines(page));
   }
 
-  const toOpened = await focusToOpened(page, trigger, region);
+  const toOpened = await focusToOpened(page, triggerRef, region);
   if (!toOpened) return;
   dialog.focusToOpened = toOpened;
   dialog.focusMovedInto = toOpened.movedOnOpen;
   if (!toOpened.movedOnOpen) return;
   // It took focus as a dialog does: can the keyboard get out again, and does Escape or its close control close it?
   const focus = await call<Described | null>(page, "focusState");
-  dialog.focusAfterOpen = focus ? named(focus) : null;
+  const start = focus?.ref;
+  dialog.focusAfterOpen = focus ? controlLabel(focus) : null;
   const walked = await walkInside(page, region.ref, focus);
   if (walked.leftTo !== undefined) dialog.focusLeftTo = walked.leftTo.replace("op de pagina achter het venster", "op de pagina buiten wat openging");
   dialog.tabStopsInside = walked.stops.length;
   dialog.stopsInside = walked.stops.map((entry) => entry.slice(0, entry.lastIndexOf('" ') + 1));
   dialog.focusStaysInside = !walked.left;
+  // Escape is pressed where a visitor would, inside what opened.
+  if (start !== undefined) await call<boolean>(page, "focusRef", start).catch(() => false);
   const isOpen = async (): Promise<boolean> => (await call<{ visible: boolean } | null>(page, "paintedBox", region.ref))?.visible === true;
-  await closeAndReturn(page, region.ref, trigger, dialog, isOpen);
+  await closeAndReturn(page, region.ref, triggerRef, dialog, isOpen);
 }

@@ -376,14 +376,32 @@ export interface DialogState {
    * the trigger come before it gets there. `reached` false means it did not within `stopsWalked` presses. Absent
    * when nothing that takes focus opened, and in older runs.
    */
-  focusToOpened?: { movedOnOpen: boolean; stopsBefore: number | null; reached: boolean; stopsWalked: number; between: string[] };
+  focusToOpened?: {
+    movedOnOpen: boolean;
+    /** Tab stops on the page between the trigger and the first one inside; leaving the page for the browser is no stop. */
+    stopsBefore: number | null;
+    reached: boolean;
+    stopsWalked: number;
+    between: string[];
+    /** Only when Tab did not get there: whether Shift+Tab from the trigger did, and after how many stops. */
+    backward?: { reached: boolean; stopsBefore: number | null };
+    /** Why nothing was walked, such as focus that could not be put on the trigger. */
+    reasonNl?: string;
+  };
   /**
    * How the dialog or panel closed: with Escape, with its own close control operated with Enter or Space, or not
    * (null). `closeControl` is the control whose name says it closes, also when the keyboard cannot reach it.
    * Absent in older runs.
    */
   closedBy?: "Escape" | "sluitknop" | null;
-  closeControl?: { control: string; keyboard: boolean; closes: boolean | null; focusReturnsToTrigger: boolean | null } | null;
+  closeControl?: {
+    control: string;
+    keyboard: boolean;
+    closes: boolean | null;
+    focusReturnsToTrigger: boolean | null;
+    /** Why `closes` is null for a control the keyboard reaches: the probe stopped rather than press a key it could not answer for. */
+    reasonNl?: string;
+  } | null;
   /** Measured only in a dialog that matches no state of the site model, where no other probe looks (1.4.3, 2.5.8, 2.4.7). Absent otherwise. */
   unknownDialog?: UnknownDialogMeasurements;
 }
