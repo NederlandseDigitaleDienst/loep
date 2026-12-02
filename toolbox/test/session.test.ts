@@ -450,10 +450,24 @@ test("a slider the browser draws is not measured by itself, and contrast --betwe
   const hairWidth = await widthOf(hairline);
   // The outer edge of the round thumb at 45 degrees, where its border meets the page: smoothed even at eight times the scale.
   const edge = 12 * Math.SQRT1_2;
-  await refused(hairline, between(thumbAt(hairWidth, 0.5) + edge, 16 + 12 - edge, thumbAt(hairWidth, 0.5), 10), /geen één kleur/);
+  await refused(hairline, between(thumbAt(hairWidth, 0.5) + edge, 16 + 12 - edge, thumbAt(hairWidth, 0.5), 10), /rand door het vlak/);
   // On the top of the circle the border of one pixel is read as its own colour.
   assert.deepEqual((await loep("contrast", [hairline], between(thumbAt(hairWidth, 0.5), 16.5, thumbAt(hairWidth, 0.5), 10))).colours, "#767676 en #ffffff");
-  await refused(await ref("css:#gradient"), between(16 + 20, 24, 16 + 20, 12), /geen één kleur/);
+  // The points are in the picture crop made: with a margin of 40 they lie 24 pixels further down. Across, crop stops at the edge of the window, 24 pixels before the element.
+  const wide = await loep("contrast", [hairline], { ...between(thumbAt(hairWidth, 0.5) + 8, 40.5, thumbAt(hairWidth, 0.5) + 8, 34), margin: "40" });
+  assert.deepEqual([wide.colours, (observation(wide.id).result as { margin: number }).margin], ["#767676 en #ffffff", 40]);
+  // A gradient is read at its least contrasting colour, and the answer says so.
+  const gradient = await loep("contrast", [await ref("css:#gradient")], between(16 + 20, 24, 16 + 20, 12));
+  assert.equal(gradient.gradient, "op een verloop: de minst contrasterende kleuren, zoals WCAG vraagt");
+  assert.equal(typeof gradient.ratio, "number");
+  assert.equal((observation(gradient.id).result as { gradient?: boolean }).gradient, true);
+  // A light thumb with a white ring on a dark track: the thumb against the ring is the boundary, not the thumb against the track further on.
+  const ringed = await ref("css:#ringed");
+  const ringedWidth = await widthOf(ringed);
+  assert.deepEqual((await loep("contrast", [ringed], between(thumbAt(ringedWidth, 0.5), 28, thumbAt(ringedWidth, 0.5) + 10, 28))).ratio, 1.3);
+  await refused(ringed, between(thumbAt(ringedWidth, 0.5), 28, thumbAt(ringedWidth, 0.5) + 30, 28), /nog iets anders/);
+  // A block that lets the pointer through lies over the thumb: what is seen there is not the slider.
+  await refused(await ref("css:#veiled"), between(thumbAt(200, 0.5), 24, thumbAt(200, 0.5), 10), /pointer-events: none/);
   await refused(await ref("css:#under"), between(thumbAt(200, 0.5), 24, thumbAt(200, 0.5), 30), /ander element/);
   assert.match((await raw("contrast", [volume], between(10, 10, 80, 10))).print.error as string, /hooguit 48/);
   assert.match((await raw("contrast", [volume], { between: "1,2,3" })).print.error as string, /x1,y1,x2,y2/);

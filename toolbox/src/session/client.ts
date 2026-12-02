@@ -56,7 +56,7 @@ export const SESSION_USAGE = `  session start --run <run> [--session <name>] [--
                media <ref> --listen (fetches the file: what is said next to the subtitles and the text around it, sound that is
                not speech, still pictures of a video with the text in them, flashes per second; needs ffmpeg and whisper.cpp)
       measure with every method that answers the question, side by side:
-               name <ref>, rules [<ref>] [--criterion x.y.z] (was: engines), contrast <ref> [--at x,y,width,height | --between x1,y1,x2,y2], focus <ref>, target <ref>,
+               name <ref>, rules [<ref>] [--criterion x.y.z] (was: engines), contrast <ref> [--at x,y,width,height | --between x1,y1,x2,y2 [--margin n]], focus <ref>, target <ref>,
                taborder [--from <ref>|focus] [--max n] (was: tabwalk), lang [<ref>], parse (was: source), ocr <ref>, motion [--seconds n],
                timers (every timer of a second or more since the load, also one an action just started: the waiting ones
                are set off and what each did is judged by the rule of 2.2.1; this changes the page)

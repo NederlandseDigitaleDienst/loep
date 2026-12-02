@@ -194,7 +194,7 @@ test("the hover probe measures the boundary and the drawing of a control while i
 
 test("a slider the browser draws gets no ratio of its own in the sweep or under the pointer, and is a row of its own in the dossier (#804)", async () => {
   const page = await open("/sliders.html");
-  const sliders = ["#volume", "#middle", "#flush", "#gradient", "#hairline", "#under"];
+  const sliders = ["#volume", "#middle", "#flush", "#gradient", "#hairline", "#under", "#ringed", "#veiled"];
   const atRest = (await pageContrast(page)).controls;
   for (const id of sliders) {
     const measured = atRest.find((control) => control.where === id)!;
@@ -202,7 +202,9 @@ test("a slider the browser draws gets no ratio of its own in the sweep or under 
     assert.match((measured as { reason?: string }).reason ?? "", /contrast <ref> --between/, id);
   }
   // A slider the page draws, and a field, are measured as before.
-  for (const id of ["#drawn", "#field"]) assert.equal((atRest.find((control) => control.where === id) as { reason?: string }).reason, undefined, id);
+  // A slider the page draws, also one with a range input clipped away in its thumb, and a field, are measured as before.
+  for (const id of ["#drawn", "#field", "#clipped"]) assert.equal((atRest.find((control) => control.where === id) as { reason?: string }).reason, undefined, id);
+  assert.equal(atRest.find((control) => control.where === "#clipped")!.outcome, "duidelijk");
   assert.equal(atRest.find((control) => control.where === "#field")!.outcome, "duidelijk");
 
   const targets = await call<Described[]>(page, "hoverTargets");
@@ -228,7 +230,7 @@ test("a slider the browser draws gets no ratio of its own in the sweep or under 
     ["#middle", "P1", "schuifregelaar", true],
     ["#volume", "P1", "schuifregelaar", true],
     ["#volume", "P2", "schuifregelaar", true],
-    ["#volume", "menu-open", "schuifregelaar", true],
+    ["#volume", "menu-open op P1", "schuifregelaar", true],
   ]);
   await page.context().close();
 });

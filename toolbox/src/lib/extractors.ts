@@ -2014,7 +2014,11 @@ function pointedAtNonText(run: RunData): Record<string, unknown> {
     const key = [row.where, candidate.part, candidate.foreground, candidate.background, candidate.outcome, ...own].join("|");
     const known = candidates.get(key);
     if (known) known.occurrences++;
-    else candidates.set(key, { control: row.control, ...candidate, on: row.state ?? (row.viewport ? `${row.page} (smal)` : row.page), where: row.where, occurrences: 1 });
+    else {
+      const on = row.state ?? (row.viewport ? `${row.page} (smal)` : row.page);
+      // A slider of its own row says on which page it is, also in a state: that is where it is measured.
+      candidates.set(key, { control: row.control, ...candidate, on: own.length > 0 && row.state ? `${row.state} op ${row.page}` : on, where: row.where, occurrences: 1 });
+    }
   };
   for (const row of rows) {
     // The boundary stands out when its edge or its fill does: the better of the two is the one shown.
