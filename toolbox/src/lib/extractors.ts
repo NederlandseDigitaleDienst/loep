@@ -1221,13 +1221,20 @@ function textOnlyLarger(run: RunData): Record<string, unknown> {
     const evidence = run.stateEvidence?.[state.id]?.textScaling;
     return evidence && !("failedNl" in evidence) ? [{ state, evidence }] : [];
   });
+  // Tried and failed: the reason. Not tried at all (an older or stopped sweep) is a gap of the sweep, which the gate reports.
   const statesNotMeasured = states.flatMap((state) => {
     const evidence = run.stateEvidence?.[state.id]?.textScaling;
-    if (evidence === undefined) return [{ state: state.id, reasonNl: "niet gemeten in deze run" }];
-    return "failedNl" in evidence ? [{ state: state.id, reasonNl: evidence.failedNl }] : [];
+    return evidence && "failedNl" in evidence ? [{ state: state.id, reasonNl: evidence.failedNl }] : [];
   });
+  const statesWithoutMeasurement = states.filter((state) => run.stateEvidence?.[state.id]?.textScaling === undefined).map((state) => state.id);
   if (measured.length === 0 && stateScaling.length === 0) {
-    return { examined: false, note: "Alleen de tekst vergroten (de standaardlettergrootte verdubbeld) is in deze run niet door de veegronde gemeten. Meet het zelf met `loep zoom`.", ...(failed.length > 0 ? { notMeasured: failed } : {}), ...(statesNotMeasured.length > 0 ? { statesNotMeasured } : {}) };
+    return {
+      examined: false,
+      note: "Alleen de tekst vergroten (de standaardlettergrootte verdubbeld) is in deze run niet door de veegronde gemeten. De poort meldt dat als gat van de veegronde; meet het zelf met `loep zoom` waar het budget reikt.",
+      ...(failed.length > 0 ? { notMeasured: failed } : {}),
+      ...(statesNotMeasured.length > 0 ? { statesNotMeasured } : {}),
+      ...(statesWithoutMeasurement.length > 0 ? { statesWithoutMeasurement } : {}),
+    };
   }
   const total = measured.length;
   const of = { ...run, pages: measured };
@@ -1347,6 +1354,7 @@ function textOnlyLarger(run: RunData): Record<string, unknown> {
     states: stateRows.filter(saysSomething),
     statesWithoutLoss: stateRows.filter((row) => !saysSomething(row)).map((row) => row.state),
     statesNotMeasured,
+    statesWithoutMeasurement,
   };
 }
 

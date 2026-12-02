@@ -426,7 +426,9 @@ test("1.4.4: a pass needs a zoom of one's own on every page and state where the 
     zoom: {
       textScaling: {
         notMeasured: [{ page: "P02", reasonNl: "alleen de tekst vergroten lukte niet" }],
-        statesNotMeasured: [{ state: "component-menu", reasonNl: "niet gemeten in deze run" }],
+        statesNotMeasured: [{ state: "component-menu", reasonNl: "alleen de tekst vergroten lukte niet: frame weg" }],
+        // Never measured this way: a gap the gate reports for the sweep, not a place for the judge.
+        statesWithoutMeasurement: ["component-oud", "component-ouder"],
         notComparedWithZoom: ["P03"],
         states: [{ state: "component-dialoog", notComparedWithZoom: true }, { state: "component-zoek", notComparedWithZoom: false }],
       },
@@ -445,6 +447,8 @@ test("1.4.4: a pass needs a zoom of one's own on every page and state where the 
   assert.match(short, /zoom\.textScaling\.notComparedWithZoom names "P03"/);
   assert.match(short, /zoom\.textScaling\.states names "component-dialoog"/);
   assert.doesNotMatch(short, /"P02"/);
+  // Only an observation that rules the place free of loss counts, as for the rows of the dossier.
+  assert.match(validateJudgeVerdict({ ...pass, observations: [{ ...at("P02", "j144-0011"), ruling: "open" as const }, ...pass.observations!.slice(1)] }, { ...zoomContext }).join(), /names "P02"/);
   // A label is a word of its own: P0 does not stand for P02.
   assert.match(validateJudgeVerdict({ ...pass, observations: [at("P0", "j144-0011"), ...pass.observations!.slice(1)] }, zoomContext).join(), /names "P02"/);
   // A failure needs none of it.

@@ -592,8 +592,10 @@ export function rowsToExplain(evidence: Record<string, unknown>, paths: string[]
 
 /**
  * Where the sweep left a gap that a pass on this criterion cannot rest on: for 1.4.4 the pages and
- * states where only the text larger was not measured or not laid next to 200% zoom. A pass names
- * each place in an observation that cites a measurement of `command` of one's own.
+ * states where only the text larger failed or was not laid next to 200% zoom. A pass names each
+ * place in an observation that cites a measurement of `command` of one's own. A state the sweep
+ * never measured this way (`statesWithoutMeasurement`, an older or stopped sweep) is a gap the gate
+ * reports for the sweep, not a place for the judge, and so is a run without this measurement at all.
  */
 export function placesToMeasure(evidence: Record<string, unknown>, criterion: string): { part: string; place: string; command: string }[] {
   if (criterion !== "1.4.4") return [];
@@ -1070,10 +1072,11 @@ function instrumentRules(verdict: Partial<Verdict>, context: InstrumentContext, 
     for (const gap of context.measureOnPass ?? []) {
       const measuredThere = (Array.isArray(verdict.observations) ? verdict.observations : []).some(
         (observation) =>
+          observation.ruling === "noIssue" &&
           (Array.isArray(observation.evidence) ? observation.evidence : []).some((ref) => typeof ref === "string" && shows(ref) && own(ref) && index.get(ref)!.command === canonicalCommand(gap.command)) &&
           new RegExp(`(?<![\\w-])${gap.place.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(`${observation.checkedNl ?? ""} ${observation.observedNl ?? ""}`),
       );
-      if (!measuredThere) problems.push(`${gap.part} names "${gap.place}": the sweep did not measure only the text larger there, or did not lay it next to 200% zoom. A "passed" outcome needs an observation that names "${gap.place}" and cites a "${gap.command}" observation${whose} made there (N8); otherwise the outcome is "cantTell" with the place in missingNl (R6)`);
+      if (!measuredThere) problems.push(`${gap.part} names "${gap.place}": the sweep did not measure only the text larger there, or did not lay it next to 200% zoom. A "passed" outcome needs an observation with ruling "noIssue" that names "${gap.place}" and cites a "${gap.command}" observation${whose} made there (N8). That observation counts also when only the text larger failed in it: then the pass rests on 200% zoom alone`);
     }
   }
   if (verdict.outcome === "passed" || verdict.outcome === "inapplicable") {

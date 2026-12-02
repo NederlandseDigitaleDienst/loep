@@ -7,7 +7,9 @@ import type { Browser, Page } from "playwright";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import { VIEWPORT_PROBES } from "../src/instruments/overflow.ts";
-import { textScaling, textSizes, type TextScaling, type TextSize } from "../src/instruments/textsize.ts";
+import { textScaling, textSizes, zoomOnly, type TextScaling, type TextSize } from "../src/instruments/textsize.ts";
+import { sweepCoverageGaps } from "../src/lib/sweep-coverage.ts";
+import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { pageCoverage, stateCoverage, zoom } from "../src/lib/extractors.ts";
 import { loadProcedure } from "../src/lib/procedures.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
@@ -114,6 +116,7 @@ type Section = {
   states: { state: string; newlyClippedText: Row[]; textGone: Row[]; controlsGone: string[]; notComparedWithZoom: boolean }[];
   statesWithoutLoss: string[];
   statesNotMeasured: { state: string; reasonNl: string }[];
+  statesWithoutMeasurement: string[];
   notMeasured?: { page: string; reasonNl: string }[];
 };
 const section = (run: RunData): Section => (zoom(run, "1.4.4") as { textScaling: Section }).textScaling;
@@ -157,10 +160,34 @@ test("the zoom dossier groups what only the larger text cuts off, says whether 2
     [["component-menu", 0, ["nav >>> li"], ["button|Sluiten|null"]]],
   );
   assert.deepEqual(found.statesWithoutLoss, ["component-dialoog"]);
-  assert.deepEqual(found.statesNotMeasured, [
-    { state: "component-zijmenu", reasonNl: "alleen de tekst vergroten lukte niet: frame weg" },
-    { state: "process-zoeken", reasonNl: "niet gemeten in deze run" },
-  ]);
+  assert.deepEqual(found.statesNotMeasured, [{ state: "component-zijmenu", reasonNl: "alleen de tekst vergroten lukte niet: frame weg" }]);
+  // A state the sweep never measured this way is a gap of the sweep, apart from one where the measurement failed.
+  assert.deepEqual(found.statesWithoutMeasurement, ["process-zoeken"]);
+});
+
+test("a run whose sweep did not measure only the text larger is a gap of the sweep at the gate, per page and per state", () => {
+  const older = coveredPage("P1", "https://site.nl/", { textScaling: undefined });
+  const gaps = sweepCoverageGaps(coveredRun([older, coveredPage("P2", "https://site.nl/b")])).coverage;
+  assert.deepEqual(gaps.map((gap) => [gap.page, gap.measured]), [["P1", { missing: ["textOnlyLarger"] }]]);
+  assert.match(gaps[0]!.missingNl, /Draai collect opnieuw/);
+  // A state without the file is owed by the sweep too.
+  assert.equal(stateCoverage({ id: "component-menu", kind: "component", reached: true, files: {} } as never, coveredRun([older])).textOnlyLarger, false);
+});
+
+test("loep zoom keeps its measurement at 200% zoom where only the text larger fails, and says which text zoom does not double", () => {
+  const before = [
+    { tag: "h1", text: "Producten", path: ["h1"], drawn: 32 },
+    { tag: "p", text: "Inleiding", path: ["p"], drawn: 16 },
+    { tag: "p", text: "Dia", path: ["p.dia"], drawn: 20 },
+  ];
+  const atZoom = [
+    { tag: "h1", text: "Producten", path: ["h1"], drawn: 32 },
+    { tag: "p", text: "Inleiding", path: ["p"], drawn: 16 },
+    { tag: "p", text: "Dia", path: ["p.dia"], drawn: 10 },
+  ];
+  const only = zoomOnly(before, atZoom, "alleen de tekst vergroten lukte niet: geen sessie");
+  assert.deepEqual([only.failedNl, only.blocks, only.comparedWithZoom, only.doubledByZoom], ["alleen de tekst vergroten lukte niet: geen sessie", 3, 3, 2]);
+  assert.deepEqual(only.notDoubledByZoom.map((entry) => [entry.text, entry.byZoom]), [["Dia", 1]], "text sized to the window does not grow with zoom");
 });
 
 test("a page or state where only the larger text failed counts as measured, so the gate does not send the sweep back for it", () => {
@@ -256,8 +283,8 @@ test("1.4.4 names every field the dossier gives under zoom.textScaling", () => {
   const body = loadProcedure("1.4.4").body;
   const run = { pages: [page("P1", scaled({ newlyClipped: [intro], textGone: [intro] }))], siteStates: { states: [{ id: "x", reached: true, files: {} }] } } as unknown as RunData;
   const there = JSON.stringify(section(run));
-  const named = ["newlyClippedText", "alsoClippedAt200PercentZoom", "alsoNotVisibleAt200PercentZoom", "textGone", "controlsGone", "byNeither", "onlyByTextOnly", "notComparedWithZoom", "statesWithoutLoss", "statesNotMeasured", "notMeasured", "newlyClippedTextNotListed"];
+  const named = ["newlyClippedText", "alsoClippedAt200PercentZoom", "alsoNotVisibleAt200PercentZoom", "textGone", "controlsGone", "byNeither", "onlyByTextOnly", "notComparedWithZoom", "statesWithoutLoss", "statesNotMeasured", "statesWithoutMeasurement", "notMeasured", "newlyClippedTextNotListed", "notDoubledByZoom"];
   for (const field of named) assert.ok(body.includes(`\`${field}\``), `1.4.4 does not name ${field}`);
-  for (const field of named.filter((name) => !["notMeasured", "newlyClippedTextNotListed"].includes(name))) assert.ok(there.includes(`"${field}"`), `the dossier has no ${field}`);
+  for (const field of named.filter((name) => !["notMeasured", "newlyClippedTextNotListed", "notDoubledByZoom"].includes(name))) assert.ok(there.includes(`"${field}"`), `the dossier has no ${field}`);
   assert.ok(body.includes("`zoom.textScaling`"));
 });

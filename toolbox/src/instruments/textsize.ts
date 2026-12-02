@@ -89,6 +89,23 @@ export async function withRaisedFontSize<T>(page: Page, measure: () => Promise<T
   }
 }
 
+/** When only the text larger could not be measured: how the text grows with 200% zoom alone, and which text does not reach 200% with it. */
+export interface ZoomOnly {
+  failedNl: string;
+  blocks: number;
+  comparedWithZoom: number;
+  doubledByZoom: number;
+  notDoubledByZoom: TextGrowth[];
+}
+
+/** The text at 200% zoom against the default window, without the larger font size: what a pass rests on where only the text larger cannot be measured. */
+export function zoomOnly(before: TextSize[], atZoom: TextSize[], failedNl: string): ZoomOnly {
+  const zoomed = new Map(atZoom.map((size) => [key(size.path), size.drawn * 2]));
+  const growth: TextGrowth[] = before.map((size) => ({ tag: size.tag, text: size.text, path: size.path, region: size.region ?? null, drawn: size.drawn, byZoom: ratio(zoomed.get(key(size.path)), size.drawn), byTextOnly: null }));
+  const compared = growth.filter((entry) => entry.byZoom !== null);
+  return { failedNl, blocks: growth.length, comparedWithZoom: compared.length, doubledByZoom: compared.filter((entry) => entry.byZoom! >= DOUBLED).length, notDoubledByZoom: compared.filter((entry) => entry.byZoom! < DOUBLED) };
+}
+
 /**
  * Lays the sizes of the text in the default window next to those at 200% zoom and those with the
  * larger default font size. `atZoom` are the sizes in the halved window, in CSS pixels: on screen
