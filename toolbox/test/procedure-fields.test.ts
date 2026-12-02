@@ -86,6 +86,6 @@ test("1.4.1 opens each opened component and process on the screenshot of the who
   const steps = loadProcedure("1.4.1").body.split("## Werkwijze")[1]!.split("\n## ")[0]!;
   // The screenshot of the window stops at its lower edge: results after typing can stand below it.
   assert.match(steps, /van elk onderdeel en elk proces in `siteStates` \(`components` en `processes`\) dat is bereikt \(`reached`\) de schermafbeelding van de hele pagina, `files\.screenshotFullPage`/);
-  assert.match(steps, /geen `files\.screenshotFullPage`, open haar dan zelf met wat onder `open` staat/);
+  assert.match(steps, /geen `files\.screenshotFullPage`, open haar dan zelf met `loep open <label>` gevolgd door wat onder `open` staat/);
   assert.match(readFileSync(new URL("../src/commands/modelsweep.ts", import.meta.url), "utf8"), /file\("screenshotFullPage", /, "the sweep keeps that screenshot under this name in the files of each state");
 });
