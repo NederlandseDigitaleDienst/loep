@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Venster met formulier om te sluiten</title></head>
+<body>
+<main>
+<h1>Uitleg</h1>
+<button id="open" type="button">Toon uitleg</button>
+<dialog id="uitleg" aria-label="Uitleg">
+  <p>Deze uitleg sluit met de knop eronder.</p>
+  <form method="dialog">
+    <button>Sluiten</button>
+  </form>
+</dialog>
+</main>
+<script>
+  const uitleg = document.getElementById("uitleg");
+  const open = document.getElementById("open");
+  // Not modal: Escape does not close it, only the button does.
+  open.addEventListener("click", () => {
+    uitleg.show();
+    uitleg.querySelector("button").focus();
+  });
+  uitleg.addEventListener("close", () => open.focus());
+</script>
+</body>
+</html>

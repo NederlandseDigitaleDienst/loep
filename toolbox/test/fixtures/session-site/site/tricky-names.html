@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Namen die op sluiten lijken</title>
+<style>
+  #venster { position: fixed; top: 60px; left: 60px; width: 460px; padding: 16px; background: #ffffff; border: 1px solid #333333; }
+</style>
+</head>
+<body>
+<main>
+<h1>Account</h1>
+<button id="open" type="button">Accountinstellingen</button>
+<div id="venster" role="dialog" aria-label="Accountinstellingen" hidden>
+  <span id="opheffen-naam">Account opheffen</span>
+  <!-- A title says close, the visible text says what it does. -->
+  <button id="verwijder" type="button" title="Sluiten">Verwijder alles</button>
+  <!-- Looks like a close sign, is named after what it does. -->
+  <button id="opheffen" type="button" aria-labelledby="opheffen-naam">×</button>
+  <form action="/opslaan" method="post">
+    <!-- A submit button inside a web component: its inner button has no form of its own. -->
+    <verzend-knop type="submit"></verzend-knop>
+    <button type="reset">Sluiten</button>
+  </form>
+</div>
+</main>
+<script>
+  class SubmitButton extends HTMLElement {
+    static formAssociated = true;
+    constructor() {
+      super();
+      this.internals = this.attachInternals();
+      const root = this.attachShadow({ mode: "open" });
+      const button = document.createElement("button");
+      button.textContent = "Sluiten";
+      button.addEventListener("click", () => {
+        document.body.dataset.sent = "verzend-knop";
+        fetch("/opslaan", { method: "POST", body: "ja" });
+      });
+      root.append(button);
+    }
+  }
+  customElements.define("verzend-knop", SubmitButton);
+  const venster = document.getElementById("venster");
+  document.getElementById("open").addEventListener("click", () => {
+    venster.hidden = false;
+    document.getElementById("verwijder").focus();
+  });
+  for (const id of ["verwijder", "opheffen"]) {
+    document.getElementById(id).addEventListener("click", () => {
+      document.body.dataset.sent = id;
+      fetch(`/${id}`, { method: "POST", body: "ja" });
+    });
+  }
+</script>
+</body>
+</html>

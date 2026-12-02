@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Sluiten dat iets meldt</title>
+<style>
+  #venster { position: fixed; top: 60px; left: 60px; width: 420px; padding: 16px; background: #ffffff; border: 1px solid #333333; }
+</style>
+</head>
+<body>
+<main>
+<h1>Melding</h1>
+<button id="open" type="button">Toon melding</button>
+<div id="venster" role="dialog" aria-label="Melding" hidden>
+  <p>Er is een nieuwe melding.</p>
+  <button id="sluit" type="button">Sluiten</button>
+</div>
+</main>
+<script>
+  const venster = document.getElementById("venster");
+  document.getElementById("open").addEventListener("click", () => {
+    venster.hidden = false;
+    document.getElementById("sluit").focus();
+  });
+  // Closing reports to the site first and stays open until it answers, which it never does here.
+  document.getElementById("sluit").addEventListener("click", () => {
+    fetch("/melding-gelezen", { method: "POST", body: "ja" });
+  });
+</script>
+</body>
+</html>

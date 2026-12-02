@@ -403,6 +403,84 @@ export interface DialogState {
   requestBlocked?: boolean;
   /** The text that appeared or went on activating, with its place and whether a status region tells it. Absent when there was none, and in older runs. */
   appeared?: Appeared;
+  /**
+   * The state the trigger shows assistive technology through its attributes, before and after it was activated:
+   * `aria-expanded` (or the open state of the <details> around a summary), `aria-selected` and `aria-pressed`.
+   * Null where the attribute is not set. Absent in older runs.
+   */
+  triggerState?: { before: TriggerAttributes | null; after: TriggerAttributes | null };
+  /** Role and name of the trigger in the accessibility tree after it was activated, also for a trigger that only exists on a narrow screen. Absent in older runs. */
+  triggerRole?: string | null;
+  triggerName?: string | null;
+  /** The state of the site model whose postcondition the activation made true; null when it matches none. Absent without a site model and in older runs. */
+  modelState?: string | null;
+  /** What became visible when the trigger opened something that is no dialog. Absent for a dialog and in older runs. */
+  revealed?: RevealedRegion | null;
+  /**
+   * Where focus goes after opening (#824): whether it moved into what opened, and otherwise how many Tab stops from
+   * the trigger come before it gets there. `reached` false means it did not within `stopsWalked` presses. Absent
+   * when nothing that takes focus opened, and in older runs.
+   */
+  focusToOpened?: {
+    movedOnOpen: boolean;
+    /** Tab stops on the page between the trigger and the first one inside; leaving the page for the browser is no stop. */
+    stopsBefore: number | null;
+    reached: boolean;
+    stopsWalked: number;
+    between: string[];
+    /** Only when Tab did not get there: whether Shift+Tab from the trigger did, and after how many stops. */
+    backward?: { reached: boolean; stopsBefore: number | null };
+    /** Why nothing was walked, such as focus that could not be put on the trigger. */
+    reasonNl?: string;
+  };
+  /**
+   * How the dialog or panel closed: with Escape, with its own close control operated with Enter or Space, or not
+   * (null). `closeControl` is the control whose name says it closes, also when the keyboard cannot reach it.
+   * Absent in older runs.
+   */
+  closedBy?: "Escape" | "sluitknop" | null;
+  closeControl?: {
+    control: string;
+    keyboard: boolean;
+    closes: boolean | null;
+    focusReturnsToTrigger: boolean | null;
+    /** Why `closes` is null for a control the keyboard reaches: the probe stopped rather than press a key it could not answer for. */
+    reasonNl?: string;
+  } | null;
+  /** Measured only in a dialog that matches no state of the site model, where no other probe looks (1.4.3, 2.5.8, 2.4.7). Absent otherwise. */
+  unknownDialog?: UnknownDialogMeasurements;
+}
+
+export interface TriggerAttributes {
+  expanded: string | null;
+  selected: string | null;
+  pressed: string | null;
+}
+
+export interface RevealedRegion {
+  /** How the region was found: the element `aria-controls` names, or the outermost element that became visible. */
+  foundBy: "aria-controls" | "nieuw zichtbaar";
+  where: string;
+  /** How many separate parts became visible; the region is the largest. */
+  parts: number;
+  controls: { role: string | null; name: string | null }[];
+  headings: { level: number | null; text: string; tag: string }[];
+  /** Paragraphs whose whole text is bold: they look like a heading and are none. */
+  boldOnly: string[];
+  lists: number;
+  tables: number;
+  images: { tag: string; src: string | null; alt: string | null; accessibleName: string | null; role: string | null; ignored: boolean | null; size: string; inControl: string | null }[];
+  /** Set when the rule engines were not run on what opened, with why. */
+  enginesNotRunNl?: string;
+}
+
+export interface UnknownDialogMeasurements {
+  /** Text in the dialog below its contrast requirement, or that could not be decided. */
+  contrast: { measured: number; rows: { text: string; ratio: number | null; required: number; foreground: string; background: string | null; outcome: string; reason: string | null }[] } | { error: string };
+  /** Targets in the dialog smaller than 24 by 24 pixels, with the nearest target that is too close. */
+  targets: { measured: number; small: { control: string; width: number; height: number; inlineInText: boolean; tooCloseTo: string | null }[] } | { error: string };
+  /** A short Tab walk from where focus stood after opening, with what focus looks like at each stop. */
+  focus: { outcome: string; stops: { control: string; inDialog: boolean; focusVisible: boolean | null; outline: string | null; styleChanges: boolean | null; focusPixelShare: number | null; indicatorRatio: number | null; focusScreenshot: string | null; focusNotMeasured: string | null }[] } | { error: string };
 }
 
 /** The attempt on a form that a visitor makes: only what the form asks for, the rest left empty. */

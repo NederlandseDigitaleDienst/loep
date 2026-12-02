@@ -457,6 +457,59 @@ const cloudflareHosts = new WeakMap<BrowserContext, Set<string>>();
 /** Whether a host answered through Cloudflare in this context. */
 export const answeredByCloudflare = (context: BrowserContext, host: string): boolean => cloudflareHosts.get(context)?.has(host) ?? false;
 
+/** Per context: how many holds are on (see `withWritesHeld`), and how many requests and socket frames they held back. */
+const heldWrites = new WeakMap<BrowserContext, { holds: number; held: number }>();
+
+/**
+ * Hold back every request that is no GET or HEAD, and every socket frame the page sends, in a whole context while
+ * `work` runs, whatever the run may send: for a step that never needs to write, such as closing a dialog. A held
+ * navigation is answered with "no content", so the page stays; any other request is aborted. `held` counts what was
+ * held back since the hold began. The route is registered last, so it goes before every other route of the context.
+ */
+export async function withWritesHeld<T>(context: BrowserContext, work: (held: () => number) => Promise<T>): Promise<T> {
+  const hold = await startHold(context);
+  try {
+    return await work(hold.held);
+  } finally {
+    await hold.release();
+  }
+}
+
+/** Start a hold as `withWritesHeld` does; it lasts until `release`. Holds nest: writes pass again when the last one ends. */
+async function startHold(context: BrowserContext): Promise<{ held: () => number; release: () => Promise<void> }> {
+  const state = heldWrites.get(context) ?? { holds: 0, held: 0 };
+  heldWrites.set(context, state);
+  const start = state.held;
+  const route = (entry: Route): Promise<void> => {
+    const request = entry.request();
+    if (["GET", "HEAD", "OPTIONS"].includes(request.method())) return entry.fallback();
+    state.held++;
+    return request.isNavigationRequest() ? entry.fulfill({ status: 204, body: "" }) : entry.abort("blockedbyclient");
+  };
+  state.holds++;
+  await context.route("**/*", route);
+  let released = false;
+  return {
+    held: () => state.held - start,
+    release: async () => {
+      if (released) return;
+      released = true;
+      state.holds--;
+      await context.unroute("**/*", route).catch(() => undefined);
+    },
+  };
+}
+
+/**
+ * Hold back every write of the context of a page until that page is closed: for the last step on a page, after
+ * which a timer of the page can still send (a request half a second after Escape). The page closes with its timers.
+ */
+export async function holdWritesUntilClosed(page: Page): Promise<void> {
+  const hold = await startHold(page.context());
+  if (page.isClosed()) return hold.release();
+  page.once("close", () => void hold.release());
+}
+
 export async function newContext(browser: Browser, options: ContextOptions = {}, guard?: WriteGuard): Promise<BrowserContext> {
   // A run with a login starts every context with the session a person left behind; any other run starts clean, as it did.
   const login = options.storageState ?? runLoginState();
@@ -595,6 +648,13 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
       socket.onMessage((message) => {
         // A probe that acts on a field holds back every frame, also to a write origin (see hold.ts).
         if (holdsFrame(context)) return void (guard && guard.blocked++);
+        // While a hold is on (`withWritesHeld`) no frame leaves, whatever the run may send.
+        const hold = heldWrites.get(context);
+        if (hold && hold.holds > 0) {
+          hold.held++;
+          if (guard) guard.blocked++;
+          return;
+        }
         if (challenge) return void server.send(message);
         if (free) {
           // A frame takes one from the budget of the run, and past it, or too soon, it is held back; only a heartbeat or a message of the protocol is just noted.
