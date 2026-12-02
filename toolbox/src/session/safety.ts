@@ -4,6 +4,7 @@ import type { BrowserContext, CDPSession, Frame, Page, Request } from "playwrigh
 import { answeredByCloudflare, bodyOf, fulfillAnswer, opensNoConnection, PAUSE_IN_PAGE_SECONDS, passOn, proceed, sendOrReplay } from "../browser/session.ts";
 import { LOCAL_ONLY_ENV, REFUSED_HEADER, REFUSED_STATUS, requireBoundary, shieldedFetch, shieldOf } from "../browser/boundary.ts";
 import { REFUSED_ANSWER } from "../browser/onward.ts";
+import { holdsConnection, holdsFrame } from "../browser/hold.ts";
 import { readJson } from "../lib/canonical.ts";
 import { mailboxForRun, ownRegistration, readMailboxState } from "../lib/mailbox.ts";
 import { maskFile, shieldForRun } from "../lib/secrets.ts";
@@ -562,6 +563,11 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
   });
   await context.routeWebSocket(/.*/, (socket) => {
     const url = socket.url();
+    // A probe that acts on a field holds the context: a socket opened then never connects (see hold.ts).
+    if (holdsConnection(context)) {
+      note("socket", "GET", url, "websocket");
+      return void socket.close();
+    }
     const refusedBy = blockade?.refuses(url);
     // The socket opens, so the page keeps working, and what the server says still arrives. Nothing the page says is passed on.
     // A socket opens a connection of its own, and on this machine WebKit does that past the proxy.
@@ -596,6 +602,8 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
       });
     }
     socket.onMessage((message) => {
+      // A probe that acts on a field holds back every frame, also to a write origin (see hold.ts).
+      if (holdsFrame(context)) return note("socket", "SEND", url, "websocket");
       // What the check says goes to Cloudflare and takes nothing from the budget: the site never gets it.
       if (challenge && server) return void server.send(message);
       if (!free) return note("socket", "SEND", url, "websocket");

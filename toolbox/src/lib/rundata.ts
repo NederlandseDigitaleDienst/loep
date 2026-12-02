@@ -10,6 +10,7 @@ import type { BetweenWidths } from "../instruments/widths.ts";
 import type { SpokenByItself } from "../instruments/methods/speech.ts";
 import type { Change } from "../instruments/change.ts";
 import type { AfterSubmit, TimeLimitProbe, WatchState } from "./timelimits.ts";
+import type { PasteProbe } from "../instruments/paste.ts";
 import type { ClipboardWrite } from "../browser/clipboard.ts";
 import type { Placement } from "../browser/session.ts";
 import type { Missed } from "./sweepstamp.ts";
@@ -60,6 +61,8 @@ export interface StateEvidence {
   timeLimits?: TimeLimitProbe;
   /** For a state whose recipe fills in a form and does not send it: the form sent, and the timers that started then (2.2.1). Absent otherwise and in older runs. */
   timeLimitsAfterSubmit?: AfterSubmit;
+  /** The test value pasted into every password field and field for a one-time code in this state (3.3.8). Absent in older runs. */
+  paste?: PasteProbe;
   /** The order of the code against the order on screen in this state. */
   order?: OrderReport;
   /** Every picture in this state with what text recognition read in it. Absent in older runs. */
@@ -302,6 +305,8 @@ export interface PageData {
   timeLimits?: TimeLimitProbe;
   /** Every picture on the page with what text recognition read in it. Absent in older runs. */
   pictures?: PictureReport;
+  /** The test value pasted into every password field and field for a one-time code (3.3.8). Absent in older runs. */
+  paste?: PasteProbe;
   /** Controls that show at none of the measured widths, and the page at a width where they do. Absent in older runs. */
   widths?: BetweenWidths & { failedNl?: string };
 }
@@ -592,6 +597,7 @@ export async function loadRun(dir: string): Promise<RunData> {
       ...(existsSync(join(pageDir, "probes", "languages.json")) ? { languages: await probe<LanguagesFound>("languages") } : {}),
       ...(existsSync(join(pageDir, "probes", "timelimits.json")) ? { timeLimits: await probe<TimeLimitProbe>("timelimits") } : {}),
       ...(existsSync(join(pageDir, "probes", "pictures.json")) ? { pictures: await probe<PictureReport>("pictures") } : {}),
+      ...(existsSync(join(pageDir, "probes", "paste.json")) ? { paste: await probe<PasteProbe>("paste") } : {}),
       ...(existsSync(join(pageDir, "probes", "widths.json")) ? { widths: await probe<NonNullable<PageData["widths"]>>("widths") } : {}),
       ...(existsSync(join(pageDir, "probes", "hosts.json")) ? { requestedHosts: (await probe<{ hosts: string[] }>("hosts")).hosts } : {}),
       ...(existsSync(join(pageDir, "probes", "operables.json")) ? { operables: mergeWidths(await probe<OperableGroup[]>("operables"), existsSync(join(pageDir, "probes", "operables-narrow.json")) ? await probe<OperableGroup[]>("operables-narrow") : []) } : {}),
@@ -629,6 +635,7 @@ export async function loadRun(dir: string): Promise<RunData> {
         ...(await optional("reflow", "reflow")),
         ...(await optional("zoom200", "zoom200")),
         ...(await optional("overlays", "overlays")),
+        ...(await optional("paste", "paste")),
       };
     }
   }

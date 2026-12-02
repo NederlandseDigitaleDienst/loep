@@ -41,6 +41,7 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * 21: a state is measured at 200% in half the window of the tab, also inside an embedded window (before: half the window
  * of the frame), not at all below 640 pixels wide, and says whether it was still open at the small size; a fixed layer says
  * whether it is a dialog.
+ * 21: per page and per state the harmless test value pasted into every password field and field for a one-time code (3.3.8).
  */
 export const SWEEP_STAMP_VERSION = 21;
 

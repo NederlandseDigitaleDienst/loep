@@ -12,6 +12,7 @@ import { shieldForRun, type Shield } from "../lib/secrets.ts";
 import { readableFrame } from "./call.ts";
 import { refusedByBrowser, type ClipboardWrite } from "./clipboard.ts";
 import { frameAsPage } from "./frame.ts";
+import { holdsConnection, holdsFrame } from "./hold.ts";
 import { gotoEnd, ONWARD_HEADER, onwardPage, passOnwardPage, REFUSED_ANSWER } from "./onward.ts";
 import { boundaryForContext, markInsideBoundary, shieldedFetch, shieldOf } from "./boundary.ts";
 import { trackRequests, waitForQuietNetwork, type SettleNote } from "./settle.ts";
@@ -561,6 +562,8 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     await context.routeWebSocket(/.*/, (socket) => {
       // A socket opens a connection of its own, and on this machine WebKit does that past the proxy.
       if (withoutConnections.has(context) && isThisMachine(new URL(socket.url()).hostname)) return void socket.close();
+      // A probe that acts on a field holds the context: a socket opened then never connects (see hold.ts).
+      if (holdsConnection(context)) return void socket.close();
       const server = socket.connectToServer();
       // The socket of Cloudflare's check passes what the page says, as its other requests pass: Cloudflare answers it and the site never gets it.
       const challenge = isChallenge(socket.url(), (host) => viaCloudflare.has(host));
@@ -583,6 +586,8 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
         });
       }
       socket.onMessage((message) => {
+        // A probe that acts on a field holds back every frame, also to a write origin (see hold.ts).
+        if (holdsFrame(context)) return void (guard && guard.blocked++);
         if (challenge) return void server.send(message);
         if (free) {
           // A frame takes one from the budget of the run, and past it, or too soon, it is held back; only a heartbeat or a message of the protocol is just noted.

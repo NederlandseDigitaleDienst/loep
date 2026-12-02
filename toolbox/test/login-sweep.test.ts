@@ -23,6 +23,7 @@ import { Daemon, type Response } from "../src/session/daemon.ts";
 import { scopeForRun } from "../src/session/safety.ts";
 import { ACCOUNT } from "../fixtures/account.ts";
 import { filesHolding, logInOn, ROLE, tokenOf, walk } from "./fixtures/account-login.ts";
+import type { PasteProbe } from "../src/instruments/paste.ts";
 
 let fixture: FixtureServer;
 let origin: string;
@@ -152,6 +153,11 @@ test("the sweep measures the pages behind the login, stops when the session runs
     const facts = await readJson<{ title: string }>(join(run, "pages", item.slug, "facts.json"));
     assert.ok(!/^Inloggen/.test(facts.title), `${item.url} was measured as itself: ${facts.title}`);
   }
+  // Behind the login the sweep pasted into the field for the current password (3.3.8), and on the twin the paste arrives.
+  const settings = pages.find((item) => item.url.endsWith("/mijn/gegevens.html"))!;
+  const pasted = await readJson<PasteProbe>(join(run, "pages", settings.slug, "probes", "paste.json"));
+  const current = pasted.fields.find((field) => field.where === "input#huidig-wachtwoord");
+  assert.deepEqual(current && { arrived: current.arrived, prevented: current.prevented, restored: current.restored }, { arrived: true, prevented: null, restored: true });
   assert.equal(fixture.logouts(), 0);
 });
 

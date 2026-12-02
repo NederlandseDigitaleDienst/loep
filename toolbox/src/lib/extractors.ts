@@ -1,6 +1,7 @@
 import type { MediaElement, MediaReport } from "../instruments/media.ts";
 import type { ContentInventory } from "../instruments/overflow.ts";
 import type { ControlContrast, GraphicContrast } from "../instruments/contrast.ts";
+import type { PasteField } from "../instruments/paste.ts";
 import { contrastRatio, floorRatio, type Rgb } from "./contrast.ts";
 import { requestVerdict } from "./sendrefusals.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
@@ -2069,6 +2070,70 @@ export const forms: Extractor = (run, criterion) => {
   };
 };
 
+/** One field the sweep pasted into, as a row of the dossier. */
+const pasteRow = (field: PasteField): Record<string, unknown> => ({
+  field: field.where,
+  kind: field.kind,
+  type: field.type,
+  accessibleName: field.name,
+  autocomplete: field.autocomplete,
+  onpaste: field.onpaste,
+  ...(field.pasted ? { pasted: field.pasted } : {}),
+  arrived: field.arrived,
+  prevented: field.prevented ? `${field.prevented}-handler` : null,
+  ...(field.reasonNl ? { reasonNl: field.reasonNl } : {}),
+  ...(field.notTriedNl ? { notTriedNl: field.notTriedNl } : {}),
+  ...(field.eventOnField === false ? { eventOnField: false } : {}),
+  ...(field.restored === false ? { restored: false } : {}),
+});
+
+/**
+ * Whether pasting works in every password field and field for a one-time code: on every page of the sample, behind the
+ * login too, and in every opened state of the site model (3.3.8). A field on more pages with the same outcome is one row;
+ * a field in more states too. A field of a state that the page it was opened on already has, with the same outcome, is
+ * left out: the login form in the header is not repeated for every menu that was opened.
+ */
+export const paste: Extractor = (run) => {
+  const measured = run.pages.filter((page) => page.paste);
+  const states = reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.paste);
+  if (measured.length === 0 && states.length === 0) return { examined: false, note: "In deze run is niet in wachtwoord- en codevelden geplakt: de veegronde is gedaan met een versie van loep van voor deze meting." };
+  const key = (field: PasteField): string => canonicalJson(pasteRow(field));
+  const fields = group(run, (page) => page.paste?.fields ?? [], key).map((entry) => ({ ...pasteRow(entry.example), pages: pagesText(entry.pages, run.pages.length) }));
+  const inStates = new Map<string, { row: Record<string, unknown>; states: string[] }>();
+  for (const state of states) {
+    const onPage = run.pages.find((page) => page.item.url === state.url);
+    const known = new Set((onPage?.paste?.fields ?? []).map(key));
+    for (const field of run.stateEvidence![state.id]!.paste!.fields) {
+      const id = key(field);
+      if (known.has(id)) continue;
+      const entry = inStates.get(id) ?? { row: pasteRow(field), states: [] };
+      if (!entry.states.includes(state.id)) entry.states.push(state.id);
+      inStates.set(id, entry);
+    }
+  }
+  const probes = [...measured.map((page) => page.paste!), ...states.map((state) => run.stateEvidence![state.id]!.paste!)];
+  const all = probes.flatMap((probe) => probe.fields);
+  const heldBack = probes.reduce((sum, probe) => ({ requests: sum.requests + (probe.heldBack?.requests ?? 0), socketMessages: sum.socketMessages + (probe.heldBack?.socketMessages ?? 0), socketsRefused: sum.socketsRefused + (probe.heldBack?.socketsRefused ?? 0) }), { requests: 0, socketMessages: 0, socketsRefused: 0 });
+  const notFound = [
+    ...measured.filter((page) => page.paste!.notFoundNl).map((page) => ({ page: page.label, noteNl: page.paste!.notFoundNl! })),
+    ...states.filter((state) => run.stateEvidence![state.id]!.paste!.notFoundNl).map((state) => ({ state: state.id, noteNl: run.stateEvidence![state.id]!.paste!.notFoundNl! })),
+  ];
+  return {
+    examined: true,
+    method:
+      "Per wachtwoordveld is de vaste testwaarde `text` op het klembord gezet en met Ctrl+V (Cmd+V) geplakt, zoals een gebruiker plakt; per veld voor een eenmalige code (`autocomplete=\"one-time-code\"`, of een naam als verificatiecode, sms-code of eenmalige code, maar geen veld van een betaalkaart; een code van een kaartlezer van de bank telt wel) de cijfers van `number`, ingekort tot wat het veld toelaat. Daarna is het veld teruggelezen. Op elke pagina van de steekproef, ook achter de inlog, en in elke geopende toestand uit het sitemodel. `arrived` zegt of de waarde aankwam (ook als het veld alleen het begin of de cijfers hield en de focus hield), `prevented` welke handler van de pagina het plakken tegenhield, `onpaste` wat er in de code van het veld staat. Er is geen toets behalve plakken ingedrukt en niets aangeklikt. Vanaf het begin van het plakken tot de pagina gesloten was, hield loep elk verzoek van de pagina en van een venster dat ze opende tegen, ook naar een testomgeving, elk bericht over een socket en elke nieuwe socket (`heldBack`); een navigatie kreeg een leeg antwoord. De pagina is daarna gestopt zonder dat ze verlaten werd, zodat ook wat ze bij het verlaten verstuurt niet wegging. Daarna kreeg het veld zijn oude waarde terug, zonder gebeurtenis; `restored: false` betekent dat het die na even wachten niet meer had. De pagina is daarna gesloten, zodat ook een controle die de pagina uitstelde niets verstuurde. Een veld dat verborgen, uitgeschakeld, alleen-lezen of al vol was of geen focus kreeg, is niet geprobeerd (`notTriedNl`).",
+    pagesExamined: measured.length,
+    ...(measured.length < run.pages.length ? { pagesNotExamined: run.pages.filter((page) => !page.paste).map((page) => page.label) } : {}),
+    statesExamined: states.length,
+    fieldsTried: all.filter((field) => field.arrived !== null).length,
+    pasteRefused: all.filter((field) => field.arrived === false).length,
+    heldBack,
+    ...(notFound.length > 0 ? { fieldsNotFound: notFound } : {}),
+    fields,
+    states: [...inStates.values()].map((entry) => ({ ...entry.row, states: entry.states })),
+  };
+};
+
 export const tables: Extractor = (run, criterion) => ({
   pagesExamined: run.pages.length,
   tablesExamined: run.pages.reduce((sum, page) => sum + page.facts.tables.length, 0),
@@ -3236,6 +3301,7 @@ export const EXTRACTORS: Record<string, Extractor> = {
   targetSize,
   consistency,
   forms,
+  paste,
   tables,
   screenshots,
   viewport,

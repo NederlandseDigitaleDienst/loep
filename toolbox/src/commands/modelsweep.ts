@@ -7,6 +7,7 @@ import { wholePageScreenshot } from "../browser/screenshot.ts";
 import { frameAsPage } from "../browser/frame.ts";
 import type { WriteGuard } from "../browser/session.ts";
 import { collectFacts } from "../instruments/facts.ts";
+import { passwordFieldsIn, pasteProbe } from "../instruments/paste.ts";
 import { timeLimits, timeLimitsAfterSubmit } from "../instruments/timelimits.ts";
 import { pageContrast } from "../instruments/contrast.ts";
 import { focusCoveredInState, tabWalk } from "../instruments/keyboard.ts";
@@ -698,7 +699,8 @@ export class ModelSweep {
     await writeJson(file("overlays", "overlays.json"), covering);
     const engines = await runEngines(page);
     await writeJson(file("engines", "engines.json"), retriedAfterTimeout ? { ...engines, retriedAfterTimeout: true } : engines);
-    await writeJson(file("facts", "facts.json"), await collectFacts(page));
+    const stateFacts = await collectFacts(page);
+    await writeJson(file("facts", "facts.json"), stateFacts);
     await writeFileAtomic(file("accessibilityTree", "aria.yaml"), `${await page.locator("body").ariaSnapshot()}\n`);
     await writeJson(file("targets", "targets.json"), await call(page, "targetSizes"));
     // What is cut off in this state as it is: the wider text spacing is compared with this, on the state opened again.
@@ -750,8 +752,19 @@ export class ModelSweep {
     // Whether it held after is asked right after the last Tab, before the walk takes focus away to compare.
     const walked = await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS, stillOpen: stillThere });
     await writeJson(file("tabwalk", "tabwalk.json"), { ...walked, stateStillReachedBefore: heldBefore });
-    // What can be a time limit in this state (2.2.1). Waiting timers are set off, which changes the page: after everything else.
+    // What can be a time limit in this state (2.2.1). Waiting timers are set off, which changes the page: after everything else but the paste.
     await extra("timeLimits", "timelimits.json", async () => ({ ...(await timeLimits(page, this.seededCookies)) }));
+    // Pasting into every password field and field for a one-time code in this state (3.3.8). The probe closes the context of this
+    // opening before it lets anything leave again, so it comes after every other measurement of it; whether the state still holds is read before.
+    // Nothing else measures on this opening: what comes after (`reopened`) opens the state anew.
+    try {
+      const reached = await stillThere();
+      const probe = await pasteProbe(page, this.guard, { passwordFieldsInFacts: passwordFieldsIn((stateFacts.controls as { tag?: string; type?: string | null }[] | undefined) ?? []) });
+      await writeJson(file("paste", "paste.json"), { ...probe, stateStillReachedAfterwards: reached });
+    } catch (error) {
+      delete files["paste"];
+      process.stderr.write(`sitemodel: ${id} paste niet gemeten: ${(error as Error).message.split("\n")[0]}\n`);
+    }
     return { dir, files, engineSummary: engines.summary, contrast: counts, largestOverlayShare: covering[0]?.share ?? 0, stillReachedAfterMeasuring: stillReached, clippedBefore, ...(failed.length > 0 ? { measurementsFailed: failed } : {}) };
   }
 
