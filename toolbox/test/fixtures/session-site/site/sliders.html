@@ -2,74 +2,38 @@
 <html lang="nl">
 <head><meta charset="utf-8"><title>Schuifregelaars - Testsite sessie</title>
 <style>
-/* One page in both schemes: what is light on a light page is dark on a dark one. */
-:root { color-scheme: light dark; --page: #ffffff; --strong: #1f4e79; --weak: #cccccc; --faint: #eeeeee; --dark: #333333; --line: #767676; }
-@media (prefers-color-scheme: dark) { :root { --page: #121212; --strong: #9ecbff; --weak: #303030; --faint: #242424; --dark: #e0e0e0; --line: #8a8a8a; } }
-body { margin: 0; padding: 24px; background: var(--page); font: 16px sans-serif; }
-p { margin: 0 0 40px 20px; }
-.black { background: #000000; padding: 24px; width: 400px; }
-/* A track of 8 pixels with a border of 1 pixel, in a box of 16: the line 4 pixels inside the box is that border. */
-.own { --track: var(--faint); --edge: var(--weak); --filled: var(--track); --size: 16px; appearance: none; display: block; box-sizing: border-box; width: 200px; height: var(--size); margin: 0; background: linear-gradient(var(--edge), var(--edge)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--edge), var(--edge)) 0 11px / 100% 1px no-repeat, linear-gradient(90deg, var(--filled) 30%, var(--track) 30%) 0 5px / 100% 6px no-repeat; }
-.own::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: var(--width, var(--size)); height: var(--size); border-radius: var(--radius, 50%); background: var(--knob); border: var(--border, 0); box-shadow: var(--shadow, none); opacity: var(--shown, 1); }
-/* The track is as thick as the thumb. */
-.flush { --size: 10px; --radius: 0; background: var(--track); }
-#good { --knob: var(--strong); }
-#good:hover { --edge: var(--faint); }
-#bad { --knob: var(--weak); --filled: var(--dark); --edge: var(--dark); }
-#bad { background: linear-gradient(90deg, var(--dark) 30%, var(--faint) 30%) 0 4px / 100% 8px no-repeat; }
-#fades { --knob: var(--strong); }
-#fades:hover { --knob: var(--weak); }
-#bordered { --knob: var(--page); --border: 2px solid var(--strong); }
-#soft { --knob: var(--page); --shadow: 0 1px 3px rgba(128, 128, 128, 0.25); }
-#gap { --knob: var(--weak); --track: var(--dark); --edge: var(--dark); }
-#flush-same { --track: var(--dark); --knob: var(--dark); }
-#flush-wide { --track: var(--dark); --knob: var(--dark); --width: 26px; }
-#flush-gap { --track: var(--dark); --knob: var(--page); }
-#flush-good { --knob: var(--strong); }
-#flush-bad { --knob: var(--weak); }
-#hairline { --knob: var(--page); --border: 1px solid var(--line); --size: 24px; background: linear-gradient(var(--faint), var(--faint)) 0 10px / 100% 4px no-repeat; }
-#ring { --knob: var(--page); --shadow: 0 0 0 2px var(--strong); }
-#ring-on-line { --knob: var(--page); --shadow: 0 0 0 4px var(--strong); }
-#halo { --knob: var(--strong); --shadow: 0 0 0 7px var(--strong); }
-#picture { --knob: var(--page) radial-gradient(circle, transparent 60%, var(--dark) 62%); }
-#unseen { --knob: var(--dark); --track: var(--dark); --shown: 0; }
-#tilted { --knob: var(--strong); width: 80px; transform: rotate(20deg); }
-#outside { --size: 4px; background: var(--faint); }
-#outside::-webkit-slider-thumb { width: 24px; height: 24px; background: var(--weak); }
-#upright { --knob: var(--strong); writing-mode: vertical-lr; direction: rtl; width: 16px; height: 120px; background: linear-gradient(var(--faint), var(--faint)) 4px 0 / 8px 100% no-repeat; }
-/* Drawn by the page: measured as any other control. */
-.drawn { position: relative; width: 240px; height: 24px; margin: 0 0 40px 20px; }
-.drawn i { position: absolute; left: 0; right: 0; top: 8px; height: 8px; background: var(--faint); }
-.drawn b { position: absolute; left: 48px; top: 2px; width: 20px; height: 20px; border-radius: 50%; background: var(--strong); }
-#drawn-bar { width: 6px; height: 24px; background: var(--strong); }
-#drawn-pill { width: 40px; height: 12px; background: var(--strong); }
+/* Whole pixels everywhere: a test points at the edge of a thumb, which at eight times the scale is an eighth of a pixel wide. */
+body { margin: 0; padding: 24px; background: #ffffff; font: 16px/24px sans-serif; color: #1a1a1a; }
+h1 { margin: 0 0 24px; font-size: 32px; line-height: 40px; }
+p { margin: 0 0 32px; }
+/* As in the player of the test site: the browser's own slider on black. */
+.black { background: #000000; padding: 16px 24px; width: 400px; }
+.own { appearance: none; display: block; width: 200px; height: 16px; margin: 0; }
+.own::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 16px; height: 16px; background: var(--thumb); border: var(--border, 0); border-radius: var(--radius, 0); }
+/* Thumb and track of one colour and as thick: one bar. */
+#flush { --thumb: #555555; background: #555555; }
+#gradient { --thumb: linear-gradient(90deg, #000033, #ccccdd); --radius: 0; background: linear-gradient(#cccccc, #cccccc) 0 6px / 100% 4px no-repeat; }
+#gradient::-webkit-slider-thumb { width: 40px; }
+/* A round thumb with a thin border: at the normal scale its edge is smoothed. */
+#hairline { --thumb: #ffffff; --border: 1px solid #767676; --radius: 50%; height: 24px; background: linear-gradient(#cccccc, #cccccc) 0 10px / 100% 4px no-repeat; }
+#hairline::-webkit-slider-thumb { width: 24px; height: 24px; }
+.covered { position: relative; width: 200px; }
+#badge { position: absolute; left: 90px; top: -4px; width: 30px; height: 24px; background: #1f4e79; }
+/* A slider the page draws: measured as any other control. */
+#drawn { position: relative; width: 240px; height: 24px; background: linear-gradient(#cccccc, #cccccc) 0 10px / 100% 4px no-repeat; }
+#drawn span { position: absolute; left: 48px; top: 2px; width: 20px; height: 20px; border-radius: 50%; background: #1f4e79; }
 </style></head>
 <body>
 <main>
-<p class="black"><input id="plain" type="range" value="80" aria-label="Volume"></p>
-<p><input id="good" class="own" type="range" value="30" aria-label="Goede knop"></p>
-<p><input id="bad" class="own" type="range" value="30" aria-label="Vage knop"></p>
-<p><input id="fades" class="own" type="range" value="30" aria-label="Knop die vervaagt"></p>
-<p><input id="bordered" class="own" type="range" value="30" aria-label="Knop met rand"></p>
-<p><input id="soft" class="own" type="range" value="30" aria-label="Vage schaduw"></p>
-<p><input id="gap" class="own" type="range" value="30" aria-label="Opening in de baan"></p>
-<p><input id="flush-same" class="own flush" type="range" value="30" aria-label="Even dik, zelfde kleur"></p>
-<p><input id="flush-wide" class="own flush" type="range" value="30" aria-label="Even dik, breder"></p>
-<p><input id="flush-gap" class="own flush" type="range" value="30" aria-label="Even dik, kleur van de pagina"></p>
-<p><input id="flush-good" class="own flush" type="range" value="30" aria-label="Even dik, goed"></p>
-<p><input id="flush-bad" class="own flush" type="range" value="30" aria-label="Even dik, vaag"></p>
-<p><input id="hairline" class="own" type="range" value="30" aria-label="Dunne ronde rand"></p>
-<p><input id="ring" class="own" type="range" value="30" aria-label="Ring binnen de lijn"></p>
-<p><input id="ring-on-line" class="own" type="range" value="30" aria-label="Ring over de lijn"></p>
-<p><input id="halo" class="own" type="range" value="30" aria-label="Halo voorbij de lijn"></p>
-<p><input id="picture" class="own" type="range" value="30" aria-label="Getekend als afbeelding"></p>
-<p><input id="unseen" class="own" type="range" value="30" aria-label="Niet getekend"></p>
-<p><input id="tilted" class="own" type="range" value="30" aria-label="Scheef"></p>
-<p><input id="outside" class="own" type="range" value="0" dir="rtl" aria-label="Hoger dan het vak"></p>
-<p><input id="upright" class="own" type="range" value="20" aria-label="Staand"></p>
-<div class="drawn" id="drawn" role="slider" tabindex="0" aria-label="Eigen schuif" aria-valuenow="24"><i></i><b></b></div>
-<p><span class="drawn" style="display:block" id="drawn-bar" role="slider" tabindex="0" aria-label="Staaf" aria-valuenow="5"></span></p>
-<p><span class="drawn" style="display:block" id="drawn-pill" role="slider" tabindex="0" aria-label="Pil" aria-valuenow="5"></span></p>
+<h1>Schuifregelaars</h1>
+<p class="black"><label for="volume" style="color:#ffffff">Volume</label> <input type="range" id="volume" min="0" max="100" value="80"></p>
+<p class="black"><input type="range" id="middle" min="0" max="100" value="50" aria-label="Balans"></p>
+<p><input type="range" id="flush" class="own" value="30" aria-label="Even dik"></p>
+<p><input type="range" id="gradient" class="own" value="0" aria-label="Verloop"></p>
+<p><input type="range" id="hairline" class="own" value="50" aria-label="Dunne rand"></p>
+<p class="covered"><input type="range" id="under" class="own" style="--thumb:#1f4e79;background:#eeeeee" value="50" aria-label="Onder een label"><span id="badge"></span></p>
+<p><span id="drawn" role="slider" tabindex="0" aria-label="Eigen schuif" aria-valuenow="20" style="display:block"><span></span></span></p>
+<p><label for="field">Naam</label> <input id="field" type="text" style="border:1px solid #767676"></p>
 </main>
 </body>
 </html>

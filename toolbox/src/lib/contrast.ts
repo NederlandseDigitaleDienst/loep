@@ -134,20 +134,6 @@ export function ringColour(image: PNG, box: Region, offset: number): BackgroundS
   return { colour: [(key >> 16) & 255, (key >> 8) & 255, key & 255], share: count / total };
 }
 
-/** The colours of these pixels, most common first; a pixel outside the picture does not count. */
-export function coloursAt(image: PNG, points: [number, number][]): BackgroundSample[] {
-  const counts = new Map<number, number>();
-  let total = 0;
-  for (const [x, y] of points) {
-    if (x < 0 || y < 0 || x >= image.width || y >= image.height) continue;
-    const offset = (y * image.width + x) * 4;
-    const key = (image.data[offset]! << 16) | (image.data[offset + 1]! << 8) | image.data[offset + 2]!;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-    total++;
-  }
-  return [...counts.entries()].sort(([, a], [, b]) => b - a).map(([key, count]) => ({ colour: [(key >> 16) & 255, (key >> 8) & 255, key & 255] as Rgb, share: count / total }));
-}
-
 /** Round down to one decimal: a ratio is never reported as better than it is. */
 export function floorRatio(ratio: number): number {
   return Math.floor(ratio * 10) / 10;

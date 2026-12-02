@@ -3,11 +3,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, type Browser } from "playwright";
 import { PNG } from "pngjs";
 import { call } from "../src/browser/call.ts";
 import { frameAsPage } from "../src/browser/frame.ts";
-import { INPAGE_PATH, launchBrowser, loadSampled, newContext } from "../src/browser/session.ts";
+import { INPAGE_PATH, loadSampled } from "../src/browser/session.ts";
 import { pageContrast } from "../src/instruments/contrast.ts";
 import { collectFacts } from "../src/instruments/facts.ts";
 import { tabWalk } from "../src/instruments/keyboard.ts";
@@ -384,45 +384,22 @@ test("an instrument that takes a page measures inside a frame when it is given t
   }
 });
 
-const FRAME_READS: [string, (view: Page) => Promise<unknown>][] = [
-  ["a read in loep's own world", (view) => call(view, "boundaryTargets")],
-  ["a session on the frame that is detached", async (view) => (await view.context().newCDPSession(view)).detach()],
-  ["the facts of the frame", (view) => collectFacts(view)],
-];
-for (const [name, read] of FRAME_READS) {
-  test(`after ${name}, a frame of another origin that is added to the tab still answers (#804)`, async () => {
-    const browser = await launchBrowser();
-    try {
-      const context = await newContext(browser);
-      await context.addInitScript({ path: INPAGE_PATH });
-      const page = await context.newPage();
-      await page.goto(`${site.origin}/toggles.html`);
-      const add = async (src: string): Promise<Page> => {
-        await page.evaluate((address) => {
-          const element = document.createElement("iframe");
-          element.src = address;
-          document.body.replaceChildren(element);
-        }, src);
-        const frame = (await (await page.locator("iframe").elementHandle())!.contentFrame())!;
-        await frame.waitForURL(src);
-        // A frame that does not answer never does: with a limit that is a failed check, not a test that hangs.
-        const view = frameAsPage(page, frame);
-        view.catch(() => undefined);
-        const answered = await Promise.race([view, new Promise<null>((resolve) => setTimeout(() => resolve(null), 8000))]);
-        assert.ok(answered, `${new URL(src).hostname} does not answer`);
-        return answered;
-      };
-      // Pages without a script of their own: with one, the frame answered before the fix too.
-      await read(await add(`${site.origin}/radios.html`));
-      const targets = async (view: Page): Promise<number> => (await call<unknown[]>(view, "boundaryTargets")).length;
-      assert.ok((await targets(await add(`${site.otherOrigin}/radios.html`))) > 0);
-      // And a frame in the process of the page again: it is found while Runtime is already enabled.
-      assert.ok((await targets(await add(`${site.origin}/hover-boundary.html`))) > 0);
-    } finally {
-      await browser.close();
-    }
-  });
-}
+test("contrast --between measures two points inside a frame of another origin, and refuses where the page lies over the frame (#804)", async () => {
+  await loep("open", ["/slider-frame.html"]);
+  const one = async (selector: string): Promise<number> => Number(((await loep("find", [`css:${selector}`])).found as string[])[0]!.split(" ")[0]);
+  const volume = await one("#volume");
+  const width = (observation((await loep("crop", [volume])).id).result as { box: { width: number } }).box.width;
+  // The thumb against the black around it, as on the page itself.
+  const thumb = 16 + 8 + (width - 16) * 0.8;
+  const measured = await loep("contrast", [volume], { between: `${thumb},24,${thumb},13` });
+  assert.deepEqual([measured.colours, measured.ratio], ["#0075ff en #000000", 4.9]);
+  assert.deepEqual(observation(measured.id).target?.path, ["#other", "#volume"]);
+  // Lower in the frame a bar of the page lies over it: that is not what the frame shows there.
+  const middle = await one("#middle");
+  const covered = await loep("contrast", [middle], { between: `${thumb},24,${thumb},13` });
+  assert.equal(covered.ratio, undefined);
+  assert.match(covered.notMeasured as string, /ligt .* iets van de pagina eromheen: div#bar/);
+});
 
 test("a frame that a zoom around it shows at half its size is pictured, operated and marked where it is shown", async () => {
   const browser = await chromium.launch();
