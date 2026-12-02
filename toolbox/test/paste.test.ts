@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
 import { launchBrowser, newContext } from "../src/browser/session.ts";
-import { holdSockets, holdsFrame, releaseSockets } from "../src/browser/hold.ts";
+import { holdsConnection, holdSockets, holdsFrame, isHeld, releaseSockets } from "../src/browser/hold.ts";
 import { mayHoldPasteField, pasteOutcome, pasteProbe, type PasteFieldState } from "../src/instruments/paste.ts";
 import { paste } from "../src/lib/extractors.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
@@ -45,9 +45,12 @@ const PAGE = `<!doctype html><html lang="nl"><head><title>Velden</title></head><
     navigator.sendBeacon("/baken", "x");
     new Image().src = "/plaatje.png";
     window.open("/venster");
+    try { new WebSocket("ws://" + location.host + "/ws?code=" + event.target.value); } catch {}
     // A check put off until the visitor stops typing: it comes after the probe, when the page is gone.
     setTimeout(() => fetch("/later", { method: "POST", body: "x" }).catch(() => {}), 1500);
   });
+  // What a page sends as it is left: it meets the hold, as the page goes to an empty document before it closes.
+  addEventListener("pagehide", () => { navigator.sendBeacon("/weg", "x"); fetch("/weg", { method: "POST", keepalive: true }).catch(() => {}); });
   // A component that keeps its own copy of the value and puts it back.
   let kept = "";
   const staat = document.getElementById("staat");
@@ -69,6 +72,10 @@ before(async () => {
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     response.end(PAGE);
   });
+  server.on("upgrade", (request, socket) => {
+    asked.push(`UPGRADE ${request.url}`);
+    socket.destroy();
+  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   browser = await launchBrowser();
@@ -80,10 +87,11 @@ after(async () => {
 });
 
 test("the sweep pastes into every password and code field, records what happened, puts the old value back and lets nothing leave", async () => {
-  const context = await newContext(browser, {});
+  // With a guard, as in the sweep: the sockets of the page go through the handler that the hold closes.
+  const guard = { active: false, blocked: 0 };
+  const context = await newContext(browser, {}, guard);
   const page = await context.newPage();
   await page.goto(`${origin}/`);
-  const guard = { active: false, blocked: 0 };
   const probe = await pasteProbe(page, guard, { passwordFieldsInFacts: 8 });
   assert.equal(guard.active, false, "the guard is as it was");
   assert.equal(probe.pasted, "text");
@@ -124,6 +132,7 @@ test("the sweep pastes into every password and code field, records what happened
   const examples = probe.heldBack!.examples.map((entry) => entry.replace(origin, ""));
   assert.ok(probe.heldBack!.requests >= 5, `${probe.heldBack!.requests} held back`);
   for (const wanted of ["GET /controle", "POST /controle", "POST /baken", "GET /plaatje.png"]) assert.ok(examples.includes(wanted), `${wanted} in ${examples.join(", ")}`);
+  assert.ok((probe.heldBack!.socketsRefused ?? 0) >= 1, "the socket the field opened never connected");
   // The facts counted one password field more than the probe found (one in a frame, say): the probe says so.
   assert.match(probe.notFoundNl!, /De feiten tellen 8 wachtwoordvelden, de proef vond er 7/);
 });
@@ -134,6 +143,10 @@ test("a context that is held keeps back every socket frame and counts it, until 
   assert.equal(holdsFrame(context), true);
   assert.equal(holdsFrame(context), true);
   assert.equal(count.frames, 2);
+  assert.equal(isHeld(context), true);
+  assert.equal(holdsConnection(context), true);
+  assert.equal(count.connections, 1);
+  assert.equal(count.frames, 2, "asking whether it is held counts nothing");
   // A second hold on the same context: the first release does not end it.
   holdSockets(context);
   releaseSockets(context);
@@ -142,6 +155,8 @@ test("a context that is held keeps back every socket frame and counts it, until 
   assert.equal(holdsFrame(context), false);
   releaseSockets(context);
   assert.equal(holdsFrame(context), false, "a release too many changes nothing");
+  assert.equal(isHeld(context), false);
+  assert.equal(holdsConnection(context), false);
   await context.close();
 });
 
@@ -155,6 +170,11 @@ test("a page whose facts show no password or code field is not loaded again for 
   assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Inlogcode van de bankkaartlezer" }]), true, "a code from the card reader of a bank is one to log in with");
   assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Beveiligingscode van de creditcard" }]), false);
   assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Beveiligingscode betaalkaart" }]), false);
+  assert.equal(mayHoldPasteField([{ tag: "input", type: "text", name: "cardVerificationCode" }]), false);
+  assert.equal(mayHoldPasteField([{ tag: "input", type: "text", name: "card_security_code" }]), false);
+  assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Beveiligingscode op de achterkant van uw kaart" }]), false);
+  assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Kaartlezer code" }]), true, "a code from a card reader is one to log in with");
+  assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Card reader code" }]), true);
   assert.equal(mayHoldPasteField([{ tag: "input", type: "checkbox", labelText: "Stuur mij een sms-code" }]), false, "a checkbox holds no code");
   assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Security code (CVC)", name: "cvc" }]), false, "the security code of a card");
   assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Beveiligingscode", autocomplete: "cc-csc" }]), false);
@@ -195,7 +215,7 @@ test("the dossier has a row per pasted field, a field on more pages once, and a 
   const found = paste(run, "3.3.8") as { examined: boolean; pagesExamined: number; pagesNotExamined: string[]; statesExamined: number; fieldsTried: number; pasteRefused: number; heldBack: { requests: number; socketMessages: number }; fieldsNotFound: { page?: string; noteNl: string }[]; fields: { field: string; prevented: string | null; onpaste: string | null; pages: string }[]; states: { states: string[]; field: string; kind: string; pasted: string; restored?: boolean }[] };
   assert.equal(found.examined, true);
   assert.deepEqual([found.pagesExamined, found.pagesNotExamined, found.statesExamined, found.fieldsTried, found.pasteRefused], [2, ["P3"], 3, 8, 5]);
-  assert.deepEqual(found.heldBack, { requests: 2, socketMessages: 6 });
+  assert.deepEqual(found.heldBack, { requests: 2, socketMessages: 6, socketsRefused: 0 });
   assert.deepEqual(found.fieldsNotFound, [{ page: "P2", noteNl: "De feiten tellen 3 wachtwoordvelden, de proef vond er 2." }]);
   assert.deepEqual(found.fields.map((row) => [row.field, row.prevented, row.onpaste]), [["input#wachtwoord", "paste-handler", "return false"], ["input#nieuw", null, null]]);
   assert.deepEqual(found.states.map((row) => [row.states, row.field, row.kind, row.pasted, row.restored]), [[["component-inlog", "component-menu"], "input#pin", "code", "number", false]]);

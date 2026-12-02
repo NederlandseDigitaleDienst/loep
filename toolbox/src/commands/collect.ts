@@ -332,15 +332,28 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
     if (facts && !mayHoldPasteField(facts.controls ?? [])) {
       await writeJson(join(dir, "probes", "paste.json"), { note: PASTE_NOTE, pasted: PASTE_KIND, fields: [], skippedNl: "De feiten van de pagina tonen geen wachtwoordveld en geen veld voor een eenmalige code." } satisfies PasteProbe);
     } else {
-      const context = await open({});
+      // The probe closes the context it pasted in, so every attempt gets a context of its own. A paste that fails leaves
+      // no file: the page is then one the dossier names as not examined, and the rest of the page stands.
+      const opened: BrowserContext[] = [];
       try {
-        await measureLoaded(entry.url, sampledIn(context, "collect:paste"), async ({ page }) => {
+        const fresh = async (): Promise<Awaited<ReturnType<ReturnType<typeof sampledIn>>>> => {
+          const context = await open({});
+          opened.push(context);
+          return sampledIn(context, "collect:paste")();
+        };
+        await measureLoaded(entry.url, fresh, async ({ page }) => {
           const probe = await pasteProbe(page, sweep.guard, { passwordFieldsInFacts: passwordFieldsIn(facts?.controls ?? []) });
           await writeJson(join(dir, "probes", "paste.json"), probe);
           summary.paste = { fields: probe.fields.length, arrived: probe.fields.filter((field) => field.arrived === true).length, refused: probe.fields.filter((field) => field.arrived === false).length };
         });
+      } catch (error) {
+        // A session that ran out, or a browser that is gone, is no failure of the paste: it stops the page as everywhere else.
+        if (error instanceof LoginExpired || !browser.isConnected()) throw error;
+        const reason = (error as Error).message.split("\n")[0]!;
+        summary.paste = { failedNl: reason };
+        process.stderr.write(`${entry.url}: paste niet gemeten: ${reason}\n`);
       } finally {
-        await context.close().catch(() => undefined);
+        await Promise.all(opened.map((context) => context.close().catch(() => undefined)));
       }
     }
   }

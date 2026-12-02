@@ -20,10 +20,10 @@ export const CODE_PASTE_KIND = "number";
  * What in the name, id, label or placeholder of a text field marks it as a field for a one-time code. Passed to the
  * page as a string: the same pattern decides there and in Node.
  */
-export const CODE_FIELD_PATTERN = String.raw`(?:eenmalige|verificatie|bevestigings|beveiligings|inlog|sms|toegangs|activerings|authenticatie|verification|security|authentication|login|access)[\s_-]*code|one[\s_-]*time|\botp\b|\btotp\b|\b2fa\b|\bmfa\b|tweestaps|two[\s_-]*factor`;
+export const CODE_FIELD_PATTERN = String.raw`(?:eenmalige|verificatie|bevestigings|beveiligings|inlog|sms|toegangs|activerings|authenticatie|verification|security|authentication|login|access|kaartlezer|card[\s_-]*reader)[\s_-]*code|one[\s_-]*time|\botp\b|\btotp\b|\b2fa\b|\bmfa\b|tweestaps|two[\s_-]*factor`;
 
 /** What marks a field by its name as part of a payment card, such as the security code of a card (CVC): no code to log in with. A code from a card reader of a bank is one. */
-export const CARD_FIELD_PATTERN = String.raw`cvc|cvv|\bcsc\b|\bcard\b|creditcard|\b(?:bank|betaal|credit)kaart(?!lezer)|\bcc[\s_-]`;
+export const CARD_FIELD_PATTERN = String.raw`cvc|cvv|\bcsc\b|card(?![\s_-]*(?:reader|lezer))|kaart(?![\s_-]*lezer)|\bcc[\s_-]`;
 
 /** Input types that hold typed text; a code field among other types (a checkbox named "sms-code") is no field to paste a code in. */
 const TEXT_TYPES = ["", "text", "password", "tel", "number", "email", "search", "url"];
@@ -219,7 +219,7 @@ export interface PasteProbe {
   pasted: string;
   fields: PasteField[];
   /** What the page tried to send while the sweep pasted, and that never left: requests and socket messages. */
-  heldBack?: { requests: number; socketMessages: number; examples: string[] };
+  heldBack?: { requests: number; socketMessages: number; socketsRefused?: number; examples: string[] };
   /** Set when the page had no field to paste in, according to the facts, so it was not loaded for this. */
   skippedNl?: string;
   /** Set when the facts count more password fields than the probe found (in a frame, for instance): those were not tried. */
@@ -227,7 +227,7 @@ export interface PasteProbe {
 }
 
 export const PASTE_NOTE =
-  "Per wachtwoordveld is de vaste testwaarde `text` op het klembord gezet en met Ctrl+V (Cmd+V) geplakt, zoals een gebruiker plakt; per veld voor een eenmalige code de cijfers van `number`, ingekort tot wat het veld toelaat. Vastgelegd is of de waarde aankwam (`arrived`, ook als het veld alleen het begin of de cijfers hield en de focus hield), of een handler van de pagina het plakken tegenhield (`prevented`), wat `autocomplete` zegt en of er een `onpaste` in de code staat. Er is geen toets behalve plakken ingedrukt en niets aangeklikt. Vanaf het begin van het plakken tot de pagina gesloten was, hield loep elk verzoek van de pagina en van een venster dat ze opende tegen, ook naar een testomgeving, en elk bericht over een socket (`heldBack`); een navigatie kreeg een leeg antwoord. Daarna kreeg het veld zijn oude waarde terug, zonder gebeurtenis; `restored` zegt of het die na even wachten nog had. De pagina is daarna gesloten.";
+  "Per wachtwoordveld is de vaste testwaarde `text` op het klembord gezet en met Ctrl+V (Cmd+V) geplakt, zoals een gebruiker plakt; per veld voor een eenmalige code de cijfers van `number`, ingekort tot wat het veld toelaat. Vastgelegd is of de waarde aankwam (`arrived`, ook als het veld alleen het begin of de cijfers hield en de focus hield), of een handler van de pagina het plakken tegenhield (`prevented`), wat `autocomplete` zegt en of er een `onpaste` in de code staat. Er is geen toets behalve plakken ingedrukt en niets aangeklikt. Vanaf het begin van het plakken tot de pagina gesloten was, hield loep elk verzoek van de pagina en van een venster dat ze opende tegen, ook naar een testomgeving, elk bericht over een socket en elke nieuwe socket (`heldBack`); een navigatie kreeg een leeg antwoord. De pagina is daarna gestopt zonder dat ze verlaten werd, zodat ook wat ze bij het verlaten verstuurt niet wegging. Daarna kreeg het veld zijn oude waarde terug, zonder gebeurtenis; `restored` zegt of het die na even wachten nog had. De pagina is daarna gesloten.";
 
 /**
  * The words of a control in the facts that can make it a field for a one-time code, or its password type: whether the
@@ -309,6 +309,18 @@ export async function pasteCandidates(page: Page): Promise<{ candidate: PasteCan
 
 /** How long the page gets after the paste, and after the old value is back, before the field is read again. */
 const SETTLE_MS = 300;
+
+/** End a page without running what it does when it is left: its renderer is stopped in Chromium, elsewhere it goes to an empty document. */
+async function endWithoutUnload(context: BrowserContext, tab: Page): Promise<void> {
+  const cdp = await context.newCDPSession(tab).catch(() => null);
+  if (cdp) {
+    // The answer to the command never comes, as the renderer is gone: wait for the crash itself, a few seconds at most.
+    const crashed = tab.waitForEvent("crash", { timeout: 5000 }).then(() => true).catch(() => false);
+    void cdp.send("Page.crash").catch(() => undefined);
+    if (await crashed) return;
+  }
+  await tab.goto("about:blank", { timeout: 5000 }).catch(() => undefined);
+}
 
 /** The browser context the page really is in: a frame measured as a page gives a wrapper of it. */
 const contextOf = (page: Page): BrowserContext => page.mainFrame().page().context();
@@ -413,10 +425,21 @@ export async function pasteProbe(page: Page, guard?: WriteGuard, options: { pass
       await Promise.all(candidates.map(({ handle }) => handle.dispose().catch(() => undefined)));
     }
   } finally {
-    // The page goes while the hold is on; only then is the hold lifted.
-    await context.close().catch(() => undefined);
-    releaseSockets(context);
-    await context.unroute("**/*", holdRequest).catch(() => undefined);
+    // The page goes while the hold is on; only then is the hold lifted. What a page sends as it is left (a beacon or a
+    // keepalive fetch on pagehide) is sent by the browser itself, past every route and past offline: so the page is not
+    // left but stopped, its renderer ended without unload. Where that is not possible (not Chromium), every page goes to
+    // an empty document with the context offline, which holds what the route still sees.
+    await context.setOffline(true).catch(() => undefined);
+    await Promise.all(context.pages().map((tab) => endWithoutUnload(context, tab)));
+    const closed = await context
+      .close()
+      .then(() => true)
+      .catch(() => context.pages().length === 0);
+    // A context that did not close keeps its hold: nothing it does reaches the site any more.
+    if (closed) {
+      releaseSockets(context);
+      await context.unroute("**/*", holdRequest).catch(() => undefined);
+    }
     if (guard) guard.active = wasActive;
   }
   const foundPasswords = fields.filter((field) => field.kind === "password").length;
@@ -425,7 +448,7 @@ export async function pasteProbe(page: Page, guard?: WriteGuard, options: { pass
     note: PASTE_NOTE,
     pasted: PASTE_KIND,
     fields,
-    heldBack: { requests: held.requests, socketMessages: sockets.frames, examples: held.examples },
+    heldBack: { requests: held.requests, socketMessages: sockets.frames, socketsRefused: sockets.connections, examples: held.examples },
     ...(expected > foundPasswords ? { notFoundNl: `De feiten tellen ${expected} wachtwoordvelden, de proef vond er ${foundPasswords}: de andere (bijvoorbeeld in een ingesloten venster) zijn niet geprobeerd.` } : {}),
   };
 }
