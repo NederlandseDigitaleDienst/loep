@@ -1766,12 +1766,27 @@
     return flatText(document.body).map((chunk) => chunk.replace(/\s+/g, " ").trim()).filter(Boolean);
   }
 
+  /** The opacity a node is drawn with: its own and that of everything around it, multiplied. */
+  function drawnOpacity(node) {
+    let opacity = 1;
+    for (let current = node.nodeType === Node.ELEMENT_NODE ? node : composedParent(node); current; current = composedParent(current)) {
+      opacity *= Number.parseFloat(getComputedStyle(current).opacity) || 0;
+      if (opacity === 0) break;
+    }
+    return opacity;
+  }
+
   /**
    * Where text chunks stand in the window: per chunk (as textChunks gives them) the box of the
-   * text nodes that make it up, in window coordinates. Only chunks that are shown get a box.
+   * text nodes that make it up, in window coordinates, with the opacity it is drawn with. Only
+   * chunks that are shown get a box. With `insideOf` (the chain of an element), `inside` says
+   * whether the text lies within the box of that element: a changed label of the element itself.
+   * By its box and not by the tree: a tooltip is often a child of the element, drawn outside it.
    */
-  function chunkBoxes(chunks) {
+  function chunkBoxes(chunks, insideOf = null) {
     const wanted = new Set(chunks);
+    const container = insideOf ? resolve(insideOf) : null;
+    const around = container ? container.getBoundingClientRect() : null;
     const boxes = [];
     const walk = (node) => {
       if (node.nodeType === Node.TEXT_NODE) {
@@ -1780,7 +1795,9 @@
         const range = document.createRange();
         range.selectNodeContents(node);
         const box = range.getBoundingClientRect();
-        if (box.width > 0 && box.height > 0) boxes.push({ chunk, x: box.x, y: box.y, width: box.width, height: box.height });
+        if (box.width <= 0 || box.height <= 0) return;
+        const within = around !== null && box.x >= around.x - 1 && box.y >= around.y - 1 && box.right <= around.right + 1 && box.bottom <= around.bottom + 1;
+        boxes.push({ chunk, x: box.x, y: box.y, width: box.width, height: box.height, opacity: drawnOpacity(node), inside: within });
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return;

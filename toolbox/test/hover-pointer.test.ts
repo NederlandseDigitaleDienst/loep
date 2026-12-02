@@ -62,9 +62,14 @@ test("the pointer path stays on the control and the content where they touch, an
   const off = gap.filter((point) => !(point.y <= 24) && !(point.y >= 40));
   assert.ok(off.length > 0 && off.length <= 5, "the gap is crossed straight down");
   assert.ok(off.every((point) => point.x === 12), "across the gap at the shortest place");
+  // A long way over the control and the content is not walked pixel by pixel; the gap still is.
+  const long = pointerPath({ x: 0, y: 0, width: 1000, height: 20 }, { x: 0, y: 40, width: 1000, height: 800 });
+  assert.ok(long.length <= 1 + 40 + 5 + 40, `at most 40 steps over each box, ${long.length} in all`);
+  const crossing = long.filter((point) => point.y > 20 && point.y < 40);
+  assert.ok(crossing.length >= 4, "the gap of 20 pixels in steps of a few pixels");
 });
 
-test("content that stays under the pointer is true, content beyond a gap is false, content outside the window is unknown with a reason", async () => {
+test("content that stays under the pointer is true, content beyond a gap, with a hide delay or a fade-out is false, and what cannot be measured is unknown with a reason", async () => {
   const page = await open(`${site.origin}/hover-tooltips.html`);
   const all = await targets(page);
   const row = async (id: string) => {
@@ -72,10 +77,21 @@ test("content that stays under the pointer is true, content beyond a gap is fals
     assert.ok(found, `content appeared on hover over ${id}`);
     return found;
   };
+  // A clock on the page ticks all the time: its new text is not the content of the button.
   const stays = await row("#stays-button");
+  assert.match(stays.newContent, /blijft staan/);
   assert.equal(stays.staysWhenPointerMovesOntoIt, true);
   assert.equal(stays.staysUnknownNl, undefined);
   assert.equal((await row("#gap-button")).staysWhenPointerMovesOntoIt, false);
+  assert.equal((await row("#delay-button")).staysWhenPointerMovesOntoIt, false, "still there after 300 ms, gone after a second");
+  assert.equal((await row("#fade-button")).staysWhenPointerMovesOntoIt, false, "faded out, though its text is still in the page");
+  // The button's own label grows: only the note under it is judged.
+  assert.equal((await row("#label-button")).staysWhenPointerMovesOntoIt, true);
+  const own = await row("#own-button");
+  assert.equal(own.staysWhenPointerMovesOntoIt, null);
+  assert.equal(own.staysUnknownNl, "alleen tekst in het element zelf veranderde");
+  // A link over two lines: the pointer starts on its first line, not in the middle of its box.
+  assert.equal((await row("#wrapped-link")).staysWhenPointerMovesOntoIt, true);
   const far = await row("#far-button");
   assert.equal(far.staysWhenPointerMovesOntoIt, null);
   assert.equal(far.staysUnknownNl, "de content staat buiten het venster");
