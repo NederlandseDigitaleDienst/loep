@@ -411,6 +411,21 @@ test("a column that stays in place next to the content covers nothing; a bar ove
   assert.equal(bar!.covers!.scrolled!.example, "Link onderaan, achter de vaste balk");
   assert.equal(coversContent(bar!), true);
   assert.equal(await over.evaluate(() => window.scrollY), 0);
+  assert.equal(bar!.modal, false, "a bar is no dialog");
+  // A closed help dialog inside a fixed bar does not make the bar a dialog; an open dialog in a fixed layer does.
+  await over.evaluate(() => {
+    const help = document.createElement("div");
+    help.id = "hulp";
+    help.style.cssText = "position:fixed;top:0;left:0;width:300px;height:60px;background:#eee";
+    help.innerHTML = "Hulp<dialog>Uitleg</dialog>";
+    const layer = document.createElement("div");
+    layer.id = "venster";
+    layer.style.cssText = "position:fixed;top:100px;left:100px;width:400px;height:300px;background:#fff";
+    layer.innerHTML = "<dialog open>Weet u het zeker?</dialog>";
+    document.body.append(help, layer);
+  });
+  const layers = await overlays(over);
+  assert.deepEqual(["#hulp", "#venster"].map((id) => layers.find((layer) => layer.path.join(" ") === id)?.modal), [false, true]);
   await over.context().close();
 });
 

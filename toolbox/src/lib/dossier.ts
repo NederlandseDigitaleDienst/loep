@@ -7,6 +7,30 @@ import { siteOrigins } from "./origins.ts";
 import { readsAllowedNl } from "./reads.ts";
 import { grantsOf, WRITES_BLOCKED_NL, writeOriginsOf, writesAfterRaises, writesAllowedNl } from "./writes.ts";
 
+const APPLICABILITY_NOTE_NL = "Tellingen over alle pagina's van de site, zoals ze laden. `inStates` noemt de geopende toestanden uit het sitemodel (een dialoog, een stap van een proces) waar het element wel staat, met het aantal daar en de map met de bestanden van die toestand (`files`); bij een iframe ook adres en titel. Lopende animaties tellen in een toestand niet mee: dat is vaak het openen zelf. Alleen als alles nul is en geen toestand het element heeft, kan 'niet van toepassing' overwogen worden.";
+
+/** Counts of a state that say nothing about it: the animations running at the one moment the facts were taken, often the opening itself. */
+const NOT_COUNTED_IN_STATES = new Set(["runningAnimations"]);
+
+/** At most this many embedded windows are named per state. */
+const IFRAMES_NAMED = 5;
+
+/**
+ * The opened states of the site model in which the facts counted this element, with how many and
+ * where the files of the state are. For an embedded window also its address and title, since a
+ * chat or a map in a frame is no media.
+ */
+export function statesWith(run: Pick<RunData, "siteStates" | "stateEvidence">, key: string): { state: string; count: number; files: string | null; iframes?: { src: string | null; title: string | null }[] }[] {
+  if (NOT_COUNTED_IN_STATES.has(key)) return [];
+  return (run.siteStates?.states ?? []).flatMap((state) => {
+    const evidence = state.reached ? run.stateEvidence?.[state.id] : undefined;
+    const count = evidence?.counts?.[key];
+    if (typeof count !== "number" || count <= 0) return [];
+    const iframes = key === "iframe" && evidence?.iframes ? evidence.iframes.slice(0, IFRAMES_NAMED).map((frame) => ({ src: frame.src, title: frame.title })) : undefined;
+    return [{ state: state.id, count, files: state.dir, ...(iframes ? { iframes } : {}) }];
+  });
+}
+
 /** Everything the scripts gathered that bears on one criterion. Nothing here judges anything. */
 export function buildDossier(run: RunData, procedure: Procedure): Record<string, unknown> {
   const criterion = criterionById(procedure.id)!;
@@ -17,7 +41,10 @@ export function buildDossier(run: RunData, procedure: Procedure): Record<string,
     evidence[name] = EXTRACTORS[name]!(run, procedure.id);
   }
   const counted = run.inventory.pages.length;
-  const zero = procedure.inapplicableIfZero.map((key) => ({ key, total: run.inventory.totals[key] ?? 0, onPages: run.inventory.pages.filter((page) => typeof page.counts[key] === "number" && (page.counts[key] as number) > 0).length, ofPages: counted }));
+  const zero = procedure.inapplicableIfZero.map((key) => {
+    const inStates = statesWith(run, key);
+    return { key, total: run.inventory.totals[key] ?? 0, onPages: run.inventory.pages.filter((page) => typeof page.counts[key] === "number" && (page.counts[key] as number) > 0).length, ofPages: counted, ...(inStates.length > 0 ? { inStates } : {}) };
+  });
   return {
     criterion: { id: criterion.id, titleNl: criterion.titleNl, level: criterion.level },
     // A site on more than one origin names each: an address on any of them is one of the site.
@@ -36,7 +63,7 @@ export function buildDossier(run: RunData, procedure: Procedure): Record<string,
     // Once for every state section in the evidence: how a state is compared with its page.
     ...(run.siteModel && run.siteStates && readsAnyStateSection(procedure.id, procedure.evidence) ? { inStatesMethod: STATES_COMPARED_NL } : {}),
     ...(zero.length > 0
-      ? { inventoryForApplicability: { note: "Tellingen over alle pagina's van de site. Alleen als alles nul is, kan 'niet van toepassing' overwogen worden.", unitNl: COUNT_UNIT_NL, counts: zero, allZero: zero.every((entry) => entry.total === 0) } }
+      ? { inventoryForApplicability: { note: APPLICABILITY_NOTE_NL, unitNl: COUNT_UNIT_NL, counts: zero, allZero: zero.every((entry) => entry.total === 0 && entry.inStates === undefined) } }
       : {}),
     evidence,
   };

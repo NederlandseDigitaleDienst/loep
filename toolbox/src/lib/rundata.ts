@@ -75,6 +75,16 @@ export interface StateEvidence {
   heldAfterZoom200?: boolean | null;
   /** Walks back with Shift+Tab and along with the arrow keys, with what lay over each stop. Absent in older runs. */
   focusCovered?: { walks: CoverWalk[]; stateStillReachedAfterwards?: boolean | null };
+  /** What the facts counted in this state (forms, video, password fields...), for applicability. Absent in older runs. */
+  counts?: Facts["counts"];
+  /** The embedded windows in this state, to name what an iframe in `counts` is. Absent in older runs. */
+  iframes?: Facts["iframes"];
+  /** The state at 320 by 256 pixels, as the pages are (1.4.10). Absent in older runs. */
+  reflow?: OverflowProbe & { stateStillReachedAfterwards?: boolean | null; /** Whether the state still held at the small size itself; absent in older runs. */ stateStillReachedAtSize?: boolean | null };
+  /** The state in a window of half the width and height, as at 200% zoom (1.4.4). Absent in older runs. */
+  zoom200?: OverflowProbe & { stateStillReachedAfterwards?: boolean | null; /** Whether the state still held at the small size itself; absent in older runs. */ stateStillReachedAtSize?: boolean | null };
+  /** Fixed and sticky elements in this state, with what of the page lies under them. */
+  overlays?: Overlay[];
 }
 import type { SiteStates } from "../commands/modelsweep.ts";
 import type { Overlay } from "../session/recipe.ts";
@@ -271,6 +281,8 @@ export interface PageData {
   scrollRegions: (Element & { selfFocusable: boolean; focusableInside: boolean; scrollsX: boolean; scrollsY: boolean })[];
   /** Only in a run with a site model: what stays in place while the page scrolls, and how much of the window it covers. */
   overlays?: Overlay[] | null;
+  /** The same in the narrow window of 360 by 740 pixels. Absent in older runs. */
+  overlaysNarrow?: Overlay[] | null;
   /** The page at 320 pixels wide: target sizes, links and controls with their names, and the wider text spacing. Absent in older runs. */
   smallest?: { viewport: { width: number; height: number }; targets: PageData["targets"]; links: Facts["links"]; controls: Facts["controls"]; textspacing: PageData["textspacing"] };
   /** Links and controls as they are in the narrow window of 360 pixels wide, where the narrow Tab walk was done. Absent in older runs. */
@@ -571,6 +583,7 @@ export async function loadRun(dir: string): Promise<RunData> {
       ...(existsSync(join(pageDir, "probes", "content.json")) ? { content: await probe<ContentInventory>("content") } : {}),
       ...(existsSync(join(pageDir, "probes", "media.json")) ? { media: await probe<MediaReport>("media") } : {}),
       ...(existsSync(join(pageDir, "probes", "overlays.json")) ? { overlays: await probe<Overlay[]>("overlays") } : {}),
+      ...(existsSync(join(pageDir, "probes", "overlays-narrow.json")) ? { overlaysNarrow: await probe<Overlay[]>("overlays-narrow") } : {}),
       ...(existsSync(join(pageDir, "probes", "tabwalk-narrow.json")) ? { tabwalkNarrow: await probe("tabwalk-narrow") } : {}),
       ...(existsSync(join(pageDir, "probes", "smallest.json")) ? { smallest: await probe<NonNullable<PageData["smallest"]>>("smallest") } : {}),
       ...(existsSync(join(pageDir, "probes", "order.json")) ? { order: await probe<OrderReport>("order") } : {}),
@@ -611,6 +624,11 @@ export async function loadRun(dir: string): Promise<RunData> {
         ...(await optional("focusCovered", "focusCovered")),
         ...(await optional("timeLimits", "timeLimits")),
         ...(await optional("timeLimitsAfterSubmit", "timeLimitsAfterSubmit")),
+        ...(facts?.counts ? { counts: facts.counts } : {}),
+        ...(facts?.iframes ? { iframes: facts.iframes } : {}),
+        ...(await optional("reflow", "reflow")),
+        ...(await optional("zoom200", "zoom200")),
+        ...(await optional("overlays", "overlays")),
       };
     }
   }

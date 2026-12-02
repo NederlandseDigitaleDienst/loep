@@ -13,9 +13,10 @@ import { focusCoveredInState, tabWalk } from "../instruments/keyboard.ts";
 import { languagesOf } from "../instruments/languages.ts";
 import { picturesWithText, recountRecognised, type PictureCache, type PictureReport } from "../instruments/pictures.ts";
 import { visualOrder } from "../instruments/order.ts";
-import { controlKey, overflowAtSize, spacingEffect, spacingFromLoad, TEXT_SPACING_NOTE, type ContentInventory, type Control } from "../instruments/overflow.ts";
+import { controlKey, overflowAtSize, spacingEffect, spacingFromLoad, TEXT_SPACING_NOTE, ZOOM200_MIN_WIDTH, type ContentInventory, type Control } from "../instruments/overflow.ts";
 import { withinTime } from "../instruments/limit.ts";
 import { readJson, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { RESIZE_IN_FULLSCREEN_NL } from "../browser/fullscreen.ts";
 import { inOrder } from "../lib/atonce.ts";
 import { enginesToRetry, runEngines, type EngineRun } from "../lib/engines.ts";
 import type { RecipeSteps } from "../lib/operables.ts";
@@ -27,6 +28,28 @@ import type { LastStepSpeech, Recipe } from "../session/daemon.ts";
 import { adoptPage, frameAt, holds, installReplay, loadRecipes, onceMoreAfterTimeout, overlays, replayEnv, replayFromClean, replaySteps, type Overlay } from "../session/recipe.ts";
 import { watchRedirectsOn, type Guard } from "../session/safety.ts";
 import { openSurface, type Env, type Surface } from "../session/surface.ts";
+
+/**
+ * Why a captured state has to be measured again for its sizes (320 pixels, 200%): a measurement that
+ * failed in a way a new sweep can change, or one an older sweep did not take. A failure that comes
+ * back every time (a page on full screen) is not tried again. Null when nothing is owed.
+ */
+export function resizeOwedNl(state: Pick<CapturedState, "files" | "viewport" | "measurementsFailed">): string | null {
+  const failed = state.measurementsFailed ?? [];
+  const retry = failed.find((entry) => entry.again);
+  if (retry) return `de meting ${retry.variant} mislukte de vorige keer: ${retry.reasonNl}`;
+  const owed = (variant: string): boolean => !state.files[variant] && !failed.some((entry) => entry.variant === variant);
+  if (owed("reflow")) return "de vorige opname heeft geen meting op 320 pixels";
+  if ((state.viewport?.width ?? 0) >= ZOOM200_MIN_WIDTH && owed("zoom200")) return "de vorige opname heeft geen meting op 200%";
+  return null;
+}
+
+/** A measurement of a state that threw, and whether a new sweep can change that. */
+export interface MeasurementFailed {
+  variant: string;
+  reasonNl: string;
+  again: boolean;
+}
 
 /** One time a blocker was still on a page of the sweep and had to be closed there. */
 export interface Dismissal {
@@ -71,6 +94,11 @@ export interface CapturedState {
   contrastDark?: { measured: number; failed: number; cantTell: number; behindOverlay?: number } | null;
   /** What was not measured because the state did not open again: with the wider text spacing in force, or on the dark scheme. */
   variantsNotReached?: { variant: string; reasonNl: string | null }[];
+  /**
+   * A measurement of the first opening that threw, keyed as its file (`reflow`, `zoom200`, `order`...). `again` says
+   * whether a new sweep can change it: a page on full screen cannot be resized, however often it is tried. Absent when none failed.
+   */
+  measurementsFailed?: MeasurementFailed[];
   /**
    * For a state inside an embedded window that counts: the address of the window, and whether the measurements are those
    * of the window (as the sweep measures a window of the sample) or of the page around it, with the reason. Absent for a
@@ -659,7 +687,7 @@ export class ModelSweep {
   }
 
   /** `outer` is the tab: the postcondition is checked from there. `page` is what is measured: the tab, or an embedded window as a page. */
-  private async measure(outer: Page, page: Page, id: string, post: Postcondition | null, files: Record<string, string>, retriedAfterTimeout = false): Promise<Pick<CapturedState, "dir" | "files" | "engineSummary" | "contrast" | "largestOverlayShare" | "stillReachedAfterMeasuring"> & { clippedBefore: { path: string[] }[] }> {
+  private async measure(outer: Page, page: Page, id: string, post: Postcondition | null, files: Record<string, string>, retriedAfterTimeout = false): Promise<Pick<CapturedState, "dir" | "files" | "engineSummary" | "contrast" | "largestOverlayShare" | "stillReachedAfterMeasuring" | "measurementsFailed"> & { clippedBefore: { path: string[] }[] }> {
     const dir = join("site-states", id);
     const absolute = join(this.runDir, dir);
     const file = this.fileIn(id, files);
@@ -680,15 +708,22 @@ export class ModelSweep {
     const stillReached = post ? (await holds(outer, post)).holds : null;
     // The measurements that resize the window come after the ones that count most: they can close what was opened, and say so.
     const stillThere = async (): Promise<boolean | null> => (post ? (await holds(outer, post)).holds : null);
+    const failed: MeasurementFailed[] = [];
     const extra = async (key: string, name: string, work: () => Promise<Record<string, unknown>>): Promise<void> => {
       try {
         await writeJson(file(key, name), { ...(await work()), stateStillReachedAfterwards: await stillThere() });
       } catch (error) {
         delete files[key];
-        process.stderr.write(`sitemodel: ${id} ${key} niet gemeten: ${(error as Error).message.split("\n")[0]}\n`);
+        const reasonNl = (error as Error).message.split("\n")[0]!;
+        // A page on full screen refuses every resize: another sweep meets the same.
+        failed.push({ variant: key, reasonNl, again: !reasonNl.startsWith(RESIZE_IN_FULLSCREEN_NL.split(".")[0]!) });
+        process.stderr.write(`sitemodel: ${id} ${key} niet gemeten: ${reasonNl}\n`);
       }
     };
-    const size = page.viewportSize() ?? DEFAULT_VIEWPORT;
+    // The tab is what is resized, also for a state measured inside an embedded window: its size is the window of the user.
+    const size = outer.viewportSize() ?? DEFAULT_VIEWPORT;
+    // Whether the state is still open at the small size itself, before the window is put back (#828).
+    const atSize = (measured: { report: Record<string, unknown>; visibleControls: string[] }, viewport: { width: number; height: number }, held: boolean | null): Record<string, unknown> => ({ viewport, ...measured.report, visibleControls: measured.visibleControls, stateStillReachedAtSize: held });
     await extra("order", "order.json", async () => ({ ...(await visualOrder(page)) }));
     // The text of the opened state, and the language of that text and of every text alternative and name in it (3.1.2).
     await writeFileAtomic(file("text", "text.txt"), `${await call<string>(page, "bodyText")}\n`);
@@ -696,14 +731,19 @@ export class ModelSweep {
     // Every picture in the state, cut out and read with text recognition (1.1.1, 1.4.5): a picture a page had is not read again.
     await extra("pictures", "pictures.json", async () => ({ ...(await picturesWithText(page, join(absolute, "pictures"), join(dir, "pictures"), this.pictureCache)) }));
     await extra("reflow", "reflow.json", async () => {
-      const measured = await overflowAtSize(page, { width: 320, height: 256 }, file("reflowScreenshot", "reflow.png"));
-      return { viewport: { width: 320, height: 256 }, ...measured.report, visibleControls: measured.visibleControls };
+      let held: boolean | null = null;
+      const viewport = { width: 320, height: 256 };
+      const measured = await overflowAtSize(page, viewport, file("reflowScreenshot", "reflow.png"), async () => void (held = await stillThere()));
+      return atSize(measured, viewport, held);
     });
-    await extra("zoom200", "zoom200.json", async () => {
-      const half = { width: Math.round(size.width / 2), height: Math.round(size.height / 2) };
-      const measured = await overflowAtSize(page, half, file("zoom200Screenshot", "zoom200.png"));
-      return { viewport: half, ...measured.report, visibleControls: measured.visibleControls };
-    });
+    // A window narrower than twice 320 pixels at 200% is narrower than the reflow width: that is the measurement above, for 1.4.10.
+    if (size.width >= ZOOM200_MIN_WIDTH)
+      await extra("zoom200", "zoom200.json", async () => {
+        let held: boolean | null = null;
+        const half = { width: Math.round(size.width / 2), height: Math.round(size.height / 2) };
+        const measured = await overflowAtSize(page, half, file("zoom200Screenshot", "zoom200.png"), async () => void (held = await stillThere()));
+        return atSize(measured, half, held);
+      });
     // The Tab walk comes last: it moves focus, which can close what was opened. It starts where focus is, so inside an opened dialog it stays there.
     // Whether the state held before and after the walk: what resized the window before it can have closed it, and so can the walk itself.
     const heldBefore = await stillThere();
@@ -712,7 +752,7 @@ export class ModelSweep {
     await writeJson(file("tabwalk", "tabwalk.json"), { ...walked, stateStillReachedBefore: heldBefore });
     // What can be a time limit in this state (2.2.1). Waiting timers are set off, which changes the page: after everything else.
     await extra("timeLimits", "timelimits.json", async () => ({ ...(await timeLimits(page, this.seededCookies)) }));
-    return { dir, files, engineSummary: engines.summary, contrast: counts, largestOverlayShare: covering[0]?.share ?? 0, stillReachedAfterMeasuring: stillReached, clippedBefore };
+    return { dir, files, engineSummary: engines.summary, contrast: counts, largestOverlayShare: covering[0]?.share ?? 0, stillReachedAfterMeasuring: stillReached, clippedBefore, ...(failed.length > 0 ? { measurementsFailed: failed } : {}) };
   }
 
   /**
@@ -989,7 +1029,9 @@ export class ModelSweep {
     // A state whose picture the review of the gate rejected is captured again, also when the explorer left its recipe as it was.
     const shot = stamp?.state.files.screenshot;
     const refused = shot !== undefined && rejected.has(opener.base.id) && existsSync(join(this.runDir, shot)) && rejected.get(opener.base.id)!.has(await sha256File(join(this.runDir, shot)));
-    const reused = stamp !== null && stamp.key === opener.key && stamp.state.reached && timedOut.length === 0 && missed.length === 0 && !refused;
+    // A measurement at another size that failed in a way a new sweep can change, or that an older sweep never took, is taken again.
+    const resize = stamp !== null ? resizeOwedNl(stamp.state) : null;
+    const reused = stamp !== null && stamp.key === opener.key && stamp.state.reached && timedOut.length === 0 && missed.length === 0 && !refused && resize === null;
     if (reused) {
       // The measurement stands; what the model says about the state (the page types it belongs to) is taken from the model as it is now.
       state = { ...stamp.state, ...opener.base };
@@ -999,6 +1041,7 @@ export class ModelSweep {
       if (retry) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${retry}\n`);
       if (refused && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: de poort keurde het beeld van de vorige opname af\n`);
       if (missed.length > 0 && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: bij de vorige opname ${missedNl(missed)}\n`);
+      if (resize !== null && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${resize}\n`);
       await rm(join(root, opener.base.id), { recursive: true, force: true });
       state = await this.capture({ ...opener, open: opener.open }, timedOut.length > 0);
       // A state that did not open is tried again by the next sweep.

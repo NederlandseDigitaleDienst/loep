@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { EXTENSION, extensionsOf, finishBudget, judgeBudget, verifyBudget, walkBudget, type Coverage } from "../lib/budget.ts";
 import { canonicalJson, pageLabels, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
-import { buildDossier } from "../lib/dossier.ts";
+import { buildDossier, statesWith } from "../lib/dossier.ts";
 import { dossierReads, nameOf, readsOfSession, requiredParts, unreadPartsProblems } from "../lib/dossier-view.ts";
 import { cliCall } from "../lib/commands.ts";
 
@@ -451,7 +451,10 @@ export function coverageOf(run: RunData, procedure: Pick<Procedure, "inapplicabl
   const keys = procedure.inapplicableIfZero;
   // Run data built by hand may come without the pages of the inventory: then nothing was counted anywhere.
   const counted = new Set((run.inventory.pages ?? []).filter((page) => keys.some((key) => typeof page.counts[key] === "number" && (page.counts[key] as number) > 0)).map((page) => page.url));
-  const types = keys.length === 0 ? model.pageTypes : model.pageTypes.filter((type) => type.pages.some((url) => counted.has(url)));
+  // An element that only stands in an opened state (a step of a process, a dialog) counts on the page types of that state.
+  const withElement = new Set(keys.flatMap((key) => statesWith(run, key).map((row) => row.state)));
+  const inStates = new Set((run.siteStates?.states ?? []).filter((state) => withElement.has(state.id)).flatMap((state) => state.pageTypes));
+  const types = keys.length === 0 ? model.pageTypes : model.pageTypes.filter((type) => type.pages.some((url) => counted.has(url)) || inStates.has(type.id));
   const ids = new Set(types.map((type) => type.id));
   const components = model.components.filter((component) => component.pageTypes.some((id) => ids.has(id))).length;
   return { pageTypes: types.length, states: types.length === 0 ? 0 : components + model.processes.length + model.blockers.length };
