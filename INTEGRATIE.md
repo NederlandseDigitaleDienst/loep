@@ -1,0 +1,106 @@
+# Integratie bewijs, 2 december 2026
+
+Deze branch voegt zeventien beoordeelde voorstellen samen op origin/main (6371088e), om conflicten en fouten te vinden voordat ze een voor een de merge queue in gaan. Ze is niet bedoeld om te mergen.
+
+Volgorde, elk met `git merge --no-ff`: #834, #851, #844, #853, #842, #843, #846, #847, #848, #849, #850, #855, #857, #856, #858, #859, #861.
+
+## Afspraken bij het oplossen
+
+- `SWEEP_STAMP_VERSION` in toolbox/src/lib/sweepstamp.ts: één hoger dan main (20), dus 21, met onder 21 één regel per wijziging. Zeven voorstellen raken het stempel (#834, #853, #842, #843, #856, #858, #859); #853 zette 22, dat is 21 geworden.
+- `version:` van een procedure: raakten beide kanten dezelfde procedure, dan krijgt de samenvoeging het volgende nummer na het hoogste van beide kanten, ook zonder tekstconflict. Zo is elke latere wijziging een eigen ophoging.
+- Changelog-fragmenten: alle achttien staan erin; er was geen conflict in changelog.d.
+
+## Conflicten en oplossingen per voorstel
+
+### #844
+- procedures/2.4.4.md: tekstconflict in "Wat de veegronde moet leveren". Regel van #851 (links.inStates, heeft het dossier nu) gehouden, regel van #844 over seenAt (smalle breedte) eronder. version: beide 10 naar 11, nu 12.
+- procedures/4.1.2.md: geen tekstconflict, maar beide 14 naar 15; nu 16.
+- toolbox/src/lib/extractors.ts: import: de ruimere lijst van #844 (contentKeyAt, withoutPageStops erbij). links: de opzet van #851 (linkFlags, inStates, criterion) gehouden, met withNarrowOnly en seenAt van #844 erin (groepeersleutel linkKey plus seenAt, seenAt op de rij, unflagged met "(alleen ...)"). controls: de opzet van #851 (controlRow, controlsInStates, focusTargetOnly) gehouden; withNarrowOnly en seenAt van #844 in de controls-extractor ingebouwd via een nieuwe helper shownControl.
+- toolbox/src/lib/extractors.ts: NARROW_STATE_WIDTH = 400 stond na de samenvoeging twee keer (beide PR's voegden hem toe, zelfde waarde); de tweede declaratie weg.
+- toolbox/src/lib/rundata.ts: StateEvidence.tabwalk: de Pick-vorm van #851 (stopCount, stops, initialFocus, focusThrownAwayBy) gehouden; die dekt het extra veld focusThrownAwayBy van #844.
+### #853
+- procedures/3.3.2.md: stap 1 van #853 (inStates bij een telling, met de bestanden van de toestand), stap 2 van #851 (velden uit forms.inStates.fields). version: beide 7 naar 8, nu 9.
+- procedures/2.4.11.md (7 naar 8 aan beide kanten, nu 9) en procedures/2.5.7.md (6 naar 7 aan beide kanten, nu 8): geen tekstconflict, wel versie opgehoogd.
+- toolbox/src/lib/extractors.ts: import: de lijst uit #844/#851 plus de nieuwe imports van #853 (ZOOM200_MIN_WIDTH, coversContent, Overlay). keyboard: focusInStates(run, criterion) van #851 met fixedLayers van #853 bij 2.4.11.
+- toolbox/src/lib/extractors.ts: pageOfState stond twee keer (#844 lokaal, #853 geëxporteerd en met pageAddress genormaliseerd). De versie van #853 gehouden; die vergelijkt adressen ruimer en wordt elders geïmporteerd.
+- toolbox/src/lib/sweepstamp.ts: geen tekstconflict, maar #834 zette 21 en #853 22. Nu 21 (één hoger dan main), met per wijziging een regel onder 21.
+### #842
+- toolbox/src/commands/modelsweep.ts: einde van de meting van een toestand. De Tab-loop van #834 (heldBefore, stillOpen, stateStillReachedBefore), dan de tijdslimieten, dan de plakproef van #842 als laatste meting (die sluit de context), en de return met measurementsFailed van de andere kant.
+- toolbox/src/lib/rundata.ts: StateEvidence: alleen paste van #842 toegevoegd. images en backgroundImages zijn op main/#851 vervangen door facts, dus die velden van #842 (oude stand) niet teruggezet. loadRun: de nieuwe optionele bestanden van beide kanten (counts, iframes, reflow, zoom200, overlays, paste).
+- toolbox/src/lib/extractors.ts: imports van beide kanten (ControlContrast/GraphicContrast en PasteField). De nieuwe extractor paste van #842 voor tables gezet; tables houdt de signatuur (run, criterion) van #851.
+- toolbox/src/lib/sweepstamp.ts: #842 zette ook 21. Blijft 21, de regel van #842 als derde regel onder 21.
+- procedures/3.3.8.md: geen tekstconflict, beide 6 naar 7; nu 8.
+### #843
+- toolbox/src/commands/collect.ts: imports van beide kanten (paste van #842, colourOnlyOrReason van #843).
+- toolbox/src/lib/rundata.ts: StateEvidence: colourOnly van #843 erbij; tabwalk houdt de Pick-vorm van #834/#851 met heldAfterZoom200 van #853 (de oude vorm van #843 niet teruggezet).
+- toolbox/src/lib/extractors.ts: imports van beide kanten; de nieuwe extractor colourOnly van #843 na de toestandsecties van #851 gezet (beide voegden op dezelfde plek code toe).
+- toolbox/test/extractors.test.ts: import met colourOnly en focusChanges/uiContrast; de nieuwe test van #843 na de tests van #844. Bij het samenvoegen viel de afsluitende regel van de laatste test van #844 weg; teruggezet.
+- toolbox/src/lib/sweepstamp.ts: #843 zette ook 21; blijft 21 met een vierde regel.
+- procedures/1.4.1.md: geen tekstconflict, beide 9 naar 10; nu 11.
+### #846
+- procedures/3.1.2.md: #846 voegde een stap toe (textBlocks), waardoor de latere stappen een nummer opschoven. De extra regel van #851 (elementsWithOwnLanguageInStates) onder stap 6 gehouden en de verwijzing daarin van stap 7 naar stap 8 gezet; stap 7 en 8 in de tekst van #846. R3 in de tekst van #846, met de verwijzing naar elementsWithOwnLanguageInStates van #851 erin. version: beide 10 naar 11, nu 12.
+- toolbox/src/commands/collect.ts en modelsweep.ts: de aanroep languagesOf met de nieuwe optie van #846 ("page", "state") en daarna de meting colourOnly van #843.
+- toolbox/src/commands/instrument-tasks.ts: imports van beide kanten (statesWith, sideFilesOf).
+- toolbox/src/lib/extractors.ts: imports van beide kanten (SURE_WORDS van #846).
+### #847
+- procedures/1.4.1.md: de nieuwe stap 6 van #843 (colourOnly) gehouden; de stappen over formFields en formErrors in de tekst van #847 (fieldsOnlyChangedLook) als stap 7 en 8. version: integratie 11, #847 10; nu 12.
+- procedures/3.2.1.md: de regel over pijltjestoetsen van #847 (ook in toestanden, versturen met een pijltjestoets); de regel over de wandeling in toestanden van #844 (heeft het dossier, met seenAt), die de oude regel over de blocker vervangt. version: beide 6 naar 7, nu 8.
+- procedures/4.1.2.md: de regel over settings van #847 (ook in een toestand); de regels over toestanden en blockers van #851 (controls.inStates, links.inStates, heeft het dossier nu). version: integratie 16, #847 15; nu 17.
+- procedures/3.2.2.md (nu 9), 3.3.1.md (nu 11), 3.3.3.md (nu 7): geen tekstconflict, wel aan beide kanten opgehoogd.
+### #848 en #849
+- Zonder conflicten samengevoegd; geen procedure aan beide kanten gewijzigd.
+### #850
+- procedures/2.1.1.md: alleen de versie; integratie 11, #850 10; nu 12.
+- procedures/4.1.2.md: de regel over dialogs.dialogs van #850 (stateChanged, appeared, closesAgain); de regels over settings (#847) en toestanden en blockers (#851) van de integratie. version: integratie 17, #850 15; nu 18.
+- procedures/4.1.3.md: de eerste regel van #850 (appeared heeft het dossier nu). De tweede regel van de integratie (#847: formulieren in toestanden heeft het dossier), met de uitgevoerde zoekopdracht van #850 bij de knoppen die nog onbekend zijn. version: beide 14 naar 15, nu 16.
+- toolbox/src/commands/states.ts: import uit activate.ts met contextState (integratie) en newTextWatch, TextWatch (#850).
+### #855
+Let op: #855 is gestapeld op een oudere stand van #850 (8d8d5920). De drie reviewcommits die daarna op #850 kwamen, zitten al in de integratie; de conflicten zijn daarom opgelost door de nieuwste tekst van #850 te houden en de toevoegingen van #855 daarin te zetten.
+- procedures/2.5.8.md: stap 6 en 7 van #849 (welke links als lopende tekst tellen), stap 8 van #855 (revealedContent). version: beide 9 naar 10, nu 11.
+- procedures/4.1.2.md: de regels over uitklappers in de tekst van #850 (derde keer bedienen, "tekst verschenen, niet opnieuw bediend"), met triggerState van #855 erin en de nieuwe regels over triggerRole, triggerName en revealed.controls van #855 erachter. In de lijst voor de veegronde: de regel over smalle bedieningselementen van #844 (seenAt) aangevuld met triggerRole en triggerName van #855; de regel over dialogs.dialogs van #855. version: integratie 18, #855 16; nu 19.
+- procedures/1.1.1.md (nu 13), 1.3.1.md (nu 16), 2.4.7.md (nu 9): geen tekstconflict, wel aan beide kanten opgehoogd.
+- toolbox/src/browser/session.ts: in socket.onMessage beide houdgrepen na elkaar: eerst holdsFrame van #842 (hold.ts, plakproef), dan heldWrites van #855 (withWritesHeld). Ze doen bijna hetzelfde (een context houdt frames tegen terwijl een proef handelt); zie "Dubbele hulpfuncties".
+- toolbox/src/instruments/dialog.ts: imports van beide kanten. ProbeOptions krijgt textWatch (#850) en modelParts, revealedEngines (#855), met de hulpfuncties van #855 erna. Voor activate eerst de basislijn van #855 (markShown, IDLE_BASELINE_MS, markShown), dan de aanroep van activate met de opties van #850 (socketMessagesBlocked, socketsSent, textWatch).
+- toolbox/src/commands/states.ts: imports van beide kanten; textWatches (#850) en REVEALED_ENGINE_RUNS, revealedEngines, modelParts (#855) naast elkaar; de opties en het opruimen aan het eind van beide.
+- toolbox/src/lib/extractors.ts: import met DialogState (#855) en StructureCandidates (#851). dialogs: de methodetekst van #850 (nieuwste stand), met de uitleg van #855 over triggerState, revealed, focusToOpened, closedBy en modelState erachter; de rijen via dialogRow van #855.
+### #857
+- procedures/1.3.1.md: stap 8 van #857 (engine.inDialogs), stap 9 van #851 (de delen inStates). In de lijst voor de veegronde: de engine-regel van #857, de regel over toestanden van #851 (heeft het dossier nu). version: beide 15 naar 16, nu 17.
+- procedures/3.1.2.md: de nieuwe stap van #857 over `engine` (valid-lang, sia-r7, inDialogs) als stap 9 achter de stappen van #846 en #851; de verwijzing daarin van stap 5 naar stap 6 gezet (elementsWithOwnLanguage is na #846 stap 6). version: integratie 12, #857 11; nu 13.
+- procedures/2.4.4.md: alleen de versie; integratie 12, #857 11; nu 13.
+- procedures/1.1.1.md: geen tekstconflict, beide 12 naar 13; nu 14.
+- toolbox/src/commands/states.ts: socketMessagesSent (#850) en dismissedDuring (#857) naast elkaar.
+- toolbox/src/lib/rundata.ts: FormErrorState krijgt state (#847) en viewport "smal" (#857); settings krijgt beide velden; formsInStates en arrowFocusInStates van #847 gehouden.
+- toolbox/src/lib/extractors.ts: dialogs en formErrors: woord voor woord samengevoegd tegen de gemeenschappelijke basis: de methodetekst van #850/#847 met stepsNotExamined: notExaminedSteps(run, ...) van #857. focusChanges.arrowKeys: inStates van #847 en blockedStepsField van #857. settings: de methodetekst noemt nu zowel de smalle dialoog (#857) als de toestanden van het sitemodel (#847).
+- toolbox/test/extractors.test.ts: één import met de namen van beide kanten; de tests van #857 na die van #843 en #844, met de afsluitende regel van de test ervoor teruggezet.
+### #856
+- toolbox/src/instruments/forms.ts: attemptSubmit houdt de parameter pristine van #847 en het retourtype Attempt | string van #856. Voor de eerste poging worden per formulier zowel het uiterlijk van de velden (#847, pristinePerForm) als de feiten voor de stap voor versturen (#856, factsPerForm) gelezen.
+- toolbox/src/lib/extractors.ts: formErrors woord voor woord samengevoegd: de methodetekst en velden van #847 en #857 met confirmation van #856 erachter.
+- toolbox/src/lib/sweepstamp.ts: #856 zette ook 21; blijft 21 met een vijfde regel.
+### #858
+- procedures/1.4.4.md: stap 8 (zoom.textScaling) en 9 (zoom.content) van #858, de stap over zoom.states van #853 als stap 10. version: beide 10 naar 11, nu 12.
+- toolbox/src/commands/collect.ts: de plakproef van #842 en daarna de meting met alleen de tekst groter van #858; elk opent een eigen context.
+- toolbox/src/commands/modelsweep.ts: import van textsize.ts (#858) naast ZOOM200_MIN_WIDTH (#853). In een toestand: reflow met held (#853); dan de tekstgroottes vóór 200% (#858); zoom200 alleen vanaf 640 pixels breed (#853), met in de callback eerst de tekstgroottes op 200% (#858) en dan stillThere (#853); daarna textScaling (#858). Gevolg: in een toestand smaller dan 640 pixels krijgt textScaling een lege lijst voor 200% (zie bevindingen).
+- toolbox/src/lib/estimate-sweep.ts: de plakparameters van #842 en capturedStateShare 0.5 met de uitleg van #858.
+- toolbox/src/lib/rundata.ts: textScaling van #858 vóór facts van #851 (dat links, controls en timers verving).
+- toolbox/src/lib/extractors.ts: imports van beide kanten; de dekking per toestand heeft reflow320, zoom200 (#853) en textOnlyLarger (#858); in de overflow-extractor states en fixedLayersNarrow (#853) en textScaling bij zoom200 (#858); de nieuwe functies van #858 (textOnlyLarger en hulpfuncties) na fixedLayers van #853.
+- toolbox/src/lib/sweepstamp.ts: #858 zette ook 21; blijft 21 met een zesde regel.
+- toolbox/test/sitemodel.test.ts: in vijf testgegevens de bestanden en dekking van beide kanten (reflow, zoom200 en textScaling).
+### #859
+- toolbox/src/lib/sweepstamp.ts: #859 zette ook 21; blijft 21 met een zevende regel.
+- toolbox/test/procedure-fields.test.ts: de test van #844 en de test van #859 na elkaar.
+- procedures/1.2.1.md (nu 8), 1.2.2.md (nu 9), 1.2.3.md (nu 8), 1.2.5.md (nu 8), 1.4.2.md (nu 10): geen tekstconflict, wel aan beide kanten opgehoogd.
+### #861
+- procedures/1.4.1.md (integratie 12, #861 10; nu 13), 1.4.3.md (16 en 15; nu 17): alleen de versie.
+- procedures/1.4.10.md en 1.4.4.md: de regels over toestanden van #853 (reflow.states, zoom.states, fixedLayersNarrow) gehouden, met de nieuwe verwijzing van #861 naar de bestanden (`reflow.json` en `reflow.png`, `zoom200.json` en `zoom200.png` in de map `files` van de toestand). 1.4.10 nu 12, 1.4.4 nu 13.
+- toolbox/src/lib/dossier.ts: import met readsAnyStateSection, STATES_COMPARED_NL (#851) en siteStatesOf (#861); siteStates via siteStatesOf van #861, met inStatesMethod van #851 erna.
+- toolbox/test/sitemodel.test.ts: de nieuwe vorm van #861 (stateCoverage, measuredOnStart, alleen ontbrekende metingen in coverage), met de sleutels reflow320, zoom200 (#853) en textOnlyLarger (#858) in de verwachte dekking van het menu, en de controle op textOnlyLarger van #858 omgezet naar measuredOnStart.
+- toolbox/test/sitemodel.test.ts: geen tekstconflict maar wel een typefout na de samenvoeging: de test van #844 las dialog.files.contrast, en #861 haalde files uit de rij in het dossier. Omgezet naar fileOf(dialog, "contrast"), zoals de rest van de test na #861.
+
+## Dubbele hulpfuncties
+
+- `isMeaningfulWrite` in toolbox/src/lib/meaningful-write.ts (#850) en `writeSendsForm` in toolbox/src/instruments/forms.ts (#856): niet samengevoegd, de betekenis verschilt. De eerste zegt of een verzoek iets kan wijzigen (geen GET of HEAD, geen toegestane lezing, naar dezelfde site of een adres waar de run mag versturen). De tweede zegt of een schrijfverzoek de verzending van dit ene formulier is (een navigatie van het hoofdvenster, of xhr/fetch of het action-pad op dezelfde origin). Ze kunnen naast elkaar bestaan; `writeSendsForm` zou hooguit `isMeaningfulWrite` als eerste filter kunnen gebruiken.
+- `holdSockets`/`holdsFrame` in toolbox/src/browser/hold.ts (#842) en `withWritesHeld`/`holdWritesUntilClosed` in toolbox/src/browser/session.ts (#855): bijna dezelfde houdgreep (een context houdt frames tegen terwijl een proef handelt). #842 houdt alleen sockets tegen (frames en nieuwe verbindingen), #855 ook elk verzoek dat geen GET of HEAD is. Beide staan nu na elkaar in `socket.onMessage`. Eén mechanisme met twee standen zou eenvoudiger zijn; dat hoort in een vervolgvoorstel, niet in deze integratie.
+- `pageOfState`: #844 en #853 voegden elk een eigen versie toe in extractors.ts; die van #853 is gehouden (adressen genormaliseerd met `pageAddress`). De extractor `paste` van #842 zoekt de pagina van een toestand nog met een eigen vergelijking op `item.url`; die zou `pageOfState` kunnen gebruiken.
+- `NARROW_STATE_WIDTH` (400) stond twee keer in extractors.ts; één declaratie gehouden.
+- Tekst die vanzelf verandert: #850 deelt per pagina een `TextWatch`, #855 zet vóór elke activering een basislijn met `markShown` en 400 ms wachten. Beide staan nu in dialog.ts. Dat kost per knop 400 ms extra en meet deels hetzelfde.
+- Plakproef en tekstvergroting in collect.ts (#842, #858) openen elk een eigen context en laden de pagina opnieuw; dat is bewust (de plakproef sluit haar context), maar het zijn twee extra laadbeurten per pagina.
