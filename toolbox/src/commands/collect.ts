@@ -24,6 +24,7 @@ import { picturesWithText, recountRecognised, type PictureReport } from "../inst
 import { Crowd, inOrder, sweepAtOnce, withSpacing } from "../lib/atonce.ts";
 import { betweenWidths } from "../instruments/widths.ts";
 import { timeLimits } from "../instruments/timelimits.ts";
+import { mayHoldPasteField, PASTE_KIND, PASTE_NOTE, pasteProbe, type PasteProbe } from "../instruments/paste.ts";
 import { ModelSweep } from "./modelsweep.ts";
 import { SESSION_WATCH_FILE, startSessionWatch } from "./watch-session.ts";
 import type { Sample, SampleItem } from "./sample.ts";
@@ -321,6 +322,26 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
       });
     } finally {
       await context.close().catch(() => undefined);
+    }
+  }
+
+  // Pasting into every password field and field for a one-time code (3.3.8), on a page that is then thrown away.
+  // A page whose facts show no such field is not loaded again for it; the file says so.
+  {
+    const facts = await readJson<{ controls?: Parameters<typeof mayHoldPasteField>[0] }>(join(dir, "facts.json")).catch(() => null);
+    if (facts && !mayHoldPasteField(facts.controls ?? [])) {
+      await writeJson(join(dir, "probes", "paste.json"), { note: PASTE_NOTE, pasted: PASTE_KIND, fields: [], skippedNl: "De feiten van de pagina tonen geen wachtwoordveld en geen veld voor een eenmalige code." } satisfies PasteProbe);
+    } else {
+      const context = await open({});
+      try {
+        await measureLoaded(entry.url, sampledIn(context, "collect:paste"), async ({ page }) => {
+          const probe = await pasteProbe(page, sweep.guard);
+          await writeJson(join(dir, "probes", "paste.json"), probe);
+          summary.paste = { fields: probe.fields.length, arrived: probe.fields.filter((field) => field.arrived === true).length, refused: probe.fields.filter((field) => field.arrived === false).length };
+        });
+      } finally {
+        await context.close().catch(() => undefined);
+      }
     }
   }
 

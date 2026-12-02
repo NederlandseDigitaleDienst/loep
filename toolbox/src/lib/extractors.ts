@@ -1,5 +1,6 @@
 import type { MediaElement, MediaReport } from "../instruments/media.ts";
 import type { ContentInventory } from "../instruments/overflow.ts";
+import type { PasteField } from "../instruments/paste.ts";
 import { contrastRatio, floorRatio, type Rgb } from "./contrast.ts";
 import { requestVerdict } from "./sendrefusals.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
@@ -1328,6 +1329,48 @@ export const forms: Extractor = (run) => {
   };
 };
 
+/** One field the sweep pasted into, as a row of the dossier. */
+const pasteRow = (field: PasteField): Record<string, unknown> => ({
+  field: field.where,
+  kind: field.kind,
+  type: field.type,
+  accessibleName: field.name,
+  autocomplete: field.autocomplete,
+  onpaste: field.onpaste,
+  arrived: field.arrived,
+  prevented: field.prevented ? `${field.prevented}-handler` : null,
+  ...(field.reasonNl ? { reasonNl: field.reasonNl } : {}),
+  ...(field.notTriedNl ? { notTriedNl: field.notTriedNl } : {}),
+});
+
+/**
+ * Whether pasting works in every password field and field for a one-time code: on every page of the sample, behind the
+ * login too, and in every opened state of the site model (3.3.8). A field on more pages with the same outcome is one row.
+ */
+export const paste: Extractor = (run) => {
+  const measured = run.pages.filter((page) => page.paste);
+  const states = reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.paste);
+  if (measured.length === 0 && states.length === 0) return { examined: false, note: "In deze run is niet in wachtwoord- en codevelden geplakt: de veegronde is gedaan met een versie van loep van voor deze meting." };
+  const fields = group(
+    run,
+    (page) => page.paste?.fields ?? [],
+    (field) => canonicalJson(pasteRow(field)),
+  ).map((entry) => ({ ...pasteRow(entry.example), pages: pagesText(entry.pages, run.pages.length) }));
+  const inStates = states.flatMap((state) => run.stateEvidence![state.id]!.paste!.fields.map((field) => ({ state: state.id, ...pasteRow(field) })));
+  const all = [...measured.flatMap((page) => page.paste!.fields), ...states.flatMap((state) => run.stateEvidence![state.id]!.paste!.fields)];
+  return {
+    examined: true,
+    method: "Per wachtwoordveld en per veld voor een eenmalige code (`autocomplete=\"one-time-code\"`, of een naam als verificatiecode, sms-code of eenmalige code) is de vaste testwaarde `text` op het klembord gezet en met Ctrl+V (Cmd+V) geplakt, zoals een gebruiker plakt, en daarna teruggelezen. Op elke pagina van de steekproef, ook achter de inlog, en in elke geopende toestand uit het sitemodel. `arrived` zegt of de waarde aankwam, `prevented` welke handler van de pagina het plakken tegenhield, `onpaste` wat er in de code van het veld staat. Er is niets verstuurd: geen Enter, geen klik, en het veld kreeg daarna zijn oude waarde terug. Een veld dat verborgen, uitgeschakeld of alleen-lezen was of geen focus kreeg, is niet geprobeerd (`notTriedNl`).",
+    pagesExamined: measured.length,
+    ...(measured.length < run.pages.length ? { pagesNotExamined: run.pages.filter((page) => !page.paste).map((page) => page.label) } : {}),
+    statesExamined: states.length,
+    fieldsTried: all.filter((field) => field.arrived !== null).length,
+    pasteRefused: all.filter((field) => field.arrived === false).length,
+    fields,
+    states: inStates,
+  };
+};
+
 export const tables: Extractor = (run) => ({
   pagesExamined: run.pages.length,
   tablesExamined: run.pages.reduce((sum, page) => sum + page.facts.tables.length, 0),
@@ -2248,6 +2291,7 @@ export const EXTRACTORS: Record<string, Extractor> = {
   targetSize,
   consistency,
   forms,
+  paste,
   tables,
   screenshots,
   viewport,

@@ -7,6 +7,7 @@ import { wholePageScreenshot } from "../browser/screenshot.ts";
 import { frameAsPage } from "../browser/frame.ts";
 import type { WriteGuard } from "../browser/session.ts";
 import { collectFacts } from "../instruments/facts.ts";
+import { pasteProbe } from "../instruments/paste.ts";
 import { timeLimits, timeLimitsAfterSubmit } from "../instruments/timelimits.ts";
 import { pageContrast } from "../instruments/contrast.ts";
 import { focusCoveredInState, tabWalk } from "../instruments/keyboard.ts";
@@ -691,6 +692,9 @@ export class ModelSweep {
     });
     // The Tab walk comes last: it moves focus, which can close what was opened. It starts where focus is, so inside an opened dialog it stays there.
     await writeJson(file("tabwalk", "tabwalk.json"), await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS }));
+    // Pasting into every password field and field for a one-time code in this state (3.3.8). Focus moves to such a field, so it comes after the Tab walk;
+    // the field gets back what it held, and nothing is sent.
+    await extra("paste", "paste.json", async () => ({ ...(await pasteProbe(page, this.guard)) }));
     // What can be a time limit in this state (2.2.1). Waiting timers are set off, which changes the page: after everything else.
     await extra("timeLimits", "timelimits.json", async () => ({ ...(await timeLimits(page, this.seededCookies)) }));
     return { dir, files, engineSummary: engines.summary, contrast: counts, largestOverlayShare: covering[0]?.share ?? 0, stillReachedAfterMeasuring: stillReached, clippedBefore };

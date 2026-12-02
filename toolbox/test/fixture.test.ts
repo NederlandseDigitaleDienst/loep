@@ -18,6 +18,7 @@ import { CRITERIA } from "../src/lib/wcag.ts";
 import { decideWrites, recordWrites, writeBudget, type WritePermission } from "../src/lib/writes.ts";
 import { DEFAULT_DAEMON_LIMITS, Politeness, scopeForRun, TEST_VALUES } from "../src/session/safety.ts";
 import { openSurface } from "../src/session/surface.ts";
+import { pasteProbe } from "../src/instruments/paste.ts";
 
 const FIXTURES = fileURLToPath(new URL("../fixtures/", import.meta.url));
 const SERVED = join(FIXTURES, "sites");
@@ -241,6 +242,37 @@ describe("fixture server", () => {
     }
     assert.deepEqual(problems, []);
     assert.deepEqual(fixture.writes(), [], "loading pages must not send anything");
+  });
+
+  test("the sweep's paste is stopped by onpaste in both password fields of the defect variant, arrives on the twin, and sends nothing", async (context) => {
+    if (!browser) return context.skip("no browser available");
+    const found: Record<string, unknown>[] = [];
+    for (const key of ["defect", "clean"] as const) {
+      const loggedIn = await fetch(`${fixture.origins[key]}/inloggen`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ gebruikersnaam: ACCOUNT.username, wachtwoord: ACCOUNT.password }) });
+      const browserContext = await browser.newContext();
+      // The cookie choice is made, as the sweep makes it: a banner on the twin would keep the focus to itself.
+      await browserContext.addCookies([
+        { name: SESSION_COOKIE, value: /=([a-f0-9]+)/.exec(loggedIn.headers.get("set-cookie") ?? "")![1]!, url: fixture.origins[key] },
+        { name: "cookiekeuze", value: "weigeren", url: fixture.origins[key] },
+      ]);
+      const page = await browserContext.newPage();
+      await page.route("**/vragenlijst/bezoek", (route) => route.abort());
+      for (const [path, id] of [["/inloggen.html", "wachtwoord"], ["/mijn/gegevens.html", "huidig-wachtwoord"]] as const) {
+        await page.goto(`${fixture.origins[key]}${path}`, { waitUntil: "load" });
+        const probe = await pasteProbe(page);
+        const field = probe.fields.find((entry) => entry.where === `input#${id}`)!;
+        assert.ok(field, `${key} ${path}: #${id} is pasted into`);
+        found.push({ key, id, arrived: field.arrived, prevented: field.prevented, onpaste: field.onpaste, restored: field.restored, value: await page.inputValue(`#${id}`) });
+      }
+      await browserContext.close();
+    }
+    assert.deepEqual(found, [
+      { key: "defect", id: "wachtwoord", arrived: false, prevented: "paste", onpaste: "return false", restored: true, value: "" },
+      { key: "defect", id: "huidig-wachtwoord", arrived: false, prevented: "paste", onpaste: "return false", restored: true, value: "" },
+      { key: "clean", id: "wachtwoord", arrived: true, prevented: null, onpaste: null, restored: true, value: "" },
+      { key: "clean", id: "huidig-wachtwoord", arrived: true, prevented: null, onpaste: null, restored: true, value: "" },
+    ]);
+    assert.deepEqual(fixture.writes(), [], "pasting sends nothing");
   });
 
   test("a menu link is the current page only on that page, and the current section on the pages below it, on both twins", async (context) => {
