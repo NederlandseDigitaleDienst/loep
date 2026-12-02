@@ -297,12 +297,20 @@ export async function textBehindSomething(page: Page, places: string[]): Promise
         const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
         if (!top || related(top, element) || top.shadowRoot) return null;
         // Only something that sits over the page counts: a sibling that overlaps in the normal flow is layout, not a layer.
-        // A layer that holds the element itself, such as the dialog a close button is in, is where the element is, not over it.
-        for (let node: Element | null = top; node; node = node.parentElement) {
-          const position: string = getComputedStyle(node).position;
-          if (position === "fixed" || position === "sticky" || node.localName === "dialog" || node.matches(":modal")) return node.contains(element) ? null : loep.describe(top).path.join(" >>> ");
-        }
-        return null;
+        const layerOf = (start: Element): Element | null => {
+          for (let node: Element | null = start; node; node = node.parentElement) {
+            const position: string = getComputedStyle(node).position;
+            if (position === "fixed" || position === "sticky" || node.localName === "dialog" || node.matches(":modal")) return node;
+          }
+          return null;
+        };
+        const layer = layerOf(top);
+        if (!layer) return null;
+        // Something else in the same dialog, such as a badge over a button in it, is part of where the element is.
+        // A fixed or sticky layer that holds both is not: a page fixed in place for a scroll lock, or a dropdown over a sticky header.
+        const own = layerOf(element);
+        if (own === layer && (layer.localName === "dialog" || layer.matches(":modal"))) return null;
+        return loep.describe(top).path.join(" >>> ");
       });
       window.scrollTo(original[0], original[1]);
       return found;

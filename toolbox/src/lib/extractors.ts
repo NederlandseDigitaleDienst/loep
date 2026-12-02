@@ -1059,8 +1059,12 @@ function placedStops(run: RunData): PlacedStop[] {
   return placed;
 }
 
-/** Rows of a table of Tab stops: at most this many, the rest counted under `rowsLeftOut`. */
+/** Rows of a table of Tab stops: at most this many, the rest listed in short under `rowsLeftOut`. */
 const STOP_ROWS = 40;
+/** Rows listed in short under `rowsLeftOut`, per table; `count` has them all. */
+const STOP_ROWS_LISTED = 100;
+/** Buttons and fields: kept first when a table of Tab stops is cut short, since a site has far fewer of them than links. */
+const CONTROL_TAGS = new Set(["button", "input", "select", "textarea", "summary"]);
 
 /** Other places of one row, with their own crop: at most this many, the rest counted. */
 const ELSEWHERE = 5;
@@ -1200,6 +1204,7 @@ export const keyboard: Extractor = (run, criterion) => {
       ...(entry.example.page === null ? { open: openOfState(run, entry.example.seenAt) } : {}),
       occurrences: entry.count,
       pages: pagesText(entry.pages, run.pages.length),
+      firstPage: entry.pages[0] ?? null,
       seenAt: entry.seenAt,
       // The same element in the narrow window or in a state has a crop of its own there.
       ...(entry.firstAt.length > 1 ? { elsewhere: entry.firstAt.slice(1, 1 + ELSEWHERE).map((item) => ({ seenAt: item.seenAt, pixelShare: item.stop.focusPixelShare, screenshot: item.screenshot, ...(item.page === null ? { open: openOfState(run, item.seenAt) } : {}) })), ...(entry.firstAt.length - 1 > ELSEWHERE ? { elsewhereCount: entry.firstAt.length - 1 } : {}) } : {}),
@@ -1208,11 +1213,19 @@ export const keyboard: Extractor = (run, criterion) => {
   };
   const key = stopKey;
   const stopsWhere = (items: PlacedStop[], pick: (stop: Stop) => boolean, by: (stop: Stop) => string = key) => groupPlaced(items.filter((item) => pick(item.stop)), (item) => by(item.stop));
-  // A site whose focus never shows has a row for every element: the first rows say what there is to say, the rest is counted.
-  const leftOut: Record<string, number> = {};
-  const capped = <T>(name: string, rows: T[]): T[] => {
-    if (rows.length > STOP_ROWS) leftOut[name] = rows.length - STOP_ROWS;
-    return rows.slice(0, STOP_ROWS);
+  // A site whose focus never shows has a row for every element. The rows kept are the ones that say most: buttons and
+  // fields before links, then what only a state has, then what occurs most. The rest is listed in short, to measure.
+  const leftOut: Record<string, { count: number; rows: { tag: string; name: string; seenAt: string[]; firstPage: string | null }[] }> = {};
+  const capped = <T extends { tag: string; name: string; seenAt: string[]; firstPage: string | null; occurrences: number }>(name: string, rows: T[]): T[] => {
+    if (rows.length <= STOP_ROWS) return rows;
+    const onlyInStates = (row: T): boolean => row.seenAt.every((seenAt) => seenAt !== STANDARD_SEEN && !seenAt.endsWith(" breed"));
+    const rank = (row: T): number[] => [CONTROL_TAGS.has(row.tag) ? 0 : 1, onlyInStates(row) ? 0 : 1, -row.occurrences];
+    const order = rows.map((row, index) => ({ row, index, rank: rank(row) })).sort((a, b) => a.rank.map((value, at) => value - b.rank[at]!).find((difference) => difference !== 0) ?? a.index - b.index);
+    const kept = new Set(order.slice(0, STOP_ROWS).map((entry) => entry.index));
+    const dropped = order.slice(STOP_ROWS).map((entry) => entry.row);
+    leftOut[name] = { count: dropped.length, rows: dropped.slice(0, STOP_ROWS_LISTED).map((row) => ({ tag: row.tag, name: row.name, seenAt: row.seenAt, firstPage: row.firstPage })) };
+    // The rows kept stay in the order of the table.
+    return rows.filter((_, index) => kept.has(index));
   };
   const thrownAway = [
     ...run.pages.flatMap((page) => [...(page.tabwalk.focusThrownAwayBy ?? []).map((entry) => ({ entry, seenAt: STANDARD_SEEN, page: page.label })), ...(page.tabwalkNarrow?.focusThrownAwayBy ?? []).map((entry) => ({ entry, seenAt: NARROW_SEEN, page: page.label }))]),
@@ -1229,7 +1242,7 @@ export const keyboard: Extractor = (run, criterion) => {
     tabStopsExamined: run.pages.reduce((sum, page) => sum + page.tabwalk.stopCount, 0),
     tabStopsExaminedElsewhere: { narrowWindow: run.pages.reduce((sum, page) => sum + (page.tabwalkNarrow?.stopCount ?? 0), 0), states: walkedStates.reduce((sum, state) => sum + (run.stateEvidence?.[state.id]?.tabwalk?.stopCount ?? 0), 0) },
     ...(run.siteModel ? { stateWalksLeftOut: reachedStates(run).flatMap((state) => (stateWalkLeftOut(run, state) ? [{ state: state.id, reasonNl: stateWalkLeftOut(run, state) }] : [])) } : {}),
-    method: "Elke pagina is met de Tab-toets doorlopen tot de focus het document verliet. Per stop is een schermafbeelding met en zonder focus vergeleken. Vanaf elke Tab-stop zijn daarna de pijltjestoetsen ingedrukt; elementen die zo focus kregen tellen als bereikt. Dezelfde meting is gedaan in het venster van 360 pixels breed en in elke geopende toestand uit het sitemodel (vanaf waar de focus na het openen stond). Uit een toestand tellen alleen de stops die de Tab-loop van de eigen pagina niet had, en alleen als de toestand na de loop nog open was; `stateWalksLeftOut` noemt de toestanden waarvan de loop daarom niet meetelt. De tabellen met stops nemen die mee: `seenAt` zegt per rij waar het element zo voorkwam (`standaard`, `360 breed` of de naam van een toestand), `screenshot` is de uitsnede met focus van de eerste plek, en `elsewhere` geeft voor de andere plekken (hooguit vijf; `elsewhereCount` telt ze als het er meer zijn) hun eigen `pixelShare` en uitsnede. Een stop die een element met alleen een pictogram is, wordt herkend aan zijn naam, en zonder naam aan zijn plek. `focusIndicatorSamples` is alleen het standaardvenster. Een plek in een toestand heeft `open`: wat je achter `loep open` zet om er in een sessie te komen. Een toestand in een smal venster is vergeleken met de Tab-loop van de pagina in het smalle venster. De tabellen `noVisibleFocusChange`, `focusOutsideViewport` en `focusNotMeasured` hebben hooguit 40 rijen; `rowsLeftOut` telt wat er niet meer in paste.",
+    method: "Elke pagina is met de Tab-toets doorlopen tot de focus het document verliet. Per stop is een schermafbeelding met en zonder focus vergeleken. Vanaf elke Tab-stop zijn daarna de pijltjestoetsen ingedrukt; elementen die zo focus kregen tellen als bereikt. Dezelfde meting is gedaan in het venster van 360 pixels breed en in elke geopende toestand uit het sitemodel (vanaf waar de focus na het openen stond). Uit een toestand tellen alleen de stops die de Tab-loop van de eigen pagina niet had, en alleen als de toestand na de loop nog open was; `stateWalksLeftOut` noemt de toestanden waarvan de loop daarom niet meetelt. De tabellen met stops nemen die mee: `seenAt` zegt per rij waar het element zo voorkwam (`standaard`, `360 breed` of de naam van een toestand), `screenshot` is de uitsnede met focus van de eerste plek, en `elsewhere` geeft voor de andere plekken (hooguit vijf; `elsewhereCount` telt ze als het er meer zijn) hun eigen `pixelShare` en uitsnede. Een stop die een element met alleen een pictogram is, wordt herkend aan zijn naam, en zonder naam aan zijn plek. `focusIndicatorSamples` is alleen het standaardvenster. Een plek in een toestand heeft `open`: wat je achter `loep open` zet om er in een sessie te komen. Een toestand in een smal venster is vergeleken met de Tab-loop van de pagina in het smalle venster. De tabellen `noVisibleFocusChange`, `focusOutsideViewport` en `focusNotMeasured` hebben hooguit 40 rijen, met knoppen en velden eerst, dan wat alleen in een toestand voorkwam, dan wat het vaakst voorkwam; `rowsLeftOut` geeft het aantal dat er niet meer in paste en die rijen kort, met `firstPage`.",
     focusVisibleThreshold: FOCUS_VISIBLE_THRESHOLD,
     pages: perPage.map(({ page, expected, unreached, backwardJumps }) => ({ page: page.label, walk: page.tabwalk.outcome, stops: page.tabwalk.stopCount, focusableElements: expected, notReachedByTab: unreached.length, backwardJumps, orderScreenshot: `${page.dir}/probes/tabwalk.png` })),
     reachedWithArrowKeys: group(run, (page) => (page.tabwalk.arrowReach ?? []).map((entry) => ({ ...entry, count: entry.reached.length })), (entry) => `${entry.from}|${entry.key}|${entry.count}`).map((entry) => ({ fromTabStop: entry.example.from, key: entry.example.key, elementsReached: entry.example.count, examples: entry.example.reached.slice(0, 3).map((item) => `${item.tag} "${item.text}"`), pages: pagesText(entry.pages, run.pages.length) })),
@@ -2336,6 +2349,7 @@ export const uiContrast: Extractor = (run) => {
     // A state opened in a narrow window is compared with the page at 320 wide, when that was measured.
     const narrow = state.viewport !== null && state.viewport !== undefined && state.viewport.width <= NARROW_STATE_WIDTH && run.contrast!.some((entry) => entry.width === SMALLEST_WIDTH);
     const onPage = looksOn(state.url ? slugOf.get(state.url) : undefined, narrow ? SMALLEST_WIDTH : undefined);
+    const placesOnPage = new Set(run.contrast!.filter((entry) => entry.width === (narrow ? SMALLEST_WIDTH : undefined) && (!state.url || !slugOf.get(state.url) || entry.slug === slugOf.get(state.url))).flatMap((entry) => [...(entry.controls ?? []), ...(entry.graphics ?? [])].map((item) => item.where)));
     const measured = [
       { scheme: "light", contrast: evidence?.contrast },
       { scheme: "dark", contrast: evidence?.contrastDark },
@@ -2343,14 +2357,19 @@ export const uiContrast: Extractor = (run) => {
     return measured.flatMap(({ scheme, contrast }) => {
       if (!contrast) return [];
       const left = new Map(onPage);
-      const own = <T extends Part>(items: T[] | undefined): T[] =>
-        (items ?? []).filter((item) => {
-          if ((item as { behindOverlay?: string }).behindOverlay) return false;
-          const remaining = left.get(look(scheme, item)) ?? 0;
-          if (remaining === 0) return true;
-          left.set(look(scheme, item), remaining - 1);
-          return false;
-        });
+      // Of the state items that look like the page's, those at a place the page has go first: what is left is at a new place.
+      const own = <T extends Part & { where: string }>(items: T[] | undefined): T[] => {
+        const inFront = (items ?? []).filter((item) => !(item as { behindOverlay?: string }).behindOverlay);
+        const matched = new Set<T>();
+        for (const pass of [true, false])
+          for (const item of inFront.filter((entry) => placesOnPage.has(entry.where) === pass)) {
+            const remaining = left.get(look(scheme, item)) ?? 0;
+            if (remaining === 0) continue;
+            left.set(look(scheme, item), remaining - 1);
+            matched.add(item);
+          }
+        return inFront.filter((item) => !matched.has(item));
+      };
       return [{ scheme, seenAt: state.id, page: null, own: state.id, controls: own(contrast.controls), graphics: own(contrast.graphics) }];
     });
   });

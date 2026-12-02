@@ -490,11 +490,32 @@ test("a state row says how to open the state, a narrow state and a state outside
 test("the focus tables leave the link target out of a row and are cut short with a count (#829)", () => {
   const stop = (path: string, text: string, href: string) => element("a", path, { index: 0, inViewport: true, visible: true, focusPixelShare: 0, clipVerified: true, coveredBy: null, outline: "none", href, text });
   const stops = [stop("#a1", "Lees meer", "/een"), stop("#a2", "Lees meer", "/twee"), ...Array.from({ length: 44 }, (_, index) => stop(`#n${index}`, `Onderwerp ${String.fromCharCode(97 + (index % 26))}${String.fromCharCode(97 + Math.floor(index / 26))}`, "/"))];
-  const first = page("P1", "https://site.nl/", {}, { scrollRegions: [], tabwalkDark: null, tabwalk: { outcome: "completed", stopCount: stops.length, stops } });
-  const found = keyboard(runOf(first), "2.4.7") as { noVisibleFocusChange: { name: string; occurrences: number }[]; rowsLeftOut: Record<string, number> };
+  // The search button comes last in the walk and in the order of the table: it is kept all the same.
+  const button = element("button", "#zoek", { index: 46, inViewport: true, visible: true, focusPixelShare: 0, clipVerified: true, coveredBy: null, outline: "none", href: null, text: "Zoeken" });
+  const all = [...stops, button];
+  const first = page("P1", "https://site.nl/", {}, { scrollRegions: [], tabwalkDark: null, tabwalk: { outcome: "completed", stopCount: all.length, stops: all } });
+  const found = keyboard(runOf(first), "2.4.7") as { noVisibleFocusChange: { tag: string; name: string; occurrences: number }[]; rowsLeftOut: Record<string, { count: number; rows: { tag: string; name: string; seenAt: string[]; firstPage: string }[] }> };
   assert.equal(found.noVisibleFocusChange.length, 40);
-  assert.deepEqual(found.rowsLeftOut, { noVisibleFocusChange: 5 }, "45 rows: two links with the same text and another target are one row");
-  assert.equal(found.noVisibleFocusChange.find((row) => row.name === "Lees meer")?.occurrences, 2);
+  assert.ok(found.noVisibleFocusChange.some((row) => row.tag === "button"), "a button survives 45 link rows");
+  assert.equal(found.noVisibleFocusChange.find((row) => row.name === "Lees meer")?.occurrences, 2, "it occurs most of the links, and two links with the same text and another target are one row");
+  const left = found.rowsLeftOut.noVisibleFocusChange!;
+  assert.equal(left.count, 6, "46 rows, 40 kept");
+  assert.deepEqual(left.rows[0], { tag: "a", name: left.rows[0]!.name, seenAt: ["standaard"], firstPage: "P1" }, "each row left out says where to measure it");
+  assert.equal(left.rows.length, 6);
+});
+
+test("a state element that looks like one on the page is taken for it at the same place first, so a new place stays a row (#829)", () => {
+  // Sliders that are not measured are rows of their own, with their place: they show which state element was kept.
+  const slider = (where: string) => ({ tag: "input", text: "", region: "main", where, box, outside: null, edge: null, fill: null, edgeRatio: null, fillRatio: null, outcome: "cantTell", reason: "schuifregelaar van de browser" });
+  const first = page("P1", "https://site.nl/", {});
+  const run = withStates(
+    { ...runOf(first), contrast: [{ url: first.item.url, slug: first.item.slug, scheme: "light", measurements: [], controls: [slider("#volume")], graphics: [] }] } as unknown as RunData,
+    [capturedState("component-speler")],
+    // The new slider comes first in the state; the slider of the page stands where it stood.
+    { "component-speler": { contrast: { measurements: [], controls: [slider("#snelheid"), slider("#volume")], graphics: [] } } },
+  );
+  const found = uiContrast(run, "1.4.11") as { controls: { candidates: { where: string; windows: string[] }[] } };
+  assert.deepEqual(found.controls.candidates.map((row) => [row.where, row.windows]), [["#snelheid", ["component-speler"]], ["#volume", ["standaard"]]], "the new slider is the row of the state, not the one the page has");
 });
 
 test("a state leaves out what its page has by kind, text and colours, counted, and in the narrow window at 320 wide (#829)", () => {

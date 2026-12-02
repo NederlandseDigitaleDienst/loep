@@ -643,8 +643,10 @@ test("an element without text gets a name from the DOM: aria-labelledby, title, 
   await page.context().close();
 });
 
-test("a control under an open dialog lies behind a layer, a control inside the dialog does not, also under another element there (#829)", async () => {
+test("a control under an open dialog lies behind a layer, a control inside the dialog does not, also under another element there, and a sticky header is no dialog (#829)", async () => {
   const page = await open("/layer.html");
+  const [inHeader] = await textBehindSomething(page, ["#kop"]);
+  assert.ok(inHeader, "a sticky layer that holds both is no dialog: what lies over the button is reported");
   await page.click("#opent");
   const [behind, inside, underBadge] = await textBehindSomething(page, ["#opent", "#sluit", "#onder"]);
   assert.ok(behind, "the button of the page under the dialog");
