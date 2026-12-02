@@ -1091,22 +1091,52 @@ const REGION_ROLES = new Set(["main", "navigation", "banner", "contentinfo", "co
 /** Tags that are controls of their own. */
 const INTERACTIVE_TAGS = new Set(["a", "button", "input", "select", "textarea", "summary", "details", "iframe", "video", "audio"]);
 
+/** Roles of a control: an element with one of them needs a name, whatever its tabindex (a roving tabindex gives -1 to all items but one). */
+const WIDGET_ROLES = /^(button|link|menuitem|menuitemcheckbox|menuitemradio|tab|option|checkbox|radio|switch|combobox|textbox|searchbox|slider|spinbutton|scrollbar|treeitem|gridcell|row)$/;
+
+/** The id an element's path ends on, as the target of a link `#id`. */
+const idOf = (element: { path: string[] }): string | null => /#([^\s>.:[]+)$/.exec(element.path.at(-1) ?? "")?.[1] ?? null;
+
 /**
- * An element that is only a place focus can be put by a script or a skip link: a region with tabindex=-1, such
- * as `main` as the target of a skip link. It needs no name or role of a control.
+ * The ids that a link of the pages points at with `#id`, and the targets the skip link probe found: the places a
+ * skip link moves focus to.
  */
-const focusTargetOnly = (control: ControlFact): boolean => REGION_ROLES.has(control.ax?.role ?? "") || (control.tabindex === "-1" && !INTERACTIVE_TAGS.has(control.tag));
+function skipTargets(run: RunData): Set<string> {
+  const ids = new Set<string>();
+  for (const page of run.pages) {
+    for (const link of page.facts.links) {
+      const fragment = /#([^#]+)$/.exec(link.href ?? "")?.[1];
+      if (fragment) ids.add(decodeURIComponent(fragment));
+    }
+    const target = page.skiplink?.aim?.target;
+    if (target && "id" in target && target.id) ids.add(target.id);
+  }
+  return ids;
+}
+
+/**
+ * An element that is only a place focus can be put by a skip link or a script: tabindex=-1, no role of a control,
+ * and either a region role (`main` as the target of a skip link) or, without any role, an id a link points at.
+ * It needs no name or role of a control. A nameless div with role=button and tabindex=-1, or an item of a toolbar
+ * with a roving tabindex, is no such place and keeps its flags.
+ */
+const focusTargetOnly = (control: ControlFact, targets: Set<string>): boolean => {
+  if (control.tabindex !== "-1" || WIDGET_ROLES.test(control.ax?.role ?? "") || INTERACTIVE_TAGS.has(control.tag)) return false;
+  if (REGION_ROLES.has(control.ax?.role ?? "")) return true;
+  const id = idOf(control);
+  return id !== null && targets.has(id);
+};
 
 /** One control as a reviewer reads it, with the flags of 4.1.2, 1.3.5 and 2.5.3 on it. */
-function controlRow(control: ControlFact) {
+function controlRow(control: ControlFact, targets: Set<string>) {
   const name = axName(control);
   const visibleText = control.text || control.placeholder || "";
   const isField = ["input", "select", "textarea"].includes(control.tag) || ["textbox", "combobox", "listbox", "searchbox", "spinbutton"].includes(control.ax?.role ?? "");
   const personal = isField && PERSONAL.test(`${name} ${control.labelText ?? ""} ${control.name ?? ""} ${control.type ?? ""}`);
   const flags = [
     control.ax?.ignored ? "zichtbaar maar verborgen voor hulpsoftware" : null,
-    !control.ax?.ignored && !focusTargetOnly(control) && !norm(name) ? "geen toegankelijke naam" : null,
-    !control.ax?.ignored && !focusTargetOnly(control) && ["none", "generic", "presentation", null].includes(control.ax?.role ?? null) ? "geen rol" : null,
+    !control.ax?.ignored && !focusTargetOnly(control, targets) && !norm(name) ? "geen toegankelijke naam" : null,
+    !control.ax?.ignored && !focusTargetOnly(control, targets) && ["none", "generic", "presentation", null].includes(control.ax?.role ?? null) ? "geen rol" : null,
     norm(name) && norm(visibleText) && !norm(name).includes(norm(visibleText).slice(0, 40)) && control.tag !== "input" ? "zichtbare tekst zit niet in toegankelijke naam" : null,
     personal && !control.autocomplete ? "persoonsgegeven zonder autocomplete" : null,
     rebuilt(control) ? HIDDEN_INPUT : null,
@@ -1140,8 +1170,9 @@ function controlsInStates(run: RunData, criterion: string | undefined): Record<s
   if (!readsStates("controls", criterion)) return undefined;
   const notExamined = statesNotExaminedNl(run);
   if (notExamined) return { examined: false, note: notExamined };
+  const targets = skipTargets(run);
   const rows = newInStates(run, { pick: visibleControls, all: (facts) => facts.controls }).map((row) => {
-    const { states: axProperties, ...shown } = controlRow(row.item);
+    const { states: axProperties, ...shown } = controlRow(row.item, targets);
     return { ...shown, axProperties, occurrences: row.count, ...seenWhere(row), where: where(row.item) };
   });
   const full = rows.filter((row) => row.isField || row.flags.length > 0);
@@ -1157,7 +1188,9 @@ function controlsInStates(run: RunData, criterion: string | undefined): Record<s
 
 export const controls: Extractor = (run, criterion) => {
   const visible = (page: PageData) => visibleControls(page.facts);
-  const rows = group(run, visible, controlKey).map((entry) => ({ ...controlRow(entry.example), occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) }));
+  const targets = skipTargets(run);
+  // A skip link target is another row than a control that looks the same: the one needs no name, the other does.
+  const rows = group(run, visible, (control) => `${controlKey(control)}|${focusTargetOnly(control, targets)}`).map((entry) => ({ ...controlRow(entry.example, targets), occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) }));
   return {
     pagesExamined: run.pages.length,
     controlsExamined: run.pages.reduce((sum, page) => sum + visible(page).length, 0),

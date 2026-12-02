@@ -302,12 +302,34 @@ test("a step that swaps a field into the same container with the same label is a
   assert.deepEqual(rows.map((row) => row.flags), [["persoonsgegeven zonder autocomplete"]]);
 });
 
-test("a region that only takes focus from a skip link needs no name or role of a control", () => {
-  const target = element("main", "#inhoud", { text: "", type: null, autocomplete: null, required: false, placeholder: null, disabled: false, labelText: null, inForm: false, tabindex: "-1", ax: ax("main", "", { focusable: true }) });
-  const div = element("div", "#doel", { text: "", type: null, autocomplete: null, required: false, placeholder: null, disabled: false, labelText: null, inForm: false, tabindex: "-1", ax: ax("generic", "", { focusable: true }) });
-  const run = runWith([page("P1", "https://site.nl/", { controls: [target, div] })], [], {});
-  const flagged = (controls(run, "4.1.2") as { flagged: unknown[] }).flagged;
-  assert.deepEqual(flagged, []);
+test("a region that only takes focus from a skip link needs no name or role of a control, a nameless widget with tabindex=-1 does", () => {
+  const plain = (tag: string, path: string, role: string) => element(tag, path, { text: "", type: null, autocomplete: null, required: false, placeholder: null, disabled: false, labelText: null, inForm: false, tabindex: "-1", ax: ax(role, "", { focusable: true }) });
+  const skip = link("#top > a", "Naar de inhoud", "https://site.nl/#doel");
+  const run = runWith([page("P1", "https://site.nl/", {
+    links: [skip],
+    controls: [
+      plain("main", "#inhoud", "main"),
+      // The target of the skip link above: no role, but a link points at its id.
+      plain("div", "#doel", "generic"),
+      // A nameless button made of a div, and a toolbar with a roving tabindex: controls without a name.
+      plain("div", "#knop", "button"),
+      plain("div", "#balk > div:nth-of-type(2)", "generic"),
+      plain("div", "#menu > div:nth-of-type(3)", "menuitem"),
+    ],
+  })], [], {});
+  const found = controls(run, "4.1.2") as { flagged: unknown[]; rows: { role: string | null; flags: string[] }[] };
+  const shown = (rows: unknown[][]) => rows.map((row) => JSON.stringify(row)).sort();
+  assert.deepEqual(
+    shown(found.rows.map((row) => [row.role, row.flags])),
+    shown([
+      ["main", []],
+      ["generic", []],
+      ["button", ["geen toegankelijke naam"]],
+      ["generic", ["geen toegankelijke naam", "geen rol"]],
+      ["menuitem", ["geen toegankelijke naam"]],
+    ]),
+  );
+  assert.equal(found.flagged.length, 3);
 });
 
 test("the comparison with the page is described once per dossier, and only for a criterion that reads a state section", () => {
