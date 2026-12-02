@@ -45,6 +45,11 @@
 <p id="counted-line" hidden>De route loopt via de markt.</p>
 </section>
 
+<section><h2>Doorsturen</h2>
+<button id="forward" type="button">Stuur door</button>
+<p id="forward-line"></p>
+</section>
+
 <section><h2>Langzaam</h2>
 <button id="slow" type="button" aria-expanded="false">Toon de tijden</button>
 <p id="slow-line" hidden>Open van negen tot vijf.</p>
@@ -90,11 +95,15 @@ document.getElementById("announce").addEventListener("click", () => {
   line.textContent = "Alles is in orde.";
   line.hidden = false;
 });
-// A toggle that also tells a counter of visits on another host: no write of the site.
+// A toggle that also tells a counter of visits: no write of the site. The test refuses it before it leaves the browser.
 document.getElementById("counted").addEventListener("click", () => {
   const line = document.getElementById("counted-line");
   line.hidden = !line.hidden;
-  fetch(`http://localhost:${location.port}/collect`, { method: "POST", body: "event=click", mode: "no-cors" }).catch(() => undefined);
+  fetch("https://region1.google-analytics.com/g/collect?v=2", { method: "POST", body: "event=click", mode: "no-cors" }).catch(() => undefined);
+});
+// A button that sends to another domain of the same owner ("localhost" next to 127.0.0.1): refused, it still tried to send.
+document.getElementById("forward").addEventListener("click", () => {
+  fetch(`http://localhost:${location.port}/api/doorsturen`, { method: "POST", body: "x", mode: "no-cors" }).then(() => { document.getElementById("forward-line").textContent = "Doorgestuurd."; }, () => { document.getElementById("forward-line").textContent = "Doorsturen is mislukt."; });
 });
 // An animated accordion: the answer shows at once, aria-expanded follows when the animation ends.
 document.getElementById("slow").addEventListener("click", () => {

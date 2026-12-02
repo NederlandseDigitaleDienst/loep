@@ -8,7 +8,7 @@ import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { call } from "../src/browser/call.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import { announcedBy, type Described } from "../src/instruments/activate.ts";
-import { isMeaningfulWrite, registrableDomain } from "../src/lib/meaningful-write.ts";
+import { isMeaningfulWrite, isRefusedWrite, isTrackingHost, registrableDomain } from "../src/lib/meaningful-write.ts";
 import { probeTrigger } from "../src/instruments/dialog.ts";
 import type { DialogState } from "../src/lib/rundata.ts";
 import { startServer, type FixtureServer as SessionServer } from "./fixtures/session-site/server.ts";
@@ -192,6 +192,31 @@ test("a counter of visits on another host does not stop the toggle check; a sock
   const chat = await probe(`${session.origin}/click-text.html`, "Toon de route", { socketMessagesSent: () => sent++ });
   assert.equal(chat.appeared?.closesAgain, null);
   assert.equal(chat.appeared?.stoppedBy, "SEND (een bericht over een socket)");
+});
+
+test("a refused write to another domain of the same owner counts as refused; a counter of visits does not", async () => {
+  const forward = await probe(`${session.origin}/click-text.html`, "Stuur door");
+  assert.equal(forward.activatedBy, "Enter", JSON.stringify(forward));
+  assert.equal(forward.requestBlocked, true);
+  assert.deepEqual(texts(forward), ["Doorsturen is mislukt."]);
+  // Refused, so not pressed again; the row says which request stopped it.
+  assert.equal(forward.appeared?.closesAgain, null);
+  assert.match(forward.appeared?.stoppedBy ?? "", /^POST http:\/\/localhost:\d+\/api\/doorsturen$/);
+
+  const request = (method: string, url: string) => ({ method: () => method, url: () => url });
+  assert.equal(isRefusedWrite(request("POST", "https://api.gemeente-x.nl/melding")), true);
+  assert.equal(isRefusedWrite(request("POST", "https://region1.google-analytics.com/g/collect")), false);
+  assert.equal(isRefusedWrite(request("POST", "https://www.googletagmanager.com/gtm")), false);
+  assert.equal(isRefusedWrite(request("POST", "https://gemeente.piwik.pro/ppms.php")), false);
+  assert.equal(isRefusedWrite(request("POST", "https://stats.gemeente.nl/matomo.php")), true);
+  assert.equal(isRefusedWrite(request("POST", "https://matomo.gemeente.nl/matomo.php")), false);
+  assert.equal(isRefusedWrite(request("POST", "https://siteimproveanalytics.com/image.aspx")), false);
+  assert.equal(isRefusedWrite(request("POST", "https://www.facebook.com/tr")), false);
+  assert.equal(isRefusedWrite(request("GET", "https://api.gemeente-x.nl/melding")), false);
+  assert.equal(isRefusedWrite(request("OPTIONS", "https://api.gemeente-x.nl/melding")), false);
+  assert.equal(isTrackingHost("www.hotjar.com"), true);
+  assert.equal(isTrackingHost("ad.doubleclick.net"), true);
+  assert.equal(isTrackingHost("www.gemeente.nl"), false);
 });
 
 test("aria-expanded that follows an animation counts as a change of state", async () => {

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { Page, Request, WebSocket } from "playwright";
 import { axInfo, call, handleFor } from "../browser/call.ts";
 import type { Appeared, AppearedText } from "../lib/rundata.ts";
-import { isMeaningfulWrite } from "../lib/meaningful-write.ts";
+import { isMeaningfulWrite, isRefusedWrite } from "../lib/meaningful-write.ts";
 import { compareChange, onlyDigitsChanged, pattern, patternsOf, readChangeState, volatileText, type Change, type ChangeState } from "./change.ts";
 
 export interface Described {
@@ -105,7 +105,12 @@ function watchWrites(page: Page, options: ActivateOptions): WriteWatch {
     first ??= `${request.method()} ${addressOf(request.url())}`;
   };
   // The guard refuses a write by aborting it, as the form probe counts it.
-  const onFailed = (request: Request): void => void (meaningful(request) && refusals++);
+  // Refused is wider than meaningful: a write to another domain of the same owner that the guard aborted still counts, a counter of visits does not.
+  const onFailed = (request: Request): void => {
+    if (!isRefusedWrite(request)) return;
+    refusals++;
+    first ??= `${request.method()} ${addressOf(request.url())}`;
+  };
   // Without the counter of the session, at least the sockets that open now are seen.
   const onSocket = (socket: WebSocket): void =>
     void socket.on("framesent", () => {
@@ -119,7 +124,7 @@ function watchWrites(page: Page, options: ActivateOptions): WriteWatch {
   const socketMessages = (): number => (options.socketsSent?.() ?? 0) - sentAtStart;
   const blocked = (): number => (options.blocked?.() ?? 0) - blockedAtStart;
   return {
-    count: () => writes + socketMessages() + blocked(),
+    count: () => writes + refusals + socketMessages() + blocked(),
     refused: () => refusals > 0 || blocked() > 0,
     first: () => first ?? (socketMessages() > 0 ? "SEND (een bericht over een socket)" : blocked() > 0 ? "SEND (een tegengehouden bericht over een socket)" : null),
     stop: () => {
