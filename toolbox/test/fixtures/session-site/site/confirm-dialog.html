@@ -12,7 +12,7 @@
 <button id="open" type="button">Afspraak wijzigen</button>
 <div id="venster" class="venster" role="dialog" aria-label="Afspraak wijzigen" hidden>
   <p>Kies een nieuwe tijd.</p>
-  <button id="annuleren" type="button">Annuleren</button>
+  <button id="annuleren" type="button">Sluiten</button>
 </div>
 <div id="bevestig" class="venster" role="alertdialog" aria-label="Weet u het zeker?" hidden>
   <p>Weet u het zeker? Uw afspraak vervalt.</p>
@@ -26,7 +26,7 @@
     venster.hidden = false;
     document.getElementById("annuleren").focus();
   });
-  // Annuleren asks first, and puts focus on Ja: a second key would confirm.
+  // Sluiten asks first, and puts focus on Ja: a second key would confirm.
   document.getElementById("annuleren").addEventListener("click", () => {
     bevestig.hidden = false;
     document.getElementById("ja").focus();

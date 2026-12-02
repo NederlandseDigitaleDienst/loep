@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { Page } from "playwright";
+import type { Page, Request } from "playwright";
 import { axInfo, call } from "../browser/call.ts";
 import { clipboardLine, clipboardMark, clipboardSince, COPIES_BY_NAME, NOTHING_WRITTEN_NL, refusedByBrowser } from "../browser/clipboard.ts";
 import { slugForUrl } from "../lib/canonical.ts";
@@ -7,7 +7,6 @@ import { runEngines, type EngineRun } from "../lib/engines.ts";
 import type { DialogState, FormErrorState, RevealedRegion, States, TriggerAttributes, UnknownDialogMeasurements } from "../lib/rundata.ts";
 import type { Postcondition } from "../lib/sitemodel.ts";
 import { criterionById } from "../lib/wcag.ts";
-import { isLogout } from "../lib/login.ts";
 import { holds } from "../session/recipe.ts";
 import { activate, namesWithin, revealedScreenshot, SETTLE_MS, where, type Described } from "./activate.ts";
 import { pageContrast } from "./contrast.ts";
@@ -163,49 +162,103 @@ async function focusToOpened(page: Page, triggerRef: number, region: { ref: numb
 }
 
 /**
- * Operate the close control of what opened with Enter, then Space, and see whether it closes and where focus goes.
- * Only a control in a dialog or overlay whose whole name says it closes, never one that logs out. Before each key
- * focus must stand on that control itself; after Enter changed something other than closing (another dialog, focus
- * elsewhere, a new address), Space is not pressed: it could confirm what Enter asked.
+ * The whole accessible name says close: "Sluiten", "Sluit venster", "Close dialog", "×". Never the start of a longer
+ * name such as "Annuleer aanvraag", "Close account" or "Sluitingstijden", and never a bare "Annuleren" or "Cancel": in
+ * a question such as "Wilt u uw afspraak annuleren?" that button is the action itself.
  */
-async function closeWithOwnControl(page: Page, ref: number, triggerRef: number, isOpen: () => Promise<boolean>): Promise<DialogState["closeControl"]> {
-  const controls = (await call<(Described & { keyboard: boolean; name: string })[]>(page, "closeControls", ref).catch(() => [])).filter((entry) => !isLogout({ text: entry.name }));
-  const control = controls.find((entry) => entry.keyboard) ?? controls[0];
-  if (!control) return null;
-  const row: NonNullable<DialogState["closeControl"]> = { control: `${control.tag} "${control.name.slice(0, 40)}"`, keyboard: control.keyboard, closes: null, focusReturnsToTrigger: null };
-  if (!control.keyboard) return row;
-  if (!(await call<boolean>(page, "focusRef", control.ref).catch(() => false))) {
-    row.reasonNl = "de focus kwam niet op de sluitknop; er is geen toets ingedrukt";
+export const CLOSE_NAME = /^(sluit(en)?|close|dismiss|×|✕|✖|x)( (het )?(venster|dialoog|menu|popup|pop-up|melding|scherm))?$/i;
+
+type Candidate = Described & { glyph: boolean; keyboard: boolean };
+
+const squashName = (name: string | null | undefined): string => (name ?? "").replace(/\s+/g, " ").trim().replace(/[.:!]$/, "");
+
+/**
+ * The close control of a dialog or overlay: the first control whose accessible name, as the browser computes it
+ * (aria-labelledby, aria-label, text, title), says close; otherwise a single close sign that is no control.
+ */
+export async function closeControlOf(page: Page, ref: number): Promise<{ candidate: Candidate; name: string } | null> {
+  const candidates = await call<Candidate[]>(page, "closeCandidates", ref).catch(() => [] as Candidate[]);
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    for (const candidate of candidates.filter((entry) => !entry.glyph)) {
+      const name = squashName((await axInfo(cdp, candidate.ref))?.name);
+      if (CLOSE_NAME.test(name)) return { candidate, name };
+    }
+  } finally {
+    await cdp.detach();
+  }
+  const glyph = candidates.find((entry) => entry.glyph);
+  return glyph ? { candidate: glyph, name: glyph.text.trim() } : null;
+}
+
+/** Which document is loaded: a new one after a real navigation, the same after a change of fragment or pushState. */
+const documentOf = (page: Page): Promise<number | null> => page.evaluate(() => performance.timeOrigin).catch(() => null);
+
+/**
+ * Operate the close control of what opened with Enter, then Space, and see whether it closes and where focus goes.
+ * Only a control whose whole name says it closes, the first one found; when the keyboard cannot reach it, nothing is
+ * pressed. Before each key focus must stand on that control. When anything other than closing happens (a request to
+ * the site, another dialog, new content, focus elsewhere, another document, another name), the probe stops and says
+ * why: when in doubt, nothing more is pressed.
+ */
+async function closeWithOwnControl(page: Page, ref: number, triggerRef: number, isOpen: () => Promise<boolean | null>): Promise<DialogState["closeControl"]> {
+  const found = await closeControlOf(page, ref);
+  if (!found) return null;
+  const { candidate, name } = found;
+  const row: NonNullable<DialogState["closeControl"]> = { control: `${candidate.tag} "${name.slice(0, 40)}"`, keyboard: candidate.keyboard, closes: null, focusReturnsToTrigger: null };
+  if (!candidate.keyboard) return row;
+  if (!(await call<boolean>(page, "focusRef", candidate.ref).catch(() => false))) {
+    row.reasonNl = "niet vastgesteld: de focus kwam niet op de sluitknop, en er is niets ingedrukt";
     return row;
   }
-  const startUrl = page.url();
-  const dialogsBefore = (await call<unknown[]>(page, "visibleDialogs")).length;
-  for (const key of ["Enter", "Space"] as const) {
-    if (!(await call<boolean>(page, "focusIs", control.ref).catch(() => false))) {
-      row.reasonNl = `de focus stond niet meer op de sluitknop; ${key === "Enter" ? "Enter" : "de spatiebalk"} is niet ingedrukt`;
-      return row;
+  const sent: string[] = [];
+  const onRequest = (request: Request): void => {
+    if (!["GET", "HEAD", "OPTIONS"].includes(request.method())) sent.push(`${request.method()} ${request.url().split("?")[0]}`);
+  };
+  page.on("request", onRequest);
+  try {
+    const loaded = await documentOf(page);
+    const address = page.url().split("#")[0];
+    const dialogsBefore = (await call<unknown[]>(page, "visibleDialogs")).length;
+    await call<number>(page, "markShown").catch(() => 0);
+    for (const key of ["Enter", "Space"] as const) {
+      if (!(await call<boolean>(page, "focusIs", candidate.ref).catch(() => false))) {
+        row.reasonNl = `niet vastgesteld: de focus stond niet meer op de sluitknop, en ${key === "Enter" ? "Enter" : "de spatiebalk"} is niet ingedrukt`;
+        return row;
+      }
+      await page.keyboard.press(key);
+      await page.waitForTimeout(SETTLE_MS);
+      if (sent.length > 0) {
+        row.reasonNl = `niet vastgesteld: na de toets ging er een verzoek naar de site (${sent[0]}), en er is niets meer ingedrukt`;
+        return row;
+      }
+      if ((await documentOf(page)) !== loaded || page.url().split("#")[0] !== address) {
+        row.reasonNl = "niet vastgesteld: de sluitknop ging naar een ander adres";
+        return row;
+      }
+      const open = await isOpen().catch(() => null);
+      if (open === null) {
+        row.reasonNl = "niet vastgesteld: na de toets was niet na te gaan of het nog open was";
+        return row;
+      }
+      if (!open) {
+        row.closes = true;
+        row.focusReturnsToTrigger = await call<boolean>(page, "focusIs", triggerRef).catch(() => false);
+        return row;
+      }
+      if (key === "Space") break;
+      // Enter left it open. Space only when nothing else changed: a confirmation that opened could be confirmed by it.
+      const cdp = await page.context().newCDPSession(page);
+      const nameNow = squashName((await axInfo(cdp, candidate.ref).finally(() => cdp.detach()))?.name);
+      const dialogsNow = (await call<unknown[]>(page, "visibleDialogs").catch(() => [])).length;
+      const shown = await call<number>(page, "shownSince").catch(() => 1);
+      if (dialogsNow !== dialogsBefore || shown > 0 || nameNow !== name || !(await call<boolean>(page, "focusIs", candidate.ref).catch(() => false))) {
+        row.reasonNl = "niet vastgesteld: Enter op de sluitknop opende iets, liet iets verschijnen of zette de focus elders, en de spatiebalk is niet ingedrukt";
+        return row;
+      }
     }
-    await page.keyboard.press(key);
-    await page.waitForTimeout(SETTLE_MS);
-    if (page.url() !== startUrl) {
-      row.reasonNl = "de sluitknop navigeerde naar een ander adres";
-      return row;
-    }
-    const open = await isOpen().catch(() => null);
-    if (open === null) {
-      row.reasonNl = "na de toets was niet na te gaan of het nog open was";
-      return row;
-    }
-    if (!open) {
-      row.closes = true;
-      row.focusReturnsToTrigger = await call<boolean>(page, "focusIs", triggerRef).catch(() => false);
-      return row;
-    }
-    const dialogsNow = (await call<unknown[]>(page, "visibleDialogs").catch(() => [])).length;
-    if (key === "Enter" && (dialogsNow !== dialogsBefore || !(await call<boolean>(page, "focusIs", control.ref).catch(() => false)))) {
-      row.reasonNl = "Enter op de sluitknop opende iets anders of zette de focus elders; de spatiebalk is niet ingedrukt";
-      return row;
-    }
+  } finally {
+    page.off("request", onRequest);
   }
   row.closes = false;
   return row;
@@ -393,16 +446,21 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   const still = await call<unknown[]>(browserPage, "visibleDialogs").catch(() => []);
   if (still.length < dialogsAfter.length) return { dialog, forms, settings };
   settings.push(...(await probeSettings(browserPage, { label: pageLabel, openedVia: label, seen: options.seenSettings })));
-  const isOpen = async (): Promise<boolean> => (await call<unknown[]>(browserPage, "visibleDialogs")).length >= dialogsAfter.length;
+  const isOpen = async (): Promise<boolean | null> => (await call<unknown[]>(browserPage, "visibleDialogs")).length >= dialogsAfter.length;
   await closeAndReturn(browserPage, opened.ref, triggerRef, dialog, isOpen);
   return { dialog, forms, settings };
 }
 
 /** Escape first; when that leaves it open, the close control of what opened. Records how it closed and whether focus came back. */
-async function closeAndReturn(page: Page, ref: number, triggerRef: number, dialog: DialogState, isOpen: () => Promise<boolean>): Promise<void> {
+async function closeAndReturn(page: Page, ref: number, triggerRef: number, dialog: DialogState, isOpen: () => Promise<boolean | null>): Promise<void> {
+  // Escape goes where a visitor has focus: inside what opened.
+  if (!(await call<boolean>(page, "contains", ref).catch(() => false))) await call<boolean>(page, "focusFirstWithin", ref).catch(() => false);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(SETTLE_MS);
-  dialog.escapeCloses = !(await isOpen());
+  const open = await isOpen().catch(() => null);
+  // Gone from the document: whether Escape closed it, or the page replaced it, cannot be told.
+  if (open === null) return;
+  dialog.escapeCloses = !open;
   if (dialog.escapeCloses) {
     dialog.focusReturnsToTrigger = await call<boolean>(page, "focusIs", triggerRef).catch(() => false);
     dialog.closedBy = "Escape";
@@ -477,6 +535,6 @@ async function probeRevealed(page: Page, trigger: Described, triggerRef: number,
   dialog.focusStaysInside = !walked.left;
   // Escape is pressed where a visitor would, inside what opened.
   if (start !== undefined) await call<boolean>(page, "focusRef", start).catch(() => false);
-  const isOpen = async (): Promise<boolean> => (await call<{ visible: boolean } | null>(page, "paintedBox", region.ref))?.visible === true;
+  const isOpen = (): Promise<boolean | null> => call<boolean | null>(page, "regionShown", region.ref);
   await closeAndReturn(page, region.ref, triggerRef, dialog, isOpen);
 }

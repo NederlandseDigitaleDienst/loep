@@ -9,7 +9,7 @@ import { startServer, type FixtureServer as SessionSite } from "./fixtures/sessi
 import { call } from "../src/browser/call.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import type { Described } from "../src/instruments/activate.ts";
-import { probeTrigger, type ModelPart } from "../src/instruments/dialog.ts";
+import { closeControlOf, probeTrigger, type ModelPart } from "../src/instruments/dialog.ts";
 import { dialogs, revealedContent } from "../src/lib/extractors.ts";
 import type { DialogState, RunData } from "../src/lib/rundata.ts";
 
@@ -190,20 +190,65 @@ test("in that dialog only Sluiten is a close candidate; a region holding the tri
     await loadPage(page, `${session.origin}/close-choice.html`);
     await page.click("#open");
     const [dialog] = await call<Described[]>(page, "visibleDialogs");
-    const names = (await call<{ name: string }[]>(page, "closeControls", dialog!.ref)).map((entry) => entry.name);
-    assert.deepEqual(names, ["Sluiten"]);
+    assert.equal((await closeControlOf(page, dialog!.ref))?.name, "Sluiten");
     // The main element around the trigger lies over nothing: no close control is looked for there.
     const main = await call<number>(page, "refFor", ["main"]);
-    assert.deepEqual(await call<unknown[]>(page, "closeControls", main), []);
+    assert.deepEqual(await call<unknown[]>(page, "closeCandidates", main), []);
   } finally {
     await context.close();
   }
 });
 
+/** Open the dialog on a page of the session test site by hand and ask which control the probe would take to close it, without pressing anything. */
+async function closeChoiceOn(path: string): Promise<{ choice: Awaited<ReturnType<typeof closeControlOf>>; candidates: { text: string; glyph: boolean }[] }> {
+  const context = await newContext(browser);
+  await context.addInitScript({ path: INPAGE_PATH });
+  const page = await context.newPage();
+  try {
+    await loadPage(page, `${session.origin}${path}`);
+    await page.click("#open");
+    const [dialog] = await call<Described[]>(page, "visibleDialogs");
+    return { choice: await closeControlOf(page, dialog!.ref), candidates: await call<{ text: string; glyph: boolean }[]>(page, "closeCandidates", dialog!.ref) };
+  } finally {
+    await context.close();
+  }
+}
+
+test("a title, aria-labelledby, a submit button in a web component and a reset button never make a close control (#831)", async () => {
+  const { choice, candidates } = await closeChoiceOn("/tricky-names.html");
+  // "Verwijder alles" with title Sluiten is named by its text, and the × is named "Account opheffen" by aria-labelledby.
+  assert.equal(choice, null);
+  // The inner button of the submit component and the reset button are no candidates at all.
+  assert.deepEqual(candidates.map((entry) => entry.text).sort(), ["Verwijder alles", "×"]);
+});
+
+test("a Sluiten button in a form with method dialog is a close control (#831)", async () => {
+  const { choice } = await closeChoiceOn("/method-dialog.html");
+  assert.equal(choice?.name, "Sluiten");
+  assert.equal(choice?.candidate.keyboard, true);
+});
+
+test("a bare Annuleren in \"Wilt u uw afspraak annuleren?\" is never pressed (#831)", async () => {
+  const { dialog, sent, posted } = await onSessionSite("/cancel-question.html", "Afspraak annuleren");
+  assert.equal(dialog.escapeCloses, false);
+  assert.equal(dialog.closeControl, null);
+  assert.equal(dialog.closedBy, null);
+  assert.equal(sent, null);
+  assert.deepEqual(posted, []);
+});
+
+test("a close button whose Enter sends a request is not pressed again with Space (#831)", async () => {
+  const { dialog, posted } = await onSessionSite("/closing-sends.html", "Toon melding");
+  assert.equal(dialog.closeControl?.closes, null);
+  assert.match(dialog.closeControl!.reasonNl!, /verzoek naar de site/);
+  // At most the one request of Enter (the test browser may hold it back); Space did not add a second.
+  assert.ok(posted.length <= 1, JSON.stringify(posted));
+});
+
 test("a close button that asks for confirmation is pressed with Enter only: Space would confirm, so the probe stops (#831)", async () => {
   const { dialog, sent, posted } = await onSessionSite("/confirm-dialog.html", "Afspraak wijzigen");
   assert.equal(dialog.escapeCloses, false);
-  assert.equal(dialog.closeControl?.control, 'button "Annuleren"');
+  assert.equal(dialog.closeControl?.control, 'button "Sluiten"');
   assert.equal(dialog.closeControl?.closes, null);
   assert.match(dialog.closeControl!.reasonNl!, /spatiebalk is niet ingedrukt/);
   assert.equal(dialog.closedBy, null);
@@ -219,7 +264,7 @@ test("the dossier gives each criterion its part of what the triggers opened, and
   assert.equal(structure.inModel, 3);
   assert.deepEqual(structure.rows.map((row) => [row.trigger, row.boldOnly]), [["Wanneer wordt mijn afval opgehaald?", ["Restafval en papier", "Grofvuil"]]]);
   const contrast = revealedContent(run, "1.4.3") as { dialogsOutsideModel: number; rows: { trigger: string; rows: { text: string }[] }[] };
-  assert.equal(contrast.dialogsOutsideModel, 3);
+  assert.equal(contrast.dialogsOutsideModel, 5);
   const sticky = contrast.rows.find((row) => row.trigger === "Meer uitleg")!;
   assert.ok(sticky.rows.some((row) => row.text.includes("lastig te lezen")));
   const targets = revealedContent(run, "2.5.8") as { rows: { trigger: string; small: unknown[] }[] };

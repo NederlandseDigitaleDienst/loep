@@ -2121,10 +2121,6 @@
     });
   }
 
-  // The whole name says close: "Sluiten", "Sluit venster", "Close dialog", "×". Never the start of a longer name such as
-  // "Annuleer aanvraag", "Close account" or "Sluitingstijden": those do something else.
-  const CLOSE_NAME = /^(sluit(en)?|close|dismiss|annuleren|cancel|×|✕|✖|x)( (het )?(venster|dialoog|menu|popup|pop-up|melding|scherm|chat))?$/i;
-  const CANCEL_NAME = /^(annuleren|cancel)$/i;
   const CLOSE_GLYPH = /^[×✕✖]$/;
 
   /** Whether an element lays over the page as a dialog does: a dialog role, aria-modal, or fixed or absolute positioning on it or around it. */
@@ -2138,44 +2134,61 @@
   }
 
   /**
-   * Elements in a dialog or overlay whose whole name says they close it, also those a keyboard cannot reach, the
-   * clearest first. Never a control that submits a form, a link that goes somewhere, or running text: a candidate
-   * that is no control counts only by its aria-label or title, or by a single close sign.
+   * Whether activating the element can submit a form or reset one: a submit or reset button, also one inside a web
+   * component whose host is a submit button or a form-associated element in a form. A button in a form with
+   * method="dialog" only closes its dialog.
    */
-  function closeControls(ref) {
+  function submitsOrResets(element) {
+    for (let current = element; current; current = current.getRootNode() instanceof ShadowRoot ? current.getRootNode().host : null) {
+      const type = (current.getAttribute("type") ?? "").toLowerCase();
+      const form = current.form ?? closestComposed(current, "form");
+      if (type === "reset" || (current.localName === "input" && ["submit", "image", "reset"].includes(type))) return true;
+      const native = current.localName === "button" && (type === "" || type === "submit");
+      const associated = current.localName.includes("-") && (current.constructor?.formAssociated === true || type === "submit");
+      if ((native || associated) && form && (form.getAttribute("method") ?? "").toLowerCase() !== "dialog") return true;
+      if (associated && type === "submit") return true;
+    }
+    return false;
+  }
+
+  /**
+   * Candidates for the close control of a dialog or overlay: every control that cannot submit, reset or go to another
+   * address, and every single close sign (×) that is no control. Whether the accessible name says close is decided
+   * outside, from the accessibility tree, so aria-labelledby, aria-label, the text and a title count as a browser counts them.
+   */
+  function closeCandidates(ref) {
     const region = registered(ref);
-    if (!region || !overlayLike(region)) return [];
-    const squash = (value) => (value ?? "").replace(/\s+/g, " ").trim().replace(/[.:!]$/, "");
+    if (!region || !region.isConnected || !overlayLike(region)) return [];
     const found = [];
     for (const element of composedWithin(region, "*")) {
       if (!isVisible(element)) continue;
-      if ((element.localName === "button" && element.type === "submit" && element.form) || (element.localName === "input" && ["submit", "image", "reset"].includes(element.type))) continue;
-      if (element.localName === "a" && element.hasAttribute("href") && !["", "#"].includes(element.getAttribute("href").trim())) continue;
       const control = element.matches(INTERACTIVE);
-      const labelled = squash(element.getAttribute("aria-label") || element.getAttribute("title"));
-      const own = squash(text(element, 40));
-      let name = null;
-      let rank = 0;
-      if (labelled) {
-        if (CLOSE_NAME.test(labelled)) {
-          name = labelled;
-          rank = CANCEL_NAME.test(labelled) ? 3 : 1;
-        }
-      } else if (control && CLOSE_NAME.test(own)) {
-        name = own;
-        rank = CLOSE_GLYPH.test(own) ? 1 : CANCEL_NAME.test(own) ? 3 : 2;
-      } else if (!control && element.children.length === 0 && CLOSE_GLYPH.test(own)) {
-        name = own;
-        rank = 4;
+      if (control) {
+        if (submitsOrResets(element)) continue;
+        if (element.localName === "a" && element.hasAttribute("href") && !["", "#"].includes(element.getAttribute("href").trim())) continue;
+        found.push({ ...describe(element), glyph: false, keyboard: element.tabIndex >= 0 && !member(element, "disabled") });
+      } else if (element.children.length === 0 && CLOSE_GLYPH.test(text(element, 4)) && !closestComposed(composedParent(element) ?? element, INTERACTIVE)) {
+        found.push({ ...describe(element), glyph: true, keyboard: false });
       }
-      if (name === null) continue;
-      found.push({ element, name, rank });
     }
-    return found
-      .filter((entry) => !found.some((other) => other !== entry && other.element.matches(INTERACTIVE) && isComposedAncestor(other.element, entry.element)))
-      .sort((first, second) => first.rank - second.rank)
-      .slice(0, 3)
-      .map(({ element, name }) => ({ ...describe(element), name, keyboard: element.matches(INTERACTIVE) && element.tabIndex >= 0 && !member(element, "disabled") }));
+    return found.slice(0, 60);
+  }
+
+  /** Whether a registered region still stands in the page and is visible; null when it left the document, so nobody can tell. */
+  function regionShown(ref) {
+    const region = registered(ref);
+    if (!region || !region.isConnected) return null;
+    return isVisible(region);
+  }
+
+  /** Put focus on the first control inside a registered region that takes it; false when there is none. */
+  function focusFirstWithin(ref) {
+    const region = registered(ref);
+    if (!region) return false;
+    const first = composedWithin(region, INTERACTIVE).find((element) => element.tabIndex >= 0 && isVisible(element) && !member(element, "disabled"));
+    if (!first) return false;
+    first.focus();
+    return deepActiveElement() === first;
   }
 
   /** The reference number of the element at a selector chain, registered now; -1 when it is not in the page. */
@@ -3004,7 +3017,9 @@
     regionContent,
     targetsWithin,
     pathsWithin,
-    closeControls,
+    closeCandidates,
+    regionShown,
+    focusFirstWithin,
     refFor,
     focusRef,
     focusIs,
