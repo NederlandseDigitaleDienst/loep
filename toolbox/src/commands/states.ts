@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { call } from "../browser/call.ts";
-import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadPage, loadSampled, newContext, refusedSoFar, retryOnce, settlePage, type WriteGuard } from "../browser/session.ts";
+import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadPage, loadSampled, markRefused, newContext, refusedSoFar, retryOnce, settlePage, type WriteGuard } from "../browser/session.ts";
 import { isLogout, LoginExpired, runLoginMark, throwIfLoginExpired } from "../lib/login.ts";
 import { canonicalJson, sha256, slugForUrl, writeJson } from "../lib/canonical.ts";
 import { measuredPages, pageKey, readStamp, STATES_STAMP } from "../lib/sweepstamp.ts";
@@ -789,6 +789,7 @@ async function holdWritesIn(surface: Pick<Surface, "context"> & { guard?: Surfac
     if (method === "GET" || method === "HEAD") return route.fallback();
     held();
     surface.guard?.blocked.push({ at: new Date().toISOString(), kind: "method", method, url: request.url().slice(0, 300), resourceType: request.resourceType(), reasonNl: HELD_BACK_IN_STATE_NL });
+    markRefused(request);
     return request.isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient");
   });
 }

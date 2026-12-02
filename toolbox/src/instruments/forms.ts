@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { Dialog, ElementHandle, Frame, Page, Request, Response } from "playwright";
 import { axInfo, call, handleFor } from "../browser/call.ts";
 import { loadPage } from "../browser/session.ts";
-import { bodyOf } from "../browser/session.ts";
+import { bodyOf, wasRefused } from "../browser/session.ts";
 import { readDecision, runReads } from "../lib/reads.ts";
 import { isWriteOrigin, runWrites, type WriteAccess } from "../lib/writes.ts";
 import { slugForUrl } from "../lib/canonical.ts";
@@ -248,7 +248,7 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     unfilled = await fillRegularPath(page, current.fields);
     await page.waitForTimeout(SETTLE_MS);
   }
-  const sent: { method: string; path: string; status: number; refusable?: true }[] = [];
+  const sent: { method: string; path: string; status: number }[] = [];
   /** Every request the submission set in motion that can carry the form: a write, another page, or a call by a script. */
   const tried: string[] = [];
   let writesTried = 0;
@@ -285,10 +285,9 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     }
   };
   const onResponse = (response: Response): void => {
-    if (!real || !isWrite(response.request())) return;
-    // The "no content" with which the run refuses a navigation looks like an answer of the server; it is told apart below.
-    const refusable = response.status() === 204 && response.request().isNavigationRequest();
-    sent.push({ method: response.request().method(), path: new URL(response.url()).pathname, status: response.status(), ...(refusable ? { refusable: true as const } : {}) });
+    // The "no content" with which the run refuses a navigation looks like an answer of the server, and is none (#860).
+    if (!real || !isWrite(response.request()) || wasRefused(response.request())) return;
+    sent.push({ method: response.request().method(), path: new URL(response.url()).pathname, status: response.status() });
   };
   const onNavigated = (frame: Frame): void => void (frame === page.mainFrame() && navigations++);
   // Only a request that could change something counts: leaving a page also cuts off whatever it was still fetching.
@@ -362,10 +361,7 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     page.off("dialog", onDialog);
   }
   // A refused navigation fails in no browser: the run answers it with "no content" and counts it with the guard (#860).
-  const refusedMeanwhile = socketMessagesBlocked() - socketMessagesBefore;
-  blocked += refusedMeanwhile;
-  // Such an answer is no answer of the server. A 204 of the server itself next to a refusal in the same attempt is left out too; the attempt then reads held back all the same.
-  const answered = sent.filter((entry) => !(entry.refusable && refusedMeanwhile > 0)).map(({ refusable: _refusable, ...entry }) => entry);
+  blocked += socketMessagesBlocked() - socketMessagesBefore;
   // Null when the submission replaced the page: the reader went with the page it listened to.
   const heard = listening ? await stopListening(page) : null;
 
@@ -423,7 +419,7 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     submitted,
     completeInput,
     requestBlocked,
-    ...(real ? { sent: answered } : {}),
+    ...(real ? { sent } : {}),
     navigated,
     ...(unanswered ? { failed: `de server gaf binnen ${NAVIGATION_WAIT_MS / 1000} seconden geen antwoord op het versturen` } : {}),
     ...(navigated ? { urlAfterSubmit: page.url(), titleAfterSubmit: await page.title() } : {}),

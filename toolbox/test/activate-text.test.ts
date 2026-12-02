@@ -61,7 +61,7 @@ async function open(url: string): Promise<Page> {
   return page;
 }
 
-async function probe(url: string, name: string, counters: { socketMessagesSent?: () => number } = {}): Promise<DialogState> {
+async function probe(url: string, name: string, counters: { socketMessagesSent?: () => number; socketMessagesBlocked?: () => number } = {}): Promise<DialogState> {
   const page = await open(url);
   try {
     const trigger = (await call<Described[]>(page, "triggers")).find((element) => element.text === name);
@@ -192,6 +192,12 @@ test("a counter of visits on another host does not stop the toggle check; a sock
   const chat = await probe(`${session.origin}/click-text.html`, "Toon de route", { socketMessagesSent: () => sent++ });
   assert.equal(chat.appeared?.closesAgain, null);
   assert.equal(chat.appeared?.stoppedBy, "SEND (een bericht over een socket)");
+
+  // A refusal the guard counts without a failed request (a socket message, or a navigation answered with no content) is named neutrally (#860).
+  let refused = 0;
+  const held = await probe(`${session.origin}/click-text.html`, "Toon de route", { socketMessagesBlocked: () => refused++ });
+  assert.equal(held.requestBlocked, true);
+  assert.equal(held.appeared?.stoppedBy, "(een tegengehouden verzending)");
 });
 
 test("a refused write to another domain of the same owner counts as refused; a counter of visits does not", async () => {

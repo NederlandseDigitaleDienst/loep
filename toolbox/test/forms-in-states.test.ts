@@ -298,6 +298,31 @@ test("on a page with the budget for sending used up, a submission is held back a
   }
 });
 
+test("a 204 of the server itself stays an answer, also when the same click had another request refused", async () => {
+  site.requests.length = 0;
+  const { dir, permission } = await runThatMaySend(100);
+  try {
+    const { page, guard } = await sweepPage("/form-204.html");
+    const forms = await probeForms(page, { label: "P1", url: page.url(), outDir: dir, openedVia: null, socketMessagesBlocked: () => refusedSoFar(guard) });
+    await page.context().close();
+    const received = writesReceived().filter((line) => line === "POST /opslaan-stil").length;
+    assert.ok(received > 0, "the form reached the server");
+    assert.equal(guard.refusedNavigations ?? 0, 0, "the guard refused no navigation");
+    const form = forms.find((entry) => entry.action === "post /opslaan-stil")!;
+    const real = form.attempts.filter((attempt) => (attempt.sent?.length ?? 0) > 0);
+    // A submission the same as one before is answered from its recording, so more attempts can have an answer than reached the server.
+    assert.ok(real.length >= received, "every submission the server took in has its answer in sent");
+    for (const attempt of real) {
+      assert.deepEqual(attempt.sent, [{ method: "POST", path: "/opslaan-stil", status: 204 }], attempt.input);
+      // The counter of the other party was refused in the same attempt.
+      assert.equal(attempt.requestBlocked, true, attempt.input);
+    }
+    assert.equal(writeBudget(dir, permission).sent, received);
+  } finally {
+    setRunWrites(null);
+  }
+});
+
 test("on a page with budget left, a submission is sent and reads sent, with the answer of the server", async () => {
   site.requests.length = 0;
   const { dir, permission } = await runThatMaySend(100);
