@@ -2248,12 +2248,13 @@
    * aria-live, and whether it is near the trigger at `chain` (see `triggerBlocks`). A piece
    * that is no longer shown has no place.
    */
-  function textPlaces(texts, chain) {
+  function textPlaces(texts, chain, options = {}) {
     const wanted = new Set(texts);
     const places = new Map();
     const blocks = triggerBlocks(chain);
-    // What the trigger revealed is its own, wherever it stands: a menu at the foot of the page is the menu button's.
-    const revealed = revealedRegions(chain);
+    // What the trigger may have revealed, wherever it stands: a menu at the foot of the page. The caller counts it only
+    // when pressing again hides it (see `activate`): a part a timer unhid looks the same.
+    const revealed = revealedRegions(chain, options);
     eachVisibleTextNode(document.body, (node) => {
       const chunk = node.textContent.replace(/\s+/g, " ").trim();
       if (!wanted.has(chunk) || places.has(chunk)) return;
@@ -2263,11 +2264,12 @@
       places.set(chunk, {
         where: path(element).join(" >>> "),
         region: region(element),
-        near: blocks.some((block) => isComposedAncestor(block, element)) || revealed.some((root) => isComposedAncestor(root, element)),
+        near: blocks.some((block) => isComposedAncestor(block, element)),
+        revealed: revealed.some((root) => isComposedAncestor(root, element)),
         statusRegion: status ? { where: path(status).join(" >>> "), role: status.getAttribute("role") ?? (status.localName === "output" ? "status" : null), ariaLive: status.getAttribute("aria-live") } : null,
       });
     });
-    return texts.map((chunk) => ({ text: chunk, ...(places.get(chunk) ?? { where: null, region: null, near: false, statusRegion: null }) }));
+    return texts.map((chunk) => ({ text: chunk, ...(places.get(chunk) ?? { where: null, region: null, near: false, revealed: false, statusRegion: null }) }));
   }
 
   /** Remember every status region, hidden ones included, and the visible text, before a form is sent. */
@@ -2424,6 +2426,12 @@
   let hiddenWithText = new WeakSet();
   /** Whether `markShown` was called on this page: without it, nothing counts as revealed. */
   let shownMarked = false;
+  /** The classes of each element at the last `markShown`: a class that changed since is how a carousel marks its slide. */
+  let classesBefore = new WeakMap();
+  /** How often `markShown` added to the baseline since it was set; the first time closes the window in which the page is left alone. */
+  let shownAdds = 0;
+  /** The parents of what became visible while the page was left alone (between `markShown` and its first `add`): a carousel turning by itself. */
+  let turnedByItself = new WeakSet();
   const MAX_NEWLY_SHOWN = 3000;
 
   /**
@@ -2434,10 +2442,19 @@
     if (!add) {
       shownBefore = new WeakSet();
       hiddenWithText = new WeakSet();
+      turnedByItself = new WeakSet();
+      shownAdds = 0;
+    } else if (shownAdds++ === 0) {
+      for (const element of newlyShown()) {
+        const parent = composedParent(element);
+        if (parent) turnedByItself.add(parent);
+      }
     }
     shownMarked = true;
+    classesBefore = new WeakMap();
     let count = 0;
     for (const element of deepElements(document.body)) {
+      if (element.classList.length > 0) classesBefore.set(element, new Set(element.classList));
       if (!isVisible(element)) {
         if (!add && (element.textContent ?? "").trim() !== "") hiddenWithText.add(element);
         continue;
@@ -2489,11 +2506,11 @@
    * The regions the trigger at the selector chain revealed since `markShown`: the outermost elements that stood in the
    * page with their text but hidden, and are shown now. An element that was empty and got text (a late banner, a line
    * far from the trigger) is no revealed region, nor the page, main, or a part that holds the trigger. Nor is a part
-   * that took the place of a sibling that was shown and is hidden now: that is a carousel turning by itself.
+   * that took the place of a sibling of the same kind that was shown and is hidden now: that is a carousel turning by itself.
    */
-  function revealedRegions(chain) {
-    if (!shownMarked) return [];
-    const trigger = chain ? resolve(chain) : null;
+  function revealedRegions(chain, options = {}) {
+    if (!shownMarked || !chain) return [];
+    const trigger = resolve(chain);
     const fresh = new Set(newlyShown());
     const roots = [];
     for (const element of fresh) {
@@ -2502,10 +2519,71 @@
       for (let parent = composedParent(element); parent && !inner; parent = composedParent(parent)) inner = fresh.has(parent);
       if (inner) continue;
       const parent = composedParent(element);
-      const swapped = parent ? [...parent.children].some((sibling) => sibling !== element && shownBefore.has(sibling) && !isVisible(sibling)) : false;
+      // The siblings of a slotted element are what its slot was given, not the fallback content of the slot.
+      const siblings = !parent ? [] : parent.localName === "slot" ? parent.assignedElements() : [...parent.children];
+      // A swap is between parts of one kind: the same tag, and a class in common, or one of the two without class, or
+      // classes that differ only in what changed since `markShown` (`li.active` against a bare `li`). A part that held the
+      // trigger is a swap partner too (a carousel with a button in each slide), unless the trigger went away right after
+      // the press (`triggerGoneAtPress`) and nothing under the same parent turned by itself while the page was left alone:
+      // then the trigger made way for what it showed, as a "read on" does.
+      const changedClasses = (node) => {
+        const was = classesBefore.get(node) ?? new Set();
+        const now = new Set(node.classList);
+        return new Set([...was, ...now].filter((name) => was.has(name) !== now.has(name)));
+      };
+      const sameKind = (sibling) => {
+        if (sibling.localName !== element.localName) return false;
+        const mine = new Set(element.classList);
+        const theirs = new Set(sibling.classList);
+        if (mine.size === 0 || theirs.size === 0 || [...theirs].some((name) => mine.has(name))) return true;
+        const changed = new Set([...changedClasses(element), ...changedClasses(sibling)]);
+        return [...mine, ...theirs].every((name) => mine.has(name) === theirs.has(name) || changed.has(name));
+      };
+      const swapped = siblings.some(
+        (sibling) => sibling !== element && sameKind(sibling) && !(options.triggerGoneAtPress && !turnedByItself.has(parent) && trigger && isComposedAncestor(sibling, trigger)) && shownBefore.has(sibling) && !isVisible(sibling),
+      );
       if (!swapped) roots.push(element);
     }
     return roots;
+  }
+
+  /** Whether focus stands in a part that the trigger at the selector chain revealed (see `revealedRegions`): a timer does not move focus. */
+  /** A part of the page around which a trigger and what it opens belong together. */
+  const SECTION = "section,article,aside,nav,header,footer,form,dialog,details,[role=region],[role=navigation],[role=banner],[role=contentinfo],[role=complementary],[role=dialog]";
+
+  /**
+   * Whether the element or a part around it stays put while the page scrolls: a banner or a notice, not what a button opened
+   * in its place. The walk up stops at the first part that also holds the trigger: a menu in a sticky header is the header's.
+   */
+  function pinned(element, trigger) {
+    for (let node = element; node && node !== document.body; node = composedParent(node)) {
+      if (isComposedAncestor(node, trigger)) return false;
+      const position = getComputedStyle(node).position;
+      if (position === "fixed" || position === "sticky") return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whether focus stands in a part that the trigger at the selector chain revealed (see `revealedRegions`) and that belongs
+   * to the trigger: what its aria-controls or aria-owns names, or a part after it in the same section. A part that stays put
+   * while the page scrolls (a cookie or newsletter banner that takes focus by itself) never counts.
+   */
+  function focusInRevealed(chain, options = {}) {
+    const active = deepActiveElement();
+    // The trigger as `activate` holds it: looked up again by its chain only when that is gone.
+    const trigger = registry[0] ?? (chain ? resolve(chain) : null);
+    if (active === null || !trigger) return false;
+    const root = revealedRegions(chain, options).find((region) => isComposedAncestor(region, active));
+    if (!root) return false;
+    const owner = trigger.getRootNode();
+    const named = ["aria-controls", "aria-owns"].flatMap((attribute) => (trigger.getAttribute(attribute) ?? "").split(/\s+/).filter(Boolean));
+    const targets = named.map((id) => owner.getElementById?.(id) ?? document.getElementById(id)).filter(Boolean);
+    if (targets.some((target) => isComposedAncestor(target, root) || isComposedAncestor(root, target))) return true;
+    if (pinned(root, trigger)) return false;
+    const section = closestComposed(trigger, SECTION);
+    const after = Boolean(trigger.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING);
+    return section !== null && after && isComposedAncestor(section, root);
   }
 
   /** The element a control names in aria-controls, when it is shown now. */
@@ -3547,6 +3625,7 @@
     markShown,
     shownSince,
     revealedRoots,
+    focusInRevealed,
     controlledRegion,
     triggerState,
     regionContent,

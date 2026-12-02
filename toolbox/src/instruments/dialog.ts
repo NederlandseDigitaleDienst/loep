@@ -399,6 +399,7 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   }
   dialog.activatedBy = activation.by;
   if (activation.requestBlocked) dialog.requestBlocked = true;
+  if (activation.stoppedBy) dialog.stoppedBy = activation.stoppedBy;
   if (!activation.found || activation.by === null) return { dialog, forms, settings };
   dialog.stateChanged = activation.stateChanged;
   if (activation.appeared) dialog.appeared = activation.appeared;

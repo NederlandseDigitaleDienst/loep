@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Carrousel met overgang - Testsite sessie</title><link rel="stylesheet" href="/site.css">
+<style>.dia { transition: opacity 0.6s; } .dia.uit { opacity: 0; }</style></head>
+<body>
+<main><h1>Nieuws</h1>
+<section><h2>Niets</h2>
+<button id="nothing" type="button">Doet niets</button>
+</section>
+<div style="height: 1200px"></div>
+<section><h2>Uitgelicht</h2>
+<div class="dias">
+<div class="dia"><p>De markt is op zaterdag open.</p></div>
+<div class="dia" hidden><p>Het zwembad is in mei dicht.</p></div>
+<div class="dia" hidden><p>De bibliotheek verhuist naar het plein.</p></div>
+</div>
+</section>
+</main>
+<script>
+// A carousel as Bootstrap turns it: the next slide shows while the current one fades, both are visible for 600 ms, then the old one is hidden.
+const slides = [...document.querySelectorAll(".dia")];
+let current = 0;
+setInterval(() => {
+  const old = slides[current];
+  current = (current + 1) % slides.length;
+  const next = slides[current];
+  next.hidden = false;
+  old.classList.add("uit");
+  setTimeout(() => { old.hidden = true; old.classList.remove("uit"); }, 600);
+}, 1300);
+</script>
+</body>
+</html>

@@ -7,7 +7,7 @@ import type { Browser, Page } from "playwright";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { call } from "../src/browser/call.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
-import { announcedBy, type Described } from "../src/instruments/activate.ts";
+import { activate, announcedBy, type Activation, type Described } from "../src/instruments/activate.ts";
 import { isMeaningfulWrite, isRefusedWrite, isTrackingHost, registrableDomain } from "../src/lib/meaningful-write.ts";
 import { probeTrigger } from "../src/instruments/dialog.ts";
 import type { DialogState } from "../src/lib/rundata.ts";
@@ -127,8 +127,150 @@ test("a thank-you that appears outside a status region is not announced (4.1.3-b
 test("what hovering shows is no reaction to the click, and late text far from the button is not counted", async () => {
   const tip = await probe(`${session.origin}/click-text.html`, "Uitleg");
   assert.equal(tip.activatedBy, null);
+  // On the first key a timer fills an empty line in the footer and shows a hidden one with its text: no button did that.
   const nothing = await probe(`${session.origin}/click-text.html`, "Doet niets");
-  assert.equal(nothing.activatedBy, null);
+  assert.equal(nothing.activatedBy, null, JSON.stringify(nothing));
+});
+
+test("a part a timer shows next to a toggle is set aside, and the toggle still counts as one", async () => {
+  const counted = await probe(`${session.origin}/click-text.html`, "Toon de route");
+  assert.equal(counted.kind, "uitklapper", JSON.stringify(counted));
+  assert.deepEqual(texts(counted), ["De route loopt via de markt."]);
+  assert.ok(counted.appeared!.texts.every((text) => text.via === undefined));
+});
+
+test("a carousel that fades one slide into the next, both visible for a moment, is no reaction to a button", async () => {
+  const nothing = await probe(`${session.origin}/click-carousel-fade.html`, "Doet niets");
+  assert.equal(nothing.activatedBy, null, JSON.stringify(nothing));
+});
+
+test("revealed text far from the button: focus going into it and a button that goes count without a toggle, and nothing is pressed after a send or with focus elsewhere", async () => {
+  const run = async (name: string | RegExp, path = "/reveal-kinds.html") => {
+    const page = await open(`${session.origin}${path}`);
+    try {
+      const trigger = (await call<Described[]>(page, "triggers")).find((element) => (typeof name === "string" ? element.text === name : name.test(element.text)));
+      assert.ok(trigger, `no trigger "${name}"`);
+      await call<number>(page, "markShown");
+      const activation = await activate(page, trigger.path, { blocked: () => 0 });
+      const pressed = await page.evaluate(() => (window as unknown as { pressed?: { inMenu: number; send: number; quiet: number; elsewhere: number } }).pressed ?? { inMenu: 0, send: 0, quiet: 0, elsewhere: 0 });
+      return { activation, pressed };
+    } finally {
+      await page.context().close();
+    }
+  };
+  // The menu takes focus: Space is not pressed on its first control, and focus going in is the proof.
+  const menu = await run("Menu met focus");
+  assert.equal(menu.activation.by, "Enter", JSON.stringify(menu.activation));
+  assert.equal(menu.activation.appeared?.revealedCheck, "focus erin");
+  assert.ok(menu.activation.appeared!.texts.some((text) => text.text === "Menu met een eigen knop" && text.via === "revealed"));
+  assert.equal(menu.pressed.inMenu, 0, "nothing in the menu was pressed");
+  // A send ends the pressing: one press, the request named, the revealed text kept as not checked.
+  const send = await run("Opslaan en tonen");
+  assert.equal(send.activation.by, "Enter", JSON.stringify(send.activation));
+  assert.equal(send.pressed.send, 1);
+  assert.equal(send.activation.requestBlocked, true);
+  assert.equal(send.activation.appeared?.revealedCheck, "niet opnieuw bediend");
+  assert.equal(send.activation.appeared?.closesAgain, null);
+  assert.match(send.activation.appeared?.stoppedBy ?? "", /^POST /);
+  // "Read on" goes away and shows the rest: one way, no toggle to wait for.
+  const readOn = await run("Lees verder");
+  assert.equal(readOn.activation.by, "Enter", JSON.stringify(readOn.activation));
+  assert.equal(readOn.activation.appeared?.revealedCheck, "knop veranderde");
+  assert.ok(readOn.activation.appeared!.texts.some((text) => text.text === "Hier staat de rest van het verhaal."));
+  // A press that only sends: no Space and no click after it, and the request is named.
+  const quiet = await run("Stil versturen");
+  assert.equal(quiet.activation.by, null, JSON.stringify(quiet.activation));
+  assert.equal(quiet.pressed.quiet, 1);
+  assert.match(quiet.activation.stoppedBy ?? "", /^POST /);
+  // A press that only moves focus elsewhere: Space goes to the trigger again, not to where focus went.
+  const away = await run("Focus weg");
+  assert.equal(away.pressed.elsewhere, 0, JSON.stringify(away.activation));
+  // A div with a role that takes no focus gets no Space, and the click is still tried.
+  const clickOnly = await run("Toon de uitleg");
+  assert.equal(clickOnly.activation.by, "click", JSON.stringify(clickOnly.activation));
+});
+
+test("focus that goes into a menu of the same header counts, also when the menu is a nav of its own and the header is sticky", async () => {
+  const run = async (name: string): Promise<Activation> => {
+    const page = await open(`${session.origin}/reveal-sections.html`);
+    try {
+      const trigger = (await call<Described[]>(page, "triggers")).find((element) => element.text === name);
+      assert.ok(trigger, `no trigger "${name}"`);
+      await call<number>(page, "markShown");
+      return await activate(page, trigger.path, { blocked: () => 0 });
+    } finally {
+      await page.context().close();
+    }
+  };
+  const nav = await run("Menu in de kop");
+  assert.equal(nav.appeared?.revealedCheck, "focus erin", JSON.stringify(nav));
+  const sticky = await run("Menu in een vaste kop");
+  assert.equal(sticky.appeared?.revealedCheck, "focus erin", JSON.stringify(sticky));
+});
+
+test("what appears by itself next to a button is no reveal of it: a banner that takes focus, a label that counts, a carousel with a button per slide", async () => {
+  const run = async (name: string | RegExp, path: string) => {
+    const page = await open(`${session.origin}${path}`);
+    try {
+      const trigger = (await call<Described[]>(page, "triggers")).find((element) => (typeof name === "string" ? element.text === name : name.test(element.text)));
+      assert.ok(trigger, `no trigger "${String(name)}"`);
+      await call<number>(page, "markShown");
+      return await activate(page, trigger.path, { blocked: () => 0 });
+    } finally {
+      await page.context().close();
+    }
+  };
+  // A banner that stays put and takes focus is not "focus erin": the text is kept as not checked, focus having left the button.
+  const banner = await run("Doet niets", "/reveal-timers.html?banner");
+  assert.notEqual(banner.appeared?.revealedCheck, "focus erin", JSON.stringify(banner));
+  if (banner.appeared) assert.equal(banner.appeared.revealedCheck, "niet opnieuw bediend");
+  // A part that a timer shows, next to a button whose label counts down: no reaction, and no "knop veranderde".
+  const counting = await run(/^Nog \d+ tellen$/, "/reveal-timers.html");
+  assert.equal(counting.by, null, JSON.stringify(counting));
+  // "Read on" in wrappers without class keeps its reaction, also on a page with a counter that ticks.
+  const readOn = await run("Lees verder", "/reveal-timers.html");
+  assert.equal(readOn.by, "Enter", JSON.stringify(readOn));
+  assert.equal(readOn.appeared?.revealedCheck, "knop veranderde");
+  assert.ok(readOn.appeared!.texts.some((text) => text.text === "Hier staat de rest van het bericht."));
+  // The slide that holds the button turns away by itself: no reveal of the next slide.
+  const slide = await run(/^Lees de .* dia$/, "/carousel-buttons.html");
+  assert.equal(slide.by, null, JSON.stringify(slide));
+});
+
+test("revealedRegions: a hidden part with its text that shows counts; an empty line, a swapped slide, the page, a part around the trigger and a swapped slotted slide do not", async () => {
+  const page = await open(`${session.origin}/revealed.html`);
+  try {
+    const place = async (text: string, chain: string[] | null = ["#knop"]): Promise<{ near: boolean; revealed: boolean }> => (await call<{ near: boolean; revealed: boolean }[]>(page, "textPlaces", [text], chain))[0]!;
+    await call<number>(page, "markShown");
+    await page.evaluate(() => {
+      document.getElementById("menu")!.hidden = false;
+      document.getElementById("leeg")!.textContent = "Nieuwe regel";
+      document.getElementById("dia-1")!.hidden = true;
+      document.getElementById("dia-2")!.hidden = false;
+      document.getElementById("paginadeel")!.hidden = false;
+      document.getElementById("omhulsel")!.hidden = false;
+      document.getElementById("slot-1")!.hidden = true;
+      document.getElementById("slot-2")!.hidden = false;
+      // Bootstrap: the slides differ in `active`, not in `hidden`.
+      document.getElementById("item-1")!.classList.remove("active");
+      document.getElementById("item-2")!.classList.add("active");
+      // Classes that differ only in what changed: `active` and `verborgen` traded places.
+      document.getElementById("li-1")!.className = "verborgen";
+      document.getElementById("li-2")!.className = "active";
+    });
+    const menu = await place("Menu-item verderop");
+    assert.deepEqual([menu.near, menu.revealed], [false, true], "far from the button, in a part that was hidden with its text");
+    assert.equal((await place("Nieuwe regel")).revealed, false, "an element that was empty and got text");
+    assert.equal((await place("Tweede dia")).revealed, false, "a slide that took the place of a visible sibling");
+    assert.equal((await place("Tekst van het hele deel")).revealed, false, "role=main is the page");
+    assert.equal((await place("Tekst bij de knop binnen", ["#binnen"])).revealed, false, "a part that holds the trigger");
+    assert.equal((await place("Tweede geslotte dia")).revealed, false, "a slotted slide that took the place of its sibling");
+    assert.equal((await place("Tweede item")).revealed, false, "a slide that took the place of one that shares its class");
+    assert.equal((await place("Tweede tab")).revealed, false, "an item whose classes differ from its sibling's only in what changed");
+    assert.equal((await place("Menu-item verderop", null)).revealed, false, "without a trigger nothing is revealed");
+  } finally {
+    await page.context().close();
+  }
 });
 
 test("text that shows because Space scrolled the page is no reaction to Space", async () => {

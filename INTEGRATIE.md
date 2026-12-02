@@ -122,3 +122,40 @@ De twee houdgrepen (`hold.ts` van #842 en `withWritesHeld` van #855) zijn niet s
 ### Tweede CI (run 46873915751)
 
 Alle tests uit de lijst hierboven slaagden. Eén nieuwe fout, niet uit de zeventien voorstellen: toolbox/test/harness/started.test.ts (#797, op main) gaf `kill ESRCH` bij het opruimen. Een zombie verdwijnt als haar ouder stopt, en dat kan tussen `isAlive` en `process.kill` vallen. Het opruimen slaat zo'n proces nu over. Dezelfde reparatie hoort ook op main.
+
+### Na de review van de reparaties
+
+Een onafhankelijke review vond twee fouten in `revealedRegions`.
+
+- Een element dat verborgen met tekst in de pagina stond en dat een timer later toont, telde als zichtbaar gemaakt door de knop. Zo leek een knop die niets doet te werken. Tekst die alleen via `revealedRegions` bij de knop hoort (niet in het blok van de knop, niet in een statusgebied), telt nu alleen als een tweede keer bedienen haar verbergt en een derde keer haar weer toont (toolbox/src/instruments/activate.ts, `unconfirmed` en de controle op de wissel). Anders gaat ze naar `elsewhere`. Zo'n tekst heeft `via: "revealed"` op de rij (`AppearedText` in rundata.ts). `textPlaces` geeft `near` en `revealed` nu apart.
+- `probeTrigger` nam de basislijn van wat zichtbaar is vóór de twee seconden van `watchIdle` en vóór het aanwijzen met de muis; wat in die tijd verscheen, gold als zichtbaar gemaakt. `activate` roept nu `markShown(true)` aan vlak voor elke eerste druk van Enter, spatie en klik.
+- Kleiner: `revealedRegions` geeft niets zonder knop (de aanroep vanuit `watchIdle`), en een geslot element vergelijkt met wat zijn slot kreeg in plaats van met de kinderen van de slot.
+- Tests in toolbox/test/activate-text.test.ts: een verborgen regel die een timer toont (`late2` in click-text.html) laat "Doet niets" zonder reactie, en blijft bij "Toon de route" buiten de tekst; een carrousel met een overgang zoals Bootstrap, waarin beide dia's 600 ms zichtbaar zijn (click-carousel-fade.html), geeft geen reactie; en op revealed.html de uitsluitingen een voor een (leeg element dat tekst kreeg, verwisselde dia, `role=main`, een deel rond de knop, verwisselde geslotte dia, geen knop). toolbox/test/trigger-probe.test.ts controleert dat de tekst van het menu `via: "revealed"` heeft. target-inline vraagt nu ten hoogste 19 bij 18.
+- Procedures: 2.1.1 (versie 13), 4.1.3 (17) en 4.1.2 (20) noemen `via: "revealed"`.
+
+### Na de review van PR #869
+
+Kon de controle op de wissel niet af en bleef alleen tekst met `via: "revealed"` over, dan ging de proef door met de volgende manier van bedienen. Een menu dat de focus naar zich toe trekt, kreeg zo een spatie op zijn eerste knop, en na een verstuurd of tegengehouden verzoek werd nog eens gedrukt.
+
+- De proef drukt niet verder als er iets is verstuurd of tegengehouden, of als de focus niet meer op de knop staat. De zichtbaar geworden tekst blijft dan staan met `revealedCheck: "niet opnieuw bediend"`, `closesAgain` leeg en zo nodig `stoppedBy`.
+- Een onthulling zonder wissel telt ook als de focus in het zichtbaar geworden deel ging (`revealedCheck: "focus erin"`) of als de knop wegging of een andere tekst kreeg (`"knop veranderde"`, een knop "Lees verder"). Een timer doet geen van beide. Bij een wissel staat er `"wisselt"`.
+- Naast tekst bij de knop telt zichtbaar geworden tekst alleen als ze bij de derde keer ook terugkwam.
+- Een verwisseling, die een deel uitsluit als carrousel, telt alleen tussen delen van dezelfde soort: dezelfde tag en een klasse gemeen (of geen van beide een klasse). Een knop die verdwijnt naast het deel dat hij toont, is geen verwisseling meer. Een dia van Bootstrap, die alleen `active` wisselt, wel.
+- Tests in toolbox/test/activate-text.test.ts op een nieuwe pagina reveal-kinds.html: het menu dat de focus neemt (geen druk op zijn eerste knop, "focus erin"), een knop die verstuurt (één druk, `stoppedBy`, "niet opnieuw bediend") en "Lees verder" ("knop veranderde"); op revealed.html de dia's van Bootstrap.
+- 2.1.1, 4.1.2 en 4.1.3 noemen `revealedCheck`; 2.1.1 zegt dat een menu ver van de knop dat niet dichtgaat `activatedBy` `null` geeft en met N2 wordt vastgesteld.
+
+### Na de tweede review van PR #869
+
+- "focus erin" telt alleen als de focus direct na het bedienen (bij de eerste lezing, niet na het wachten op een stille pagina) in een zichtbaar geworden deel staat dat bij de knop hoort: wat `aria-controls` of `aria-owns` noemt, of een deel na de knop in dezelfde sectie (header, nav, section en dergelijke). Een deel dat vast of plakkend staat, zoals een banner over cookies of een nieuwsbrief, telt nooit. Anders blijft het "niet opnieuw bediend".
+- "knop veranderde" vergelijkt het label van de knop met cijfers gemaskeerd, gelezen bij de eerste lezing. Een dia die de knop bevat, telt als verwisseling, tenzij de knop meteen na de druk weg was (gelezen direct na de toets, nog vóór de 450 ms om te bezinken) en de pagina tijdens het kijken niets vanzelf liet veranderen.
+- Verwisseling: dezelfde tag, en een klasse gemeen, of één van beide zonder klasse, of klassen die alleen verschillen in wat sinds `markShown` veranderde (`li.active` tegen `li.verborgen` die van plaats wisselden).
+- Bovenaan de lus: is er na een druk iets verstuurd of tegengehouden, dan volgt geen andere manier van bedienen; `stoppedBy` staat dan op de rij van de knop. Staat de focus voor de spatiebalk niet meer op de knop, dan zet de proef hem terug, en lukt dat niet, dan stopt ze.
+- Nieuwe testpagina's reveal-timers.html (een vaste banner die de focus neemt, een knop met een teller, een deel dat vanzelf verschijnt) en carousel-buttons.html (een carrousel met een knop per dia die pas na de eerste toets gaat draaien), en op reveal-kinds.html een knop die alleen verstuurt en een die alleen de focus verplaatst. De test met de carrousel faalt met de oude regel en slaagt met de nieuwe.
+
+### Na de derde review van PR #869
+
+- Lukt het niet de focus terug op de knop te zetten (een div met een rol zonder tabindex), dan slaat de proef de spatiebalk over en probeert ze nog de klik. Eerder stopte ze daar met `activatedBy` leeg, en zo kon zo'n element ten onrechte goedgekeurd worden onder 2.1.1.
+- "focus erin": eerst wat `aria-controls` of `aria-owns` noemt, daarna pas de controle op een vast of plakkend deel, en die controle stopt bij het eerste deel dat ook de knop bevat (een menu in een plakkende kop). Of het deel in dezelfde sectie staat, gaat nu met `isComposedAncestor(section, root)`, zodat een nav in de kop van de knop meetelt.
+- Een dia die de knop bevat, is alleen een verwisseling als onder dezelfde ouder iets vanzelf zichtbaar werd tussen de twee aanroepen van `markShown` waarmee de proef de pagina even met rust laat, of als de knop niet meteen na de druk weg was. De voorwaarde over de hele pagina (de waarneming van tekst die vanzelf verandert) is weg, zodat "Lees verder" op een pagina met een lopende teller zijn reactie houdt.
+- `focusInRevealed` gebruikt de knop die `activate` vasthoudt (`registry[0]`).
+- Tests: een div met een rol zonder tabindex geeft `activatedBy` "click"; op reveal-sections.html een nav in de kop en een menu in een plakkende kop ("focus erin"); "Lees verder" zonder klassen op een pagina met een teller ("knop veranderde"). De tests voor de nav en voor "Lees verder" falen met de oude regels.

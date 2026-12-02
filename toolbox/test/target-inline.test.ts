@@ -68,7 +68,7 @@ test("Lindewaard: the page numbers are measured, too small and too close to each
     assert.notEqual(tooClose(target, targets), null, `${target.text} is too close to the next page number`);
   }
   // The page numbers are plain inline links in a li: the case of #840. Their exact size follows the fonts of the system (18x17 on macOS, 18.2x17 on Linux).
-  assert.ok(pages.every((target) => target.width < MINIMUM_TARGET && target.height < MINIMUM_TARGET), pages.map((target) => `${target.width}x${target.height}`).join(", "));
+  assert.ok(pages.every((target) => target.width <= 19 && target.height <= 18), pages.map((target) => `${target.width}x${target.height}`).join(", "));
   // A link in a sentence keeps its exception: "Bel 14 0345 of stuur een bericht".
   assert.equal(targets.find((target) => target.text === "14 0345")?.inlineInText, true);
 });

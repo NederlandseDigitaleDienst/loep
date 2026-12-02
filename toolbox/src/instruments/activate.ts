@@ -29,6 +29,8 @@ export interface Activation {
   appeared: Appeared | null;
   /** The run refused a request or message while the trigger was activated. */
   requestBlocked: boolean;
+  /** The request or message after which no other way of pressing was tried, when nothing showed before it. */
+  stoppedBy?: string;
 }
 
 /**
@@ -207,9 +209,12 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
   const volatile = watch.patterns;
   const startUrl = page.url();
   const writes = watchWrites(page, options);
+  /** The label of the trigger read at once after the last press, before the page settles: a handler that removes the trigger has run by then, a timer seldom. */
+  let labelAtPress: string | null = null;
   const press = async (by: ActivatedBy): Promise<void> => {
     if (by === "click") await (await handleFor(page, 0))?.click({ timeout: 2000 }).catch(() => undefined);
     else await page.keyboard.press(by);
+    labelAtPress = await triggerLabel(page);
     await page.waitForTimeout(SETTLE_MS);
   };
   const result = (by: ActivatedBy, stateChanged: boolean, appeared: Appeared | null): Activation => ({ found: true, by, stateChanged, appeared, requestBlocked: writes.refused() });
@@ -218,12 +223,41 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
     const first = writes.first();
     return first ? { ...appeared, stoppedBy: first } : appeared;
   };
-  const describe = (change: Change, focus: string | null): Promise<Appeared> => appearedOf(page, path, change, focus, watch);
+  /** Set per press: whether the trigger went away right after it, on a page where nothing turned by itself (see `revealedRegions`). */
+  let revealOptions = { triggerGoneAtPress: false };
+  const describe = (change: Change, focus: string | null): Promise<Appeared> => appearedOf(page, path, change, focus, watch, revealOptions);
+  /**
+   * Text that is new only because a hidden part became visible away from the trigger (`via: "revealed"`) counts only when
+   * pressing again hid it and once more showed it: a part that a timer unhides looks the same. Without that toggle it goes
+   * to `elsewhere`; null when nothing near the trigger or in a status region is left.
+   */
+  const unconfirmed = (appeared: Appeared): Appeared | null => {
+    const kept = appeared.texts.filter((text) => text.via !== "revealed");
+    if (kept.length === appeared.texts.length) return appeared;
+    if (kept.length === 0) return null;
+    // Revealed text is listed after the rest: what did not fit was revealed text too.
+    return { ...appeared, texts: kept, moreTexts: 0, elsewhere: appeared.elsewhere + appeared.texts.length - kept.length + appeared.moreTexts };
+  };
+  /** Remember what is visible right before a press: what showed while the page was watched or the pointer moved is no reveal. */
+  const markBeforePress = (): Promise<number> => call<number>(page, "markShown", true).catch(() => 0);
+  const hasRevealed = (appeared: Appeared): boolean => appeared.texts.some((text) => text.via === "revealed");
   try {
     let before = await readChangeState(page);
     await call<number>(page, "markStatusRegions");
     let signalBefore = await snapshot();
     for (const by of ["Enter", "Space", "click"] as const) {
+      // A press that sent or tried to send something, without anything to see: no other way of pressing after it.
+      if (by !== "Enter" && writes.count() > 0) {
+        const first = writes.first();
+        return { found: true, by: null, stateChanged: false, appeared: null, requestBlocked: writes.refused(), ...(first ? { stoppedBy: first } : {}) };
+      }
+      // Space goes to whatever has focus: put it back on the trigger. An element that takes no focus (a div with a role, without
+      // tabindex) gets no Space; the click is still tried.
+      if (by === "Space" && !(await triggerHasFocus(page))) {
+        await page.evaluate(() => (window as unknown as { __loep: { registry: HTMLElement[] } }).__loep.registry[0]?.focus()).catch(() => undefined);
+        if (!(await triggerHasFocus(page))) continue;
+      }
+      revealOptions = { triggerGoneAtPress: false };
       if (by === "click") {
         // A click moves the pointer onto the trigger first: what hovering shows (a tooltip, a menu) is no reaction to the click.
         await (await handleFor(page, 0))?.hover({ timeout: 2000 }).catch(() => undefined);
@@ -232,6 +266,8 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
         await call<number>(page, "markStatusRegions");
         signalBefore = await snapshot();
       }
+      await markBeforePress();
+      const labelBefore = await triggerLabel(page);
       await press(by);
       if ((await snapshot().catch(() => null)) !== signalBefore) {
         // Text is compared only while the document stayed: a new address can be a page that is still loading.
@@ -241,6 +277,10 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
       }
       const first = await readChangeState(page);
       const firstChange = compareChange(before, first, volatile);
+      // Right after the press: whether the trigger went or changed, and where focus went. A banner that takes focus later does not count.
+      const labelAtFirst = await triggerLabel(page);
+      revealOptions = { triggerGoneAtPress: labelBefore !== null && labelAtPress === null && labelAtFirst === null };
+      const focusIntoRevealed = await call<boolean>(page, "focusInRevealed", path, revealOptions).catch(() => false);
       // Space scrolls a page: a button that shows on scrolling (back to the top) is no reaction to it.
       if (!textChanged(firstChange) || (by === "Space" && firstChange.scrolled !== null)) {
         before = first;
@@ -261,40 +301,126 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
       const change = compareChange(before, after, volatile);
       const appeared = textChanged(change) ? await describe(change, after.focus) : null;
       if (stateLater) return result(by, true, appeared && appeared.texts.length > 0 ? appeared : null);
+      // Not toggled: revealed text alone does not count. The same holds for each return below that did not toggle.
+      // Nothing near the trigger or in a status region now, but there was a moment ago: a short message that went by itself.
+      const went = early.texts.length > 0 ? unconfirmed(early) : null;
+      const nearNow = appeared ? appeared.texts.filter((text) => text.via !== "revealed").length : 0;
+      if (went && nearNow === 0) return result(by, false, { ...went, transient: true, closesAgain: false });
       if (!appeared || appeared.texts.length === 0) {
-        // Nothing near the trigger or in a status region now, but there was a moment ago: a short message that went by itself.
-        if (early.texts.length > 0) return result(by, false, { ...early, transient: true, closesAgain: false });
         before = after;
         continue;
       }
-      if (writes.count() > 0) return result(by, false, stopped(appeared));
-      // The text of a status region is its pieces joined; each listed text is shortened from the front.
-      const stillShown = (chunks: string[]): boolean => {
-        const shown = chunks.join(" ");
-        return appeared.texts.every((text) => shown.includes(text.text));
+      // A reveal that a timer cannot fake: focus went into the part that became visible, or the trigger went away or changed its label.
+      const oneWay = !hasRevealed(appeared) ? null : focusIntoRevealed ? ("focus erin" as const) : labelAtFirst !== labelBefore ? ("knop veranderde" as const) : null;
+      /**
+       * Ends the reaction without a toggle. Revealed text stays when the reveal was one way (`oneWay`). Otherwise it is set aside;
+       * when nothing else is left, the next way of pressing is tried, unless something was sent or refused or focus left the
+       * trigger: then the revealed text is returned as not checked, and the trigger is not pressed again.
+       */
+      const endWith = async (shown: Appeared, make: (kept: Appeared) => Appeared): Promise<Activation | null> => {
+        if (oneWay && hasRevealed(shown)) return result(by, false, make({ ...shown, revealedCheck: oneWay }));
+        const kept = unconfirmed(shown);
+        if (kept) return result(by, false, make(kept));
+        const unchecked: Appeared = { ...shown, closesAgain: null, revealedCheck: "niet opnieuw bediend" };
+        if (writes.count() > 0) return result(by, false, stopped(unchecked));
+        // Space and a click after Enter go to whatever has focus now: not pressed when that is no longer the trigger.
+        if (by !== "click" && !(await triggerHasFocus(page))) return result(by, false, unchecked);
+        before = await readChangeState(page);
+        return null;
       };
+      if (writes.count() > 0) {
+        const ended = await endWith(appeared, stopped);
+        if (ended) return ended;
+        continue;
+      }
+      // The text of a status region is its pieces joined; each listed text is shortened from the front.
+      const shownIn = (chunks: string[], text: AppearedText): boolean => chunks.join(" ").includes(text.text);
+      // What the toggle is judged on: the text near the trigger or in a status region, or else the revealed text.
+      const near = appeared.texts.filter((text) => text.via !== "revealed");
+      let core = near.length > 0 ? near : appeared.texts;
+      const stillShown = (chunks: string[]): boolean => core.every((text) => shownIn(chunks, text));
       await page.waitForTimeout(TRANSIENT_MS);
-      if (!stillShown((await readChangeState(page)).chunks)) return result(by, false, { ...appeared, transient: true, closesAgain: false });
+      if (!stillShown((await readChangeState(page)).chunks)) {
+        const ended = await endWith(appeared, (kept) => ({ ...kept, transient: true, closesAgain: false }));
+        if (ended) return ended;
+        continue;
+      }
       // A key goes to whatever has focus: only press it again while that is still the trigger, and never once something was sent or refused.
-      if (writes.count() > 0) return result(by, false, stopped(appeared));
+      if (writes.count() > 0) {
+        const ended = await endWith(appeared, stopped);
+        if (ended) return ended;
+        continue;
+      }
       const mayPress = async (): Promise<boolean> => writes.count() === 0 && (by === "click" || (await triggerHasFocus(page)));
-      if (!(await mayPress())) return result(by, false, appeared);
+      if (!(await mayPress())) {
+        const ended = await endWith(appeared, (kept) => kept);
+        if (ended) return ended;
+        continue;
+      }
       await press(by);
       const second = await readAfter(page, after, volatile);
-      if (writes.count() > 0) return result(by, false, stopped(appeared));
+      if (writes.count() > 0) {
+        const ended = await endWith(appeared, stopped);
+        if (ended) return ended;
+        continue;
+      }
+      // Revealed text that the second press left standing is not the trigger's (a part a timer unhid): it goes to elsewhere.
+      const hidden = appeared.texts.filter((text) => text.via === "revealed" && !shownIn(second.chunks, text));
+      const dropped = appeared.texts.length - near.length - hidden.length;
+      let shown: Appeared = dropped === 0 ? appeared : { ...appeared, texts: [...near, ...hidden], moreTexts: 0, elsewhere: appeared.elsewhere + dropped + appeared.moreTexts };
+      if (shown.texts.length === 0) {
+        const ended = await endWith(appeared, (kept) => ({ ...kept, closesAgain: false }));
+        if (ended) return ended;
+        continue;
+      }
+      if (near.length === 0) core = hidden;
       // A real toggle brings the text near the trigger back to how it was; a switcher (next slide, next tip) shows something else there.
-      // Text further away (a banner that came late) is left out, as it was when the reaction was seen.
-      const backAgain = !stillShown(second.chunks) && (await describe(compareChange(before, second, volatile), second.focus)).texts.length === 0;
-      if (!backAgain) return result(by, false, { ...appeared, closesAgain: false });
-      if (!(await mayPress())) return result(by, false, writes.count() > 0 ? stopped(appeared) : appeared);
+      // Text further away (a banner that came late, a part a timer unhid) is left out, as it was when the reaction was seen.
+      const newAfterSecond = (await describe(compareChange(before, second, volatile), second.focus)).texts.filter((text) => text.via !== "revealed");
+      const backAgain = !stillShown(second.chunks) && newAfterSecond.length === 0;
+      if (!backAgain) {
+        const ended = await endWith(shown, (kept) => ({ ...kept, closesAgain: false }));
+        if (ended) return ended;
+        continue;
+      }
+      if (!(await mayPress())) {
+        const ended = await endWith(shown, (kept) => (writes.count() > 0 ? stopped(kept) : kept));
+        if (ended) return ended;
+        continue;
+      }
       await press(by);
       const third = await readAfter(page, second, volatile);
-      return result(by, false, { ...appeared, closesAgain: stillShown(third.chunks) });
+      const closesAgain = stillShown(third.chunks);
+      // Revealed text that did not come back on the third press was not the trigger's either (a carousel that turned meanwhile).
+      if (!closesAgain) {
+        const ended = await endWith(shown, (kept) => ({ ...kept, closesAgain: false }));
+        if (ended) return ended;
+        continue;
+      }
+      // Next to text near the trigger, revealed text counts only when it came back with it.
+      const back = near.length > 0 ? hidden.filter((text) => shownIn(third.chunks, text)) : hidden;
+      if (back.length < hidden.length) shown = { ...shown, texts: [...near, ...back], elsewhere: shown.elsewhere + hidden.length - back.length };
+      shown = { ...shown, closesAgain, ...(back.length > 0 ? { revealedCheck: "wisselt" as const } : {}) };
+      return result(by, false, shown);
     }
     return { found: true, by: null, stateChanged: false, appeared: null, requestBlocked: writes.refused() };
   } finally {
     writes.stop();
   }
+}
+
+/** The text, name and title of the trigger as it is now, with digits masked; null when it left the page or is not shown. */
+function triggerLabel(page: Page): Promise<string | null> {
+  return page
+    .evaluate(() => {
+      const trigger = (window as unknown as { __loep: { registry: Element[] } }).__loep.registry[0];
+      if (!trigger || !trigger.isConnected) return null;
+      const rect = trigger.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0 || !trigger.checkVisibility({ visibilityProperty: true })) return null;
+      // Digits are masked: a counter or a time in the label changes by itself.
+      return [trigger.textContent ?? "", trigger.getAttribute("aria-label") ?? "", trigger.getAttribute("title") ?? ""].map((part) => part.replace(/\s+/g, " ").trim().replace(/\d+/g, "#")).join("|");
+    })
+    .catch(() => null);
 }
 
 function triggerHasFocus(page: Page): Promise<boolean> {
@@ -309,6 +435,8 @@ interface TextPlace {
   where: string | null;
   region: string | null;
   near: boolean;
+  /** In a part of the page that was hidden with this text and became visible since the last `markShown` (see `revealedRegions`). */
+  revealed?: boolean;
   statusRegion: { where: string; role: string | null; ariaLive: string | null } | null;
 }
 
@@ -335,12 +463,12 @@ const regionName = (role: string | null, ariaLive: string | null): string => [ro
  * status region is taken as the page reports it (`statusMessages`), with how it was before;
  * other text only when it stands near the trigger.
  */
-async function appearedOf(page: Page, path: string[], change: Change, focusAfter: string | null, watch: TextWatch): Promise<Appeared> {
+async function appearedOf(page: Page, path: string[], change: Change, focusAfter: string | null, watch: TextWatch, revealOptions: { triggerGoneAtPress: boolean }): Promise<Appeared> {
   const messages = (await call<{ messages: StatusMessage[] }>(page, "statusMessages").then((report) => report.messages, () => [] as StatusMessage[]))
     // A status region that changed by itself while nothing was pressed says nothing about the trigger.
     .filter((message) => !watch.patterns.has(pattern(message.text)) && !watch.regions.has(message.where));
   const chunks = [...new Set(change.appeared)].slice(0, 60);
-  const places = await call<TextPlace[]>(page, "textPlaces", chunks, path).catch(() => [] as TextPlace[]);
+  const places = await call<TextPlace[]>(page, "textPlaces", chunks, path, revealOptions).catch(() => [] as TextPlace[]);
   const inRegion = (message: StatusMessage): TextPlace | undefined => places.find((place) => place.statusRegion?.where === message.where);
   const all: AppearedText[] = [
     ...messages.map((message) => ({
@@ -354,11 +482,15 @@ async function appearedOf(page: Page, path: string[], change: Change, focusAfter
     ...places
       .filter((place): place is TextPlace & { where: string } => place.where !== null && place.statusRegion === null && place.near)
       .map((place) => ({ text: place.text.slice(0, MAX_TEXT_LENGTH), where: place.where, region: place.region, statusRegion: null, announced: false })),
+    // Text away from the trigger in a part that became visible: `activate` keeps it only when pressing again hides it.
+    ...places
+      .filter((place): place is TextPlace & { where: string } => place.where !== null && place.statusRegion === null && !place.near && place.revealed === true)
+      .map((place) => ({ text: place.text.slice(0, MAX_TEXT_LENGTH), where: place.where, region: place.region, statusRegion: null, announced: false, via: "revealed" as const })),
   ];
   return {
     texts: all.slice(0, MAX_TEXTS),
     moreTexts: Math.max(0, all.length - MAX_TEXTS),
-    elsewhere: places.filter((place) => place.where !== null && place.statusRegion === null && !place.near).length,
+    elsewhere: places.filter((place) => place.where !== null && place.statusRegion === null && !place.near && place.revealed !== true).length,
     disappeared: change.disappeared.length,
     focusAfter,
     transient: false,
