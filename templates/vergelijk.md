@@ -53,36 +53,26 @@ Ga na of de bevinding klopt met wat de run laat zien. Open het bewijs dat de bev
 1. **Klopt de waarneming?** Weerlegt de run haar (de code, een schermafbeelding, of een meting in het dossier of in `probes` die het tegendeel laat zien), dan is ze `onterecht`. Je hoeft niet verder.
 2. **Steunt een regel de afkeuring?** Een regel is de tekst van het criterium, de uitleg van W3C bij het criterium (Understanding), een techniek of faaltechniek van W3C, of een zin in de procedure. Steunt geen enkele regel de afkeuring, of zegt een regel dat deze situatie goed is, dan is de bevinding `onterecht`. Steunt een regel haar en neemt niets dat weg, dan is ze `terecht`. Steunt een regel haar, maar wijst een andere regel of het doel van het criterium in deze situatie de andere kant op, dan is ze `discutabel`.
 
-- **`terecht`**: het gebrek bestaat, het criterium of de procedure keurt het af, en de situatie neemt dat niet weg. Een onderzoeker zou het criterium erop afkeuren.
-- **`discutabel`**: de waarneming klopt en een regel steunt de afkeuring, maar een onderzoeker zou er waarschijnlijk niet op afkeuren, omdat een andere regel of het doel van het criterium hier de andere kant op wijst. Ook hetzelfde gebrek dat al onder een ander criterium is gemeld, is discutabel.
-- **`onterecht`**: de waarneming klopt niet, of geen regel steunt de afkeuring, of het valt niet onder dit criterium.
+Spreken regels elkaar tegen, dan geldt deze volgorde:
 
-**De grens tussen discutabel en onterecht.** Kun je geen regel aanwijzen die de afkeuring steunt, dan is de bevinding onterecht, ook als een onderzoeker er een advies van zou kunnen maken. Een eis die het criterium en de procedure niet stellen (unieke koppen, een tekstalternatief voor versiering) maakt een bevinding dus niet discutabel. Discutabel is alleen een bevinding die een regel aan haar kant heeft. Schrijf bij `discutabel` in `reasonNl` welke regel de afkeuring steunt en wat de andere kant op wijst, en bij `onterecht` welke meting haar weerlegt of waarom geen regel haar steunt.
+- Een tekst van W3C (het criterium, de uitleg, een techniek) die deze situatie uitdrukkelijk toestaat, gaat voor een zin in de procedure die haar afkeurt. De bevinding is dan `onterecht`.
+- Spreken twee teksten van W3C elkaar tegen (het criterium, een definitie, de uitleg of een techniek), dan is de bevinding `discutabel`.
+
+- **`terecht`**: het gebrek bestaat, het criterium of de procedure keurt het af, en de situatie neemt dat niet weg. Een onderzoeker zou het criterium erop afkeuren.
+- **`discutabel`**: de waarneming klopt en een regel steunt de afkeuring, maar een andere regel of het doel van het criterium wijst hier de andere kant op. Ook hetzelfde gebrek dat al onder een ander criterium is gemeld, is discutabel.
+- **`onterecht`**: de waarneming klopt niet, of geen regel steunt de afkeuring, of een tekst van W3C staat de situatie uitdrukkelijk toe, of het valt niet onder dit criterium.
+
+**De grens tussen discutabel en onterecht.** Kun je geen regel aanwijzen die de afkeuring steunt, dan is de bevinding onterecht. Dat een onderzoeker er een advies van zou kunnen maken, maakt haar niet discutabel; een eis die het criterium en de procedure niet stellen (unieke koppen, een tekstalternatief voor iets dat de tekst ernaast herhaalt) ook niet. Discutabel is alleen een bevinding die een regel aan haar kant heeft. Schrijf bij `discutabel` in `reasonNl` welke regel de afkeuring steunt en welke regel of welk doel de andere kant op wijst, en bij `onterecht` welke meting haar weerlegt, welke tekst van W3C de situatie toestaat, of waarom geen regel haar steunt.
 
 Bij een antwoordsleutel: is het gebrek niet ingebouwd, controleer dan extra goed in de code of het echt bestaat voordat je `terecht` kiest.
 
 ### Voorbeelden
 
-Deze gevallen kwamen voor op de schone tweeling van de testsite (Berkenveen), een site zonder ingebouwde gebreken. Deel een bevinding die hierop lijkt op dezelfde manier in, tenzij de run iets anders laat zien dan hier staat.
+Lijkt een bevinding op een van deze situaties, deel haar dan op dezelfde manier in, tenzij de run iets anders laat zien dan hier staat. Klopt een deel van de situatie niet (staat de naam bijvoorbeeld niet in hetzelfde onderdeel), dan geldt het voorbeeld niet en ga je de twee vragen zelf na.
 
-| Bevinding | Klasse | Waarom |
-|---|---|---|
-| Het logo in de cookiemelding heeft `alt=""`. Het logo in de kop van de pagina heeft wel een naam. | `onterecht` | Het logo staat als versiering naast tekst. De naam van de organisatie staat op dezelfde pagina in tekst. Criterium 1.1.1 zegt dat versiering verborgen moet zijn, en de procedure noemt een verborgen logo alleen een fout als het informatie geeft die nergens anders in tekst staat. |
-| De kop "Volg ons" staat twee keer als h2: in de hoofdinhoud en in de voettekst. | `onterecht` | Beide koppen beschrijven wat eronder staat. Criterium 2.4.6 vraagt beschrijvende koppen, geen unieke koppen. |
-| In het chatvenster (`role="dialog"` met `aria-modal="true"`) gaat de focus na "Verstuur" naar "Chat met ons" buiten het venster, en dan naar "Chat sluiten". | `discutabel` | De procedure van 2.4.3 vraagt dat de focus binnen een modale dialoog blijft, en dat gebeurt niet. Maar "Chat met ons" is de knop die de chat opent en sluit, direct na het venster, en de volgende Tab gaat terug het venster in. Een venster dat in de volgorde direct naast zijn knop staat, is wat faaltechniek F85 van W3C vraagt; de volgorde houdt betekenis en bediening intact. Is het venster niet modaal, dan is de bevinding `onterecht`. Gaat de focus vanuit een modaal venster naar andere inhoud van de pagina, dan is ze `terecht`. |
-| Een verplicht vakje "Ik weet dat ik de aanvraag hierna niet kan terugzetten" is het enige veld van het formulier en heeft geen sterretje of "(verplicht)". | `discutabel` | De waarneming klopt, en de procedure van 3.3.2 vraagt dat een verplicht veld vooraf zichtbaar is aangegeven. Maar bij één bevestigingsvakje zegt het label zelf wat de gebruiker moet bevestigen. De procedure maakt een uitzondering voor een zoekformulier met één veld; voor dit geval zegt ze niets. Er is dus ruimte, en een onderzoeker keurt hier waarschijnlijk niet op af. |
-| Bij Snoeiafval staat "Groene container". | `onterecht` | Dat is de naam van de bak, als tekst. Het tabblad "Groente en tuin" op dezelfde pagina noemt hem ook zo. Criterium 1.3.3 gaat over een instructie die alleen op vorm, kleur of plek leunt; deze noemt het onderdeel bij zijn naam. |
-| De gekozen tab is donker met witte tekst, de andere zijn wit met donkere tekst. `distinct` meet 10:1 in lichtheid, ook bij achromatopsie. Vorm, rand en letter zijn gelijk. | `onterecht` | De uitleg van W3C bij 1.4.1 telt een verschil in lichtheid met een contrast van 3:1 of meer als een extra zichtbaar kenmerk naast kleur. Hier is dat 10:1, ook zonder kleurzien gemeten. De tab is dus niet alleen aan kleur te herkennen, en de meting in de run weerlegt de bevinding. |
-| Een gewone schuifregelaar van de browser (`input type="range"`) verandert al bij het indrukken; na afbreken springt de waarde terug. | `onterecht` | Criterium 2.5.2 staat toe dat loslaten terugdraait wat het indrukken deed. De proef in de run zag dat de waarde na afbreken terugsprong. |
-| Een leeg chatbericht wordt niet verstuurd en er komt geen melding. | `discutabel` | De waarneming klopt, en een strenge lezing van 3.3.1 steunt de afkeuring: de site merkt de lege invoer op en weigert haar zonder tekst. Maar er gaat niets verloren en er is geen invoer om te verbeteren. Een onderzoeker noemt dit eerder een advies dan een fout. |
+{{examples}}
 
-Een voorbeeld van `terecht` buiten de tweeling: een formulier met vijf velden waarvan drie verplicht zijn, zonder sterretje, zonder "(verplicht)" en zonder zin die zegt welke velden verplicht zijn.
-
-### Een eerdere indeling
-
-Staat bij een bevinding van ons `previous`, dan is dezelfde bevinding (zelfde criterium, zelfde plek) bij een vorige vergelijking al ingedeeld. `previous.id` is haar nummer toen, en `previous.a` en `previous.b` geven de klasse en de reden van de twee beoordelaars van toen. De klasse `tegenhanger` betekent dat ze toen bij een bevinding van de referentie hoorde (`referenceId`).
-
-Een eerdere indeling is informatie, geen uitspraak. Lees eerst zelf het bewijs en deel in volgens de vragen en de voorbeelden hierboven. Kom je op dezelfde klasse uit, dan is het goed. Kom je op een andere uit, of waren A en B het toen oneens, schrijf dan in `reasonNl` waarom jouw klasse past. Zo blijft dezelfde bevinding tussen metingen gelijk ingedeeld, tenzij er een reden is om dat niet te doen.
+Een voorbeeld van `terecht`: een formulier met vijf velden waarvan drie verplicht zijn, zonder sterretje, zonder "(verplicht)" en zonder zin die zegt welke velden verplicht zijn.
 
 ## Vorm van de indeling
 

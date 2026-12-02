@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { isAbsolute, join, normalize, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { canonicalJson, pageLabels, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
@@ -6,6 +6,7 @@ import { cliCall } from "../lib/commands.ts";
 import { documentDir, documentKind, KIND_NAME_NL, READ_KINDS, type DocumentKind } from "../lib/documents.ts";
 import { OUTCOME_LABEL, type CriterionOutcome, type Evaluation } from "../lib/evaluation.ts";
 import { siteOrigins } from "../lib/origins.ts";
+import { examplesTable, resemblingExample } from "../lib/compare-examples.ts";
 import { matchFindings, sideOf } from "../lib/difference.ts";
 import { loadAllProcedures, PROCEDURES_DIR, TEMPLATES_DIR } from "../lib/procedures.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
@@ -60,8 +61,6 @@ export interface InputOwnFinding {
   locations: { page: string; where: string }[];
   pagesAffected: string;
   evidence: string[];
-  /** The same finding in an earlier comparison (same criterion, same place), with how it was classified there. Information, not a decision. */
-  previous?: PreviousOwnFinding;
 }
 
 /** How one round of an earlier comparison classified a finding of ours. */
@@ -106,8 +105,23 @@ export interface CompareInput {
   scope?: { criteria: string[]; leftOut: string[] };
   reference: InputReferenceFinding[];
   ours: InputOwnFinding[];
-  /** The earlier comparison the classifications in `ours[].previous` come from (tasks --previous). */
-  previous?: { run: string; evaluatedAt: string; rounds: CompareRound[]; matched: number };
+  /** The procedures the classifiers read: a copy in the run, so that a stamp binds the classification to what they said then. Absent in inputs written before it existed. */
+  procedures?: { files: string; sha256: string };
+}
+
+/**
+ * How an earlier comparison classified the findings of ours that probably return in this one
+ * (tasks --previous). It sits next to the input, never in it, and the prompt does not name it:
+ * the classifiers judge blind, and only merge puts the classes side by side.
+ */
+export interface PreviousComparison {
+  schema: "loep/compare-findings-previous/1";
+  /** The input this was written with; merge refuses it next to another one. */
+  inputSha256: string;
+  evaluatedAt: string;
+  rounds: CompareRound[];
+  /** Per finding of ours, by its id in this run. */
+  findings: Record<string, PreviousOwnFinding>;
 }
 
 export interface Classification {
@@ -126,6 +140,8 @@ export interface CompareStamp {
 
 const DIR = "compare";
 const INPUT = join(DIR, "invoer.json");
+const PREVIOUS = join(DIR, "vorige.json");
+const PROCEDURES_COPY = join(DIR, "procedures");
 const promptFile = (round: CompareRound): string => join(DIR, `opdracht-${round}.md`);
 const outputFile = (round: CompareRound): string => join(DIR, `${round}.json`);
 const stampFile = (round: CompareRound): string => join(DIR, `${round}.stamp.json`);
@@ -262,17 +278,29 @@ function previousClassOf(classification: Classification, id: string): PreviousCl
   return own ? { class: own.class, reasonNl: own.reasonNl } : null;
 }
 
+/** What the reference says, without what this run adds to it: two comparisons with the same key were made against the same reference. */
+function referenceKey(input: CompareInput): string {
+  return sha256(canonicalJson({ audit: input.audit, reference: input.reference.map(({ ourOutcome: _outcome, candidates: _candidates, fixed: _fixed, ...finding }) => finding) }));
+}
+
+/** A hash over the files of a directory, by name and content. */
+function directorySha256(dir: string): string {
+  return sha256(canonicalJson(readdirSync(dir).sort().map((name) => [name, sha256(readFileSync(join(dir, name), "utf8"))])));
+}
+
 /**
- * The classifications an earlier comparison gave to the findings of ours that return in this
- * evaluation. A finding returns when it has the same criterion and the same place, linked the way
- * `diff` links two evaluations: never by its title or its id, which differ from run to run. Only
- * rounds with a current stamp count, so a classification that never passed its check is not shown.
+ * The classifications an earlier comparison gave to the findings of ours that probably return in
+ * this evaluation: the same criterion and the same place, linked the way `diff` links two
+ * evaluations, never by title or id. Only an earlier comparison of the same site against the same
+ * reference counts, and only its rounds with a current stamp.
  */
-export async function previousClassifications(previousRun: string, evaluation: Evaluation): Promise<{ byId: Map<string, PreviousOwnFinding>; meta: NonNullable<CompareInput["previous"]> }> {
+export async function previousClassifications(previousRun: string, evaluation: Evaluation, input: CompareInput): Promise<Omit<PreviousComparison, "schema" | "inputSha256">> {
   const evaluationPath = join(previousRun, "evaluation.json");
   if (!existsSync(evaluationPath) || !existsSync(join(previousRun, INPUT))) throw new Error(`--previous ${previousRun}: needs the run of an earlier comparison, with evaluation.json and ${INPUT}`);
   const previousInput = await readJson<CompareInput>(join(previousRun, INPUT));
   if (previousInput.evaluationSha256 !== (await sha256File(evaluationPath))) throw new Error(`--previous ${previousRun}: evaluation.json changed after that comparison was made`);
+  if (previousInput.site !== input.site || previousInput.baseUrl !== input.baseUrl) throw new Error(`--previous ${previousRun}: that comparison is of another site (${previousInput.site}, ${previousInput.baseUrl})`);
+  if (referenceKey(previousInput) !== referenceKey(input)) throw new Error(`--previous ${previousRun}: that comparison was made against another reference`);
   const classifications: Partial<Record<CompareRound, Classification>> = {};
   for (const round of ["a", "b"] as const) {
     if (await classificationIsCurrent(previousRun, round)) classifications[round] = await readJson<Classification>(join(previousRun, outputFile(round)));
@@ -280,33 +308,42 @@ export async function previousClassifications(previousRun: string, evaluation: E
   const rounds = (["a", "b"] as const).filter((round) => classifications[round] !== undefined);
   if (rounds.length === 0) throw new Error(`--previous ${previousRun}: no classification with a current stamp; run "compare --findings check" there first`);
   const previous = await readJson<Evaluation>(evaluationPath);
-  const byId = new Map<string, PreviousOwnFinding>();
+  const findings: Record<string, PreviousOwnFinding> = {};
   for (const [now, then] of matchFindings(sideOf(evaluation), sideOf(previous))) {
     const [a, b] = [classifications.a ? previousClassOf(classifications.a, then.id) : null, classifications.b ? previousClassOf(classifications.b, then.id) : null];
-    if (a || b) byId.set(now.id, { id: then.id, titleNl: then.titleNl, a, b });
+    if (a || b) findings[now.id] = { id: then.id, titleNl: then.titleNl, a, b };
   }
-  return { byId, meta: { run: resolve(previousRun), evaluatedAt: previous.evaluatedAt, rounds, matched: byId.size } };
+  return { evaluatedAt: previous.evaluatedAt, rounds, findings };
 }
 
 /**
  * Write the input and the two fixed prompts for classifying each finding. Nothing here classifies
- * anything. With `previousRun`, a finding of ours that an earlier comparison already classified
- * carries that classification, so a classifier can see it.
+ * anything. The procedures of the criteria are copied next to the input, so that the prompt points
+ * at what the classifiers read and the stamp binds it. With `previousRun`, how an earlier
+ * comparison classified the same findings goes into a file of its own that only merge reads.
  */
 export async function compareTasks(runDir: string, referencePath: string, previousRun?: string): Promise<{ reference: number; leftOut: number; ours: number; previous: number | null; prompts: string[] }> {
   const evaluationPath = join(runDir, "evaluation.json");
   const evaluation = await readJson<Evaluation>(evaluationPath);
   const input = buildInput(runDir, evaluation, await readJson<ReferenceAudit>(referencePath), await sha256File(evaluationPath), taskCriteria(runDir));
-  if (previousRun !== undefined) {
-    if (resolve(previousRun) === resolve(runDir)) throw new Error("--previous names the run itself; give the run of an earlier comparison");
-    const { byId, meta } = await previousClassifications(previousRun, evaluation);
-    for (const finding of input.ours) {
-      const previous = byId.get(finding.id);
-      if (previous) finding.previous = previous;
-    }
-    input.previous = meta;
+  if (previousRun !== undefined && resolve(previousRun) === resolve(runDir)) throw new Error("--previous names the run itself; give the run of an earlier comparison");
+  const previous = previousRun === undefined ? null : await previousClassifications(previousRun, evaluation, input);
+
+  const copy = join(runDir, PROCEDURES_COPY);
+  rmSync(copy, { recursive: true, force: true });
+  mkdirSync(copy, { recursive: true });
+  for (const criterion of input.criteria) {
+    const source = join(PROCEDURES_DIR, `${criterion.id}.md`);
+    if (existsSync(source)) copyFileSync(source, join(copy, `${criterion.id}.md`));
   }
+  input.procedures = { files: PROCEDURES_COPY, sha256: directorySha256(copy) };
   await writeJson(join(runDir, INPUT), input);
+  rmSync(join(runDir, PREVIOUS), { force: true });
+  if (previous) {
+    const written: PreviousComparison = { schema: "loep/compare-findings-previous/1", inputSha256: await sha256File(join(runDir, INPUT)), ...previous };
+    await writeJson(join(runDir, PREVIOUS), written);
+  }
+
   const absoluteRun = resolve(runDir);
   const template = readFileSync(join(TEMPLATES_DIR, "vergelijk.md"), "utf8");
   const cli = resolve(new URL("../cli.ts", import.meta.url).pathname);
@@ -318,7 +355,8 @@ export async function compareTasks(runDir: string, referencePath: string, previo
       fill(template, {
         site: input.site,
         run: absoluteRun,
-        procedures: PROCEDURES_DIR,
+        procedures: join(absoluteRun, PROCEDURES_COPY),
+        examples: examplesTable(),
         input: join(absoluteRun, INPUT),
         output: join(absoluteRun, outputFile(round)),
         check: cliCall(cli, "compare", "--findings", "check", "--run", absoluteRun, "--round", round),
@@ -326,7 +364,7 @@ export async function compareTasks(runDir: string, referencePath: string, previo
     );
     prompts.push(path);
   }
-  return { reference: input.reference.length, leftOut: input.scope?.leftOut.length ?? 0, ours: input.ours.length, previous: input.previous?.matched ?? null, prompts };
+  return { reference: input.reference.length, leftOut: input.scope?.leftOut.length ?? 0, ours: input.ours.length, previous: previous ? Object.keys(previous.findings).length : null, prompts };
 }
 
 const isText = (value: unknown, minimum = 1): value is string => typeof value === "string" && value.trim().length >= minimum;
@@ -417,7 +455,13 @@ export async function classificationIsCurrent(runDir: string, round: CompareRoun
   if (!existsSync(path)) return false;
   const { stampedAt: _stampedAt, ...stamp } = await readJson<CompareStamp>(path);
   const expected = await expectedStamp(runDir, round);
-  return expected !== null && canonicalJson(stamp) === canonicalJson(expected);
+  return expected !== null && canonicalJson(stamp) === canonicalJson(expected) && (await proceduresIntact(runDir));
+}
+
+/** The copied procedures are still what the input recorded; true for an input from before the copy existed. */
+async function proceduresIntact(runDir: string): Promise<boolean> {
+  const { procedures } = await readJson<CompareInput>(join(runDir, INPUT));
+  return procedures === undefined || (existsSync(join(runDir, procedures.files)) && directorySha256(join(runDir, procedures.files)) === procedures.sha256);
 }
 
 export async function checkClassification(runDir: string, round: CompareRound): Promise<string[]> {
@@ -430,6 +474,7 @@ export async function checkClassification(runDir: string, round: CompareRound): 
     return [`cannot read ${outputFile(round)}: ${(error as Error).message}`];
   }
   const problems = validateClassification(classification, input, runDir);
+  if (!(await proceduresIntact(runDir))) problems.push(`the procedures in ${PROCEDURES_COPY} changed after the tasks were written; run "compare --findings tasks" again`);
   if (problems.length === 0) await writeJson(join(runDir, stampFile(round)), { ...(await expectedStamp(runDir, round)), stampedAt: new Date().toISOString() });
   return problems;
 }
@@ -474,19 +519,27 @@ export interface FindingsSummary {
     shareWithoutCounterpart: Record<OwnClass, Record<Column, number | null>>;
     /** More than one finding of ours under one reference finding: the surplus counts as repetition. */
     duplicates: Record<Column, { referenceFindings: number; surplus: number }>;
+    /**
+     * Findings of ours that probably resemble an example in the fixed prompt (same criterion, matching words).
+     * Their class may follow the example rather than the run, so the share of unjustified findings is also given without them.
+     */
+    examples: { findings: number; onterechtWithout: Record<Column, number | null> };
   };
   criteria: Comparison;
-  /** The earlier comparison shown next to our findings (tasks --previous): when its evaluation was made and how many findings of ours it had too. */
-  previous?: { evaluatedAt: string; matched: number };
+  /**
+   * The earlier comparison (tasks --previous), classified blind: when its evaluation was made, how many findings of
+   * ours it probably had too, at how many of those A and B agreed both now and then, and how many of those kept their class.
+   */
+  previous?: { evaluatedAt: string; matched: number; settled: number; kept: number };
   findings: { id: string; criterion: string; page: string; descriptionNl: string; a: ReferenceClass; b: ReferenceClass; agreed: ReferenceClass | null; agreedCoarse: CoarseClass | null; ours: { a: string[]; b: string[] }; reasonNl: { a: string; b: string } }[];
-  ownFindings: { id: string; criterion: string; titleNl: string; a: OwnResult; b: OwnResult; agreed: OwnResult | null; reasonNl: { a: string | null; b: string | null }; previous?: { id: string; a: OwnResult | null; b: OwnResult | null } }[];
+  ownFindings: { id: string; criterion: string; titleNl: string; a: OwnResult; b: OwnResult; agreed: OwnResult | null; reasonNl: { a: string | null; b: string | null }; example: string | null; previous?: { id: string; a: OwnResult | null; b: OwnResult | null } }[];
 }
 
 const share = (count: number, total: number): number | null => (total === 0 ? null : Math.round((count / total) * 1000) / 1000);
 const emptyTally = <K extends string>(keys: readonly K[]): Tally<K> => Object.fromEntries(keys.map((key) => [key, { a: 0, b: 0, agreed: 0 }])) as Tally<K>;
 
 /** Put two independent classifications next to each other. Where they differ, that is the result. */
-export function mergeClassifications(input: CompareInput, a: Classification, b: Classification, evaluation: Evaluation, provenance: FindingsSummary["provenance"]): FindingsSummary {
+export function mergeClassifications(input: CompareInput, a: Classification, b: Classification, evaluation: Evaluation, provenance: FindingsSummary["provenance"], previousComparison: PreviousComparison | null = null): FindingsSummary {
   const byId = (classification: Classification): Map<string, Classification["reference"][number]> => new Map(classification.reference.map((entry) => [entry.id, entry]));
   const [refA, refB] = [byId(a), byId(b)];
   const classes = emptyTally(REFERENCE_CLASSES);
@@ -531,10 +584,20 @@ export function mergeClassifications(input: CompareInput, a: Classification, b: 
     ownTally[left.class].a++;
     ownTally[right.class].b++;
     if (agreed) ownTally[agreed].agreed++;
-    const previous = finding.previous ? { previous: { id: finding.previous.id, a: finding.previous.a?.class ?? null, b: finding.previous.b?.class ?? null } } : {};
-    return { id: finding.id, criterion: finding.criterion, titleNl: finding.titleNl, a: left.class, b: right.class, agreed, reasonNl: { a: left.reasonNl, b: right.reasonNl }, ...previous };
+    const then = previousComparison?.findings[finding.id];
+    const previous = then ? { previous: { id: then.id, a: then.a?.class ?? null, b: then.b?.class ?? null } } : {};
+    return { id: finding.id, criterion: finding.criterion, titleNl: finding.titleNl, a: left.class, b: right.class, agreed, reasonNl: { a: left.reasonNl, b: right.reasonNl }, example: resemblingExample(finding)?.id ?? null, ...previous };
   });
   const ownDisagreed = ownFindings.filter((finding) => finding.agreed === null).length;
+  const unlikeExamples = ownFindings.filter((finding) => finding.example === null);
+  const onterechtWithout = Object.fromEntries(
+    columns.map((column) => {
+      const classOf = (finding: FindingsSummary["ownFindings"][number]): OwnResult | null => (column === "agreed" ? finding.agreed : finding[column]);
+      return [column, share(unlikeExamples.filter((finding) => classOf(finding) === "onterecht").length, unlikeExamples.filter((finding) => classOf(finding) !== "tegenhanger").length)];
+    }),
+  ) as Record<Column, number | null>;
+  const matched = ownFindings.filter((finding) => finding.previous);
+  const settled = matched.filter((finding) => finding.agreed !== null && finding.previous!.a !== null && finding.previous!.a === finding.previous!.b);
   const duplicates = Object.fromEntries(
     columns.map((column) => {
       const multiple = [...counterparts[column].values()].filter((ids) => ids.length > 1);
@@ -571,9 +634,10 @@ export function mergeClassifications(input: CompareInput, a: Classification, b: 
         OWN_CLASSES.map((key) => [key, Object.fromEntries(columns.map((column) => [column, share(ownTally[key][column], input.ours.length - ownTally.tegenhanger[column])]))]),
       ) as FindingsSummary["ours"]["shareWithoutCounterpart"],
       duplicates,
+      examples: { findings: ownFindings.length - unlikeExamples.length, onterechtWithout },
     },
     criteria: compare(evaluation, input.audit as ReferenceAudit),
-    ...(input.previous ? { previous: { evaluatedAt: input.previous.evaluatedAt, matched: input.previous.matched } } : {}),
+    ...(previousComparison ? { previous: { evaluatedAt: previousComparison.evaluatedAt, matched: matched.length, settled: settled.length, kept: settled.filter((finding) => finding.agreed === finding.previous!.a).length } } : {}),
     findings,
     ownFindings,
   };
@@ -584,17 +648,27 @@ const percent = (value: number | null): string => (value === null ? "n.v.t." : `
 /** One class where A and B agree, both where they differ. */
 const pairLabel = (a: OwnResult | null, b: OwnResult | null): string => (a === b ? (a ? CLASS_LABEL[a] : "") : `${a ? CLASS_LABEL[a] : "geen"} / ${b ? CLASS_LABEL[b] : "geen"}`);
 
-/** The findings of ours an earlier comparison had too, and whether the class stayed the same where A and B agreed both times. */
+/** The findings of ours an earlier comparison probably had too, and whether the class stayed where A and B agreed both times. */
 function previousLines(summary: FindingsSummary): string[] {
   if (!summary.previous) return [];
-  const matched = summary.ownFindings.filter((finding) => finding.previous);
-  const settled = matched.filter((finding) => finding.agreed !== null && finding.previous!.a !== null && finding.previous!.a === finding.previous!.b);
-  const same = settled.filter((finding) => finding.agreed === finding.previous!.a).length;
+  const { evaluatedAt, matched, settled, kept } = summary.previous;
   return [
     "",
-    `Vorige vergelijking (evaluatie van ${summary.previous.evaluatedAt.slice(0, 10)}): ${matched.length} van onze bevindingen stonden daar ook in, op hetzelfde criterium en dezelfde plek. Bij ${settled.length} daarvan waren A en B het nu en toen eens; ${same} kregen dezelfde klasse als toen, ${settled.length - same} een andere. De bijlage noemt de klasse van toen.`,
+    `Vorige vergelijking (evaluatie van ${evaluatedAt.slice(0, 10)}): ${matched} van onze bevindingen zijn waarschijnlijk dezelfde als daar, gekoppeld op criterium en plek. A en B zagen de indeling van toen niet. Bij ${settled} daarvan waren A en B het nu en toen eens; ${kept} kregen dezelfde klasse als toen, ${settled - kept} een andere. De bijlage noemt de klasse van toen.`,
   ];
 }
+
+/** The findings of ours that probably resemble an example of the fixed prompt. */
+function exampleLines(summary: FindingsSummary): string[] {
+  const { examples } = summary.ours;
+  if (examples.findings === 0) return [];
+  const ids = summary.ownFindings.filter((finding) => finding.example).map((finding) => `${finding.id} (${finding.example})`);
+  return [
+    "",
+    `Lijkt waarschijnlijk op een voorbeeld uit de opdracht: ${examples.findings} van onze bevindingen (${ids.join(", ")}). Hun klasse kan het voorbeeld volgen in plaats van de run. Zonder hen is het aandeel onterecht, van die zonder tegenhanger: A ${percent(examples.onterechtWithout.a)}, B ${percent(examples.onterechtWithout.b)}, eens ${percent(examples.onterechtWithout.agreed)}.`,
+  ];
+}
+
 const cell = (text: string): string => text.replaceAll("|", "\\|").replace(/\s+/g, " ").trim();
 
 export function findingsMarkdown(summary: FindingsSummary): string {
@@ -654,6 +728,7 @@ export function findingsMarkdown(summary: FindingsSummary): string {
     `| Oneens | | | ${ours.disagreed} (${percent(share(ours.disagreed, ours.total))}) |`,
     "",
     `Herhaling: bij A staan onder ${ours.duplicates.a.referenceFindings} bevindingen van de referentie meer dan één van onze bevindingen (${ours.duplicates.a.surplus} te veel), bij B onder ${ours.duplicates.b.referenceFindings} (${ours.duplicates.b.surplus} te veel).`,
+    ...exampleLines(summary),
     ...previousLines(summary),
     "",
     "## Per criterium",
@@ -708,12 +783,26 @@ export async function findingsSummary(runDir: string): Promise<FindingsSummary> 
   const evaluationSha256 = await sha256File(join(runDir, "evaluation.json"));
   if (evaluationSha256 !== input.evaluationSha256) throw new Error("evaluation.json changed after the comparison tasks were written; run \"compare --findings tasks\" again");
   const [a, b] = [await readJson<Classification>(join(runDir, outputFile("a"))), await readJson<Classification>(join(runDir, outputFile("b")))];
-  return mergeClassifications(input, a, b, await readJson<Evaluation>(join(runDir, "evaluation.json")), {
-    inputSha256: await sha256File(join(runDir, INPUT)),
-    evaluationSha256,
-    classificationSha256: { a: await sha256File(join(runDir, outputFile("a"))), b: await sha256File(join(runDir, outputFile("b"))) },
-    promptSha256: sha256(readFileSync(join(TEMPLATES_DIR, "vergelijk.md"), "utf8")),
-  });
+  const inputSha256 = await sha256File(join(runDir, INPUT));
+  let previous: PreviousComparison | null = null;
+  if (existsSync(join(runDir, PREVIOUS))) {
+    previous = await readJson<PreviousComparison>(join(runDir, PREVIOUS));
+    if (previous.inputSha256 !== inputSha256) throw new Error(`${PREVIOUS} belongs to another input; run "compare --findings tasks --previous" again`);
+  }
+  return mergeClassifications(
+    input,
+    a,
+    b,
+    await readJson<Evaluation>(join(runDir, "evaluation.json")),
+    {
+      inputSha256,
+      evaluationSha256,
+      classificationSha256: { a: await sha256File(join(runDir, outputFile("a"))), b: await sha256File(join(runDir, outputFile("b"))) },
+      // The fixed text with its examples: what both classifiers read apart from the paths.
+      promptSha256: sha256(readFileSync(join(TEMPLATES_DIR, "vergelijk.md"), "utf8") + examplesTable()),
+    },
+    previous,
+  );
 }
 
 export async function mergeRun(runDir: string, outDir: string): Promise<FindingsSummary> {
@@ -728,9 +817,10 @@ const USAGE = `loep dev compare --findings <step> [options]
   tasks --run <run> --reference <file>   Write <run>/compare/invoer.json and the two fixed prompts (opdracht-a.md, opdracht-b.md).
         [--previous <run>]               A run with tasks for part of the criteria (tasks --only) gets only the
                                          findings under those criteria (or their alsoCriteria); it says how many
-                                         were left out. With --previous, the run of an earlier comparison: each
-                                         finding of ours with the same criterion and place there carries how
-                                         A and B classified it then (ours[].previous), and merge shows it
+                                         were left out. With --previous, the run of an earlier comparison of the
+                                         same site and reference: how A and B classified the findings of ours that
+                                         probably return (same criterion, same place) goes to compare/vorige.json.
+                                         The prompt does not name it; merge shows the class of then next to now
   check --run <run> --round <a|b>        Validate <run>/compare/<round>.json; non-zero exit on problems
   merge --run <run> --out <dir>          Put the two classifications side by side; write bevindingen.md and bevindingen.json
 
@@ -757,7 +847,7 @@ export async function cli(args: string[]): Promise<void> {
       if (!values.run || !values.reference) throw new Error("compare --findings tasks needs --run and --reference");
       const result = await compareTasks(values.run, values.reference, values.previous);
       const leftOut = result.leftOut > 0 ? ` (${result.leftOut} weggelaten: hun criteria zitten niet in de opdrachten van deze run)` : "";
-      const previous = result.previous === null ? "" : `, waarvan ${result.previous} al ingedeeld in de vorige vergelijking`;
+      const previous = result.previous === null ? "" : `, waarvan ${result.previous} waarschijnlijk ook in de vorige vergelijking (alleen voor merge)`;
       process.stdout.write(`${result.reference} bevindingen van de referentie${leftOut}, ${result.ours} van ons${previous}\n${result.prompts.join("\n")}\n`);
       return;
     }
