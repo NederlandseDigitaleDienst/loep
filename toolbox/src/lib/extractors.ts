@@ -1769,8 +1769,45 @@ function regularPath(forms: FormErrorState[]): { note: string; silentForms: numb
 /** What a form does when it is submitted empty, with invalid input and the way a visitor fills it in; without permission the request itself is blocked. */
 export const formErrors: Extractor = (run) =>
   run.states
-    ? { examined: true, method: "Elk formulier is leeg en met ongeldige invoer verstuurd, en daarna zoals een bezoeker het doet: de verplichte velden gevuld met de vaste testwaarden en de optionele leeg (zie `regularPath`). Het verzoek naar de server is tegengehouden, behalve op een testomgeving waar versturen mag. Vastgelegd is welke velden als ongeldig zijn gemarkeerd, welke tekst erbij kwam, wat er in live-regio's werd gemeld, waar de focus heen ging en of het versturen een uitkomst had (`outcome`).", formsExamined: run.states.examined.forms, stepsNotExamined: run.states.skipped ?? [], regularPath: regularPath(run.states.formErrors), afterFilledSubmit: afterFilledSubmit(run), forms: run.states.formErrors }
+    ? { examined: true, method: "Elk formulier is leeg en met ongeldige invoer verstuurd, en daarna zoals een bezoeker het doet: de verplichte velden gevuld met de vaste testwaarden en de optionele leeg (zie `regularPath`). Het verzoek naar de server is tegengehouden, behalve op een testomgeving waar versturen mag. Vastgelegd is welke velden als ongeldig zijn gemarkeerd, welke tekst erbij kwam, wat er in live-regio's werd gemeld, waar de focus heen ging en of het versturen een uitkomst had (`outcome`).", formsExamined: run.states.examined.forms, stepsNotExamined: run.states.skipped ?? [], regularPath: regularPath(run.states.formErrors), afterFilledSubmit: afterFilledSubmit(run), forms: run.states.formErrors, confirmation: confirmationRows(run.states.formErrors) }
     : NOT_EXAMINED;
+
+/**
+ * Per form that points at a transaction (WCAG 3.3.4), whether a step to check or confirm comes before it
+ * sends. `rows` are the forms without such a step, `undecided` those where it could not be told without
+ * sending, `withStep` those with one. The same form on several pages is one entry with its pages.
+ */
+export function confirmationRows(forms: FormErrorState[]): Record<string, unknown> {
+  const judged = forms.filter((form) => form.confirmationStep !== undefined && (form.confirmation?.transactionWords.length ?? 0) > 0);
+  if (!forms.some((form) => form.confirmationStep !== undefined)) return { examined: false, note: "De run is van voor deze meting: van geen formulier is vastgelegd of er een stap voor het versturen is." };
+  const grouped = new Map<string, { form: FormErrorState; pages: string[] }>();
+  for (const form of judged) {
+    const key = `${form.form}|${form.submitControl}|${form.openedVia}|${form.confirmationStep}`;
+    const entry = grouped.get(key);
+    if (entry) entry.pages.includes(form.page) || entry.pages.push(form.page);
+    else grouped.set(key, { form, pages: [form.page] });
+  }
+  const row = ({ form, pages }: { form: FormErrorState; pages: string[] }): Record<string, unknown> => ({
+    pages,
+    form: form.form,
+    ...(form.openedVia ? { openedVia: form.openedVia } : {}),
+    submitControl: form.submitControl,
+    transactionWords: form.confirmation!.transactionWords,
+    confirmationStep: form.confirmationStep,
+    seenBy: form.confirmation!.seenBy,
+    firstSubmitWrote: form.confirmation!.firstSubmitWrote,
+    nl: form.confirmation!.nl,
+  });
+  const entries = [...grouped.values()];
+  return {
+    examined: true,
+    method: "Van elk formulier is gelezen of de naam van een verzendknop (ook een verborgen knop van een latere stap), een kop in het formulier of de tekst ervoor op een transactie wijst: intrekken, betalen, bestellen, definitief, annuleren, verwijderen, of aanvragen, indienen en verzenden met een gevolg in de tekst ervoor (leges, kosten, niet terug te draaien). Een formulier zonder velden met zo'n knop is meegenomen en, waar de run niet mag versturen, één keer verstuurd met het verzoek tegengehouden. Per formulier staat in `confirmationStep` welke stap er voor het versturen is: `none`, `nativeConfirm` (een venster van de browser, geannuleerd), `dialog`, `reviewPage` (de invoer getoond met een knop om te wijzigen), `checkbox` (een selectievakje om te bevestigen) of `cannotTell`. `seenBy` zegt of een poging het liet zien (`proef`) of de opmaak (`opmaak`); `firstSubmitWrote` of de eerste klik meteen een verzoek in gang zette dat iets kan veranderen.",
+    transactionForms: entries.length,
+    rows: entries.filter((entry) => entry.form.confirmationStep === "none").map(row),
+    undecided: entries.filter((entry) => entry.form.confirmationStep === "cannotTell").map(row),
+    withStep: entries.filter((entry) => !["none", "cannotTell"].includes(entry.form.confirmationStep!)).map(row),
+  };
+}
 
 /** Per state whose recipe fills in a form: the messages that appeared when the sweep sent it, with their region and the focus (4.1.3). */
 function afterFilledSubmit(run: RunData): Record<string, unknown> {

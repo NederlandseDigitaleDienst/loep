@@ -323,6 +323,14 @@ export interface DialogState {
 /** The attempt on a form that a visitor makes: only what the form asks for, the rest left empty. */
 export const REGULAR_PATH = "verplichte velden gevuld, optionele leeg";
 
+/**
+ * Whether a form asks the user to check or confirm before it sends (WCAG 3.3.4): no step (`none`), a
+ * window of the browser itself (`nativeConfirm`), a dialog of the page (`dialog`), a step or page that
+ * shows the input with a way to change it (`reviewPage`), a checkbox with which the user confirms
+ * (`checkbox`), or not to tell from what could be seen without sending (`cannotTell`).
+ */
+export type ConfirmationStep = "none" | "nativeConfirm" | "dialog" | "reviewPage" | "checkbox" | "cannotTell";
+
 export interface FormErrorState {
   page: string;
   form: string;
@@ -333,6 +341,17 @@ export interface FormErrorState {
   submitControl: string | null;
   /** Whether filling in a field and leaving it changed the address or opened a window. */
   changeOnInput?: string;
+  /** The step before sending, from what the attempts showed and else from the markup of the form. Absent in older runs. */
+  confirmationStep?: ConfirmationStep;
+  confirmation?: {
+    /** `proef` when an attempt showed it, `opmaak` when the markup of the form says it, null with `cannotTell`. */
+    seenBy: "proef" | "opmaak" | null;
+    /** Whether the first attempt that submitted already set a request in motion that can change something (held back or sent). Null when no attempt submitted. */
+    firstSubmitWrote: boolean | null;
+    /** Words in the name of a submit control, a heading of the form or the text before it that point at a transaction with a legal or financial consequence, or one that cannot be undone. */
+    transactionWords: string[];
+    nl: string;
+  };
   attempts: {
     input: string;
     submitted: boolean;
@@ -348,6 +367,12 @@ export interface FormErrorState {
     invalidFields: { name: string | null; describedBy: string | null; browserValidation: string | null }[];
     newVisibleMessages: string[];
     liveRegionMessages: string[];
+    /**
+     * What came between the click and sending: a window of the browser (dismissed, so nothing was sent by it), a dialog
+     * of the page, a step that shows the input with a control to change it, or a request that can change something
+     * (`write`). `control` is the control that was clicked. Absent in older runs and when nothing of this was seen.
+     */
+    confirmation?: { seen: "nativeConfirm" | "dialog" | "reviewPage" | "write"; control: string; detail?: string };
     /** What a simulated screen reader said by itself after the submission. Absent in older runs and when the submission replaced the page. */
     spokenByItself?: SpokenByItself;
     focusAfterSubmit: string | null;

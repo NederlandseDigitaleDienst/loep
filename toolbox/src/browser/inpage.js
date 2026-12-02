@@ -1804,9 +1804,12 @@
     };
   }
 
-  /** Visible forms with their fields and the control that submits them. */
-  function formsReport() {
-    const forms = deepQueryAll("form,[role=form]").filter((form) => fieldsWithin(form).length > 0);
+  /**
+   * Visible forms with their fields and the control that submits them. With `withoutFields`, also a
+   * visible form that has no field but a control that submits it, such as a form with only a button to withdraw.
+   */
+  function formsReport(withoutFields = false) {
+    const forms = deepQueryAll("form,[role=form]").filter((form) => fieldsWithin(form).length > 0 || (withoutFields && form.localName === "form" && composedWithin(form, "button[type=submit],button:not([type]),input[type=submit],input[type=image]").length > 0));
     return forms.map((form) => {
       const buttons = composedWithin(form, "button,input[type=submit],[role=button]");
       const submit =
@@ -1816,6 +1819,73 @@
         null;
       return { ...describe(form), fields: fieldsWithin(form).map(describeField), submit: submit ? describe(submit) : null, action: formAction(form, submit) };
     });
+  }
+
+  /** Words in a heading or button of a form that announce a step to read back the input before it is sent. */
+  const REVIEW_WORDS = /controleer|controleren|overzicht|samenvatting|nalezen|nakijken|bekijk uw|bekijk je/i;
+  /** Words of a control that takes the user back to change the input. */
+  const EDIT_WORDS = /wijzig|aanpas|corrigeer|bewerk|vorige stap|terug naar (?:de )?(?:vorige )?stap/i;
+  /** The label of a checkbox with which the user confirms the input or the consequence before sending. */
+  const CHECK_LABEL = /gecontroleerd|nagekeken|naar waarheid|juist en volledig|ik weet dat|ik begrijp dat|ik bevestig|bevestig dat|ik ben me ervan bewust|ik ben mij ervan bewust/i;
+
+  const ownName = (element) =>
+    (element.getAttribute("aria-label") || (element.localName === "input" ? element.getAttribute("value") ?? "" : element.textContent) || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  const isSubmitControl = (element) => {
+    const type = (element.getAttribute("type") ?? "").toLowerCase();
+    return type === "submit" || type === "image" || (element.localName === "button" && type === "");
+  };
+  const labelOfBox = (box) => ((box.labels?.[0] ?? box.closest("label"))?.textContent ?? box.getAttribute("aria-label") ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
+
+  /**
+   * What the markup of a form says about a step before it is sent (WCAG 3.3.4), also in its parts that
+   * are hidden now, such as the later steps of a form in steps: the names of the controls that submit it,
+   * its headings, the text just before it, a checkbox to confirm, and a part to read back the input with
+   * a control to change it. Read from the markup only: nothing is clicked.
+   */
+  function confirmationFacts(formRef) {
+    const form = registered(formRef);
+    if (!form) return null;
+    const controls = [...form.querySelectorAll("button,input[type=submit],input[type=image],input[type=button],[role=button],a[href]")];
+    const submitNames = [...new Set(controls.filter(isSubmitControl).map(ownName).filter(Boolean))].slice(0, 5);
+    const otherNames = [...new Set(controls.filter((control) => !isSubmitControl(control)).map(ownName).filter(Boolean))].slice(0, 10);
+    const headings = [...form.querySelectorAll(`${HEADING},legend`)].map((heading) => heading.textContent.replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 8);
+    const labelledBy = (form.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+    const formName = (form.getAttribute("aria-label") || labelledBy || form.getAttribute("title") || "").replace(/\s+/g, " ").trim().slice(0, 120);
+    // The text just before the form: its earlier siblings back to the nearest heading, else those of its parent.
+    const before = [];
+    for (let start = form, level = 0; start && level < 2 && before.length === 0; start = start.parentElement, level++) {
+      for (let sibling = start.previousElementSibling, count = 0; sibling && count < 6; sibling = sibling.previousElementSibling, count++) {
+        if (["script", "style", "template", "nav", "header", "footer"].includes(sibling.localName)) break;
+        before.unshift(sibling.textContent.replace(/\s+/g, " ").trim());
+        if (sibling.matches(HEADING)) break;
+      }
+    }
+    const checkbox = [...form.querySelectorAll("input[type=checkbox],[role=checkbox]")].map(labelOfBox).find((label) => CHECK_LABEL.test(label)) ?? null;
+    const reviewHeading = headings.find((heading) => REVIEW_WORDS.test(heading)) ?? otherNames.find((name) => REVIEW_WORDS.test(name)) ?? null;
+    const editControl = otherNames.find((name) => EDIT_WORDS.test(name)) ?? null;
+    const handlers = [form.getAttribute("onsubmit") ?? "", ...controls.filter(isSubmitControl).map((control) => control.getAttribute("onclick") ?? "")].join(" ");
+    return {
+      submitNames,
+      headings,
+      formName,
+      textBefore: before.join(" ").slice(-500),
+      checkbox,
+      review: reviewHeading && editControl ? `${reviewHeading}; ${editControl}` : null,
+      inlineConfirm: /\bconfirm\s*\(/.test(handlers),
+      hasPassword: form.querySelector("input[type=password]") !== null,
+      search: form.getAttribute("role") === "search" || form.closest("search,[role=search]") !== null,
+      method: (form.getAttribute("method") || "get").toLowerCase(),
+    };
+  }
+
+  /** The visible controls that take the user back to change the input, and which of the given values the page now shows as text. */
+  function reviewSignals(values) {
+    const edit = deepQueryAll("button,a[href],[role=button],input[type=button],input[type=submit]")
+      .filter(isVisible)
+      .map((element) => text(element, 80) || ownName(element))
+      .filter((name) => EDIT_WORDS.test(name));
+    const shown = textChunks().join(" | ");
+    return { editControls: [...new Set(edit)], valuesShown: values.filter((value) => value.length >= 3 && shown.includes(value)).length };
   }
 
   /**
@@ -2724,6 +2794,8 @@
     textChunks,
     liveRegionTexts,
     formsReport,
+    confirmationFacts,
+    reviewSignals,
     submitTarget,
     markStatusRegions,
     statusMessages,
