@@ -4,7 +4,7 @@ import { axInfo, call } from "../browser/call.ts";
 import { clipboardLine, clipboardMark, clipboardSince, COPIES_BY_NAME, NOTHING_WRITTEN_NL, refusedByBrowser } from "../browser/clipboard.ts";
 import { slugForUrl } from "../lib/canonical.ts";
 import { holdWritesUntilClosed, withWritesHeld } from "../browser/session.ts";
-import { runEngines, type EngineRun } from "../lib/engines.ts";
+import { axeWithin, runEngines, type EngineResult, type EngineRun } from "../lib/engines.ts";
 import type { DialogState, FormErrorState, RevealedRegion, States, TriggerAttributes, UnknownDialogMeasurements } from "../lib/rundata.ts";
 import type { Postcondition } from "../lib/sitemodel.ts";
 import { criterionById } from "../lib/wcag.ts";
@@ -71,16 +71,39 @@ async function heldParts(page: Page, parts: ModelPart[]): Promise<Set<string>> {
   return held;
 }
 
-/** Engine failures and open questions on elements inside a region: what the engines say about what opened, without the page around it. */
-async function failuresWithin(page: Page, ref: number, engines: EngineRun): Promise<DialogState["engineFailures"]> {
+const TARGETS_NAMED = 3;
+
+/**
+ * Engine failures and open questions on elements inside a region: what the engines say about what opened, without
+ * the page around it. An element that cannot be found back in the page is kept as `notLocated`: it may be inside.
+ * A rule of axe-core that found more elements on the page than a result keeps is run again on the region alone;
+ * for Alfa, or when that fails, the row says `countIncomplete`. Never throws: a failure here does not lose the row of what opened.
+ */
+export async function failuresWithin(page: Page, ref: number, engines: EngineRun): Promise<DialogState["engineFailures"]> {
+  const failing = engines.results.filter((result) => (result.outcome === "failed" || result.outcome === "cantTell") && result.criteria.some((id) => criterionById(id) && criterionById(id)?.level !== "AAA"));
+  const capped = [...new Set(failing.filter((result) => result.engine === "axe-core" && result.nodeCount > result.nodes.length).map((result) => result.rule))];
+  const scoped = capped.length > 0 ? await axeWithin(page, ref, capped).catch(() => null) : null;
   const found: DialogState["engineFailures"] = [];
-  for (const result of engines.results) {
-    if (result.outcome !== "failed" && result.outcome !== "cantTell") continue;
-    if (!result.criteria.some((id) => criterionById(id) && criterionById(id)?.level !== "AAA")) continue;
-    const inside = await call<boolean[]>(page, "targetsWithin", ref, result.nodes.map((node) => node.target)).catch(() => [] as boolean[]);
-    const nodes = result.nodes.filter((_node, index) => inside[index]);
-    if (nodes.length === 0) continue;
-    found.push({ engine: result.engine, rule: result.rule, outcome: result.outcome, criteria: result.criteria, nodes: nodes.length, message: nodes[0]?.message ?? result.description });
+  for (const result of failing) {
+    const own = { engine: result.engine, rule: result.rule, outcome: result.outcome, criteria: result.criteria };
+    if (scoped && capped.includes(result.rule) && result.engine === "axe-core") {
+      const inRegion: EngineResult | undefined = scoped.find((entry) => entry.rule === result.rule && entry.outcome === result.outcome);
+      if (inRegion && inRegion.nodeCount > 0) found.push({ ...own, nodes: inRegion.nodeCount, message: inRegion.nodes[0]?.message ?? result.description, targets: inRegion.nodes.slice(0, TARGETS_NAMED).map((node) => node.target) });
+      continue;
+    }
+    const places = await call<(boolean | null)[]>(page, "targetsWithin", ref, result.nodes.map((node) => ({ target: node.target, deep: node.deep ?? null }))).catch(() => result.nodes.map(() => null));
+    const inside = result.nodes.filter((_node, index) => places[index] === true);
+    const notLocated = result.nodes.filter((_node, index) => places[index] === null || places[index] === undefined).length;
+    const countIncomplete = result.nodeCount > result.nodes.length;
+    if (inside.length === 0 && notLocated === 0 && !countIncomplete) continue;
+    found.push({
+      ...own,
+      nodes: inside.length,
+      message: inside[0]?.message ?? result.nodes[0]?.message ?? result.description,
+      targets: inside.slice(0, TARGETS_NAMED).map((node) => node.target),
+      ...(notLocated > 0 ? { notLocated } : {}),
+      ...(countIncomplete ? { countIncomplete: true as const } : {}),
+    });
   }
   return found;
 }
@@ -421,10 +444,8 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   // describe() registered more elements; the dialog keeps the reference it was given.
   dialog.focusMovedInto = await call<boolean>(browserPage, "contains", opened.ref);
 
-  const engines = await runEngines(browserPage);
-  dialog.engineFailures = engines.results
-    .filter((result) => (result.outcome === "failed" || result.outcome === "cantTell") && result.criteria.some((id) => criterionById(id)?.level !== "AAA" && criterionById(id)))
-    .map((result) => ({ engine: result.engine, rule: result.rule, outcome: result.outcome, criteria: result.criteria, nodes: result.nodeCount, message: result.nodes[0]?.message ?? result.description }));
+  // The engines look at the whole page: only what they found inside the dialog is the dialog's.
+  dialog.engineFailures = await failuresWithin(browserPage, opened.ref, await runEngines(browserPage)).catch(() => []);
 
   const walked = await walkInside(browserPage, opened.ref, dialog.focusMovedInto ? focus : null);
   if (walked.leftTo !== undefined) dialog.focusLeftTo = walked.leftTo;
@@ -526,7 +547,7 @@ async function probeRevealed(page: Page, trigger: Described, triggerRef: number,
       budget.left--;
       (budget.perPage ??= new Map()).set(options.label, onPage + 1);
     }
-    dialog.engineFailures = await failuresWithin(page, region.ref, await runEngines(page));
+    dialog.engineFailures = await failuresWithin(page, region.ref, await runEngines(page)).catch(() => []);
   }
 
   const toOpened = await focusToOpened(page, triggerRef, region);

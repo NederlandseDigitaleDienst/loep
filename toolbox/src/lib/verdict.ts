@@ -558,15 +558,16 @@ interface InstrumentContext {
   vendorPrefixes?: string[];
   /** Rows of the dossier that a pass has to explain one by one (`rowsToExplain`): a measurement that says something is lost. */
   explainOnPass?: { part: string; text: string }[];
-  /** The rules a rule engine failed in the dossier part `engine` (`failedEngineRules`). Each needs an observation that settles it. Without them, nothing is checked. */
+  /** The rules a rule engine failed in the dossier part `engine`, on the pages and inside probed windows (`failedEngineRules`). Each needs an observation that settles it. Without them, nothing is checked. */
   engineFailures?: string[];
 }
 
 /** The rules that a rule engine failed in the dossier part `engine`, each once. */
 export function failedEngineRules(evidence: Record<string, unknown>): string[] {
-  const results = (evidence.engine as { results?: unknown } | undefined)?.results;
-  if (!Array.isArray(results)) return [];
-  return [...new Set(results.filter((row) => row?.outcome === "failed" && typeof row.rule === "string").map((row) => row.rule as string))].sort();
+  const part = evidence.engine as { results?: unknown; inDialogs?: { rows?: unknown } } | undefined;
+  // What failed inside a window the probe opened needs settling as much as what failed on the page.
+  const rows = [part?.results, part?.inDialogs?.rows].flatMap((list) => (Array.isArray(list) ? list : []));
+  return [...new Set(rows.filter((row) => row?.outcome === "failed" && typeof row.rule === "string").map((row) => row.rule as string))].sort();
 }
 
 /**

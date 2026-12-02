@@ -2084,32 +2084,74 @@
     return { headings, boldOnly, lists: within("ul,ol,dl,[role=list]").length, tables: within("table,[role=table],[role=grid]").length, images };
   }
 
-  /** The element an engine names: a selector chain of axe (through shadow roots with " >>> ") or an XPath of Alfa. */
+  /**
+   * The element an engine names, and the frame element in this document it stands in when it is inside an
+   * embedded frame (`host`, null otherwise). A deep path of Alfa crosses shadow roots (`#shadow`) and frames
+   * (`#document`); a selector chain of axe goes through shadow roots with " >>> "; an XPath of Alfa without a
+   * deep path is followed step by step as well. Null when it does not resolve.
+   */
   function elementForTarget(target) {
     try {
-      if (target.startsWith("/")) return document.evaluate(target, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+      const deep = typeof target === "object" && target !== null ? target.deep : null;
+      const plain = typeof target === "object" && target !== null ? String(target.target) : String(target);
+      // Alfa's own path has the same steps without the shadow roots and frames; followed by local name, an SVG element resolves too, which an XPath does not.
+      const steps = deep ?? (plain.startsWith("/") ? plain : null);
+      if (steps) {
+        let current = document;
+        let host = null;
+        for (const step of steps.split("/").filter(Boolean)) {
+          if (step === "#shadow") {
+            current = current.shadowRoot;
+          } else if (step === "#document") {
+            host ??= current;
+            current = current.contentDocument;
+          } else {
+            const [, name, nth] = /^(.+?)\[(\d+)\]$/.exec(step) ?? [];
+            current = [...(current?.children ?? [])].filter((child) => child.localName === name)[Number(nth) - 1] ?? null;
+          }
+          if (!current) return null;
+        }
+        return { element: current, host };
+      }
       // A target in an embedded frame is not in this document.
-      if (target.includes(" | ")) return null;
+      if (plain.includes(" | ")) return null;
       let root = document;
       let element = null;
-      for (const part of target.split(" >>> ")) {
+      for (const part of plain.split(" >>> ")) {
         element = root.querySelector(part);
         if (!element) return null;
         root = element.shadowRoot ?? element;
       }
-      return element;
+      return { element, host: null };
     } catch {
       return null;
     }
   }
 
-  /** For each engine target: whether it stands inside the registered region. */
+  /**
+   * For each engine target: true when it stands inside the registered region, false when it stands elsewhere
+   * or is the document itself, and null when it could not be found back. A null is not outside: the caller keeps it.
+   */
   function targetsWithin(ref, targets) {
     const region = registered(ref);
+    if (!region) return targets.map(() => null);
     return targets.map((target) => {
-      const element = elementForTarget(target);
-      return region !== undefined && region !== null && element !== null && element.nodeType === Node.ELEMENT_NODE && isComposedAncestor(region, element);
+      const plain = typeof target === "object" && target !== null ? String(target.target) : String(target);
+      if (plain === "document") return false;
+      const found = elementForTarget(target);
+      if (!found) return null;
+      const element = found.host ?? found.element;
+      if (element.nodeType !== Node.ELEMENT_NODE) return null;
+      return isComposedAncestor(region, element);
     });
+  }
+
+  /** axe-core on the registered region only, for the given rules; null when axe is not loaded in this world. */
+  function axeWithin(ref, rules) {
+    const region = registered(ref);
+    const axe = globalThis.axe;
+    if (!region || !axe || typeof axe.run !== "function") return null;
+    return axe.run(region, { runOnly: { type: "rule", values: rules }, resultTypes: ["violations", "incomplete"] });
   }
 
   /** For each selector chain of path(): whether that element stands inside the registered region. */
@@ -3016,6 +3058,7 @@
     triggerState,
     regionContent,
     targetsWithin,
+    axeWithin,
     pathsWithin,
     closeCandidates,
     regionShown,

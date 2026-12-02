@@ -1485,3 +1485,22 @@ test("the advice for a component that does not open on a page type depends on wh
   }
   assert.match(notOpenedAdviceNl("na de stappen geldt de postconditie niet: x"), /^De stappen vonden hun element op dit paginatype/);
 });
+
+test("a blocker that came up during the interaction probe and stayed is a gap of the gate, once per page and blocker", () => {
+  const pages = [gatePage("P1", "https://site.nl/"), gatePage("P2", "https://site.nl/contact/")];
+  const base = gateRun(pages);
+  const withBlockers = (notClosed: { url: string; blocker: string; reasonNl: string | null; where?: string }[]): RunData => ({ ...base, states: { ...base.states!, blockers: { closedOnPage: 3, notClosed } } }) as RunData;
+  assert.deepEqual(names(withBlockers([])), []);
+  const checked = gateChecks(
+    withBlockers([
+      { url: "https://site.nl/contact/", blocker: "cookies", reasonNl: "stap 1 (click) vond het element niet", where: "states:forms" },
+      { url: "https://site.nl/contact/", blocker: "cookies", reasonNl: "stap 1 (click) vond het element niet", where: "states:pointer" },
+    ]),
+  );
+  assert.deepEqual(checked.gaps.map((gap) => `${gap.check}:${gap.page}`), ["blocker-closed-during-probes:P2"]);
+  assert.match(checked.gaps[0]!.missingNl, /^De blokkade "cookies" kwam tijdens de interactieproef op deze pagina op en is niet gesloten: stap 1 \(click\) vond het element niet\. Wat de proeven hier zagen of niet zagen, is gemeten met de blokkade ervoor\. Draai states opnieuw/);
+  // A new sweep may not see it again; one that keeps coming becomes a limitation, not work for the explorer.
+  assert.equal(checked.gaps[0]!.fixedBy, "sweep");
+  assert.match(checked.gaps[0]!.limitationNl!, /ging ook bij een nieuwe meting niet dicht \(stap 1 \(click\) vond het element niet\)/);
+  assert.equal(checked.checks.find((check) => check.name === "blocker-closed-during-probes")!.ok, false);
+});

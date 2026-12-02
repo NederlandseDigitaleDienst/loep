@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import type { Page } from "playwright";
+import { call } from "../browser/call.ts";
 import { ownWorld } from "../browser/world.ts";
 import { axeSource } from "../instruments/methods/capsule.ts";
 import { auditInWorker } from "../instruments/methods/alfa-audit.ts";
@@ -24,6 +25,11 @@ export type EngineOutcome = "failed" | "cantTell" | "passed" | "inapplicable";
 export interface EngineNode {
   /** Selector chain (axe) or XPath (Alfa) that locates the element. */
   target: string;
+  /**
+   * Alfa only, and only when it differs from `target`: the path with every shadow root and frame it crosses
+   * (`#shadow`, `#document`), which the page can follow back. Alfa's own XPath leaves those out.
+   */
+  deep?: string;
   html?: string;
   message?: string;
 }
@@ -123,6 +129,10 @@ interface AlfaJson {
   expectations?: [string, { type: string; error?: { message?: string }; value?: { message?: string } }][];
 }
 
+function alfaDeep(outcome: AlfaOutcome): string | null {
+  return (outcome as unknown as { deep?: string | null }).deep ?? null;
+}
+
 function alfaTarget(outcome: AlfaOutcome): string {
   const target = (outcome as unknown as { target?: { path?: () => string } }).target;
   try {
@@ -160,8 +170,11 @@ function fromAlfa(outcomes: AlfaOutcome[]): EngineResult[] {
     const messages = (json.expectations ?? [])
       .map(([, expectation]) => (expectation.type === "err" ? expectation.error?.message : undefined))
       .filter(Boolean);
+    const target = alfaTarget(outcome);
+    const deep = alfaDeep(outcome);
     result.nodes.push({
-      target: alfaTarget(outcome),
+      target,
+      ...(deep !== null && deep !== target ? { deep } : {}),
       ...(json.outcome === "failed" || json.outcome === "cantTell" ? { message: messages.join(" ").slice(0, 600) } : {}),
     });
   }
@@ -198,6 +211,16 @@ export function enginesToRetry(runs: (Pick<EngineRun, "status" | "retriedAfterTi
 
 const OUTCOME_ORDER: EngineOutcome[] = ["failed", "cantTell", "passed", "inapplicable"];
 
+/**
+ * axe-core again, on the registered element `ref` and what is inside it only, for the given rules: for a rule
+ * that found more elements on the whole page than a result keeps, so none inside the element is lost. Needs a
+ * `runEngines` on the page before it (axe stays in loep's own world). Null when axe is not there.
+ */
+export async function axeWithin(page: Page, ref: number, rules: string[]): Promise<EngineResult[] | null> {
+  const results = await call<AxeResults | null>(page, "axeWithin", ref, rules);
+  return results ? fromAxe(results) : null;
+}
+
 /** Run both rule engines on the page as it is now and keep every outcome, including passes. */
 export async function runEngines(page: Page): Promise<EngineRun> {
   const results: EngineResult[] = [];
@@ -216,7 +239,7 @@ export async function runEngines(page: Page): Promise<EngineRun> {
 
   try {
     const audited = await auditInWorker(await alfaPageOf(page), ALFA_LIMIT_MS);
-    const outcomes: AlfaOutcome[] = audited.map((entry) => ({ toJSON: () => entry.json, target: entry.path === null ? undefined : { path: () => entry.path } }) as AlfaOutcome);
+    const outcomes: AlfaOutcome[] = audited.map((entry) => ({ toJSON: () => entry.json, target: entry.path === null ? undefined : { path: () => entry.path }, deep: entry.deep }) as AlfaOutcome);
     results.push(...fromAlfa(outcomes));
     status.alfa = { ok: true, version: require("@siteimprove/alfa-rules/package.json").version as string };
   } catch (error) {

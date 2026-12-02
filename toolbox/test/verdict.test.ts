@@ -824,6 +824,7 @@ test("every rule an engine failed in the dossier is settled in an observation, p
   ] } };
   assert.deepEqual(failedEngineRules(evidence), ["aria-roles", "link-name", "sia-r11"]);
   assert.deepEqual(failedEngineRules({}), []);
+  assert.deepEqual(failedEngineRules({ engine: { ...evidence.engine, inDialogs: { rows: [{ rule: "aria-dialog-name", outcome: "failed" }, { rule: "region", outcome: "cantTell" }] } } }), ["aria-dialog-name", "aria-roles", "link-name", "sia-r11"], "a rule failed only inside a probed window");
 
   const engineContext: JudgeContext = { ...context, evidenceNames: ["contrast", "engine"], engineFailures: ["aria-roles", "link-name", "sia-r11"] };
   const links = { checkedNl: "Pictogramlinks in de voettekst", howNl: "Naam gemeten op P01", observedNl: "Twee links hebben bij alle methoden geen naam.", evidence: ["engine", "j143-0003"], ruling: "finding" as const, finding: "F1", engineRules: ["link-name", "sia-r11"] };

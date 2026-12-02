@@ -53,6 +53,8 @@ const mainLane: Lane = { guard: { active: false, blocked: 0 }, sweep: null, skip
 const lanes = new AsyncLocalStorage<Lane>();
 const lane = (): Lane => lanes.getStore() ?? mainLane;
 const socketMessagesBlocked = (): number => lane().guard.blocked;
+/** Where a blocker came up again: the group of probes that loaded the page, so the dossier can name the probes it stood in the way of. */
+const dismissedDuring = (): string => `states:${lane().group ?? "other"}`;
 
 /** A browser context in the group that runs now, in the default window or in another size. */
 type OpenContext = (viewport?: { width: number; height: number }) => Promise<BrowserContext>;
@@ -203,7 +205,7 @@ async function freshPage(context: BrowserContext, data: PageData): Promise<Page>
     // Watched before the load: a page that redirects into an excluded path is not opened at all (#739).
     await sweep?.watchRedirects(tab);
     try {
-      return await loadSampled(tab, data.item, async (loaded) => void (await sweep?.dismiss(context, loaded, "states")));
+      return await loadSampled(tab, data.item, async (loaded) => void (await sweep?.dismiss(context, loaded, dismissedDuring())));
     } catch (error) {
       await tab.close().catch(() => undefined);
       throw error;
@@ -234,7 +236,7 @@ const restore = (context: BrowserContext, data: PageData) => async (page: Page):
     await settlePage(page);
   } else {
     await loadPage(page, data.item.url, data.item.embeddedOn?.[0]);
-    await sweep?.dismiss(context, page, "states");
+    await sweep?.dismiss(context, page, dismissedDuring());
   }
   guard.active = true;
 };
@@ -1147,14 +1149,16 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
             if (seenTriggers.has(key)) continue;
             seenTriggers.add(key);
             if (logsOut(data.label, trigger)) continue;
-            // A form in a dialog that only opens here is not kept, but one the wide screen already tried is not sent again either.
+            // A form in a dialog that only opens here is kept as the wide screen keeps it; one the wide screen already tried is claimed and not sent again.
             const inDialog = formClaims.probe();
             const stop = new StepStop();
             const formsDuring: FormsDuringStep = { done: [], sent: [] };
             const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}" (smal)`, null, () => triggerOnFreshPage(mobile, data, trigger, runDir, `${MOBILE.width}x${MOBILE.height}`, inDialog.claim, stop, formsDuring), STEP_TIMEOUT_MS, stop);
             inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
+            formErrors.push(...[...new Set([...formsDuring.done, ...formsDuring.sent])].map((form) => ({ ...form, viewport: "smal" as const })));
             if (!probed) continue;
             dialogs.push(probed.dialog);
+            allSettings.push(...probed.settings.map((setting) => ({ ...setting, viewport: "smal" as const })));
             process.stderr.write(`states ${data.label} smal "${probed.dialog.trigger}" -> ${probed.dialog.kind ?? "geen reactie"}\n`);
           }
         }
@@ -1232,7 +1236,7 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
     if (mainLane.windows.size > 0) result.embedded = [...mainLane.windows.values()];
     // What a probe did not reach because the session ran out is not written down as not there.
     await confirmLogin(browser);
-    result.blockers = { closedOnPage: sweep.dismissals.filter((entry) => entry.dismissed).length, notClosed: sweep.dismissals.filter((entry) => !entry.dismissed).map((entry) => ({ url: entry.url, blocker: entry.blocker, reasonNl: entry.reasonNl })) };
+    result.blockers = { closedOnPage: sweep.dismissals.filter((entry) => entry.dismissed).length, notClosed: sweep.dismissals.filter((entry) => !entry.dismissed).map((entry) => ({ url: entry.url, blocker: entry.blocker, reasonNl: entry.reasonNl, where: entry.where })) };
     await writeJson(join(runDir, "states.json"), result);
     await writeJson(join(runDir, STATES_STAMP), { pages: pagesNow, states: stateKeys, writes: writesNow } satisfies StatesStamp);
     await writeManifest(runDir, { command: "states", startedAt, ...result.examined, ...(atOnce > 1 ? { atOnce } : {}), laneSeconds: tracked.finish() }, browser.version());

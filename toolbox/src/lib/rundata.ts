@@ -343,7 +343,13 @@ export interface DialogState {
   escapeCloses: boolean | null;
   focusReturnsToTrigger: boolean | null;
   controlsInside: { role: string | null; name: string | null }[];
-  engineFailures: { engine: string; rule: string; outcome: string; criteria: string[]; nodes: number; message: string }[];
+  /**
+   * What the engines found inside what opened: `nodes` counts the elements inside it, `targets` names up to three.
+   * `notLocated` counts elements of the rule that could not be found back in the page (kept: they may be inside),
+   * and `countIncomplete` says the rule found more elements on the page than the engine kept, so some inside may be missing.
+   * In a run from before `targets`, `nodes` of a dialog counted the whole page with the dialog open.
+   */
+  engineFailures: { engine: string; rule: string; outcome: string; criteria: string[]; nodes: number; message: string; targets?: string[]; notLocated?: number; countIncomplete?: true }[];
   screenshot: string | null;
   /**
    * Only for a trigger whose name says it copies: what the page wrote to the clipboard while the
@@ -447,6 +453,8 @@ export interface FormErrorState {
   /** Where the form sends to: its method and the path of its action without the query. Null when it names no action; absent in an older run. */
   action?: string | null;
   openedVia: string | null;
+  /** Set for a form in a dialog that only opens in the narrow window. */
+  viewport?: "smal";
   fields: { role: string | null; name: string | null; required: boolean; type: string | null; invalidBeforeInput: boolean }[];
   submitControl: string | null;
   /** Whether filling in a field and leaving it changed the address or opened a window. */
@@ -554,7 +562,7 @@ export interface States {
     states?: { state: string; viewport: string | null; examined: boolean; reasonNl: string | null; kindsFound: number; pressed: number }[];
   };
   /** What happens when a checkbox, switch, radio button or select list is changed: does the state reach assistive technology, and does the context stay put. */
-  settings?: { page: string; openedVia: string | null; control: string; kind: string; stateBefore: string; stateAfter: string; stateChanged: boolean; contextChange: string | null }[];
+  settings?: { page: string; openedVia: string | null; control: string; kind: string; stateBefore: string; stateAfter: string; stateChanged: boolean; contextChange: string | null; /** Set for a setting in a dialog that only opens in the narrow window. */ viewport?: "smal" }[];
   /** Probe steps that did not finish; what they would have examined is unexamined. */
   skipped?: { page: string; step: string }[];
   /**
@@ -566,7 +574,11 @@ export interface States {
   /** Whether moving focus with the arrow keys inside a list or menu changed the address or opened a window (WCAG 3.2.1). */
   arrowFocus?: { page: string; fromTabStop: string; key: string; steps: number; contextChange: string | null }[];
   /** Only in a run with a site model: blockers that came up during the probe although they were closed before, and whether they were closed again. */
-  blockers?: { closedOnPage: number; notClosed: { url: string; blocker: string; reasonNl: string | null }[] };
+  blockers?: {
+    closedOnPage: number;
+    /** `where` names the group of probes that loaded the page, such as "states:forms"; absent in older runs, where it was not kept. */
+    notClosed: { url: string; blocker: string; reasonNl: string | null; where?: string }[];
+  };
   /** Listeners the test browser registers on an empty page; these are not the site's. */
   browserListeners?: Record<string, Record<string, number>>;
   /** What happens when the pointer goes down on a control and is released somewhere else (WCAG 2.5.2). */
