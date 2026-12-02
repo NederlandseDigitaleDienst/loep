@@ -187,10 +187,44 @@ test("lost text comes first and the main content before the navigation; a region
   assert.deepEqual(found.textGone[1]!.examples, ["Punt 0", "Punt 1", "Punt 2"]);
 });
 
+test("around the main content only rows that 200% zoom shows are folded; what zoom does not show either, and the main content, stay row by row", () => {
+  const menu = Array.from({ length: 5 }, (_, index) => ({ tag: "li", text: `Punt ${index}`, path: ["nav", `li:nth-child(${index + 1})`], region: "navigation" }));
+  const body = Array.from({ length: 5 }, (_, index) => ({ tag: "p", text: `Alinea ${index}`, path: ["main", `p:nth-child(${index + 1})`], region: "main (Inhoud)" }));
+  const found = section({ pages: [page("P1", scaled({ textGone: [...menu, ...body] }), { content: { headings: [], textBlocks: ["Punt 0", "Punt 1"] } })] } as unknown as RunData) as Section & { textGoneNotListed?: number };
+  assert.deepEqual(
+    found.textGone.map((row) => [row.region, row.rows ?? 1, row.alsoNotVisibleAt200PercentZoom]),
+    [...body.map(() => ["main (Inhoud)", 1, true]), ["navigation", 1, true], ["navigation", 1, true], ["navigation", 1, true], ["navigation", 1, false], ["navigation", 1, false]],
+    "a landmark named main comes first; around it what zoom does not show either comes before the rest, and two menu items zoom shows are too few to fold",
+  );
+  assert.equal(found.textGoneNotListed, undefined);
+  const folded = section({ pages: [page("P1", scaled({ textGone: menu }), { content: { headings: [], textBlocks: menu.map((item) => item.text) } })] } as unknown as RunData) as Section & { textGoneNotListed?: number };
+  assert.deepEqual(folded.textGone.map((row) => row.rows), [5]);
+  assert.equal(folded.textGoneNotListed, 2, "the rows that only stand in the count are not listed");
+});
+
+test("text cut off only with the larger text is not called shown in full at 200% zoom when zoom does not show it as a heading or block", () => {
+  const shown = { tag: "p", text: "Openingstijden", path: ["main", "p.tijden"], region: "main" };
+  const other = { tag: "div", text: "Een blok met meer tekst", path: ["main", "div.blok"], region: "main" };
+  const found = section({ pages: [page("P1", scaled({ newlyClipped: [shown, other] }), { content: { headings: [], textBlocks: ["Openingstijden"] } }), page("P2", scaled({ newlyClipped: [shown] }))] } as unknown as RunData);
+  assert.deepEqual(
+    found.newlyClippedText.map((row) => [row.where, row.alsoClippedAt200PercentZoom]),
+    [["main >>> div.blok", null], ["main >>> p.tijden", null]],
+    "shown at zoom on P1 but unknown on P2 is no answer for both; a block zoom does not list is unknown",
+  );
+  const onlyShown = section({ pages: [page("P1", scaled({ newlyClipped: [shown] }), { content: { headings: [], textBlocks: ["Openingstijden"] } })] } as unknown as RunData);
+  assert.equal(onlyShown.newlyClippedText[0]!.alsoClippedAt200PercentZoom, false);
+});
+
+test("a control that stands twice is gone at 200% zoom when fewer copies show there, and a bar in its text does not break the region", () => {
+  const targets = [{ tag: "a", text: "Lees meer" }, { tag: "a", text: "Lees meer" }, { tag: "button", text: "Ja | Nee" }];
+  const found = section({ pages: [page("P1", scaled({ controlsGone: ["a|Lees meer|main", "button|Ja | Nee|navigation"] }), { targets, visibleControls: ["a:Lees meer", "button:Ja | Nee"] })] } as unknown as RunData);
+  assert.deepEqual(found.controlsGone.map((row) => [row.control, row.region, row.alsoNotVisibleAt200PercentZoom]), [["a|Lees meer|main", "main", true], ["button|Ja | Nee|navigation", "navigation", false]]);
+});
+
 test("a control gone with the larger text says whether 200% zoom shows it, from the controls of the zoom probe", () => {
   const targets = [{ tag: "a", text: "Contact" }, { tag: "a", text: "Over ons" }];
   const found = section({ pages: [page("P1", scaled({ controlsGone: ["a|Contact|navigation", "a|Over ons|navigation"] }), { targets, visibleControls: ["a:Contact"] })] } as unknown as RunData);
-  assert.deepEqual(found.controlsGone.map((row) => [row.control, row.alsoNotVisibleAt200PercentZoom]), [["a|Contact|navigation", false], ["a|Over ons|navigation", true]]);
+  assert.deepEqual(found.controlsGone.map((row) => [row.control, row.alsoNotVisibleAt200PercentZoom]), [["a|Over ons|navigation", true], ["a|Contact|navigation", false]], "what zoom does not show either comes first");
 });
 
 test("a page or state whose text was not laid next to 200% zoom says so", () => {

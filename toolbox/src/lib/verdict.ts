@@ -560,6 +560,8 @@ interface InstrumentContext {
   explainOnPass?: { part: string; text: string }[];
   /** The rules a rule engine failed in the dossier part `engine` (`failedEngineRules`). Each needs an observation that settles it. Without them, nothing is checked. */
   engineFailures?: string[];
+  /** Pages and states where the sweep could not measure what a pass rests on (`placesToMeasure`): each needs a measurement of one's own there. Without them, nothing is checked. */
+  measureOnPass?: { part: string; place: string; command: string }[];
 }
 
 /** The rules that a rule engine failed in the dossier part `engine`, each once. */
@@ -586,6 +588,27 @@ export function rowsToExplain(evidence: Record<string, unknown>, paths: string[]
     }
   }
   return [...rows.values()];
+}
+
+/**
+ * Where the sweep left a gap that a pass on this criterion cannot rest on: for 1.4.4 the pages and
+ * states where only the text larger was not measured or not laid next to 200% zoom. A pass names
+ * each place in an observation that cites a measurement of `command` of one's own.
+ */
+export function placesToMeasure(evidence: Record<string, unknown>, criterion: string): { part: string; place: string; command: string }[] {
+  if (criterion !== "1.4.4") return [];
+  const scaling = (evidence.zoom as { textScaling?: Record<string, unknown> } | undefined)?.textScaling;
+  if (!scaling) return [];
+  const list = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter((row): row is Record<string, unknown> => row !== null && typeof row === "object") : []);
+  const places = new Map<string, { part: string; place: string; command: string }>();
+  const add = (part: string, place: unknown): void => {
+    if (typeof place === "string" && place !== "" && !places.has(place)) places.set(place, { part, place, command: "zoom" });
+  };
+  for (const row of list(scaling.notMeasured)) add("zoom.textScaling.notMeasured", row.page);
+  for (const row of list(scaling.statesNotMeasured)) add("zoom.textScaling.statesNotMeasured", row.state);
+  for (const label of Array.isArray(scaling.notComparedWithZoom) ? scaling.notComparedWithZoom : []) add("zoom.textScaling.notComparedWithZoom", label);
+  for (const row of list(scaling.states)) if (row.notComparedWithZoom === true) add("zoom.textScaling.states", row.state);
+  return [...places.values()];
 }
 
 export interface JudgeContext extends InstrumentContext {
@@ -1042,6 +1065,15 @@ function instrumentRules(verdict: Partial<Verdict>, context: InstrumentContext, 
     for (const row of context.explainOnPass ?? []) {
       const quoted = row.text.slice(0, 30).toLowerCase();
       if (!said.some((text) => text.includes(quoted))) problems.push(`${row.part} measures a loss at "${row.text}"; a "passed" outcome needs an observation with ruling "noIssue" that names this text and cites a look or measure observation${whose} showing that nothing is lost there, as the procedure says when that holds. Otherwise it is a finding`);
+    }
+    // Where the sweep could not measure, a pass rests on a measurement of one's own at that place.
+    for (const gap of context.measureOnPass ?? []) {
+      const measuredThere = (Array.isArray(verdict.observations) ? verdict.observations : []).some(
+        (observation) =>
+          (Array.isArray(observation.evidence) ? observation.evidence : []).some((ref) => typeof ref === "string" && shows(ref) && own(ref) && index.get(ref)!.command === canonicalCommand(gap.command)) &&
+          new RegExp(`(?<![\\w-])${gap.place.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(`${observation.checkedNl ?? ""} ${observation.observedNl ?? ""}`),
+      );
+      if (!measuredThere) problems.push(`${gap.part} names "${gap.place}": the sweep did not measure only the text larger there, or did not lay it next to 200% zoom. A "passed" outcome needs an observation that names "${gap.place}" and cites a "${gap.command}" observation${whose} made there (N8); otherwise the outcome is "cantTell" with the place in missingNl (R6)`);
     }
   }
   if (verdict.outcome === "passed" || verdict.outcome === "inapplicable") {

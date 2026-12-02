@@ -697,12 +697,17 @@ export class ModelSweep {
     });
     // Only the text larger, in the window of the state (1.4.4): no new load, the font size is put back afterwards.
     // A failure is written down too: the state was tried, and the gate does not send the sweep back for it.
-    try {
-      const scaling = await textScaling(page, sizesBefore, sizesAtZoom, file("textScalingScreenshot", "textscaling.png"));
-      await writeJson(file("textScaling", "textscaling.json"), { viewport: size, ...scaling, stateStillReachedAfterwards: await stillThere() });
-    } catch (error) {
+    const scaled = await textScaling(page, sizesBefore, sizesAtZoom, file("textScalingScreenshot", "textscaling.png")).then(
+      (scaling) => ({ ok: true as const, scaling }),
+      (error: Error) => ({ ok: false as const, reasonNl: `alleen de tekst vergroten lukte niet: ${error.message.split("\n")[0]}` }),
+    );
+    if (scaled.ok) {
+      // Whether the state still holds is asked apart: a check that throws does not undo a measurement that worked.
+      const stillReached = await stillThere().catch(() => null);
+      await writeJson(file("textScaling", "textscaling.json"), { viewport: size, ...scaled.scaling, stateStillReachedAfterwards: stillReached });
+    } else {
       delete files.textScalingScreenshot;
-      await writeJson(file("textScaling", "textscaling.json"), { viewport: size, failedNl: `alleen de tekst vergroten lukte niet: ${(error as Error).message.split("\n")[0]}` });
+      await writeJson(file("textScaling", "textscaling.json"), { viewport: size, failedNl: scaled.reasonNl });
     }
     // The Tab walk comes last: it moves focus, which can close what was opened. It starts where focus is, so inside an opened dialog it stays there.
     await writeJson(file("tabwalk", "tabwalk.json"), await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS }));

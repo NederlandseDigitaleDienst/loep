@@ -19,6 +19,7 @@ import {
   validateJudgeVerdict,
   quotedFragments,
   rowsToExplain,
+  placesToMeasure,
   searchableText,
   validateVerification,
   pagesOfObservation,
@@ -418,6 +419,36 @@ test("the stamp of a verdict can bind it to the observations it cites", () => {
   assert.deepEqual(citedObservations(reproduced, observations), ["j143-0003", "v143-0002"]);
   // The observations of an attempt are bound too (#361).
   assert.deepEqual(citedObservations({ ...reproduced, attempts: [{ missing: 1, triedNl: "Twee keer opnieuw geopend.", evidence: ["v143-0001", "v143-0003"] }] }, observations), ["j143-0003", "v143-0001", "v143-0002", "v143-0003"]);
+});
+
+test("1.4.4: a pass needs a zoom of one's own on every page and state where the sweep did not measure only the text larger", () => {
+  const evidence = {
+    zoom: {
+      textScaling: {
+        notMeasured: [{ page: "P02", reasonNl: "alleen de tekst vergroten lukte niet" }],
+        statesNotMeasured: [{ state: "component-menu", reasonNl: "niet gemeten in deze run" }],
+        notComparedWithZoom: ["P03"],
+        states: [{ state: "component-dialoog", notComparedWithZoom: true }, { state: "component-zoek", notComparedWithZoom: false }],
+      },
+    },
+  };
+  const places = placesToMeasure(evidence, "1.4.4");
+  assert.deepEqual(places.map((entry) => entry.place), ["P02", "component-menu", "P03", "component-dialoog"]);
+  assert.deepEqual(placesToMeasure(evidence, "1.4.10"), [], "only 1.4.4 rests on this measurement");
+  const zoomed = indexObservations([...["0011", "0012", "0013", "0014"].map((nr) => record(`j144-${nr}`, "zoom")), record("j144-0015", "look")]);
+  const at = (place: string, ref: string) => ({ checkedNl: `Alleen de tekst groter op ${place}`, howNl: "loep zoom", observedNl: "Niets afgekapt.", evidence: [ref], ruling: "noIssue" as const });
+  const zoomContext: JudgeContext = { ...context, criterion: "1.4.4", observations: zoomed, passCommands: ["zoom"], decisiveCommands: ["zoom"], measureOnPass: places };
+  const pass: Verdict = { ...passed, criterion: "1.4.4", observations: [at("P02", "j144-0011"), at("component-menu", "j144-0012"), at("P03", "j144-0013"), at("component-dialoog", "j144-0014")] };
+  assert.deepEqual(validateJudgeVerdict(pass, zoomContext), []);
+  // One place left out, and one named with only a look: both are refused.
+  const short = validateJudgeVerdict({ ...pass, observations: [at("P02", "j144-0011"), at("component-menu", "j144-0012"), at("P03", "j144-0015")] }, zoomContext).join("\n");
+  assert.match(short, /zoom\.textScaling\.notComparedWithZoom names "P03"/);
+  assert.match(short, /zoom\.textScaling\.states names "component-dialoog"/);
+  assert.doesNotMatch(short, /"P02"/);
+  // A label is a word of its own: P0 does not stand for P02.
+  assert.match(validateJudgeVerdict({ ...pass, observations: [at("P0", "j144-0011"), ...pass.observations!.slice(1)] }, zoomContext).join(), /names "P02"/);
+  // A failure needs none of it.
+  assert.deepEqual(validateJudgeVerdict({ ...pass, outcome: "failed", rule: "R1", findings: [{ ...finding, fixNl: "Laat de alinea meegroeien en meet opnieuw op 320 pixels en op een breedte daartussen.", evidence: ["j144-0011"] }] }, { ...zoomContext, failCommands: {} }), []);
 });
 
 test("a disagreement only needs settling for the command that decides the criterion", () => {

@@ -1149,42 +1149,61 @@ const TEXT_SCALING_ROWS = 30;
 /** More rows than this from one region become one row with examples: a menu that goes behind a button is one thing to look at. */
 const REGION_ROWS = 3;
 
-const capped = <T>(rows: T[]): { rows: T[]; more: number } => ({ rows: rows.slice(0, TEXT_SCALING_ROWS), more: Math.max(0, rows.length - TEXT_SCALING_ROWS) });
+const capped = <T>(rows: T[], folded = 0): { rows: T[]; more: number } => ({ rows: rows.slice(0, TEXT_SCALING_ROWS), more: Math.max(0, rows.length - TEXT_SCALING_ROWS) + folded });
 
 /** The main content first, then what has no landmark, then header, navigation, footer and the rest around it. */
-const regionRank = (region: string | null | undefined): number => (region === "main" ? 0 : region === null || region === undefined ? 1 : 2);
+const regionRank = (region: string | null | undefined): number => (region === null || region === undefined ? 1 : region.startsWith("main") ? 0 : 2);
 
-/** One answer over the pages a row stands on: true or false when all agree, the pages where it holds when they differ, null when no page could tell. */
+/**
+ * One answer over the pages a row stands on: true or false when every page says so, the pages
+ * where it holds when only some do, null when it holds nowhere and some page could not tell.
+ */
 function acrossPages(pages: string[], total: number, holds: (label: string) => boolean | null): boolean | string | null {
-  const known = pages.map((label) => [label, holds(label)] as const).filter(([, value]) => value !== null);
-  if (known.length === 0) return null;
-  const yes = known.filter(([, value]) => value).map(([label]) => label);
-  return yes.length === known.length ? true : yes.length === 0 ? false : pagesText(yes, total);
+  const answers = pages.map((label) => [label, holds(label)] as const);
+  const yes = answers.filter(([, value]) => value === true).map(([label]) => label);
+  if (yes.length === pages.length) return true;
+  if (yes.length > 0) return pagesText(yes, total);
+  return answers.every(([, value]) => value === false) ? false : null;
 }
 
 type RegionRow = { region: string | null; pages: string; alsoNotVisibleAt200PercentZoom: boolean | string | null };
 
-/** Rows sorted with the main content first; a region with more than a few rows becomes one row that counts them and shows the first. */
-function byRegion<T extends RegionRow>(rows: T[], label: (row: T) => string): (T | Record<string, unknown>)[] {
-  const regions = new Map<string, T[]>();
-  for (const row of rows) regions.set(row.region ?? "", [...(regions.get(row.region ?? "") ?? []), row]);
+/**
+ * Rows sorted with the main content first. Around the main content (navigation, header, footer)
+ * the rows of one region that agree on whether 200% zoom shows them become one row with the count
+ * and the first examples, when there are more than a few: a menu that goes behind a button is one
+ * thing to look at. A row that is not visible at 200% zoom either stays on its own: that can be a loss.
+ * `folded` counts the rows that only stand in such a row as a number.
+ */
+function byRegion<T extends RegionRow>(rows: T[], label: (row: T) => string): { rows: (T | Record<string, unknown>)[]; folded: number } {
   const out: { rank: number; row: T | Record<string, unknown> }[] = [];
-  for (const [region, inRegion] of regions) {
-    if (inRegion.length > REGION_ROWS) {
-      const flags = [...new Set(inRegion.map((row) => JSON.stringify(row.alsoNotVisibleAt200PercentZoom)))];
-      out.push({
-        rank: regionRank(region || null),
-        row: { region: region || null, rows: inRegion.length, examples: inRegion.slice(0, REGION_ROWS).map(label), pages: [...new Set(inRegion.map((row) => row.pages))].join(" | "), alsoNotVisibleAt200PercentZoom: flags.length === 1 ? (JSON.parse(flags[0]!) as boolean | string | null) : "verschilt per rij" },
-      });
-    } else for (const row of inRegion) out.push({ rank: regionRank(row.region), row });
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    if (regionRank(row.region) !== 2 || row.alsoNotVisibleAt200PercentZoom === true) out.push({ rank: regionRank(row.region), row });
+    else {
+      const key = `${row.region}\u0000${JSON.stringify(row.alsoNotVisibleAt200PercentZoom)}`;
+      groups.set(key, [...(groups.get(key) ?? []), row]);
+    }
   }
-  return out.sort((a, b) => a.rank - b.rank).map((entry) => entry.row);
+  let folded = 0;
+  for (const inGroup of groups.values()) {
+    if (inGroup.length <= REGION_ROWS) {
+      for (const row of inGroup) out.push({ rank: 2, row });
+      continue;
+    }
+    folded += inGroup.length - REGION_ROWS;
+    out.push({ rank: 2, row: { region: inGroup[0]!.region, rows: inGroup.length, examples: inGroup.slice(0, REGION_ROWS).map(label), pages: [...new Set(inGroup.map((row) => row.pages))].join(" | "), alsoNotVisibleAt200PercentZoom: inGroup[0]!.alsoNotVisibleAt200PercentZoom } });
+  }
+  return { rows: out.sort((a, b) => a.rank - b.rank).map((entry) => entry.row), folded };
 }
 
-/** A control as `controlKey` writes it: element, the first 40 characters of its text, region. */
+/** A control as `controlKey` writes it: element, the first 40 characters of its text (which can hold a bar itself), region. */
 const parseControl = (key: string): { tag: string; text: string; region: string | null } => {
-  const [tag = "", text = "", region = ""] = key.split("|");
-  return { tag, text, region: region === "" || region === "null" ? null : region };
+  const first = key.indexOf("|");
+  const last = key.lastIndexOf("|");
+  if (first < 0 || first === last) return { tag: first < 0 ? key : key.slice(0, first), text: first < 0 ? "" : key.slice(first + 1), region: null };
+  const region = key.slice(last + 1);
+  return { tag: key.slice(0, first), text: key.slice(first + 1, last), region: region === "" || region === "null" ? null : region };
 };
 
 /**
@@ -1215,8 +1234,15 @@ function textOnlyLarger(run: RunData): Record<string, unknown> {
   const byLabel = new Map(measured.map((page) => [page.label, page]));
   // Without the sizes at 200% zoom the two ways are not laid next to each other: byNeither and onlyByTextOnly then say nothing there.
   const notCompared = (scaling: TextScaling): boolean => scaling.blocks > 0 && (scaling.comparedWithZoom ?? 0) === 0;
-  const clippedAtZoom = (label: string, key: string): boolean => byLabel.get(label)!.zoom200.clipped.some((element) => where(element) === key);
   const squash = (text: string): string => text.replace(/\s+/g, " ").trim();
+  // Cut off at 200% zoom as well: true. Shown at 200% zoom and not cut off there: false. Not to be found among what zoom shows (another element, or no content measured): null, not "shown in full".
+  const clippedAtZoom = (label: string, element: { path: string[]; text: string }): boolean | null => {
+    const page = byLabel.get(label)!;
+    if (page.zoom200.clipped.some((clipped) => where(clipped) === where(element))) return true;
+    const content = page.zoom200.content;
+    if (!content) return null;
+    return content.headings.includes(squash(element.text)) || content.textBlocks.includes(squash(element.text)) ? false : null;
+  };
   // Not shown at 200% zoom: not among the headings and text blocks of the zoom probe. Null in a run without that content.
   const textGoneAtZoom = (label: string, text: string): boolean | null => {
     const content = byLabel.get(label)!.zoom200.content;
@@ -1226,10 +1252,11 @@ function textOnlyLarger(run: RunData): Record<string, unknown> {
   const controlGoneAtZoom = (label: string, key: string): boolean | null => {
     const page = byLabel.get(label)!;
     const control = parseControl(key);
-    const present = new Set(page.zoom200.visibleControls);
     const wide = page.targets.filter((target) => target.tag === control.tag && target.text.slice(0, 40) === control.text);
     if (wide.length === 0) return null;
-    return wide.every((target) => !present.has(`${target.tag}:${target.text}`));
+    // A control that stands more than once: gone at zoom when fewer copies are visible there than in the default window.
+    const atZoom = page.zoom200.visibleControls.filter((visible) => wide.some((target) => visible === `${target.tag}:${target.text}`)).length;
+    return atZoom < wide.length;
   };
   const lostFirst = (row: { textLost: boolean | null }): number => (row.textLost === true ? 0 : row.textLost === null ? 1 : 2);
   const clippedRows = group(of, (page) => scalingOf(page)!.textOnly.newlyClipped, (element) => where(element))
@@ -1240,7 +1267,7 @@ function textOnlyLarger(run: RunData): Record<string, unknown> {
       ...textCutOf(entry.example as unknown as Record<string, unknown>),
       region: entry.example.region ?? null,
       // Lost with both ways of enlarging: what R2 asks. Only with the larger font size: zoom may still be the way that works.
-      alsoClippedAt200PercentZoom: acrossPages(entry.pages, total, (label) => clippedAtZoom(label, where(entry.example))),
+      alsoClippedAt200PercentZoom: acrossPages(entry.pages, total, (label) => clippedAtZoom(label, entry.example)),
       pages: pagesText(entry.pages, total),
       where: where(entry.example),
     }))
@@ -1263,8 +1290,10 @@ function textOnlyLarger(run: RunData): Record<string, unknown> {
   const growthRows = (select: (scaling: TextScaling) => TextGrowth[]) =>
     group(of, (page) => select(scalingOf(page)!), (entry) => where(entry)).map((entry) => ({ tag: entry.example.tag, text: entry.example.text.slice(0, 60), drawn: entry.example.drawn, byZoom: entry.example.byZoom, byTextOnly: entry.example.byTextOnly, pages: pagesText(entry.pages, total), where: where(entry.example) }));
   const clipped = capped(clippedRows);
-  const gone = capped(byRegion(goneRows, (row) => row.text));
-  const controls = capped(byRegion(controlRows, (row) => row.control));
+  const goneByRegion = byRegion(goneRows, (row) => row.text);
+  const controlsByRegion = byRegion(controlRows, (row) => row.control);
+  const gone = capped(goneByRegion.rows, goneByRegion.folded);
+  const controls = capped(controlsByRegion.rows, controlsByRegion.folded);
   const neither = capped(growthRows((scaling) => scaling.byNeither));
   const onlyText = capped(growthRows((scaling) => scaling.onlyByTextOnly));
   const pagesScroll = measured.filter((page) => scalingOf(page)!.textOnly.horizontalScroll).map((page) => page.label);
@@ -1293,7 +1322,7 @@ function textOnlyLarger(run: RunData): Record<string, unknown> {
   const saysSomething = (row: (typeof stateRows)[number]): boolean => row.newlyClippedText.length > 0 || row.textGone.length > 0 || row.controlsGone.length > 0 || row.byNeither > 0 || row.notComparedWithZoom || (row.horizontalScroll && pagesScroll.length === 0);
   return {
     examined: true,
-    method: `${TEXT_SCALING_NOTE}. Op elke pagina is de pagina met de grotere lettergrootte gelegd naast dezelfde pagina op de gewone lettergrootte, in hetzelfde venster: \`newlyClippedText\` is tekst die pas met de grotere letters wordt afgekapt (regels die echt wegvallen eerst, de hoofdinhoud voor kop, navigatie en voet), \`textGone\` tekst die op de gewone grootte te zien was en met de grotere letters niet meer, \`controlsGone\` bedieningselementen die dan niet meer te zien zijn. Heeft één gebied (\`region\`) meer dan ${REGION_ROWS} rijen, dan staat het als één rij met het aantal en de eerste voorbeelden. \`alsoClippedAt200PercentZoom\` zegt of dezelfde tekst ook op 200% zoom is afgekapt (\`zoom.clippedText\`), \`alsoNotVisibleAt200PercentZoom\` of de tekst of het bedieningselement ook op 200% zoom niet te zien is (\`zoom.content\`, \`zoom.controlsNotVisibleAtThisSize\`). Waar: het gaat met beide manieren verloren. Onwaar: met zoom is het wel te zien. Een lijst van pagina's: het geldt alleen op die pagina's. Null: niet na te gaan. \`byNeither\` is tekst die met geen van beide manieren twee keer zo groot wordt, \`onlyByTextOnly\` tekst die het alleen met de grotere lettergrootte haalt; \`notComparedWithZoom\` noemt pagina's met tekst waar de grootte op 200% zoom niet bekend was, zodat die twee lijsten daar niets zeggen. Tekst die over andere tekst heen valt, meet dit niet: bekijk daarvoor de schermafbeeldingen. In elke toestand uit het sitemodel is hetzelfde gemeten in het venster van die toestand (\`states\`); daar staat alleen wat de pagina's niet al tonen.`,
+    method: `${TEXT_SCALING_NOTE}. Op elke pagina is de pagina met de grotere lettergrootte gelegd naast dezelfde pagina op de gewone lettergrootte, in hetzelfde venster: \`newlyClippedText\` is tekst die pas met de grotere letters wordt afgekapt (regels die echt wegvallen eerst, de hoofdinhoud voor kop, navigatie en voet), \`textGone\` tekst die op de gewone grootte te zien was en met de grotere letters niet meer, \`controlsGone\` bedieningselementen die dan niet meer te zien zijn. Heeft een gebied rond de hoofdinhoud (navigatie, kop, voet) meer dan ${REGION_ROWS} rijen die het eens zijn over 200% zoom, dan staan ze als één rij met het aantal en de eerste voorbeelden; rijen die ook op 200% zoom niet te zien zijn, staan altijd los. De rijen die alleen in zo'n telling staan, tellen mee in \`textGoneNotListed\` en \`controlsGoneNotListed\`. \`alsoClippedAt200PercentZoom\` zegt of dezelfde tekst ook op 200% zoom is afgekapt (\`zoom.clippedText\`), \`alsoNotVisibleAt200PercentZoom\` of de tekst of het bedieningselement ook op 200% zoom niet te zien is (\`zoom.content\`, \`zoom.controlsNotVisibleAtThisSize\`). Waar: het gaat met beide manieren verloren. Onwaar: met zoom is het wel (volledig) te zien. Een lijst van pagina's: het geldt alleen op die pagina's. Null: niet na te gaan. \`byNeither\` is tekst die met geen van beide manieren twee keer zo groot wordt, \`onlyByTextOnly\` tekst die het alleen met de grotere lettergrootte haalt; \`notComparedWithZoom\` noemt pagina's met tekst waar de grootte op 200% zoom niet bekend was, zodat die twee lijsten daar niets zeggen. Tekst die over andere tekst heen valt, meet dit niet: bekijk daarvoor de schermafbeeldingen. In elke toestand uit het sitemodel is hetzelfde gemeten in het venster van die toestand (\`states\`); daar staat alleen wat de pagina's niet al tonen.`,
     pagesExamined: measured.length,
     ...(failed.length > 0 ? { notMeasured: failed } : {}),
     pieces: {
