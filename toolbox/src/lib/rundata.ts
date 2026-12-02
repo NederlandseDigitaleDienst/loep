@@ -49,20 +49,17 @@ export interface StateEvidence {
   targets?: PageData["targets"];
   /** The wider text spacing, in force before the state was opened. Absent in older runs, where it was applied afterwards. */
   textSpacing?: Partial<PageData["textspacing"]> & { appliedBeforeOpening?: boolean; reachedWithSpacing?: boolean; reasonNl?: string | null; stateStillReachedAfterwards?: boolean | null };
-  /** Links and controls as they were in this state, for the comparison of visible text and name. */
-  links?: Facts["links"];
-  controls?: Facts["controls"];
-  /** Elements that respond to a click without being a control, as they were in this state (2.1.1). Absent in older runs. */
-  clickables?: Facts["clickables"];
-  /** Timers counted from the load of the page until the state was open and measured: what a step of the recipe started is among them. Absent in older runs. */
-  timers?: Facts["timers"];
+  /**
+   * Everything the in-page library recorded in this state, as on a page: headings, structure, landmarks,
+   * links, controls, clickables, images, tables, language parts, frames, listeners and the timers counted
+   * from the load of the page until the state was open (what a step of the recipe started is among them).
+   * Absent in older runs and for a state without facts.
+   */
+  facts?: Facts;
   /** Every timer with what it did, the meta refreshes, cookies and stored values in this state (2.2.1). Absent in older runs. */
   timeLimits?: TimeLimitProbe;
   /** For a state whose recipe fills in a form and does not send it: the form sent, and the timers that started then (2.2.1). Absent otherwise and in older runs. */
   timeLimitsAfterSubmit?: AfterSubmit;
-  /** Images and background images as they were in this state. */
-  images?: Facts["images"];
-  backgroundImages?: Facts["backgroundImages"];
   /** The order of the code against the order on screen in this state. */
   order?: OrderReport;
   /** Every picture in this state with what text recognition read in it. Absent in older runs. */
@@ -73,7 +70,7 @@ export interface StateEvidence {
    * The Tab walk forward from where focus was after opening. `completedBy` and whether the state held before and after
    * the walk are absent in older runs.
    */
-  tabwalk?: StateTabWalk & { stopCount: number; stops: TabStop[] };
+  tabwalk?: StateTabWalk & Pick<PageData["tabwalk"], "stopCount" | "stops" | "initialFocus" | "focusThrownAwayBy">;
   /** Whether the state still held after the measurement at half the window size, which ran just before the Tab walk. For older runs, whose walk does not say so itself. */
   heldAfterZoom200?: boolean | null;
   /** Walks back with Shift+Tab and along with the arrow keys, with what lay over each stop. Absent in older runs. */
@@ -602,7 +599,7 @@ export async function loadRun(dir: string): Promise<RunData> {
         engines: await readJson(join(dir, state.files.engines)),
         contrast: await readJson(join(dir, state.files.contrast)),
         ...(facts?.media ? { media: facts.media } : {}),
-        ...(facts ? { links: facts.links, controls: facts.controls, ...(facts.clickables ? { clickables: facts.clickables } : {}), timers: facts.timers, images: facts.images, backgroundImages: facts.backgroundImages } : {}),
+        ...(facts ? { facts } : {}),
         ...(await optional("contrastDark", "contrastDark")),
         ...(await optional("targets", "targets")),
         ...(await optional("textSpacing", "textSpacing")),
