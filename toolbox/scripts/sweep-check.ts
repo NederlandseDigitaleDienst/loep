@@ -491,6 +491,8 @@ async function main(): Promise<void> {
   // With disruptions every case has to come out as fixtures/disruptions.ts says, also in runs that are read again.
   if (plan.disruptions && reports.length === 0 && problems.length === 0) for (const variant of measured) problems.push(...(await disruptionProblems(runs[variant]!)).map((problem) => `${VARIANT_NL[variant]}: ${problem}`));
   const rows = problems.length > 0 ? [] : reports.length > 0 ? mergeRows(reports.map((file) => (readJsonOrNull(resolve(file)) as Report | null)?.rows ?? [])) : await evaluate(runs, plan.pages);
+  // Every dossier of the run has to leave a judge room in its window for the work (#852): also what another change adds to a dossier.
+  if (reports.length === 0 && problems.length === 0) for (const variant of measured) problems.push(...(await dossierSizeProblemsOf(runs[variant]!)).map((problem) => `${VARIANT_NL[variant]}: ${problem}`));
   const baseline = readJsonOrNull(BASELINE) as Baseline | null;
   const outcome = compareWithBaseline(rows, baseline);
   const report: Report = { ok: problems.length === 0 && outcome.regressions.length === 0, problems, ...outcome, seconds, rows, ...(plan.partial ? { onlyDisruptions: true } : {}) };
@@ -502,6 +504,14 @@ async function main(): Promise<void> {
   }
   process.stdout.write(`${summaryLine(report)}\nTabel: ${join(out, "sweep-check.md")}\n`);
   if (!report.ok && !values["update-baseline"]) process.exitCode = 1;
+}
+
+/** The dossiers of a run that take more of a context window than the ceiling of src/lib/dossier-size.ts. */
+export async function dossierSizeProblemsOf(run: string): Promise<string[]> {
+  const { dossierSizeProblems } = await import("../src/lib/dossier-size.ts");
+  const { loadAllProcedures } = await import("../src/lib/procedures.ts");
+  const { loadRun } = await import("../src/lib/rundata.ts");
+  return dossierSizeProblems(await loadRun(run), loadAllProcedures().procedures);
 }
 
 /**
