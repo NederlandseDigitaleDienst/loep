@@ -207,8 +207,8 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
           // The order of the code against the order on screen, and text laid out with spaces or line breaks (1.3.2).
           await writeJson(join(dir, "probes", "order.json"), await visualOrder(page));
           await writeJson(join(dir, "probes", "spacedtext.json"), { candidates: await call(page, "spacedText") });
-          // The language of text alternatives and names, which the text of the page does not hold (3.1.2).
-          await writeJson(join(dir, "probes", "languages.json"), await languagesOf(page, { blocks: false }));
+          // The language of text alternatives and names, which the text of the page does not hold, and of its longer blocks of text (3.1.2).
+          await writeJson(join(dir, "probes", "languages.json"), await languagesOf(page, { blocks: "page" }));
           // The walk draws its numbered picture itself, before any other key is pressed.
           const walk = await tabWalk(page, { continueAfterFocusLoss: true, fromTop: true, focusDir: join(dir, "probes", "focus"), focusPath: "probes/focus", orderPicture: join(dir, "probes", "tabwalk.png") });
           summary.tabwalk = { outcome: walk.outcome, stops: walk.stopCount };

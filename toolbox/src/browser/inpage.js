@@ -2633,14 +2633,18 @@
     return pieces;
   }
 
-  /** Blocks of visible text with the language that holds for each: what a component shows when it is open. */
-  function textBlocksWithLang(max = 300) {
+  /**
+   * Blocks of visible text with the language that holds for each: what a component shows when it
+   * is open. With `minWords` only blocks of at least that many words count towards `max`, so a long
+   * page with many short labels still yields the paragraphs deep in its content.
+   */
+  function textBlocksWithLang(max = 300, minWords = 0) {
     const blocks = [];
     for (const element of deepElements(document.body)) {
       if (blocks.length >= max) break;
       if (["script", "style", "noscript", "template", "option"].includes(element.localName)) continue;
       const own = [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim()).map((node) => node.textContent).join(" ").replace(/\s+/g, " ").trim();
-      if (!own || !isVisible(element) || visuallyHidden(element)) continue;
+      if (!own || own.split(" ").length < minWords || !isVisible(element) || visuallyHidden(element)) continue;
       blocks.push({ kind: "tekst", text: own.slice(0, 300), words: own.split(" ").length, declared: declaredLang(element), tag: element.localName, region: region(element), path: path(element) });
     }
     return blocks;
