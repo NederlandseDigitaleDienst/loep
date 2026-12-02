@@ -1,3 +1,4 @@
+import { aboutPlace, observationContradictions, type Contradiction, type DossierContradiction } from "./contradictions.ts";
 import { budgetOutPointNl, writeOriginsNl, writeOriginsOf } from "./writes.ts";
 
 export const OUTCOMES = ["passed", "failed", "inapplicable", "cantTell"] as const;
@@ -176,7 +177,10 @@ export interface Verdict {
   nothingFound?: { coverageNl: string };
   /** Version 2, judge and verifier: one ruling per candidate of the walk-through for this criterion. */
   candidates?: CandidateRuling[];
-  /** Version 2: required for a pass that cites a measurement whose methods disagreed. */
+  /**
+   * Version 2: required for a pass that cites a measurement whose methods disagreed, and for a
+   * finding that a measurement by code contradicts (#867): the observation of one's own that refutes it.
+   */
   resolved?: Resolution[];
   /** Version 2: what was seen that belongs to another criterion. */
   crossCandidates?: CrossCandidate[];
@@ -491,6 +495,8 @@ export interface ObservationRef {
   entered?: string;
   /** How many requests that could change something the guard held back while the command ran: a method other than GET and HEAD, or a message over a socket. Absent when none. */
   writesHeldBack?: number;
+  /** What this measurement by code speaks against (#867), such as a finding on 1.4.1 about two elements `distinct` set apart 3 to 1. Absent when nothing. */
+  contradicts?: Contradiction[];
 }
 
 export type ObservationIndex = ReadonlyMap<string, ObservationRef>;
@@ -518,6 +524,7 @@ export function indexObservations(records: Iterable<ObservationRecordLike>): Map
     // What the guard refused while the command ran (see `Blocked`); a record from a test may leave it out.
     const blocked = (record as { blocked?: unknown }).blocked;
     const writesHeldBack = (Array.isArray(blocked) ? blocked : []).filter((entry) => WRITE_REFUSALS.has(String((entry as { kind?: unknown } | null)?.kind))).length;
+    const contradicts = observationContradictions({ command: canonicalCommand(record.command), error: record.error, result: record.result, target: (record as { target?: unknown }).target });
     index.set(record.id, {
       command: canonicalCommand(record.command),
       failed: record.error !== null,
@@ -527,6 +534,7 @@ export function indexObservations(records: Iterable<ObservationRecordLike>): Map
       unreliable: methods.length > 0 && methods.every((method) => typeof method?.knownUnreliable === "string"),
       ...(canonicalCommand(record.command) === "type" && record.error === null && typeof result.entered === "string" && result.entered !== "" ? { entered: result.entered } : {}),
       ...(writesHeldBack > 0 ? { writesHeldBack } : {}),
+      ...(contradicts.length > 0 ? { contradicts } : {}),
     });
   }
   return index;
@@ -562,6 +570,11 @@ interface InstrumentContext {
   engineFailures?: string[];
   /** Pages and states where the sweep could not measure what a pass rests on (`placesToMeasure`): each needs a measurement of one's own there. Without them, nothing is checked. */
   measureOnPass?: { part: string; place: string; command: string }[];
+  /** The pages of the legend an observation was made on, and the pages the legend gives an address for. Without them, whether a finding or a drop was looked at on its own page is not checked. */
+  pagesOf?: (ref: string) => string[];
+  addressedPages?: string[];
+  /** What the dossier measured by code that speaks against a finding on this criterion (`dossierContradictions`, #867). Without them, only observations are held against a finding. */
+  contradictions?: DossierContradiction[];
 }
 
 /** The rules that a rule engine failed in the dossier part `engine`, each once. */
@@ -627,9 +640,6 @@ export interface VerificationContext extends InstrumentContext {
   judge: Verdict;
   /** The procedure of this criterion as the verifier's task gave it. Without it, the passage a drop on the norm quotes is not checked. */
   procedureText?: string;
-  /** The pages of the legend an observation was made on, and the pages the legend gives an address for. Without them, whether a drop looked at the finding's own page is not checked. */
-  pagesOf?: (ref: string) => string[];
-  addressedPages?: string[];
   /**
    * Why a finding cannot move to this criterion as a finding, or null when it can: its judge failed it, so it gets
    * no finishing round to rule on what is passed on (#811). Without it, where a finding moves is not checked.
@@ -975,6 +985,74 @@ function recommendationProblems(verdict: Partial<Verdict>, context: InstrumentCo
 }
 
 /**
+ * A finding rests on what the agent saw itself at its place (#871): a row of the dossier, above all
+ * one with "aard": "kandidaat", is a lead and never carries a finding alone. So among the
+ * observations that show it, at least one was made on a page of its locations (in a state of that
+ * page, or in a document by its label). A finding on pages the legend gives no address for is not
+ * held to this, nor a check without the pages of the observations.
+ */
+function placeProblems(finding: Partial<Finding>, at: string, refs: string[], context: InstrumentContext, showsOwn: (ref: string) => boolean, whose: string): string[] {
+  if (!context.pagesOf) return [];
+  const pages = [...new Set((Array.isArray(finding.locations) ? finding.locations : []).map((location) => location?.page).filter((page): page is string => typeof page === "string"))];
+  if (!pages.some((page) => context.addressedPages?.includes(page))) return [];
+  if (refs.some((ref) => showsOwn(ref) && context.pagesOf!(ref).some((page) => pages.includes(page)))) return [];
+  return [
+    `${at}: a finding rests on what you saw yourself at its place, never on a row of the dossier alone: a row with "aard": "kandidaat" is a lead, not a defect. Cite in its evidence an observation${whose} of a look or measure command made on ${pages.join(" or ")} (a page of its locations, or a state opened there) that shows the defect. When you cannot make one, it is no finding: rule the lead "open" with a point in missingNl, or "noIssue" when you saw nothing wrong`,
+  ];
+}
+
+/**
+ * A finding that a measurement by code contradicts stands only with an observation of one's own
+ * that refutes it (#867), named in `resolved`: the measurement in `observations` (its number, or
+ * the part of the dossier), the refuting observation in `by`. A measurement counts when the finding
+ * cites it, when an observation ruled for the finding cites it, or when it was made in this session
+ * (or, for a verifier, in the session of the judge) on an element at a place of the finding.
+ */
+function contradictionProblems(verdict: Partial<Verdict>, finding: Partial<Finding>, at: string, refs: string[], context: InstrumentContext, ownSession: string | null, whose: string): string[] {
+  const index = context.observations;
+  const locations = Array.isArray(finding.locations) ? finding.locations : [];
+  const ruledFor = (Array.isArray(verdict.observations) ? verdict.observations : []).filter((observation) => observation?.ruling === "finding" && observation.finding === finding.key).flatMap((observation) => (Array.isArray(observation.evidence) ? observation.evidence : []));
+  const cited = new Set([...refs, ...ruledFor.filter((ref): ref is string => typeof ref === "string")]);
+  const judge = (context as Partial<VerificationContext>).judge;
+  const judgeSessions = judge
+    ? [...(judge.observations ?? []), ...(judge.findings ?? [])]
+        .flatMap((entry) => (Array.isArray(entry?.evidence) ? entry.evidence : []))
+        .filter((ref): ref is string => typeof ref === "string" && OBSERVATION_ID.test(ref))
+        .map(sessionOfObservation)
+    : [];
+  const sessions = new Set([...(ownSession === null ? [] : [ownSession]), ...judgeSessions]);
+  const against: { ref: string; textNl: string }[] = [];
+  for (const [id, observation] of index) {
+    for (const contradiction of observation.contradicts ?? []) {
+      if (contradiction.criterion !== context.criterion || observation.failed) continue;
+      if (cited.has(id) || (sessions.has(sessionOfObservation(id)) && aboutPlace(contradiction, locations))) against.push({ ref: id, textNl: contradiction.textNl });
+    }
+  }
+  for (const contradiction of context.contradictions ?? []) {
+    if (contradiction.criterion === context.criterion && aboutPlace(contradiction, locations)) against.push({ ref: contradiction.part, textNl: contradiction.textNl });
+  }
+  const resolved = Array.isArray(verdict.resolved) ? verdict.resolved : [];
+  const own = (ref: unknown): ref is string => typeof ref === "string" && (ownSession === null || sessionOfObservation(ref) === ownSession);
+  // What refutes a measurement is a look or another measurement, not the same measurement again.
+  const refutes = (ref: unknown): boolean => {
+    const observation = typeof ref === "string" ? index.get(ref) : undefined;
+    return own(ref) && !!observation && SHOWING.has(observation.command) && !observation.failed && !(observation.contradicts ?? []).some((contradiction) => contradiction.criterion === context.criterion);
+  };
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const { ref, textNl } of against) {
+    if (seen.has(ref)) continue;
+    seen.add(ref);
+    const entry = resolved.find((candidate) => Array.isArray(candidate?.observations) && candidate.observations.includes(ref));
+    if (entry && isText(entry.howNl, 10) && Array.isArray(entry.by) && entry.by.some((by) => by !== ref && refutes(by))) continue;
+    problems.push(
+      `${at}: a measurement by code speaks against this finding: ${textNl} (${ref}). The finding stands only when an observation${whose} refutes that measurement: add an entry to "resolved" with "${ref}" in observations, that observation in "by" (a look or measure command, not one that measures the same again) and in howNl what it shows that the measurement missed. Without one, it is no finding: drop it, or rule what you saw "noIssue"`,
+    );
+  }
+  return problems;
+}
+
+/**
  * The rules that tie a verdict to the observation log.
  * `ownSession`: when given, only observations of that session count as showing a finding.
  */
@@ -1003,7 +1081,8 @@ function instrumentRules(verdict: Partial<Verdict>, context: InstrumentContext, 
     const refs = Array.isArray(finding.evidence) ? finding.evidence.filter((ref): ref is string => typeof ref === "string") : [];
     if (!refs.some((ref) => shows(ref) && own(ref) && index.get(ref)!.replayable)) {
       problems.push(`${at}: a finding needs at least one observation${whose} of a look or measure command (${[...SHOWING].join(", ")}) that succeeded and was made in a state that starts with "open"`);
-    }
+    } else problems.push(...placeProblems(finding, at, refs, context, (ref) => shows(ref) && own(ref) && index.get(ref)!.replayable, whose));
+    problems.push(...contradictionProblems(verdict, finding, at, refs, context, ownSession, whose));
     (Array.isArray(finding.locations) ? finding.locations : []).forEach((location, place) => {
       if (location?.wholePage === true || isText(location?.heading, 2) || isText(location?.text, 2)) return;
       problems.push(`${at}.locations[${place}]: a reader must be able to find the place without the selector; give "heading" (the nearest heading above, as the page has it) or "text" (the link text, the label or the sentence around it, as the page has it), which a command on the element prints under "place"; only for something about the page as a whole (its title, its language) set "wholePage": true`);

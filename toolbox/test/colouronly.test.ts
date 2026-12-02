@@ -74,7 +74,7 @@ test("colours that alternate from item to item are stripes, not meaning", () => 
   assert.equal(alternates(["a", "b", "c"]), false);
 });
 
-test("a pair is a row whenever the colours differ, and says whether it is under 3 to 1 in some kind of vision", () => {
+test("a pair is a row whenever the colours differ, and says whether it is under 3 to 1 as everybody sees them", () => {
   const group = { selector: "ul > li > img", kind: "part" as const, inGroup: 2, coloursInGroup: 2 };
   const unit = (text: string) => ({ where: text, text });
   const close = VISIONS.map((vision) => ratiosOf(vision, side("#2e7d32"), side("#3c8a2e")));
@@ -84,18 +84,18 @@ test("a pair is a row whenever the colours differ, and says whether it is under 
   assert.deepEqual([pair.first.colour, pair.second.colour], ["#2e7d32", "#3c8a2e"]);
   assert.ok(pair.ratio < 1.3 && pair.ratio >= 1.1, `ratio ${pair.ratio}`);
   assert.equal(pair.below, true);
-  // Black and white: 21 to 1 in every kind of vision, and still a meaning carried by colour alone.
+  // Black and white: 21 to 1, a difference in lightness that 1.4.1 counts as a distinction besides colour.
   const far = colourPair(group, unit("a"), unit("b"), VISIONS.map((vision) => ratiosOf(vision, side("#000000"), side("#ffffff"))));
   assert.equal(far?.below, false);
   assert.equal(far?.ratio, 21);
   // Painted the same: no difference in colour at all.
   assert.equal(colourPair(group, unit("a"), unit("b"), VISIONS.map((vision) => ratiosOf(vision, side("#2e7d32"), side("#2e7d33")))), null);
-  // Far apart as everybody sees them, close in one kind of vision: still a row, with that vision.
+  // Far apart as everybody sees them, close in one kind of vision: a row with that vision, not under 3 to 1.
   const visions = VISIONS.map((vision) => ratiosOf(vision, side("#000000"), side(vision === "protanopia" ? "#111111" : "#ffffff")));
   const simulated = colourPair(group, unit("a"), unit("b"), visions);
   assert.equal(simulated?.lowest.vision, "protanopia");
   assert.equal(simulated?.ratio, 21);
-  assert.equal(simulated?.below, true);
+  assert.equal(simulated?.below, false);
 });
 
 test("a silhouette is the same shape when few pixels are drawn by only one of the two", () => {
@@ -285,7 +285,7 @@ test("a thin line icon in black and one in yellow, drawn in an SVG of another or
   </main></body></html>`;
   const report = await ownPage(html, { "/zwart.svg": { type: "image/svg+xml", body: ring("#000000") }, "/geel.svg": { type: "image/svg+xml", body: ring("#ffd600") }, "/kruis.svg": { type: "image/svg+xml", body: cross } });
   assert.deepEqual(report.groups.map((group) => group.selector), ["ul.zelfde > li > img.ico"], JSON.stringify(report, null, 1));
-  assert.equal(report.groups[0]!.below, false, "black against yellow is far apart in lightness, and still colour only");
+  assert.equal(report.groups[0]!.below, false, "black against yellow is far apart in lightness: not colour alone");
 });
 
 test("photos of the same size are two pictures, and two flat swatches of one size differ only in colour", async () => {

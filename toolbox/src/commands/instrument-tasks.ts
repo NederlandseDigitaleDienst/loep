@@ -25,6 +25,7 @@ import { loadAllProcedures, type Procedure } from "../lib/procedures.ts";
 import { readTemplate } from "../lib/templates.ts";
 import { endOf, readBlockades, siteGivenUpNl, siteOutageNl, sitePauseNl, siteRefusalNl } from "../session/blockade.ts";
 import { loadRun, type RunData } from "../lib/rundata.ts";
+import { dossierContradictions } from "../lib/contradictions.ts";
 import {
   canonicalCommand,
   citedObservations,
@@ -1554,6 +1555,10 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
     explainOnPass: rowsToExplain(dossier.evidence, task.passExplains ?? []),
     measureOnPass: placesToMeasure(dossier.evidence, criterionId),
     engineFailures: failedEngineRules(dossier.evidence),
+    // Every round holds a finding to an observation at its place (#871) and to what code measured against it (#867).
+    pagesOf: (ref: string) => pagesOfObservation(observations.records.get(ref), dossier.legend),
+    addressedPages: addressedPages(dossier.legend),
+    contradictions: dossierContradictions(dossier.evidence, criterionId),
     fileExists: (ref: string) => !ref.includes("..") && existsSync(join(runDir, ref)),
     sourceText: sourceTexts(runDir, observations.records, dossier),
     ...(dossier.site?.baseUrl ? { siteHosts: siteHosts(dossier.site) } : {}),
@@ -1574,8 +1579,6 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
       session: part.session,
       judge: await readJson<Verdict>(join(runDir, task.judge.output)),
       ...procedureOfTask(runDir, part.prompt),
-      pagesOf: (ref) => pagesOfObservation(observations.records.get(ref), dossier.legend),
-      addressedPages: addressedPages(dossier.legend),
       cannotReceive: (criterion) => receiving.get(criterion) ?? null,
     });
   }

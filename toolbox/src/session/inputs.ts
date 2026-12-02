@@ -1,5 +1,6 @@
 import { stateChanges as statesDiff } from "../instruments/change.ts";
 import { ensureHelpers } from "../instruments/methods/capsule.ts";
+import { undoneOnRelease } from "../lib/contradictions.ts";
 import { fillClipboard, pasteOutcome, pressPaste, readPasteField, watchPasteOn, type PasteWatched } from "../instruments/paste.ts";
 import { act, UsageError, type Context, type Handler } from "./commands.ts";
 import { TEST_VALUES, testValuesForRun } from "./safety.ts";
@@ -114,9 +115,17 @@ export const press: Handler = async (context, _args, options) => {
       print: { down: down.print, completesOnDown: down.changed, released: "daarna naast het element losgelaten", ...(released.changed ? { afterRelease: released.print } : {}) },
     };
   }
-  const wentThrough = down.changed || released.changed;
+  // Letting go off the element can also put back what the press did, as a slider of the browser does with its value (#867): that is an abort too.
+  const undoneOnAbort = down.changed && undoneOnRelease(down.result, released.result);
+  const wentThrough = !undoneOnAbort && (down.changed || released.changed);
   return {
-    result: { mode, completesOnDown: down.changed, wentThrough, down: down.result, afterAbort: released.result },
-    print: { down: down.print, afterAbort: released.print, completesOnDown: down.changed, wentThrough, note: wentThrough ? "de functie ging door hoewel de aanwijzer naast het element is losgelaten: afbreken kan niet" : "naast het element loslaten breekt de handeling af" },
+    result: { mode, completesOnDown: down.changed, wentThrough, undoneOnAbort, down: down.result, afterAbort: released.result },
+    print: {
+      down: down.print,
+      afterAbort: released.print,
+      completesOnDown: down.changed,
+      wentThrough,
+      note: undoneOnAbort ? "het indrukken deed iets, maar naast het element loslaten zette alles terug: afbreken kan" : wentThrough ? "de functie ging door hoewel de aanwijzer naast het element is losgelaten: afbreken kan niet" : "naast het element loslaten breekt de handeling af",
+    },
   };
 };
