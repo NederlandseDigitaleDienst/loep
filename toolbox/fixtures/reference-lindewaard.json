@@ -623,7 +623,10 @@
       "descriptionNl": "De knoppen werken al bij het indrukken van de muisknop. Wegschuiven en loslaten maakt het niet ongedaan.",
       "where": ".feedback button (De knoppen \"Ja\" en \"Nee\" onderaan de pagina met vragen.)",
       "state": "Bij het indrukken van de muisknop op een van de knoppen.",
-      "medium": "web"
+      "medium": "web",
+      "alsoCriteria": [
+        "2.1.1"
+      ]
     },
     {
       "id": "2.5.3-zoekknop",

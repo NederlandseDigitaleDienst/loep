@@ -1892,14 +1892,42 @@
 
   const regionText = (element) => flatText(element).join(" ").replace(/\s+/g, " ").trim();
 
+  const PAGE_LEVEL = "html,body,main,[role=main]";
+  const BLOCK = "section,article,aside,details,li,form,dialog,[role=region],[role=dialog],[role=tabpanel]";
+
+  /**
+   * The parts of the page that belong to the trigger at the selector chain: the trigger itself, what its
+   * aria-controls names, its parent (unless that is the page or main), its neighbours, and the
+   * nearest section, article or other block around it.
+   */
+  function triggerBlocks(chain) {
+    const trigger = chain ? resolve(chain) : null;
+    if (!trigger) return [];
+    const blocks = [trigger];
+    const root = trigger.getRootNode();
+    for (const id of (trigger.getAttribute("aria-controls") ?? "").split(/\s+/).filter(Boolean)) {
+      const target = root.getElementById?.(id) ?? document.getElementById(id);
+      if (target) blocks.push(target);
+    }
+    const parent = composedParent(trigger);
+    if (parent && !parent.matches(PAGE_LEVEL)) blocks.push(parent);
+    if (trigger.previousElementSibling) blocks.push(trigger.previousElementSibling);
+    for (let next = trigger.nextElementSibling, count = 0; next && count < 2; next = next.nextElementSibling, count++) blocks.push(next);
+    const block = parent ? closestComposed(parent, BLOCK) : null;
+    if (block && !block.matches(PAGE_LEVEL)) blocks.push(block);
+    return blocks;
+  }
+
   /**
    * Where each of the given pieces of visible text (as `textChunks` gives them) stands: the
-   * element that holds it, its landmark, and the status region around it with its role and
-   * aria-live. A piece that is no longer shown has no place.
+   * element that holds it, its landmark, the status region around it with its role and
+   * aria-live, and whether it is near the trigger at `chain` (see `triggerBlocks`). A piece
+   * that is no longer shown has no place.
    */
-  function textPlaces(texts) {
+  function textPlaces(texts, chain) {
     const wanted = new Set(texts);
     const places = new Map();
+    const blocks = triggerBlocks(chain);
     eachVisibleTextNode(document.body, (node) => {
       const chunk = node.textContent.replace(/\s+/g, " ").trim();
       if (!wanted.has(chunk) || places.has(chunk)) return;
@@ -1909,10 +1937,11 @@
       places.set(chunk, {
         where: path(element).join(" >>> "),
         region: region(element),
+        near: blocks.some((block) => isComposedAncestor(block, element)),
         statusRegion: status ? { where: path(status).join(" >>> "), role: status.getAttribute("role") ?? (status.localName === "output" ? "status" : null), ariaLive: status.getAttribute("aria-live") } : null,
       });
     });
-    return texts.map((chunk) => ({ text: chunk, ...(places.get(chunk) ?? { where: null, region: null, statusRegion: null }) }));
+    return texts.map((chunk) => ({ text: chunk, ...(places.get(chunk) ?? { where: null, region: null, near: false, statusRegion: null }) }));
   }
 
   /** Remember every status region, hidden ones included, and the visible text, before a form is sent. */

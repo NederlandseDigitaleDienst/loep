@@ -94,8 +94,10 @@ export const SWEEP_COEFFICIENTS = {
      * Forms and buttons: each page twice in the default window (forms, settings) and once narrow, and each
      * button that is new once on a fresh page. On the test site 6 seconds a page in the default window with
      * two or three forms, 1 narrow, and 10 for a button; 7, 22 and 84 buttons on runs of 19, 19 and 223 pages.
+     * Since a button that only shows text counts (#836), the page is read until it holds still after a reaction,
+     * the pointer rests on the button before the click, and a button that shows text is pressed twice more: about 2 seconds more.
      */
-    forms: { perPage: 1.5, perForm: 1.6, narrowPerPage: 0.5, triggerShare: 0.15, perTrigger: 9 },
+    forms: { perPage: 1.5, perForm: 1.6, narrowPerPage: 0.5, triggerShare: 0.15, perTrigger: 11 },
     /** The single keys on every page; a page loads again after a key that did something. 7 seconds a page on the test site, where many keys do something; less elsewhere. */
     keys: { perPage: 4.5 },
     /** The single keys in every state of the model, opened by its recipe: 7 and 10 seconds on the test site. */
