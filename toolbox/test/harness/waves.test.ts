@@ -467,7 +467,7 @@ test("de golven wachten ook op hun agent als niemand hun regels meer leest (#790
     const agent = slowAgent(dir, "node");
     const run = join(dir, "run");
     mkdirSync(run);
-    // Node verbergt alleen de eerste regel die niet aankomt. Die komt hier vóór de stop, dus de wachtregel is de tweede.
+    // Na "start" leest niemand meer mee. Zonder de vangst eindigen de golven al bij de volgende regels.
     const script = `import { existsSync } from "node:fs";
 import { runWaves } from ${JSON.stringify(new URL("../../src/harness/waves.ts", import.meta.url).href)};
 console.error("start");
