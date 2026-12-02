@@ -259,12 +259,23 @@ function newInStates<T>(run: RunData, pick: (facts: Facts) => T[], key: (item: T
  */
 const contentOrPlace = (element: Element, key: string): string => (norm(element.text) || norm(axName(element)) ? key : `${key}|${where(element)}`);
 
+/** States and pages a row names at most; the rest is a count, so that a header in thirty states stays one short row. */
+const PLACES_PER_ROW = 5;
+
 /** Where a row from the states was seen, as every state section says it. */
-const seenWhere = <T>(row: SeenInStates<T>): { states: string[]; capturedOn: string[]; seenAt: string[] } => ({ states: row.states, capturedOn: row.capturedOn, seenAt: row.seenAt });
+const seenWhere = <T>(row: SeenInStates<T>): { states: string[]; statesMore?: number; capturedOn: string[]; capturedOnMore?: number; seenAt: string[] } => ({
+  states: row.states.slice(0, PLACES_PER_ROW),
+  ...(row.states.length > PLACES_PER_ROW ? { statesMore: row.states.length - PLACES_PER_ROW } : {}),
+  capturedOn: row.capturedOn.slice(0, PLACES_PER_ROW),
+  ...(row.capturedOn.length > PLACES_PER_ROW ? { capturedOnMore: row.capturedOn.length - PLACES_PER_ROW } : {}),
+  seenAt: row.seenAt,
+});
+/** The states of a row on one line, as far as a row names them. */
+const statesLine = (seen: { states: string[]; statesMore?: number }): string => `${seen.states.join(", ")}${seen.statesMore ? ` +${seen.statesMore}` : ""}`;
 
 /** The opening line every state section shares: how a state is compared with its page. */
 const STATES_COMPARED_NL =
-  "Elke toestand uit het sitemodel (elke blokkade, elk geopend onderdeel en elk doorlopen proces) is vergeleken met de pagina waarop hij is geopend, of met alle pagina's als die pagina niet in de steekproef zit. Vergeleken is op de inhoud (soort element, tekst, naam, rol), niet op de plek in de code, want het openen van een toestand kan die plek verschuiven. Hieronder staat alleen wat de pagina zelf niet zo toonde, één keer per inhoud: `states` noemt de toestanden waarin het te zien was, `capturedOn` de pagina waarop ze zijn geopend en `seenAt` de vensterafmeting.";
+  "Elke toestand uit het sitemodel (elke blokkade, elk geopend onderdeel en elk doorlopen proces) is vergeleken met de pagina waarop hij is geopend, of met alle pagina's als die pagina niet in de steekproef zit. Vergeleken is op de inhoud (soort element, tekst, naam, rol), niet op de plek in de code, want het openen van een toestand kan die plek verschuiven. Hieronder staat alleen wat de pagina zelf niet zo toonde, één keer per inhoud: `states` noemt de toestanden waarin het te zien was, `capturedOn` de pagina waarop ze zijn geopend en `seenAt` de vensterafmeting. Van `states` en `capturedOn` staan er hooguit vijf; `statesMore` en `capturedOnMore` tellen de rest.";
 
 type ProbedWindow = NonNullable<NonNullable<RunData["states"]>["embedded"]>[number];
 
@@ -767,7 +778,7 @@ export const links: Extractor = (run) => {
           statesExamined: statesWithFacts(run).length,
           linksOnlyInStates: stateRows.length,
           flagged: stateRows.filter((entry) => entry.flags.length > 0).map(({ row, flags, detail }) => ({ ...detail, flags, occurrences: row.count, ...seenWhere(row), where: where(row.item) })),
-          unflagged: stateRows.filter((entry) => entry.flags.length === 0).map(({ row, detail }) => `${detail.name} -> ${detail.href} [${row.states.join(", ")}]`),
+          unflagged: stateRows.filter((entry) => entry.flags.length === 0).map(({ row, detail }) => `${detail.name} -> ${detail.href} [${statesLine(seenWhere(row))}]`),
         },
   };
 };
@@ -1053,7 +1064,7 @@ function controlsInStates(run: RunData): Record<string, unknown> {
     statesExamined: statesWithFacts(run).length,
     controlsOnlyInStates: rows.length,
     rows: full,
-    others: rows.filter((row) => !full.includes(row)).map((row) => `${row.role ?? row.tag} "${row.accessibleName ?? ""}" [${row.states.join(", ")}]`),
+    others: rows.filter((row) => !full.includes(row)).map((row) => `${row.role ?? row.tag} "${row.accessibleName ?? ""}" [${statesLine(row)}]`),
   };
 }
 

@@ -46,6 +46,16 @@ test("what thirty states share with their page is no row, also when opening the 
   assert.equal((links(run, "2.4.4") as { inStates: { linksOnlyInStates: number } }).inStates.linksOnlyInStates, 0);
 });
 
+test("a row names at most five states and pages, and counts the rest", () => {
+  const ids = Array.from({ length: 12 }, (_, index) => `component-${index}`);
+  const pages = ids.map((id, index) => page(`P${index}`, `https://site.nl/${index}`, {}));
+  const run = runWith(pages, ids.map((id, index) => state(id, `https://site.nl/${index}`)), Object.fromEntries(ids.map((id) => [id, { facts: facts({ controls: [button("#chat", "Chat"), field("#vraag", "Uw vraag")] }) }])));
+  const found = (controls(run, "4.1.2") as { inStates: { others: string[] } }).inStates.others;
+  assert.deepEqual(found, ['button "Chat" [component-0, component-1, component-2, component-3, component-4 +7]']);
+  const row = (forms(run, "1.3.5") as { inStates: { fields: { states: string[]; statesMore?: number; capturedOn: string[]; capturedOnMore?: number }[] } }).inStates.fields[0]!;
+  assert.deepEqual([row.states.length, row.statesMore, row.capturedOn.length, row.capturedOnMore], [5, 7, 5, 7]);
+});
+
 test("a control without text or name is only the same as one of the page where it stands", () => {
   const icon = (path: string) => button(path, "", { ax: ax("button", "", { focusable: true }) });
   const home = page("P1", "https://site.nl/", { controls: [icon("#kop > button")] });
