@@ -105,6 +105,11 @@ test("only a link with text of its block on the same line counts as inline", asy
 <p id="lang">${"<span>x</span>".repeat(600)} Lees <a href="/d" id="ver-weg">dit</a></p>
 <p><x-zin><a href="/c" id="in-component">hier</a></x-zin></p>
 <p><x-leeg><a href="/l" id="component-zonder-tekst">Alleen</a></x-leeg></p>
+<p><span style="display: inline-block; width: 1px; height: 1px; overflow: hidden">Ga naar</span> <a href="/g" id="verborgen-in-lijn">Volgende</a></p>
+<p>Onderwerpen: <a href="/o1" id="onderwerp-1">afval</a>, <a href="/o2" id="onderwerp-2">wonen</a>, <a href="/o3" id="onderwerp-3">werk</a></p>
+<p>Volg ons: <a href="/f" id="icoon-1"><svg width="16" height="16" aria-hidden="true"></svg><span class="verborgen">Facebook</span></a> <a href="/m" id="icoon-2"><span aria-hidden="true">mail</span><span class="verborgen">Mail</span></a></p>
+<p>Lees het <span style="float: right; width: 10px; height: 10px"></span><span style="position: absolute; top: 0">x</span><a href="/r" id="na-zwevend">bericht</a></p>
+<p><span tabindex="-1">Lees <a href="/t" id="in-tabindex">hier</a></span></p>
 <script>
 customElements.define("x-zin", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = "Lees <slot></slot> verder"; } });
 customElements.define("x-leeg", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = "<span><slot></slot></span>"; } });
@@ -130,6 +135,14 @@ customElements.define("x-leeg", class extends HTMLElement { constructor() { supe
     assert.equal(inline("ver-weg"), true, "a link far into its block is read from where it stands");
     assert.equal(inline("in-component"), true, "the text of a component around its slot counts");
     assert.equal(inline("component-zonder-tekst"), false, "a component without text around its slot adds none");
+    assert.equal(inline("verborgen-in-lijn"), false, "visually hidden text in the flow of the line constrains no line");
+    assert.equal(inline("onderwerp-1"), true, "the link right after the label is in the sentence");
+    assert.equal(inline("onderwerp-2"), false, "one label does not excuse a whole row of links: the search stops at the previous link");
+    assert.equal(inline("onderwerp-3"), false);
+    assert.equal(inline("icoon-1"), false, "a link without visible text of its own is never inline");
+    assert.equal(inline("icoon-2"), false, "the ligature of an icon is no text of its own");
+    assert.equal(inline("na-zwevend"), true, "a floated or positioned element does not cut the sentence");
+    assert.equal(inline("in-tabindex"), false, "text of an element with only a tabindex is no sentence text");
   } finally {
     await page.context().close();
   }

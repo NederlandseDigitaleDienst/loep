@@ -1696,13 +1696,17 @@
           items.push({ break: true });
           return;
         }
-        const display = getComputedStyle(node).display;
+        const style = getComputedStyle(node);
+        const display = style.display;
         if (display === "none") return;
+        // Out of the flow (positioned or floated) it is not part of the line, and it does not end it either.
+        if (style.position === "absolute" || style.position === "fixed" || style.float !== "none") return;
         if (node.matches(CONTROL) && !node.matches("label,option")) {
           items.push({ control: node });
           return;
         }
-        // An element that only has a tabindex can be a target too; its text is read, but never for itself.
+        // An element that only has a tabindex can be a target too. Its text is read past, but is never
+        // sentence text: it belongs to that target.
         if (node.matches(INTERACTIVE)) items.push({ control: node });
         // A nested block is a line of its own: a target in it has that block as its block.
         if (node.localName !== "slot" && !INLINE_DISPLAY.test(display)) {
@@ -1721,12 +1725,14 @@
   /**
    * The inline exception of WCAG 2.5.8: the target is in a sentence, or its size is constrained by the
    * line-height of text that is not a target. Being inline in a li or span is not enough: a page number
-   * alone in its li sits in no sentence. The target counts as inline only when its logical line (the
-   * inline content of its block up to a <br> or a nested block) holds a visible word of two letters or
-   * more outside every control. Digits do not count, so "11 12 13" with the current page as plain text
-   * is no sentence; nor does text with aria-current or aria-hidden (an icon ligature), or text drawn
-   * outside the block. A logical line does not depend on the width of the window, so a sentence that
-   * wraps at 320 pixels keeps its link in it.
+   * alone in its li sits in no sentence. The target counts as inline only when it has visible text of
+   * its own and its logical line (the inline content of its block up to a <br> or a nested block) holds
+   * a visible word of two letters or more between it and the nearest other control on either side.
+   * Digits do not count, so "11 12 13" with the current page as plain text is no sentence; nor does
+   * text with aria-current or aria-hidden (an icon ligature), text of an element with a tabindex, or
+   * text drawn outside the block. Positioned and floated elements are left out of the line. A logical
+   * line does not depend on the width of the window, so a sentence that wraps at 320 pixels keeps its
+   * link in it.
    */
   function inlineInText(element, cache) {
     if (getComputedStyle(element).display !== "inline") return false;
@@ -1740,16 +1746,28 @@
     }
     const at = items.findIndex((item) => item.control === element);
     if (at < 0) return false;
-    const blockRect = block.getBoundingClientRect();
     const range = document.createRange();
+    // A target without visible text of its own, such as an icon, is not a word in a sentence.
+    const ownText = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let hasOwnText = false;
+    for (let node = ownText.nextNode(); node && !hasOwnText; node = ownText.nextNode()) {
+      if (!/[\p{L}\p{N}]/u.test(node.data) || !node.parentElement || node.parentElement.closest("[aria-hidden=true]") || !isVisible(node.parentElement)) continue;
+      range.selectNodeContents(node);
+      const rect = node.parentElement.getBoundingClientRect();
+      hasOwnText = rect.width > 1 && rect.height > 1 && [...range.getClientRects()].some((line) => line.width > 0);
+    }
+    if (!hasOwnText) return false;
+    const blockRect = block.getBoundingClientRect();
     const isWord = (node) => {
       if (!/\p{L}{2,}/u.test(node.data) || element.contains(node)) return false;
       const parent = node.parentElement ?? (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null);
       if (!parent) return false;
-      for (let up = parent; up; up = composedParent(up)) {
+      for (let up = parent; up && up !== block; up = composedParent(up)) {
         if (up.matches("[aria-hidden=true],[aria-current]:not([aria-current=false])")) return false;
-        if (up === block) break;
+        // Text of an element with only a tabindex belongs to that element, a target of its own.
+        if (up.matches(INTERACTIVE) && !up.matches("label,option")) return false;
       }
+      if (block.matches("[aria-hidden=true],[aria-current]:not([aria-current=false])")) return false;
       if (!isVisible(parent)) return false;
       // Text hidden for the eye, such as a 1 pixel "visually hidden" span, constrains no line.
       const own = parent.getBoundingClientRect();
@@ -1766,12 +1784,14 @@
         const goingLeft = index < at;
         if (goingLeft ? !left : !right) continue;
         const item = items[index];
-        if (!item || item.break) {
+        // Another control ends the search on that side: one label before a row of links is no sentence
+        // around each of them ("Volg ons: [icon] [icon]").
+        if (!item || item.break || item.control) {
           if (goingLeft) left = false;
           else right = false;
           continue;
         }
-        if (item.text && isWord(item.text)) return true;
+        if (isWord(item.text)) return true;
       }
     }
     return false;
