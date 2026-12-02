@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Carrousel - Testsite sessie</title><link rel="stylesheet" href="/site.css"></head>
+<body>
+<main><h1>Nieuws</h1>
+<section><h2>Uitgelicht</h2>
+<p id="slide" aria-live="polite">Eerste bericht: de markt is open.</p>
+<button id="nothing" type="button">Doet niets</button>
+</section>
+</main>
+<script>
+// A carousel that announces each slide by itself, slowly: every 900 ms another sentence.
+const slides = ["Eerste bericht: de markt is open.", "Tweede bericht: het zwembad is dicht.", "Derde bericht: de bibliotheek verhuist.", "Vierde bericht: er komt een nieuwe brug.", "Vijfde bericht: de raad vergadert.", "Zesde bericht: de kermis komt."];
+let index = 0;
+setInterval(() => { index = (index + 1) % slides.length; document.getElementById("slide").textContent = slides[index]; }, 900);
+</script>
+</body>
+</html>

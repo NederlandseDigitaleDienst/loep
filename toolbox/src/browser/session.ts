@@ -390,7 +390,14 @@ export async function launchBrowser(): Promise<Browser> {
 export interface WriteGuard {
   active: boolean;
   blocked: number;
+  /** Socket messages of the page that went to the server, also on a socket opened before a probe watched. Absent until the first. */
+  sent?: number;
 }
+
+/** Count a socket message that went to the server. */
+const sentBy = (guard: WriteGuard | undefined): void => {
+  if (guard) guard.sent = (guard.sent ?? 0) + 1;
+};
 
 /** Whether the contexts of this browser are given permission to fill the clipboard. */
 export const hasClipboardPermission = (browser: Browser): boolean => browser.browserType().name() === "chromium";
@@ -599,6 +606,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
               return playRecording(recording, (reply) => socket.send(reply));
             }
             if (!writes!.claim("SEND", socket.url(), { message: true }).ok) return void (guard?.active && guard.blocked++);
+            sentBy(guard);
             server.send(message);
             // Only a message with a test value starts a recording, and ends the one before it.
             const next = recordings!.start(socket.url(), message);
@@ -609,9 +617,13 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
             return;
           }
           writes!.record("SEND", socket.url());
+          sentBy(guard);
           server.send(message);
         } else if (guard?.active) guard.blocked++;
-        else server.send(message);
+        else {
+          sentBy(guard);
+          server.send(message);
+        }
       });
     });
   }

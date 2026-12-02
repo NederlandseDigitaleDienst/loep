@@ -693,27 +693,32 @@
   }
 
   /** Rendered text of the flattened tree: follows shadow roots and slots, skips what is not displayed. */
-  function flatText(node, parts = []) {
+  /** Each text node with text that is shown and given to assistive technology, in reading order. */
+  function eachVisibleTextNode(node, visit) {
     if (node.nodeType === Node.TEXT_NODE) {
-      if (node.textContent.trim()) parts.push(node.textContent);
-      return parts;
+      if (node.textContent.trim()) visit(node);
+      return;
     }
     if (node.nodeType === Node.ELEMENT_NODE) {
-      if (["script", "style", "noscript", "template"].includes(node.localName)) return parts;
+      if (["script", "style", "noscript", "template"].includes(node.localName)) return;
       // Not checkVisibility(): an element with display:contents has no box but its children are rendered.
       const style = getComputedStyle(node);
-      if (style.display === "none" || style.visibility === "hidden" || node.getAttribute("aria-hidden") === "true") return parts;
+      if (style.display === "none" || style.visibility === "hidden" || node.getAttribute("aria-hidden") === "true") return;
       if (node.localName === "slot") {
         const assigned = node.assignedNodes({ flatten: true });
-        for (const child of assigned.length ? assigned : node.childNodes) flatText(child, parts);
-        return parts;
+        for (const child of assigned.length ? assigned : node.childNodes) eachVisibleTextNode(child, visit);
+        return;
       }
       if (node.shadowRoot) {
-        for (const child of node.shadowRoot.childNodes) flatText(child, parts);
-        return parts;
+        for (const child of node.shadowRoot.childNodes) eachVisibleTextNode(child, visit);
+        return;
       }
     }
-    for (const child of node.childNodes) flatText(child, parts);
+    for (const child of node.childNodes) eachVisibleTextNode(child, visit);
+  }
+
+  function flatText(node, parts = []) {
+    eachVisibleTextNode(node, (text) => parts.push(text.textContent));
     return parts;
   }
 
@@ -2093,6 +2098,66 @@
 
   const regionText = (element) => flatText(element).join(" ").replace(/\s+/g, " ").trim();
 
+  const PAGE_LEVEL = "html,body,main,[role=main]";
+  const BLOCK = "section,article,aside,details,li,form,dialog,[role=region],[role=dialog],[role=tabpanel]";
+  /** A part of the page around a trigger that holds more than this share of the text of the page is the page, not the trigger's block. */
+  const MAX_BLOCK_SHARE = 0.3;
+
+  /**
+   * The parts of the page that belong to the trigger at the selector chain: the trigger itself, what its
+   * aria-controls names, its parent, its neighbours, and the nearest section, article or other block
+   * around it. A parent, neighbour or block is left out when it is the page or main, holds a landmark
+   * (main, header, nav and the like), or holds more than a third of the text of the page.
+   */
+  function triggerBlocks(chain) {
+    const trigger = chain ? resolve(chain) : null;
+    if (!trigger) return [];
+    const blocks = [trigger];
+    const root = trigger.getRootNode();
+    for (const id of (trigger.getAttribute("aria-controls") ?? "").split(/\s+/).filter(Boolean)) {
+      const target = root.getElementById?.(id) ?? document.getElementById(id);
+      if (target) blocks.push(target);
+    }
+    const pageText = Math.max(1, flatText(document.body).join("").length);
+    const small = (candidate) =>
+      candidate !== null &&
+      !candidate.matches(PAGE_LEVEL) &&
+      candidate.querySelector(LANDMARK) === null &&
+      flatText(candidate).join("").length <= pageText * MAX_BLOCK_SHARE;
+    const parent = composedParent(trigger);
+    const candidates = [parent, trigger.previousElementSibling];
+    for (let next = trigger.nextElementSibling, count = 0; next && count < 2; next = next.nextElementSibling, count++) candidates.push(next);
+    candidates.push(parent ? closestComposed(parent, BLOCK) : null);
+    for (const candidate of candidates) if (small(candidate)) blocks.push(candidate);
+    return blocks;
+  }
+
+  /**
+   * Where each of the given pieces of visible text (as `textChunks` gives them) stands: the
+   * element that holds it, its landmark, the status region around it with its role and
+   * aria-live, and whether it is near the trigger at `chain` (see `triggerBlocks`). A piece
+   * that is no longer shown has no place.
+   */
+  function textPlaces(texts, chain) {
+    const wanted = new Set(texts);
+    const places = new Map();
+    const blocks = triggerBlocks(chain);
+    eachVisibleTextNode(document.body, (node) => {
+      const chunk = node.textContent.replace(/\s+/g, " ").trim();
+      if (!wanted.has(chunk) || places.has(chunk)) return;
+      const element = node.parentElement ?? node.parentNode?.host ?? null;
+      if (!element) return;
+      const status = closestComposed(element, STATUS_REGION);
+      places.set(chunk, {
+        where: path(element).join(" >>> "),
+        region: region(element),
+        near: blocks.some((block) => isComposedAncestor(block, element)),
+        statusRegion: status ? { where: path(status).join(" >>> "), role: status.getAttribute("role") ?? (status.localName === "output" ? "status" : null), ariaLive: status.getAttribute("aria-live") } : null,
+      });
+    });
+    return texts.map((chunk) => ({ text: chunk, ...(places.get(chunk) ?? { where: null, region: null, near: false, statusRegion: null }) }));
+  }
+
   /** Remember every status region, hidden ones included, and the visible text, before a form is sent. */
   function markStatusRegions() {
     regionsBefore = new Map(deepQueryAll(STATUS_REGION).map((element) => [element, { text: regionText(element), hidden: hiddenHow(element), source: (element.textContent ?? "").replace(/\s+/g, " ").trim() }]));
@@ -3034,6 +3099,7 @@
     submitTarget,
     markStatusRegions,
     statusMessages,
+    textPlaces,
     fieldStates,
     fieldLooks,
     arrowStarts,

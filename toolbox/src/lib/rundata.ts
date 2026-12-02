@@ -316,6 +316,53 @@ export interface PageData {
   widths?: BetweenWidths & { failedNl?: string };
 }
 
+/** A piece of text that an activation made appear near the trigger or in a status region, and where. */
+export interface AppearedText {
+  text: string;
+  /** Selector chain of the element that holds the text, or of the status region it is in. */
+  where: string;
+  /** The landmark around it, as `describe` names it. */
+  region: string | null;
+  /** The status region around the text (`role=status`, `aria-live=polite`, `aria-live=off` and the like); null when there is none. */
+  statusRegion: string | null;
+  /**
+   * Whether assistive technology is told by itself. True in a status region whose aria-live is not
+   * off, false outside one or with aria-live off, null when the region was hidden or not in the page
+   * before and is not an alert: screen readers differ in that case.
+   */
+  announced: boolean | null;
+  /** How that status region was before the activation: `leeg`, `verborgen`, `andere tekst` or `niet in de pagina`. Absent outside a status region. */
+  regionBefore?: string;
+}
+
+/** What an activation changed in the text of the page, apart from a dialog, a state or the address. */
+export interface Appeared {
+  /**
+   * New visible text near the trigger (in what its aria-controls names, its neighbours or the block
+   * around it) or in a status region anywhere, at most a few pieces, each shortened.
+   */
+  texts: AppearedText[];
+  /** How many more such pieces appeared than are listed. */
+  moreTexts: number;
+  /** Pieces of new text elsewhere on the page, outside a status region: not counted as what the trigger did. */
+  elsewhere: number;
+  /** How many pieces of visible text went away. */
+  disappeared: number;
+  /** Where focus stands after the activation, as a selector chain; null when it is on the page itself. */
+  focusAfter: string | null;
+  /** The text went away again by itself within a second, without anything pressed: a short message. */
+  transient: boolean;
+  /**
+   * Activating once more in the same way brought the page text back to how it was before, and a third
+   * time brought the new text back: the trigger shows and hides something. False when it did not, or
+   * when the text went away by itself. Null when not tried: the trigger also changed a state, a dialog or
+   * the address, sent or tried to send something, or focus was no longer on it.
+   */
+  closesAgain: boolean | null;
+  /** The request or socket message (method and address without the query) after which the trigger was not activated again. Absent when nothing stopped it. */
+  stoppedBy?: string;
+}
+
 /** One dialog, sheet or expander that the states probe opened by activating a trigger. */
 export interface DialogState {
   page: string;
@@ -347,6 +394,15 @@ export interface DialogState {
    * than once). `written` false with `refusedByBrowser` false means the button wrote nothing. Absent in older runs.
    */
   clipboard?: { written: boolean; refusedByBrowser: boolean; writes: ClipboardWrite[]; nl: string };
+  /**
+   * Whether what the trigger did showed in a dialog, in its own aria-expanded or aria-selected, in
+   * the details around it, or in the address. False when only text appeared or went. Absent in older runs.
+   */
+  stateChanged?: boolean;
+  /** While the trigger was activated, the run refused a request or message that would have changed something. What appeared may be how the page reacts to that refusal. Absent when nothing was refused, and in older runs. */
+  requestBlocked?: boolean;
+  /** The text that appeared or went on activating, with its place and whether a status region tells it. Absent when there was none, and in older runs. */
+  appeared?: Appeared;
 }
 
 /** The attempt on a form that a visitor makes: only what the form asks for, the rest left empty. */

@@ -10,7 +10,7 @@ import { inOrder, Slots, sweepAtOnce, Turns, withSpacing } from "../lib/atonce.t
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadRun, type FormErrorState, type PageData, type RunData, type States } from "../lib/rundata.ts";
 import { writeOriginsOf, writesForRun, type WritePermission } from "../lib/writes.ts";
-import { contextState, type Described } from "../instruments/activate.ts";
+import { contextState, newTextWatch, type Described, type TextWatch } from "../instruments/activate.ts";
 import { DESKTOP, probeTrigger } from "../instruments/dialog.ts";
 import { probeForms } from "../instruments/forms.ts";
 import { probeHoverTarget } from "../instruments/hover.ts";
@@ -55,6 +55,7 @@ const mainLane: Lane = { guard: { active: false, blocked: 0 }, sweep: null, skip
 const lanes = new AsyncLocalStorage<Lane>();
 const lane = (): Lane => lanes.getStore() ?? mainLane;
 const socketMessagesBlocked = (): number => lane().guard.blocked;
+const socketMessagesSent = (): number => lane().guard.sent ?? 0;
 
 /** A browser context in the group that runs now, in the default window or in another size. */
 type OpenContext = (viewport?: { width: number; height: number }) => Promise<BrowserContext>;
@@ -274,7 +275,12 @@ interface FormsDuringStep {
   sent: FormErrorState[];
 }
 
+/** Per page: what changes by itself, watched once and shared by the triggers there, at every window size (#836). */
+const textWatches = new Map<string, TextWatch>();
+
 async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigger: Described, runDir: string, viewport: string, claimForm: (form: FormErrorState) => boolean, stop?: StepStop, forms?: FormsDuringStep): ReturnType<typeof probeTrigger> {
+  const textWatch = textWatches.get(data.label) ?? newTextWatch();
+  textWatches.set(data.label, textWatch);
   const page = await freshPage(context, data);
   // A button can submit a form: when the step runs out of time, this window closes (#723).
   stop?.watch(page);
@@ -285,8 +291,10 @@ async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigg
       outDir: runDir,
       viewport,
       socketMessagesBlocked,
+      socketMessagesSent,
       seenSettings,
       claimForm,
+      textWatch,
       ...(forms !== undefined ? { onFormDone: (form: FormErrorState) => forms.done.push(form), onFormSend: (form: FormErrorState) => forms.sent.push(form) } : {}),
     });
   } finally {
@@ -1341,6 +1349,7 @@ export async function states(runDir: string, options: { fresh?: boolean; atOnce?
   const result: States = { dialogs: [], formErrors: [], singleKeys: { pagesExamined: 0, keysPressed: KEYS, reactions: [] }, hover: [], examined: { triggers: 0, forms: 0, hoverTargets: 0 } };
   try {
     seenSettings.clear();
+    textWatches.clear();
     // The forms, the buttons and the settings. Each distinct trigger is activated once, on the first page that has it.
     const triggersAndForms = async (): Promise<{ dialogs: States["dialogs"]; formErrors: States["formErrors"]; settings: NonNullable<States["settings"]>; triggers: number; inStates: FormsInStateRow[] }> => {
       const allSettings: NonNullable<States["settings"]> = [];

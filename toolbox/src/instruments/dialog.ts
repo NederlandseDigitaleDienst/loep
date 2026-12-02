@@ -6,7 +6,7 @@ import { slugForUrl } from "../lib/canonical.ts";
 import { runEngines } from "../lib/engines.ts";
 import type { DialogState, FormErrorState, States } from "../lib/rundata.ts";
 import { criterionById } from "../lib/wcag.ts";
-import { activate, namesWithin, revealedScreenshot, SETTLE_MS, where, type Described } from "./activate.ts";
+import { activate, namesWithin, revealedScreenshot, SETTLE_MS, where, type Described, type TextWatch } from "./activate.ts";
 import { probeForms } from "./forms.ts";
 import { probeSettings } from "./settings.ts";
 
@@ -22,6 +22,8 @@ export interface TriggerProbeOptions {
   /** Window size as text, e.g. "1280x800"; part of the screenshot name when it is not the desktop size. */
   viewport: string;
   socketMessagesBlocked: () => number;
+  /** Socket messages that went to a server so far in this group, also on sockets opened before the trigger was activated. */
+  socketMessagesSent?: () => number;
   seenSettings: Set<string>;
   /** Passed on to the form probe: a form already tried elsewhere is not tried again. */
   claimForm?: (form: FormErrorState) => boolean;
@@ -29,6 +31,8 @@ export interface TriggerProbeOptions {
   onFormDone?: (form: FormErrorState) => void;
   /** Passed on to the form probe: a form as soon as an attempt sends a request, so that it is not sent twice. */
   onFormSend?: (form: FormErrorState) => void;
+  /** Text that changes by itself on this page in this window size, shared by its triggers so the page is watched once. */
+  textWatch?: TextWatch;
 }
 
 /**
@@ -64,14 +68,17 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   // A button that says it copies is the one cheap place to see whether it does: what it writes is recorded in the page.
   const copies = COPIES_BY_NAME.test(`${trigger.text} ${String(trigger.ariaLabel ?? "")} ${String(trigger.title ?? "")}`);
   const clipboardBefore = copies ? await clipboardMark(browserPage) : null;
-  const activation = await activate(browserPage, trigger.path);
+  const activation = await activate(browserPage, trigger.path, { blocked: options.socketMessagesBlocked, ...(options.socketMessagesSent !== undefined ? { socketsSent: options.socketMessagesSent } : {}), ...(options.textWatch !== undefined ? { textWatch: options.textWatch } : {}) });
   if (clipboardBefore && activation.found) {
     // Enter, Space and a click may each have copied: every write counts, and none at all is the signal.
     const writes = await clipboardSince(browserPage, clipboardBefore).catch(() => []);
     dialog.clipboard = { written: writes.some((write) => write.ok === true), refusedByBrowser: writes.some(refusedByBrowser), writes: writes.slice(0, 6), nl: writes.length === 0 ? NOTHING_WRITTEN_NL : [...new Set(writes.map(clipboardLine))].join("; ") };
   }
   dialog.activatedBy = activation.by;
+  if (activation.requestBlocked) dialog.requestBlocked = true;
   if (!activation.found || activation.by === null) return { dialog, forms, settings };
+  dialog.stateChanged = activation.stateChanged;
+  if (activation.appeared) dialog.appeared = activation.appeared;
   if (browserPage.url() !== startUrl) {
     dialog.kind = "navigatie";
     return { dialog, forms, settings };
@@ -80,7 +87,9 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   dialog.opened = true;
   const slug = `${slugForUrl(url)}-${slugForUrl(`https://x/${label}`)}${viewport === DESKTOP ? "" : `-${viewport}`}`;
   if (dialogsAfter.length <= dialogsBefore) {
-    dialog.kind = trigger.roleAttr === "tab" ? "tabblad" : "uitklapper";
+    // Only text appeared: an expander when activating again hid it and once more showed it, otherwise a message or other content.
+    const closes = activation.stateChanged ? true : activation.appeared?.closesAgain;
+    dialog.kind = trigger.roleAttr === "tab" ? "tabblad" : closes === true ? "uitklapper" : closes === false ? "tekst verschenen" : "tekst verschenen, niet opnieuw bediend";
     dialog.screenshot = await revealedScreenshot(browserPage, outDir, join("states", `${slug}.png`));
     return { dialog, forms, settings };
   }
