@@ -4,7 +4,9 @@ Toon allows scripts and styles from jsDelivr, but no fonts or images from
 elsewhere. This copies site/ to the output directory, embeds the design
 system's fonts as data URIs in a stylesheet of the site's own, loads the rest
 of global.css without its font stylesheets, and serves the favicon and touch
-icon from the site itself, on every page of the site.
+icon from the site itself, on every page of the site. A page that does not load
+the design system, such as the published example report, must load nothing
+from elsewhere.
 
 Usage: python3 site-toon.py <site-dir> <out-dir>
 """
@@ -61,9 +63,14 @@ def main(site: Path, out: Path) -> None:
     stylesheet = f'<link rel="stylesheet" href="{dist}css/global.css">'
 
     # Every page of the site, also the report under rapport/, loads the design system the same way.
+    # A published example report (voorbeeld/) is made by loep audit publish and carries its
+    # fonts, styles and pictures inside the page; it only has to stay that way.
     for page in sorted(out.rglob("*.html")):
         text = page.read_text()
         if dist not in text:
+            external = re.findall(r'(?:\bsrc=|<link\b[^>]*\bhref=|url\()["\']?(https?:|//)', text)
+            if external:
+                sys.exit(f"{page.relative_to(out)} loads something from elsewhere, which Toon would refuse")
             continue
         if stylesheet not in text:
             sys.exit(f"{page.relative_to(out)} does not load global.css")

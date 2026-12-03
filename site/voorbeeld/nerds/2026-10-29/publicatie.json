@@ -1,0 +1,20 @@
+{
+  "baseUrl": "https://nerds.digitaledienst.overheid.nl/",
+  "evaluatedAt": "2026-10-29T12:30:37.474Z",
+  "evaluationSha256": "2230fdb6fdae4331e9f8d7e2cee217365fde40f20e51fb6f8f45a83fd6ce4e68",
+  "files": [
+    "index.html",
+    "rapport.pdf",
+    "rapport-kort.pdf"
+  ],
+  "schema": "loep/publication/1",
+  "sealSha256": "4638bc58e155ff325153d5f3b9f56ef3ae74bef4fefda22c7e96d83c47d6deba",
+  "signed": true,
+  "signedAt": "2026-10-29T18:41:26.551Z",
+  "signedBy": "Staff Engineer (Nederlandse Digitale Dienst)",
+  "site": "NeRDS",
+  "status": {
+    "2.1": "B",
+    "2.2": "B"
+  }
+}
