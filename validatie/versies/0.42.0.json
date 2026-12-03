@@ -1,0 +1,9 @@
+{
+  "version": "0.42.0",
+  "measuredAt": "2026-12-02",
+  "agent": "opencode",
+  "model": "vlam/vlam-code-vast",
+  "images": true,
+  "againstNl": "De sleutel van de eigen testsite, met 93 ingebouwde gebreken, en de schone tweeling zonder gebreken, niet het oordeel van een menselijke deskundige. Gemeten is de kandidaat voor deze versie (commit 6371088), op alle 56 criteria, ingelogd met het testaccount van de testsite, op VLAM via OpenCode met een tokengrens van 240.000 in de configuratie van OpenCode. Twee vergelijkers deelden elke bevinding onafhankelijk in.",
+  "resultNl": "Op de testsite vond loep 86 van de 92 gebreken die meetellen volgens beide vergelijkers (96 en 94 procent per vergelijker), tegen 89 procent bij de kandidaat van een dag eerder op hetzelfde model. Geen eigen bevinding op die site was onterecht. Van de 56 criteria keurde loep er één ten onrechte goed (3.2.2): het bewijs was er, maar de beoordelaar las een uitleg als waarschuwing. Op de schone tweeling keurde loep 8 criteria af met 9 bevindingen; de vergelijkers noemden er 5 onterecht en 2 discutabel, en waren het over 2 oneens. Een dag eerder waren het er 8, deels dezelfde, die toen vooral discutabel werden genoemd, dus de vergelijkers wegen zulke bevindingen niet steeds gelijk. Acht criteria bleven op de tweeling open: drie omdat de run niet mocht versturen, de rest omdat de videospeler van een derde geen mediabestand laadt of kennis van de eigenaar nodig is. Versies tot en met 0.38.0 zijn op Opus gemeten; deze cijfers zijn daar niet mee te vergelijken. De testsite is makkelijker dan een echte site, dus deze cijfers zeggen niet hoe loep op een echte site presteert."
+}
