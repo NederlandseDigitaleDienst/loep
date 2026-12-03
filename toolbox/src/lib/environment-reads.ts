@@ -84,7 +84,7 @@ export interface EnvironmentRequest {
   method: string;
   url: string;
   headers: Record<string, string>;
-  /** Bytes in the body; null when the browser gives none to read, which is also so for a body that is streamed. */
+  /** Bytes in the body; null when the browser gives none to read: a POST without a body, or a body that is streamed. */
   bodyBytes: number | null;
 }
 
@@ -114,7 +114,10 @@ export function environmentReadFor(request: EnvironmentRequest, environment: Tes
   }
   const last = path.split("/").filter(Boolean).pop() ?? "";
   if (!environment.loggedIn || last !== "refresh") return null;
-  // A preflight carries no body; the POST that follows is asked again. A body loep cannot read, or a form, is no refresh it can vouch for.
+  // A preflight carries no body; the POST that follows is asked again. A form is no refresh.
   if (preflight) return ENVIRONMENT_READS[1]!;
-  return request.bodyBytes !== null && request.bodyBytes <= REFRESH_MAX_BODY_BYTES && !FORM_TYPES.has(type) ? ENVIRONMENT_READS[1]! : null;
+  // The browser gives no body to read both for a POST without one and for a body that is streamed. Without a content type it
+  // is taken for empty, as a refresh that only sends its cookie; with one it is a body loep cannot read, and is refused.
+  const bytes = request.bodyBytes ?? (type === "" ? 0 : null);
+  return bytes !== null && bytes <= REFRESH_MAX_BODY_BYTES && !FORM_TYPES.has(type) ? ENVIRONMENT_READS[1]! : null;
 }

@@ -75,7 +75,8 @@ test("a refresh of the login is covered only in a run with a login, with a small
   assert.equal(environmentReadFor(refresh("https://www.authn.example.nl/refresh"), loggedIn), null, "a host next to a declared one");
   assert.equal(environmentReadFor(refresh("https://authn.example.nl/refresh", 20, "application/x-www-form-urlencoded"), loggedIn), null, "a form");
   assert.equal(environmentReadFor(refresh("https://authn.example.nl/refresh", 20, "multipart/form-data; boundary=x"), loggedIn), null, "a form with parts");
-  assert.equal(environmentReadFor(refresh("https://authn.example.nl/refresh", null), loggedIn), null, "a body loep cannot read, or none at all");
+  assert.equal(environmentReadFor(refresh("https://authn.example.nl/refresh", null), loggedIn), null, "a body loep cannot read, with a content type");
+  assert.equal(environmentReadFor({ method: "POST", url: "https://authn.example.nl/refresh", headers: {}, bodyBytes: null }, loggedIn)?.id, "login-refresh", "no body and no content type: a refresh with only its cookie");
   assert.equal(environmentReadFor(refresh("https://authn.example.nl/refresh", 0, ""), loggedIn)?.id, "login-refresh", "an empty body that loep can read");
 });
 
@@ -186,6 +187,15 @@ test("the sweep of a run with a login lets the refresh of the login through", as
     await page.goto(at(CONSOLE, "/"));
     assert.equal(await refresh(page, at(AUTHN, "/refresh")), true);
     assert.equal(arrived(AUTHN, "POST", "/refresh"), 1);
+    assert.equal(await page.evaluate((to) => fetch(to, { method: "POST", credentials: "include" }).then((answer) => answer.ok, () => false), at(AUTHN, "/refresh")), true, "a refresh without a body, as an app that only sends its cookie");
+    assert.equal(arrived(AUTHN, "POST", "/refresh"), 2);
+    // A streamed body with a content type is a body loep cannot read: refused.
+    const streamed = await page.evaluate((to) => {
+      const body = new ReadableStream({ start: (controller) => { controller.enqueue(new TextEncoder().encode("{}")); controller.close(); } });
+      return fetch(to, { method: "POST", headers: { "content-type": "application/json" }, body, duplex: "half" } as RequestInit).then((answer) => answer.ok, () => false);
+    }, at(AUTHN, "/refresh"));
+    assert.equal(streamed, false);
+    assert.equal(arrived(AUTHN, "POST", "/refresh"), 2);
   } finally {
     await context.close();
   }
