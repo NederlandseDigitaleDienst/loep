@@ -519,6 +519,9 @@ export function setTestEnvironment(context: BrowserContext, environment: TestEnv
   else testEnvironments.delete(context);
 }
 
+/** The test environment a context reads with, or null: for the dry run of the login, which says whether the check of the login has it. */
+export const testEnvironmentOf = (context: BrowserContext): TestEnvironment | null => testEnvironments.get(context) ?? null;
+
 /** The read rule of loep for the test environment of this context that covers a request, or null; never for a navigation. */
 export function environmentReadOf(context: BrowserContext, request: Request): EnvironmentRead | null {
   if (request.isNavigationRequest()) return null;
@@ -945,6 +948,13 @@ export async function retryOnce<T>(what: string, work: () => Promise<T>, crowd?:
 export const firstLineOf = (error: unknown): string => ((error as Error)?.message ?? String(error)).split("\n")[0]!;
 
 /**
+ * The context in which loep checks whether the login of the run still holds: the session, the boundary and the read rules
+ * of the test environment as in every context of the run, and nothing that could change something. The dry run of the login
+ * (`check-login`) opens its pages in this same context, so what it finds is what this check meets.
+ */
+export const loginCheckContext = (browser: Browser, guard?: WriteGuard): Promise<BrowserContext> => newContext(browser, { writes: null }, guard);
+
+/**
  * In a run with a login: open the page that only shows with a session and stop with a
  * `LoginExpired` when it is the login screen. A command of the sweep asks this before and
  * after its work, so that a session that ran out on pages anybody may see is noticed too.
@@ -953,7 +963,7 @@ export async function confirmLogin(browser: Browser): Promise<void> {
   const mark = runLoginMark();
   if (!mark) return;
   throwIfLoginExpired();
-  const context = await newContext(browser, { writes: null });
+  const context = await loginCheckContext(browser);
   try {
     await confirmLoginOn(await context.newPage(), mark);
   } finally {
