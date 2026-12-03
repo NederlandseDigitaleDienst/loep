@@ -119,7 +119,10 @@ async function loginScreen(page: Page, mark: LoginMark): Promise<boolean> {
               /* no address */
             }
           }
-          const text = `${(element as HTMLElement).innerText ?? ""} ${element.getAttribute("value") ?? ""} ${element.getAttribute("aria-label") ?? ""}`;
+          // A label passed in through a slot is text of the host, not of the control in its shadow root.
+          const root = element.getRootNode();
+          const host = root instanceof ShadowRoot ? ((root.host as HTMLElement).innerText ?? "") : "";
+          const text = `${(element as HTMLElement).innerText ?? ""} ${host} ${element.getAttribute("value") ?? ""} ${element.getAttribute("aria-label") ?? ""}`;
           return pattern.test(text);
         });
       },
