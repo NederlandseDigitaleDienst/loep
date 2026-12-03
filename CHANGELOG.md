@@ -6,6 +6,19 @@ Wat er per versie van loep is veranderd. De versie staat op het voorblad en onde
 
 <!-- towncrier: een nieuwe versie komt hieronder -->
 
+## 0.44.0 (2026-12-03)
+
+Deze versie is uitgebracht zonder meting: Deze versie verandert alleen procedureteksten van negen criteria. Die zijn opnieuw beoordeeld op het bewijs van de meting van 0.43.0, twee keer per testsite: op de schone tweeling bleven 2 in plaats van 9 criteria afgekeurd en noemden beide vergelijkers geen enkele bevinding onterecht, en op de testsite met gebreken vond loep onder die criteria dezelfde 18 van de 20 gebreken als 0.43.0. De andere 47 criteria en de veegronde zijn niet opnieuw gemeten.
+
+### Wat een uitkomst kan veranderen
+
+- Bij 2.4.3 is het geen fout meer als de focus uit een modaal venster alleen naar de zichtbare knop gaat die het venster opent en sluit, en met de volgende Tab weer in het venster komt: knop en venster grenzen dan aan elkaar in de volgorde. Bij 3.3.2 hoeft een formulier met één zichtbaar invoerveld de verplichting niet meer aan te geven als het label zegt wat erin moet of wat de bezoeker met het vakje verklaart; tot nu toe gold dat alleen voor een zoekformulier.
+- Vier procedures keuren niet langer af op een eis die WCAG niet stelt. Bij 1.3.1 is een lijst zonder zichtbare items geen fout, een gebied zonder oriëntatiepunt valt niet onder de regel over een verkeerde rol, en knoppen na een vraag hoeven geen groep te zijn. Bij 1.3.3 is een kleur in de naam van een ding buiten het scherm, zoals "de groene container", geen instructie die op kleur leunt. Bij 2.4.4 beschrijft een link naar een anker zijn doel als de kop bij dat anker noemt wat de link noemt. Bij 2.4.6 is dezelfde kop twee keer op een pagina geen fout als elke kop zijn eigen stuk beschrijft.
+
+### Verder
+
+- Het meetbestand van 0.43.0 zegt dat de vergelijkers sinds die versie voorbeeldgevallen meekrijgen, zodat de aantallen onterechte bevindingen op de tweeling niet helemaal gelijk te leggen zijn met die van 0.42.0, en dat het aantal afgekeurde criteria niet van de vergelijkers afhangt.
+
 ## 0.43.0 (2026-12-03)
 
 ### Wat een uitkomst kan veranderen
