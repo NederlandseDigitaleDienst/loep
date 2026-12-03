@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Onder de motorkap · loep (experiment)</title>
+  <meta name="description" content="Wat er in loep zit: de instrumenten, de 38 commando's van de agents, wat vastligt en wat een agent niet mag.">
+  <link rel="icon" type="image/svg+xml" href="https://cdn.jsdelivr.net/npm/@nldd/design-system@0.28.0/dist/favicon.svg">
+  <link rel="apple-touch-icon" href="https://cdn.jsdelivr.net/npm/@nldd/design-system@0.28.0/dist/touch-icon.png">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@nldd/design-system@0.28.0/dist/css/global.css">
+  <script type="module" src="https://cdn.jsdelivr.net/npm/@nldd/design-system@0.28.0/dist/cdn/autoloader.js"></script>
+</head>
+<body>
+<nldd-shell>
+  <nldd-page>
+    <nldd-skip-link slot="header" text="Naar de hoofdinhoud">
+      <nldd-top-navigation-bar
+        logo-title="Nederlandse Digitale Dienst"
+        logo-subtitle="Ministerie van Economische Zaken en Klimaat"
+        website-title="loep (experiment)"
+        back-text="loep"
+        back-href="../"
+      ></nldd-top-navigation-bar>
+    </nldd-skip-link>
+
+    <nldd-simple-section id="inhoud">
+      <nldd-title slot="header" size="display-1" heading-level="1" text="Onder de motorkap"></nldd-title>
+      <nldd-spacer slot="header" size="16"></nldd-spacer>
+      <nldd-rich-text slot="header">
+        <p>De naslag bij <a href="../">loep</a>: wat het onderzoekt, wat vastligt, wat een agent niet mag en welke instrumenten en commando's erin zitten.</p>
+      </nldd-rich-text>
+    </nldd-simple-section>
+
+    <nldd-one-half-one-half-section id="waarom" background="tinted">
+      <nldd-title slot="header" size="display-2" text="Waarom zo vaak" heading-level="2"></nldd-title>
+      <nldd-rich-text slot="left">
+        <p>Een toegankelijkheidsverklaring rust op een onderzoek, meestal eens in de drie jaar, op een pagina of vijftien, met een rapport dat alleen noemt wat er mis is. Intussen gaat er elke week iets nieuws live.</p>
+        <p>loep draai je wanneer je wilt, en een tweede run meet alleen wat veranderd is. Per criterium staat erbij op welke pagina's en met welke instrumenten er is gekeken.</p>
+      </nldd-rich-text>
+      <nldd-list slot="right" dividers="never" accessible-label="Wat loep onderzoekt">
+        <nldd-list-item>
+          <nldd-icon-cell size="32" icon="documents"></nldd-icon-cell>
+          <nldd-spacer-cell size="12"></nldd-spacer-cell>
+          <nldd-title-cell text="De hele site, tot zestig pagina's" supporting-text="Bij een grotere site een steekproef volgens WCAG-EM, met elk paginatype erin"></nldd-title-cell>
+        </nldd-list-item>
+        <nldd-list-item>
+          <nldd-icon-cell size="32" icon="file-pdf"></nldd-icon-cell>
+          <nldd-spacer-cell size="12"></nldd-spacer-cell>
+          <nldd-title-cell text="Documenten waar de site naar linkt" supporting-text="Bij een pdf ook de uitkomst van veraPDF"></nldd-title-cell>
+        </nldd-list-item>
+        <nldd-list-item>
+          <nldd-icon-cell size="32" icon="lock-closed"></nldd-icon-cell>
+          <nldd-spacer-cell size="12"></nldd-spacer-cell>
+          <nldd-title-cell text="Pagina's achter een inlog" supporting-text="Je logt zelf in met een testaccount en de agents werken in die sessie"></nldd-title-cell>
+        </nldd-list-item>
+        <nldd-list-item>
+          <nldd-icon-cell size="32" icon="rectangle-stack"></nldd-icon-cell>
+          <nldd-spacer-cell size="12"></nldd-spacer-cell>
+          <nldd-title-cell text="Menu's, dialogen en ingesloten vensters" supporting-text="Ook een chat of formulier van een andere partij"></nldd-title-cell>
+        </nldd-list-item>
+      </nldd-list>
+    </nldd-one-half-one-half-section>
+
+    <nldd-simple-section id="deterministisch">
+      <nldd-title slot="header" size="display-2" text="Wat vastligt" heading-level="2"></nldd-title>
+      <nldd-spacer slot="header" size="16"></nldd-spacer>
+      <nldd-rich-text slot="header">
+        <p>Pagina's vinden, meten, het rapport en het zegel zijn scripts, die op dezelfde pagina steeds hetzelfde opleveren. Het antwoord van een agent gaat altijd langs een script dat het kan weigeren.</p>
+        <p>Elk oordeel draagt een stempel van bewijs, procedure, opdracht en waarnemingen. Verandert er een, dan komt alleen dat oordeel opnieuw aan de beurt.</p>
+      </nldd-rich-text>
+    </nldd-simple-section>
+
+    <nldd-simple-section id="grenzen" background="tinted">
+      <nldd-title slot="header" size="display-2" text="Wat een agent niet mag" heading-level="2"></nldd-title>
+      <nldd-spacer slot="header" size="16"></nldd-spacer>
+      <nldd-rich-text slot="header">
+        <p>Op een echte site houdt de toolbox elk verzoek tegen dat iets kan wijzigen, wat een agent ook probeert.</p>
+      </nldd-rich-text>
+      <nldd-container list layout="grid" sm-gap="16" md-gap="24" lg-gap="24" sm-column-count="1" md-column-count="3" lg-column-count="3">
+        <nldd-card>
+          <nldd-container padding="16">
+            <nldd-icon icon="paper-plane" size="32"></nldd-icon>
+            <nldd-spacer size="12"></nldd-spacer>
+            <nldd-title size="display-4" text="Iets versturen" heading-level="3"></nldd-title>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-rich-text><p>Formulieren en chatberichten gaan alleen weg op een testomgeving die iemand met naam en functie heeft verklaard.</p></nldd-rich-text>
+          </nldd-container>
+        </nldd-card>
+        <nldd-card>
+          <nldd-container padding="16">
+            <nldd-icon icon="key" size="32"></nldd-icon>
+            <nldd-spacer size="12"></nldd-spacer>
+            <nldd-title size="display-4" text="Een wachtwoord zien" heading-level="3"></nldd-title>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-rich-text><p>Je logt zelf in, in een browservenster. loep bewaart de sessie en krijgt het wachtwoord nooit te zien.</p></nldd-rich-text>
+          </nldd-container>
+        </nldd-card>
+        <nldd-card>
+          <nldd-container padding="16">
+            <nldd-icon icon="shield-lock" size="32"></nldd-icon>
+            <nldd-spacer size="12"></nldd-spacer>
+            <nldd-title size="display-4" text="De site noemen" heading-level="3"></nldd-title>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-rich-text><p>Vindt loep een fout in zichzelf, dan schrijft het een issue zonder adres of naam van de site. Dat gaat pas weg als jij ja zegt.</p></nldd-rich-text>
+          </nldd-container>
+        </nldd-card>
+      </nldd-container>
+    </nldd-simple-section>
+
+    <nldd-simple-section id="instrumenten">
+      <nldd-title slot="header" size="display-2" text="Wat erin zit" heading-level="2"></nldd-title>
+      <nldd-spacer slot="header" size="16"></nldd-spacer>
+      <nldd-rich-text slot="header">
+        <p>loep bouwt op open software die onderzoekers al gebruiken. Versies en licenties staan in <a href="https://github.com/NederlandseDigitaleDienst/loep/blob/main/toolbox/THIRD-PARTY.md">THIRD-PARTY.md</a>.</p>
+      </nldd-rich-text>
+      <nldd-container list layout="lanes" sm-gap="16" md-gap="24" lg-gap="24" sm-column-count="1" md-column-count="2" lg-column-count="3">
+        <nldd-card>
+          <nldd-container padding="16">
+            <nldd-icon icon="microscope" size="32"></nldd-icon>
+            <nldd-spacer size="12"></nldd-spacer>
+            <nldd-title size="display-4" text="Regel-engines" heading-level="3"></nldd-title>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-container list layout="wrap" gap="8">
+              <nldd-tag size="sm" text="axe-core"></nldd-tag>
+              <nldd-tag size="sm" text="Alfa"></nldd-tag>
+              <nldd-tag size="sm" text="IBM Equal Access"></nldd-tag>
+              <nldd-tag size="sm" text="QualWeb"></nldd-tag>
+            </nldd-container>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-rich-text><p>axe-core en Alfa draaien op elke pagina, in licht en donker. IBM en QualWeb zet een agent erbij met <code>rules</code>. Hoe vaak elk gelijk heeft, meet loep op de testgevallen die W3C bij de ACT-regels onderhoudt.</p></nldd-rich-text>
+          </nldd-container>
+        </nldd-card>
+        <nldd-card>
+          <nldd-container padding="16">
+            <nldd-icon icon="ear" size="32"></nldd-icon>
+            <nldd-spacer size="12"></nldd-spacer>
+            <nldd-title size="display-4" text="Toegankelijke naam" heading-level="3"></nldd-title>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-container list layout="wrap" gap="8">
+              <nldd-tag size="sm" text="Chromium"></nldd-tag>
+              <nldd-tag size="sm" text="Alfa"></nldd-tag>
+              <nldd-tag size="sm" text="axe-core"></nldd-tag>
+              <nldd-tag size="sm" text="Playwright"></nldd-tag>
+              <nldd-tag size="sm" text="dom-accessibility-api"></nldd-tag>
+            </nldd-container>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-rich-text><p>Vijf berekeningen van de naam die hulpsoftware krijgt. Zijn ze het oneens, dan kijkt de agent dichterbij en kiest nooit het gunstigste antwoord.</p></nldd-rich-text>
+          </nldd-container>
+        </nldd-card>
+        <nldd-card>
+          <nldd-container padding="16">
+            <nldd-icon icon="speaker-volume-high" size="32"></nldd-icon>
+            <nldd-spacer size="12"></nldd-spacer>
+            <nldd-title size="display-4" text="Schermlezers" heading-level="3"></nldd-title>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-container list layout="wrap" gap="8">
+              <nldd-tag size="sm" text="Guidepup Virtual Screen Reader"></nldd-tag>
+              <nldd-tag size="sm" text="VoiceOver"></nldd-tag>
+            </nldd-container>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-rich-text><p>Een nagebootste schermlezer in de pagina, en als je dat aanzet VoiceOver met Safari in een virtuele Mac.</p></nldd-rich-text>
+          </nldd-container>
+        </nldd-card>
+        <nldd-card>
+          <nldd-container padding="16">
+            <nldd-icon icon="display" size="32"></nldd-icon>
+            <nldd-spacer size="12"></nldd-spacer>
+            <nldd-title size="display-4" text="Browsers" heading-level="3"></nldd-title>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-container list layout="wrap" gap="8">
+              <nldd-tag size="sm" text="Chromium"></nldd-tag>
+              <nldd-tag size="sm" text="WebKit"></nldd-tag>
+              <nldd-tag size="sm" text="Firefox"></nldd-tag>
+            </nldd-container>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-rich-text><p>Gemeten wordt in Chromium. WebKit en Firefox zijn er voor een tweede meting.</p></nldd-rich-text>
+          </nldd-container>
+        </nldd-card>
+        <nldd-card>
+          <nldd-container padding="16">
+            <nldd-icon icon="file-pdf" size="32"></nldd-icon>
+            <nldd-spacer size="12"></nldd-spacer>
+            <nldd-title size="display-4" text="Documenten" heading-level="3"></nldd-title>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-container list layout="wrap" gap="8">
+              <nldd-tag size="sm" text="veraPDF"></nldd-tag>
+              <nldd-tag size="sm" text="qpdf"></nldd-tag>
+              <nldd-tag size="sm" text="Poppler"></nldd-tag>
+              <nldd-tag size="sm" text="Tesseract"></nldd-tag>
+            </nldd-container>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-rich-text><p>Tags, koppen, tabellen en tekstalternatieven uit het bestand zelf, PDF/UA-1 met veraPDF, en tekstherkenning voor scans.</p></nldd-rich-text>
+          </nldd-container>
+        </nldd-card>
+        <nldd-card>
+          <nldd-container padding="16">
+            <nldd-icon icon="text-format-size" size="32"></nldd-icon>
+            <nldd-spacer size="12"></nldd-spacer>
+            <nldd-title size="display-4" text="Code en taal" heading-level="3"></nldd-title>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-container list layout="wrap" gap="8">
+              <nldd-tag size="sm" text="Nu Html Checker"></nldd-tag>
+              <nldd-tag size="sm" text="html-validate"></nldd-tag>
+              <nldd-tag size="sm" text="CLD3"></nldd-tag>
+              <nldd-tag size="sm" text="eld"></nldd-tag>
+              <nldd-tag size="sm" text="tabbable"></nldd-tag>
+            </nldd-container>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-rich-text><p>De HTML zoals de server hem stuurt, de taal van de tekst tegenover de taal in de code, en de tabvolgorde die uit de code volgt.</p></nldd-rich-text>
+          </nldd-container>
+        </nldd-card>
+      </nldd-container>
+      <nldd-spacer size="24"></nldd-spacer>
+      <nldd-card>
+        <nldd-container padding="24" sm-padding="16">
+          <nldd-title size="display-4" text="38 commando's voor de agents" heading-level="3"></nldd-title>
+          <nldd-spacer size="8"></nldd-spacer>
+          <nldd-rich-text><p>Een agent opent zelf pagina's in een browser van loep. Elk commando legt een waarneming vast, en daar verwijst een oordeel naar.</p></nldd-rich-text>
+            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-text id="groep-kijken" size="sm" color="secondary"><p>Kijken</p></nldd-text>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-container list aria-labelledby="groep-kijken" layout="wrap" gap="8">
+              <nldd-tag size="sm" text="open"></nldd-tag>
+              <nldd-tag size="sm" text="look"></nldd-tag>
+              <nldd-tag size="sm" text="find"></nldd-tag>
+              <nldd-tag size="sm" text="crop"></nldd-tag>
+              <nldd-tag size="sm" text="ax"></nldd-tag>
+              <nldd-tag size="sm" text="html"></nldd-tag>
+              <nldd-tag size="sm" text="style"></nldd-tag>
+            </nldd-container>
+            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-text id="groep-bedienen" size="sm" color="secondary"><p>Bedienen</p></nldd-text>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-container list aria-labelledby="groep-bedienen" layout="wrap" gap="8">
+              <nldd-tag size="sm" text="click"></nldd-tag>
+              <nldd-tag size="sm" text="hover"></nldd-tag>
+              <nldd-tag size="sm" text="key"></nldd-tag>
+              <nldd-tag size="sm" text="tab"></nldd-tag>
+              <nldd-tag size="sm" text="type"></nldd-tag>
+              <nldd-tag size="sm" text="select"></nldd-tag>
+              <nldd-tag size="sm" text="drag"></nldd-tag>
+              <nldd-tag size="sm" text="swipe"></nldd-tag>
+              <nldd-tag size="sm" text="paste"></nldd-tag>
+              <nldd-tag size="sm" text="press"></nldd-tag>
+            </nldd-container>
+            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-text id="groep-meten" size="sm" color="secondary"><p>Meten</p></nldd-text>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-container list aria-labelledby="groep-meten" layout="wrap" gap="8">
+              <nldd-tag size="sm" text="name"></nldd-tag>
+              <nldd-tag size="sm" text="contrast"></nldd-tag>
+              <nldd-tag size="sm" text="distinct"></nldd-tag>
+              <nldd-tag size="sm" text="focus"></nldd-tag>
+              <nldd-tag size="sm" text="target"></nldd-tag>
+              <nldd-tag size="sm" text="taborder"></nldd-tag>
+              <nldd-tag size="sm" text="order"></nldd-tag>
+              <nldd-tag size="sm" text="reflow"></nldd-tag>
+              <nldd-tag size="sm" text="zoom"></nldd-tag>
+              <nldd-tag size="sm" text="spacing"></nldd-tag>
+              <nldd-tag size="sm" text="forced"></nldd-tag>
+              <nldd-tag size="sm" text="rules"></nldd-tag>
+              <nldd-tag size="sm" text="lang"></nldd-tag>
+              <nldd-tag size="sm" text="parse"></nldd-tag>
+              <nldd-tag size="sm" text="ocr"></nldd-tag>
+              <nldd-tag size="sm" text="motion"></nldd-tag>
+              <nldd-tag size="sm" text="timers"></nldd-tag>
+              <nldd-tag size="sm" text="media"></nldd-tag>
+            </nldd-container>
+            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-text id="groep-voorlezen" size="sm" color="secondary"><p>Voorlezen</p></nldd-text>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-container list aria-labelledby="groep-voorlezen" layout="wrap" gap="8">
+              <nldd-tag size="sm" text="speak"></nldd-tag>
+              <nldd-tag size="sm" text="voiceover"></nldd-tag>
+            </nldd-container>
+            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-text id="groep-documenten" size="sm" color="secondary"><p>Documenten</p></nldd-text>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-container list aria-labelledby="groep-documenten" layout="wrap" gap="8">
+              <nldd-tag size="sm" text="document"></nldd-tag>
+            </nldd-container>
+        </nldd-container>
+      </nldd-card>
+    </nldd-simple-section>
+
+    <nldd-simple-section id="skills" background="tinted">
+      <nldd-title slot="header" size="display-2" text="De vijf skills" heading-level="2"></nldd-title>
+      <nldd-spacer slot="header" size="16"></nldd-spacer>
+      <nldd-rich-text slot="header">
+        <p>De plugin <code>nldd-a11y</code> voor Claude Code heeft vijf skills. Hoe je hem installeert, staat op <a href="../#assistent">de beginpagina</a>.</p>
+      </nldd-rich-text>
+      <nldd-list dividers="never" accessible-label="De skills">
+        <nldd-list-item>
+          <nldd-icon-cell size="32" icon="magnifier"></nldd-icon-cell>
+          <nldd-spacer-cell size="12"></nldd-spacer-cell>
+          <nldd-title-cell text="Maak een onderzoek" supporting-text="nldd-a11y-audit"></nldd-title-cell>
+        </nldd-list-item>
+        <nldd-list-item>
+          <nldd-icon-cell size="32" icon="text-document"></nldd-icon-cell>
+          <nldd-spacer-cell size="12"></nldd-spacer-cell>
+          <nldd-title-cell text="Maak de verklaring" supporting-text="nldd-a11y-statement"></nldd-title-cell>
+        </nldd-list-item>
+        <nldd-list-item>
+          <nldd-icon-cell size="32" icon="check-mark-circle"></nldd-icon-cell>
+          <nldd-spacer-cell size="12"></nldd-spacer-cell>
+          <nldd-title-cell text="Bewaak elke release" supporting-text="nldd-a11y-quick"></nldd-title-cell>
+        </nldd-list-item>
+        <nldd-list-item>
+          <nldd-icon-cell size="32" icon="paper-plane"></nldd-icon-cell>
+          <nldd-spacer-cell size="12"></nldd-spacer-cell>
+          <nldd-title-cell text="Stuur een meetblad in" supporting-text="nldd-a11y-contribute"></nldd-title-cell>
+        </nldd-list-item>
+        <nldd-list-item>
+          <nldd-icon-cell size="32" icon="signpost"></nldd-icon-cell>
+          <nldd-spacer-cell size="12"></nldd-spacer-cell>
+          <nldd-title-cell text="Vind de weg" supporting-text="nldd-a11y"></nldd-title-cell>
+        </nldd-list-item>
+      </nldd-list>
+    </nldd-simple-section>
+
+    <nldd-page-footer slot="footer">
+      <nldd-breadcrumbs slot="breadcrumbs">
+        <nldd-breadcrumbs-item href="../" text="loep"></nldd-breadcrumbs-item>
+        <nldd-breadcrumbs-item current text="Onder de motorkap"></nldd-breadcrumbs-item>
+      </nldd-breadcrumbs>
+      <nldd-page-footer-legal-bar slot="legal-bar">
+        <nldd-page-footer-legal-bar-item slot="start" text="Nederlandse Digitale Dienst"></nldd-page-footer-legal-bar-item>
+        <nldd-page-footer-legal-bar-item slot="end" href="../rapport/" text="Toegankelijkheid"></nldd-page-footer-legal-bar-item>
+        <nldd-page-footer-legal-bar-item slot="end" href="https://digitaledienst.overheid.nl/contact/" text="Contact"></nldd-page-footer-legal-bar-item>
+        <nldd-page-footer-legal-bar-item slot="end" href="https://github.com/NederlandseDigitaleDienst/loep" text="Broncode"></nldd-page-footer-legal-bar-item>
+        <nldd-page-footer-legal-bar-item slot="end" href="https://digitaledienst.overheid.nl/over/privacy/" text="Privacy"></nldd-page-footer-legal-bar-item>
+      </nldd-page-footer-legal-bar>
+    </nldd-page-footer>
+  </nldd-page>
+</nldd-shell>
+</body>
+</html>
