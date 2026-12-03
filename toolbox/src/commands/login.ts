@@ -90,7 +90,7 @@ const LOGIN_WORDS = /\b(inloggen|log ?in|aanmelden|sign ?in|login)\b/i;
 /**
  * Whether the page a visitor without a session was sent to is a screen to log in: on the site or
  * at the party where the person logged in, with a control that says it logs in or leads there.
- * A cookie wall or a page in another language is no such screen.
+ * A cookie wall or a page in another language is no such screen. The control may sit in a shadow root.
  */
 async function loginScreen(page: Page, mark: LoginMark): Promise<boolean> {
   const here = new URL(page.url()).origin;
@@ -101,8 +101,16 @@ async function loginScreen(page: Page, mark: LoginMark): Promise<boolean> {
       ({ words, party, own }) => {
         const pattern = new RegExp(words, "i");
         const seen = (element: Element): boolean => (element as HTMLElement).getClientRects().length > 0;
-        const controls = [...document.querySelectorAll("a, button, [role=button], input[type=submit], form")].filter(seen);
-        return controls.some((element) => {
+        // A design system draws its button inside a shadow root: the link that logs in is only found there.
+        const controls: Element[] = [];
+        const collect = (root: Document | ShadowRoot): void => {
+          for (const element of root.querySelectorAll("*")) {
+            if (element.matches("a, button, [role=button], input[type=submit], form")) controls.push(element);
+            if (element.shadowRoot) collect(element.shadowRoot);
+          }
+        };
+        collect(document);
+        return controls.filter(seen).some((element) => {
           const target = element.getAttribute("href") ?? element.getAttribute("action");
           if (target && party !== own) {
             try {

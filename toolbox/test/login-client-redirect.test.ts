@@ -21,10 +21,13 @@ const laterTo = (target: string, check = `document.cookie.includes("sessie=")`):
 const PAGES: Record<string, string> = {
   "/idp": `<form><label>Wachtwoord <input type="password"></label></form>`,
   "/aanmelden": `<h1>Welkom</h1><a href="/idp">Inloggen met de andere partij</a>`,
+  // A button of a design system: the link is drawn in its shadow root, the page itself holds none.
+  "/scherm": `<h1>Welkom</h1><x-knop href="/idp" text="Log in"></x-knop><script>customElements.define("x-knop", class extends HTMLElement { connectedCallback() { const root = this.attachShadow({ mode: "open" }); const link = document.createElement("a"); link.href = this.getAttribute("href"); link.textContent = this.getAttribute("text"); root.append(link); } });</script>`,
   "/cookies": `<h1>Cookies</h1><button>Alle cookies accepteren</button>`,
   "/openbaar": `<h1>Iedereen ziet dit</h1>`,
   "/app/overzicht": laterTo("/aanmelden"),
   "/app/direct": laterTo("/idp"),
+  "/app/knop": laterTo("/scherm"),
   "/app/toestemming": laterTo("/cookies"),
   "/app/geheugen": laterTo("/aanmelden", `sessionStorage.getItem("sessie")`),
 };
@@ -112,6 +115,11 @@ test("an app that sends a visitor without a session to the login page late: the 
   } finally {
     await browser.close();
   }
+});
+
+test("an app whose own screen has its login button in a shadow root: that screen is found", { timeout: 120_000 }, async () => {
+  const done = await logInTo("/app/knop");
+  assert.equal(done.mark.loggedOutUrl, `${origin}/scherm`);
 });
 
 test("a page that sends a visitor without a session to a cookie wall, or stays, is refused", { timeout: 120_000 }, async () => {
