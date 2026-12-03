@@ -230,20 +230,30 @@ export function declaredOriginsOfRun(runDir: string, loginOrigin: string): strin
     .flatMap(grantOriginsOf);
 }
 
+/** The origins declared with the site of the login of a run, kept while its manifest and the permission of this process stay the same: asked for every request off the site. */
+const declaredWithLoginCache = new Map<string, { stamp: string; current: Current | null; origins: string[] }>();
+
 /**
  * Whether a request to `url` stays inside the run for a secret of it: its origin was declared a test environment
  * together with the site of the login of the run (`declaredOriginsOfRun`). A run without a login has none.
  */
 export function declaredWithLogin(runDir: string, url: string): boolean {
-  const login = loginForRun(runDir);
-  if (!login) return false;
   let origin: string;
   try {
     origin = new URL(url).origin;
   } catch {
     return false;
   }
-  return declaredOriginsOfRun(runDir, login.origin).includes(origin);
+  const path = join(runDir, "manifest.json");
+  const stat = existsSync(path) ? statSync(path) : null;
+  const stamp = stat ? `${stat.mtimeMs}:${stat.size}` : "";
+  let cached = declaredWithLoginCache.get(runDir);
+  if (!cached || cached.stamp !== stamp || cached.current !== current) {
+    const login = loginForRun(runDir);
+    cached = { stamp, current, origins: login ? declaredOriginsOfRun(runDir, login.origin) : [] };
+    declaredWithLoginCache.set(runDir, cached);
+  }
+  return cached.origins.includes(origin);
 }
 
 /**

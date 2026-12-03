@@ -283,6 +283,7 @@ export async function confirmDeclaration(permission: WritePermission, terminal: 
       `Naam: ${grant.declaredBy.name}`,
       `Functie: ${grant.declaredBy.role}`,
       `De run mag daarheen ${origins.length > 1 ? "samen " : ""}ten hoogste ${grant.maxWrites ?? DEFAULT_MAX_WRITES} keer iets versturen. De naam komt in manifest.json van de run; het rapport en de verklaring noemen alleen de functie.`,
+      ...(origins.length > 1 && grant.origin === permission.origin ? [`Is er een inlog op de site, dan mogen waarden uit die inlog, zoals een cookie of een bewaard token, naar elk van deze origins gaan, ook bij het lezen.`] : []),
       ...(local ? [`Naar ${local.origin} op deze machine verstuurt de run apart, met een eigen budget, zonder verklaring.`] : []),
     ].join("\n");
     let recording: { recordedVia: "terminal" } | undefined;
