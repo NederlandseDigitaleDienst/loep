@@ -1285,6 +1285,49 @@ test("a stored token goes to every origin of the run, as a script sends it to it
   }
 });
 
+/** What an API on a host of its own heard of a stored value, when the page reads and writes it with that value in a header, under this permission. */
+async function storedValueTo(writes: (site: string, api: string) => unknown): Promise<{ heard: { method: string; value: string | undefined }[]; blocked: Guard["blocked"] }> {
+  const api = await siteWith((request, response) => {
+    response.writeHead(200, { "access-control-allow-origin": "*", "access-control-allow-headers": "x-organisatie", "access-control-allow-methods": "GET, POST", "content-type": "text/plain" }).end("api");
+  });
+  const site = await siteWith((_request, response) => html(response, "<h1>App</h1>"));
+  const run = runOn(site.origin);
+  const login = { ...loginSession(site.origin), storageState: { cookies: [], origins: [{ origin: site.origin, localStorage: [{ name: "org", value: STORED }] }] } };
+  writeFileSync(join(run, "manifest.json"), JSON.stringify({ login: { origin: site.origin, loginUrl: login.loginUrl, landingUrl: login.landingUrl }, writes: writes(site.origin, api.origin) }));
+  writeLoginFile(join(run, LOGIN_SESSION_FILE), login);
+  setRunLogin(run);
+  const session = await sessionOn(run, await launched("chromium"));
+  try {
+    await loadPage(session.page, `${site.origin}/`);
+    for (const method of ["GET", "POST"]) {
+      await session.page.evaluate(([url, method]) => fetch(url!, { method, headers: { "x-organisatie": localStorage.getItem("org")! } }).catch(() => undefined), [`${api.origin}/ik`, method]);
+    }
+    assert.deepEqual(filesHolding(run, STORED), []);
+    return { heard: api.heard.filter((request) => request.method !== "OPTIONS").map((request) => ({ method: request.method, value: request.headers["x-organisatie"] as string | undefined })), blocked: session.guard.blocked };
+  } finally {
+    setRunLogin(null);
+    await session.close();
+    await api.close();
+    await site.close();
+    rmSync(run, { recursive: true, force: true });
+  }
+}
+
+test("a stored value goes to an API declared a test environment together with the site of the login, with GET as with a write", async () => {
+  const declared = { local: false, declaredBy: { name: "T", role: "beheerder" }, declaredAt: "2026-12-03T10:00:00.000Z", spacingSeconds: 0 };
+  const { heard, blocked } = await storedValueTo((site, api) => ({ origin: site, alsoOrigins: [api], ...declared }));
+  assert.deepEqual(heard, [{ method: "GET", value: STORED }, { method: "POST", value: STORED }], JSON.stringify(blocked));
+  assert.ok(!blocked.some((entry) => entry.kind === "scope"), JSON.stringify(blocked));
+});
+
+test("a stored value stays off an API declared in a grant of its own, without the site of the login", async () => {
+  const declared = { local: false, declaredBy: { name: "T", role: "beheerder" }, declaredAt: "2026-12-03T10:00:00.000Z", spacingSeconds: 0 };
+  const { heard, blocked } = await storedValueTo((site, api) => ({ origin: site, ...declared, alsoGrants: [{ origin: api, ...declared }] }));
+  assert.ok(!heard.some((request) => request.value === STORED), JSON.stringify(heard));
+  assert.ok(!heard.some((request) => request.method === "GET"), "the read is held back");
+  assert.ok(blocked.some((entry) => entry.kind === "scope" && /geheim/.test(entry.reasonNl ?? "")), JSON.stringify(blocked));
+});
+
 test("a stored token stays off an address that is no part of the run: the scope holds the request back and says so, with or without secrets", async () => {
   const api = await siteWith((_request, response) => void response.writeHead(200, { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization" }).end("api"));
   const site = await siteWith((_request, response) => html(response, "<h1>App</h1>"));

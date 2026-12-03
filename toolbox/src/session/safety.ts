@@ -10,7 +10,7 @@ import { mailboxForRun, ownRegistration, readMailboxState } from "../lib/mailbox
 import { maskFile, shieldForRun } from "../lib/secrets.ts";
 import { isChallenge } from "../lib/challenge.ts";
 import { excludedBy, notFoundProbes, privateFromPublicSite, scopeHost, scopeHostOf, scopePrefix, siteOrigins, WEB_SCHEMES } from "../lib/origins.ts";
-import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, loginCookieHeader, logsOut } from "../lib/login.ts";
+import { declaredWithLogin, IDLE_SESSION_FILE, LOGIN_SESSION_FILE, loginCookieHeader, logsOut } from "../lib/login.ts";
 import { fixedReadFor, onReadOrigin, pathOf, readDecision, readRuleFor, type ReadRequest } from "../lib/reads.ts";
 import { searchServicesOf, type SearchServiceId } from "../lib/searchbody.ts";
 import { SEARCH_FALLBACK, SEARCH_NONE } from "../lib/searchterm.ts";
@@ -143,10 +143,13 @@ const hasLogin = (runDir: string): boolean => existsSync(join(runDir, LOGIN_SESS
  * with a login a token the page got from the site after it is in no register, so there a JWT anywhere, and a header
  * named for a token, count as well; a token of another shape in the query or the path is not recognized. Asked for
  * every request that leaves the hosts of the site: a read with GET, a rendering resource and a fixed read rule alike.
+ * An origin a person declared a test environment together with the site of the login is the run (`declaredWithLogin`):
+ * an app there sends its session to its own API on another host, with GET as with a write.
  * `url`: where the request goes when that is not its own address, as for the next step of a redirect that is fetched
  * or repeated with the headers, the body and the cookies the browser has for that address.
  */
 export async function secretLeavesRunNl(context: BrowserContext, scope: Pick<Scope, "hosts" | "siteHosts" | "runDir">, request: Request, url: string = request.url()): Promise<string | null> {
+  if (scope.runDir !== undefined && declaredWithLogin(scope.runDir, url)) return null;
   const headers = request.headers();
   // A preflight asks whether the request with that header may follow: it is held back as that request would be.
   const preflight = (headers["access-control-request-headers"] ?? "").toLowerCase().split(",").map((name) => name.trim());
