@@ -216,14 +216,18 @@ function sessionSecrets(state: StorageState, siteOrigins: readonly string[]): Ne
 }
 
 /**
- * The origins a person declared a test environment for this run: an app there sends a stored value of its session to
- * its own services, such as an API on another host, and those were declared to be part of it. Asked of the permission
- * this process was started with, since the manifest only holds it when inventory is done.
+ * The origins a person declared a test environment for this run together with the site of the login: an app there
+ * sends a stored value of its session to its own services, such as an API on another host, declared in the same
+ * breath. A grant that does not hold the origin of the login, such as a chat of another party next to a site on this
+ * machine, gets no value of the session. Asked of the permission this process was started with, since the manifest
+ * only holds it when inventory is done.
  */
-function declaredOriginsOfRun(runDir: string): string[] {
+function declaredOriginsOfRun(runDir: string, loginOrigin: string): string[] {
   const writes = current?.runDir === runDir && current.writes !== undefined ? current.writes : writesForRun(runDir);
   if (!writes) return [];
-  return grantsOf(writes).filter((grant) => grant.declaredBy && !grant.local).flatMap(grantOriginsOf);
+  return grantsOf(writes)
+    .filter((grant) => grant.declaredBy && !grant.local && grantOriginsOf(grant).includes(loginOrigin))
+    .flatMap(grantOriginsOf);
 }
 
 /**
@@ -238,7 +242,7 @@ export function registerSessionSecrets(runDir: string): void {
     if (!existsSync(path)) continue;
     const session = JSON.parse(readFileSync(path, "utf8")) as Partial<LoginSession>;
     // A file that cannot be used says so where it is read for use.
-    if (session.storageState?.cookies && session.storageState.origins && session.origin) registerSecrets(runDir, sessionSecrets(session.storageState, [...siteOriginsOfRun(runDir), ...declaredOriginsOfRun(runDir)]));
+    if (session.storageState?.cookies && session.storageState.origins && session.origin) registerSecrets(runDir, sessionSecrets(session.storageState, [...siteOriginsOfRun(runDir), ...declaredOriginsOfRun(runDir, session.origin)]));
   }
 }
 

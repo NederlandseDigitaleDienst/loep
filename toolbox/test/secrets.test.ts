@@ -589,6 +589,38 @@ test("the values of a session are in the register, the browser starts with alias
   }
 });
 
+test("a stored value of a session may also go to an origin declared a test environment with the site, never to one declared apart", () => {
+  const site = "http://localhost:1";
+  const api = "http://api.localhost:1";
+  const chat = "http://chat.localhost:1";
+  const declaredBy = { name: "T", role: "beheerder" };
+  const reachOf = (run: string): { cookie: string[]; stored: string[] } => {
+    const secrets = readSecretsFile(run)!.secrets;
+    return { cookie: secrets.find((secret) => secret.real === COOKIE)!.origins, stored: secrets.find((secret) => secret.real === STORED)!.origins };
+  };
+  const withGrant = (writes: unknown, inProcess = false): { cookie: string[]; stored: string[] } => {
+    const run = runOn(site);
+    try {
+      writeLoginFile(join(run, LOGIN_SESSION_FILE), loginSession(site));
+      if (inProcess) setRunLogin(run, { writes: writes as never });
+      else writeFileSync(join(run, "manifest.json"), JSON.stringify({ writes }));
+      registerSessionSecrets(run);
+      return reachOf(run);
+    } finally {
+      setRunLogin(null);
+      rmSync(run, { recursive: true, force: true });
+    }
+  };
+  const declared = { origin: site, alsoOrigins: [api], local: false, declaredBy, declaredAt: "2026-12-03T10:00:00.000Z" };
+  const fromManifest = withGrant(declared);
+  assert.ok(fromManifest.stored.includes(api), JSON.stringify(fromManifest));
+  assert.deepEqual(fromManifest.cookie, [], "a cookie goes where the browser sends it, and no further");
+  assert.ok(withGrant(declared, true).stored.includes(api), "during inventory the permission comes from the process");
+  assert.ok(!withGrant({ ...declared, local: true, declaredBy: null }).stored.includes(api), "a grant for this machine is no declaration");
+  const apart = withGrant({ origin: chat, local: false, declaredBy, declaredAt: "2026-12-03T10:00:00.000Z" });
+  assert.ok(!apart.stored.includes(chat), "a declaration without the site of the login gets no value of the session");
+});
+
 test("a session cookie is nowhere in the run after a run with a login, the site gets it, and one the site renews is a secret at once", async () => {
   const renewed = "vernieuwd-Qw3Er5Ty7Ui9Op1As3Df5Gh7Jk9Lz";
   const site = await siteWith((request, response) => {
