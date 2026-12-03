@@ -1,0 +1,1 @@
+Het meetbestand van 0.43.0 zegt dat de vergelijkers sinds die versie voorbeeldgevallen meekrijgen, zodat de aantallen onterechte bevindingen op de tweeling niet helemaal gelijk te leggen zijn met die van 0.42.0.
