@@ -205,13 +205,25 @@ function storedSecrets(value: string): string[] {
 /**
  * What may go where. A cookie goes where a browser sends it, and no further. A stored value has no
  * address of its own: a script sends it, also to a service on another origin, so it goes to the origins
- * of the run as well. A request to any other origin is held back by the scope of the run already.
+ * of the run as well, and to the origins declared a test environment (`declaredOriginsOfRun`). A request
+ * to any other origin is held back by the scope of the run already.
  */
 function sessionSecrets(state: StorageState, siteOrigins: readonly string[]): NewSecret[] {
   return [
     ...state.cookies.filter((cookie) => looksSecret(cookie.value)).map((cookie): NewSecret => ({ value: cookie.value, source: SESSION_COOKIE_SOURCE, origins: [], domains: [cookie.domain], ...(cookie.secure ? { secure: true } : {}) })),
     ...state.origins.flatMap((entry) => entry.localStorage.flatMap((item) => storedSecrets(item.value).map((value): NewSecret => ({ value, source: SESSION_STORAGE_SOURCE, origins: [...new Set([entry.origin, ...siteOrigins])] })))),
   ];
+}
+
+/**
+ * The origins a person declared a test environment for this run: an app there sends a stored value of its session to
+ * its own services, such as an API on another host, and those were declared to be part of it. Asked of the permission
+ * this process was started with, since the manifest only holds it when inventory is done.
+ */
+function declaredOriginsOfRun(runDir: string): string[] {
+  const writes = current?.runDir === runDir && current.writes !== undefined ? current.writes : writesForRun(runDir);
+  if (!writes) return [];
+  return grantsOf(writes).filter((grant) => grant.declaredBy && !grant.local).flatMap(grantOriginsOf);
 }
 
 /**
@@ -226,7 +238,7 @@ export function registerSessionSecrets(runDir: string): void {
     if (!existsSync(path)) continue;
     const session = JSON.parse(readFileSync(path, "utf8")) as Partial<LoginSession>;
     // A file that cannot be used says so where it is read for use.
-    if (session.storageState?.cookies && session.storageState.origins && session.origin) registerSecrets(runDir, sessionSecrets(session.storageState, siteOriginsOfRun(runDir)));
+    if (session.storageState?.cookies && session.storageState.origins && session.origin) registerSecrets(runDir, sessionSecrets(session.storageState, [...siteOriginsOfRun(runDir), ...declaredOriginsOfRun(runDir)]));
   }
 }
 
