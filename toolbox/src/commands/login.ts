@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { chromium, type Page } from "playwright";
 import { RENDERING } from "../browser/session.ts";
-import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, loggedOutReasonNl, loginRefusalNl, loginSessionProblems, markOf, passwordFieldShows, readLoginFile, siteOriginOfRun, storeLoginSession, writeLoginFile, type LoginMark, type LoginSession } from "../lib/login.ts";
+import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, loggedOutReasonNl, loginRefusalNl, samePage as samePageAs, settledUrl, loginSessionProblems, markOf, passwordFieldShows, readLoginFile, siteOriginOfRun, storeLoginSession, writeLoginFile, type LoginMark, type LoginSession } from "../lib/login.ts";
 import { isLocalHost, writesForRun } from "../lib/writes.ts";
 
 export interface LoginOptions {
@@ -140,7 +140,7 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
     if (!/^https?:/.test(landingUrl)) throw new Error(`het venster toont geen pagina van een site (${landingUrl}); er is niets bewaard`);
     const origin = new URL(landingUrl).origin;
     refuseForRun(options.run, origin, () => undefined);
-    const mark: LoginMark = { origin, loginUrl: loginUrl ?? withoutQuery(start), landingUrl, role, loggedInAt: new Date().toISOString() };
+    let mark: LoginMark = { origin, loginUrl: loginUrl ?? withoutQuery(start), landingUrl, role, loggedInAt: new Date().toISOString() };
     if (await passwordFieldShows(page)) throw new Error(`op de aangewezen pagina (${landingUrl}) staat een wachtwoordveld: dat is het inlogscherm, of een pagina waaraan niet te zien is dat je bent ingelogd. Er is niets bewaard. Log in, ga naar een pagina zonder wachtwoordveld en probeer het opnieuw`);
     if (loggedOutReasonNl(mark, { asked: "about:blank", final: landingUrl, passwordField: false })) throw new Error(`de aangewezen pagina is de inlogpagina zelf (${landingUrl}). Er is niets bewaard. Log in en ga naar een pagina die alleen ingelogd te zien is`);
     const storageState = await context.storageState();
@@ -149,8 +149,22 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
     try {
       const visitor = await anonymous.newPage();
       await visitor.goto(landingUrl, { waitUntil: "load" });
+      const loaded = Date.now();
+      let movedAfterMs: number | null = null;
+      visitor.on("framenavigated", (frame) => {
+        if (frame === visitor.mainFrame() && movedAfterMs === null) movedAfterMs = Date.now() - loaded;
+      });
       await visitor.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
-      if (!loggedOutReasonNl(mark, { asked: landingUrl, final: visitor.url(), passwordField: await passwordFieldShows(visitor) })) {
+      // An app may send a visitor without a session to its own screen a few seconds later, in the page itself,
+      // with a button that logs in elsewhere: then that screen is what a session that ran out looks like.
+      // Only then is it worth the wait: a site that fell back at once needs none.
+      const fellBackAtOnce = loggedOutReasonNl(mark, { asked: landingUrl, final: visitor.url(), passwordField: await passwordFieldShows(visitor) }) !== null;
+      const final = fellBackAtOnce ? visitor.url() : await settledUrl(visitor);
+      const passwordField = await passwordFieldShows(visitor);
+      if (!loggedOutReasonNl(mark, { asked: landingUrl, final, passwordField }) && /^https?:/.test(final) && !samePageAs(final, landingUrl)) {
+        mark = { ...mark, loggedOutUrl: withoutQuery(final), loggedOutAfterMs: movedAfterMs ?? 0 };
+      }
+      if (!loggedOutReasonNl(mark, { asked: landingUrl, final, passwordField })) {
         throw new Error(`de aangewezen pagina (${landingUrl}) is ook zonder inlog te zien: ze leidt dan niet om naar de inlogpagina en toont geen wachtwoordveld. Er is niets bewaard. Wijs een pagina aan die alleen ingelogd bestaat, anders is later niet te merken dat de sessie is verlopen`);
       }
     } finally {
@@ -175,6 +189,7 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
     say(`ingelogd op ${origin}${role ? ` als ${role}` : ""}; de sessie staat in ${files.join(" en ")} (alleen voor jou leesbaar)`);
     say(`inlogpagina: ${mark.loginUrl}`);
     say(`aangewezen pagina: ${landingUrl}`);
+    if (mark.loggedOutUrl) say(`zonder inlog leidt die naar: ${mark.loggedOutUrl}`);
     if (options.out && !options.run) say(`zet het bestand op de machine die onderzoekt in de run met: loep audit login --run <run> --from ${options.out}`);
     return { mark, files };
   } finally {

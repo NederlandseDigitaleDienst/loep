@@ -42,6 +42,14 @@ export interface LoginMark {
   loginUrl: string;
   /** The page the person pointed at after logging in: it shows only with a session. */
   landingUrl: string;
+  /**
+   * Where a visitor without a session ends up on the landing page, when that is neither the login
+   * page nor a page with a password field: an app that sends the browser in the page itself to its
+   * own screen with a button to log in elsewhere. Absent when the login page tells it.
+   */
+  loggedOutUrl?: string;
+  /** How long after the page loaded such an app sent a visitor without a session away, in milliseconds. */
+  loggedOutAfterMs?: number;
   /** The role of the test account, in the words of who logged in. Never the name of a person. */
   role: string | null;
   loggedInAt: string;
@@ -79,6 +87,8 @@ export function loginSessionProblems(value: unknown, origin?: string | null): st
   const own = originOf(value.origin);
   if (!own) problems.push("origin ontbreekt of is geen adres met http:// of https://");
   for (const key of ["loginUrl", "landingUrl"] as const) if (originOf(value[key]) === null) problems.push(`${key} ontbreekt of is geen adres`);
+  if (value.loggedOutUrl !== undefined && originOf(value.loggedOutUrl) === null) problems.push("loggedOutUrl is geen adres");
+  if (value.loggedOutAfterMs !== undefined && (typeof value.loggedOutAfterMs !== "number" || !(value.loggedOutAfterMs >= 0))) problems.push("loggedOutAfterMs is geen aantal milliseconden");
   if (typeof value.loggedInAt !== "string" || Number.isNaN(Date.parse(value.loggedInAt))) problems.push("loggedInAt ontbreekt of is geen tijdstip");
   if (value.role !== null && typeof value.role !== "string") problems.push("role is geen tekst");
   const state = value.storageState;
@@ -97,7 +107,15 @@ export function loginSessionProblems(value: unknown, origin?: string | null): st
 }
 
 /** The part of a session that may be told. */
-export const markOf = (session: LoginMark): LoginMark => ({ origin: session.origin, loginUrl: session.loginUrl, landingUrl: session.landingUrl, role: session.role, loggedInAt: session.loggedInAt });
+export const markOf = (session: LoginMark): LoginMark => ({
+  origin: session.origin,
+  loginUrl: session.loginUrl,
+  landingUrl: session.landingUrl,
+  ...(session.loggedOutUrl ? { loggedOutUrl: session.loggedOutUrl } : {}),
+  ...(session.loggedOutAfterMs !== undefined ? { loggedOutAfterMs: session.loggedOutAfterMs } : {}),
+  role: session.role,
+  loggedInAt: session.loggedInAt,
+});
 
 /** The files of a run that hold a secret. Never in a commit, a task for an agent or a message. */
 export const SECRET_FILES: readonly string[] = [LOGIN_SESSION_FILE, IDLE_SESSION_FILE];
@@ -421,7 +439,7 @@ export function loginCookieHeader(address: string): string | null {
 
 // ---- A session that ran out -------------------------------------------------------------------------------------
 
-const samePage = (first: string, second: string): boolean => {
+export const samePage = (first: string, second: string): boolean => {
   try {
     const [a, b] = [new URL(first), new URL(second)];
     return a.origin === b.origin && a.pathname.replace(/\/$/, "") === b.pathname.replace(/\/$/, "");
@@ -435,11 +453,36 @@ const samePage = (first: string, second: string): boolean => {
  * not. The rule: the browser ended up on the address of the login page while another page
  * was asked, or the page shows a password field. The login page itself says nothing either way.
  */
-export function loggedOutReasonNl(mark: Pick<LoginMark, "loginUrl">, seen: { asked: string; final: string; passwordField: boolean }): string | null {
-  if (samePage(seen.asked, mark.loginUrl)) return null;
-  if (samePage(seen.final, mark.loginUrl)) return "de site leidde om naar de inlogpagina";
+export function loggedOutReasonNl(mark: Pick<LoginMark, "loginUrl" | "loggedOutUrl">, seen: { asked: string; final: string; passwordField: boolean }): string | null {
+  const screens = mark.loggedOutUrl ? [mark.loginUrl, mark.loggedOutUrl] : [mark.loginUrl];
+  if (screens.some((screen) => samePage(seen.asked, screen))) return null;
+  if (screens.some((screen) => samePage(seen.final, screen))) return "de site leidde om naar de inlogpagina";
   if (seen.passwordField) return "de pagina toont een wachtwoordveld";
   return null;
+}
+
+/** How long to watch the address of a page of an app that sends a visitor without a session away: a bit longer than it took when logging in. */
+const quietFor = (mark: Pick<LoginMark, "loggedOutAfterMs">): { quietMs: number; maxMs: number } => {
+  const quietMs = Math.min(Math.max((mark.loggedOutAfterMs ?? 5000) * 1.5, 1500), 12_000);
+  return { quietMs, maxMs: quietMs + 8000 };
+};
+
+/**
+ * The address of the page once it stops changing: an app may send the browser elsewhere a few
+ * seconds after the page loaded, in the page itself. Waits until the address held for `quietMs`,
+ * and never longer than `maxMs`.
+ */
+export async function settledUrl(page: Page, { quietMs = 6000, maxMs = 20_000 }: { quietMs?: number; maxMs?: number } = {}): Promise<string> {
+  const end = Date.now() + maxMs;
+  let address = page.url();
+  let since = Date.now();
+  while (Date.now() < end && Date.now() - since < quietMs) {
+    await page.waitForTimeout(250).catch(() => undefined);
+    const now = page.url();
+    if (now !== address) [address, since] = [now, Date.now()];
+  }
+  await page.waitForLoadState("load").catch(() => undefined);
+  return page.url();
 }
 
 /** Whether a password field shows on the page, through shadow roots. */
@@ -471,7 +514,8 @@ export function throwIfLoginExpired(): void {
 export async function landingFellBack(page: Page, mark: LoginMark): Promise<string | null> {
   await gotoEnd(page, mark.landingUrl, { waitUntil: "load" });
   await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
-  return loggedOutReasonNl(mark, { asked: mark.landingUrl, final: page.url(), passwordField: await passwordFieldShows(page) });
+  const final = mark.loggedOutUrl ? await settledUrl(page, quietFor(mark)) : page.url();
+  return loggedOutReasonNl(mark, { asked: mark.landingUrl, final, passwordField: await passwordFieldShows(page) });
 }
 
 /** Stop with a `LoginExpired` when the page that only shows with a session is the login screen. */
@@ -490,7 +534,9 @@ export async function confirmLoginOn(page: Page, mark: LoginMark): Promise<void>
 export async function watchLogin(page: Page, asked: string): Promise<boolean> {
   const mark = runLoginMark();
   if (!mark) return false;
-  const suspicion = loggedOutReasonNl(mark, { asked, final: page.url(), passwordField: await passwordFieldShows(page) });
+  // A site that sends a visitor without a session away in the page itself does so a moment after the page loaded.
+  const final = mark.loggedOutUrl ? await settledUrl(page, quietFor(mark)) : page.url();
+  const suspicion = loggedOutReasonNl(mark, { asked, final, passwordField: await passwordFieldShows(page) });
   if (!suspicion) return false;
   if (samePage(asked, mark.landingUrl) || (await landingFellBack(page, mark))) expire(asked, suspicion);
   return true;

@@ -1,0 +1,1 @@
+Inloggen lukt nu ook op een app die een bezoeker zonder sessie pas na een paar seconden, in de pagina zelf, doorstuurt naar een eigen scherm om in te loggen bij een andere partij. loep weigerde zo'n sessie eerst, omdat de aangewezen pagina ook zonder inlog te zien leek.
