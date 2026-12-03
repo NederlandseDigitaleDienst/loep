@@ -513,34 +513,38 @@
       </div>
     </nldd-simple-section>
 
-    <nldd-simple-section id="waarom">
+    <nldd-simple-section id="waarom" width="full">
       <nldd-title slot="header" size="display-2" text="Waarom zo vaak" heading-level="2"></nldd-title>
       <nldd-spacer slot="header" size="16"></nldd-spacer>
       <nldd-rich-text slot="header">
         <p>Een overheidssite verandert elke week. Het onderzoek voor de toegankelijkheidsverklaring gebeurt meestal eens in de drie jaar.</p>
       </nldd-rich-text>
-      <nldd-table accessible-label="Een gebruikelijk onderzoek naast dit onderzoek" columns="minmax(7rem, 0.8fr) 1fr 1fr" sm-columns="minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 1fr)" background="tinted">
-        <nldd-table-row slot="header">
-          <nldd-text-cell text="Onderwerp"></nldd-text-cell>
-          <nldd-text-cell text="Een gebruikelijk onderzoek"></nldd-text-cell>
-          <nldd-text-cell text="Dit onderzoek met loep"></nldd-text-cell>
-        </nldd-table-row>
-        <nldd-table-row>
-          <nldd-text-cell row-header color="secondary" text="Hoe vaak"></nldd-text-cell>
-          <nldd-cell><nldd-text><p>Meestal eens in de drie jaar</p></nldd-text></nldd-cell>
-          <nldd-cell><nldd-text><p>Zo vaak als je wilt. Dit liep van 12:59 tot 15:59.</p></nldd-text></nldd-cell>
-        </nldd-table-row>
-        <nldd-table-row>
-          <nldd-text-cell row-header color="secondary" text="Pagina's"></nldd-text-cell>
-          <nldd-cell><nldd-text><p>Een steekproef van een pagina of vijftien</p></nldd-text></nldd-cell>
-          <nldd-cell><nldd-text><p>Alle 29 pagina's van de site</p></nldd-text></nldd-cell>
-        </nldd-table-row>
-        <nldd-table-row>
-          <nldd-text-cell row-header color="secondary" text="Wat het rapport noemt"></nldd-text-cell>
-          <nldd-cell><nldd-text><p>Alleen wat er mis is</p></nldd-text></nldd-cell>
-          <nldd-cell><nldd-text><p>Ook wat voldoet, met een regel bewijs per criterium</p></nldd-text></nldd-cell>
-        </nldd-table-row>
-      </nldd-table>
+      <nldd-container layout="grid" sm-column-count="1" md-column-count="2" lg-column-count="2" sm-gap="16" md-gap="24" lg-gap="24">
+        <nldd-card>
+          <nldd-container padding="32" sm-padding="20">
+            <nldd-title size="display-4"><h3>Een gebruikelijk onderzoek</h3></nldd-title>
+            <nldd-spacer size="16"></nldd-spacer>
+            <dl class="lp-compare-list">
+              <div><dt>Hoe vaak</dt><dd>Meestal eens in de drie jaar</dd></div>
+              <div><dt>Pagina's</dt><dd>Een steekproef van een pagina of vijftien</dd></div>
+              <div><dt>Wat het rapport noemt</dt><dd>Alleen wat er mis is</dd></div>
+            </dl>
+          </nldd-container>
+        </nldd-card>
+        <nldd-card background="accent-tinted">
+          <nldd-container padding="32" sm-padding="20">
+            <span class="lp-compare-bar" aria-hidden="true"></span>
+            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-title size="display-4"><h3>Dit onderzoek met loep</h3></nldd-title>
+            <nldd-spacer size="16"></nldd-spacer>
+            <dl class="lp-compare-list lp-compare-loep">
+              <div><dt>Hoe vaak</dt><dd>Zo vaak als je wilt. Dit liep van 12:59 tot 15:59.</dd></div>
+              <div><dt>Pagina's</dt><dd>Alle 29 pagina's van de site</dd></div>
+              <div><dt>Wat het rapport noemt</dt><dd>Ook wat voldoet, met een regel bewijs per criterium</dd></div>
+            </dl>
+          </nldd-container>
+        </nldd-card>
+      </nldd-container>
       <nldd-spacer size="32"></nldd-spacer>
       <ul class="lp-figures" aria-label="Het onderzoek van 29 oktober in getallen">
         <li><span class="lp-figure">29</span> pagina's</li>

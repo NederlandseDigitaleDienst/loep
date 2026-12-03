@@ -333,6 +333,45 @@
   inset-block-end: calc(100% - 2px);
 }
 
+/* ---------- The comparison: two audits side by side ---------- */
+
+.lp-compare-list {
+  margin: 0;
+  display: grid;
+  gap: var(--primitives-space-16);
+}
+
+.lp-compare-list div {
+  display: grid;
+  gap: var(--primitives-space-2);
+  padding-block-start: var(--primitives-space-16);
+  border-block-start: 1px solid var(--semantics-dividers-color);
+}
+
+.lp-compare-list dt {
+  font: var(--primitives-font-body-sm-regular-snug);
+  color: var(--context-content-secondary-color);
+}
+
+.lp-compare-list dd {
+  margin: 0;
+  font: var(--primitives-font-body-lg-semi-bold-snug);
+  color: var(--context-content-color);
+}
+
+/* The loep side carries the accent: a bar above the title and the answers in the accent color. */
+.lp-compare-bar {
+  display: block;
+  width: var(--primitives-space-48);
+  height: var(--primitives-space-6);
+  border-radius: var(--primitives-corner-radius-xs);
+  background: var(--semantics-content-accent-color);
+}
+
+.lp-compare-loep dd {
+  color: var(--semantics-content-accent-color);
+}
+
 /* ---------- The figures under the comparison ---------- */
 
 .lp-figures {
