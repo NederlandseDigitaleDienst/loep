@@ -10,7 +10,7 @@ import { mailboxForRun, ownRegistration, readMailboxState } from "../lib/mailbox
 import { maskFile, shieldForRun } from "../lib/secrets.ts";
 import { isChallenge } from "../lib/challenge.ts";
 import { excludedBy, notFoundProbes, privateFromPublicSite, scopeHost, scopeHostOf, scopePrefix, siteOrigins, WEB_SCHEMES } from "../lib/origins.ts";
-import { declaredWithLogin, IDLE_SESSION_FILE, LOGIN_SESSION_FILE, loginCookieHeader, logsOut } from "../lib/login.ts";
+import { declaredWithLogin, IDLE_SESSION_FILE, LOGIN_SESSION_FILE, loginCookieHeader, logsOut, siteOriginsOfRun } from "../lib/login.ts";
 import { fixedReadFor, onReadOrigin, pathOf, readDecision, readRuleFor, type ReadRequest } from "../lib/reads.ts";
 import { searchServicesOf, type SearchServiceId } from "../lib/searchbody.ts";
 import { SEARCH_FALLBACK, SEARCH_NONE } from "../lib/searchterm.ts";
@@ -120,6 +120,18 @@ export function setRunScope(runDir: string | null): void {
 }
 
 export const runScope = (): Pick<Scope, "hosts" | "siteHosts" | "runDir" | "excludedPaths" | "notFoundProbes"> | null => sweepScope;
+
+/**
+ * The scope of a run with a login where the sweep has none: the inventory, the check whether the login holds and the
+ * dry run of the login. The site of the inventory, or before it the site of the login, is the scope: a secret of the run,
+ * an authorization header or a token stays off every other host, whatever the method, as in the sweep.
+ */
+export function loginScopeOf(runDir: string, loginOrigin: string | null): Pick<Scope, "hosts" | "siteHosts" | "runDir" | "excludedPaths" | "notFoundProbes"> | null {
+  const origins = [...new Set([...siteOriginsOfRun(runDir), ...(loginOrigin ? [loginOrigin] : [])])];
+  if (origins.length === 0) return null;
+  const hosts = origins.map((origin) => scopeHost(new URL(origin)));
+  return { hosts, siteHosts: hosts, runDir };
+}
 
 const AUTHORIZATION_OUTSIDE_NL = "het verzoek naar een host buiten de run droeg een authorization-header, zoals een inlogtoken; zoiets gaat nooit naar een andere partij";
 const SECRET_OUTSIDE_NL = "het adres, een header, de body of een cookie van het verzoek naar een host buiten de run bevatte een geheim van de run, zoals een inlogtoken of een cookie van de site; zoiets gaat nooit naar een andere partij";

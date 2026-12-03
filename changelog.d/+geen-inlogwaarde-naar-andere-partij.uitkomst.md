@@ -1,0 +1,1 @@
+Een vaste leesregel van loep kon vóór de veegronde, in de inventaris en bij de controle of de inlog nog houdt, een inlogtoken in de body naar een andere partij laten gaan. Daar is nu ook de site de grens: een verzoek naar een andere host met een waarde van de inlog, een authorization-header of iets wat op een inlogtoken lijkt, gaat niet, met welke methode ook.
