@@ -550,7 +550,7 @@ async function main(): Promise<void> {
     }
   }
   // A run that was given a test environment at inventory may write there; every other run holds all writes back.
-  const { declareForRun, decideWrites, DEFAULT_WRITE_SPACING_SECONDS, extendDeclaration, grantOriginsOf, grantsOf, LOCAL_TEST_ENVIRONMENT_NL, recordWrites, setRunWrites, raiseWrites, spacingNl, writeAccess, writesForRun } = await import("./lib/writes.ts");
+  const { DECLARATION_FILE, declareForRun, decideWrites, forgetDeclaration, DEFAULT_WRITE_SPACING_SECONDS, extendDeclaration, grantOriginsOf, grantsOf, LOCAL_TEST_ENVIRONMENT_NL, recordWrites, setRunWrites, raiseWrites, spacingNl, writeAccess, writesForRun } = await import("./lib/writes.ts");
   // `writes --add-origin` extends a declaration, so it takes --declared-by too.
   const extending = command === "writes" && values["add-origin"] !== undefined;
   if (command !== "inventory" && (values["allow-writes"] || values["test-environment"] !== undefined || (values["declared-by"] !== undefined && !extending) || (values["max-writes"] !== undefined && command !== "writes"))) {
@@ -649,12 +649,15 @@ async function main(): Promise<void> {
       if (!target || !values.out) throw new Error("inventory needs a URL and --out <run>");
       let permission = decideWrites(target, { allowWrites: values["allow-writes"], testEnvironment: values["test-environment"], declaredBy: values["declared-by"], maxWrites: values["max-writes"] });
       // A declared test environment is confirmed by a person at a terminal before anything starts, and kept in the
-      // run directory at once: a later inventory there after a failed one reuses it.
+      // run directory at once: a retry there after a failed inventory reuses it. An inventory without a declaration
+      // forgets one that was kept, so a declaration that was taken away never comes back.
       if (permission && grantsOf(permission).some((grant) => grant.declaredBy)) {
-        const declared = await declareForRun(values.out, permission);
+        const { originsOfRun } = await import("./lib/origins.ts");
+        const declared = await declareForRun(values.out, permission, { site: originsOfRun(target, values["also-origin"]), mailbox: values.mailbox !== undefined || values["mail-link-origin"] !== undefined });
         permission = declared.permission;
+        (await import("./lib/login.ts")).ignoreSecrets(values.out, [DECLARATION_FILE]);
         for (const note of declared.notesNl) process.stdout.write(`${note}\n`);
-      }
+      } else forgetDeclaration(values.out);
       const { confirmMailbox, decideMailbox, recordMailbox, runAddress } = await import("./lib/mailbox.ts");
       const mailbox = values.mailbox === undefined ? null : decideMailbox(values.mailbox, permission, undefined, values["mail-link-origin"]);
       // A mailbox on another machine holds real mail: a person confirms it before anything starts.
@@ -684,6 +687,8 @@ async function main(): Promise<void> {
       if (navigationDelayMs !== null) spaceNavigations(new Politeness(navigationDelayMs));
       const result = await inventory({ baseUrl: target, out: values.out, maxPages: Number(values["max-pages"]), fixedUrls, vendor, alsoOrigins: values["also-origin"], excludePaths: values["exclude-path"], navigationDelayMs }).finally(() => spaceNavigations(null));
       await recordWrites(values.out, permission);
+      // The manifest holds the permission now: a later inventory confirms anew.
+      forgetDeclaration(values.out);
       await recordNavigationDelay(values.out, navigationDelayMs);
       if (navigationDelayMs !== null) process.stdout.write(`tempo: ${navigationDelayMs / 1000} s tussen twee navigaties naar dezelfde site, voor de hele run: check-site, de veegronde en de sessies van de agents\n`);
       // inventory.json is already written, so the refusals can be read there; no mailbox and no agent follow.
