@@ -4,9 +4,9 @@
  * 1. Mark in the list next to the sentence which station of the thread is in view: the
  *    link of the station in the middle of the window gets aria-current, which loep.css
  *    shows as a bar and bold text.
- * 2. Show the play buttons, and play once on a click: the marks of the three Tabs appear
- *    one after the other. Nothing moves by itself, and with reduced motion the buttons
- *    stay hidden, because the end state is already on the page.
+ * 2. Show the play button on the checker's screenshot, and play once on a click: the
+ *    marks of the three Tabs appear one after the other. Nothing moves by itself, and
+ *    with reduced motion the button stays hidden, because the end state is already there.
  *
  * A classic script on purpose: a shielded site on Toon refuses module scripts of its own.
  */

@@ -364,14 +364,6 @@
     pointer-events: none;
     animation: lp-travel 2s ease-in-out both;
   }
-
-  .lp-playing .lp-stops li {
-    animation: lp-appear 0.2s var(--lp-at) both;
-  }
-
-  .lp-playing .lp-stops li:nth-child(1) { --lp-at: 0.1s; }
-  .lp-playing .lp-stops li:nth-child(2) { --lp-at: 0.8s; }
-  .lp-playing .lp-stops li:nth-child(3) { --lp-at: 1.5s; }
 }
 
 @keyframes lp-appear {
@@ -462,6 +454,18 @@
   display: block;
   font: var(--primitives-font-body-xs-regular-snug);
   color: var(--context-content-secondary-color);
+}
+
+/* Where the recheck stays on the page: a check mark and the words, mirroring the dashed box that left it. */
+.lp-stops .lp-stop-in {
+  border-width: 3px;
+  border-color: var(--semantics-content-success-color);
+}
+
+.lp-stop-in .lp-stop-n::before {
+  content: "\2713\00a0" / "";
+  font-weight: 700;
+  color: var(--semantics-content-success-color);
 }
 
 .lp-stops .lp-stop-out {
