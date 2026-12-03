@@ -73,10 +73,8 @@
               <li><a href="#station-nameting"><time datetime="2026-10-29T21:17+01:00">21:17</time><span class="lp-index-label">De nameting</span><span class="lp-index-outcome lp-outcome-pass">opgelost</span></a></li>
             </ol>
           </nav>
-          <nldd-spacer size="24"></nldd-spacer>
-          <nldd-button-group>
-            <nldd-button appearance="secondary" text="Lees dit in het rapport" href="voorbeeld/nerds/2026-10-29/#sc-2.4.3"></nldd-button>
-          </nldd-button-group>
+          <nldd-spacer size="16"></nldd-spacer>
+          <nldd-text size="sm"><p><a href="voorbeeld/nerds/2026-10-29/#sc-2.4.3">De bevinding in het getekende rapport</a></p></nldd-text>
         </div>
 
         <ol class="lp-stations">
@@ -91,19 +89,19 @@
             <nldd-rich-text>
               <p>Een agent beoordeelt de focusvolgorde op alle 29 pagina's. In een venster van 700 pixels breed opent die het menu Meer opties en drukt één keer op Tab.</p>
             </nldd-rich-text>
-            <nldd-spacer size="16"></nldd-spacer>
-            <dl class="lp-obs" aria-label="Waarneming b-243-0046">
-              <div><dt>Commando</dt><dd><code>tab 1</code> om 14:29, waarneming <code>b-243-0046</code></dd></div>
-              <div><dt>Vanaf</dt><dd>Feedback, in het open menu, 700 pixels breed</dd></div>
+            <nldd-spacer size="24"></nldd-spacer>
+            <dl class="lp-obs" aria-label="Wat de beoordelaar deed">
+              <div><dt>Commando</dt><dd><code>tab 1</code>, om 14:29</dd></div>
+              <div><dt>Vanaf</dt><dd>Feedback, in het open menu</dd></div>
               <div><dt>Focus daarna</dt><dd>GitHub, het volgende item in het menu</dd></div>
             </dl>
-            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-spacer size="24"></nldd-spacer>
             <nldd-accordion>
               <nldd-accordion-item text="Wat de beoordelaar schreef, en het hele record">
                 <nldd-blockquote>
                   <p>Meer opties: na Enter staat de focus op Feedback, pijl omlaag gaat naar GitHub en weer terug, Tab gaat naar GitHub direct onder de knop, Escape zet de focus terug op de knop.</p>
                 </nldd-blockquote>
-                <nldd-text size="sm" color="secondary"><p>Uit het oordeel van de beoordelaar. Uitkomst: voldoet. Hieronder waarneming b-243-0046, zoals die is vastgelegd.</p></nldd-text>
+                <nldd-text size="sm" color="secondary"><p>Uit het oordeel van de beoordelaar. Uitkomst: voldoet. Hieronder waarneming b-243-0046, zoals die is vastgelegd, in een venster van 700 pixels breed.</p></nldd-text>
                 <nldd-spacer size="12"></nldd-spacer>
                 <nldd-code-viewer appearance="box-tinted" language="json" wrap>{
   "alerts": [],
@@ -269,43 +267,41 @@
               <nldd-text size="sm" color="secondary"><p>De controleur, sessie v-243, vanaf 15:18</p></nldd-text>
             </nldd-container>
             <nldd-spacer size="8"></nldd-spacer>
-            <nldd-title size="display-4"><h3>Controle: voldoet niet</h3></nldd-title>
+            <nldd-container layout="wrap" gap="12" vertical-alignment="center">
+              <nldd-title size="display-4"><h3>Controle: voldoet niet</h3></nldd-title>
+              <nldd-tag text="Het oordeel draait om"></nldd-tag>
+            </nldd-container>
             <nldd-spacer size="12"></nldd-spacer>
             <nldd-rich-text>
-              <p>Een tweede agent krijgt het oordeel en zoekt waar het niet klopt. Die drukt in hetzelfde menu drie keer op Tab, en na GitHub verlaat de focus de pagina.</p>
+              <p>Een tweede agent krijgt het oordeel en zoekt waar het niet klopt. Die drukt in hetzelfde menu drie keer op Tab. Na GitHub verlaat de focus de pagina, en hij komt terug bovenaan, op Ga direct naar de inhoud.</p>
             </nldd-rich-text>
-            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-spacer size="24"></nldd-spacer>
             <figure class="lp-shot">
               <div class="lp-shot-frame" id="sprong">
-                <div class="lp-browserbar" aria-hidden="true"><span class="lp-address"></span><span class="lp-mark lp-mark-bar lp-mark-was"><span class="lp-mark-label">Tab 2</span></span></div>
+                <div class="lp-browserbar" aria-hidden="true"><span class="lp-mark lp-mark-bar lp-mark-out"><span class="lp-mark-label">Tab 2</span></span></div>
                 <div class="lp-shot-page">
                   <nldd-image src="img/focus-controleur.webp" aspect-ratio="700/300" alt="De kop van de pagina in een venster van 700 pixels breed, met het menu Meer opties open onder de knop met drie puntjes. De focus staat linksboven op de link Ga direct naar de inhoud. GitHub, waar de focus na de eerste Tab stond, zit rechts in het menu."></nldd-image>
                   <span class="lp-scrim" aria-hidden="true"></span>
                   <img class="lp-lens lp-lens-github" src="img/focus-controleur.webp" alt="" aria-hidden="true">
                   <img class="lp-lens lp-lens-skip" src="img/focus-controleur.webp" alt="" aria-hidden="true">
-                  <span class="lp-mark lp-mark-github lp-mark-was" aria-hidden="true"><span class="lp-mark-label">Tab 1</span></span>
+                  <span class="lp-mark lp-mark-github" aria-hidden="true"><span class="lp-mark-label">Tab 1</span></span>
                   <span class="lp-mark lp-mark-skip" aria-hidden="true"><span class="lp-mark-label">Tab 3</span></span>
                 </div>
                 <span class="lp-travel" aria-hidden="true"></span>
               </div>
-              <figcaption><nldd-text size="sm" color="secondary"><p>Schermafbeelding v-243-0044, na <code>tab 3</code> om 15:21 (waarneming <code>v-243-0043</code>) vanaf Feedback, in het open menu, 700 pixels breed. De nummers zette loep erbij voor de agent. Hier is het beeld gedimd, behalve waar de focus stond, en de balk erboven staat voor de browser.</p></nldd-text></figcaption>
+              <figcaption><nldd-text size="sm" color="secondary"><p>De schermafbeelding van de controleur met de browserbalk erboven, gedimd behalve waar de focus stond.</p></nldd-text></figcaption>
             </figure>
             <div class="lp-play" hidden>
-              <nldd-spacer size="12"></nldd-spacer>
+              <nldd-spacer size="24"></nldd-spacer>
               <nldd-button appearance="secondary" start-icon="play" text="Speel de drie Tabs af" data-play="sprong"></nldd-button>
             </div>
-            <ol class="lp-stops" aria-label="Waar elke Tab de focus zette">
-              <li><span class="lp-stop-n">Tab 1</span> GitHub</li>
-              <li class="lp-stop-out"><span class="lp-stop-n">Tab 2</span> Buiten de pagina, in de browserbalk</li>
-              <li><span class="lp-stop-n">Tab 3</span> Ga direct naar de inhoud</li>
-            </ol>
-            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-spacer size="24"></nldd-spacer>
             <nldd-accordion>
               <nldd-accordion-item text="Wat de controleur schreef, en het hele record">
                 <nldd-blockquote>
                   <p>Daarna verder getabd vanuit het menu Meer opties op 700 en 1008 pixels breed, wat de beoordelaar niet deed: de focus verlaat de pagina en begint bovenaan, omdat het menu na de voet in de code staat.</p>
                 </nldd-blockquote>
-                <nldd-text size="sm" color="secondary"><p>Uit de controle. Het eindoordeel is van de controleur, en de bevinding kwam in het rapport. Hieronder waarneming v-243-0043, zoals die is vastgelegd.</p></nldd-text>
+                <nldd-text size="sm" color="secondary"><p>Uit de controle. Het eindoordeel is van de controleur, en de bevinding kwam in het rapport. De schermafbeelding is v-243-0044, genomen na <code>tab 3</code> om 15:21 vanaf Feedback, in het open menu, 700 pixels breed. De nummers erop zette loep erbij voor de agent. Hieronder waarneming v-243-0043, zoals die is vastgelegd.</p></nldd-text>
                 <nldd-spacer size="12"></nldd-spacer>
                 <nldd-code-viewer appearance="box-tinted" language="json" wrap>{
   "alerts": [],
@@ -461,7 +457,7 @@
             <nldd-rich-text>
               <p>Tab volgt de volgorde van de code. Op het scherm hangt het menu direct onder de knop Meer opties, maar in de code staat het helemaal achteraan, na de links in de voet. Na het menu is de pagina dus op.</p>
             </nldd-rich-text>
-            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-spacer size="24"></nldd-spacer>
             <nldd-table accessible-label="Tab-volgorde op de pagina, 700 pixels breed, 79 stops" columns="7.5rem 1fr 7rem" sm-columns="5rem 1fr 4.5rem" background="base">
               <nldd-table-row slot="header">
                 <nldd-text-cell size="sm" text="Stop"></nldd-text-cell>
@@ -491,7 +487,7 @@
             <nldd-rich-text>
               <p>Het menu is een onderdeel van het designsysteem, en daar is het hersteld. Om 20:48 legde de organisatie vast dat die versie live gaat. De nameting drukt daarna weer drie keer op Tab vanuit hetzelfde menu, en nu sluit het menu en gaat de focus verder op de pagina.</p>
             </nldd-rich-text>
-            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-spacer size="24"></nldd-spacer>
             <div class="lp-compare-stops">
               <div>
                 <nldd-text size="sm"><p><strong>Controle om 15:21: de focus verlaat de pagina</strong></p></nldd-text>
@@ -512,9 +508,9 @@
                 </ol>
               </div>
             </div>
-            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-spacer size="24"></nldd-spacer>
             <nldd-inline-dialog variant="success" text="Besluit om 21:20: opgelost" supporting-text="Hersteld in NeRDS 0.3.14 (NLDD Designsysteem 0.13.2), en nagemeten."></nldd-inline-dialog>
-            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-spacer size="24"></nldd-spacer>
             <nldd-button-group>
               <nldd-button appearance="secondary" text="Lees dit in het rapport" href="voorbeeld/nerds/2026-10-29/#sc-2.4.3"></nldd-button>
             </nldd-button-group>

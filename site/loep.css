@@ -134,7 +134,7 @@
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--primitives-space-32);
+  gap: var(--primitives-space-48);
 }
 
 .lp-stations::before {
@@ -150,17 +150,16 @@
 .lp-station {
   position: relative;
   scroll-margin-top: var(--primitives-space-24);
-  padding: var(--primitives-space-24) var(--primitives-space-32) var(--primitives-space-32);
+  padding: var(--primitives-space-32) var(--primitives-space-40) var(--primitives-space-40);
   border-radius: var(--primitives-corner-radius-lg);
   background: var(--semantics-surfaces-base-background-color);
-  border: 2px solid transparent;
 }
 
 .lp-station::before {
   content: "";
   position: absolute;
   inset-inline-start: calc(-1 * (var(--lp-knot) + var(--primitives-space-16)) - 2px);
-  inset-block-start: var(--primitives-space-24);
+  inset-block-start: var(--primitives-space-32);
   box-sizing: border-box;
   width: var(--lp-knot);
   height: var(--lp-knot);
@@ -169,11 +168,7 @@
   background: var(--semantics-surfaces-base-background-color);
 }
 
-/* The station where the second agent overturned the first. */
-.lp-station-turn {
-  border-color: var(--semantics-content-critical-color);
-}
-
+/* The station where the second agent overturned the first: a filled knot on the thread, and a badge by its heading. */
 .lp-station-turn::before {
   background: var(--lp-thread-color);
 }
@@ -188,10 +183,11 @@
   }
 
   .lp-station {
-    padding: var(--primitives-space-16);
+    padding: var(--primitives-space-20);
   }
 
   .lp-station::before {
+    inset-block-start: var(--primitives-space-20);
     inset-inline-start: calc(-1 * (var(--lp-knot) + var(--primitives-space-8)) - 2px);
     border-width: 3px;
   }
@@ -213,7 +209,7 @@
 }
 
 .lp-shot figcaption {
-  margin-block-start: var(--primitives-space-8);
+  margin-block-start: var(--primitives-space-12);
 }
 
 /* The screenshot is light, so everything on it resolves its tokens as in light mode. */
@@ -234,24 +230,20 @@
   border-block-end: 1px solid var(--semantics-dividers-color);
 }
 
-.lp-address {
-  position: absolute;
-  inset-block: var(--primitives-space-8);
-  inset-inline: 20%;
-  border-radius: var(--primitives-corner-radius-full);
-  background: var(--semantics-surfaces-base-background-color);
-  box-shadow: inset 0 0 0 1px var(--semantics-dividers-color);
-}
-
 .lp-shot-page {
   position: relative;
+}
+
+/* Dimmed and without colour, so the agent's own numbers recede; the spots where the focus stood keep theirs. */
+.lp-shot-page nldd-image {
+  filter: grayscale(1);
 }
 
 .lp-scrim {
   position: absolute;
   inset: 0;
   background: var(--semantics-surfaces-base-background-color);
-  opacity: 0.6;
+  opacity: 0.72;
 }
 
 /* The same picture again, undimmed, cut to where the focus was. */
@@ -279,7 +271,8 @@
   box-shadow: 0 0 0 2px var(--semantics-surfaces-base-background-color);
 }
 
-.lp-mark-was {
+/* The one stop outside the page has a dashed ring; every other mark is the same. */
+.lp-mark-out {
   border-style: dashed;
 }
 
@@ -293,12 +286,6 @@
   background: var(--semantics-surfaces-accent-filled-background-color);
   color: var(--semantics-content-on-accent-filled-color);
   font: var(--primitives-font-body-sm-semi-bold-tight);
-}
-
-.lp-mark-was .lp-mark-label {
-  background: var(--semantics-surfaces-base-background-color);
-  color: var(--semantics-surfaces-accent-filled-background-color);
-  box-shadow: inset 0 0 0 2px var(--semantics-surfaces-accent-filled-background-color);
 }
 
 .lp-mark-github {
@@ -317,9 +304,14 @@
   inset-inline: calc(20% - 4px);
 }
 
-.lp-mark-bar .lp-mark-label,
 .lp-mark-skip .lp-mark-label {
   inset-inline-start: calc(100% + var(--primitives-space-8));
+}
+
+/* The bar is empty, so its label sits in the middle of the ring and never runs off a narrow frame. */
+.lp-mark-bar .lp-mark-label {
+  inset-inline-start: 50%;
+  translate: -50% -50%;
 }
 
 .lp-mark-skip {
@@ -399,13 +391,11 @@
 }
 
 /* One observation, read out: command, what it targeted, what came back. */
+/* Plain rows on the card, without a box of their own. */
 .lp-obs {
   margin: 0;
-  padding: var(--primitives-space-12) var(--primitives-space-16);
-  border-radius: var(--primitives-corner-radius-md);
-  background: var(--semantics-surfaces-tinted-background-color);
   display: grid;
-  gap: var(--primitives-space-4);
+  gap: var(--primitives-space-6);
   font: var(--primitives-font-body-sm-regular-snug);
   color: var(--context-content-color);
 }
@@ -440,7 +430,8 @@
   position: relative;
   padding: var(--primitives-space-6) var(--primitives-space-12);
   border-radius: var(--primitives-corner-radius-sm);
-  border: 2px solid var(--semantics-content-accent-color);
+  /* A quiet box: only the stop outside the page and the stop that stays on it carry a colour. */
+  border: 2px solid var(--semantics-dividers-color);
 }
 
 .lp-stops li + li::before {
@@ -477,7 +468,7 @@
 .lp-compare-stops {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--primitives-space-16);
+  gap: var(--primitives-space-24);
 }
 
 /* ---------- The comparison: two audits side by side ---------- */
