@@ -40,6 +40,11 @@ addEventListener("load", async () => {
   document.body.dataset.done = "ja";
 });`;
 
+// An element of a framework that is never registered, beside components that are defined one after the other.
+const ELEMENTS = `document.body.insertAdjacentHTML("beforeend", "<app-root></app-root><router-outlet></router-outlet><x-eerste></x-eerste><x-tweede></x-tweede>");
+setTimeout(() => customElements.define("x-eerste", class extends HTMLElement {}), 700);
+setTimeout(() => customElements.define("x-tweede", class extends HTMLElement {}), 1700);`;
+
 before(async () => {
   scratch = mkdtempSync(join(tmpdir(), "loep-settle-"));
   server = createServer((request, response) => {
@@ -47,6 +52,7 @@ before(async () => {
     const html = (text: string): void => void response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(text);
     if (path === "/" || path === "/long-poll") return html(PAGE("Lang wachten", LONG_POLL));
     if (path === "/burst") return html(PAGE("Na elkaar", BURST));
+    if (path === "/elements") return html(PAGE("Elementen", ELEMENTS));
     // Never answered until the test ends.
     if (path === "/poll") return void hanging.add(response);
     if (path === "/slow") return void setTimeout(() => response.writeHead(200, { "content-type": "application/json" }).end("{}"), 300);
@@ -91,6 +97,20 @@ test("a request that stays open does not hold the page until the cap, and is nam
   const { loaded, ms } = await loadOn(browser, "/long-poll");
   assert.ok(ms < 5000, `took ${Math.round(ms)} ms`);
   assertLongPollNoted(loaded.settle);
+});
+
+test("components still being defined are waited for, and names that never get a definition do not hold the page until the cap", async () => {
+  const context = await newContext(browser, { writes: null });
+  try {
+    const page = await context.newPage();
+    const began = performance.now();
+    await loadPage(page, `${origin}/elements`);
+    const ms = performance.now() - began;
+    assert.deepEqual(await page.evaluate(() => ["x-eerste", "x-tweede"].map((name) => customElements.get(name) !== undefined)), [true, true]);
+    assert.ok(ms < 6000, `took ${Math.round(ms)} ms`);
+  } finally {
+    await context.close();
+  }
 });
 
 test("requests that follow each other after the load are waited for, and leave no note", async () => {

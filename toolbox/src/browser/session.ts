@@ -1069,11 +1069,14 @@ export class PageContexts {
  * comes back says which requests those were, or what held the page until the cap, and is null when nothing did.
  * A page that does not answer within `SETTLE_ANSWER_MS` throws a `PageBusy`; the caller closes it.
  */
+/** How long no new custom element may be defined before the settle stops waiting for the rest: those will not come. */
+export const DEFINITION_STALL_MS = 1500;
+
 export async function settlePage(page: Page): Promise<SettleNote | null> {
   if (page.context().browser()?.browserType().name() !== "chromium") await passOnwardPage(page, SETTLE_ANSWER_MS);
   const note = await waitForQuietNetwork(page, RENDERING.settleTimeoutMs);
   const settled = page
-    .evaluate(async (timeout) => {
+    .evaluate(async ({ timeout, STALL_MS }) => {
       const names = new Set<string>();
       const visit = (root: Document | ShadowRoot): void => {
         for (const element of root.querySelectorAll("*")) {
@@ -1082,13 +1085,25 @@ export async function settlePage(page: Page): Promise<SettleNote | null> {
         }
       };
       visit(document);
-      const defined = Promise.all([...names].map((name) => customElements.whenDefined(name)));
+      // A name with a hyphen is not always a component that will come: Angular and other frameworks use such names
+      // for elements that are never registered. Wait while definitions still come in; stop once none came for a while.
+      const pause = (ms: number): Promise<void> => (window as unknown as { __loep?: { wait?: (ms: number) => Promise<void> } }).__loep?.wait?.(ms) ?? new Promise((resolve) => setTimeout(resolve, ms));
+      const defined = (async (): Promise<void> => {
+        let waiting = [...names].filter((name) => !customElements.get(name));
+        let quietSince = performance.now();
+        while (waiting.length > 0 && performance.now() - quietSince < STALL_MS) {
+          await pause(100);
+          const still = waiting.filter((name) => !customElements.get(name));
+          if (still.length < waiting.length) quietSince = performance.now();
+          waiting = still;
+        }
+      })();
       await Promise.race([
         Promise.all([defined, document.fonts.ready]),
         // The timer of the page itself, untouched: a wait of the toolbox is not a timer of the site (2.2.1).
         (window as unknown as { __loep?: { wait?: (ms: number) => Promise<void> } }).__loep?.wait?.(timeout) ?? new Promise((resolve) => setTimeout(resolve, timeout)),
       ]);
-    }, RENDERING.settleTimeoutMs)
+    }, { timeout: RENDERING.settleTimeoutMs, STALL_MS: DEFINITION_STALL_MS })
     .catch(() => undefined);
   await answerWithin(SETTLE_ANSWER_MS, settled, busyNl(SETTLE_ANSWER_MS, " na het laden"));
   // From here on the test browser may register listeners of its own; the page's own are recorded now.
