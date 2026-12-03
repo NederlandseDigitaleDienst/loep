@@ -139,7 +139,7 @@ test("an API host that was not declared is held back, and the person is told to 
   assert.equal(result.ok, false);
   assert.deepEqual(kinds(result), ["undeclared"]);
   const problem = result.problems.find((entry) => entry.kind === "undeclared")!;
-  assert.equal(problem.doNl, `verklaar deze host erbij: loep audit writes --run ${run} --add-origin ${at("api")}`);
+  assert.equal(problem.doNl, `verklaar deze host erbij: loep audit writes --run ${run} --add-origin ${at("api")} --declared-by "<naam>, <functie>"`);
   assert.equal(received.filter((entry) => entry.host === "api" && entry.method === "POST").length, before, "nothing reached the undeclared API");
   assert.match(checkLoginNl(result), /✗ fout: De app vraagt gegevens aan een host die niet verklaard is/);
 });

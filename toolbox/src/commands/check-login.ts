@@ -224,7 +224,7 @@ const REPORT_NL = "fout in loep, niet in jouw invoer: meld het op https://github
  * before its inventory names the host there with the other origins of the test environment.
  */
 export const addOriginNl = (runDir: string, origin: string, hasDeclaration: boolean): string =>
-  hasDeclaration ? `verklaar deze host erbij: loep audit writes --run ${runDir} --add-origin ${origin}` : `verklaar deze host bij de inventaris, naast de andere origins van de testomgeving: --test-environment ${origin}`;
+  hasDeclaration ? `verklaar deze host erbij: loep audit writes --run ${runDir} --add-origin ${origin} --declared-by "<naam>, <functie>"` : `verklaar deze host bij de inventaris, naast de andere origins van de testomgeving: --test-environment ${origin}`;
 
 /** Whether a request is the renewal of a login. */
 const renews = (entry: SeenRequest): boolean => entry.rule === "login-refresh" || /(?:^|\/)(?:refresh|token)$/i.test(entry.path);
