@@ -795,8 +795,6 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
   const startedAt = stepStart();
   // The origins of the site: the one of the start address first, then each further one given (--also-origin).
   const origins = originsOfRun(options.baseUrl, options.alsoOrigins);
-  // Before any browser opens: a first inventory has no inventory.json yet, and every origin of the site is the site, not another party.
-  announceSiteOrigins(options.out, origins);
   const origin = origins[0]!;
   const ownOrigin = (url: string): boolean => origins.includes(new URL(url).origin);
   const start = normaliseUrl(options.baseUrl);
@@ -811,6 +809,8 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
   // A run with a login: the session a person left behind, and the page that person pointed at.
   const login = runLoginMark();
   if (login && login.origin !== origin) throw new Error(`de inlogsessie van deze run is voor ${login.origin}, niet voor ${origin}`);
+  // Before any browser opens, once the origins passed their checks: a first inventory has no inventory.json yet, and every origin of the site is the site, not another party.
+  announceSiteOrigins(options.out, origins);
   // The run is where a session of a login lives: whoever keeps the run in a repository does not commit it by accident.
   ignoreSecrets(options.out);
   // A second call with the same --out goes on where an interrupted one stopped, as long as nothing that decides its pages differs (#775).

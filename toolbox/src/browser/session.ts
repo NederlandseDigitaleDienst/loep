@@ -636,6 +636,9 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   // In a command of the sweep, the scope of the run as a session has it: a secret of the run stays off a host outside it, as in a session.
   // A context with the login of a run outside the sweep (the inventory, the check of the login) keeps it off every host but the site too.
   const scope = runScope() ?? (login !== undefined && runDir !== undefined ? loginScopeOf(runDir, loginForRun(runDir)?.origin ?? runLoginMarkOf(runDir)) : null);
+  // A fixed read without a scope (a run without a login): the hosts of the site are still the site, its own request does not leave. Read once, as the context opens.
+  const fixedHosts = scope === null ? siteHostsOfRun(runDir) : [];
+  const fixedScope = scope ?? { hosts: fixedHosts, siteHosts: fixedHosts, runDir };
   // An evaluation must never change the site under test: only safe requests pass. The
   // exceptions are the origin of a test environment that the run was given at inventory, and
   // the read requests of a checked site model: a question to a search service, by method, origin and path.
@@ -687,9 +690,6 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     const fixed = route.request().isNavigationRequest() ? null : fixedReadFor(method, route.request().url(), route.request().headers());
     // What passed is noted for the report, which names every fixed rule that let something through.
     if (fixed) {
-      // Without a scope (a run without a login), the hosts of the site are still the site: its own request does not leave.
-      const fixedHosts = siteHostsOfRun(runDir);
-      const fixedScope = scope ?? { hosts: fixedHosts, siteHosts: fixedHosts, runDir };
       const onTheSite = onSite(fixedScope, route.request().url());
       return (onTheSite ? Promise.resolve(false) : refuseLeaving(route, context, fixedScope)).then((refused) => {
         if (refused) return undefined;

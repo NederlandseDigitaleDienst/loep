@@ -279,8 +279,10 @@ const REPORT_NL = `dit is een fout in loep, niet in jouw invoer. Meld het op ${I
 export interface HintContext {
   runDir: string;
   mark: Pick<LoginMark, "origin" | "loginUrl" | "role">;
-  /** The address the inventory starts at: that of the inventory, of the backlog, or else the origin of the login. */
+  /** The address the inventory starts at: that of the inventory, or else on the origin of the login (see `inventoryStartOf`). */
   siteUrl: string;
+  /** The further origins the inventory is given: the site of the backlog when the login is on another origin. */
+  alsoOrigins?: readonly string[];
   permission: WritePermission | null;
 }
 
@@ -291,11 +293,18 @@ export const loginAgainNl = (hints: Pick<HintContext, "runDir" | "mark">): strin
 /** A word for a POSIX shell that stays as it is: in single quotes, where nothing expands, with a single quote closed and escaped. */
 export const shellQuoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 
-/** Where the inventory of a run starts: the address of its inventory, of its site in the backlog, or else the origin of the login. */
-export function siteUrlOf(runDir: string, mark: Pick<LoginMark, "origin">): string {
+/**
+ * Where the inventory of a run starts: the address of its inventory, once there is one. Before that, the inventory has to
+ * start on the origin of the login (it refuses any other): the address of the site in the backlog when it is on that
+ * origin, else the origin of the login, with the site of the backlog as a further origin.
+ */
+export function inventoryStartOf(runDir: string, mark: Pick<LoginMark, "origin">, backlogUrl?: string | null): Pick<HintContext, "siteUrl" | "alsoOrigins"> {
   const path = join(runDir, "inventory.json");
   const inventory = existsSync(path) ? ((JSON.parse(readFileSync(path, "utf8")) as { baseUrl?: string }).baseUrl ?? null) : null;
-  return inventory ?? siteUrlOfRun(runDir) ?? `${mark.origin}/`;
+  if (inventory) return { siteUrl: inventory };
+  const backlog = backlogUrl === undefined ? siteUrlOfRun(runDir) : backlogUrl;
+  if (backlog === null || new URL(backlog).origin === mark.origin) return { siteUrl: backlog ?? `${mark.origin}/` };
+  return { siteUrl: `${mark.origin}/`, alsoOrigins: [new URL(backlog).origin] };
 }
 
 const localOrigin = (origin: string): boolean => isLocalHost(new URL(origin).hostname);
@@ -316,7 +325,8 @@ export interface Need {
 export function declareNl(hints: HintContext, origin: string, need: Need): string {
   const { runDir, mark, siteUrl, permission } = hints;
   const site = new URL(siteUrl).origin;
-  const inventory = `loep audit inventory ${siteUrl} --out ${runDir}`;
+  const further = hints.alsoOrigins ?? [];
+  const inventory = `loep audit inventory ${siteUrl} --out ${runDir}${further.map((entry) => ` --also-origin ${entry}`).join("")}`;
   const declared = permission ? grantsOf(permission).filter((grant) => grant.declaredBy && !grant.local) : [];
   const withLogin = declared.find((grant) => grantOriginsOf(grant).includes(mark.origin));
   if (localOrigin(mark.origin)) {
@@ -324,8 +334,8 @@ export function declareNl(hints: HintContext, origin: string, need: Need): strin
     if (localOrigin(origin)) {
       if (!isThisMachine(new URL(origin).hostname)) return `loep kan ${origin} niet naast een site op deze machine laten meedoen: alleen een adres op deze machine zelf kan dat. Draai deze dienst op localhost, of meld het op ${ISSUES}`;
       // As an origin of the site the host gets the values of the login; with a permission of its own it may get what only reads, such as Connect.
-      const flags = [...(need.login || !need.write ? [`--also-origin ${origin}`] : []), ...(need.write ? ["--allow-writes", `--test-environment ${origin}`] : [])];
-      return `${need.login || !need.write ? "laat deze host meedoen als deel van de site" : "geef de inventaris toestemming om te versturen, ook naar deze host"}: ${inventory} ${flags.join(" ")}`;
+      const flags = [...((need.login || !need.write) && !further.includes(origin) ? [`--also-origin ${origin}`] : []), ...(need.write ? ["--allow-writes", `--test-environment ${origin}`] : [])];
+      return `${need.login || !need.write ? "laat deze host meedoen als deel van de site (dan komen de pagina's van die host ook in de inventaris en in het rapport)" : "geef de inventaris toestemming om te versturen, ook naar deze host"}: ${inventory} ${flags.join(" ")}`;
     }
     if (need.login) return `loep kan dit hier niet: een waarde van de inlog van een site op deze machine gaat nooit naar ${origin}, een host elders. Draai de dienst ook op deze machine, of onderzoek de site op een testomgeving elders`;
     if (declared.length > 0) return `verklaar deze host erbij: loep audit writes --run ${runDir} --add-origin ${origin} --declared-by "<naam>, <functie>" --origin ${declared[0]!.origin}`;
@@ -506,7 +516,7 @@ export async function checkLogin(options: CheckLoginOptions): Promise<CheckLogin
   const stored = loginForRun(runDir);
   const refusal = stored ? loginRefusalNl(stored.origin, permission) : null;
   if (stored && refusal) {
-    const hints: HintContext = { runDir, mark: stored, siteUrl: siteUrlOf(runDir, stored), permission };
+    const hints: HintContext = { runDir, mark: stored, ...inventoryStartOf(runDir, stored), permission };
     return {
       run: runDir,
       ok: false,
@@ -524,10 +534,11 @@ export async function checkLogin(options: CheckLoginOptions): Promise<CheckLogin
   setRunWrites(permission ? writeAccess(runDir, permission, "check-login") : null);
   setRunReads(approvedReads(runDir), null, null);
   const declared = runWrites()?.origins ?? [];
-  // The site as the inventory will have it: its own inventory, or the address it starts at, and the site of the login.
-  const siteUrl = siteUrlOf(runDir, mark);
-  announceSiteOrigins(runDir, [new URL(siteUrl).origin]);
-  const sites = [...new Set([...siteOriginsOfRun(runDir), mark.origin])];
+  // The site as the inventory will have it: its own inventory, or the origin it will start at, which is that of the login.
+  // The site of the backlog is only in the hints: its origin gets values of the login once the person gives it to the inventory.
+  const start = inventoryStartOf(runDir, mark);
+  const startOrigin = new URL(start.siteUrl).origin;
+  const sites = [...new Set([...siteOriginsOfRun(runDir), startOrigin, mark.origin])];
   // The scope of the sweep, from the inventory; before it, the site of the login alone, as the inventory will set it.
   setRunScope(runDir);
   const siteHosts = sites.map((origin) => scopeHost(new URL(origin)));
@@ -535,11 +546,13 @@ export async function checkLogin(options: CheckLoginOptions): Promise<CheckLogin
   const pages = pagesToCheck(runDir, mark, options.urls ?? [], options.maxInventoryPages ?? DEFAULT_INVENTORY_PAGES);
   const dwellMs = options.dwellMs ?? DEFAULT_DWELL_MS;
   const browser = options.browser ?? (await launchBrowser());
+  let forget = (): void => undefined;
   const opened: CheckLoginResult["pages"] = [];
   const seen: SeenRequest[] = [];
   let socketFramesHeld = 0;
   let secondTested = false;
   try {
+    forget = announceSiteOrigins(runDir, [startOrigin]);
     for (const window of [1, 2] as const) {
       // The second window only asks whether the stored session still holds after the first one used it; it has nothing to say when the first fell back.
       if (window === 2 && opened.some((page) => page.url === mark.landingUrl && (page.fellBackNl || page.unreachableNl))) break;
@@ -560,10 +573,10 @@ export async function checkLogin(options: CheckLoginOptions): Promise<CheckLogin
     }
   } finally {
     setRunScope(null);
-    announceSiteOrigins(runDir, null);
+    forget();
     if (!options.browser) await browser.close().catch(() => undefined);
   }
-  const hints: HintContext = { runDir, mark, siteUrl, permission };
+  const hints: HintContext = { runDir, mark, ...start, permission };
   const problems = problemsOf({ hints, declared, sites, pages: opened, seen });
   const has = (kind: Problem["kind"]): boolean => problems.some((problem) => problem.kind === kind && problem.blocks);
   const held = seen.filter((entry) => !["read", "read-rule", "failed"].includes(entry.fate)).length + socketFramesHeld;

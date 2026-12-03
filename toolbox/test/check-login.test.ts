@@ -8,10 +8,10 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
 import { confirmLogin, launchBrowser } from "../src/browser/session.ts";
-import { checkLogin, checkLoginNl, declareNl, errorWithoutAddressNl, maskedPath, NoLoginError, problemsOf, sentNl, shellQuoted, type CheckLoginResult } from "../src/commands/check-login.ts";
+import { checkLogin, checkLoginNl, declareNl, errorWithoutAddressNl, inventoryStartOf, maskedPath, NoLoginError, problemsOf, sentNl, shellQuoted, type CheckLoginResult } from "../src/commands/check-login.ts";
 import { inventory } from "../src/commands/inventory.ts";
 import type { Terminal } from "../src/lib/recorded.ts";
-import { LOGIN_SESSION_FILE, setRunLogin, type LoginSession } from "../src/lib/login.ts";
+import { announceSiteOrigins, LOGIN_SESSION_FILE, setRunLogin, siteOriginsOfRun, type LoginSession } from "../src/lib/login.ts";
 import { setFixedReads, setRunReads, type FixedRead } from "../src/lib/reads.ts";
 import { registerGuarded } from "../src/lib/secrets.ts";
 import { decideWrites, extendDeclaration, setRunWrites, writeAccess, writeOriginsOf, WRITES_LOG, type WritePermission } from "../src/lib/writes.ts";
@@ -157,7 +157,7 @@ test("an API host that was not declared is held back, and the person is told to 
   assert.deepEqual(kinds(result), ["undeclared"]);
   const problem = result.problems.find((entry) => entry.kind === "undeclared")!;
   // A local origin is never declared, and the token of the login goes only to the site: the API joins the site, with a permission of its own.
-  assert.equal(problem.doNl, `laat deze host meedoen als deel van de site: loep audit inventory ${at("app")}/ --out ${run} --also-origin ${at("api")} --allow-writes --test-environment ${at("api")}`);
+  assert.equal(problem.doNl, `laat deze host meedoen als deel van de site (dan komen de pagina's van die host ook in de inventaris en in het rapport): loep audit inventory ${at("app")}/ --out ${run} --also-origin ${at("api")} --allow-writes --test-environment ${at("api")}`);
   assert.equal(received.filter((entry) => entry.host === "api" && entry.method === "POST").length, before, "nothing reached the undeclared API");
   assert.match(checkLoginNl(result), /✗ fout: De app haalt gegevens op of vernieuwt de inlog bij een host buiten de testomgeving/);
 });
@@ -333,7 +333,7 @@ test("a site on this machine with a local permission gets no add-origin hint, bu
   const result = await check(run);
   const api = result.problems.find((problem) => problem.kind === "undeclared" && problem.textNl.includes(at("api")))!;
   // The API reads with the token of the login, which goes only to the site: the host joins it, and may get the Connect read.
-  assert.equal(api.doNl, `laat deze host meedoen als deel van de site: loep audit inventory ${at("app")}/ --out ${run} --also-origin ${at("api")} --allow-writes --test-environment ${at("api")}`);
+  assert.equal(api.doNl, `laat deze host meedoen als deel van de site (dan komen de pagina's van die host ook in de inventaris en in het rapport): loep audit inventory ${at("app")}/ --out ${run} --also-origin ${at("api")} --allow-writes --test-environment ${at("api")}`);
   assertInventoryWorks(api.doNl);
   followHints(run, result);
   const again = await check(run);
@@ -540,4 +540,67 @@ test("the list says what was checked of the hosts, and a held request with a coo
   const note = problems.find((problem) => problem.kind === "held-elsewhere")!;
   assert.equal(note.blocks, false);
   assert.match(note.textNl, /misschien heeft de app het antwoord nodig/);
+});
+
+test("before an inventory, a site in the backlog on another origin than the login is a further origin, and the hint passes the start check of the inventory", { timeout: 120_000 }, async () => {
+  // Elsewhere: the declaration at the inventory starts on the origin of the login, with the site of the backlog next to it.
+  const remoteMark = { origin: "https://mijn.voorbeeld.nl", loginUrl: "https://mijn.voorbeeld.nl/login", role: null };
+  const remote = { runDir: "RUN", mark: remoteMark, ...inventoryStartOf("RUN", remoteMark, "https://www.voorbeeld.nl/start"), permission: null };
+  assert.deepEqual(remote, { runDir: "RUN", mark: remoteMark, siteUrl: "https://mijn.voorbeeld.nl/", alsoOrigins: ["https://www.voorbeeld.nl"], permission: null });
+  const declared = declareNl(remote, "https://api.voorbeeld.nl", { login: true, write: false });
+  const words = wordsOf(declared);
+  assert.equal(originsOfRun(words[3]!, valuesOf(words, "--also-origin"))[0], remoteMark.origin, "the inventory starts on the origin of the login");
+  assert.deepEqual(valuesOf(words, "--also-origin"), ["https://www.voorbeeld.nl"]);
+  assertInventoryWorks(declared);
+  // On this machine: the hint as given, run as the inventory, passes its own start check and opens the site of the backlog with the login.
+  validCookies = new Set([REAL_COOKIE]);
+  const run = join(scratch, `run-${++runs}`);
+  mkdirSync(run, { recursive: true });
+  const mijn = at("mijn");
+  const mark = { origin: mijn, loginUrl: `${mijn}/login`, landingUrl: `${mijn}/overzicht`, role: "beheerder", loggedInAt: new Date().toISOString() };
+  writeFileSync(join(run, LOGIN_SESSION_FILE), JSON.stringify({ schema: "loep/login-session/1", ...mark, storageState: { cookies: [{ name: "sessie", value: REAL_COOKIE, domain: ".example.localhost", path: "/", expires: -1, httpOnly: true, secure: false, sameSite: "Lax" }], origins: [] } }));
+  writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [], login: mark }));
+  const hint = declareNl({ runDir: run, mark, ...inventoryStartOf(run, mark, at("www", "/start")), permission: null }, mijn, { login: false, write: true });
+  const typed = wordsOf(hint);
+  assert.deepEqual(valuesOf(typed, "--also-origin"), [at("www")], hint);
+  const permission = assertInventoryWorks(hint)!;
+  try {
+    setRunWrites(writeAccess(run, permission, "inventory"));
+    setRunLogin(run, { writes: permission });
+    const before = received.length;
+    await inventory({ baseUrl: typed[3]!, out: run, maxPages: 2, alsoOrigins: valuesOf(typed, "--also-origin"), fixedUrls: [`${mijn}/overzicht`, at("www", "/overzicht")] });
+    assert.ok(received.slice(before).some((entry) => entry.host === "www" && entry.path === "/overzicht"));
+  } finally {
+    setRunWrites(null);
+    setRunLogin(null);
+  }
+});
+
+test("an announcement adds to the others and takes back only its own", () => {
+  const run = mkdtempSync(join(tmpdir(), "loep-announce-"));
+  try {
+    const first = announceSiteOrigins(run, ["https://a.nl", "https://b.nl"]);
+    const second = announceSiteOrigins(run, ["https://b.nl", "https://c.nl"]);
+    assert.deepEqual(siteOriginsOfRun(run).sort(), ["https://a.nl", "https://b.nl", "https://c.nl"]);
+    second();
+    second();
+    assert.deepEqual(siteOriginsOfRun(run).sort(), ["https://a.nl", "https://b.nl"]);
+    first();
+    assert.deepEqual(siteOriginsOfRun(run), []);
+  } finally {
+    rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("a dry run that ends takes back what it announced, and leaves what the inventory announced", { timeout: 120_000 }, async () => {
+  validCookies = new Set([REAL_COOKIE]);
+  const run = runWith([at("app"), at("api")]);
+  const forget = announceSiteOrigins(run, [at("www")]);
+  try {
+    await check(run);
+    assert.deepEqual(siteOriginsOfRun(run), [at("www")]);
+  } finally {
+    forget();
+  }
+  assert.deepEqual(siteOriginsOfRun(run), []);
 });
