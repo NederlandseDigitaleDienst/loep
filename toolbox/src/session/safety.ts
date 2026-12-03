@@ -131,7 +131,7 @@ const TOKEN_OUTSIDE_NL = "in deze run is ingelogd, en het verzoek naar een host 
  */
 const TOKEN_NAME = /token|session|jwt|csrf|xsrf|(?:^|[-_])auth(?:$|[-_])/i;
 /** A JSON Web Token: two parts in base64url that each start with `{"`, and a signature. */
-const JWT = /eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]*/;
+export const JWT = /eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]*/;
 
 /** Whether a run has a login: then the page can hold a token the site gave it after the login, which is in no register. */
 const hasLogin = (runDir: string): boolean => existsSync(join(runDir, LOGIN_SESSION_FILE)) || existsSync(join(runDir, IDLE_SESSION_FILE));

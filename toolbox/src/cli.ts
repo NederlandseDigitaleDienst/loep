@@ -46,7 +46,8 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          and a few pages as the run does, with everything that could change something held
                                          back, and says in one list what would go wrong (a session that falls back, an API
                                          host that is not declared, a value of the login that does not arrive, calls that
-                                         would take the budget for sending). Exit 1 when something blocks the inventory
+                                         would take the budget for sending). Exit 1 when something blocks the
+                                         inventory, 2 when the dry run itself failed
   watch-session --run <run> [--gaps 5,10,20,40,80] [--max-hours 8]
                                          The watch on the session of a run with a login. collect starts it in the background
                                          and evaluate stops it; a second start on the same run leaves the running one alone
@@ -647,10 +648,16 @@ async function main(): Promise<void> {
       if (!values.run) throw new Error("check-login vraagt --run <run>");
       const { checkLogin, checkLoginNl } = await import("./commands/check-login.ts");
       // --url may be given more than once; the option itself keeps only the last.
-      const urls = argv.flatMap((arg, index) => (arg === "--url" ? [argv[index + 1]!] : arg.startsWith("--url=") ? [arg.slice(6)] : [])).filter(Boolean);
-      const result = await checkLogin({ run: values.run, urls });
-      process.stdout.write(values.json ? `${JSON.stringify(result, null, 2)}\n` : checkLoginNl(result, values.details));
-      process.exitCode = result.ok ? 0 : 1;
+      const urls = argv.flatMap((arg, index) => (arg === "--url" ? [argv[index + 1] ?? ""] : arg.startsWith("--url=") ? [arg.slice(6)] : [])).filter((url) => url !== "" && !url.startsWith("-"));
+      // 1 means something blocks the inventory; 2 that the dry run itself failed, so nothing is known.
+      try {
+        const result = await checkLogin({ run: values.run, urls });
+        process.stdout.write(values.json ? `${JSON.stringify(result, null, 2)}\n` : checkLoginNl(result, values.details));
+        process.exitCode = result.ok ? 0 : 1;
+      } catch (error) {
+        process.stderr.write(`loep: de proef van de inlog liep vast: ${(error as Error).message ?? String(error)}\n`);
+        process.exitCode = 2;
+      }
       return;
     }
     case "watch-session": {
