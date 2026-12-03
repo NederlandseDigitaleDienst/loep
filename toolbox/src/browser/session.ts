@@ -621,7 +621,10 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   // only writing is allowed: what is on a clipboard is no business of a page under test.
   if (hasClipboardPermission(browser)) await context.grantPermissions(["clipboard-write"]);
   const writes = options.writes === undefined ? runWrites() : options.writes;
-  setTestEnvironment(context, writes ? { origins: writes.origins, loggedIn: login !== undefined } : null);
+  // A read of the test environment is no write: a context that may send nothing (writes: null), such as the one that checks
+  // whether the login still holds, still reads as the app does, or the renewal of a short session would look like a logout.
+  const environment = writes ?? runWrites();
+  setTestEnvironment(context, environment ? { origins: environment.origins, loggedIn: login !== undefined } : null);
   const reads = options.reads ?? runReads();
   // In a command of the sweep, the scope of the run as a session has it: a secret of the run stays off a host outside it, as in a session.
   const scope = runScope();

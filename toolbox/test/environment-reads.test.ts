@@ -11,7 +11,7 @@ import { environmentReadFor, familyOf, inTestEnvironment, readsByName, REFRESH_M
 import { LOGIN_SESSION_FILE } from "../src/lib/login.ts";
 import { fixedReadsLog, fixedReadsOfSweep, fixedReadsUsed, READS_FIXED_LOG, readsAllowedNl, setRunReads, type FixedReadPassed } from "../src/lib/reads.ts";
 import { guardContext, type Guard, type Scope } from "../src/session/safety.ts";
-import { writeAccess, type WritePermission } from "../src/lib/writes.ts";
+import { setRunWrites, writeAccess, type WritePermission } from "../src/lib/writes.ts";
 
 // A single-page app on a test environment reads all its data with Connect calls (POST) to an API on another host under
 // the same domain, and renews its short login with a POST to /refresh. The declared test environment and its siblings
@@ -175,6 +175,22 @@ test("the sweep of a run with a login lets the refresh of the login through", as
     assert.equal(arrived("authn.example", "POST", "/refresh"), 1);
   } finally {
     await context.close();
+  }
+});
+
+test("a window that may send nothing, such as the check whether the login holds, still reads on the test environment of the run", async () => {
+  setRunWrites(writeAccess(run, permission(), "collect"));
+  const context = await newContext(browser, { writes: null, storageState: { cookies: [], origins: [] } });
+  try {
+    const page = await context.newPage();
+    await page.goto(at(CONSOLE, "/"));
+    const before = arrived("authn.example", "POST", "/refresh");
+    assert.equal(await refresh(page, at("authn.example", "/refresh")), true, "the renewal of the login is a read, not a write");
+    assert.equal(arrived("authn.example", "POST", "/refresh"), before + 1);
+    assert.equal(await connect(page, at(API, CREATE)), false, "a write stays held back");
+  } finally {
+    await context.close();
+    setRunWrites(null);
   }
 });
 
