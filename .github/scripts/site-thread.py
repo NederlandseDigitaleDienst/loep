@@ -5,16 +5,18 @@
 """Pull the finding the landing page follows out of a sealed run.
 
 The landing page follows one finding of the audit of our own site, from the
-sentence in the report back to the measured value. Every number and time it
-shows comes from the run. This script reads them from the run, writes them to
-site/data/bevinding.json together with the two crops the checker took, and
-checks that every value it wrote also appears in site/index.html, so a page
-that drifts from the run fails here.
+sentence in the report back to the observations under it. The finding is the
+one where the two agents disagreed: the judge passed criterion 2.4.3 after one
+Tab in the menu Meer opties, the checker pressed Tab three times and failed it.
+Every number, time, quote and record the page shows comes from the run. This
+script reads them from the run, writes them to site/data/bevinding.json together
+with two screenshots the agents took, and checks that every value it wrote also
+appears in site/index.html, so a page that drifts from the run fails here.
 
 The run may be packed (gepakt.loep). The archive is only read, never changed.
 
 Usage:
-  uv run .github/scripts/site-thread.py <run-dir> <site-dir>   # write the JSON and crops, then check
+  uv run .github/scripts/site-thread.py <run-dir> <site-dir>   # write the JSON and images, then check
   uv run .github/scripts/site-thread.py --check <site-dir>     # check the page against the committed JSON
 """
 
@@ -30,11 +32,20 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image
 
-CRITERION = "1.4.4"
-FINDING = "F1"
-FLIPPED = "2.4.3"  # the criterion where the checker overturned the judge
+CRITERION = "2.4.3"
+JUDGE = "b-243"
+CHECKER = "v-243"
 ZONE = ZoneInfo("Europe/Amsterdam")
-CROPS = {"v-144/0007.png": "citaatblok-1280.webp", "v-144/0011.png": "citaatblok-640.webp"}
+# The judge's Tab, the checker's Tab, and the checker's look at the code order.
+JUDGE_TAB, JUDGE_LOOK = "0046", "0047"
+CHECK_OPEN, CHECK_TAB, CHECK_LOOK, CHECK_ORDER = "0042", "0043", "0044", "0048"
+RECHECK_TAB = "0006"
+# The top of the page at 700 pixels wide: the header with the open menu.
+SHOT_BOX = (0, 0, 700, 210)
+SHOTS = {f"{JUDGE}/{JUDGE_LOOK}.png": "focus-beoordelaar.webp", f"{CHECKER}/{CHECK_LOOK}.png": "focus-controleur.webp"}
+# Code-order stops shown in the table: the menu button, then the end of the page.
+ORDER_HEAD = (4,)
+ORDER_TAIL = 4  # the last four stops
 
 
 def read_json(path: Path):
@@ -84,92 +95,129 @@ def number(value: int) -> str:
     return f"{value:,}".replace(",", ".")
 
 
-def decimal(value: str) -> str:
-    return value.replace(".", ",")
+def sentence(text: str, start: str) -> str:
+    """The sentence in text that starts with start."""
+    return next(s.strip() for s in re.split(r"(?<=\.) ", text) if s.strip().startswith(start))
+
+
+def stops(observation: dict) -> list[str | None]:
+    """Where each Tab of a tab command landed; None is outside the page."""
+    return [None if s.get("outside") else s["text"] for s in observation["result"]["stops"]]
+
+
+def record(observation: dict) -> str:
+    """The observation as the page prints it, whole."""
+    text = json.dumps(observation, ensure_ascii=False, indent=2)
+    if "<" in text or "&" in text:
+        sys.exit(f"{observation['id']} needs escaping before it can go into the page")
+    return text
+
+
+def tab(observation: dict, before: dict) -> dict:
+    return {
+        "id": observation["id"],
+        "at": clock(observation["time"]),
+        "command": f"{observation['command']} {' '.join(observation['args'])}",
+        "viewport": observation["page"]["viewport"],
+        "from": before["result"]["focus"]["text"],
+        "stops": stops(observation),
+    }
 
 
 def extract(run: Run) -> dict:
     final = read_json(run.root / "verdicts" / CRITERION / "final.json")
-    finding = next(f for f in final["findings"] if f["key"] == FINDING)
+    judged = read_json(run.root / "verdicts" / CRITERION / "oordeel.json")
     evaluation = read_json(run.root / "evaluation.json")
-    report_finding = next(f for c in evaluation["criteria"] if c["id"] == CRITERION for f in c["findings"])
+    criterion = next(c for c in evaluation["criteria"] if c["id"] == CRITERION)
+    report_finding = criterion["findings"][0]
+    defect = next(d for d in evaluation["defects"] if report_finding["id"] in d["findingIds"])
+    decision = read_json(run.root / "besluiten" / f"{defect['id']}.json")
 
-    judge_session = run.json("observations/b-144/session.json")
-    judge_zoom = run.json("observations/b-144/0045.json")
-    check_session = run.json("observations/v-144/session.json")
-    wide = run.json("observations/v-144/0005.json")
-    narrow = run.json("observations/v-144/0010.json")
-    plain = run.json("observations/v-144/0006.json")
-    wide_px = wide["result"]["values"]["font-size"].removesuffix("px")
-    narrow_px = narrow["result"]["values"]["font-size"].removesuffix("px")
-    ratio = 2 * float(narrow_px) / float(wide_px)
+    judge_session = run.json(f"observations/{JUDGE}/session.json")
+    judge_tab = run.json(f"observations/{JUDGE}/{JUDGE_TAB}.json")
+    judge_before = run.json(f"observations/{JUDGE}/{int(JUDGE_TAB) - 1:04d}.json")
+    check_session = run.json(f"observations/{CHECKER}/session.json")
+    check_open = run.json(f"observations/{CHECKER}/{CHECK_OPEN}.json")
+    check_tab = run.json(f"observations/{CHECKER}/{CHECK_TAB}.json")
+    order = run.json(f"observations/{CHECKER}/{CHECK_ORDER}.json")
+    sequence = order["result"]["methods"][0]["result"]["sequence"]
+    middle = [s for s in sequence if ORDER_HEAD[-1] < s["index"] <= len(sequence) - ORDER_TAIL]
 
-    flipped = read_json(run.root / "verdicts" / FLIPPED / "final.json")
-    flipped_judge = read_json(run.root / "verdicts" / FLIPPED / "oordeel.json")
-    flip_judge_session = run.json("observations/b-243/session.json")
-    flip_check_session = run.json("observations/v-243/session.json")
+    recheck_dir = sorted((run.root / "rechecks" / report_finding["id"]).iterdir())[0]
+    recheck_at = recheck_dir.name[:11] + recheck_dir.name[11:].replace("-", ":", 2)
+    outcome = read_json(recheck_dir / "uitkomst.json")
+    recheck_session = outcome["session"]
+    recheck_tab = read_json(recheck_dir / "observations" / recheck_session / f"{RECHECK_TAB}.json")
+    recheck_before = read_json(recheck_dir / "observations" / recheck_session / f"{int(RECHECK_TAB) - 1:04d}.json")
 
     steps = read_json(run.root / "manifest.json")["steps"]
     evaluates = [s["at"] for s in steps if s["command"] == "evaluate"]
     tasks = [s["at"] for s in steps if s["command"] == "tasks"]
     signature = read_json(run.root / "signed" / "signature.json")
-    defect = next(d for d in evaluation["defects"] if report_finding["id"] in d["findingIds"])
-    decision = read_json(run.root / "besluiten" / f"{defect['id']}.json")
-    recheck = sorted(p.name for p in (run.root / "rechecks" / report_finding["id"]).iterdir())[0]
-    recheck_at = recheck[:11] + recheck[11:].replace("-", ":", 2)
 
     inventory = read_json(run.root / "inventory.json")["pages"]
     contrast = read_json(run.root / "contrast.json")
     names = list(run.index or {}) + [str(p.relative_to(run.root)) for p in (run.root / "observations").glob("*/*.json")]
     observations = sorted({n for n in names if re.fullmatch(r"observations/[^/]+/\d{4}\.json", n)})
-    rondgang = [read_json(p) for p in (run.root / "rondgang").glob("*.json")]
-    candidates = sum(len(r["candidates"]) for r in rondgang if isinstance(r, dict) and "candidates" in r)
-    findings = sum(len(c["findings"]) for c in evaluation["criteria"])
 
-    data = {
+    menu_note = next(o for o in judged["observations"] if "Meer opties" in o["checkedNl"])
+    return {
         "run": {"site": "nerds.digitaledienst.overheid.nl", "date": "2026-10-29", "seal": signature["sealSha256"]},
         "finding": {
             "id": report_finding["id"],
             "criterion": CRITERION,
-            "title": finding["titleNl"],
-            "severity": finding["severity"],
-            "reportSentence": final["summaryNl"],
-            "observed": finding["observedNl"],
-            "impact": finding["impactNl"],
+            "criterionTitle": criterion["titleNl"],
+            "title": report_finding["titleNl"],
+            "severity": final["findings"][0]["severity"],
+            "outcome": final["outcome"],
+            "reportSentence": criterion["summaryNl"],
+            "observed": report_finding["observedNl"],
+            "defect": defect["id"],
         },
         "judge": {
-            "session": judge_session["session"],
+            "session": JUDGE,
             "start": clock(judge_session["startedAt"]),
             "commands": judge_session["commands"],
-            "zoom": {"id": judge_zoom["id"], "at": clock(judge_zoom["time"])},
-            "rule": final["rule"],
-            "observed": next(o["observedNl"] for o in final["observations"] if judge_zoom["id"] in o["evidence"]),
+            "outcome": final["verification"]["judgeOutcome"],
+            "summary": judged["summaryNl"],
+            "menuNote": sentence(menu_note["observedNl"], "Meer opties:"),
+            "tab": tab(judge_tab, judge_before),
+            "look": f"{JUDGE}-{JUDGE_LOOK}",
+            "record": record(judge_tab),
         },
         "check": {
-            "session": check_session["session"],
+            "session": CHECKER,
             "start": clock(check_session["startedAt"]),
-            "seconds": round((local(check_session["stoppedAt"]) - local(check_session["startedAt"])).total_seconds()),
             "commands": check_session["commands"],
-            "reproduced": final["verification"]["findings"][0]["reproduced"],
-            "evidence": final["verification"]["findings"][0]["evidence"],
+            "outcome": final["outcome"],
+            "attack": sentence(final["verification"]["attackNl"], "Daarna"),
+            "tab": tab(check_tab, check_open),
+            "look": f"{CHECKER}-{CHECK_LOOK}",
+            "record": record(check_tab),
         },
-        "observations": {
-            "wide": {"id": wide["id"], "viewport": wide["page"]["viewport"], "target": wide["target"]["path"][0], "fontSize": wide["result"]["values"]["font-size"]},
-            "narrow": {"id": narrow["id"], "viewport": narrow["page"]["viewport"], "fontSize": narrow["result"]["values"]["font-size"]},
-            "plain": {"id": plain["id"], "fontSize": plain["result"]["values"]["font-size"]},
+        "order": {
+            "id": order["id"],
+            "at": clock(order["time"]),
+            "total": len(sequence),
+            "rows": [
+                {"index": s["index"], "text": s["text"], "y": s["box"]["y"], "menu": s["path"][0].startswith("#nldd-menu")}
+                for s in sequence
+                if s["index"] in ORDER_HEAD or s["index"] > len(sequence) - ORDER_TAIL
+            ],
+            "middle": {"from": middle[0]["index"], "to": middle[-1]["index"], "yFrom": min(s["box"]["y"] for s in middle), "yTo": max(s["box"]["y"] for s in middle)},
         },
-        "measured": {"wide": decimal(wide_px), "narrow": decimal(narrow_px), "expected": decimal(f"{2 * float(wide_px):.3f}"), "got": decimal(f"{2 * float(narrow_px):.3f}"), "ratio": decimal(f"{ratio:.2f}")},
-        "flipped": {
-            "criterion": FLIPPED,
-            "judgeStart": clock(flip_judge_session["startedAt"]),
-            "checkStart": clock(flip_check_session["startedAt"]),
-            "judgeOutcome": flipped["verification"]["judgeOutcome"],
-            "outcome": flipped["outcome"],
-            "judgeSummary": flipped_judge["summaryNl"],
-            "attack": flipped["verification"]["attackNl"],
-            "title": flipped["findings"][0]["titleNl"],
-            "severity": flipped["findings"][0]["severity"],
-            "dropped": sum(len(c["dropped"]) for c in evaluation["criteria"]),
+        "recheck": {
+            "session": recheck_session,
+            "start": clock(recheck_at),
+            "outcome": outcome["findings"][0]["outcome"],
+            "tab": tab(recheck_tab, recheck_before),
+            "menuClosed": recheck_tab["result"]["expandedAfter"] == 0,
+        },
+        "decision": {
+            "planned": clock(decision["previous"][0]["decidedAt"]),
+            "decided": clock(decision["decidedAt"]),
+            "decision": decision["decision"],
+            "what": decision["whatNl"].split(";")[0],
         },
         "day": {
             "start": clock(steps[0]["at"]),
@@ -177,46 +225,47 @@ def extract(run: Run) -> dict:
             "agentsUntil": clock(tasks[-1]),
             "report": clock(evaluates[0]),
             "signed": clock(signature["signedAt"]),
-            "recheck": clock(recheck_at),
-            "decided": clock(decision["decidedAt"]),
-            "decision": decision["decision"],
         },
-        "funnel": {
+        "figures": {
             "pages": len(inventory),
-            "elements": sum(p["counts"]["elements"] for p in inventory),
-            "contrast": sum(len(p["measurements"]) for p in contrast),
             "observations": len(observations),
             "sessions": len({n.split("/")[1] for n in observations}),
-            "candidates": candidates,
+            "contrast": sum(len(p["measurements"]) for p in contrast),
             "criteria": len(evaluation["criteria"]),
-            "findings": findings,
-            "defects": len(evaluation["defects"]),
+            "open": sum(c["outcome"] == "cantTell" for c in evaluation["criteria"]),
             "signatures": 1,
         },
     }
-    return data
 
 
 def shown(data: dict) -> list[str]:
     """The values the page has to show, written as the page writes them."""
-    f, j, c, o, m, x, d, n = (data[k] for k in ("finding", "judge", "check", "observations", "measured", "flipped", "day", "funnel"))
-    return [
-        f["title"], f["reportSentence"], j["observed"], j["zoom"]["id"], j["start"], c["start"],
-        f"{c['seconds']} seconden", f"{c['commands']} commando's", *c["evidence"],
-        o["wide"]["id"], o["narrow"]["id"], o["wide"]["fontSize"], o["narrow"]["fontSize"], o["wide"]["target"],
-        f"{m['wide']} pixels", f"{m['narrow']} pixels", m["expected"], m["got"], f"{m['ratio']} keer",
-        x["judgeSummary"], x["title"], x["judgeStart"], x["checkStart"],
-        d["start"], d["agentsFrom"], d["agentsUntil"], d["report"], d["signed"], d["recheck"], d["decided"],
-        number(n["elements"]), number(n["contrast"]), number(n["observations"]), str(n["sessions"]), str(n["candidates"]),
+    f, j, c, o, r, d, day, n = (data[k] for k in ("finding", "judge", "check", "order", "recheck", "decision", "day", "figures"))
+    values = [
+        f["title"], f["criterionTitle"], f"Ernst {f['severity']}",
+        j["session"], j["start"], j["menuNote"], j["tab"]["id"], j["tab"]["command"], j["look"], j["record"],
+        c["session"], c["start"], c["attack"], c["tab"]["id"], c["tab"]["command"], c["look"], c["record"],
+        o["id"], o["at"], f"van {o['total']}", f"{o['middle']['from']} tot en met {o['middle']['to']}", f"{o['middle']['yFrom']} tot {o['middle']['yTo']}",
+        r["session"], r["start"], r["tab"]["id"],
+        f"{d['decided']}: {d['decision']}", d["what"], d["planned"],
+        day["start"], day["agentsFrom"], day["agentsUntil"], day["report"], day["signed"],
+        f"{n['pages']} pagina's", number(n["observations"]), number(n["contrast"]), f"{n['criteria']} oordelen", f"{n['open']} open",
     ]
+    for t in (j["tab"], c["tab"], r["tab"]):
+        values += [s for s in t["stops"] if s] + [t["from"], f"{t['viewport']['width']} pixels breed"]
+    for row in o["rows"]:
+        values += [f">{row['index']}<", f">{row['y']}<"]
+    return values
 
 
 def check(site: Path) -> None:
     data = read_json(site / "data" / "bevinding.json")
-    page = " ".join((site / "index.html").read_text().split())
-    missing = [value for value in shown(data) if " ".join(value.split()) not in page]
+    html = (site / "index.html").read_text()
+    page = " ".join(html.split())
+    text = " ".join(re.sub(r"<[^>]+>", " ", html).split())  # the words a reader sees, without markup
+    missing = [value for value in shown(data) if " ".join(value.split()) not in page and " ".join(value.split()) not in text]
     if missing:
-        sys.exit("index.html no longer shows these values from the run:\n  " + "\n  ".join(missing))
+        sys.exit("index.html no longer shows these values from the run:\n  " + "\n  ".join(v[:120] for v in missing))
     print(f"index.html shows all {len(shown(data))} values from the run")
 
 
@@ -229,9 +278,9 @@ def main() -> None:
     data = extract(reader)
     (site / "data").mkdir(exist_ok=True)
     (site / "data" / "bevinding.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-    for source, target in CROPS.items():
-        image = Image.open(io.BytesIO(reader.read("observations/" + source))).convert("RGB")
-        image.save(site / "img" / target, "WEBP", quality=82, method=6)
+    for source, target in SHOTS.items():
+        image = Image.open(io.BytesIO(reader.read("observations/" + source))).convert("RGB").crop(SHOT_BOX)
+        image.save(site / "img" / target, "WEBP", quality=86, method=6)
     check(site)
 
 

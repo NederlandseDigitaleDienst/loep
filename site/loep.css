@@ -1,34 +1,114 @@
 /*
- * The custom parts of the landing page: the thread of one finding, the lanes, the funnel
- * and the day. Everything else on the page is a component of the design system. Colors,
- * sizes and type come from its tokens, so light and dark follow it.
+ * The custom parts of the landing page: the first screen, the thread of one finding,
+ * the figures, the lanes and the day. Everything else on the page is a component of the
+ * design system. Colors, sizes and type come from its tokens, so light and dark follow it.
  */
 
-.lp-visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 
-/* ---------- The thread ---------- */
+/* ---------- The first screen ---------- */
 
-.lp-thread {
+.lp-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--primitives-space-24);
+}
+
+@media (min-width: 64rem) {
+  .lp-intro {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    gap: var(--primitives-space-48);
+    align-items: center;
+  }
+}
+
+/* ---------- The thread: the sentence on the left, the evidence on the right ---------- */
+
+.lp-follow {
   --lp-thread-color: var(--semantics-content-accent-color);
   --lp-knot: 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--primitives-space-32);
+}
+
+@media (min-width: 64rem) {
+  .lp-follow {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+    gap: var(--primitives-space-64);
+    align-items: start;
+  }
+}
+
+/*
+ * The sentence stays in view while the evidence scrolls past, only where it fits: a wide
+ * window of some height. At 200% zoom or on a phone it is part of the page again, and it
+ * never covers anything, because it has a column of its own.
+ */
+@media (min-width: 64rem) and (min-height: 40rem) {
+  .lp-follow-sentence {
+    position: sticky;
+    top: var(--primitives-space-24);
+  }
+}
+
+.lp-index ol {
   list-style: none;
   margin: 0;
   padding: 0;
-  position: relative;
-  max-width: 52rem;
+  display: grid;
+  gap: var(--primitives-space-4);
+  border-inline-start: 2px solid var(--semantics-dividers-color);
 }
 
-.lp-thread::before {
+.lp-index a {
+  display: grid;
+  grid-template-columns: 3.5rem 1fr;
+  gap: var(--primitives-space-8);
+  padding: var(--primitives-space-6) var(--primitives-space-12);
+  margin-inline-start: -2px;
+  border-inline-start: 4px solid transparent;
+  font: var(--primitives-font-body-md-regular-snug);
+  color: var(--context-link-color, var(--semantics-content-accent-color));
+  text-underline-offset: 0.2em;
+}
+
+.lp-index time {
+  font-variant-numeric: tabular-nums;
+  color: var(--context-content-secondary-color);
+  text-decoration: none;
+}
+
+.lp-index a:focus-visible {
+  outline: var(--semantics-focus-ring-outline);
+  outline-offset: var(--semantics-focus-ring-outline-offset);
+  border-radius: var(--primitives-corner-radius-xs);
+}
+
+/* Where the reader is, set by loep.js: a bar and bold text, not color alone. */
+.lp-index a[aria-current] {
+  border-inline-start-color: var(--lp-thread-color);
+  font: var(--primitives-font-body-md-semi-bold-snug);
+}
+
+.lp-stations {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 calc(var(--lp-knot) + var(--primitives-space-16));
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--primitives-space-32);
+}
+
+.lp-stations::before {
   content: "";
   position: absolute;
-  inset-block: var(--primitives-space-8) var(--primitives-space-24);
+  inset-block: var(--primitives-space-32);
   inset-inline-start: calc(var(--lp-knot) / 2 - 2px);
   width: 4px;
   border-radius: 2px;
@@ -37,19 +117,18 @@
 
 .lp-station {
   position: relative;
-  padding-inline-start: calc(var(--lp-knot) + var(--primitives-space-24));
-  padding-block-end: var(--primitives-space-48);
-}
-
-.lp-station:last-child {
-  padding-block-end: 0;
+  scroll-margin-top: var(--primitives-space-24);
+  padding: var(--primitives-space-24) var(--primitives-space-32) var(--primitives-space-32);
+  border-radius: var(--primitives-corner-radius-lg);
+  background: var(--semantics-surfaces-base-background-color);
+  border: 2px solid transparent;
 }
 
 .lp-station::before {
   content: "";
   position: absolute;
-  inset-inline-start: 0;
-  inset-block-start: var(--primitives-space-4);
+  inset-inline-start: calc(-1 * (var(--lp-knot) + var(--primitives-space-16)) - 2px);
+  inset-block-start: var(--primitives-space-24);
   box-sizing: border-box;
   width: var(--lp-knot);
   height: var(--lp-knot);
@@ -58,114 +137,222 @@
   background: var(--semantics-surfaces-base-background-color);
 }
 
-.lp-station:first-child::before {
+/* The station where the second agent overturned the first. */
+.lp-station-turn {
+  border-color: var(--semantics-content-critical-color);
+}
+
+.lp-station-turn::before {
   background: var(--lp-thread-color);
 }
 
-.lp-station h3:focus {
-  outline: var(--semantics-focus-ring-outline);
-  outline-offset: var(--semantics-focus-ring-outline-offset);
-  border-radius: var(--primitives-corner-radius-xs);
-}
-
-.lp-station h3:focus:not(:focus-visible) {
-  outline: none;
-}
-
-/* Before the script runs, and without it, every station is visible. */
-.lp-thread-controls[hidden],
-.lp-station[hidden] {
-  display: none;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .lp-arrive {
-    animation: lp-arrive var(--primitives-transition-duration-slow, 300ms) var(--primitives-transition-easing-default, ease-out) both;
+@media (max-width: 40rem) {
+  .lp-follow {
+    --lp-knot: 16px;
   }
 
-  .lp-arrive .lp-measure-fill {
-    animation: lp-grow 700ms var(--primitives-transition-easing-default, ease-out) 200ms both;
+  .lp-stations {
+    padding-inline-start: calc(var(--lp-knot) + var(--primitives-space-8));
   }
-}
 
-@keyframes lp-arrive {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
+  .lp-station {
+    padding: var(--primitives-space-16);
+  }
+
+  .lp-station::before {
+    inset-inline-start: calc(-1 * (var(--lp-knot) + var(--primitives-space-8)) - 2px);
+    border-width: 3px;
+  }
+
+  .lp-obs div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .lp-mark-label {
+    padding: 0 var(--primitives-space-4);
+    font: var(--primitives-font-body-xs-regular-snug);
   }
 }
 
-@keyframes lp-grow {
-  from {
-    transform: scaleX(0);
-  }
-}
-
-/*
- * The two crops at one and the same scale, so the smaller letters in the narrow window
- * look smaller here too: 682 and 577 pixels wide at most, and shrunk together below that.
- */
-.lp-crops {
-  display: grid;
-  gap: var(--primitives-space-16);
-  max-width: 682px;
-}
-
-.lp-crop-narrow {
-  width: 84.6%;
-}
-
-/* The measured value: what 200% asks for against what the page gave. */
-.lp-measure {
-  display: grid;
-  gap: var(--primitives-space-16);
+/* A screenshot the agents took, with the spot marked on top of it. */
+.lp-shot {
   margin: 0;
 }
 
-.lp-measure-row {
-  display: grid;
-  gap: var(--primitives-space-6);
+.lp-shot figcaption {
+  margin-block-start: var(--primitives-space-8);
 }
 
-.lp-measure-label {
+/* The screenshot is light, so the marks resolve their tokens as in light mode. */
+.lp-shot-frame {
+  color-scheme: light;
+  position: relative;
+  border-radius: var(--primitives-corner-radius-md);
+  box-shadow: 0 0 0 1px var(--semantics-dividers-color);
+}
+
+.lp-mark {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: var(--primitives-corner-radius-sm);
+  border: 3px solid var(--semantics-surfaces-accent-filled-background-color);
+  box-shadow: 0 0 0 2px var(--semantics-surfaces-base-background-color);
+}
+
+.lp-mark-was {
+  border-style: dashed;
+}
+
+.lp-mark-label {
+  position: absolute;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  white-space: nowrap;
+  padding: var(--primitives-space-2) var(--primitives-space-8);
+  border-radius: var(--primitives-corner-radius-sm);
+  background: var(--semantics-surfaces-accent-filled-background-color);
+  color: var(--semantics-content-on-accent-filled-color);
+  font: var(--primitives-font-body-sm-semi-bold-tight);
+}
+
+.lp-mark-was .lp-mark-label {
+  background: var(--semantics-surfaces-base-background-color);
+  color: var(--semantics-surfaces-accent-filled-background-color);
+  box-shadow: inset 0 0 0 2px var(--semantics-surfaces-accent-filled-background-color);
+}
+
+/* Boxes measured in the run, as a share of the 700 by 210 pixel crop. */
+.lp-mark-github {
+  left: calc(394 / 700 * 100% - 4px);
+  top: calc(170 / 210 * 100% - 4px);
+  width: calc(268 / 700 * 100% + 8px);
+  height: calc(32 / 210 * 100% + 8px);
+}
+
+.lp-mark-github .lp-mark-label {
+  inset-inline-end: calc(100% + var(--primitives-space-8));
+}
+
+.lp-mark-skip {
+  left: 0;
+  top: 0;
+  width: calc(214 / 700 * 100% + 4px);
+  height: calc(52 / 210 * 100% + 4px);
+}
+
+.lp-mark-skip .lp-mark-label {
+  inset-inline-start: calc(100% + var(--primitives-space-8));
+}
+
+/* One observation, read out: command, what it targeted, what came back. */
+.lp-obs {
+  margin: 0;
+  padding: var(--primitives-space-12) var(--primitives-space-16);
+  border-radius: var(--primitives-corner-radius-md);
+  background: var(--semantics-surfaces-tinted-background-color);
+  display: grid;
+  gap: var(--primitives-space-4);
+  font: var(--primitives-font-body-sm-regular-snug);
+  color: var(--context-content-color);
+}
+
+.lp-obs div {
+  display: grid;
+  grid-template-columns: 7.5rem 1fr;
+  gap: var(--primitives-space-12);
+}
+
+.lp-obs dt {
+  color: var(--context-content-secondary-color);
+}
+
+.lp-obs dd {
+  margin: 0;
+}
+
+.lp-stops {
+  list-style: none;
+  margin: var(--primitives-space-12) 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--primitives-space-8) var(--primitives-space-24);
+  font: var(--primitives-font-body-md-semi-bold-snug);
+  color: var(--context-content-color);
+}
+
+.lp-stops li {
+  position: relative;
+  padding: var(--primitives-space-6) var(--primitives-space-12);
+  border-radius: var(--primitives-corner-radius-sm);
+  border: 2px solid var(--semantics-content-accent-color);
+}
+
+.lp-stops li + li::before {
+  content: "\2192" / "";
+  position: absolute;
+  inset-inline-end: calc(100% + var(--primitives-space-4));
+  color: var(--context-content-secondary-color);
+}
+
+.lp-stop-n {
+  display: block;
+  font: var(--primitives-font-body-xs-regular-snug);
+  color: var(--context-content-secondary-color);
+}
+
+.lp-stops .lp-stop-out {
+  border-style: dashed;
+  border-color: var(--semantics-content-critical-color);
+  color: var(--semantics-content-critical-color);
+}
+
+.lp-compare-stops {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--primitives-space-24);
+}
+
+.lp-compare-stops .lp-stops {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--primitives-space-20);
+}
+
+.lp-compare-stops .lp-stops li + li::before {
+  content: "\2193" / "";
+  inset-inline-end: auto;
+  inset-inline-start: var(--primitives-space-12);
+  inset-block-end: calc(100% - 2px);
+}
+
+/* ---------- The figures under the comparison ---------- */
+
+.lp-figures {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--primitives-space-24) var(--primitives-space-48);
   font: var(--primitives-font-body-md-regular-snug);
   color: var(--context-content-color);
-  margin: 0;
 }
 
-.lp-measure-label strong {
-  font-weight: var(--primitives-font-weight-body-bold);
-}
-
-.lp-measure-track {
-  height: var(--primitives-space-24);
-  border-radius: var(--primitives-corner-radius-xs);
-  border: 2px dashed var(--context-content-secondary-color);
-  box-sizing: border-box;
-  overflow: hidden;
-}
-
-.lp-measure-fill {
+.lp-figure {
   display: block;
-  height: 100%;
-  background: var(--lp-thread-color, var(--semantics-content-accent-color));
-  transform-origin: left center;
-}
-
-.lp-measure-fill.lp-full {
-  width: 100%;
-}
-
-/* 40,512 of 45,568 pixels */
-.lp-measure-fill.lp-short {
-  width: 88.9%;
+  font: var(--primitives-font-display-2-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--semantics-content-accent-color);
 }
 
 /* ---------- Lanes and acts ---------- */
 
 .lp-lanes {
   display: grid;
-  gap: var(--primitives-space-8);
+  gap: var(--primitives-space-12);
 }
 
 .lp-acts {
@@ -173,7 +360,7 @@
   margin: 0;
   padding: 0;
   display: grid;
-  gap: var(--primitives-space-24);
+  gap: var(--primitives-space-32);
 }
 
 .lp-act {
@@ -182,55 +369,64 @@
 }
 
 .lp-act-title {
-  font: var(--primitives-font-display-5-sm);
+  font: var(--primitives-font-display-4-sm);
   color: var(--context-content-color);
-  margin: 0;
+  margin: 0 0 var(--primitives-space-4);
 }
 
 .lp-act-number {
   display: block;
-  font: var(--primitives-font-body-sm-regular-snug);
+  font: var(--primitives-font-body-md-regular-snug);
   color: var(--context-content-secondary-color);
-}
-
-.lp-lane {
-  border-radius: var(--primitives-corner-radius-sm);
-  padding: var(--primitives-space-12);
-  border-inline-start: 6px solid var(--lp-lane-color);
-  background: var(--lp-lane-background);
 }
 
 .lp-lane-script {
   --lp-lane-color: var(--semantics-categories-groen-filled-background-color);
+  --lp-lane-on-color: var(--semantics-categories-groen-filled-content-color);
   --lp-lane-background: var(--semantics-categories-groen-tinted-background-color);
-  --context-content-color: var(--semantics-categories-groen-tinted-content-color);
-  --context-content-secondary-color: var(--semantics-categories-groen-tinted-content-secondary-color);
+  --lp-lane-content: var(--semantics-categories-groen-tinted-content-color);
+  --lp-lane-content-secondary: var(--semantics-categories-groen-tinted-content-secondary-color);
 }
 
 .lp-lane-agent {
   --lp-lane-color: var(--semantics-categories-paars-filled-background-color);
+  --lp-lane-on-color: var(--semantics-categories-paars-filled-content-color);
   --lp-lane-background: var(--semantics-categories-paars-tinted-background-color);
-  --context-content-color: var(--semantics-categories-paars-tinted-content-color);
-  --context-content-secondary-color: var(--semantics-categories-paars-tinted-content-secondary-color);
+  --lp-lane-content: var(--semantics-categories-paars-tinted-content-color);
+  --lp-lane-content-secondary: var(--semantics-categories-paars-tinted-content-secondary-color);
 }
 
 .lp-lane-mens {
   --lp-lane-color: var(--semantics-categories-oranje-filled-background-color);
+  --lp-lane-on-color: var(--semantics-categories-oranje-filled-content-color);
   --lp-lane-background: var(--semantics-categories-oranje-tinted-background-color);
-  --context-content-color: var(--semantics-categories-oranje-tinted-content-color);
-  --context-content-secondary-color: var(--semantics-categories-oranje-tinted-content-secondary-color);
+  --lp-lane-content: var(--semantics-categories-oranje-tinted-content-color);
+  --lp-lane-content-secondary: var(--semantics-categories-oranje-tinted-content-secondary-color);
+}
+
+.lp-lane {
+  --context-content-color: var(--lp-lane-content);
+  --context-content-secondary-color: var(--lp-lane-content-secondary);
+  border-radius: var(--primitives-corner-radius-md);
+  padding: var(--primitives-space-16);
+  border-inline-start: 8px solid var(--lp-lane-color);
+  background: var(--lp-lane-background);
 }
 
 .lp-lane-empty {
   background: transparent;
   border-inline-start-style: dotted;
+  --context-content-color: var(--semantics-content-secondary-color);
 }
 
 .lp-lane-name {
-  display: block;
-  margin: 0 0 var(--primitives-space-6);
+  display: inline-block;
+  margin: 0 0 var(--primitives-space-8);
+  padding: var(--primitives-space-2) var(--primitives-space-8);
+  border-radius: var(--primitives-corner-radius-sm);
+  background: var(--lp-lane-color);
+  color: var(--lp-lane-on-color);
   font: var(--primitives-font-body-sm-semi-bold-tight);
-  color: var(--context-content-color);
 }
 
 .lp-steps {
@@ -238,18 +434,19 @@
   margin: 0;
   padding: 0;
   display: grid;
-  gap: var(--primitives-space-6);
+  gap: var(--primitives-space-8);
 }
 
 .lp-step {
-  font: var(--primitives-font-body-sm-regular-snug);
+  margin: 0;
+  font: var(--primitives-font-body-md-regular-snug);
   color: var(--context-content-color);
 }
 
 .lp-trace {
   display: block;
   margin-block-start: var(--primitives-space-4);
-  padding-inline-start: var(--primitives-space-20);
+  padding-inline-start: var(--primitives-space-24);
   position: relative;
   font: var(--primitives-font-body-sm-semi-bold-snug);
 }
@@ -259,10 +456,10 @@
   content: "";
   position: absolute;
   inset-inline-start: 0;
-  inset-block-start: 0.2em;
+  inset-block-start: 0.15em;
   box-sizing: border-box;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   border: 3px solid var(--semantics-content-accent-color);
   background: var(--semantics-surfaces-base-background-color);
@@ -278,7 +475,7 @@
   align-items: center;
   gap: var(--primitives-space-8);
   margin: 0;
-  font: var(--primitives-font-body-sm-regular-snug);
+  font: var(--primitives-font-body-md-regular-snug);
   color: var(--context-content-secondary-color);
 }
 
@@ -286,8 +483,8 @@
   content: "";
   flex: none;
   box-sizing: border-box;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   border: 3px solid var(--semantics-content-accent-color);
 }
@@ -295,115 +492,52 @@
 /* On a wide screen: lanes as rows, acts as columns, the lane names once on the left. */
 @media (min-width: 64rem) {
   .lp-lanes {
-    grid-template-columns: 5.5rem 1fr;
-    gap: var(--primitives-space-12);
+    grid-template-columns: 6.5rem 1fr;
+    gap: var(--primitives-space-16);
   }
 
   .lp-lane-labels {
     display: grid;
     grid-template-rows: auto repeat(3, 1fr);
-    gap: var(--primitives-space-8);
+    gap: var(--primitives-space-12);
   }
 
   .lp-lane-labels span {
     display: flex;
     align-items: center;
-    font: var(--primitives-font-body-md-semi-bold-tight);
-    color: var(--context-content-color);
+    justify-content: center;
+    border-radius: var(--primitives-corner-radius-md);
+    font: var(--primitives-font-body-lg-semi-bold-tight);
+  }
+
+  .lp-lane-labels span.lp-lane-script,
+  .lp-lane-labels span.lp-lane-agent,
+  .lp-lane-labels span.lp-lane-mens {
+    background: var(--lp-lane-color);
+    color: var(--lp-lane-on-color);
   }
 
   .lp-acts {
     grid-template-columns: repeat(4, 1fr);
     grid-template-rows: auto repeat(3, 1fr);
-    column-gap: var(--primitives-space-12);
-    row-gap: var(--primitives-space-8);
+    column-gap: var(--primitives-space-16);
+    row-gap: var(--primitives-space-12);
   }
 
   .lp-act {
     grid-row: 1 / span 4;
     grid-template-rows: subgrid;
-    gap: var(--primitives-space-8);
+    gap: var(--primitives-space-12);
   }
 
   .lp-lane-name {
     position: absolute;
     width: 1px;
     height: 1px;
+    padding: 0;
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
-  }
-}
-
-/* ---------- The funnel ---------- */
-
-.lp-funnel {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--primitives-space-12);
-}
-
-.lp-funnel-row {
-  display: grid;
-  gap: var(--primitives-space-4) var(--primitives-space-24);
-  align-items: center;
-}
-
-.lp-funnel-bar {
-  display: flex;
-  justify-content: center;
-}
-
-.lp-funnel-bar span {
-  display: block;
-  height: var(--primitives-space-32);
-  min-width: 6px;
-  border-radius: var(--primitives-corner-radius-xs);
-  background: var(--lp-lane-color);
-}
-
-.lp-funnel-text {
-  margin: 0;
-  font: var(--primitives-font-body-md-regular-snug);
-  color: var(--context-content-color);
-}
-
-.lp-funnel-number {
-  display: block;
-  font: var(--primitives-font-display-4-sm);
-  font-variant-numeric: tabular-nums;
-  color: var(--context-content-color);
-}
-
-.lp-funnel-who {
-  font: var(--primitives-font-body-sm-regular-snug);
-  color: var(--context-content-secondary-color);
-}
-
-/* Bar widths on a logarithmic scale: log10(n + 1) / log10(39.043). */
-.lp-w-elements span { width: 100%; }
-.lp-w-contrast span { width: 90%; }
-.lp-w-observations span { width: 84%; }
-.lp-w-candidates span { width: 47%; }
-.lp-w-criteria span { width: 38%; }
-.lp-w-findings span { width: 22%; }
-.lp-w-signatures span { width: 7%; }
-
-.lp-funnel-row.lp-lane-script,
-.lp-funnel-row.lp-lane-agent,
-.lp-funnel-row.lp-lane-mens {
-  background: none;
-  border: 0;
-  padding: 0;
-  --context-content-color: inherit;
-  --context-content-secondary-color: var(--semantics-content-secondary-color);
-}
-
-@media (min-width: 50rem) {
-  .lp-funnel-row {
-    grid-template-columns: minmax(0, 1fr) minmax(16rem, 1fr);
   }
 }
 
@@ -507,6 +641,7 @@
 .lp-day-item.lp-lane-mens {
   border-inline-start: 6px solid var(--lp-lane-color);
   background: var(--lp-lane-background);
+  color: var(--lp-lane-content);
 }
 
 .lp-day-item.lp-lane-loep {
@@ -522,16 +657,20 @@
   }
 }
 
-@media (max-width: 30rem) {
-  .lp-thread {
-    --lp-knot: 16px;
+/* On a wide screen the four moments of the day sit side by side, under the bar. */
+@media (min-width: 64rem) {
+  .lp-day {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    max-width: none;
   }
 
-  .lp-station {
-    padding-inline-start: calc(var(--lp-knot) + var(--primitives-space-12));
+  .lp-day-item {
+    grid-template-columns: 1fr;
+    gap: var(--primitives-space-4);
+    align-content: start;
   }
 
-  .lp-station::before {
-    border-width: 3px;
+  .lp-day-item.lp-lane-loep {
+    padding-block: var(--primitives-space-12);
   }
 }

@@ -5,100 +5,147 @@
     "seal": "4638bc58e155ff325153d5f3b9f56ef3ae74bef4fefda22c7e96d83c47d6deba"
   },
   "finding": {
-    "id": "NERD-1.4.4-7245",
-    "criterion": "1.4.4",
-    "title": "Tekst in citaatblokken wordt niet twee keer zo groot",
-    "severity": "laag",
-    "reportSentence": "De tekst in de drie citaatblokken op de pagina Contact en bijdragen wordt bij 200% vergroten maar 1,78 keer zo groot, ook als alleen de tekst groter wordt gezet. Dat is opnieuw gemeten en blijft staan.",
-    "observed": "Op P04 is de tekst in 3 citaatblokken 22,784 pixels op gewone breedte. Bij 200% zoom wordt hij kleiner gezet (20,256 pixels), zodat hij maar 1,78 keer zo groot wordt. Met alleen de tekst groter ook 1,78 keer.",
-    "impact": "Slechtziende bezoekers die de tekst vergroten, krijgen deze alinea's kleiner dan ze vroegen. De tekst blijft wel volledig te lezen."
-  },
-  "judge": {
-    "session": "b-144",
-    "start": "14:40",
-    "commands": 72,
-    "zoom": {
-      "id": "b-144-0045",
-      "at": "14:44"
-    },
-    "rule": "R4",
-    "observed": "Van 103 stukken tekst halen er 64 de 200% met beide manieren. 3 alinea's in citaatblokken halen met beide manieren maar 1,78 keer. Niets schuift opzij; afgekapt is alleen verborgen hulptekst en het label van de link GitHub, die bij aanwijzen verschijnt."
-  },
-  "check": {
-    "session": "v-144",
-    "start": "15:31",
-    "seconds": 74,
-    "commands": 8,
-    "reproduced": true,
-    "evidence": [
-      "v-144-0002",
-      "v-144-0005",
-      "v-144-0010",
-      "v-144-0011"
-    ]
-  },
-  "observations": {
-    "wide": {
-      "id": "v-144-0005",
-      "viewport": {
-        "height": 800,
-        "width": 1280
-      },
-      "target": "#content > blockquote:nth-of-type(1) > p:nth-of-type(2)",
-      "fontSize": "22.784px"
-    },
-    "narrow": {
-      "id": "v-144-0010",
-      "viewport": {
-        "height": 800,
-        "width": 640
-      },
-      "fontSize": "20.256px"
-    },
-    "plain": {
-      "id": "v-144-0006",
-      "fontSize": "18px"
-    }
-  },
-  "measured": {
-    "wide": "22,784",
-    "narrow": "20,256",
-    "expected": "45,568",
-    "got": "40,512",
-    "ratio": "1,78"
-  },
-  "flipped": {
+    "id": "NERD-2.4.3-43f9",
     "criterion": "2.4.3",
-    "judgeStart": "14:25",
-    "checkStart": "15:18",
-    "judgeOutcome": "passed",
-    "outcome": "failed",
-    "judgeSummary": "De Tab-volgorde volgt op alle 29 pagina's de leesrichting, ook op een smal scherm en met onderdelen open. Bij elk venster gaat de focus naar binnen en bij sluiten terug naar de knop.",
-    "attack": "Kandidaten nagemeten en vensters Zoeken, Feedback en Richtlijnen geopend en gesloten: focus gaat naar binnen en keert terug. Daarna verder getabd vanuit het menu Meer opties op 700 en 1008 pixels breed, wat de beoordelaar niet deed: de focus verlaat de pagina en begint bovenaan, omdat het menu na de voet in de code staat. Dat werd bevinding V1.",
+    "criterionTitle": "Focus volgorde",
     "title": "Tab vanuit het menu Meer opties slaat de rest van de pagina over",
     "severity": "midden",
-    "dropped": 0
+    "outcome": "failed",
+    "reportSentence": "De Tab-volgorde op de pagina's en in de vensters is logisch. Maar vanuit het menu Meer opties springt Tab naar het eind van de pagina en de browserbalk, zodat alles na de knop wordt overgeslagen.",
+    "observed": "Op P21 (700 pixels breed) gaat Tab na \"Feedback\" en \"GitHub\" uit de pagina en daarna naar \"Ga direct naar de inhoud\". Op P03 (1008 pixels breed) gaat Tab vanaf \"Over NeRDS\" in het menu meteen uit de pagina. Het menu staat in de code na de voet en blijft open.",
+    "defect": "NERD-G-2eaa"
+  },
+  "judge": {
+    "session": "b-243",
+    "start": "14:25",
+    "commands": 61,
+    "outcome": "passed",
+    "summary": "De Tab-volgorde volgt op alle 29 pagina's de leesrichting, ook op een smal scherm en met onderdelen open. Bij elk venster gaat de focus naar binnen en bij sluiten terug naar de knop.",
+    "menuNote": "Meer opties: na Enter staat de focus op Feedback, pijl omlaag gaat naar GitHub en weer terug, Tab gaat naar GitHub direct onder de knop, Escape zet de focus terug op de knop.",
+    "tab": {
+      "id": "b-243-0046",
+      "at": "14:29",
+      "command": "tab 1",
+      "viewport": {
+        "height": 800,
+        "width": 700
+      },
+      "from": "Feedback",
+      "stops": [
+        "GitHub"
+      ]
+    },
+    "look": "b-243-0047",
+    "record": "{\n  \"alerts\": [],\n  \"args\": [\n    \"1\"\n  ],\n  \"blocked\": [],\n  \"command\": \"tab\",\n  \"durationMs\": 206,\n  \"error\": null,\n  \"id\": \"b-243-0046\",\n  \"images\": [],\n  \"nr\": 46,\n  \"options\": {},\n  \"page\": {\n    \"domSha256\": \"a4cca119e4b11dced406326d12e0a644356e51638c3a87093c4ba27af0bdd2bb\",\n    \"scheme\": \"light\",\n    \"scroll\": [\n      0,\n      0\n    ],\n    \"title\": \"3. Werk transparant en gebruik open source - NeRDS: Nederlandse Richtlijn Digitale Systemen\",\n    \"url\": \"https://nerds.digitaledienst.overheid.nl/richtlijnen/open-source/\",\n    \"viewport\": {\n      \"height\": 800,\n      \"width\": 700\n    }\n  },\n  \"popups\": [],\n  \"result\": {\n    \"appeared\": [],\n    \"dialogsAfter\": 1,\n    \"dialogsBefore\": 1,\n    \"disappeared\": [],\n    \"expandedAfter\": 1,\n    \"expandedBefore\": 1,\n    \"focus\": {\n      \"path\": [\n        \"#nldd-menu-item-3\",\n        \"a\"\n      ],\n      \"ref\": 21,\n      \"role\": \"menuitem\",\n      \"tag\": \"a\",\n      \"text\": \"GitHub\"\n    },\n    \"liveRegionMessages\": [],\n    \"navigated\": false,\n    \"scrollAfter\": [\n      0,\n      0\n    ],\n    \"scrollBefore\": [\n      0,\n      0\n    ],\n    \"scrolled\": false,\n    \"stateChanges\": [],\n    \"stops\": [\n      {\n        \"coveredBy\": null,\n        \"focusVisible\": true,\n        \"inViewport\": true,\n        \"path\": [\n          \"#nldd-menu-item-3\",\n          \"a\"\n        ],\n        \"ref\": 21,\n        \"role\": \"menuitem\",\n        \"tag\": \"a\",\n        \"text\": \"GitHub\"\n      }\n    ],\n    \"styleChanges\": {},\n    \"title\": \"3. Werk transparant en gebruik open source - NeRDS: Nederlandse Richtlijn Digitale Systemen\",\n    \"url\": \"https://nerds.digitaledienst.overheid.nl/richtlijnen/open-source/\",\n    \"urlChanged\": false\n  },\n  \"session\": \"b-243\",\n  \"state\": {\n    \"id\": \"6ae65f1355da\",\n    \"start\": {\n      \"height\": 800,\n      \"scheme\": \"light\",\n      \"url\": \"https://nerds.digitaledienst.overheid.nl/richtlijnen/open-source/\",\n      \"width\": 700\n    },\n    \"steps\": [\n      {\n        \"args\": [],\n        \"command\": \"focus\",\n        \"locators\": {\n          \"name\": \"Meer opties\",\n          \"nth\": 1,\n          \"role\": \"button\",\n          \"structural\": [\n            \"html > body > nldd-shell > nldd-page > nldd-skip-link > nldd-top-navigation-bar > nldd-menu-bar:nth-of-type(2)\",\n            \"nav > div > nldd-menu-bar-item\",\n            \"nldd-tooltip > button\"\n          ],\n          \"tag\": \"button\"\n        },\n        \"options\": {},\n        \"target\": [\n          \"html > body > nldd-shell > nldd-page > nldd-skip-link > nldd-top-navigation-bar > nldd-menu-bar:nth-of-type(2)\",\n          \"nav > div > nldd-menu-bar-item\",\n          \"nldd-tooltip > button\"\n        ]\n      },\n      {\n        \"args\": [\n          \"Enter\"\n        ],\n        \"command\": \"key\",\n        \"options\": {},\n        \"target\": null\n      },\n      {\n        \"args\": [\n          \"ArrowDown\"\n        ],\n        \"command\": \"key\",\n        \"options\": {},\n        \"target\": null\n      },\n      {\n        \"args\": [\n          \"ArrowDown\"\n        ],\n        \"command\": \"key\",\n        \"options\": {},\n        \"target\": null\n      },\n      {\n        \"args\": [\n          \"Escape\"\n        ],\n        \"command\": \"key\",\n        \"options\": {},\n        \"target\": null\n      },\n      {\n        \"args\": [\n          \"Enter\"\n        ],\n        \"command\": \"key\",\n        \"options\": {},\n        \"target\": null\n      }\n    ]\n  },\n  \"stateAfter\": \"709ec1787c0b\",\n  \"target\": null,\n  \"time\": \"2026-10-29T13:29:10.357Z\"\n}"
+  },
+  "check": {
+    "session": "v-243",
+    "start": "15:18",
+    "commands": 60,
+    "outcome": "failed",
+    "attack": "Daarna verder getabd vanuit het menu Meer opties op 700 en 1008 pixels breed, wat de beoordelaar niet deed: de focus verlaat de pagina en begint bovenaan, omdat het menu na de voet in de code staat.",
+    "tab": {
+      "id": "v-243-0043",
+      "at": "15:21",
+      "command": "tab 3",
+      "viewport": {
+        "height": 800,
+        "width": 700
+      },
+      "from": "Feedback",
+      "stops": [
+        "GitHub",
+        null,
+        "Ga direct naar de inhoud"
+      ]
+    },
+    "look": "v-243-0044",
+    "record": "{\n  \"alerts\": [],\n  \"args\": [\n    \"3\"\n  ],\n  \"blocked\": [],\n  \"command\": \"tab\",\n  \"durationMs\": 237,\n  \"error\": null,\n  \"id\": \"v-243-0043\",\n  \"images\": [],\n  \"nr\": 43,\n  \"options\": {},\n  \"page\": {\n    \"domSha256\": \"e3034b11ed033b245dd4741f4615eb20e558dcf28246274a67a6426c096b98fc\",\n    \"scheme\": \"light\",\n    \"scroll\": [\n      0,\n      0\n    ],\n    \"title\": \"3. Werk transparant en gebruik open source - NeRDS: Nederlandse Richtlijn Digitale Systemen\",\n    \"url\": \"https://nerds.digitaledienst.overheid.nl/richtlijnen/open-source/\",\n    \"viewport\": {\n      \"height\": 800,\n      \"width\": 700\n    }\n  },\n  \"popups\": [],\n  \"result\": {\n    \"appeared\": [],\n    \"dialogsAfter\": 1,\n    \"dialogsBefore\": 1,\n    \"disappeared\": [],\n    \"expandedAfter\": 1,\n    \"expandedBefore\": 1,\n    \"focus\": {\n      \"path\": [\n        \"html > body > nldd-shell > nldd-page > nldd-skip-link\",\n        \"div > a\"\n      ],\n      \"ref\": 9,\n      \"role\": \"link\",\n      \"tag\": \"a\",\n      \"text\": \"Ga direct naar de inhoud\"\n    },\n    \"liveRegionMessages\": [],\n    \"navigated\": false,\n    \"scrollAfter\": [\n      0,\n      0\n    ],\n    \"scrollBefore\": [\n      0,\n      0\n    ],\n    \"scrolled\": false,\n    \"stateChanges\": [],\n    \"stops\": [\n      {\n        \"coveredBy\": null,\n        \"focusVisible\": true,\n        \"inViewport\": true,\n        \"path\": [\n          \"#nldd-menu-item-1\",\n          \"a\"\n        ],\n        \"ref\": 8,\n        \"role\": \"menuitem\",\n        \"tag\": \"a\",\n        \"text\": \"GitHub\"\n      },\n      {\n        \"outside\": true,\n        \"ref\": null\n      },\n      {\n        \"coveredBy\": null,\n        \"focusVisible\": true,\n        \"inViewport\": true,\n        \"path\": [\n          \"html > body > nldd-shell > nldd-page > nldd-skip-link\",\n          \"div > a\"\n        ],\n        \"ref\": 9,\n        \"role\": \"link\",\n        \"tag\": \"a\",\n        \"text\": \"Ga direct naar de inhoud\"\n      }\n    ],\n    \"styleChanges\": {},\n    \"title\": \"3. Werk transparant en gebruik open source - NeRDS: Nederlandse Richtlijn Digitale Systemen\",\n    \"url\": \"https://nerds.digitaledienst.overheid.nl/richtlijnen/open-source/\",\n    \"urlChanged\": false\n  },\n  \"session\": \"v-243\",\n  \"state\": {\n    \"id\": \"53ba784b6e81\",\n    \"start\": {\n      \"height\": 800,\n      \"scheme\": \"light\",\n      \"url\": \"https://nerds.digitaledienst.overheid.nl/richtlijnen/open-source/\",\n      \"width\": 700\n    },\n    \"steps\": [\n      {\n        \"args\": [],\n        \"command\": \"focus\",\n        \"locators\": {\n          \"name\": \"Meer opties\",\n          \"nth\": 1,\n          \"role\": \"button\",\n          \"structural\": [\n            \"html > body > nldd-shell > nldd-page > nldd-skip-link > nldd-top-navigation-bar > nldd-menu-bar:nth-of-type(2)\",\n            \"nav > div > nldd-menu-bar-item\",\n            \"nldd-tooltip > button\"\n          ],\n          \"tag\": \"button\"\n        },\n        \"options\": {},\n        \"target\": [\n          \"html > body > nldd-shell > nldd-page > nldd-skip-link > nldd-top-navigation-bar > nldd-menu-bar:nth-of-type(2)\",\n          \"nav > div > nldd-menu-bar-item\",\n          \"nldd-tooltip > button\"\n        ]\n      },\n      {\n        \"args\": [\n          \"Enter\"\n        ],\n        \"command\": \"key\",\n        \"options\": {},\n        \"target\": null\n      }\n    ]\n  },\n  \"stateAfter\": \"e2b77c079379\",\n  \"target\": null,\n  \"time\": \"2026-10-29T14:21:06.069Z\"\n}"
+  },
+  "order": {
+    "id": "v-243-0048",
+    "at": "15:21",
+    "total": 79,
+    "rows": [
+      {
+        "index": 4,
+        "text": "Meer opties",
+        "y": 88,
+        "menu": false
+      },
+      {
+        "index": 76,
+        "text": "Toegankelijkheid",
+        "y": 5002,
+        "menu": false
+      },
+      {
+        "index": 77,
+        "text": "Feedback GitHub",
+        "y": 132,
+        "menu": true
+      },
+      {
+        "index": 78,
+        "text": "Feedback",
+        "y": 138,
+        "menu": true
+      },
+      {
+        "index": 79,
+        "text": "GitHub",
+        "y": 170,
+        "menu": true
+      }
+    ],
+    "middle": {
+      "from": 5,
+      "to": 75,
+      "yFrom": 88,
+      "yTo": 5002
+    }
+  },
+  "recheck": {
+    "session": "n-243",
+    "start": "21:17",
+    "outcome": "opgelost",
+    "tab": {
+      "id": "n-243-0006",
+      "at": "21:18",
+      "command": "tab 3",
+      "viewport": {
+        "height": 800,
+        "width": 700
+      },
+      "from": "Feedback",
+      "stops": [
+        "GitHub",
+        "Richtlijnen",
+        "Bekijken"
+      ]
+    },
+    "menuClosed": true
+  },
+  "decision": {
+    "planned": "20:48",
+    "decided": "21:20",
+    "decision": "opgelost",
+    "what": "Hersteld in NeRDS 0.3.14 (NLDD Designsysteem 0.13.2)"
   },
   "day": {
     "start": "12:59",
     "agentsFrom": "13:43",
     "agentsUntil": "15:58",
     "report": "15:59",
-    "signed": "19:41",
-    "recheck": "21:17",
-    "decided": "21:20",
-    "decision": "opgelost"
+    "signed": "19:41"
   },
-  "funnel": {
+  "figures": {
     "pages": 29,
-    "elements": 39042,
-    "contrast": 13538,
     "observations": 7241,
     "sessions": 131,
-    "candidates": 145,
+    "contrast": 13538,
     "criteria": 56,
-    "findings": 9,
-    "defects": 8,
+    "open": 0,
     "signatures": 1
   }
 }

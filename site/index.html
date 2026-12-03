@@ -23,180 +23,537 @@
       ></nldd-top-navigation-bar>
     </nldd-skip-link>
 
-    <nldd-hero main-background="accent" padding-bottom="0">
-      <nldd-title size="display-1">
-        <h1>Een WCAG-onderzoek,<br>zo vaak als je wilt</h1>
-      </nldd-title>
-      <nldd-spacer size="16"></nldd-spacer>
-      <nldd-rich-text>
-        <p>Een experiment van de Nederlandse Digitale Dienst. loep toetst een overheidssite op WCAG 2.2 en 2.1, niveau A en AA, volgens WCAG-EM, en schrijft het rapport en de toegankelijkheidsverklaring. Elke uitspraak in het rapport verwijst naar een vastgelegde waarneming. Tekenen doe je zelf.</p>
-      </nldd-rich-text>
-      <nldd-spacer size="24"></nldd-spacer>
-      <nldd-button-group>
-        <nldd-button appearance="content-filled" text="Begin met je assistent" href="#assistent"></nldd-button>
-        <nldd-button appearance="content-tinted" text="Bekijk de code" href="https://github.com/NederlandseDigitaleDienst/loep"></nldd-button>
-      </nldd-button-group>
-    </nldd-hero>
-
-    <nldd-simple-section id="experiment">
-      <nldd-banner variant="warning" text="Dit is een experiment" supporting-text="loep is niet af en niet bewezen. Het register van toegankelijkheidsverklaringen heeft een onderzoek met loep niet bevestigd als onderbouwing van status A of B, en geen toezichthouder heeft zich over de methode uitgesproken.">
-        <nldd-button slot="actions" appearance="secondary" text="Wat we weten" href="#status"></nldd-button>
-      </nldd-banner>
+    <nldd-simple-section id="begin" width="full" padding-bottom="24" sm-padding-top="24">
+      <div class="lp-intro">
+        <div class="lp-intro-text">
+          <nldd-title size="display-2">
+            <h1>Een WCAG-onderzoek, zo vaak als je wilt</h1>
+          </nldd-title>
+          <nldd-spacer size="12"></nldd-spacer>
+          <nldd-text>
+            <p>Een experiment van de Nederlandse Digitale Dienst. loep toetst een overheidssite op WCAG 2.2 en 2.1, niveau A en AA. Elke zin in het rapport wijst terug naar een vastgelegde waarneming, en tekenen doet een mens.</p>
+          </nldd-text>
+          <nldd-spacer size="20"></nldd-spacer>
+          <nldd-button-group>
+            <nldd-button appearance="primary" text="Begin met je assistent" href="#assistent"></nldd-button>
+            <nldd-button appearance="secondary" text="Bekijk de code" href="https://github.com/NederlandseDigitaleDienst/loep"></nldd-button>
+          </nldd-button-group>
+        </div>
+        <div class="lp-intro-warning" id="experiment">
+          <nldd-banner variant="warning" text="Dit is een experiment" supporting-text="loep is niet af en niet bewezen. Het register van toegankelijkheidsverklaringen heeft een onderzoek met loep niet bevestigd als onderbouwing van status A of B, en geen toezichthouder heeft zich over de methode uitgesproken.">
+            <nldd-button slot="actions" appearance="secondary" text="Wat we weten" href="#status"></nldd-button>
+          </nldd-banner>
+        </div>
+      </div>
     </nldd-simple-section>
 
-    <nldd-simple-section id="draad" padding-top="0">
-      <nldd-title slot="header" size="display-2" text="Volg één zin terug" heading-level="2"></nldd-title>
-      <nldd-spacer slot="header" size="16"></nldd-spacer>
-      <nldd-rich-text slot="header">
-        <p>Op 29 oktober 2026 onderzocht loep onze eigen site, nerds.digitaledienst.overheid.nl, met 29 pagina's. Hieronder staat één zin uit het rapport, en waar die vandaan komt. Alles komt uit de bestanden van dat onderzoek.</p>
-      </nldd-rich-text>
-
-      <ol class="lp-thread" id="draad-lijst">
-        <li class="lp-station" id="station-rapport">
-          <nldd-container layout="wrap" gap="8" vertical-alignment="center">
-            <nldd-tag size="sm" color="groen" text="Script"></nldd-tag>
-            <nldd-text size="sm" color="secondary"><p>In het rapport, criterium 1.4.4 Herschalen van tekst</p></nldd-text>
-          </nldd-container>
+    <nldd-simple-section id="draad" width="full" padding-top="24" background="tinted">
+      <div class="lp-follow">
+        <div class="lp-follow-sentence">
+          <nldd-title size="display-3"><h2>Volg één zin terug</h2></nldd-title>
           <nldd-spacer size="8"></nldd-spacer>
-          <nldd-title size="display-4"><h3>Tekst in citaatblokken wordt niet twee keer zo groot</h3></nldd-title>
-          <nldd-spacer size="12"></nldd-spacer>
+          <nldd-text color="secondary"><p>Uit het rapport over onze eigen site, nerds.digitaledienst.overheid.nl, van 29 oktober 2026. Criterium 2.4.3 Focus volgorde.</p></nldd-text>
+          <nldd-spacer size="16"></nldd-spacer>
           <nldd-blockquote size="lg">
-            <p>De tekst in de drie citaatblokken op de pagina Contact en bijdragen wordt bij 200% vergroten maar 1,78 keer zo groot, ook als alleen de tekst groter wordt gezet. Dat is opnieuw gemeten en blijft staan.</p>
+            <p>Tab vanuit het menu Meer opties slaat de rest van de pagina over</p>
           </nldd-blockquote>
           <nldd-spacer size="12"></nldd-spacer>
           <nldd-container layout="wrap" gap="8">
             <nldd-tag text="Voldoet niet" color="critical"></nldd-tag>
-            <nldd-tag text="Ernst laag"></nldd-tag>
+            <nldd-tag text="Ernst midden"></nldd-tag>
           </nldd-container>
-          <div class="lp-thread-controls" id="draad-knoppen" hidden>
-            <nldd-spacer size="24"></nldd-spacer>
-            <nldd-button-group>
-              <nldd-button id="draad-volgende" appearance="primary" text="Volg de zin terug"></nldd-button>
-              <nldd-button id="draad-alles" appearance="secondary" text="Toon alle stappen"></nldd-button>
-            </nldd-button-group>
-          </div>
-        </li>
+          <nldd-spacer size="24"></nldd-spacer>
+          <nav class="lp-index" aria-label="Waar de zin vandaan komt">
+            <ol>
+              <li><a href="#station-oordeel"><time datetime="2026-10-29T14:25+01:00">14:25</time> Een agent keurt goed</a></li>
+              <li><a href="#station-controle"><time datetime="2026-10-29T15:18+01:00">15:18</time> Een tweede agent keurt af</a></li>
+              <li><a href="#station-oorzaak"><time datetime="2026-10-29T15:21+01:00">15:21</time> De oorzaak in de code</a></li>
+              <li><a href="#station-nameting"><time datetime="2026-10-29T21:17+01:00">21:17</time> De nameting</a></li>
+            </ol>
+          </nav>
+        </div>
 
-        <li class="lp-station" id="station-oordeel">
-          <nldd-container layout="wrap" gap="8" vertical-alignment="center">
-            <nldd-tag size="sm" color="paars" text="Agent"></nldd-tag>
-            <nldd-text size="sm" color="secondary"><p>Sessie b-144, vanaf 14:40</p></nldd-text>
-          </nldd-container>
-          <nldd-spacer size="8"></nldd-spacer>
-          <nldd-title size="display-4"><h3>Het oordeel</h3></nldd-title>
-          <nldd-spacer size="12"></nldd-spacer>
-          <nldd-rich-text>
-            <p>Een agent beoordeelt criterium 1.4.4 voor de hele site. Om 14:44 vergroot die de pagina Contact en bijdragen met het commando <code>zoom</code>, in Chromium en in WebKit. De waarneming krijgt nummer <code>b-144-0045</code>, en het oordeel citeert haar:</p>
-          </nldd-rich-text>
-          <nldd-spacer size="12"></nldd-spacer>
-          <nldd-blockquote>
-            <p>Van 103 stukken tekst halen er 64 de 200% met beide manieren. 3 alinea's in citaatblokken halen met beide manieren maar 1,78 keer. Niets schuift opzij; afgekapt is alleen verborgen hulptekst en het label van de link GitHub, die bij aanwijzen verschijnt.</p>
-          </nldd-blockquote>
-          <nldd-spacer size="12"></nldd-spacer>
-          <nldd-rich-text>
-            <p>Uitkomst: voldoet niet. Het script <code>check-verdict</code> nam dit oordeel pas aan toen elke uitspraak naar een vastgelegde waarneming verwees.</p>
-          </nldd-rich-text>
-        </li>
-
-        <li class="lp-station" id="station-controle">
-          <nldd-container layout="wrap" gap="8" vertical-alignment="center">
-            <nldd-tag size="sm" color="paars" text="Agent"></nldd-tag>
-            <nldd-text size="sm" color="secondary"><p>Sessie v-144, vanaf 15:31</p></nldd-text>
-          </nldd-container>
-          <nldd-spacer size="8"></nldd-spacer>
-          <nldd-title size="display-4"><h3>De controle</h3></nldd-title>
-          <nldd-spacer size="12"></nldd-spacer>
-          <nldd-rich-text>
-            <p>Een tweede agent kent het oordeel, maar niet de browser van de eerste. Die opent de pagina opnieuw en meet de citaatblokken zelf: 8 commando's in 74 seconden. Kan de controleur een bevinding niet nadoen, dan vervalt ze.</p>
-            <p>Deze bleef staan, met vier eigen waarnemingen: <code>v-144-0002</code>, <code>v-144-0005</code>, <code>v-144-0010</code> en <code>v-144-0011</code>.</p>
-          </nldd-rich-text>
-          <nldd-spacer size="12"></nldd-spacer>
-          <nldd-inline-dialog variant="success" text="Nagemaakt op een verse pagina" supporting-text="De controleur kwam op dezelfde 1,78 als de beoordelaar."></nldd-inline-dialog>
-        </li>
-
-        <li class="lp-station" id="station-waarneming">
-          <nldd-container layout="wrap" gap="8" vertical-alignment="center">
-            <nldd-tag size="sm" color="groen" text="Script"></nldd-tag>
-            <nldd-text size="sm" color="secondary"><p>Vastgelegd om 15:31</p></nldd-text>
-          </nldd-container>
-          <nldd-spacer size="8"></nldd-spacer>
-          <nldd-title size="display-4"><h3>De waarneming</h3></nldd-title>
-          <nldd-spacer size="12"></nldd-spacer>
-          <nldd-rich-text>
-            <p>Een agent kan alleen via de commando's van loep naar een pagina kijken, en elk commando legt vast wat het zag. Hier vraagt de controleur twee keer de lettergrootte van dezelfde alinea op: in een venster van 1280 pixels breed, en in een van 640. Bij 200% zoom is een venster van 1280 pixels zo breed als een van 640.</p>
-          </nldd-rich-text>
-          <nldd-spacer size="12"></nldd-spacer>
-          <nldd-code-viewer appearance="box-tinted" language="json" wrap>{
-  "id": "v-144-0005",
-  "command": "style",
-  "page": { "viewport": { "width": 1280, "height": 800 } },
-  "target": { "path": ["#content > blockquote:nth-of-type(1) > p:nth-of-type(2)"] },
-  "result": { "values": { "font-size": "22.784px" } }
-}
-{
-  "id": "v-144-0010",
-  "command": "style",
-  "page": { "viewport": { "width": 640, "height": 800 } },
-  "target": { "path": ["#content > blockquote:nth-of-type(1) > p:nth-of-type(2)"] },
-  "result": { "values": { "font-size": "20.256px" } }
+        <ol class="lp-stations">
+          <li class="lp-station" id="station-oordeel">
+            <nldd-container layout="wrap" gap="8" vertical-alignment="center">
+              <nldd-tag size="sm" color="paars" text="Agent"></nldd-tag>
+              <nldd-text size="sm" color="secondary"><p>De beoordelaar, sessie b-243, vanaf 14:25</p></nldd-text>
+            </nldd-container>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-title size="display-4"><h3>Eerste oordeel: voldoet</h3></nldd-title>
+            <nldd-spacer size="12"></nldd-spacer>
+            <nldd-rich-text>
+              <p>Een agent beoordeelt dit criterium voor alle 29 pagina's. In een venster van 700 pixels breed opent die het menu Meer opties en drukt één keer op Tab.</p>
+            </nldd-rich-text>
+            <nldd-spacer size="16"></nldd-spacer>
+            <figure class="lp-shot">
+              <div class="lp-shot-frame">
+                <nldd-image src="img/focus-beoordelaar.webp" aspect-ratio="700/210" alt="De kop van de pagina in een venster van 700 pixels breed. Onder de knop met drie puntjes staat het menu open met Feedback en GitHub. GitHub heeft de focus."></nldd-image>
+                <span class="lp-mark lp-mark-github" aria-hidden="true"><span class="lp-mark-label">Tab 1</span></span>
+              </div>
+              <figcaption><nldd-text size="sm" color="secondary"><p>Waarneming b-243-0047: na één keer Tab staat de focus op GitHub.</p></nldd-text></figcaption>
+            </figure>
+            <nldd-spacer size="16"></nldd-spacer>
+            <dl class="lp-obs" aria-label="Waarneming b-243-0046">
+              <div><dt>Commando</dt><dd><code>tab 1</code> om 14:29, waarneming <code>b-243-0046</code></dd></div>
+              <div><dt>Vanaf</dt><dd>Feedback, in het open menu, 700 pixels breed</dd></div>
+              <div><dt>Focus daarna</dt><dd>GitHub</dd></div>
+            </dl>
+            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-blockquote>
+              <p>Meer opties: na Enter staat de focus op Feedback, pijl omlaag gaat naar GitHub en weer terug, Tab gaat naar GitHub direct onder de knop, Escape zet de focus terug op de knop.</p>
+            </nldd-blockquote>
+            <nldd-text size="sm" color="secondary"><p>Uit het oordeel van de beoordelaar. Uitkomst: voldoet.</p></nldd-text>
+            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-accordion>
+              <nldd-accordion-item text="Het hele record van b-243-0046">
+                <nldd-code-viewer appearance="box-tinted" language="json" wrap>{
+  "alerts": [],
+  "args": [
+    "1"
+  ],
+  "blocked": [],
+  "command": "tab",
+  "durationMs": 206,
+  "error": null,
+  "id": "b-243-0046",
+  "images": [],
+  "nr": 46,
+  "options": {},
+  "page": {
+    "domSha256": "a4cca119e4b11dced406326d12e0a644356e51638c3a87093c4ba27af0bdd2bb",
+    "scheme": "light",
+    "scroll": [
+      0,
+      0
+    ],
+    "title": "3. Werk transparant en gebruik open source - NeRDS: Nederlandse Richtlijn Digitale Systemen",
+    "url": "https://nerds.digitaledienst.overheid.nl/richtlijnen/open-source/",
+    "viewport": {
+      "height": 800,
+      "width": 700
+    }
+  },
+  "popups": [],
+  "result": {
+    "appeared": [],
+    "dialogsAfter": 1,
+    "dialogsBefore": 1,
+    "disappeared": [],
+    "expandedAfter": 1,
+    "expandedBefore": 1,
+    "focus": {
+      "path": [
+        "#nldd-menu-item-3",
+        "a"
+      ],
+      "ref": 21,
+      "role": "menuitem",
+      "tag": "a",
+      "text": "GitHub"
+    },
+    "liveRegionMessages": [],
+    "navigated": false,
+    "scrollAfter": [
+      0,
+      0
+    ],
+    "scrollBefore": [
+      0,
+      0
+    ],
+    "scrolled": false,
+    "stateChanges": [],
+    "stops": [
+      {
+        "coveredBy": null,
+        "focusVisible": true,
+        "inViewport": true,
+        "path": [
+          "#nldd-menu-item-3",
+          "a"
+        ],
+        "ref": 21,
+        "role": "menuitem",
+        "tag": "a",
+        "text": "GitHub"
+      }
+    ],
+    "styleChanges": {},
+    "title": "3. Werk transparant en gebruik open source - NeRDS: Nederlandse Richtlijn Digitale Systemen",
+    "url": "https://nerds.digitaledienst.overheid.nl/richtlijnen/open-source/",
+    "urlChanged": false
+  },
+  "session": "b-243",
+  "state": {
+    "id": "6ae65f1355da",
+    "start": {
+      "height": 800,
+      "scheme": "light",
+      "url": "https://nerds.digitaledienst.overheid.nl/richtlijnen/open-source/",
+      "width": 700
+    },
+    "steps": [
+      {
+        "args": [],
+        "command": "focus",
+        "locators": {
+          "name": "Meer opties",
+          "nth": 1,
+          "role": "button",
+          "structural": [
+            "html > body > nldd-shell > nldd-page > nldd-skip-link > nldd-top-navigation-bar > nldd-menu-bar:nth-of-type(2)",
+            "nav > div > nldd-menu-bar-item",
+            "nldd-tooltip > button"
+          ],
+          "tag": "button"
+        },
+        "options": {},
+        "target": [
+          "html > body > nldd-shell > nldd-page > nldd-skip-link > nldd-top-navigation-bar > nldd-menu-bar:nth-of-type(2)",
+          "nav > div > nldd-menu-bar-item",
+          "nldd-tooltip > button"
+        ]
+      },
+      {
+        "args": [
+          "Enter"
+        ],
+        "command": "key",
+        "options": {},
+        "target": null
+      },
+      {
+        "args": [
+          "ArrowDown"
+        ],
+        "command": "key",
+        "options": {},
+        "target": null
+      },
+      {
+        "args": [
+          "ArrowDown"
+        ],
+        "command": "key",
+        "options": {},
+        "target": null
+      },
+      {
+        "args": [
+          "Escape"
+        ],
+        "command": "key",
+        "options": {},
+        "target": null
+      },
+      {
+        "args": [
+          "Enter"
+        ],
+        "command": "key",
+        "options": {},
+        "target": null
+      }
+    ]
+  },
+  "stateAfter": "709ec1787c0b",
+  "target": null,
+  "time": "2026-10-29T13:29:10.357Z"
 }</nldd-code-viewer>
-          <nldd-spacer size="8"></nldd-spacer>
-          <nldd-text size="sm" color="secondary"><p>Twee waarnemingen, ingekort tot de velden die hier tellen. Een gewone alinea op dezelfde pagina is 18 pixels, op elke breedte.</p></nldd-text>
-        </li>
+              </nldd-accordion-item>
+            </nldd-accordion>
+          </li>
 
-        <li class="lp-station" id="station-uitsnede">
-          <nldd-container layout="wrap" gap="8" vertical-alignment="center">
-            <nldd-tag size="sm" color="groen" text="Script"></nldd-tag>
-            <nldd-text size="sm" color="secondary"><p>Uitsneden v-144-0007 en v-144-0011</p></nldd-text>
-          </nldd-container>
-          <nldd-spacer size="8"></nldd-spacer>
-          <nldd-title size="display-4"><h3>De uitsnede</h3></nldd-title>
-          <nldd-spacer size="12"></nldd-spacer>
-          <nldd-rich-text>
-            <p>Bij dezelfde alinea legde de controleur ook vast hoe die eruitzag. Hieronder staan ze op dezelfde schaal. In het smalle venster staat de tekst er volledig, maar kleiner gezet. De tweede uitsnede staat ook in het rapport, met een rode rand eromheen.</p>
-          </nldd-rich-text>
-          <nldd-spacer size="12"></nldd-spacer>
-          <div class="lp-crops">
-            <div class="lp-crop-wide"><nldd-image src="img/citaatblok-1280.webp" shape="rounded" caption="Venster 1280 pixels breed: 22,784 pixels" alt="Een alinea uit een citaatblok, cursief: Het ontwikkelen van de NeRDS via GitHub is een bewuste keuze voor transparantie en samenwerking, gevolgd door vijf regels over het verwerken van bijdragen."></nldd-image></div>
-            <div class="lp-crop-narrow"><nldd-image src="img/citaatblok-640.webp" shape="rounded" caption="Venster 640 pixels breed, zoals bij 200%: 20,256 pixels" alt="Dezelfde alinea in een smaller venster. De letters zijn kleiner en de tekst loopt over zeven regels."></nldd-image></div>
-          </div>
-        </li>
+          <li class="lp-station lp-station-turn" id="station-controle">
+            <nldd-container layout="wrap" gap="8" vertical-alignment="center">
+              <nldd-tag size="sm" color="paars" text="Agent"></nldd-tag>
+              <nldd-text size="sm" color="secondary"><p>De controleur, sessie v-243, vanaf 15:18</p></nldd-text>
+            </nldd-container>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-title size="display-4"><h3>Controle: voldoet niet</h3></nldd-title>
+            <nldd-spacer size="12"></nldd-spacer>
+            <nldd-rich-text>
+              <p>Een tweede agent krijgt het oordeel en zoekt waar het niet klopt. Die opent hetzelfde menu en drukt drie keer op Tab. Na GitHub verlaat de focus de pagina en begint daarna weer bovenaan.</p>
+            </nldd-rich-text>
+            <nldd-spacer size="16"></nldd-spacer>
+            <figure class="lp-shot">
+              <div class="lp-shot-frame">
+                <nldd-image src="img/focus-controleur.webp" aspect-ratio="700/210" alt="Dezelfde kop met het menu nog open. De focus staat nu linksboven op de link Ga direct naar de inhoud, ver van GitHub in het menu rechts."></nldd-image>
+                <span class="lp-mark lp-mark-github lp-mark-was" aria-hidden="true"><span class="lp-mark-label">Tab 1</span></span>
+                <span class="lp-mark lp-mark-skip" aria-hidden="true"><span class="lp-mark-label">Tab 3</span></span>
+              </div>
+              <figcaption><nldd-text size="sm" color="secondary"><p>Waarneming v-243-0044: na drie keer Tab staat de focus linksboven. Het menu staat nog open.</p></nldd-text></figcaption>
+            </figure>
+            <nldd-spacer size="16"></nldd-spacer>
+            <dl class="lp-obs" aria-label="Waarneming v-243-0043">
+              <div><dt>Commando</dt><dd><code>tab 3</code> om 15:21, waarneming <code>v-243-0043</code></dd></div>
+              <div><dt>Vanaf</dt><dd>Feedback, in het open menu, 700 pixels breed</dd></div>
+            </dl>
+            <ol class="lp-stops" aria-label="Waar elke Tab de focus zette">
+              <li><span class="lp-stop-n">Tab 1</span> GitHub</li>
+              <li class="lp-stop-out"><span class="lp-stop-n">Tab 2</span> Buiten de pagina, in de browserbalk</li>
+              <li><span class="lp-stop-n">Tab 3</span> Ga direct naar de inhoud</li>
+            </ol>
+            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-blockquote>
+              <p>Daarna verder getabd vanuit het menu Meer opties op 700 en 1008 pixels breed, wat de beoordelaar niet deed: de focus verlaat de pagina en begint bovenaan, omdat het menu na de voet in de code staat.</p>
+            </nldd-blockquote>
+            <nldd-text size="sm" color="secondary"><p>Uit de controle. Het eindoordeel is van de controleur, en de bevinding kwam in het rapport.</p></nldd-text>
+            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-accordion>
+              <nldd-accordion-item text="Het hele record van v-243-0043">
+                <nldd-code-viewer appearance="box-tinted" language="json" wrap>{
+  "alerts": [],
+  "args": [
+    "3"
+  ],
+  "blocked": [],
+  "command": "tab",
+  "durationMs": 237,
+  "error": null,
+  "id": "v-243-0043",
+  "images": [],
+  "nr": 43,
+  "options": {},
+  "page": {
+    "domSha256": "e3034b11ed033b245dd4741f4615eb20e558dcf28246274a67a6426c096b98fc",
+    "scheme": "light",
+    "scroll": [
+      0,
+      0
+    ],
+    "title": "3. Werk transparant en gebruik open source - NeRDS: Nederlandse Richtlijn Digitale Systemen",
+    "url": "https://nerds.digitaledienst.overheid.nl/richtlijnen/open-source/",
+    "viewport": {
+      "height": 800,
+      "width": 700
+    }
+  },
+  "popups": [],
+  "result": {
+    "appeared": [],
+    "dialogsAfter": 1,
+    "dialogsBefore": 1,
+    "disappeared": [],
+    "expandedAfter": 1,
+    "expandedBefore": 1,
+    "focus": {
+      "path": [
+        "html > body > nldd-shell > nldd-page > nldd-skip-link",
+        "div > a"
+      ],
+      "ref": 9,
+      "role": "link",
+      "tag": "a",
+      "text": "Ga direct naar de inhoud"
+    },
+    "liveRegionMessages": [],
+    "navigated": false,
+    "scrollAfter": [
+      0,
+      0
+    ],
+    "scrollBefore": [
+      0,
+      0
+    ],
+    "scrolled": false,
+    "stateChanges": [],
+    "stops": [
+      {
+        "coveredBy": null,
+        "focusVisible": true,
+        "inViewport": true,
+        "path": [
+          "#nldd-menu-item-1",
+          "a"
+        ],
+        "ref": 8,
+        "role": "menuitem",
+        "tag": "a",
+        "text": "GitHub"
+      },
+      {
+        "outside": true,
+        "ref": null
+      },
+      {
+        "coveredBy": null,
+        "focusVisible": true,
+        "inViewport": true,
+        "path": [
+          "html > body > nldd-shell > nldd-page > nldd-skip-link",
+          "div > a"
+        ],
+        "ref": 9,
+        "role": "link",
+        "tag": "a",
+        "text": "Ga direct naar de inhoud"
+      }
+    ],
+    "styleChanges": {},
+    "title": "3. Werk transparant en gebruik open source - NeRDS: Nederlandse Richtlijn Digitale Systemen",
+    "url": "https://nerds.digitaledienst.overheid.nl/richtlijnen/open-source/",
+    "urlChanged": false
+  },
+  "session": "v-243",
+  "state": {
+    "id": "53ba784b6e81",
+    "start": {
+      "height": 800,
+      "scheme": "light",
+      "url": "https://nerds.digitaledienst.overheid.nl/richtlijnen/open-source/",
+      "width": 700
+    },
+    "steps": [
+      {
+        "args": [],
+        "command": "focus",
+        "locators": {
+          "name": "Meer opties",
+          "nth": 1,
+          "role": "button",
+          "structural": [
+            "html > body > nldd-shell > nldd-page > nldd-skip-link > nldd-top-navigation-bar > nldd-menu-bar:nth-of-type(2)",
+            "nav > div > nldd-menu-bar-item",
+            "nldd-tooltip > button"
+          ],
+          "tag": "button"
+        },
+        "options": {},
+        "target": [
+          "html > body > nldd-shell > nldd-page > nldd-skip-link > nldd-top-navigation-bar > nldd-menu-bar:nth-of-type(2)",
+          "nav > div > nldd-menu-bar-item",
+          "nldd-tooltip > button"
+        ]
+      },
+      {
+        "args": [
+          "Enter"
+        ],
+        "command": "key",
+        "options": {},
+        "target": null
+      }
+    ]
+  },
+  "stateAfter": "e2b77c079379",
+  "target": null,
+  "time": "2026-10-29T14:21:06.069Z"
+}</nldd-code-viewer>
+              </nldd-accordion-item>
+            </nldd-accordion>
+          </li>
 
-        <li class="lp-station" id="station-meting">
-          <nldd-container layout="wrap" gap="8" vertical-alignment="center">
-            <nldd-tag size="sm" color="groen" text="Script"></nldd-tag>
-            <nldd-text size="sm" color="secondary"><p>Gerekend uit v-144-0005 en v-144-0010</p></nldd-text>
-          </nldd-container>
-          <nldd-spacer size="8"></nldd-spacer>
-          <nldd-title size="display-4"><h3>De meting</h3></nldd-title>
-          <nldd-spacer size="12"></nldd-spacer>
-          <nldd-rich-text>
-            <p>WCAG vraagt dat tekst twee keer zo groot kan worden. Bij 200% zoom telt elke pixel van de pagina dubbel op het scherm.</p>
-          </nldd-rich-text>
-          <nldd-spacer size="16"></nldd-spacer>
-          <div class="lp-measure">
-            <div class="lp-measure-row">
-              <p class="lp-measure-label">Gevraagd: 2 × 22,784 = <strong>45,568</strong> pixels</p>
-              <div class="lp-measure-track" aria-hidden="true"><span class="lp-measure-fill lp-full"></span></div>
+          <li class="lp-station" id="station-oorzaak">
+            <nldd-container layout="wrap" gap="8" vertical-alignment="center">
+              <nldd-tag size="sm" color="groen" text="Script"></nldd-tag>
+              <nldd-text size="sm" color="secondary"><p>Waarneming v-243-0048, om 15:21</p></nldd-text>
+            </nldd-container>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-title size="display-4"><h3>De oorzaak: het menu staat na de voet</h3></nldd-title>
+            <nldd-spacer size="12"></nldd-spacer>
+            <nldd-rich-text>
+              <p>Tab volgt de volgorde van de code. Op het scherm hangt het menu direct onder de knop Meer opties, maar in de code staat het helemaal achteraan, na de links in de voet. Na het menu is de pagina dus op.</p>
+            </nldd-rich-text>
+            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-table accessible-label="Tab-volgorde op de pagina, 700 pixels breed, 79 stops" columns="7.5rem 1fr 7rem" sm-columns="5rem 1fr 4.5rem" background="base">
+              <nldd-table-row slot="header">
+                <nldd-text-cell size="sm" text="Stop"></nldd-text-cell>
+                <nldd-text-cell size="sm" text="Element"></nldd-text-cell>
+                <nldd-text-cell size="sm" text="Pixels van boven"></nldd-text-cell>
+              </nldd-table-row>
+              <nldd-table-row><nldd-cell><nldd-text size="sm"><p>4</p></nldd-text></nldd-cell><nldd-cell row-header><nldd-text size="sm"><p><strong>Meer opties</strong>, de knop</p></nldd-text></nldd-cell><nldd-cell><nldd-text size="sm"><p>88</p></nldd-text></nldd-cell></nldd-table-row>
+              <nldd-table-row><nldd-cell><nldd-text size="sm" color="secondary"><p>5 tot en met 75</p></nldd-text></nldd-cell><nldd-cell row-header><nldd-text size="sm" color="secondary"><p>De rest van de pagina, tot in de voet</p></nldd-text></nldd-cell><nldd-cell><nldd-text size="sm" color="secondary"><p>88 tot 5002</p></nldd-text></nldd-cell></nldd-table-row>
+              <nldd-table-row><nldd-cell><nldd-text size="sm"><p>76</p></nldd-text></nldd-cell><nldd-cell row-header><nldd-text size="sm"><p>Toegankelijkheid</p></nldd-text></nldd-cell><nldd-cell><nldd-text size="sm"><p>5002</p></nldd-text></nldd-cell></nldd-table-row>
+              <nldd-table-row><nldd-cell><nldd-text size="sm"><p>77</p></nldd-text></nldd-cell><nldd-cell row-header><nldd-text size="sm"><p><strong>Het menu Meer opties</strong></p></nldd-text></nldd-cell><nldd-cell><nldd-text size="sm"><p>132</p></nldd-text></nldd-cell></nldd-table-row>
+              <nldd-table-row><nldd-cell><nldd-text size="sm"><p>78</p></nldd-text></nldd-cell><nldd-cell row-header><nldd-text size="sm"><p><strong>Feedback</strong>, in het menu</p></nldd-text></nldd-cell><nldd-cell><nldd-text size="sm"><p>138</p></nldd-text></nldd-cell></nldd-table-row>
+              <nldd-table-row><nldd-cell><nldd-text size="sm"><p>79</p></nldd-text></nldd-cell><nldd-cell row-header><nldd-text size="sm"><p><strong>GitHub</strong>, in het menu</p></nldd-text></nldd-cell><nldd-cell><nldd-text size="sm"><p>170</p></nldd-text></nldd-cell></nldd-table-row>
+            </nldd-table>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-text size="sm" color="secondary"><p>De laatste drie stops van 79 staan bovenaan het scherm, onder stop 4. Op 1008 pixels breed, op de pagina Over NeRDS, gebeurt hetzelfde met het menu in de hoofdnavigatie.</p></nldd-text>
+          </li>
+
+          <li class="lp-station" id="station-nameting">
+            <nldd-container layout="wrap" gap="8" vertical-alignment="center">
+              <nldd-tag size="sm" color="paars" text="Agent"></nldd-tag>
+              <nldd-tag size="sm" color="oranje" text="Mens"></nldd-tag>
+              <nldd-text size="sm" color="secondary"><p>Nameting, sessie n-243, om 21:17</p></nldd-text>
+            </nldd-container>
+            <nldd-spacer size="8"></nldd-spacer>
+            <nldd-title size="display-4"><h3>De nameting: de focus blijft op de pagina</h3></nldd-title>
+            <nldd-spacer size="12"></nldd-spacer>
+            <nldd-rich-text>
+              <p>Het menu is een onderdeel van het designsysteem, en daar is het hersteld. Om 20:48 legde de organisatie vast dat die versie live gaat. De nameting drukt daarna weer drie keer op Tab vanuit hetzelfde menu, en nu sluit het menu en gaat de focus verder op de pagina.</p>
+            </nldd-rich-text>
+            <nldd-spacer size="16"></nldd-spacer>
+            <div class="lp-compare-stops">
+              <div>
+                <nldd-text size="sm" color="secondary"><p>Controle, v-243-0043, 700 pixels breed</p></nldd-text>
+                <ol class="lp-stops" aria-label="Tab vanuit het menu om 15:21">
+                  <li><span class="lp-stop-n">Tab 1</span> GitHub</li>
+                  <li class="lp-stop-out"><span class="lp-stop-n">Tab 2</span> Buiten de pagina</li>
+                  <li><span class="lp-stop-n">Tab 3</span> Ga direct naar de inhoud</li>
+                </ol>
+              </div>
+              <div>
+                <nldd-text size="sm" color="secondary"><p>Nameting, n-243-0006, 700 pixels breed</p></nldd-text>
+                <ol class="lp-stops" aria-label="Tab vanuit het menu om 21:18">
+                  <li><span class="lp-stop-n">Tab 1</span> GitHub</li>
+                  <li><span class="lp-stop-n">Tab 2</span> Richtlijnen</li>
+                  <li><span class="lp-stop-n">Tab 3</span> Bekijken</li>
+                </ol>
+              </div>
             </div>
-            <div class="lp-measure-row">
-              <p class="lp-measure-label">Gekregen: 2 × 20,256 = <strong>40,512</strong> pixels</p>
-              <div class="lp-measure-track" aria-hidden="true"><span class="lp-measure-fill lp-short"></span></div>
-            </div>
-          </div>
-          <nldd-spacer size="16"></nldd-spacer>
-          <nldd-rich-text>
-            <p>De tekst wordt dus 1,78 keer zo groot. Dat is het getal in de zin waar je begon. Wie de tekst vergroot om te kunnen lezen, krijgt deze alinea's kleiner dan gevraagd, al blijft de tekst volledig te lezen.</p>
-          </nldd-rich-text>
-          <nldd-spacer size="16"></nldd-spacer>
-          <nldd-button-group>
-            <nldd-button appearance="secondary" text="Lees criterium 1.4.4 in het rapport" href="rapport/#sc-1.4.4"></nldd-button>
-          </nldd-button-group>
-        </li>
-      </ol>
+            <nldd-spacer size="16"></nldd-spacer>
+            <nldd-inline-dialog variant="success" text="Besluit om 21:20: opgelost" supporting-text="Hersteld in NeRDS 0.3.14 (NLDD Designsysteem 0.13.2), en nagemeten."></nldd-inline-dialog>
+          </li>
+        </ol>
+      </div>
     </nldd-simple-section>
 
-    <nldd-simple-section id="werkwijze" background="tinted">
+    <nldd-simple-section id="waarom">
+      <nldd-title slot="header" size="display-2" text="Waarom zo vaak" heading-level="2"></nldd-title>
+      <nldd-spacer slot="header" size="16"></nldd-spacer>
+      <nldd-rich-text slot="header">
+        <p>Een overheidssite verandert elke week. Het onderzoek voor de toegankelijkheidsverklaring gebeurt meestal eens in de drie jaar.</p>
+      </nldd-rich-text>
+      <nldd-table accessible-label="Een gebruikelijk onderzoek naast dit onderzoek" columns="minmax(7rem, 0.8fr) 1fr 1fr" sm-columns="minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 1fr)" background="tinted">
+        <nldd-table-row slot="header">
+          <nldd-text-cell text="Onderwerp"></nldd-text-cell>
+          <nldd-text-cell text="Een gebruikelijk onderzoek"></nldd-text-cell>
+          <nldd-text-cell text="Dit onderzoek met loep"></nldd-text-cell>
+        </nldd-table-row>
+        <nldd-table-row>
+          <nldd-text-cell row-header color="secondary" text="Hoe vaak"></nldd-text-cell>
+          <nldd-cell><nldd-text><p>Meestal eens in de drie jaar</p></nldd-text></nldd-cell>
+          <nldd-cell><nldd-text><p>Zo vaak als je wilt. Dit liep van 12:59 tot 15:59.</p></nldd-text></nldd-cell>
+        </nldd-table-row>
+        <nldd-table-row>
+          <nldd-text-cell row-header color="secondary" text="Pagina's"></nldd-text-cell>
+          <nldd-cell><nldd-text><p>Een steekproef van een pagina of vijftien</p></nldd-text></nldd-cell>
+          <nldd-cell><nldd-text><p>Alle 29 pagina's van de site</p></nldd-text></nldd-cell>
+        </nldd-table-row>
+        <nldd-table-row>
+          <nldd-text-cell row-header color="secondary" text="Wat het rapport noemt"></nldd-text-cell>
+          <nldd-cell><nldd-text><p>Alleen wat er mis is</p></nldd-text></nldd-cell>
+          <nldd-cell><nldd-text><p>Ook wat voldoet, met een regel bewijs per criterium</p></nldd-text></nldd-cell>
+        </nldd-table-row>
+      </nldd-table>
+      <nldd-spacer size="32"></nldd-spacer>
+      <ul class="lp-figures" aria-label="Het onderzoek van 29 oktober in getallen">
+        <li><span class="lp-figure">29</span> pagina's</li>
+        <li><span class="lp-figure">7.241</span> waarnemingen</li>
+        <li><span class="lp-figure">13.538</span> contrastmetingen</li>
+        <li><span class="lp-figure">56</span> oordelen, 0 open</li>
+        <li><span class="lp-figure">1</span> handtekening, dezelfde avond</li>
+      </ul>
+      <nldd-spacer size="24"></nldd-spacer>
+      <nldd-text color="secondary"><p>Of loep vindt wat een deskundige vindt, is nog niet vergeleken. Wat wel is gemeten, staat bij <a href="#status">Hoe ver het is</a>. Meer over het waarom staat <a href="onder-de-motorkap/#waarom">onder de motorkap</a>.</p></nldd-text>
+    </nldd-simple-section>
+
+    <nldd-simple-section id="werkwijze" background="tinted" width="full">
       <nldd-title slot="header" size="display-2" text="Wie doet wat" heading-level="2"></nldd-title>
       <nldd-spacer slot="header" size="16"></nldd-spacer>
       <nldd-rich-text slot="header">
@@ -206,9 +563,9 @@
       <div class="lp-lanes">
         <div class="lp-lane-labels" aria-hidden="true">
           <span></span>
-          <span>Script</span>
-          <span>Agent</span>
-          <span>Mens</span>
+          <span class="lp-lane-script">Script</span>
+          <span class="lp-lane-agent">Agent</span>
+          <span class="lp-lane-mens">Mens</span>
         </div>
         <ol class="lp-acts">
           <li class="lp-act">
@@ -216,14 +573,14 @@
             <div class="lp-lane lp-lane-script">
               <p class="lp-lane-name">Script</p>
               <ul class="lp-steps">
-                <li class="lp-step">Pagina's vinden en tellen<span class="lp-trace">Contact en bijdragen is pagina P04</span></li>
+                <li class="lp-step">Pagina's vinden en tellen<span class="lp-trace">De pagina over open source is P21</span></li>
                 <li class="lp-step">Elk recept van de verkenner naspelen</li>
               </ul>
             </div>
             <div class="lp-lane lp-lane-agent">
               <p class="lp-lane-name">Agent</p>
               <ul class="lp-steps">
-                <li class="lp-step">De site verkennen en recepten schrijven</li>
+                <li class="lp-step">De site verkennen en recepten schrijven<span class="lp-trace">Een recept voor het menu Meer opties</span></li>
               </ul>
             </div>
             <div class="lp-lane lp-lane-mens">
@@ -238,7 +595,7 @@
             <div class="lp-lane lp-lane-script">
               <p class="lp-lane-name">Script</p>
               <ul class="lp-steps">
-                <li class="lp-step">Regel-engines, contrast, toetsenbord en zoom op elke pagina<span class="lp-trace">Op 200% schuift P04 niet opzij</span></li>
+                <li class="lp-step">Regel-engines, contrast, toetsenbord en zoom op elke pagina<span class="lp-trace">1250 Tab-stops op 29 pagina's</span></li>
                 <li class="lp-step">Vaste controles van het bewijs</li>
               </ul>
             </div>
@@ -258,15 +615,15 @@
             <div class="lp-lane lp-lane-script">
               <p class="lp-lane-name">Script</p>
               <ul class="lp-steps">
-                <li class="lp-step">Elk antwoord van een agent controleren<span class="lp-trace">check-verdict neemt het oordeel aan</span></li>
+                <li class="lp-step">Elk antwoord van een agent controleren</li>
               </ul>
             </div>
             <div class="lp-lane lp-lane-agent">
               <p class="lp-lane-name">Agent</p>
               <ul class="lp-steps">
                 <li class="lp-step">Rondgang per paginatype</li>
-                <li class="lp-step">Beoordelen per criterium<span class="lp-trace">14:44, 1,78 keer in plaats van 2</span></li>
-                <li class="lp-step">Controleren op een verse pagina<span class="lp-trace">15:31, nagemaakt</span></li>
+                <li class="lp-step">Beoordelen per criterium<span class="lp-trace">14:25, één Tab: voldoet</span></li>
+                <li class="lp-step">Controleren op een verse pagina<span class="lp-trace">15:18, drie Tabs: voldoet niet</span></li>
                 <li class="lp-step">Wegen wie er last van heeft</li>
               </ul>
             </div>
@@ -294,12 +651,12 @@
               <p class="lp-lane-name">Mens</p>
               <ul class="lp-steps">
                 <li class="lp-step">Het rapport lezen en tekenen<span class="lp-trace">19:41</span></li>
-                <li class="lp-step">Per gebrek besluiten<span class="lp-trace">21:20, opgelost</span></li>
+                <li class="lp-step">Per gebrek besluiten<span class="lp-trace">20:48 gepland, 21:20 opgelost</span></li>
               </ul>
             </div>
           </li>
         </ol>
-        <p class="lp-legend">Een open bolletje markeert waar de bevinding over de citaatblokken langskwam.</p>
+        <p class="lp-legend">Een open bolletje markeert waar de bevinding over het menu Meer opties langskwam.</p>
       </div>
 
       <nldd-spacer size="40"></nldd-spacer>
@@ -507,7 +864,7 @@
                 <p>Een tweede agent opent de pagina opnieuw en maakt elke bevinding zelf na. Lukt dat niet, dan vervalt ze. Een bevinding noemt de plek en de gemeten waarden, zodat jij het ook kunt nagaan.</p>
                 <p>Bleef een criterium open door een ontbrekende meting of een budget dat op was, dan meet een extra ronde met een ruimer budget wat ontbrak.</p>
               </nldd-rich-text>
-              <nldd-text size="sm" color="secondary"><p>Op 29 oktober: geen criterium bleef open, en bij 2.4.3 vond de controleur een gebrek dat de beoordelaar had gemist. Dat staat hieronder bij <a href="#twijfel">Twee agents, één twijfel</a>.</p></nldd-text>
+              <nldd-text size="sm" color="secondary"><p>Op 29 oktober: geen criterium bleef open, en bij 2.4.3 vond de controleur een gebrek dat de beoordelaar had gemist. Dat staat bovenaan, bij <a href="#station-controle">de controle</a>.</p></nldd-text>
             </nldd-container>
 
             <nldd-container layout="stack" gap="12">
@@ -522,33 +879,6 @@
                 <p><code>check-weigh</code> weigert een tekst die een groep klein of onbelangrijk noemt, zoals "dat is een randgeval", en een aanhaling die niet in de bevinding staat. Twee wegingen van hetzelfde onderzoek gaven op zeven sites bij 91 tot 100 procent van de bevindingen dezelfde ernst. Wat blokkerend wordt, verschilt soms tussen twee wegingen. Of die ernst juist is, is niet getoetst.</p>
               </nldd-rich-text>
               <nldd-text size="sm" color="secondary"><p>Het onderzoek van 29 oktober, gewogen op 14 november: van de 9 bevindingen werd er één lichter. De focus buiten beeld in het feedbackvenster ging van midden naar laag. De andere acht hielden de ernst van de beoordelaar. Geen groep loopt vast bij een kerntaak.</p></nldd-text>
-              <nldd-table accessible-label="Weging van de bevinding over citaatblokken" columns="8rem 1fr" sm-columns="6.5rem 1fr" background="base">
-                <nldd-table-row>
-                  <nldd-text-cell row-header size="sm" color="secondary" text="Bevinding"></nldd-text-cell>
-                  <nldd-cell><nldd-text size="sm"><p>Tekst in citaatblokken wordt niet twee keer zo groot</p></nldd-text></nldd-cell>
-                </nldd-table-row>
-                <nldd-table-row>
-                  <nldd-text-cell row-header size="sm" color="secondary" text="Groep"></nldd-text-cell>
-                  <nldd-cell><nldd-text size="sm"><p>Mensen die slecht zien</p></nldd-text></nldd-cell>
-                </nldd-table-row>
-                <nldd-table-row>
-                  <nldd-text-cell row-header size="sm" color="secondary" text="Gevolg"></nldd-text-cell>
-                  <nldd-cell><nldd-text size="sm"><p>Kost extra moeite</p></nldd-text></nldd-cell>
-                </nldd-table-row>
-                <nldd-table-row>
-                  <nldd-text-cell row-header size="sm" color="secondary" text="In het rapport"></nldd-text-cell>
-                  <nldd-cell><nldd-text size="sm"><p>Mensen die slecht zien kunnen dit gebruiken, maar het kost extra moeite. Ze vergroten de pagina Contact en bijdragen tot 200 procent. De tekst in de drie citaatblokken wordt kleiner gezet en groeit maar 1,78 keer mee, dus ze moeten verder vergroten of dichter bij het scherm gaan zitten om die alinea's te lezen. Ze komen er langs de eigen weg, maar het kost meer moeite. Daarom is de ernst laag.</p></nldd-text></nldd-cell>
-                </nldd-table-row>
-                <nldd-table-row>
-                  <nldd-text-cell row-header size="sm" color="secondary" text="Kerntaak"></nldd-text-cell>
-                  <nldd-cell><nldd-text size="sm"><p>Feedback geven of bijdragen aan NeRDS</p></nldd-text></nldd-cell>
-                </nldd-table-row>
-                <nldd-table-row>
-                  <nldd-text-cell row-header size="sm" color="secondary" text="Ernst"></nldd-text-cell>
-                  <nldd-cell><nldd-text size="sm"><p>Laag, net als bij de beoordelaar</p></nldd-text></nldd-cell>
-                </nldd-table-row>
-              </nldd-table>
-              <nldd-text size="sm" color="secondary"><p>De eerste en de laatste twee zinnen schrijft het rapport, de rest de agent. Die tekst is afgeleid uit de bevinding, niet zelf waargenomen.</p></nldd-text>
             </nldd-container>
           </nldd-container>
         </nldd-accordion-item>
@@ -640,99 +970,19 @@
           </nldd-container>
         </nldd-accordion-item>
       </nldd-accordion>
-    </nldd-simple-section>
-
-    <nldd-simple-section id="cijfers">
-      <nldd-title slot="header" size="display-2" text="Van 39.042 elementen naar één handtekening" heading-level="2"></nldd-title>
-      <nldd-spacer slot="header" size="16"></nldd-spacer>
-      <nldd-rich-text slot="header">
-        <p>Hetzelfde onderzoek van 29 pagina's in getallen, van alles wat scripts tellen tot de ene handtekening. De balken staan op een logaritmische schaal.</p>
-      </nldd-rich-text>
-      <ol class="lp-funnel">
-        <li class="lp-funnel-row lp-lane-script lp-w-elements">
-          <div class="lp-funnel-bar" aria-hidden="true"><span></span></div>
-          <p class="lp-funnel-text"><span class="lp-funnel-number">39.042</span>elementen geteld <span class="lp-funnel-who">door een script</span></p>
-        </li>
-        <li class="lp-funnel-row lp-lane-script lp-w-contrast">
-          <div class="lp-funnel-bar" aria-hidden="true"><span></span></div>
-          <p class="lp-funnel-text"><span class="lp-funnel-number">13.538</span>contrastmetingen op het getekende scherm <span class="lp-funnel-who">door een script</span></p>
-        </li>
-        <li class="lp-funnel-row lp-lane-agent lp-w-observations">
-          <div class="lp-funnel-bar" aria-hidden="true"><span></span></div>
-          <p class="lp-funnel-text"><span class="lp-funnel-number">7.241</span>waarnemingen in 131 sessies <span class="lp-funnel-who">door agents, vastgelegd door de toolbox</span></p>
-        </li>
-        <li class="lp-funnel-row lp-lane-agent lp-w-candidates">
-          <div class="lp-funnel-bar" aria-hidden="true"><span></span></div>
-          <p class="lp-funnel-text"><span class="lp-funnel-number">145</span>kandidaten uit de rondgangen <span class="lp-funnel-who">door agents</span></p>
-        </li>
-        <li class="lp-funnel-row lp-lane-agent lp-w-criteria">
-          <div class="lp-funnel-bar" aria-hidden="true"><span></span></div>
-          <p class="lp-funnel-text"><span class="lp-funnel-number">56</span>oordelen, één per succescriterium, en geen bleef open <span class="lp-funnel-who">door agents, gecontroleerd door een tweede agent</span></p>
-        </li>
-        <li class="lp-funnel-row lp-lane-agent lp-w-findings">
-          <div class="lp-funnel-bar" aria-hidden="true"><span></span></div>
-          <p class="lp-funnel-text"><span class="lp-funnel-number">9</span>bevindingen in het rapport, samen 8 gebreken, waaronder de citaatblokken <span class="lp-funnel-who">door agents</span></p>
-        </li>
-        <li class="lp-funnel-row lp-lane-mens lp-w-signatures">
-          <div class="lp-funnel-bar" aria-hidden="true"><span></span></div>
-          <p class="lp-funnel-text"><span class="lp-funnel-number">1</span>handtekening, dezelfde avond <span class="lp-funnel-who">door een mens</span></p>
-        </li>
-      </ol>
-    </nldd-simple-section>
-
-    <nldd-simple-section id="twijfel" background="tinted">
-      <nldd-title slot="header" size="display-2" text="Twee agents, één twijfel" heading-level="2"></nldd-title>
-      <nldd-spacer slot="header" size="16"></nldd-spacer>
-      <nldd-rich-text slot="header">
-        <p>Bij elk criterium kijkt een tweede agent opnieuw, vanaf een verse pagina. Wat die niet kan nadoen, vervalt. Op 29 oktober viel er niets weg. Bij criterium 2.4.3 Focusvolgorde ging het andersom.</p>
-      </nldd-rich-text>
-      <nldd-container list layout="grid" sm-gap="16" md-gap="24" lg-gap="24" sm-column-count="1" md-column-count="3" lg-column-count="3">
-        <nldd-card>
-          <nldd-container padding="24" sm-padding="16" layout="stack" gap="12">
-            <nldd-container layout="wrap" gap="8" vertical-alignment="center">
-              <nldd-tag size="sm" color="paars" text="Agent"></nldd-tag>
-              <nldd-text size="sm" color="secondary"><p>De beoordelaar, vanaf 14:25</p></nldd-text>
-            </nldd-container>
-            <nldd-title size="display-5" heading-level="3" text="Voldoet"></nldd-title>
-            <nldd-blockquote>
-              <p>De Tab-volgorde volgt op alle 29 pagina's de leesrichting, ook op een smal scherm en met onderdelen open. Bij elk venster gaat de focus naar binnen en bij sluiten terug naar de knop.</p>
-            </nldd-blockquote>
-          </nldd-container>
-        </nldd-card>
-        <nldd-card>
-          <nldd-container padding="24" sm-padding="16" layout="stack" gap="12">
-            <nldd-container layout="wrap" gap="8" vertical-alignment="center">
-              <nldd-tag size="sm" color="paars" text="Agent"></nldd-tag>
-              <nldd-text size="sm" color="secondary"><p>De controleur, vanaf 15:18</p></nldd-text>
-            </nldd-container>
-            <nldd-title size="display-5" heading-level="3" text="Kijkt waar de eerste niet keek"></nldd-title>
-            <nldd-blockquote>
-              <p>Daarna verder getabd vanuit het menu Meer opties op 700 en 1008 pixels breed, wat de beoordelaar niet deed: de focus verlaat de pagina en begint bovenaan, omdat het menu na de voet in de code staat.</p>
-            </nldd-blockquote>
-          </nldd-container>
-        </nldd-card>
-        <nldd-card>
-          <nldd-container padding="24" sm-padding="16" layout="stack" gap="12">
-            <nldd-container layout="wrap" gap="8" vertical-alignment="center">
-              <nldd-tag size="sm" color="groen" text="Script"></nldd-tag>
-              <nldd-text size="sm" color="secondary"><p>In het rapport</p></nldd-text>
-            </nldd-container>
-            <nldd-title size="display-5" heading-level="3" text="Voldoet niet"></nldd-title>
-            <nldd-text><p>Tab vanuit het menu Meer opties slaat de rest van de pagina over. Ernst midden. Het menu is een component van het designsysteem, dus de oplossing hoort daar.</p></nldd-text>
-          </nldd-container>
-        </nldd-card>
-      </nldd-container>
       <nldd-spacer size="24"></nldd-spacer>
-      <nldd-rich-text>
-        <p>Het eindoordeel is van de controleur. Mist die ook iets, dan vangt niemand het op. Daarom noemt het rapport bij elke waarneming wat er is onderzocht en hoe.</p>
-      </nldd-rich-text>
+      <nldd-text><p>Welke instrumenten loep gebruikt, de 38 commando's van de agents, wat vastligt en wat een agent niet mag: dat staat onder de motorkap.</p></nldd-text>
+      <nldd-spacer size="12"></nldd-spacer>
+      <nldd-button-group>
+        <nldd-button appearance="secondary" text="Kijk onder de motorkap" href="onder-de-motorkap/"></nldd-button>
+      </nldd-button-group>
     </nldd-simple-section>
 
-    <nldd-simple-section id="avond">
+    <nldd-simple-section id="avond" width="full">
       <nldd-title slot="header" size="display-2" text="Jouw dag met loep" heading-level="2"></nldd-title>
       <nldd-spacer slot="header" size="16"></nldd-spacer>
       <nldd-rich-text slot="header">
-        <p>Het onderzoek van 29 oktober begon om 12:59 en om 15:59 stond het rapport klaar. Daar hoef je niet bij te zijn. Een mens deed die dag drie dingen.</p>
+        <p>Het onderzoek van 29 oktober begon om 12:59 en om 15:59 stond het rapport klaar. Daar hoef je niet bij te zijn.</p>
       </nldd-rich-text>
       <div class="lp-daybar" aria-hidden="true">
         <span class="lp-daybar-axis"></span>
@@ -750,19 +1000,11 @@
       <ol class="lp-day">
         <li class="lp-day-item lp-lane-mens">
           <span class="lp-day-time">Voor 12:59</span>
-          <p><span class="lp-day-who">Jij</span>Je beantwoordt de vragen van de assistent, over inloggen, versturen, de agent en het model. Daarna zegt de assistent hoe lang het duurt.</p>
-        </li>
-        <li class="lp-day-item lp-lane-loep">
-          <time datetime="2026-10-29T12:59+01:00">12:59</time>
-          <p><span class="lp-day-who">loep</span>Pagina's vinden, de site verkennen en meten.</p>
+          <p><span class="lp-day-who">Jij</span>Je beantwoordt de vragen van de assistent, over inloggen, versturen, de agent en het model.</p>
         </li>
         <li class="lp-day-item lp-lane-loep">
           <time datetime="2026-10-29T13:43+01:00">13:43</time>
-          <p><span class="lp-day-who">loep</span>Agents beoordelen en controleren de 56 criteria, tot 15:58. Om 14:44 vindt een agent de citaatblokken.</p>
-        </li>
-        <li class="lp-day-item lp-lane-loep">
-          <time datetime="2026-10-29T15:59+01:00">15:59</time>
-          <p><span class="lp-day-who">loep</span>Het rapport staat klaar.</p>
+          <p><span class="lp-day-who">loep</span>Agents beoordelen en controleren de 56 criteria, tot 15:58. Bij het menu Meer opties zijn ze het om 14:25 en 15:18 oneens.</p>
         </li>
         <li class="lp-day-item lp-lane-mens">
           <time datetime="2026-10-29T19:41+01:00">19:41</time>
@@ -770,7 +1012,7 @@
         </li>
         <li class="lp-day-item lp-lane-mens">
           <time datetime="2026-10-29T21:20+01:00">21:20</time>
-          <p><span class="lp-day-who">Jij</span>Per gebrek leg je vast wat er gebeurt. De citaatblokken waren die avond aangepast, en een nameting om 21:17 vond 18 pixels op beide breedtes. Besluit: opgelost.</p>
+          <p><span class="lp-day-who">Jij</span>Per gebrek leg je vast wat er gebeurt. Bij het menu werd dat opgelost, na de nameting van 21:17.</p>
         </li>
       </ol>
       <nldd-spacer size="16"></nldd-spacer>
@@ -814,16 +1056,6 @@
       </nldd-card>
     </nldd-one-third-two-thirds-section>
 
-    <nldd-simple-section id="motorkap" background="tinted">
-      <nldd-title slot="header" size="display-3" text="Onder de motorkap" heading-level="2"></nldd-title>
-      <nldd-spacer slot="header" size="16"></nldd-spacer>
-      <nldd-rich-text slot="header">
-        <p>Welke instrumenten loep gebruikt, de 38 commando's van de agents, wat vastligt en wat een agent niet mag, en de vijf skills.</p>
-      </nldd-rich-text>
-      <nldd-button-group>
-        <nldd-button appearance="secondary" text="Kijk onder de motorkap" href="onder-de-motorkap/"></nldd-button>
-      </nldd-button-group>
-    </nldd-simple-section>
 
     <nldd-page-footer slot="footer">
       <nldd-page-footer-legal-bar slot="legal-bar">
