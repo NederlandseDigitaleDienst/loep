@@ -100,6 +100,13 @@ class RequestTracker {
 
 const trackers = new WeakMap<Page, RequestTracker>();
 
+/** How many scripts the page is still loading: a component whose code is on its way will still be defined. */
+export function scriptsInFlight(page: Page): number {
+  const tracker = trackers.get(page);
+  if (!tracker) return 0;
+  return [...tracker.state(performance.now()).counted, ...tracker.state(performance.now()).long].filter((flight) => flight.request.resourceType() === "script").length;
+}
+
 /** Count the requests of a page from now on. Called when a page is made, and before a load, so the requests before settling count too. */
 export function trackRequests(page: Page): void {
   // A frame shown as a page has no events of its own; its requests are those of its tab.

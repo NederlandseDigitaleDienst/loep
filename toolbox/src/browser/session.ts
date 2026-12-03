@@ -15,7 +15,7 @@ import { frameAsPage } from "./frame.ts";
 import { holdsConnection, holdsFrame } from "./hold.ts";
 import { gotoEnd, ONWARD_HEADER, onwardPage, passOnwardPage, REFUSED_ANSWER } from "./onward.ts";
 import { boundaryForContext, markInsideBoundary, shieldedFetch, shieldOf } from "./boundary.ts";
-import { trackRequests, waitForQuietNetwork, type SettleNote } from "./settle.ts";
+import { scriptsInFlight, trackRequests, waitForQuietNetwork, type SettleNote } from "./settle.ts";
 
 /** The read-only helper library that is injected into every page under test. */
 export const INPAGE_PATH = fileURLToPath(new URL("./inpage.js", import.meta.url));
@@ -1063,48 +1063,58 @@ export class PageContexts {
   }
 }
 
+/** How long no new component may be defined, and no script be loading, before the settle stops waiting for the rest: those will not come. */
+export const DEFINITION_STALL_MS = 1500;
+
 /**
  * Wait until a page that has just loaded has stopped changing, then record the listeners it registered itself.
  * The network counts as quiet without a request that took too long (see `waitForQuietNetwork`); what
  * comes back says which requests those were, or what held the page until the cap, and is null when nothing did.
  * A page that does not answer within `SETTLE_ANSWER_MS` throws a `PageBusy`; the caller closes it.
  */
-/** How long no new custom element may be defined before the settle stops waiting for the rest: those will not come. */
-export const DEFINITION_STALL_MS = 1500;
-
 export async function settlePage(page: Page): Promise<SettleNote | null> {
   if (page.context().browser()?.browserType().name() !== "chromium") await passOnwardPage(page, SETTLE_ANSWER_MS);
   const note = await waitForQuietNetwork(page, RENDERING.settleTimeoutMs);
-  const settled = page
-    .evaluate(async ({ timeout, STALL_MS }) => {
-      const names = new Set<string>();
-      const visit = (root: Document | ShadowRoot): void => {
-        for (const element of root.querySelectorAll("*")) {
-          if (element.localName.includes("-")) names.add(element.localName);
-          if (element.shadowRoot) visit(element.shadowRoot);
-        }
-      };
-      visit(document);
-      // A name with a hyphen is not always a component that will come: Angular and other frameworks use such names
-      // for elements that are never registered. Wait while definitions still come in; stop once none came for a while.
-      const pause = (ms: number): Promise<void> => (window as unknown as { __loep?: { wait?: (ms: number) => Promise<void> } }).__loep?.wait?.(ms) ?? new Promise((resolve) => setTimeout(resolve, ms));
-      const defined = (async (): Promise<void> => {
-        let waiting = [...names].filter((name) => !customElements.get(name));
-        let quietSince = performance.now();
-        while (waiting.length > 0 && performance.now() - quietSince < STALL_MS) {
-          await pause(100);
-          const still = waiting.filter((name) => !customElements.get(name));
-          if (still.length < waiting.length) quietSince = performance.now();
-          waiting = still;
-        }
-      })();
-      await Promise.race([
-        Promise.all([defined, document.fonts.ready]),
-        // The timer of the page itself, untouched: a wait of the toolbox is not a timer of the site (2.2.1).
-        (window as unknown as { __loep?: { wait?: (ms: number) => Promise<void> } }).__loep?.wait?.(timeout) ?? new Promise((resolve) => setTimeout(resolve, timeout)),
-      ]);
-    }, { timeout: RENDERING.settleTimeoutMs, STALL_MS: DEFINITION_STALL_MS })
-    .catch(() => undefined);
+  const settled = (async (): Promise<void> => {
+    const began = performance.now();
+    const left = (): number => Math.max(0, RENDERING.settleTimeoutMs - (performance.now() - began));
+    // Every element name with a hyphen that is not a component yet. Not each will become one: Angular, Starlight and
+    // other frameworks use such names for elements that are never registered. So the wait goes on while definitions
+    // still come in or a script is still on its way, and stops once neither happened for a while. Timed here, not in
+    // the page, so no timer of the page is touched (2.2.1).
+    let waiting = await page
+      .evaluate(() => {
+        const names = new Set<string>();
+        const visit = (root: Document | ShadowRoot): void => {
+          for (const element of root.querySelectorAll("*")) {
+            if (element.localName.includes("-") && !customElements.get(element.localName)) names.add(element.localName);
+            if (element.shadowRoot) visit(element.shadowRoot);
+          }
+        };
+        visit(document);
+        return [...names];
+      })
+      .catch(() => [] as string[]);
+    let quietSince = performance.now();
+    while (waiting.length > 0 && left() > 0 && (performance.now() - quietSince < DEFINITION_STALL_MS || scriptsInFlight(page) > 0)) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (scriptsInFlight(page) > 0) quietSince = performance.now();
+      const still = await page.evaluate((names) => names.filter((name) => !customElements.get(name)), waiting).catch(() => [] as string[]);
+      if (still.length < waiting.length) quietSince = performance.now();
+      waiting = still;
+    }
+    await page
+      .evaluate(
+        (timeout) =>
+          Promise.race([
+            document.fonts.ready.then(() => undefined),
+            // The timer of the page itself, untouched: a wait of the toolbox is not a timer of the site (2.2.1).
+            (window as unknown as { __loep?: { wait?: (ms: number) => Promise<void> } }).__loep?.wait?.(timeout) ?? new Promise((resolve) => setTimeout(resolve, timeout)),
+          ]),
+        left(),
+      )
+      .catch(() => undefined);
+  })();
   await answerWithin(SETTLE_ANSWER_MS, settled, busyNl(SETTLE_ANSWER_MS, " na het laden"));
   // From here on the test browser may register listeners of its own; the page's own are recorded now.
   // Every frame keeps its own count; a frame that cannot run a script, or does not answer, is reported as such when the counts are read.

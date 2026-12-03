@@ -42,8 +42,11 @@ addEventListener("load", async () => {
 
 // An element of a framework that is never registered, beside components that are defined one after the other.
 const ELEMENTS = `document.body.insertAdjacentHTML("beforeend", "<app-root></app-root><router-outlet></router-outlet><x-eerste></x-eerste><x-tweede></x-tweede>");
-setTimeout(() => customElements.define("x-eerste", class extends HTMLElement {}), 700);
-setTimeout(() => customElements.define("x-tweede", class extends HTMLElement {}), 1700);`;
+setTimeout(() => customElements.define("x-eerste", class extends HTMLElement {}), 1500);
+setTimeout(() => customElements.define("x-tweede", class extends HTMLElement {}), 2800);`;
+// A component whose code arrives late, after the network wait stopped counting its request.
+const LATE_CODE = `document.body.insertAdjacentHTML("beforeend", "<app-root></app-root><x-laat></x-laat>");
+const script = document.createElement("script"); script.src = "/late-code.js"; document.head.append(script);`;
 
 before(async () => {
   scratch = mkdtempSync(join(tmpdir(), "loep-settle-"));
@@ -53,6 +56,8 @@ before(async () => {
     if (path === "/" || path === "/long-poll") return html(PAGE("Lang wachten", LONG_POLL));
     if (path === "/burst") return html(PAGE("Na elkaar", BURST));
     if (path === "/elements") return html(PAGE("Elementen", ELEMENTS));
+    if (path === "/late-code") return html(PAGE("Laat", LATE_CODE));
+    if (path === "/late-code.js") return void setTimeout(() => response.writeHead(200, { "content-type": "text/javascript" }).end(`customElements.define("x-laat", class extends HTMLElement {});`), 4500);
     // Never answered until the test ends.
     if (path === "/poll") return void hanging.add(response);
     if (path === "/slow") return void setTimeout(() => response.writeHead(200, { "content-type": "application/json" }).end("{}"), 300);
@@ -107,7 +112,10 @@ test("components still being defined are waited for, and names that never get a 
     await loadPage(page, `${origin}/elements`);
     const ms = performance.now() - began;
     assert.deepEqual(await page.evaluate(() => ["x-eerste", "x-tweede"].map((name) => customElements.get(name) !== undefined)), [true, true]);
-    assert.ok(ms < 6000, `took ${Math.round(ms)} ms`);
+    assert.ok(ms < 7000, `took ${Math.round(ms)} ms`);
+    // The code of a component that is still on its way is waited for, also after the network wait stopped counting it.
+    await loadPage(page, `${origin}/late-code`);
+    assert.equal(await page.evaluate(() => customElements.get("x-laat") !== undefined), true);
   } finally {
     await context.close();
   }
