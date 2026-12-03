@@ -1,6 +1,6 @@
 /*
  * The custom parts of the landing page: the first screen, the thread of one finding,
- * the figures, the lanes and the day. Everything else on the page is a component of the
+ * the figures and the lanes. Everything else on the page is a component of the
  * design system. Colors, sizes and type come from its tokens, so light and dark follow it.
  */
 
@@ -72,17 +72,44 @@
 
 .lp-index a {
   display: grid;
-  grid-template-columns: 3.5rem 1fr;
+  grid-template-columns: 3.5rem minmax(0, 1fr);
   gap: var(--primitives-space-8);
   padding: var(--primitives-space-6) var(--primitives-space-12);
   margin-inline-start: -2px;
   border-inline-start: 4px solid transparent;
   font: var(--primitives-font-body-md-regular-snug);
   color: var(--context-link-color, var(--semantics-content-accent-color));
+  text-decoration: none;
+}
+
+/* The label is underlined as a link; time and outcome are not, so the list reads calmly. */
+.lp-index-label {
+  text-decoration: underline;
   text-underline-offset: 0.2em;
 }
 
+.lp-index-label,
+.lp-index-outcome {
+  grid-column: 2;
+}
+
+/* The outcome of each station, in words. */
+.lp-index-outcome {
+  font: var(--primitives-font-body-sm-regular-snug);
+  color: var(--context-content-secondary-color);
+}
+
+.lp-outcome-fail,
+.lp-outcome-pass {
+  font: var(--primitives-font-body-sm-semi-bold-snug);
+}
+
+.lp-outcome-fail {
+  color: var(--semantics-content-critical-color);
+}
+
 .lp-index time {
+  grid-row: 1 / span 2;
   font-variant-numeric: tabular-nums;
   color: var(--context-content-secondary-color);
   text-decoration: none;
@@ -173,14 +200,14 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
   }
-
-  .lp-mark-label {
-    padding: 0 var(--primitives-space-4);
-    font: var(--primitives-font-body-xs-regular-snug);
-  }
 }
 
-/* A screenshot the agents took, with the spot marked on top of it. */
+/*
+ * The checker's screenshot, with where each Tab put the focus marked on top of it.
+ * The picture is dimmed except where the focus was; a bar above it stands for the
+ * browser, because Tab 2 left the page. Boxes were measured in the run, in pixels of
+ * the 700 by 300 crop, and are placed as a share of it.
+ */
 .lp-shot {
   margin: 0;
 }
@@ -189,12 +216,59 @@
   margin-block-start: var(--primitives-space-8);
 }
 
-/* The screenshot is light, so the marks resolve their tokens as in light mode. */
+/* The screenshot is light, so everything on it resolves its tokens as in light mode. */
 .lp-shot-frame {
+  --lp-bar: 2.5rem;
   color-scheme: light;
   position: relative;
+  overflow: hidden;
   border-radius: var(--primitives-corner-radius-md);
   box-shadow: 0 0 0 1px var(--semantics-dividers-color);
+  background: var(--semantics-surfaces-base-background-color);
+}
+
+.lp-browserbar {
+  position: relative;
+  height: var(--lp-bar);
+  background: var(--semantics-surfaces-tinted-background-color);
+  border-block-end: 1px solid var(--semantics-dividers-color);
+}
+
+.lp-address {
+  position: absolute;
+  inset-block: var(--primitives-space-8);
+  inset-inline: 20%;
+  border-radius: var(--primitives-corner-radius-full);
+  background: var(--semantics-surfaces-base-background-color);
+  box-shadow: inset 0 0 0 1px var(--semantics-dividers-color);
+}
+
+.lp-shot-page {
+  position: relative;
+}
+
+.lp-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--semantics-surfaces-base-background-color);
+  opacity: 0.6;
+}
+
+/* The same picture again, undimmed, cut to where the focus was. */
+.lp-lens {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.lp-lens-github {
+  clip-path: inset(calc(166 / 300 * 100%) calc(34 / 700 * 100%) calc(94 / 300 * 100%) calc(390 / 700 * 100%));
+}
+
+.lp-lens-skip {
+  clip-path: inset(0 calc(482 / 700 * 100%) calc(244 / 300 * 100%) 0);
 }
 
 .lp-mark {
@@ -227,27 +301,109 @@
   box-shadow: inset 0 0 0 2px var(--semantics-surfaces-accent-filled-background-color);
 }
 
-/* Boxes measured in the run, as a share of the 700 by 210 pixel crop. */
 .lp-mark-github {
   left: calc(394 / 700 * 100% - 4px);
-  top: calc(170 / 210 * 100% - 4px);
+  top: calc(170 / 300 * 100% - 4px);
   width: calc(268 / 700 * 100% + 8px);
-  height: calc(32 / 210 * 100% + 8px);
+  height: calc(32 / 300 * 100% + 8px);
 }
 
 .lp-mark-github .lp-mark-label {
   inset-inline-end: calc(100% + var(--primitives-space-8));
 }
 
+.lp-mark-bar {
+  inset-block: calc(var(--primitives-space-8) - 4px);
+  inset-inline: calc(20% - 4px);
+}
+
+.lp-mark-bar .lp-mark-label,
+.lp-mark-skip .lp-mark-label {
+  inset-inline-start: calc(100% + var(--primitives-space-8));
+}
+
 .lp-mark-skip {
   left: 0;
   top: 0;
   width: calc(214 / 700 * 100% + 4px);
-  height: calc(52 / 210 * 100% + 4px);
+  height: calc(52 / 300 * 100% + 4px);
 }
 
-.lp-mark-skip .lp-mark-label {
-  inset-inline-start: calc(100% + var(--primitives-space-8));
+/* The moving focus ring, only while the three Tabs are played. */
+.lp-travel {
+  display: none;
+}
+
+@media (max-width: 40rem) {
+  .lp-mark-label {
+    padding: 0 var(--primitives-space-4);
+    font: var(--primitives-font-body-xs-regular-snug);
+  }
+}
+
+/*
+ * Played after a click, once, in about two seconds: the focus goes from GitHub out of
+ * the page into the browser bar, and comes back at the top left. Without the click, with
+ * reduced motion or without the script, the end state with the numbered marks stays.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .lp-playing .lp-mark {
+    animation: lp-appear 0.2s var(--lp-at) both;
+  }
+
+  .lp-playing .lp-mark-github { --lp-at: 0.1s; }
+  .lp-playing .lp-mark-bar { --lp-at: 0.8s; }
+  .lp-playing .lp-mark-skip { --lp-at: 1.5s; }
+
+  .lp-playing .lp-travel {
+    display: block;
+    position: absolute;
+    box-sizing: border-box;
+    border-radius: var(--primitives-corner-radius-sm);
+    border: 4px solid var(--semantics-surfaces-accent-filled-background-color);
+    pointer-events: none;
+    animation: lp-travel 2s ease-in-out both;
+  }
+
+  .lp-playing .lp-stops li {
+    animation: lp-appear 0.2s var(--lp-at) both;
+  }
+
+  .lp-playing .lp-stops li:nth-child(1) { --lp-at: 0.1s; }
+  .lp-playing .lp-stops li:nth-child(2) { --lp-at: 0.8s; }
+  .lp-playing .lp-stops li:nth-child(3) { --lp-at: 1.5s; }
+}
+
+@keyframes lp-appear {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes lp-travel {
+  0%, 20% {
+    left: calc(394 / 700 * 100% - 6px);
+    top: calc(var(--lp-bar) + 170 / 300 * (100% - var(--lp-bar)) - 6px);
+    width: calc(268 / 700 * 100% + 12px);
+    height: calc(32 / 300 * (100% - var(--lp-bar)) + 12px);
+  }
+  40%, 55% {
+    left: calc(20% - 6px);
+    top: calc(var(--primitives-space-8) - 6px);
+    width: calc(60% + 12px);
+    height: calc(var(--lp-bar) - 2 * var(--primitives-space-8) + 12px);
+  }
+  75%, 100% {
+    left: 0;
+    top: var(--lp-bar);
+    width: calc(214 / 700 * 100% + 6px);
+    height: calc(52 / 300 * (100% - var(--lp-bar)) + 6px);
+  }
+  0%, 90% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 
 /* One observation, read out: command, what it targeted, what came back. */
@@ -316,21 +472,8 @@
 
 .lp-compare-stops {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-  gap: var(--primitives-space-24);
-}
-
-.lp-compare-stops .lp-stops {
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--primitives-space-20);
-}
-
-.lp-compare-stops .lp-stops li + li::before {
-  content: "\2193" / "";
-  inset-inline-end: auto;
-  inset-inline-start: var(--primitives-space-12);
-  inset-block-end: calc(100% - 2px);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--primitives-space-16);
 }
 
 /* ---------- The comparison: two audits side by side ---------- */
@@ -418,6 +561,14 @@
   font: var(--primitives-font-display-4-sm);
   color: var(--context-content-color);
   margin: 0 0 var(--primitives-space-4);
+}
+
+.lp-act-clock {
+  display: block;
+  margin-block-start: var(--primitives-space-2);
+  font: var(--primitives-font-body-md-semi-bold-snug);
+  font-variant-numeric: tabular-nums;
+  color: var(--context-content-secondary-color);
 }
 
 .lp-act-number {
@@ -601,139 +752,5 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
-  }
-}
-
-/* ---------- The day ---------- */
-
-.lp-daybar {
-  position: relative;
-  height: 4.5rem;
-  margin-block-end: var(--primitives-space-24);
-}
-
-.lp-daybar-axis {
-  position: absolute;
-  inset-inline: 0;
-  inset-block-start: 1.75rem;
-  height: var(--primitives-space-16);
-  border-radius: var(--primitives-corner-radius-xs);
-  background: var(--semantics-surfaces-tinted-background-color);
-  border: 1px solid var(--semantics-dividers-color);
-}
-
-.lp-daybar-work {
-  position: absolute;
-  inset-block-start: 1.75rem;
-  height: var(--primitives-space-16);
-  border-radius: var(--primitives-corner-radius-xs);
-  background: var(--semantics-categories-paars-filled-background-color);
-  /* 12:59 to 15:59 on an axis from 12:00 to 22:00 */
-  inset-inline-start: 9.83%;
-  width: 30%;
-}
-
-.lp-daybar-you {
-  position: absolute;
-  inset-block-start: 1.25rem;
-  width: 10px;
-  height: 1.75rem;
-  margin-inline-start: -5px;
-  border-radius: 5px;
-  background: var(--semantics-categories-oranje-filled-background-color);
-  outline: 2px solid var(--semantics-surfaces-base-background-color);
-}
-
-.lp-at-ask { inset-inline-start: 8%; }
-.lp-at-sign { inset-inline-start: 76.83%; }
-.lp-at-decide { inset-inline-start: 93.33%; }
-
-.lp-daybar-hour {
-  position: absolute;
-  inset-block-start: 3.5rem;
-  transform: translateX(-50%);
-  font: var(--primitives-font-body-xs-regular-snug);
-  color: var(--context-content-secondary-color);
-}
-
-.lp-daybar-hour:first-of-type { transform: none; }
-.lp-daybar-hour:last-of-type { transform: translateX(-100%); }
-.lp-h12 { inset-inline-start: 0; }
-.lp-h14 { inset-inline-start: 20%; }
-.lp-h16 { inset-inline-start: 40%; }
-.lp-h18 { inset-inline-start: 60%; }
-.lp-h20 { inset-inline-start: 80%; }
-.lp-h22 { inset-inline-start: 100%; }
-
-.lp-day {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--primitives-space-12);
-  max-width: 46rem;
-}
-
-.lp-day-item {
-  display: grid;
-  grid-template-columns: 6rem 1fr;
-  gap: var(--primitives-space-16);
-  align-items: baseline;
-  padding: var(--primitives-space-12) var(--primitives-space-16);
-  border-radius: var(--primitives-corner-radius-sm);
-  font: var(--primitives-font-body-md-regular-snug);
-  color: var(--context-content-color);
-}
-
-.lp-day-item time,
-.lp-day-time {
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--primitives-font-weight-body-semi-bold);
-}
-
-.lp-day-item p {
-  margin: 0;
-}
-
-.lp-day-who {
-  display: block;
-  font: var(--primitives-font-body-sm-semi-bold-tight);
-  margin-block-end: var(--primitives-space-2);
-}
-
-.lp-day-item.lp-lane-mens {
-  border-inline-start: 6px solid var(--lp-lane-color);
-  background: var(--lp-lane-background);
-  color: var(--lp-lane-content);
-}
-
-.lp-day-item.lp-lane-loep {
-  color: var(--context-content-secondary-color);
-  padding-block: var(--primitives-space-6);
-  border-inline-start: 6px solid transparent;
-}
-
-@media (max-width: 30rem) {
-  .lp-day-item {
-    grid-template-columns: 1fr;
-    gap: var(--primitives-space-4);
-  }
-}
-
-/* On a wide screen the four moments of the day sit side by side, under the bar. */
-@media (min-width: 64rem) {
-  .lp-day {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    max-width: none;
-  }
-
-  .lp-day-item {
-    grid-template-columns: 1fr;
-    gap: var(--primitives-space-4);
-    align-content: start;
-  }
-
-  .lp-day-item.lp-lane-loep {
-    padding-block: var(--primitives-space-12);
   }
 }

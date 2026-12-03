@@ -1,15 +1,19 @@
 /*
- * Mark in the list next to the sentence which station of the thread is in view.
+ * Two small additions to the landing page. Without this script the page reads the same.
  *
- * Without this script the list is a set of plain links to the stations, and the page
- * reads the same. With it, the link of the station in the middle of the window gets
- * aria-current, which loep.css shows as a bar and bold text. Nothing moves. A classic
- * script on purpose: a shielded site on Toon refuses module scripts of its own.
+ * 1. Mark in the list next to the sentence which station of the thread is in view: the
+ *    link of the station in the middle of the window gets aria-current, which loep.css
+ *    shows as a bar and bold text.
+ * 2. Show the play buttons, and play once on a click: the marks of the three Tabs appear
+ *    one after the other. Nothing moves by itself, and with reduced motion the buttons
+ *    stay hidden, because the end state is already on the page.
+ *
+ * A classic script on purpose: a shielded site on Toon refuses module scripts of its own.
  */
 (function () {
   "use strict";
 
-  function enhance() {
+  function followStations() {
     var links = Array.prototype.slice.call(document.querySelectorAll(".lp-index a[href^='#station-']"));
     if (!links.length || !("IntersectionObserver" in window)) return;
 
@@ -39,6 +43,36 @@
       var station = document.getElementById(id);
       if (station) observer.observe(station);
     });
+  }
+
+  // Long enough for the last mark of loep.css (1.5s delay, 2s ring) to finish.
+  var PLAY_MS = 2300;
+
+  function playButtons() {
+    if (!window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    Array.prototype.forEach.call(document.querySelectorAll("[data-play]"), function (button) {
+      var target = document.getElementById(button.getAttribute("data-play"));
+      var wrapper = button.closest(".lp-play");
+      if (!target || !wrapper) return;
+      var timer = 0;
+
+      button.addEventListener("click", function () {
+        window.clearTimeout(timer);
+        target.classList.remove("lp-playing");
+        void target.offsetWidth; // restart the animation on a second click
+        target.classList.add("lp-playing");
+        timer = window.setTimeout(function () {
+          target.classList.remove("lp-playing");
+        }, PLAY_MS);
+      });
+      wrapper.hidden = false;
+    });
+  }
+
+  function enhance() {
+    followStations();
+    playButtons();
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", enhance);

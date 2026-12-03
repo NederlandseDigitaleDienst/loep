@@ -27,7 +27,7 @@
       <nldd-title slot="header" size="display-1" heading-level="1" text="Onder de motorkap"></nldd-title>
       <nldd-spacer slot="header" size="16"></nldd-spacer>
       <nldd-rich-text slot="header">
-        <p>De naslag bij <a href="../">loep</a>: wat het onderzoekt, wat vastligt, wat een agent niet mag en welke instrumenten en commando's erin zitten.</p>
+        <p>De naslag bij <a href="../">loep</a>: wat het onderzoekt, de tien stappen, wat vastligt, wat een agent niet mag en welke instrumenten en commando's erin zitten.</p>
       </nldd-rich-text>
     </nldd-simple-section>
 
@@ -60,6 +60,322 @@
         </nldd-list-item>
       </nldd-list>
     </nldd-one-half-one-half-section>
+
+    <nldd-simple-section id="stappen">
+      <nldd-title slot="header" size="display-2" text="De tien stappen" heading-level="2"></nldd-title>
+      <nldd-spacer slot="header" size="16"></nldd-spacer>
+      <nldd-rich-text slot="header">
+        <p>Elke stap met wat loep die doet, en wat er op 29 oktober gebeurde bij het onderzoek van nerds.digitaledienst.overheid.nl.</p>
+      </nldd-rich-text>
+      <nldd-accordion>
+        <nldd-accordion-item text="Vinden: stap 1 en 2">
+          <nldd-container layout="stack" gap="24">
+            <nldd-container layout="stack" gap="12">
+              <nldd-container layout="wrap" gap="8" vertical-alignment="center">
+                <nldd-text size="sm" color="secondary"><p>Stap 1 van 10</p></nldd-text>
+                <nldd-tag size="sm" color="groen" text="Script"></nldd-tag>
+              </nldd-container>
+              <nldd-title size="display-5" heading-level="3" text="Pagina's vinden"></nldd-title>
+              <nldd-rich-text>
+                <p><code>inventory</code> volgt elke link, ook in shadow DOM, telt per pagina wat erop staat en legt links naar documenten apart vast.</p>
+                <p>Tot zestig pagina's onderzoekt loep de hele site, daarboven trekt <code>sample</code> een steekproef volgens WCAG-EM.</p>
+              </nldd-rich-text>
+              <nldd-text size="sm" color="secondary"><p>Op 29 oktober: 29 pagina's, dus de hele site. <code>inventory</code> telde op die 29 pagina's samen:</p></nldd-text>
+              <nldd-table accessible-label="Wat inventory telde op 29 pagina's" columns="1fr auto" background="base">
+                <nldd-table-row slot="header">
+                  <nldd-text-cell size="sm" text="Soort"></nldd-text-cell>
+                  <nldd-text-cell size="sm" text="Aantal"></nldd-text-cell>
+                </nldd-table-row>
+                <nldd-table-row><nldd-text-cell row-header size="sm" text="Elementen"></nldd-text-cell><nldd-text-cell size="sm" text="39.042"></nldd-text-cell></nldd-table-row>
+                <nldd-table-row><nldd-text-cell row-header size="sm" text="Shadow roots"></nldd-text-cell><nldd-text-cell size="sm" text="6.442"></nldd-text-cell></nldd-table-row>
+                <nldd-table-row><nldd-text-cell row-header size="sm" text="Afbeeldingen"></nldd-text-cell><nldd-text-cell size="sm" text="1.013"></nldd-text-cell></nldd-table-row>
+                <nldd-table-row><nldd-text-cell row-header size="sm" text="Koppen"></nldd-text-cell><nldd-text-cell size="sm" text="623"></nldd-text-cell></nldd-table-row>
+                <nldd-table-row><nldd-text-cell row-header size="sm" text="Dialogen"></nldd-text-cell><nldd-text-cell size="sm" text="84"></nldd-text-cell></nldd-table-row>
+                <nldd-table-row><nldd-text-cell row-header size="sm" text="Formulieren"></nldd-text-cell><nldd-text-cell size="sm" text="58"></nldd-text-cell></nldd-table-row>
+              </nldd-table>
+              <nldd-text size="sm" color="secondary"><p>Herkend: NLDD Designsysteem (<code>nldd-</code>). Geen tabellen, video of audio. 36 links naar documenten elders.</p></nldd-text>
+            </nldd-container>
+
+            <nldd-container layout="stack" gap="12">
+              <nldd-container layout="wrap" gap="8" vertical-alignment="center">
+                <nldd-text size="sm" color="secondary"><p>Stap 2 van 10</p></nldd-text>
+                <nldd-tag size="sm" color="paars" text="Agent"></nldd-tag>
+                <nldd-tag size="sm" color="groen" text="Script"></nldd-tag>
+              </nldd-container>
+              <nldd-title size="display-5" heading-level="3" text="De site verkennen"></nldd-title>
+              <nldd-rich-text>
+                <p>Een verkenner beschrijft de paginatypen, wat over de pagina ligt en welke onderdelen pas na een handeling iets tonen. Voor elk onderdeel schrijft de verkenner een recept.</p>
+                <p><code>check-site</code> speelt elk recept na en telt per paginatype wat er te bedienen is. Mist het model een formulier of knop, dan keurt het script het af.</p>
+              </nldd-rich-text>
+              <nldd-text size="sm" color="secondary"><p>Op 29 oktober: 15 paginatypen, 11 onderdelen en 2 processen. Alle 13 recepten deden wat ze zeiden. Hieronder 7 ervan, met wat <code>check-site</code> telde voor en na het recept.</p></nldd-text>
+              <nldd-table accessible-label="Recepten die check-site naspeelde" columns="auto 1fr" background="base">
+                <nldd-table-row slot="header">
+                  <nldd-text-cell size="sm" text="Recept"></nldd-text-cell>
+                  <nldd-text-cell size="sm" text="Voor en na"></nldd-text-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-cell row-header><nldd-text size="sm"><p><code>zoekvenster</code></p></nldd-text></nldd-cell>
+                  <nldd-cell><nldd-text size="sm"><p><code>0 → 1</code> dialoog Zoeken</p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-cell row-header><nldd-text size="sm"><p><code>feedbackvenster</code></p></nldd-text></nldd-cell>
+                  <nldd-cell><nldd-text size="sm"><p><code>0 → 1</code> dialoog Feedback geven</p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-cell row-header><nldd-text size="sm"><p><code>menu-smal</code></p></nldd-text></nldd-cell>
+                  <nldd-cell><nldd-text size="sm"><p><code>0 → 1</code> dialoog Menu</p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-cell row-header><nldd-text size="sm"><p><code>melding-verbergen</code></p></nldd-text></nldd-cell>
+                  <nldd-cell><nldd-text size="sm"><p><code>1 → 0</code> banners</p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-cell row-header><nldd-text size="sm"><p><code>praktische-tips</code></p></nldd-text></nldd-cell>
+                  <nldd-cell><nldd-text size="sm"><p><code>0 → 1</code> open van 4</p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-cell row-header><nldd-text size="sm"><p><code>checklist-uitkomsten</code></p></nldd-text></nldd-cell>
+                  <nldd-cell><nldd-text size="sm"><p><code>0 → 1</code> aangevinkt</p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-cell row-header><nldd-text size="sm"><p><code>code-kopieren</code></p></nldd-text></nldd-cell>
+                  <nldd-cell><nldd-text size="sm"><p><code>0 → 1</code> melding Gekopieerd</p></nldd-text></nldd-cell>
+                </nldd-table-row>
+              </nldd-table>
+              <nldd-text size="sm" color="secondary"><p>Ook gevonden: de knop Meer opties staat alleen tussen 640 en 642 pixels breed in beeld.</p></nldd-text>
+            </nldd-container>
+          </nldd-container>
+        </nldd-accordion-item>
+
+        <nldd-accordion-item text="Meten: stap 3 en 4">
+          <nldd-container layout="stack" gap="24">
+            <nldd-container layout="stack" gap="12">
+              <nldd-container layout="wrap" gap="8" vertical-alignment="center">
+                <nldd-text size="sm" color="secondary"><p>Stap 3 van 10</p></nldd-text>
+                <nldd-tag size="sm" color="groen" text="Script"></nldd-tag>
+              </nldd-container>
+              <nldd-title size="display-5" heading-level="3" text="Meten"></nldd-title>
+              <nldd-rich-text>
+                <p>Op elke pagina draaien axe-core en Alfa, in licht en donker. Scripts meten toetsenbord, reflow, zoom, tekstafstand en beweging, ook met menu's en dialogen open.</p>
+                <p><code>contrast</code> meet tekst tegen de achtergrond die echt op het scherm staat. <code>states</code> verstuurt formulieren leeg en met foute invoer, en houdt dat verzoek op een echte site tegen.</p>
+              </nldd-rich-text>
+              <nldd-text size="sm" color="secondary"><p>Op 29 oktober: 13.538 contrastmetingen. Hieronder die van de link Home.</p></nldd-text>
+              <nldd-table accessible-label="Contrastmeting van de link Home" columns="8rem 1fr" sm-columns="6.5rem 1fr" background="base">
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Tekst"></nldd-text-cell>
+                  <nldd-cell><nldd-text size="sm"><p>Home</p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Gebied"></nldd-text-cell>
+                  <nldd-cell><nldd-text size="sm"><p>Hoofdnavigatie</p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Kleuren"></nldd-text-cell>
+                  <nldd-cell><nldd-container layout="wrap" gap="8" vertical-alignment="center"><nldd-badge custom-color="#184576" text="#184576"></nldd-badge><nldd-text size="sm" color="secondary"><p>op</p></nldd-text><nldd-badge custom-color="#ffffff" text="#ffffff"></nldd-badge></nldd-container></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Grootte"></nldd-text-cell>
+                  <nldd-cell><nldd-text size="sm"><p><code>18px</code></p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Verhouding"></nldd-text-cell>
+                  <nldd-cell><nldd-text size="sm"><p><code>9,7:1</code>, eis 4,5:1</p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Uitkomst"></nldd-text-cell>
+                  <nldd-cell><nldd-badge color="success" icon="check-mark-small" text="voldoet"></nldd-badge></nldd-cell>
+                </nldd-table-row>
+              </nldd-table>
+            </nldd-container>
+
+            <nldd-container layout="stack" gap="12">
+              <nldd-container layout="wrap" gap="8" vertical-alignment="center">
+                <nldd-text size="sm" color="secondary"><p>Stap 4 van 10</p></nldd-text>
+                <nldd-tag size="sm" color="groen" text="Script"></nldd-tag>
+                <nldd-tag size="sm" color="paars" text="Agent"></nldd-tag>
+              </nldd-container>
+              <nldd-title size="display-5" heading-level="3" text="De bewijspoort"></nldd-title>
+              <nldd-rich-text>
+                <p>Vaste controles toetsen of het bewijs compleet is. Daarna bekijkt een agent per paginatype een overzichtsblad met de pagina breed, op 320 pixels en met genummerde elementen.</p>
+                <p><code>check-gate</code> controleert de antwoorden van die agent. Is het bewijs onvoldoende, dan gaat de run terug naar de verkenner, hooguit twee keer. Wat daarna nog ontbreekt, wordt een beperking die de beoordelaars zelf bekijken.</p>
+              </nldd-rich-text>
+              <nldd-text size="sm" color="secondary"><p>Op 29 oktober: 12 van de 12 controles in orde, 15 overzichtsbladen bekeken, bewijs voldoende.</p></nldd-text>
+              <nldd-image src="../img/bewijspoort.webp" alt="Overzichtsblad van de pagina Over NeRDS: de pagina op breed scherm, op 320 pixels breed, en opnieuw breed met elk bedienbaar element omkaderd en genummerd." shape="rounded" caption="Het overzichtsblad voor de pagina Over NeRDS"></nldd-image>
+            </nldd-container>
+          </nldd-container>
+        </nldd-accordion-item>
+
+        <nldd-accordion-item text="Oordelen: stap 5 tot en met 8">
+          <nldd-container layout="stack" gap="24">
+            <nldd-container layout="stack" gap="12">
+              <nldd-container layout="wrap" gap="8" vertical-alignment="center">
+                <nldd-text size="sm" color="secondary"><p>Stap 5 van 10</p></nldd-text>
+                <nldd-tag size="sm" color="paars" text="Agent"></nldd-tag>
+                <nldd-tag size="sm" color="groen" text="Script"></nldd-tag>
+              </nldd-container>
+              <nldd-title size="display-5" heading-level="3" text="De rondgang"></nldd-title>
+              <nldd-rich-text>
+                <p>Per paginatype loopt een agent de pagina door als een deskundige en noteert wat opvalt, ook waar geen regel-engine een regel voor heeft.</p>
+                <p>Elk element dat iets doet, krijgt een nummer waarmee de agent de commando's van loep gebruikt. <code>check-walk</code> toetst elke kandidaat.</p>
+              </nldd-rich-text>
+              <nldd-text size="sm" color="secondary"><p>Op 29 oktober: 15 rondgangen, samen 145 kandidaten voor een bevinding.</p></nldd-text>
+              <nldd-image src="../img/agent-kijkt.webp" alt="Schermafbeelding van de pagina Over NeRDS waarin elke link, knop en kop een gekleurd kader met een nummer heeft, van 1 tot en met 26." shape="rounded" caption="Wat een agent ziet na het commando look"></nldd-image>
+            </nldd-container>
+
+            <nldd-container layout="stack" gap="12">
+              <nldd-container layout="wrap" gap="8" vertical-alignment="center">
+                <nldd-text size="sm" color="secondary"><p>Stap 6 van 10</p></nldd-text>
+                <nldd-tag size="sm" color="paars" text="Agent"></nldd-tag>
+                <nldd-tag size="sm" color="groen" text="Script"></nldd-tag>
+              </nldd-container>
+              <nldd-title size="display-5" heading-level="3" text="Beoordelen"></nldd-title>
+              <nldd-rich-text>
+                <p>Per criterium leest een agent het dossier, meet zelf na waar de procedure dat vraagt en past de beslisregels toe.</p>
+                <p><code>check-verdict</code> weigert een oordeel zonder verwijzing naar een waarneming, of met een citaat dat niet letterlijk op de pagina staat.</p>
+              </nldd-rich-text>
+              <nldd-text size="sm" color="secondary"><p>Op 29 oktober: 56 criteria. Bij contrast keurde axe-core één knop af, maar drie andere metingen gaven 7,2 op 1 en de uitsnede bevestigde dat.</p></nldd-text>
+              <nldd-table accessible-label="Oordeel over criterium 1.4.3" columns="8rem 1fr" sm-columns="6.5rem 1fr" background="base">
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Criterium"></nldd-text-cell>
+                  <nldd-cell><nldd-text size="sm"><p><code>1.4.3</code> Contrast (minimum)</p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Uitkomst"></nldd-text-cell>
+                  <nldd-cell><nldd-badge color="success" icon="check-mark-small" text="voldoet"></nldd-badge></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Beslisregel"></nldd-text-cell>
+                  <nldd-cell><nldd-text size="sm"><p><code>R2</code></p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Samenvatting"></nldd-text-cell>
+                  <nldd-cell><nldd-text size="sm"><p>Alle tekst haalt de eis, in licht en donker, op breed en smal scherm, in elk geopend onderdeel en bij aanwijzen. Het laagste contrast is 4,5 op 1 bij kleine tekst.</p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Opgelost"></nldd-text-cell>
+                  <nldd-cell><nldd-text size="sm"><p>axe-core gaf 1,36 voor de knop Via e-mail in donker. Pixels, berekende stijl en QualWeb gaven 7,2, en de uitsnede toont zwarte letters op lichtblauw.</p></nldd-text></nldd-cell>
+                </nldd-table-row>
+              </nldd-table>
+            </nldd-container>
+
+            <nldd-container layout="stack" gap="12">
+              <nldd-container layout="wrap" gap="8" vertical-alignment="center">
+                <nldd-text size="sm" color="secondary"><p>Stap 7 van 10</p></nldd-text>
+                <nldd-tag size="sm" color="paars" text="Agent"></nldd-tag>
+                <nldd-tag size="sm" color="groen" text="Script"></nldd-tag>
+              </nldd-container>
+              <nldd-title size="display-5" heading-level="3" text="Controleren"></nldd-title>
+              <nldd-rich-text>
+                <p>Een tweede agent opent de pagina opnieuw en maakt elke bevinding zelf na. Lukt dat niet, dan vervalt ze. Een bevinding noemt de plek en de gemeten waarden, zodat jij het ook kunt nagaan.</p>
+                <p>Bleef een criterium open door een ontbrekende meting of een budget dat op was, dan meet een extra ronde met een ruimer budget wat ontbrak.</p>
+              </nldd-rich-text>
+              <nldd-text size="sm" color="secondary"><p>Op 29 oktober: geen criterium bleef open, en bij 2.4.3 vond de controleur een gebrek dat de beoordelaar had gemist. Dat staat bovenaan, bij <a href="../#station-controle">de controle</a>.</p></nldd-text>
+            </nldd-container>
+
+            <nldd-container layout="stack" gap="12">
+              <nldd-container layout="wrap" gap="8" vertical-alignment="center">
+                <nldd-text size="sm" color="secondary"><p>Stap 8 van 10</p></nldd-text>
+                <nldd-tag size="sm" color="paars" text="Agent"></nldd-tag>
+                <nldd-tag size="sm" color="groen" text="Script"></nldd-tag>
+              </nldd-container>
+              <nldd-title size="display-5" heading-level="3" text="Wegen"></nldd-title>
+              <nldd-rich-text>
+                <p>Na <code>evaluate</code> leest een agent alle bevindingen. Per bevinding zegt de agent welke groepen bezoekers uit EN 301 549 er last van hebben, en hoe: ze kunnen het niet, ze moeten een omweg zoeken, of het kost extra moeite. De agent leidt ook de kerntaken van de site af, zoals inloggen of een formulier invullen, en zegt of een bevinding daarbij hoort. Een vaste tabel maakt daar de ernst van. Blokkerend is alleen wat een groep een kerntaak niet laat afmaken. Deze stap is nieuw na versie 0.27.1.</p>
+                <p><code>check-weigh</code> weigert een tekst die een groep klein of onbelangrijk noemt, zoals "dat is een randgeval", en een aanhaling die niet in de bevinding staat. Twee wegingen van hetzelfde onderzoek gaven op zeven sites bij 91 tot 100 procent van de bevindingen dezelfde ernst. Wat blokkerend wordt, verschilt soms tussen twee wegingen. Of die ernst juist is, is niet getoetst.</p>
+              </nldd-rich-text>
+              <nldd-text size="sm" color="secondary"><p>Het onderzoek van 29 oktober, gewogen op 14 november: van de 9 bevindingen werd er één lichter. De focus buiten beeld in het feedbackvenster ging van midden naar laag. De andere acht hielden de ernst van de beoordelaar. Geen groep loopt vast bij een kerntaak.</p></nldd-text>
+            </nldd-container>
+          </nldd-container>
+        </nldd-accordion-item>
+
+        <nldd-accordion-item text="Tekenen: stap 9 en 10">
+          <nldd-container layout="stack" gap="24">
+            <nldd-container layout="stack" gap="12">
+              <nldd-container layout="wrap" gap="8" vertical-alignment="center">
+                <nldd-text size="sm" color="secondary"><p>Stap 9 van 10</p></nldd-text>
+                <nldd-tag size="sm" color="groen" text="Script"></nldd-tag>
+                <nldd-tag size="sm" color="oranje" text="Mens"></nldd-tag>
+              </nldd-container>
+              <nldd-title size="display-5" heading-level="3" text="Rapport en zegel"></nldd-title>
+              <nldd-rich-text>
+                <p><code>evaluate</code> en <code>render</code> maken het rapport, een korte versie zonder bijlage en de werklijst. Een nieuw rapport opent met een samenvatting voor de leiding, die een agent uit het rapport schrijft en een tweede agent zin voor zin naast het rapport legt. <code>seal</code> legt de hash van elk bestand van het onderzoek vast.</p>
+                <p>Een mens leest het rapport en tekent in een terminal door de eerste acht tekens van het zegel over te typen. Dat doet nooit de assistent. <code>verify</code> toont elke latere wijziging.</p>
+              </nldd-rich-text>
+              <nldd-text size="sm" color="secondary"><p>Op 29 oktober: WCAG 2.2: 31 voldoet, 9 voldoet niet, 15 niet van toepassing, 0 kan niet bepalen. Dezelfde avond getekend, dus zonder de weging van stap 8.</p></nldd-text>
+              <nldd-table accessible-label="Handtekening onder het rapport" columns="8rem 1fr" sm-columns="6.5rem 1fr" background="base">
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Organisatie"></nldd-text-cell>
+                  <nldd-cell><nldd-text size="sm"><p>Nederlandse Digitale Dienst</p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Functie"></nldd-text-cell>
+                  <nldd-cell><nldd-text size="sm"><p>Staff Engineer</p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Getekend op"></nldd-text-cell>
+                  <nldd-cell><nldd-text size="sm"><p><code>2026-10-29 19:41 CET</code></p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Getekend via"></nldd-text-cell>
+                  <nldd-cell><nldd-text size="sm"><p><code>terminal</code></p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Zegel"></nldd-text-cell>
+                  <nldd-cell><nldd-text size="sm"><p><code>sha256:4638bc58e155ff32…</code></p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Overgetypt"></nldd-text-cell>
+                  <nldd-cell><nldd-text size="sm"><p><code>4638bc58</code></p></nldd-text></nldd-cell>
+                </nldd-table-row>
+                <nldd-table-row>
+                  <nldd-text-cell row-header size="sm" color="secondary" text="Verklaring"></nldd-text-cell>
+                  <nldd-cell><nldd-text size="sm"><p>Ik heb dit rapport gelezen en sta in voor de inhoud.</p></nldd-text></nldd-cell>
+                </nldd-table-row>
+              </nldd-table>
+              <nldd-button-group>
+                <nldd-button appearance="secondary" text="Bekijk het getekende rapport" href="../voorbeeld/nerds/2026-10-29/"></nldd-button>
+              </nldd-button-group>
+            </nldd-container>
+
+            <nldd-container layout="stack" gap="12">
+              <nldd-container layout="wrap" gap="8" vertical-alignment="center">
+                <nldd-text size="sm" color="secondary"><p>Stap 10 van 10</p></nldd-text>
+                <nldd-tag size="sm" color="oranje" text="Mens"></nldd-tag>
+                <nldd-tag size="sm" color="groen" text="Script"></nldd-tag>
+              </nldd-container>
+              <nldd-title size="display-5" heading-level="3" text="Besluiten en verklaring"></nldd-title>
+              <nldd-rich-text>
+                <p>Per gebrek legt <code>decide</code> vast wat de organisatie besluit: opgelost, gepland met een datum, een andere zienswijze of onevenredige last. De besluiten staan naast het zegel, met een eigen hash.</p>
+                <p>Daaruit maakt <code>statement</code> de toegankelijkheidsverklaring volgens het wettelijke model, met de status en een invulblad voor het register.</p>
+              </nldd-rich-text>
+              <nldd-text size="sm" color="secondary"><p>Op 29 oktober: 8 gebreken, een besluit per gebrek, en de verklaring met invulblad.</p></nldd-text>
+              <nldd-list appearance="box-base" accessible-label="Wat een onderzoek oplevert">
+                <nldd-list-item>
+                  <nldd-icon-cell size="24" icon="file-pdf"></nldd-icon-cell>
+                  <nldd-spacer-cell size="12"></nldd-spacer-cell>
+                  <nldd-title-cell text="Rapport" supporting-text="Pdf, per criterium de uitkomst en het bewijs"></nldd-title-cell>
+                </nldd-list-item>
+                <nldd-list-item>
+                  <nldd-icon-cell size="24" icon="file-pdf"></nldd-icon-cell>
+                  <nldd-spacer-cell size="12"></nldd-spacer-cell>
+                  <nldd-title-cell text="Kort rapport" supporting-text="Pdf, zonder de bijlage met waarnemingen"></nldd-title-cell>
+                </nldd-list-item>
+                <nldd-list-item>
+                  <nldd-icon-cell size="24" icon="file-text-badge-check-mark"></nldd-icon-cell>
+                  <nldd-spacer-cell size="12"></nldd-spacer-cell>
+                  <nldd-title-cell text="Toegankelijkheidsverklaring" supporting-text="Volgens het wettelijke model"></nldd-title-cell>
+                </nldd-list-item>
+                <nldd-list-item>
+                  <nldd-icon-cell size="24" icon="clipboard-pencil"></nldd-icon-cell>
+                  <nldd-spacer-cell size="12"></nldd-spacer-cell>
+                  <nldd-title-cell text="Invulblad" supporting-text="Voor de invulassistent van het register"></nldd-title-cell>
+                </nldd-list-item>
+              </nldd-list>
+            </nldd-container>
+          </nldd-container>
+        </nldd-accordion-item>
+      </nldd-accordion>
+    </nldd-simple-section>
 
     <nldd-simple-section id="deterministisch">
       <nldd-title slot="header" size="display-2" text="Wat vastligt" heading-level="2"></nldd-title>
