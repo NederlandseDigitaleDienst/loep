@@ -1,0 +1,1 @@
+De site van loep volgt één bevinding uit het onderzoek van de eigen site terug, van de zin in het rapport tot de gemeten waarde. De naslag over instrumenten, commando's en grenzen staat op een eigen pagina, Onder de motorkap.

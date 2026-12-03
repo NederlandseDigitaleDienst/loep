@@ -1,0 +1,537 @@
+/*
+ * The custom parts of the landing page: the thread of one finding, the lanes, the funnel
+ * and the day. Everything else on the page is a component of the design system. Colors,
+ * sizes and type come from its tokens, so light and dark follow it.
+ */
+
+.lp-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- The thread ---------- */
+
+.lp-thread {
+  --lp-thread-color: var(--semantics-content-accent-color);
+  --lp-knot: 20px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  position: relative;
+  max-width: 52rem;
+}
+
+.lp-thread::before {
+  content: "";
+  position: absolute;
+  inset-block: var(--primitives-space-8) var(--primitives-space-24);
+  inset-inline-start: calc(var(--lp-knot) / 2 - 2px);
+  width: 4px;
+  border-radius: 2px;
+  background: var(--lp-thread-color);
+}
+
+.lp-station {
+  position: relative;
+  padding-inline-start: calc(var(--lp-knot) + var(--primitives-space-24));
+  padding-block-end: var(--primitives-space-48);
+}
+
+.lp-station:last-child {
+  padding-block-end: 0;
+}
+
+.lp-station::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: var(--primitives-space-4);
+  box-sizing: border-box;
+  width: var(--lp-knot);
+  height: var(--lp-knot);
+  border-radius: 50%;
+  border: 4px solid var(--lp-thread-color);
+  background: var(--semantics-surfaces-base-background-color);
+}
+
+.lp-station:first-child::before {
+  background: var(--lp-thread-color);
+}
+
+.lp-station h3:focus {
+  outline: var(--semantics-focus-ring-outline);
+  outline-offset: var(--semantics-focus-ring-outline-offset);
+  border-radius: var(--primitives-corner-radius-xs);
+}
+
+.lp-station h3:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Before the script runs, and without it, every station is visible. */
+.lp-thread-controls[hidden],
+.lp-station[hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lp-arrive {
+    animation: lp-arrive var(--primitives-transition-duration-slow, 300ms) var(--primitives-transition-easing-default, ease-out) both;
+  }
+
+  .lp-arrive .lp-measure-fill {
+    animation: lp-grow 700ms var(--primitives-transition-easing-default, ease-out) 200ms both;
+  }
+}
+
+@keyframes lp-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+@keyframes lp-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/*
+ * The two crops at one and the same scale, so the smaller letters in the narrow window
+ * look smaller here too: 682 and 577 pixels wide at most, and shrunk together below that.
+ */
+.lp-crops {
+  display: grid;
+  gap: var(--primitives-space-16);
+  max-width: 682px;
+}
+
+.lp-crop-narrow {
+  width: 84.6%;
+}
+
+/* The measured value: what 200% asks for against what the page gave. */
+.lp-measure {
+  display: grid;
+  gap: var(--primitives-space-16);
+  margin: 0;
+}
+
+.lp-measure-row {
+  display: grid;
+  gap: var(--primitives-space-6);
+}
+
+.lp-measure-label {
+  font: var(--primitives-font-body-md-regular-snug);
+  color: var(--context-content-color);
+  margin: 0;
+}
+
+.lp-measure-label strong {
+  font-weight: var(--primitives-font-weight-body-bold);
+}
+
+.lp-measure-track {
+  height: var(--primitives-space-24);
+  border-radius: var(--primitives-corner-radius-xs);
+  border: 2px dashed var(--context-content-secondary-color);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.lp-measure-fill {
+  display: block;
+  height: 100%;
+  background: var(--lp-thread-color, var(--semantics-content-accent-color));
+  transform-origin: left center;
+}
+
+.lp-measure-fill.lp-full {
+  width: 100%;
+}
+
+/* 40,512 of 45,568 pixels */
+.lp-measure-fill.lp-short {
+  width: 88.9%;
+}
+
+/* ---------- Lanes and acts ---------- */
+
+.lp-lanes {
+  display: grid;
+  gap: var(--primitives-space-8);
+}
+
+.lp-acts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--primitives-space-24);
+}
+
+.lp-act {
+  display: grid;
+  gap: var(--primitives-space-8);
+}
+
+.lp-act-title {
+  font: var(--primitives-font-display-5-sm);
+  color: var(--context-content-color);
+  margin: 0;
+}
+
+.lp-act-number {
+  display: block;
+  font: var(--primitives-font-body-sm-regular-snug);
+  color: var(--context-content-secondary-color);
+}
+
+.lp-lane {
+  border-radius: var(--primitives-corner-radius-sm);
+  padding: var(--primitives-space-12);
+  border-inline-start: 6px solid var(--lp-lane-color);
+  background: var(--lp-lane-background);
+}
+
+.lp-lane-script {
+  --lp-lane-color: var(--semantics-categories-groen-filled-background-color);
+  --lp-lane-background: var(--semantics-categories-groen-tinted-background-color);
+  --context-content-color: var(--semantics-categories-groen-tinted-content-color);
+  --context-content-secondary-color: var(--semantics-categories-groen-tinted-content-secondary-color);
+}
+
+.lp-lane-agent {
+  --lp-lane-color: var(--semantics-categories-paars-filled-background-color);
+  --lp-lane-background: var(--semantics-categories-paars-tinted-background-color);
+  --context-content-color: var(--semantics-categories-paars-tinted-content-color);
+  --context-content-secondary-color: var(--semantics-categories-paars-tinted-content-secondary-color);
+}
+
+.lp-lane-mens {
+  --lp-lane-color: var(--semantics-categories-oranje-filled-background-color);
+  --lp-lane-background: var(--semantics-categories-oranje-tinted-background-color);
+  --context-content-color: var(--semantics-categories-oranje-tinted-content-color);
+  --context-content-secondary-color: var(--semantics-categories-oranje-tinted-content-secondary-color);
+}
+
+.lp-lane-empty {
+  background: transparent;
+  border-inline-start-style: dotted;
+}
+
+.lp-lane-name {
+  display: block;
+  margin: 0 0 var(--primitives-space-6);
+  font: var(--primitives-font-body-sm-semi-bold-tight);
+  color: var(--context-content-color);
+}
+
+.lp-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--primitives-space-6);
+}
+
+.lp-step {
+  font: var(--primitives-font-body-sm-regular-snug);
+  color: var(--context-content-color);
+}
+
+.lp-trace {
+  display: block;
+  margin-block-start: var(--primitives-space-4);
+  padding-inline-start: var(--primitives-space-20);
+  position: relative;
+  font: var(--primitives-font-body-sm-semi-bold-snug);
+}
+
+/* The same knot as on the thread above: this is where the finding passed. */
+.lp-trace::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 0.2em;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 3px solid var(--semantics-content-accent-color);
+  background: var(--semantics-surfaces-base-background-color);
+}
+
+.lp-lane-labels {
+  display: none;
+}
+
+.lp-legend {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--primitives-space-8);
+  margin: 0;
+  font: var(--primitives-font-body-sm-regular-snug);
+  color: var(--context-content-secondary-color);
+}
+
+.lp-legend::before {
+  content: "";
+  flex: none;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 3px solid var(--semantics-content-accent-color);
+}
+
+/* On a wide screen: lanes as rows, acts as columns, the lane names once on the left. */
+@media (min-width: 64rem) {
+  .lp-lanes {
+    grid-template-columns: 5.5rem 1fr;
+    gap: var(--primitives-space-12);
+  }
+
+  .lp-lane-labels {
+    display: grid;
+    grid-template-rows: auto repeat(3, 1fr);
+    gap: var(--primitives-space-8);
+  }
+
+  .lp-lane-labels span {
+    display: flex;
+    align-items: center;
+    font: var(--primitives-font-body-md-semi-bold-tight);
+    color: var(--context-content-color);
+  }
+
+  .lp-acts {
+    grid-template-columns: repeat(4, 1fr);
+    grid-template-rows: auto repeat(3, 1fr);
+    column-gap: var(--primitives-space-12);
+    row-gap: var(--primitives-space-8);
+  }
+
+  .lp-act {
+    grid-row: 1 / span 4;
+    grid-template-rows: subgrid;
+    gap: var(--primitives-space-8);
+  }
+
+  .lp-lane-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* ---------- The funnel ---------- */
+
+.lp-funnel {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--primitives-space-12);
+}
+
+.lp-funnel-row {
+  display: grid;
+  gap: var(--primitives-space-4) var(--primitives-space-24);
+  align-items: center;
+}
+
+.lp-funnel-bar {
+  display: flex;
+  justify-content: center;
+}
+
+.lp-funnel-bar span {
+  display: block;
+  height: var(--primitives-space-32);
+  min-width: 6px;
+  border-radius: var(--primitives-corner-radius-xs);
+  background: var(--lp-lane-color);
+}
+
+.lp-funnel-text {
+  margin: 0;
+  font: var(--primitives-font-body-md-regular-snug);
+  color: var(--context-content-color);
+}
+
+.lp-funnel-number {
+  display: block;
+  font: var(--primitives-font-display-4-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--context-content-color);
+}
+
+.lp-funnel-who {
+  font: var(--primitives-font-body-sm-regular-snug);
+  color: var(--context-content-secondary-color);
+}
+
+/* Bar widths on a logarithmic scale: log10(n + 1) / log10(39.043). */
+.lp-w-elements span { width: 100%; }
+.lp-w-contrast span { width: 90%; }
+.lp-w-observations span { width: 84%; }
+.lp-w-candidates span { width: 47%; }
+.lp-w-criteria span { width: 38%; }
+.lp-w-findings span { width: 22%; }
+.lp-w-signatures span { width: 7%; }
+
+.lp-funnel-row.lp-lane-script,
+.lp-funnel-row.lp-lane-agent,
+.lp-funnel-row.lp-lane-mens {
+  background: none;
+  border: 0;
+  padding: 0;
+  --context-content-color: inherit;
+  --context-content-secondary-color: var(--semantics-content-secondary-color);
+}
+
+@media (min-width: 50rem) {
+  .lp-funnel-row {
+    grid-template-columns: minmax(0, 1fr) minmax(16rem, 1fr);
+  }
+}
+
+/* ---------- The day ---------- */
+
+.lp-daybar {
+  position: relative;
+  height: 4.5rem;
+  margin-block-end: var(--primitives-space-24);
+}
+
+.lp-daybar-axis {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 1.75rem;
+  height: var(--primitives-space-16);
+  border-radius: var(--primitives-corner-radius-xs);
+  background: var(--semantics-surfaces-tinted-background-color);
+  border: 1px solid var(--semantics-dividers-color);
+}
+
+.lp-daybar-work {
+  position: absolute;
+  inset-block-start: 1.75rem;
+  height: var(--primitives-space-16);
+  border-radius: var(--primitives-corner-radius-xs);
+  background: var(--semantics-categories-paars-filled-background-color);
+  /* 12:59 to 15:59 on an axis from 12:00 to 22:00 */
+  inset-inline-start: 9.83%;
+  width: 30%;
+}
+
+.lp-daybar-you {
+  position: absolute;
+  inset-block-start: 1.25rem;
+  width: 10px;
+  height: 1.75rem;
+  margin-inline-start: -5px;
+  border-radius: 5px;
+  background: var(--semantics-categories-oranje-filled-background-color);
+  outline: 2px solid var(--semantics-surfaces-base-background-color);
+}
+
+.lp-at-ask { inset-inline-start: 8%; }
+.lp-at-sign { inset-inline-start: 76.83%; }
+.lp-at-decide { inset-inline-start: 93.33%; }
+
+.lp-daybar-hour {
+  position: absolute;
+  inset-block-start: 3.5rem;
+  transform: translateX(-50%);
+  font: var(--primitives-font-body-xs-regular-snug);
+  color: var(--context-content-secondary-color);
+}
+
+.lp-daybar-hour:first-of-type { transform: none; }
+.lp-daybar-hour:last-of-type { transform: translateX(-100%); }
+.lp-h12 { inset-inline-start: 0; }
+.lp-h14 { inset-inline-start: 20%; }
+.lp-h16 { inset-inline-start: 40%; }
+.lp-h18 { inset-inline-start: 60%; }
+.lp-h20 { inset-inline-start: 80%; }
+.lp-h22 { inset-inline-start: 100%; }
+
+.lp-day {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--primitives-space-12);
+  max-width: 46rem;
+}
+
+.lp-day-item {
+  display: grid;
+  grid-template-columns: 6rem 1fr;
+  gap: var(--primitives-space-16);
+  align-items: baseline;
+  padding: var(--primitives-space-12) var(--primitives-space-16);
+  border-radius: var(--primitives-corner-radius-sm);
+  font: var(--primitives-font-body-md-regular-snug);
+  color: var(--context-content-color);
+}
+
+.lp-day-item time,
+.lp-day-time {
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--primitives-font-weight-body-semi-bold);
+}
+
+.lp-day-item p {
+  margin: 0;
+}
+
+.lp-day-who {
+  display: block;
+  font: var(--primitives-font-body-sm-semi-bold-tight);
+  margin-block-end: var(--primitives-space-2);
+}
+
+.lp-day-item.lp-lane-mens {
+  border-inline-start: 6px solid var(--lp-lane-color);
+  background: var(--lp-lane-background);
+}
+
+.lp-day-item.lp-lane-loep {
+  color: var(--context-content-secondary-color);
+  padding-block: var(--primitives-space-6);
+  border-inline-start: 6px solid transparent;
+}
+
+@media (max-width: 30rem) {
+  .lp-day-item {
+    grid-template-columns: 1fr;
+    gap: var(--primitives-space-4);
+  }
+}
+
+@media (max-width: 30rem) {
+  .lp-thread {
+    --lp-knot: 16px;
+  }
+
+  .lp-station {
+    padding-inline-start: calc(var(--lp-knot) + var(--primitives-space-12));
+  }
+
+  .lp-station::before {
+    border-width: 3px;
+  }
+}
