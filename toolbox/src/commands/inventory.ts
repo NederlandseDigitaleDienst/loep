@@ -1,4 +1,5 @@
 import { existsSync, rmSync } from "node:fs";
+import { announceSiteOrigins } from "../lib/login.ts";
 import { join } from "node:path";
 import type { BrowserContext, Page, Response } from "playwright";
 import { confirmLogin, INPAGE_PATH, launchBrowser, loadPage, newContext, withinPageTime } from "../browser/session.ts";
@@ -794,6 +795,8 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
   const startedAt = stepStart();
   // The origins of the site: the one of the start address first, then each further one given (--also-origin).
   const origins = originsOfRun(options.baseUrl, options.alsoOrigins);
+  // Before any browser opens: a first inventory has no inventory.json yet, and every origin of the site is the site, not another party.
+  announceSiteOrigins(options.out, origins);
   const origin = origins[0]!;
   const ownOrigin = (url: string): boolean => origins.includes(new URL(url).origin);
   const start = normaliseUrl(options.baseUrl);

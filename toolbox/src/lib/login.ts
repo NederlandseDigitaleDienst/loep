@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Page } from "playwright";
 import { gotoEnd } from "../browser/onward.ts";
 import { readJson, writeJson } from "./canonical.ts";
@@ -177,10 +177,25 @@ export function siteOriginOfRun(runDir: string): string | null {
   return existsSync(path) ? ((JSON.parse(readFileSync(path, "utf8")) as { origin?: string }).origin ?? null) : null;
 }
 
-/** Every origin a run is about, as `inventory` fixed them. */
+/** Per run: the origins of its site as a command knows them before inventory.json is there. */
+const announcedSites = new Map<string, string[]>();
+
+/**
+ * Say which origins the site of a run has before its inventory is written: the inventory itself (its start address and
+ * every --also-origin) and the dry run of the login, before either opens a browser. Without this a first inventory
+ * would treat every origin of the site but that of the login as another party: no login values, every page refused.
+ * Null forgets it.
+ */
+export function announceSiteOrigins(runDir: string, origins: readonly string[] | null): void {
+  if (origins === null) announcedSites.delete(resolve(runDir));
+  else announcedSites.set(resolve(runDir), [...origins]);
+}
+
+/** Every origin a run is about, as `inventory` fixed them, and as a command announced them before. */
 export function siteOriginsOfRun(runDir: string): string[] {
   const path = join(runDir, "inventory.json");
-  return existsSync(path) ? siteOrigins(JSON.parse(readFileSync(path, "utf8")) as Parameters<typeof siteOrigins>[0]) : [];
+  const fixed = existsSync(path) ? siteOrigins(JSON.parse(readFileSync(path, "utf8")) as Parameters<typeof siteOrigins>[0]) : [];
+  return [...new Set([...fixed, ...(announcedSites.get(resolve(runDir)) ?? [])])];
 }
 
 // ---- A session as a secret ----------------------------------------------------------------------------------------

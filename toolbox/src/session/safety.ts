@@ -121,15 +121,20 @@ export function setRunScope(runDir: string | null): void {
 
 export const runScope = (): Pick<Scope, "hosts" | "siteHosts" | "runDir" | "excludedPaths" | "notFoundProbes"> | null => sweepScope;
 
+/** The hosts of the site of a run as a scope names them. */
+export function siteHostsOfRun(runDir: string | undefined, also: readonly string[] = []): string[] {
+  if (runDir === undefined) return [];
+  return [...new Set([...siteOriginsOfRun(runDir), ...also].map((origin) => scopeHost(new URL(origin))))];
+}
+
 /**
  * The scope of a run with a login where the sweep has none: the inventory, the check whether the login holds and the
- * dry run of the login. The site of the inventory, or before it the site of the login, is the scope: a secret of the run,
- * an authorization header or a token stays off every other host, whatever the method, as in the sweep.
+ * dry run of the login. The site of the inventory (or as a command announced it before) and the site of the login are the
+ * scope: a secret of the run, an authorization header or a token stays off every other host, whatever the method, as in the sweep.
  */
 export function loginScopeOf(runDir: string, loginOrigin: string | null): Pick<Scope, "hosts" | "siteHosts" | "runDir" | "excludedPaths" | "notFoundProbes"> | null {
-  const origins = [...new Set([...siteOriginsOfRun(runDir), ...(loginOrigin ? [loginOrigin] : [])])];
-  if (origins.length === 0) return null;
-  const hosts = origins.map((origin) => scopeHost(new URL(origin)));
+  const hosts = siteHostsOfRun(runDir, loginOrigin ? [loginOrigin] : []);
+  if (hosts.length === 0) return null;
   return { hosts, siteHosts: hosts, runDir };
 }
 
@@ -141,7 +146,7 @@ const TOKEN_OUTSIDE_NL = "in deze run is ingelogd, en het verzoek naar een host 
  * The name of a header that holds a token of a session, as sites name it (`x-auth-token`, `x-csrftoken`, `x-session-id`).
  * Not the name of a parameter of the query: a map service asks for its tiles with `token=` too.
  */
-const TOKEN_NAME = /token|session|jwt|csrf|xsrf|(?:^|[-_])auth(?:$|[-_])/i;
+export const TOKEN_NAME = /token|session|jwt|csrf|xsrf|(?:^|[-_])auth(?:$|[-_])/i;
 /** A JSON Web Token: two parts in base64url that each start with `{"`, and a signature. */
 export const JWT = /eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]*/;
 

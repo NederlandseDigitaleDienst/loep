@@ -7,7 +7,7 @@ import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestE
 import { addressOf, fixedReadFor, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, type ReadRequest } from "../lib/reads.ts";
 import { claimInTurn, claimLink, isThisMachine, isWriteOrigin, runWrites, SocketFrames, type PassedWrite, type SendDeadline, type WriteAccess } from "../lib/writes.ts";
 import { LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, OriginBlocked, REFUSAL_STATUSES, runBlockade } from "../session/blockade.ts";
-import { excludedPageNl, loginScopeOf, MESSAGE_VALUES, noteRefusedByBlockade, onSite, runScope, secretLeavesRunNl } from "../session/safety.ts";
+import { excludedPageNl, loginScopeOf, siteHostsOfRun, MESSAGE_VALUES, noteRefusedByBlockade, onSite, runScope, secretLeavesRunNl } from "../session/safety.ts";
 import { answerRefusalNl, httpRecordings, httpReplayNl, httpSendOf, keptHeaders, playRecording, socketRecordings, type HttpRecordings, type PassedReplay, type Recorder } from "../lib/recordings.ts";
 import { shieldForRun, type Shield } from "../lib/secrets.ts";
 import { readableFrame } from "./call.ts";
@@ -687,8 +687,11 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     const fixed = route.request().isNavigationRequest() ? null : fixedReadFor(method, route.request().url(), route.request().headers());
     // What passed is noted for the report, which names every fixed rule that let something through.
     if (fixed) {
-      const fixedScope = scope ?? { hosts: [], runDir };
-      return refuseLeaving(route, context, fixedScope).then((refused) => {
+      // Without a scope (a run without a login), the hosts of the site are still the site: its own request does not leave.
+      const fixedHosts = siteHostsOfRun(runDir);
+      const fixedScope = scope ?? { hosts: fixedHosts, siteHosts: fixedHosts, runDir };
+      const onTheSite = onSite(fixedScope, route.request().url());
+      return (onTheSite ? Promise.resolve(false) : refuseLeaving(route, context, fixedScope)).then((refused) => {
         if (refused) return undefined;
         noteFixedRead({ method, address: addressOf(route.request().url()), rule: fixed.id });
         // A repeat or a step on is asked again, as the read itself was: it carries the headers, and a repeat the body, of the read.
