@@ -196,5 +196,47 @@ test("an extension leaves every dossier as it was, so a verdict on it stays curr
   assert.deepEqual(procedures.map((procedure) => canonicalJson(buildDossier({ ...run, writes: extended }, procedure))), dossiers);
   // What the dossier names is the declaration as it was at inventory.
   assert.deepEqual(writesAfterExtensions(extended, 0), before);
-  assert.deepEqual(writesAfterExtensions(extended, 1), extended);
+});
+
+/** A run with a site model whose component waits on a POST to an origin the run may not send to. */
+function runWithHeldBackRequest(writes: WritePermission): RunData {
+  const home = "http://localhost:3000/";
+  return coveredRun([coveredPage("P1", home)], {
+    inventory: { baseUrl: home, totals: {}, pages: [] } as unknown as RunData["inventory"],
+    writes,
+    siteModel: {
+      version: 1,
+      baseUrl: home,
+      pageTypes: [{ id: "start", descriptionNl: "De startpagina.", representative: home, pages: [home] }],
+      blockers: [],
+      components: [{ id: "chat", type: "chat", descriptionNl: "Een chat die een bericht verstuurt.", pageTypes: ["start"], viewport: null, recipe: "component-chat", postcondition: null, blockedRequests: [{ method: "POST", address: "https://elders.example.nl/v1/messages" }] }],
+      processes: [],
+      frames: [],
+      notesNl: [],
+    },
+    siteStates: { siteSha256: "", seeded: { blockers: [], cookies: 0, storedValues: 0 }, dismissals: [], states: [] },
+  } as unknown as Partial<RunData>);
+}
+
+test("a held-back request of the site model names the origins of inventory, so an extension leaves the dossier as it was, also with more grants and extensions", async () => {
+  // A site on this machine with two declared grants: each is extended, one of them twice.
+  const local = decideWrites("http://localhost:3000/", { allowWrites: true, testEnvironment: "https://chat.example.nl", declaredBy: "Eerste Persoon, productowner" })!;
+  const two: WritePermission = { ...local, alsoGrants: [...local.alsoGrants!, { ...local.alsoGrants![0]!, origin: "https://forms.example.nl" }] };
+  const dir = await runWith(two);
+  const procedures = loadAllProcedures().procedures.map((entry) => ({ ...entry, evidence: [] }));
+  const dossiers = (writes: WritePermission): string[] => procedures.map((procedure) => canonicalJson(buildDossier(runWithHeldBackRequest(writes), procedure)));
+  const before = dossiers(two);
+  // The held-back request is in the dossier, with the origins the run may send to.
+  const one = buildDossier(runWithHeldBackRequest(two), procedures[0]!) as { siteStates: { notExaminableWithoutWriteRequest: { requests: { whyNl: string }[] }[] } };
+  assert.match(one.siteStates.notExaminableWithoutWriteRequest[0]!.requests[0]!.whyNl, /deze run mag naar http:\/\/localhost:3000 en https:\/\/chat\.example\.nl en https:\/\/forms\.example\.nl versturen, en dit adres valt daar niet onder/);
+  await extendDeclaration(dir, ["https://api.chat.example.nl"], "Eerste Persoon, productowner", person("https://api.chat.example.nl").terminal, "https://chat.example.nl");
+  await extendDeclaration(dir, ["https://api.forms.example.nl", "https://upload.forms.example.nl"], "Tweede Persoon, testcoordinator", person("https://api.forms.example.nl", "https://upload.forms.example.nl").terminal, "https://forms.example.nl");
+  const extended = await extendDeclaration(dir, ["https://ws.chat.example.nl"], "Derde Persoon, tester", person("https://ws.chat.example.nl").terminal, "https://chat.example.nl");
+  assert.equal(extended.extended!.length, 3);
+  assert.deepEqual(dossiers(extended), before);
+  // Leaving out later extensions keeps the earlier ones, per grant.
+  const afterFirst = writesAfterExtensions(extended, 1);
+  assert.deepEqual(afterFirst.alsoGrants!.map((grant) => grant.alsoOrigins), [["https://api.chat.example.nl"], undefined]);
+  assert.deepEqual(afterFirst.extended!.map((extension) => extension.origins), [["https://api.chat.example.nl"]]);
+  assert.deepEqual(writesAfterExtensions(extended, 0), two);
 });

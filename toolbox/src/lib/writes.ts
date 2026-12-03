@@ -227,6 +227,12 @@ export const writesAfterExtensions = (permission: WritePermission, count: number
   return { ...narrow(first), ...(alsoGrants ? { alsoGrants: alsoGrants.map(narrow) } : {}), ...(count > 0 ? { extended: extended!.slice(0, count) } : {}) };
 };
 
+/**
+ * The permission as it was at inventory: without the raises and the extensions a person made later.
+ * What a dossier holds is built from this, so neither makes a verdict stale.
+ */
+export const writesAsDeclared = (permission: WritePermission): WritePermission => writesAfterExtensions(writesAfterRaises(permission, 0), 0);
+
 const raisedNl = (permission: WritePermission): string => (permission.raised ?? []).map((raise) => `; budget voor versturen${raise.origin ? ` naar ${raise.origin}` : ""} verhoogd van ${raise.from} naar ${raise.to}, ${recordedNl(raise, raise.at)}`).join("");
 
 /** Hosts that cannot be a live site: the machine itself and the names reserved for testing. */

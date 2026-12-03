@@ -58,6 +58,7 @@ import {
   outsideScopePointProblems,
   passedOnPointNl,
   SENDING_BUDGET_OUT,
+  NOT_SENT,
 } from "../lib/verdict.ts";
 import { CRITERIA, criterionById } from "../lib/wcag.ts";
 import { agentLoginNl } from "../lib/login.ts";
@@ -614,7 +615,8 @@ async function passingOf(runDir: string, tasks: InstrumentTask[], observations: 
  * the site loads again or the probe works: "niet bereikbaar" or "proef werkte niet". It can also
  * when another criterion passed something on to it that none of its verdicts ruled on and it did
  * not fail: what a finishing round passes on reaches no other round by itself, since those run side by side.
- * And it can when a person raised the budget for sending and a point says that budget was used up.
+ * And it can when a person raised the budget for sending and a point says that budget was used up,
+ * or when a person added an origin to the declaration and a point "versturen niet toegestaan" names it.
  */
 async function pointsForAgain(runDir: string, previous: InstrumentIndex | null, id: string, observations: ReturnType<typeof loadObservations>): Promise<string[] | string> {
   if (!criterionById(id)) return `--again: "${id}" is geen succescriterium`;
@@ -625,13 +627,18 @@ async function pointsForAgain(runDir: string, previous: InstrumentIndex | null, 
   const kinds = KINDS_FOR_AGAIN.map((kind) => `"${kind}"`).join(" of ");
   const passing = await passingOf(runDir, previous.tasks, observations);
   const unruled = !counting || counting.verdict.outcome === "failed" ? [] : unruledCrossPoints(passing, id, [passing.get(id)?.final, passing.get(id)?.finish], observations.records);
-  const raised = (writesForRun(runDir)?.raised ?? []).length > 0;
+  const permission = writesForRun(runDir);
+  const raised = (permission?.raised ?? []).length > 0;
   const spent = raised ? (counting?.verdict.missingNl ?? []).filter((point) => SENDING_BUDGET_OUT.test(point)) : [];
-  const open = counting?.verdict.outcome === "cantTell" ? (counting.verdict.missingNl ?? []) : spent;
-  if (!counting || (unruled.length === 0 && spent.length === 0 && !open.some((point) => (KINDS_FOR_AGAIN as readonly string[]).includes(openPoint(point).kind?.prefix ?? "")))) {
+  // A point that could not send to an origin a person added to the declaration later can be measured now.
+  const added = (permission?.extended ?? []).flatMap((extension) => extension.origins.map((origin) => new URL(origin).host));
+  const namesAdded = (point: string): boolean => openPoint(point).kind?.prefix === NOT_SENT && added.some((host) => new RegExp(`(?<![\\w.-])${host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(point));
+  const nowSendable = (counting?.verdict.missingNl ?? []).filter(namesAdded);
+  const open = counting?.verdict.outcome === "cantTell" ? (counting.verdict.missingNl ?? []) : [...new Set([...spent, ...nowSendable])];
+  if (!counting || (unruled.length === 0 && spent.length === 0 && nowSendable.length === 0 && !open.some((point) => (KINDS_FOR_AGAIN as readonly string[]).includes(openPoint(point).kind?.prefix ?? "")))) {
     // The verdict that counts can differ from final.json: a finishing round may have settled what the verifier left open, and only what still stands decides.
     const readNl = counting ? `. Gelezen is ${partOf(task, counting.round)!.output}, het oordeel dat telt; wat een eerdere ronde open liet en een latere afhandelde, telt niet meer` : "";
-    return `--again: het eindoordeel van ${id} staat niet open met een punt ${kinds}, en niets wat een ander criterium eraan doorgaf, is nog onbeoordeeld; een nieuwe afmaakronde is alleen voor wat een instrument kan meten zodra het deel van de site weer laadt of de proef werkt, of voor wat een ander criterium doorgaf${readNl}`;
+    return `--again: het eindoordeel van ${id} staat niet open met een punt ${kinds}, en niets wat een ander criterium eraan doorgaf, is nog onbeoordeeld; een nieuwe afmaakronde is alleen voor wat een instrument kan meten zodra het deel van de site weer laadt of de proef werkt, voor een punt "${NOT_SENT}" naar een origin die later bij de verklaring kwam (writes --add-origin), of voor wat een ander criterium doorgaf${readNl}`;
   }
   if (counting.round === "final" && task.finish && !skipped(runDir, task.finish.output)) return `--again: de afmaakronde van ${id} staat al klaar; pending noemt haar onder finishers`;
   return [...open, ...unruled];
