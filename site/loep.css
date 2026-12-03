@@ -556,8 +556,9 @@
 }
 
 .lp-act-title {
-  overflow-wrap: break-word;
-  hyphens: auto;
+  /* No automatic hyphens in short words; a long word breaks at its soft hyphen, or anywhere if it must. */
+  overflow-wrap: anywhere;
+  hyphens: manual;
   font: var(--primitives-font-display-4-sm);
   color: var(--context-content-color);
   margin: 0 0 var(--primitives-space-4);
@@ -638,8 +639,9 @@
 
 .lp-step {
   margin: 0;
-  overflow-wrap: break-word;
-  hyphens: auto;
+  /* No automatic hyphens in short words; a long word breaks at its soft hyphen, or anywhere if it must. */
+  overflow-wrap: anywhere;
+  hyphens: manual;
   font: var(--primitives-font-body-md-regular-snug);
   color: var(--context-content-color);
 }
