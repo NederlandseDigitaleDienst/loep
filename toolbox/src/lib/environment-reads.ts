@@ -2,15 +2,16 @@
  * Read rules of loep for a test environment the run was given (`inventory --test-environment`, or an address on this
  * machine): a request that is not GET but only reads, by a pattern instead of one exact address. A single-page app
  * behind a login reads all its data that way, and renews its short session that way; without these rules every page
- * of it falls back to the login screen within minutes. They hold only for the hosts of the test environment and their
- * siblings under the same parent domain (`inTestEnvironment`), never on a live site, and never for a navigation.
+ * of it falls back to the login screen within minutes. They hold only for an origin the run may write to, exactly
+ * (`inTestEnvironment`): the person who declared the test environment names the API and login hosts with
+ * `--test-environment` too. Never on a live site, and never for a navigation.
  * Like a fixed rule of `fixed-reads.json` they take nothing from the budget for sending, and whatever passed is named
  * in the report.
  */
 export interface EnvironmentRead {
   id: "connect-rpc-read" | "login-refresh";
   method: "POST";
-  /** For in the report: where the rule holds. No real origin: the rule holds on the hosts of the test environment. */
+  /** For in the report: where the rule holds. No real origin: the rule holds on every declared origin of the run. */
   origin: string;
   /** For in the report: the form of the path. */
   path: string;
@@ -22,52 +23,29 @@ export const ENVIRONMENT_READS: readonly EnvironmentRead[] = [
   {
     id: "connect-rpc-read",
     method: "POST",
-    origin: "https://<host van de testomgeving>",
+    origin: "https://<verklaarde origin van de testomgeving>",
     path: "/<pakket>.v<n>.<Naam>Service/Get… of /List…",
     reasonNl:
-      "Een app op de testomgeving vraagt hiermee gegevens op via Connect. Alleen een methode die met Get of List begint en verder geen woord heeft dat iets wijzigt, zoals Create, Update of Delete, ging door",
+      "Een aanroep van Connect met een methode die met Get of List begint en geen woord heeft dat op wijzigen wijst, zoals Create, Update of Delete. loep neemt aan dat zo'n aanroep alleen opvraagt; dat volgt uit de naam, niet uit wat de server doet",
     testEnvironment: true,
   },
   {
     id: "login-refresh",
     method: "POST",
-    origin: "https://<host van de testomgeving>",
+    origin: "https://<verklaarde origin van de testomgeving>",
     path: "/…/refresh",
-    reasonNl: "De pagina vernieuwt hiermee de korte inlogsessie van de run met een cookie die langer geldt. Het verzoek verlengt alleen de sessie en wijzigt niets op de site",
+    reasonNl: "Een POST zonder formulier en met een body van hooguit 4 KB naar een pad dat eindigt op refresh, in een run met een inlog. loep neemt aan dat zo'n verzoek de inlogsessie van de run vernieuwt; dat volgt uit het pad, niet uit wat de server doet",
     testEnvironment: true,
   },
 ];
 
-/** The parent domain a host lends its siblings: the host without its first label, when that has two labels or more; else null. */
-export function familyOf(host: string): string | null {
-  if (/^\d+(\.\d+){3}$/.test(host) || host.startsWith("[")) return null;
-  const parent = host.toLowerCase().split(".").slice(1);
-  return parent.length >= 2 ? parent.join(".") : null;
-}
-
-/**
- * Whether an address lies on the test environment: an origin of it exactly, or a host under the parent domain of one
- * (`familyOf`) with the same scheme and port. A declared `console.example.nl` so covers `api.example.nl`, never `example.com`.
- */
+/** Whether an address is on an origin of the test environment, exactly: no sibling, no `www`, no other port or scheme. */
 export function inTestEnvironment(url: string, origins: readonly string[]): boolean {
-  let target: URL;
   try {
-    target = new URL(url);
+    return origins.includes(new URL(url).origin);
   } catch {
     return false;
   }
-  return origins.some((origin) => {
-    let declared: URL;
-    try {
-      declared = new URL(origin);
-    } catch {
-      return false;
-    }
-    if (declared.origin === target.origin) return true;
-    if (declared.protocol !== target.protocol || declared.port !== target.port) return false;
-    const family = familyOf(declared.hostname);
-    return family !== null && target.hostname.toLowerCase().endsWith(`.${family}`);
-  });
 }
 
 /** The path of a Connect call: `/<package>.v<n>.<Name>Service/<Method>`, with a version such as v1, v1beta1 or v2alpha3. */
@@ -79,7 +57,12 @@ const CHANGING_WORDS = new Set([
   "install", "uninstall", "approve", "reject", "cancel", "start", "stop", "restart", "scale", "apply", "patch", "move", "rename", "assign",
   "grant", "join", "leave", "post", "write", "mark", "enable", "disable", "register", "unregister", "subscribe", "unsubscribe", "accept",
   "decline", "confirm", "trigger", "run", "execute", "deploy", "sync", "import", "rotate", "upsert", "archive", "restore", "logout", "login",
+  "ack", "purge", "clear", "consume", "increment", "lock", "claim", "destroy", "publish", "init", "issue", "mint", "pop", "dequeue", "close",
+  "release", "notify", "refresh", "renew", "track",
 ]);
+
+/** Words that join a second action to the read: `GetAndLockItem`, `ListOrCreate`, `GetThenDelete`. */
+const JOINING_WORDS = new Set(["and", "or", "then"]);
 
 /** The content types a Connect client sends a unary call with. */
 const RPC_CONTENT_TYPES = new Set(["application/json", "application/proto", "application/connect+json", "application/connect+proto"]);
@@ -87,21 +70,22 @@ const RPC_CONTENT_TYPES = new Set(["application/json", "application/proto", "app
 /** The words of a name in camel case: `GetClusterWorkloadMetrics` is get, cluster, workload, metrics. */
 const wordsOf = (name: string): string[] => name.split(/_|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/).filter(Boolean).map((word) => word.toLowerCase());
 
-/** Whether the name of a method only reads: it starts with Get or List, and no word after that changes something. */
+/** Whether the name of a method only reads: it starts with Get or List, and no word after that changes something or joins a second action. */
 export function readsByName(method: string): boolean {
   if (!/^(Get|List)(?:[A-Z0-9_]|$)/.test(method)) return false;
-  return !wordsOf(method).slice(1).some((word) => CHANGING_WORDS.has(word));
+  return !wordsOf(method).slice(1).some((word) => CHANGING_WORDS.has(word) || JOINING_WORDS.has(word));
 }
 
 /** A refresh sends at most a small token, never a form. */
 export const REFRESH_MAX_BODY_BYTES = 4096;
+const FORM_TYPES = new Set(["application/x-www-form-urlencoded", "multipart/form-data"]);
 
 export interface EnvironmentRequest {
   method: string;
   url: string;
   headers: Record<string, string>;
-  /** Bytes in the body; 0 without one. */
-  bodyBytes: number;
+  /** Bytes in the body; null when the browser gives none to read, which is also so for a body that is streamed. */
+  bodyBytes: number | null;
 }
 
 export interface TestEnvironment {
@@ -122,13 +106,15 @@ export function environmentReadFor(request: EnvironmentRequest, environment: Tes
   const asked = preflight ? (request.headers["access-control-request-method"] ?? "").toUpperCase() : upper;
   if (asked !== "POST" || !inTestEnvironment(request.url, environment.origins)) return null;
   const path = new URL(request.url).pathname;
+  const type = (request.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
   const rpc = RPC_PATH.exec(path);
   if (rpc) {
     if (!readsByName(rpc[1]!)) return null;
-    const type = (request.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
     return preflight || RPC_CONTENT_TYPES.has(type) ? ENVIRONMENT_READS[0]! : null;
   }
   const last = path.split("/").filter(Boolean).pop() ?? "";
-  if (environment.loggedIn && last === "refresh" && request.bodyBytes <= REFRESH_MAX_BODY_BYTES) return ENVIRONMENT_READS[1]!;
-  return null;
+  if (!environment.loggedIn || last !== "refresh") return null;
+  // A preflight carries no body; the POST that follows is asked again. A body loep cannot read, or a form, is no refresh it can vouch for.
+  if (preflight) return ENVIRONMENT_READS[1]!;
+  return request.bodyBytes !== null && request.bodyBytes <= REFRESH_MAX_BODY_BYTES && !FORM_TYPES.has(type) ? ENVIRONMENT_READS[1]! : null;
 }

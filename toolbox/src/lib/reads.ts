@@ -526,7 +526,7 @@ export const readsAllowedNl = (rules: readonly ReadText[]): string | null => {
       ? [`${model.length === 1 ? "één adres is" : `${model.length} adressen zijn`} toegelaten voor leesverzoeken: ${model.map(readNl).join("; ")}. Een verzoek daarheen ging alleen door als loep de body herkende als zoekvraag aan die dienst; elk ander verzoek dat iets kan wijzigen is tegengehouden`]
       : []),
     ...(fixed.length > 0 ? [`${fixed.length === 1 ? "één vaste leesregel van loep liet" : `${fixed.length} vaste leesregels van loep lieten`} verzoeken door van een ingesloten speler of venster: ${fixed.map(readNl).join("; ")}`] : []),
-    ...(environment.length > 0 ? [`${environment.length === 1 ? "één vaste leesregel van loep voor de testomgeving liet" : `${environment.length} vaste leesregels van loep voor de testomgeving lieten`} verzoeken door naar de testomgeving of een host onder hetzelfde domein: ${environment.map(readNl).join("; ")}`] : []),
+    ...(environment.length > 0 ? [`${environment.length === 1 ? "één vaste leesregel van loep voor de testomgeving liet" : `${environment.length} vaste leesregels van loep voor de testomgeving lieten`} verzoeken door naar een verklaarde origin van de testomgeving, zonder dat ze van het budget voor versturen afgingen: ${environment.map(readNl).join("; ")}`] : []),
     ...(extra.length > 0 ? [`${extra.length === 1 ? "één extra vaste leesregel voor een testserver op deze machine liet" : `${extra.length} extra vaste leesregels voor een testserver op deze machine lieten`} verzoeken door, uit een bestand naast de regels van loep (LOEP_EXTRA_FIXED_READS of ${EXTRA_FIXED_READS_FILE} in de run): ${extra.map(readNl).join("; ")}`] : []),
   ];
   // A part after a full stop starts a sentence: "één" then is "Eén".

@@ -487,12 +487,13 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
     }
     if (method !== "GET" && method !== "HEAD") {
       // A read of the test environment of the run: a Connect call that only gets data, or the renewal of the login. Recorded as a read, never counted as sending.
-      // The test environment and the hosts under its domain are the site itself, so a secret of the run may go with it; a strict scope keeps out a host the inventory did not set.
+      // The rules hold only on an origin the person who declared the test environment named, so a secret of the run may go there; a redirect stays on those origins.
+      // A strict scope keeps out a declared host the inventory did not set.
       const environment = scope.strict && !inScope(scope, url) ? null : environmentReadOf(context, request);
       if (environment) {
         (guard.reads ??= []).push({ at: new Date().toISOString(), method, url: url.slice(0, MAX_URL), rule: environment.id, fixed: true });
         const { mayRepeat, mayFollow } = environmentFollow(context, request, environment);
-        return passOn(route, context, mayRepeat, (target) => inScope(scope, target) || (!scope.strict && mayFollow(target))).then(() => undefined);
+        return passOn(route, context, mayRepeat, (target) => mayFollow(target) && (!scope.strict || inScope(scope, target))).then(() => undefined);
       }
       // A fixed read rule of loep: an embedded player fetching what it shows. Recorded as a read, never counted as sending; a strict scope keeps it out.
       // A navigation, such as a form posting to that address, is no fetch of a player and is never covered.

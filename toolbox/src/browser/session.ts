@@ -522,13 +522,13 @@ export function setTestEnvironment(context: BrowserContext, environment: TestEnv
 /** The read rule of loep for the test environment of this context that covers a request, or null; never for a navigation. */
 export function environmentReadOf(context: BrowserContext, request: Request): EnvironmentRead | null {
   if (request.isNavigationRequest()) return null;
-  return environmentReadFor({ method: request.method(), url: request.url(), headers: request.headers(), bodyBytes: bodyBufferOf(request)?.length ?? 0 }, testEnvironments.get(context));
+  return environmentReadFor({ method: request.method(), url: request.url(), headers: request.headers(), bodyBytes: bodyBufferOf(request)?.length ?? null }, testEnvironments.get(context));
 }
 
 /** Whether a request may go on after a read of the test environment: repeated only under the same rule, followed only on the test environment. */
 export function environmentFollow(context: BrowserContext, request: Request, rule: EnvironmentRead): { mayRepeat: MayGo; mayFollow: MayGo } {
   const environment = testEnvironments.get(context);
-  const same = { method: request.method(), headers: request.headers(), bodyBytes: bodyBufferOf(request)?.length ?? 0 };
+  const same = { method: request.method(), headers: request.headers(), bodyBytes: bodyBufferOf(request)?.length ?? null };
   return {
     mayRepeat: (target) => environmentReadFor({ ...same, url: target }, environment)?.id === rule.id,
     mayFollow: (target) => inTestEnvironment(target, environment?.origins ?? []),
@@ -666,7 +666,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     // Cloudflare's check whether the browser is a robot is answered by Cloudflare and never reaches the site.
     if (isChallenge(route.request().url(), (host) => viaCloudflare.has(host))) return proceed(route, context).catch(() => undefined);
     // A read of the test environment of the run, such as a Connect call of an app that only gets data, or the renewal of the login: it takes nothing from the budget for sending.
-    // The test environment and the hosts under its domain are the site itself here, so a secret of the run may go with it.
+    // The rules hold only on an origin the person who declared the test environment named, so a secret of the run may go there; a redirect stays on those origins.
     const environment = environmentReadOf(context, route.request());
     if (environment) {
       noteFixedRead({ method, address: addressOf(route.request().url()), rule: environment.id });
