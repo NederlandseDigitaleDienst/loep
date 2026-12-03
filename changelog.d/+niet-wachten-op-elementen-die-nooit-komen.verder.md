@@ -1,1 +1,0 @@
-Na het laden wacht loep niet meer tot de grens van 10 seconden op elementen met een streepje in de naam die nooit als component worden geregistreerd, zoals die van Angular (app-root, router-outlet) en Starlight. loep wacht zolang er nog componenten bij komen, en stopt na anderhalve seconde zonder nieuwe. Op zulke sites scheelt dat tot 20 seconden per geladen pagina.

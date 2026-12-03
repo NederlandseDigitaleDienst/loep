@@ -6,6 +6,16 @@ Wat er per versie van loep is veranderd. De versie staat op het voorblad en onde
 
 <!-- towncrier: een nieuwe versie komt hieronder -->
 
+## 0.44.1 (2026-12-03)
+
+Deze versie is uitgebracht zonder meting: Fixrelease: inloggen bij een app die in de pagina zelf doorstuurt, en sneller laden op sites met elementen die nooit een component worden. Procedures en oordelen zijn gelijk aan 0.44.0.
+
+### Verder
+
+- Bij een site die zonder sessie pas na een paar seconden doorstuurt, wacht loep alleen nog op pagina's van die site zelf, niet op de andere origins in het onderzoek. Dat scheelt bij de veegronde enkele seconden per pagina.
+- Inloggen lukt nu ook op een app die een bezoeker zonder sessie pas na een paar seconden, in de pagina zelf, doorstuurt naar een eigen scherm om in te loggen bij een andere partij. loep weigerde zo'n sessie eerst, omdat de aangewezen pagina ook zonder inlog te zien leek.
+- Na het laden wacht loep niet meer tot de grens van 10 seconden op elementen met een streepje in de naam die nooit als component worden geregistreerd, zoals die van Angular (app-root, router-outlet) en Starlight. loep wacht zolang er nog componenten bij komen, en stopt na anderhalve seconde zonder nieuwe. Op zulke sites scheelt dat tot 20 seconden per geladen pagina.
+
 ## 0.44.0 (2026-12-03)
 
 Deze versie is uitgebracht zonder meting: Deze versie verandert alleen procedureteksten van negen criteria. Die zijn opnieuw beoordeeld op het bewijs van de meting van 0.43.0, twee keer per testsite: op de schone tweeling bleven 2 in plaats van 9 criteria afgekeurd en noemden beide vergelijkers geen enkele bevinding onterecht, en op de testsite met gebreken vond loep onder die criteria dezelfde 18 van de 20 gebreken als 0.43.0. De andere 47 criteria en de veegronde zijn niet opnieuw gemeten.
