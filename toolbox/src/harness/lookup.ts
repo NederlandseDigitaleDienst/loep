@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import type { Site } from "./backlog.ts";
 import { readBacklog } from "./backlog.ts";
 import { backlogPath, statePath } from "./paths.ts";
@@ -23,6 +24,20 @@ export function siteForWord(word: string): SiteOnTheLine | null {
   const site = sites.find((entry) => entry.slug === word) ?? sites.find((entry) => entry.url === word || hostOf(entry.url) === word);
   if (!site) return null;
   return { site, run: siteState(readState(statePath()), site.slug).run };
+}
+
+/** The address of the site of the backlog whose run this is, or null: a run the harness did not start, or a backlog that does not read. */
+export function siteUrlOfRun(runDir: string): string | null {
+  try {
+    const state = readState(statePath());
+    const site = sitesOfBacklog().find((entry) => {
+      const run = siteState(state, entry.slug).run;
+      return run !== null && resolve(run) === resolve(runDir);
+    });
+    return site?.url ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**

@@ -4,12 +4,13 @@ import type { Browser, BrowserContext, Page, Request, Route } from "playwright";
 import { environmentReadOf, launchBrowser, loginCheckContext, wasRefused, type WriteGuard } from "../browser/session.ts";
 import { gotoEnd } from "../browser/onward.ts";
 import { environmentReadFor } from "../lib/environment-reads.ts";
-import { addressAfterLateRedirect, loggedOutReasonNl, logsOut, passwordFieldShows, runLoginMark, setRunLogin, siteOriginsOfRun, type LoginMark } from "../lib/login.ts";
+import { addressAfterLateRedirect, loggedOutReasonNl, loginForRun, loginRefusalNl, logsOut, passwordFieldShows, runLoginMark, setRunLogin, siteOriginsOfRun, type LoginMark } from "../lib/login.ts";
+import { siteUrlOfRun } from "../harness/lookup.ts";
 import { scopeHost } from "../lib/origins.ts";
 import { fixedReadFor, readDecision, runReads, setRunReads } from "../lib/reads.ts";
 import { shieldForRun, type Shield } from "../lib/secrets.ts";
 import { approvedReads } from "../lib/sitemodel.ts";
-import { isLocalHost, runWrites, setRunWrites, writeAccess, writesForRun } from "../lib/writes.ts";
+import { grantOriginsOf, grantsOf, isLocalHost, isThisMachine, runWrites, setRunWrites, writeAccess, writesForRun, type WritePermission } from "../lib/writes.ts";
 import { JWT, onSite, runScope, secretLeavesRunNl, setRunScope, type Scope } from "../session/safety.ts";
 
 /**
@@ -57,7 +58,11 @@ export interface SeenRequest {
   aliasOutside?: true;
   /** A held request that carried something of the login: a value of the run, an authorization header or a token. */
   carriesLogin?: true;
-  /** A held request that a read rule of loep would let through once its origin is declared: data the page asks for, or the renewal of the login. */
+  /**
+   * A call whose answer the page needs: one a read rule of loep would let through once its origin is declared (a Connect
+   * read, the renewal of the login), or a fetch of the page that reads with an authorization header. Never a picture, a
+   * ping or a beacon.
+   */
   dataCall?: true;
 }
 
@@ -68,7 +73,7 @@ export interface CheckItem {
 }
 
 export interface Problem {
-  kind: "fell-back" | "second-window" | "unreachable" | "undeclared" | "alias" | "budget" | "held-elsewhere" | "error-answers";
+  kind: "no-test-environment" | "fell-back" | "second-window" | "unreachable" | "undeclared" | "alias" | "budget" | "held-elsewhere" | "error-answers";
   /** Whether the inventory should wait for this: exit code 1. */
   blocks: boolean;
   textNl: string;
@@ -108,6 +113,8 @@ const SAFE = new Set(["GET", "HEAD"]);
 
 /** A segment of a path that looks like a code: long, with letters and digits mixed, as a token or an id of a session. */
 const OPAQUE_SEGMENT = /^(?=[^/]*[A-Za-z])(?=[^/]*\d)[A-Za-z0-9._~+=%-]{20,}$/;
+/** An e-mail address in a segment, also percent-encoded. */
+const EMAIL = /[^/@]+(?:@|%40)[^/@]+\.[a-z]{2,}/gi;
 /** A run of digits long enough to be a number of a person or a file. */
 const LONG_DIGITS = /\d{6,}/g;
 
@@ -117,6 +124,7 @@ export function maskedPath(url: URL, shield: Shield | null): string {
   for (const secret of shield?.secrets ?? []) path = path.replaceAll(secret.alias, "<geheim>");
   return path
     .split("/")
+    .map((segment) => segment.replace(EMAIL, "<e-mail>"))
     .map((segment) => (JWT.test(segment) ? "<token>" : OPAQUE_SEGMENT.test(segment) ? "<code>" : segment.replace(LONG_DIGITS, "<nummer>")))
     .join("/");
 }
@@ -137,6 +145,8 @@ export function pagesToCheck(runDir: string, mark: LoginMark, urls: readonly str
 
 interface Watch {
   seen: SeenRequest[];
+  /** The notes still being made: awaited before the context closes, so none is lost. */
+  pending: Promise<void>[];
   /** Requests the route of the dry run held back itself, with why. */
   heldHere: WeakMap<Request, "undeclared" | "guarded">;
 }
@@ -156,7 +166,7 @@ const bodyBytesOf = (request: Request): number | null => {
  * host off the site, as the sweep and the sessions of the run do. So a pass here is a pass in the run.
  */
 async function watchContext(context: BrowserContext, window: 1 | 2, scope: Pick<Scope, "hosts" | "siteHosts" | "runDir">, declared: readonly string[], runDir: string): Promise<Watch> {
-  const watch: Watch = { seen: [], heldHere: new WeakMap() };
+  const watch: Watch = { seen: [], pending: [], heldHere: new WeakMap() };
   const shield = shieldForRun(runDir);
   const refuse = (route: Route): Promise<void> => (route.request().isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient")).catch(() => undefined);
   await context.route("**/*", async (route: Route) => {
@@ -190,12 +200,7 @@ async function watchContext(context: BrowserContext, window: 1 | 2, scope: Pick<
       else if (here === "undeclared") entry.fate = "undeclared";
       else if (SAFE.has(method) || method === "OPTIONS") entry.fate = "held";
       else entry.fate = declared.includes(url.origin) ? "budget-write" : "undeclared";
-      if (entry.fate === "undeclared") {
-        const headers = request.headers();
-        if (here === "undeclared" || (await secretLeavesRunNl(context, scope, request)) !== null || (shield !== null && (await carriesAlias(shield, request)))) entry.carriesLogin = true;
-        // What a read rule of loep would let through on this origin once it is declared: Connect reads and the renewal of the login.
-        if (environmentReadFor({ method, url: url.href, headers, bodyBytes: bodyBytesOf(request) }, { origins: [url.origin], loggedIn: true })) entry.dataCall = true;
-      }
+      if (entry.fate === "undeclared" && (here === "undeclared" || (await secretLeavesRunNl(context, scope, request)) !== null || (shield !== null && (await carriesAlias(shield, request))))) entry.carriesLogin = true;
     } else if (failure !== null) entry.fate = "failed";
     else {
       if (!SAFE.has(method)) {
@@ -206,11 +211,23 @@ async function watchContext(context: BrowserContext, window: 1 | 2, scope: Pick<
       if (response) entry.status = response.status();
       if (shield && (await carriesAlias(shield, request, true))) entry.aliasOutside = true;
     }
+    if (isDataCall(request, url)) entry.dataCall = true;
     watch.seen.push(entry);
   };
-  context.on("requestfinished", (request) => void note(request, null));
-  context.on("requestfailed", (request) => void note(request, request.failure()?.errorText ?? "failed"));
+  context.on("requestfinished", (request) => void watch.pending.push(note(request, null).catch(() => undefined)));
+  context.on("requestfailed", (request) => void watch.pending.push(note(request, request.failure()?.errorText ?? "failed").catch(() => undefined)));
   return watch;
+}
+
+/**
+ * Whether the page needs the answer to a request: a read rule of loep would let it through once its origin is declared
+ * (a Connect read, the renewal of the login), or the page fetches it with an authorization header, as an API is read.
+ * A picture, a ping, a beacon or a POST of a counter is no such call, also when it carries something of the login.
+ */
+function isDataCall(request: Request, url: URL): boolean {
+  const headers = request.headers();
+  if (environmentReadFor({ method: request.method(), url: url.href, headers, bodyBytes: bodyBytesOf(request) }, { origins: [url.origin], loggedIn: true })) return true;
+  return ["fetch", "xhr"].includes(request.resourceType()) && SAFE.has(request.method()) && Object.keys(headers).some((name) => name.toLowerCase() === "authorization");
 }
 
 /** Whether a request carries an alias of the run; with `outsideOnly`, only one the boundary does not swap for its real value at that address. */
@@ -252,45 +269,83 @@ function grouped(seen: readonly SeenRequest[]): (SeenRequest & { count: number }
   return [...groups.values()];
 }
 
-const REPORT_NL = "dit is een fout in loep, niet in jouw invoer. Meld het op https://github.com/NederlandseDigitaleDienst/loep/issues, zonder de naam van de site";
+const ISSUES = "https://github.com/NederlandseDigitaleDienst/loep/issues";
+const REPORT_NL = `dit is een fout in loep, niet in jouw invoer. Meld het op ${ISSUES}, zonder de naam van de site`;
 
-/** What the person types to log in again, with the login page of the run. */
-export const loginAgainNl = (runDir: string, mark: Pick<LoginMark, "loginUrl">): string => `loep audit login --run ${runDir} --url ${mark.loginUrl}`;
+/** What the hints need to give a command that works as typed. */
+export interface HintContext {
+  runDir: string;
+  mark: Pick<LoginMark, "origin" | "loginUrl" | "role">;
+  /** The address the inventory starts at: that of the inventory, of the backlog, or else the origin of the login. */
+  siteUrl: string;
+  permission: WritePermission | null;
+}
+
+/** What the person types to log in again, with the login page and the role of the run. */
+export const loginAgainNl = (hints: Pick<HintContext, "runDir" | "mark">): string =>
+  `loep audit login --run ${hints.runDir} --url ${hints.mark.loginUrl}${hints.mark.role ? ` --role "${hints.mark.role.replaceAll('"', "'")}"` : ""}`;
+
+/** Where the inventory of a run starts: the address of its inventory, of its site in the backlog, or else the origin of the login. */
+export function siteUrlOf(runDir: string, mark: Pick<LoginMark, "origin">): string {
+  const path = join(runDir, "inventory.json");
+  const inventory = existsSync(path) ? ((JSON.parse(readFileSync(path, "utf8")) as { baseUrl?: string }).baseUrl ?? null) : null;
+  return inventory ?? siteUrlOfRun(runDir) ?? `${mark.origin}/`;
+}
+
+const localOrigin = (origin: string): boolean => isLocalHost(new URL(origin).hostname);
 
 /**
- * What the person types to make an origin part of the test environment of the run. A run with a declaration adds to it
- * (`writes --add-origin`). A run before its inventory declares it there, together with the origin of the login: a site on
- * this machine with --allow-writes, any other with a declaration by whoever is in charge of it.
+ * What the person types to make an origin part of the test environment of the run, as a command that works as given.
+ * A run with a declaration adds to it (`writes --add-origin`, with `--origin` when it has more than one). Any other run
+ * declares it at the inventory: a site on this machine with --allow-writes, a second address on this machine next to it
+ * too, an address elsewhere with a declaration by whoever is in charge of it. A local origin is never declared, and a
+ * second local address that is not this machine itself (a name under .test) cannot be added at all.
  */
-export function declareNl(runDir: string, mark: Pick<LoginMark, "origin">, origin: string, hasDeclaration: boolean): string {
-  if (hasDeclaration) return `verklaar deze host erbij: loep audit writes --run ${runDir} --add-origin ${origin} --declared-by "<naam>, <functie>"`;
-  const extra = origin === mark.origin ? "" : ` --test-environment ${origin}`;
-  if (isLocalHost(new URL(mark.origin).hostname)) return `geef de inventaris toestemming om te versturen: loep audit inventory ${mark.origin}/ --out ${runDir} --allow-writes${extra}`;
-  return `verklaar de testomgeving bij de inventaris: loep audit inventory ${mark.origin}/ --out ${runDir} --test-environment ${mark.origin}${extra} --declared-by "<naam>, <functie>"`;
+export function declareNl(hints: HintContext, origin: string): string {
+  const { runDir, mark, siteUrl, permission } = hints;
+  const site = new URL(siteUrl).origin;
+  const declared = permission ? grantsOf(permission).filter((grant) => grant.declaredBy && !grant.local) : [];
+  if (!localOrigin(origin) && declared.length > 0) {
+    const grant = declared.find((candidate) => grantOriginsOf(candidate).includes(mark.origin)) ?? declared[0]!;
+    return `verklaar deze host erbij: loep audit writes --run ${runDir} --add-origin ${origin} --declared-by "<naam>, <functie>"${declared.length > 1 ? ` --origin ${grant.origin}` : ""}`;
+  }
+  const inventory = `loep audit inventory ${siteUrl} --out ${runDir}`;
+  if (localOrigin(site)) {
+    if (origin === site) return `geef de inventaris toestemming om te versturen: ${inventory} --allow-writes`;
+    if (localOrigin(origin)) {
+      return isThisMachine(new URL(origin).hostname)
+        ? `geef de inventaris toestemming om te versturen, ook naar deze host: ${inventory} --allow-writes --test-environment ${origin}`
+        : `loep kan ${origin} niet naast een site op deze machine laten meedoen: alleen een adres op deze machine zelf kan dat. Draai deze dienst op localhost, of meld het op ${ISSUES}`;
+    }
+    return `verklaar deze host bij de inventaris: ${inventory} --allow-writes --test-environment ${origin} --declared-by "<naam>, <functie>"`;
+  }
+  if (localOrigin(origin)) return `loep kan ${origin} niet bij een site op een andere machine laten meedoen: een lokaal adres verklaar je niet. Meld het op ${ISSUES} als de app dit echt nodig heeft`;
+  return `verklaar de testomgeving bij de inventaris: ${inventory} --test-environment ${site}${origin === site ? "" : ` --test-environment ${origin}`} --declared-by "<naam>, <functie>"`;
 }
 
 /** Whether a request is the renewal of a login. */
-const renews = (entry: SeenRequest): boolean => entry.rule === "login-refresh" || /(?:^|\/)(?:refresh|token)$/i.test(entry.path);
+const renews = (entry: SeenRequest): boolean => !SAFE.has(entry.method) && (entry.rule === "login-refresh" || /(?:^|\/)(?:refresh|token)$/i.test(entry.path));
 
 const exampleNl = (entries: readonly SeenRequest[]): string => {
   const first = entries[0]!;
   return `${first.method} ${first.path}`;
 };
 
+const HOLD_HERE_NL = "loep houdt dit tegen; hoort deze host bij de testomgeving, verklaar hem dan";
+
 export interface ProblemInput {
-  mark: Pick<LoginMark, "origin" | "loginUrl">;
+  hints: HintContext;
   declared: readonly string[];
   sites: readonly string[];
   pages: CheckLoginResult["pages"];
   seen: readonly SeenRequest[];
 }
 
-export function problemsOf(runDir: string, input: ProblemInput): Problem[] {
+export function problemsOf(input: ProblemInput): Problem[] {
   const problems: Problem[] = [];
-  const { mark, declared, sites, pages, seen } = input;
-  const hasDeclaration = declared.length > 0;
-  const declare = (origin: string): string => declareNl(runDir, mark, origin, hasDeclaration);
-  const loginAgain = loginAgainNl(runDir, mark);
+  const { hints, declared, sites, pages, seen } = input;
+  const declare = (origin: string): string => declareNl(hints, origin);
+  const loginAgain = loginAgainNl(hints);
 
   for (const page of pages.filter((entry) => entry.unreachableNl)) {
     problems.push({ kind: "unreachable", blocks: true, textNl: `${page.url} is niet te openen vanaf deze machine (${page.unreachableNl}).`, doNl: "controleer of deze machine de site kan bereiken, bijvoorbeeld via VPN of een toegestaan IP-adres, en draai check-login opnieuw" });
@@ -320,22 +375,21 @@ export function problemsOf(runDir: string, input: ProblemInput): Problem[] {
     });
   }
 
-  // Held because the origin is no part of the test environment. Only what the page needs, or what carries the login, may lead to declaring a host:
-  // a declared origin gets the values of the login, and a beacon of another party never should.
+  // Held because the origin is no part of the test environment. Only a call whose answer the page needs, or the renewal of
+  // the login, leads to declaring a host: a declared origin gets the values of the login. Carrying something of the login
+  // alone is no reason; a counter or a pixel that does, is exactly what loep should hold back.
   const held = new Map<string, SeenRequest[]>();
   for (const entry of seen.filter((candidate) => candidate.fate === "undeclared" && candidate.method !== "OPTIONS")) held.set(entry.origin, [...(held.get(entry.origin) ?? []), entry]);
   for (const [origin, entries] of held) {
-    const ofSite = sites.includes(origin);
-    const needed = entries.filter((entry) => entry.dataCall || renews(entry) || (entry.carriesLogin && (SAFE.has(entry.method) || !ofSite)));
+    const needed = entries.filter((entry) => entry.dataCall || renews(entry));
     if (needed.length > 0) {
-      const what = needed.some(renews) ? "vernieuwt de inlog" : needed.some((entry) => entry.dataCall) ? "haalt gegevens op" : "stuurt iets van de inlog mee";
       problems.push({
         kind: "undeclared",
         blocks: true,
-        textNl: `De app ${what} bij ${origin} (${needed.length}x, zoals ${exampleNl(needed)}), en die origin is niet samen met de site van de inlog als testomgeving verklaard. loep hield dat tegen, ook in de run: ${needed.some(renews) ? "de inlog verloopt dan" : "wat daar vandaan komt, blijft leeg"}.`,
+        textNl: `De app ${needed.some(renews) ? "vernieuwt de inlog" : "haalt gegevens op"} bij ${origin} (${needed.length}x, zoals ${exampleNl(needed)}), en die origin is niet samen met de site van de inlog als testomgeving verklaard. loep hield dat tegen, ook in de run: ${needed.some(renews) ? "de inlog verloopt dan" : "wat daar vandaan komt, blijft leeg"}.`,
         doNl: declare(origin),
       });
-    } else if (ofSite) {
+    } else if (sites.includes(origin)) {
       problems.push({
         kind: "held-elsewhere",
         blocks: false,
@@ -343,11 +397,12 @@ export function problemsOf(runDir: string, input: ProblemInput): Problem[] {
         doNl: `niets als de pagina's zonder werken; anders ${declare(origin)}`,
       });
     } else {
+      const login = entries.some((entry) => entry.carriesLogin);
       problems.push({
         kind: "held-elsewhere",
         blocks: false,
-        textNl: `${origin} kreeg ${entries.length} verzoeken niet, zoals ${exampleNl(entries)}. Er ging niets van de inlog mee, en de pagina lijkt het niet nodig te hebben.`,
-        doNl: "loep houdt dit tegen; hoort deze host bij de testomgeving, verklaar hem dan",
+        textNl: `${origin} kreeg ${entries.length} verzoeken niet, zoals ${exampleNl(entries)}. ${login ? "Ze droegen iets van de inlog" : "Er ging niets van de inlog mee"}, en de pagina lijkt het antwoord niet nodig te hebben, zoals bij een teller of een pixel.`,
+        doNl: HOLD_HERE_NL,
       });
     }
   }
@@ -356,12 +411,14 @@ export function problemsOf(runDir: string, input: ProblemInput): Problem[] {
   for (const entry of seen.filter((candidate) => candidate.aliasOutside)) aliased.set(entry.origin, [...(aliased.get(entry.origin) ?? []), entry]);
   for (const [origin, entries] of aliased) {
     const statuses = [...new Set(entries.map((entry) => entry.status).filter((status): status is number => status !== undefined))];
-    problems.push({
-      kind: "alias",
-      blocks: true,
-      textNl: `Een waarde van de inlog ging naar ${origin} als vervanging van loep, niet als de echte waarde${statuses.length > 0 ? `. De host antwoordde met ${statuses.join(" en ")}` : ""}.`,
-      doNl: declared.includes(origin) ? REPORT_NL : declare(origin),
-    });
+    const answered = statuses.length > 0 ? `. De host antwoordde met ${statuses.join(" en ")}` : "";
+    if (declared.includes(origin)) {
+      problems.push({ kind: "alias", blocks: true, textNl: `Een waarde van de inlog ging naar ${origin} als vervanging van loep, niet als de echte waarde${answered}. Die host is verklaard.`, doNl: REPORT_NL });
+    } else if (entries.some((entry) => entry.dataCall)) {
+      problems.push({ kind: "alias", blocks: true, textNl: `De app haalt gegevens op bij ${origin} met een waarde van de inlog, maar die kwam aan als vervanging van loep${answered}. De echte waarde gaat alleen naar een verklaarde testomgeving.`, doNl: declare(origin) });
+    } else {
+      problems.push({ kind: "held-elsewhere", blocks: false, textNl: `Een waarde van de inlog ging naar ${origin} als vervanging van loep${answered}. De echte waarde gaat daar niet heen, en de pagina lijkt het antwoord niet nodig te hebben.`, doNl: HOLD_HERE_NL });
+    }
   }
 
   const budget = grouped(seen.filter((entry) => entry.fate === "budget-write").map((entry) => ({ ...entry, window: 1 as const })));
@@ -372,7 +429,7 @@ export function problemsOf(runDir: string, input: ProblemInput): Problem[] {
       kind: "budget",
       blocks: true,
       textNl: `${total} verzoeken bij het openen van de pagina's vallen onder geen leesregel van loep. In de run gaan ze van het verzendbudget af, elke keer dat een pagina opent: ${list}. Hier zijn ze tegengehouden.`,
-      doNl: `leest de app hier alleen, dan is dit een fout in loep: meld het op https://github.com/NederlandseDigitaleDienst/loep/issues zonder de naam van de site. Verstuurt de pagina bij het openen echt iets, laat die pagina's dan weg met --exclude-path bij de inventaris`,
+      doNl: `leest de app hier alleen, dan is dit een fout in loep: meld het op ${ISSUES} zonder de naam van de site. Verstuurt de pagina bij het openen echt iets, laat die pagina's dan weg met --exclude-path bij de inventaris`,
     });
   }
 
@@ -382,7 +439,7 @@ export function problemsOf(runDir: string, input: ProblemInput): Problem[] {
       kind: "error-answers",
       blocks: false,
       textNl: `De site antwoordde met een fout op: ${failing.map((entry) => `${entry.method} ${entry.origin}${entry.path} (${entry.status})`).join(", ")}.`,
-      doNl: `open dezelfde pagina in je eigen browser. Gaat het daar goed, dan is dit een fout in loep: meld het op https://github.com/NederlandseDigitaleDienst/loep/issues zonder de naam van de site`,
+      doNl: `open dezelfde pagina in je eigen browser. Gaat het daar goed, dan is dit een fout in loep: meld het op ${ISSUES} zonder de naam van de site`,
     });
   }
   return problems;
@@ -393,21 +450,44 @@ const RULE_NL: Record<string, (count: number) => string> = {
   "connect-rpc-read": (count) => `${count}x gelezen met Connect`,
 };
 
-/** The line about what went out: honest about what a read rule of loep sent. */
+/** The line about what went out: honest about what a read rule of loep sent, and about what went without one. */
 export function sentNl(seen: readonly SeenRequest[], held: number): string {
   const byRule = new Map<string, number>();
-  for (const entry of seen.filter((candidate) => candidate.fate === "read-rule")) byRule.set(entry.rule ?? "", (byRule.get(entry.rule ?? "") ?? 0) + 1);
-  const sent = [...byRule].map(([rule, count]) => RULE_NL[rule]?.(count) ?? `${count}x doorgelaten door de leesregel ${rule || "van het sitemodel"}`);
-  return `Niets verstuurd dat van het verzendbudget afgaat${sent.length > 0 ? `. Wel verstuurd onder een leesregel van loep: ${sent.join(" en ")}` : ""}${held > 0 ? `. Tegengehouden: ${held} verzoeken of berichten` : ""}`;
+  let without = 0;
+  for (const entry of seen.filter((candidate) => candidate.fate === "read-rule")) {
+    if (entry.rule === undefined) without++;
+    else byRule.set(entry.rule, (byRule.get(entry.rule) ?? 0) + 1);
+  }
+  const byRules = [...byRule].map(([rule, count]) => RULE_NL[rule]?.(count) ?? `${count}x doorgelaten door de leesregel ${rule}`);
+  const sent = [
+    ...(byRules.length > 0 ? [`onder een leesregel van loep: ${byRules.join(" en ")}`] : []),
+    ...(without > 0 ? [`zonder leesregel: ${without}x, zoals de robotcontrole van Cloudflare`] : []),
+  ];
+  return `Niets verstuurd dat van het verzendbudget afgaat${sent.length > 0 ? `. Wel verstuurd ${sent.join("; en ")}` : ""}${held > 0 ? `. Tegengehouden: ${held} verzoeken of berichten` : ""}`;
 }
 
 /** The dry run of the login of a run. Sends only what a read rule of loep lets through, and takes nothing from the budget. */
 export async function checkLogin(options: CheckLoginOptions): Promise<CheckLoginResult> {
   const runDir = options.run;
+  const permission = writesForRun(runDir);
+  // A site elsewhere without a declared test environment: loep opens no page behind its login, and the inventory refuses the run.
+  const stored = loginForRun(runDir);
+  const refusal = stored ? loginRefusalNl(stored.origin, permission) : null;
+  if (stored && refusal) {
+    const hints: HintContext = { runDir, mark: stored, siteUrl: siteUrlOf(runDir, stored), permission };
+    return {
+      run: runDir,
+      ok: false,
+      pages: [],
+      checks: [{ ok: false, textNl: "De site van de inlog is geen verklaarde testomgeving, dus loep opent geen pagina's achter de inlog" }],
+      problems: [{ kind: "no-test-environment", blocks: true, textNl: `${stored.origin} staat niet op deze machine, en de run heeft geen verklaarde testomgeving met die origin. Achter een inlog verandert bijna elke klik iets, dus loep opent de pagina's niet, en de inventaris weigert de run zo ook.`, doNl: declareNl(hints, stored.origin) }],
+      requests: [],
+      socketFramesHeld: 0,
+    };
+  }
   setRunLogin(runDir);
   const mark = runLoginMark();
   if (!mark) throw new Error(`deze run heeft geen inlog. Log eerst in: loep audit login --run ${runDir} --url <inlogpagina>`);
-  const permission = writesForRun(runDir);
   // As every command of the run, but without its logs: the dry run leaves the run as it was.
   setRunWrites(permission ? writeAccess(runDir, permission, "check-login") : null);
   setRunReads(approvedReads(runDir), null, null);
@@ -435,8 +515,10 @@ export async function checkLogin(options: CheckLoginOptions): Promise<CheckLogin
       try {
         const page = await context.newPage();
         for (const url of window === 1 ? pages : [mark.landingUrl]) opened.push({ url, window, ...(await openPage(page, mark, url, dwellMs)) });
+        await Promise.allSettled(watch.pending);
       } finally {
         await context.close().catch(() => undefined);
+        await Promise.allSettled(watch.pending);
       }
       socketFramesHeld += guard.blocked;
       seen.push(...watch.seen);
@@ -445,7 +527,8 @@ export async function checkLogin(options: CheckLoginOptions): Promise<CheckLogin
     setRunScope(null);
     if (!options.browser) await browser.close().catch(() => undefined);
   }
-  const problems = problemsOf(runDir, { mark, declared, sites, pages: opened, seen });
+  const hints: HintContext = { runDir, mark, siteUrl: siteUrlOf(runDir, mark), permission };
+  const problems = problemsOf({ hints, declared, sites, pages: opened, seen });
   const has = (kind: Problem["kind"]): boolean => problems.some((problem) => problem.kind === kind && problem.blocks);
   const held = seen.filter((entry) => !["read", "read-rule", "failed"].includes(entry.fate)).length + socketFramesHeld;
   const firstFails = has("fell-back") || has("unreachable");
@@ -455,7 +538,7 @@ export async function checkLogin(options: CheckLoginOptions): Promise<CheckLogin
       ? { ok: !has("second-window"), textNl: has("second-window") ? "Een tweede venster met dezelfde inlog valt terug op het inlogscherm" : "De inlog houdt ook in een tweede venster, na het eerste" }
       : { ok: null, textNl: "Een tweede venster met dezelfde inlog: niet getoetst, want het eerste viel al terug" },
     { ok: !has("undeclared"), textNl: has("undeclared") ? "De app heeft een origin nodig die geen verklaarde testomgeving is" : "Elke origin die de app nodig heeft, is verklaard" },
-    { ok: !has("alias"), textNl: has("alias") ? "Een waarde van de inlog komt niet echt aan bij de host die erom vraagt" : "Waarden van de inlog komen echt aan waar de app ze heen stuurt" },
+    { ok: !has("alias"), textNl: has("alias") ? "Een waarde van de inlog komt niet echt aan bij de host die erom vraagt" : "Waarden van de inlog komen echt aan waar de app ze nodig heeft" },
     { ok: !has("budget"), textNl: has("budget") ? "Gewoon kijken kost in de run al verzendbudget" : "Gewoon kijken kost geen verzendbudget" },
     { ok: true, textNl: sentNl(seen, held) },
   ];

@@ -645,17 +645,21 @@ async function main(): Promise<void> {
       return;
     }
     case "check-login": {
-      if (!values.run) throw new Error("check-login vraagt --run <run>");
-      const { checkLogin, checkLoginNl } = await import("./commands/check-login.ts");
+      // 1 means something blocks the inventory; 2 that the dry run itself did not run, so nothing is known.
+      if (!values.run) {
+        process.stderr.write("loep: check-login vraagt --run <run>\n");
+        process.exitCode = 2;
+        return;
+      }
+      const { checkLogin, checkLoginNl, errorWithoutAddressNl } = await import("./commands/check-login.ts");
       // --url may be given more than once; the option itself keeps only the last.
       const urls = argv.flatMap((arg, index) => (arg === "--url" ? [argv[index + 1] ?? ""] : arg.startsWith("--url=") ? [arg.slice(6)] : [])).filter((url) => url !== "" && !url.startsWith("-"));
-      // 1 means something blocks the inventory; 2 that the dry run itself failed, so nothing is known.
       try {
         const result = await checkLogin({ run: values.run, urls });
         process.stdout.write(values.json ? `${JSON.stringify(result, null, 2)}\n` : checkLoginNl(result, values.details));
         process.exitCode = result.ok ? 0 : 1;
       } catch (error) {
-        process.stderr.write(`loep: de proef van de inlog liep vast: ${(error as Error).message ?? String(error)}\n`);
+        process.stderr.write(`loep: de proef van de inlog liep vast: ${errorWithoutAddressNl(error)}\n`);
         process.exitCode = 2;
       }
       return;
