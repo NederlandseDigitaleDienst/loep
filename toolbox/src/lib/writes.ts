@@ -29,6 +29,21 @@ export interface WriteGrant {
   keepShare?: boolean;
 }
 
+/**
+ * Origins a person added to a declared grant after inventory (see `extendDeclaration`), with a
+ * declaration of their own: the person who adds may be another one than who declared at inventory.
+ * The origins are in `alsoOrigins` of the grant as well, so everything that reads the grant sees them.
+ */
+export interface WriteExtension {
+  /** The grant the origins were added to, by its first origin. */
+  grant: string;
+  origins: string[];
+  declaredBy: { name: string; role: string };
+  /** The moment the person confirmed the extension at a terminal. */
+  declaredAt: string;
+  recordedVia: "terminal";
+}
+
 /** A raise of the budget of one grant. `origin` names the grant in a run with more than one; absent, the first. */
 export type WriteRaise = { from: number; to: number; at: string; origin?: string } & Recording;
 
@@ -44,6 +59,8 @@ export interface WritePermission extends WriteGrant {
   alsoGrants?: WriteGrant[];
   /** Each time a person raised `maxWrites` of a grant after inventory (see `raiseWrites`), oldest first. */
   raised?: WriteRaise[];
+  /** Each time a person added origins to a declared grant after inventory, oldest first. */
+  extended?: WriteExtension[];
 }
 
 /**
@@ -65,7 +82,7 @@ export const REGISTRATION_WRITES = 3;
 
 /** The grants of a permission, the first one first. */
 export const grantsOf = (permission: WritePermission): WriteGrant[] => {
-  const { alsoGrants, raised: _raised, ...first } = permission;
+  const { alsoGrants, raised: _raised, extended: _extended, ...first } = permission;
   return [first, ...(alsoGrants ?? [])];
 };
 
@@ -157,10 +174,19 @@ export const WRITES_BLOCKED_NL = "verzoeken die iets kunnen wijzigen zijn tegeng
  * declared the test environment, not the name: a report is shared and published, and the name
  * of the person stays in the manifest of the run, where the declaration can be traced.
  */
-export const writesAllowedNl = (permission: WritePermission): string => `onderzocht op een testomgeving waar versturen is toegestaan: ${grantsOf(permission).map(grantNl).join("; ")}${raisedNl(permission)}`;
+export const writesAllowedNl = (permission: WritePermission): string =>
+  `onderzocht op een testomgeving waar versturen is toegestaan: ${grantsOf(permission).map((grant) => grantNl(grant, permission.extended ?? [])).join("; ")}${raisedNl(permission)}`;
 
-const grantNl = (grant: WriteGrant): string =>
-  `${grantOriginsOf(grant).join(" en ")}${grant.declaredBy ? `, verklaard door iemand met de functie ${grant.declaredBy.role}${grant.recordedVia ? `, ${recordedNl(grant, grant.declaredAt)}` : ""} (de naam staat in het dossier van het onderzoek, niet in dit rapport)` : " (lokaal adres)"}`;
+/** A grant for in a sentence: the origins declared at inventory with their declarer, then each extension with its own. */
+const grantNl = (grant: WriteGrant, extensions: readonly WriteExtension[]): string => {
+  const added = extensions.filter((extension) => extension.grant === grant.origin);
+  const addedOrigins = new Set(added.flatMap((extension) => extension.origins));
+  const declaredOrigins = grantOriginsOf(grant).filter((origin) => !addedOrigins.has(origin)).join(" en ");
+  if (!grant.declaredBy) return `${declaredOrigins} (lokaal adres)`;
+  const addedNl = added.map((extension) => `, later uitgebreid met ${extension.origins.join(" en ")}, verklaard door iemand met de functie ${extension.declaredBy.role}, ${recordedNl(extension, extension.declaredAt)}`).join("");
+  const namesNl = added.length > 0 ? "de namen staan in het dossier van het onderzoek, niet in dit rapport" : "de naam staat in het dossier van het onderzoek, niet in dit rapport";
+  return `${declaredOrigins}, verklaard door iemand met de functie ${grant.declaredBy.role}${grant.recordedVia ? `, ${recordedNl(grant, grant.declaredAt)}` : ""}${addedNl} (${namesNl})`;
+};
 
 /**
  * The permission as it stood after the first `count` raises. A person raises the budget to finish
@@ -261,10 +287,15 @@ function declaredGrant(declared: string[], flags: WriteFlags, now: Date): WriteG
         `Is dit een testomgeving waar versturen geen gevolgen heeft, geef dan beide op: --test-environment <origin> en --declared-by "<naam>, <functie>"`,
     );
   }
-  const [name, ...rest] = flags.declaredBy.split(",");
+  return { origin, ...(declared.length > 1 ? { alsoOrigins: declared.slice(1) } : {}), local: false, declaredBy: declarerOf(flags.declaredBy), declaredAt: now.toISOString(), ...budget };
+}
+
+/** Name and role from `--declared-by "<naam>, <functie>"`. */
+function declarerOf(text: string): { name: string; role: string } {
+  const [name, ...rest] = text.split(",");
   const role = rest.join(",").trim();
   if (!name?.trim() || !role) throw new Error('--declared-by verwacht een naam en een functie, gescheiden door een komma: --declared-by "<naam>, <functie>"');
-  return { origin, ...(declared.length > 1 ? { alsoOrigins: declared.slice(1) } : {}), local: false, declaredBy: { name: name.trim(), role }, declaredAt: now.toISOString(), ...budget };
+  return { name: name.trim(), role };
 }
 
 /**
@@ -334,6 +365,57 @@ export async function raiseWrites(runDir: string, text: string, flags: Recording
   };
   await recordWrites(runDir, raised);
   return raised;
+}
+
+/**
+ * Add origins to the declared test environment of a run, such as an API host that exploration found
+ * the app sends to. Only a person declares that, as at inventory: at an interactive terminal the person
+ * sees who declared before, what is added, and their own name and role, and types each added origin
+ * back. There is no way to record it in a conversation. The added origins share the budget of the grant.
+ * What reads the manifest sees them at once; a session process that is running read it at its start.
+ */
+export async function extendDeclaration(runDir: string, addresses: readonly string[], declaredByText: string | undefined, terminal: Terminal = processTerminal(), grantOrigin?: string): Promise<WritePermission> {
+  const permission = writesForRun(runDir);
+  const declared = permission ? grantsOf(permission).filter((grant) => grant.declaredBy && !grant.local) : [];
+  if (!permission || declared.length === 0) {
+    throw new Error("deze run heeft geen verklaarde testomgeving: een verklaring begint bij inventory, met --test-environment en --declared-by, in een nieuwe map. Een origin toevoegen kan alleen aan een verklaring die er al is");
+  }
+  if (declared.length > 1 && grantOrigin === undefined) throw new Error(`deze run heeft meer dan één verklaring: zeg met --origin ${declared.map((grant) => grant.origin).join(" of --origin ")} bij welke de origin hoort`);
+  const grant = grantOrigin === undefined ? declared[0]! : declared.find((candidate) => grantOriginsOf(candidate).includes(originOf(grantOrigin, "--origin")));
+  if (!grant) throw new Error(`${grantOrigin} hoort niet bij een verklaarde testomgeving van deze run (${declared.flatMap(grantOriginsOf).join(" en ")})`);
+  const origins = [...new Set(addresses.map((address) => originOf(address, "--add-origin")))];
+  if (origins.length === 0) throw new Error("--add-origin verwacht een origin, zoals https://api.test.example.nl");
+  const local = origins.find((origin) => isLocalHost(new URL(origin).hostname));
+  if (local) throw new Error(`${local} is een lokaal adres: dat verklaar je niet. Een lokaal adres krijgt --allow-writes bij inventory, met de regels voor deze machine`);
+  const known = origins.find((origin) => writeOriginsOf(permission).includes(origin));
+  if (known) throw new Error(`${known} hoort al bij de origins waar deze run naartoe mag versturen (${writeOriginsNl(permission)})`);
+  if (declaredByText === undefined) throw new Error('--add-origin vraagt wie de uitbreiding verklaart: --declared-by "<naam>, <functie>". Dat mag dezelfde persoon zijn als bij inventory of een ander');
+  const declaredBy = declarerOf(declaredByText);
+  const earlier = (permission.extended ?? []).filter((extension) => extension.grant === grant.origin);
+  const shownNl = [
+    `Uitbreiding van de verklaring dat ${grantOriginsOf(grant).join(" en ")} ${grantOriginsOf(grant).length > 1 ? "testomgevingen zijn" : "een testomgeving is"} waar versturen geen gevolgen heeft.`,
+    `Eerder verklaard door: ${grant.declaredBy!.name} (${grant.declaredBy!.role})`,
+    ...earlier.map((extension) => `Eerder uitgebreid met ${extension.origins.join(" en ")} door: ${extension.declaredBy.name} (${extension.declaredBy.role})`),
+    `Erbij komt${origins.length > 1 ? "n" : ""}:`,
+    ...origins.map((origin) => `Origin: ${origin}`),
+    `Naam: ${declaredBy.name}`,
+    `Functie: ${declaredBy.role}`,
+    `Je verklaart dat ook ${origins.length > 1 ? "deze origins testomgevingen zijn" : "deze origin een testomgeving is"} waar versturen geen gevolgen heeft. ${origins.length > 1 ? "Ze delen" : "Ze deelt"} het budget van de verklaring: ten hoogste ${grant.maxWrites ?? DEFAULT_MAX_WRITES} verzendingen voor de hele run, alle origins samen. De naam komt in manifest.json van de run; het rapport en de verklaring noemen alleen de functie.`,
+  ].join("\n");
+  let recording: { recordedVia: "terminal" } | undefined;
+  for (const [position, origin] of origins.entries()) {
+    const whatNl = origins.length > 1 ? `nieuwe origin ${position + 1} van ${origins.length}, met http:// of https://` : "de nieuwe origin, met http:// of https://";
+    recording = await confirmByTyping("writes --add-origin", position === 0 ? shownNl : "Nog een origin.", origin, whatNl, terminal);
+  }
+  const extension: WriteExtension = { grant: grant.origin, origins, declaredBy, declaredAt: new Date().toISOString(), ...recording! };
+  const widen = <T extends WriteGrant>(candidate: T): T => (candidate.origin === grant.origin ? { ...candidate, alsoOrigins: [...(candidate.alsoOrigins ?? []), ...origins] } : candidate);
+  const extended: WritePermission = {
+    ...widen(permission),
+    ...(permission.alsoGrants ? { alsoGrants: permission.alsoGrants.map(widen) } : {}),
+    extended: [...(permission.extended ?? []), extension],
+  };
+  await recordWrites(runDir, extended);
+  return extended;
 }
 
 /** The permission a run was given at `inventory`, from its manifest. Null when it has none. */

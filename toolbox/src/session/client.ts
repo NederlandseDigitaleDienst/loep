@@ -114,6 +114,12 @@ function runningSocket(runDir: string): string | null {
 
 const alive = (socket: string): Promise<boolean> => send(socket, { op: "list" }).then(() => true, () => false);
 
+/** Whether a session process of this run answers now: it read the permission of the run when it started. */
+export async function sessionProcessRunning(runDir: string): Promise<boolean> {
+  const socket = runningSocket(runDir);
+  return socket !== null && (await alive(socket));
+}
+
 /** A session process of a run on this machine that holds sessions now. */
 export interface SessionProcess {
   /** The run directory, as the process says it; null for a process that did not answer in time or runs on older code. */
