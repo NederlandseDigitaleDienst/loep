@@ -485,13 +485,17 @@ export async function settledUrl(page: Page, { quietMs = 6000, maxMs = 20_000 }:
 }
 
 /**
- * On a site that sends a visitor without a session away in the page a while after it loaded
+ * On a page of the site that sends a visitor without a session away in the page a while after it loaded
  * (`loggedOutAfterMs`): wait until that would have happened, counted from when this page
  * loaded, so a page that loaded long ago costs nothing. Returns the address then, or as soon
  * as it changed. On any other site the address right away.
  */
-export async function addressAfterLateRedirect(page: Page, mark: Pick<LoginMark, "loggedOutAfterMs">): Promise<string> {
+export async function addressAfterLateRedirect(page: Page, mark: Pick<LoginMark, "loggedOutAfterMs" | "origin">): Promise<string> {
   if (mark.loggedOutAfterMs === undefined) return page.url();
+  // Only the site of the login was seen to send a visitor away late. A page of another origin in the run, such as
+  // documentation anybody can read, is not waited on: a session that ran out still shows on the landing page,
+  // which every step of the sweep opens before and after its work.
+  if (originOf(page.url()) !== mark.origin) return page.url();
   const windowMs = Math.min(mark.loggedOutAfterMs * 1.5 + 1000, 15_000);
   const sinceLoad = await page
     .evaluate(() => {

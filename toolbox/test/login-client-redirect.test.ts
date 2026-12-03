@@ -86,6 +86,15 @@ test("an app that sends a visitor without a session to its own screen: that scre
     const started = Date.now();
     await addressAfterLateRedirect(page, done.mark);
     assert.ok(Date.now() - started < 500, `waited ${Date.now() - started} ms`);
+    // A fresh page of another origin in the run is not waited on either: only the site of the login sends away late.
+    await page.goto(`${origin.replace("127.0.0.1", "localhost")}/openbaar`);
+    const other = Date.now();
+    await addressAfterLateRedirect(page, done.mark);
+    assert.ok(Date.now() - other < 500, `waited ${Date.now() - other} ms on another origin`);
+    await page.goto(`${origin}/openbaar`);
+    const own = Date.now();
+    await addressAfterLateRedirect(page, done.mark);
+    assert.ok(Date.now() - own >= 2000, `waited only ${Date.now() - own} ms on the site of the login`);
   } finally {
     await browser.close();
   }

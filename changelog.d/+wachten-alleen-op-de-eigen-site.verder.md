@@ -1,0 +1,1 @@
+Bij een site die zonder sessie pas na een paar seconden doorstuurt, wacht loep alleen nog op pagina's van die site zelf, niet op de andere origins in het onderzoek. Dat scheelt bij de veegronde enkele seconden per pagina.
