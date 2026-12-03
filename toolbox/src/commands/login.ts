@@ -188,9 +188,10 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
       const visitor = await anonymous.newPage();
       await visitor.goto(landingUrl, { waitUntil: "load" });
       const loaded = Date.now();
-      // The last time the page itself started for another document; a pushState or hash change starts none.
+      // The last time another document answered in the tab, which is when its address shows; a pushState or hash change has none.
       let movedAfterMs: number | null = null;
-      visitor.on("request", (request) => {
+      visitor.on("response", (response) => {
+        const request = response.request();
         if (request.isNavigationRequest() && request.frame() === visitor.mainFrame()) movedAfterMs = Date.now() - loaded;
       });
       await visitor.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
@@ -204,7 +205,8 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
         const fellBackLate = loggedOutReasonNl(mark, { asked: landingUrl, final, passwordField }) !== null;
         const ownScreen = !fellBackLate && /^https?:/.test(final) && !samePageAs(final, landingUrl) && (await loginScreen(visitor, mark));
         if (!fellBackLate && !ownScreen) throw new Error(pageIsPublicNl(landingUrl));
-        mark = { ...mark, ...(ownScreen ? { loggedOutUrl: withoutQuery(final) } : {}), loggedOutAfterMs: movedAfterMs ?? 0 };
+        // A login form drawn in place has no navigation: then the whole wait is the time it took, an upper bound.
+        mark = { ...mark, ...(ownScreen ? { loggedOutUrl: withoutQuery(final) } : {}), loggedOutAfterMs: movedAfterMs ?? Date.now() - loaded };
         // A session that such an app keeps where loep cannot take it along (in memory, or in sessionStorage) would run out at once.
         const kept = await browser.newContext({ viewport: RENDERING.viewport, locale: RENDERING.locale, timezoneId: RENDERING.timezoneId, storageState });
         try {
