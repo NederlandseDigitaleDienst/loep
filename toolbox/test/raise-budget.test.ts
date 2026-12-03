@@ -93,7 +93,7 @@ async function newRun() {
   };
   const sessions = async (): Promise<string[]> => (await loadInstrumentIndex(dir)).tasks.flatMap((entry) => [entry.judge.session, entry.verify?.session, entry.finish?.session].filter((name): name is string => Boolean(name)));
   const taskFile = (path: string): string => readFileSync(join(dir, path), "utf8");
-  return { dir, run, dossier, options, task, toVerdicts, finishProbe, sessions, taskFile };
+  return { dir, run, dossier, options, task, toVerdicts, finishProbe, sessions, taskFile, judge, verify };
 }
 
 test("a raise after the end of a run keeps every verdict, tasks --again works at once, and pending names only the finishers asked for", async () => {
@@ -179,6 +179,37 @@ test("an origin added to the declaration while the run is under way reaches the 
   assert.equal(taskFile((await task(CRITERIA.sending)).verify!.prompt), verify);
   assert.deepEqual(await sessions(), before, "no round opens again and no session is replaced");
   assert.deepEqual((await instrumentPending(dir)).finishers.map((entry) => [entry.criterion, entry.session]), [[CRITERIA.finished, "a-145"]]);
+});
+
+test("after an origin is added to the declaration, tasks --again takes a point that could not send there, and only that one", async () => {
+  const { dir, run, options, task, taskFile, judge, verify, finishProbe } = await newRun();
+  const notSent = "versturen niet toegestaan: het contactformulier stuurt naar https://api.example.nl/v1/contact, en dat verzoek is tegengehouden; wat erna verschijnt, is niet gezien.";
+  const elsewhere = "versturen niet toegestaan: de chat stuurt naar https://chat.elders.nl/send, en dat verzoek is tegengehouden; wat erna verschijnt, is niet gezien.";
+  await instrumentTasks(dir, options);
+  await skip(dir, { pageType: "start" }, "Voor deze test is geen rondgang nodig.");
+  await instrumentTasks(dir, options);
+  await judge(CRITERIA.sending, [notSent]);
+  await judge(CRITERIA.finished, [PROBE]);
+  await judge(CRITERIA.passed, [elsewhere]);
+  await instrumentTasks(dir, options);
+  await verify(CRITERIA.sending, [notSent]);
+  await verify(CRITERIA.finished, [PROBE]);
+  await verify(CRITERIA.passed, [elsewhere]);
+  await instrumentTasks(dir, options);
+  await finishProbe();
+  assert.equal((await instrumentPending(dir)).phase, "done");
+  // Before the extension nothing can measure it.
+  await assert.rejects(instrumentTasks(dir, { ...options, again: [CRITERIA.sending] }), /later bij de verklaring kwam \(writes --add-origin\)/);
+
+  run.writes = await extendDeclaration(dir, ["https://api.example.nl"], "Iemand Anders, testcoordinator", { interactive: true, ask: async () => "https://api.example.nl" });
+  await assert.rejects(instrumentTasks(dir, { ...options, again: [CRITERIA.passed] }), /--again: het eindoordeel van 1\.4\.11 staat niet open/);
+  await instrumentTasks(dir, { ...options, again: [CRITERIA.sending] });
+  const pending = await instrumentPending(dir);
+  assert.deepEqual([pending.phase, pending.finishers.map((entry) => entry.criterion)], ["finishers", [CRITERIA.sending]]);
+  const finish = (await task(CRITERIA.sending)).finish!;
+  assert.equal(finish.extensions, 1);
+  assert.match(taskFile(finish.prompt), /later uitgebreid met https:\/\/api\.example\.nl/);
+  assert.match(taskFile(finish.prompt), /api\.example\.nl\/v1\/contact/);
 });
 
 test("a plain tasks does not take a finished run back to the judges: it refuses, says what would change and changes nothing", async () => {

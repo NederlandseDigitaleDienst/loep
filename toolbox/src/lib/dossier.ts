@@ -6,7 +6,7 @@ import { loginNl } from "./login.ts";
 import { siteOrigins } from "./origins.ts";
 import { readsAllowedNl } from "./reads.ts";
 import { ROW_NATURE_NL, withRowNature } from "./row-nature.ts";
-import { grantsOf, WRITES_BLOCKED_NL, writeOriginsOf, writesAfterExtensions, writesAfterRaises, writesAllowedNl, type WritePermission } from "./writes.ts";
+import { grantsOf, WRITES_BLOCKED_NL, writeOriginsOf, writesAllowedNl, writesAsDeclared, type WritePermission } from "./writes.ts";
 
 const APPLICABILITY_NOTE_NL = "Tellingen over alle pagina's van de site, zoals ze laden. `inStates` noemt de geopende toestanden uit het sitemodel (een dialoog, een stap van een proces) waar het element wel staat, met het aantal daar en de map met de bestanden van die toestand (`files`); bij een iframe ook adres en titel. Lopende animaties tellen in een toestand niet mee: dat is vaak het openen zelf. Alleen als alles nul is en geen toestand het element heeft, kan 'niet van toepassing' overwogen worden.";
 
@@ -54,7 +54,7 @@ export function buildDossier(run: RunData, procedure: Procedure): Record<string,
     site: { baseUrl: run.inventory.baseUrl, ...(siteOrigins(run.inventory).length > 1 ? { origins: siteOrigins(run.inventory) } : {}), pagesInSample: run.pages.length, sampleMethod: run.sample.method, sampleNote: run.sample.note },
     // Whether the run may submit: what only shows after sending is out of reach only when it may not.
     // As at inventory: a raise or an extension of the declaration later is no reason to measure again (`writesAfterExtensions`).
-    writes: run.writes ? writesInDossier(writesAfterExtensions(writesAfterRaises(run.writes, 0), 0)) : { allowed: false, origin: null, declaredBy: null, noteNl: WRITES_BLOCKED_NL },
+    writes: run.writes ? writesInDossier(writesAsDeclared(run.writes)) : { allowed: false, origin: null, declaredBy: null, noteNl: WRITES_BLOCKED_NL },
     // Requests that only read and go through, such as a question to a search service: what they show was there to see, also when nothing may be sent.
     ...((run.reads ?? []).length > 0 ? { reads: { requests: run.reads!.map((rule) => `${rule.method} ${rule.origin}${rule.path}`), noteNl: readsAllowedNl(run.reads!) } } : {}),
     // Only in a run with a login: the role of the test account, never who it is or how it got in.

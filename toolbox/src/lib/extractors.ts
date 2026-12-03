@@ -7,6 +7,7 @@ import { SURE_WORDS } from "../instruments/methods/lang.ts";
 import { TEXT_SCALING_NOTE, type TextGrowth, type TextScaling } from "../instruments/textsize.ts";
 import { contrastRatio, floorRatio, type Rgb } from "./contrast.ts";
 import { requestVerdict } from "./sendrefusals.ts";
+import { writesAsDeclared } from "./writes.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
 import { enginesWithoutResult, type EngineOutcome } from "./engines.ts";
 import { REGULAR_PATH, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates } from "./rundata.ts";
@@ -124,7 +125,8 @@ const heldBackRequests = (component: { blockedRequests?: { method: string; addre
   (component.blockedRequests ?? []).flatMap((request) => {
     if (typeof request?.method !== "string" || typeof request?.address !== "string") return [{ method: String(request?.method ?? ""), address: String(request?.address ?? ""), whyNl: "het verzoek staat niet in de vorm { method, address }" }];
     if (["GET", "HEAD"].includes(request.method.toUpperCase())) return [{ method: request.method, address: request.address, whyNl: "een leesverzoek aan een adres buiten de afbakening van de run" }];
-    const verdict = requestVerdict(run.writes, run.sendRefusals ?? [], run.writesSent ?? [], request.method, request.address);
+    // As at inventory, like the rest of the dossier: an origin added to the declaration later is no reason to measure again.
+    const verdict = requestVerdict(run.writes ? writesAsDeclared(run.writes) : run.writes, run.sendRefusals ?? [], run.writesSent ?? [], request.method, request.address);
     return verdict.holds ? [{ method: request.method, address: request.address, whyNl: verdict.whyNl }] : [];
   });
 
