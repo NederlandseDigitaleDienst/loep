@@ -26,7 +26,7 @@ export const ENVIRONMENT_READS: readonly EnvironmentRead[] = [
     origin: "https://<verklaarde origin van de testomgeving>",
     path: "/<pakket>.v<n>.<Naam>Service/Get… of /List…",
     reasonNl:
-      "Een aanroep van Connect met een methode die met Get of List begint en geen woord heeft dat op wijzigen wijst, zoals Create, Update of Delete. loep neemt aan dat zo'n aanroep alleen opvraagt; dat volgt uit de naam, niet uit wat de server doet",
+      "Een aanroep van Connect met een methode die met Get, List, Query, Search, Count, Describe, Stream of Watch begint en geen woord heeft dat op wijzigen wijst, zoals Create, Update of Delete. loep neemt aan dat zo'n aanroep alleen opvraagt; dat volgt uit de naam, niet uit wat de server doet",
     testEnvironment: true,
   },
   {
@@ -51,7 +51,7 @@ export function inTestEnvironment(url: string, origins: readonly string[]): bool
 /** The path of a Connect call: `/<package>.v<n>.<Name>Service/<Method>`, with a version such as v1, v1beta1 or v2alpha3. */
 const RPC_PATH = /^\/(?:[a-z_][a-z0-9_]*\.)+v\d+(?:(?:alpha|beta)\d+)?\.[A-Z][A-Za-z0-9]*Service\/([A-Za-z0-9_]+)$/;
 
-/** Words in the name of a method that point at a change, also after Get or List: `GetOrCreateUser` is no read. */
+/** Words in the name of a method that point at a change, also after a verb that asks: `GetOrCreateUser` is no read. */
 const CHANGING_WORDS = new Set([
   "create", "update", "delete", "remove", "insert", "save", "set", "put", "add", "send", "submit", "upload", "revoke", "reset", "invite",
   "install", "uninstall", "approve", "reject", "cancel", "start", "stop", "restart", "scale", "apply", "patch", "move", "rename", "assign",
@@ -70,9 +70,9 @@ const RPC_CONTENT_TYPES = new Set(["application/json", "application/proto", "app
 /** The words of a name in camel case: `GetClusterWorkloadMetrics` is get, cluster, workload, metrics. */
 const wordsOf = (name: string): string[] => name.split(/_|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/).filter(Boolean).map((word) => word.toLowerCase());
 
-/** Whether the name of a method only reads: it starts with Get or List, and no word after that changes something or joins a second action. */
+/** Whether the name of a method only reads: it starts with a verb that asks (Get, List, Query, Search, Count, Describe, Stream, Watch), and no word after that changes something or joins a second action. */
 export function readsByName(method: string): boolean {
-  if (!/^(Get|List)(?:[A-Z0-9_]|$)/.test(method)) return false;
+  if (!/^(Get|List|Query|Search|Count|Describe|Stream|Watch)(?:[A-Z0-9_]|$)/.test(method)) return false;
   return !wordsOf(method).slice(1).some((word) => CHANGING_WORDS.has(word) || JOINING_WORDS.has(word));
 }
 

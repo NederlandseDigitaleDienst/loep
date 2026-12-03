@@ -21,7 +21,9 @@ const rpc = (method: string, url: string, contentType = "application/json"): Env
 // The person who declares the test environment names the app, its API and its login service, each with --test-environment.
 const DECLARED = { origins: ["https://console.example.nl", "https://organization-api.example.nl", "https://authn.example.nl", "https://api.example.nl"], loggedIn: false };
 
-test("a method name reads only with Get or List and no word that changes something or joins a second action", () => {
+test("a method name reads only with a verb that asks and no word that changes something or joins a second action", () => {
+  for (const name of ["QueryLogs", "StreamClusterWorkloadMetrics", "WatchEvents", "SearchUsers", "CountItems", "DescribeCluster"]) assert.equal(readsByName(name), true, name);
+  for (const name of ["Querying", "StreamAndDelete", "WatchOrCreate", "Queryable"]) assert.equal(readsByName(name), false, name);
   for (const name of ["ListClusters", "GetOrganization", "GetUserInfo", "GetClusterWorkloadMetrics", "ListPlugins", "ListCategories", "GetSettings", "List", "Get", "ListRunningJobs"]) assert.equal(readsByName(name), true, name);
   for (const name of ["CreateCluster", "UpdateOrganization", "DeleteCluster", "GetOrCreateUser", "ListAndDeleteClusters", "GetInstallToken", "Getaway", "Listen", "InstallPlugin", "SetName", "ResetPassword", "GetAndLockItem", "ListOrCreateClusters", "GetThenPurge", "GetTokenAndRefresh", "ListMessagesAck", "GetRenewToken", "GetOrInit", "ListClose", "GetTrackEvents", "GetVerificationCode", "GetLoginCode", "GetNextTask", "GetMagicLink", "GetOtp", "ListSmsPin"]) assert.equal(readsByName(name), false, name);
 });
