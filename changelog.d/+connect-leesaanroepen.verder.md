@@ -1,0 +1,1 @@
+Op een testomgeving laat loep nu de leesaanroepen van een app met Connect door (een methode die met Get of List begint), ook naar een host onder hetzelfde domein, en in een run met een inlog het vernieuwen van de sessie. Een app achter een inlog valt zo niet meer na een paar minuten terug op het inlogscherm.

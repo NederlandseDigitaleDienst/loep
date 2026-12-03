@@ -1,7 +1,7 @@
 import { createWriteStream, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, CDPSession, Frame, Page, Request } from "playwright";
-import { answeredByCloudflare, bodyOf, fulfillAnswer, opensNoConnection, markRefused, PAUSE_IN_PAGE_SECONDS, passOn, proceed, sendOrReplay } from "../browser/session.ts";
+import { answeredByCloudflare, bodyOf, environmentFollow, environmentReadOf, fulfillAnswer, opensNoConnection, markRefused, PAUSE_IN_PAGE_SECONDS, passOn, proceed, sendOrReplay, setTestEnvironment } from "../browser/session.ts";
 import { LOCAL_ONLY_ENV, REFUSED_HEADER, REFUSED_STATUS, requireBoundary, shieldedFetch, shieldOf } from "../browser/boundary.ts";
 import { REFUSED_ANSWER } from "../browser/onward.ts";
 import { holdsConnection, holdsFrame } from "../browser/hold.ts";
@@ -412,6 +412,8 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
     guard.blocked.push({ at: new Date().toISOString(), kind, method, url: url.slice(0, MAX_URL), resourceType });
   };
   watchNotLoaded(context, scope, (entry) => (guard.notLoaded ??= []).push(entry));
+  // The test environment of the run, for the read rules of loep there: from the scope, which has the permission also where this process has no `runWrites`.
+  if (scope.writes) setTestEnvironment(context, { origins: scope.writes.origins, loggedIn: runDir !== undefined && hasLogin(runDir) });
   // What the boundary refused is no answer of the site: it stands in what the session reports, as anything the guard holds back.
   // Only with a boundary: elsewhere such a header comes from the site.
   if (runDir !== undefined && shieldForRun(runDir)) {
@@ -484,6 +486,14 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
       return proceed(route, context, (target) => inScope(scope, target));
     }
     if (method !== "GET" && method !== "HEAD") {
+      // A read of the test environment of the run: a Connect call that only gets data, or the renewal of the login. Recorded as a read, never counted as sending.
+      // The test environment and the hosts under its domain are the site itself, so a secret of the run may go with it; a strict scope keeps out a host the inventory did not set.
+      const environment = scope.strict && !inScope(scope, url) ? null : environmentReadOf(context, request);
+      if (environment) {
+        (guard.reads ??= []).push({ at: new Date().toISOString(), method, url: url.slice(0, MAX_URL), rule: environment.id, fixed: true });
+        const { mayRepeat, mayFollow } = environmentFollow(context, request, environment);
+        return passOn(route, context, mayRepeat, (target) => inScope(scope, target) || (!scope.strict && mayFollow(target))).then(() => undefined);
+      }
       // A fixed read rule of loep: an embedded player fetching what it shows. Recorded as a read, never counted as sending; a strict scope keeps it out.
       // A navigation, such as a form posting to that address, is no fetch of a player and is never covered.
       // Only a fixed read to the site itself goes without asking whether it carries a secret of the run: a window of another party is in the scope, but is that other party.

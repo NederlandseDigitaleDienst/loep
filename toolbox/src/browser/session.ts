@@ -3,6 +3,7 @@ import { chromium, type APIResponse, type Browser, type BrowserContext, type Pag
 import type { Crowd } from "../lib/atonce.ts";
 import { CLOUDFLARE_HEADER, isChallenge } from "../lib/challenge.ts";
 import { confirmLoginOn, LoginExpired, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
+import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestEnvironment } from "../lib/environment-reads.ts";
 import { addressOf, fixedReadFor, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, type ReadRequest } from "../lib/reads.ts";
 import { claimInTurn, claimLink, isThisMachine, isWriteOrigin, runWrites, SocketFrames, type PassedWrite, type SendDeadline, type WriteAccess } from "../lib/writes.ts";
 import { LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, OriginBlocked, REFUSAL_STATUSES, runBlockade } from "../session/blockade.ts";
@@ -509,6 +510,31 @@ export async function withWritesHeld<T>(context: BrowserContext, work: (held: ()
   }
 }
 
+/** Per context: the test environment of the run, for the read rules of loep there (see `environmentReadFor`). */
+const testEnvironments = new WeakMap<BrowserContext, TestEnvironment>();
+
+/** Give a context the test environment of the run; a session sets it from its scope, which knows the origins also when this process has no `runWrites`. */
+export function setTestEnvironment(context: BrowserContext, environment: TestEnvironment | null): void {
+  if (environment && environment.origins.length > 0) testEnvironments.set(context, environment);
+  else testEnvironments.delete(context);
+}
+
+/** The read rule of loep for the test environment of this context that covers a request, or null; never for a navigation. */
+export function environmentReadOf(context: BrowserContext, request: Request): EnvironmentRead | null {
+  if (request.isNavigationRequest()) return null;
+  return environmentReadFor({ method: request.method(), url: request.url(), headers: request.headers(), bodyBytes: bodyBufferOf(request)?.length ?? 0 }, testEnvironments.get(context));
+}
+
+/** Whether a request may go on after a read of the test environment: repeated only under the same rule, followed only on the test environment. */
+export function environmentFollow(context: BrowserContext, request: Request, rule: EnvironmentRead): { mayRepeat: MayGo; mayFollow: MayGo } {
+  const environment = testEnvironments.get(context);
+  const same = { method: request.method(), headers: request.headers(), bodyBytes: bodyBufferOf(request)?.length ?? 0 };
+  return {
+    mayRepeat: (target) => environmentReadFor({ ...same, url: target }, environment)?.id === rule.id,
+    mayFollow: (target) => inTestEnvironment(target, environment?.origins ?? []),
+  };
+}
+
 /** Start a hold as `withWritesHeld` does; it lasts until `release`. Holds nest: writes pass again when the last one ends. */
 async function startHold(context: BrowserContext): Promise<{ held: () => number; release: () => Promise<void> }> {
   const state = heldWrites.get(context) ?? { holds: 0, held: 0 };
@@ -595,6 +621,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   // only writing is allowed: what is on a clipboard is no business of a page under test.
   if (hasClipboardPermission(browser)) await context.grantPermissions(["clipboard-write"]);
   const writes = options.writes === undefined ? runWrites() : options.writes;
+  setTestEnvironment(context, writes ? { origins: writes.origins, loggedIn: login !== undefined } : null);
   const reads = options.reads ?? runReads();
   // In a command of the sweep, the scope of the run as a session has it: a secret of the run stays off a host outside it, as in a session.
   const scope = runScope();
@@ -635,6 +662,14 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     }
     // Cloudflare's check whether the browser is a robot is answered by Cloudflare and never reaches the site.
     if (isChallenge(route.request().url(), (host) => viaCloudflare.has(host))) return proceed(route, context).catch(() => undefined);
+    // A read of the test environment of the run, such as a Connect call of an app that only gets data, or the renewal of the login: it takes nothing from the budget for sending.
+    // The test environment and the hosts under its domain are the site itself here, so a secret of the run may go with it.
+    const environment = environmentReadOf(context, route.request());
+    if (environment) {
+      noteFixedRead({ method, address: addressOf(route.request().url()), rule: environment.id });
+      const { mayRepeat, mayFollow } = environmentFollow(context, route.request(), environment);
+      return passOn(route, context, mayRepeat, mayFollow).then(() => undefined);
+    }
     // A fixed read rule of loep, as in a session without --strict: an embedded player fetching what it shows. It takes nothing from the budget for sending.
     const fixed = route.request().isNavigationRequest() ? null : fixedReadFor(method, route.request().url(), route.request().headers());
     // What passed is noted for the report, which names every fixed rule that let something through.
