@@ -653,9 +653,10 @@ async function main(): Promise<void> {
       // forgets one that was kept, so a declaration that was taken away never comes back.
       if (permission && grantsOf(permission).some((grant) => grant.declaredBy)) {
         const { originsOfRun } = await import("./lib/origins.ts");
-        const declared = await declareForRun(values.out, permission, { site: originsOfRun(target, values["also-origin"]), mailbox: values.mailbox !== undefined || values["mail-link-origin"] !== undefined });
+        const declared = await declareForRun(values.out, permission, { target, site: originsOfRun(target, values["also-origin"]), mailbox: values.mailbox !== undefined || values["mail-link-origin"] !== undefined });
         permission = declared.permission;
-        (await import("./lib/login.ts")).ignoreSecrets(values.out, [DECLARATION_FILE]);
+        const { DECLARATION_IGNORE_NL, ignoreSecrets } = await import("./lib/login.ts");
+        ignoreSecrets(values.out, [DECLARATION_FILE], DECLARATION_IGNORE_NL);
         for (const note of declared.notesNl) process.stdout.write(`${note}\n`);
       } else forgetDeclaration(values.out);
       const { confirmMailbox, decideMailbox, recordMailbox, runAddress } = await import("./lib/mailbox.ts");
@@ -687,8 +688,6 @@ async function main(): Promise<void> {
       if (navigationDelayMs !== null) spaceNavigations(new Politeness(navigationDelayMs));
       const result = await inventory({ baseUrl: target, out: values.out, maxPages: Number(values["max-pages"]), fixedUrls, vendor, alsoOrigins: values["also-origin"], excludePaths: values["exclude-path"], navigationDelayMs }).finally(() => spaceNavigations(null));
       await recordWrites(values.out, permission);
-      // The manifest holds the permission now: a later inventory confirms anew.
-      forgetDeclaration(values.out);
       await recordNavigationDelay(values.out, navigationDelayMs);
       if (navigationDelayMs !== null) process.stdout.write(`tempo: ${navigationDelayMs / 1000} s tussen twee navigaties naar dezelfde site, voor de hele run: check-site, de veegronde en de sessies van de agents\n`);
       // inventory.json is already written, so the refusals can be read there; no mailbox and no agent follow.
@@ -700,6 +699,8 @@ async function main(): Promise<void> {
         await recordMailbox(values.out, mailbox.mark);
         process.stdout.write(`mailbox aangesloten (${mailbox.mark.kind}): de testwaarde email in een formulier gaat naar het adres van deze run, en mail wait neemt de links uit de mail. Adres en codes staan alleen in secrets.json, buiten het zegel en het rapport.\n`);
       }
+      // The inventory succeeded and the manifest holds the permission: a later inventory confirms anew.
+      forgetDeclaration(values.out);
       // One block per grant: a site on this machine and a chat declared next to it each have their own budget.
       for (const grant of permission ? grantsOf(permission) : []) {
         const origins = grantOriginsOf(grant);

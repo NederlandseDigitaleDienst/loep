@@ -125,19 +125,24 @@ export const SECRET_FILES: readonly string[] = [LOGIN_SESSION_FILE, IDLE_SESSION
 /** And with the register: every file of a run that holds real values on purpose. */
 export const ALL_SECRET_FILES: readonly string[] = [...SECRET_FILES, RUN_SECRETS_FILE];
 
+/** The first line of the `.gitignore` of a run when the sessions of a login come first. */
+const SESSIONS_IGNORE_NL = "# Sessiebestanden van een inlog: wie ze heeft, is ingelogd. Nooit in een commit.";
+/** The first line when a declaration kept for a retry of inventory comes first: files that follow it hold a secret or a name too. */
+export const DECLARATION_IGNORE_NL = "# Bestanden van deze run met een naam of een geheim, zoals de bewaarde verklaring en de sessies van een inlog. Nooit in een commit.";
+
 /**
  * Put a `.gitignore` in the run that keeps its secret files out of git, for whoever keeps the
  * run in a repository. A line that is missing is added; what is there stays, so a run that is
  * already sealed does not change when nothing is missing.
  */
-export function ignoreSecrets(runDir: string, names: readonly string[] = SECRET_FILES): void {
+export function ignoreSecrets(runDir: string, names: readonly string[] = SECRET_FILES, headerNl: string = SESSIONS_IGNORE_NL): void {
   const path = join(runDir, ".gitignore");
   const existing = existsSync(path) ? readFileSync(path, "utf8") : "";
   const lines = new Set(existing.split("\n").map((line) => line.trim().replace(/^\//, "")));
   const missing = names.filter((name) => !lines.has(name));
   if (missing.length === 0) return;
   mkdirSync(runDir, { recursive: true });
-  const lead = existing === "" ? "# Sessiebestanden van een inlog: wie ze heeft, is ingelogd. Nooit in een commit.\n" : existing.endsWith("\n") ? "" : "\n";
+  const lead = existing === "" ? `${headerNl}\n` : existing.endsWith("\n") ? "" : "\n";
   writeFileSync(path, `${existing}${lead}${missing.map((name) => `${name}\n`).join("")}`);
 }
 

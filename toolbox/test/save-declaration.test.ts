@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createServer } from "node:http";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +8,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { notHashed } from "../src/lib/seal.ts";
-import { declareForRun, DECLARATION_FILE, decideWrites, extendDeclaration, forgetDeclaration, grantOriginsOf, raiseWrites, recordWrites, writesForRun, type WritePermission } from "../src/lib/writes.ts";
+import { declareForRun, DECLARATION_FILE, decideWrites, extendDeclaration, forgetDeclaration, grantOriginsOf, raiseWrites, recordWrites, writesAllowedNl, writesForRun, type WritePermission } from "../src/lib/writes.ts";
 import type { Terminal } from "../src/lib/recorded.ts";
 
 // An inventory on a declared test environment fails (an expired session, a missing API host, a bug):
@@ -15,7 +16,7 @@ import type { Terminal } from "../src/lib/recorded.ts";
 const SITE = "https://app.test.example.nl";
 const API = "https://api.test.example.nl";
 const DECLARER = "Eerste Persoon, productowner";
-const OPTIONS = { site: [SITE], mailbox: false };
+const OPTIONS = { target: `${SITE}/`, site: [SITE], mailbox: false };
 
 const dirs: string[] = [];
 after(() => {
@@ -65,7 +66,6 @@ test("the declaration is saved as soon as the person confirms, readable for its 
 test("a retry in the same directory reuses the declaration without asking, also for fewer origins", async () => {
   const dir = runDir();
   const first = await declare(dir, flags([SITE, API]), person(SITE, API).terminal);
-  const before = readFileSync(join(dir, DECLARATION_FILE), "utf8");
   const again = await declare(dir, flags([SITE, API]), nobody);
   assert.deepEqual(again.permission, first.permission, "reuse is the same as a fresh declaration");
   assert.equal(again.notesNl.length, 1);
@@ -73,14 +73,44 @@ test("a retry in the same directory reuses the declaration without asking, also 
   const fewer = await declare(dir, flags([API]), nobody);
   assert.deepEqual(grantOriginsOf(fewer.permission), [API]);
   assert.equal(fewer.permission.declaredAt, first.permission.declaredAt);
-  assert.equal(readFileSync(join(dir, DECLARATION_FILE), "utf8"), before, "reuse leaves the saved declaration as it was");
 });
 
-test("a new origin asks only for that one, and becomes part of the declaration as if it had been there", async () => {
+test("a retry with fewer origins or a lower budget narrows what the next retry may reuse", async () => {
+  const dir = runDir();
+  await declare(dir, flags([SITE, API]), person(SITE, API).terminal);
+  await declare(dir, flags([API]), nobody);
+  const saved = (): WritePermission => (JSON.parse(readFileSync(join(dir, DECLARATION_FILE), "utf8")) as { permission: WritePermission }).permission;
+  assert.deepEqual(grantOriginsOf(saved()), [API], "the saved declaration is what this attempt asked");
+  await assert.rejects(declare(dir, flags([SITE, API]), nobody), /interactieve terminal/, "the origin left out is asked again");
+  await declare(dir, flags([API], DECLARER, "3"), nobody);
+  assert.equal(saved().maxWrites, 3);
+  await assert.rejects(declare(dir, flags([API]), nobody), /interactieve terminal/, "back to the default budget of 5 is higher than 3");
+});
+
+test("a retry with a new origin and a lower budget saves the budget the person was shown", async () => {
   const dir = runDir();
   await declare(dir, flags([SITE]), person(SITE).terminal);
   const asked = person(API);
-  const { permission } = await declare(dir, flags([SITE, API]), asked.terminal, { site: [SITE], mailbox: false });
+  await declare(dir, flags([SITE, API], DECLARER, "3"), asked.terminal);
+  assert.match(asked.shown[0]!, /ten hoogste 3 verzendingen/);
+  const saved = (JSON.parse(readFileSync(join(dir, DECLARATION_FILE), "utf8")) as { permission: WritePermission }).permission;
+  assert.equal(saved.maxWrites, 3);
+  assert.deepEqual(grantOriginsOf(saved), [SITE, API]);
+});
+
+test("another start address of inventory asks again", async () => {
+  const dir = runDir();
+  await declare(dir, flags([SITE]), person(SITE).terminal);
+  await assert.rejects(declare(dir, flags([SITE]), nobody, { ...OPTIONS, target: `${SITE}/andere-start` }), /interactieve terminal/);
+  const { notesNl } = await declare(dir, flags([SITE]), person(SITE).terminal, { ...OPTIONS, target: `${SITE}/andere-start` });
+  assert.match(notesNl[0]!, /ander startadres/);
+});
+
+test("a new origin asks only for that one, and becomes part of the declaration with both moments", async () => {
+  const dir = runDir();
+  const first = await declare(dir, flags([SITE]), person(SITE).terminal);
+  const asked = person(API);
+  const { permission } = await declare(dir, flags([SITE, API]), asked.terminal, OPTIONS);
   assert.equal(asked.shown.length, 1, "only the new origin is asked");
   assert.match(asked.shown[0]!, /Eerder verklaard door: Eerste Persoon \(productowner\)/);
   assert.match(asked.shown[0]!, new RegExp(`Origin: ${API}`));
@@ -88,7 +118,10 @@ test("a new origin asks only for that one, and becomes part of the declaration a
   assert.match(asked.shown[0]!, /Aanroepen die alleen lezen \(Connect\) gaan ook naar/, "the same lines as writes --add-origin");
   assert.deepEqual(grantOriginsOf(permission), [SITE, API]);
   assert.equal(permission.extended, undefined, "no extension: the dossier and the tasks see a fresh declaration");
-  assert.deepEqual(permission, { ...flags([SITE, API]), declaredAt: permission.declaredAt, recordedVia: "terminal" });
+  assert.equal(permission.declaredAt, first.permission.declaredAt, "the first confirmation keeps its moment");
+  assert.ok(Date.parse(permission.confirmedAgainAt!) >= Date.parse(permission.declaredAt), "the later confirmation is named next to it");
+  assert.deepEqual(permission, { ...flags([SITE, API]), declaredAt: first.permission.declaredAt, recordedVia: "terminal", confirmedAgainAt: permission.confirmedAgainAt });
+  assert.match(writesAllowedNl(permission), /bevestigd in een terminal op .*, aangevuld en opnieuw bevestigd op /);
   // The saved declaration grew: the next retry asks nothing.
   const third = await declare(dir, flags([SITE, API]), nobody);
   assert.deepEqual(third.permission, permission);
@@ -99,7 +132,7 @@ test("a new origin that is the site itself, next to a declaration for a window o
   const chat = "https://chat.example.nl";
   await declare(dir, flags([chat]), person(chat).terminal);
   const asked = person(SITE);
-  await declare(dir, flags([chat, SITE]), asked.terminal, { site: [SITE], mailbox: false });
+  await declare(dir, flags([chat, SITE]), asked.terminal, OPTIONS);
   assert.match(asked.shown[0]!, new RegExp(`LET OP: ${SITE} is de site zelf`));
 });
 
@@ -108,7 +141,7 @@ test("another declarer, a higher budget, or a mailbox asks again", async () => {
   await declare(dir, flags([SITE]), person(SITE).terminal);
   await assert.rejects(declare(dir, flags([SITE], "Tweede Persoon, productowner"), nobody), /interactieve terminal/);
   await assert.rejects(declare(dir, flags([SITE], DECLARER, "9"), nobody), /interactieve terminal/);
-  await assert.rejects(declare(dir, flags([SITE]), nobody, { site: [SITE], mailbox: true }), /interactieve terminal/);
+  await assert.rejects(declare(dir, flags([SITE]), nobody, { ...OPTIONS, mailbox: true }), /interactieve terminal/);
   const lower = await declare(dir, flags([SITE], DECLARER, "3"), nobody);
   assert.equal(lower.permission.maxWrites, 3);
   const other = person(SITE);
@@ -136,8 +169,12 @@ test("a raise in a conversation and an added origin are never saved: the next in
   const { permission } = await declare(dir, flags([SITE]), person(SITE).terminal);
   await inventorySucceeded(dir, permission);
   await raiseWrites(dir, "20", { recordedVia: "gesprek", confirmation: "ja", summary: "Het budget gaat naar 20." }, nobody);
+  // A file left from an attempt, to show that the extension never writes it.
+  await declare(dir, flags([SITE]), person(SITE).terminal);
+  const file = readFileSync(join(dir, DECLARATION_FILE), "utf8");
   await extendDeclaration(dir, [API], "Tweede Persoon, testcoordinator", person(API).terminal);
-  assert.equal(existsSync(join(dir, DECLARATION_FILE)), false);
+  assert.equal(readFileSync(join(dir, DECLARATION_FILE), "utf8"), file, "writes --add-origin never writes the saved declaration");
+  forgetDeclaration(dir);
   const manifest = readFileSync(join(dir, "manifest.json"), "utf8");
   await assert.rejects(declare(dir, flags([SITE, API], DECLARER, "20"), nobody), /interactieve terminal/);
   assert.equal(readFileSync(join(dir, "manifest.json"), "utf8"), manifest, "the raise and the extension stay in the manifest");
@@ -209,4 +246,29 @@ test("inventory reuses the saved declaration without a terminal, asks for a new 
   assert.match(mailbox.stderr, /interactieve terminal/, "with a mailbox flag the person confirms again");
   await cli("inventory", `${SITE}/`, "--out", dir, "--vendor-tags", "GEEN");
   assert.equal(existsSync(join(dir, DECLARATION_FILE)), false, "an inventory without a declaration forgets the saved one");
+});
+
+test("a successful inventory through the command line reuses the saved declaration and then forgets it", async (context) => {
+  const server = createServer((_request, response) => void response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end('<!doctype html><html lang="nl"><head><title>Start</title></head><body><main><h1>Start</h1></main></body></html>'));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const own = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const chat = "https://chat.example.nl";
+  try {
+    const dir = runDir();
+    // A site on this machine with a chat elsewhere: the chat has a declaration, and the site needs no network.
+    const permission = decideWrites(`${own}/`, { allowWrites: true, testEnvironment: chat, declaredBy: DECLARER })!;
+    await declareForRun(dir, permission, { target: `${own}/`, site: [own], mailbox: false }, person(chat).terminal);
+    assert.ok(existsSync(join(dir, DECLARATION_FILE)));
+    const output = await promisify(execFile)(process.execPath, [fileURLToPath(new URL("../src/cli.ts", import.meta.url)), "inventory", `${own}/`, "--out", dir, "--allow-writes", "--test-environment", chat, "--declared-by", DECLARER, "--max-pages", "2"]).then(
+      (result) => ({ ...result, code: 0 }),
+      (error: { stdout: string; stderr: string; code: number }) => error,
+    );
+    if (/Executable doesn't exist|browserType.launch/.test(output.stderr)) return context.skip("no browser available");
+    assert.equal(output.code, 0, output.stderr);
+    assert.match(output.stdout, new RegExp(`verklaring hergebruikt: ${chat}`));
+    assert.equal(existsSync(join(dir, DECLARATION_FILE)), false, "gone once the manifest has the permission");
+    assert.deepEqual(writesForRun(dir)!.alsoGrants![0]!.declaredBy, { name: "Eerste Persoon", role: "productowner" });
+  } finally {
+    server.close();
+  }
 });
