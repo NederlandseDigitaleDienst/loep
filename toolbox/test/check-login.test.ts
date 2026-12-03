@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -7,13 +8,14 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
 import { confirmLogin, launchBrowser } from "../src/browser/session.ts";
-import { checkLogin, checkLoginNl, declareNl, errorWithoutAddressNl, maskedPath, problemsOf, sentNl, type CheckLoginResult } from "../src/commands/check-login.ts";
+import { checkLogin, checkLoginNl, declareNl, errorWithoutAddressNl, maskedPath, NoLoginError, problemsOf, sentNl, shellQuoted, type CheckLoginResult } from "../src/commands/check-login.ts";
 import { inventory } from "../src/commands/inventory.ts";
 import type { Terminal } from "../src/lib/recorded.ts";
 import { LOGIN_SESSION_FILE, setRunLogin, type LoginSession } from "../src/lib/login.ts";
 import { setFixedReads, setRunReads, type FixedRead } from "../src/lib/reads.ts";
 import { registerGuarded } from "../src/lib/secrets.ts";
-import { decideWrites, extendDeclaration, setRunWrites, writeOriginsOf, WRITES_LOG, type WritePermission } from "../src/lib/writes.ts";
+import { decideWrites, extendDeclaration, setRunWrites, writeAccess, writeOriginsOf, WRITES_LOG, type WritePermission } from "../src/lib/writes.ts";
+import { originsOfRun } from "../src/lib/origins.ts";
 
 // A single-page app behind a login on test hosts of this machine. The app reads its data with a Connect call to an API on a
 // host of its own, with the token it keeps in localStorage, and renews its session with a POST to /auth/refresh. Each test
@@ -76,6 +78,8 @@ before(async () => {
       return void response.writeHead(200, { "set-cookie": `sessie=${next}; Path=/; HttpOnly` }).end();
     }
     if (request.method !== "GET") return void request.resume().on("end", () => response.writeHead(200).end("{}"));
+    // A page of a site without a login that asks a survey on its own host, with an authorization header of its own.
+    if (path === "/eigen") return void response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(html(`<main><h1>Eigen</h1></main><script>fetch("/StartSurvey", { method: "POST", headers: { authorization: "Bearer eigen" }, body: "{}" }).catch(() => undefined);</script>`));
     if (path === "/login") return void response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(html(`<form><label>Wachtwoord <input type="password"></label></form>`));
     if (!cookie || !validCookies.has(cookie)) return void response.writeHead(302, { location: "/login" }).end();
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(html(`<main><h1>Overzicht</h1></main>${appScript()}`));
@@ -128,6 +132,7 @@ test("an app whose every host is declared passes: the data arrives, the refresh 
   validCookies = new Set([REAL_COOKIE]);
   const run = runWith([at("app"), at("api")]);
   const result = await check(run);
+  assert.ok(result.checks.some((item) => item.ok && /^Geen gegevensverzoek met de inlog/.test(item.textNl)), "the list says what it checked");
   assert.deepEqual(kinds(result), [], checkLoginNl(result, true));
   assert.equal(result.ok, true);
   const refresh = result.requests.find((entry) => entry.path === "/auth/refresh" && entry.window === 1);
@@ -151,10 +156,10 @@ test("an API host that was not declared is held back, and the person is told to 
   assert.equal(result.ok, false);
   assert.deepEqual(kinds(result), ["undeclared"]);
   const problem = result.problems.find((entry) => entry.kind === "undeclared")!;
-  // A local origin is never declared: the inventory gives a second address on this machine its own permission.
-  assert.equal(problem.doNl, `geef de inventaris toestemming om te versturen, ook naar deze host: loep audit inventory ${at("app")}/ --out ${run} --allow-writes --test-environment ${at("api")}`);
+  // A local origin is never declared, and the token of the login goes only to the site: the API joins the site, with a permission of its own.
+  assert.equal(problem.doNl, `laat deze host meedoen als deel van de site: loep audit inventory ${at("app")}/ --out ${run} --also-origin ${at("api")} --allow-writes --test-environment ${at("api")}`);
   assert.equal(received.filter((entry) => entry.host === "api" && entry.method === "POST").length, before, "nothing reached the undeclared API");
-  assert.match(checkLoginNl(result), /✗ fout: De app heeft een origin nodig die geen verklaarde testomgeving is/);
+  assert.match(checkLoginNl(result), /✗ fout: De app haalt gegevens op of vernieuwt de inlog bij een host buiten de testomgeving/);
 });
 
 test("a value of the login that reaches the API as its alias is reported with the answer of the API", { timeout: 120_000 }, async () => {
@@ -165,8 +170,14 @@ test("a value of the login that reaches the API as its alias is reported with th
   assert.deepEqual(kinds(result), ["alias"], checkLoginNl(result, true));
   const problem = result.problems.find((entry) => entry.kind === "alias")!;
   assert.match(problem.textNl, new RegExp(`naar ${at("api").replace(/[.]/g, "\\.")} als vervanging van loep.*antwoordde met 400`));
-  assert.match(problem.doNl, /^dit is een fout in loep, niet in jouw invoer\. Meld het op https:\/\/github\.com\/NederlandseDigitaleDienst\/loep\/issues/, "a declared host that gets the alias is a fault of loep");
+  // A permission to send is no part of the site: the hint makes the API one, and then the real token arrives.
+  assert.match(problem.doNl, new RegExp(`--also-origin ${at("api")}`));
   assert.ok(received.some((entry) => entry.host === "api" && entry.authorization?.startsWith("Bearer loepsecret")));
+  followHints(run, result);
+  const after = received.length;
+  const again = await check(run);
+  assert.equal(again.ok, true, checkLoginNl(again, true));
+  assert.ok(received.slice(after).some((entry) => entry.host === "api" && entry.authorization === `Bearer ${REAL_TOKEN}`));
 });
 
 test("a session that is replaced at each renewal holds in one window and falls back in a second", { timeout: 120_000 }, async () => {
@@ -180,7 +191,7 @@ test("a session that is replaced at each renewal holds in one window and falls b
     assert.match(checkLoginNl(result), /✗ fout: Een tweede venster met dezelfde inlog valt terug op het inlogscherm/);
     // The renewal really went out, and the result says so; the first thing to do is log in again, since every window starts from the stored login.
     assert.match(checkLoginNl(result), /Wel verstuurd onder een leesregel van loep: de inlog \dx vernieuwd/);
-    assert.match(result.problems[0]!.doNl, /^log opnieuw in \(loep audit login --run .* --url http:\/\/app\.example\.localhost:\d+\/login --role "beheerder"\)/);
+    assert.match(result.problems[0]!.doNl, /^log opnieuw in \(loep audit login --run .* --url http:\/\/app\.example\.localhost:\d+\/login --role 'beheerder'\)/);
     assert.doesNotMatch(result.problems[0]!.doNl, /--at-once/);
   } finally {
     rotate = false;
@@ -206,7 +217,7 @@ test("a stored session that no longer holds falls back in the first window and s
     const run = runWith([at("app"), at("api")]);
     const result = await check(run);
     assert.ok(kinds(result).includes("fell-back"), checkLoginNl(result, true));
-    assert.match(result.problems.find((entry) => entry.kind === "fell-back")!.doNl, new RegExp(`loep audit login --run ${run} --url ${at("app", "/login")} --role "beheerder"`));
+    assert.match(result.problems.find((entry) => entry.kind === "fell-back")!.doNl, new RegExp(`loep audit login --run ${run} --url ${at("app", "/login")} --role 'beheerder'`));
   } finally {
     validCookies = new Set([REAL_COOKIE]);
   }
@@ -321,8 +332,12 @@ test("a site on this machine with a local permission gets no add-origin hint, bu
   const run = runWith([at("app")], { local: true });
   const result = await check(run);
   const api = result.problems.find((problem) => problem.kind === "undeclared" && problem.textNl.includes(at("api")))!;
-  assert.equal(api.doNl, `geef de inventaris toestemming om te versturen, ook naar deze host: loep audit inventory ${at("app")}/ --out ${run} --allow-writes --test-environment ${at("api")}`);
+  // The API reads with the token of the login, which goes only to the site: the host joins it, and may get the Connect read.
+  assert.equal(api.doNl, `laat deze host meedoen als deel van de site: loep audit inventory ${at("app")}/ --out ${run} --also-origin ${at("api")} --allow-writes --test-environment ${at("api")}`);
   assertInventoryWorks(api.doNl);
+  followHints(run, result);
+  const again = await check(run);
+  assert.equal(again.ok, true, checkLoginNl(again, true));
 });
 
 /** The words of a command as a shell splits them. */
@@ -342,30 +357,40 @@ test("every hint to declare a host is a command that works as given", async () =
   const base = { runDir: "RUN", mark: { origin: "https://app.voorbeeld.nl", loginUrl: "https://app.voorbeeld.nl/login", role: null } };
   const remote = { ...base, siteUrl: "https://app.voorbeeld.nl/start/", permission: null };
   // A site elsewhere without a declaration: the address of the site, the site and the API, and who declares it.
-  const first = declareNl(remote, "https://api.voorbeeld.nl");
+  const login = { login: true, write: false };
+  const write = { login: false, write: true };
+  const first = declareNl(remote, "https://api.voorbeeld.nl", login);
   assert.match(first, /loep audit inventory https:\/\/app\.voorbeeld\.nl\/start\/ --out RUN/);
   assert.deepEqual(writeOriginsOf(assertInventoryWorks(first)!), ["https://app.voorbeeld.nl", "https://api.voorbeeld.nl"]);
-  assertInventoryWorks(declareNl(remote, "https://app.voorbeeld.nl"));
+  assertInventoryWorks(declareNl(remote, "https://app.voorbeeld.nl", write));
   // A site on this machine: --allow-writes, a second address on this machine next to it, and a remote one with a declaration.
   const local = { runDir: "RUN", mark: { origin: "http://app.localhost:8080", loginUrl: "http://app.localhost:8080/login", role: null }, siteUrl: "http://app.localhost:8080/", permission: null };
-  assertInventoryWorks(declareNl(local, "http://app.localhost:8080"));
-  assertInventoryWorks(declareNl(local, "http://api.localhost:8081"));
-  const remoteNext = declareNl(local, "https://chat.voorbeeld.nl");
+  assertInventoryWorks(declareNl(local, "http://app.localhost:8080", write));
+  assertInventoryWorks(declareNl(local, "http://api.localhost:8081", write));
+  // A second address on this machine that needs the values of the login joins the site: an origin of the site gets them.
+  const joined = declareNl(local, "http://api.localhost:8081", { login: true, write: true });
+  assert.deepEqual(originsOfRun(wordsOf(joined)[3]!, valuesOf(wordsOf(joined), "--also-origin")), ["http://app.localhost:8080", "http://api.localhost:8081"]);
+  assertInventoryWorks(joined);
+  // A host elsewhere never gets the values of the login of a site on this machine: no command pretends it would.
+  const elsewhere = declareNl(local, "https://data.voorbeeld.nl", login);
+  assert.doesNotMatch(elsewhere, /loep audit/);
+  assert.match(elsewhere, /kan dit hier niet/);
+  const remoteNext = declareNl(local, "https://chat.voorbeeld.nl", write);
   assert.match(remoteNext, /--declared-by "<naam>, <functie>"/);
   assertInventoryWorks(remoteNext);
   // A name under .test is local but no address of this machine: no command, since none would work.
-  const named = declareNl(local, "http://api.app.test");
+  const named = declareNl(local, "http://api.app.test", write);
   assert.doesNotMatch(named, /loep audit/);
   assert.throws(() => decideWrites("http://app.localhost:8080/", { allowWrites: true, testEnvironment: ["http://api.app.test"] }), "and indeed it would not");
   // A local origin next to a site elsewhere cannot be declared at all.
-  assert.doesNotMatch(declareNl(remote, "http://localhost:3000"), /loep audit/);
+  assert.doesNotMatch(declareNl(remote, "http://localhost:3000", login), /loep audit/);
   // A run with a declaration adds to it; with more than one, --origin says to which.
   const run = mkdtempSync(join(tmpdir(), "loep-check-login-hint-"));
   try {
     const declared = (origin: string) => ({ origin, local: false, declaredBy: { name: "Iemand", role: "beheerder" }, declaredAt: new Date().toISOString(), maxWrites: 5 });
     for (const permission of [declared("https://app.voorbeeld.nl"), { ...declared("https://app.voorbeeld.nl"), alsoGrants: [declared("https://chat.anders.nl")] }] as WritePermission[]) {
       writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [], login: { ...base.mark, landingUrl: "https://app.voorbeeld.nl/", loggedInAt: "2026-12-03T10:00:00Z" }, writes: permission }));
-      const hint = declareNl({ ...remote, runDir: run, permission }, "https://api.voorbeeld.nl");
+      const hint = declareNl({ ...remote, runDir: run, permission }, "https://api.voorbeeld.nl", login);
       const words = wordsOf(hint);
       assert.deepEqual(words.slice(0, 3), ["loep", "audit", "writes"], hint);
       assert.equal(valuesOf(words, "--origin")[0], permission.alsoGrants ? "https://app.voorbeeld.nl" : undefined);
@@ -375,7 +400,19 @@ test("every hint to declare a host is a command that works as given", async () =
     }
     // A local permission only: no --add-origin, which refuses a run without a declaration.
     const onlyLocal = { origin: "http://app.localhost:8080", local: true, declaredBy: null, declaredAt: "", maxWrites: 5 } as WritePermission;
-    assert.doesNotMatch(declareNl({ ...local, permission: onlyLocal }, "http://api.localhost:8081"), /--add-origin/);
+    assert.doesNotMatch(declareNl({ ...local, permission: onlyLocal }, "http://api.localhost:8081", write), /--add-origin/);
+    // One declaration, without the site of the login: a write goes there with --origin, and says the login values do not.
+    const other = declared("https://chat.anders.nl") as WritePermission;
+    writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [], login: { ...base.mark, landingUrl: "https://app.voorbeeld.nl/", loggedInAt: "2026-12-03T10:00:00Z" }, writes: other }));
+    const writeOnly = declareNl({ ...remote, runDir: run, permission: other }, "https://api.voorbeeld.nl", write);
+    assert.equal(valuesOf(wordsOf(writeOnly), "--origin")[0], "https://chat.anders.nl");
+    assert.match(writeOnly, /waarden van de inlog gaan daar niet heen/);
+    const typed: Terminal = { interactive: true, ask: async () => "https://api.voorbeeld.nl" };
+    assert.ok(writeOriginsOf(await extendDeclaration(run, ["https://api.voorbeeld.nl"], "Iemand, beheerder", typed, "https://chat.anders.nl")).includes("https://api.voorbeeld.nl"));
+    // With the login values the declaration cannot be extended: the hint declares anew, with the site of the login in it.
+    const anew = declareNl({ ...remote, runDir: run, permission: other }, "https://api.voorbeeld.nl", login);
+    assert.doesNotMatch(anew, /--add-origin/);
+    assert.deepEqual(writeOriginsOf(assertInventoryWorks(anew)!), ["https://app.voorbeeld.nl", "https://api.voorbeeld.nl"]);
   } finally {
     rmSync(run, { recursive: true, force: true });
   }
@@ -398,4 +435,109 @@ test("what went without a rule is not called a rule of the site model", () => {
   const line = sentNl([{ window: 1, method: "POST", origin: "https://x.nl", path: "/cdn-cgi/challenge", fate: "read-rule" }], 0);
   assert.doesNotMatch(line, /sitemodel/);
   assert.match(line, /zonder leesregel/);
+});
+
+/** A run of the app on this machine with the data host in a grant of its own: local, or (as nothing should) declared. */
+function runWithDataGrant(dataLocal: boolean): string {
+  const run = runWith([at("app")], { local: true, landing: "/gegevens" });
+  const path = join(run, "manifest.json");
+  const manifest = JSON.parse(readFileSync(path, "utf8")) as { writes: WritePermission };
+  manifest.writes.alsoGrants = [{ origin: at("data"), local: dataLocal, declaredBy: dataLocal ? null : { name: "Iemand", role: "beheerder" }, declaredAt: new Date().toISOString(), maxWrites: 5, spacingSeconds: 0 } as WritePermission];
+  writeFileSync(path, JSON.stringify(manifest));
+  return run;
+}
+
+/** Do what the blocking hints say, all in one inventory command, as a person would: its origins and its permission. */
+function followHints(run: string, result: CheckLoginResult): void {
+  const hints = result.problems.filter((problem) => problem.blocks).map((problem) => problem.doNl);
+  for (const hint of hints) assert.match(hint, /loep audit inventory /, hint);
+  const words = hints.flatMap(wordsOf);
+  const siteUrl = wordsOf(hints[0]!)[3]!;
+  const origins = originsOfRun(siteUrl, valuesOf(words, "--also-origin"));
+  const testEnvironment = [...new Set(valuesOf(words, "--test-environment"))];
+  const permission = decideWrites(siteUrl, { allowWrites: words.includes("--allow-writes"), ...(testEnvironment.length > 0 ? { testEnvironment } : {}) });
+  writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: siteUrl, origin: origins[0], origins, pages: [] }));
+  const manifest = JSON.parse(readFileSync(join(run, "manifest.json"), "utf8")) as Record<string, unknown>;
+  writeFileSync(join(run, "manifest.json"), JSON.stringify({ ...manifest, writes: permission }));
+}
+
+for (const dataLocal of [true, false]) {
+  test(`a site on this machine whose data host has a ${dataLocal ? "local" : "declared"} grant gets a hint that fixes it: the host joins the site`, { timeout: 180_000 }, async () => {
+    validCookies = new Set([REAL_COOKIE]);
+    const run = runWithDataGrant(dataLocal);
+    const before = received.length;
+    const result = await check(run);
+    assert.ok(!received.slice(before).some((entry) => entry.host === "data" && entry.authorization === `Bearer ${REAL_TOKEN}`), "no real token yet");
+    const data = result.problems.find((problem) => problem.blocks && problem.textNl.includes(at("data")))!;
+    assert.ok(data, checkLoginNl(result));
+    assert.match(data.doNl, new RegExp(`--also-origin ${at("data")}`));
+    followHints(run, result);
+    const after = received.length;
+    const again = await check(run);
+    assert.equal(again.ok, true, checkLoginNl(again, true));
+    assert.ok(received.slice(after).some((entry) => entry.host === "data" && entry.authorization === `Bearer ${REAL_TOKEN}`), "the data host got the token");
+  });
+}
+
+test("a first inventory opens every origin of the site with the login, not only the origin of the login", { timeout: 120_000 }, async () => {
+  validCookies = new Set([REAL_COOKIE]);
+  const run = join(scratch, `run-${++runs}`);
+  mkdirSync(run, { recursive: true });
+  const mijn = at("mijn");
+  const mark = { origin: mijn, loginUrl: `${mijn}/login`, landingUrl: `${mijn}/overzicht`, role: "beheerder", loggedInAt: new Date().toISOString() };
+  writeFileSync(join(run, LOGIN_SESSION_FILE), JSON.stringify({ schema: "loep/login-session/1", ...mark, storageState: { cookies: [{ name: "sessie", value: REAL_COOKIE, domain: ".example.localhost", path: "/", expires: -1, httpOnly: true, secure: false, sameSite: "Lax" }], origins: [] } }));
+  const permission: WritePermission = { origin: mijn, alsoOrigins: [at("www")], local: true, declaredBy: null, declaredAt: new Date().toISOString(), maxWrites: 5, spacingSeconds: 0 };
+  writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [], login: mark, writes: permission }));
+  try {
+    // As the command line does: the permission, then the login.
+    setRunWrites(writeAccess(run, permission, "inventory"));
+    setRunLogin(run, { writes: permission });
+    const before = received.length;
+    const result = await inventory({ baseUrl: `${mijn}/overzicht`, out: run, maxPages: 2, alsoOrigins: [at("www")], fixedUrls: [`${mijn}/overzicht`, at("www", "/overzicht")] });
+    assert.ok(received.slice(before).some((entry) => entry.host === "www" && entry.path === "/overzicht"), "the site was asked");
+    assert.ok(result.pages.some((page) => new URL(page.url).host.startsWith("www.") && !/\/login$/.test(page.url)), JSON.stringify(result.pages.map((page) => page.url)));
+  } finally {
+    setRunWrites(null);
+    setRunLogin(null);
+  }
+});
+
+test("a fixed read on the site of a run without a login is not counted as leaving the site", { timeout: 120_000 }, async () => {
+  const run = join(scratch, `run-${++runs}`);
+  mkdirSync(run, { recursive: true });
+  const site = `http://localhost:${port}`;
+  const permission = decideWrites(`${site}/eigen`, { allowWrites: true })!;
+  writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [], writes: permission }));
+  setFixedReads([{ ...SURVEY_RULE, origin: site } as unknown as FixedRead]);
+  setRunWrites(writeAccess(run, permission, "inventory"));
+  try {
+    const before = received.length;
+    await inventory({ baseUrl: `${site}/eigen`, out: run, maxPages: 1, fixedUrls: [`${site}/eigen`] });
+    assert.ok(surveyHeard(before) > 0, "the survey on the site itself was asked");
+  } finally {
+    setFixedReads(null);
+    setRunWrites(null);
+  }
+});
+
+test("a run without a login is a problem that blocks, not a dry run that failed", async () => {
+  const run = join(scratch, `run-${++runs}`);
+  mkdirSync(run, { recursive: true });
+  writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [] }));
+  await assert.rejects(check(run), NoLoginError);
+});
+
+test("a role is one word for the shell: nothing in it expands", () => {
+  for (const role of ["beheerder", "it's $HOME `id` $(id) \"x\"", "'"]) {
+    const echoed = execFileSync("sh", ["-c", `printf %s ${shellQuoted(role)}`], { encoding: "utf8" });
+    assert.equal(echoed, role);
+  }
+});
+
+test("the list says what was checked of the hosts, and a held request with a cookie may be needed", () => {
+  const hints = { runDir: "RUN", mark: { origin: "https://app.voorbeeld.nl", loginUrl: "https://app.voorbeeld.nl/login", role: null }, siteUrl: "https://app.voorbeeld.nl/", permission: null };
+  const problems = problemsOf({ hints, declared: [], sites: ["https://app.voorbeeld.nl"], pages: [], seen: [{ window: 1, method: "GET", origin: "https://chat.anders.nl", path: "/sessie", fate: "undeclared", credentials: true }] });
+  const note = problems.find((problem) => problem.kind === "held-elsewhere")!;
+  assert.equal(note.blocks, false);
+  assert.match(note.textNl, /misschien heeft de app het antwoord nodig/);
 });

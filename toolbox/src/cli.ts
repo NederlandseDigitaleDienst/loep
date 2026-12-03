@@ -47,7 +47,7 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          back, and says in one list what would go wrong (a session that falls back, an API
                                          host that is not declared, a value of the login that does not arrive, calls that
                                          would take the budget for sending). Exit 1 when something blocks the
-                                         inventory, 2 when the dry run itself failed
+                                         inventory (also a run without a login), 2 when the dry run itself failed
   watch-session --run <run> [--gaps 5,10,20,40,80] [--max-hours 8]
                                          The watch on the session of a run with a login. collect starts it in the background
                                          and evaluate stops it; a second start on the same run leaves the running one alone
@@ -651,7 +651,7 @@ async function main(): Promise<void> {
         process.exitCode = 2;
         return;
       }
-      const { checkLogin, checkLoginNl, errorWithoutAddressNl } = await import("./commands/check-login.ts");
+      const { checkLogin, checkLoginNl, errorWithoutAddressNl, NoLoginError } = await import("./commands/check-login.ts");
       // --url may be given more than once; the option itself keeps only the last.
       const urls = argv.flatMap((arg, index) => (arg === "--url" ? [argv[index + 1] ?? ""] : arg.startsWith("--url=") ? [arg.slice(6)] : [])).filter((url) => url !== "" && !url.startsWith("-"));
       try {
@@ -659,8 +659,13 @@ async function main(): Promise<void> {
         process.stdout.write(values.json ? `${JSON.stringify(result, null, 2)}\n` : checkLoginNl(result, values.details));
         process.exitCode = result.ok ? 0 : 1;
       } catch (error) {
-        process.stderr.write(`loep: de proef van de inlog liep vast: ${errorWithoutAddressNl(error)}\n`);
-        process.exitCode = 2;
+        if (error instanceof NoLoginError) {
+          process.stderr.write(`loep: ${error.message}\n`);
+          process.exitCode = 1;
+        } else {
+          process.stderr.write(`loep: de proef van de inlog liep vast: ${errorWithoutAddressNl(error)}\n`);
+          process.exitCode = 2;
+        }
       }
       return;
     }
