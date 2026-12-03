@@ -44,6 +44,11 @@
   }
 }
 
+/* The site address in the source line is one long word: let it break at 320 pixels with wide text spacing. */
+.lp-follow-sentence {
+  overflow-wrap: anywhere;
+}
+
 /*
  * The sentence stays in view while the evidence scrolls past, only where it fits: a wide
  * window of some height. At 200% zoom or on a phone it is part of the page again, and it
@@ -369,6 +374,8 @@
 }
 
 .lp-act-title {
+  overflow-wrap: break-word;
+  hyphens: auto;
   font: var(--primitives-font-display-4-sm);
   color: var(--context-content-color);
   margin: 0 0 var(--primitives-space-4);
@@ -413,9 +420,11 @@
   background: var(--lp-lane-background);
 }
 
+/* A lane with nothing to do in this act: the same box, outlined instead of filled. */
 .lp-lane-empty {
   background: transparent;
-  border-inline-start-style: dotted;
+  border: 2px dashed var(--lp-lane-color);
+  padding-inline-start: calc(var(--primitives-space-16) + 6px);
   --context-content-color: var(--semantics-content-secondary-color);
 }
 
@@ -439,6 +448,8 @@
 
 .lp-step {
   margin: 0;
+  overflow-wrap: break-word;
+  hyphens: auto;
   font: var(--primitives-font-body-md-regular-snug);
   color: var(--context-content-color);
 }
@@ -489,17 +500,25 @@
   border: 3px solid var(--semantics-content-accent-color);
 }
 
-/* On a wide screen: lanes as rows, acts as columns, the lane names once on the left. */
+/*
+ * On a wide screen: lanes as rows, acts as columns, the lane names once on the left.
+ * One grid holds it all: a column for the names, four for the acts, a row for the act
+ * titles and one per lane. The names and the acts take their rows from it as subgrids,
+ * so a name is always as tall as its lane, at any width, zoom or text spacing.
+ */
 @media (min-width: 64rem) {
   .lp-lanes {
-    grid-template-columns: 6.5rem 1fr;
-    gap: var(--primitives-space-16);
+    grid-template-columns: 6.5rem repeat(4, minmax(0, 1fr));
+    grid-template-rows: auto repeat(3, auto) auto;
+    column-gap: var(--primitives-space-16);
+    row-gap: var(--primitives-space-12);
   }
 
   .lp-lane-labels {
+    grid-column: 1;
+    grid-row: 1 / span 4;
     display: grid;
-    grid-template-rows: auto repeat(3, 1fr);
-    gap: var(--primitives-space-12);
+    grid-template-rows: subgrid;
   }
 
   .lp-lane-labels span {
@@ -518,16 +537,21 @@
   }
 
   .lp-acts {
-    grid-template-columns: repeat(4, 1fr);
-    grid-template-rows: auto repeat(3, 1fr);
-    column-gap: var(--primitives-space-16);
-    row-gap: var(--primitives-space-12);
+    grid-column: 2 / span 4;
+    grid-row: 1 / span 4;
+    grid-template-columns: subgrid;
+    grid-template-rows: subgrid;
+    gap: inherit;
   }
 
   .lp-act {
     grid-row: 1 / span 4;
     grid-template-rows: subgrid;
-    gap: var(--primitives-space-12);
+    gap: inherit;
+  }
+
+  .lp-legend {
+    grid-row: 5;
   }
 
   .lp-lane-name {
