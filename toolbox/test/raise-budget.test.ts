@@ -6,7 +6,7 @@ import { after, test } from "node:test";
 import { checkInstrumentVerdict, instrumentPending, instrumentTasks, loadInstrumentIndex, skip, type InstrumentTask } from "../src/commands/instrument-tasks.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import type { Verdict } from "../src/lib/verdict.ts";
-import { raiseWrites, recordWrites, writesAfterRaises, writesAllowedNl, writesForRun, WRITES_LOG, type WritePermission } from "../src/lib/writes.ts";
+import { extendDeclaration, raiseWrites, recordWrites, writesAfterRaises, writesAllowedNl, writesForRun, WRITES_LOG, type WritePermission } from "../src/lib/writes.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { readDossierInFull } from "./fixtures/dossier-reads.ts";
 
@@ -158,6 +158,26 @@ test("a raise while the run is under way reaches the tasks that are still to sta
   await instrumentTasks(dir, options);
   assert.match(taskFile((await task(CRITERIA.finished)).finish!.prompt), /budget voor versturen verhoogd van 5 naar 10/);
   assert.equal(taskFile((await task(CRITERIA.finished)).judge.prompt), judge);
+  assert.deepEqual((await instrumentPending(dir)).finishers.map((entry) => [entry.criterion, entry.session]), [[CRITERIA.finished, "a-145"]]);
+});
+
+test("an origin added to the declaration while the run is under way reaches the tasks still to start, like a raise, and leaves verdicts that are in", async () => {
+  const { dir, run, options, task, taskFile, toVerdicts, sessions } = await newRun();
+  await toVerdicts();
+  const judge = taskFile((await task(CRITERIA.finished)).judge.prompt);
+  const verify = taskFile((await task(CRITERIA.sending)).verify!.prompt);
+  const before = await sessions();
+  assert.doesNotMatch(taskFile((await task(CRITERIA.finished)).finish!.prompt), /uitgebreid/);
+  run.writes = await extendDeclaration(dir, ["https://api.example.nl"], "Iemand Anders, testcoordinator", { interactive: true, ask: async () => "https://api.example.nl" });
+  await instrumentTasks(dir, options);
+  const finish = await task(CRITERIA.finished);
+  assert.match(taskFile(finish.finish!.prompt), /later uitgebreid met https:\/\/api\.example\.nl, verklaard door iemand met de functie testcoordinator/);
+  assert.doesNotMatch(taskFile(finish.finish!.prompt), /Iemand Anders/);
+  assert.equal(finish.finish!.extensions, 1);
+  assert.equal(finish.judge.extensions, undefined);
+  assert.equal(taskFile((await task(CRITERIA.finished)).judge.prompt), judge);
+  assert.equal(taskFile((await task(CRITERIA.sending)).verify!.prompt), verify);
+  assert.deepEqual(await sessions(), before, "no round opens again and no session is replaced");
   assert.deepEqual((await instrumentPending(dir)).finishers.map((entry) => [entry.criterion, entry.session]), [[CRITERIA.finished, "a-145"]]);
 });
 

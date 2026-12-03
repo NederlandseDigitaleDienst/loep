@@ -63,7 +63,7 @@ import { CRITERIA, criterionById } from "../lib/wcag.ts";
 import { agentLoginNl } from "../lib/login.ts";
 import { agentMailboxNl } from "../lib/mailbox.ts";
 import { readsAllowedNl } from "../lib/reads.ts";
-import { budgetEmptyNl, criterionSender, DEFAULT_MAX_WRITES, DEFAULT_WRITE_SPACING_SECONDS, grantOriginsOf, grantsOf, reservedNl, reservedWrites, spacingNl, WRITES_BLOCKED_NL, writeBudget, writeBudgets, writeBudgetsNl, writesAfterRaises, writesAllowedNl, writesForRun, writesLow, type WriteBudget, type WriteGrant, type WritePermission } from "../lib/writes.ts";
+import { budgetEmptyNl, criterionSender, DEFAULT_MAX_WRITES, DEFAULT_WRITE_SPACING_SECONDS, grantOriginsOf, grantsOf, reservedNl, reservedWrites, spacingNl, WRITES_BLOCKED_NL, writeBudget, writeBudgets, writeBudgetsNl, writesAfterExtensions, writesAfterRaises, writesAllowedNl, writesForRun, writesLow, type WriteBudget, type WriteGrant, type WritePermission } from "../lib/writes.ts";
 import { sweepCandidates } from "../lib/statusmessages.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
@@ -118,6 +118,8 @@ export interface TaskPart {
   maxMinutes: number;
   /** How many raises of the budget for sending its task names (`WritePermission.raised`). Absent: none. */
   raises?: number;
+  /** How many extensions of the declaration for sending its task names (`WritePermission.extended`). Absent: none. */
+  extensions?: number;
 }
 
 export interface InstrumentTask {
@@ -936,21 +938,25 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
   };
   const writesNlOf = (writes: WritePermission | null | undefined): string => `${writes ? `ja, ${writesAllowedNl(writes)}${budgetNlOf(writes)}. ${REPLAY_TASK_NL}` : `nee, ${WRITES_BLOCKED_NL}`}${readsNl ? `. Wel gaat door: ${readsNl} (in het dossier onder \`reads\`)` : ""}`;
   // A raise reaches a task when it is written, and leaves a task alone whose verdict holds (`renew`): a person raises the budget to finish what ran out, not to measure everything again.
+  // An origin a person added to the declaration later goes the same way: it reaches a task that is written, and leaves a verdict that holds alone.
   const raises = run.writes?.raised?.length ?? 0;
-  const writesNlFor = (part: { raises?: number }): string => writesNlOf(run.writes ? writesAfterRaises(run.writes, part.raises ?? 0) : run.writes);
-  /** A part of a task as it stands so far: with the raises of the same part before, or all of them when it is new. */
-  const raisesOf = (earlierPart: { raises?: number } | null | undefined): { raises?: number } => {
+  const extensions = run.writes?.extended?.length ?? 0;
+  const writesNlFor = (part: { raises?: number; extensions?: number }): string => writesNlOf(run.writes ? writesAfterExtensions(writesAfterRaises(run.writes, part.raises ?? 0), part.extensions ?? 0) : run.writes);
+  /** A part of a task as it stands so far: with the raises and extensions of the same part before, or all of them when it is new. */
+  const raisesOf = (earlierPart: { raises?: number; extensions?: number } | null | undefined): { raises?: number; extensions?: number } => {
     const heard = earlierPart ? (earlierPart.raises ?? 0) : raises;
-    return heard > 0 ? { raises: heard } : {};
+    const heardExtensions = earlierPart ? (earlierPart.extensions ?? 0) : extensions;
+    return { ...(heard > 0 ? { raises: heard } : {}), ...(heardExtensions > 0 ? { extensions: heardExtensions } : {}) };
   };
   /**
    * The task was just written as it stood. Without a verdict that holds it is done again: with the
    * budget as it is now, and in a fresh session when the one it had has started.
    */
-  const renew = async (part: { session: string; raises?: number }, base: string, holds: () => Promise<boolean>, write: () => Promise<void>): Promise<void> => {
+  const renew = async (part: { session: string; raises?: number; extensions?: number }, base: string, holds: () => Promise<boolean>, write: () => Promise<void>): Promise<void> => {
     const started = sessionStarted(runDir, part.session);
-    if ((!started && (part.raises ?? 0) === raises) || (await holds())) return;
+    if ((!started && (part.raises ?? 0) === raises && (part.extensions ?? 0) === extensions) || (await holds())) return;
     if (raises > 0) part.raises = raises;
+    if (extensions > 0) part.extensions = extensions;
     if (started) part.session = nextSession(runDir, base);
     await write();
   };
