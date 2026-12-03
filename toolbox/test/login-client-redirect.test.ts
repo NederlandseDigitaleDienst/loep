@@ -5,33 +5,37 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { login } from "../src/commands/login.ts";
-import { landingFellBack, loggedOutReasonNl, LOGIN_SESSION_FILE, type LoginSession } from "../src/lib/login.ts";
+import { addressAfterLateRedirect, landingFellBack, loggedOutReasonNl, LOGIN_SESSION_FILE, type LoginSession } from "../src/lib/login.ts";
 
-// An app that knows only in the page whether there is a session: without one it shows the page,
-// then sends the browser to its own screen with a button that logs in elsewhere. The password
-// field is on the page of the other party, here /idp.
+// Apps that know only in the page whether there is a session: without one they show the page and,
+// a moment later, send the browser elsewhere. The password field is on /idp, the party that logs in.
 let server: Server;
 let origin: string;
 let scratch: string;
 
-const page = (body: string): string => `<!doctype html><html lang="nl"><head><title>App</title></head><body>${body}</body></html>`;
+const html = (body: string): string => `<!doctype html><html lang="nl"><head><title>App</title></head><body>${body}</body></html>`;
+const laterTo = (target: string, check = `document.cookie.includes("sessie=")`): string =>
+  `<h1>Overzicht</h1><script>if (!(${check})) setTimeout(() => { location.href = "${target}"; }, 2500);</script>`;
+const PAGES: Record<string, string> = {
+  "/idp": `<form><label>Wachtwoord <input type="password"></label></form>`,
+  "/aanmelden": `<h1>Welkom</h1><a href="/idp">Inloggen met de andere partij</a>`,
+  "/cookies": `<h1>Cookies</h1><button>Alle cookies accepteren</button>`,
+  "/openbaar": `<h1>Iedereen ziet dit</h1>`,
+  "/app/overzicht": laterTo("/aanmelden"),
+  "/app/direct": laterTo("/idp"),
+  "/app/toestemming": laterTo("/cookies"),
+  "/app/geheugen": laterTo("/aanmelden", `sessionStorage.getItem("sessie")`),
+};
 
 before(async () => {
   scratch = mkdtempSync(join(tmpdir(), "loep-login-app-"));
   server = createServer((request, response) => {
-    const path = new URL(request.url ?? "/", "http://x").pathname;
+    const body = PAGES[new URL(request.url ?? "/", "http://x").pathname];
+    response.statusCode = body === undefined ? 404 : 200;
     response.setHeader("content-type", "text/html; charset=utf-8");
-    if (path === "/idp") return void response.end(page(`<form><label>Wachtwoord <input type="password"></label></form>`));
-    if (path === "/aanmelden") return void response.end(page(`<h1>Inloggen</h1><a href="/idp">Inloggen met de andere partij</a>`));
-    if (path === "/app/overzicht") {
-      return void response.end(page(`<h1>Overzicht</h1><script>
-        if (!document.cookie.includes("sessie=")) setTimeout(() => { location.href = "/aanmelden"; }, 2500);
-      </script>`));
-    }
-    response.statusCode = 404;
-    response.end(page("<h1>Niet gevonden</h1>"));
+    response.end(html(body ?? "<h1>Niet gevonden</h1>"));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -42,10 +46,11 @@ after(async () => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-test("an app that sends a visitor without a session away in the page itself: the screen it sends to tells a session that ran out", { timeout: 120_000 }, async () => {
-  const run = join(scratch, "run");
-  const done = await login({
-    run,
+let runs = 0;
+/** Log in the way a person does: type on /idp, then go to the page that was asked for. */
+const logInTo = (landing: string, keep: (window: Page) => Promise<void> = async (window) => window.context().addCookies([{ name: "sessie", value: "abc", url: origin }])) =>
+  login({
+    run: join(scratch, `run-${++runs}`),
     url: `${origin}/aanmelden`,
     role: "beheerder",
     headless: true,
@@ -54,34 +59,58 @@ test("an app that sends a visitor without a session away in the page itself: the
       await window.goto(`${origin}/idp`);
       // A person types there: the window looks at the page before it moves on.
       await window.waitForTimeout(500);
-      await window.context().addCookies([{ name: "sessie", value: "abc", url: origin }]);
-      await window.goto(`${origin}/app/overzicht`);
+      await keep(window);
+      await window.goto(`${origin}${landing}`);
     },
   });
-  assert.equal(done.mark.loginUrl, `${origin}/idp`);
-  assert.equal(done.mark.landingUrl, `${origin}/app/overzicht`);
-  assert.equal(done.mark.loggedOutUrl, `${origin}/aanmelden`);
-  assert.equal((JSON.parse(readFileSync(join(run, LOGIN_SESSION_FILE), "utf8")) as LoginSession).loggedOutUrl, `${origin}/aanmelden`);
 
+test("an app that sends a visitor without a session to its own screen: that screen tells a session that ran out", { timeout: 120_000 }, async () => {
+  const done = await logInTo("/app/overzicht");
+  assert.equal(done.mark.loginUrl, `${origin}/idp`);
+  assert.equal(done.mark.loggedOutUrl, `${origin}/aanmelden`);
+  assert.ok(done.mark.loggedOutAfterMs! >= 2000 && done.mark.loggedOutAfterMs! < 5000, String(done.mark.loggedOutAfterMs));
+  const stored = JSON.parse(readFileSync(join(scratch, `run-${runs}`, LOGIN_SESSION_FILE), "utf8")) as LoginSession;
+  assert.equal(stored.loggedOutUrl, `${origin}/aanmelden`);
   assert.equal(loggedOutReasonNl(done.mark, { asked: `${origin}/app/overzicht`, final: `${origin}/aanmelden`, passwordField: false }), "de site leidde om naar de inlogpagina");
   assert.equal(loggedOutReasonNl(done.mark, { asked: `${origin}/aanmelden`, final: `${origin}/aanmelden`, passwordField: false }), null);
 
-  // A browser without the session falls back once the page sent it away; with the session it stays.
   const browser = await chromium.launch();
   try {
-    const anonymous = await browser.newPage();
-    assert.equal(await landingFellBack(anonymous, done.mark), "de site leidde om naar de inlogpagina");
+    assert.equal(await landingFellBack(await browser.newPage(), done.mark), "de site leidde om naar de inlogpagina");
     const context = await browser.newContext();
     await context.addCookies([{ name: "sessie", value: "abc", url: origin }]);
-    assert.equal(await landingFellBack(await context.newPage(), done.mark), null);
+    const page = await context.newPage();
+    assert.equal(await landingFellBack(page, done.mark), null);
+    // A page that loaded long enough ago costs no wait.
+    await page.waitForTimeout(4500);
+    const started = Date.now();
+    await addressAfterLateRedirect(page, done.mark);
+    assert.ok(Date.now() - started < 500, `waited ${Date.now() - started} ms`);
   } finally {
     await browser.close();
   }
 });
 
-test("a page that stays where it is without a session is still refused", { timeout: 120_000 }, async () => {
+test("an app that sends a visitor without a session to the login page late: the wait is kept, so the fall back is seen later", { timeout: 120_000 }, async () => {
+  const done = await logInTo("/app/direct");
+  assert.equal(done.mark.loggedOutUrl, undefined);
+  assert.ok(done.mark.loggedOutAfterMs! >= 2000, String(done.mark.loggedOutAfterMs));
+  const browser = await chromium.launch();
+  try {
+    assert.equal(await landingFellBack(await browser.newPage(), done.mark), "de site leidde om naar de inlogpagina");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("a page that sends a visitor without a session to a cookie wall, or stays, is refused", { timeout: 120_000 }, async () => {
+  await assert.rejects(logInTo("/app/toestemming"), /is ook zonder inlog te zien.*Er is niets bewaard/s);
+  await assert.rejects(logInTo("/openbaar"), /is ook zonder inlog te zien.*Er is niets bewaard/s);
+});
+
+test("a session that lives only in the tab is refused, since a new window would be logged out at once", { timeout: 120_000 }, async () => {
   await assert.rejects(
-    login({ run: join(scratch, "open"), url: `${origin}/aanmelden`, headless: true, say: () => undefined, act: async (window) => void (await window.goto(`${origin}/aanmelden`)) }),
-    /inlogpagina zelf|ook zonder inlog te zien/,
+    logInTo("/app/geheugen", async (window) => void (await window.evaluate(() => sessionStorage.setItem("sessie", "abc")))),
+    /houdt niet in een nieuw browservenster/,
   );
 });

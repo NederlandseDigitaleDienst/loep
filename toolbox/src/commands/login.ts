@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { chromium, type Page } from "playwright";
 import { RENDERING } from "../browser/session.ts";
-import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, loggedOutReasonNl, loginRefusalNl, samePage as samePageAs, settledUrl, loginSessionProblems, markOf, passwordFieldShows, readLoginFile, siteOriginOfRun, storeLoginSession, writeLoginFile, type LoginMark, type LoginSession } from "../lib/login.ts";
+import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, landingFellBack, loggedOutReasonNl, loginRefusalNl, samePage as samePageAs, settledUrl, loginSessionProblems, markOf, passwordFieldShows, readLoginFile, siteOriginOfRun, storeLoginSession, writeLoginFile, type LoginMark, type LoginSession } from "../lib/login.ts";
 import { isLocalHost, writesForRun } from "../lib/writes.ts";
 
 export interface LoginOptions {
@@ -82,6 +82,44 @@ async function waitForEnter(): Promise<void> {
  * in there, goes to a page that only shows when logged in and says so in the terminal. That
  * page and the login page are kept as what tells the two apart later, when a session runs out.
  */
+const pageIsPublicNl = (landingUrl: string): string =>
+  `de aangewezen pagina (${landingUrl}) is ook zonder inlog te zien: ze leidt dan niet om naar de inlogpagina en toont geen wachtwoordveld. Er is niets bewaard. Wijs een pagina aan die alleen ingelogd bestaat, anders is later niet te merken dat de sessie is verlopen`;
+
+const LOGIN_WORDS = /\b(inloggen|log ?in|aanmelden|sign ?in|login)\b/i;
+
+/**
+ * Whether the page a visitor without a session was sent to is a screen to log in: on the site or
+ * at the party where the person logged in, with a control that says it logs in or leads there.
+ * A cookie wall or a page in another language is no such screen.
+ */
+async function loginScreen(page: Page, mark: LoginMark): Promise<boolean> {
+  const here = new URL(page.url()).origin;
+  const party = new URL(mark.loginUrl).origin;
+  if (here !== mark.origin && here !== party) return false;
+  return page
+    .evaluate(
+      ({ words, party, own }) => {
+        const pattern = new RegExp(words, "i");
+        const seen = (element: Element): boolean => (element as HTMLElement).getClientRects().length > 0;
+        const controls = [...document.querySelectorAll("a, button, [role=button], input[type=submit], form")].filter(seen);
+        return controls.some((element) => {
+          const target = element.getAttribute("href") ?? element.getAttribute("action");
+          if (target && party !== own) {
+            try {
+              if (new URL(target, location.href).origin === party) return true;
+            } catch {
+              /* no address */
+            }
+          }
+          const text = `${(element as HTMLElement).innerText ?? ""} ${element.getAttribute("value") ?? ""} ${element.getAttribute("aria-label") ?? ""}`;
+          return pattern.test(text);
+        });
+      },
+      { words: LOGIN_WORDS.source, party, own: mark.origin },
+    )
+    .catch(() => false);
+}
+
 export async function login(options: LoginOptions): Promise<LoggedIn> {
   const say = options.say ?? ((line: string): void => void process.stderr.write(`${line}\n`));
   const role = options.role?.trim() || null;
@@ -150,22 +188,32 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
       const visitor = await anonymous.newPage();
       await visitor.goto(landingUrl, { waitUntil: "load" });
       const loaded = Date.now();
+      // The last time the page itself started for another document; a pushState or hash change starts none.
       let movedAfterMs: number | null = null;
-      visitor.on("framenavigated", (frame) => {
-        if (frame === visitor.mainFrame() && movedAfterMs === null) movedAfterMs = Date.now() - loaded;
+      visitor.on("request", (request) => {
+        if (request.isNavigationRequest() && request.frame() === visitor.mainFrame()) movedAfterMs = Date.now() - loaded;
       });
       await visitor.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
-      // An app may send a visitor without a session to its own screen a few seconds later, in the page itself,
-      // with a button that logs in elsewhere: then that screen is what a session that ran out looks like.
-      // Only then is it worth the wait: a site that fell back at once needs none.
+      // Only a site that did not fall back at once is worth the wait.
       const fellBackAtOnce = loggedOutReasonNl(mark, { asked: landingUrl, final: visitor.url(), passwordField: await passwordFieldShows(visitor) }) !== null;
-      const final = fellBackAtOnce ? visitor.url() : await settledUrl(visitor);
-      const passwordField = await passwordFieldShows(visitor);
-      if (!loggedOutReasonNl(mark, { asked: landingUrl, final, passwordField }) && /^https?:/.test(final) && !samePageAs(final, landingUrl)) {
-        mark = { ...mark, loggedOutUrl: withoutQuery(final), loggedOutAfterMs: movedAfterMs ?? 0 };
-      }
-      if (!loggedOutReasonNl(mark, { asked: landingUrl, final, passwordField })) {
-        throw new Error(`de aangewezen pagina (${landingUrl}) is ook zonder inlog te zien: ze leidt dan niet om naar de inlogpagina en toont geen wachtwoordveld. Er is niets bewaard. Wijs een pagina aan die alleen ingelogd bestaat, anders is later niet te merken dat de sessie is verlopen`);
+      if (!fellBackAtOnce) {
+        // An app may send a visitor without a session away a few seconds later, in the page itself: to the login page,
+        // or to its own screen with a button that logs in elsewhere. That screen is then what a session that ran out looks like.
+        const final = await settledUrl(visitor);
+        const passwordField = await passwordFieldShows(visitor);
+        const fellBackLate = loggedOutReasonNl(mark, { asked: landingUrl, final, passwordField }) !== null;
+        const ownScreen = !fellBackLate && /^https?:/.test(final) && !samePageAs(final, landingUrl) && (await loginScreen(visitor, mark));
+        if (!fellBackLate && !ownScreen) throw new Error(pageIsPublicNl(landingUrl));
+        mark = { ...mark, ...(ownScreen ? { loggedOutUrl: withoutQuery(final) } : {}), loggedOutAfterMs: movedAfterMs ?? 0 };
+        // A session that such an app keeps where loep cannot take it along (in memory, or in sessionStorage) would run out at once.
+        const kept = await browser.newContext({ viewport: RENDERING.viewport, locale: RENDERING.locale, timezoneId: RENDERING.timezoneId, storageState });
+        try {
+          if (await landingFellBack(await kept.newPage(), mark)) {
+            throw new Error(`de sessie houdt niet in een nieuw browservenster: ${landingUrl} valt daar terug op het inlogscherm. De site bewaart de inlog waarschijnlijk alleen in het geheugen van het tabblad of in sessionStorage, en dat kan loep niet meenemen. Er is niets bewaard`);
+          }
+        } finally {
+          await kept.close().catch(() => undefined);
+        }
       }
     } finally {
       await anonymous.close().catch(() => undefined);

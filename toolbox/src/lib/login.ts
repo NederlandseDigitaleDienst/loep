@@ -48,7 +48,10 @@ export interface LoginMark {
    * own screen with a button to log in elsewhere. Absent when the login page tells it.
    */
   loggedOutUrl?: string;
-  /** How long after the page loaded such an app sent a visitor without a session away, in milliseconds. */
+  /**
+   * How long after the landing page loaded a visitor without a session was sent away in the page
+   * itself, in milliseconds: to the login page or to `loggedOutUrl`. Absent when the site fell back at once.
+   */
   loggedOutAfterMs?: number;
   /** The role of the test account, in the words of who logged in. Never the name of a person. */
   role: string | null;
@@ -461,27 +464,50 @@ export function loggedOutReasonNl(mark: Pick<LoginMark, "loginUrl" | "loggedOutU
   return null;
 }
 
-/** How long to watch the address of a page of an app that sends a visitor without a session away: a bit longer than it took when logging in. */
-const quietFor = (mark: Pick<LoginMark, "loggedOutAfterMs">): { quietMs: number; maxMs: number } => {
-  const quietMs = Math.min(Math.max((mark.loggedOutAfterMs ?? 5000) * 1.5, 1500), 12_000);
-  return { quietMs, maxMs: quietMs + 8000 };
-};
+const withoutHashOf = (address: string): string => address.replace(/#.*$/, "");
 
 /**
  * The address of the page once it stops changing: an app may send the browser elsewhere a few
- * seconds after the page loaded, in the page itself. Waits until the address held for `quietMs`,
- * and never longer than `maxMs`.
+ * seconds after the page loaded, in the page itself. Waits until the address, without its hash,
+ * held for `quietMs`, and never longer than `maxMs`. For logging in, once.
  */
 export async function settledUrl(page: Page, { quietMs = 6000, maxMs = 20_000 }: { quietMs?: number; maxMs?: number } = {}): Promise<string> {
   const end = Date.now() + maxMs;
-  let address = page.url();
+  let address = withoutHashOf(page.url());
   let since = Date.now();
   while (Date.now() < end && Date.now() - since < quietMs) {
     await page.waitForTimeout(250).catch(() => undefined);
-    const now = page.url();
+    const now = withoutHashOf(page.url());
     if (now !== address) [address, since] = [now, Date.now()];
   }
   await page.waitForLoadState("load").catch(() => undefined);
+  return page.url();
+}
+
+/**
+ * On a site that sends a visitor without a session away in the page a while after it loaded
+ * (`loggedOutAfterMs`): wait until that would have happened, counted from when this page
+ * loaded, so a page that loaded long ago costs nothing. Returns the address then, or as soon
+ * as it changed. On any other site the address right away.
+ */
+export async function addressAfterLateRedirect(page: Page, mark: Pick<LoginMark, "loggedOutAfterMs">): Promise<string> {
+  if (mark.loggedOutAfterMs === undefined) return page.url();
+  const windowMs = Math.min(mark.loggedOutAfterMs * 1.5 + 1000, 15_000);
+  const sinceLoad = await page
+    .evaluate(() => {
+      const entry = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+      return performance.now() - (entry && entry.loadEventEnd > 0 ? entry.loadEventEnd : 0);
+    })
+    .catch(() => 0);
+  const first = withoutHashOf(page.url());
+  const end = Date.now() + Math.max(0, windowMs - sinceLoad);
+  while (Date.now() < end) {
+    if (withoutHashOf(page.url()) !== first) {
+      await page.waitForLoadState("load").catch(() => undefined);
+      break;
+    }
+    await page.waitForTimeout(200).catch(() => undefined);
+  }
   return page.url();
 }
 
@@ -514,7 +540,7 @@ export function throwIfLoginExpired(): void {
 export async function landingFellBack(page: Page, mark: LoginMark): Promise<string | null> {
   await gotoEnd(page, mark.landingUrl, { waitUntil: "load" });
   await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
-  const final = mark.loggedOutUrl ? await settledUrl(page, quietFor(mark)) : page.url();
+  const final = await addressAfterLateRedirect(page, mark);
   return loggedOutReasonNl(mark, { asked: mark.landingUrl, final, passwordField: await passwordFieldShows(page) });
 }
 
@@ -535,7 +561,7 @@ export async function watchLogin(page: Page, asked: string): Promise<boolean> {
   const mark = runLoginMark();
   if (!mark) return false;
   // A site that sends a visitor without a session away in the page itself does so a moment after the page loaded.
-  const final = mark.loggedOutUrl ? await settledUrl(page, quietFor(mark)) : page.url();
+  const final = await addressAfterLateRedirect(page, mark);
   const suspicion = loggedOutReasonNl(mark, { asked, final, passwordField: await passwordFieldShows(page) });
   if (!suspicion) return false;
   if (samePage(asked, mark.landingUrl) || (await landingFellBack(page, mark))) expire(asked, suspicion);
