@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readJson, writeJson } from "./canonical.ts";
+import { siteOrigins } from "./origins.ts";
 import { confirmByTyping, dateTimeNl, processTerminal, recordedNl, recordStatement, type RecordedVia, type Recording, type RecordingFlags, type Terminal } from "./recorded.ts";
 
 /**
@@ -185,7 +186,9 @@ const grantNl = (grant: WriteGrant, extensions: readonly WriteExtension[]): stri
   const declaredOrigins = grantOriginsOf(grant).filter((origin) => !addedOrigins.has(origin)).join(" en ");
   if (!grant.declaredBy) return `${declaredOrigins} (lokaal adres)`;
   const addedNl = added.map((extension) => `, later uitgebreid met ${extension.origins.join(" en ")}, verklaard door iemand met de functie ${extension.declaredBy.role}, ${recordedNl(extension, extension.declaredAt)}`).join("");
-  const namesNl = added.length > 0 ? "de namen staan in het dossier van het onderzoek, niet in dit rapport" : "de naam staat in het dossier van het onderzoek, niet in dit rapport";
+  // The sentence without extensions stays word for word what it was: a dossier holds it, and its hash keeps verdicts current.
+  const names = new Set([grant.declaredBy.name, ...added.map((extension) => extension.declaredBy.name)]);
+  const namesNl = added.length === 0 ? "de naam staat in het dossier van het onderzoek, niet in dit rapport" : `${names.size > 1 ? "de namen staan" : "de naam staat"} in manifest.json van het onderzoek, niet in dit rapport`;
   return `${declaredOrigins}, verklaard door iemand met de functie ${grant.declaredBy.role}${grant.recordedVia ? `, ${recordedNl(grant, grant.declaredAt)}` : ""}${addedNl} (${namesNl})`;
 };
 
@@ -204,6 +207,24 @@ export const writesAfterRaises = (permission: WritePermission, count: number): W
     return next ? { ...grant, maxWrites: next.from } : grant;
   };
   return { ...before(first), ...(alsoGrants ? { alsoGrants: alsoGrants.map(before) } : {}), ...(count > 0 ? { raised: raised!.slice(0, count) } : {}) };
+};
+
+/**
+ * The permission as it stood after the first `count` extensions: the origins added later are left out.
+ * Like a raise, an extension is no reason to measure again: the dossier names none, so a verdict holds,
+ * and a task keeps the extensions it was written with for as long as its verdict holds.
+ */
+export const writesAfterExtensions = (permission: WritePermission, count: number): WritePermission => {
+  const later = (permission.extended ?? []).slice(count);
+  if (later.length === 0) return permission;
+  const dropped = new Set(later.flatMap((extension) => extension.origins));
+  const narrow = <T extends WriteGrant>(grant: T): T => {
+    const { alsoOrigins, ...rest } = grant;
+    const kept = (alsoOrigins ?? []).filter((origin) => !dropped.has(origin));
+    return (kept.length > 0 ? { ...rest, alsoOrigins: kept } : rest) as T;
+  };
+  const { extended, alsoGrants, ...first } = permission;
+  return { ...narrow(first), ...(alsoGrants ? { alsoGrants: alsoGrants.map(narrow) } : {}), ...(count > 0 ? { extended: extended!.slice(0, count) } : {}) };
 };
 
 const raisedNl = (permission: WritePermission): string => (permission.raised ?? []).map((raise) => `; budget voor versturen${raise.origin ? ` naar ${raise.origin}` : ""} verhoogd van ${raise.from} naar ${raise.to}, ${recordedNl(raise, raise.at)}`).join("");
@@ -550,9 +571,18 @@ export async function extendDeclaration(runDir: string, addresses: readonly stri
   if (local) throw new Error(`${local} is een lokaal adres: dat verklaar je niet. Een lokaal adres krijgt --allow-writes bij inventory, met de regels voor deze machine`);
   const known = origins.find((origin) => writeOriginsOf(permission).includes(origin));
   if (known) throw new Error(`${known} hoort al bij de origins waar deze run naartoe mag versturen (${writeOriginsNl(permission)})`);
+  const manifest = readManifest(runDir);
+  // A party that mail links run through is only asked for its redirect; it does not also become a test environment (see `linkOriginOf` in mailbox.ts).
+  const linkOrigin = origins.find((origin) => (manifest.mailbox?.linkOrigins ?? []).includes(origin));
+  if (linkOrigin) throw new Error(`${linkOrigin} is bij inventory opgegeven als partij waar links uit de mail via lopen (--mail-link-origin): daarheen wordt alleen de doorverwijzing gelezen, en het wordt geen testomgeving`);
   if (declaredByText === undefined) throw new Error('--add-origin vraagt wie de uitbreiding verklaart: --declared-by "<naam>, <functie>". Dat mag dezelfde persoon zijn als bij inventory of een ander');
   const declaredBy = declarerOf(declaredByText);
   const earlier = (permission.extended ?? []).filter((extension) => extension.grant === grant.origin);
+  // A declaration for a window of another party only, such as a chat, that would now take in the site itself.
+  const site = existsSync(join(runDir, "inventory.json")) ? siteOrigins(JSON.parse(readFileSync(join(runDir, "inventory.json"), "utf8")) as Parameters<typeof siteOrigins>[0]) : [];
+  const ownSite = grantOriginsOf(grant).some((origin) => site.includes(origin)) ? [] : origins.filter((origin) => site.includes(origin));
+  // With a login on this grant, the values of the session go to every origin of it, and the read rules of loep hold there.
+  const loginHere = manifest.login !== undefined && grantOriginsOf(grant).includes(manifest.login.origin);
   const shownNl = [
     `Uitbreiding van de verklaring dat ${grantOriginsOf(grant).join(" en ")} ${grantOriginsOf(grant).length > 1 ? "testomgevingen zijn" : "een testomgeving is"} waar versturen geen gevolgen heeft.`,
     `Eerder verklaard door: ${grant.declaredBy!.name} (${grant.declaredBy!.role})`,
@@ -562,6 +592,10 @@ export async function extendDeclaration(runDir: string, addresses: readonly stri
     `Naam: ${declaredBy.name}`,
     `Functie: ${declaredBy.role}`,
     `Je verklaart dat ook ${origins.length > 1 ? "deze origins testomgevingen zijn" : "deze origin een testomgeving is"} waar versturen geen gevolgen heeft. ${origins.length > 1 ? "Ze delen" : "Ze deelt"} het budget van de verklaring: ten hoogste ${grant.maxWrites ?? DEFAULT_MAX_WRITES} verzendingen voor de hele run, alle origins samen. De naam komt in manifest.json van de run; het rapport en de verklaring noemen alleen de functie.`,
+    ...(loginHere
+      ? [`Deze run is ingelogd. Daarom mogen ook de waarden van de inlogsessie naar ${origins.join(" en ")}, en gaan aanroepen die alleen lezen (Connect) en het vernieuwen van de inlog daarheen zonder dat ze van het budget aftellen.`]
+      : [`Aanroepen die alleen lezen (Connect) gaan ook naar ${origins.join(" en ")} zonder dat ze van het budget aftellen.`]),
+    ...(ownSite.length > 0 ? [`LET OP: ${ownSite.join(" en ")} is de site zelf, en de verklaring gold tot nu toe alleen voor ${grantOriginsOf(grant).join(" en ")}. Hierna mag de run ook formulieren van de site zelf versturen. Is dat niet de bedoeling, typ dan iets anders.`] : []),
   ].join("\n");
   let recording: { recordedVia: "terminal" } | undefined;
   for (const [position, origin] of origins.entries()) {
@@ -579,6 +613,12 @@ export async function extendDeclaration(runDir: string, addresses: readonly stri
   // A later inventory in this directory reuses the declaration with the added origin.
   saveDeclaration(runDir, extended);
   return extended;
+}
+
+/** What `extendDeclaration` reads of the manifest besides the permission. */
+function readManifest(runDir: string): { login?: { origin: string }; mailbox?: { linkOrigins?: string[] } } {
+  const path = join(runDir, "manifest.json");
+  return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as { login?: { origin: string }; mailbox?: { linkOrigins?: string[] } }) : {};
 }
 
 /** The permission a run was given at `inventory`, from its manifest. Null when it has none. */

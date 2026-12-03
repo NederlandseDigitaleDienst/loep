@@ -207,6 +207,10 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          hash of its own; a changed decision keeps the earlier one. The report names the function.
                                          Confirmed at an interactive terminal, or --recorded-via gesprek (see below)
   purpose --run <run> [verbeteren|verantwoorden]
+                                         What the investigation is for. Verbeteren (the default): a team wants to know what
+                                         to fix, and the report is not signed. Verantwoorden: the report backs a statement,
+                                         says what is still missing for status B, and is signed. Choose or change it at the
+                                         end of a run, then run evaluate, render and seal again. Without a value: say it
   writes --run <run> --max-writes <n> [--origin <origin>]
                                          Raise the budget for sending. Confirmed at an interactive terminal, or --recorded-via gesprek (see below).
                                          In a run with a budget per origin, --origin says which one
@@ -214,10 +218,6 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          Add origins to the declared test environment of the run, with a declaration of their own.
                                          Only a person at an interactive terminal, who types each added origin back; never in a
                                          conversation. The added origins share the budget of the declaration
-                                         What the investigation is for. Verbeteren (the default): a team wants to know what
-                                         to fix, and the report is not signed. Verantwoorden: the report backs a statement,
-                                         says what is still missing for status B, and is signed. Choose or change it at the
-                                         end of a run, then run evaluate, render and seal again. Without a value: say it
   mail wait|links|register|cleanup|status --run <run>   The fixed flow around a mailbox; loep audit mail --help
   secrets --run <run>                    What a run knows about its secrets, per source, and what happened around them: never a value
   seal --run <run>                       Record the hash of every file in the run; what is signed afterwards is this seal.
@@ -897,7 +897,13 @@ async function main(): Promise<void> {
         process.stdout.write(`budget voor versturen: ten hoogste ${grant.maxWrites} verzendingen naar die origins samen voor de hele run; de nieuwe origin${extension.origins.length > 1 ? "s krijgen" : " krijgt"} geen eigen budget\n`);
         process.stdout.write(`let op: de naam staat in manifest.json van deze run; het rapport en de verklaring noemen alleen de functie (${extension.declaredBy.role}). Wie de map van de run deelt of publiceert, deelt ook de naam.\n`);
         const { sessionProcessRunning } = await import("./session/client.ts");
-        if (await sessionProcessRunning(values.run)) process.stdout.write(`let op: er loopt een sessieproces voor deze run, en dat las de toestemming bij zijn start. Tot het opnieuw start, houdt het verzoeken naar ${extension.origins.join(" en ")} tegen. Stop de sessies (session stop --run ${values.run}) en start ze opnieuw; elk ander commando leest de nieuwe origin vanzelf\n`);
+        if (await sessionProcessRunning(values.run)) {
+          // The session process fixed where it may send when it started; the values of a login it looks up again for every new browser context.
+          const { loginForRun } = await import("./lib/login.ts");
+          const login = loginForRun(values.run);
+          const loginNow = login !== null && grantOriginsOf(grant).includes(login.origin) ? ` Waarden uit de inlog kunnen wel nu al naar ${extension.origins.join(" en ")} gaan, in elke pagina die het sessieproces hierna opent.` : "";
+          process.stdout.write(`let op: er loopt een sessieproces voor deze run. Het legde bij zijn start vast waarheen het mag versturen, dus versturen naar ${extension.origins.join(" en ")} wacht tot het opnieuw start: tot dan houdt het die verzoeken tegen.${loginNow} Stop de sessies (session stop --run ${values.run}) en start ze opnieuw. Elk ander commando leest de nieuwe origin vanzelf\n`);
+        }
         else process.stdout.write("elk commando en elke sessie die hierna start, mag naar de nieuwe origin versturen\n");
         return;
       }

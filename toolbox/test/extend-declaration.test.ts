@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { decideWrites, extendDeclaration, grantsOf, isWriteOrigin, recordWrites, writeAccess, writeOriginForAddress, writeOriginsOf, writesAllowedNl, writesForRun, type WritePermission } from "../src/lib/writes.ts";
+import { canonicalJson } from "../src/lib/canonical.ts";
+import { buildDossier } from "../src/lib/dossier.ts";
+import { loadAllProcedures } from "../src/lib/procedures.ts";
+import type { RunData } from "../src/lib/rundata.ts";
+import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
+import { decideWrites, extendDeclaration, writesAfterExtensions, grantsOf, isWriteOrigin, recordWrites, writeAccess, writeOriginForAddress, writeOriginsOf, writesAllowedNl, writesForRun, type WritePermission } from "../src/lib/writes.ts";
 
 // Exploration finds that the app on a declared test environment also sends to an API host of its own:
 // a person adds that origin to the declaration of the run, instead of starting a new inventory.
@@ -122,4 +127,74 @@ test("the command line refuses an extension by an agent: without a terminal, in 
   assert.match((await cli("sample", "--run", dir, "--add-origin", API)).stderr, /--add-origin hoort bij writes/);
   assert.match((await cli("writes", "--run", dir, "--max-writes", "9", "--declared-by", "Eerste Persoon, productowner")).stderr, /horen bij inventory/);
   assert.equal(readFileSync(join(dir, "manifest.json"), "utf8"), before);
+});
+
+test("two origins at once are each typed back, and the grant to extend is chosen with --origin", async () => {
+  const permission = decideWrites("http://localhost:3000/", { allowWrites: true, testEnvironment: "https://chat.example.nl", declaredBy: "Eerste Persoon, productowner" })!;
+  // A run with two declared grants: the person says which one is extended.
+  const two: WritePermission = { ...permission, alsoGrants: [...permission.alsoGrants!, { ...permission.alsoGrants![0]!, origin: "https://forms.example.nl" }] };
+  const dir = await runWith(two);
+  const added = ["https://a.example.nl", "https://b.example.nl/pad"];
+  await assert.rejects(extendDeclaration(dir, added, "Eerste Persoon, productowner", person("https://a.example.nl", "https://b.example.nl").terminal), /--origin https:\/\/chat\.example\.nl of --origin https:\/\/forms\.example\.nl/);
+  await assert.rejects(extendDeclaration(dir, added, "Eerste Persoon, productowner", person().terminal, "https://elders.example.nl"), /hoort niet bij een verklaarde testomgeving/);
+  const { shown, terminal } = person("https://a.example.nl", "https://b.example.nl");
+  const extended = await extendDeclaration(dir, added, "Eerste Persoon, productowner", terminal, "https://forms.example.nl/contact");
+  assert.equal(shown.length, 2, "each origin is typed back");
+  assert.match(shown[0]!, /nieuwe origin 1 van 2/);
+  assert.match(shown[1]!, /nieuwe origin 2 van 2/);
+  assert.deepEqual(extended.alsoGrants!.map((grant) => grant.alsoOrigins), [undefined, ["https://a.example.nl", "https://b.example.nl"]]);
+  assert.deepEqual(extended.extended![0]!.origins, ["https://a.example.nl", "https://b.example.nl"]);
+  // A wrong second origin records nothing.
+  const again = await runWith(two);
+  await assert.rejects(extendDeclaration(again, added, "Eerste Persoon, productowner", person("https://a.example.nl", "https://c.example.nl").terminal, "https://forms.example.nl"), /niet bevestigd/);
+  assert.equal(writesForRun(again)!.extended, undefined);
+});
+
+test("an address that is no http origin is refused before anything is asked", async () => {
+  const dir = await runWith(declared());
+  for (const address of ["api.test.example.nl", "ftp://api.test.example.nl", "niet een adres"]) {
+    const { shown, terminal } = person(address);
+    await assert.rejects(extendDeclaration(dir, [address], "Eerste Persoon, productowner", terminal), /--add-origin verwacht een adres met http:\/\/ of https:\/\//);
+    assert.equal(shown.length, 0);
+  }
+  await assert.rejects(extendDeclaration(dir, [], "Eerste Persoon, productowner", person().terminal), /--add-origin verwacht een origin/);
+});
+
+test("the confirmation says what a login and the read rules send to the added origin, and warns when a chat-only declaration takes in the site", async () => {
+  const chat = decideWrites("https://www.example.nl/", { testEnvironment: "https://chat.example.nl", declaredBy: "Eerste Persoon, productowner" })!;
+  const dir = await runWith(chat);
+  writeFileSync(join(dir, "inventory.json"), JSON.stringify({ baseUrl: "https://www.example.nl/", origin: "https://www.example.nl", pages: [] }));
+  const { shown, terminal } = person("https://www.example.nl");
+  await extendDeclaration(dir, ["https://www.example.nl"], "Eerste Persoon, productowner", terminal);
+  assert.match(shown[0]!, /LET OP: https:\/\/www\.example\.nl is de site zelf, en de verklaring gold tot nu toe alleen voor https:\/\/chat\.example\.nl/);
+  assert.doesNotMatch(shown[0]!, /inlogsessie/);
+  // A declaration for the site itself names no warning, and with a login it says that the values of the session go along.
+  const site = await runWith(declared());
+  writeFileSync(join(site, "inventory.json"), JSON.stringify({ baseUrl: `${SITE}/`, origin: SITE, pages: [] }));
+  const manifest = JSON.parse(readFileSync(join(site, "manifest.json"), "utf8")) as Record<string, unknown>;
+  writeFileSync(join(site, "manifest.json"), JSON.stringify({ ...manifest, login: { origin: SITE, loginUrl: `${SITE}/login`, landingUrl: `${SITE}/` } }));
+  const loggedIn = person(API);
+  await extendDeclaration(site, [API], "Eerste Persoon, productowner", loggedIn.terminal);
+  assert.doesNotMatch(loggedIn.shown[0]!, /LET OP/);
+  assert.match(loggedIn.shown[0]!, /Deze run is ingelogd\. Daarom mogen ook de waarden van de inlogsessie naar https:\/\/api\.test\.example\.nl, en gaan aanroepen die alleen lezen \(Connect\) en het vernieuwen van de inlog daarheen zonder dat ze van het budget aftellen/);
+});
+
+test("an origin that mail links run through is refused as a test environment", async () => {
+  const dir = await runWith(declared());
+  const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as Record<string, unknown>;
+  writeFileSync(join(dir, "manifest.json"), JSON.stringify({ ...manifest, mailbox: { kind: "mailpit", local: false, declaredAt: "2026-12-01T10:00:00.000Z", linkOrigins: ["https://links.mailing.example"] } }));
+  await assert.rejects(extendDeclaration(dir, ["https://links.mailing.example"], "Eerste Persoon, productowner", person("https://links.mailing.example").terminal), /--mail-link-origin/);
+});
+
+test("an extension leaves every dossier as it was, so a verdict on it stays current", async () => {
+  const dir = await runWith(declared());
+  const procedures = loadAllProcedures().procedures.map((entry) => ({ ...entry, evidence: [] }));
+  const before = writesForRun(dir)!;
+  const run = coveredRun([coveredPage("P1", `${SITE}/`)], { writes: before, inventory: { baseUrl: `${SITE}/`, totals: {}, pages: [] } as unknown as RunData["inventory"] });
+  const dossiers = procedures.map((procedure) => canonicalJson(buildDossier(run, procedure)));
+  const extended = await extendDeclaration(dir, [API], "Tweede Persoon, testcoordinator", person(API).terminal);
+  assert.deepEqual(procedures.map((procedure) => canonicalJson(buildDossier({ ...run, writes: extended }, procedure))), dossiers);
+  // What the dossier names is the declaration as it was at inventory.
+  assert.deepEqual(writesAfterExtensions(extended, 0), before);
+  assert.deepEqual(writesAfterExtensions(extended, 1), extended);
 });
