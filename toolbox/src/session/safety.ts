@@ -488,7 +488,7 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
     if (method !== "GET" && method !== "HEAD") {
       // A read of the test environment of the run: a Connect call that only gets data, or the renewal of the login. Recorded as a read, never counted as sending.
       // The rules hold only on an origin the person who declared the test environment named, so a secret of the run may go there; a redirect stays on those origins.
-      // A strict scope keeps out a declared host the inventory did not set.
+      // A strict scope gives no free read to a declared host the inventory did not set: such a request goes on as a write would, through the budget.
       const environment = scope.strict && !inScope(scope, url) ? null : environmentReadOf(context, request);
       if (environment) {
         (guard.reads ??= []).push({ at: new Date().toISOString(), method, url: url.slice(0, MAX_URL), rule: environment.id, fixed: true });

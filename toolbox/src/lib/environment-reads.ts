@@ -34,7 +34,7 @@ export const ENVIRONMENT_READS: readonly EnvironmentRead[] = [
     method: "POST",
     origin: "https://<verklaarde origin van de testomgeving>",
     path: "/…/refresh",
-    reasonNl: "Een POST zonder formulier en met een body van hooguit 4 KB naar een pad dat eindigt op refresh, in een run met een inlog. loep neemt aan dat zo'n verzoek de inlogsessie van de run vernieuwt; dat volgt uit het pad, niet uit wat de server doet",
+    reasonNl: "Een POST zonder formulier en met een body van hooguit 4 KB naar een pad dat eindigt op refresh, op een host of onder een pad dat de inlog noemt (zoals auth, token of session), in een run met een inlog. loep neemt aan dat zo'n verzoek de inlogsessie van de run vernieuwt; dat volgt uit het pad, niet uit wat de server doet",
     testEnvironment: true,
   },
 ];
@@ -58,7 +58,7 @@ const CHANGING_WORDS = new Set([
   "grant", "join", "leave", "post", "write", "mark", "enable", "disable", "register", "unregister", "subscribe", "unsubscribe", "accept",
   "decline", "confirm", "trigger", "run", "execute", "deploy", "sync", "import", "rotate", "upsert", "archive", "restore", "logout", "login",
   "ack", "purge", "clear", "consume", "increment", "lock", "claim", "destroy", "publish", "init", "issue", "mint", "pop", "dequeue", "close",
-  "release", "notify", "refresh", "renew", "track",
+  "release", "notify", "refresh", "renew", "track", "code", "otp", "next", "verification", "verify", "sms", "pin", "challenge", "magic", "link",
 ]);
 
 /** Words that join a second action to the read: `GetAndLockItem`, `ListOrCreate`, `GetThenDelete`. */
@@ -79,6 +79,18 @@ export function readsByName(method: string): boolean {
 /** A refresh sends at most a small token, never a form. */
 export const REFRESH_MAX_BODY_BYTES = 4096;
 const FORM_TYPES = new Set(["application/x-www-form-urlencoded", "multipart/form-data"]);
+
+/** Stems that mark a host or a part of a path as the login: `authn`, `auth-api`, `oauth2`, `sso`. */
+const AUTH_STEMS = ["auth", "token", "session", "oauth", "oidc", "login", "sso", "identity", "id"];
+
+/** Whether a name holds a word that starts with one of `AUTH_STEMS`. */
+const namesLogin = (name: string): boolean => name.toLowerCase().split(/[^a-z0-9]+/).some((word) => AUTH_STEMS.some((stem) => word.startsWith(stem)));
+
+/** Whether a refresh renews a login, not some other thing: the first label of the host, or a segment of the path before `refresh`, names the login. `/api/keys/42/refresh` does not. */
+export function refreshOfLogin(url: string): boolean {
+  const parsed = new URL(url);
+  return namesLogin(parsed.hostname.split(".")[0]!) || parsed.pathname.split("/").filter(Boolean).slice(0, -1).some(namesLogin);
+}
 
 export interface EnvironmentRequest {
   method: string;
@@ -113,7 +125,7 @@ export function environmentReadFor(request: EnvironmentRequest, environment: Tes
     return preflight || RPC_CONTENT_TYPES.has(type) ? ENVIRONMENT_READS[0]! : null;
   }
   const last = path.split("/").filter(Boolean).pop() ?? "";
-  if (!environment.loggedIn || last !== "refresh") return null;
+  if (!environment.loggedIn || last !== "refresh" || !refreshOfLogin(request.url)) return null;
   // A preflight carries no body; the POST that follows is asked again. A form is no refresh.
   if (preflight) return ENVIRONMENT_READS[1]!;
   // The browser gives no body to read both for a POST without one and for a body that is streamed. Without a content type it
