@@ -84,17 +84,19 @@ test("an app that sends a visitor without a session to its own screen: that scre
     // A page that loaded long enough ago costs no wait.
     await page.waitForTimeout(4500);
     const started = Date.now();
-    await addressAfterLateRedirect(page, done.mark);
+    await addressAfterLateRedirect(page, done.mark, `${origin}/app/overzicht`);
     assert.ok(Date.now() - started < 500, `waited ${Date.now() - started} ms`);
-    // A fresh page of another origin in the run is not waited on either: only the site of the login sends away late.
-    await page.goto(`${origin.replace("127.0.0.1", "localhost")}/openbaar`);
+    // A fresh page asked on another origin in the run is not waited on: only the site of the login sends away late.
+    const elsewhere = `${origin.replace("127.0.0.1", "localhost")}/openbaar`;
+    await page.goto(elsewhere);
     const other = Date.now();
-    await addressAfterLateRedirect(page, done.mark);
+    await addressAfterLateRedirect(page, done.mark, elsewhere);
     assert.ok(Date.now() - other < 500, `waited ${Date.now() - other} ms on another origin`);
-    await page.goto(`${origin}/openbaar`);
+    // A page asked on the site of the login is, also when the browser ended up elsewhere first.
+    await page.goto(elsewhere);
     const own = Date.now();
-    await addressAfterLateRedirect(page, done.mark);
-    assert.ok(Date.now() - own >= 2000, `waited only ${Date.now() - own} ms on the site of the login`);
+    await addressAfterLateRedirect(page, done.mark, `${origin}/app/overzicht`);
+    assert.ok(Date.now() - own >= 2000, `waited only ${Date.now() - own} ms for a page asked on the site of the login`);
   } finally {
     await browser.close();
   }

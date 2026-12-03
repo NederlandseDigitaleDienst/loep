@@ -490,12 +490,12 @@ export async function settledUrl(page: Page, { quietMs = 6000, maxMs = 20_000 }:
  * loaded, so a page that loaded long ago costs nothing. Returns the address then, or as soon
  * as it changed. On any other site the address right away.
  */
-export async function addressAfterLateRedirect(page: Page, mark: Pick<LoginMark, "loggedOutAfterMs" | "origin">): Promise<string> {
+export async function addressAfterLateRedirect(page: Page, mark: Pick<LoginMark, "loggedOutAfterMs" | "origin">, asked: string): Promise<string> {
   if (mark.loggedOutAfterMs === undefined) return page.url();
-  // Only the site of the login was seen to send a visitor away late. A page of another origin in the run, such as
-  // documentation anybody can read, is not waited on: a session that ran out still shows on the landing page,
-  // which every step of the sweep opens before and after its work.
-  if (originOf(page.url()) !== mark.origin) return page.url();
+  // Only the site of the login was seen to send a visitor away late. A page asked on another origin in the run, such
+  // as documentation anybody can read, is not waited on. The address asked decides, not where the server sent the
+  // browser: a page of the site may first go to the party that logs in and move on from there later.
+  if (originOf(asked) !== mark.origin) return page.url();
   const windowMs = Math.min(mark.loggedOutAfterMs * 1.5 + 1000, 15_000);
   const sinceLoad = await page
     .evaluate(() => {
@@ -544,7 +544,7 @@ export function throwIfLoginExpired(): void {
 export async function landingFellBack(page: Page, mark: LoginMark): Promise<string | null> {
   await gotoEnd(page, mark.landingUrl, { waitUntil: "load" });
   await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
-  const final = await addressAfterLateRedirect(page, mark);
+  const final = await addressAfterLateRedirect(page, mark, mark.landingUrl);
   return loggedOutReasonNl(mark, { asked: mark.landingUrl, final, passwordField: await passwordFieldShows(page) });
 }
 
@@ -565,7 +565,7 @@ export async function watchLogin(page: Page, asked: string): Promise<boolean> {
   const mark = runLoginMark();
   if (!mark) return false;
   // A site that sends a visitor without a session away in the page itself does so a moment after the page loaded.
-  const final = await addressAfterLateRedirect(page, mark);
+  const final = await addressAfterLateRedirect(page, mark, asked);
   const suspicion = loggedOutReasonNl(mark, { asked, final, passwordField: await passwordFieldShows(page) });
   if (!suspicion) return false;
   if (samePage(asked, mark.landingUrl) || (await landingFellBack(page, mark))) expire(asked, suspicion);
