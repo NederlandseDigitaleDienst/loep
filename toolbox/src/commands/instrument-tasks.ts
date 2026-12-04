@@ -1825,6 +1825,7 @@ export async function recordAttempts(runDir: string, keys: string[]): Promise<Re
   refuseUnderSeal(join(runDir, "tasks"));
   const index = await loadInstrumentIndex(runDir);
   const attempts = { ...(index.attempts ?? {}) };
+  const attemptsFrom = { ...(index.attemptsFrom ?? {}) };
   const rounds: Record<Phase, string | undefined> = { walks: undefined, judges: "judge", verifiers: "final", finishers: "finish" };
   for (const key of keys) {
     const at = key.indexOf(":");
@@ -1833,9 +1834,14 @@ export async function recordAttempts(runDir: string, keys: string[]): Promise<Re
     const part = at < 0 || !PHASES.includes(phase) ? null : partNamed(index, phase === "walks" ? { pageType: id } : { criterion: id, round: rounds[phase] });
     if (!part) throw new Error(`--attempted: "${key}" is no task of this run; write <phase>:<id>, with phase ${PHASES.join(", ")}`);
     // An agent that could not see the images did not get to try: the task keeps its attempts for a model that sees them (#800).
-    if (imagesNotSeenIn(join(runDir, part.output)) !== null) continue;
+    // Its session did work and leaves no result once a person took the answer away, so `pending` would count it as a stalled
+    // session (#751): the stalled sessions of the task count from here on, as after `unskip`.
+    if (imagesNotSeenIn(join(runDir, part.output)) !== null) {
+      attemptsFrom[key] = new Date().toISOString();
+      continue;
+    }
     attempts[key] = (attempts[key] ?? 0) + 1;
   }
-  await writeJson(join(runDir, INDEX), { ...index, attempts });
+  await writeJson(join(runDir, INDEX), { ...index, attempts, ...(Object.keys(attemptsFrom).length > 0 ? { attemptsFrom } : {}) });
   return attempts;
 }
