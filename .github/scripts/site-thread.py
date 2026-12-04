@@ -11,7 +11,8 @@ Tab in the menu Meer opties, the checker pressed Tab three times and failed it.
 Every number, time, quote and record the page shows comes from the run. This
 script reads them from the run, writes them to site/data/bevinding.json together
 with the screenshot the checker took, and checks that every value it wrote also
-appears in site/index.html, so a page that drifts from the run fails here.
+appears in site/index.html, so a page that drifts from the run fails here. The
+timeline of the whole audit and its figures belong to site-replay.py.
 
 The run may be packed (gepakt.loep). The archive is only read, never changed.
 
@@ -150,15 +151,8 @@ def extract(run: Run) -> dict:
     recheck_tab = read_json(recheck_dir / "observations" / recheck_session / f"{RECHECK_TAB}.json")
     recheck_before = read_json(recheck_dir / "observations" / recheck_session / f"{int(RECHECK_TAB) - 1:04d}.json")
 
-    steps = read_json(run.root / "manifest.json")["steps"]
-    evaluates = [s["at"] for s in steps if s["command"] == "evaluate"]
-    tasks = [s["at"] for s in steps if s["command"] == "tasks"]
     signature = read_json(run.root / "signed" / "signature.json")
 
-    inventory = read_json(run.root / "inventory.json")["pages"]
-    contrast = read_json(run.root / "contrast.json")
-    names = list(run.index or {}) + [str(p.relative_to(run.root)) for p in (run.root / "observations").glob("*/*.json")]
-    observations = sorted({n for n in names if re.fullmatch(r"observations/[^/]+/\d{4}\.json", n)})
 
     menu_note = next(o for o in judged["observations"] if "Meer opties" in o["checkedNl"])
     return {
@@ -218,29 +212,12 @@ def extract(run: Run) -> dict:
             "decision": decision["decision"],
             "what": decision["whatNl"].split(";")[0],
         },
-        "day": {
-            "start": clock(steps[0]["at"]),
-            "measure": clock(next(s["at"] for s in steps if s["command"] == "collect")),
-            "agentsFrom": clock(tasks[0]),
-            "agentsUntil": clock(tasks[-1]),
-            "report": clock(evaluates[0]),
-            "signed": clock(signature["signedAt"]),
-        },
-        "figures": {
-            "pages": len(inventory),
-            "observations": len(observations),
-            "sessions": len({n.split("/")[1] for n in observations}),
-            "contrast": sum(len(p["measurements"]) for p in contrast),
-            "criteria": len(evaluation["criteria"]),
-            "open": sum(c["outcome"] == "cantTell" for c in evaluation["criteria"]),
-            "signatures": 1,
-        },
     }
 
 
 def shown(data: dict) -> list[str]:
     """The values the page has to show, written as the page writes them."""
-    f, j, c, o, r, d, day, n = (data[k] for k in ("finding", "judge", "check", "order", "recheck", "decision", "day", "figures"))
+    f, j, c, o, r, d = (data[k] for k in ("finding", "judge", "check", "order", "recheck", "decision"))
     values = [
         f["title"], f["criterionTitle"], f"Ernst {f['severity']}",
         j["session"], j["start"], j["menuNote"], j["tab"]["id"], j["tab"]["command"], j["record"],
@@ -248,8 +225,6 @@ def shown(data: dict) -> list[str]:
         o["id"], o["at"], f"van {o['total']}", f"{o['middle']['from']} tot en met {o['middle']['to']}", f"{o['middle']['yFrom']} tot {o['middle']['yTo']}",
         r["session"], r["start"], r["tab"]["id"],
         f"{d['decided']}: {d['decision']}", d["what"], d["planned"],
-        day["start"], day["measure"], day["agentsFrom"], day["agentsUntil"], day["report"], day["signed"],
-        f"{n['pages']} pagina's", number(n["observations"]), number(n["contrast"]), f"{n['criteria']} oordelen", f"{n['open']} open",
     ]
     for t in (j["tab"], c["tab"], r["tab"]):
         values += [s for s in t["stops"] if s] + [t["from"], f"{t['viewport']['width']} pixels breed"]

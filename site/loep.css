@@ -38,7 +38,7 @@
 
 @media (min-width: 64rem) {
   .lp-follow {
-    grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+    grid-template-columns: minmax(0, 3fr) minmax(0, 9fr);
     gap: var(--primitives-space-64);
     align-items: start;
   }
@@ -510,68 +510,7 @@
   color: var(--semantics-content-accent-color);
 }
 
-/* ---------- The figures under the comparison ---------- */
-
-.lp-figures {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--primitives-space-24) var(--primitives-space-48);
-  font: var(--primitives-font-body-md-regular-snug);
-  color: var(--context-content-color);
-}
-
-.lp-figure {
-  display: block;
-  font: var(--primitives-font-display-2-sm);
-  font-variant-numeric: tabular-nums;
-  color: var(--semantics-content-accent-color);
-}
-
-/* ---------- Lanes and acts ---------- */
-
-.lp-lanes {
-  display: grid;
-  gap: var(--primitives-space-12);
-}
-
-.lp-acts {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--primitives-space-32);
-}
-
-.lp-act {
-  display: grid;
-  gap: var(--primitives-space-8);
-}
-
-.lp-act-title {
-  /* No automatic hyphens in short words; a long word breaks at its soft hyphen, or anywhere if it must. */
-  overflow-wrap: anywhere;
-  hyphens: manual;
-  font: var(--primitives-font-display-4-sm);
-  color: var(--context-content-color);
-  margin: 0 0 var(--primitives-space-4);
-}
-
-.lp-act-clock {
-  display: block;
-  margin-block-start: var(--primitives-space-2);
-  font: var(--primitives-font-body-md-semi-bold-snug);
-  font-variant-numeric: tabular-nums;
-  color: var(--context-content-secondary-color);
-}
-
-.lp-act-number {
-  display: block;
-  font: var(--primitives-font-body-md-regular-snug);
-  color: var(--context-content-secondary-color);
-}
+/* ---------- The replay of the audit ---------- */
 
 .lp-lane-script {
   --lp-lane-color: var(--semantics-categories-groen-filled-background-color);
@@ -597,157 +536,266 @@
   --lp-lane-content-secondary: var(--semantics-categories-oranje-tinted-content-secondary-color);
 }
 
-.lp-lane {
-  --context-content-color: var(--lp-lane-content);
-  --context-content-secondary-color: var(--lp-lane-content-secondary);
-  border-radius: var(--primitives-corner-radius-md);
-  padding: var(--primitives-space-16);
-  border-inline-start: 8px solid var(--lp-lane-color);
-  background: var(--lp-lane-background);
+.lp-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-/* A lane with nothing to do in this act: the same box, outlined instead of filled. */
-.lp-lane-empty {
-  background: transparent;
-  border: 2px dashed var(--lp-lane-color);
-  padding-inline-start: calc(var(--primitives-space-16) + 6px);
-  --context-content-color: var(--semantics-content-secondary-color);
+.lp-replay-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--primitives-space-32);
 }
 
-.lp-lane-name {
-  display: inline-block;
-  margin: 0 0 var(--primitives-space-8);
-  padding: var(--primitives-space-2) var(--primitives-space-8);
-  border-radius: var(--primitives-corner-radius-sm);
-  background: var(--lp-lane-color);
-  color: var(--lp-lane-on-color);
-  font: var(--primitives-font-body-sm-semi-bold-tight);
+@media (min-width: 64rem) {
+  .lp-replay-panel {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 9fr);
+    gap: var(--primitives-space-48);
+    align-items: start;
+  }
 }
 
-.lp-steps {
+.lp-replay-state {
+  display: grid;
+  gap: var(--primitives-space-24);
+  align-content: start;
+}
+
+.lp-replay-clock {
+  margin: 0;
+  display: grid;
+  gap: var(--primitives-space-4);
+  color: var(--context-content-color);
+}
+
+.lp-replay-time {
+  font: var(--primitives-font-display-2-md);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+@media (min-width: 64rem) {
+  .lp-replay-time {
+    font: var(--primitives-font-display-2-lg);
+    line-height: 1;
+  }
+}
+
+@media (max-width: 40rem) {
+  .lp-replay-time {
+    font: var(--primitives-font-display-2-sm);
+    line-height: 1;
+  }
+
+  .lp-replay-counts dd {
+    font: var(--primitives-font-display-4-sm);
+  }
+}
+
+.lp-replay-phase {
+  font: var(--primitives-font-display-5-md);
+  color: var(--context-content-secondary-color);
+}
+
+/* Who is at work: the lane colour is a dot beside the name, the words say the state. */
+.lp-replay-lanes {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: var(--primitives-space-8);
-}
-
-.lp-step {
-  margin: 0;
-  /* No automatic hyphens in short words; a long word breaks at its soft hyphen, or anywhere if it must. */
-  overflow-wrap: anywhere;
-  hyphens: manual;
-  font: var(--primitives-font-body-md-regular-snug);
-  color: var(--context-content-color);
-}
-
-.lp-trace {
-  display: block;
-  margin-block-start: var(--primitives-space-4);
-  padding-inline-start: var(--primitives-space-24);
-  position: relative;
-  font: var(--primitives-font-body-sm-semi-bold-snug);
-}
-
-/* The same knot as on the thread above: this is where the finding passed. */
-.lp-trace::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: 0;
-  inset-block-start: 0.15em;
-  box-sizing: border-box;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  border: 3px solid var(--semantics-content-accent-color);
-  background: var(--semantics-surfaces-base-background-color);
-}
-
-.lp-lane-labels {
-  display: none;
-}
-
-.lp-legend {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: var(--primitives-space-8);
-  margin: 0;
-  font: var(--primitives-font-body-md-regular-snug);
+  gap: var(--primitives-space-6);
+  font: var(--primitives-font-body-sm-regular-snug);
   color: var(--context-content-secondary-color);
 }
 
-.lp-legend::before {
-  content: "";
-  flex: none;
-  box-sizing: border-box;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  border: 3px solid var(--semantics-content-accent-color);
+.lp-replay-lanes li {
+  display: flex;
+  gap: var(--primitives-space-8);
+  align-items: center;
 }
 
-/*
- * On a wide screen: lanes as rows, acts as columns, the lane names once on the left.
- * One grid holds it all: a column for the names, four for the acts, a row for the act
- * titles and one per lane. The names and the acts take their rows from it as subgrids,
- * so a name is always as tall as its lane, at any width, zoom or text spacing.
- */
-@media (min-width: 64rem) {
-  .lp-lanes {
-    grid-template-columns: 6.5rem repeat(4, minmax(0, 1fr));
-    grid-template-rows: auto repeat(3, auto) auto;
-    column-gap: var(--primitives-space-16);
-    row-gap: var(--primitives-space-12);
-  }
+.lp-replay-who {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--primitives-space-6);
+  min-width: 4.5rem;
+  font: var(--primitives-font-body-sm-semi-bold-snug);
+  color: var(--context-content-color);
+}
 
-  .lp-lane-labels {
-    grid-column: 1;
-    grid-row: 1 / span 4;
-    display: grid;
-    grid-template-rows: subgrid;
-  }
+.lp-replay-who::before {
+  content: "";
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: var(--primitives-corner-radius-full);
+  border: 2px solid var(--lp-lane-color);
+}
 
-  .lp-lane-labels span {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--primitives-corner-radius-md);
-    font: var(--primitives-font-body-lg-semi-bold-tight);
-  }
+.lp-replay-lanes li.lp-active .lp-replay-who::before {
+  background: var(--lp-lane-color);
+}
 
-  .lp-lane-labels span.lp-lane-script,
-  .lp-lane-labels span.lp-lane-agent,
-  .lp-lane-labels span.lp-lane-mens {
-    background: var(--lp-lane-color);
-    color: var(--lp-lane-on-color);
-  }
+.lp-replay-lanes li.lp-active {
+  color: var(--context-content-color);
+}
 
-  .lp-acts {
-    grid-column: 2 / span 4;
-    grid-row: 1 / span 4;
-    grid-template-columns: subgrid;
-    grid-template-rows: subgrid;
-    gap: inherit;
-  }
+.lp-replay-counts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--primitives-space-16) var(--primitives-space-24);
+}
 
-  .lp-act {
-    grid-row: 1 / span 4;
-    grid-template-rows: subgrid;
-    gap: inherit;
-  }
+.lp-replay-counts div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+}
 
-  .lp-legend {
-    grid-row: 5;
-  }
+.lp-replay-counts dt {
+  font: var(--primitives-font-body-sm-regular-snug);
+  color: var(--context-content-secondary-color);
+}
 
-  .lp-lane-name {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
+.lp-replay-counts dd {
+  margin: 0;
+  font: var(--primitives-font-display-4-md);
+  font-variant-numeric: tabular-nums;
+  color: var(--context-content-color);
+}
+
+/* What loep does right now: a fixed height, so the panel does not jump while it plays. */
+.lp-replay-now {
+  display: flex;
+  gap: var(--primitives-space-12);
+  align-items: flex-start;
+  min-height: 5.5rem;
+  padding-block-start: var(--primitives-space-16);
+  border-block-start: 1px solid var(--semantics-dividers-color);
+}
+
+.lp-replay-now p {
+  margin: 0;
+  font: var(--primitives-font-body-sm-regular-snug);
+  color: var(--context-content-color);
+  overflow-wrap: anywhere;
+}
+
+.lp-replay-shot {
+  flex: none;
+  width: 7.5rem;
+  height: auto;
+  aspect-ratio: 240 / 150;
+  border-radius: var(--primitives-corner-radius-sm);
+  box-shadow: 0 0 0 1px var(--semantics-dividers-color);
+}
+
+.lp-replay-shot[hidden] {
+  display: none;
+}
+
+/* The grid of criteria: a cell per criterion, its state in a mark and in words for a screen reader. */
+.lp-replay-grid {
+  display: grid;
+  gap: var(--primitives-space-16);
+}
+
+.lp-grid-group {
+  display: grid;
+  gap: var(--primitives-space-8);
+}
+
+.lp-grid-label {
+  margin: 0;
+  font: var(--primitives-font-body-sm-semi-bold-snug);
+  color: var(--context-content-secondary-color);
+}
+
+.lp-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr));
+  gap: var(--primitives-space-6);
+}
+
+.lp-cell {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--primitives-space-4);
+  min-height: 2.5rem;
+  padding: var(--primitives-space-4) var(--primitives-space-8);
+  box-sizing: border-box;
+  border-radius: var(--primitives-corner-radius-sm);
+  border: 2px solid var(--semantics-dividers-color);
+  color: var(--context-content-color);
+  text-decoration: none;
+  font: var(--primitives-font-body-sm-semi-bold-snug);
+  font-variant-numeric: tabular-nums;
+}
+
+.lp-cell:hover .lp-cell-id {
+  text-decoration: underline;
+}
+
+.lp-cell:focus-visible {
+  outline: var(--semantics-focus-ring-outline);
+  outline-offset: var(--semantics-focus-ring-outline-offset);
+}
+
+.lp-cell-mark {
+  font: var(--primitives-font-body-md-semi-bold-tight);
+}
+
+.lp-cell-passed {
+  border-color: var(--semantics-content-success-color);
+}
+
+.lp-cell-passed .lp-cell-mark {
+  color: var(--semantics-content-success-color);
+}
+
+.lp-cell-failed {
+  border-color: var(--semantics-content-critical-color);
+}
+
+.lp-cell-failed .lp-cell-mark {
+  color: var(--semantics-content-critical-color);
+}
+
+.lp-cell-inapplicable,
+.lp-cell-wait {
+  color: var(--context-content-secondary-color);
+}
+
+.lp-cell-busy {
+  border-color: var(--semantics-content-accent-color);
+  background: var(--semantics-surfaces-tinted-background-color);
+}
+
+.lp-cell-first {
+  border-style: dashed;
+}
+
+.lp-cell-flip {
+  border-width: 4px;
+}
+
+/* The moment a verdict turns: held for a moment while it plays. */
+.lp-cell-now {
+  outline: 3px solid var(--semantics-content-accent-color);
+  outline-offset: 3px;
+}
+
+.lp-replay-legend {
+  margin: 0;
+  font: var(--primitives-font-body-sm-regular-snug);
+  color: var(--context-content-secondary-color);
 }
