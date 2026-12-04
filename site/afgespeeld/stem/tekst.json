@@ -34,12 +34,12 @@
  ],
  "intro3": [
   {
-   "text": "Wat loep beweert, moet het kunnen aanwijzen. Elke zin in het rapport gaat terug op een meting.",
+   "text": "Wat loep beweert, moet het kunnen aanwijzen. Elke bevinding in het rapport noemt de metingen waarop ze steunt.",
    "subs": [
     "Wat loep beweert, moet het kunnen aanwijzen",
     {
-     "text": "Elke zin in het rapport gaat terug op een meting",
-     "from": "Elke zin"
+     "text": "Elke bevinding noemt de metingen waarop ze steunt",
+     "from": "Elke bevinding"
     }
    ]
   }
@@ -59,16 +59,16 @@
  ],
  "intro5": [
   {
-   "text": "Niets is in scène gezet. Elke stap komt uit het onderzoek zelf, alleen gaat de klok sneller.",
+   "text": "Niets is verzonnen. Elke stap komt uit het onderzoek zelf, alleen loopt de klok sneller.",
    "subs": [
-    "Niets is in scène gezet",
+    "Niets is verzonnen",
     {
      "text": "Elke stap komt uit het onderzoek zelf",
      "from": "Elke stap"
     },
     {
-     "text": "alleen gaat de klok sneller",
-     "from": "alleen gaat"
+     "text": "alleen loopt de klok sneller",
+     "from": "alleen loopt"
     }
    ]
   }
@@ -392,11 +392,11 @@
  ],
  "judges": [
   {
-   "text": "Alle metingen liggen er nu. Getoetst wordt op 56 criteria, de eisen voor toegankelijkheid. Per criterium krijgt een agent een dossier met alles wat erover gemeten is, en die geeft een oordeel.",
+   "text": "Alle metingen liggen er nu. Getoetst wordt op 55 criteria, de eisen voor toegankelijkheid. Per criterium krijgt een agent een dossier met alles wat erover gemeten is, en die geeft een oordeel.",
    "subs": [
     "Alle metingen liggen er nu",
     {
-     "text": "Getoetst wordt op 56 criteria, de eisen voor toegankelijkheid",
+     "text": "Getoetst wordt op 55 criteria, de eisen voor toegankelijkheid",
      "from": "Getoetst"
     },
     {
@@ -408,7 +408,7 @@
      "from": "en die geeft"
     }
    ],
-   "say": "Alle metingen liggen er nu. Getoetst wordt op zesenvijftig criteria, de eisen voor toegankelijkheid. Per criterium krijgt een agent een dossier met alles wat erover gemeten is, en die geeft een oordeel."
+   "say": "Alle metingen liggen er nu. Getoetst wordt op vijfenvijftig criteria, de eisen voor toegankelijkheid. Per criterium krijgt een agent een dossier met alles wat erover gemeten is, en die geeft een oordeel."
   }
  ],
  "f131": [
@@ -769,15 +769,23 @@
    ]
   },
   {
-   "text": "In het designsysteem, waar het menu vandaan komt, was het toen al hersteld. Tab na het laatste item sluit het menu, en de focus gaat verder na de knop die het opende.",
+   "text": "Het menu komt uit het designsysteem, en daar werd het hersteld op de middag van dit onderzoek zelf, terwijl loep nog oordeelde. Tab na het laatste item sluit nu het menu, en de focus gaat verder op de pagina.",
    "subs": [
-    "In het designsysteem was het menu al hersteld",
+    "Het menu komt uit het designsysteem",
     {
-     "text": "Tab na het laatste item sluit het menu",
+     "text": "Daar werd het hersteld, de middag van dit onderzoek",
+     "from": "en daar werd"
+    },
+    {
+     "text": "terwijl loep nog oordeelde",
+     "from": "terwijl loep"
+    },
+    {
+     "text": "Tab na het laatste item sluit nu het menu",
      "from": "Tab na"
     },
     {
-     "text": "en de focus gaat verder na de knop die het opende",
+     "text": "en de focus gaat verder op de pagina",
      "from": "en de focus"
     }
    ]
@@ -896,9 +904,9 @@
  ],
  "outro1": [
   {
-   "text": "Ruim zevenduizend waarnemingen, en negen criteria die niet voldoen.",
+   "text": "Ruim zevenduizend handelingen van agents, en negen criteria die niet voldoen.",
    "subs": [
-    "Ruim zevenduizend waarnemingen",
+    "Ruim zevenduizend handelingen van agents",
     {
      "text": "en negen criteria die niet voldoen",
      "from": "en negen"
@@ -926,12 +934,12 @@
  ],
  "outro3": [
   {
-   "text": "Elke zin in het rapport leidt terug naar de meting eronder, met tijd en sessie.",
+   "text": "Elke bevinding in het rapport leidt terug naar de metingen eronder, en elke meting naar de agent die haar deed.",
    "subs": [
-    "Elke zin in het rapport leidt terug naar de meting",
+    "Elke bevinding leidt terug naar de metingen eronder",
     {
-     "text": "met tijd en sessie",
-     "from": "met tijd"
+     "text": "en elke meting naar de agent die haar deed",
+     "from": "en elke meting"
     }
    ]
   }

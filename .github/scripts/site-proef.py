@@ -616,7 +616,8 @@ TRANSCRIPT_START, TRANSCRIPT_END = "<!-- transcript:start -->", "<!-- transcript
 
 
 def write_transcript(index: Path) -> None:
-    """What the voice says, in order, as text in the page: for a visitor without JavaScript.
+    """What the voice says, in order, as text in the page under "Wat de stem zegt": to read along, or
+    instead of listening, also without JavaScript.
 
     The voice is made by site-proef-stem.py into afgespeeld/stem/draaiboek.json. Without that file the
     section stays empty."""
@@ -625,7 +626,7 @@ def write_transcript(index: Path) -> None:
     out = []
     if script.exists():
         lines = [l for l in json.loads(script.read_text())["lines"] if l.get("spoken")]
-        out.append("<h2>Wat de stem zegt</h2>\n<ol>")
+        out.append("<ol>")
         out += [f"<li>{escape(l['spoken'])}</li>" for l in lines]
         out.append("</ol>")
     page = index.read_text()
@@ -649,8 +650,10 @@ def stamp_versions(index: Path) -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--stamp":
-        stamp_versions(Path(sys.argv[2]).expanduser() / "afgespeeld" / "index.html")
+        index = Path(sys.argv[2]).expanduser() / "afgespeeld" / "index.html"
+        write_transcript(index)
+        stamp_versions(index)
         sys.exit(0)
     if len(sys.argv) != 5:
-        sys.exit("usage: site-proef.py <run-dir> <site-dir> <design-system clone> <NeRDS clone>\n       site-proef.py --stamp <site-dir>")
+        sys.exit("usage: site-proef.py <run-dir> <site-dir> <design-system clone> <NeRDS clone>\n       site-proef.py --stamp <site-dir>   (transcript from the voice script, then the versions)")
     main(*(Path(a).expanduser() for a in sys.argv[1:5]))

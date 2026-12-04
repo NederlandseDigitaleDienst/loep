@@ -1981,7 +1981,23 @@ pre {
   color: var(--context-link-is-hovered-color);
 }
 
-/* What the voice says, as text: only for a page without JavaScript, where nothing plays. */
-.pf-transcript {
-  display: none;
+/* The notes under the panel next to each other. What the voice says is long: it scrolls in its box. */
+.pf-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--primitives-space-8) var(--primitives-space-24);
+}
+
+.pf-about-text.pf-said {
+  max-height: min(60vh, 32rem);
+  overflow-y: auto;
+}
+
+.pf-said ol {
+  margin: 0;
+  padding-left: 1.5em;
+}
+
+.pf-said li {
+  margin: 0 0 var(--primitives-space-8);
 }

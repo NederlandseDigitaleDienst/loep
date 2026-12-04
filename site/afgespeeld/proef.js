@@ -1091,7 +1091,7 @@
     f211: { hold: 6, lines: [L("Meten is nog geen oordelen. De regel-engine Alfa meldt op de startpagina " + sia84() + " scrollgebieden die het toetsenbord niet bereikt, zoals deze paginatitel.", 0.1),
       L("De controleur meet: overflow visible, de titel scrolt niet. 2.1.1 voldoet.", 6)] },
     f1412: { hold: 5, lines: [L("Met de ruimere tekstafstand uit WCAG past Over NeRDS niet meer in de navigatie. De link schuift achter de knop Meer opties en blijft te bereiken: 1.4.12 voldoet.", 0.1)] },
-    closing: { hold: 4, lines: [L("Dit was het hele onderzoek: 29 pagina's, de metingen links, de agents rechts, en 56 oordelen.", 0.1)] },
+    closing: { hold: 4, lines: [L("Dit was het hele onderzoek: 29 pagina's, de metingen links, de agents rechts, en 55 oordelen.", 0.1)] },
     evaluated: { at: evaluated, lines: [L(clock(evaluated).slice(0, 5) + ": elk criterium heeft een oordeel. Het onderzoek zelf duurde drie uur.")] },
     hover: { hold: 4, lines: [L("Ook de toestanden worden gemeten. Wijst de muis Feedback aan, dan komt er een grijs vlak achter de tekst: " + ratio(D.hover.ratio) + " : 1, de eis is " + ratio(D.hover.required) + " : 1.", 0.1)] },
     others: { at: Math.max.apply(null, otherRepairs.map(function (r) { return r.to; })) + 1,
@@ -2550,7 +2550,8 @@
   points.forEach(function (pt) { if (pt.moment) pt.hold = holds.filter(function (h) { return Math.abs(h.t - pt.t - 0.0001) < 1e-6; })[0]; });
   var stepsOnly = points.filter(function (pt) { return pt.step; });
 
-  var cells = D.criteria.map(function (c) {
+  // The 55 criteria of WCAG 2.2 A and AA. 4.1.1 is only in WCAG 2.1: the report keeps it apart, the panel leaves it out.
+  var cells = D.criteria.filter(function (c) { return c.id !== "4.1.1"; }).map(function (c) {
     var li = document.createElement("li");
     li.innerHTML = "<span></span><span aria-hidden='true'></span>";
     li.firstChild.textContent = c.id;

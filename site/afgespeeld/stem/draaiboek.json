@@ -1,6 +1,6 @@
 {
  "voice": "elevenlabs",
- "seconds": 480.98,
+ "seconds": 485.816,
  "fragments": 70,
  "lines": [
   {
@@ -66,13 +66,13 @@
      "text": "Wat loep beweert, moet het kunnen aanwijzen"
     },
     {
-     "at": 2.79,
-     "text": "Elke zin in het rapport gaat terug op een meting"
+     "at": 2.52,
+     "text": "Elke bevinding noemt de metingen waarop ze steunt"
     }
    ],
-   "spoken": "Wat loep beweert, moet het kunnen aanwijzen. Elke zin in het rapport gaat terug op een meting.",
+   "spoken": "Wat loep beweert, moet het kunnen aanwijzen. Elke bevinding in het rapport noemt de metingen waarop ze steunt.",
    "file": "intro3.mp3",
-   "seconds": 5.578
+   "seconds": 6.174
   },
   {
    "id": "intro4",
@@ -105,20 +105,20 @@
    "subs": [
     {
      "at": 0.0,
-     "text": "Niets is in scène gezet"
+     "text": "Niets is verzonnen"
     },
     {
-     "at": 1.91,
+     "at": 1.42,
      "text": "Elke stap komt uit het onderzoek zelf"
     },
     {
-     "at": 4.23,
-     "text": "alleen gaat de klok sneller"
+     "at": 3.83,
+     "text": "alleen loopt de klok sneller"
     }
    ],
-   "spoken": "Niets is in scène gezet. Elke stap komt uit het onderzoek zelf, alleen gaat de klok sneller.",
+   "spoken": "Niets is verzonnen. Elke stap komt uit het onderzoek zelf, alleen loopt de klok sneller.",
    "file": "intro5.mp3",
-   "seconds": 5.76
+   "seconds": 5.385
   },
   {
    "id": "find",
@@ -645,21 +645,21 @@
      "text": "Alle metingen liggen er nu"
     },
     {
-     "at": 1.8,
-     "text": "Getoetst wordt op 56 criteria, de eisen voor toegankelijkheid"
+     "at": 2.03,
+     "text": "Getoetst wordt op 55 criteria, de eisen voor toegankelijkheid"
     },
     {
-     "at": 6.28,
+     "at": 6.21,
      "text": "Per criterium krijgt een agent een dossier"
     },
     {
-     "at": 10.91,
+     "at": 10.7,
      "text": "en die geeft een oordeel"
     }
    ],
-   "spoken": "Alle metingen liggen er nu. Getoetst wordt op 56 criteria, de eisen voor toegankelijkheid. Per criterium krijgt een agent een dossier met alles wat erover gemeten is, en die geeft een oordeel.",
+   "spoken": "Alle metingen liggen er nu. Getoetst wordt op 55 criteria, de eisen voor toegankelijkheid. Per criterium krijgt een agent een dossier met alles wat erover gemeten is, en die geeft een oordeel.",
    "file": "judges.mp3",
-   "seconds": 12.071
+   "seconds": 12.32
   },
   {
    "id": "f131",
@@ -858,7 +858,7 @@
    "line": 1,
    "at": 8215.098,
    "hold": 6,
-   "after": 6.4799999999999995,
+   "after": 6.364,
    "subtitle": "De controleur meet: overflow visible, de titel scrolt niet. 2.1.1 voldoet.",
    "subs": [
     {
@@ -1075,7 +1075,7 @@
    "line": 1,
    "at": 10483.062,
    "hold": 7,
-   "after": 8.799999999999999,
+   "after": 8.254999999999999,
    "subtitle": "Na Enter op Link toevoegen schuift de knop met de focus van 725 naar 857 pixels, onder de rand van het scherm van 800. Ernst: midden.",
    "subs": [
     {
@@ -1231,27 +1231,35 @@
    "subs": [
     {
      "at": 0.0,
-     "text": "In het designsysteem was het menu al hersteld"
+     "text": "Het menu komt uit het designsysteem"
     },
     {
-     "at": 4.6,
-     "text": "Tab na het laatste item sluit het menu"
+     "at": 2.27,
+     "text": "Daar werd het hersteld, de middag van dit onderzoek"
     },
     {
-     "at": 6.76,
-     "text": "en de focus gaat verder na de knop die het opende"
+     "at": 5.49,
+     "text": "terwijl loep nog oordeelde"
+    },
+    {
+     "at": 7.37,
+     "text": "Tab na het laatste item sluit nu het menu"
+    },
+    {
+     "at": 9.95,
+     "text": "en de focus gaat verder op de pagina"
     }
    ],
-   "spoken": "In het designsysteem, waar het menu vandaan komt, was het toen al hersteld. Tab na het laatste item sluit het menu, en de focus gaat verder na de knop die het opende.",
+   "spoken": "Het menu komt uit het designsysteem, en daar werd het hersteld op de middag van dit onderzoek zelf, terwijl loep nog oordeelde. Tab na het laatste item sluit nu het menu, en de focus gaat verder op de pagina.",
    "file": "repair-2.mp3",
-   "seconds": 9.678
+   "seconds": 12.108
   },
   {
    "id": "repair",
    "line": 2,
    "at": 28162.088,
    "hold": 26,
-   "after": 21.534,
+   "after": 22.342,
    "subtitle": "Die wijziging zit in versie 0.13.2 van het designsysteem.",
    "subs": [
     {
@@ -1488,16 +1496,16 @@
    "subs": [
     {
      "at": 0.0,
-     "text": "Ruim zevenduizend waarnemingen"
+     "text": "Ruim zevenduizend handelingen van agents"
     },
     {
-     "at": 2.23,
+     "at": 2.67,
      "text": "en negen criteria die niet voldoen"
     }
    ],
-   "spoken": "Ruim zevenduizend waarnemingen, en negen criteria die niet voldoen.",
+   "spoken": "Ruim zevenduizend handelingen van agents, en negen criteria die niet voldoen.",
    "file": "outro1.mp3",
-   "seconds": 4.425
+   "seconds": 4.894
   },
   {
    "id": "outro2",
@@ -1547,16 +1555,16 @@
    "subs": [
     {
      "at": 0.0,
-     "text": "Elke zin in het rapport leidt terug naar de meting"
+     "text": "Elke bevinding leidt terug naar de metingen eronder"
     },
     {
-     "at": 3.39,
-     "text": "met tijd en sessie"
+     "at": 3.75,
+     "text": "en elke meting naar de agent die haar deed"
     }
    ],
-   "spoken": "Elke zin in het rapport leidt terug naar de meting eronder, met tijd en sessie.",
+   "spoken": "Elke bevinding in het rapport leidt terug naar de metingen eronder, en elke meting naar de agent die haar deed.",
    "file": "outro3.mp3",
-   "seconds": 4.72
+   "seconds": 6.187
   },
   {
    "id": "outro4",
