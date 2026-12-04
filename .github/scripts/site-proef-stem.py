@@ -169,7 +169,9 @@ def duration(path: Path) -> float:
 
 # English loanwords the cloned voice says in English: IPA between slashes, which eleven_v4 reads.
 # Only the text sent to ElevenLabs changes; captions and tekst.json keep the plain word.
-PRONOUNCE = [(re.compile(r"\bagents\b", re.I), "/ˈeɪdʒənts/"), (re.compile(r"\bagent\b", re.I), "/ˈeɪdʒənt/")]
+# Off by default: the Dutch "agent" sounded better. --english-agent turns it on.
+ENGLISH_AGENT = [(re.compile(r"\bagents\b", re.I), "/ˈeɪdʒənts/"), (re.compile(r"\bagent\b", re.I), "/ˈeɪdʒənt/")]
+PRONOUNCE: list = []
 
 
 def pronounce(text: str) -> str:
@@ -331,6 +333,7 @@ def write_book_js(out: Path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--voice", choices=["say", "elevenlabs"], default="say")
+    parser.add_argument("--english-agent", action="store_true", help="say agent and agents in English (IPA); off by default")
     parser.add_argument("--dry-run", action="store_true", help="show what would be made and asked, make and ask nothing")
     parser.add_argument("--show-book", action="store_true", help="print the points of BOOK and stop")
     parser.add_argument("--budget",type=int, default=80, help="calls to ElevenLabs in total, across runs")
@@ -339,6 +342,8 @@ def main():
     parser.add_argument("--out", type=Path, default=OUT, help="where the fragments go")
     parser.add_argument("--env-file", type=Path, default=CACHE / ".env")
     args = parser.parse_args()
+    if args.english_agent:
+        PRONOUNCE.extend(ENGLISH_AGENT)
 
     if args.book_js:
         write_book_js(args.out)

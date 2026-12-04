@@ -1069,7 +1069,7 @@
     c312: { hold: 2, lines: [L("De controleur meet 3.1.2 opnieuw op een verse pagina en komt tot hetzelfde oordeel.", 0.1)] },
     f144: { hold: 6, lines: [L("De agent zet de pagina op 200%. De tekst in het citaatblok wordt maar 1,78 keer zo groot: 1.4.4 voldoet niet.", 0.1)] },
     f247: { hold: 7, lines: [L("In de laatste ronde draait 2.4.7 om. De aanleiding kwam om 15:13 van de controleur van 2.4.11.", 0.1),
-      L("Na Enter op Link toevoegen schuift de knop met de focus van 725 naar 857 pixels, onder de rand van het scherm van 800. Ernst: midden.", 8.4)] },
+      L("Na Enter op Link toevoegen schuift de knop met de focus van 725 naar 857 pixels, onder de rand van het scherm van 800. Ernst: midden.", 7.9)] },
     f246: { hold: 4, lines: [L("2.4.6 voldoet niet: op " + pn(13) + " staan onder één kop twee uitklappers die allebei Praktische tips heten, met verschillende tips erin.", 0.1)] },
     f246b: { hold: 4, lines: [L("Nagemeten in NeRDS 0.3.14: de twee uitklappers hebben nu elk een eigen naam. 2.4.6 is opgelost.", 0.1)] },
     f211: { hold: 6, lines: [L("Meten is nog geen oordelen. De regel-engine Alfa meldt op de startpagina " + sia84() + " scrollgebieden die het toetsenbord niet bereikt, zoals deze paginatitel.", 0.1),
