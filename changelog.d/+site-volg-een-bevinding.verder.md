@@ -1,1 +1,0 @@
-De beginpagina van de site verwijst nu naar afgespeeld/, waar het onderzoek van de eigen site van 29 oktober in ongeveer negen minuten opnieuw afspeelt op een kopie van die site, met een verteller in stem en ondertitel. Het rapport van dat onderzoek staat op de site onder voorbeeld/nerds/.

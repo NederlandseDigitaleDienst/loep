@@ -1,1 +1,0 @@
-Het HTML-rapport en de site van loep gebruiken `@nldd/design-system` 0.29.3 in plaats van 0.28.0. Een lang woord in een smalle kolom, een knop of een tag loopt in het rapport niet meer buiten de rand, maar breekt af, met een afbreekstreepje waar dat kan. De inhoud van het rapport en de oordelen veranderen niet.

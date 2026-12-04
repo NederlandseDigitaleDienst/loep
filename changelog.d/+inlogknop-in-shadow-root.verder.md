@@ -1,1 +1,0 @@
-Het eigen inlogscherm van een app wordt nu ook herkend als de knop om in te loggen in een shadow root staat, zoals bij een knop uit een designsysteem. loep weigerde de sessie dan, omdat de aangewezen pagina ook zonder inlog te zien leek.
