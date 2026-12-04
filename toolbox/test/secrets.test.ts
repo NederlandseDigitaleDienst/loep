@@ -1273,6 +1273,30 @@ test("a register of a run with a login, with some dozens of cookies and their ol
   assert.ok(code < 48 * 1024 * 1024, `${(code / 1024 / 1024).toFixed(1)} MB of code`);
 });
 
+test("a cookie that went from a long token to a short value keeps its old tokens within the room for code", () => {
+  // A short value counts as a word and always has its pattern; its old long values may not ride along on that.
+  const script = `
+    import v8 from "node:v8";
+    import { randomBytes } from "node:crypto";
+    const { Shield } = await import(${JSON.stringify(fileURLToPath(new URL("../src/lib/secrets.ts", import.meta.url)))});
+    const code = () => v8.getHeapSpaceStatistics().filter((space) => space.space_name.startsWith("code")).reduce((sum, space) => sum + space.space_used_size, 0);
+    const value = (length) => randomBytes(length).toString("base64").slice(0, length);
+    const secrets = Array.from({ length: 32 }, (_, index) => ({ real: value(7), alias: "loepsecret" + String(index).padStart(6, "x"), source: "session-cookie", origins: ["https://a.example"], slot: String(index), previous: Array.from({ length: 8 }, () => value(400)), at: "" }));
+    const before = code();
+    const shield = new Shield({ secrets });
+    const line = "<p>" + secrets.map((secret) => encodeURIComponent(secret.previous[3])).join(" ") + "</p>";
+    const body = Buffer.from(line.repeat(Math.ceil(1_000_000 / line.length)));
+    const swapped = shield.inwardBytes(body, "text/html").toString("latin1");
+    const left = secrets.filter((secret) => swapped.includes(encodeURIComponent(secret.previous[3])));
+    console.log(JSON.stringify({ code: code() - before, left: left.length }));
+  `;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 120_000 });
+  assert.equal(result.status, 0, result.stderr.slice(-2000));
+  const { code, left } = JSON.parse(result.stdout.trim().split("\n").at(-1)!) as { code: number; left: number };
+  assert.equal(left, 0);
+  assert.ok(code < 48 * 1024 * 1024, `${(code / 1024 / 1024).toFixed(1)} MB of code`);
+});
+
 test("a run with a session token of some kilobytes works: the browser starts, the site gets it, and it is nowhere in the run", async () => {
   const long = randomValue(3000);
   const site = await siteWith((request, response) => {

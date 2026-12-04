@@ -358,9 +358,11 @@ interface WantedForm {
 }
 
 /**
- * The way to find each of these forms, within `MAX_PATTERN_COST` together. A short value that only
- * counts as a word always gets its pattern: it has fewer than `MIN_BINARY_VALUE` characters, and a
- * plain search cannot tell a word from a piece of a number.
+ * The way to find each of these forms, within `MAX_PATTERN_COST` together. A short form of a value that
+ * only counts as a word always gets its pattern: it has fewer than `MIN_BINARY_VALUE` characters, and a
+ * plain search cannot tell a word from a piece of a number. A longer form of such a value, such as the
+ * long token a cookie had before it got a short value, takes its turn like any other: it does not stand
+ * by chance, and a dozen of them would otherwise fill the room for code again.
  */
 function matchersFor(wanted: readonly WantedForm[]): ValueMatcher[] {
   let left = MAX_PATTERN_COST;
@@ -368,13 +370,15 @@ function matchersFor(wanted: readonly WantedForm[]): ValueMatcher[] {
   for (const old of [false, true]) {
     for (const [index, form] of wanted.entries()) {
       if (form.old !== old) continue;
-      const every = form.asWord || [...form.value].length <= MAX_EVERY_CHARACTER ? costOf(form.value, false) : Infinity;
+      const length = [...form.value].length;
+      const always = form.asWord && length < MIN_BINARY_VALUE;
+      const every = length <= MAX_EVERY_CHARACTER ? costOf(form.value, false) : Infinity;
       const signs = costOf(form.value, true);
-      if (form.asWord || every <= left) {
+      if (always || every <= left) {
         made[index] = valuePattern(form.value, form.asWord, false);
         left -= every;
       } else if (signs <= left) {
-        made[index] = valuePattern(form.value, false, true);
+        made[index] = valuePattern(form.value, form.asWord, true);
         left -= signs;
       } else made[index] = new SpelledValue(form.value);
     }
