@@ -1,14 +1,19 @@
 {
  "intro1": [
   {
-   "text": "Dit is loep, een experiment van de Nederlandse Digitale Dienst. Scripts en agents doen het onderzoek, en een mens staat ervoor in.",
+   "text": "Dit is loep, een experiment van de Nederlandse Digitale Dienst. Scripts en AI-agents doen het onderzoek, en een mens staat ervoor in.",
    "subs": [
     "Dit is loep, een experiment van de Nederlandse Digitale Dienst",
     {
-     "text": "Scripts en agents doen het onderzoek, een mens staat ervoor in",
-     "from": "Scripts"
+     "text": "Scripts en AI-agents doen het onderzoek",
+     "from": "Scripts en"
+    },
+    {
+     "text": "en een mens staat ervoor in",
+     "from": "en een mens"
     }
-   ]
+   ],
+   "say": "Dit is loep, een experiment van de Nederlandse Digitale Dienst. Scripts en AI agents doen het onderzoek, en een mens staat ervoor in."
   }
  ],
  "intro2": [
@@ -111,9 +116,13 @@
  ],
  "recipe": [
   {
-   "text": "Wat de agent opent, schrijft die op als recept. Dit recept opent het venster Feedback, kiest Vraag en typt een testbericht, zonder het te versturen.",
+   "text": "Wat de agent opent, schrijft die op als recept, de stappen om er weer te komen. Dit recept opent het venster Feedback, kiest Vraag en typt een testbericht, zonder het te versturen.",
    "subs": [
     "Wat de agent opent, wordt een recept",
+    {
+     "text": "de stappen om er weer te komen",
+     "from": "de stappen"
+    },
     {
      "text": "Dit recept opent het venster Feedback",
      "from": "Dit recept"
@@ -367,18 +376,23 @@
  ],
  "judges": [
   {
-   "text": "Alle metingen liggen er nu. Per criterium krijgt een agent een dossier met alles wat erover gemeten is, en die moet een oordeel geven.",
+   "text": "Alle metingen liggen er nu. Getoetst wordt op 56 criteria, de eisen voor toegankelijkheid. Per criterium krijgt een agent een dossier met alles wat erover gemeten is, en die geeft een oordeel.",
    "subs": [
     "Alle metingen liggen er nu",
+    {
+     "text": "Getoetst wordt op 56 criteria, de eisen voor toegankelijkheid",
+     "from": "Getoetst"
+    },
     {
      "text": "Per criterium krijgt een agent een dossier",
      "from": "Per criterium"
     },
     {
-     "text": "en die moet een oordeel geven",
-     "from": "en die moet"
+     "text": "en die geeft een oordeel",
+     "from": "en die geeft"
     }
-   ]
+   ],
+   "say": "Alle metingen liggen er nu. Getoetst wordt op zesenvijftig criteria, de eisen voor toegankelijkheid. Per criterium krijgt een agent een dossier met alles wat erover gemeten is, en die geeft een oordeel."
   }
  ],
  "f131": [
@@ -399,23 +413,23 @@
  ],
  "f246": [
   {
-   "text": "Twee uitklappers onder één kop heten allebei Praktische tips. Op naam zijn ze niet uit elkaar te houden.",
+   "text": "Twee uitklappers onder één kop heten allebei Praktische tips, dus wie alleen de naam hoort, weet niet welke welke is.",
    "subs": [
     "Twee uitklappers onder één kop heten Praktische tips",
     {
-     "text": "Op naam zijn ze niet uit elkaar te houden",
-     "from": "Op naam"
+     "text": "Wie alleen de naam hoort, weet niet welke welke is",
+     "from": "dus wie"
     }
    ]
   }
  ],
  "f1410": [
   {
-   "text": "Een criterium dat voldoet: op een smal scherm schuift niets opzij.",
+   "text": "Een criterium dat voldoet: op een smal scherm hoef je nergens opzij te scrollen.",
    "subs": [
-    "Een criterium dat voldoet",
+    "Dit voldoet",
     {
-     "text": "Op een smal scherm schuift niets opzij",
+     "text": "Op een smal scherm hoef je nergens opzij te scrollen",
      "from": "op een smal"
     }
    ]
@@ -448,24 +462,28 @@
  ],
  "f244": [
   {
-   "text": "Op de pagina Versies heten links alleen een nummer of een code. Daar heeft een schermlezer niets aan.",
+   "text": "Op de pagina Versies heten links alleen een nummer of een code. Laat je ze voorlezen, dan weet je niet waar ze heen gaan.",
    "subs": [
     "Op de pagina Versies heten links een nummer of code",
     {
-     "text": "Daar heeft een schermlezer niets aan",
-     "from": "Daar heeft"
+     "text": "Laat je ze voorlezen, dan weet je niet waarheen",
+     "from": "Laat je"
     }
    ]
   }
  ],
  "f312": [
   {
-   "text": "En hier vijf Engelse woorden, die een schermlezer als Nederlands uitspreekt.",
+   "text": "Vijf Engelse woorden, die een schermlezer als Nederlands uitspreekt, en dan versta je ze niet.",
    "subs": [
     "Vijf Engelse woorden",
     {
      "text": "die een schermlezer als Nederlands uitspreekt",
      "from": "die een"
+    },
+    {
+     "text": "en dan versta je ze niet",
+     "from": "en dan"
     }
    ]
   }
@@ -488,29 +506,37 @@
  ],
  "f211": [
   {
-   "text": "Een regel-engine meldt 38 scrollgebieden.",
-   "say": "Een regel-engine meldt achtendertig scrollgebieden.",
+   "text": "Een automatische test meldt 38 stukken die scrollen, maar niet met het toetsenbord te bereiken zijn.",
    "subs": [
-    "Een regel-engine meldt 38 scrollgebieden"
-   ]
+    "Een automatische test meldt 38 scrollende stukken",
+    {
+     "text": "niet te bereiken met het toetsenbord",
+     "from": "maar niet"
+    }
+   ],
+   "say": "Een automatische test meldt achtendertig stukken die scrollen, maar niet met het toetsenbord te bereiken zijn."
   },
   {
-   "text": "De controleur kijkt het na en meet: de titel scrolt helemaal niet. Dus 2.1.1 voldoet gewoon.",
-   "say": "De controleur kijkt het na en meet: de titel scrolt helemaal niet. Dus twee één één voldoet gewoon.",
+   "text": "De controleur meet na. De titel scrolt helemaal niet, dus er valt niets te bereiken, en 2.1.1 voldoet gewoon.",
    "subs": [
-    "De controleur meet dat de titel niet scrolt",
+    "De controleur meet na",
     {
-     "text": "Dus 2.1.1 voldoet gewoon",
-     "from": "Dus twee"
+     "text": "De titel scrolt helemaal niet",
+     "from": "De titel"
+    },
+    {
+     "text": "dus er valt niets te bereiken, 2.1.1 voldoet",
+     "from": "dus er"
     }
-   ]
+   ],
+   "say": "De controleur meet na. De titel scrolt helemaal niet, dus er valt niets te bereiken, en twee één één voldoet gewoon."
   }
  ],
  "check": [
   {
-   "text": "De controleur doet hetzelfde, maar drukt drie keer op Tab. Na GitHub verlaat de focus de pagina. Wie met het toetsenbord werkt, slaat zo de rest van de pagina over en raakt de weg kwijt.",
+   "text": "De controleur gaat niet af op dat oordeel, maar probeert het zelf, en drukt drie keer op Tab. Na GitHub verlaat de focus de pagina. Wie met het toetsenbord werkt, slaat zo de rest van de pagina over en raakt de weg kwijt.",
    "subs": [
-    "De controleur drukt drie keer op Tab",
+    "De controleur probeert het zelf, drie keer Tab",
     {
      "text": "Na GitHub verlaat de focus de pagina",
      "from": "Na GitHub"
@@ -555,15 +581,19 @@
  ],
  "f144": [
   {
-   "text": "De controleur bevestigt ook dit. Op 200 procent groeit de tekst in een citaatblok maar 1,78 keer.",
+   "text": "De controleur bevestigt ook dit. Wie de tekst twee keer zo groot zet, krijgt hem in een citaatblok maar 1,78 keer zo groot.",
    "subs": [
     "De controleur bevestigt ook dit",
     {
-     "text": "Op 200 procent groeit citaattekst maar 1,78 keer",
-     "from": "Op tweehonderd"
+     "text": "Wie de tekst twee keer zo groot zet",
+     "from": "Wie de"
+    },
+    {
+     "text": "krijgt citaattekst maar 1,78 keer zo groot",
+     "from": "krijgt"
     }
    ],
-   "say": "De controleur bevestigt ook dit. Op tweehonderd procent groeit de tekst in een citaatblok maar één komma achtenzeventig keer."
+   "say": "De controleur bevestigt ook dit. Wie de tekst twee keer zo groot zet, krijgt hem in een citaatblok maar één komma achtenzeventig keer zo groot."
   }
  ],
  "f1412": [
@@ -585,41 +615,70 @@
  ],
  "lastRound": [
   {
-   "text": "Waar nog iets open was, volgt een laatste ronde, voor drie criteria.",
+   "text": "Soms blijft er iets liggen, en daarvoor is er een laatste ronde. Zoals bij 2.4.7: zie je waar de focus staat, als je met het toetsenbord werkt?",
    "subs": [
-    "Waar nog iets open was, volgt een laatste ronde"
-   ]
+    "Soms blijft er iets liggen, dan volgt een laatste ronde",
+    {
+     "text": "Zoals bij 2.4.7, zie je waar de focus staat?",
+     "from": "Zoals bij"
+    },
+    {
+     "text": "als je met het toetsenbord werkt",
+     "from": "als je met"
+    }
+   ],
+   "say": "Soms blijft er iets liggen, en daarvoor is er een laatste ronde. Zoals bij twee vier zeven: zie je waar de focus staat, als je met het toetsenbord werkt?"
   }
  ],
  "f247": [
   {
-   "text": "Ook bij 2.4.7 kantelt het oordeel.",
-   "say": "Ook bij twee vier zeven kantelt het oordeel.",
+   "text": "De beoordelaar en de controleur keurden het allebei goed. Maar de controleur van een ander criterium zag iets vreemds, en gaf het door.",
    "subs": [
-    "Ook bij 2.4.7 kantelt het oordeel"
+    "Beoordelaar en controleur keurden het goed",
+    {
+     "text": "Maar de controleur van een ander criterium zag iets",
+     "from": "Maar de"
+    },
+    {
+     "text": "en gaf het door",
+     "from": "en gaf"
+    }
    ]
   },
   {
-   "text": "Na Enter op Link toevoegen schuift de focus onder de rand van het scherm. Wie het toetsenbord gebruikt, ziet dan niet meer waar de focus is.",
+   "text": "Dus meet een agent het na, op een smal scherm. Wie in het feedbackvenster op Enter drukt bij Link toevoegen, ziet niet meer waar de focus is: de knop met de focus schuift onder de rand.",
    "subs": [
-    "Na Enter op Link toevoegen schuift de focus onder de rand",
+    "Een agent meet het na, op een smal scherm",
     {
-     "text": "Wie het toetsenbord gebruikt, ziet niet waar de focus is",
-     "from": "Wie het"
+     "text": "Enter bij Link toevoegen in het feedbackvenster",
+     "from": "Wie in"
+    },
+    {
+     "text": "en je ziet niet meer waar de focus is",
+     "from": "ziet niet"
+    },
+    {
+     "text": "De knop met de focus schuift onder de rand",
+     "from": "de knop met"
     }
    ]
   }
  ],
  "evaluated": [
   {
-   "text": "Om vier uur heeft elk criterium een oordeel. Het onderzoek zelf duurde zo'n drie uur.",
+   "text": "Dus voldoet ook 2.4.7 niet. Om vier uur heeft elk criterium een oordeel, en het onderzoek zelf duurde zo'n drie uur.",
    "subs": [
-    "Om vier uur heeft elk criterium een oordeel",
+    "Dus voldoet ook 2.4.7 niet",
+    {
+     "text": "Om vier uur heeft elk criterium een oordeel",
+     "from": "Om vier"
+    },
     {
      "text": "Het onderzoek zelf duurde zo'n drie uur",
-     "from": "Het onderzoek"
+     "from": "en het onderzoek"
     }
-   ]
+   ],
+   "say": "Dus voldoet ook twee vier zeven niet. Om vier uur heeft elk criterium een oordeel, en het onderzoek zelf duurde zo'n drie uur."
   }
  ],
  "report": [
@@ -665,15 +724,15 @@
  ],
  "decision1": [
   {
-   "text": "Dan is de eigenaar aan zet: voor 2.4.3 wordt herstel gepland.",
-   "say": "Dan is de eigenaar aan zet: voor twee vier drie wordt herstel gepland.",
+   "text": "Dan is de eigenaar van de site aan zet: voor 2.4.3 wordt herstel gepland.",
    "subs": [
-    "De eigenaar is aan zet",
+    "Dan is de eigenaar van de site aan zet",
     {
      "text": "Voor 2.4.3 wordt herstel gepland",
      "from": "voor twee"
     }
-   ]
+   ],
+   "say": "Dan is de eigenaar van de site aan zet: voor twee vier drie wordt herstel gepland."
   }
  ],
  "repair": [
@@ -824,9 +883,13 @@
  ],
  "outro2": [
   {
-   "text": "Een melding van een regel-engine telt pas als een meting haar bevestigt.",
+   "text": "Wat een automatische test meldt, telt pas als een meting het bevestigt.",
    "subs": [
-    "Een melding telt pas als een meting haar bevestigt"
+    "Wat een automatische test meldt",
+    {
+     "text": "telt pas als een meting het bevestigt",
+     "from": "telt pas"
+    }
    ]
   },
   {
@@ -850,12 +913,16 @@
  ],
  "outro4": [
   {
-   "text": "Dezelfde avond kwam er een nieuwe versie van de site. Zes van de acht gebreken zijn nagemeten en opgelost, voor de andere twee is herstel gepland.",
+   "text": "Dezelfde avond kwam er een nieuwe versie van de site. De negen criteria kwamen neer op acht gebreken. Zes zijn nagemeten en opgelost, voor de andere twee is herstel gepland.",
    "subs": [
     "Dezelfde avond kwam er een nieuwe versie van de site",
     {
-     "text": "Zes van de acht gebreken zijn opgelost",
-     "from": "Zes van"
+     "text": "De negen criteria kwamen neer op acht gebreken",
+     "from": "De negen"
+    },
+    {
+     "text": "Zes zijn nagemeten en opgelost",
+     "from": "Zes zijn"
     },
     {
      "text": "voor de andere twee is herstel gepland",

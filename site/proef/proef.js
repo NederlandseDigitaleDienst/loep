@@ -2839,7 +2839,7 @@
   var book = window.loepVoiceBook;
   if (!reduced && book && book.lines) {
     var lines = {};
-    book.lines.forEach(function (l) { if (l.file) (lines[l.id] = lines[l.id] || [])[l.line] = { file: l.file, seconds: l.seconds, spoken: l.spoken, subs: l.subs }; });
+    book.lines.forEach(function (l) { if (l.file) (lines[l.id] = lines[l.id] || [])[l.line] = { file: l.hash ? l.file + "?v=" + l.hash : l.file, seconds: l.seconds, spoken: l.spoken, subs: l.subs }; });
     voice.lines = lines;
     ui.voiceButton.hidden = false;
     if (voice.on) rebuildHere();

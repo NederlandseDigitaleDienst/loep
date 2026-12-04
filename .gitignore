@@ -12,3 +12,4 @@ validatie/*/bestaand-rapport.*
 *idle-session.json
 # De cache en de sleutel van de stem van de afgespeelde run
 .voice/
+__pycache__/

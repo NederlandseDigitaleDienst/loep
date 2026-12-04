@@ -1,6 +1,6 @@
 {
  "voice": "elevenlabs",
- "seconds": 434.998,
+ "seconds": 470.674,
  "fragments": 69,
  "lines": [
   {
@@ -16,13 +16,17 @@
      "text": "Dit is loep, een experiment van de Nederlandse Digitale Dienst"
     },
     {
-     "at": 3.84,
-     "text": "Scripts en agents doen het onderzoek, een mens staat ervoor in"
+     "at": 4.12,
+     "text": "Scripts en AI-agents doen het onderzoek"
+    },
+    {
+     "at": 6.58,
+     "text": "en een mens staat ervoor in"
     }
    ],
-   "spoken": "Dit is loep, een experiment van de Nederlandse Digitale Dienst. Scripts en agents doen het onderzoek, en een mens staat ervoor in.",
+   "spoken": "Dit is loep, een experiment van de Nederlandse Digitale Dienst. Scripts en AI-agents doen het onderzoek, en een mens staat ervoor in.",
    "file": "intro1.mp3",
-   "seconds": 7.633
+   "seconds": 8.336
   },
   {
    "id": "intro2",
@@ -37,17 +41,17 @@
      "text": "Nu wordt een site zo eens in de drie jaar onderzocht"
     },
     {
-     "at": 3.11,
+     "at": 2.95,
      "text": "terwijl er elke week iets verandert"
     },
     {
-     "at": 5.23,
+     "at": 5.25,
      "text": "Met loep kan het vaker"
     }
    ],
    "spoken": "Nu wordt een site zo eens in de drie jaar onderzocht, terwijl er elke week iets verandert. Met loep kan het vaker.",
    "file": "intro2.mp3",
-   "seconds": 6.574
+   "seconds": 6.584
   },
   {
    "id": "intro3",
@@ -171,17 +175,17 @@
      "text": "Achter een pagina zitten menu's en vensters"
     },
     {
-     "at": 5.1,
+     "at": 5.02,
      "text": "Dus verkent eerst een agent de site"
     },
     {
-     "at": 7.07,
+     "at": 7.15,
      "text": "en zoekt uit wat er allemaal open kan"
     }
    ],
    "spoken": "Een pagina is meer dan wat je ziet als hij laadt, er zitten menu's en vensters achter. Dus verkent eerst een agent de site, en zoekt uit wat er allemaal open kan.",
    "file": "explore.mp3",
-   "seconds": 9.239
+   "seconds": 9.342
   },
   {
    "id": "recipe",
@@ -196,21 +200,25 @@
      "text": "Wat de agent opent, wordt een recept"
     },
     {
-     "at": 3.23,
+     "at": 3.0,
+     "text": "de stappen om er weer te komen"
+    },
+    {
+     "at": 5.15,
      "text": "Dit recept opent het venster Feedback"
     },
     {
-     "at": 6.06,
+     "at": 7.74,
      "text": "kiest Vraag en typt een testbericht"
     },
     {
-     "at": 8.07,
+     "at": 9.76,
      "text": "zonder het te versturen"
     }
    ],
-   "spoken": "Wat de agent opent, schrijft die op als recept. Dit recept opent het venster Feedback, kiest Vraag en typt een testbericht, zonder het te versturen.",
+   "spoken": "Wat de agent opent, schrijft die op als recept, de stappen om er weer te komen. Dit recept opent het venster Feedback, kiest Vraag en typt een testbericht, zonder het te versturen.",
    "file": "recipe.mp3",
-   "seconds": 9.628
+   "seconds": 11.266
   },
   {
    "id": "checks",
@@ -225,13 +233,13 @@
      "text": "Een recept telt pas als het werkt"
     },
     {
-     "at": 2.85,
+     "at": 2.69,
      "text": "Dus speelt een script elk recept na"
     }
    ],
    "spoken": "Maar een recept telt pas als het werkt. Dus speelt een script elk recept na, op een verse pagina.",
    "file": "checks.mp3",
-   "seconds": 6.39
+   "seconds": 6.37
   },
   {
    "id": "round1",
@@ -600,13 +608,13 @@
      "text": "Wat VoiceOver zegt, gaat mee als bewijs"
     },
     {
-     "at": 4.06,
+     "at": 3.9,
      "text": "Geen bevinding steunt erop"
     }
    ],
    "spoken": "Wat VoiceOver zegt, gaat mee als bewijs bij vier criteria. Geen bevinding steunt erop.",
    "file": "voiceover-2.mp3",
-   "seconds": 5.67
+   "seconds": 5.78
   },
   {
    "id": "judges",
@@ -621,17 +629,21 @@
      "text": "Alle metingen liggen er nu"
     },
     {
-     "at": 1.96,
+     "at": 1.8,
+     "text": "Getoetst wordt op 56 criteria, de eisen voor toegankelijkheid"
+    },
+    {
+     "at": 6.28,
      "text": "Per criterium krijgt een agent een dossier"
     },
     {
-     "at": 6.13,
-     "text": "en die moet een oordeel geven"
+     "at": 10.91,
+     "text": "en die geeft een oordeel"
     }
    ],
-   "spoken": "Alle metingen liggen er nu. Per criterium krijgt een agent een dossier met alles wat erover gemeten is, en die moet een oordeel geven.",
+   "spoken": "Alle metingen liggen er nu. Getoetst wordt op 56 criteria, de eisen voor toegankelijkheid. Per criterium krijgt een agent een dossier met alles wat erover gemeten is, en die geeft een oordeel.",
    "file": "judges.mp3",
-   "seconds": 7.525
+   "seconds": 12.071
   },
   {
    "id": "f131",
@@ -646,17 +658,17 @@
      "text": "Een eerste afkeuring"
     },
     {
-     "at": 1.78,
+     "at": 1.8,
      "text": "In de navigatie staan de links los, niet in een lijst"
     },
     {
-     "at": 4.72,
+     "at": 4.85,
      "text": "Een schermlezer zegt niet hoeveel links er komen"
     }
    ],
    "spoken": "Een eerste afkeuring. In de navigatie staan de links los, niet in een lijst, dus een schermlezer zegt niet hoeveel links er komen.",
    "file": "f131.mp3",
-   "seconds": 7.969
+   "seconds": 8.187
   },
   {
    "id": "f246",
@@ -671,13 +683,13 @@
      "text": "Twee uitklappers onder één kop heten Praktische tips"
     },
     {
-     "at": 4.01,
-     "text": "Op naam zijn ze niet uit elkaar te houden"
+     "at": 3.71,
+     "text": "Wie alleen de naam hoort, weet niet welke welke is"
     }
    ],
-   "spoken": "Twee uitklappers onder één kop heten allebei Praktische tips. Op naam zijn ze niet uit elkaar te houden.",
+   "spoken": "Twee uitklappers onder één kop heten allebei Praktische tips, dus wie alleen de naam hoort, weet niet welke welke is.",
    "file": "f246.mp3",
-   "seconds": 6.507
+   "seconds": 6.998
   },
   {
    "id": "f1410",
@@ -689,16 +701,16 @@
    "subs": [
     {
      "at": 0.0,
-     "text": "Een criterium dat voldoet"
+     "text": "Dit voldoet"
     },
     {
-     "at": 1.81,
-     "text": "Op een smal scherm schuift niets opzij"
+     "at": 1.62,
+     "text": "Op een smal scherm hoef je nergens opzij te scrollen"
     }
    ],
-   "spoken": "Een criterium dat voldoet: op een smal scherm schuift niets opzij.",
+   "spoken": "Een criterium dat voldoet: op een smal scherm hoef je nergens opzij te scrollen.",
    "file": "f1410.mp3",
-   "seconds": 4.192
+   "seconds": 4.674
   },
   {
    "id": "judge",
@@ -713,25 +725,25 @@
      "text": "Nu 2.4.3, de volgorde van de focus"
     },
     {
-     "at": 3.66,
+     "at": 3.37,
      "text": "De agent opent op pagina 21 het menu Meer opties"
     },
     {
-     "at": 7.37,
+     "at": 7.05,
      "text": "en drukt één keer op Tab"
     },
     {
-     "at": 9.21,
+     "at": 8.81,
      "text": "De focus gaat naar GitHub"
     },
     {
-     "at": 12.13,
+     "at": 11.65,
      "text": "en de agent keurt het goed"
     }
    ],
    "spoken": "Nu 2.4.3, de volgorde van de focus. De agent opent op pagina 21 het menu Meer opties en drukt één keer op Tab. De focus gaat naar GitHub, dat ziet er goed uit, en de agent keurt het goed.",
    "file": "judge.mp3",
-   "seconds": 14.597
+   "seconds": 13.96
   },
   {
    "id": "f244",
@@ -746,13 +758,13 @@
      "text": "Op de pagina Versies heten links een nummer of code"
     },
     {
-     "at": 4.08,
-     "text": "Daar heeft een schermlezer niets aan"
+     "at": 3.81,
+     "text": "Laat je ze voorlezen, dan weet je niet waarheen"
     }
    ],
-   "spoken": "Op de pagina Versies heten links alleen een nummer of een code. Daar heeft een schermlezer niets aan.",
+   "spoken": "Op de pagina Versies heten links alleen een nummer of een code. Laat je ze voorlezen, dan weet je niet waar ze heen gaan.",
    "file": "f244.mp3",
-   "seconds": 5.725
+   "seconds": 6.877
   },
   {
    "id": "f312",
@@ -767,13 +779,17 @@
      "text": "Vijf Engelse woorden"
     },
     {
-     "at": 1.93,
+     "at": 1.18,
      "text": "die een schermlezer als Nederlands uitspreekt"
+    },
+    {
+     "at": 3.71,
+     "text": "en dan versta je ze niet"
     }
    ],
-   "spoken": "En hier vijf Engelse woorden, die een schermlezer als Nederlands uitspreekt.",
+   "spoken": "Vijf Engelse woorden, die een schermlezer als Nederlands uitspreekt, en dan versta je ze niet.",
    "file": "f312.mp3",
-   "seconds": 4.88
+   "seconds": 5.061
   },
   {
    "id": "checkers",
@@ -788,17 +804,17 @@
      "text": "Eén oordeel is nog geen uitkomst"
     },
     {
-     "at": 2.68,
+     "at": 2.8,
      "text": "Elk oordeel krijgt een controleur"
     },
     {
-     "at": 4.76,
+     "at": 4.58,
      "text": "een tweede agent die het opnieuw nagaat"
     }
    ],
    "spoken": "Maar één oordeel is nog geen uitkomst. Elk oordeel krijgt een controleur, een tweede agent die het opnieuw nagaat, op een verse pagina.",
    "file": "checkers.mp3",
-   "seconds": 8.235
+   "seconds": 8.353
   },
   {
    "id": "f211",
@@ -810,12 +826,16 @@
    "subs": [
     {
      "at": 0.0,
-     "text": "Een regel-engine meldt 38 scrollgebieden"
+     "text": "Een automatische test meldt 38 scrollende stukken"
+    },
+    {
+     "at": 3.19,
+     "text": "niet te bereiken met het toetsenbord"
     }
    ],
-   "spoken": "Een regel-engine meldt 38 scrollgebieden.",
+   "spoken": "Een automatische test meldt 38 stukken die scrollen, maar niet met het toetsenbord te bereiken zijn.",
    "file": "f211.mp3",
-   "seconds": 2.887
+   "seconds": 5.564
   },
   {
    "id": "f211",
@@ -827,16 +847,20 @@
    "subs": [
     {
      "at": 0.0,
-     "text": "De controleur meet dat de titel niet scrolt"
+     "text": "De controleur meet na"
     },
     {
-     "at": 4.14,
-     "text": "Dus 2.1.1 voldoet gewoon"
+     "at": 1.97,
+     "text": "De titel scrolt helemaal niet"
+    },
+    {
+     "at": 3.68,
+     "text": "dus er valt niets te bereiken, 2.1.1 voldoet"
     }
    ],
-   "spoken": "De controleur kijkt het na en meet: de titel scrolt helemaal niet. Dus 2.1.1 voldoet gewoon.",
+   "spoken": "De controleur meet na. De titel scrolt helemaal niet, dus er valt niets te bereiken, en 2.1.1 voldoet gewoon.",
    "file": "f211-2.mp3",
-   "seconds": 6.168
+   "seconds": 7.909
   },
   {
    "id": "check",
@@ -848,24 +872,24 @@
    "subs": [
     {
      "at": 0.0,
-     "text": "De controleur drukt drie keer op Tab"
+     "text": "De controleur probeert het zelf, drie keer Tab"
     },
     {
-     "at": 4.11,
+     "at": 5.73,
      "text": "Na GitHub verlaat de focus de pagina"
     },
     {
-     "at": 6.03,
+     "at": 8.09,
      "text": "Wie met het toetsenbord werkt, slaat de rest over"
     },
     {
-     "at": 10.19,
+     "at": 12.2,
      "text": "en raakt de weg kwijt"
     }
    ],
-   "spoken": "De controleur doet hetzelfde, maar drukt drie keer op Tab. Na GitHub verlaat de focus de pagina. Wie met het toetsenbord werkt, slaat zo de rest van de pagina over en raakt de weg kwijt.",
+   "spoken": "De controleur gaat niet af op dat oordeel, maar probeert het zelf, en drukt drie keer op Tab. Na GitHub verlaat de focus de pagina. Wie met het toetsenbord werkt, slaat zo de rest van de pagina over en raakt de weg kwijt.",
    "file": "check.mp3",
-   "seconds": 11.557
+   "seconds": 13.55
   },
   {
    "id": "c312",
@@ -892,13 +916,13 @@
      "text": "Daarmee is het oordeel omgedraaid"
     },
     {
-     "at": 2.41,
+     "at": 2.34,
      "text": "2.4.3 voldoet niet"
     }
    ],
    "spoken": "Daarmee is het oordeel omgedraaid. 2.4.3 voldoet niet.",
    "file": "finding.mp3",
-   "seconds": 4.184
+   "seconds": 4.054
   },
   {
    "id": "finding",
@@ -913,13 +937,13 @@
      "text": "En dat is geen toeval"
     },
     {
-     "at": 1.59,
+     "at": 1.61,
      "text": "Op pagina 3, bij 1008 breed, verlaat de focus ook de pagina"
     }
    ],
    "spoken": "En dat is geen toeval: op pagina 3, bij 1008 breed, verlaat de focus de pagina ook.",
    "file": "finding-2.mp3",
-   "seconds": 6.302
+   "seconds": 6.147
   },
   {
    "id": "f144",
@@ -934,13 +958,17 @@
      "text": "De controleur bevestigt ook dit"
     },
     {
-     "at": 2.23,
-     "text": "Op 200 procent groeit citaattekst maar 1,78 keer"
+     "at": 2.26,
+     "text": "Wie de tekst twee keer zo groot zet"
+    },
+    {
+     "at": 3.99,
+     "text": "krijgt citaattekst maar 1,78 keer zo groot"
     }
    ],
-   "spoken": "De controleur bevestigt ook dit. Op 200 procent groeit de tekst in een citaatblok maar 1,78 keer.",
+   "spoken": "De controleur bevestigt ook dit. Wie de tekst twee keer zo groot zet, krijgt hem in een citaatblok maar 1,78 keer zo groot.",
    "file": "f144.mp3",
-   "seconds": 7.169
+   "seconds": 8.154
   },
   {
    "id": "f1412",
@@ -959,13 +987,13 @@
      "text": "Met ruimere tekst past Over NeRDS niet meer in de balk"
     },
     {
-     "at": 4.2,
+     "at": 4.61,
      "text": "maar het schuift in een menu en blijft bereikbaar"
     }
    ],
    "spoken": "Dit voldoet wel. Met ruimere tekst past Over NeRDS niet meer in de balk, maar het schuift netjes in een menu en blijft bereikbaar.",
    "file": "f1412.mp3",
-   "seconds": 7.486
+   "seconds": 7.34
   },
   {
    "id": "lastRound",
@@ -977,12 +1005,20 @@
    "subs": [
     {
      "at": 0.0,
-     "text": "Waar nog iets open was, volgt een laatste ronde"
+     "text": "Soms blijft er iets liggen, dan volgt een laatste ronde"
+    },
+    {
+     "at": 3.62,
+     "text": "Zoals bij 2.4.7, zie je waar de focus staat?"
+    },
+    {
+     "at": 6.93,
+     "text": "als je met het toetsenbord werkt"
     }
    ],
-   "spoken": "Waar nog iets open was, volgt een laatste ronde, voor drie criteria.",
+   "spoken": "Soms blijft er iets liggen, en daarvoor is er een laatste ronde. Zoals bij 2.4.7: zie je waar de focus staat, als je met het toetsenbord werkt?",
    "file": "lastround.mp3",
-   "seconds": 3.986
+   "seconds": 8.842
   },
   {
    "id": "f247",
@@ -994,12 +1030,20 @@
    "subs": [
     {
      "at": 0.0,
-     "text": "Ook bij 2.4.7 kantelt het oordeel"
+     "text": "Beoordelaar en controleur keurden het goed"
+    },
+    {
+     "at": 3.19,
+     "text": "Maar de controleur van een ander criterium zag iets"
+    },
+    {
+     "at": 6.57,
+     "text": "en gaf het door"
     }
    ],
-   "spoken": "Ook bij 2.4.7 kantelt het oordeel.",
+   "spoken": "De beoordelaar en de controleur keurden het allebei goed. Maar de controleur van een ander criterium zag iets vreemds, en gaf het door.",
    "file": "f247.mp3",
-   "seconds": 2.55
+   "seconds": 7.455
   },
   {
    "id": "f247",
@@ -1011,16 +1055,24 @@
    "subs": [
     {
      "at": 0.0,
-     "text": "Na Enter op Link toevoegen schuift de focus onder de rand"
+     "text": "Een agent meet het na, op een smal scherm"
     },
     {
-     "at": 4.27,
-     "text": "Wie het toetsenbord gebruikt, ziet niet waar de focus is"
+     "at": 3.1,
+     "text": "Enter bij Link toevoegen in het feedbackvenster"
+    },
+    {
+     "at": 6.62,
+     "text": "en je ziet niet meer waar de focus is"
+    },
+    {
+     "at": 8.64,
+     "text": "De knop met de focus schuift onder de rand"
     }
    ],
-   "spoken": "Na Enter op Link toevoegen schuift de focus onder de rand van het scherm. Wie het toetsenbord gebruikt, ziet dan niet meer waar de focus is.",
+   "spoken": "Dus meet een agent het na, op een smal scherm. Wie in het feedbackvenster op Enter drukt bij Link toevoegen, ziet niet meer waar de focus is: de knop met de focus schuift onder de rand.",
    "file": "f247-2.mp3",
-   "seconds": 8.082
+   "seconds": 11.23
   },
   {
    "id": "evaluated",
@@ -1032,16 +1084,20 @@
    "subs": [
     {
      "at": 0.0,
+     "text": "Dus voldoet ook 2.4.7 niet"
+    },
+    {
+     "at": 2.47,
      "text": "Om vier uur heeft elk criterium een oordeel"
     },
     {
-     "at": 3.17,
+     "at": 5.4,
      "text": "Het onderzoek zelf duurde zo'n drie uur"
     }
    ],
-   "spoken": "Om vier uur heeft elk criterium een oordeel. Het onderzoek zelf duurde zo'n drie uur.",
+   "spoken": "Dus voldoet ook 2.4.7 niet. Om vier uur heeft elk criterium een oordeel, en het onderzoek zelf duurde zo'n drie uur.",
    "file": "evaluated.mp3",
-   "seconds": 5.233
+   "seconds": 8.198
   },
   {
    "id": "report",
@@ -1056,13 +1112,13 @@
      "text": "'s Avonds wordt dat een rapport"
     },
     {
-     "at": 1.87,
+     "at": 1.92,
      "text": "loep schrijft het zelf, van voorblad tot bijlage"
     }
    ],
    "spoken": "'s Avonds wordt dat een rapport. loep schrijft het zelf, van het voorblad tot de laatste bijlage.",
    "file": "report.mp3",
-   "seconds": 5.516
+   "seconds": 5.554
   },
   {
    "id": "report",
@@ -1115,13 +1171,13 @@
      "text": "Daarna gaat er een zegel over het rapport"
     },
     {
-     "at": 3.45,
+     "at": 3.31,
      "text": "Verandert er één teken, dan klopt het zegel niet meer"
     }
    ],
    "spoken": "Daarna gaat er een zegel over het getekende rapport. Verandert er ook maar één teken, dan klopt het zegel niet meer.",
    "file": "sign-2.mp3",
-   "seconds": 6.737
+   "seconds": 6.537
   },
   {
    "id": "decision1",
@@ -1133,16 +1189,16 @@
    "subs": [
     {
      "at": 0.0,
-     "text": "De eigenaar is aan zet"
+     "text": "Dan is de eigenaar van de site aan zet"
     },
     {
-     "at": 1.75,
+     "at": 2.28,
      "text": "Voor 2.4.3 wordt herstel gepland"
     }
    ],
-   "spoken": "Dan is de eigenaar aan zet: voor 2.4.3 wordt herstel gepland.",
+   "spoken": "Dan is de eigenaar van de site aan zet: voor 2.4.3 wordt herstel gepland.",
    "file": "decision1.mp3",
-   "seconds": 4.152
+   "seconds": 4.752
   },
   {
    "id": "repair",
@@ -1159,7 +1215,7 @@
    ],
    "spoken": "Een eerder onderzoek vond dit al, op 16 oktober.",
    "file": "repair.mp3",
-   "seconds": 2.908
+   "seconds": 2.929
   },
   {
    "id": "repair",
@@ -1410,13 +1466,13 @@
      "text": "Ruim zevenduizend waarnemingen"
     },
     {
-     "at": 2.18,
+     "at": 2.23,
      "text": "en negen criteria die niet voldoen"
     }
    ],
    "spoken": "Ruim zevenduizend waarnemingen, en negen criteria die niet voldoen.",
    "file": "outro1.mp3",
-   "seconds": 4.57
+   "seconds": 4.425
   },
   {
    "id": "outro2",
@@ -1428,12 +1484,16 @@
    "subs": [
     {
      "at": 0.0,
-     "text": "Een melding telt pas als een meting haar bevestigt"
+     "text": "Wat een automatische test meldt"
+    },
+    {
+     "at": 2.17,
+     "text": "telt pas als een meting het bevestigt"
     }
    ],
-   "spoken": "Een melding van een regel-engine telt pas als een meting haar bevestigt.",
+   "spoken": "Wat een automatische test meldt, telt pas als een meting het bevestigt.",
    "file": "outro2.mp3",
-   "seconds": 4.16
+   "seconds": 4.96
   },
   {
    "id": "outro2",
@@ -1450,7 +1510,7 @@
    ],
    "spoken": "En een tweede blik kan een oordeel omdraaien.",
    "file": "outro2-2.mp3",
-   "seconds": 2.618
+   "seconds": 2.639
   },
   {
    "id": "outro3",
@@ -1465,13 +1525,13 @@
      "text": "Elke zin in het rapport leidt terug naar de meting"
     },
     {
-     "at": 3.49,
+     "at": 3.39,
      "text": "met tijd en sessie"
     }
    ],
    "spoken": "Elke zin in het rapport leidt terug naar de meting eronder, met tijd en sessie.",
    "file": "outro3.mp3",
-   "seconds": 4.595
+   "seconds": 4.72
   },
   {
    "id": "outro4",
@@ -1486,17 +1546,21 @@
      "text": "Dezelfde avond kwam er een nieuwe versie van de site"
     },
     {
-     "at": 3.14,
-     "text": "Zes van de acht gebreken zijn opgelost"
+     "at": 3.23,
+     "text": "De negen criteria kwamen neer op acht gebreken"
     },
     {
      "at": 6.63,
+     "text": "Zes zijn nagemeten en opgelost"
+    },
+    {
+     "at": 9.03,
      "text": "voor de andere twee is herstel gepland"
     }
    ],
-   "spoken": "Dezelfde avond kwam er een nieuwe versie van de site. Zes van de acht gebreken zijn nagemeten en opgelost, voor de andere twee is herstel gepland.",
+   "spoken": "Dezelfde avond kwam er een nieuwe versie van de site. De negen criteria kwamen neer op acht gebreken. Zes zijn nagemeten en opgelost, voor de andere twee is herstel gepland.",
    "file": "outro4.mp3",
-   "seconds": 8.553
+   "seconds": 10.985
   },
   {
    "id": "outro5",
@@ -1511,13 +1575,13 @@
      "text": "loep legt bewijs vast, het oordeel blijft bij een mens"
     },
     {
-     "at": 3.68,
+     "at": 3.8,
      "text": "Met een deskundige is het nog niet vergeleken"
     }
    ],
    "spoken": "loep legt bewijs vast, het oordeel blijft bij een mens. Met een deskundige is het nog niet vergeleken.",
    "file": "outro5.mp3",
-   "seconds": 6.188
+   "seconds": 6.238
   },
   {
    "id": "outro5",

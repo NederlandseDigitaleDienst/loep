@@ -17,6 +17,7 @@ The repair (the pull requests, their diffs and the releases) comes from local cl
 two public repositories, without names of authors or reviewers.
 """
 
+import hashlib
 import importlib.util
 import json
 import re
@@ -464,6 +465,7 @@ def main(run_dir: Path, site: Path, ds_repo: Path, nerds_repo: Path) -> None:
     write_still(site / "proef" / "index.html", data)
     write_desk(site / "proef" / "index.html", data)
     write_transcript(site / "proef" / "index.html")
+    stamp_versions(site / "proef" / "index.html")
     print(f"proef/data.js: {len(json.dumps(data)) // 1024} kB, {len(track)} pages, {sum(len(p['stops']) for p in track)} Tab stops, {sum(len(p['contrast']) for p in track)} contrast measurements, {len(commands)} commands, {len(criteria)} criteria")
 
 
@@ -631,7 +633,24 @@ def write_transcript(index: Path) -> None:
     index.write_text(page[:start] + "\n" + "\n".join(out) + "\n" + page[end:])
 
 
+def stamp_versions(index: Path) -> None:
+    """Put the start of the hash of each script and stylesheet of the replay in its address on the page,
+    so that an ordinary reload always gets the current one. Run again after changing one of them."""
+
+    def stamp(match: re.Match[str]) -> str:
+        file = index.parent / match.group(2)
+        if not file.is_file():
+            return match.group(0)
+        return f"{match.group(1)}{match.group(2)}?v={hashlib.sha256(file.read_bytes()).hexdigest()[:10]}{match.group(4)}"
+
+    page = index.read_text()
+    index.write_text(re.sub(r'(<script\b[^>]*\bsrc="|<link\b[^>]*\brel="stylesheet"[^>]*\bhref=")([^":?#]+\.(?:js|css))(\?v=[0-9a-f]+)?(")', stamp, page))
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--stamp":
+        stamp_versions(Path(sys.argv[2]).expanduser() / "proef" / "index.html")
+        sys.exit(0)
     if len(sys.argv) != 5:
-        sys.exit("usage: site-proef.py <run-dir> <site-dir> <design-system clone> <NeRDS clone>")
+        sys.exit("usage: site-proef.py <run-dir> <site-dir> <design-system clone> <NeRDS clone>\n       site-proef.py --stamp <site-dir>")
     main(*(Path(a).expanduser() for a in sys.argv[1:5]))

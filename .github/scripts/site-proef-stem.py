@@ -307,8 +307,12 @@ def timed_captions(line: dict, mp3: Path) -> list[dict] | None:
 # --- the run --------------------------------------------------------------------------------------
 
 def write_book_js(out: Path):
-    """The same script as a plain script: on Toon the page runs in a sandbox where fetch is refused."""
+    """The same script as a plain script, which loads where fetch may be refused. Each fragment carries
+    the start of its hash, so a fragment recorded again under the same name is not played from a cache."""
     book = json.loads((out / "draaiboek.json").read_text())
+    for line in book["lines"]:
+        if line.get("file") and (out / line["file"]).is_file():
+            line["hash"] = hashlib.sha256((out / line["file"]).read_bytes()).hexdigest()[:10]
     (out / "draaiboek.js").write_text("window.loepVoiceBook = " + json.dumps(book, ensure_ascii=False, separators=(",", ":")) + ";\n")
 
 
