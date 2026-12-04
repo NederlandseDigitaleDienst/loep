@@ -143,6 +143,10 @@ body {
   height: 100%;
 }
 
+.pf-chip.pf-chip-up {
+  margin-bottom: calc(var(--pf-px) * 44);
+}
+
 .pf-chip {
   position: absolute;
   left: 0;
@@ -951,24 +955,93 @@ body {
     grid-template-rows: auto auto;
   }
 
+  /* The pages on top; below them a strip with, per side, the newest tile and the counts. */
   .pf-stage {
-    grid-template-columns: minmax(0, 1fr);
-    height: max(16rem, 62svh);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: max(16rem, 55svh) auto;
+    grid-template-areas: "view view" "left right";
   }
 
-  .pf-margin,
+  .pf-view {
+    grid-area: view;
+  }
+
+  .pf-left {
+    grid-area: left;
+  }
+
+  .pf-right {
+    grid-area: right;
+  }
+
   .pf-links {
     display: none;
+  }
+
+  .pf-margin {
+    display: grid;
+    grid-template-columns: 60px minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    column-gap: var(--primitives-space-8);
+    align-content: start;
+    padding: var(--primitives-space-8) var(--primitives-space-16) 0;
+    border-top: 1px solid var(--semantics-dividers-color);
+  }
+
+  .pf-margin .pf-wall {
+    grid-column: 1;
+    grid-row: 1 / span 3;
+    width: 60px;
+    height: 60px;
+    grid-template-columns: 60px;
+    align-content: start;
+  }
+
+  .pf-margin .pf-wall > li:not(:last-child) {
+    display: none;
+  }
+
+  .pf-margin .pf-tile.pf-grown {
+    transform: none;
+  }
+
+  .pf-margin .pf-mtitle,
+  .pf-margin .pf-count,
+  .pf-margin .pf-rest,
+  .pf-margin .pf-nowline {
+    grid-column: 2;
+  }
+
+  .pf-margin .pf-rest {
+    display: none;
+  }
+
+  .pf-margin .pf-nowline {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    height: auto;
+    border: 0;
+    padding: 0 0 var(--primitives-space-8);
   }
 
   .pf-chain {
     left: var(--primitives-space-8);
     right: var(--primitives-space-8);
+    top: var(--primitives-space-8);
+    bottom: auto;
     grid-auto-flow: row;
   }
 
   .pf-panel {
     padding-inline: var(--primitives-space-16);
+  }
+
+  @media (max-width: 600px) {
+    .pf-stage {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "view" "left" "right";
+    }
   }
 
   .pf-say {

@@ -155,7 +155,8 @@
       sub.appendChild(img);
       sub.appendChild(layer);
       var chip = document.createElement("p");
-      chip.className = "pf-chip";
+      // The two narrow ones are too narrow for two labels on one line: the first one sits a row higher.
+      chip.className = "pf-chip" + (q[2] === "320-licht" ? " pf-chip-up" : "");
       chip.style.left = x + "px";
       chip.textContent = q[0] + "\n" + w;
       quad.appendChild(sub);
@@ -172,7 +173,7 @@
   function quadImages() { pages.forEach(function (e) { e.quad.subs.forEach(function (s) { if (!s.img.src) s.img.src = s.img.dataset.src; }); }); }
   // The camera on the four: the whole of them, with room above for the labels.
   function quadShot(e) {
-    var v = viewSize(), q = e.quad, room = 48;
+    var v = viewSize(), q = e.quad, room = 96;
     var s = Math.min(1, (v.w * 0.94) / q.w, (v.h * 0.94 - room) / q.h);
     var x0 = e.x + (W - q.w) / 2, y0 = e.y - room / s;
     return { x: x0 + q.w / 2, y: y0 + (q.h + room / s) / 2, s: s };
@@ -1342,7 +1343,9 @@
 
   // The slider shows the real tempo at every moment. The director moves it until the visitor takes it;
   // then the visitor's choice is the base, and the director only slows down and speeds up relative to it.
-  var BASE = 40;
+  // On a narrow screen there is less to look at at once: it starts at half the tempo.
+  var narrowScreen = window.matchMedia && window.matchMedia("(max-width: 1000px)").matches;
+  var BASE = narrowScreen ? 20 : 40;
   var userBase = null;
   var lr = Math.log10(BASE); // the tempo now, as a power of ten; it ramps at a fixed rate, it never jumps
   var RAMP = 2.5;            // powers of ten per second
