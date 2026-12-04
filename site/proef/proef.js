@@ -1028,18 +1028,34 @@
   // that draws itself frame by frame (tick) is never shortened, only lengthened.
   var BREATH = 0.7, HURRY = 0.3;
   function reading(text) { return Math.max(2.5, text.split(/\s+/).length / 3.6 + 0.5); }
+  // When in a moment the voice says a word: line li, part of the subtitle, and how far into that part
+  // (0 to 1). Without the voice the same place, in proportion to the reading time of the moment;
+  // without the script of the voice at all, the fallback.
+  function word(id, li, part, frac, fallback) {
+    var v = voice.lines && voice.lines[id], b = BOOK[id];
+    var l = v && v[li], subs = l && l.subs;
+    if (!subs || !subs[part]) return fallback;
+    var from = subs[part].at, to = subs[part + 1] ? subs[part + 1].at : l.seconds;
+    var at = b.lines[li].after + from + frac * (to - from);
+    if (voice.active()) return at;
+    var total = 0;
+    b.lines.forEach(function (x, i) { if (v[i]) total = Math.max(total, x.after + v[i].seconds); });
+    return at * (b.hold - 0.3) / total;
+  }
   function fitToVoice(h) {
     var b = h.id && BOOK[h.id];
     if (!b || !b.lines.some(function (l) { return l.file; })) return;
     var base = h.d, end = base - 0.05, need = 0, moving = 0;
     b.lines.forEach(function (l) { need = Math.max(need, l.after + (l.file ? l.seconds + BREATH : reading(l.text))); });
     h.actions.forEach(function (a) { if (a[0] < end) moving = Math.max(moving, a[0] + 0.3); });
-    h.path.forEach(function (k) { if (k[0] < end) moving = Math.max(moving, k[0]); });
+    h.path.forEach(function (k) { if (k[0] < base - 0.45) moving = Math.max(moving, k[0]); });
     moving = Math.max(moving, h.busyUntil || 0);
     var d = Math.max(need, moving, h.tick ? base : 0);
     if (Math.abs(d - base) < 0.05) return;
-    h.actions.forEach(function (a) { if (a[0] >= end) a[0] += d - base; });
-    h.path.forEach(function (k) { if (k[0] >= end) k[0] += d - base; });
+    // Steps of a moment keep their time: they are on a word of the voice, or before the end.
+    h.actions.forEach(function (a) { if (a[0] >= end && a[2] !== "fixed") a[0] += d - base; });
+    // The camera stays on the moment until the new end: its last still key moves along too.
+    h.path.forEach(function (k) { if (k[0] >= base - 0.45) k[0] += d - base; });
     h.fitted = { from: base, need: need, moving: moving };
     h.d = d;
   }
@@ -1548,10 +1564,11 @@
         tagged(e, true);
       }], [BOOK[id].lines[0].after, function () { line(id); }],
       [0.9, function () {
-        if (o.box) mark(e, [ox + o.box[0] * scale - 4, o.box[1] * scale - 4, o.box[2] * scale + 8, o.box[3] * scale + 8], o.cls || "pf-m-now", "R");
+        var pad = o.pad || 4;
+        if (o.box) mark(e, [ox + o.box[0] * scale - pad, o.box[1] * scale - pad, o.box[2] * scale + 2 * pad, o.box[3] * scale + 2 * pad], o.cls || "pf-m-now", "R");
         (o.more || []).forEach(function (b) { mark(e, [ox + b[0] * scale - 4, b[1] * scale - 4, b[2] * scale + 8, b[3] * scale + 8], o.cls || "pf-m-now", null); });
         if (o.tile) { var spec = o.tile(); spec.cls = "pf-hi"; spec.c = "again"; tile("R", spec); }
-      }]].concat((o.steps || []).map(function (st) { return [st[0], function () { st[1](fr); }]; }))
+      }]].concat((o.steps || []).map(function (st) { return [st[0], function () { st[1](fr); }, "fixed"]; }))
       .concat([[d, function () {
         e.box.classList.remove("pf-special");
         e.box.style.removeProperty("--pf-copy-x");
@@ -1671,10 +1688,22 @@
       if (field) { field.value = st[1][0] || ""; field.dispatchEvent(new Event("input", { bubbles: true, composed: true })); }
     }
   }
+  // The copy button lies under two shadow roots. Its label "Gekopieerd" stays two seconds after a click.
+  function copyButton(fr) {
+    var d = doc(fr), cv = d && d.querySelector("#content > nldd-code-viewer:nth-of-type(1)");
+    var tip = cv && cv.shadowRoot && cv.shadowRoot.querySelector(".code-viewer__copy-button nldd-tooltip");
+    var ib = tip && tip.querySelector("nldd-icon-button");
+    return ib && ib.shadowRoot ? ib.shadowRoot.querySelector("button") : null;
+  }
   if (codeRecipe && cFind && cClick) {
-    spot("recorded", cClick[0], { page: byN[4], box: cFind[9], cls: "pf-m-agent", view: [cFind[9][0] - 520, cFind[9][1] - 260, 640, 420],
+    // The ring lies around the button, not on it, so its icon stays in view. The agent finds it on
+    // "Kopieer", clicks on "klikt", and the label is there while the voice says it.
+    spot("recorded", cClick[0], { page: byN[4], box: cFind[9], pad: 9, cls: "pf-m-agent", view: [cFind[9][0] - 520, cFind[9][1] - 260, 640, 420],
       tile: function () { return agentTile(cClick); },
-      steps: [[1.6, function (fr) { press(fr, codeRecipe.steps); }], [3, function () { tile("R", agentTile(cmd("verken-0191"))); if (newBoxes[0]) newBoxes[0].classList.add("pf-box-in"); }]] });
+      steps: [[word("recorded", 0, 0, 0.55, 1.2), function (fr) { var b = copyButton(fr); if (b) b.focus({ focusVisible: true, preventScroll: true }); }],
+        [word("recorded", 0, 1, 0.7, 1.6), function (fr) { var b = copyButton(fr); if (b) b.click(); else press(fr, codeRecipe.steps); }],
+        [word("recorded", 0, 2, 0.4, 2.8), function (fr) { var b = copyButton(fr); if (b) b.click(); }],
+        [word("recorded", 0, 3, 0.8, 4.5), function () { tile("R", agentTile(cmd("verken-0191"))); if (newBoxes[0]) newBoxes[0].classList.add("pf-box-in"); }]] });
     more("recorded", "Opgenomen: Kopieer", cClick[0]);
   }
   if (navRecipe && nFind && nClick) {
@@ -2518,7 +2547,7 @@
         var b = h.id && BOOK[h.id], need = 0, moving = 0, end = h.d - 0.05;
         if (b) b.lines.forEach(function (l) { need = Math.max(need, l.after + (l.file ? l.seconds + BREATH : reading(l.text))); });
         h.actions.forEach(function (a) { if (a[0] < end) moving = Math.max(moving, a[0] + 0.3); });
-        h.path.forEach(function (k) { if (k[0] < end) moving = Math.max(moving, k[0]); });
+        h.path.forEach(function (k) { if (k[0] < h.d - 0.45) moving = Math.max(moving, k[0]); });
         moving = Math.max(moving, h.busyUntil || 0);
         return [h.t, h.d, h.id || "", need, moving, !!h.tick];
       });
