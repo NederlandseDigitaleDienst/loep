@@ -115,7 +115,7 @@ const SPELLINGS: ((text: string) => string)[] = [
 ];
 
 /** The forms of a value, each with the same form of the other value. */
-function spellings(from: string, to: string): [string, string][] {
+export function spellings(from: string, to: string): [string, string][] {
   const found = new Map<string, string>([[from, to]]);
   for (const spell of SPELLINGS) {
     const spelled = spell(from);
@@ -131,11 +131,16 @@ const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\/-
 /** A piece of text as this file sees it: every pattern runs over bytes, one character per byte. */
 const asBytes = (text: string): string => Buffer.from(text).toString("latin1");
 
+/** A letter, a digit, `_` or `-`: what no spelling in `SPELLINGS` escapes, and what a template that escapes part of a value leaves as it is. */
+const isPlain = (character: string): boolean => /^[A-Za-z0-9_-]$/.test(character);
+
 /**
  * Every way one character of a value can stand in a page, an address or a body. Each character has
- * its own choice, so a value that a template escaped in part is still the same value.
+ * its own choice, so a value that a template escaped in part is still the same value. With
+ * `signsOnly` a plain character stands for itself alone.
  */
-function characterPattern(character: string): string {
+function characterPattern(character: string, signsOnly = false): string {
+  if (signsOnly && isPlain(character)) return escapeRegExp(character);
   const code = character.codePointAt(0)!;
   const bytes = [...Buffer.from(character)].map((byte) => byte.toString(16).padStart(2, "0"));
   const forms = [
@@ -217,26 +222,163 @@ class ValuePattern {
   }
 }
 
-/** A site that renews a cookie with every answer makes a new shield each time, with one new value: the patterns of the others are not made again. */
-const madePatterns = new Map<string, ValuePattern>();
-const MAX_MADE_PATTERNS = 1024;
+/**
+ * A value by its whole spellings alone, found by a plain search. It has no pattern, so nothing is
+ * compiled for it, however long it is or however many there are.
+ */
+class SpelledValue {
+  /** The longest first: where two start at one place, the longest is the value. */
+  private readonly forms: string[];
+
+  constructor(value: string) {
+    this.forms = [...new Set(spellings(value, value).map(([spelled]) => asBytes(spelled)))].sort((a, b) => b.length - a.length);
+  }
+
+  /** Each place a spelling stands, from the left and without overlap, as its start and end. */
+  private *places(text: string): Generator<[number, number]> {
+    const next = this.forms.map((form) => text.indexOf(form));
+    let from = 0;
+    for (;;) {
+      let best = -1;
+      for (const [index, form] of this.forms.entries()) {
+        if (next[index]! !== -1 && next[index]! < from) next[index] = text.indexOf(form, from);
+        if (next[index]! !== -1 && (best === -1 || next[index]! < next[best]!)) best = index;
+      }
+      if (best === -1) return;
+      const end = next[best]! + this.forms[best]!.length;
+      yield [next[best]!, end];
+      from = end;
+    }
+  }
+
+  replace(text: string, to: string): string {
+    let kept = 0;
+    let result = "";
+    for (const [start, end] of this.places(text)) {
+      result += text.slice(kept, start) + to;
+      kept = end;
+    }
+    return kept === 0 ? text : result + text.slice(kept);
+  }
+
+  count(text: string): number {
+    let count = 0;
+    for (const _ of this.places(text)) count++;
+    return count;
+  }
+
+  found(text: string): boolean {
+    return !this.places(text).next().done;
+  }
+}
+
+type ValueMatcher = ValuePattern | SpelledValue;
 
 /**
- * A pattern for a value in every spelling this file knows, also when each character is spelled in
- * its own way. It runs over bytes. What it does not find, and `docs/methode.md` says so: a value
- * escaped twice (`%252B`), in base64 or hex in a page (`scanRun` does look for those), with other
- * capitals, cut in two by a tag, or anything a site derives from it. With `asWord` a value only counts
- * as a word of its own: replacing it anywhere else would change numbers, times and hashes that merely hold it.
+ * Up to this length every character of a value has its own choice of spelling (`every`). That covers
+ * what a page can write with each letter as a number, as it does with a mail address to keep it from a
+ * harvester (at most 64 characters before the @), and the usual tokens: 32 bytes are 43 characters in
+ * base64 and 64 in hex. A longer value is a token a site made, such as a session cookie or a JWT, and
+ * no template escapes a letter of that by itself: its letters, digits, `_` and `-` only stand for
+ * themselves, and each other sign keeps its choice (`signs`). That is still every spelling of
+ * `SPELLINGS`, and every mix of them over the signs (`&#43;` beside `\/`).
  */
-function valuePattern(value: string, asWord: boolean): ValuePattern {
-  const key = `${asWord ? "w" : "-"}${value}`;
-  const known = madePatterns.get(key);
-  if (known) return known;
+export const MAX_EVERY_CHARACTER = 64;
+
+/**
+ * What a pattern costs, in characters that each have a choice of spelling. A pattern is compiled to
+ * machine code when it runs, from about 2.5 kB per such character (a 60-character value in `every` is
+ * about 0.2 MB), into a region of some 256 MB for all code of the process. A plain character costs a
+ * few bytes, so 512 of them count as one.
+ */
+const PLAIN_PER_UNIT = 512;
+function costOf(value: string, signsOnly: boolean): number {
   const characters = [...value];
-  const pieces = Array.from({ length: Math.ceil(characters.length / MAX_PIECE) }, (_, index) => characters.slice(index * MAX_PIECE, (index + 1) * MAX_PIECE).map(characterPattern).join(""));
+  const choices = signsOnly ? characters.filter((character) => !isPlain(character)).length : characters.length;
+  return choices + Math.ceil((characters.length - choices) / PLAIN_PER_UNIT);
+}
+
+/**
+ * What the patterns of one shield, or of one search through a run, may cost together: at most about 10
+ * to 25 MB of code. A run with a login has some dozens of cookies of some hundreds of characters, and
+ * up to `MAX_PREVIOUS` old values for each of `MAX_SLOTS` places; spelled per character those were
+ * once 210 MB of code, and the process stopped on it. Over this a value gets the next cheaper way,
+ * old values first: per sign, then only by its whole spellings, which costs nothing.
+ */
+export const MAX_PATTERN_COST = 4096;
+
+/** A site that renews a cookie with every answer makes a new shield each time, with one new value: the patterns of the others are not made again. The cache keeps the last made up to this cost: the patterns of an old shield and a new one together. */
+const madePatterns = new Map<string, { made: ValuePattern; cost: number }>();
+const MAX_CACHED_COST = 2 * MAX_PATTERN_COST;
+let cachedCost = 0;
+
+/**
+ * A pattern for a value in every spelling this file knows, also when each character, or with
+ * `signsOnly` each sign, is spelled in its own way. It runs over bytes. What it does not find, and
+ * `docs/methode.md` says so: a value escaped twice (`%252B`), in base64 or hex in a page (`scanRun`
+ * does look for those), with other capitals, cut in two by a tag, or anything a site derives from it.
+ * With `asWord` a value only counts as a word of its own: replacing it anywhere else would change
+ * numbers, times and hashes that merely hold it.
+ */
+function valuePattern(value: string, asWord: boolean, signsOnly: boolean): ValuePattern {
+  const key = `${asWord ? "w" : "-"}${signsOnly ? "s" : "e"}${value}`;
+  const known = madePatterns.get(key);
+  if (known) {
+    // The last used is the last to go.
+    madePatterns.delete(key);
+    madePatterns.set(key, known);
+    return known.made;
+  }
+  const characters = [...value];
+  const pieces = Array.from({ length: Math.ceil(characters.length / MAX_PIECE) }, (_, index) =>
+    characters
+      .slice(index * MAX_PIECE, (index + 1) * MAX_PIECE)
+      .map((character) => characterPattern(character, signsOnly))
+      .join(""),
+  );
   const made = new ValuePattern(pieces.map((piece, index) => `${asWord && index === 0 ? WORD_BEFORE : ""}${piece}${asWord && index === pieces.length - 1 ? WORD_AFTER : ""}`));
-  if (madePatterns.size >= MAX_MADE_PATTERNS) madePatterns.clear();
-  madePatterns.set(key, made);
+  const cost = costOf(value, signsOnly);
+  for (const [oldest, { cost: freed }] of madePatterns) {
+    if (cachedCost + cost <= MAX_CACHED_COST) break;
+    madePatterns.delete(oldest);
+    cachedCost -= freed;
+  }
+  if (cost <= MAX_CACHED_COST) {
+    madePatterns.set(key, { made, cost });
+    cachedCost += cost;
+  }
+  return made;
+}
+
+/** A form of a value to look for. An old value (`old`) is the first to get a cheaper way. */
+interface WantedForm {
+  value: string;
+  asWord: boolean;
+  old: boolean;
+}
+
+/**
+ * The way to find each of these forms, within `MAX_PATTERN_COST` together. A short value that only
+ * counts as a word always gets its pattern: it has fewer than `MIN_BINARY_VALUE` characters, and a
+ * plain search cannot tell a word from a piece of a number.
+ */
+function matchersFor(wanted: readonly WantedForm[]): ValueMatcher[] {
+  let left = MAX_PATTERN_COST;
+  const made: ValueMatcher[] = [];
+  for (const old of [false, true]) {
+    for (const [index, form] of wanted.entries()) {
+      if (form.old !== old) continue;
+      const every = form.asWord || [...form.value].length <= MAX_EVERY_CHARACTER ? costOf(form.value, false) : Infinity;
+      const signs = costOf(form.value, true);
+      if (form.asWord || every <= left) {
+        made[index] = valuePattern(form.value, form.asWord, false);
+        left -= every;
+      } else if (signs <= left) {
+        made[index] = valuePattern(form.value, false, true);
+        left -= signs;
+      } else made[index] = new SpelledValue(form.value);
+    }
+  }
   return made;
 }
 
@@ -323,6 +465,23 @@ const reachOf = (secret: Pick<RunSecret, "origins" | "domains" | "secure">, url:
 /** Everything that stands for one value in a page or a file: the value, how an address spells it, and what it replaced. */
 const formsOf = (secret: RunSecret): string[] => [secret.real, ...(secret.spelled ?? []), ...(secret.previous ?? [])];
 
+/** How each form of each of these values is found, in the order of `formsOf`, within one budget. */
+function findersOf(secrets: readonly RunSecret[]): Map<RunSecret, ValueMatcher[]> {
+  const wanted = secrets.map((secret): WantedForm[] => {
+    const asWord = standsByChance(secret.real);
+    return [...[secret.real, ...(secret.spelled ?? [])].map((value) => ({ value, asWord, old: false })), ...(secret.previous ?? []).map((value) => ({ value, asWord, old: true }))];
+  });
+  const made = matchersFor(wanted.flat());
+  let at = 0;
+  return new Map(
+    secrets.map((secret, index) => {
+      const own = made.slice(at, at + wanted[index]!.length);
+      at += own.length;
+      return [secret, own];
+    }),
+  );
+}
+
 export class Shield {
   readonly secrets: readonly RunSecret[];
   private readonly guarded: Map<string, string>;
@@ -332,12 +491,15 @@ export class Shield {
   private readonly toRealInForm: [string, string][];
   private readonly toRealInJson: [string, string][];
   /** The longest first: a value inside another value may not break it up. */
-  private readonly toAlias: { pattern: ValuePattern; alias: string; short: boolean; asWord: boolean; source: string }[];
+  private readonly toAlias: { pattern: ValueMatcher; alias: string; short: boolean; asWord: boolean; source: string }[];
   private readonly guardedAliases: string[];
   private readonly within = new Map<string, Shield>();
+  private readonly finders: ReadonlyMap<RunSecret, readonly ValueMatcher[]>;
 
-  constructor(file: Pick<SecretsFile, "secrets"> & Partial<Pick<SecretsFile, "guarded">>) {
+  /** With `finders`, the values are found as a shield with more values finds them: a part of a shield adds no code. */
+  constructor(file: Pick<SecretsFile, "secrets"> & Partial<Pick<SecretsFile, "guarded">>, finders?: ReadonlyMap<RunSecret, readonly ValueMatcher[]>) {
     this.secrets = file.secrets;
+    this.finders = finders ?? findersOf(file.secrets);
     this.guarded = new Map((file.guarded ?? []).map((address) => [address.url, address.id]));
     this.tokens = file.secrets.map((secret) => secret.alias);
     const longestFirst = [...file.secrets].sort((a, b) => b.real.length - a.real.length);
@@ -351,12 +513,7 @@ export class Shield {
       [secret.alias, formEncoded(secret.real)],
     ]);
     this.toRealInJson = longestFirst.map((secret) => [secret.alias, JSON.stringify(secret.real).slice(1, -1)]);
-    this.toAlias = longestFirst.flatMap((secret) =>
-      formsOf(secret).map((value) => {
-        const asWord = standsByChance(secret.real);
-        return { pattern: valuePattern(value, asWord), alias: secret.alias, short: secret.real.length < MIN_BINARY_VALUE, asWord, source: secret.source };
-      }),
-    );
+    this.toAlias = longestFirst.flatMap((secret) => this.finders.get(secret)!.map((pattern) => ({ pattern, alias: secret.alias, short: secret.real.length < MIN_BINARY_VALUE, asWord: standsByChance(secret.real), source: secret.source })));
     this.guardedAliases = this.tokens.filter((alias) => (file.guarded ?? []).some((address) => address.url.includes(alias)));
   }
 
@@ -376,7 +533,7 @@ export class Shield {
     })();
     let shield = this.within.get(origin);
     if (!shield) {
-      shield = new Shield({ secrets: this.secrets.filter((secret) => reachOf(secret, url)) });
+      shield = new Shield({ secrets: this.secrets.filter((secret) => reachOf(secret, url)) }, this.finders);
       this.within.set(origin, shield);
     }
     return shield;
@@ -460,8 +617,7 @@ export class Shield {
     return this.secrets.filter((secret) => {
       if (reachOf(secret, url) && !siteUrls.some((site) => reachOf(secret, site))) return false;
       if (texts.some((text) => text.includes(secret.alias))) return true;
-      const asWord = standsByChance(secret.real);
-      return formsOf(secret).some((value) => texts.some((text) => valuePattern(value, asWord).found(text)));
+      return this.finders.get(secret)!.some((pattern) => texts.some((text) => pattern.found(text)));
     });
   }
 
@@ -771,6 +927,7 @@ const holdsSecretsOnPurpose = (name: string): boolean => {
 
 function searchFor(runDir: string, secrets: readonly { secret: RunSecret; index: number }[]): ScanResult {
   const result: ScanResult = { files: 0, bytes: 0, hits: [], compressed: 0, unread: [] };
+  const finders = findersOf(secrets.map(({ secret }) => secret));
   const needles = secrets.map(({ secret, index }) => {
     const forms = formsOf(secret);
     const asWord = standsByChance(secret.real);
@@ -783,7 +940,7 @@ function searchFor(runDir: string, secrets: readonly { secret: RunSecret; index:
       chance: secret.chance ?? {},
       // Only looked for where it would be replaced: as base64 or hex such a value would match pieces of anything.
       literal: asWord || isReadable(secret.real) ? [] : [...new Set(forms.flatMap(searchedSpellings))].map((spelled) => Buffer.from(spelled)),
-      patterns: forms.map((form) => valuePattern(form, asWord)),
+      patterns: finders.get(secret)!,
     };
   });
   const searchFile = (path: string, name: string): void => {

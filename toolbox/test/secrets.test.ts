@@ -21,7 +21,7 @@ import { seal } from "../src/commands/verify.ts";
 import { setFixedReads } from "../src/lib/reads.ts";
 import { appendRunLine, writeFileAtomic, writeJson } from "../src/lib/canonical.ts";
 import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, RUN_SECRETS_FILE, registerSessionSecrets, renewSessionSecrets, SESSION_COOKIE_SOURCE, sessionWithAliases, setRunLogin, writeLoginFile, type LoginSession } from "../src/lib/login.ts";
-import { endContextSecrets, MAX_PREVIOUS, MAX_SLOTS, MIN_BINARY_VALUE, maskBytes, maskText, readPrivate, readSecretEvents, readSecretsFile, registerSecret, scanRun, secretLimitationsNl, secretsLinesNl, Shield, shieldForRun, type RunSecret } from "../src/lib/secrets.ts";
+import { endContextSecrets, MAX_EVERY_CHARACTER, MAX_PATTERN_COST, MAX_PREVIOUS, MAX_SLOTS, MIN_BINARY_VALUE, maskBytes, maskText, readPrivate, readSecretEvents, readSecretsFile, registerSecret, scanRun, secretLimitationsNl, secretsLinesNl, Shield, shieldForRun, spellings, type RunSecret } from "../src/lib/secrets.ts";
 import type { ReceivedMail } from "../src/lib/mailbox.ts";
 import { notHashed } from "../src/lib/seal.ts";
 import { cookieFitsHost } from "../src/lib/timelimits.ts";
@@ -1192,17 +1192,85 @@ test("I: a mail that cannot be taken in is skipped, named without its content, a
 
 const randomValue = (length: number): string => randomBytes(length).toString("base64url").slice(0, length);
 
-test("a value of some kilobytes is one value like any other, also spelled in a mix right across its length", () => {
-  const long = randomValue(6000);
+/** A random value with a sign at each of these places. */
+const withSigns = (length: number, at: readonly number[], signs = "+/=.~"): string => [...randomValue(length)].map((character, index) => (at.includes(index) ? signs[index % signs.length]! : character)).join("");
+
+test("a value of some kilobytes is one value like any other, also with its signs spelled in a mix right across its length", () => {
+  const places = [0, 511, 512, 513, 2048, 5999];
+  const long = withSigns(6000, places);
   const shield = new Shield({ secrets: [secretFor(long)] });
   const alias = shield.secrets[0]!.alias;
   assert.equal(shield.inward(`voor ${long} na`), `voor ${alias} na`);
-  for (const at of [0, 511, 512, 513, 2048, 5999]) {
+  for (const at of places) {
     const mixed = `${long.slice(0, at)}%${long.charCodeAt(at).toString(16)}${long.slice(at + 1)}`;
     assert.equal(shield.inward(`voor ${mixed} na`), `voor ${alias} na`, `escaped at ${at}`);
   }
+  // As Go writes a value in a script: + as \u002b and / as \/, both in one value.
+  const go = long.replaceAll("+", "\\u002b").replaceAll("/", "\\/").replaceAll("=", "&#61;");
+  assert.equal(shield.inward(`voor ${go} na`), `voor ${alias} na`);
   const almost = `${long.slice(0, 5000)}!${long.slice(5001)}`;
   assert.equal(shield.inward(almost), almost, "the same up to one character is another value");
+});
+
+test("a long value is still found in each spelling there is for it, also when its signs cost more than a shield may compile", () => {
+  const long = withSigns(400, [3, 50, 51, 200, 399]);
+  const signs = Array.from({ length: 2 * MAX_PATTERN_COST + 200 }, (_, index) => (index % 2 === 0 ? "+/=&<"[index % 5]! : "a"));
+  const expensive = signs.join("");
+  for (const value of [long, expensive]) {
+    const shield = new Shield({ secrets: [secretFor(value)] });
+    const alias = shield.secrets[0]!.alias;
+    const forms = spellings(value, value).map(([spelled]) => spelled);
+    assert.ok(forms.length >= 8, `${forms.length}`);
+    for (const form of forms) {
+      assert.equal(shield.inward(`<p>${form}</p>`), `<p>${alias}</p>`, form.slice(0, 40));
+      assert.equal(shield.inward(`${form} en ${form}`), `${alias} en ${alias}`, form.slice(0, 40));
+    }
+    assert.deepEqual(shield.carriedTo("http://elders.example/", [`t=${forms[1]}`], ["http://localhost:1/"]).length, 1);
+  }
+});
+
+test("what a long value no longer matches: a letter in it escaped by itself, and over the budget a mix of signs; a short value still is", () => {
+  const long = withSigns(MAX_EVERY_CHARACTER + 1, [10, 20]);
+  const letter = [...long].findIndex((character) => /[A-Za-z]/.test(character));
+  const escaped = `${long.slice(0, letter)}&#${long.charCodeAt(letter)};${long.slice(letter + 1)}`;
+  const shield = new Shield({ secrets: [secretFor(long)] });
+  assert.equal(shield.inward(escaped), escaped, "a letter escaped by itself in a long value");
+  const short = long.slice(0, MAX_EVERY_CHARACTER);
+  const shortShield = new Shield({ secrets: [secretFor(short)] });
+  const shortEscaped = `${short.slice(0, letter)}&#${short.charCodeAt(letter)};${short.slice(letter + 1)}`;
+  assert.equal(shortShield.inward(shortEscaped), shortShield.secrets[0]!.alias, "a value up to the limit keeps a choice for every character");
+  // Over the budget a value is found by its whole spellings alone.
+  const expensive = Array.from({ length: 2 * MAX_PATTERN_COST + 200 }, (_, index) => (index % 2 === 0 ? "+/"[index % 4 === 0 ? 0 : 1]! : "a")).join("");
+  const mixed = expensive.replace("+", "%2B").replace("/", "&#47;");
+  assert.equal(new Shield({ secrets: [secretFor(expensive)] }).inward(mixed), mixed);
+});
+
+test("a register of a run with a login, with some dozens of cookies and their old values, stays far under the room for code, and a large body is swapped", () => {
+  // In a real run 62 session cookies made 210 MB of compiled patterns, in a region of some 256 MB, and the process stopped.
+  const script = `
+    import v8 from "node:v8";
+    import { randomBytes } from "node:crypto";
+    const { Shield } = await import(${JSON.stringify(fileURLToPath(new URL("../src/lib/secrets.ts", import.meta.url)))});
+    const code = () => v8.getHeapSpaceStatistics().filter((space) => space.space_name.startsWith("code")).reduce((sum, space) => sum + space.space_used_size, 0);
+    const value = (length) => randomBytes(length).toString("base64").slice(0, length);
+    const secrets = Array.from({ length: 62 }, (_, index) => {
+      const length = index % 4 === 0 ? 48 : 400;
+      return { real: value(length), alias: "loepsecret" + String(index).padStart(length - 10, "x"), source: "session-cookie", origins: ["https://a.example"], ...(index < 32 ? { slot: String(index), previous: Array.from({ length: 8 }, () => value(length)) } : {}), at: "" };
+    });
+    const before = code();
+    const shield = new Shield({ secrets });
+    const line = "<p>" + secrets.map((secret, index) => index % 2 === 0 ? secret.real : encodeURIComponent(secret.previous?.[3] ?? secret.real)).join(" ") + "</p>";
+    const body = Buffer.from(line.repeat(Math.ceil(1_000_000 / line.length)));
+    const swapped = shield.inwardBytes(body, "text/html").toString("latin1");
+    shield.reaching("https://a.example/").inwardBytes(body, "text/html");
+    const left = secrets.filter((secret) => swapped.includes(secret.real) || (secret.previous ?? []).some((old) => swapped.includes(encodeURIComponent(old))));
+    console.log(JSON.stringify({ code: code() - before, left: left.length }));
+  `;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 120_000 });
+  assert.equal(result.status, 0, result.stderr.slice(-2000));
+  const { code, left } = JSON.parse(result.stdout.trim().split("\n").at(-1)!) as { code: number; left: number };
+  assert.equal(left, 0);
+  assert.ok(code < 48 * 1024 * 1024, `${(code / 1024 / 1024).toFixed(1)} MB of code`);
 });
 
 test("a run with a session token of some kilobytes works: the browser starts, the site gets it, and it is nowhere in the run", async () => {
