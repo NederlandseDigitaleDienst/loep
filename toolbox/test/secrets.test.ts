@@ -1245,6 +1245,9 @@ test("what a long value no longer matches: a letter in it escaped by itself, and
   assert.equal(new Shield({ secrets: [secretFor(expensive)] }).inward(mixed), mixed);
 });
 
+/** Room for code in these tests: x64 code is about twice the size of arm64 code (23 MB here on arm64, 49 MB on the x64 runners), and the old patterns took 240 MB. */
+const MAX_TEST_CODE = 96 * 1024 * 1024;
+
 test("a register of a run with a login, with some dozens of cookies and their old values, stays far under the room for code, and a large body is swapped", () => {
   // In a real run 62 session cookies made 210 MB of compiled patterns, in a region of some 256 MB, and the process stopped.
   const script = `
@@ -1270,7 +1273,7 @@ test("a register of a run with a login, with some dozens of cookies and their ol
   assert.equal(result.status, 0, result.stderr.slice(-2000));
   const { code, left } = JSON.parse(result.stdout.trim().split("\n").at(-1)!) as { code: number; left: number };
   assert.equal(left, 0);
-  assert.ok(code < 48 * 1024 * 1024, `${(code / 1024 / 1024).toFixed(1)} MB of code`);
+  assert.ok(code < MAX_TEST_CODE, `${(code / 1024 / 1024).toFixed(1)} MB of code`);
 });
 
 test("a cookie that went from a long token to a short value keeps its old tokens within the room for code", () => {
@@ -1294,7 +1297,7 @@ test("a cookie that went from a long token to a short value keeps its old tokens
   assert.equal(result.status, 0, result.stderr.slice(-2000));
   const { code, left } = JSON.parse(result.stdout.trim().split("\n").at(-1)!) as { code: number; left: number };
   assert.equal(left, 0);
-  assert.ok(code < 48 * 1024 * 1024, `${(code / 1024 / 1024).toFixed(1)} MB of code`);
+  assert.ok(code < MAX_TEST_CODE, `${(code / 1024 / 1024).toFixed(1)} MB of code`);
 });
 
 test("a run with a session token of some kilobytes works: the browser starts, the site gets it, and it is nowhere in the run", async () => {
