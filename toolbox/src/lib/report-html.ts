@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import type { Defect } from "./defects.ts";
 import { madeWith, type CriterionResult, type Evaluation, type ReportFinding } from "./evaluation.ts";
 import type { DecisionLayer } from "./decisions.ts";
+import { siteAddressOf } from "./origins.ts";
 import type { WcagVersion } from "./wcag.ts";
 import type { PagePart, PageShot } from "./page-shots.ts";
 import {
@@ -399,7 +400,7 @@ function cover(context: Context): string {
   const { evaluation, derived } = context;
   // The same make as the hero of the site of loep (site/index.html), and as quiet: the name, where and
   // when, and whether it is signed. The outcome is the first thing in the summary under it.
-  const facts = [link(evaluation.site.baseUrl, attr(evaluation.site.baseUrl)), ...alsoOnNl(evaluation).map((line) => inline(line.replace(/[<>]/g, ""))), `onderzocht op ${attr(derived.dateNl)}`].join(" · ");
+  const facts = [link(siteAddressOf(evaluation.site), attr(siteAddressOf(evaluation.site))), ...alsoOnNl(evaluation).map((line) => inline(line.replace(/[<>]/g, ""))), `onderzocht op ${attr(derived.dateNl)}`].join(" · ");
   return el({
     tag: "nldd-hero",
     attrs: { "main-background": "accent", "padding-bottom": 0 },
@@ -428,7 +429,7 @@ function pageTitle(context: Context): string {
     attrs: { "padding-bottom": 0 },
     children: [
       title(`${REPORT_TEXT.title} ${evaluation.site.name}`, 1, 1, { slot: "header" }),
-      rich(`<p>${link(evaluation.site.baseUrl, attr(evaluation.site.baseUrl))} · Onderzocht op ${attr(derived.dateNl)}</p>`),
+      rich(`<p>${link(siteAddressOf(evaluation.site), attr(siteAddressOf(evaluation.site)))} · Onderzocht op ${attr(derived.dateNl)}</p>`),
       spacer(12),
       signedState(context),
       // In a fragment the tiles stand under the title; on a page of its own, in the summary.
@@ -1076,7 +1077,7 @@ function evaluationFacts({ evaluation, derived }: Context): string {
   const staleNote = derived.signatureStale ? ` ${REPORT_TEXT.staleSignature}` : "";
   const rows: [string, string][] = [
     ["Site", attr(evaluation.site.name)],
-    ["URL", link(evaluation.site.baseUrl, attr(evaluation.site.baseUrl))],
+    ["URL", link(siteAddressOf(evaluation.site), attr(siteAddressOf(evaluation.site)))],
     ...alsoOnNl(evaluation).map((line): [string, string] => ["Ook onderdeel van de site", attr(line.replace(/^[^:]+: /, "").replace(/[<>]/g, ""))]),
     ["Organisatie", attr(evaluation.site.organisation || "niet opgegeven")],
     ["Datum", attr(derived.dateNl)],
