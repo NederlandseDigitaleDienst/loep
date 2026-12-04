@@ -2240,7 +2240,8 @@
     el.view.classList.toggle("pf-aside", !!name);
     // A diff that scrolls can be reached with the keyboard while the bench shows it.
     Array.prototype.forEach.call(desk.querySelectorAll(".pf-pr-body"), function (b) {
-      if (name === "bench") b.setAttribute("tabindex", "0"); else b.removeAttribute("tabindex");
+      // Out of the bench it is no stop at all: a browser makes a scrolling box a Tab stop of its own.
+      b.setAttribute("tabindex", name === "bench" ? "0" : "-1");
     });
     // The walls give way to the desk, and come back with the site; the camera is measured on the new stage at once.
     if (el.stage.classList.contains("pf-on-desk") !== !!name) {
@@ -2248,6 +2249,7 @@
       remeasure();
     }
   }
+  Array.prototype.forEach.call(desk.querySelectorAll(".pf-pr-body"), function (b) { b.setAttribute("tabindex", "-1"); });
   function show(key) { cardsBy[key].classList.add("pf-shown"); }
   var benchX = 0, benchTarget = 0;
   // Where a card stands is read from the layout only when the frame is painted, not between the
