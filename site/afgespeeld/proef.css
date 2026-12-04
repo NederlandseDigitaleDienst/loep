@@ -1439,7 +1439,16 @@ pre {
     flex: none;
   }
 
+  /* Beside the desk the numbers of the checker share the line with the counts, and wrap in their own width. */
+  .pf-on-desk .pf-obs {
+    flex: 3 1 0;
+    min-width: 0;
+    margin: 0;
+  }
+
   .pf-on-desk .pf-count {
+    flex: 1 1 0;
+    min-width: 0;
     min-height: 0;
     margin: 0;
     white-space: nowrap;
