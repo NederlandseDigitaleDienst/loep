@@ -105,7 +105,12 @@ test("een 'hem' over een knop en een 'hij' over een agent slaan niet aan (#896)"
   assert.deepEqual(readerNotesNl(button), []);
   const agent = ["Wie het rapport leest, wil weten hoe het tot stand kwam.", "", "Elke agent heeft bij de start van zijn sessie zelf opgegeven op welk model hij draaide."].join("\n");
   assert.deepEqual(readerNotesNl(agent), []);
-  assert.deepEqual(genderedSentences("De bezoeker zoekt de knop. Het zoekveld staat bovenaan, maar hij ziet het niet."), []);
+  assert.deepEqual(genderedSentences("De bezoeker zoekt de link. De knop staat bovenaan, maar hij werkt niet."), []);
+  // Een ding ergens in de zin is niet genoeg: het naamwoord vlak vóór het voornaamwoord telt. Een "het"-woord
+  // is nooit "hij", en "de naam" is geen ding, dus hier blijft de bezoeker van de zin ervoor tellen.
+  assert.deepEqual(genderedSentences("De bezoeker zoekt de knop. Het zoekveld staat bovenaan, maar hij ziet het niet."), ["Het zoekveld staat bovenaan, maar hij ziet het niet."]);
+  assert.deepEqual(genderedSentences("De bezoeker vult het formulier in. Bij het veld voor de naam weet hij niet wat te doen."), ["Bij het veld voor de naam weet hij niet wat te doen."]);
+  assert.deepEqual(genderedSentences("De bezoeker opent de pagina. Met een schermlezer hoort hij de knop niet."), ["Met een schermlezer hoort hij de knop niet."]);
   // Zonder ding vóór het voornaamwoord blijft de persoon van de zin ervoor tellen.
   assert.deepEqual(readerNotesNl("De bezoeker ziet de knop niet.\n\nHij moet verder zoeken."), ['de rapporttekst noemt een persoon in het algemeen "hij": Hij moet verder zoeken.']);
   // Een persoon in dezelfde zin telt nog steeds, ook met een ding ervoor.
