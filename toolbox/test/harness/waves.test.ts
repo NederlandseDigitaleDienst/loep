@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -678,4 +678,48 @@ test("antwoordt het model nu niet, dan pauzeren de golven zoals bij elke storing
     assert.equal(existsSync(join(run, AGENTS_LOG)), false, "er is niets vastgelegd");
   });
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("een tunnel stopt ook mee als de golven het einde van het startscript eerder horen dan het signaal (#901)", { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "waves-tunnel-eerst-"));
+  const waves = wavesIn(dir);
+  try {
+    writeFileSync(join(dir, "claude"), `#!/bin/sh\nnohup sleep 60 </dev/null >/dev/null 2>&1 &\necho $! >> '${dir}/agents'\necho $$ > '${dir}/script'\nsleep 60\n`, { mode: 0o755 });
+    const run = join(dir, "run");
+    mkdirSync(run);
+    const first = waves.start(run);
+    const ended = new Promise((resolve) => first.on("close", resolve));
+    await untilTrue("de tunnel start", () => waves.agents().length === 1);
+    const tunnel = waves.agents()[0]!;
+    const files = (): string[] => readdirSync(join(dir, "thuis", ".loep", "waves"), { recursive: true }).map(String);
+    await untilTrue("de tunnel is vastgelegd", () => files().some((file) => file.includes(`/${String(tunnel)}_`)));
+    // Het sluiten van de terminal bereikt het script en zijn sleep net eerder dan de golven: de uitvoer sluit, en
+    // pas daarna hoort het proces van de golven het signaal.
+    const script = Number(readFileSync(join(dir, "script"), "utf8"));
+    const sleeps = execFileSync("pgrep", ["-P", String(script)], { encoding: "utf8" }).trim().split("\n").map(Number);
+    for (const pid of sleeps) if (pid !== tunnel) process.kill(pid, "SIGHUP");
+    process.kill(script, "SIGHUP");
+    await untilTrue("het script is weg", () => {
+      try {
+        process.kill(script, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    process.kill(-first.pid!, "SIGHUP");
+    await ended;
+    await untilTrue("de tunnel is weg", () => {
+      try {
+        process.kill(tunnel, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    assert.equal(first.signalCode, "SIGHUP", "de golven hoorden het signaal nog");
+  } finally {
+    await waves.clean();
+  }
 });

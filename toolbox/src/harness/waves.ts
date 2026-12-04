@@ -135,6 +135,16 @@ const FAMILY_MS = [2_000, 15_000];
 /** A start script can pass a Ctrl-C on to the waves, so a second one this soon is the same one. */
 const SAME_SIGNAL_MS = 1_000;
 
+/**
+ * Agents that a signal ended a moment ago. A Ctrl-C or a closed terminal reaches the whole group, and
+ * the waves can hear the agent close before they hear the signal themselves. What its start script left
+ * behind, such as a tunnel, then has to stop with the waves all the same (#901).
+ */
+const ending = new Set<ReturnType<typeof putAgent>>();
+
+/** How long a stop still reaches what an agent that a signal ended left behind. */
+const ENDING_MS = 2_000;
+
 /** For lines that nobody reads any more. One function, so more waves in one process do not add up. */
 const unread = (): void => {};
 
@@ -193,8 +203,17 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
       family.forEach((timer) => clearTimeout(timer));
       // Not after a stop: that also ends a filter in a start script, which closes the output while the agent
       // still stops. What is in there then holds up the next waves until it is gone.
-      if (!stopping) live.get(child)?.leave();
+      const put = live.get(child);
       live.delete(child);
+      if (stopping || put === null || put === undefined) return;
+      // An agent that exited by itself is done. One that a signal ended may be the first sign of a stop: the
+      // start script heard it before the waves did. The timer keeps the waves that long, so the stop still comes.
+      if (child.signalCode === null) return put.leave();
+      ending.add(put);
+      setTimeout(() => {
+        if (!ending.delete(put) || stopping) return;
+        put.leave();
+      }, ENDING_MS);
     };
     child.on("error", (error) => {
       gone();
@@ -352,7 +371,7 @@ async function workWaves(options: WavesOptions): Promise<Record<string, unknown>
       for (const one of child.pid === undefined ? [] : signalTree(child.pid, "SIGTERM")) signalled.add(one);
     }
     // Only now: looking these up takes time, and every agent has to hear the stop first.
-    for (const put of live.values()) put?.stopPlaced(signalled);
+    for (const put of [...live.values(), ...ending]) put?.stopPlaced(signalled);
     if (live.size > 0) {
       try {
         write(`gestopt; loep wacht hooguit een minuut tot ${live.size === 1 ? "de agent" : `de ${String(live.size)} agents`} klaar ${live.size === 1 ? "is" : "zijn"}${signal === "SIGINT" ? ". Na een seconde kun je met nog een Ctrl-C het wachten overslaan" : ""}`);
