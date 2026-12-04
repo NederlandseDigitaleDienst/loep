@@ -687,9 +687,9 @@ test("a point that stays open only because the run may not send is the owner's c
   assert.match(notSentPointProblems([budgetOut], { origin: "https://chat.voorbeeld.nl" }, { sent: 2, max: 5, left: 3 }).join(), /not used up \(2 of 5 sent\)/);
   assert.match(notSentPointProblems([point], { origin: "https://chat.voorbeeld.nl" }, { sent: 5, max: 5, left: 0 }).join(), /het budget voor versturen van deze run is op \(5 van 5 verstuurd\)/);
   // A criterion that sent before and finds only the writes kept for others has used up its share: the point may stand too, and says so.
-  const shareOut = "versturen niet toegestaan: het budget voor versturen van deze run is op voor dit criterium (3 van 5 verstuurd; de rest is voor criteria die nog niets verstuurden): wat de chat op P02 antwoordt.";
+  const shareOut = "versturen niet toegestaan: het budget voor versturen van deze run is op voor dit criterium (3 van 5 verstuurd; de rest is voor criteria die nog niets verstuurden, en daarna voor de afmaakronde): wat de chat op P02 antwoordt.";
   assert.deepEqual(notSentPointProblems([shareOut], { origin: "https://chat.voorbeeld.nl" }, { sent: 3, max: 5, left: 0 }), []);
-  assert.match(notSentPointProblems([point], { origin: "https://chat.voorbeeld.nl" }, { sent: 3, max: 5, left: 0 }).join(), /used up for this criterion: then the point says "het budget voor versturen van deze run is op voor dit criterium \(3 van 5 verstuurd; de rest is voor criteria die nog niets verstuurden\)"/);
+  assert.match(notSentPointProblems([point], { origin: "https://chat.voorbeeld.nl" }, { sent: 3, max: 5, left: 0 }).join(), /used up for this criterion: then the point says "het budget voor versturen van deze run is op voor dit criterium \(3 van 5 verstuurd; de rest is voor criteria die nog niets verstuurden, en daarna voor de afmaakronde\)"/);
 });
 
 test("a part of the site that did not load is its own kind: not the owner's, not loep's, and it says what and when", () => {
@@ -700,10 +700,25 @@ test("a part of the site that did not load is its own kind: not the owner's, not
   // check-verdict accepts it, for the judge and for the verifier.
   assert.equal(validateJudgeVerdict({ ...passed, outcome: "cantTell", missingNl: [point] }, context).join("\n"), "");
   const verification = { judgeOutcome: "cantTell" as const, findings: [], attackNl: "Het chatvenster op P02 twee keer opnieuw geopend; het laadde niet.", attackEvidence: ["v143-0002"] };
-  const afterOpen: VerificationContext = { ...context, session: "v143", judge: { ...passed, outcome: "cantTell", missingNl: [point] } };
-  assert.deepEqual(validateVerification({ ...passed, outcome: "cantTell", missingNl: [point], observations: [{ ...seen, evidence: ["v143-0002"] }], verification, attempts: [{ missing: 1, triedNl: "Het chatvenster op P02 twee keer opnieuw geopend en bekeken; het bleef leeg.", evidence: ["v143-0001", "v143-0003"] }] }, afterOpen), []);
+  // The session saw the window fail: an open with a time-out, and one with a server error.
+  const tried = indexObservations([
+    ...[...observations.keys()].map((id) => record(id, observations.get(id)!.command, id === "v143-0002" ? { result: { agreement: "agree", differences: [] } } : {})),
+    record("v143-0011", "open", { error: "page.goto: Timeout 30000ms exceeded", result: null }),
+    record("v143-0012", "open", { result: { status: 503, url: "https://chat.example.nl/widget" } }),
+  ]);
+  const afterOpen: VerificationContext = { ...context, observations: tried, session: "v143", judge: { ...passed, outcome: "cantTell", missingNl: [point] } };
+  const attempt = { missing: 1, triedNl: "Het chatvenster op P02 twee keer los geopend, om 14:05 en om 14:40; het gaf een time-out en daarna 503.", evidence: ["v143-0011", "v143-0012"] };
+  assert.deepEqual(validateVerification({ ...passed, outcome: "cantTell", missingNl: [point], observations: [{ ...seen, evidence: ["v143-0002"] }], verification, attempts: [attempt] }, afterOpen), []);
   // Without the attempt the verifier may not leave it (#318).
   assert.match(validateVerification({ ...passed, outcome: "cantTell", missingNl: [point], observations: [{ ...seen, evidence: ["v143-0002"] }], verification }, afterOpen).join(), /stays open only after a real attempt: give one entry in attempts with "missing": 1/);
+  // The observations of the attempt are pages that loaded: nothing shows that the site did not answer (#916).
+  const loaded = validateVerification({ ...passed, outcome: "cantTell", missingNl: [point], observations: [{ ...seen, evidence: ["v143-0002"] }], verification, attempts: [{ ...attempt, evidence: ["v143-0001", "v143-0003"] }] }, afterOpen).join();
+  assert.match(loaded, /"niet bereikbaar:" stands only when the session saw the site not answer: cite among the attempts an observation of session "v143" in which loading failed/);
+  // A try in the page, where the window stayed empty, and one of the window's own address that failed: that is the attempt the round asks for.
+  assert.deepEqual(validateVerification({ ...passed, outcome: "cantTell", missingNl: [point], observations: [{ ...seen, evidence: ["v143-0002"] }], verification, attempts: [{ ...attempt, evidence: ["v143-0003", "v143-0011"] }] }, afterOpen), []);
+  // A failed open of another session is no try of this one.
+  const elsewhere = indexObservations([...[...tried.keys()].map((id) => record(id, tried.get(id)!.command)), record("j143-0011", "open", { error: "page.goto: Timeout 30000ms exceeded", result: null })]);
+  assert.match(validateVerification({ ...passed, outcome: "cantTell", missingNl: [point], observations: [{ ...seen, evidence: ["v143-0002"] }], verification, attempts: [{ ...attempt, evidence: ["v143-0001", "v143-0003", "j143-0011"] }] }, { ...afterOpen, observations: elsewhere }).join(), /stands only when the session saw the site not answer/);
   // What did not load, and when: both are needed, so the report can say it and a later round knows what to try.
   const open = (text: string): string => validateJudgeVerdict({ ...passed, outcome: "cantTell", missingNl: [text] }, context).join("\n");
   assert.match(open("niet bereikbaar: het chatvenster laadde niet, tussen 14:05 en 14:40."), /names what did not load/);
@@ -899,4 +914,27 @@ test("an address in the scope of the run is never outside the scope, and an addr
   // Two addresses, one of them outside: the point still stands for that one.
   assert.deepEqual(outsideScopePointProblems([`${point("https://chat.example.nl/nldd")} En ook https://data.example.nl/x`], inScope), []);
   assert.deepEqual(outsideScopePointProblems("geen lijst", inScope), []);
+});
+
+test("the index marks an observation in which the site did not answer: a failed navigation, an error status or a blockade (#916)", () => {
+  const blockade = { at: "2026-12-04T10:00:00.000Z", kind: "blockade", method: "GET", url: "https://www.example.nl/", resourceType: "document", reasonNl: "storing van de site: ..." };
+  const index = indexObservations([
+    record("j1-0001", "open", { error: "page.goto: net::ERR_CONNECTION_REFUSED", result: null }),
+    record("j1-0002", "open", { result: { status: 404 } }),
+    record("j1-0003", "replay", { error: "te laat geladen", result: null }),
+    record("j1-0004", "look", { blocked: [blockade] } as Partial<ObservationRecordLike>),
+    record("j1-0005", "look", { blockades: [{ origin: "https://www.example.nl", reason: "outage" }] } as Partial<ObservationRecordLike>),
+    record("j1-0006", "open", { result: { status: 200 } }),
+    record("j1-0007", "look", { error: "geen element met nummer 12" }),
+    record("j1-0008", "open", { error: "https://chat.example.org/ ligt buiten de scope van deze run (www.example.nl); er is niets opgevraagd", result: null, blocked: [{ ...blockade, kind: "scope" }] } as Partial<ObservationRecordLike>),
+    record("j1-0009", "open", { error: "page.goto: net::ERR_BLOCKED_BY_CLIENT at https://www.example.nl/uit (geweigerd: GET https://elders.example.org/)", result: null, blocked: [{ ...blockade, kind: "scope" }] } as Partial<ObservationRecordLike>),
+    record("j1-0010", "open", { error: "page.goto: Download is starting", result: null }),
+    record("j1-0011", "open", { error: 'toestand "component-chat" is niet te bereiken: stap 1 (click) vond het element niet', result: null }),
+    record("j1-0012", "open", { error: "de steekproef heeft geen pagina P99", result: null }),
+    record("j1-0013", "open", { error: "page.goto: net::ERR_TOO_MANY_REDIRECTS at https://www.example.nl/inloggen", result: null }),
+    record("j1-0014", "open", { error: "geen antwoord binnen 90 seconden; de pagina is gesloten, begin opnieuw met open", result: null }),
+    record("j1-0015", "open", { error: "page.goto: net::ERR_TIMED_OUT at https://www.example.nl/ (geweigerd: GET https://elders.example.org/)", result: null, blocked: [{ ...blockade, kind: "left-scope" }] } as Partial<ObservationRecordLike>),
+  ]);
+  const unanswered = [...index].filter(([, entry]) => entry.unanswered).map(([id]) => id);
+  assert.deepEqual(unanswered, ["j1-0001", "j1-0002", "j1-0003", "j1-0004", "j1-0005", "j1-0013", "j1-0014"], "a page that loaded, a command on a missing element, a navigation loep refused by its own rules, a download, a recipe that did not play and a wrong label are no site that did not answer");
 });

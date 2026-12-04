@@ -365,6 +365,8 @@ export interface Evaluation {
    * all of them. Unlike `judgment.models` this is what loep passed along. Absent in older evaluations (#794).
    */
   judgedOn?: JudgedOn[] | null;
+  /** Only in a run marked a trial with `evaluate --trial <name>`: it tries out loep itself, and is no audit of a release. Comes on the sheet of the run (#925). */
+  trial?: string;
   /** Only in a run on a test site with a key: how this judgement stands against the defects built into that site. Absent for every other run, and in older evaluations (#781). */
   keyCheck?: KeyCheck;
   judgment: {
@@ -849,3 +851,6 @@ export function carryFindingIds(criteria: CriterionResult[], same: Map<ReportFin
   }
   return { carried, fresh };
 }
+
+/** The name of a trial as `evaluate --trial` takes it: one word of small letters, digits and hyphens. It comes on the sheet of the run (#925). */
+export const TRIAL_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;

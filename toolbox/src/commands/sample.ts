@@ -52,6 +52,8 @@ export interface Sample {
   documentPopulation?: { onSite: number; byKind: Partial<Record<DocumentKind, number>>; elsewhere: number; notChosen: number; notChosenByKind: Partial<Record<DocumentKind, number>> };
   /** Only with a site model and a drawn sample: per page type how many pages there are and how many are examined. Absent in older runs. */
   pageTypes?: SamplePageType[];
+  /** "list" when the inventory was given its pages (`--urls`): the population is that list, not what a walk over the site found. Absent otherwise, and in older runs. */
+  populationSource?: "list";
 }
 
 /** Below this size every page is evaluated and no sampling error is introduced. */
@@ -135,6 +137,8 @@ export function chooseOnVariation<T extends { url: string; kinds: string[] }>(ca
 }
 
 const VARIATION_REASON = "gekozen op variatie: ";
+/** The reason of a page whoever leads the evaluation chose on purpose (`--chosen`). */
+export const CHOSEN_REASON = "gericht gekozen door wie het onderzoek leidt";
 const SEED_EXTRA_REASON = "extra pagina van dit paginatype";
 
 /**
@@ -298,7 +302,10 @@ export function buildSample(inventory: Inventory, seed: string, model: SiteModel
     const note = copies > 0 ? ` ${copies} ingesloten ${copies === 1 ? "venster telt" : "vensters tellen"} volgens het sitemodel niet mee als pagina (${framed.excluded.map((frame) => `${frame.descriptionNl}: ${frame.kindNl}`).join("; ")}).` : "";
     // A census and a fixed list look at what they look at; only a drawn sample says per type what it took.
     const perType = sample.method === "structured-plus-random" ? { pageTypes: pageTypeSummary(model, framed.pages, sample.items) } : {};
-    const crowded = sample.method === "fixed-list" ? crowdedTypesNote(pageTypeSummary(model, framed.pages, sample.items)) : "";
+    // Pages given as the sample are taken as given: say when they crowd a type. A drawn sample keeps to its own limit per type,
+    // so there only the pages chosen on purpose count; a list that is examined whole counts with all its pages.
+    const given = sample.method === "fixed-list" || (sample.method === "census" && sample.populationSource === "list") ? sample.items : sample.items.filter((item) => item.reason === CHOSEN_REASON);
+    const crowded = given.length > 0 ? crowdedTypesNote(pageTypeSummary(model, framed.pages, given)) : "";
     return { ...sample, note: `${sample.note}${note}${crowded}`, excludedFrames: framed.excluded, ...perType };
   }
   const unique = deduplicate(inventory.pages);
@@ -327,13 +334,25 @@ export function buildSample(inventory: Inventory, seed: string, model: SiteModel
     aliases: entry.aliases,
   });
 
-  if (inventory.pages.some((page) => page.foundVia.includes("fixed-list"))) {
+  // The list given to the inventory (`--urls`) is the population; the pages chosen on purpose (`--chosen`) are always in the sample (#898).
+  const listed = inventory.pages.some((page) => page.foundVia.includes("url-list"));
+  const chosenAddresses = new Set(inventory.pages.filter((page) => page.foundVia.includes("chosen")).map((page) => page.url));
+  const byLead = (entry: { page: InventoryPage; aliases: string[] }): boolean => [entry.page.url, ...entry.aliases].some((address) => chosenAddresses.has(address));
+  const listNote = listed ? " Pagina's buiten de opgegeven lijst zijn niet bekeken, dus tellingen gelden alleen voor de pagina's van de lijst." : "";
+  const source = listed ? { populationSource: "list" as const } : {};
+
+  // An inventory from before #898 marked every page of a list as given: that sample stays as it was.
+  const legacyList = !listed && chosenAddresses.size === 0 && inventory.pages.some((page) => page.foundVia.includes("fixed-list"));
+  // Every page chosen on purpose: nothing is left to draw, and the list is the sample.
+  const allChosen = chosenAddresses.size > 0 && unique.every((entry) => byLead(entry) || isFrame(entry.page));
+  if (legacyList || allChosen) {
     return {
       method: "fixed-list",
       seed,
       populationSize: unique.length,
-      note: `De ${unique.length} pagina's zijn vooraf opgegeven. De rest van de site is niet bekeken, dus tellingen gelden alleen voor deze pagina's.`,
-      items: unique.map((entry) => toItem(entry, "structured", "vooraf opgegeven pagina")),
+      note: `De ${unique.length} pagina's zijn vooraf opgegeven. Er is geen pagina willekeurig getrokken. De rest van de site is niet bekeken, dus tellingen gelden alleen voor deze pagina's.`,
+      items: unique.map((entry) => toItem(entry, "structured", legacyList ? "vooraf opgegeven pagina" : CHOSEN_REASON)),
+      ...(legacyList ? {} : source),
     };
   }
 
@@ -342,10 +361,13 @@ export function buildSample(inventory: Inventory, seed: string, model: SiteModel
       method: "census",
       seed,
       populationSize: unique.length,
-      note: `De site telt ${unique.length} unieke pagina's. Ze zijn allemaal onderzocht, dus er is geen steekproeffout.`,
+      note: listed
+        ? `De opgegeven lijst telt ${unique.length} unieke pagina's. Ze zijn allemaal onderzocht, dus binnen de lijst is er geen steekproeffout.${listNote}`
+        : `De site telt ${unique.length} unieke pagina's. Ze zijn allemaal onderzocht, dus er is geen steekproeffout.`,
       items: unique.map((entry) =>
-        toItem(entry, "structured", probes.has(entry.page.url) ? "foutpagina (404)" : "volledige site onderzocht"),
+        toItem(entry, "structured", probes.has(entry.page.url) ? "foutpagina (404)" : byLead(entry) ? CHOSEN_REASON : listed ? "alle pagina's van de opgegeven lijst onderzocht" : "volledige site onderzocht"),
       ),
+      ...source,
     };
   }
 
@@ -382,6 +404,7 @@ export function buildSample(inventory: Inventory, seed: string, model: SiteModel
     const isFrame = entry.page.foundVia.every((via) => via.startsWith("iframe:"));
     if (isFrame) chosen.set(entry.page.url, toItem(entry, "embedded", "ingesloten venster"));
     else if (probes.has(entry.page.url)) chosen.set(entry.page.url, toItem(entry, "structured", "foutpagina (404)"));
+    else if (byLead(entry)) chosen.set(entry.page.url, toItem(entry, "structured", CHOSEN_REASON));
     else if (common) chosen.set(entry.page.url, toItem(entry, "structured", common));
     // With a site model the page types say what is the same: a template hash that differs per page does not add one.
     else if (type !== undefined ? !seenTypes.has(type) : !seenTemplates.has(entry.page.templateHash)) chosen.set(entry.page.url, toItem(entry, "structured", "eerste pagina van dit paginatype"));
@@ -396,7 +419,8 @@ export function buildSample(inventory: Inventory, seed: string, model: SiteModel
     if (type !== undefined) byType.set(type, [...(byType.get(type) ?? []), entry]);
   }
   for (const members of byType.values()) {
-    const wanted = extraPagesFor(members.length);
+    // A page chosen on purpose takes the place of an extra one: the type keeps to its limit unless whoever leads chose more.
+    const wanted = Math.max(0, extraPagesFor(members.length) - members.filter(byLead).length);
     if (wanted === 0) continue;
     const kindsOf = contentKindsOfType(members.map((entry) => entry.page));
     const covered = members.filter((entry) => chosen.has(entry.page.url)).flatMap((entry) => kindsOf.get(entry.page.url) ?? []);
@@ -410,6 +434,7 @@ export function buildSample(inventory: Inventory, seed: string, model: SiteModel
     }
   }
   const structuredCount = chosen.size;
+  const byLeadCount = unique.filter(byLead).length;
   const randomCount = Math.max(1, Math.ceil(structuredCount * RANDOM_SHARE));
   const remaining = seededOrder(unique.filter((entry) => !chosen.has(entry.page.url)).map((entry) => ({ ...entry, url: entry.page.url })), seed);
   for (const entry of remaining.slice(0, randomCount)) chosen.set(entry.page.url, toItem(entry, "random", `willekeurig gekozen met seed ${seed}`));
@@ -418,8 +443,9 @@ export function buildSample(inventory: Inventory, seed: string, model: SiteModel
     method: "structured-plus-random",
     seed,
     populationSize: unique.length,
-    note: `Uit ${unique.length} unieke pagina's zijn ${structuredCount} pagina's gericht gekozen (elk paginatype en de vaste pagina's${extras > 0 ? `, en ${extras} extra ${extras === 1 ? "pagina" : "pagina's"} van grote paginatypen, gekozen op variatie in inhoud: één per ${PAGES_PER_EXTRA} pagina's van het type, hooguit ${MAX_EXTRA_PER_TYPE}` : ""}) en ${randomCount} willekeurig, volgens WCAG-EM stap 3.`,
+    note: `Uit ${listed ? "de opgegeven lijst van " : ""}${unique.length} unieke pagina's zijn ${structuredCount} pagina's gericht gekozen (${byLeadCount > 0 ? `${byLeadCount} door wie het onderzoek leidt, ` : ""}elk paginatype en de vaste pagina's${extras > 0 ? `, en ${extras} extra ${extras === 1 ? "pagina" : "pagina's"} van grote paginatypen, gekozen op variatie in inhoud: één per ${PAGES_PER_EXTRA} pagina's van het type, hooguit ${MAX_EXTRA_PER_TYPE}` : ""}) en ${randomCount} willekeurig, volgens WCAG-EM stap 3.${listNote}`,
     items: [...chosen.values()].sort((a, b) => a.url.localeCompare(b.url)),
+    ...source,
   };
 }
 

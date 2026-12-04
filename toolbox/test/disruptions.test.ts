@@ -7,7 +7,7 @@ import { DISRUPTED_PAGES, DISRUPTIONS, RETRY_AFTER_SECONDS } from "../fixtures/d
 import { entriesIn } from "../fixtures/login.ts";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { launchBrowser, newContext } from "../src/browser/session.ts";
-import { isChallenge } from "../src/lib/challenge.ts";
+import { isChallenge, servedByCloudflare } from "../src/lib/challenge.ts";
 import { SHORT_RETRY_AFTER_SECONDS } from "../src/session/blockade.ts";
 
 let scratch: string;
@@ -82,12 +82,13 @@ test("with disruptions Kijkpunt answers as a site behind Cloudflare, and the win
   assert.equal(first.status, 403);
   assert.equal(first.headers.get("cf-mitigated"), "challenge");
   assert.ok(first.headers.get("cf-ray"));
+  assert.ok(servedByCloudflare(Object.fromEntries(first.headers)), "the headers say Cloudflare as Cloudflare sends them (#914)");
   const html = await first.text();
   const script = /<script src="([^"]+)"/.exec(html)![1]!;
   assert.ok(isChallenge(`${origin}${script}`, () => true), "the script is on the path of Cloudflare's check");
   const code = await (await fetch(`${origin}${script}`)).text();
   const flow = /fetch\("([^"]+)"/.exec(code)![1]!;
-  assert.ok(isChallenge(`${origin}${flow}x`, () => true));
+  assert.ok(isChallenge(`${origin}${flow}x`, () => true, { method: "POST", navigation: false }));
   const before = disrupted.writes().length;
   const cleared = await fetch(`${origin}${flow}1`, { method: "POST", body: "r=1" });
   assert.equal(cleared.status, 200);
