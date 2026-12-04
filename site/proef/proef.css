@@ -156,6 +156,14 @@ pre {
   height: 100%;
 }
 
+/* The two pages of the recheck stand 640 apart: far away a label stays within its own page. */
+.pf-chip.pf-chip-pair {
+  box-sizing: border-box;
+  max-width: 630px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .pf-chip.pf-chip-up {
   margin-bottom: calc(var(--pf-px) * 44);
 }
@@ -1718,8 +1726,13 @@ pre {
   font: 600 clamp(2rem, 4.2vw, 4.5rem) / 1.1 var(--primitives-font-family-sans-serif);
   text-wrap: balance;
   /* A long Dutch word on a narrow screen breaks, instead of pushing the page sideways. */
-  hyphens: auto;
   overflow-wrap: break-word;
+}
+
+@media (max-width: 40rem) {
+  .pf-slide h2 {
+    hyphens: auto;
+  }
 }
 
 .pf-slide p {

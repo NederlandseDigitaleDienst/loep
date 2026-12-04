@@ -2480,7 +2480,7 @@
     // Two whole pages next to each other, each with its own label: the version of the audit and the repaired one.
     special("");
     [[0, "0.3.11"], [640, M.recheck.version]].forEach(function (c) {
-      var chip = node("p", "pf-chip", "NeRDS " + c[1] + "\nlicht, 700 breed");
+      var chip = node("p", "pf-chip pf-chip-pair", "NeRDS " + c[1] + "\nlicht, 700 breed");
       chip.style.left = c[0] + "px";
       chip.style.bottom = "auto";
       chip.style.top = "0";
