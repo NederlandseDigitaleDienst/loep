@@ -6,8 +6,8 @@
  * character set then reads as binary data, and the characters are lost.
  */
 
-/** The characters of the bytes 0x80 to 0x9f in windows-1252; the five bytes it leaves open stay the control character of the same number. */
-const WINDOWS_1252_HIGH = "€\x81‚ƒ„…†‡ˆ‰Š‹Œ\x8dŽ\x8f\x90‘’“”•–—˜™š›œ\x9džŸ";
+/** The characters of the bytes 0x80 to 0x9f in windows-1252 (index-windows-1252 of the Encoding Standard), as escapes; the five bytes it leaves open stay the control character of the same number. */
+const WINDOWS_1252_HIGH = "\u20ac\x81\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\x8d\u017d\x8f\x90\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\x9d\u017e\u0178";
 
 /** Bytes in windows-1252 as text. */
 export function decodeWindows1252(bytes: Uint8Array): string {
