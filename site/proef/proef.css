@@ -766,3 +766,36 @@ body {
 .pf-wall.pf-idle {
   opacity: 0.35;
 }
+
+/* The report in the middle lane, over the pages, which step back. */
+.pf-report {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: 50%;
+  width: min(1100px, calc(100% - 32px));
+  height: 100%;
+  transform: translateX(-50%);
+  border: 0;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--semantics-dividers-color), 0 8px 40px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.pf-report.pf-on {
+  visibility: visible;
+}
+
+.pf-world.pf-behind {
+  opacity: 0.25;
+}
+
+.pf-read {
+  font: 600 1rem/1.3 var(--primitives-font-family-sans-serif);
+  color: var(--context-link-color);
+}
+
+.pf-criteria li a {
+  color: inherit;
+}

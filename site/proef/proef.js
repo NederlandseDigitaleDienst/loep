@@ -486,7 +486,7 @@
   var keys = [];
   function key(t, s) { keys.push([t, s]); }
   var holds = [];
-  function hold(t, seconds, path, actions) { holds.push({ t: t, d: seconds, path: path, actions: actions || [] }); }
+  function hold(t, seconds, path, actions, tick) { holds.push({ t: t, d: seconds, path: path, actions: actions || [], tick: tick }); }
 
   function step(command) { return D.steps.filter(function (s) { return s.command === command; }); }
   var inventory = step("inventory")[0], sample = step("sample")[0], explore = step("explore")[0];
@@ -978,8 +978,80 @@
   })();
 
   // 9. The report, the signature, and the repair: on its place, 0.3.11 and 0.3.14 next to each other, the same Tabs.
-  at(M.report, function () { say("Het rapport is klaar en verzegeld."); });
-  at(M.signed, function () { say("Een mens leest het rapport en tekent het, met de functie erbij. Het zegel begint met " + M.seal.slice(0, 12) + "."); });
+  // The report itself, in the middle: loaded as the step comes near, not to be used, scrolled by the director.
+  var REPORT = "../voorbeeld/nerds/" + D.date + "/";
+  var report = null;
+  function reportDoc() { return report && report.ready ? report.frame.contentDocument : null; }
+  function openReport() {
+    if (report) return;
+    var frame = node("iframe", "pf-report");
+    frame.title = "Het rapport";
+    frame.setAttribute("tabindex", "-1");
+    frame.setAttribute("aria-hidden", "true");
+    frame.setAttribute("inert", "");
+    frame.src = REPORT + "index.html";
+    report = { frame: frame, ready: false };
+    frame.onload = function () {
+      var d = frame.contentDocument;
+      d.documentElement.setAttribute("data-scheme", "light");
+      d.addEventListener("click", function (ev) { ev.preventDefault(); }, true);
+      report.ready = true;
+    };
+    el.view.appendChild(frame);
+  }
+  function showReport(on) {
+    if (!report) return;
+    report.frame.classList.toggle("pf-on", on);
+    el.world.classList.toggle("pf-behind", on);
+  }
+  // The first element with this text that comes after a given element in the document.
+  function textIn(d, after, text) {
+    var walker = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      var n = walker.currentNode;
+      if (n.nodeValue.indexOf(text) < 0) continue;
+      if (after && !(after.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      return n.parentElement;
+    }
+    return null;
+  }
+  function topOf(d, n) { return n ? n.getBoundingClientRect().top + d.defaultView.scrollY - 140 : 0; }
+  function scrollReport(y) { var d = reportDoc(); if (d) d.defaultView.scrollTo(0, Math.max(0, y)); }
+  function highlight(n) {
+    if (!n) return;
+    n.style.outline = "4px solid #e17000";
+    n.style.outlineOffset = "4px";
+    n.style.background = "rgb(255 220 160 / 0.6)";
+  }
+  var ease = function (x) { x = Math.max(0, Math.min(1, x)); return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; };
+  var SENTENCE = "Tab vanuit het menu Meer opties slaat de rest van de pagina over";
+  var spots = null;
+  function measureReport() {
+    var d = reportDoc();
+    if (!d) return null;
+    // The finding's own card: its title carries the sentence (as an attribute, so not as text in the page).
+    var title = d.querySelector('nldd-card nldd-title[text="' + SENTENCE + '"]');
+    var sentence = title ? title.closest("nldd-card") : textIn(d, d.getElementById("sc-2.4.3"), SENTENCE);
+    var signature = textIn(d, null, "Afgetekend door");
+    return { end: d.documentElement.scrollHeight - d.defaultView.innerHeight, sentence: topOf(d, sentence), sentenceNode: sentence, signature: topOf(d, signature), signatureNode: signature };
+  }
+  at(M.report - 3000, openReport);
+  hold(M.report + 0.0001, 24, [[0, null], [1, overview], [14, overview], [15.5, menuShot], [21, menuShot], [24, overview]], [
+    [0.1, function () { showReport(true); spots = measureReport(); say("Het rapport is klaar. loep schrijft het zelf, van voorblad tot bijlagen."); }],
+    [7, function () { if (spots) highlight(spots.sentenceNode); say("2.4.3 voldoet niet: “" + SENTENCE + "”."); }],
+    [14, function () { showReport(false); say("Het bewijs eronder: de drie Tabs van de controleur op " + pn(finding.n) + ", 700 breed."); tabsFor("before", M.check.stops, 15.5, 1.6, "v-243"); }]
+  ], function (h) {
+    if (!spots) spots = measureReport();
+    if (!spots) return;
+    if (h < 5) scrollReport(ease((h - 0.6) / 4.4) * spots.end);
+    else if (h < 7) scrollReport(spots.end + (spots.sentence - spots.end) * ease((h - 5) / 2));
+    else scrollReport(spots.sentence);
+  });
+  hold(M.signed + 0.0001, 10, [[0, null], [1, overview], [10, overview]], [
+    [0.1, function () { showReport(true); spots = spots || measureReport(); if (spots) { scrollReport(spots.signature); highlight(spots.signatureNode); } say("Een mens leest het rapport en tekent het, met de functie erbij."); }],
+    [4.5, function () { say("Daarna is het verzegeld als " + M.seal.slice(0, 12) + ", de eerste tekens van een sha256 over het getekende rapport."); }],
+    [9.5, function () { showReport(false); }]
+  ]);
   // The decisions of the site owner, in the panel: the third party, next to the script and the agents.
   var DECIDED = { gepland: "herstel gepland", opgelost: "opgelost", zienswijze: "een zienswijze", onbesloten: "nog niet besloten" };
   (function () {
@@ -1110,6 +1182,7 @@
     if (holding !== null) {
       var h = holds[holding], was = held;
       held += dt;
+      if (h.tick) h.tick(held);
       h.actions.concat(scheduled).forEach(function (a) { if (a[0] > was && a[0] <= held) a[1](); });
       if (held >= h.d) { done[holding] = true; holding = null; scheduled = []; }
       return;
@@ -1154,8 +1227,22 @@
     if (now - fps.since > 1000) { fps.last = Math.round((fps.frames * 1000) / (now - fps.since)); fps.frames = 0; fps.since = now; }
     advance(dt);
     paint();
-    if (t >= end && holding === null) { mode = "ended"; button("Speel opnieuw af", "arrow-clockwise"); return; }
+    if (t >= end && holding === null) { mode = "ended"; button("Speel opnieuw af", "arrow-clockwise"); finish(); return; }
     frameId = requestAnimationFrame(tick);
+  }
+  // At the end the report can be read: a link in the panel, and every criterion links to its place in it.
+  var finished = false;
+  function finish() {
+    if (finished) return;
+    finished = true;
+    var read = part("read");
+    read.href = REPORT;
+    read.hidden = false;
+    cells.forEach(function (x) {
+      var a = node("a", null, x.c.id);
+      a.href = REPORT + "#sc-" + x.c.id;
+      x.li.replaceChild(a, x.li.firstChild);
+    });
   }
   function button(text, icon) { el.toggle.setAttribute("text", text); el.toggle.setAttribute("start-icon", icon); }
   function play() {
@@ -1189,6 +1276,7 @@
     dropAll();
     apply(overview());
     el.toggle.classList.add("pf-gone");
+    finish();
     say("Je systeem vraagt om minder beweging, dus dit speelt niet af: je ziet de eindstand, met alle pagina's stil.");
   } else {
     el.toggle.removeAttribute("disabled");
