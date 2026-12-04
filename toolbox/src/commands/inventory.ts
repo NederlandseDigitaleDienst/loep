@@ -120,8 +120,17 @@ export interface InventoryOptions {
   alsoOrigins?: string[] | undefined;
   /** Parts of the site that are not part of the evaluation, such as the pages visitors make on a platform (`--exclude-path`). */
   excludePaths?: string[] | undefined;
-  /** Evaluate exactly these URLs and follow no links: used to repeat the sample of an existing audit. */
+  /**
+   * The population as a list (`--urls`): visit exactly these URLs and follow no links. `sample` draws from
+   * them as from any inventory (#898).
+   */
   fixedUrls?: string[] | undefined;
+  /**
+   * Pages whoever leads the evaluation chose on purpose (`--chosen`): always visited first and always in the
+   * sample, marked as chosen. Without `--urls` the inventory still follows links from the start page; with it
+   * they join the list. A list that is all chosen is the fixed sample of a repeat or of `quick` (#898).
+   */
+  chosenUrls?: string[] | undefined;
   /** Whole milliseconds between two navigations to the same host, as the run was given it (`--navigation-delay`): part of what makes a second call the same inventory (#775). */
   navigationDelayMs?: number | null | undefined;
   vendor?: Vendor | undefined;
@@ -137,6 +146,8 @@ export interface InventoryDelineation {
   origins: string[];
   maxPages: number;
   fixedUrls: string[] | null;
+  /** Absent in the progress of an inventory from before `--chosen`: none were chosen then. */
+  chosenUrls?: string[] | null;
   excludePaths: string[];
   navigationDelayMs: number | null;
   loggedIn: boolean;
@@ -196,6 +207,7 @@ export function delineationDifferenceNl(stored: InventoryDelineation, current: I
   if (stored.navigationDelayMs !== current.navigationDelayMs) return "--navigation-delay";
   if (stored.excludePaths.join(" ") !== current.excludePaths.join(" ")) return "--exclude-path";
   if ((stored.fixedUrls ?? []).join("\n") !== (current.fixedUrls ?? []).join("\n")) return "--urls";
+  if ((stored.chosenUrls ?? []).join("\n") !== (current.chosenUrls ?? []).join("\n")) return "--chosen";
   if (stored.loggedIn !== current.loggedIn) return "de inlogsessie van de run";
   return null;
 }
@@ -805,7 +817,9 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
   const excludedFound = new Map<string, Set<string>>(excludedPaths.map((path) => [path, new Set<string>()]));
   const under = excludedBy(start, excludedPaths);
   if (under !== null) throw new Error(`het startadres ${start} ligt onder --exclude-path ${under}; kies een startadres dat bij het onderzoek hoort`);
-  const fixed = options.fixedUrls?.map(normaliseUrl);
+  const chosen = options.chosenUrls?.map(normaliseUrl);
+  // A chosen page with a list is part of the list: nothing outside the list is visited then.
+  const fixed = options.fixedUrls ? [...new Set([...options.fixedUrls.map(normaliseUrl), ...(chosen ?? [])])] : undefined;
   // A run with a login: the session a person left behind, and the page that person pointed at.
   const login = runLoginMark();
   if (login && login.origin !== origin) throw new Error(`de inlogsessie van deze run is voor ${login.origin}, niet voor ${origin}`);
@@ -819,6 +833,7 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
     origins: [...origins],
     maxPages: options.maxPages,
     fixedUrls: fixed ?? null,
+    chosenUrls: chosen ?? null,
     excludePaths: [...excludedPaths],
     navigationDelayMs: options.navigationDelayMs ?? null,
     loggedIn: login !== null,
@@ -847,8 +862,10 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
     if (!foundVia.has(url)) foundVia.set(url, new Set());
     foundVia.get(url)!.add(via);
   };
-  if (fixed) for (const url of fixed) note(url, "fixed-list");
-  else {
+  // "url-list" and not "fixed-list": an inventory from before #898 marked a list as the sample itself, and `sample` still reads it that way.
+  if (fixed) for (const url of fixed) note(url, "url-list");
+  for (const url of chosen ?? []) note(url, "chosen");
+  if (!fixed) {
     note(start, "start");
     if (login) note(normaliseUrl(login.landingUrl), "start");
     // Every further origin starts at its own start page.
@@ -963,8 +980,9 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
       // Before the next page: an interruption costs the page it was on, not the ones before it.
       await save();
       let open = [...foundVia.keys()].filter((url) => !done.has(url));
-      // With a fixed list the listed addresses go first; a frame found on them must not take their place under the limit.
-      if (fixed && open.some((url) => fixed.includes(url))) open = open.filter((url) => fixed.includes(url));
+      // The chosen addresses go first, then the listed ones; a frame or a link found on them must not take their place under the limit.
+      if (chosen && open.some((url) => chosen.includes(url))) open = open.filter((url) => chosen.includes(url));
+      else if (fixed && open.some((url) => fixed.includes(url))) open = open.filter((url) => fixed.includes(url));
       // Once the limit is reached, what is left is only sorted out (documents, skipped), and the order no longer matters.
       const next = pages.length >= options.maxPages ? open.sort()[0] : nextAddress(open, visited, origins);
       if (next === undefined) break;
@@ -1158,6 +1176,6 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
   // The inventory is in the map: the file that says how far the walk came may say so from now on.
   finished = true;
   await save();
-  await writeManifest(options.out, { command: "inventory", startedAt, baseUrl: start, maxPages: options.maxPages, fixedUrls: fixed?.length ?? null, ...(resume !== null ? { resumedPages: resume.pages.length } : {}), ...(origins.length > 1 ? { alsoOrigins: origins.slice(1) } : {}), ...(excludedPaths.length > 0 ? { excludedPaths } : {}), ...(login ? { loggedIn: true } : {}) }, browserVersion);
+  await writeManifest(options.out, { command: "inventory", startedAt, baseUrl: start, maxPages: options.maxPages, fixedUrls: fixed?.length ?? null, ...(chosen ? { chosenUrls: chosen.length } : {}), ...(resume !== null ? { resumedPages: resume.pages.length } : {}), ...(origins.length > 1 ? { alsoOrigins: origins.slice(1) } : {}), ...(excludedPaths.length > 0 ? { excludedPaths } : {}), ...(login ? { loggedIn: true } : {}) }, browserVersion);
   return result;
 }

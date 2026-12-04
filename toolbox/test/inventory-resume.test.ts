@@ -16,6 +16,9 @@ test("a second call only goes on where an earlier one stopped when the delineati
   assert.equal(delineationDifferenceNl(delineation(), delineation({ navigationDelayMs: 5000 })), "--navigation-delay");
   assert.equal(delineationDifferenceNl(delineation(), delineation({ excludePaths: ["https://example.test/nieuws"] })), "--exclude-path");
   assert.equal(delineationDifferenceNl(delineation(), delineation({ fixedUrls: ["https://example.test/a"] })), "--urls");
+  assert.equal(delineationDifferenceNl(delineation(), delineation({ chosenUrls: ["https://example.test/a"] })), "--chosen");
+  // The progress of an inventory from before --chosen has no such field: nothing was chosen then.
+  assert.equal(delineationDifferenceNl(delineation(), delineation({ chosenUrls: null })), null);
   assert.equal(delineationDifferenceNl(delineation(), delineation({ loggedIn: true })), "de inlogsessie van de run");
 });
 
@@ -229,4 +232,16 @@ test("an inventory.json of an earlier run does not answer a call that was interr
   const third = await walk(out, { maxPages: 3 });
   assert.doesNotMatch(third.said, /stonden er al/, "an inventory that no finished run wrote is not the answer");
   assert.equal(third.found.pages.length, 3, "the walk of three pages answers, not the ten of the run before");
+});
+
+test("a list is the population and a chosen page is visited first and marked as chosen (#898)", async () => {
+  // A walk with a limit of two still takes the chosen page, which the start page does not link to.
+  const walked = await inventory({ baseUrl: `${origin}/`, out: join(scratch, "chosen-walk"), maxPages: 2, chosenUrls: [`${origin}/c`] });
+  const chosen = walked.pages.find((page) => page.url === `${origin}/c`);
+  assert.ok(chosen?.foundVia.includes("chosen"), "the chosen page is in the inventory, marked as chosen");
+  // With a list nothing outside it is visited, a chosen page belongs to it, and no page is marked as the sample itself.
+  const listed = await inventory({ baseUrl: `${origin}/`, out: join(scratch, "chosen-list"), maxPages: 10, fixedUrls: [`${origin}/a`, `${origin}/b`], chosenUrls: [`${origin}/c`] });
+  assert.deepEqual(listed.pages.map((page) => page.url).sort(), [`${origin}/a`, `${origin}/b`, `${origin}/c`]);
+  assert.ok(listed.pages.every((page) => page.foundVia.includes("url-list") && !page.foundVia.includes("fixed-list")));
+  assert.deepEqual(listed.pages.filter((page) => page.foundVia.includes("chosen")).map((page) => page.url), [`${origin}/c`]);
 });

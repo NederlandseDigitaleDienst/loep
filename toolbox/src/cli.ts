@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { AUDIT_COMMANDS, HARNESS_COMMANDS, DEV_COMMANDS, HANDED_OVER_COMMANDS, NAMESPACES, STANDALONE_COMMANDS, STEPS_WITHOUT_A_SITE } from "./lib/commands.ts";
@@ -51,7 +51,7 @@ const AUDIT_USAGE = `loep audit <stap> [options]
   watch-session --run <run> [--gaps 5,10,20,40,80] [--max-hours 8]
                                          The watch on the session of a run with a login. collect starts it in the background
                                          and evaluate stops it; a second start on the same run leaves the running one alone
-  inventory <url> --out <run> [--also-origin <url>]... [--exclude-path <path>]... [--navigation-delay <s>] [--allow-writes] [--test-environment <origin>... --declared-by "<name>, <role>"] [--max-writes <n>] [--mailbox <mailbox> [--mail-link-origin <origin>]...]
+  inventory <url> --out <run> [--also-origin <url>]... [--exclude-path <path>]... [--navigation-delay <s>] [--urls <file>] [--chosen <file>] [--allow-writes] [--test-environment <origin>... --declared-by "<name>, <role>"] [--max-writes <n>] [--mailbox <mailbox> [--mail-link-origin <origin>]...]
                                          Find every page and count what is on it. In a run with a login the pages are found
                                          by following links from the page the person pointed at; a link that logs out is never followed.
                                          A second call with the same --out goes on where an interrupted one stopped, and asks
@@ -249,7 +249,13 @@ Options:
   --vendor-tags <p> With inventory: prefixes of element names that belong to a vendor, comma-separated ("nldd-").
                     The report lists per such element the findings that touch it; the owner of a finding stays as judged
   --vendor-name <n> With --vendor-tags: what the report calls the vendor, such as "designsysteem" (default "leverancier")
-  --urls <file>     With inventory: evaluate exactly the URLs in this file, one per line
+  --urls <file>     With inventory: the pages of the site are exactly the URLs in this file, one per line; no
+                    link is followed. sample draws from them as from any inventory: a type with many pages
+                    in the list gets a few of them, chosen on variation, and some pages are drawn at random
+  --chosen <file>   With inventory: URLs chosen on purpose, one per line. Always visited and always in the
+                    sample, as chosen pages; the rest is drawn as usual. With --urls they belong to the list;
+                    without, the inventory follows links as usual. The same file for both gives a fixed
+                    sample, for instance to repeat the sample of an earlier evaluation
   --navigation-delay <s>  With inventory: seconds between two navigations to the same host for the whole run, for a
                     site that refuses connections after a number of page loads in a short time. Kept in
                     manifest.json; holds for the inventory, check-site, collect, contrast, states and the
@@ -365,6 +371,7 @@ const OPTIONS = {
   "vendor-name": { type: "string" },
   only: { type: "string" },
   urls: { type: "string" },
+  chosen: { type: "string" },
   "also-origin": { type: "string", multiple: true },
   "exclude-path": { type: "string", multiple: true },
   "navigation-delay": { type: "string" },
@@ -708,7 +715,9 @@ async function main(): Promise<void> {
       const origins = originsOfRun(target, values["also-origin"]);
       if ((values["also-origin"]?.length ?? 0) > 0 && origins.length === 1) throw new Error(`--also-origin noemt alleen de origin van het startadres (${origins[0]}); een tweede origin is bijvoorbeeld https://docs.example.nl`);
       excludedPathsOfRun(origins, values["exclude-path"]);
-      const fixedUrls = values.urls ? (await import("node:fs")).readFileSync(values.urls, "utf8").split("\n").map((line) => line.trim()).filter(Boolean) : undefined;
+      const readList = (file: string | undefined): string[] | undefined => (file ? readFileSync(file, "utf8").split("\n").map((line) => line.trim()).filter(Boolean) : undefined);
+      const fixedUrls = readList(values.urls);
+      const chosenUrls = readList(values.chosen);
       const tagPrefixes = (values["vendor-tags"] ?? "").split(",").map((prefix) => prefix.trim().toLowerCase()).filter(Boolean);
       if (tagPrefixes.some((prefix) => !/^[a-z][a-z0-9]*-[a-z0-9-]*$/.test(prefix))) throw new Error('--vendor-tags: elke prefix is het begin van een elementnaam met een streepje, zoals "nldd-"');
       if (values["vendor-name"] !== undefined && tagPrefixes.length === 0) throw new Error("--vendor-name hoort bij --vendor-tags");
@@ -719,7 +728,7 @@ async function main(): Promise<void> {
       const { Politeness } = await import("./session/safety.ts");
       // The inventory itself keeps the pace the run was given, as everything after it does.
       if (navigationDelayMs !== null) spaceNavigations(new Politeness(navigationDelayMs));
-      const result = await inventory({ baseUrl: target, out: values.out, maxPages: Number(values["max-pages"]), fixedUrls, vendor, alsoOrigins: values["also-origin"], excludePaths: values["exclude-path"], navigationDelayMs }).finally(() => spaceNavigations(null));
+      const result = await inventory({ baseUrl: target, out: values.out, maxPages: Number(values["max-pages"]), fixedUrls, chosenUrls, vendor, alsoOrigins: values["also-origin"], excludePaths: values["exclude-path"], navigationDelayMs }).finally(() => spaceNavigations(null));
       await recordWrites(values.out, permission);
       await recordNavigationDelay(values.out, navigationDelayMs);
       if (navigationDelayMs !== null) process.stdout.write(`tempo: ${navigationDelayMs / 1000} s tussen twee navigaties naar dezelfde site, voor de hele run: check-site, de veegronde en de sessies van de agents\n`);
@@ -763,7 +772,7 @@ async function main(): Promise<void> {
       const result = await sample(values.run, values.seed);
       process.stdout.write(`${result.items.length} of ${result.populationSize} unique pages (${result.method})\n`);
       if (result.documents) process.stdout.write(`${result.documents.length} of ${result.documentPopulation!.onSite} documents\n`);
-      if (result.method === "fixed-list" && result.note.includes(" In de lijst staan ")) process.stdout.write(`LET OP:${result.note.slice(result.note.indexOf(" In de lijst staan "))}\n`);
+      if (result.note.includes(" In de lijst staan ")) process.stdout.write(`LET OP:${result.note.slice(result.note.indexOf(" In de lijst staan "))}\n`);
       await repeatReadsOutsideRun(values.run);
       return;
     }
