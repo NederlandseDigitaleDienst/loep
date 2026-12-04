@@ -21,6 +21,13 @@ process.env["HOME"] = HOME;
 process.env["LOEP_HOME"] = HOME;
 after(() => rmSync(HOME, { recursive: true, force: true }));
 
+// loep refuses a choice whose agent is not on PATH, also with an own command. CI has no claude, so a stub stands
+// on PATH for that check; each test runs its own fake through `command`.
+const STUB = mkdtempSync(join(tmpdir(), "agent-pad-"));
+writeFileSync(join(STUB, "claude"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+process.env["PATH"] = `${STUB}:${process.env["PATH"] ?? "/usr/bin:/bin"}`;
+after(() => rmSync(STUB, { recursive: true, force: true }));
+
 const cli = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
 const SEEN = async (): Promise<{ problemNl: null; blind: false }> => ({ problemNl: null, blind: false });
 
