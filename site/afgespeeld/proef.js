@@ -567,6 +567,9 @@
     if (taggedPages.length) pinTags(c, v);
     if (voPanel && voPanel.corner) placeVo(c, v);
     // Lines of a fixed width on screen, recalculated only when the zoom changes a step.
+    // From afar the labels of a moment would be larger than the pages they belong to.
+    var far = c.s < 0.4;
+    if (far !== el.world.classList.contains("pf-far")) el.world.classList.toggle("pf-far", far);
     var step = Math.round(Math.log(c.s) / Math.log(1.25));
     if (step !== pxStep) { pxStep = step; el.world.style.setProperty("--pf-px", (1 / Math.pow(1.25, step)).toFixed(4) + "px"); }
   }
@@ -1032,6 +1035,9 @@
   });
   var otherRepairs = M.repairs.filter(function (r) { return r.criterion !== "2.4.3"; });
   var VO = M.voiceover, R = M.repair, signer = M.signer;
+  // When the fields of the observation are written in its moment, in seconds: typing starts and ends.
+  var FORM = { checked: [1, 3], how: [3.2, 8.2], observed: [8.6, 20.6], evidence: [20.8, 23.8], machine: 24.2, end: 25.6 };
+  var SENT = (FORM.observed[1] - FORM.observed[0]) / M.observation.observed.length;
   var OBS_P03 = M.observation.steps.filter(function (s) { return s.id === "v-243-0034"; })[0];
   var SENTENCE = "Tab vanuit het menu Meer opties slaat de rest van de pagina over";
   // The count of the engine rule that reports scroll areas without a keyboard, on the start page.
@@ -1067,7 +1073,8 @@
     w3: { hold: 7, lines: [L("Dan kijkt de controleur in de code. Het menu staat helemaal achteraan, na de voet.", 0.1)] },
     check: { hold: 14, lines: [L("De controleur drukt drie keer op Tab. Na GitHub verlaat de focus de pagina.", 0.1)] },
     finding: { hold: null, lines: [L("2.4.3 voldoet niet: " + M.finding.title + ".", 0.1),
-      L("De controleur vond hetzelfde op een andere pagina, op een andere breedte: P03, 1008 breed. Ook daar verlaat de focus de pagina na het menu.", 4.7)] },
+      // Said as the sentence about P03 is written.
+      L("De controleur vond hetzelfde op een andere pagina, op een andere breedte: P03, 1008 breed. Ook daar verlaat de focus de pagina na het menu.", FORM.observed[0] + SENT)] },
     report: { hold: 11.5, lines: [L("Om 19:24 loopt de evaluatie nog eens, en het rapport is klaar. loep schrijft het zelf, van voorblad tot bijlagen.", 0.1), L("2.4.3 voldoet niet: “" + SENTENCE + "”.", 7)] },
     sign: { hold: 12, lines: [L("Een mens leest het rapport en tekent het: " + signer.role + ", " + signer.organisation + ".", 0.1),
       L("Daarna is het verzegeld: een sha256 over het getekende rapport. Wie een teken verandert, krijgt een ander zegel.", 6)] },
@@ -1880,7 +1887,6 @@
 
   // The finding, and the measurements that carry it: the camera goes from one to the next.
   var evidence = M.finding.evidence.map(function (id) { return D.commands.filter(function (c) { return c[8] === id; })[0]; }).filter(Boolean);
-  var jumps = [[0, null]];
   // Evidence measured at another width is shown on a live copy at that width, not on the 1280 screenshot.
   var narrowed = {};
   evidence.forEach(function (c) {
@@ -1907,30 +1913,79 @@
       setMode(e, "licht");
     });
   });
-  evidence.forEach(function (c, i) {
-    var e = byN[c[4]];
-    var s = e === finding ? menuShot : narrowed[e.n] ? function () { return on(e, [(W - narrowed[e.n]) / 2, 0, narrowed[e.n], 640]); } : function () { return c[9] && c[5] === W ? on(e, c[9]) : ride(e, 0); };
-    jumps.push([0.8 + i * 1.3, s]);
-    jumps.push([0.8 + i * 1.3 + 0.9, s]);
-  });
-  jumps.push([1.3 * evidence.length + 2, overview]);
-  cue("finding", M.finding.at, 1.3 * evidence.length + 2, jumps, [[BOOK.finding.lines[0].after, function () { line("finding"); }]].concat(evidence.map(function (c, i) {
-    return [0.8 + i * 1.3, function () {
-      var spec = agentTile(c);
-      spec.cls = "pf-hi";
-      spec.say = "Draagt de bevinding: " + spec.say;
-      tile("R", spec);
-      var e = byN[c[4]];
-      if (!e) return;
-      var fr = narrowed[e.n] && e.frames.ev;
-      // On the other page the checker's keys are pressed again in the copy at that width: the menu opens,
-      // the focus is on its first item, one Tab leaves the page, three more land on Home at the top.
-      if (fr && c[2] === "key") { menu(fr); focusOn(fr, "Over NeRDS"); line("finding", 1); return; }
-      if (fr && c[2] === "tab") { focusOn(fr, c[3] === "1" ? null : "Home"); return; }
-      if (fr) return;
-      blink(e, c[9] && c[5] === W ? c[9] : null, 1.2);
-    }];
-  })));
+  // W4: at 15:23:56 the checker writes the observation, field by field, from what is on the worksheet.
+  // Each field lights the numbers it comes from, and for each sentence the camera goes to what was seen.
+  // Everything here follows the time of the moment, so a jump lands on the same worksheet as playing.
+  var obsText = OB.observed.map(function (o) { return o.text; }).join(" ");
+  // Where each sentence starts in the text of the field, and when it is typed.
+  var sentAt = [], pos = 0;
+  OB.observed.forEach(function (o, i) { sentAt.push({ from: pos, to: pos + o.text.length, t0: FORM.observed[0] + i * SENT, t1: FORM.observed[0] + i * SENT + SENT * 0.7 }); pos += o.text.length + 1; });
+  var howParts = OB.how.parts.map(function (part) { var k = OB.how.text.indexOf(part.text); return { from: k, to: k + part.text.length, ids: part.ids, by: part.by }; });
+  var obNote = node("p", "pf-obs-note");
+  obSheet.insertBefore(obNote, obTray);
+  var formShown = {};
+  function typeField(key, text, t0, t1, h) {
+    var n = h <= t0 ? 0 : h >= t1 ? text.length : Math.round(text.length * (h - t0) / (t1 - t0));
+    if (formShown[key] !== n) { formShown[key] = n; obField[key].textContent = text.slice(0, n); }
+    return n;
+  }
+  // A number moves from the tray to Bewijs; played, it slides there from where it was.
+  function toEvidence(id) {
+    var c = obChips[id];
+    if (!c || c.parentElement === obField.evidence) return;
+    var from = landingTo === null && !reduced ? c.getBoundingClientRect() : null;
+    obField.evidence.appendChild(c);
+    if (!from) return;
+    var to = c.getBoundingClientRect();
+    c.style.transition = "none";
+    c.style.transform = "translate(" + (from.left - to.left) + "px," + (from.top - to.top) + "px)";
+    c.getBoundingClientRect();
+    c.style.transition = "transform 0.45s ease-out";
+    c.style.transform = "";
+  }
+  function writeObservation(h) {
+    obSheet.classList.toggle("pf-writing", h > 0);
+    var lit = {}, note = "";
+    typeField("checked", OB.checked, FORM.checked[0], FORM.checked[1], h);
+    if (h > FORM.checked[0] && h < FORM.checked[1] + 0.2) OB.evidence.forEach(function (id) { lit[id] = "pf-faint"; });
+    var nHow = typeField("how", OB.how.text, FORM.how[0], FORM.how[1], h);
+    if (h > FORM.how[0] && h < FORM.how[1] + 0.2) howParts.forEach(function (part) {
+      if (nHow > part.from && nHow <= part.to + 12) { part.ids.forEach(function (id) { lit[id] = "pf-lit"; }); note = part.by; }
+    });
+    var nObs = 0;
+    sentAt.forEach(function (sa) { if (h > sa.t0) nObs = sa.from + Math.round(Math.min(1, (h - sa.t0) / (sa.t1 - sa.t0)) * (sa.to - sa.from)); });
+    if (formShown.observed !== nObs) { formShown.observed = nObs; obField.observed.textContent = obsText.slice(0, nObs); }
+    var now = sentence(h);
+    if (now >= 0) { OB.observed[now].ids.forEach(function (id) { lit[id] = "pf-lit"; }); note = OB.observed[now].by; }
+    OB.evidence.forEach(function (id, k) { if (h >= FORM.evidence[0] + k * (FORM.evidence[1] - FORM.evidence[0]) / OB.evidence.length) toEvidence(id); });
+    Object.keys(obChips).forEach(function (id) {
+      var c = obChips[id];
+      c.classList.toggle("pf-lit", lit[id] === "pf-lit");
+      c.classList.toggle("pf-faint", lit[id] === "pf-faint");
+    });
+    var noteText = note ? "Koppeling van de afspeler: " + note : "";
+    if (obNote.textContent !== noteText) obNote.textContent = noteText;
+    var done = h >= FORM.machine;
+    obMachine.textContent = "verdicts/" + OB.criterion + "/final.json, " + clock(OB.written) + ', "ruling": "' + OB.ruling + '", "finding": "' + OB.findingKey + '"';
+    obSheet.classList.toggle("pf-written", done);
+  }
+  // The sentence being written, while it is typed and a moment after.
+  function sentence(h) {
+    for (var i = sentAt.length - 1; i >= 0; i--) if (h > sentAt[i].t0) return h < sentAt[i].t0 + SENT ? i : -1;
+    return -1;
+  }
+  // For each sentence the camera goes to what it says: P21 with 0044, P03 with 0038, the order, and P21 again.
+  var sentShots = [menuShot, p03Shot, stripAt(orderTo.y), menuShot];
+  var formPath = [[0, null], [1.4, menuShot], [FORM.observed[0] - 0.2, menuShot]];
+  sentAt.forEach(function (sa, i) { formPath.push([sa.t0 + 0.6, sentShots[i]], [sa.t0 + SENT - 0.3, sentShots[i]]); });
+  formPath.push([FORM.end - 0.6, null], [FORM.end, null]);
+  var formHold = cue("finding", M.finding.at, FORM.end, formPath, [
+    [BOOK.finding.lines[0].after, function () { line("finding"); }],
+    [BOOK.finding.lines[1].after, function () { line("finding", 1); }]
+  ], writeObservation);
+  formHold.busyUntil = FORM.machine + 0.6;
+  // Afterwards the worksheet stands aside, small: the numbers under Bewijs and the line in final.json.
+  at(M.finding.at + 1, function () { obSheet.classList.add("pf-aside"); });
 
 
   // 8c. More moments: one finding at a time, and the mechanical work in between, each once close up.
@@ -1986,6 +2041,8 @@
   }
   var MORE = [];
   function more(id, name, x) { MORE.push({ name: name, t: x, moment: id, small: true }); }
+  more("w1", "2.4.3 op " + pn(p03.n), W1);
+  more("finding", "Waarneming van 2.4.3", M.finding.at);
 
   // The recipe the script plays back: the moment the window is open and the text is in it.
   // Recorded and played back side by side: the agent's commands on the right, the script's steps on
@@ -3061,7 +3118,7 @@
         modes: pages.map(function (e) { return e.mode + "/" + e.tag.textContent + "/" + e.box.className.replace(" pf-busy", "").replace(" pf-out", ""); }).join("|"),
         frames: pages.map(function (e) { return Object.keys(e.frames).sort().join(","); }).join("|"),
         cam: { x: +cam.x.toFixed(2), y: +cam.y.toFixed(2), s: +cam.s.toFixed(5) },
-        left: wall(el.left), right: wall(el.right), sheet: obSheet.className + "/" + Array.prototype.map.call(obTray.children, function (c) { return c.textContent; }).join(","), desk: desk.className + "/" + (desk.getAttribute("data-act") || "") + "/" +
+        left: wall(el.left), right: wall(el.right), sheet: obSheet.className + "/" + [obTray, obField.evidence].map(function (list) { return Array.prototype.map.call(list.children, function (c) { return c.textContent + (c.className.indexOf("pf-lit") >= 0 ? "*" : ""); }).join(","); }).join("/") + "/" + obField.observed.textContent.length, desk: desk.className + "/" + (desk.getAttribute("data-act") || "") + "/" +
           Object.keys(cardsBy).filter(function (k) { return cardsBy[k].className.indexOf("pf-current") >= 0; }).join(",")
       };
     },

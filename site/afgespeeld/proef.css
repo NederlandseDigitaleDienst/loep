@@ -2028,6 +2028,72 @@ pre {
   margin: var(--primitives-space-8) 0 0;
 }
 
+.pf-obs.pf-writing .pf-obs-form {
+  display: grid;
+  gap: var(--primitives-space-4);
+}
+
+.pf-obs-row {
+  min-width: 0;
+}
+
+.pf-obs-row dt {
+  font: 600 11px/1.3 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-secondary-color);
+}
+
+.pf-obs-row dd {
+  min-height: 1.35em;
+  margin: 0;
+  font: 12px/1.35 var(--primitives-font-family-sans-serif);
+}
+
+.pf-obs-evidence dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 22px;
+}
+
+/* What the replay itself linked, said as such: by page and width, by kind of command, by an outcome. */
+.pf-obs-note {
+  margin: var(--primitives-space-4) 0 0;
+  font: italic 11px/1.3 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-secondary-color);
+}
+
+.pf-obs-note:empty {
+  display: none;
+}
+
+.pf-obs-chip.pf-lit {
+  color: #fff;
+  background: var(--semantics-content-accent-color);
+}
+
+.pf-obs-chip.pf-obs-aside.pf-lit {
+  color: var(--context-content-color);
+  background: var(--semantics-surfaces-tinted-background-color);
+  border-style: solid;
+}
+
+.pf-obs-chip.pf-faint {
+  background: var(--semantics-surfaces-tinted-background-color);
+}
+
+.pf-obs.pf-written .pf-obs-machine {
+  display: block;
+}
+
+/* After 15:23:56 the worksheet stands aside, small, until the report: Bewijs and the line in final.json. */
+.pf-obs.pf-aside .pf-obs-checked,
+.pf-obs.pf-aside .pf-obs-how,
+.pf-obs.pf-aside .pf-obs-observed,
+.pf-obs.pf-aside .pf-obs-tray,
+.pf-obs.pf-aside .pf-obs-note {
+  display: none;
+}
+
 .pf-obs-machine {
   display: none;
   margin: var(--primitives-space-4) 0 0;
@@ -2046,6 +2112,7 @@ pre {
 }
 
 .pf-obs-chip {
+  list-style: none;
   padding: 3px 5px;
   border: 2px solid var(--semantics-content-accent-color);
   border-radius: 3px;
@@ -2188,4 +2255,10 @@ pre {
     animation: none;
   }
 
+}
+
+.pf-far .pf-obs-shot figcaption,
+.pf-far .pf-obs-strip::before,
+.pf-far .pf-obs-strip text {
+  visibility: hidden;
 }
