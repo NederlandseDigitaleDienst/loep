@@ -106,6 +106,7 @@ Wees hier even streng als bij `blocksNl`. Alleen bevindingen die de bezoeker op 
 
 - Invoer: `{{input}}` (JSON). Lees dit helemaal. Onder `site` staat wat de site is en wat een bezoeker er kan doen. Onder `pages` staan de pagina's bij hun label, onder `documents` de documenten. Onder `places` staat elke plek met haar bevindingen: nummer, criterium met de groepen die de norm daarbij noemt, en de volledige tekst.
 - Schrijf je antwoord als JSON naar: `{{output}}`
+- Of schrijf het in delen, in de map `{{parts}}`. Doe dat bij meer dan vijftien bevindingen: een antwoord over veel bevindingen past niet in één beurt, en dan komt er geen bestand. Elk deel is een eigen JSON-bestand met dezelfde vorm als het hele antwoord, maar met alleen een stuk ervan: `deel-01.json` met `tasks` en de eerste tien bevindingen onder `findings`, `deel-02.json` met de volgende tien, en zo verder, met `together` in het laatste deel. Elke bevinding staat in precies één deel. Schrijf één deel per keer, en schrijf dan zelf niets naar `{{output}}`: de controle zet de delen op volgorde van hun naam samen in dat bestand. Meldt de controle een fout, dan noemt ze het deel en de plaats daarin, zoals `deel-03.json findings[4]`. Herstel de fout in dat deel.
 - Controleer het daarna met: `{{check}}`
   Meldt die controle fouten, herstel ze en controleer opnieuw. Je bent pas klaar als de controle slaagt.
 

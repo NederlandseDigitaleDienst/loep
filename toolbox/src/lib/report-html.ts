@@ -1003,7 +1003,7 @@ function whatNext(context: Context): string {
       openGroups(context, [
         [REPORT_TEXT.investigate.owner, [attr(REPORT_TEXT.investigate.ownerIntro)], open.owner],
         [REPORT_TEXT.investigate.toCheck, [attr(REPORT_TEXT.investigate.toCheckIntro)], open.toCheck],
-        ...(open.notSent ? [[REPORT_TEXT.investigate.notSent, [attr(REPORT_TEXT.investigate.notSentIntro), `${attr(open.notSent.declarationNl)} <code>${attr(open.notSent.flags)}</code>`, inline(open.notSent.originNl)], open.notSent.items] as [string, string[], OpenGroup[]]] : []),
+        ...(open.notSent ? [[open.notSent.headingNl ?? REPORT_TEXT.investigate.notSent, [attr(open.notSent.introNl ?? REPORT_TEXT.investigate.notSentIntro), `${attr(open.notSent.declarationNl)} <code>${attr(open.notSent.flags)}</code>`, inline(open.notSent.originNl)], open.notSent.items] as [string, string[], OpenGroup[]]] : []),
         [REPORT_TEXT.investigate.unreachable, [attr(REPORT_TEXT.investigate.unreachableIntro)], open.unreachable],
         [REPORT_TEXT.investigate.unsorted, [attr(REPORT_TEXT.investigate.unsortedIntro)], open.unsorted],
       ]),

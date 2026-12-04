@@ -150,6 +150,26 @@ test("another declarer, a higher budget, or a mailbox asks again", async () => {
   assert.match(notesNl[0]!, /iemand anders/);
 });
 
+test("a budget that may grow with the site model asks again after a fixed one, and a fixed one above its number does too (#899)", async () => {
+  const fixed = runDir();
+  await declare(fixed, flags([SITE], DECLARER, "8"), person(SITE).terminal);
+  // 5 that grows to 20 is less than 8 on a small site, but more on a large one.
+  await assert.rejects(declare(fixed, flags([SITE]), nobody), /interactieve terminal/);
+  const asked = person(SITE);
+  const { notesNl } = await declare(fixed, flags([SITE]), asked.terminal);
+  assert.equal(asked.shown.length, 1);
+  assert.match(notesNl[0]!, /hoger dan in de bewaarde verklaring \(8\)/);
+  const growing = runDir();
+  await declare(growing, flags([SITE]), person(SITE).terminal);
+  // A fixed 9 is more than a confirmed 5 on a site with few forms, though below the ceiling of 20.
+  const again = person(SITE);
+  const raised = await declare(growing, flags([SITE], DECLARER, "9"), again.terminal);
+  assert.equal(again.shown.length, 1);
+  assert.match(raised.notesNl[0]!, /hoger dan in de bewaarde verklaring \(5, of 2 per formulier .* tot ten hoogste 20\)/);
+  // What was saved now is the fixed 9: a lower fixed budget needs nobody.
+  assert.equal((await declare(growing, flags([SITE], DECLARER, "7"), nobody)).permission.maxWrites, 7);
+});
+
 test("after a successful inventory, or one without a declaration, nothing is reused", async () => {
   const dir = runDir();
   const { permission } = await declare(dir, flags([SITE]), person(SITE).terminal);

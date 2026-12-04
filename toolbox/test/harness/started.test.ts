@@ -337,6 +337,37 @@ console.log("begonnen");
   }
 });
 
+test("een commando dat na een stop begint, telt op geen enkel moment als lopend (#923)", () => {
+  const { dir, restore } = opened();
+  try {
+    closeStarted("voorbeeld.nl");
+    // Zoals een losse shell die na de stop zijn volgende commando start: wie kijkt op het moment dat het
+    // zich meldt, ziet het niet lopen, ook al ruimt het zich een tel later weer op.
+    writeFileSync(
+      join(dir, "late.mjs"),
+      `import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+let started;
+const write = fs.writeFileSync;
+fs.writeFileSync = (path, ...rest) => {
+  write(path, ...rest);
+  if (String(path).endsWith("_gate")) console.log("gezien: " + JSON.stringify(started.startedRuns("voorbeeld.nl")));
+};
+syncBuiltinESMExports();
+started = await import(${JSON.stringify(startedModule)});
+started.enterStarted("gate", undefined);
+console.log("begonnen");
+`,
+    );
+    const result = spawnSync("node", [join(dir, "late.mjs")], { encoding: "utf8" });
+    assert.match(result.stderr, /is gestopt/);
+    assert.doesNotMatch(result.stdout, /begonnen/);
+    assert.doesNotMatch(result.stdout, /gezien/, "de stop zou zeggen dat het commando nog loopt");
+  } finally {
+    restore();
+  }
+});
+
 test("een zombie houdt een site niet tegen (#797)", { timeout: 60_000 }, async () => {
   const { dir, folder, here, restore } = opened();
   try {

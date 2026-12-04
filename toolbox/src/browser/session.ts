@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { chromium, type APIResponse, type Browser, type BrowserContext, type Page, type Request, type Response, type Route } from "playwright";
 import type { Crowd } from "../lib/atonce.ts";
-import { CLOUDFLARE_HEADER, isChallenge } from "../lib/challenge.ts";
+import { CHALLENGE_RULE, isChallenge, servedByCloudflare } from "../lib/challenge.ts";
 import { confirmLoginOn, LoginExpired, loginForRun, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
 import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestEnvironment } from "../lib/environment-reads.ts";
 import { addressOf, fixedReadFor, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, type ReadRequest } from "../lib/reads.ts";
@@ -618,7 +618,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
       if (navigation && status >= 200 && status < 400 && status !== 204) blockade.blockade.loaded(response.url());
     }
     try {
-      if (response.headers()[CLOUDFLARE_HEADER]) viaCloudflare.add(new URL(response.url()).hostname);
+      if (servedByCloudflare(response.headers())) viaCloudflare.add(new URL(response.url()).hostname);
     } catch {
       // A response without an address with a host, such as one for data: or blob:.
     }
@@ -677,7 +677,11 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
       return openRead(route);
     }
     // Cloudflare's check whether the browser is a robot is answered by Cloudflare and never reaches the site.
-    if (isChallenge(route.request().url(), (host) => viaCloudflare.has(host))) return proceed(route, context).catch(() => undefined);
+    // What passes is noted for the report, as a fixed read is: it takes nothing from the budget, but it is no request that goes uncounted (#914).
+    if (isChallenge(route.request().url(), (host) => viaCloudflare.has(host), { method, navigation: route.request().isNavigationRequest() })) {
+      noteFixedRead({ method, address: addressOf(route.request().url()), rule: CHALLENGE_RULE });
+      return proceed(route, context).catch(() => undefined);
+    }
     // A read of the test environment of the run, such as a Connect call of an app that only gets data, or the renewal of the login: it takes nothing from the budget for sending.
     // The rules hold only on an origin the person who declared the test environment named, so a secret of the run may go there; a redirect stays on those origins.
     const environment = environmentReadOf(context, route.request());
@@ -718,6 +722,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
       const server = socket.connectToServer();
       // The socket of Cloudflare's check passes what the page says, as its other requests pass: Cloudflare answers it and the site never gets it.
       const challenge = isChallenge(socket.url(), (host) => viaCloudflare.has(host));
+      if (challenge) noteFixedRead({ method: "WEBSOCKET", address: addressOf(socket.url()), rule: CHALLENGE_RULE });
       const free = !challenge && isWriteOrigin(writes, socket.url());
       const frames = new SocketFrames(MESSAGE_VALUES);
       // The answer to a real message is recorded, and a message that was sent before is played from its recording, as in a session.

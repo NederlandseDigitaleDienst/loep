@@ -28,3 +28,13 @@ export function fixtureOff(slug: string, baseUrl: string): Fixture | null {
     return null;
   }
 }
+
+/**
+ * The test site at this address, or null. A test site serves on its own port of this machine, so the address alone
+ * tells it, also for a run whose folder carries no slug, such as a copy of a measurement for a trial (#925).
+ */
+export function fixtureAt(baseUrl: string | undefined): Fixture | null {
+  if (baseUrl === undefined || !URL.canParse(baseUrl)) return null;
+  const host = new URL(baseUrl).host;
+  return FIXTURES.find((entry) => new URL(entry.url).host === host) ?? null;
+}

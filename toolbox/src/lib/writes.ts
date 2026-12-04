@@ -25,6 +25,12 @@ export interface WriteGrant {
   recordedVia?: RecordedVia;
   /** Most writes the whole run may send to the origins of the grant, over every session and the sweep together. Absent in a manifest from before the budget: `DEFAULT_MAX_WRITES`. */
   maxWrites?: number;
+  /**
+   * The most the budget grows to with the parts of the site model that send (see `grantMaxWrites`): set at
+   * a declaration without `--max-writes`, and named in what the person confirms. Absent: the budget is
+   * `maxWrites` and does not grow, as in a manifest from before #899 or when a person chose the number.
+   */
+  scaleUpTo?: number;
   /** Shortest time between two writes that pass, in seconds. Absent: `DEFAULT_WRITE_SPACING_SECONDS`. Not a flag: a test sets it in the manifest. */
   spacingSeconds?: number;
   /** Set at inventory for a run with a mailbox: on a local address too, the last part of the budget is kept (see `reservedWrites`). */
@@ -88,6 +94,14 @@ export interface WritePermission extends WriteGrant {
  * The budget is for the run, not per agent: no agent knows what the others sent.
  */
 export const DEFAULT_MAX_WRITES = 5;
+/**
+ * A declared budget without `--max-writes` grows with the site: each part of the site model that sends
+ * (a form, a search, a chat, a process that sends) adds this many, one value the part refuses and one it
+ * takes. A fixed 5 kept 3.3.1 and 3.3.3 open on an app behind a login with many forms (#899).
+ */
+export const WRITES_PER_SENDING_PART = 2;
+/** The most a declared budget grows to by itself. The pause between two writes stays, so the recipient gets at most this many in at least forty minutes. */
+export const MAX_SCALED_WRITES = 20;
 /** A service that counts messages per minute sees at most one from the run in two minutes. */
 export const DEFAULT_WRITE_SPACING_SECONDS = 120;
 /**
@@ -325,7 +339,8 @@ export function decideWrites(baseUrl: string, flags: WriteFlags, now = new Date(
 /** The grant for origins a person declares to be a test environment, with the normal budget and pause. */
 function declaredGrant(declared: string[], flags: WriteFlags, now: Date): WriteGrant {
   const origin = declared[0]!;
-  const budget = { maxWrites: maxWritesOf(flags.maxWrites, DEFAULT_MAX_WRITES), spacingSeconds: DEFAULT_WRITE_SPACING_SECONDS };
+  // Without --max-writes the budget grows with the site model, up to a ceiling the person confirms; a number a person chose stays that number.
+  const budget = { maxWrites: maxWritesOf(flags.maxWrites, DEFAULT_MAX_WRITES), ...(flags.maxWrites === undefined ? { scaleUpTo: MAX_SCALED_WRITES } : {}), spacingSeconds: DEFAULT_WRITE_SPACING_SECONDS };
   if (flags.testEnvironment === undefined || flags.declaredBy === undefined) {
     throw new Error(
       `versturen is niet toegestaan naar ${origin}: dat is geen lokaal adres. Op een live site blijft elk verzoek dat iets kan wijzigen tegengehouden. ` +
@@ -367,7 +382,7 @@ async function confirmGrant<T extends WriteGrant>(permission: WritePermission, g
     ...origins.map((origin) => `Origin: ${origin}`),
     `Naam: ${grant.declaredBy.name}`,
     `Functie: ${grant.declaredBy.role}`,
-    `De run mag daarheen ${origins.length > 1 ? "samen " : ""}ten hoogste ${grant.maxWrites ?? DEFAULT_MAX_WRITES} keer iets versturen. De naam komt in manifest.json van de run; het rapport en de verklaring noemen alleen de functie.`,
+    `De run mag daarheen ${origins.length > 1 ? "samen " : ""}ten hoogste ${grant.maxWrites ?? DEFAULT_MAX_WRITES} keer iets versturen${scaleUpNl(grant)}. De naam komt in manifest.json van de run; het rapport en de verklaring noemen alleen de functie.`,
     ...(origins.length > 1 && grant.origin === permission.origin ? [`Is er een inlog op de site, dan mogen waarden uit die inlog, zoals een cookie of een bewaard token, naar elk van deze origins gaan, ook bij het lezen.`] : []),
     ...(local ? [`Naar ${local.origin} op deze machine verstuurt de run apart, met een eigen budget, zonder verklaring.`] : []),
   ].join("\n");
@@ -445,6 +460,7 @@ function malformedNl(value: unknown): string | null {
     if (grant.local !== false || [grant.origin, ...((grant.alsoOrigins as string[] | undefined) ?? [])].some((origin) => isLocalHost(new URL(origin as string).hostname))) return "een lokaal adres staat in een verklaring";
     if (!isMoment(grant.declaredAt) || grant.recordedVia !== "terminal" || (grant.confirmedAgainAt !== undefined && !isMoment(grant.confirmedAgainAt))) return "de verklaring is niet in een terminal bevestigd";
     if (grant.maxWrites !== undefined && !(typeof grant.maxWrites === "number" && Number.isSafeInteger(grant.maxWrites) && grant.maxWrites >= 1)) return "het budget is geen geheel getal van 1 of meer";
+    if (grant.scaleUpTo !== undefined && !(typeof grant.scaleUpTo === "number" && Number.isSafeInteger(grant.scaleUpTo) && grant.scaleUpTo >= 1)) return "het plafond van het budget is geen geheel getal van 1 of meer";
     declared += 1;
   }
   return declared === 0 ? "er staat geen verklaring in" : null;
@@ -481,6 +497,8 @@ function extensionShownNl(options: {
   added: readonly string[];
   declaredBy: { name: string; role: string };
   maxWrites: number | undefined;
+  /** The ceiling the budget grows to with the site model, when it does (see `scaleUpNl`). */
+  scaleUpTo?: number | undefined;
   loginHere: boolean;
   site: readonly string[];
 }): string {
@@ -493,7 +511,7 @@ function extensionShownNl(options: {
     ...added.map((origin) => `Origin: ${origin}`),
     `Naam: ${options.declaredBy.name}`,
     `Functie: ${options.declaredBy.role}`,
-    `Je verklaart dat ook ${added.length > 1 ? "deze origins testomgevingen zijn" : "deze origin een testomgeving is"} waar versturen geen gevolgen heeft. ${added.length > 1 ? "Ze delen" : "Ze deelt"} het budget van de verklaring: ten hoogste ${options.maxWrites ?? DEFAULT_MAX_WRITES} verzendingen voor de hele run, alle origins samen. De naam komt in manifest.json van de run; het rapport en de verklaring noemen alleen de functie.`,
+    `Je verklaart dat ook ${added.length > 1 ? "deze origins testomgevingen zijn" : "deze origin een testomgeving is"} waar versturen geen gevolgen heeft. ${added.length > 1 ? "Ze delen" : "Ze deelt"} het budget van de verklaring: ten hoogste ${options.maxWrites ?? DEFAULT_MAX_WRITES} verzendingen voor de hele run${scaleUpNl({ ...(options.scaleUpTo !== undefined ? { scaleUpTo: options.scaleUpTo } : {}) })}, alle origins samen. De naam komt in manifest.json van de run; het rapport en de verklaring noemen alleen de functie.`,
     ...(options.loginHere
       ? [`Deze run is ingelogd. Daarom mogen ook de waarden van de inlogsessie naar ${added.join(" en ")}, en gaan aanroepen die alleen lezen (Connect) en het vernieuwen van de inlog daarheen zonder dat ze van het budget aftellen.`]
       : [`Aanroepen die alleen lezen (Connect) gaan ook naar ${added.join(" en ")} zonder dat ze van het budget aftellen.`]),
@@ -546,9 +564,14 @@ export async function declareForRun(runDir: string, permission: WritePermission,
     const before = saved ? grantsOf(saved).find((candidate) => sameDeclarer(candidate.declaredBy, grant.declaredBy)) : undefined;
     const wanted = grantOriginsOf(grant);
     const kept = before ? grantOriginsOf(before).filter((origin) => wanted.includes(origin)) : [];
-    const higher = before !== undefined && (grant.maxWrites ?? DEFAULT_MAX_WRITES) > (before.maxWrites ?? DEFAULT_MAX_WRITES);
+    // The budget of a grant is its number, or more with the site model up to its ceiling (see `grantMaxWrites`).
+    // It stays within what was confirmed for every site model only when neither the number nor the ceiling is
+    // higher: a fixed 9 is more than a confirmed 5 that grows to 20 on a site with few forms.
+    const base = (candidate: WriteGrant): number => candidate.maxWrites ?? DEFAULT_MAX_WRITES;
+    const ceiling = (candidate: WriteGrant): number => candidate.scaleUpTo ?? 0;
+    const higher = before !== undefined && (base(grant) > base(before) || ceiling(grant) > ceiling(before));
     if (!before || kept.length === 0 || higher) {
-      if (higher) notesNl.push(`het budget is hoger dan in de bewaarde verklaring (${before!.maxWrites ?? DEFAULT_MAX_WRITES}): een mens bevestigt opnieuw`);
+      if (higher) notesNl.push(`het budget is hoger dan in de bewaarde verklaring (${base(before!)}${scaleUpNl(before!)}): een mens bevestigt opnieuw`);
       else if (saved && !before) notesNl.push("de bewaarde verklaring is van iemand anders dan --declared-by: een mens bevestigt opnieuw");
       return confirmGrant(permission, grant, terminal);
     }
@@ -563,6 +586,7 @@ export async function declareForRun(runDir: string, permission: WritePermission,
       added,
       declaredBy: grant.declaredBy,
       maxWrites: grant.maxWrites,
+      scaleUpTo: grant.scaleUpTo,
       loginHere: loginOrigin !== undefined && kept.includes(loginOrigin),
       site: options.site,
     });
@@ -598,7 +622,8 @@ export async function raiseWrites(runDir: string, text: string, flags: Recording
   if (grants.length > 1 && origin === undefined) throw new Error(`deze run heeft een eigen budget per origin: zeg welk omhoog gaat met --origin ${grants.map((grant) => grant.origin).join(" of --origin ")}`);
   const grant = origin === undefined ? grants[0]! : grants.find((candidate) => grantOriginsOf(candidate).includes(originOf(origin, "--origin")));
   if (!grant) throw new Error(`${origin} is geen origin waar deze run naartoe mag versturen (${writeOriginsNl(permission)})`);
-  const from = grant.maxWrites ?? DEFAULT_MAX_WRITES;
+  // What the budget is now, grown with the site model: a raise goes above that.
+  const from = grantMaxWrites(grant, runDir);
   const to = maxWritesOf(text, from);
   if (to <= from) throw new Error(`--max-writes moet hoger zijn dan het huidige budget (${from})`);
   const shownNl = [`Verhoging van het budget voor versturen van ${from} naar ${to} verzendingen voor de hele run.`, `Origins: ${grantOriginsOf(grant).join(" en ")}`, "Elke verzending komt echt aan bij wie het bericht ontvangt."].join("\n");
@@ -652,7 +677,9 @@ export async function extendDeclaration(runDir: string, addresses: readonly stri
     ],
     added: origins,
     declaredBy,
-    maxWrites: grant.maxWrites,
+    // What the budget is now, grown with the site model, and how far it may still grow.
+    maxWrites: grantMaxWrites(grant, runDir),
+    scaleUpTo: grant.scaleUpTo,
     // With a login on this grant, the values of the session go to every origin of it, and the read rules of loep hold there.
     loginHere: manifest.login !== undefined && grantOriginsOf(grant).includes(manifest.login.origin),
     site,
@@ -876,7 +903,66 @@ export const criterionSender = (criterion: string): string => `criterium ${crite
  * is no recipient, and the budget there is for an agent in a loop. Unless the run has a mailbox: then
  * a form starts a route that agents go on with, and without it the walks used up all 50.
  */
-export const reservedWrites = (grant: WriteGrant): number => (grant.local && !grant.keepShare ? 0 : Math.floor((grant.maxWrites ?? DEFAULT_MAX_WRITES) / 2));
+export const reservedWrites = (grant: WriteGrant, max = grant.maxWrites ?? DEFAULT_MAX_WRITES): number => (grant.local && !grant.keepShare ? 0 : Math.floor(max / 2));
+
+/** The kinds of component of the site model that send something when operated. */
+const SENDING_COMPONENTS = new Set(["form", "search", "chat"]);
+
+/**
+ * How many parts of the site model of a run send something: components that are a form, a search or
+ * a chat or have a `sendsTo`, and processes with a `sendsTo`. Only a model that passed `check-site` and
+ * has not changed since counts, the way `approvedSendsTo` reads it: an agent that edits site.json does not
+ * raise the budget by itself. 0 without such a model: the budget then stays what was declared.
+ */
+export function sendingParts(runDir: string): number {
+  const path = join(runDir, "site.json");
+  const checkPath = join(runDir, "site-check.json");
+  if (!existsSync(path) || !existsSync(checkPath)) return 0;
+  try {
+    const raw = readFileSync(path);
+    const check = JSON.parse(readFileSync(checkPath, "utf8")) as { ok?: unknown; siteSha256?: unknown };
+    if (check.ok !== true || check.siteSha256 !== createHash("sha256").update(raw).digest("hex")) return 0;
+    const model = JSON.parse(raw.toString("utf8")) as { components?: unknown; processes?: unknown };
+    const list = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter(isRecord) : []);
+    const components = list(model.components).filter((component) => SENDING_COMPONENTS.has(String(component.type)) || typeof component.sendsTo === "string");
+    const processes = list(model.processes).filter((process) => typeof process.sendsTo === "string");
+    return components.length + processes.length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * The budget of a grant in a run. A grant with `scaleUpTo` grows with the parts of the site model that
+ * send, `WRITES_PER_SENDING_PART` each, up to that ceiling; it never drops below `maxWrites`. Without a run
+ * (before the site model exists) it is `maxWrites`.
+ */
+export function grantMaxWrites(grant: Pick<WriteGrant, "maxWrites" | "scaleUpTo">, runDir?: string): number {
+  const base = grant.maxWrites ?? DEFAULT_MAX_WRITES;
+  if (grant.scaleUpTo === undefined || runDir === undefined) return base;
+  return Math.max(base, Math.min(grant.scaleUpTo, WRITES_PER_SENDING_PART * sendingParts(runDir)));
+}
+
+/** That the budget grows with the site model, for after the number in a sentence; empty for a grant that does not grow. */
+export const scaleUpNl = (grant: Pick<WriteGrant, "scaleUpTo">): string =>
+  grant.scaleUpTo === undefined ? "" : `, of ${WRITES_PER_SENDING_PART} per formulier of proces dat volgens het goedgekeurde sitemodel iets verstuurt als dat meer is, tot ten hoogste ${grant.scaleUpTo}`;
+
+/**
+ * A session of the finishing round, such as a-331 or a-331-2: what is left of the budget is for the criteria
+ * still open, and no share is kept from it. An agent names its own session, so the name alone is not enough:
+ * only once `tasks` wrote a finishing round for that criterion (in tasks/index.json) does it count. Before that,
+ * a judge or verifier that names a session a-331 still shares in the budget like any session of 3.3.1.
+ */
+function isFinisher(runDir: string, sender: string | undefined): boolean {
+  if (sender === undefined || !/^a-\d+(?:-\d+)?$/.test(sender)) return false;
+  try {
+    const index = JSON.parse(readFileSync(join(runDir, "tasks", "index.json"), "utf8")) as { tasks?: unknown };
+    const tasks = Array.isArray(index.tasks) ? index.tasks.filter(isRecord) : [];
+    return tasks.some((task) => typeof task.criterion === "string" && isRecord(task.finish) && criterionSender(task.criterion) === senderOf(sender));
+  } catch {
+    return false;
+  }
+}
 
 function readLog(runDir: string): PassedWrite[] {
   const path = join(runDir, WRITES_LOG);
@@ -972,7 +1058,7 @@ function budgetAndQueue(runDir: string, permission: WritePermission, now: number
   // A person can raise the budget while sessions run: what the manifest says now counts.
   const stored = writesForRun(runDir);
   const storedGrant = stored ? grantsOf(stored).find((candidate) => candidate.origin === grant.origin) : undefined;
-  const max = (stored?.raised ? storedGrant?.maxWrites : undefined) ?? grant.maxWrites ?? DEFAULT_MAX_WRITES;
+  const max = grantMaxWrites((stored?.raised ? storedGrant : undefined) ?? grant, runDir);
   const spacingSeconds = grant.spacingSeconds ?? DEFAULT_WRITE_SPACING_SECONDS;
   const log = readLog(runDir).filter((entry) => inGrant(permission, grant, entry));
   const counted = log.filter(counts);
@@ -982,7 +1068,8 @@ function budgetAndQueue(runDir: string, permission: WritePermission, now: number
   // Who waited before this sender goes first (see `WRITES_QUEUE`).
   const turn = turnOf(readQueue(runDir), grant.origin, sender, last, spacingSeconds * 1000, now);
   const waitSeconds = Math.max(0, Math.ceil((turn.at - now) / 1000));
-  const reserved = reservedWrites(grant);
+  // The finishing round is the last that sends: nobody comes after it that the kept writes are for (#899).
+  const reserved = isFinisher(runDir, sender) ? 0 : reservedWrites(grant, max);
   const isSender = (entry: PassedWrite): boolean => sender !== undefined && senderOf(entry.source) === senderOf(sender);
   const sentBefore = counted.some(isSender);
   // A registration of its own has a route that takes several writes, so its sender may go on into what is kept, as far as that route goes.
@@ -1047,8 +1134,11 @@ export const reservedNl = (reserved: number): string => `de laatste ${reserved =
 /** The open point an agent writes when what it had to send could not go because the budget, or the share of its criterion, is used up. */
 export const budgetOutPointNl = (budget: Pick<WriteBudget, "sent" | "max">): string =>
   budget.sent < budget.max
-    ? `versturen niet toegestaan: het budget voor versturen van deze run is op voor dit criterium (${budget.sent} van ${budget.max} verstuurd; de rest is voor criteria die nog niets verstuurden)`
+    ? `versturen niet toegestaan: het budget voor versturen van deze run is op voor dit criterium (${budget.sent} van ${budget.max} verstuurd; de rest is voor criteria die nog niets verstuurden, en daarna voor de afmaakronde)`
     : `versturen niet toegestaan: het budget voor versturen van deze run is op (${budget.sent} van ${budget.max} verstuurd)`;
+
+/** How a point of `budgetOutPointNl` says that only the share of its criterion was used, while the run had budget left: what the finishing round may still send (#899). */
+export const SHARE_OUT = /budget voor versturen van deze run is op voor dit criterium/i;
 
 export type WriteClaim = { ok: true; entry: PassedWrite } | { ok: false; budget: "out" | "share" | "spacing"; reasonNl: string; waitMs?: number };
 
