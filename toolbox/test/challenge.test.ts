@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
 import { launchBrowser, newContext } from "../src/browser/session.ts";
+import { challengesNl } from "../src/lib/challenge.ts";
+import { challengesOfSweep, fixedReadsLog, setRunReads } from "../src/lib/reads.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import type { Observation } from "../src/session/observations.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
@@ -77,24 +79,34 @@ test("a ray id alone, or a form to the path of the check, opens nothing past the
   assert.ok(site.requests.some((request) => request.path === "/challenge-form.html"), "the page itself loaded");
 });
 
-test("the sweep lets Cloudflare's check through on the same terms", async () => {
+test("the sweep lets Cloudflare's check through on the same terms, and notes what passed for the report (#914)", async () => {
   site.requests.length = 0;
-  for (const [address, check] of [["/challenge.html", "Controle: tegengehouden."], ["/challenge.html?cloudflare", "Controle: ontvangen."]] as const) {
-    const context = await newContext(browser, { writes: null, reads: [] });
-    try {
-      const page = await context.newPage();
-      await page.goto(`${site.origin}${address}`);
-      await page.waitForFunction(() => !document.body.textContent!.includes("bezig"));
-      assert.equal(await page.textContent("#check"), check, address);
-      assert.equal(await page.textContent("#form"), "Formulier: tegengehouden.", address);
-      assert.equal(await page.textContent("#other"), "Ander pad: tegengehouden.", address);
-    } finally {
-      await context.close();
+  const sweep = mkdtempSync(join(tmpdir(), "loep-challenge-sweep-"));
+  // As the command line does for a command of the sweep: what passes past the budget is noted in the run.
+  setRunReads([], null, fixedReadsLog(sweep, "collect"));
+  try {
+    for (const [address, check] of [["/challenge.html", "Controle: tegengehouden."], ["/challenge.html?cloudflare", "Controle: ontvangen."]] as const) {
+      const context = await newContext(browser, { writes: null, reads: [] });
+      try {
+        const page = await context.newPage();
+        await page.goto(`${site.origin}${address}`);
+        await page.waitForFunction(() => !document.body.textContent!.includes("bezig"));
+        assert.equal(await page.textContent("#check"), check, address);
+        assert.equal(await page.textContent("#form"), "Formulier: tegengehouden.", address);
+        assert.equal(await page.textContent("#other"), "Ander pad: tegengehouden.", address);
+      } finally {
+        await context.close();
+      }
     }
+    assert.equal(posted(CHECK), 1);
+    assert.equal(posted("/submit"), 0);
+    assert.equal(posted(OTHER), 0);
+    assert.deepEqual(challengesOfSweep(sweep).map((entry) => `${entry.method} ${new URL(entry.url).pathname}`), [`POST ${CHECK}`]);
+    assert.match(challengesNl(challengesOfSweep(sweep)) ?? "", /één verzoek van die controle ging door zonder van het budget voor versturen af te gaan, naar 127\.0\.0\.1/);
+  } finally {
+    setRunReads([], null, null);
+    rmSync(sweep, { recursive: true, force: true });
   }
-  assert.equal(posted(CHECK), 1);
-  assert.equal(posted("/submit"), 0);
-  assert.equal(posted(OTHER), 0);
 });
 
 const SOCKET_CHECK = "/cdn-cgi/challenge-platform/h/b/w";

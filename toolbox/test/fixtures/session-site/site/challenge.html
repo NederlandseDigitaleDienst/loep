@@ -16,7 +16,7 @@
   post("/cdn-cgi/challenge-platform/h/b/flow/test").then((text) => (document.getElementById("check").textContent = `Controle: ${text}.`));
   // A path under the platform that is no part of the check, as a site could serve itself (#914).
   post("/cdn-cgi/challenge-platform/opdracht").then((text) => (document.getElementById("other").textContent = `Ander pad: ${text}.`));
-    post("/submit").then((text) => (document.getElementById("form").textContent = `Formulier: ${text}.`));
+  post("/submit").then((text) => (document.getElementById("form").textContent = `Formulier: ${text}.`));
 </script>
 </main>
 </body>
