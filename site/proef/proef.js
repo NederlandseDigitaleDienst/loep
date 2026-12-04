@@ -645,7 +645,9 @@
     var t = from + perPage * 0.05 + ((k + 0.5) * perPage * 0.9) / items.length;
     var box = M.contrast.box;
     // Close up the screenshot is not sharp enough: the live copy of the page takes over.
-    at(t - 2, function () { live(zoomPage, "zoom", { scheme: "light" }); });
+    // Two run seconds before were a quarter of a second on screen at this tempo: too short for the copy
+    // to load, so the blurry 640-px picture showed close up. Now the copy loads when contrast begins.
+    at(contrast.from - 5, function () { live(zoomPage, "zoom", { scheme: "light" }); });
     at(contrast.to, function () { drop(zoomPage, "zoom"); });
     hold(t + 0.0001, 8, [
       [0, null],
@@ -654,6 +656,8 @@
       [6.5, function () { return on(zoomPage, box, DETAIL); }],
       [8, function () { return group(pages.filter(function (o) { return o.col === zoomPage.col; })); }]
     ], [[0.1, function () {
+      // Close up only the light 1280 pass counts: that is where this text was measured.
+      setMode(zoomPage, "licht");
       say("Wit op groen: " + ratio(4.5) + " : 1, en de eis is " + ratio(4.5) + " : 1. Precies genoeg.");
       line("L", [clock(t), "contrast", M.contrast.fg + " op " + M.contrast.bg, "beschikbaar  " + pn(zoomPage.n) + "  " + box.join(",")], "pf-hi");
     }]]);

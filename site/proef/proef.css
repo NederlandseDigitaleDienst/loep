@@ -159,6 +159,7 @@ body {
   visibility: visible;
 }
 
+.pf-both .pf-live,
 .pf-is-narrow:not(.pf-special) .pf-live {
   visibility: hidden;
 }
