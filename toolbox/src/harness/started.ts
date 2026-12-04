@@ -14,7 +14,8 @@ import { alive, processStart, stillRuns } from "./state.ts";
  *
  * A stop closes the folder first and looks inside after that; a command puts itself in first and looks
  * whether the folder is closed after that. So one of the two always sees the other, also when a shell that
- * was left behind starts its next command after the stop.
+ * was left behind starts its next command after the stop. A command also looks before it puts itself in, so
+ * one that comes after the stop is never in the folder at all (#923).
  */
 
 /** The folder of this start, for every process under the regie. */
