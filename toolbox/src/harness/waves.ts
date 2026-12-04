@@ -45,6 +45,8 @@ interface AgentOptions {
   model?: string | null;
   schema?: unknown;
   effort?: string;
+  /** Everything the agent wrote, once its output closed: for a log of one agent (`audit agent`). */
+  transcript?: (stdout: string, stderr: string, code: number | null) => void;
 }
 
 /** The folder an agent works in: the work folder of the site, next to the run, as the regie has it. */
@@ -66,7 +68,7 @@ const realPath = (path: string): string => {
  * flags that say something else are refused: they would mix two models without anybody deciding to. A run
  * that the harness does not know has nothing written down, so there both flags are needed.
  */
-export function choiceOfRun(run: string, given: Partial<RawChoice>): Choice {
+export function choiceOfRun(run: string, given: Partial<RawChoice>, command = "waves"): Choice {
   const kept = keptChoice(run);
   if (kept !== null) {
     if (given.passEnv !== undefined) throw new Error("deze run is van het harnas en neemt pass-env uit de backlog; laat --pass-env weg");
@@ -75,7 +77,7 @@ export function choiceOfRun(run: string, given: Partial<RawChoice>): Choice {
     return kept;
   }
   if (given.agent === undefined || given.model === undefined) {
-    throw new Error("waves heeft --agent en --model nodig: deze run is niet door het harnas gestart, en loep kiest zelf geen agent of model");
+    throw new Error(`${command} heeft --agent en --model nodig: deze run is niet door het harnas gestart, en loep kiest zelf geen agent of model`);
   }
   return toChoice({ agent: given.agent, model: given.model, command: given.command ?? null, passEnv: given.passEnv ?? [], ...(given.images === undefined ? {} : { images: given.images }) });
 }
@@ -202,6 +204,7 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
     });
     child.on("close", (code) => {
       gone();
+      options.transcript?.(out, err, code);
       if (unplaced !== null) return reject(unplaced);
       const answer = finalTextOf(choice.agent, out);
       const last = redact(err.trim().split("\n").at(-1) ?? "", secretValues(choice));
@@ -263,6 +266,54 @@ function agentFactory(choice: Choice, cwd: string, run: string, log: (line: stri
     log(`${label} klaar in ${Math.round((Date.now() - started) / 1000)}s`);
     return answer;
   };
+}
+
+/**
+ * A person stops the waves, or one agent, with a signal: the agents that run stop with it, and the process ends
+ * once they are gone, or after a minute. A second Ctrl-C does not wait.
+ */
+export function listenForStop(write: (line: string) => void): void {
+  const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+  let stoppedAt = 0;
+  const forward = (signal: NodeJS.Signals): void => {
+    // loep stop sends its signal more than once, so only a second Ctrl-C means: do not wait.
+    if (stopping && (signal !== "SIGINT" || Date.now() - stoppedAt < SAME_SIGNAL_MS)) return;
+    const end = (): void => {
+      for (const each of signals) process.off(each, forward);
+      process.kill(process.pid, signal);
+    };
+    if (stopping) return end();
+    stopping = true;
+    stoppedAt = Date.now();
+    const signalled = new Set<number>();
+    for (const [child, put] of live) {
+      // Before the signal: a start script can be gone while its agent still stops.
+      try {
+        put?.putAll();
+      } catch {
+        // The agent has to stop, also when that cannot be written down.
+      }
+      for (const one of child.pid === undefined ? [] : signalTree(child.pid, "SIGTERM")) signalled.add(one);
+    }
+    // Only now: looking these up takes time, and every agent has to hear the stop first.
+    for (const put of live.values()) put?.stopPlaced(signalled);
+    if (live.size > 0) {
+      try {
+        write(`gestopt; loep wacht hooguit een minuut tot ${live.size === 1 ? "de agent" : `de ${String(live.size)} agents`} klaar ${live.size === 1 ? "is" : "zijn"}${signal === "SIGINT" ? ". Na een seconde kun je met nog een Ctrl-C het wachten overslaan" : ""}`);
+      } catch {
+        // A log that fails must not hold up the stop.
+      }
+    }
+    // Until their output closes, and not until they exit: an agent holds the output of a start script that is
+    // gone. As long as the waves are there, no others begin on this run.
+    const until = Date.now() + STOP_MS;
+    const wait = (): void => {
+      if (live.size === 0 || Date.now() >= until) end();
+      else setTimeout(wait, 50);
+    };
+    wait();
+  };
+  for (const signal of signals) process.on(signal, forward);
 }
 
 /**
@@ -329,47 +380,7 @@ async function workWaves(options: WavesOptions): Promise<Record<string, unknown>
   mkdirSync(cwd, { recursive: true, mode: 0o700 });
   // A person stops the waves with a signal: the agents it started stop with it. Without this they are
   // reparented and keep measuring the site after the person believes the run stopped.
-  const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
-  let stoppedAt = 0;
-  const forward = (signal: NodeJS.Signals): void => {
-    // loep stop sends its signal more than once, so only a second Ctrl-C means: do not wait.
-    if (stopping && (signal !== "SIGINT" || Date.now() - stoppedAt < SAME_SIGNAL_MS)) return;
-    const end = (): void => {
-      for (const each of signals) process.off(each, forward);
-      process.kill(process.pid, signal);
-    };
-    if (stopping) return end();
-    stopping = true;
-    stoppedAt = Date.now();
-    const signalled = new Set<number>();
-    for (const [child, put] of live) {
-      // Before the signal: a start script can be gone while its agent still stops.
-      try {
-        put?.putAll();
-      } catch {
-        // The agent has to stop, also when that cannot be written down.
-      }
-      for (const one of child.pid === undefined ? [] : signalTree(child.pid, "SIGTERM")) signalled.add(one);
-    }
-    // Only now: looking these up takes time, and every agent has to hear the stop first.
-    for (const put of live.values()) put?.stopPlaced(signalled);
-    if (live.size > 0) {
-      try {
-        write(`gestopt; loep wacht hooguit een minuut tot ${live.size === 1 ? "de agent" : `de ${String(live.size)} agents`} klaar ${live.size === 1 ? "is" : "zijn"}${signal === "SIGINT" ? ". Na een seconde kun je met nog een Ctrl-C het wachten overslaan" : ""}`);
-      } catch {
-        // A log that fails must not hold up the stop.
-      }
-    }
-    // Until their output closes, and not until they exit: an agent holds the output of a start script that is
-    // gone. As long as the waves are there, no others begin on this run.
-    const until = Date.now() + STOP_MS;
-    const wait = (): void => {
-      if (live.size === 0 || Date.now() >= until) end();
-      else setTimeout(wait, 50);
-    };
-    wait();
-  };
-  for (const signal of signals) process.on(signal, forward);
+  listenForStop(write);
   const workflow = workflowFunction();
   const args = {
     cli: toolboxCli,

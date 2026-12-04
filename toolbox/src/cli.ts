@@ -125,6 +125,15 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          program, and --pass-env names a variable that may go to it. --images tells opencode
                                          that the model takes images. --models gives a role another model, on Claude Code only.
                                          Every model has to read a number in a picture before the agents start
+  agent --run <run> --task <file> [--agent opencode|claude --model <model> [--command <program>] [--pass-env <name>]... [--images]]
+        [--never-open <host>]...
+                                         One agent for one task file, started as the waves start theirs: the agent and
+                                         the model of the run (or the same flags as waves), the same configuration and the
+                                         same words around the task. For the image review of the gate, the explorer, the
+                                         weighing, the writer and the reader of the summary, and a recheck. The model has to
+                                         read a number in a picture first. The log goes into agent-logs/ in the run (for a
+                                         recheck beside its task), the final text of the agent to stdout; non-zero exit when
+                                         the agent gave no answer. In Claude Code a subagent does the same
   estimate --run <run> [--at-once <n>] [--groups] [--json]
                                          The expected time per part and in total, computed from the inventory (sharper after
                                          sample, explore and the sweep), next to what the run measured so far. --at-once is the
@@ -422,6 +431,7 @@ const OPTIONS = {
   "pass-env": { type: "string", multiple: true },
   images: { type: "boolean" },
   "never-open": { type: "string", multiple: true },
+  task: { type: "string" },
   models: { type: "string" },
   "sending-accepted": { type: "boolean", default: false },
   "explore-minutes": { type: "string" },
@@ -1026,6 +1036,34 @@ async function main(): Promise<void> {
       // relative path would point from there and not from where the person stands.
       const result = await runWaves({ run: resolve(values.run), choice, atOnce, models, neverOpen, sendingAccepted: values["sending-accepted"] === true });
       process.stdout.write(`${JSON.stringify(result)}\n`);
+      return;
+    }
+    case "agent": {
+      if (!values.run) throw new Error("agent vraagt --run <run>");
+      if (!values.task) throw new Error("agent vraagt --task <opdrachtbestand>: het bestand dat explore, gate, evaluate, weigh of summarize klaarzette");
+      const { isRecheckTask, runOneAgent } = await import("./harness/agent.ts");
+      // A sealed run takes an agent only for a recheck, whose folder lies outside the seal.
+      const { sealedRunNl, underSeal } = await import("./lib/seal.ts");
+      if (underSeal(join(values.run, "manifest.json")) !== null && !isRecheckTask(values.run, values.task)) throw new Error(sealedRunNl(values.run, "agent"));
+      const { choiceOfRun } = await import("./harness/waves.ts");
+      // Only what was given: what is left out comes from the run, and never from a default.
+      const choice = choiceOfRun(
+        resolve(values.run),
+        {
+          ...(values.agent === undefined ? {} : { agent: values.agent }),
+          ...(values.model === undefined ? {} : { model: values.model }),
+          ...(values.command === undefined ? {} : { command: values.command }),
+          ...(values["pass-env"] === undefined ? {} : { passEnv: values["pass-env"] }),
+          ...(values.images === undefined ? {} : { images: values.images }),
+        },
+        "agent",
+      );
+      const result = await runOneAgent({ run: resolve(values.run), task: resolve(values.task), choice, neverOpen: values["never-open"] ?? [] });
+      if (result.answer !== null) process.stdout.write(`${result.answer}\n`);
+      else {
+        process.stderr.write(`loep: de agent gaf geen antwoord: ${result.error ?? "onbekend"}. Het logboek staat in ${result.logFile}\n`);
+        process.exitCode = 1;
+      }
       return;
     }
     case "estimate": {
