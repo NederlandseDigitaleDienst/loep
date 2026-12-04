@@ -356,7 +356,7 @@ function commandSection(session: TimelineSession, facts: RunFacts): string {
     `${dayNl(session.start)}, ${durationNl(session.end - session.start)}${session.outcome === null ? ", afgebroken" : session.outcome === "failed" ? ", mislukt" : ""}.`,
     spans.length > 0 ? `${spans.length} ${spans.length === 1 ? "onderdeel" : "onderdelen"} in ${lanes.length} ${lanes.length === 1 ? "baan" : "banen"} naast elkaar.` : "",
     limits > 0 ? `${limits} ${limits === 1 ? "liep" : "liepen"} tegen een tijdgrens.` : "",
-    waited > 0 ? `Samen ${durationNl(waited)} wachten op het tempo of een blokkade.` : "",
+    waited > 0 ? `Opgeteld over de banen ${durationNl(waited)} wachten op het tempo of een blokkade.` : "",
   ]
     .filter(Boolean)
     .join(" ");

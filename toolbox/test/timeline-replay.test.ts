@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium, type Browser } from "playwright";
-import { recordTimeline, TIMELINE_LOG, type TimelineEntry } from "../src/lib/timeline.ts";
+import { newContext, spaceNavigations } from "../src/browser/session.ts";
+import { recordTimeline, TIMELINE_LOG, timelineSpan, type TimelineEntry } from "../src/lib/timeline.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { loadRecipes, replayFromClean } from "../src/session/recipe.ts";
 import { DEFAULT_DAEMON_LIMITS, Politeness } from "../src/session/safety.ts";
@@ -85,4 +86,27 @@ test("a replay in a command that records writes each step of its recipe with its
   const secondLoad = entries.find((entry) => entry.parent === replays[1]!.id && entry.action === "beginpagina")!;
   assert.ok(secondLoad.paceMs > 0, `the second load waited for the pace (${secondLoad.paceMs} ms)`);
   assert.ok(replays[1]!.paceMs >= secondLoad.paceMs, "the replay counts the wait of its step");
+});
+
+test("the wait for the pace in the route of a page of the sweep counts toward that page, not toward the command that opened the browser", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "loep-timeline-route-"));
+  spaceNavigations(new Politeness(400));
+  try {
+    await recordTimeline(dir, "collect", async () => {
+      for (const path of ["/notice.html", "/notice.html?twee"]) {
+        await timelineSpan(`collect ${path}`, async () => {
+          const context = await newContext(browser);
+          const page = await context.newPage();
+          await page.goto(`${site.origin}${path}`);
+          await context.close();
+        });
+      }
+    });
+  } finally {
+    spaceNavigations(null);
+  }
+  const entries = readFileSync(join(dir, TIMELINE_LOG), "utf8").trim().split("\n").map((line) => JSON.parse(line) as TimelineEntry);
+  rmSync(dir, { recursive: true, force: true });
+  const second = entries.find((entry) => entry.what === "collect /notice.html?twee")!;
+  assert.ok(second.paceMs > 0, `the second page waited for the pace in its own span (${second.paceMs} ms)`);
 });

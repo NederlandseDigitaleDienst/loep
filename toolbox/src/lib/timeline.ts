@@ -204,3 +204,12 @@ export function noteTimelineLimit(limitMs: number): void {
   };
   mark(frame);
 }
+
+/**
+ * A callback that Playwright calls later, such as the handler of a route, bound to the frame that is open now: a wait it
+ * makes counts toward the page or state that set it up, not toward whatever opened the browser. Outside a recording it is
+ * the callback itself.
+ */
+export function timelineBound<F extends (...args: never[]) => unknown>(callback: F): F {
+  return store.getStore() ? AsyncLocalStorage.bind(callback) : callback;
+}
