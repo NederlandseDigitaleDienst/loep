@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, isAbsolute } from "node:path";
 import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
 import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, toChoice, type Choice, type RawChoice } from "./backend.ts";
+import { ownFailureAnswerNl, ownFailureOf } from "./agent-errors.ts";
 import { askModel, type Answer } from "./probe.ts";
 import { signalTree } from "./process.ts";
 import { putAgent, startedNl, takeRun } from "./started.ts";
@@ -203,6 +204,9 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
     child.on("close", (code) => {
       gone();
       if (unplaced !== null) return reject(unplaced);
+      // A context that ran full or a limit of turns is the agent, not the model: an attempt without a result (#915).
+      const own = ownFailureOf(choice.agent, out);
+      if (own !== null) return resolve(ownFailureAnswerNl(own));
       const answer = finalTextOf(choice.agent, out);
       const last = redact(err.trim().split("\n").at(-1) ?? "", secretValues(choice));
       if (answer === null || code !== 0) {

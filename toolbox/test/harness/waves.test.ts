@@ -108,6 +108,16 @@ test("een fout van het model telt als geen antwoord, ook met code 0", async () =
   await assert.rejects(withPath(dir, async () => runAgent(CLAUDE, "vraag", {}, dir, "/x/run")), /geen antwoord \(code 0\)/);
 });
 
+test("een agent die zijn beurten of context opmaakt, geeft een antwoord zonder resultaat en geen storing (#915)", async () => {
+  const turns = fakeClaude(`printf '%s\\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{}}]}}' '{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":200}'\nexit 1`);
+  assert.equal(await withPath(turns, async () => runAgent(CLAUDE, "vraag", {}, turns, "/x/run")), "geen resultaat: de agent bereikte het maximum aantal beurten");
+  const full = fakeClaude(`printf '%s\\n' '{"type":"result","subtype":"success","is_error":true,"api_error_status":400,"result":"Prompt is too long"}'\nexit 1`);
+  assert.equal(await withPath(full, async () => runAgent(CLAUDE, "vraag", {}, full, "/x/run")), "geen resultaat: de context van de agent liep vol");
+  // A limit of the service stays no answer, so the workflow pauses after a few.
+  const limited = fakeClaude(`printf '%s\\n' '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"API Error: 429"}'\nexit 1`);
+  await assert.rejects(withPath(limited, async () => runAgent(CLAUDE, "vraag", {}, limited, "/x/run")), /geen antwoord \(code 1\)/);
+});
+
 test("een agent die met een foutcode stopt telt als geen antwoord", async () => {
   const dir = fakeClaude(`printf '%s\\n' '{"type":"result","result":"klaar"}'\nexit 1`);
   await assert.rejects(withPath(dir, async () => runAgent(CLAUDE, "vraag", {}, dir, "/x/run")), /geen antwoord \(code 1\)/);

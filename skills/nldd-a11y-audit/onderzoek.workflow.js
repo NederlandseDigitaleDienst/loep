@@ -151,6 +151,8 @@ const PHASES = {
 // An agent that throws, or comes back with nothing (the host gives null for an agent that died on an error of the
 // model after its retries), did not attempt its task: a limit of the subscription, a failure of the service or an
 // agent that was stopped is no agent that failed. It counts no attempt, and the next round has the task again.
+// An agent that ran its context full or used up its turns did attempt it: under loep it comes back with an answer
+// that says so ("geen resultaat: ..."), and counts as an attempt without a result (#915).
 const failed = (result) => result === null || result === undefined
 async function tryAgent(prompt, options) {
   try {
