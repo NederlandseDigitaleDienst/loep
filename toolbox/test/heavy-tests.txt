@@ -67,12 +67,14 @@ test/speak-sweep.test.ts
 test/speak.test.ts
 test/state-not-loaded.test.ts
 test/state-picture.test.ts
+test/state-walk-start.test.ts
 test/status-after-submit.test.ts
 test/sweep-check-writes.test.ts
 test/target-inline.test.ts
 test/textscaling.test.ts
 test/textspacing.test.ts
 test/timelimits.test.ts
+test/timeline-replay.test.ts
 test/timeout-retry.test.ts
 test/trigger-probe.test.ts
 test/upload.test.ts
