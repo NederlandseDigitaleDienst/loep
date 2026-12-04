@@ -1607,6 +1607,57 @@ test("a cookie of the site on its whole domain does not go along when the site s
   }
 });
 
+test("a cookie of the site on its own host and an authorization header do not hold back a redirect to another host, which the browser sends neither, in a session and in the sweep", async () => {
+  // Another host name: the browser holds the cookie of the site for 127.0.0.1 only.
+  const other = await siteWith((_request, response) => void response.writeHead(200, { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "content-type": "text/plain" }).end("ander"), undefined, "localhost");
+  const site = await siteWith((request, response) => {
+    if (request.url === "/weg") return void response.writeHead(302, { location: `${other.origin}/ik` }).end();
+    if (request.url === "/beeld") return void response.writeHead(302, { location: `${other.origin}/beeld.png` }).end();
+    html(response, "<h1>App</h1>");
+  });
+  const run = runOn(site.origin);
+  registerSecret(run, COOKIE, { source: SESSION_COOKIE_SOURCE, origins: [site.origin] });
+  const alias = shieldForRun(run)!.secrets[0]!.alias;
+  const visit = async (page: Page): Promise<void> => {
+    await page.context().addCookies([{ name: "sessie", value: alias, url: site.origin }]);
+    await page.evaluate(async () => {
+      await fetch("/weg", { credentials: "include", headers: { authorization: "Bearer gewoon" } }).catch(() => undefined);
+      await new Promise((resolve) => {
+        const image = new Image();
+        image.onload = image.onerror = resolve;
+        image.src = "/beeld";
+      });
+    });
+  };
+  try {
+    const session = await sessionOn(run, await launched("chromium"));
+    try {
+      await loadPage(session.page, `${site.origin}/`);
+      await visit(session.page);
+      assert.ok(!session.guard.blocked.some((entry) => entry.redirect), JSON.stringify(session.guard.blocked));
+    } finally {
+      await session.close();
+    }
+    setRunScope(run);
+    const sweep = await newContext(await launched("chromium"), { runDir: run });
+    try {
+      const page = await sweep.newPage();
+      await page.goto(`${site.origin}/`);
+      await visit(page);
+    } finally {
+      await sweep.close();
+    }
+    const heard = other.heard.filter((request) => request.method !== "OPTIONS");
+    assert.deepEqual(heard.map((request) => request.url), ["/ik", "/beeld.png", "/ik", "/beeld.png"]);
+    assert.ok(heard.every((request) => request.headers.cookie === undefined && request.headers.authorization === undefined), JSON.stringify(heard.map((request) => request.headers)));
+  } finally {
+    setRunScope(null);
+    await other.close();
+    await site.close();
+    rmSync(run, { recursive: true, force: true });
+  }
+});
+
 test("a stored value stays off an API declared in a grant of its own, without the site of the login, in a session and in the sweep", async () => {
   const { heard, blocked } = await storedValueTo(apart, [{ path: "/ik", method: "GET", header: "x-organisatie" }, { path: "/ik", method: "POST", header: "x-organisatie" }]);
   assert.ok(!heard.some((request) => request.value === STORED), JSON.stringify(heard));

@@ -150,10 +150,10 @@ export const TOKEN_NAME = /token|session|jwt|csrf|xsrf|(?:^|[-_])auth(?:$|[-_])/
 /** A JSON Web Token: two parts in base64url that each start with `{"`, and a signature. */
 export const JWT = /eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]*/;
 
-/** Whether a run has a login: then the page can hold a token the site gave it after the login, which is in no register. */
 /** What `secretLeavesRunNl` reads of a request: one of the browser, or the next step of a redirect that the protocol session sees coming (`guardSecretRedirects`). */
 export type SentRequest = Pick<Request, "url" | "method" | "headers" | "postData">;
 
+/** Whether a run has a login: then the page can hold a token the site gave it after the login, which is in no register. */
 const hasLogin = (runDir: string): boolean => existsSync(join(runDir, LOGIN_SESSION_FILE)) || existsSync(join(runDir, IDLE_SESSION_FILE));
 
 /**
@@ -912,7 +912,14 @@ async function secretRedirectHeld(context: BrowserContext, event: PausedAnswer):
   const status = event.responseStatusCode!;
   const method = event.request.method;
   const keeps = !(((status === 301 || status === 302) && method === "POST") || (status === 303 && method !== "GET" && method !== "HEAD"));
-  const headers = Object.fromEntries(Object.entries(event.request.headers).map(([name, value]) => [name.toLowerCase(), value]));
+  // The protocol shows the request with the cookies of its own address: the browser sends the next step the cookies it holds for that
+  // address instead, which `secretLeavesRunNl` asks of the context. To another origin it drops `authorization` as well.
+  const crossOrigin = new URL(target).origin !== new URL(event.request.url).origin;
+  const headers = Object.fromEntries(
+    Object.entries(event.request.headers)
+      .map(([name, value]) => [name.toLowerCase(), value] as const)
+      .filter(([name]) => name !== "cookie" && !(crossOrigin && name === "authorization")),
+  );
   const next: SentRequest = { url: () => target, method: () => (keeps ? method : "GET"), headers: () => headers, postData: () => (keeps ? (event.request.postData ?? null) : null) };
   const leaves = await secretLeavesRunNl(context, scope, next, target);
   if (!leaves) return false;
