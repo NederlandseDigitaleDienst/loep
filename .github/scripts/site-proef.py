@@ -2,10 +2,10 @@
 # requires-python = ">=3.11"
 # dependencies = ["pillow>=11"]
 # ///
-"""Pull what the trial replay needs out of a run: site/proef/data.js.
+"""Pull what the trial replay needs out of a run: site/afgespeeld/data.js.
 
 The trial plays the audit of 29 October on a copy of the site as it was that day
-(NeRDS 0.3.11, built from its source, in site/proef/nerds-0.3.11/) and, for the
+(NeRDS 0.3.11, built from its source, in site/afgespeeld/nerds-0.3.11/) and, for the
 repair, on the version that fixed it (0.3.14). This script only reads the run.
 Everything in data.js comes from it: the steps and their times, the Tab stops and
 contrast measurements with their boxes, every command of an agent with its time,
@@ -62,7 +62,7 @@ def narrow_320(site: Path, n: int):
     """Height at 320 wide of the copy of the page, from beelden/NN-320-licht.webp (made by site-proef-smal.mjs)."""
     from PIL import Image
 
-    image = site / "proef" / "beelden" / f"{n:02d}-320-licht.webp"
+    image = site / "afgespeeld" / "beelden" / f"{n:02d}-320-licht.webp"
     if not image.exists():
         return None
     w, h = Image.open(image).size
@@ -177,7 +177,7 @@ def main(run_dir: Path, site: Path, ds_repo: Path, nerds_repo: Path) -> None:
     # where the run placed them, and the screenshots the run took of it as stand-ins.
     from PIL import Image
 
-    pictures = site / "proef" / "beelden"
+    pictures = site / "afgespeeld" / "beelden"
     pictures.mkdir(parents=True, exist_ok=True)
     contrast = run.json("contrast.json")
     track = []
@@ -264,7 +264,7 @@ def main(run_dir: Path, site: Path, ds_repo: Path, nerds_repo: Path) -> None:
                     box, 1 if page.get("scheme") == "dark" else 0, picture))
     raw.sort()
     # Thumbnails of the pictures at tile size, in sprite sheets: one request per hundred pictures.
-    thumbs = site / "proef" / "duimen"
+    thumbs = site / "afgespeeld" / "duimen"
     thumbs.mkdir(parents=True, exist_ok=True)
     for old in thumbs.glob("*.webp"):
         old.unlink()
@@ -278,7 +278,7 @@ def main(run_dir: Path, site: Path, ds_repo: Path, nerds_repo: Path) -> None:
         canvas.save(thumbs / f"{sheet // THUMBS_PER_SHEET:02d}.webp", "WEBP", quality=60, method=6)
     spot = {id(r): k for k, r in enumerate(with_picture)}
     commands = [list(r[:11]) + [spot.get(id(r))] for r in raw]
-    print(f"proef/duimen: {len(with_picture)} pictures, {sum(f.stat().st_size for f in thumbs.glob('*.webp')) // 1024} kB")
+    print(f"afgespeeld/duimen: {len(with_picture)} pictures, {sum(f.stat().st_size for f in thumbs.glob('*.webp')) // 1024} kB")
 
     # The recipes replayed by check-site, with the pages they were replayed on.
     # The replays of the last round, each with its recipe: the page and width it starts on, its steps
@@ -461,12 +461,12 @@ def main(run_dir: Path, site: Path, ds_repo: Path, nerds_repo: Path) -> None:
             # The gate before the agents begin: every check with its note and whether it held.
             "gate": [[c["noteNl"], bool(c["ok"])] for c in run.json("gate.json")["checks"]]}
     data = scrub(data)
-    (site / "proef" / "data.js").write_text("window.loepProef = " + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";\n")
-    write_still(site / "proef" / "index.html", data)
-    write_desk(site / "proef" / "index.html", data)
-    write_transcript(site / "proef" / "index.html")
-    stamp_versions(site / "proef" / "index.html")
-    print(f"proef/data.js: {len(json.dumps(data)) // 1024} kB, {len(track)} pages, {sum(len(p['stops']) for p in track)} Tab stops, {sum(len(p['contrast']) for p in track)} contrast measurements, {len(commands)} commands, {len(criteria)} criteria")
+    (site / "afgespeeld" / "data.js").write_text("window.loepProef = " + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";\n")
+    write_still(site / "afgespeeld" / "index.html", data)
+    write_desk(site / "afgespeeld" / "index.html", data)
+    write_transcript(site / "afgespeeld" / "index.html")
+    stamp_versions(site / "afgespeeld" / "index.html")
+    print(f"afgespeeld/data.js: {len(json.dumps(data)) // 1024} kB, {len(track)} pages, {sum(len(p['stops']) for p in track)} Tab stops, {sum(len(p['contrast']) for p in track)} contrast measurements, {len(commands)} commands, {len(criteria)} criteria")
 
 
 STILL_START, STILL_END = "<!-- still:start -->", "<!-- still:end -->"
@@ -618,7 +618,7 @@ TRANSCRIPT_START, TRANSCRIPT_END = "<!-- transcript:start -->", "<!-- transcript
 def write_transcript(index: Path) -> None:
     """What the voice says, in order, as text in the page: for a visitor without JavaScript.
 
-    The voice is made by site-proef-stem.py into proef/stem/draaiboek.json. Without that file the
+    The voice is made by site-proef-stem.py into afgespeeld/stem/draaiboek.json. Without that file the
     section stays empty."""
     from html import escape
     script = index.parent / "stem" / "draaiboek.json"
@@ -649,7 +649,7 @@ def stamp_versions(index: Path) -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--stamp":
-        stamp_versions(Path(sys.argv[2]).expanduser() / "proef" / "index.html")
+        stamp_versions(Path(sys.argv[2]).expanduser() / "afgespeeld" / "index.html")
         sys.exit(0)
     if len(sys.argv) != 5:
         sys.exit("usage: site-proef.py <run-dir> <site-dir> <design-system clone> <NeRDS clone>\n       site-proef.py --stamp <site-dir>")

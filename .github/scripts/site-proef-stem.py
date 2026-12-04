@@ -4,10 +4,10 @@
 # ///
 """The spoken narrator of the trial replay: one sound fragment per line of the script.
 
-The script of the narrator is the object BOOK in site/proef/proef.js. Every point there has one or
+The script of the narrator is the object BOOK in site/afgespeeld/proef.js. Every point there has one or
 more lines: the caption that is shown, the moment it comes (`at`, and `after` within a hold), and
 room for a recorded voice (`spoken`, `seconds`). What the voice says is written in
-site/proef/stem/tekst.json, per point a list with one entry per line of that point:
+site/afgespeeld/stem/tekst.json, per point a list with one entry per line of that point:
 
     "judge": [{"text": "clean transcript", "say": "how the voice says it (optional)",
                "subs": ["first caption", {"text": "next caption", "from": "words in say where it starts"}]}],
@@ -17,8 +17,8 @@ This script reads BOOK from the page itself when it runs (in a headless Chrome o
 site/), so new points come along by themselves. It reports points without text and texts without a
 point. Then it makes every fragment, trims silence, levels the loudness, and writes:
 
-    site/proef/stem/<id>.mp3          the first line of a point (<id>-2.mp3 for its second line, ...)
-    site/proef/stem/draaiboek.json    per line: id, at, subtitle, spoken, file, seconds
+    site/afgespeeld/stem/<id>.mp3          the first line of a point (<id>-2.mp3 for its second line, ...)
+    site/afgespeeld/stem/draaiboek.json    per line: id, at, subtitle, spoken, file, seconds
 
 Usage:
     uv run .github/scripts/site-proef-stem.py --voice say                   # the Mac voice, no credit
@@ -53,7 +53,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "site"
-OUT = SITE / "proef" / "stem"
+OUT = SITE / "afgespeeld" / "stem"
 SOURCE = OUT / "tekst.json"
 CACHE = ROOT / ".voice"
 CALLS = CACHE / "elevenlabs-calls.json"
@@ -105,7 +105,7 @@ def read_book() -> list[dict]:
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
-            page.goto(f"{base}/proef/", wait_until="load")
+            page.goto(f"{base}/afgespeeld/", wait_until="load")
             try:
                 page.wait_for_function("window.loepProef && window.loepProef.book", timeout=30000)
             except Exception:

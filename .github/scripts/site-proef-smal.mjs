@@ -1,16 +1,16 @@
 // The narrow pages for the contrast step of the trial replay: every sampled page at 320 wide,
-// light and dark, from the copy of NeRDS 0.3.11 in site/proef/. The run measured contrast at
+// light and dark, from the copy of NeRDS 0.3.11 in site/afgespeeld/. The run measured contrast at
 // 320 wide but kept no screenshot at that width, so the copy of the same version stands in.
 //
 // Usage (with site/ served on a port, playwright from toolbox/node_modules):
-//   node .github/scripts/site-proef-smal.mjs http://127.0.0.1:8771/proef/ site/proef
+//   node .github/scripts/site-proef-smal.mjs http://127.0.0.1:8771/afgespeeld/ site/afgespeeld
 import { createRequire } from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const [base, out] = process.argv.slice(2);
 if (!base || !out) {
-  console.error("usage: site-proef-smal.mjs <url of proef/> <site/proef dir>");
+  console.error("usage: site-proef-smal.mjs <url of afgespeeld/> <site/afgespeeld dir>");
   process.exit(2);
 }
 const require = createRequire(process.env.PLAYWRIGHT_PACKAGE_JSON || resolve("toolbox/package.json"));
