@@ -727,3 +727,42 @@ body {
     font-size: 1rem;
   }
 }
+
+/* VoiceOver: its cursor, a thick dark frame, and its caption panel with the sentences it spoke. */
+.pf-m-vo {
+  outline: calc(var(--pf-px) * 4) solid #1a1a1a;
+  outline-offset: calc(var(--pf-px) * 1);
+  border-radius: calc(var(--pf-px) * 6);
+  box-shadow: 0 0 0 calc(var(--pf-px) * 7) rgb(255 255 255 / 0.7);
+}
+
+.pf-vo-cap {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  width: 420px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgb(30 30 30 / 0.92);
+  color: #fff;
+  font: 15px/1.35 -apple-system, BlinkMacSystemFont, var(--primitives-font-family-sans-serif);
+  visibility: hidden;
+}
+
+.pf-vo-cap.pf-on {
+  visibility: visible;
+}
+
+.pf-vo-cap p {
+  margin: 0;
+  color: rgb(255 255 255 / 0.55);
+}
+
+.pf-vo-cap p:last-child {
+  color: #fff;
+}
+
+.pf-wall.pf-idle {
+  opacity: 0.35;
+}

@@ -222,6 +222,27 @@ def main(run_dir: Path, site: Path) -> None:
         for step in [*made.get("previous", []), made]:
             decisions.append([sec(step["decidedAt"]), step["decision"], made["defect"]["mainCriterion"]])
     decisions.sort()
+    # VoiceOver in Safari: what it said, where, and which verdicts cite it. The run keeps no element and no picture.
+    cited = {}
+    for path in sorted((run.root / "verdicts").glob("*/*.json")):
+        if path.stem not in ("oordeel", "final", "afmaak"):
+            continue
+        text = path.read_text()
+        verdict = json.loads(text)
+        for c in raw:
+            if c[2] == "voiceover" and f'"{c[8]}"' in text:
+                cited.setdefault(c[8], []).append([path.parent.name, verdict.get("outcome")])
+    voiceover = []
+    for c in raw:
+        if c[2] != "voiceover":
+            continue
+        o = run.json(f"observations/{c[1]}/{c[8].rsplit('-', 1)[1]}.json")
+        result = o.get("result") if isinstance(o.get("result"), dict) else {}
+        spoken = ((result.get("methods") or [{}])[0].get("result") or {}).get("spoken") or []
+        url = (o.get("page") or {}).get("url", "")
+        voiceover.append({"id": c[8], "at": c[0], "session": c[1], "n": c[4], "path": url.split("overheid.nl", 1)[-1].split("#")[0] or "/", "width": c[5],
+                          "lines": spoken[:6], "error": c[6], "cited": sorted({tuple(x) for x in cited.get(c[8], [])})})
+    moments["voiceover"] = voiceover
     moments["decisions"] = decisions
     moments["decided"] = decisions[0][0]
 

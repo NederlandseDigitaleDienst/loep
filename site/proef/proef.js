@@ -352,6 +352,10 @@
     if (m) transient.push([m, played + (seconds || 0.6)]);
   }
   function expire() {
+    if (captionUntil && captionUntil <= played) { captionUntil = 0; hideCaption(); }
+    // A side with nothing to do goes quiet: its wall dims, its title stays.
+    if (played - lastTile.L > 3) el.left.classList.add("pf-idle");
+    if (played - lastTile.R > 3) el.right.classList.add("pf-idle");
     transient = transient.filter(function (x) { if (x[1] <= played) { x[0].remove(); return false; } return true; });
     pages.forEach(function (e) { if (e.flash && e.flash <= played) { e.flash = 0; e.box.classList.remove("pf-busy"); } });
   }
@@ -412,6 +416,7 @@
     return li;
   }
   var lineEnd = { L: null, R: null };
+  var lastTile = { L: 0, R: 0 };
   var grown = { L: null, R: null };
   function flush() {
     ["L", "R"].forEach(function (side) {
@@ -433,6 +438,8 @@
       set(side === "L" ? el.nowL : el.nowR, last.spec.say || "");
       (side === "L" ? el.nowL : el.nowR).className = "pf-nowline" + (last.spec.cls ? " " + last.spec.cls : "");
       lineEnd[side] = null;
+      lastTile[side] = played;
+      list.classList.remove("pf-idle");
       countsText();
     });
   }
@@ -612,7 +619,12 @@
   var typedAt = made.filter(function (c) { return c[1] === "type"; })[0][0];
 
   // 4. check-site replays every recipe on fresh pages, four rounds, until all of them work.
+  // The run keeps the replays of the last round only: the earlier rounds are one tile each.
   checks.forEach(function (c, i) {
+    if (i < checks.length - 1) {
+      at(c.from, function () { tile("L", { k: "act", c: "round", sign: "▶", text: "ronde " + (i + 1), say: "Naspelen, ronde " + (i + 1) + ": de run bewaart alleen wat de laatste ronde naspeelde." }); });
+      return;
+    }
     D.replays.forEach(function (r, k) {
       var t = c.from + ((k + 1) * (c.to - c.from)) / (D.replays.length + 1);
       at(t, function () {
@@ -877,6 +889,93 @@
       if (e) blink(e, c[9] && c[5] === W ? c[9] : null, 1.2);
     }];
   })));
+
+  // For a screen reader, and for the still picture: what the run did, as a table and a list.
+  (function () {
+    var box = part("still");
+    var total = function (key) { return pages.reduce(function (n, e) { return n + e.p[key].length; }, 0); };
+    var byCommand = {};
+    D.commands.forEach(function (c) { byCommand[c[2]] = (byCommand[c[2]] || 0) + 1; });
+    var rows = [["Script", "pagina's gevonden", pages.length], ["Script", "Tab-stops, licht, donker en smal", total("stops")], ["Script", "regels van de twee engines die van toepassing waren", total("engines")],
+      ["Script", "contrastmetingen", total("contrast")], ["Script", "recepten nagespeeld in de laatste ronde", D.replays.length]];
+    Object.keys(byCommand).sort(function (a, b) { return byCommand[b] - byCommand[a]; }).forEach(function (k) { rows.push(["Agents", "commando " + k, byCommand[k]]); });
+    var table = node("table");
+    table.appendChild(node("caption", null, "Wat loep deed op 29 oktober"));
+    var head = node("tr");
+    ["Wie", "Wat", "Aantal"].forEach(function (h) { head.appendChild(node("th", null, h)); });
+    table.appendChild(head);
+    rows.forEach(function (r) {
+      var tr = node("tr");
+      tr.appendChild(node("td", null, r[0]));
+      tr.appendChild(node("td", null, r[1]));
+      tr.appendChild(node("td", null, num(r[2])));
+      table.appendChild(tr);
+    });
+    box.appendChild(table);
+    box.appendChild(node("h2", null, "Wat VoiceOver zei"));
+    var list = node("ul");
+    M.voiceover.forEach(function (v) {
+      var text = clock(v.at) + ", " + v.path + (v.width !== W ? ", " + v.width + " breed" : "") + ": " + (v.lines.length ? "“" + v.lines.slice(0, 3).join("”, “") + "”" : "niets, de toestand was in Safari niet na te spelen") +
+        (v.cited.length ? ". Bewijs bij " + v.cited.map(function (c) { return c[0]; }).join(", ") : "") + ".";
+      list.appendChild(node("li", null, text));
+    });
+    box.appendChild(list);
+  })();
+
+  // 8b. VoiceOver in Safari: a real screen reader. What it said comes in a caption panel at the page,
+  // the way VoiceOver shows its own; the run keeps the sentences, not the element or a picture.
+  var caption = node("div", "pf-vo-cap");
+  el.view.appendChild(caption);
+  var captionUntil = 0;
+  function showCaption(lines, e, box) {
+    caption.textContent = "";
+    lines.forEach(function (l) { caption.appendChild(node("p", null, l)); });
+    var at = e ? toScreen(e.x + (box ? box[0] : W / 2 - 200), e.y + (box ? box[1] + box[3] : 600)) : null;
+    var v = viewSize();
+    var x = at ? Math.max(8, Math.min(v.w - 428, at.x)) : 16, y = at ? Math.max(8, Math.min(v.h - 140, at.y + 10)) : v.h - 140;
+    caption.style.transform = "translate(" + x.toFixed(0) + "px," + y.toFixed(0) + "px)";
+    caption.classList.add("pf-on");
+  }
+  function hideCaption() { caption.classList.remove("pf-on"); }
+  var VO = M.voiceover;
+  VO.forEach(function (v, i) {
+    if (i === 0) return;
+    at(v.at, function () {
+      if (!v.lines.length) return;
+      showCaption([v.lines[0]], byN[v.n], null);
+      captionUntil = played + 1.6;
+    });
+  });
+  (function () {
+    var v = VO[0], e = byN[v.n];
+    function vdoc() { return doc(e.frames.vo); }
+    function frameOf(n) { var r = n.getBoundingClientRect(); return [r.left - 4, r.top - 4, r.width + 8, r.height + 8]; }
+    var targets = [
+      function (d) { return [W - 620, 0, 620, 800]; },
+      function (d) { var h = byText(d, "h2", "Feedback geven"); return h ? frameOf(h) : null; },
+      function (d) { var b = byText(d, "button", "Sluit") || byText(d, "nldd-button", "Sluit"); return b ? frameOf(b) : null; }
+    ];
+    var cursor = null;
+    function speak(k) {
+      var d = vdoc(), box = d ? targets[k](d) : null;
+      if (cursor) cursor.remove();
+      cursor = box ? mark(e, box, "pf-m-vo", "R") : null;
+      showCaption(v.lines.slice(0, k + 1), e, box);
+      var spec = { k: "vo", text: v.lines[k], p: pn(e.n), cls: "pf-hi", say: "VoiceOver zegt: “" + v.lines[k] + "”" };
+      tile("R", spec);
+    }
+    at(v.at - 400, function () { live(e, "vo", { scheme: "light" }); });
+    var sheet = function () { return on(e, [W - 620, 0, 620, 800]); };
+    hold(v.at + 0.0001, 13, [[0, null], [2, sheet], [12, sheet], [13, overview]], [
+      [0.1, function () { say("Nu luistert loep met een echte schermlezer: VoiceOver in Safari, op " + pn(e.n) + "."); }],
+      [1.2, function () { var d = vdoc(), b = d && d.getElementById("feedback-open"); if (b) b.click(); }],
+      [3.5, function () { speak(0); }],
+      [6, function () { speak(1); }],
+      [8.5, function () { speak(2); say("Verderop dient wat VoiceOver zei als bewijs bij de oordelen over 3.3.1, 4.1.2, 4.1.3 en 3.3.7. Geen bevinding steunt erop."); }],
+      [12.5, function () { hideCaption(); if (cursor) { cursor.remove(); cursor = null; } }]
+    ]);
+    at(v.at + 30, function () { drop(e, "vo"); });
+  })();
 
   // 9. The report, the signature, and the repair: on its place, 0.3.11 and 0.3.14 next to each other, the same Tabs.
   at(M.report, function () { say("Het rapport is klaar en verzegeld."); });
