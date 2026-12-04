@@ -205,4 +205,12 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
   // The open points of the run, for whoever improves the sweep: what the rounds wrote, and what still stands.
   const list = gaps([run]);
   assert.deepEqual(list.kinds.map((kind) => [kind.kind, kind.points, kind.distinct, kind.standing]), [["veegronde mist", 2, 1, 0], ["budget op", 2, 1, 0], ["mens nodig", 2, 1, 1]]);
+
+  // A trial is marked on the evaluation, said in the method, and stays a trial when it is evaluated again without the option (#925).
+  assert.equal(evaluation.trial, undefined);
+  const tried = await evaluate({ run, name: "Berkenveen", organisation: "Gemeente Berkenveen", model: "voorbeeld-model-1", trial: "procedures-877" });
+  assert.equal(tried.trial, "procedures-877");
+  assert.match(tried.method.deviationsNl.join("\n"), /Deze run is een proef \(procedures-877\)/);
+  assert.equal((await evaluate({ run, name: "Berkenveen", organisation: "Gemeente Berkenveen", model: "voorbeeld-model-1" })).trial, "procedures-877");
+  await assert.rejects(evaluate({ run, name: "Berkenveen", organisation: "Gemeente Berkenveen", model: "voorbeeld-model-1", trial: "Een proef op de site" }), /geen naam voor een proef/);
 });

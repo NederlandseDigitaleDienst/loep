@@ -19,9 +19,11 @@ const USAGE = `loep <command> [options]
                                          With --run <run> it measures a sample that is already there and needs no URL
   statement --run <run> [--concept]      The accessibility statement and the answer sheet for the register, from an
                                          investigation that was signed
-  contribute --run <run> | --under <folder> [--out <dir>] [--json] [--key <file>]
+  contribute --run <run> | --under <folder> [--out <dir>] [--json] [--key <file>] [--trial <name>]
                                          The sheet of a finished run: what it says about loep and nothing about the site.
-                                         It reads a run of any version, writes nothing in it and sends nothing
+                                         It reads a run of any version, writes nothing in it and sends nothing. The sheet
+                                         says whether the run is an audit, on a test site of loep, or a trial; --trial
+                                         marks runs evaluated before evaluate --trial was there
   session <commando>                     What an agent does in a browser window during the investigation:
                                          open, look, click, speak. loep session --help
   add|run|status|pause|resume|stop|log|watch|doctor
@@ -138,12 +140,13 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          because of loep itself, without the address or name of the site. Criteria open
                                          because the run could not send, or because a part of the site did not load, get no
                                          draft and are named apart. Sends nothing
-  evaluate --run <run> --name <site> [--organisation <name>] [--model <id>] [--previous <evaluation.json>] [--url <address>]
+  evaluate --run <run> --name <site> [--organisation <name>] [--model <id>] [--previous <evaluation.json>] [--url <address>] [--trial <name>]
                                          Combine the verdicts into evaluation.json; --model is the model the operator names,
                                          next to what each agent gave itself with session start --model. --url is the address
                                          the report names for the site (http or https), such as the main domain; the scope stays
                                          that of the inventory. Without it a run with a login names its origin, not the page
-                                         pointed at after logging in
+                                         pointed at after logging in. --trial marks a run that tries out loep itself, such as a
+                                         procedure that was not released; it stays on later evaluations and comes on the sheet
   merge --run <run> [--previous <evaluation.json>]
                                          Group findings about the same place into defects, and write the task for
                                          the optional step that proposes what else belongs together
@@ -358,6 +361,7 @@ const OPTIONS = {
   baseline: { type: "string" },
   key: { type: "string" },
   under: { type: "string" },
+  trial: { type: "string" },
   dismiss: { type: "string", multiple: true },
   strict: { type: "boolean", default: false },
   "max-pages": { type: "string", default: "200" },
@@ -775,7 +779,7 @@ async function main(): Promise<void> {
       if (values.under) {
         // Every finished run under a folder: the runs made before there was a collection.
         // The key file is made when a sheet is written, not when someone only looks.
-        const many = contributeAll(values.under, { outDir: values.out, key: contributorKey(values.key, values.out !== undefined) });
+        const many = contributeAll(values.under, { outDir: values.out, key: contributorKey(values.key, values.out !== undefined), trial: values.trial });
         if (many.refused.length > 0) {
           // A sheet with something of the site on it is a fault of loep, and it must not pass unseen: also not behind --json.
           process.stderr.write(`loep: ${many.refused.length} meetbladen geweigerd omdat er iets van de site op staat (${many.refused.map((entry) => entry.id).join(", ")})\n`);
@@ -785,7 +789,7 @@ async function main(): Promise<void> {
         return;
       }
       if (!values.run) throw new Error("contribute vraagt --run <run>, of --under <map> voor elk afgerond onderzoek daaronder");
-      const result = contribute(values.run, { outDir: values.out, key: contributorKey(values.key, values.out !== undefined) });
+      const result = contribute(values.run, { outDir: values.out, key: contributorKey(values.key, values.out !== undefined), trial: values.trial });
       if (result.leaks.length > 0) {
         process.stderr.write(`loep: het meetblad is geweigerd: ${result.leaks.join("; ")}\n`);
         process.exitCode = 1;
@@ -1065,7 +1069,7 @@ async function main(): Promise<void> {
     case "evaluate": {
       if (!values.run || !values.name) throw new Error("evaluate needs --run <run> and --name <site>");
       const { evaluate } = await import("./commands/evaluate.ts");
-      const result = await evaluate({ run: values.run, name: values.name, organisation: values.organisation ?? null, model: values.model ?? "niet opgegeven", previous: values.previous, url: values.url });
+      const result = await evaluate({ run: values.run, name: values.name, organisation: values.organisation ?? null, model: values.model ?? "niet opgegeven", previous: values.previous, url: values.url, trial: values.trial });
       process.stdout.write(`${JSON.stringify(result.summary["2.2"])}\n`);
       return;
     }

@@ -33,7 +33,7 @@ Een meetblad zegt iets over loep en niets over de site. Er staan regelnummers, c
    LOEP contribute --under <map met onderzoeken>
    ```
 
-   `--under` neemt elk afgerond onderzoek onder die map mee, ook het onderzoek dat de gebruiker noemde. Geef de uitvoer door zoals ze is. Het aantal dat telt is het aantal meetbladen: een onderzoek dat in twee mappen staat, geeft er één. Bied aan een heel meetblad te laten zien, met `--run <map> --json`. Meldt loep `GEWEIGERD`, stop dan en zeg dat dit bij de makers van loep gemeld moet worden.
+   `--under` neemt elk afgerond onderzoek onder die map mee, ook het onderzoek dat de gebruiker noemde. Geef de uitvoer door zoals ze is. De regel `Soort run` zegt hoeveel runs op de site van een eigenaar waren, hoeveel op een testsite van loep en hoeveel een proef. Een kopie van een run waarin het bewijs opnieuw is beoordeeld, herkent loep alleen als de run waar ze van komt onder dezelfde map staat. Het aantal dat telt is het aantal meetbladen: een onderzoek dat in twee mappen staat, geeft er één. Bied aan een heel meetblad te laten zien, met `--run <map> --json`. Meldt loep `GEWEIGERD`, stop dan en zeg dat dit bij de makers van loep gemeld moet worden.
 
 3. **Vraag of het mag.** Zeg erbij:
 
@@ -73,11 +73,14 @@ Een meetblad zegt iets over loep en niets over de site. Er staan regelnummers, c
 
 7. **Zeg wat er is gebeurd,** met de aantallen van loep uit stap 5: hoeveel meetbladen nieuw zijn ingestuurd, hoeveel er zijn bijgewerkt en hoeveel er al stonden. Zeg erbij dat weghalen kan. Noem geen site.
 
+   Is een run een proef die loep niet zelf herkent, zoals een run met een procedure of opdracht die nog niet is uitgebracht, en is ze niet gemaakt met `evaluate --trial`? Vraag dan de gebruiker of ze een proef is en welke naam ze krijgt, en geef die mee met `--trial <naam>`. De naam is één woord van kleine letters, cijfers en streepjes, komt op het meetblad, en noemt de site niet. Kies geen naam op grond van de naam van een map.
+
 ## Wat de gebruiker moet weten
 
 Zeg dit als de gebruiker ernaar vraagt, of twijfelt bij de vraag in stap 3.
 
 - **De site staat erop als een sleutel.** Die wordt gemaakt met een sleutelbestand dat loep op deze machine zet bij het eerste meetblad dat het schrijft, en dat er blijft. Alleen kijken maakt het niet aan. Twee meetbladen van dezelfde site vanaf deze machine horen daardoor bij elkaar, en niemand anders kan er een adres uit afleiden.
 - **Een meetblad is te koppelen aan een openbaar rapport** van hetzelfde onderzoek, door de uitkomsten per criterium naast elkaar te leggen. Zonder openbaar rapport kan dat niet.
+- **Elk meetblad zegt wat voor run het is:** een run op de site van een eigenaar, op een testsite van loep, of een proef. Zo tellen testsites en proeven niet mee in wat over echte sites wordt berekend. Een meetblad dat al was ingestuurd, houdt zijn nummer en krijgt bij opnieuw insturen de soort erbij.
 - **Weghalen kan:** het bestand verwijderen en pushen. Het blijft in de geschiedenis staan.
 - **Is het onderzoek van de site van een ander,** dan staat er nog steeds geen site op het meetblad. Wil de gebruiker het toch eerst vragen, dan is dat aan hem.

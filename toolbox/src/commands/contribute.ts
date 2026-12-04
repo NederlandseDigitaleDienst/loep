@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { engineName } from "../lib/quick.ts";
 import { loadRechecks } from "./recheck.ts";
-import { buildSheet, sheetLeaks, type RunSheet, type SheetSource } from "../lib/run-sheet.ts";
+import { buildSheet, sheetLeaks, TRIAL_NAME, type RunSheet, type SheetSource } from "../lib/run-sheet.ts";
 
 const readJson = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8")) as T;
 
@@ -166,6 +166,28 @@ export interface Contribution {
   state: SheetState | null;
   /** When the run was evaluated: of a run that stands in two folders, the sheet of the later one counts. */
   evaluatedAt: string;
+  /** What tells a copy that was judged again from the run it came from. Never written. */
+  evidence?: Evidence;
+}
+
+/** Of a run: what tells its evidence (the seed of its manifest), its steps by command and moment, the folder each session of an agent ran in, and whether `variant` made it as a copy. */
+export interface Evidence {
+  mark: string | null;
+  steps: string[];
+  sessions: { startedAt: string; runDir: string }[];
+  variant: boolean;
+}
+
+/** The folder each session of an agent ran in, as the session wrote it down when it started. */
+function sessionDirs(runDir: string): Evidence["sessions"] {
+  const sessions = join(runDir, "observations");
+  if (!existsSync(sessions)) return [];
+  return readdirSync(sessions, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .flatMap((entry) => {
+      const session = jsonOr<{ startedAt?: unknown; scope?: { runDir?: unknown } }>(join(sessions, entry.name, "session.json"), {});
+      return typeof session.startedAt === "string" && typeof session.scope?.runDir === "string" ? [{ startedAt: session.startedAt, runDir: session.scope.runDir }] : [];
+    });
 }
 
 /** What writing a sheet changed in the folder it went to. Sending is a commit of that folder, so this is what the commit will hold. */
@@ -179,18 +201,62 @@ function writeSheet(outDir: string, sheet: RunSheet): { file: string; state: She
   return { file, state };
 }
 
+/** Refused before anything is read: the name of a trial lands on a sheet, so it has to be a word of loep. */
+export function checkTrialName(name: string | undefined): void {
+  if (name !== undefined && !TRIAL_NAME.test(name)) throw new Error(`--trial "${name}" is geen naam voor een proef: één woord van kleine letters, cijfers en streepjes, hoogstens 40 tekens, zoals procedures-877. De naam komt op het meetblad; noem er de site niet in.`);
+}
+
 /** Make the sheet of a run and, with `outDir`, write it there under its id. A sheet with a word of the site in it is refused. */
-export function contribute(runDir: string, options: { outDir?: string | undefined; key: string }): Contribution {
+export function contribute(runDir: string, options: { outDir?: string | undefined; key: string; trial?: string | undefined }): Contribution {
+  checkTrialName(options.trial);
   const source = sheetSource(runDir);
   if (!source) throw new Error(`${runDir} heeft geen evaluation.json en geen quick/summary.json: alleen een afgerond onderzoek of een snelle meting heeft een meetblad`);
+  if (options.trial !== undefined) source.trial = options.trial;
   const sheet = buildSheet(source, options.key);
   const site = (source.evaluation as { site?: { baseUrl?: string; address?: string; origins?: string[]; name?: string; organisation?: string } }).site ?? {};
   const leaks = sheetLeaks(sheet, { baseUrl: site.baseUrl ?? source.quick?.summary.site, address: site.address, origins: site.origins, names: [site.name, site.organisation] });
   const evaluatedAt = source.evaluation.evaluatedAt ?? "";
-  if (leaks.length > 0 || !options.outDir) return { sheet, leaks, file: null, state: null, evaluatedAt };
+  const evidence: Evidence = { mark: source.runMark ?? null, steps: source.steps.map((step) => `${step.command ?? ""}@${step.at ?? ""}`), sessions: sessionDirs(runDir), variant: existsSync(join(runDir, "variant.json")) };
+  if (leaks.length > 0 || !options.outDir) return { sheet, leaks, file: null, state: null, evaluatedAt, evidence };
   mkdirSync(options.outDir, { recursive: true });
-  return { sheet, leaks, ...writeSheet(options.outDir, sheet), evaluatedAt };
+  return { sheet, leaks, ...writeSheet(options.outDir, sheet), evaluatedAt, evidence };
 }
+
+/**
+ * Which run judged again the evidence of which other run, among runs read together (#925). It takes three things that
+ * are each certain, and guesses nothing:
+ *
+ * - The two hold the same evidence: the same seed, which is made once, at the first inventory of a run.
+ * - One went on from the other: its steps are the steps of the other, each at the same moment, with more after them.
+ * - The longer one is the copy, not the folder the run went on in while the shorter was kept as a backup: `variant`
+ *   made it (variant.json), or its sessions before that point ran in another folder than its sessions after it.
+ *
+ * Returns per id of the later sheet the id of the sheet whose evidence it judged again, the nearest when there are more.
+ */
+export function evidenceReused(runs: readonly { id: string; evidence: Evidence }[]): Map<string, string> {
+  const reused = new Map<string, string>();
+  const goesOnFrom = (longer: string[], shorter: string[]): boolean => shorter.length > 0 && longer.length > shorter.length && shorter.every((step, nr) => longer[nr] === step);
+  const copiedAfter = (later: Evidence, earlier: Evidence): boolean => {
+    if (later.variant) return true;
+    const cut = earlier.steps.at(-1)!.slice(earlier.steps.at(-1)!.indexOf("@") + 1);
+    const before = new Set(later.sessions.filter((session) => session.startedAt <= cut).map((session) => session.runDir));
+    const after = later.sessions.filter((session) => session.startedAt > cut).map((session) => session.runDir);
+    return before.size > 0 && after.length > 0 && after.every((dir) => !before.has(dir));
+  };
+  for (const later of runs) {
+    if (later.evidence.mark === null) continue;
+    let nearest: { id: string; steps: number } | null = null;
+    for (const earlier of runs) {
+      if (earlier.id === later.id || earlier.evidence.mark !== later.evidence.mark || !goesOnFrom(later.evidence.steps, earlier.evidence.steps) || !copiedAfter(later.evidence, earlier.evidence)) continue;
+      if (nearest === null || earlier.evidence.steps.length > nearest.steps) nearest = { id: earlier.id, steps: earlier.evidence.steps.length };
+    }
+    if (nearest !== null) reused.set(later.id, nearest.id);
+  }
+  return reused;
+}
+
+/** The sheet with the run it reused the evidence of: a trial, whatever it was measured on. */
+export const withEvidenceOf = (sheet: RunSheet, of: string): RunSheet => ({ ...sheet, runKind: "trial", evidenceOf: of });
 
 /**
  * Folders under `root` that hold a finished evaluation or a quick measurement: every run someone
@@ -243,14 +309,15 @@ export interface ManyContributions {
  * there was a collection. A run that cannot be read is counted and passed by; a folder that cannot
  * be written in stops the command, because nothing would be contributed and that should be said.
  */
-export function contributeAll(root: string, options: { outDir?: string | undefined; key: string }): ManyContributions {
+export function contributeAll(root: string, options: { outDir?: string | undefined; key: string; trial?: string | undefined }): ManyContributions {
+  checkTrialName(options.trial);
   const found = runsUnder(root);
   const result: ManyContributions = { runs: found.runs.length, sheets: [], written: 0, added: 0, changed: 0, unchanged: 0, refused: [], failed: found.unreadable, duplicates: 0 };
-  const newest = new Map<string, { sheet: RunSheet; at: string }>();
+  const newest = new Map<string, { sheet: RunSheet; at: string; evidence: Evidence | undefined }>();
   for (const run of found.runs) {
     let one: Contribution;
     try {
-      one = contribute(run, { key: options.key });
+      one = contribute(run, { key: options.key, trial: options.trial });
     } catch {
       result.failed += 1;
       continue;
@@ -258,10 +325,11 @@ export function contributeAll(root: string, options: { outDir?: string | undefin
     if (one.leaks.length > 0) result.refused.push({ id: one.sheet.id, leaks: one.leaks });
     else {
       if (newest.has(one.sheet.id)) result.duplicates += 1;
-      if (!newest.has(one.sheet.id) || newest.get(one.sheet.id)!.at < one.evaluatedAt) newest.set(one.sheet.id, { sheet: one.sheet, at: one.evaluatedAt });
+      if (!newest.has(one.sheet.id) || newest.get(one.sheet.id)!.at < one.evaluatedAt) newest.set(one.sheet.id, { sheet: one.sheet, at: one.evaluatedAt, evidence: one.evidence });
     }
   }
-  result.sheets = [...newest.values()].map((entry) => entry.sheet);
+  const reused = evidenceReused([...newest.values()].flatMap((entry) => (entry.evidence ? [{ id: entry.sheet.id, evidence: entry.evidence }] : [])));
+  result.sheets = [...newest.values()].map((entry) => (reused.has(entry.sheet.id) ? withEvidenceOf(entry.sheet, reused.get(entry.sheet.id)!) : entry.sheet));
   if (options.outDir) {
     mkdirSync(options.outDir, { recursive: true });
     for (const sheet of result.sheets) {
@@ -273,11 +341,24 @@ export function contributeAll(root: string, options: { outDir?: string | undefin
   return result;
 }
 
+/** What kind of run a sheet is from, as a sentence (#925). */
+export function runKindNl(sheet: RunSheet): string {
+  const kind = sheet.runKind === "testsite" ? "een run op een testsite van loep" : sheet.runKind === "trial" ? `een proef${sheet.trialName ? ` (${sheet.trialName})` : ""}` : "een run op de site van een eigenaar";
+  return `Soort run: ${kind}${sheet.evidenceOf ? `, met het bewijs dat in de run van meetblad ${sheet.evidenceOf} is verzameld` : ""}.`;
+}
+
 /** A count with its noun: "1 regel", "3 regels". */
 const counted = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
 /** Said after writing, where someone has just agreed to sending: what the folder now holds, and that the sending is still to come. */
 const NOT_SENT = "loep verstuurt zelf niets: insturen is de commit en de push van die map.";
+
+/** How many sheets of each kind of run, and how many judged the evidence of another run again. */
+function kindsNl(sheets: readonly RunSheet[]): string {
+  const of = (kind: RunSheet["runKind"]): number => sheets.filter((sheet) => sheet.runKind === kind).length;
+  const reused = sheets.filter((sheet) => sheet.evidenceOf).length;
+  return `Soort run: ${of("audit")} op de site van een eigenaar, ${of("testsite")} op een testsite van loep, ${counted(of("trial"), "proef", "proeven")}${reused > 0 ? ` (waarvan ${reused} met het bewijs van een ander meetblad)` : ""}.`;
+}
 
 export function manyContributionsNl(result: ManyContributions, outDir: string | undefined): string {
   const sites = new Set(result.sheets.map((sheet) => sheet.siteKey)).size;
@@ -285,6 +366,7 @@ export function manyContributionsNl(result: ManyContributions, outDir: string | 
   return [
     `${result.runs} afgeronde onderzoeken en snelle metingen gevonden, ${result.sheets.length} meetbladen van ${sites} ${sites === 1 ? "site" : "sites"}${result.duplicates > 0 ? ` (${result.duplicates === 1 ? "1 run staat" : `${result.duplicates} runs staan`} ook in een andere map en ${result.duplicates === 1 ? "telt" : "tellen"} één keer)` : ""}.`,
     ...(result.sheets.length > 0 ? [`Versies van loep: ${versions.join(", ")}.`] : []),
+    ...(result.sheets.length > 0 ? [kindsNl(result.sheets)] : []),
     "Op een meetblad: de uitkomst per criterium, het taalmodel per rol, wat beoordelaars over een regel zeiden, welke regels afkeurden en of de regelsets het eens waren, gebreken geteld naar ernst en eigenaar, wat mensen besloten (alleen aantallen), en de duur per stap.",
     "Niet erop: het adres en de naam van de site, pagina's, selectors, de tekst van een oordeel of bevinding, schermafbeeldingen, en wie tekende of besloot.",
     "Elke site staat erop als een sleutel die alleen op deze machine uit het adres te maken is.",
@@ -308,6 +390,7 @@ export function contributionNl(result: Contribution): string {
     sheet.quick && sheet.criteria.length === 0
       ? `Erop: ${sheet.quick.rules.length} regels en proeven met het aantal plekken op een sterke en op een zwakke grond${sheet.quick.comparison ? ", en hoe de vergelijking met de basislijn afliep" : ""}.`
       : `Erop: de uitkomst per criterium, het taalmodel per rol, ${counted(sheet.rulings.length, "uitspraak", "uitspraken")} van een beoordelaar over een regel, ${counted(sheet.sessions.length, "regel die in een sessie afkeurde", "regels die in een sessie afkeurden")} en of de andere regelsets het daarmee eens waren, ${counted(sheet.sweep.length, "regel", "regels")} uit de veegronde, ${counted(sheet.defects.total, "gebrek", "gebreken")} geteld naar ernst en eigenaar, wat mensen besloten en lieten nameten (alleen aantallen), en de duur per stap.`,
+    runKindNl(sheet),
     "Niet erop: het adres en de naam van de site, pagina's, selectors, de tekst van een oordeel of bevinding, schermafbeeldingen, en wie tekende of besloot.",
     "De site staat erop als een sleutel die alleen op deze machine uit het adres te maken is.",
     "Let op: is het rapport van dit onderzoek openbaar, dan kan iemand met toegang tot de verzameling het meetblad eraan koppelen, door de uitkomsten per criterium naast elkaar te leggen.",

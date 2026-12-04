@@ -11,8 +11,8 @@ Het adres of de naam van de site, een pagina, een selector, een zin uit een oord
 Dat is op drie plekken geborgd:
 
 - **Bij het maken.** Elke waarde komt uit een vaste lijst, is een regelnummer of een criterium, of is een getal. Een tekst die geen woord van loep is, wordt niet overgenomen.
-- **Bij het schrijven.** `contribute` houdt het meetblad tegen wat erop mag staan: alleen de eigen velden, alleen waarden die een woord van loep zijn, alleen technieken die loep kent, niets dat op een adres lijkt, niet de host van de site, en niet de naam van de site als model of als regel. Vindt het iets, dan schrijft het niets en eindigt het met 1. Het zoekt niet naar losse woorden van de site: een site die "open" heet, heeft een meetblad vol met het veld `open`, en een site op de host `web` een meetblad vol met `qualweb`. De melding noemt het soort en het veld, nooit de waarde, omdat ze wordt doorgegeven aan de makers van loep.
-- **Bij het insturen.** `check.mjs` in de verzameling weigert een bestand met een onbekend veld, een waarde die geen woord van loep is, of iets dat op een adres lijkt.
+- **Bij het schrijven.** `contribute` houdt het meetblad tegen wat erop mag staan: alleen de eigen velden, alleen waarden die een woord van loep zijn, alleen technieken die loep kent, niets dat op een adres lijkt, niet de host van de site, en niet de naam van de site als model, als regel of als naam van een proef. Vindt het iets, dan schrijft het niets en eindigt het met 1. Het zoekt niet naar losse woorden van de site: een site die "open" heet, heeft een meetblad vol met het veld `open`, en een site op de host `web` een meetblad vol met `qualweb`. De melding noemt het soort en het veld, nooit de waarde, omdat ze wordt doorgegeven aan de makers van loep.
+- **Bij het insturen.** `check.mjs` in de verzameling weigert een bestand met een onbekend veld, een waarde die geen woord van loep is, of iets dat op een adres lijkt. Ook een soort run die loep niet kent, een verwijzing die geen nummer van een meetblad is, en een naam van een proef die geen woord van kleine letters, cijfers en streepjes is.
 
 ## Wat een meetblad wel prijsgeeft
 
@@ -28,6 +28,9 @@ De uitkomst per criterium is zelf die vingerafdruk, en zonder haar is een meetbl
 | `id` | Zestien tekens van een hash van wat de run mat (het zaad van het manifest, of bij een oude run de inventaris) en van zijn oordelen. Hetzelfde na opnieuw evalueren, wegen, tekenen of een besluit, zodat een run die twee keer wordt ingestuurd één bestand blijft dat wordt bijgewerkt. Anders voor een tweede beoordeling van dezelfde veegronde. Een kopie van een run in een andere map geeft hetzelfde nummer |
 | `siteKey` | Zestien tekens: een hash met sleutel van het adres van de site: de host zonder `www.` en het eerste deel van het pad van het startadres uit de inventaris. Niet het protocol, en niet een bestand zoals `index.html`. De sleutel staat in een bestand op de machine van de inzender |
 | `month` | Jaar en maand van het onderzoek. Niet de dag |
+| `runKind` | Wat voor run het is. `audit`: een run op de site van een eigenaar. `testsite`: een run op een testsite van loep, waarvan de antwoorden vastliggen in de repository. `trial`: een proef, die loep zelf toetst. Zie [Soort run](#soort-run). Een meetblad van voor dit veld geldt als `audit` |
+| `evidenceOf` | Het nummer van het meetblad waarvan deze run het bewijs opnieuw beoordeelde, als het bewijs niet in deze run is verzameld. Anders `null`. Alleen het nummer, niets anders |
+| `trialName` | De naam die `evaluate --trial` of `contribute --trial` aan de proef gaf: één woord van kleine letters, cijfers en streepjes. Anders `null` |
 | `toolbox.version`, `browser`, `engines` | De versie van loep, van Chromium en van elk van de vier regelsets |
 | `models` | De taalmodellen, als het id dat de agents opgaven |
 | `modelsPerRole` | Per rol (verkenner, rondgang, beoordelaar, verifieerder, afmaker, poort) welk model, en hoeveel agents. `other` telt de agents die hun model in woorden noemden zonder id, `notGiven` de agents die niets opgaven |
@@ -48,6 +51,17 @@ De uitkomst per criterium is zelf die vingerafdruk, en zonder haar is een meetbl
 | `quick` | Alleen bij een snelle meting: het aantal pagina's, of er iets over de pagina lag en of er is weggeklikt, per regel en proef het aantal plekken op een sterke en op een zwakke grond, en hoe de vergelijking met de basislijn afliep |
 
 Een onderzoek van een oude versie van loep heeft minder: een beoordelaar legt pas sinds 0.18 per regel een uitspraak vast. Wat een run niet heeft, is op het meetblad leeg of `null`. Er wordt niets geschat.
+
+## Soort run
+
+Wie uit de verzameling berekent hoe betrouwbaar een regel is, wil echte sites niet vermengen met de testsites van loep, en niet met proeven waarin hetzelfde bewijs opnieuw is beoordeeld. Daarom zegt elk meetblad wat voor run het is. loep zet het veld alleen op grond van wat het zeker weet, en kijkt nooit naar de naam van een map.
+
+- **`testsite`**: het startadres is dat van een testsite van loep (Lindewaard of Berkenveen, op hun eigen poort van deze machine), of `evaluate` heeft de run naast de sleutel van een testsite gelegd. Een andere poort op deze machine is geen testsite.
+- **`trial`**: de evaluatie is gemaakt met `evaluate --trial <naam>`, of `contribute --trial <naam>` geeft de naam. Gebruik dat voor een run met een procedure of opdracht die nog niet is uitgebracht, of met een ander model om dat te vergelijken. Een proef blijft een proef: wie de run opnieuw evalueert zonder `--trial`, houdt de naam. Ook een proef op een testsite heet `trial`.
+- **`trial` met `evidenceOf`**: met `contribute --under` herkent loep een kopie van een run waarin het bewijs opnieuw is beoordeeld. Daarvoor moet alles van het volgende gelden: de twee runs hebben hetzelfde zaad in hun manifest, de stappen van de ene zijn die van de andere met dezelfde tijden en er komen er meer na, en de langere is een kopie: `variant` maakte haar (`variant.json`), of haar sessies van na dat punt draaiden in een andere map dan die van ervoor. Een run die als reservekopie werd bewaard terwijl het onderzoek in de eigen map verderging, is daarmee geen proef. Met `--run` van één kopie is de bron niet te zien en blijft `evidenceOf` leeg.
+- **`audit`**: al het andere.
+
+Het nummer van een meetblad verandert er niet door. Wie een run eerder instuurde, krijgt bij opnieuw insturen hetzelfde bestand terug, nu met de soort. `just rule-register` telt alleen meetbladen van soort `audit`, en zegt hoeveel het er overslaat.
 
 ## De sleutel van de site
 

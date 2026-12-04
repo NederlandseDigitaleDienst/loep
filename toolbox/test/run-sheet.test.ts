@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { chmodSync } from "node:fs";
 import { contribute, contributeAll, contributionNl, contributorKey, defaultKeyFile, manyContributionsNl, runsUnder, sessionElements } from "../src/commands/contribute.ts";
+import { FIXTURES } from "../src/lib/fixtures.ts";
 import { buildRegister, type RuleCatalogue } from "../src/lib/rule-register.ts";
-import { buildSheet, fieldRunOfSheet, findingsBucket, modelId, populationBucket, sheetLeaks, siteAddress, TECHNOLOGIES, type SheetSource } from "../src/lib/run-sheet.ts";
+import { buildSheet, fieldRunOfSheet, findingsBucket, isAudit, modelId, populationBucket, sheetLeaks, siteAddress, TECHNOLOGIES, type SheetSource } from "../src/lib/run-sheet.ts";
 
 /** An evaluation with the name and address of the site in every place a sentence can stand. */
 const EVALUATION = {
@@ -427,4 +428,93 @@ test("the key of a contributor is made once, for that person only, and not by so
     if (before === undefined) delete process.env.XDG_CONFIG_HOME;
     else process.env.XDG_CONFIG_HOME = before;
   }
+});
+
+test("a sheet says what kind of run it is: an audit, a run on a test site of loep, or a trial, and the kind does not change its id (#925)", () => {
+  const audit = buildSheet(SOURCE, "een-sleutel");
+  assert.deepEqual([audit.runKind, audit.evidenceOf, audit.trialName], ["audit", null, null]);
+  // A test site is known by its address, also in a folder that does not carry its name, or by the key evaluate laid next to the run.
+  const onTestSite = { ...SOURCE, baseUrl: FIXTURES[1]!.url, evaluation: { ...EVALUATION, site: { baseUrl: FIXTURES[1]!.url } } };
+  assert.equal(buildSheet(onTestSite, "een-sleutel").runKind, "testsite");
+  assert.equal(buildSheet({ ...SOURCE, evaluation: { ...EVALUATION, keyCheck: { missed: [] } } }, "een-sleutel").runKind, "testsite");
+  // Another port of this machine is no test site: a site of an owner can be served locally too.
+  assert.equal(buildSheet({ ...SOURCE, baseUrl: "http://127.0.0.1:8080/" }, "een-sleutel").runKind, "audit");
+  // A trial is a trial, also on a test site; the name given to contribute wins over the one on the evaluation.
+  const trial = buildSheet({ ...onTestSite, evaluation: { ...onTestSite.evaluation, trial: "procedures-877" } }, "een-sleutel");
+  assert.deepEqual([trial.runKind, trial.trialName], ["trial", "procedures-877"]);
+  assert.equal(buildSheet({ ...SOURCE, trial: "modeltest" }, "een-sleutel").trialName, "modeltest");
+  // A name that is no word of loep is not copied, and so marks nothing.
+  assert.deepEqual([buildSheet({ ...SOURCE, evaluation: { ...EVALUATION, trial: "https://www.voorbeeldstad.nl/" } }, "een-sleutel").runKind], ["audit"]);
+  // The id is of the run: whoever contributed a run before gets the same file back, now with its kind.
+  assert.equal(trial.id, buildSheet(onTestSite, "een-sleutel").id);
+  assert.equal(buildSheet({ ...SOURCE, trial: "modeltest" }, "een-sleutel").id, audit.id);
+  assert.deepEqual(sheetLeaks(audit, { baseUrl: EVALUATION.site.baseUrl, names: [EVALUATION.site.name] }), []);
+  assert.deepEqual(sheetLeaks(trial, { baseUrl: FIXTURES[1]!.url, names: [FIXTURES[1]!.name] }), []);
+
+  // The register counts the runs on sites of owners; a sheet from before the field was there is one.
+  const { runKind: _, evidenceOf: __, trialName: ___, ...old } = audit;
+  assert.deepEqual([isAudit(old), isAudit(audit), isAudit(trial), isAudit(buildSheet(onTestSite, "een-sleutel"))], [true, true, false, false]);
+  assert.deepEqual(sheetLeaks(old as typeof audit, { baseUrl: EVALUATION.site.baseUrl }), []);
+});
+
+test("the check holds the kind of a run, the pointer to another sheet and the name of a trial to what they may be (#925)", () => {
+  const sheet = buildSheet(SOURCE, "een-sleutel");
+  const site = { baseUrl: EVALUATION.site.baseUrl, names: [EVALUATION.site.name, EVALUATION.site.organisation] };
+  assert.deepEqual(sheetLeaks({ ...sheet, runKind: "onderzoek" as never }, site), ["een soort run die loep niet kent, in runKind"]);
+  assert.deepEqual(sheetLeaks({ ...sheet, evidenceOf: "kopie-van-r1" }, site), ["een verwijzing die geen nummer van een meetblad is, in evidenceOf"]);
+  assert.deepEqual(sheetLeaks({ ...sheet, runKind: "trial", trialName: "voorbeeldstad" }, site), ["de host van de site, in trialName", "de naam van de site, in trialName"]);
+  assert.deepEqual(sheetLeaks({ ...sheet, runKind: "trial", trialName: "proef-voorbeeldstad" }, site), ["de host van de site, in trialName"]);
+  assert.deepEqual(sheetLeaks({ ...sheet, runKind: "trial", trialName: "Proef Op De Site" }, site), ["een naam van een proef die geen woord van loep is, in trialName"]);
+  assert.throws(() => contribute(join(tmpdir(), "bestaat-niet"), { key: "een-sleutel", trial: "Een Proef" }), /geen naam voor een proef/);
+});
+
+test("a copy of a run whose evidence was judged again is a trial that points to the sheet of the run it came from (#925)", () => {
+  const root = mkdtempSync(join(tmpdir(), "loep-evidence-"));
+  const at = (hour: number): string => `2026-12-02T${String(hour).padStart(2, "0")}:00:00.000Z`;
+  const write = (folder: string, run: { seed: string; steps: number[]; sessions: [string, number][]; verdict: string; variant?: boolean }): string => {
+    const dir = join(root, folder);
+    mkdirSync(dir, { recursive: true });
+    const evaluation = { ...EVALUATION, criteria: EVALUATION.criteria.map((criterion) => (criterion.id === "2.4.4" ? { ...criterion, provenance: { verdictSha256: { a: "aaa1", b: null, final: run.verdict } } } : criterion)) };
+    writeFileSync(join(dir, "evaluation.json"), JSON.stringify(evaluation));
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ seed: run.seed, steps: run.steps.map((hour, nr) => ({ command: nr === 0 ? "inventory" : "tasks", at: at(hour) })) }));
+    for (const [nr, [where, hour]] of run.sessions.entries()) {
+      mkdirSync(join(dir, "observations", `b-${nr}`), { recursive: true });
+      writeFileSync(join(dir, "observations", `b-${nr}`, "session.json"), JSON.stringify({ startedAt: at(hour), scope: { runDir: join(root, where) } }));
+    }
+    if (run.variant) writeFileSync(join(dir, "variant.json"), JSON.stringify({ from: { run: "origineel" } }));
+    return dir;
+  };
+  // The run, and a copy of it in which part of the criteria was judged again: its own sessions ran in the copy.
+  const original = write("meting/2026-12-02", { seed: "zaad-een", steps: [1, 2, 3], sessions: [["meting/2026-12-02", 2]], verdict: "fff1" });
+  write("proef/r1", { seed: "zaad-een", steps: [1, 2, 3, 5, 6], sessions: [["meting/2026-12-02", 2], ["proef/r1", 5]], verdict: "fff2" });
+  // A run kept as a backup while the run itself went on in its own folder: no evidence was reused.
+  write("bewaard/2026-12-03", { seed: "zaad-twee", steps: [1, 2], sessions: [["echt/2026-12-03", 1]], verdict: "fff1" });
+  write("echt/2026-12-03", { seed: "zaad-twee", steps: [1, 2, 4], sessions: [["echt/2026-12-03", 1], ["echt/2026-12-03", 3]], verdict: "fff3" });
+  // A copy made with variant: the copy is certain from the file it holds.
+  write("bron/2026-12-04", { seed: "zaad-drie", steps: [1, 2], sessions: [], verdict: "fff1" });
+  write("variant/2026-12-04", { seed: "zaad-drie", steps: [1, 2, 4], sessions: [], verdict: "fff4", variant: true });
+  // The same seed without one going on from the other: not told apart, no guess.
+  write("los-a", { seed: "zaad-vier", steps: [1, 2], sessions: [["los-a", 1]], verdict: "fff1" });
+  write("los-b", { seed: "zaad-vier", steps: [1, 3], sessions: [["los-a", 1], ["los-b", 4]], verdict: "fff5" });
+
+  const many = contributeAll(root, { key: "een-sleutel" });
+  const of = (folder: string): { id: string; runKind: string; evidenceOf: string | null } => {
+    const id = contribute(join(root, folder), { key: "een-sleutel" }).sheet.id;
+    const sheet = many.sheets.find((entry) => entry.id === id)!;
+    return { id, runKind: sheet.runKind, evidenceOf: sheet.evidenceOf };
+  };
+  const originalId = contribute(original, { key: "een-sleutel" }).sheet.id;
+  assert.deepEqual(of("meting/2026-12-02"), { id: originalId, runKind: "audit", evidenceOf: null });
+  assert.deepEqual(of("proef/r1"), { id: of("proef/r1").id, runKind: "trial", evidenceOf: originalId });
+  assert.deepEqual([of("bewaard/2026-12-03").runKind, of("echt/2026-12-03").runKind, of("echt/2026-12-03").evidenceOf], ["audit", "audit", null]);
+  assert.deepEqual([of("variant/2026-12-04").runKind, of("variant/2026-12-04").evidenceOf], ["trial", of("bron/2026-12-04").id]);
+  assert.deepEqual([of("los-a").evidenceOf, of("los-b").evidenceOf], [null, null]);
+  // On its own, a copy has no run to point to: what is not known is not guessed.
+  assert.equal(contribute(join(root, "proef/r1"), { key: "een-sleutel" }).sheet.evidenceOf, null);
+  // Nothing of the folders comes on a sheet, and the check lets the pointer through.
+  assert.doesNotMatch(JSON.stringify(many.sheets), /meting|proef\/|bewaard|variant\//);
+  assert.deepEqual(many.refused, []);
+  for (const sheet of many.sheets) assert.deepEqual(sheetLeaks(sheet, { baseUrl: EVALUATION.site.baseUrl, names: [EVALUATION.site.name] }), []);
+  assert.match(manyContributionsNl(many, undefined), /Soort run: 6 op de site van een eigenaar, 0 op een testsite van loep, 2 proeven \(waarvan 2 met het bewijs van een ander meetblad\)\./);
+  assert.match(contributionNl({ ...contribute(join(root, "proef/r1"), { key: "een-sleutel" }), sheet: many.sheets.find((sheet) => sheet.evidenceOf === originalId)! }), new RegExp(`Soort run: een proef, met het bewijs dat in de run van meetblad ${originalId} is verzameld\\.`));
 });
