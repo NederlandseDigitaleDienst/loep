@@ -949,9 +949,25 @@
   // The finding, and the measurements that carry it: the camera goes from one to the next.
   var evidence = M.finding.evidence.map(function (id) { return D.commands.filter(function (c) { return c[8] === id; })[0]; }).filter(Boolean);
   var jumps = [[0, null]];
+  // Evidence measured at another width is shown on a live copy at that width, not on the 1280 screenshot.
+  var narrowed = {};
+  evidence.forEach(function (c) {
+    var e = byN[c[4]];
+    if (e === finding || !c[5] || c[5] === W || narrowed[e.n]) return;
+    narrowed[e.n] = c[5];
+    at(M.finding.at - 1200, function () { live(e, "ev", { width: c[5], scheme: c[10] ? "dark" : "light" }); });
+    at(M.finding.at, function () {
+      e.box.classList.add("pf-special");
+      // Marks measured at 1280 would sit wrong on the narrower copy.
+      [e.wide, e.narrowMarks].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); });
+      setMode(e, c[10] ? "donker" : "licht", (c[10] ? "donker, " : "licht, ") + c[5] + " breed, zoals de agent");
+      tagged(e, true);
+    });
+    at(M.finding.at + 60, function () { drop(e, "ev"); e.box.classList.remove("pf-special"); tagged(e, false); setMode(e, "licht"); });
+  });
   evidence.forEach(function (c, i) {
     var e = byN[c[4]];
-    var s = e === finding ? menuShot : function () { return c[9] && c[5] === W ? on(e, c[9]) : ride(e, 0); };
+    var s = e === finding ? menuShot : narrowed[e.n] ? function () { return on(e, [0, 0, narrowed[e.n], 700]); } : function () { return c[9] && c[5] === W ? on(e, c[9]) : ride(e, 0); };
     jumps.push([0.8 + i * 1.3, s]);
     jumps.push([0.8 + i * 1.3 + 0.9, s]);
   });
