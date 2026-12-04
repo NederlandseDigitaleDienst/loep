@@ -5,6 +5,16 @@ body {
   margin: 0;
   background: var(--semantics-surfaces-base-background-color);
   color: var(--context-content-color);
+  /* The fonts for the whole replay in one place: the text face of the design system everywhere, the
+     monospace for code and values. Nothing falls back to the serif default of the browser. */
+  font-family: var(--primitives-font-family-sans-serif);
+}
+
+code,
+kbd,
+samp,
+pre {
+  font-family: var(--primitives-font-family-monospace);
 }
 
 .pf {
