@@ -933,7 +933,7 @@ async function main(): Promise<void> {
         const extension = extended.extended!.at(-1)!;
         const grant = grantsOf(extended).find((candidate) => candidate.origin === extension.grant)!;
         process.stdout.write(`versturen toegestaan naar ${grantOriginsOf(grant).join(" en ")}: ${extension.origins.join(" en ")} erbij, verklaard door ${extension.declaredBy.name} (${extension.declaredBy.role})\n`);
-        process.stdout.write(`budget voor versturen: ten hoogste ${grant.maxWrites} verzendingen naar die origins samen voor de hele run; de nieuwe origin${extension.origins.length > 1 ? "s krijgen" : " krijgt"} geen eigen budget\n`);
+        process.stdout.write(`budget voor versturen: ten hoogste ${grantMaxWrites(grant, values.run)} verzendingen naar die origins samen voor de hele run${scaleUpNl(grant)}; de nieuwe origin${extension.origins.length > 1 ? "s krijgen" : " krijgt"} geen eigen budget\n`);
         process.stdout.write(`let op: de naam staat in manifest.json van deze run; het rapport en de verklaring noemen alleen de functie (${extension.declaredBy.role}). Wie de map van de run deelt of publiceert, deelt ook de naam.\n`);
         const { sessionProcessRunning } = await import("./session/client.ts");
         if (await sessionProcessRunning(values.run)) {

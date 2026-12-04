@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -552,8 +552,13 @@ test("on a declared test environment the last half of the budget is kept for sen
     assert.equal(sessions.claim("POST", `${site.origin}/callback`, { sender: "b-331" }).ok, true);
     const refused = sessions.claim("POST", `${site.origin}/callback`, { sender: "v-331" });
     assert.deepEqual(refused.ok ? null : [refused.budget, refused.reasonNl.split(",")[0]], ["share", "dit criterium heeft al verstuurd"]);
+    // An agent names its own session: before `tasks` wrote a finishing round, a-331 shares like b-331.
+    assert.equal(writeBudget(dir, five, Date.now(), "a-331-2").left, 0);
     // The finishing round comes last: it may take what was kept, for the criterion still open (#899).
+    mkdirSync(join(dir, "tasks"), { recursive: true });
+    writeFileSync(join(dir, "tasks", "index.json"), JSON.stringify({ tasks: [{ criterion: "3.3.1", finish: { session: "a-331" } }, { criterion: "4.1.2" }] }));
     assert.equal(writeBudget(dir, five, Date.now(), "a-331-2").left, 1);
+    assert.equal(writeBudget(dir, five, Date.now(), "a-412").reserved, 2, "a criterion without a finishing round keeps the share");
     assert.equal(writeBudget(dir, five, Date.now(), criterionSender("3.3.1")).left, 0);
     assert.equal(writeBudgetNl(writeBudget(dir, five)), `nog 1 van 5 verzendingen naar ${site.origin} over voor de hele run (4 verstuurd), zonder wachttijd ertussen; de laatste 2 verzendingen zijn voor een criterium of een opdracht van de veegronde die nog niets verstuurde`);
     // Another criterion takes the last one; after that the budget is out for everyone.

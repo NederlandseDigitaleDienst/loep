@@ -166,7 +166,7 @@ export const REPORT_TEXT = {
     notSent: "Pas te meten als het onderzoek mag versturen",
     notSentBudget: "Pas te meten met een hoger budget voor versturen",
     notSentBudgetIntro:
-      "Wat pas verschijnt nadat een bericht of formulier is verstuurd, is hier niet gemeten: dit onderzoek mocht versturen, maar het budget voor versturen was op. Dat budget beschermt wie de berichten ontvangt. Wie de testomgeving verklaarde, kan het verhogen, en een instrument meet het daarna. Achter elk criterium staat de uitkomst die het nu heeft.",
+      "Wat pas verschijnt nadat een bericht of formulier is verstuurd, is hier niet gemeten: dit onderzoek mocht versturen, maar het budget voor versturen was op. Dat budget beschermt wie de berichten ontvangt. Het kan in dit onderzoek omhoog, en een instrument meet het daarna. Achter elk criterium staat de uitkomst die het nu heeft.",
     notSentIntro:
       "Wat pas verschijnt nadat een bericht of formulier is verstuurd, zoals het antwoord van een chat, is hier niet gemeten: dit onderzoek mocht daar niets versturen. Een persoon is er niet voor nodig. Een instrument meet het zodra versturen mag, en dat is een keuze van de eigenaar van de site. Achter elk criterium staat de uitkomst die het nu heeft.",
     unreachable: "Niet bereikbaar tijdens het onderzoek",

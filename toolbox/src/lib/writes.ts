@@ -944,8 +944,22 @@ export function grantMaxWrites(grant: Pick<WriteGrant, "maxWrites" | "scaleUpTo"
 export const scaleUpNl = (grant: Pick<WriteGrant, "scaleUpTo">): string =>
   grant.scaleUpTo === undefined ? "" : `, of ${WRITES_PER_SENDING_PART} per formulier of proces dat volgens het goedgekeurde sitemodel iets verstuurt als dat meer is, tot ten hoogste ${grant.scaleUpTo}`;
 
-/** A session of the finishing round, such as a-331 or a-331-2: what is left of the budget is for the criteria still open, and no share is kept from it. */
-const isFinisher = (sender: string | undefined): boolean => sender !== undefined && /^a-\d+(?:-\d+)?$/.test(sender);
+/**
+ * A session of the finishing round, such as a-331 or a-331-2: what is left of the budget is for the criteria
+ * still open, and no share is kept from it. An agent names its own session, so the name alone is not enough:
+ * only once `tasks` wrote a finishing round for that criterion (in tasks/index.json) does it count. Before that,
+ * a judge or verifier that names a session a-331 still shares in the budget like any session of 3.3.1.
+ */
+function isFinisher(runDir: string, sender: string | undefined): boolean {
+  if (sender === undefined || !/^a-\d+(?:-\d+)?$/.test(sender)) return false;
+  try {
+    const index = JSON.parse(readFileSync(join(runDir, "tasks", "index.json"), "utf8")) as { tasks?: unknown };
+    const tasks = Array.isArray(index.tasks) ? index.tasks.filter(isRecord) : [];
+    return tasks.some((task) => typeof task.criterion === "string" && isRecord(task.finish) && criterionSender(task.criterion) === senderOf(sender));
+  } catch {
+    return false;
+  }
+}
 
 function readLog(runDir: string): PassedWrite[] {
   const path = join(runDir, WRITES_LOG);
@@ -1052,7 +1066,7 @@ function budgetAndQueue(runDir: string, permission: WritePermission, now: number
   const turn = turnOf(readQueue(runDir), grant.origin, sender, last, spacingSeconds * 1000, now);
   const waitSeconds = Math.max(0, Math.ceil((turn.at - now) / 1000));
   // The finishing round is the last that sends: nobody comes after it that the kept writes are for (#899).
-  const reserved = isFinisher(sender) ? 0 : reservedWrites(grant, max);
+  const reserved = isFinisher(runDir, sender) ? 0 : reservedWrites(grant, max);
   const isSender = (entry: PassedWrite): boolean => sender !== undefined && senderOf(entry.source) === senderOf(sender);
   const sentBefore = counted.some(isSender);
   // A registration of its own has a route that takes several writes, so its sender may go on into what is kept, as far as that route goes.
