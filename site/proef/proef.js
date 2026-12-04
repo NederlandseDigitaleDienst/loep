@@ -985,37 +985,7 @@
     }];
   })));
 
-  // For a screen reader, and for the still picture: what the run did, as a table and a list.
-  (function () {
-    var box = part("still");
-    var total = function (key) { return pages.reduce(function (n, e) { return n + e.p[key].length; }, 0); };
-    var byCommand = {};
-    D.commands.forEach(function (c) { byCommand[c[2]] = (byCommand[c[2]] || 0) + 1; });
-    var rows = [["Script", "pagina's gevonden", pages.length], ["Script", "Tab-stops, licht, donker en smal", total("stops")], ["Script", "regels van de twee engines die van toepassing waren", total("engines")],
-      ["Script", "contrastmetingen", total("contrast")], ["Script", "recepten nagespeeld in de laatste ronde", D.replays.length]];
-    Object.keys(byCommand).sort(function (a, b) { return byCommand[b] - byCommand[a]; }).forEach(function (k) { rows.push(["Agents", "commando " + k, byCommand[k]]); });
-    var table = node("table");
-    table.appendChild(node("caption", null, "Wat loep deed op 29 oktober"));
-    var head = node("tr");
-    ["Wie", "Wat", "Aantal"].forEach(function (h) { head.appendChild(node("th", null, h)); });
-    table.appendChild(head);
-    rows.forEach(function (r) {
-      var tr = node("tr");
-      tr.appendChild(node("td", null, r[0]));
-      tr.appendChild(node("td", null, r[1]));
-      tr.appendChild(node("td", null, num(r[2])));
-      table.appendChild(tr);
-    });
-    box.appendChild(table);
-    box.appendChild(node("h2", null, "Wat VoiceOver zei"));
-    var list = node("ul");
-    M.voiceover.forEach(function (v) {
-      var text = clock(v.at) + ", " + v.path + (v.width !== W ? ", " + v.width + " breed" : "") + ": " + (v.lines.length ? "“" + v.lines.slice(0, 3).join("”, “") + "”" : "niets, de toestand was in Safari niet na te spelen") +
-        (v.cited.length ? ". Bewijs bij " + v.cited.map(function (c) { return c[0]; }).join(", ") : "") + ".";
-      list.appendChild(node("li", null, text));
-    });
-    box.appendChild(list);
-  })();
+  // What the run did, as a table and lists, is in the page itself (written by site-proef.py).
 
   // 8b. VoiceOver in Safari: a real screen reader. What it said comes in a caption panel at the page,
   // the way VoiceOver shows its own; the run keeps the sentences, not the element or a picture.
@@ -1307,7 +1277,13 @@
     el.auto.removeAttribute("disabled");
     showTempo();
   });
-  el.auto.addEventListener("click", function () { userBase = null; el.auto.setAttribute("disabled", ""); });
+  // The button goes away by being disabled; focus goes back to the slider it belongs to, not to the page.
+  el.auto.addEventListener("click", function () {
+    var had = el.auto.matches(":focus-within");
+    userBase = null;
+    el.auto.setAttribute("disabled", "");
+    if (had) el.tempo.focus();
+  });
 
   var t = 0, fired = 0, holding = null, held = 0, done = {}, mode = "idle", last = 0, frameId = 0, heldFrom = 0;
   function fire(upto) {

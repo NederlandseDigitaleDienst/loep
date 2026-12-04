@@ -318,7 +318,55 @@ def main(run_dir: Path, site: Path) -> None:
             "track": track, "commands": commands, "replays": replays, "recipe": recipe_out, "criteria": criteria, "moments": moments, "states": data_states}
     data = scrub(data)
     (site / "proef" / "data.js").write_text("window.loepProef = " + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";\n")
+    write_still(site / "proef" / "index.html", data)
     print(f"proef/data.js: {len(json.dumps(data)) // 1024} kB, {len(track)} pages, {sum(len(p['stops']) for p in track)} Tab stops, {sum(len(p['contrast']) for p in track)} contrast measurements, {len(commands)} commands, {len(criteria)} criteria")
+
+
+STILL_START, STILL_END = "<!-- still:start -->", "<!-- still:end -->"
+
+
+def write_still(index: Path, data: dict) -> None:
+    """The same run as plain HTML in the page: what a screen reader reads, and all there is without JavaScript."""
+    from html import escape
+
+    h0, m0, s0 = (int(x) for x in data["t0"].split(":"))
+
+    def clock(t: float) -> str:
+        total = h0 * 3600 + m0 * 60 + s0 + int(t)
+        return f"{total // 3600 % 24:02d}:{total % 3600 // 60:02d}:{total % 60:02d}"
+
+    def num(n: int) -> str:
+        return f"{n:,}".replace(",", ".")
+
+    track = data["track"]
+    total = lambda key: sum(len(p[key]) for p in track)
+    rows = [("Script", "pagina's gevonden", len(track)), ("Script", "Tab-stops, licht, donker en smal", total("stops")),
+            ("Script", "regels van de twee engines die van toepassing waren", total("engines")), ("Script", "contrastmetingen", total("contrast")),
+            ("Script", "toestanden nagelopen", len(data["states"])), ("Script", "recepten nagespeeld in de laatste ronde", len(data["replays"]))]
+    by_command: dict[str, int] = {}
+    for c in data["commands"]:
+        by_command[c[2]] = by_command.get(c[2], 0) + 1
+    rows += [("Agents", f"commando {k}", n) for k, n in sorted(by_command.items(), key=lambda kv: -kv[1])]
+    report = f"../voorbeeld/nerds/{data['date']}/"
+    word = {"passed": "voldoet", "failed": "voldoet niet", "inapplicable": "niet van toepassing"}
+    solved = {r["criterion"] for r in data["moments"]["repairs"] if r["outcome"] == "opgelost"}
+    out = ['<table>', '<caption>Wat loep deed op 29 oktober</caption>', '<tr><th scope="col">Wie</th><th scope="col">Wat</th><th scope="col">Aantal</th></tr>']
+    out += [f"<tr><td>{who}</td><td>{escape(what)}</td><td>{num(n)}</td></tr>" for who, what, n in rows]
+    out.append("</table>")
+    out.append(f'<h2>Het oordeel per criterium</h2>\n<p><a href="{report}">Lees het rapport</a>.</p>\n<ul class="pf-still-criteria">')
+    for c in data["criteria"]:
+        extra = ", opgelost bij de nameting" if c["id"] in solved else ""
+        out.append(f'<li><a href="{report}#sc-{c["id"]}">{c["id"]} {escape(c["title"])}</a>: {word.get(c["final"], c["final"])}{extra}</li>')
+    out.append("</ul>\n<h2>Wat VoiceOver zei</h2>\n<ul>")
+    for v in data["moments"]["voiceover"]:
+        said = "“" + "”, “".join(escape(x) for x in v["lines"][:3]) + "”" if v["lines"] else "niets, de toestand was in Safari niet na te spelen"
+        wide = f", {v['width']} breed" if v["width"] != 1280 else ""
+        cited = ". Bewijs bij " + ", ".join(c[0] for c in v["cited"]) if v["cited"] else ""
+        out.append(f"<li>{clock(v['at'])}, {escape(v['path'])}{wide}: {said}{cited}.</li>")
+    out.append("</ul>")
+    page = index.read_text()
+    start, end = page.index(STILL_START) + len(STILL_START), page.index(STILL_END)
+    index.write_text(page[:start] + "\n" + "\n".join(out) + "\n" + page[end:])
 
 
 if __name__ == "__main__":

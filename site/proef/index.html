@@ -10,12 +10,154 @@
   <script type="module" src="https://cdn.jsdelivr.net/npm/@nldd/design-system@0.28.0/dist/cdn/autoloader.js"></script>
   <script src="data.js" defer></script>
   <script src="proef.js" defer></script>
+  <noscript><style>
+    /* Without JavaScript nothing plays: the page is what the run did, in text. */
+    .pf { height: auto; overflow: visible; display: block; max-width: 60rem; padding: var(--primitives-space-24); font: var(--primitives-font-body-md-regular-flow, 1rem/1.5 var(--primitives-font-family-sans-serif)); font-family: var(--primitives-font-family-sans-serif); }
+    .pf-stage, .pf-controls, .pf-steps, .pf-criteria, .pf-say, .pf > p.pf-hidden { display: none; }
+    .pf-hidden { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
+    .pf-panel { border: 0; padding: 0; }
+    .pf-about-text { position: static; width: auto; }
+  </style></noscript>
 </head>
 <body>
 <main class="pf" id="proef">
   <h1 class="pf-hidden">Het onderzoek van 29 oktober, afgespeeld op een kopie van de site zoals die toen was</h1>
   <p class="pf-hidden">In het midden staan alle 29 onderzochte pagina's onder elkaar, zoals loep ze tijdens het onderzoek fotografeerde; dichtbij is het een kopie van NeRDS 0.3.11, de versie die toen online stond. Links verschijnen de metingen van de scripts, rechts de commando's van de agents, elk op hun plek en tijd uit de run. Onderin staan de klok, de stappen en de 56 criteria. De ingebedde pagina's worden door het afspelen bediend, niet door jou. De regel boven de klok zegt wat er te zien is.</p>
-  <section class="pf-hidden" data-pf="still" aria-label="De run in getallen"></section>
+  <noscript><p>Zonder JavaScript speelt dit onderzoek niet af. Hieronder staat wat loep die dag deed, en het oordeel per criterium.</p></noscript>
+  <section class="pf-hidden" data-pf="still" aria-label="De run in getallen"><!-- still:start -->
+<table>
+<caption>Wat loep deed op 29 oktober</caption>
+<tr><th scope="col">Wie</th><th scope="col">Wat</th><th scope="col">Aantal</th></tr>
+<tr><td>Script</td><td>pagina&#x27;s gevonden</td><td>29</td></tr>
+<tr><td>Script</td><td>Tab-stops, licht, donker en smal</td><td>3.670</td></tr>
+<tr><td>Script</td><td>regels van de twee engines die van toepassing waren</td><td>4.450</td></tr>
+<tr><td>Script</td><td>contrastmetingen</td><td>21.584</td></tr>
+<tr><td>Script</td><td>toestanden nagelopen</td><td>393</td></tr>
+<tr><td>Script</td><td>recepten nagespeeld in de laatste ronde</td><td>13</td></tr>
+<tr><td>Agents</td><td>commando find</td><td>1.556</td></tr>
+<tr><td>Agents</td><td>commando open</td><td>1.198</td></tr>
+<tr><td>Agents</td><td>commando look</td><td>871</td></tr>
+<tr><td>Agents</td><td>commando key</td><td>475</td></tr>
+<tr><td>Agents</td><td>commando html</td><td>381</td></tr>
+<tr><td>Agents</td><td>commando ax</td><td>350</td></tr>
+<tr><td>Agents</td><td>commando crop</td><td>266</td></tr>
+<tr><td>Agents</td><td>commando tab</td><td>223</td></tr>
+<tr><td>Agents</td><td>commando click</td><td>198</td></tr>
+<tr><td>Agents</td><td>commando focus</td><td>180</td></tr>
+<tr><td>Agents</td><td>commando name</td><td>154</td></tr>
+<tr><td>Agents</td><td>commando style</td><td>130</td></tr>
+<tr><td>Agents</td><td>commando scroll</td><td>121</td></tr>
+<tr><td>Agents</td><td>commando contrast</td><td>117</td></tr>
+<tr><td>Agents</td><td>commando taborder</td><td>103</td></tr>
+<tr><td>Agents</td><td>commando type</td><td>97</td></tr>
+<tr><td>Agents</td><td>commando speak</td><td>89</td></tr>
+<tr><td>Agents</td><td>commando state</td><td>84</td></tr>
+<tr><td>Agents</td><td>commando target</td><td>84</td></tr>
+<tr><td>Agents</td><td>commando lang</td><td>59</td></tr>
+<tr><td>Agents</td><td>commando distinct</td><td>56</td></tr>
+<tr><td>Agents</td><td>commando motion</td><td>56</td></tr>
+<tr><td>Agents</td><td>commando hover</td><td>54</td></tr>
+<tr><td>Agents</td><td>commando rules</td><td>47</td></tr>
+<tr><td>Agents</td><td>commando status</td><td>41</td></tr>
+<tr><td>Agents</td><td>commando media</td><td>38</td></tr>
+<tr><td>Agents</td><td>commando wait</td><td>27</td></tr>
+<tr><td>Agents</td><td>commando press</td><td>23</td></tr>
+<tr><td>Agents</td><td>commando voiceover</td><td>19</td></tr>
+<tr><td>Agents</td><td>commando zoom</td><td>18</td></tr>
+<tr><td>Agents</td><td>commando select</td><td>17</td></tr>
+<tr><td>Agents</td><td>commando reflow</td><td>17</td></tr>
+<tr><td>Agents</td><td>commando spacing</td><td>17</td></tr>
+<tr><td>Agents</td><td>commando swipe</td><td>17</td></tr>
+<tr><td>Agents</td><td>commando order</td><td>15</td></tr>
+<tr><td>Agents</td><td>commando timers</td><td>12</td></tr>
+<tr><td>Agents</td><td>commando ocr</td><td>11</td></tr>
+<tr><td>Agents</td><td>commando parse</td><td>10</td></tr>
+<tr><td>Agents</td><td>commando drag</td><td>8</td></tr>
+<tr><td>Agents</td><td>commando forced</td><td>2</td></tr>
+</table>
+<h2>Het oordeel per criterium</h2>
+<p><a href="../voorbeeld/nerds/2026-10-29/">Lees het rapport</a>.</p>
+<ul class="pf-still-criteria">
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.1.1">1.1.1 Niet-tekstuele content</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.2.1">1.2.1 Louter-geluid en louter-videobeeld (vooraf opgenomen)</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.2.2">1.2.2 Ondertitels voor doven en slechthorenden (vooraf opgenomen)</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.2.3">1.2.3 Audiodescriptie of media-alternatief (vooraf opgenomen)</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.2.4">1.2.4 Ondertitels voor doven en slechthorenden (live)</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.2.5">1.2.5 Audiodescriptie (vooraf opgenomen)</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.3.1">1.3.1 Info en relaties</a>: voldoet niet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.3.2">1.3.2 Betekenisvolle volgorde</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.3.3">1.3.3 Zintuiglijke eigenschappen</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.3.4">1.3.4 Weergavestand</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.3.5">1.3.5 Identificeer het doel van de input</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.1">1.4.1 Gebruik van kleur</a>: voldoet niet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.2">1.4.2 Geluidsbediening</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.3">1.4.3 Contrast (minimum)</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.4">1.4.4 Herschalen van tekst</a>: voldoet niet, opgelost bij de nameting</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.5">1.4.5 Afbeeldingen van tekst</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.10">1.4.10 Reflow</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.11">1.4.11 Contrast van niet-tekstuele content</a>: voldoet niet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.12">1.4.12 Tekstafstand</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.13">1.4.13 Content bij hover of focus</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.1.1">2.1.1 Toetsenbord</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.1.2">2.1.2 Geen toetsenbordval</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.1.4">2.1.4 Enkel teken sneltoetsen</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.2.1">2.2.1 Timing aanpasbaar</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.2.2">2.2.2 Pauzeren, stoppen, verbergen</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.3.1">2.3.1 Drie flitsen of beneden drempelwaarde</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.4.1">2.4.1 Blokken omzeilen</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.4.2">2.4.2 Paginatitel</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.4.3">2.4.3 Focus volgorde</a>: voldoet niet, opgelost bij de nameting</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.4.4">2.4.4 Linkdoel (in context)</a>: voldoet niet, opgelost bij de nameting</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.4.5">2.4.5 Meerdere manieren</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.4.6">2.4.6 Koppen en labels</a>: voldoet niet, opgelost bij de nameting</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.4.7">2.4.7 Focus zichtbaar</a>: voldoet niet, opgelost bij de nameting</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.4.11">2.4.11 Focus niet bedekt (minimum)</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.5.1">2.5.1 Aanwijzergebaren</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.5.2">2.5.2 Aanwijzerannulering</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.5.3">2.5.3 Label in naam</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.5.4">2.5.4 Bewegingsactivering</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.5.7">2.5.7 Sleepbewegingen</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.5.8">2.5.8 Grootte van het aanwijsgebied (minimum)</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.1.1">3.1.1 Taal van de pagina</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.1.2">3.1.2 Taal van onderdelen</a>: voldoet niet, opgelost bij de nameting</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.2.1">3.2.1 Bij focus</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.2.2">3.2.2 Bij input</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.2.3">3.2.3 Consistente navigatie</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.2.4">3.2.4 Consistente identificatie</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.2.6">3.2.6 Consistente hulp</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.3.1">3.3.1 Foutidentificatie</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.3.2">3.3.2 Labels of instructies</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.3.3">3.3.3 Foutsuggestie</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.3.4">3.3.4 Foutpreventie (wettelijk, financieel, gegevens)</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.3.7">3.3.7 Overbodige invoer</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.3.8">3.3.8 Toegankelijke authenticatie (minimum)</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-4.1.1">4.1.1 Parsen</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-4.1.2">4.1.2 Naam, rol, waarde</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-4.1.3">4.1.3 Statusberichten</a>: voldoet</li>
+</ul>
+<h2>Wat VoiceOver zei</h2>
+<ul>
+<li>13:59:16, /richtlijnen/: “Feedback geven web dialog with 5 items”, “In Feedback geven web dialog with 5 items heading level 2 Feedback geven”, “Sluit button”.</li>
+<li>14:00:18, /Over-NeRDS/copyright/, 320 breed: “Feedback geven web dialog with 5 items”, “In Feedback geven web dialog with 5 items heading level 2 Feedback geven”, “Sluit button”.</li>
+<li>14:06:43, /deze-pagina-bestaat-niet-toegankelijkheidsonderzoek: “Feedback geven web dialog with 5 items”, “In Feedback geven web dialog with 5 items heading level 2 Feedback geven”, “Sluit button”.</li>
+<li>14:07:30, /Over-NeRDS/cookies/: niets, de toestand was in Safari niet na te spelen.</li>
+<li>14:07:37, /Over-NeRDS/cookies/: “Feedback geven web dialog with 5 items”, “In Feedback geven web dialog with 5 items heading level 2 Feedback geven”, “Sluit button”.</li>
+<li>14:08:18, /Over-NeRDS/cookies/: “Feedback geven web dialog with 5 items”, “In Feedback geven web dialog with 5 items heading level 2 Feedback geven”, “Sluit button”.</li>
+<li>14:15:35, /richtlijnen/algoritmen/: “Feedback geven web dialog with 5 items”, “In Feedback geven web dialog with 5 items heading level 2 Feedback geven”, “Sluit button”. Bewijs bij 3.3.1.</li>
+<li>14:24:51, /: “Feedback geven web dialog with 5 items”, “In Feedback geven web dialog with 5 items heading level 2 Feedback geven”, “Sluit button”.</li>
+<li>14:25:32, /: “Feedback geven web dialog with 5 items”, “In Feedback geven web dialog with 5 items heading level 2 Feedback geven”, “Sluit button”. Bewijs bij 4.1.3.</li>
+<li>14:26:35, /: “Feedback geven web dialog with 5 items”, “In Feedback geven web dialog with 5 items heading level 2 Feedback geven”, “Sluit button”. Bewijs bij 4.1.3.</li>
+<li>14:27:35, /: “Feedback geven web dialog with 5 items”, “In Feedback geven web dialog with 5 items heading level 2 Feedback geven”, “Sluit button”. Bewijs bij 4.1.3.</li>
+<li>15:02:41, /: “Feedback geven web dialog with 5 items”, “In Feedback geven web dialog with 5 items heading level 2 Feedback geven”, “Sluit button”.</li>
+<li>15:03:25, /: “Feedback geven web dialog with 5 items”, “In Feedback geven web dialog with 5 items heading level 2 Feedback geven”, “Sluit button”. Bewijs bij 3.3.7.</li>
+<li>15:04:53, /: “Feedback geven web dialog with 5 items”, “In Feedback geven web dialog with 5 items heading level 2 Feedback geven”, “Sluit button”. Bewijs bij 3.3.7.</li>
+<li>15:11:35, /Over-NeRDS/versies/, 800 breed: “banner”, “link Ga direct naar de inhoud”, “Rijkswapen - Rijksoverheid image”. Bewijs bij 4.1.2.</li>
+<li>15:14:41, /: “Zoeken web dialog with 11 items”, “In Zoeken web dialog with 11 items heading level 2 Zoeken”, “Sluit button”. Bewijs bij 4.1.2.</li>
+<li>15:17:56, /: “Feedback geven web dialog with 5 items”, “In Feedback geven web dialog with 5 items heading level 2 Feedback geven”, “Sluit button”.</li>
+<li>15:18:39, /: “Feedback geven web dialog with 5 items”, “In Feedback geven web dialog with 5 items heading level 2 Feedback geven”, “Sluit button”. Bewijs bij 4.1.3.</li>
+<li>15:19:38, /: “Feedback geven web dialog with 5 items”, “In Feedback geven web dialog with 5 items heading level 2 Feedback geven”, “Sluit button”. Bewijs bij 4.1.3.</li>
+</ul>
+<!-- still:end --></section>
   <div class="pf-stage" data-pf="stage">
     <div class="pf-margin pf-left">
       <h2 class="pf-mtitle">Script meet</h2>

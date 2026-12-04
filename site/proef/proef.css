@@ -997,3 +997,25 @@ body {
     margin-top: var(--primitives-space-8);
   }
 }
+
+/* The run as text: shown without JavaScript, read by a screen reader always. */
+.pf-hidden table {
+  border-collapse: collapse;
+  margin-block: var(--primitives-space-16);
+}
+
+.pf-hidden th,
+.pf-hidden td {
+  padding: 4px 12px 4px 0;
+  text-align: start;
+  border-block-end: 1px solid var(--semantics-dividers-color);
+}
+
+.pf-hidden td:last-child {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-hidden a {
+  color: var(--context-link-color);
+}
