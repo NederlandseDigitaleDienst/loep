@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>loep aan het werk: het onderzoek van 29 oktober, afgespeeld (proef)</title>
+  <link rel="icon" type="image/svg+xml" href="https://cdn.jsdelivr.net/npm/@nldd/design-system@0.28.0/dist/favicon.svg">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@nldd/design-system@0.28.0/dist/css/global.css">
+  <link rel="stylesheet" href="proef.css">
+  <script type="module" src="https://cdn.jsdelivr.net/npm/@nldd/design-system@0.28.0/dist/cdn/autoloader.js"></script>
+  <script src="data.js" defer></script>
+  <script src="proef.js" defer></script>
+</head>
+<body>
+<main class="pf" id="proef">
+  <h1 class="pf-hidden">Het onderzoek van 29 oktober, afgespeeld op een kopie van de site zoals die toen was</h1>
+  <p class="pf-hidden">In het midden staan de onderzochte pagina's, ingebed uit een kopie van NeRDS 0.3.11, de versie die tijdens het onderzoek online stond. Links verschijnen de metingen van de scripts, rechts de commando's van de agents, elk op hun plek en tijd uit de run. Onderin staan de klok, de stappen en de 56 criteria. De ingebedde pagina's worden door het afspelen bediend, niet door jou. De regel boven de klok zegt wat er te zien is.</p>
+  <div class="pf-stage">
+    <div class="pf-margin pf-left" aria-hidden="true"><ol data-pf="left"></ol></div>
+    <div class="pf-view" data-pf="view" aria-hidden="true">
+      <div class="pf-world" data-pf="world"></div>
+    </div>
+    <div class="pf-margin pf-right" aria-hidden="true"><ol data-pf="right"></ol></div>
+  </div>
+  <div class="pf-panel">
+    <p class="pf-say" data-pf="say" aria-live="polite">Het onderzoek van nerds.digitaledienst.overheid.nl op 29 oktober 2026, van 12:58 tot de nameting om 21:18.</p>
+    <div class="pf-row">
+      <div class="pf-controls">
+        <nldd-button appearance="primary" start-icon="play" text="Speel af" data-pf="toggle" disabled></nldd-button>
+        <p class="pf-clock"><span data-pf="clock">12:58:44</span><span class="pf-rate" data-pf="rate">×40</span></p>
+        <label class="pf-tempo"><span>Tempo</span><input type="range" min="0" max="100" step="1" value="40" data-pf="tempo" aria-valuetext="40 keer zo snel"></label>
+      </div>
+      <ol class="pf-steps" data-pf="steps"></ol>
+    </div>
+    <ol class="pf-criteria" data-pf="criteria" aria-label="De 56 criteria"></ol>
+  </div>
+  <p class="pf-source">De ingebedde pagina's zijn gebouwd uit de broncode van NeRDS (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS">github.com/NederlandseDigitaleDienst/NeRDS</a>), versie 0.3.11 en 0.3.14, onder de EUPL 1.2.</p>
+</main>
+</body>
+</html>

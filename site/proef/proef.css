@@ -1,0 +1,338 @@
+/* The trial replay: the page in the middle, the margins left and right, the panel below. Nothing else. */
+
+html,
+body {
+  margin: 0;
+  background: var(--semantics-surfaces-base-background-color);
+  color: var(--context-content-color);
+}
+
+.pf {
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  overflow: hidden;
+}
+
+.pf-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.pf-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+  min-height: 0;
+}
+
+/* The camera: one layer, moved with a transform only. */
+.pf-view {
+  position: relative;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.pf-world {
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform-origin: 0 0;
+  --pf-px: 1px;
+}
+
+.pf-address {
+  position: absolute;
+  left: 0;
+  top: -900px;
+  margin: 0;
+  font: 600 300px/1 var(--primitives-font-family-monospace);
+  color: var(--context-content-color);
+  white-space: nowrap;
+}
+
+.pf-entry {
+  position: absolute;
+  top: 0;
+  visibility: hidden;
+}
+
+.pf-entry.pf-found {
+  visibility: visible;
+}
+
+.pf-entry iframe {
+  display: block;
+  border: 0;
+  background: Canvas;
+}
+
+.pf-entry-label {
+  position: absolute;
+  inset: auto 0 100% 0;
+  margin: 0 0 12px;
+  font: 600 28px/1.2 var(--primitives-font-family-monospace);
+  color: var(--context-content-secondary-color);
+  white-space: nowrap;
+}
+
+.pf-marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.pf-m {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.pf-m-tab {
+  border: calc(var(--pf-px) * 2) solid var(--semantics-content-accent-color);
+}
+
+.pf-m-passed {
+  border: var(--pf-px) solid var(--semantics-categories-neutral-filled-background-color);
+}
+
+.pf-m-cantTell {
+  border: calc(var(--pf-px) * 3) solid var(--semantics-content-warning-color);
+}
+
+.pf-m-failed {
+  border: calc(var(--pf-px) * 3) solid var(--semantics-content-critical-color);
+}
+
+.pf-m-exempt,
+.pf-m-tekstlink {
+  border: var(--pf-px) dotted var(--semantics-categories-neutral-filled-background-color);
+}
+
+.pf-m-duidelijk,
+.pf-m-kandidaat {
+  border: var(--pf-px) dashed var(--semantics-categories-hemelblauw-filled-background-color);
+}
+
+.pf-m-now {
+  border: calc(var(--pf-px) * 4) solid var(--semantics-content-accent-color);
+  outline: calc(var(--pf-px) * 3) solid var(--semantics-surfaces-base-background-color);
+}
+
+.pf-m-agent {
+  border: calc(var(--pf-px) * 4) solid var(--semantics-categories-paars-filled-background-color);
+}
+
+.pf-m-outside {
+  inset: -300px 0 auto 0;
+  height: 72px;
+  display: grid;
+  place-items: center;
+  border: 6px solid var(--semantics-content-critical-color);
+  font: 600 32px/1 var(--primitives-font-family-monospace);
+  color: var(--semantics-content-critical-color);
+}
+
+/* The margins: small, uniform lines that run full. */
+.pf-margin {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  overflow: hidden;
+  min-height: 0;
+  padding: 0 var(--primitives-space-12);
+}
+
+.pf-margin ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pf-margin li {
+  display: grid;
+  grid-template-columns: 8ch 10ch 13ch minmax(0, 1fr);
+  gap: 1ch;
+  font: 12px/1.45 var(--primitives-font-family-monospace);
+  color: var(--context-content-secondary-color);
+  white-space: nowrap;
+}
+
+.pf-margin li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pf-margin li .pf-k {
+  color: var(--context-content-color);
+}
+
+.pf-margin li.pf-bad .pf-o {
+  color: var(--semantics-content-critical-color);
+}
+
+.pf-margin li.pf-doubt .pf-o {
+  color: var(--semantics-content-warning-color);
+}
+
+.pf-margin li.pf-hi {
+  color: var(--context-content-color);
+  background: var(--semantics-surfaces-tinted-background-color);
+  box-shadow: inset 4px 0 0 var(--semantics-content-accent-color);
+}
+
+/* The panel: the narrator, the controls, the steps and the criteria. Fixed heights, nothing pushes. */
+.pf-panel {
+  display: grid;
+  gap: var(--primitives-space-12);
+  padding: var(--primitives-space-16) var(--primitives-space-24);
+  border-top: 2px solid var(--context-content-color);
+}
+
+.pf-say {
+  margin: 0;
+  height: 1.4em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: var(--primitives-font-display-5-md);
+}
+
+.pf-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--primitives-space-24);
+  align-items: center;
+}
+
+.pf-controls nldd-button {
+  width: 12rem;
+}
+
+.pf-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--primitives-space-16);
+}
+
+.pf-clock {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--primitives-space-8);
+  font-family: var(--primitives-font-family-monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-clock > span:first-child {
+  font-size: 2.25rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.pf-rate {
+  display: inline-block;
+  width: 9ch;
+  font-size: 0.875rem;
+  color: var(--context-content-secondary-color);
+}
+
+.pf-tempo {
+  display: grid;
+  gap: 2px;
+  font: var(--primitives-font-body-sm-regular-snug);
+  color: var(--context-content-secondary-color);
+}
+
+.pf-tempo input {
+  width: 12rem;
+  accent-color: var(--semantics-content-accent-color);
+}
+
+.pf-tempo input:focus-visible {
+  outline: var(--semantics-focus-ring-outline);
+  outline-offset: var(--semantics-focus-ring-outline-offset);
+}
+
+.pf-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  font: 13px/1.3 var(--primitives-font-family-monospace);
+  color: var(--context-content-secondary-color);
+}
+
+.pf-steps li {
+  white-space: nowrap;
+  padding-block-end: 2px;
+  border-block-end: 3px solid transparent;
+}
+
+.pf-steps li.pf-done {
+  color: var(--context-content-color);
+}
+
+.pf-steps li[aria-current] {
+  color: var(--context-content-color);
+  font-weight: 700;
+  border-block-end-color: var(--semantics-content-accent-color);
+}
+
+.pf-criteria {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(3.25rem, 1fr));
+  gap: 3px;
+  font: 11px/1 var(--primitives-font-family-monospace);
+}
+
+.pf-criteria li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 22px;
+  padding: 0 4px;
+  border: 2px solid var(--semantics-dividers-color);
+  color: var(--context-content-secondary-color);
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-criteria li.pf-passed {
+  border-color: var(--semantics-content-success-color);
+  color: var(--context-content-color);
+}
+
+.pf-criteria li.pf-failed {
+  border-color: var(--semantics-content-critical-color);
+  color: var(--context-content-color);
+}
+
+.pf-criteria li.pf-inapplicable {
+  color: var(--context-content-color);
+}
+
+.pf-criteria li.pf-first {
+  border-style: dashed;
+}
+
+.pf-criteria li.pf-flip {
+  border-width: 4px;
+}
+
+.pf-source {
+  margin: 0;
+  padding: 0 var(--primitives-space-24) var(--primitives-space-8);
+  text-align: end;
+  font: 11px/1.3 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-secondary-color);
+}
+
+.pf-source a {
+  color: inherit;
+}

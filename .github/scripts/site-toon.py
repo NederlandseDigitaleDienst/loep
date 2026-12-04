@@ -68,7 +68,9 @@ def main(site: Path, out: Path) -> None:
     for page in sorted(out.rglob("*.html")):
         text = page.read_text()
         if dist not in text:
-            external = re.findall(r'(?:\bsrc=|<link\b[^>]*\bhref=|url\()["\']?(https?:|//)', text)
+            # A canonical link loads nothing: the copies of NeRDS under proef/ point to the real site with it.
+            loaded = re.sub(r'<link\b[^>]*\brel="canonical"[^>]*>', "", text)
+            external = re.findall(r'(?:\bsrc=|<link\b[^>]*\bhref=|url\()["\']?(https?:|//)', loaded)
             if external:
                 sys.exit(f"{page.relative_to(out)} loads something from elsewhere, which Toon would refuse")
             continue
