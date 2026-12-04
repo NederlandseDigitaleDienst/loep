@@ -8,7 +8,7 @@ import { extensionsNl } from "./budget.ts";
 import { keyCheckLinesNl } from "./keycheck.ts";
 import { modelsNl } from "./models.ts";
 import { NOT_SENT, notSentOrigins, OPEN_POINT_KINDS, openPoint, OUTSIDE_SCOPE, passedOnPlace, SEVERITIES, UNREACHABLE, waitsOnlyOnSending, type CrossLoop, type Outcome } from "./verdict.ts";
-import { siteOrigins } from "./origins.ts";
+import { furtherOrigins, siteAddressOf } from "./origins.ts";
 import { readsAllowedNl } from "./reads.ts";
 import { compareCriterionIds, type WcagVersion } from "./wcag.ts";
 import { EVERYONE, GROUPS, groupLabelNl, groupsFor, type AffectedGroup } from "./groups.ts";
@@ -345,6 +345,10 @@ export interface ReportDerived {
   hash: string;
   hashShort: string;
   dateNl: string;
+  /** The address the report names for the site, from `siteAddressOf`. */
+  siteAddress: string;
+  /** The origins of the site besides the one of that address, for "Ook onderdeel van de site". */
+  furtherOrigins: string[];
   /** Where the report came from: with the commit for the cover, without for the foot of every page. */
   madeWithNl: string;
   madeWithShortNl: string;
@@ -1466,6 +1470,8 @@ export function deriveReport(input: Evaluation, decisions: DecisionLayer = { dec
     hash,
     hashShort: hash.slice(0, 12),
     dateNl: dateNl(evaluation.evaluatedAt),
+    siteAddress: siteAddressOf(evaluation.site),
+    furtherOrigins: furtherOrigins(evaluation.site),
     madeWithNl: sweep ? `${REPORT_TEXT.madeWith} ${madeWith(evaluation, true)} voor de fasen van de agents; de veegronde is gemaakt met ${sweep}` : `${REPORT_TEXT.madeWith} ${madeWith(evaluation, true)}`,
     sweepNl: sweep ? `${sweep}, ${evaluation.sweepToolchain!.browser ? `browser ${evaluation.sweepToolchain!.browser.name} ${evaluation.sweepToolchain!.browser.version ?? "onbekend"}` : "browser onbekend (niet vastgelegd in variant.json)"}; de pakketten hieronder zijn die van de fasen van de agents` : null,
     madeWithShortNl: `${REPORT_TEXT.madeWith} ${madeWith(evaluation)}`,
@@ -1549,7 +1555,7 @@ const bullets = (items: string[]): string[] => items.map((item) => `- ${item}`);
 
 /** The line under the address for a site on more than one origin: the further origins it covers. Nothing for a site on one. */
 export const alsoOnNl = (evaluation: Evaluation): string[] => {
-  const further = siteOrigins(evaluation.site).slice(1);
+  const further = furtherOrigins(evaluation.site);
   return further.length > 0 ? [`Ook onderdeel van de site: ${further.map((origin) => `<${origin}>`).join(", ")}`] : [];
 };
 
@@ -1845,7 +1851,7 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
   lines.push(
     ...bullets([
       `Website: ${esc(evaluation.site.name)}`,
-      `URL: <${evaluation.site.baseUrl}>`,
+      `URL: <${siteAddressOf(evaluation.site)}>`,
       ...alsoOnNl(evaluation),
       `Organisatie: ${evaluation.site.organisation ? esc(evaluation.site.organisation) : "niet opgegeven"}`,
       `Datum van het onderzoek: ${derived.dateNl}`,
@@ -2010,7 +2016,7 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
   lines.push(
     ...bullets([
       `Site: ${esc(evaluation.site.name)}`,
-      `URL: <${evaluation.site.baseUrl}>`,
+      `URL: <${siteAddressOf(evaluation.site)}>`,
       ...alsoOnNl(evaluation),
       `Organisatie: ${evaluation.site.organisation ? esc(evaluation.site.organisation) : "niet opgegeven"}`,
       `Datum: ${derived.dateNl}`,

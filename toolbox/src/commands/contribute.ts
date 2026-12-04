@@ -184,8 +184,8 @@ export function contribute(runDir: string, options: { outDir?: string | undefine
   const source = sheetSource(runDir);
   if (!source) throw new Error(`${runDir} heeft geen evaluation.json en geen quick/summary.json: alleen een afgerond onderzoek of een snelle meting heeft een meetblad`);
   const sheet = buildSheet(source, options.key);
-  const site = (source.evaluation as { site?: { baseUrl?: string; name?: string; organisation?: string } }).site ?? {};
-  const leaks = sheetLeaks(sheet, { baseUrl: site.baseUrl ?? source.quick?.summary.site, names: [site.name, site.organisation] });
+  const site = (source.evaluation as { site?: { baseUrl?: string; address?: string; origins?: string[]; name?: string; organisation?: string } }).site ?? {};
+  const leaks = sheetLeaks(sheet, { baseUrl: site.baseUrl ?? source.quick?.summary.site, address: site.address, origins: site.origins, names: [site.name, site.organisation] });
   const evaluatedAt = source.evaluation.evaluatedAt ?? "";
   if (leaks.length > 0 || !options.outDir) return { sheet, leaks, file: null, state: null, evaluatedAt };
   mkdirSync(options.outDir, { recursive: true });

@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Evaluation } from "../lib/evaluation.ts";
+import { siteAddressOf } from "../lib/origins.ts";
 import { SIGNED_DIR } from "../lib/seal.ts";
 import { readEvaluation, signatureIsCurrent } from "./sign.ts";
 
@@ -35,7 +36,7 @@ export function handoutSite(baseUrl: string): string {
  */
 export function handoutName(file: string, evaluation: Pick<Evaluation, "site" | "evaluatedAt">, signed: boolean, name?: string): string {
   const dot = file.lastIndexOf(".");
-  const site = name ?? handoutSite(evaluation.site.baseUrl);
+  const site = name ?? handoutSite(siteAddressOf(evaluation.site));
   return `${file.slice(0, dot)}-${site}-${evaluation.evaluatedAt.slice(0, 10)}${signed ? "" : "-concept"}${file.slice(dot)}`;
 }
 

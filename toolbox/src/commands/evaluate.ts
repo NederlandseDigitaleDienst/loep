@@ -11,7 +11,7 @@ import { aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL,
 import { matchFindings, sideOf } from "../lib/difference.ts";
 import { keyCheckDeviates, keyCheckFor, keyCheckLinesNl } from "../lib/keycheck.ts";
 import { documentScopeNl, evaluationDocuments, omittedByPageLimit, siteDocuments } from "../lib/documents.ts";
-import { excludedPathNl, loginServicesLinked, pagesInScopeNl, siteOrigins, thirdPartiesOutOfScopeNl } from "../lib/origins.ts";
+import { excludedPathNl, loginServicesLinked, pagesInScopeNl, siteAddressFor, siteOrigins, thirdPartiesOutOfScopeNl } from "../lib/origins.ts";
 import { readJudgedOn } from "../lib/judged-on.ts";
 import { type Manifest, stepStart, sweepToolchain, writeManifest } from "../lib/manifest.ts";
 import { agentPhaseTimings } from "../lib/timing.ts";
@@ -46,6 +46,8 @@ export interface EvaluateOptions {
   model: string;
   /** Evaluation of an earlier round of the same site: findings that recur keep their identifier. */
   previous?: string | undefined;
+  /** The address the report names for the site (`--url`); the scope stays that of the inventory. */
+  url?: string | undefined;
 }
 
 /** Where the measurement of each version of loep as a whole is kept, one file per version. */
@@ -132,6 +134,8 @@ export async function gatherVerdicts(runDir: string, task: InstrumentTask, obser
 export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   const startedAt = stepStart();
   const run = await loadRun(options.run);
+  // The address the report names for the site; a wrong --url stops here, before any work.
+  const address = siteAddressFor(run.inventory.baseUrl, { url: options.url, loggedIn: Boolean(run.login) });
   const manifest = await readJson<Manifest>(join(options.run, "manifest.json"));
   // A run is judged with instruments: one judge per criterion, then a verifier who writes the final verdict.
   if (!isInstrumentRun(options.run)) throw new Error(NO_TASKS_NL);
@@ -319,7 +323,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   const sweep = sweepToolchain(options.run, manifest.toolbox);
   const evaluation: Evaluation = {
     schema: "loep/evaluation/1",
-    site: { name: options.name, baseUrl: run.inventory.baseUrl, ...(origins.length > 1 ? { origins } : {}), organisation: options.organisation, ...(description ? { descriptionNl: description } : {}) },
+    site: { name: options.name, baseUrl: run.inventory.baseUrl, ...(address !== undefined ? { address } : {}), ...(origins.length > 1 ? { origins } : {}), organisation: options.organisation, ...(description ? { descriptionNl: description } : {}) },
     ...(run.inventory.vendor ? { vendor: run.inventory.vendor } : {}),
     evaluatedAt: manifest.steps.find((step) => step.command === "collect")?.at ?? new Date().toISOString(),
     method: {
