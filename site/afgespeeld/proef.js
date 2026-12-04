@@ -803,6 +803,10 @@
   function capacity(list) {
     if (!list.cols) {
       var w = list.clientWidth, h = list.clientHeight;
+      // The numbers of the checker stand above the right wall for a while, and grow as the observation is
+      // written. The wall is counted at its full height all the same, so how many tiles it holds does not
+      // depend on when it was measured; it is aligned at the bottom, and only its oldest rows go under.
+      if (list === el.right && obSheet && obSheet.offsetHeight) h += obSheet.offsetHeight + (parseFloat(getComputedStyle(obSheet).marginBottom) || 0);
       // A wall that has given way to the desk has no size: it keeps the size it had, until it is back.
       if (!w && list.lastCols) return list.lastCols * list.lastRows;
       list.cols = Math.max(1, Math.floor((w + TILE_GAP) / (TILE + TILE_GAP)));
