@@ -983,7 +983,7 @@
     if (v) BOOK[id].lines.forEach(function (l, i) { if (v[i] && v[i].file) { l.file = v[i].file; l.seconds = v[i].seconds; l.spoken = v[i].spoken || ""; l.subs = v[i].subs || null; } });
   });
   // A spoken line keeps the next one waiting: its length and half a second, on the clock of playing.
-  var speakUntil = 0, cued = null, gateLog = {}, saidLast = "", gating = null;
+  var speakUntil = 0, cued = null, gateLog = {}, saidLast = "", gating = null, hurryUntil = null;
   function line(id, i) {
     var l = BOOK[id].lines[i || 0], spoken = !!(l.file && l.spoken);
     saidLast = id + "." + ((i || 0) + 1);
@@ -999,7 +999,8 @@
     speak(l);
   }
   function speak(l) {
-    speakUntil = played + l.seconds + 0.5;
+    speakUntil = played + l.seconds + BREATH;
+    hurryUntil = null;
     voice.speak(l.file, upcoming());
   }
   // The next fragments after now, to load ahead.
@@ -1025,7 +1026,7 @@
   // after: not its reading time. A line without a fragment keeps its reading time. What a moment did
   // at its end (putting things back, the camera going out) moves along with the new end. A moment
   // that draws itself frame by frame (tick) is never shortened, only lengthened.
-  var BREATH = 0.7;
+  var BREATH = 0.7, HURRY = 0.3;
   function reading(text) { return Math.max(2.5, text.split(/\s+/).length / 3.6 + 0.5); }
   function fitToVoice(h) {
     var b = h.id && BOOK[h.id];
@@ -2289,6 +2290,15 @@
   var RAMP = 2.5;            // powers of ten per second
   var MAXLR = Math.log10(BASE * 400);
   function target(t) { return holding !== null ? 1 : BASE * factor(t); }
+  // Seconds on screen from a to b at the tempo of the zones, without the ramp.
+  function natural(a, b) {
+    var cuts = [a, b];
+    zones.forEach(function (z) { [z.from, z.to].forEach(function (x) { if (x > a && x < b) cuts.push(x); }); });
+    cuts.sort(function (x, y) { return x - y; });
+    var sum = 0;
+    for (var i = 1; i < cuts.length; i++) if (cuts[i] > cuts[i - 1]) sum += (cuts[i] - cuts[i - 1]) / (BASE * factor((cuts[i] + cuts[i - 1]) / 2));
+    return sum;
+  }
   function showTempo() {
     var still = player.mode !== "playing";
     set(el.rate, still ? "stil" : holding !== null ? "vertraagd" : "×" + num(Math.round(Math.pow(10, lr))));
@@ -2336,19 +2346,22 @@
       return;
     }
     var next = t + dt * Math.pow(10, lr);
-    if (stop != null) next = Math.min(next, stop);
-    // The voice is still speaking: the clock goes no further than the next spoken line.
-    if (played < speakUntil) {
-      var wait = null;
-      for (var i = 0; i < voiced.length; i++) if (voiced[i][0] > t) { wait = voiced[i][0]; break; }
-      // It slows down just enough to get there as the sentence ends, so the picture keeps moving.
-      if (wait !== null) {
-        var free = next;
-        next = Math.max(t, Math.min(next, wait - 1e-6, t + ((wait - t) * dt) / Math.max(dt, speakUntil - played)));
-        // For checks: how long the clock was held back after each spoken line, in seconds on screen.
-        if (next < free - 1e-9) { var g = gateLog[saidLast] || (gateLog[saidLast] = { s: 0, still: 0, run: 0, longest: 0, from: t, to: t }); g.s += dt; g.to = next; gating = g; }
-      }
+    // With the voice, the next spoken line starts a breath after the last one ends: the clock of the run
+    // speeds up or slows down in between, keeping the shape of the tempo, so time in the run is never a
+    // reason for silence. A line that ended without the next in sight makes it hurry.
+    var wait = null;
+    if (voice.active()) for (var i = 0; i < voiced.length; i++) if (voiced[i][0] > t) { wait = voiced[i][0]; break; }
+    if (wait !== null) {
+      if (played >= speakUntil && hurryUntil === null) hurryUntil = played + HURRY;
+      var left = Math.max(dt, played < speakUntil ? speakUntil - played : hurryUntil - played);
+      var rate = target(t) * natural(t, wait) / Math.max(dt, left);
+      next = Math.max(t, Math.min(wait, t + dt * rate));
+      lr = Math.log10(Math.max(1, rate));
+      var g = gateLog[saidLast] || (gateLog[saidLast] = { s: 0, still: 0, run: 0, longest: 0, silent: 0, from: t, to: t });
+      g.s += dt; g.to = next; gating = g;
+      if (played >= speakUntil) g.silent += dt;
     }
+    if (stop != null) next = Math.min(next, stop);
     var k = nextHold();
     if (k >= 0 && holds[k].t <= next) { enter(k); return; }
     if (next >= end) next = end;
@@ -2757,6 +2770,7 @@
   D.holdTimes = function () { return run.holdTimes(); };
   D.holdInfo = function () { return run.holdInfo(); };
   D.gateLog = function () { return run.gateLog(); };
+  D.run = function () { return run; };
   D.lineDebug = function () { return run.lineDebug(); };
   D.play = function () { if (player.mode !== "playing") play(); };
   D.pause = function () { if (player.mode === "playing") pause(); };
