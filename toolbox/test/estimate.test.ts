@@ -684,3 +684,28 @@ test("the method names the numbers of the sweep as the code has them", () => {
   assert.ok(method.includes(`Indrukken stopt bij ${MAX_DOWN_TARGETS} soorten en aanwijzen bij ${MAX_HOVER_TARGETS}`), "docs/methode.md noemt de grenzen van states niet zoals de code");
   assert.ok(method.includes(`1,2 per aangewezen element en ${nl(c.states.pointer.perPress)} + ${nl(c.states.pointer.freshAfterPress)} × de laadtijd per ingedrukt element`) && c.states.pointer.perHover === 1.2, "docs/methode.md noemt aanwijzen en indrukken niet zoals de code");
 });
+
+test("listening to audio and video is reckoned per file within the limits of the sweep, and only a run with media files gets a row for it (#841)", async () => {
+  const { listenSeconds } = await import("../src/lib/estimate-sweep.ts");
+  const { LISTEN_LIMITS } = await import("../src/lib/listen-limits.ts");
+  const c = SWEEP_COEFFICIENTS.listen;
+  assert.equal(listenSeconds({}), 0);
+  // A file of a minute, one of unknown length, and one longer than what is listened to.
+  assert.equal(listenSeconds({ mediaFiles: [60, null, 3600] }), Math.round(3 * c.perFile + c.perMediaSecond * (60 + c.typicalSeconds + c.maxMediaSeconds)));
+  // Past the number of files and the time of the run nothing more is reckoned: the sweep stops there too.
+  assert.equal(listenSeconds({ mediaFiles: Array.from({ length: LISTEN_LIMITS.maxFiles + 5 }, () => 10) }), Math.round(LISTEN_LIMITS.maxFiles * (c.perFile + 10 * c.perMediaSecond)));
+  assert.equal(listenSeconds({ mediaFiles: Array.from({ length: LISTEN_LIMITS.maxFiles }, () => c.maxMediaSeconds) }), Math.min(LISTEN_LIMITS.runMs / 1000, Math.round(LISTEN_LIMITS.maxFiles * (c.perFile + c.maxMediaSeconds * c.perMediaSecond))));
+  const without = estimate(REMOTE);
+  assert.equal(without.rows.some((entry) => entry.id === "documents"), false);
+  const withMedia = estimate({ ...REMOTE, sweep: { ...typicalSweep(REMOTE), mediaFiles: [60, 120] } });
+  assert.equal(row(withMedia, "documents").estimatedSeconds, listenSeconds({ mediaFiles: [60, 120] }));
+  assert.match(row(withMedia, "documents").noteNl ?? "", /^2 audio- en videobestanden/);
+  // The run reads the files from what collect found, one per address.
+  const run = makeRun({ baseUrl: "https://voorbeeld.example/", templates: ["a", "b"], sample: 2 });
+  const media = (src: string, durationSeconds: number | null) => ({ media: { elements: [{ src, durationSeconds, listen: { src: `https://voorbeeld.example${src}` } }] } });
+  mkdirSync(join(run, "pages", "p0"), { recursive: true });
+  mkdirSync(join(run, "pages", "p1"), { recursive: true });
+  writeFileSync(join(run, "pages", "p0", "facts.json"), JSON.stringify(media("/film.mp4", 30)));
+  writeFileSync(join(run, "pages", "p1", "facts.json"), JSON.stringify(media("/film.mp4", 30)));
+  assert.equal(row(estimateRun(run, {}), "documents").estimatedSeconds, listenSeconds({ mediaFiles: [30] }));
+});

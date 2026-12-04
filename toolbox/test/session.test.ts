@@ -393,6 +393,103 @@ test("hover and scroll act on the page", async () => {
   assert.equal((await raw("scroll", ["100"])).ok, false, "a number without a sign is a reference, and reference 100 does not exist");
 });
 
+/** Where the middle of the thumb of a browser slider at a value stands in the picture crop <ref> makes: the picture starts 16 pixels before the element, and a thumb of 16 pixels runs from end to end. */
+const thumbAt = (width: number, share: number): number => 16 + 8 + (width - 16) * share;
+/** The width of an element as the picture of crop <ref> has it. */
+const widthOf = async (target: number): Promise<number> => (observation((await loep("crop", [target])).id).result as { box: { width: number } }).box.width;
+
+test("a slider the browser draws is not measured by itself, and contrast --between measures two points the agent chose (#804)", async () => {
+  await loep("open", ["/sliders.html"]);
+  const volume = await ref("css:#volume");
+  const width = await widthOf(volume);
+  // The line across the box gave the border of the track; now there is no ratio, only the reason.
+  const atRest = await loep("contrast", [volume]);
+  assert.equal((atRest.control as { outcome: string }).outcome, "cantTell");
+  assert.match((atRest.control as { reason: string }).reason, /--between/);
+  assert.deepEqual([(atRest.control as { fillRatio: unknown }).fillRatio, (atRest.control as { edgeRatio: unknown }).edgeRatio], [null, null]);
+
+  // The thumb against the black around it, 8 pixels above its middle.
+  const thumb = thumbAt(width, 0.8);
+  const between = (x1: number, y1: number, x2: number, y2: number): Record<string, string> => ({ between: [x1, y1, x2, y2].join(",") });
+  const rest = await loep("contrast", [volume], between(thumb, 24, thumb, 13));
+  assert.deepEqual([rest.colours, rest.ratio], ["#0075ff en #000000", 4.9]);
+  // With the pointer on the track the track darkens, the thumb does not; with the pointer on the thumb the thumb darkens.
+  await loep("hover", [volume]);
+  assert.equal((await loep("contrast", [volume])).control && ((await loep("contrast", [volume])).control as { outcome: string }).outcome, "cantTell", "also under the pointer");
+  const onTrack = await loep("contrast", [volume], between(thumb, 24, thumb, 13));
+  assert.deepEqual([onTrack.colours, onTrack.ratio, onTrack.state], ["#0075ff en #000000", 4.9, "hover"]);
+  // The filled track against the black: its border of one pixel is closest to the track in brightness, so the border touches the black.
+  assert.deepEqual((await loep("contrast", [volume], between(30, 24, 30, 13))).colours, "#28568c en #000000");
+  const middle = await ref("css:#middle");
+  await loep("hover", [middle]);
+  const onThumb = await loep("contrast", [middle], between(thumbAt(width, 0.5), 24, thumbAt(width, 0.5), 13));
+  assert.deepEqual([onThumb.colours, onThumb.ratio], ["#005cc8 en #000000", 3.3]);
+
+  // The observation keeps the points, the colours as read and a picture with the two points marked; the agent names neither colour.
+  const record = observation(onThumb.id);
+  assert.deepEqual((record.result as { between: unknown; pointedBy: string }).between, [[thumbAt(width, 0.5), 24], [thumbAt(width, 0.5), 13]]);
+  assert.equal((record.result as { pointedBy: string }).pointedBy, "agent");
+  const measured = (record.result as { methods: { method: string; result: { ratio: number; points: { colour: string }[] } }[] }).methods[0]!;
+  assert.deepEqual([measured.method, measured.result.ratio, measured.result.points.map((point) => point.colour)], ["pointed-points", 3.3, ["#005cc8", "#000000"]]);
+  const picture = PNG.sync.read(readFileSync(join(run, record.images[0]!.path)));
+  assert.ok(picture.width >= 8 * 24, "drawn at eight times the scale");
+  assert.ok(picture.data.some((_value, index) => index % 4 === 0 && picture.data[index] === 230 && picture.data[index + 1] === 0 && picture.data[index + 2] === 126), "the points are marked");
+
+  // A thumb of the colour of a track as thick: one bar.
+  await loep("hover", [await ref("css:h1")]);
+  const flush = await ref("css:#flush");
+  const flushWidth = await widthOf(flush);
+  assert.deepEqual((await loep("contrast", [flush], between(thumbAt(flushWidth, 0.3), 24, thumbAt(flushWidth, 0.3) + 20, 24))).ratio, 1);
+
+  // A point on a smoothed edge, in a gradient, on another element or outside the window is refused, with the reason.
+  const refused = async (target: number, options: Record<string, string>, reason: RegExp): Promise<void> => {
+    const answer = await loep("contrast", [target], options);
+    assert.equal(answer.ratio, undefined, JSON.stringify(answer));
+    assert.match(answer.notMeasured as string, reason);
+  };
+  const hairline = await ref("css:#hairline");
+  const hairWidth = await widthOf(hairline);
+  // The outer edge of the round thumb at 45 degrees, where its border meets the page: smoothed even at eight times the scale.
+  const edge = 12 * Math.SQRT1_2;
+  await refused(hairline, between(thumbAt(hairWidth, 0.5) + edge, 16 + 12 - edge, thumbAt(hairWidth, 0.5), 10), /rand door het vlak/);
+  // On the top of the circle the border of one pixel is read as its own colour.
+  assert.deepEqual((await loep("contrast", [hairline], between(thumbAt(hairWidth, 0.5), 16.5, thumbAt(hairWidth, 0.5), 10))).colours, "#767676 en #ffffff");
+  // From the white fill to the white page across that border: the border is what touches the page, not the fill.
+  assert.deepEqual((await loep("contrast", [hairline], between(thumbAt(hairWidth, 0.5), 20, thumbAt(hairWidth, 0.5), 10))).ratio, 4.5);
+  // The points are in the picture crop made: with a margin of 40 they lie 24 pixels further down. Across, crop stops at the edge of the window, 24 pixels before the element.
+  const wide = await loep("contrast", [hairline], { ...between(thumbAt(hairWidth, 0.5) + 8, 40.5, thumbAt(hairWidth, 0.5) + 8, 34), margin: "40" });
+  assert.deepEqual([wide.colours, (observation(wide.id).result as { margin: number }).margin], ["#767676 en #ffffff", 40]);
+  // A gradient is read at its least contrasting colour, and the answer says so.
+  const gradient = await loep("contrast", [await ref("css:#gradient")], between(16 + 20, 24, 16 + 20, 12));
+  assert.equal(gradient.gradient, "op een verloop: de minst contrasterende kleuren, zoals WCAG vraagt");
+  assert.equal(typeof gradient.ratio, "number");
+  assert.equal((observation(gradient.id).result as { gradient?: boolean }).gradient, true);
+  // A light thumb with a white ring on a dark track: the thumb against the ring is the boundary, not the thumb against the track further on.
+  const ringed = await ref("css:#ringed");
+  const ringedWidth = await widthOf(ringed);
+  assert.deepEqual((await loep("contrast", [ringed], between(thumbAt(ringedWidth, 0.5), 28, thumbAt(ringedWidth, 0.5) + 10, 28))).ratio, 1.3);
+  await refused(ringed, between(thumbAt(ringedWidth, 0.5), 28, thumbAt(ringedWidth, 0.5) + 30, 28), /nog iets anders/);
+  // A border of one pixel between the fill and the page is a colour of its own: the fill against the page across it is the border against the page.
+  const midBorder = await ref("css:#mid-border");
+  const across = await loep("contrast", [midBorder], between(thumbAt(200, 0.5), 24, thumbAt(200, 0.5), 13));
+  assert.deepEqual([across.colours, across.ratio], ["#a0a0a0 en #ffffff", 2.6]);
+  // Without a step on the line, the colours that the points do not have are no boundary: refused. Next to the thumb, the track of its own colour gives 1.
+  const ramp = await ref("css:#ramp");
+  await refused(ramp, between(thumbAt(200, 0.5), 24, thumbAt(200, 0.5) + 40, 24), /geen grens/);
+  assert.equal((await loep("contrast", [ramp], between(thumbAt(200, 0.5), 24, thumbAt(200, 0.5) + 12, 24))).ratio, 1);
+  // A block that lets the pointer through lies over the thumb: what is seen there is not the slider.
+  await refused(await ref("css:#veiled"), between(thumbAt(200, 0.5), 24, thumbAt(200, 0.5), 10), /pointer-events: none/);
+  await refused(await ref("css:#under"), between(thumbAt(200, 0.5), 24, thumbAt(200, 0.5), 30), /ander element/);
+  assert.match((await raw("contrast", [volume], between(10, 10, 80, 10))).print.error as string, /hooguit 48/);
+  assert.match((await raw("contrast", [volume], { between: "1,2,3" })).print.error as string, /x1,y1,x2,y2/);
+
+  // A slider the page draws, and a field, are measured as before.
+  const drawn = await loep("contrast", [await ref("css:#drawn")]);
+  assert.notEqual((drawn.control as { outcome: string }).outcome, "cantTell");
+  assert.equal((drawn.control as { reason?: string }).reason, undefined);
+  assert.equal(((await loep("contrast", [await ref("css:#field")])).control as { outcome: string }).outcome, "duidelijk");
+});
+
 test("an element inside a shadow root can be pointed at and measured", async () => {
   await loep("open", ["/widgets.html"]);
   const inner = await ref("Knop in de kaart");

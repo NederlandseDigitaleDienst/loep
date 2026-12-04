@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { chromium, type Page } from "playwright";
 import { RENDERING } from "../browser/session.ts";
-import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, loggedOutReasonNl, loginRefusalNl, loginSessionProblems, markOf, passwordFieldShows, readLoginFile, siteOriginOfRun, storeLoginSession, writeLoginFile, type LoginMark, type LoginSession } from "../lib/login.ts";
+import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, landingFellBack, loggedOutReasonNl, loginRefusalNl, samePage as samePageAs, settledUrl, loginSessionProblems, markOf, passwordFieldShows, readLoginFile, siteOriginOfRun, storeLoginSession, writeLoginFile, type LoginMark, type LoginSession } from "../lib/login.ts";
 import { isLocalHost, writesForRun } from "../lib/writes.ts";
 
 export interface LoginOptions {
@@ -82,6 +82,55 @@ async function waitForEnter(): Promise<void> {
  * in there, goes to a page that only shows when logged in and says so in the terminal. That
  * page and the login page are kept as what tells the two apart later, when a session runs out.
  */
+const pageIsPublicNl = (landingUrl: string): string =>
+  `de aangewezen pagina (${landingUrl}) is ook zonder inlog te zien: ze leidt dan niet om naar de inlogpagina en toont geen wachtwoordveld. Er is niets bewaard. Wijs een pagina aan die alleen ingelogd bestaat, anders is later niet te merken dat de sessie is verlopen`;
+
+const LOGIN_WORDS = /\b(inloggen|log ?in|aanmelden|sign ?in|login)\b/i;
+
+/**
+ * Whether the page a visitor without a session was sent to is a screen to log in: on the site or
+ * at the party where the person logged in, with a control that says it logs in or leads there.
+ * A cookie wall or a page in another language is no such screen. The control may sit in a shadow root.
+ */
+async function loginScreen(page: Page, mark: LoginMark): Promise<boolean> {
+  const here = new URL(page.url()).origin;
+  const party = new URL(mark.loginUrl).origin;
+  if (here !== mark.origin && here !== party) return false;
+  return page
+    .evaluate(
+      ({ words, party, own }) => {
+        const pattern = new RegExp(words, "i");
+        const seen = (element: Element): boolean => (element as HTMLElement).getClientRects().length > 0;
+        // A design system draws its button inside a shadow root: the link that logs in is only found there.
+        const controls: Element[] = [];
+        const collect = (root: Document | ShadowRoot): void => {
+          for (const element of root.querySelectorAll("*")) {
+            if (element.matches("a, button, [role=button], input[type=submit], form")) controls.push(element);
+            if (element.shadowRoot) collect(element.shadowRoot);
+          }
+        };
+        collect(document);
+        return controls.filter(seen).some((element) => {
+          const target = element.getAttribute("href") ?? element.getAttribute("action");
+          if (target && party !== own) {
+            try {
+              if (new URL(target, location.href).origin === party) return true;
+            } catch {
+              /* no address */
+            }
+          }
+          // A label passed in through a slot is text of the host, not of the control in its shadow root.
+          const root = element.getRootNode();
+          const host = root instanceof ShadowRoot ? ((root.host as HTMLElement).innerText ?? "") : "";
+          const text = `${(element as HTMLElement).innerText ?? ""} ${host} ${element.getAttribute("value") ?? ""} ${element.getAttribute("aria-label") ?? ""}`;
+          return pattern.test(text);
+        });
+      },
+      { words: LOGIN_WORDS.source, party, own: mark.origin },
+    )
+    .catch(() => false);
+}
+
 export async function login(options: LoginOptions): Promise<LoggedIn> {
   const say = options.say ?? ((line: string): void => void process.stderr.write(`${line}\n`));
   const role = options.role?.trim() || null;
@@ -140,7 +189,7 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
     if (!/^https?:/.test(landingUrl)) throw new Error(`het venster toont geen pagina van een site (${landingUrl}); er is niets bewaard`);
     const origin = new URL(landingUrl).origin;
     refuseForRun(options.run, origin, () => undefined);
-    const mark: LoginMark = { origin, loginUrl: loginUrl ?? withoutQuery(start), landingUrl, role, loggedInAt: new Date().toISOString() };
+    let mark: LoginMark = { origin, loginUrl: loginUrl ?? withoutQuery(start), landingUrl, role, loggedInAt: new Date().toISOString() };
     if (await passwordFieldShows(page)) throw new Error(`op de aangewezen pagina (${landingUrl}) staat een wachtwoordveld: dat is het inlogscherm, of een pagina waaraan niet te zien is dat je bent ingelogd. Er is niets bewaard. Log in, ga naar een pagina zonder wachtwoordveld en probeer het opnieuw`);
     if (loggedOutReasonNl(mark, { asked: "about:blank", final: landingUrl, passwordField: false })) throw new Error(`de aangewezen pagina is de inlogpagina zelf (${landingUrl}). Er is niets bewaard. Log in en ga naar een pagina die alleen ingelogd te zien is`);
     const storageState = await context.storageState();
@@ -149,9 +198,35 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
     try {
       const visitor = await anonymous.newPage();
       await visitor.goto(landingUrl, { waitUntil: "load" });
+      const loaded = Date.now();
+      // The last time another document answered in the tab, which is when its address shows; a pushState or hash change has none.
+      let movedAfterMs: number | null = null;
+      visitor.on("response", (response) => {
+        const request = response.request();
+        if (request.isNavigationRequest() && request.frame() === visitor.mainFrame()) movedAfterMs = Date.now() - loaded;
+      });
       await visitor.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
-      if (!loggedOutReasonNl(mark, { asked: landingUrl, final: visitor.url(), passwordField: await passwordFieldShows(visitor) })) {
-        throw new Error(`de aangewezen pagina (${landingUrl}) is ook zonder inlog te zien: ze leidt dan niet om naar de inlogpagina en toont geen wachtwoordveld. Er is niets bewaard. Wijs een pagina aan die alleen ingelogd bestaat, anders is later niet te merken dat de sessie is verlopen`);
+      // Only a site that did not fall back at once is worth the wait.
+      const fellBackAtOnce = loggedOutReasonNl(mark, { asked: landingUrl, final: visitor.url(), passwordField: await passwordFieldShows(visitor) }) !== null;
+      if (!fellBackAtOnce) {
+        // An app may send a visitor without a session away a few seconds later, in the page itself: to the login page,
+        // or to its own screen with a button that logs in elsewhere. That screen is then what a session that ran out looks like.
+        const final = await settledUrl(visitor);
+        const passwordField = await passwordFieldShows(visitor);
+        const fellBackLate = loggedOutReasonNl(mark, { asked: landingUrl, final, passwordField }) !== null;
+        const ownScreen = !fellBackLate && /^https?:/.test(final) && !samePageAs(final, landingUrl) && (await loginScreen(visitor, mark));
+        if (!fellBackLate && !ownScreen) throw new Error(pageIsPublicNl(landingUrl));
+        // A login form drawn in place has no navigation: then the whole wait is the time it took, an upper bound.
+        mark = { ...mark, ...(ownScreen ? { loggedOutUrl: withoutQuery(final) } : {}), loggedOutAfterMs: movedAfterMs ?? Date.now() - loaded };
+        // A session that such an app keeps where loep cannot take it along (in memory, or in sessionStorage) would run out at once.
+        const kept = await browser.newContext({ viewport: RENDERING.viewport, locale: RENDERING.locale, timezoneId: RENDERING.timezoneId, storageState });
+        try {
+          if (await landingFellBack(await kept.newPage(), mark)) {
+            throw new Error(`de sessie houdt niet in een nieuw browservenster: ${landingUrl} valt daar terug op het inlogscherm. De site bewaart de inlog waarschijnlijk alleen in het geheugen van het tabblad of in sessionStorage, en dat kan loep niet meenemen. Er is niets bewaard`);
+          }
+        } finally {
+          await kept.close().catch(() => undefined);
+        }
       }
     } finally {
       await anonymous.close().catch(() => undefined);
@@ -175,6 +250,7 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
     say(`ingelogd op ${origin}${role ? ` als ${role}` : ""}; de sessie staat in ${files.join(" en ")} (alleen voor jou leesbaar)`);
     say(`inlogpagina: ${mark.loginUrl}`);
     say(`aangewezen pagina: ${landingUrl}`);
+    if (mark.loggedOutUrl) say(`zonder inlog leidt die naar: ${mark.loggedOutUrl}`);
     if (options.out && !options.run) say(`zet het bestand op de machine die onderzoekt in de run met: loep audit login --run <run> --from ${options.out}`);
     return { mark, files };
   } finally {

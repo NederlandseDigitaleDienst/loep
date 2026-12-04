@@ -19,8 +19,11 @@ import {
   validateJudgeVerdict,
   quotedFragments,
   rowsToExplain,
+  placesToMeasure,
   searchableText,
   validateVerification,
+  pagesOfObservation,
+  addressedPages,
   type CandidateList,
   type Finding,
   type JudgeContext,
@@ -179,14 +182,14 @@ test("a finding that is not reproduced is dropped with a reason, and never becom
     missingNl: ["proef werkte niet: de datum op P01 gaf bij een nieuwe meting 4,6 op 1; de bevinding is niet gereproduceerd."],
     attempts: [{ missing: 1, triedNl: "De datum op P01 twee keer gemeten op een verse pagina, met contrast en met een uitsnede.", evidence: ["v143-0002", "v143-0003"] }],
     observations: [{ ...seen, evidence: ["v143-0002"] }],
-    verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: false, evidence: [], dropped: "notReproduced", reasonNl: "Op een verse pagina meet de datum 4,6 op 1." }] },
+    verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: false, evidence: ["v143-0002"], dropped: "notReproduced", reasonNl: "Op een verse pagina meet de datum 4,6 op 1." }] },
   };
   assert.deepEqual(validateVerification(dropped, verifierContext), []);
   assert.match(validateVerification({ ...dropped, outcome: "passed", missingNl: undefined }, verifierContext).join(), /the final outcome can only be failed, cantTell/);
   assert.match(validateVerification({ ...dropped, verification: { ...dropped.verification!, findings: [{ key: "F1", reproduced: false, evidence: [] }] } }, verifierContext).join(), /dropped must be one of/);
   assert.match(validateVerification({ ...dropped, verification: { ...dropped.verification!, findings: [{ key: "F1", reproduced: false, evidence: [], dropped: "wrongCriterion", reasonNl: "Dit gaat over de rand van het veld." }] } }, verifierContext).join(), /belongsTo/);
   // Dropped because it belongs elsewhere: it is passed on there, with an observation of the verifier's own.
-  const elsewhere = { ...dropped.verification!, findings: [{ key: "F1", reproduced: false, evidence: [], dropped: "wrongCriterion" as const, belongsTo: "1.4.11", reasonNl: "Dit gaat over de rand van het veld, niet over tekst." }] };
+  const elsewhere = { ...dropped.verification!, findings: [{ key: "F1", reproduced: false, evidence: ["v143-0003"], dropped: "wrongCriterion" as const, belongsTo: "1.4.11", reasonNl: "Dit gaat over de rand van het veld, niet over tekst." }] };
   assert.match(validateVerification({ ...dropped, verification: elsewhere }, verifierContext).join(), /belongs to criterion 1\.4\.11 reaches that criterion only through an entry for it in crossCandidates/);
   assert.deepEqual(validateVerification({ ...dropped, verification: elsewhere, crossCandidates: [{ criterion: "1.4.11", page: "P01", where: "rand van het zoekveld", evidence: ["v143-0003"], noteNl: "De rand van het zoekveld is lichtgrijs op wit." }] }, verifierContext), []);
   assert.match(validateVerification({ ...reproduced, verification: { ...reproduced.verification!, findings: dropped.verification!.findings } }, verifierContext).join(), /a dropped finding cannot stay/);
@@ -216,6 +219,132 @@ test("how to read the norm is the verifier's own judgment, never a choice handed
   assert.deepEqual(validateVerification(handedOn, judgeChose), []);
   // A finding that was not reproduced is not a reading of the norm; the rule does not reach it.
   assert.deepEqual(validateVerification({ ...handedOn, verification: { judgeOutcome: "failed", findings: [{ ...notSupported, dropped: "notReproduced", reasonNl: "Op een verse pagina meet de datum 4,6 op 1." }] } }, verifierContext), []);
+});
+
+test("a dropped finding rests on an observation of the verifier's own, not on reading the verdict", () => {
+  // As a verifier of 2.4.3 did in a blind test: the menu after the footer, dropped on a reading, citing nothing of its own.
+  const read: Verdict = {
+    ...passed,
+    outcome: "cantTell",
+    rule: "R5",
+    missingNl: ["mens nodig: of de volgorde in het menu op een smal scherm de betekenis behoudt."],
+    observations: [{ ...seen, evidence: ["v143-0002"], ruling: "open" }],
+    verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: false, evidence: [], dropped: "notReproduced", reasonNl: "Het menu staat op het scherm ook onderaan, dus de volgorde volgt de leesvolgorde." }] },
+  };
+  const needsOwn = /a dropped finding needs in evidence at least one look or measure observation of session "v143"/;
+  assert.match(validateVerification(read, verifierContext).join(), needsOwn);
+  // The judge's own observation, or an action of the verifier's, shows nothing new.
+  assert.match(validateVerification({ ...read, verification: { judgeOutcome: "failed", findings: [{ ...read.verification!.findings[0]!, evidence: ["j143-0003", "v143-0001"] }] } }, verifierContext).join(), needsOwn);
+  // Where the verifier looked itself and did not see the defect: the drop stands.
+  assert.deepEqual(validateVerification({ ...read, verification: { judgeOutcome: "failed", findings: [{ ...read.verification!.findings[0]!, evidence: ["v143-0003"] }] } }, verifierContext), []);
+  // A session that ran out of budget leaves a finding it did not get to with a point that says so.
+  const ranOut: Verdict = { ...read, missingNl: ["budget op: bevinding F1 op P01 is niet nagemaakt; de sessie is twee keer verlengd."] };
+  assert.deepEqual(validateVerification(ranOut, verifierContext), []);
+  // That is no way out for a reading: notSupported and wrongCriterion say the defect is there, so the verifier saw it.
+  assert.match(validateVerification({ ...ranOut, verification: { judgeOutcome: "failed", findings: [{ ...read.verification!.findings[0]!, dropped: "notSupported" }] } }, verifierContext).join(), needsOwn);
+});
+
+test("a drop on the norm quotes the procedure, and a drop it does quote stays possible", () => {
+  const procedureText = "## Wat het criterium vraagt\n\nTekst heeft een contrast van 4,5 op 1. **Tekst die deel uitmaakt van een logo of merknaam** heeft geen eis voor contrast.\n\n## Beslisregels\n\n- R1. Een kleur in `contrast` onder de eis: `failed`. De rand van een invoerveld is geen tekst: die hoort bij 1.4.11.";
+  const quoting: VerificationContext = { ...verifierContext, procedureText };
+  const drop = (dropped: "notSupported" | "wrongCriterion", reasonNl: string) => ({ key: "F1", reproduced: false, evidence: ["v143-0002"], dropped, reasonNl, ...(dropped === "wrongCriterion" ? { belongsTo: "1.4.11" } : {}) });
+  const base: Verdict = { ...passed, outcome: "cantTell", rule: "R3", missingNl: ["mens nodig: wat een schermlezer voorleest bij de datum op P01."], observations: [{ ...seen, evidence: ["v143-0002"], ruling: "open" }] };
+  const own = { ...base, verification: { judgeOutcome: "failed" as const, findings: [drop("notSupported", "De datum staat in het logo, dus het geeft niet dat de kleur licht is.")] } };
+  assert.match(validateVerification(own, quoting).join(), /a finding dropped as notSupported rests on the procedure, not on your own reading/);
+  // A quotation that is not in the procedure, or a word of it, does not carry the drop.
+  assert.match(validateVerification({ ...own, verification: { judgeOutcome: "failed", findings: [drop("notSupported", "De procedure zegt \u201etekst in een logo hoeft nooit contrast te hebben\u201d, en de datum staat in het logo.")] } }, quoting).join(), /rests on the procedure/);
+  assert.match(validateVerification({ ...own, verification: { judgeOutcome: "failed", findings: [drop("notSupported", "De procedure noemt een \u201elogo\u201d, en de datum staat in het logo van de kop.")] } }, quoting).join(), /rests on the procedure/);
+  // Word for word, markdown and capitals aside: the drop stands.
+  const quoted = drop("notSupported", "De datum staat in het beeldmerk; de procedure zegt: \u201etekst die deel uitmaakt van een logo of merknaam heeft geen eis voor contrast\u201d.");
+  assert.deepEqual(validateVerification({ ...own, verification: { judgeOutcome: "failed", findings: [quoted] } }, quoting), []);
+  // The same for a finding that belongs elsewhere: a passage, and the finding passed on to that criterion.
+  const cross = { criterion: "1.4.11", page: "P01", where: "rand van het zoekveld", evidence: ["v143-0003"], noteNl: "De rand van het zoekveld is lichtgrijs op wit." };
+  const moved = { ...base, crossCandidates: [cross], verification: { judgeOutcome: "failed" as const, findings: [drop("wrongCriterion", "Het gaat om de rand van het veld; dat is geen tekst.")] } };
+  assert.match(validateVerification(moved, quoting).join(), /a finding dropped as wrongCriterion rests on the procedure/);
+  // A sentence about what this criterion asks does not place anything elsewhere: the passage names the other criterion.
+  assert.match(validateVerification({ ...moved, verification: { judgeOutcome: "failed", findings: [drop("wrongCriterion", "Het gaat om de rand van het veld; de procedure vraagt alleen dat \u201eTekst heeft een contrast van 4,5 op 1\u201d.")] } }, quoting).join(), /places this defect under 1\.4\.11 and names it/);
+  assert.deepEqual(validateVerification({ ...moved, verification: { judgeOutcome: "failed", findings: [drop("wrongCriterion", "Het gaat om de rand van het veld; de procedure zegt \u201ede rand van een invoerveld is geen tekst: die hoort bij 1.4.11\u201d.")] } }, quoting), []);
+  // A typographic apostrophe or dash in the quotation is the same mark as in the procedure.
+  const marks: VerificationContext = { ...verifierContext, procedureText: "Een logo's tekst - ook in een merknaam - heeft geen eis." };
+  assert.deepEqual(validateVerification({ ...own, verification: { judgeOutcome: "failed", findings: [drop("notSupported", "De datum hoort bij het logo: \u201eeen logo\u2019s tekst \u2013 ook in een merknaam \u2013 heeft geen eis\u201d.")] } }, marks), []);
+  // A notReproduced drop is no reading: it needs no passage.
+  assert.deepEqual(validateVerification({ ...own, verification: { judgeOutcome: "failed", findings: [{ ...drop("notSupported", "Op een verse pagina meet de datum 4,6 op 1."), dropped: "notReproduced" as const }] } }, quoting), []);
+});
+
+test("a point budget op: excuses only the finding it names", () => {
+  // The finding the session did not get to, named by its key or a page of its places, may go without an observation.
+  const two: VerificationContext = { ...verifierContext, judge: { ...failed, findings: [finding, { ...finding, key: "F2", locations: [{ page: "P02", where: ".datum", heading: "Nieuws" }] }] } };
+  const notReached = (key: string) => ({ key, reproduced: false, evidence: [] as string[], dropped: "notReproduced" as const, reasonNl: "Niet aan toegekomen, zie het punt budget op." });
+  const base: Verdict = { ...passed, outcome: "cantTell", rule: "R3", observations: [{ ...seen, evidence: ["v143-0002"], ruling: "open" }], verification: { judgeOutcome: "failed", findings: [notReached("F1"), notReached("F2")] } };
+  const aboutP02 = { ...base, missingNl: ["budget op: de tweede pagina P02 is niet meer bekeken; de sessie is twee keer verlengd."] };
+  const problems = validateVerification(aboutP02, two);
+  assert.equal(problems.length, 1, problems.join("\n"));
+  assert.match(problems[0]!, /findings "F1": a dropped finding needs in evidence .* a point "budget op:" that names it \(F1 or P01\)/);
+  assert.deepEqual(validateVerification({ ...aboutP02, missingNl: [...aboutP02.missingNl, "budget op: bevinding F1 is niet nagemaakt."] }, two), []);
+  // A key that only begins the same way names another finding.
+  assert.equal(validateVerification({ ...aboutP02, missingNl: [...aboutP02.missingNl, "budget op: bevinding F12 is niet nagemaakt."] }, two).length, 1);
+});
+
+test("a dropped finding is looked at on a page of the finding", () => {
+  // v143-0003 was made on P02, v143-0002 on P01, where the finding is.
+  const pages: Record<string, string[]> = { "v143-0002": ["P01"], "v143-0003": ["P02"] };
+  const onPages: VerificationContext = { ...verifierContext, pagesOf: (ref) => pages[ref] ?? [], addressedPages: ["P01", "P02"] };
+  const dropOn = (ref: string): Verdict => ({ ...passed, outcome: "cantTell", rule: "R3", missingNl: ["mens nodig: wat een schermlezer voorleest bij de datum op P01."], observations: [{ ...seen, evidence: ["v143-0002"], ruling: "open" }], verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: false, evidence: [ref], dropped: "notReproduced", reasonNl: "Op een verse pagina meet de datum 4,6 op 1." }] } });
+  assert.match(validateVerification(dropOn("v143-0003"), onPages).join(), /cite an observation of your own made on P01, a page of its places/);
+  assert.deepEqual(validateVerification(dropOn("v143-0002"), onPages), []);
+  // A legend without addresses cannot say where an observation was made: then it is not checked.
+  assert.deepEqual(validateVerification(dropOn("v143-0003"), { ...onPages, addressedPages: [] }), []);
+});
+
+test("an observation belongs to the page it was given, the page it was made on, or the window its element sits in", () => {
+  // The shape of real records of a run, with the addresses of the test site.
+  const legend: Record<string, unknown> = {
+    P01: { url: "http://127.0.0.1:4710/" },
+    P05: { url: "http://127.0.0.1:4710/zoek" },
+    P06: { url: "http://127.0.0.1:4710/nieuws?pagina=2" },
+    P18: { url: "http://127.0.0.1:4710/ondersteuning/faq" },
+    D05: { document: "pdf", url: "http://127.0.0.1:4710/documenten/handreiking.pdf", measured: "read" },
+    E01: { url: "http://kaart.example.net/embed/1", embedded: "iframe" },
+  };
+  const state = (url: string) => ({ id: "dd5a8b5c9ea5", start: { height: 800, scheme: "light", url, width: 360 }, steps: [] });
+  const page = (url: string) => ({ url, title: "Veelgestelde vragen", viewport: { width: 360, height: 800 } });
+  // loep document D05, typed while the browser showed the FAQ page.
+  const document = { command: "document", args: ["D05"], state: state("http://127.0.0.1:4710/ondersteuning/faq"), page: page("http://127.0.0.1:4710/ondersteuning/faq"), target: null };
+  assert.deepEqual(pagesOfObservation(document, legend).sort(), ["D05", "P18"]);
+  // A search on a page is that page; a page with a query of its own is only that page.
+  assert.deepEqual(pagesOfObservation({ command: "look", args: [], state: state("http://127.0.0.1:4710/zoek?search=fietsenstalling#resultaten"), page: page("http://127.0.0.1:4710/zoek/?search=fietsenstalling") }, legend), ["P05"]);
+  assert.deepEqual(pagesOfObservation({ command: "look", args: [], state: state("http://127.0.0.1:4710/nieuws"), page: page("http://127.0.0.1:4710/nieuws") }, legend), []);
+  assert.deepEqual(pagesOfObservation({ command: "look", args: [], state: state("http://127.0.0.1:4710/nieuws?pagina=2&sorteer=datum"), page: null }, legend), ["P06"]);
+  assert.deepEqual(pagesOfObservation({ command: "look", args: [], state: state("http://127.0.0.1:4711/zoek"), page: null }, legend), [], "another origin is another site");
+  // An element in an embedded window, measured on the page the window stands on.
+  const inWindow = { command: "name", args: ["12"], state: state("http://127.0.0.1:4710/"), page: page("http://127.0.0.1:4710/"), target: { ref: 12, path: ["iframe", "button"], tag: "button", role: "button", text: "", frame: { url: "http://kaart.example.net/embed/1", origin: "http://kaart.example.net", title: "Kaart", path: ["iframe"] } } };
+  assert.deepEqual(pagesOfObservation(inWindow, legend).sort(), ["E01", "P01"]);
+  assert.deepEqual(pagesOfObservation({ command: "open", args: ["E01"], state: state("http://kaart.example.net/embed/1"), page: null }, legend), ["E01"]);
+  assert.deepEqual(addressedPages({ ...legend, X: { title: "zonder adres" } }), Object.keys(legend));
+
+  // A finding about a document can be dropped with a reading of that document.
+  const records = indexObservations([record("v111-0001", "open"), { ...record("v111-0047", "document"), ...document, id: "v111-0047", error: null, result: {} }]);
+  const docFinding: Finding = { ...finding, key: "F4", titleNl: "Afbeelding zonder tekst in de handreiking", locations: [{ page: "D05", where: "pagina 4, figuur", heading: "Inleiding" }] };
+  const reading: VerificationContext = {
+    ...verifierContext,
+    criterion: "1.1.1",
+    session: "v111",
+    observations: records,
+    pageLabels: Object.keys(legend),
+    judge: { ...failed, criterion: "1.1.1", findings: [docFinding] },
+    pagesOf: (ref) => pagesOfObservation(ref === "v111-0047" ? document : undefined, legend),
+    addressedPages: addressedPages(legend),
+  };
+  const dropped: Verdict = { ...passed, criterion: "1.1.1", outcome: "cantTell", rule: "R3", missingNl: ["mens nodig: of de figuur op pagina 4 van D05 iets uitbeeldt."], observations: [{ ...seen, evidence: ["v111-0047"], ruling: "open" }], verification: { judgeOutcome: "failed", findings: [{ key: "F4", reproduced: false, evidence: ["v111-0047"], dropped: "notReproduced", reasonNl: "In D05 heeft de figuur op pagina 4 wel een alternatieve tekst." }] } };
+  assert.deepEqual(validateVerification(dropped, reading).filter((problem) => problem.includes("F4")), []);
+});
+
+test("a finding does not move to a criterion where it would be a finding nowhere (#811)", () => {
+  const cross = { criterion: "2.1.1", page: "P01", where: "menu in de kop", evidence: ["v143-0003"], noteNl: "De menulinks komen na de voettekst en zijn niet met Tab te bereiken." };
+  const moved: Verdict = { ...passed, outcome: "cantTell", rule: "R3", missingNl: ["mens nodig: wat een schermlezer voorleest bij de datum op P01."], observations: [{ ...seen, evidence: ["v143-0002"], ruling: "open" }], crossCandidates: [cross], verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: false, evidence: ["v143-0002"], dropped: "wrongCriterion", belongsTo: "2.1.1", reasonNl: "De menulinks zijn niet te bereiken; dat is een fout bij 2.1.1." }] } };
+  const failedThere: VerificationContext = { ...verifierContext, cannotReceive: (criterion) => (criterion === "2.1.1" ? "the judge of 2.1.1 failed it" : null) };
+  assert.match(validateVerification(moved, failedThere).join(), /the judge of 2\.1\.1 failed it; passed on there it is a finding nowhere\. Keep the finding under this criterion/);
+  assert.deepEqual(validateVerification(moved, { ...failedThere, cannotReceive: () => null }), []);
 });
 
 test("a pass survives only an attack that used instruments, and a counterexample fails it", () => {
@@ -290,6 +419,40 @@ test("the stamp of a verdict can bind it to the observations it cites", () => {
   assert.deepEqual(citedObservations(reproduced, observations), ["j143-0003", "v143-0002"]);
   // The observations of an attempt are bound too (#361).
   assert.deepEqual(citedObservations({ ...reproduced, attempts: [{ missing: 1, triedNl: "Twee keer opnieuw geopend.", evidence: ["v143-0001", "v143-0003"] }] }, observations), ["j143-0003", "v143-0001", "v143-0002", "v143-0003"]);
+});
+
+test("1.4.4: a pass needs a zoom of one's own on every page and state where the sweep did not measure only the text larger", () => {
+  const evidence = {
+    zoom: {
+      textScaling: {
+        notMeasured: [{ page: "P02", reasonNl: "alleen de tekst vergroten lukte niet" }],
+        statesNotMeasured: [{ state: "component-menu", reasonNl: "alleen de tekst vergroten lukte niet: frame weg" }],
+        // Never measured this way: a gap the gate reports for the sweep, not a place for the judge.
+        statesWithoutMeasurement: ["component-oud", "component-ouder"],
+        notComparedWithZoom: ["P03"],
+        states: [{ state: "component-dialoog", notComparedWithZoom: true }, { state: "component-zoek", notComparedWithZoom: false }],
+      },
+    },
+  };
+  const places = placesToMeasure(evidence, "1.4.4");
+  assert.deepEqual(places.map((entry) => entry.place), ["P02", "component-menu", "P03", "component-dialoog"]);
+  assert.deepEqual(placesToMeasure(evidence, "1.4.10"), [], "only 1.4.4 rests on this measurement");
+  const zoomed = indexObservations([...["0011", "0012", "0013", "0014"].map((nr) => record(`j144-${nr}`, "zoom")), record("j144-0015", "look")]);
+  const at = (place: string, ref: string) => ({ checkedNl: `Alleen de tekst groter op ${place}`, howNl: "loep zoom", observedNl: "Niets afgekapt.", evidence: [ref], ruling: "noIssue" as const });
+  const zoomContext: JudgeContext = { ...context, criterion: "1.4.4", observations: zoomed, passCommands: ["zoom"], decisiveCommands: ["zoom"], measureOnPass: places };
+  const pass: Verdict = { ...passed, criterion: "1.4.4", observations: [at("P02", "j144-0011"), at("component-menu", "j144-0012"), at("P03", "j144-0013"), at("component-dialoog", "j144-0014")] };
+  assert.deepEqual(validateJudgeVerdict(pass, zoomContext), []);
+  // One place left out, and one named with only a look: both are refused.
+  const short = validateJudgeVerdict({ ...pass, observations: [at("P02", "j144-0011"), at("component-menu", "j144-0012"), at("P03", "j144-0015")] }, zoomContext).join("\n");
+  assert.match(short, /zoom\.textScaling\.notComparedWithZoom names "P03"/);
+  assert.match(short, /zoom\.textScaling\.states names "component-dialoog"/);
+  assert.doesNotMatch(short, /"P02"/);
+  // Only an observation that rules the place free of loss counts, as for the rows of the dossier.
+  assert.match(validateJudgeVerdict({ ...pass, observations: [{ ...at("P02", "j144-0011"), ruling: "open" as const }, ...pass.observations!.slice(1)] }, { ...zoomContext }).join(), /names "P02"/);
+  // A label is a word of its own: P0 does not stand for P02.
+  assert.match(validateJudgeVerdict({ ...pass, observations: [at("P0", "j144-0011"), ...pass.observations!.slice(1)] }, zoomContext).join(), /names "P02"/);
+  // A failure needs none of it.
+  assert.deepEqual(validateJudgeVerdict({ ...pass, outcome: "failed", rule: "R1", findings: [{ ...finding, fixNl: "Laat de alinea meegroeien en meet opnieuw op 320 pixels en op een breedte daartussen.", evidence: ["j144-0011"] }] }, { ...zoomContext, failCommands: {} }), []);
 });
 
 test("a disagreement only needs settling for the command that decides the criterion", () => {
@@ -654,7 +817,7 @@ test("a finding the verifier drops does not come back as a recommendation at its
     attempts: [{ missing: 1, triedNl: "De datum op P01 twee keer gemeten op een verse pagina, met contrast en met een uitsnede.", evidence: ["v143-0002", "v143-0003"] }],
     observations: [{ ...seen, evidence: ["v143-0002"] }],
     recommendations: [{ ...recommendation, locations: finding.locations, evidence: ["v143-0003"] }],
-    verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: false, evidence: [], dropped: "notReproduced", reasonNl: "Op een verse pagina meet de datum 4,6 op 1." }] },
+    verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: false, evidence: ["v143-0002"], dropped: "notReproduced", reasonNl: "Op een verse pagina meet de datum 4,6 op 1." }] },
   };
   const recommendingVerifier: VerificationContext = { ...verifierContext, recommendationRules: ["A1"] };
   assert.match(validateVerification(notSeenAgain, recommendingVerifier).join(), /finding F1 of the judge at this place .* was dropped; it does not come back as a recommendation/);
@@ -696,6 +859,7 @@ test("every rule an engine failed in the dossier is settled in an observation, p
   ] } };
   assert.deepEqual(failedEngineRules(evidence), ["aria-roles", "link-name", "sia-r11"]);
   assert.deepEqual(failedEngineRules({}), []);
+  assert.deepEqual(failedEngineRules({ engine: { ...evidence.engine, inDialogs: { rows: [{ rule: "aria-dialog-name", outcome: "failed" }, { rule: "region", outcome: "cantTell" }] } } }), ["aria-dialog-name", "aria-roles", "link-name", "sia-r11"], "a rule failed only inside a probed window");
 
   const engineContext: JudgeContext = { ...context, evidenceNames: ["contrast", "engine"], engineFailures: ["aria-roles", "link-name", "sia-r11"] };
   const links = { checkedNl: "Pictogramlinks in de voettekst", howNl: "Naam gemeten op P01", observedNl: "Twee links hebben bij alle methoden geen naam.", evidence: ["engine", "j143-0003"], ruling: "finding" as const, finding: "F1", engineRules: ["link-name", "sia-r11"] };

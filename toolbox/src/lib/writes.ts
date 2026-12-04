@@ -1,7 +1,9 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readJson, writeJson } from "./canonical.ts";
-import { confirmByTyping, processTerminal, recordedNl, recordStatement, type RecordedVia, type Recording, type RecordingFlags, type Terminal } from "./recorded.ts";
+import { siteOrigins } from "./origins.ts";
+import { confirmByTyping, dateTimeNl, processTerminal, recordedNl, recordStatement, type RecordedVia, type Recording, type RecordingFlags, type Terminal } from "./recorded.ts";
 
 /**
  * Where a run may send, with a budget of its own: one origin, or origins a person declared together.
@@ -27,6 +29,38 @@ export interface WriteGrant {
   spacingSeconds?: number;
   /** Set at inventory for a run with a mailbox: on a local address too, the last part of the budget is kept (see `reservedWrites`). */
   keepShare?: boolean;
+  /** Set when a person confirmed origins added at a retry of `inventory` (see `declareForRun`): the moment of the last such confirmation. `declaredAt` stays the first. */
+  confirmedAgainAt?: string;
+}
+
+/**
+ * Origins a person added to a declared grant after inventory (see `extendDeclaration`), with a
+ * declaration of their own: the person who adds may be another one than who declared at inventory.
+ * The origins are in `alsoOrigins` of the grant as well, so everything that reads the grant sees them.
+ */
+export interface WriteExtension {
+  /** The grant the origins were added to, by its first origin. */
+  grant: string;
+  origins: string[];
+  declaredBy: { name: string; role: string };
+  /** The moment the person confirmed the extension at a terminal. */
+  declaredAt: string;
+  recordedVia: "terminal";
+}
+
+/**
+ * Origins a person added to a declared grant after inventory (see `extendDeclaration`), with a
+ * declaration of their own: the person who adds may be another one than who declared at inventory.
+ * The origins are in `alsoOrigins` of the grant as well, so everything that reads the grant sees them.
+ */
+export interface WriteExtension {
+  /** The grant the origins were added to, by its first origin. */
+  grant: string;
+  origins: string[];
+  declaredBy: { name: string; role: string };
+  /** The moment the person confirmed the extension at a terminal. */
+  declaredAt: string;
+  recordedVia: "terminal";
 }
 
 /** A raise of the budget of one grant. `origin` names the grant in a run with more than one; absent, the first. */
@@ -44,6 +78,8 @@ export interface WritePermission extends WriteGrant {
   alsoGrants?: WriteGrant[];
   /** Each time a person raised `maxWrites` of a grant after inventory (see `raiseWrites`), oldest first. */
   raised?: WriteRaise[];
+  /** Each time a person added origins to a declared grant after inventory, oldest first. */
+  extended?: WriteExtension[];
 }
 
 /**
@@ -65,7 +101,7 @@ export const REGISTRATION_WRITES = 3;
 
 /** The grants of a permission, the first one first. */
 export const grantsOf = (permission: WritePermission): WriteGrant[] => {
-  const { alsoGrants, raised: _raised, ...first } = permission;
+  const { alsoGrants, raised: _raised, extended: _extended, ...first } = permission;
   return [first, ...(alsoGrants ?? [])];
 };
 
@@ -157,10 +193,21 @@ export const WRITES_BLOCKED_NL = "verzoeken die iets kunnen wijzigen zijn tegeng
  * declared the test environment, not the name: a report is shared and published, and the name
  * of the person stays in the manifest of the run, where the declaration can be traced.
  */
-export const writesAllowedNl = (permission: WritePermission): string => `onderzocht op een testomgeving waar versturen is toegestaan: ${grantsOf(permission).map(grantNl).join("; ")}${raisedNl(permission)}`;
+export const writesAllowedNl = (permission: WritePermission): string =>
+  `onderzocht op een testomgeving waar versturen is toegestaan: ${grantsOf(permission).map((grant) => grantNl(grant, permission.extended ?? [])).join("; ")}${raisedNl(permission)}`;
 
-const grantNl = (grant: WriteGrant): string =>
-  `${grantOriginsOf(grant).join(" en ")}${grant.declaredBy ? `, verklaard door iemand met de functie ${grant.declaredBy.role}${grant.recordedVia ? `, ${recordedNl(grant, grant.declaredAt)}` : ""} (de naam staat in het dossier van het onderzoek, niet in dit rapport)` : " (lokaal adres)"}`;
+/** A grant for in a sentence: the origins declared at inventory with their declarer, then each extension with its own. */
+const grantNl = (grant: WriteGrant, extensions: readonly WriteExtension[]): string => {
+  const added = extensions.filter((extension) => extension.grant === grant.origin);
+  const addedOrigins = new Set(added.flatMap((extension) => extension.origins));
+  const declaredOrigins = grantOriginsOf(grant).filter((origin) => !addedOrigins.has(origin)).join(" en ");
+  if (!grant.declaredBy) return `${declaredOrigins} (lokaal adres)`;
+  const addedNl = added.map((extension) => `, later uitgebreid met ${extension.origins.join(" en ")}, verklaard door iemand met de functie ${extension.declaredBy.role}, ${recordedNl(extension, extension.declaredAt)}`).join("");
+  // The sentence without extensions stays word for word what it was: a dossier holds it, and its hash keeps verdicts current.
+  const names = new Set([grant.declaredBy.name, ...added.map((extension) => extension.declaredBy.name)]);
+  const namesNl = added.length === 0 ? "de naam staat in het dossier van het onderzoek, niet in dit rapport" : `${names.size > 1 ? "de namen staan" : "de naam staat"} in manifest.json van het onderzoek, niet in dit rapport`;
+  return `${declaredOrigins}, verklaard door iemand met de functie ${grant.declaredBy.role}${grant.recordedVia ? `, ${recordedNl(grant, grant.declaredAt)}` : ""}${grant.confirmedAgainAt ? `, aangevuld en opnieuw bevestigd op ${dateTimeNl(grant.confirmedAgainAt)}` : ""}${addedNl} (${namesNl})`;
+};
 
 /**
  * The permission as it stood after the first `count` raises. A person raises the budget to finish
@@ -178,6 +225,30 @@ export const writesAfterRaises = (permission: WritePermission, count: number): W
   };
   return { ...before(first), ...(alsoGrants ? { alsoGrants: alsoGrants.map(before) } : {}), ...(count > 0 ? { raised: raised!.slice(0, count) } : {}) };
 };
+
+/**
+ * The permission as it stood after the first `count` extensions: the origins added later are left out.
+ * Like a raise, an extension is no reason to measure again: the dossier names none, so a verdict holds,
+ * and a task keeps the extensions it was written with for as long as its verdict holds.
+ */
+export const writesAfterExtensions = (permission: WritePermission, count: number): WritePermission => {
+  const later = (permission.extended ?? []).slice(count);
+  if (later.length === 0) return permission;
+  const dropped = new Set(later.flatMap((extension) => extension.origins));
+  const narrow = <T extends WriteGrant>(grant: T): T => {
+    const { alsoOrigins, ...rest } = grant;
+    const kept = (alsoOrigins ?? []).filter((origin) => !dropped.has(origin));
+    return (kept.length > 0 ? { ...rest, alsoOrigins: kept } : rest) as T;
+  };
+  const { extended, alsoGrants, ...first } = permission;
+  return { ...narrow(first), ...(alsoGrants ? { alsoGrants: alsoGrants.map(narrow) } : {}), ...(count > 0 ? { extended: extended!.slice(0, count) } : {}) };
+};
+
+/**
+ * The permission as it was at inventory: without the raises and the extensions a person made later.
+ * What a dossier holds is built from this, so neither makes a verdict stale.
+ */
+export const writesAsDeclared = (permission: WritePermission): WritePermission => writesAfterExtensions(writesAfterRaises(permission, 0), 0);
 
 const raisedNl = (permission: WritePermission): string => (permission.raised ?? []).map((raise) => `; budget voor versturen${raise.origin ? ` naar ${raise.origin}` : ""} verhoogd van ${raise.from} naar ${raise.to}, ${recordedNl(raise, raise.at)}`).join("");
 
@@ -261,10 +332,15 @@ function declaredGrant(declared: string[], flags: WriteFlags, now: Date): WriteG
         `Is dit een testomgeving waar versturen geen gevolgen heeft, geef dan beide op: --test-environment <origin> en --declared-by "<naam>, <functie>"`,
     );
   }
-  const [name, ...rest] = flags.declaredBy.split(",");
+  return { origin, ...(declared.length > 1 ? { alsoOrigins: declared.slice(1) } : {}), local: false, declaredBy: declarerOf(flags.declaredBy), declaredAt: now.toISOString(), ...budget };
+}
+
+/** Name and role from `--declared-by "<naam>, <functie>"`. */
+function declarerOf(text: string): { name: string; role: string } {
+  const [name, ...rest] = text.split(",");
   const role = rest.join(",").trim();
   if (!name?.trim() || !role) throw new Error('--declared-by verwacht een naam en een functie, gescheiden door een komma: --declared-by "<naam>, <functie>"');
-  return { origin, ...(declared.length > 1 ? { alsoOrigins: declared.slice(1) } : {}), local: false, declaredBy: { name: name.trim(), role }, declaredAt: now.toISOString(), ...budget };
+  return { name: name.trim(), role };
 }
 
 /**
@@ -273,31 +349,233 @@ function declaredGrant(declared: string[], flags: WriteFlags, now: Date): WriteG
  * role and types each origin back; without one the declaration is refused before anything starts.
  */
 export async function confirmDeclaration(permission: WritePermission, terminal: Terminal = processTerminal()): Promise<WritePermission> {
-  const confirm = async <T extends WriteGrant>(grant: T): Promise<T> => {
-    if (!grant.declaredBy) return grant;
-    const origins = grantOriginsOf(grant);
-    const local = grantsOf(permission).find((other) => other.local);
-    const shownNl = [
-      `Verklaring dat ${origins.join(" en ")} ${origins.length > 1 ? "testomgevingen zijn" : "een testomgeving is"} waar versturen geen gevolgen heeft.`,
-      ...origins.map((origin) => `Origin: ${origin}`),
-      `Naam: ${grant.declaredBy.name}`,
-      `Functie: ${grant.declaredBy.role}`,
-      `De run mag daarheen ${origins.length > 1 ? "samen " : ""}ten hoogste ${grant.maxWrites ?? DEFAULT_MAX_WRITES} keer iets versturen. De naam komt in manifest.json van de run; het rapport en de verklaring noemen alleen de functie.`,
-      ...(local ? [`Naar ${local.origin} op deze machine verstuurt de run apart, met een eigen budget, zonder verklaring.`] : []),
-    ].join("\n");
-    let recording: { recordedVia: "terminal" } | undefined;
-    for (const [position, origin] of origins.entries()) {
-      const whatNl = origins.length > 1 ? `origin ${position + 1} van ${origins.length}, met http:// of https://` : "de origin, met http:// of https://";
-      recording = await confirmByTyping("inventory --declared-by", position === 0 ? shownNl : "Nog een origin.", origin, whatNl, terminal);
-    }
-    return { ...grant, declaredAt: new Date().toISOString(), ...recording };
-  };
-  const first = await confirm(permission);
+  const first = await confirmGrant(permission, permission, terminal);
   if (!permission.alsoGrants) return first;
   // One after the other: each asks at the terminal.
   const alsoGrants: WriteGrant[] = [];
-  for (const grant of permission.alsoGrants) alsoGrants.push(await confirm(grant));
+  for (const grant of permission.alsoGrants) alsoGrants.push(await confirmGrant(permission, grant, terminal));
   return { ...first, alsoGrants };
+}
+
+/** One grant of `confirmDeclaration`: a grant without a declaration passes as it is. */
+async function confirmGrant<T extends WriteGrant>(permission: WritePermission, grant: T, terminal: Terminal): Promise<T> {
+  if (!grant.declaredBy) return grant;
+  const origins = grantOriginsOf(grant);
+  const local = grantsOf(permission).find((other) => other.local);
+  const shownNl = [
+    `Verklaring dat ${origins.join(" en ")} ${origins.length > 1 ? "testomgevingen zijn" : "een testomgeving is"} waar versturen geen gevolgen heeft.`,
+    ...origins.map((origin) => `Origin: ${origin}`),
+    `Naam: ${grant.declaredBy.name}`,
+    `Functie: ${grant.declaredBy.role}`,
+    `De run mag daarheen ${origins.length > 1 ? "samen " : ""}ten hoogste ${grant.maxWrites ?? DEFAULT_MAX_WRITES} keer iets versturen. De naam komt in manifest.json van de run; het rapport en de verklaring noemen alleen de functie.`,
+    ...(origins.length > 1 && grant.origin === permission.origin ? [`Is er een inlog op de site, dan mogen waarden uit die inlog, zoals een cookie of een bewaard token, naar elk van deze origins gaan, ook bij het lezen.`] : []),
+    ...(local ? [`Naar ${local.origin} op deze machine verstuurt de run apart, met een eigen budget, zonder verklaring.`] : []),
+  ].join("\n");
+  let recording: { recordedVia: "terminal" } | undefined;
+  for (const [position, origin] of origins.entries()) {
+    const whatNl = origins.length > 1 ? `origin ${position + 1} van ${origins.length}, met http:// of https://` : "de origin, met http:// of https://";
+    recording = await confirmByTyping("inventory --declared-by", position === 0 ? shownNl : "Nog een origin.", origin, whatNl, terminal);
+  }
+  return { ...grant, declaredAt: new Date().toISOString(), ...recording };
+}
+
+/**
+ * The declaration a person confirmed for a run, kept in the run directory from the moment of the
+ * confirmation until the inventory succeeds: `inventory` records the permission in the manifest only
+ * then, and an inventory that fails (an expired session, a bug) would otherwise make the person type
+ * every origin again. It holds only what a person confirmed at a terminal for `inventory`, never a
+ * raise or an extension after it, and it is gone once the manifest has the permission or an inventory
+ * runs without a declaration: a later inventory never brings back a declaration that was taken away.
+ * Readable for its owner only, outside the seal, and only `inventory` reads it.
+ */
+export const DECLARATION_FILE = "declaration.json";
+
+interface SavedDeclaration {
+  /** SHA-256 of the real path of the run directory it was confirmed for: a copy in another directory is never reused. */
+  runDir: string;
+  /** The start address of the inventory it was confirmed for: another start address asks again. */
+  target: string;
+  /** The permission of the last attempt of inventory, as the person confirmed it: what a retry may reuse, never more. */
+  permission: WritePermission;
+}
+
+const runDirHash = (runDir: string): string => createHash("sha256").update(realpathSync(runDir)).digest("hex");
+
+/** Keep the confirmed declaration with the run, readable for its owner only. */
+function saveDeclaration(runDir: string, target: string, permission: WritePermission): void {
+  mkdirSync(runDir, { recursive: true });
+  const path = join(runDir, DECLARATION_FILE);
+  const saved: SavedDeclaration = { runDir: runDirHash(runDir), target, permission };
+  writeFileSync(path, `${JSON.stringify(saved, null, 2)}\n`, { mode: 0o600 });
+  chmodSync(path, 0o600);
+}
+
+/** Remove the saved declaration: the inventory succeeded, so the manifest holds the permission, or it ran without one. */
+export function forgetDeclaration(runDir: string): void {
+  rmSync(join(runDir, DECLARATION_FILE), { force: true });
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isOrigin = (value: unknown): value is string => {
+  if (typeof value !== "string") return false;
+  try {
+    const url = new URL(value);
+    return url.origin === value && /^https?:$/.test(url.protocol);
+  } catch {
+    return false;
+  }
+};
+const isDeclarer = (value: unknown): value is { name: string; role: string } => isRecord(value) && typeof value.name === "string" && value.name.trim() !== "" && typeof value.role === "string" && value.role.trim() !== "";
+const isMoment = (value: unknown): value is string => typeof value === "string" && !Number.isNaN(Date.parse(value));
+
+/**
+ * Why a saved declaration cannot be reused, or null when it holds what a confirmation at a terminal
+ * at inventory leaves. The shape is checked before anything is read from it.
+ */
+function malformedNl(value: unknown): string | null {
+  if (!isRecord(value)) return "er staat geen toestemming in";
+  if (value.alsoGrants !== undefined && !(Array.isArray(value.alsoGrants) && value.alsoGrants.every(isRecord))) return "de toestemmingen naast de eerste zijn geen lijst";
+  if (value.extended !== undefined || value.raised !== undefined) return "er staat een uitbreiding of een verhoging in, en die bewaart alleen het manifest";
+  const grants = [value, ...((value.alsoGrants as Record<string, unknown>[] | undefined) ?? [])];
+  let declared = 0;
+  for (const grant of grants) {
+    if (!isOrigin(grant.origin) || !(grant.alsoOrigins === undefined || (Array.isArray(grant.alsoOrigins) && grant.alsoOrigins.every(isOrigin)))) return "een origin is geen origin";
+    if (grant.declaredBy === null) continue;
+    if (!isDeclarer(grant.declaredBy)) return "naam of functie ontbreekt";
+    if (grant.local !== false || [grant.origin, ...((grant.alsoOrigins as string[] | undefined) ?? [])].some((origin) => isLocalHost(new URL(origin as string).hostname))) return "een lokaal adres staat in een verklaring";
+    if (!isMoment(grant.declaredAt) || grant.recordedVia !== "terminal" || (grant.confirmedAgainAt !== undefined && !isMoment(grant.confirmedAgainAt))) return "de verklaring is niet in een terminal bevestigd";
+    if (grant.maxWrites !== undefined && !(typeof grant.maxWrites === "number" && Number.isSafeInteger(grant.maxWrites) && grant.maxWrites >= 1)) return "het budget is geen geheel getal van 1 of meer";
+    declared += 1;
+  }
+  return declared === 0 ? "er staat geen verklaring in" : null;
+}
+
+/** The saved declaration of this run directory, or why it cannot be reused; null when there is none. */
+function readSavedDeclaration(runDir: string, target: string): { permission: WritePermission } | { refusedNl: string } | null {
+  const path = join(runDir, DECLARATION_FILE);
+  if (!existsSync(path)) return null;
+  let saved: unknown;
+  try {
+    saved = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return { refusedNl: "het bestand is geen geldige JSON" };
+  }
+  if (!isRecord(saved) || !isRecord(saved.permission)) return { refusedNl: "er staat geen toestemming in" };
+  if (saved.runDir !== runDirHash(runDir)) return { refusedNl: "ze is bevestigd voor een andere map, en een verklaring geldt alleen voor de map waarin ze is bevestigd" };
+  if (saved.target !== target) return { refusedNl: "ze is bevestigd voor een ander startadres van inventory" };
+  const malformed = malformedNl(saved.permission);
+  return malformed ? { refusedNl: malformed } : { permission: saved.permission as unknown as WritePermission };
+}
+
+const sameDeclarer = (one: { name: string; role: string } | null, other: { name: string; role: string } | null): boolean => one !== null && other !== null && one.name === other.name && one.role === other.role;
+
+/**
+ * What a person sees before origins are added to a declaration, at `writes --add-origin` and at an
+ * inventory that reuses a saved declaration: who declared before, what is added and by whom, the
+ * shared budget, what goes there with a login, and a warning when a declaration for a window of
+ * another party only would now take in the site itself.
+ */
+function extensionShownNl(options: {
+  grantOrigins: readonly string[];
+  earlierNl: readonly string[];
+  added: readonly string[];
+  declaredBy: { name: string; role: string };
+  maxWrites: number | undefined;
+  loginHere: boolean;
+  site: readonly string[];
+}): string {
+  const { grantOrigins, added } = options;
+  const ownSite = grantOrigins.some((origin) => options.site.includes(origin)) ? [] : added.filter((origin) => options.site.includes(origin));
+  return [
+    `Uitbreiding van de verklaring dat ${grantOrigins.join(" en ")} ${grantOrigins.length > 1 ? "testomgevingen zijn" : "een testomgeving is"} waar versturen geen gevolgen heeft.`,
+    ...options.earlierNl,
+    `Erbij komt${added.length > 1 ? "n" : ""}:`,
+    ...added.map((origin) => `Origin: ${origin}`),
+    `Naam: ${options.declaredBy.name}`,
+    `Functie: ${options.declaredBy.role}`,
+    `Je verklaart dat ook ${added.length > 1 ? "deze origins testomgevingen zijn" : "deze origin een testomgeving is"} waar versturen geen gevolgen heeft. ${added.length > 1 ? "Ze delen" : "Ze deelt"} het budget van de verklaring: ten hoogste ${options.maxWrites ?? DEFAULT_MAX_WRITES} verzendingen voor de hele run, alle origins samen. De naam komt in manifest.json van de run; het rapport en de verklaring noemen alleen de functie.`,
+    ...(options.loginHere
+      ? [`Deze run is ingelogd. Daarom mogen ook de waarden van de inlogsessie naar ${added.join(" en ")}, en gaan aanroepen die alleen lezen (Connect) en het vernieuwen van de inlog daarheen zonder dat ze van het budget aftellen.`]
+      : [`Aanroepen die alleen lezen (Connect) gaan ook naar ${added.join(" en ")} zonder dat ze van het budget aftellen.`]),
+    ...(ownSite.length > 0 ? [`LET OP: ${ownSite.join(" en ")} is de site zelf, en de verklaring gold tot nu toe alleen voor ${grantOrigins.join(" en ")}. Hierna mag de run ook formulieren van de site zelf versturen. Is dat niet de bedoeling, typ dan iets anders.`] : []),
+  ].join("\n");
+}
+
+/** Have a person type each added origin back. */
+async function confirmAdded(command: string, shownNl: string, added: readonly string[], terminal: Terminal): Promise<{ recordedVia: "terminal" }> {
+  let recording: { recordedVia: "terminal" } | undefined;
+  for (const [position, origin] of added.entries()) {
+    const whatNl = added.length > 1 ? `nieuwe origin ${position + 1} van ${added.length}, met http:// of https://` : "de nieuwe origin, met http:// of https://";
+    recording = await confirmByTyping(command, position === 0 ? shownNl : "Nog een origin.", origin, whatNl, terminal);
+  }
+  return recording!;
+}
+
+/** What `declareForRun` needs to know of the run besides the flags. */
+export interface DeclareOptions {
+  /** The start address of the inventory, as given. */
+  target: string;
+  /** The origins of the site, from the start address and --also-origin. */
+  site: readonly string[];
+  /** True when --mailbox or --mail-link-origin is given: what a mailbox lets through is confirmed again, so the declaration is too. */
+  mailbox: boolean;
+}
+
+/**
+ * `confirmDeclaration` for `inventory`, with the declaration kept in the run directory until the
+ * inventory succeeds. The first time the person types every origin back, and the declaration is saved
+ * at once, before anything starts. A retry in the same directory with the same declarer and the same
+ * origins, or fewer, reuses it without asking. An origin that is not in the saved declaration is asked
+ * for alone, and becomes part of the declaration as if it had been there from the start: the manifest
+ * after the inventory is the same as after a fresh declaration. Another declarer, a higher budget, a
+ * mailbox, a saved declaration from another directory, or one that is malformed: the person confirms
+ * everything again. Without an interactive terminal only reuse goes on; anything new is refused.
+ */
+export async function declareForRun(runDir: string, permission: WritePermission, options: DeclareOptions, terminal: Terminal = processTerminal()): Promise<{ permission: WritePermission; notesNl: string[] }> {
+  const notesNl: string[] = [];
+  const read = readSavedDeclaration(runDir, options.target);
+  if (read && "refusedNl" in read) notesNl.push(`de bewaarde verklaring in ${DECLARATION_FILE} wordt niet gebruikt: ${read.refusedNl}. Een mens bevestigt opnieuw`);
+  let saved = read && "permission" in read ? read.permission : null;
+  if (saved && options.mailbox) {
+    notesNl.push("met --mailbox of --mail-link-origin wordt een bewaarde verklaring niet hergebruikt: een mens bevestigt opnieuw");
+    saved = null;
+  }
+  const loginOrigin = readManifest(runDir).login?.origin;
+  const declare = async <T extends WriteGrant>(grant: T): Promise<T> => {
+    if (!grant.declaredBy) return grant;
+    const before = saved ? grantsOf(saved).find((candidate) => sameDeclarer(candidate.declaredBy, grant.declaredBy)) : undefined;
+    const wanted = grantOriginsOf(grant);
+    const kept = before ? grantOriginsOf(before).filter((origin) => wanted.includes(origin)) : [];
+    const higher = before !== undefined && (grant.maxWrites ?? DEFAULT_MAX_WRITES) > (before.maxWrites ?? DEFAULT_MAX_WRITES);
+    if (!before || kept.length === 0 || higher) {
+      if (higher) notesNl.push(`het budget is hoger dan in de bewaarde verklaring (${before!.maxWrites ?? DEFAULT_MAX_WRITES}): een mens bevestigt opnieuw`);
+      else if (saved && !before) notesNl.push("de bewaarde verklaring is van iemand anders dan --declared-by: een mens bevestigt opnieuw");
+      return confirmGrant(permission, grant, terminal);
+    }
+    notesNl.push(`verklaring hergebruikt: ${kept.join(" en ")}, verklaard door ${before.declaredBy!.name} (${before.declaredBy!.role}) op ${dateTimeNl(before.declaredAt)}`);
+    // The first confirmation keeps its moment; a later one for added origins is named next to it.
+    const reused = { ...grant, declaredAt: before.declaredAt, recordedVia: "terminal" as const, ...(before.confirmedAgainAt ? { confirmedAgainAt: before.confirmedAgainAt } : {}) };
+    const added = wanted.filter((origin) => !kept.includes(origin));
+    if (added.length === 0) return reused;
+    const shownNl = extensionShownNl({
+      grantOrigins: kept,
+      earlierNl: [`Eerder verklaard door: ${before.declaredBy!.name} (${before.declaredBy!.role})`],
+      added,
+      declaredBy: grant.declaredBy,
+      maxWrites: grant.maxWrites,
+      loginHere: loginOrigin !== undefined && kept.includes(loginOrigin),
+      site: options.site,
+    });
+    await confirmAdded("inventory --declared-by", shownNl, added, terminal);
+    return { ...reused, confirmedAgainAt: new Date().toISOString() };
+  };
+  const first = await declare(permission);
+  const alsoGrants: WriteGrant[] = [];
+  for (const grant of permission.alsoGrants ?? []) alsoGrants.push(await declare(grant));
+  const declared: WritePermission = { ...first, ...(permission.alsoGrants ? { alsoGrants } : {}) };
+  // Saved before the inventory starts, as this attempt asks it: fewer origins or a lower budget narrow what a retry may reuse.
+  saveDeclaration(runDir, options.target, declared);
+  return { permission: declared, notesNl };
 }
 
 function maxWritesOf(text: string | undefined, fallback: number): number {
@@ -334,6 +612,67 @@ export async function raiseWrites(runDir: string, text: string, flags: Recording
   };
   await recordWrites(runDir, raised);
   return raised;
+}
+
+/**
+ * Add origins to the declared test environment of a run, such as an API host that exploration found
+ * the app sends to. Only a person declares that, as at inventory: at an interactive terminal the person
+ * sees who declared before, what is added, and their own name and role, and types each added origin
+ * back. There is no way to record it in a conversation. The added origins share the budget of the grant.
+ * What reads the manifest sees them at once; a session process that is running read it at its start.
+ */
+export async function extendDeclaration(runDir: string, addresses: readonly string[], declaredByText: string | undefined, terminal: Terminal = processTerminal(), grantOrigin?: string): Promise<WritePermission> {
+  const permission = writesForRun(runDir);
+  const declared = permission ? grantsOf(permission).filter((grant) => grant.declaredBy && !grant.local) : [];
+  if (!permission || declared.length === 0) {
+    throw new Error("deze run heeft geen verklaarde testomgeving: een verklaring begint bij inventory, met --test-environment en --declared-by, in een nieuwe map. Een origin toevoegen kan alleen aan een verklaring die er al is");
+  }
+  if (declared.length > 1 && grantOrigin === undefined) throw new Error(`deze run heeft meer dan één verklaring: zeg met --origin ${declared.map((grant) => grant.origin).join(" of --origin ")} bij welke de origin hoort`);
+  const grant = grantOrigin === undefined ? declared[0]! : declared.find((candidate) => grantOriginsOf(candidate).includes(originOf(grantOrigin, "--origin")));
+  if (!grant) throw new Error(`${grantOrigin} hoort niet bij een verklaarde testomgeving van deze run (${declared.flatMap(grantOriginsOf).join(" en ")})`);
+  const origins = [...new Set(addresses.map((address) => originOf(address, "--add-origin")))];
+  if (origins.length === 0) throw new Error("--add-origin verwacht een origin, zoals https://api.test.example.nl");
+  const local = origins.find((origin) => isLocalHost(new URL(origin).hostname));
+  if (local) throw new Error(`${local} is een lokaal adres: dat verklaar je niet. Een lokaal adres krijgt --allow-writes bij inventory, met de regels voor deze machine`);
+  const known = origins.find((origin) => writeOriginsOf(permission).includes(origin));
+  if (known) throw new Error(`${known} hoort al bij de origins waar deze run naartoe mag versturen (${writeOriginsNl(permission)})`);
+  const manifest = readManifest(runDir);
+  // A party that mail links run through is only asked for its redirect; it does not also become a test environment (see `linkOriginOf` in mailbox.ts).
+  const linkOrigin = origins.find((origin) => (manifest.mailbox?.linkOrigins ?? []).includes(origin));
+  if (linkOrigin) throw new Error(`${linkOrigin} is bij inventory opgegeven als partij waar links uit de mail via lopen (--mail-link-origin): daarheen wordt alleen de doorverwijzing gelezen, en het wordt geen testomgeving`);
+  if (declaredByText === undefined) throw new Error('--add-origin vraagt wie de uitbreiding verklaart: --declared-by "<naam>, <functie>". Dat mag dezelfde persoon zijn als bij inventory of een ander');
+  const declaredBy = declarerOf(declaredByText);
+  const earlier = (permission.extended ?? []).filter((extension) => extension.grant === grant.origin);
+  const site = existsSync(join(runDir, "inventory.json")) ? siteOrigins(JSON.parse(readFileSync(join(runDir, "inventory.json"), "utf8")) as Parameters<typeof siteOrigins>[0]) : [];
+  const shownNl = extensionShownNl({
+    grantOrigins: grantOriginsOf(grant),
+    earlierNl: [
+      `Eerder verklaard door: ${grant.declaredBy!.name} (${grant.declaredBy!.role})`,
+      ...earlier.map((extension) => `Eerder uitgebreid met ${extension.origins.join(" en ")} door: ${extension.declaredBy.name} (${extension.declaredBy.role})`),
+    ],
+    added: origins,
+    declaredBy,
+    maxWrites: grant.maxWrites,
+    // With a login on this grant, the values of the session go to every origin of it, and the read rules of loep hold there.
+    loginHere: manifest.login !== undefined && grantOriginsOf(grant).includes(manifest.login.origin),
+    site,
+  });
+  const recording = await confirmAdded("writes --add-origin", shownNl, origins, terminal);
+  const extension: WriteExtension = { grant: grant.origin, origins, declaredBy, declaredAt: new Date().toISOString(), ...recording };
+  const widen = <T extends WriteGrant>(candidate: T): T => (candidate.origin === grant.origin ? { ...candidate, alsoOrigins: [...(candidate.alsoOrigins ?? []), ...origins] } : candidate);
+  const extended: WritePermission = {
+    ...widen(permission),
+    ...(permission.alsoGrants ? { alsoGrants: permission.alsoGrants.map(widen) } : {}),
+    extended: [...(permission.extended ?? []), extension],
+  };
+  await recordWrites(runDir, extended);
+  return extended;
+}
+
+/** What `extendDeclaration` reads of the manifest besides the permission. */
+function readManifest(runDir: string): { login?: { origin: string }; mailbox?: { linkOrigins?: string[] } } {
+  const path = join(runDir, "manifest.json");
+  return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as { login?: { origin: string }; mailbox?: { linkOrigins?: string[] } }) : {};
 }
 
 /** The permission a run was given at `inventory`, from its manifest. Null when it has none. */

@@ -1,3 +1,4 @@
+import type { JudgedOn } from "../src/lib/judged-on.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { groupsFor } from "../src/lib/groups.ts";
@@ -628,6 +629,30 @@ test("a site on two origins names the second under the address, in the Markdown 
   const flat = text.stdout.replace(/\s+/g, " ");
   assert.ok(flat.includes("Ook onderdeel van de site"), "the facts of the evaluation name the second origin");
   assert.ok(flat.includes("https://docs.example.nl"));
+});
+
+test("an address given with evaluate --url is the URL of the report, and every origin of the run is part of the site, in the Markdown, the HTML and the PDF", async (context) => {
+  const evaluation = exampleEvaluation();
+  const start = evaluation.site.baseUrl;
+  evaluation.site.origins = [new URL(start).origin, "https://docs.example.nl"];
+  evaluation.site.address = "https://www.example.nl/";
+  const markdown = renderMarkdown(evaluation);
+  assert.match(markdown, /\n- URL: <https:\/\/www\.example\.nl\/>\n- Ook onderdeel van de site: <https:\/\/voorbeeld\.overheid\.example>, <https:\/\/docs\.example\.nl>\n/);
+  const html = renderHtml(evaluation);
+  assert.match(html, /<a [^>]*href="https:\/\/www\.example\.nl\/"[^>]*>https:\/\/www\.example\.nl\/<\/a>/);
+  assert.match(html, /Ook onderdeel van de site/);
+  const derived = deriveReport(evaluation);
+  assert.equal(derived.siteAddress, "https://www.example.nl/");
+  assert.deepEqual(derived.furtherOrigins, ["https://voorbeeld.overheid.example", "https://docs.example.nl"]);
+  const dir = mkdtempSync(join(tmpdir(), "render-address-"));
+  writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
+  const result = await render(dir);
+  if (result.pdf === null) return context.skip("Typst is not installed");
+  const text = await tool("pdftotext", [result.pdf, "-"]);
+  if (!text.found) return context.skip("pdftotext is not installed");
+  const flat = text.stdout.replace(/\s+/g, " ");
+  assert.ok(flat.includes("https://www.example.nl/"), "the cover and the facts name the address given");
+  assert.ok(flat.includes("https://docs.example.nl") && flat.includes("https://voorbeeld.overheid.example"), "every origin of the run is part of the site");
 });
 
 test("Typst's report of text it cannot show becomes the texts and a pattern that matches them", () => {
@@ -1689,6 +1714,17 @@ test("the report always says how accurate this version of loep is: measured as a
     assert.match(block(unknown), /niet volledig vastgelegd/);
     assert.doesNotMatch(block(unknown), /dezelfde agent/);
   }
+  // Whether the model saw images counts as well. Where neither side says it, the text stays what it was (#799).
+  const seen = { images: true as const };
+  const images = (measuredWith: object, judgedOn: JudgedOn[]): string =>
+    renderMarkdown({ ...exampleEvaluation(), versionAccuracy: { ...onVlam, ...measuredWith }, judgedOn }).split("### Nauwkeurigheid van deze versie")[1]!.split("\n#")[0]!;
+  assert.match(images(seen, [{ ...same, ...seen }]), /dezelfde modelnaam als bij de meting\. Bij allebei las het model vooraf een getal in een afbeelding\. Of de aanbieder/);
+  assert.match(images({}, [{ ...same, ...seen }]), /Voor de meting is niet volledig vastgelegd of het model afbeeldingen kon zien\. Daarom is niet te zeggen of de meting voor dit onderzoek geldt/);
+  for (const part of [[same], [same, { ...same, ...seen }]]) assert.match(images(seen, part), /Voor dit onderzoek is niet volledig vastgelegd/);
+  assert.match(images({}, [same, { ...same, ...seen }]), /Voor de meting en dit onderzoek is niet volledig vastgelegd/);
+  assert.match(images(seen, [{ ...other, ...seen }, other]), /onderzoek een andere combinatie dan bij de meting: claude en het model opus\./);
+  writeFileSync(join(versions, "0.0.3.json"), JSON.stringify({ ...onVlam, version: "0.0.3", images: true }));
+  assert.equal(readVersionAccuracy("0.0.3", versions)?.images, true);
   // A new evaluation with the file of an older measurement says that it is unknown; an older one keeps its text.
   const older = (judgedOn: { judgedOn?: { agent: string; model: string }[] | null }): string => renderMarkdown({ ...measured, ...judgedOn }).split("### Nauwkeurigheid van deze versie")[1]!.split("\n#")[0]!;
   for (const judgedOn of [[same], null]) assert.match(older({ judgedOn }), /Bij deze meting is niet vastgelegd met welke agent en welk model/);

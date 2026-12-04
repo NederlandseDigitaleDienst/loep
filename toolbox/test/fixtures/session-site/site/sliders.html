@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Schuifregelaars - Testsite sessie</title>
+<style>
+/* Whole pixels everywhere: a test points at the edge of a thumb, which at eight times the scale is an eighth of a pixel wide. */
+body { margin: 0; padding: 24px; background: #ffffff; font: 16px/24px sans-serif; color: #1a1a1a; }
+h1 { margin: 0 0 24px; font-size: 32px; line-height: 40px; }
+p { margin: 0 0 32px; }
+/* As in the player of the test site: the browser's own slider on black. */
+.black { background: #000000; padding: 16px 24px; width: 400px; }
+.own { appearance: none; display: block; width: 200px; height: 16px; margin: 0; }
+.own::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 16px; height: 16px; background: var(--thumb); border: var(--border, 0); border-radius: var(--radius, 0); }
+/* Thumb and track of one colour and as thick: one bar. */
+#flush { --thumb: #555555; background: #555555; }
+#gradient { --thumb: linear-gradient(90deg, #000033, #ccccdd); --radius: 0; background: linear-gradient(#cccccc, #cccccc) 0 6px / 100% 4px no-repeat; }
+#gradient::-webkit-slider-thumb { width: 40px; }
+/* A round thumb with a thin border: at the normal scale its edge is smoothed. */
+#hairline { --thumb: #ffffff; --border: 1px solid #767676; --radius: 50%; height: 24px; background: linear-gradient(#cccccc, #cccccc) 0 10px / 100% 4px no-repeat; }
+#hairline::-webkit-slider-thumb { width: 24px; height: 24px; }
+.covered { position: relative; width: 200px; }
+#badge { position: absolute; left: 90px; top: -4px; width: 30px; height: 24px; background: #1f4e79; }
+/* A light thumb with a white ring on a dark track: the thumb and the track do not touch. */
+#ringed { --thumb: #dddddd; height: 24px; background: linear-gradient(#333333, #333333) 0 10px / 100% 4px no-repeat; }
+#ringed::-webkit-slider-thumb { box-shadow: 0 0 0 4px #ffffff; }
+/* A dark thumb with a border of one pixel in a colour between the fill and the page: the border is the boundary. */
+#mid-border { --thumb: #595959; --border: 1px solid #a0a0a0; background: transparent; }
+/* A thumb of the colour of its track, which turns dark gradually further on: the thumb itself has no boundary there. */
+#ramp { --thumb: #e0e0e0; background: linear-gradient(90deg, #e0e0e0 0 120px, #333333 144px); }
+/* A black block over the thumb that lets the pointer through. */
+#veil { position: absolute; left: 92px; top: -2px; width: 24px; height: 20px; background: #000000; pointer-events: none; }
+/* A thumb the page draws, with a range input clipped away inside it. */
+.knob { position: relative; display: inline-block; width: 20px; height: 20px; border-radius: 50%; background: #1f4e79; }
+.knob input { position: absolute; width: 100%; height: 100%; margin: 0; border: 0; clip: rect(0 0 0 0); overflow: hidden; }
+/* A slider the page draws: measured as any other control. */
+#drawn { position: relative; width: 240px; height: 24px; background: linear-gradient(#cccccc, #cccccc) 0 10px / 100% 4px no-repeat; }
+#drawn span { position: absolute; left: 48px; top: 2px; width: 20px; height: 20px; border-radius: 50%; background: #1f4e79; }
+</style></head>
+<body>
+<main>
+<h1>Schuifregelaars</h1>
+<p class="black"><label for="volume" style="color:#ffffff">Volume</label> <input type="range" id="volume" min="0" max="100" value="80"></p>
+<p class="black"><input type="range" id="middle" min="0" max="100" value="50" aria-label="Balans"></p>
+<p><input type="range" id="flush" class="own" value="30" aria-label="Even dik"></p>
+<p><input type="range" id="gradient" class="own" value="0" aria-label="Verloop"></p>
+<p><input type="range" id="hairline" class="own" value="50" aria-label="Dunne rand"></p>
+<p class="covered"><input type="range" id="under" class="own" style="--thumb:#1f4e79;background:#eeeeee" value="50" aria-label="Onder een label"><span id="badge"></span></p>
+<p><input type="range" id="ringed" class="own" value="50" aria-label="Met een ring"></p>
+<p><input type="range" id="mid-border" class="own" value="50" aria-label="Rand tussen vlak en pagina"></p>
+<p><input type="range" id="ramp" class="own" value="50" aria-label="Baan die geleidelijk donker wordt"></p>
+<p class="covered"><input type="range" id="veiled" class="own" style="--thumb:#1f4e79;background:#eeeeee" value="50" aria-label="Onder een sluier"><span id="veil"></span></p>
+<p><span class="knob"><input type="range" id="clipped" aria-label="Weggeknipt"></span></p>
+<p><span id="drawn" role="slider" tabindex="0" aria-label="Eigen schuif" aria-valuenow="20" style="display:block"><span></span></span></p>
+<p><label for="field">Naam</label> <input id="field" type="text" style="border:1px solid #767676"></p>
+</main>
+</body>
+</html>

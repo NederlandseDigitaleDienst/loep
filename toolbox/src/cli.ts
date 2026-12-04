@@ -41,6 +41,13 @@ const AUDIT_USAGE = `loep audit <stap> [options]
   login --run <run> --from <file>        Take a session file that was made on another machine (login --url <page> --out <file>)
   login --run <run> --idle               A second login, with the same test account if you like, for the watch on the session
                                          (2.2.1): kept in idle-session.json, used by that watch alone
+  check-login --run <run> [--url <page>]... [--json] [--details]
+                                         The dry run of a login, after login and before inventory: opens the landing page
+                                         and a few pages as the run does, with everything that could change something held
+                                         back, and says in one list what would go wrong (a session that falls back, an API
+                                         host that is not declared, a value of the login that does not arrive, calls that
+                                         would take the budget for sending). Exit 1 when something blocks the
+                                         inventory (also a run without a login), 2 when the dry run itself failed
   watch-session --run <run> [--gaps 5,10,20,40,80] [--max-hours 8]
                                          The watch on the session of a run with a login. collect starts it in the background
                                          and evaluate stops it; a second start on the same run leaves the running one alone
@@ -107,7 +114,7 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          of the finishing round; non-zero exit on problems
   pending --run <run> [--brief]          The phase the run is in and the tasks that are still open, as JSON, each with
                                          its attempts. --brief gives only the ids and attempts, for the workflow
-  waves --run <run> [--agent opencode|claude --model <model> [--command <program>] [--pass-env <name>]...]
+  waves --run <run> [--agent opencode|claude --model <model> [--command <program>] [--pass-env <name>]... [--images]]
        [--at-once <n>] [--never-open <host>]... [--models <role>=<model>,...] [--sending-accepted]
                                          The rounds of the workflow, started by loep itself: one agent per task, the
                                          next phase when one is ready, a task skipped after two attempts without a result,
@@ -115,8 +122,9 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          the rounds. This is how step 6 runs, on any agent loep has: the same
                                          onderzoek.workflow.js. A run of the harness has its agent and model written down;
                                          any other run needs --agent and --model. --command starts the agent with another
-                                         program, and --pass-env names a variable that may go to it. --models gives a role another
-                                         model, on Claude Code only, and asks each a short question first
+                                         program, and --pass-env names a variable that may go to it. --images tells opencode
+                                         that the model takes images. --models gives a role another model, on Claude Code only.
+                                         Every model has to read a number in a picture before the agents start
   estimate --run <run> [--at-once <n>] [--groups] [--json]
                                          The expected time per part and in total, computed from the inventory (sharper after
                                          sample, explore and the sweep), next to what the run measured so far. --at-once is the
@@ -130,9 +138,12 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          because of loep itself, without the address or name of the site. Criteria open
                                          because the run could not send, or because a part of the site did not load, get no
                                          draft and are named apart. Sends nothing
-  evaluate --run <run> --name <site> [--organisation <name>] [--model <id>] [--previous <evaluation.json>]
+  evaluate --run <run> --name <site> [--organisation <name>] [--model <id>] [--previous <evaluation.json>] [--url <address>]
                                          Combine the verdicts into evaluation.json; --model is the model the operator names,
-                                         next to what each agent gave itself with session start --model
+                                         next to what each agent gave itself with session start --model. --url is the address
+                                         the report names for the site (http or https), such as the main domain; the scope stays
+                                         that of the inventory. Without it a run with a login names its origin, not the page
+                                         pointed at after logging in
   merge --run <run> [--previous <evaluation.json>]
                                          Group findings about the same place into defects, and write the task for
                                          the optional step that proposes what else belongs together
@@ -206,13 +217,17 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          hash of its own; a changed decision keeps the earlier one. The report names the function.
                                          Confirmed at an interactive terminal, or --recorded-via gesprek (see below)
   purpose --run <run> [verbeteren|verantwoorden]
-  writes --run <run> --max-writes <n> [--origin <origin>]
-                                         Raise the budget for sending. Confirmed at an interactive terminal, or --recorded-via gesprek (see below).
-                                         In a run with a budget per origin, --origin says which one
                                          What the investigation is for. Verbeteren (the default): a team wants to know what
                                          to fix, and the report is not signed. Verantwoorden: the report backs a statement,
                                          says what is still missing for status B, and is signed. Choose or change it at the
                                          end of a run, then run evaluate, render and seal again. Without a value: say it
+  writes --run <run> --max-writes <n> [--origin <origin>]
+                                         Raise the budget for sending. Confirmed at an interactive terminal, or --recorded-via gesprek (see below).
+                                         In a run with a budget per origin, --origin says which one
+  writes --run <run> --add-origin <origin>... --declared-by "<name>, <role>" [--origin <origin>]
+                                         Add origins to the declared test environment of the run, with a declaration of their own.
+                                         Only a person at an interactive terminal, who types each added origin back; never in a
+                                         conversation. The added origins share the budget of the declaration
   mail wait|links|register|cleanup|status --run <run>   The fixed flow around a mailbox; loep audit mail --help
   secrets --run <run>                    What a run knows about its secrets, per source, and what happened around them: never a value
   seal --run <run>                       Record the hash of every file in the run; what is signed afterwards is this seal.
@@ -394,6 +409,7 @@ const OPTIONS = {
   "test-environment": { type: "string", multiple: true },
   "declared-by": { type: "string" },
   "max-writes": { type: "string" },
+  "add-origin": { type: "string", multiple: true },
   origin: { type: "string" },
   mailbox: { type: "string" },
   "mail-link-origin": { type: "string", multiple: true },
@@ -407,12 +423,14 @@ const OPTIONS = {
   agent: { type: "string" },
   command: { type: "string" },
   "pass-env": { type: "string", multiple: true },
+  images: { type: "boolean" },
   "never-open": { type: "string", multiple: true },
   models: { type: "string" },
   "sending-accepted": { type: "boolean", default: false },
   "explore-minutes": { type: "string" },
   groups: { type: "boolean", default: false },
   json: { type: "boolean", default: false },
+  details: { type: "boolean", default: false },
   finding: { type: "string" },
   at: { type: "string" },
   rechecks: { type: "boolean", default: false },
@@ -499,6 +517,8 @@ async function main(): Promise<void> {
     process.exitCode = await (await import("./harness/cli.ts")).harnessCli(argv.slice(2));
     return;
   }
+  // Under a regie every command says that it runs, so a stop finds it. Only the harness above does not: it does the stopping.
+  if (process.env["LOEP_STARTED"] !== undefined) (await import("./harness/started.ts")).enterStarted(argv[2], argv[3]);
   // A session takes its commands and options as they come; it parses them itself.
   if (argv[2] === "session") {
     const { sessionCli, SESSION_USAGE } = await import("./session/client.ts");
@@ -541,10 +561,15 @@ async function main(): Promise<void> {
     }
   }
   // A run that was given a test environment at inventory may write there; every other run holds all writes back.
-  const { confirmDeclaration, decideWrites, DEFAULT_WRITE_SPACING_SECONDS, grantOriginsOf, grantsOf, LOCAL_TEST_ENVIRONMENT_NL, recordWrites, setRunWrites, raiseWrites, spacingNl, writeAccess, writesForRun } = await import("./lib/writes.ts");
-  if (command !== "inventory" && (values["allow-writes"] || values["test-environment"] !== undefined || values["declared-by"] !== undefined || (values["max-writes"] !== undefined && command !== "writes"))) {
-    throw new Error("--allow-writes, --test-environment, --declared-by en --max-writes horen bij inventory: daar wordt voor de hele run vastgelegd of er verstuurd mag worden, en hoe vaak");
+  const { DECLARATION_FILE, declareForRun, decideWrites, forgetDeclaration, DEFAULT_WRITE_SPACING_SECONDS, extendDeclaration, grantOriginsOf, grantsOf, LOCAL_TEST_ENVIRONMENT_NL, recordWrites, setRunWrites, raiseWrites, spacingNl, writeAccess, writesForRun } = await import("./lib/writes.ts");
+  // `writes --add-origin` extends a declaration, so it takes --declared-by too.
+  const extending = command === "writes" && values["add-origin"] !== undefined;
+  if (command !== "inventory" && (values["allow-writes"] || values["test-environment"] !== undefined || (values["declared-by"] !== undefined && !extending) || (values["max-writes"] !== undefined && command !== "writes"))) {
+    throw new Error("--allow-writes, --test-environment, --declared-by en --max-writes horen bij inventory: daar wordt voor de hele run vastgelegd of er verstuurd mag worden, en hoe vaak. Alleen een verklaring uitbreiden kan later: writes --run <run> --add-origin <origin> --declared-by \"<naam>, <functie>\"");
   }
+  if (command !== "writes" && values["add-origin"] !== undefined) throw new Error("--add-origin hoort bij writes: het voegt een origin toe aan de verklaarde testomgeving van een run");
+  if (extending && values["max-writes"] !== undefined) throw new Error("--add-origin en --max-writes gaan apart: eerst de origin erbij, dan in een tweede commando het budget omhoog");
+  if (extending && (values["recorded-via"] !== undefined || values.confirmation !== undefined || values.summary !== undefined)) throw new Error(`een verklaring uitbreiden legt de assistent nooit vast, ook niet na een bevestiging in het gesprek. ${(await import("./lib/recorded.ts")).HUMAN_AT_TERMINAL_NL}`);
   if (command !== "writes" && values.origin !== undefined) throw new Error("--origin hoort bij writes: het zegt welk budget omhoog gaat in een run met een budget per origin");
   // How a statement of a person came about is recorded with it. An answer and a decision may be recorded by the agent in the
   // conversation; a signature and the declaration for sending only by a person at an interactive terminal.
@@ -622,6 +647,31 @@ async function main(): Promise<void> {
       await login({ run: values.run, url: values.url, role: values.role, out: values.out, from: values.from, idle: values.idle });
       return;
     }
+    case "check-login": {
+      // 1 means something blocks the inventory; 2 that the dry run itself did not run, so nothing is known.
+      if (!values.run) {
+        process.stderr.write("loep: check-login vraagt --run <run>\n");
+        process.exitCode = 2;
+        return;
+      }
+      const { checkLogin, checkLoginNl, errorWithoutAddressNl, NoLoginError } = await import("./commands/check-login.ts");
+      // --url may be given more than once; the option itself keeps only the last.
+      const urls = argv.flatMap((arg, index) => (arg === "--url" ? [argv[index + 1] ?? ""] : arg.startsWith("--url=") ? [arg.slice(6)] : [])).filter((url) => url !== "" && !url.startsWith("-"));
+      try {
+        const result = await checkLogin({ run: values.run, urls });
+        process.stdout.write(values.json ? `${JSON.stringify(result, null, 2)}\n` : checkLoginNl(result, values.details));
+        process.exitCode = result.ok ? 0 : 1;
+      } catch (error) {
+        if (error instanceof NoLoginError) {
+          process.stderr.write(`loep: ${error.message}\n`);
+          process.exitCode = 1;
+        } else {
+          process.stderr.write(`loep: de proef van de inlog liep vast: ${errorWithoutAddressNl(error)}\n`);
+          process.exitCode = 2;
+        }
+      }
+      return;
+    }
     case "watch-session": {
       if (!values.run) throw new Error("watch-session needs --run <run>");
       const { watchSession } = await import("./commands/watch-session.ts");
@@ -633,9 +683,18 @@ async function main(): Promise<void> {
     }
     case "inventory": {
       if (!target || !values.out) throw new Error("inventory needs a URL and --out <run>");
-      const permission = decideWrites(target, { allowWrites: values["allow-writes"], testEnvironment: values["test-environment"], declaredBy: values["declared-by"], maxWrites: values["max-writes"] });
-      // A declared test environment is confirmed by a person at a terminal before anything starts.
-      if (permission && grantsOf(permission).some((grant) => grant.declaredBy)) Object.assign(permission, await confirmDeclaration(permission));
+      let permission = decideWrites(target, { allowWrites: values["allow-writes"], testEnvironment: values["test-environment"], declaredBy: values["declared-by"], maxWrites: values["max-writes"] });
+      // A declared test environment is confirmed by a person at a terminal before anything starts, and kept in the
+      // run directory at once: a retry there after a failed inventory reuses it. An inventory without a declaration
+      // forgets one that was kept, so a declaration that was taken away never comes back.
+      if (permission && grantsOf(permission).some((grant) => grant.declaredBy)) {
+        const { originsOfRun } = await import("./lib/origins.ts");
+        const declared = await declareForRun(values.out, permission, { target, site: originsOfRun(target, values["also-origin"]), mailbox: values.mailbox !== undefined || values["mail-link-origin"] !== undefined });
+        permission = declared.permission;
+        const { DECLARATION_IGNORE_NL, ignoreSecrets } = await import("./lib/login.ts");
+        ignoreSecrets(values.out, [DECLARATION_FILE], DECLARATION_IGNORE_NL);
+        for (const note of declared.notesNl) process.stdout.write(`${note}\n`);
+      } else forgetDeclaration(values.out);
       const { confirmMailbox, decideMailbox, recordMailbox, runAddress } = await import("./lib/mailbox.ts");
       const mailbox = values.mailbox === undefined ? null : decideMailbox(values.mailbox, permission, undefined, values["mail-link-origin"]);
       // A mailbox on another machine holds real mail: a person confirms it before anything starts.
@@ -676,6 +735,8 @@ async function main(): Promise<void> {
         await recordMailbox(values.out, mailbox.mark);
         process.stdout.write(`mailbox aangesloten (${mailbox.mark.kind}): de testwaarde email in een formulier gaat naar het adres van deze run, en mail wait neemt de links uit de mail. Adres en codes staan alleen in secrets.json, buiten het zegel en het rapport.\n`);
       }
+      // The inventory succeeded and the manifest holds the permission: a later inventory confirms anew.
+      forgetDeclaration(values.out);
       // One block per grant: a site on this machine and a chat declared next to it each have their own budget.
       for (const grant of permission ? grantsOf(permission) : []) {
         const origins = grantOriginsOf(grant);
@@ -868,7 +929,27 @@ async function main(): Promise<void> {
       return;
     }
     case "writes": {
-      if (!values.run || !values["max-writes"]) throw new Error("writes needs --run <run> and --max-writes <n>");
+      if (values.run && extending) {
+        const { refuseUnderSeal } = await import("./lib/seal.ts");
+        refuseUnderSeal(`${values.run}/manifest.json`);
+        const extended = await extendDeclaration(values.run, values["add-origin"]!, values["declared-by"], undefined, values.origin);
+        const extension = extended.extended!.at(-1)!;
+        const grant = grantsOf(extended).find((candidate) => candidate.origin === extension.grant)!;
+        process.stdout.write(`versturen toegestaan naar ${grantOriginsOf(grant).join(" en ")}: ${extension.origins.join(" en ")} erbij, verklaard door ${extension.declaredBy.name} (${extension.declaredBy.role})\n`);
+        process.stdout.write(`budget voor versturen: ten hoogste ${grant.maxWrites} verzendingen naar die origins samen voor de hele run; de nieuwe origin${extension.origins.length > 1 ? "s krijgen" : " krijgt"} geen eigen budget\n`);
+        process.stdout.write(`let op: de naam staat in manifest.json van deze run; het rapport en de verklaring noemen alleen de functie (${extension.declaredBy.role}). Wie de map van de run deelt of publiceert, deelt ook de naam.\n`);
+        const { sessionProcessRunning } = await import("./session/client.ts");
+        if (await sessionProcessRunning(values.run)) {
+          // The session process fixed where it may send when it started; the values of a login it looks up again for every new browser context.
+          const { loginForRun } = await import("./lib/login.ts");
+          const login = loginForRun(values.run);
+          const loginNow = login !== null && grantOriginsOf(grant).includes(login.origin) ? ` Waarden uit de inlog kunnen wel nu al naar ${extension.origins.join(" en ")} gaan, in elke pagina die het sessieproces hierna opent.` : "";
+          process.stdout.write(`let op: er loopt een sessieproces voor deze run. Het legde bij zijn start vast waarheen het mag versturen, dus versturen naar ${extension.origins.join(" en ")} wacht tot het opnieuw start: tot dan houdt het die verzoeken tegen.${loginNow} Stop de sessies (session stop --run ${values.run}) en start ze opnieuw. Elk ander commando leest de nieuwe origin vanzelf\n`);
+        }
+        else process.stdout.write("elk commando en elke sessie die hierna start, mag naar de nieuwe origin versturen\n");
+        return;
+      }
+      if (!values.run || !values["max-writes"]) throw new Error("writes needs --run <run> and --max-writes <n>, or --add-origin <origin> and --declared-by");
       const { refuseUnderSeal } = await import("./lib/seal.ts");
       refuseUnderSeal(`${values.run}/manifest.json`);
       const raised = await raiseWrites(values.run, values["max-writes"], recording, undefined, values.origin);
@@ -942,6 +1023,7 @@ async function main(): Promise<void> {
         ...(values.model === undefined ? {} : { model: values.model }),
         ...(values.command === undefined ? {} : { command: values.command }),
         ...(values["pass-env"] === undefined ? {} : { passEnv: values["pass-env"] }),
+        ...(values.images === undefined ? {} : { images: values.images }),
       });
       // An absolute run, as every other command resolves it: the agents work in a folder beside the run, and a
       // relative path would point from there and not from where the person stands.
@@ -983,7 +1065,7 @@ async function main(): Promise<void> {
     case "evaluate": {
       if (!values.run || !values.name) throw new Error("evaluate needs --run <run> and --name <site>");
       const { evaluate } = await import("./commands/evaluate.ts");
-      const result = await evaluate({ run: values.run, name: values.name, organisation: values.organisation ?? null, model: values.model ?? "niet opgegeven", previous: values.previous });
+      const result = await evaluate({ run: values.run, name: values.name, organisation: values.organisation ?? null, model: values.model ?? "niet opgegeven", previous: values.previous, url: values.url });
       process.stdout.write(`${JSON.stringify(result.summary["2.2"])}\n`);
       return;
     }
@@ -1254,6 +1336,9 @@ async function main(): Promise<void> {
       const site = stored === undefined ? null : siteState(state, stored.slug);
       if (site !== null && site.phase !== "klaar") throw new Error(`de run van ${site.slug} staat op "${site.phase}", niet op klaar; alleen een klaar onderzoek wordt ingepakt. Hervatten of afmaken gaat eerst, inpakken kan daarna`);
       if (site !== null && regieRuns(site)) throw new Error(`de regie van ${site.slug} loopt nog (proces ${String(site.regiePid)}); wacht tot die stopt`);
+      const { startedNl, startedRuns } = await import("./harness/started.ts");
+      const beside = site === null ? [] : startedRuns(site.slug).filter(({ pid }) => pid !== process.pid);
+      if (site !== null && beside.length > 0) throw new Error(`van de regie van ${site.slug} loopt nog ${startedNl(beside)}; wacht tot dat klaar is`);
       const check = await checkSeal(run);
       if (check === null) throw new Error(`deze run is niet verzegeld; alleen een klaar onderzoek wordt ingepakt. Verzegel eerst met: loep audit seal --run ${run}`);
       if (check.problems.length > 0) throw new Error(`het zegel klopt niet, dus een archief zou ook niet kloppen: ${check.problems.slice(0, 3).join("; ")}${check.problems.length > 3 ? `; en nog ${check.problems.length - 3}` : ""}`);

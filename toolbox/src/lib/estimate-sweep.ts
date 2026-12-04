@@ -1,3 +1,4 @@
+import { LISTEN_LIMITS } from "./listen-limits.ts";
 import type { StepProgress, SweepCommand } from "./progress.ts";
 
 /**
@@ -51,6 +52,11 @@ export interface SweepWork {
   navigationDelaySeconds: number;
   /** The limits of the probes of `states` over all pages: kinds of control pressed, and controls pointed at. */
   limits: { press: number; hover: number };
+  /**
+   * The audio and video files `documents` listens to, once each: the duration of each as the browser read it,
+   * null when it did not. Absent before `collect` found them, or when the run has none.
+   */
+  mediaFiles?: (number | null)[];
 }
 
 /**
@@ -65,8 +71,8 @@ export const SWEEP_COEFFICIENTS = {
   /** A page when nothing was counted: about what the test site has. */
   typicalPage: { links: 30, controls: 15, forms: 2 },
   collect: {
-    /** Loads per page: light, dark, three sizes, 320 wide, narrow, between the widths, skip link, motion, text spacing. */
-    loads: 11,
+    /** Loads per page: light, dark, three sizes, 320 wide, narrow, between the widths, skip link, motion, only the text larger, text spacing. */
+    loads: 12,
     perPage: 2,
     /**
      * A link is walked to with Tab three times (light, dark, narrow), with a picture of its focus each time.
@@ -75,8 +81,17 @@ export const SWEEP_COEFFICIENTS = {
      */
     perLink: 1.15,
     perControl: 0.2,
-    /** A state of the site model is opened by its recipe and measured with less than a page: this share of the mean page. 14 seconds a state on the test site, about 55 elsewhere. */
-    capturedStateShare: 0.45,
+    /**
+     * A page with a form is loaded once more to paste into its password and code fields (3.3.8), with about a
+     * second for the pastes. Which pages have such a field is not known before `collect`: a form stands for it.
+     */
+    pasteLoadsIfForms: 1,
+    pastePerPage: 1,
+    /**
+     * A state of the site model is opened by its recipe and measured with less than a page: this share of the mean page. 14 seconds a state on the test site, about 55 elsewhere,
+     * measured before each state also got only the text larger (two waits of a quarter second and a picture of the whole page), reckoned at 0.05 more.
+     */
+    capturedStateShare: 0.5,
   },
   contrast: {
     /** One page in one pass, besides its load: 0.36 seconds at 320 wide on 223 pages elsewhere. */
@@ -94,8 +109,10 @@ export const SWEEP_COEFFICIENTS = {
      * Forms and buttons: each page twice in the default window (forms, settings) and once narrow, and each
      * button that is new once on a fresh page. On the test site 6 seconds a page in the default window with
      * two or three forms, 1 narrow, and 10 for a button; 7, 22 and 84 buttons on runs of 19, 19 and 223 pages.
+     * Since a button that only shows text counts (#836), the page is read until it holds still after a reaction,
+     * the pointer rests on the button before the click, and a button that shows text is pressed twice more: about 2 seconds more.
      */
-    forms: { perPage: 1.5, perForm: 1.6, narrowPerPage: 0.5, triggerShare: 0.15, perTrigger: 9 },
+    forms: { perPage: 1.5, perForm: 1.6, narrowPerPage: 0.5, triggerShare: 0.15, perTrigger: 11 },
     /** The single keys on every page; a page loads again after a key that did something. 7 seconds a page on the test site, where many keys do something; less elsewhere. */
     keys: { perPage: 4.5 },
     /** The single keys in every state of the model, opened by its recipe: 7 and 10 seconds on the test site. */
@@ -120,6 +137,14 @@ export const SWEEP_COEFFICIENTS = {
      */
     groupsWithPagesAtOnce: ["keys", "pointer", "arrows"],
   },
+  /**
+   * Listening to one audio or video file in `documents`: fetching, ffmpeg and whisper (ggml-small) at the same
+   * time. On the test site three files of 5 to 12 seconds took 5.5 seconds together on a busy machine, about
+   * 1.5 seconds a file and 0.1 a second of sound; per second of sound twice that is taken, as whisper was not
+   * timed on long files yet. A file of unknown length is reckoned at three minutes. Listening stops at the limits
+   * of `LISTEN_LIMITS`: a number of files, and a time for the run.
+   */
+  listen: { perFile: 2, perMediaSecond: 0.2, typicalSeconds: 180, maxMediaSeconds: 600 },
   /**
    * How much slower one page, pass or group gets when more run at once: `1 + (at once − 1) × slowdown`.
    * The browsers share this machine and the site. From the run elsewhere with six at once: `states` took
@@ -222,7 +247,7 @@ export function sweepPlans(work: SweepWork, atOnce: number, local: boolean): Rec
   const meanLoad = pages.length > 0 ? sum(pages.map((page) => page.load)) / pages.length : SWEEP_COEFFICIENTS.loadSeconds[local ? "local" : "remote"];
   const c = SWEEP_COEFFICIENTS;
 
-  const collectPage = (page: (typeof pages)[number]): number => c.collect.loads * page.load + c.collect.perPage + c.collect.perLink * page.links + c.collect.perControl * page.controls;
+  const collectPage = (page: (typeof pages)[number]): number => c.collect.loads * page.load + c.collect.perPage + c.collect.perLink * page.links + c.collect.perControl * page.controls + (page.page.forms > 0 ? c.collect.pasteLoadsIfForms * page.load + c.collect.pastePerPage : 0);
   const meanPage = pages.length > 0 ? sum(pages.map(collectPage)) / pages.length : c.collect.loads * meanLoad + c.collect.perPage;
   const collectAtOnce = Math.max(1, Math.min(atOnce, pages.length || 1));
   const collect = layout({
@@ -404,4 +429,11 @@ export function runningStep(plan: StepPlan, progress: StepProgress, now?: string
     slowest: holding ? { id: holding.entry.lane.id, part: holding.entry.at?.part ?? null, done: holding.entry.at?.done ?? 0, total: holding.entry.at?.total ?? 0, remainingSeconds: Math.round(holding.seconds) } : null,
     pages: plan.spread === "pages" ? { done: pagesLane?.done ?? 0, total: pagesLane?.total ?? plan.lanes[0]?.parts[0]?.units.length ?? 0 } : null,
   };
+}
+
+/** Seconds `documents` takes to listen to the audio and video files of the run, within the limits of listening. Zero without files. */
+export function listenSeconds(work: Pick<SweepWork, "mediaFiles">): number {
+  const c = SWEEP_COEFFICIENTS.listen;
+  const each = (work.mediaFiles ?? []).slice(0, LISTEN_LIMITS.maxFiles).map((duration) => c.perFile + c.perMediaSecond * Math.min(c.maxMediaSeconds, duration ?? c.typicalSeconds));
+  return Math.round(Math.min(LISTEN_LIMITS.runMs / 1000, each.reduce((total, seconds) => total + seconds, 0)));
 }

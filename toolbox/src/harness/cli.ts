@@ -16,20 +16,22 @@ import { readSchedule, windowAt } from "./breedte.ts";
 import { handOutMissing, lockPath, lockPaths, NotStartedError, pauseSite, runSite, spaceForRunNl, StoppedError, transcriptPath } from "./runner.ts";
 import { acquireLock, brokenStateNl, changeSite, isGone, PHASES_NL, readLock, readState, readStateOrThrow, readStateStrict, regieRuns, releaseLock, siteState, standNl, stillRuns, updateSite, type RunnerLock, type SiteState } from "./state.ts";
 import { momentNl } from "./time.ts";
-import { probeProblemNl } from "./probe.ts";
+import { askModel, probeProblemNl } from "./probe.ts";
 import { letSignalsIn, signalGroup } from "./process.ts";
+import { startedNl, startedRuns, stopStarted, type Started } from "./started.ts";
 import { readSettings, settingsPath, writeSettings } from "./settings.ts";
 import { versionNl } from "./version.ts";
 import { watch } from "./watch.ts";
 
 const USAGE = `loep setup|add|run|status|pause|resume|stop|log|watch|doctor: het harnas, loep over een backlog van sites, met een mens erbij waar dat nodig is
 
-  setup [--agent ${BACKENDS.join("|")}] [--model <model>] [--command <programma>] [--pass-env <naam>]...
+  setup [--agent ${BACKENDS.join("|")}] [--model <model>] [--command <programma>] [--pass-env <naam>]... [--images]
                                          Stel in waarop nieuwe sites draaien. Zonder opties vraagt loep het.
-                                         loep bewaart het pas als het model antwoordt. Zonder terminal en
-                                         zonder opties toont het wat er is ingesteld
+                                         loep bewaart het pas als het model een getal in een afbeelding
+                                         leest, en zet op OpenCode images: true aan als dat nodig is.
+                                         Zonder terminal en zonder opties toont het wat er is ingesteld
   add <url> [--slug <naam>] [--name <naam>] [--organisation <naam>] [--purpose verbeteren|verantwoorden]
-            [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]...
+            [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]... [--images]
             [--allow-sending] [--max-sends <n>] [--also-origin <url>]... [--never-open <host>]...
             [--login-page <url> --login-role <rol>] [--at-once <n>] [--navigation-delay <s>] [--mailbox <url>]
             [--vendor-tag <prefix>]... [--note <tekst>]
@@ -55,7 +57,7 @@ const USAGE = `loep setup|add|run|status|pause|resume|stop|log|watch|doctor: het
   doctor [--probe] [<site> | --run <site>]
                                          Controleer wat een run nodig heeft, en met een site de
                                          schijfruimte, de checkout, de agent en de regie van die run.
-                                         --probe stelt elk model een korte vraag
+                                         --probe laat elk model een getal in een afbeelding lezen
 
 De menselijke stappen van een run staan onder \`audit\`: \`loep audit login <site>\` opent het venster
 waarin je zelf met het testaccount inlogt, en \`loep audit answer|sign|decide <site>\` geven de terminal aan
@@ -67,7 +69,7 @@ De backlog staat in ${backlogPath()} en de stand van de backlog in ${stateDir()}
 
 /** The help of `loep dev meting`: the one verb of the harness that lives under `dev`. */
 const METING_USAGE = `loep dev meting [--sites <n>] [--only <site>] [--new]
-                [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]...
+                [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]... [--images]
 
 Meet loep op zijn eigen testwebsites, met de regie en de skill, in een backlog apart van die van echte
 eigenaren. Vereist een draaiende testsite: just testsite.
@@ -75,7 +77,7 @@ eigenaren. Vereist een draaiende testsite: just testsite.
   --sites <n>   Hoeveel testwebsites, één voor één
   --only <site> Alleen deze site
   --new         Begin naast de run die er al staat
-  --agent, --model, --command, --pass-env
+  --agent, --model, --command, --pass-env, --images
                 Waarop testwebsites draaien die nog niet in de backlog van de meting staan. Zonder deze
                 opties is dat wat loep setup bewaarde. Wat al in die backlog staat, verandert niet
 `;
@@ -89,6 +91,7 @@ const OPTIONS = {
   model: { type: "string" },
   command: { type: "string" },
   "pass-env": { type: "string", multiple: true },
+  images: { type: "boolean" },
   "allow-sending": { type: "boolean" },
   "max-sends": { type: "string" },
   "also-origin": { type: "string", multiple: true },
@@ -201,6 +204,8 @@ function statusTextNl(site: Site, site_: SiteState, words: string[] = []): strin
         : `  Het proces van loep is weg terwijl de run nog liep. loep run --only ${site.slug} gaat verder in dezelfde run.`,
     );
   }
+  const beside = site_.phase === "loopt" && !isGone(site_) ? [] : startedRuns(site.slug);
+  if (beside.length > 0) lines.push("", `  Van de regie loopt nog ${startedNl(beside)}. Hervatten kan pas als dat weg is. Stop het met: loep stop ${site.slug}`);
   if (site_.phase === "fout" && !site_.question) {
     lines.push("", "  De regie stopte zonder vraag en zonder verzegelde run. De laatste regels:");
     for (const word of words) lines.push(`    ${word}`);
@@ -383,6 +388,7 @@ interface ChoiceFlags {
   model?: string | undefined;
   command?: string | undefined;
   "pass-env"?: string[] | undefined;
+  images?: boolean | undefined;
 }
 
 /**
@@ -390,10 +396,10 @@ interface ChoiceFlags {
  * come from the settings, because a start command or a key for one model says nothing about another.
  */
 function choiceOfFlags(flags: ChoiceFlags): RawChoice | null {
-  if (flags.agent === undefined && flags.model === undefined && flags.command === undefined && flags["pass-env"] === undefined) return null;
+  if (flags.agent === undefined && flags.model === undefined && flags.command === undefined && flags["pass-env"] === undefined && flags.images === undefined) return null;
   // A model on its own would pick an agent for the person, and perhaps not the one that was set up.
   if (flags.agent === undefined || flags.model === undefined) throw new Error("geef --agent en --model samen op; de andere opties horen daarbij. Zonder al deze opties geldt wat loep setup bewaarde");
-  return { agent: flags.agent.trim(), model: flags.model.trim(), command: flags.command?.trim() ?? null, passEnv: flags["pass-env"] ?? [] };
+  return { agent: flags.agent.trim(), model: flags.model.trim(), command: flags.command?.trim() ?? null, passEnv: flags["pass-env"] ?? [], ...(flags.images === true ? { images: true } : {}) };
 }
 
 /** The models the person has in opencode, or an empty list when it does not say: then they type the name. */
@@ -405,7 +411,7 @@ function opencodeModels(command: string | null): string[] {
 /** More than this on a screen hides the question below it. */
 const MODELS_SHOWN = 20;
 
-/** Ask for the four parts of a choice. Enter keeps what was set up; a model is never filled in otherwise. */
+/** Ask for the parts of a choice that only a person knows. Enter keeps what was set up; a model is never filled in otherwise. */
 async function askChoice(before: Choice | null): Promise<RawChoice> {
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   const ask = async (question: string, fallback: string): Promise<string> => (await terminal.question(`${question}${fallback === "" ? "" : ` (leeg: ${fallback})`}: `)).trim() || fallback;
@@ -434,7 +440,11 @@ async function askChoice(before: Choice | null): Promise<RawChoice> {
   }
 }
 
-/** Set up what new sites run on. Nothing is kept until the model answered, so a typo replaces nothing that works. */
+/**
+ * Set up what new sites run on. Nothing is kept until the model read the number in a picture, so a typo
+ * replaces nothing that works. This is the only place that tries the setting for images: every other start
+ * takes the choice as it is, and says what is wrong with it.
+ */
 async function setUp(flags: ChoiceFlags): Promise<Choice> {
   let raw = choiceOfFlags(flags);
   if (raw === null) {
@@ -447,12 +457,20 @@ async function setUp(flags: ChoiceFlags): Promise<Choice> {
     }
     raw = await askChoice(before);
   }
-  const choice = toChoice(raw);
-  process.stdout.write("loep stelt het model een korte vraag.\n");
-  const problem = await probeProblemNl(choice);
-  if (problem !== null) throw new Error(`deze keuze werkt niet: ${problem}. Er is niets bewaard`);
+  let choice = toChoice(raw);
+  process.stdout.write("loep laat het model een getal in een afbeelding lezen.\n");
+  let answer = await askModel(choice);
+  let alsoNl = "";
+  if (answer.blind && choice.agent === "opencode" && choice.images !== true) {
+    process.stdout.write("Dat lukt niet. loep probeert het nog een keer met images: true, want OpenCode weet niet van elk model dat het afbeeldingen aankan.\n");
+    choice = { ...choice, images: true };
+    answer = await askModel(choice);
+    // OpenCode can give an error now that points at the model or the key, but without images it did answer.
+    if (!answer.blind) alsoNl = "zonder images: true ziet het model de afbeelding niet, en met images: true lukt het ook niet: ";
+  }
+  if (answer.problemNl !== null) throw new Error(`deze keuze werkt niet: ${alsoNl}${answer.problemNl}. Er is niets bewaard`);
   writeSettings(choice);
-  process.stdout.write(`Het model antwoordt. Nieuwe sites draaien op ${choiceNl(choice)} (${settingsPath()}).\n`);
+  process.stdout.write(`Het model ziet de afbeelding. Nieuwe sites draaien op ${choiceNl(choice)} (${settingsPath()}).\n`);
   return choice;
 }
 
@@ -662,7 +680,8 @@ function signalStop(pid: number): boolean {
  * "gepauzeerd", unless its regie still runs: then the run has not stopped, and the state says so.
  */
 async function settledAfterStop(slug: string): Promise<SiteState> {
-  for (let attempt = 0; attempt < 50; attempt++) {
+  // Longer than loep itself waits for its regie and the commands (STOP_MS in runner.ts).
+  for (let attempt = 0; attempt < 150; attempt++) {
     const now = siteState(readState(statePath()), slug);
     if (now.phase !== "loopt") return now;
     // `isGone` once per round: a process that dies between two calls makes the second answer disagree with
@@ -691,6 +710,26 @@ async function settledAfterRegieStop(slug: string, stopped: SiteState): Promise<
         regieRuns(stopped) ? { pid: null } : { phase: "gepauzeerd", pid: null, regiePid: null, regieSince: null, toldNl: null },
   );
 }
+
+/** Stop what the regie started, and say what went wrong with that. */
+function stopCommands(slug: string): void {
+  for (const problem of stopStarted(slug)) process.stderr.write(`loep: ${problem}\n`);
+}
+
+/**
+ * Stop what the regie left running, once no loep works on the site any more. Returns what does not stop:
+ * the site cannot start while that runs.
+ */
+async function settledCommands(slug: string): Promise<Started[]> {
+  if (holderOf(slug) !== null) return startedRuns(slug);
+  stopCommands(slug);
+  for (let attempt = 0; attempt < 50 && startedRuns(slug).length > 0; attempt++) await new Promise((done) => setTimeout(done, 100));
+  return startedRuns(slug);
+}
+
+/** How a stop ends: what still runs has to be gone first. */
+const goOnNl = (slug: string, left: Started[]): string =>
+  left.length === 0 ? `De run blijft staan; ga verder met: loep resume ${slug}` : `Er loopt nog ${startedNl(left)}. De run blijft staan; wacht tot dat weg is en ga dan verder met: loep resume ${slug}`;
 
 /** What loep needs after a person did something, said to the regie at the next resume. */
 const AFTER_NL: Record<string, string> = {
@@ -808,6 +847,10 @@ async function main(argv: string[]): Promise<void> {
       if (regieRuns(known)) {
         throw new Error(`de regie van ${site.slug} loopt nog in proces ${String(known.regiePid)}, ook al is loep zelf weg. Stop die eerst: loep stop ${site.slug}. Daarna: loep pause ${site.slug}`);
       }
+      const beside = startedRuns(site.slug);
+      if (beside.length > 0 && holderOf(site.slug) === null) {
+        throw new Error(`van de regie van ${site.slug} loopt nog ${startedNl(beside)}. Stop dat eerst: loep stop ${site.slug}. Daarna: loep pause ${site.slug}`);
+      }
       const holder = holderOf(site.slug);
       if (holder !== null) {
         throw new Error(`loep gaat ${site.slug} net starten, in proces ${String(holder.pid)}. Stop dat eerst: loep stop ${site.slug}. Daarna: loep pause ${site.slug}`);
@@ -828,19 +871,23 @@ async function main(argv: string[]): Promise<void> {
         const after = await settledAfterStop(site.slug);
         const ended = after.phase !== "loopt" ? `, stand ${standNl(after)}` : "; het duurt nog even voor het stopt";
         const heard = signalled ? `kreeg het stopsignaal in proces ${String(known.pid)}` : `was in proces ${String(known.pid)} al weg`;
-        process.stdout.write(`${site.slug}: loep ${heard}${ended}. De run blijft staan; ga verder met: loep resume ${site.slug}\n`);
+        const goOn = after.phase === "loopt" ? `De run blijft staan; kijk of alles weg is met: loep status ${site.slug}` : goOnNl(site.slug, await settledCommands(site.slug));
+        process.stdout.write(`${site.slug}: loep ${heard}${ended}. ${goOn}\n`);
         return;
       }
       // A loep that was killed with a signal it could not catch leaves its regie behind: that one gets the signal itself.
       if (regieRuns(known)) {
         const regiePid = known.regiePid!;
         // Its group, or an agent behind a start script would go on in the run.
+        // First what she started, so nothing new begins while she stops.
+        stopCommands(site.slug);
         signalGroup(regiePid, "SIGTERM");
         const after = await settledAfterRegieStop(site.slug, known);
+        const left = await settledCommands(site.slug);
         process.stdout.write(
           regieRuns(after)
             ? `${site.slug}: de regie in proces ${String(regiePid)} kreeg het stopsignaal, maar die of een agent eronder loopt nog. De run blijft staan; wacht tot alles is gestopt en ga dan verder met: loep resume ${site.slug}\n`
-            : `${site.slug}: de regie stopte in proces ${String(regiePid)}, ook al was loep zelf weg. De run blijft staan; ga verder met: loep resume ${site.slug}\n`,
+            : `${site.slug}: de regie stopte in proces ${String(regiePid)}, ook al was loep zelf weg. ${goOnNl(site.slug, left)}\n`,
         );
         return;
       }
@@ -850,6 +897,13 @@ async function main(argv: string[]): Promise<void> {
         for (let attempt = 0; attempt < 50 && holderOf(site.slug) !== null; attempt++) await new Promise((done) => setTimeout(done, 100));
         const ended = holderOf(site.slug) === null ? `stand ${standNl(siteState(readStateOrThrow(statePath()), site.slug))}` : "het duurt nog even voor het stopt";
         process.stdout.write(`${site.slug}: loep kreeg het stopsignaal in proces ${String(holder.pid)}, dat de site ging starten; ${ended}\n`);
+        return;
+      }
+      // Both can be gone while a command the regie detached works on.
+      const beside = startedRuns(site.slug);
+      if (beside.length > 0) {
+        const left = await settledCommands(site.slug);
+        process.stdout.write(`${site.slug}: loep en de regie waren al weg, maar er liep nog ${startedNl(beside)}. ${goOnNl(site.slug, left)}\n`);
         return;
       }
       throw new Error(`${site.slug} loopt niet: er is geen loep en geen regie om te stoppen`);

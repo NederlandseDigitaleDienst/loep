@@ -10,7 +10,7 @@ import { aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL,
 import { matchFindings, sideOf } from "../lib/difference.ts";
 import { keyCheckDeviates, keyCheckFor, keyCheckLinesNl } from "../lib/keycheck.ts";
 import { documentScopeNl, evaluationDocuments, omittedByPageLimit, siteDocuments } from "../lib/documents.ts";
-import { excludedPathNl, loginServicesLinked, pagesInScopeNl, siteOrigins, thirdPartiesOutOfScopeNl } from "../lib/origins.ts";
+import { excludedPathNl, loginServicesLinked, pagesInScopeNl, siteAddressFor, siteOrigins, thirdPartiesOutOfScopeNl } from "../lib/origins.ts";
 import { readJudgedOn } from "../lib/judged-on.ts";
 import { type Manifest, stepStart, sweepToolchain, writeManifest } from "../lib/manifest.ts";
 import { agentPhaseTimings } from "../lib/timing.ts";
@@ -45,6 +45,8 @@ export interface EvaluateOptions {
   model: string;
   /** Evaluation of an earlier round of the same site: findings that recur keep their identifier. */
   previous?: string | undefined;
+  /** The address the report names for the site (`--url`); the scope stays that of the inventory. */
+  url?: string | undefined;
 }
 
 /** Where the measurement of each version of loep as a whole is kept, one file per version. */
@@ -61,9 +63,9 @@ export function readVersionAccuracy(version: string, dir = VERSIONS_DIR): Versio
   const value = JSON.parse(readFileSync(path, "utf8")) as unknown;
   const problems = versionAccuracyProblems(value, version);
   if (problems.length > 0) throw new Error(`${path}: ${problems.join("; ")}`);
-  const { measuredAt, againstNl, resultNl, agent, model } = value as VersionAccuracy;
+  const { measuredAt, againstNl, resultNl, agent, model, images } = value as VersionAccuracy;
   // Both or nothing: half of it says nothing about what was measured.
-  return { version, measuredAt, againstNl, resultNl, ...(measuredWithProblems(value).length === 0 ? { agent: agent!.trim(), model: model!.trim() } : {}) };
+  return { version, measuredAt, againstNl, resultNl, ...(measuredWithProblems(value).length === 0 ? { agent: agent!.trim(), model: model!.trim(), ...(images === true ? { images } : {}) } : {}) };
 }
 
 /** Short uppercase prefix for finding identifiers, derived from the site name. */
@@ -131,6 +133,8 @@ export async function gatherVerdicts(runDir: string, task: InstrumentTask, obser
 export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   const startedAt = stepStart();
   const run = await loadRun(options.run);
+  // The address the report names for the site; a wrong --url stops here, before any work.
+  const address = siteAddressFor(run.inventory.baseUrl, { url: options.url, loggedIn: Boolean(run.login) });
   const manifest = await readJson<Manifest>(join(options.run, "manifest.json"));
   // A run is judged with instruments: one judge per criterion, then a verifier who writes the final verdict.
   if (!isInstrumentRun(options.run)) throw new Error(NO_TASKS_NL);
@@ -251,7 +255,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   // The read rules of the site model, and the fixed rules of loep that let a request through in a session or the sweep of this run.
   const readsOfRun = [
     ...(run.reads ?? []).map((rule) => ({ method: rule.method, origin: rule.origin, path: rule.path, service: rule.service, reasonNl: rule.reasonNl })),
-    ...fixedReadsUsed([...(observations.records.values() as Iterable<{ reads?: { rule: string; fixed?: true }[] }>), fixedReadsOfSweep(options.run)]).map((rule) => ({ method: rule.method, origin: rule.origin, path: rule.path, ...(rule.query ? { query: rule.query } : {}), reasonNl: rule.reasonNl, fixed: true as const, ...(rule.extra ? { extra: true as const } : {}) })),
+    ...fixedReadsUsed([...(observations.records.values() as Iterable<{ reads?: { rule: string; fixed?: true }[] }>), fixedReadsOfSweep(options.run)]).map((rule) => ({ method: rule.method, origin: rule.origin, path: rule.path, ...("query" in rule && rule.query ? { query: rule.query } : {}), reasonNl: rule.reasonNl, fixed: true as const, ...("extra" in rule && rule.extra ? { extra: true as const } : {}), ...("testEnvironment" in rule ? { testEnvironment: true as const } : {}) })),
   ];
   // A 429 that made the run go slower: the site asked for less traffic, and the run gave it (#749).
   const slowedNl = slowedAfter429Nl(options.run);
@@ -312,7 +316,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   const sweep = sweepToolchain(options.run, manifest.toolbox);
   const evaluation: Evaluation = {
     schema: "loep/evaluation/1",
-    site: { name: options.name, baseUrl: run.inventory.baseUrl, ...(origins.length > 1 ? { origins } : {}), organisation: options.organisation, ...(description ? { descriptionNl: description } : {}) },
+    site: { name: options.name, baseUrl: run.inventory.baseUrl, ...(address !== undefined ? { address } : {}), ...(origins.length > 1 ? { origins } : {}), organisation: options.organisation, ...(description ? { descriptionNl: description } : {}) },
     ...(run.inventory.vendor ? { vendor: run.inventory.vendor } : {}),
     evaluatedAt: manifest.steps.find((step) => step.command === "collect")?.at ?? new Date().toISOString(),
     method: {

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { checkInstrumentVerdict, checkWalk, instrumentPending, instrumentTasks, loadInstrumentIndex, skip, walkWidthFor } from "../src/commands/instrument-tasks.ts";
+import { checkInstrumentVerdict, checkWalk, instrumentPending, instrumentTasks, loadInstrumentIndex, PROCEDURE_HEADING, skip, walkWidthFor } from "../src/commands/instrument-tasks.ts";
 import { useFactor } from "../src/lib/budget.ts";
 import { sha256 } from "../src/lib/canonical.ts";
 import { resolveCriterion } from "../src/lib/evaluation.ts";
@@ -376,7 +376,7 @@ test("a final verdict is checked against the judge, and a changed observation ma
     observations: [seen([again])],
     findings: [finding("F1", [again])],
     candidates: [{ id: "P1-K01", ruling: "finding", finding: "F1", reasonNl: "Opnieuw gemeten: 1,2 op 1." }],
-    verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: true, evidence: [again] }, { key: "F2", reproduced: false, evidence: [], dropped: "notReproduced", reasonNl: "Op een verse pagina meet de datum 4,6 op 1." }] },
+    verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: true, evidence: [again] }, { key: "F2", reproduced: false, evidence: [again], dropped: "notReproduced", reasonNl: "Op een verse pagina meet de datum 4,6 op 1." }] },
   };
   write(join("verdicts", "1.4.3", "final.json"), final);
   assert.deepEqual(await checkInstrumentVerdict(dir, "1.4.3", "final"), []);
@@ -400,6 +400,39 @@ test("a final verdict is checked against the judge, and a changed observation ma
   assert.deepEqual(result.findings.map((entry) => entry.titleNl), ["Kop te licht op de foto"]);
   assert.deepEqual(result.dropped, [{ key: "F2", titleNl: "Datum te licht", locations: [{ page: "P1", where: "#kop > h1", wholePage: true }], reason: "notReproduced", reasonNl: "Op een verse pagina meet de datum 4,6 op 1.", belongsTo: null }]);
   assert.deepEqual(result.droppedNl, ["Datum te licht (P1): niet bevestigd. Op een verse pagina meet de datum 4,6 op 1."]);
+});
+
+test("a drop on the norm is checked against the procedure the verifier's task gave", async () => {
+  const index = await loadInstrumentIndex(dir);
+  const verify = index.tasks.find((task) => task.criterion === "1.4.3")!.verify!;
+  const prompt = readFileSync(join(dir, verify.prompt), "utf8");
+  assert.ok(prompt.includes(PROCEDURE_HEADING), "the template gives the procedure under the heading the check looks for");
+  const final = JSON.parse(readFileSync(join(dir, verify.output), "utf8")) as Verdict;
+  const again = final.verification!.findings[0]!.evidence[0]!;
+  const dropAs = (reasonNl: string): Verdict => ({ ...final, verification: { judgeOutcome: "failed", findings: [final.verification!.findings[0]!, { key: "F2", reproduced: false, evidence: [again], dropped: "notSupported", reasonNl }] } });
+  write(verify.output, dropAs("De datum hoort bij de merknaam in de kop, dus het lichte grijs mag."));
+  assert.match((await checkInstrumentVerdict(dir, "1.4.3", "final")).join(), /a finding dropped as notSupported rests on the procedure/);
+  write(verify.output, dropAs("De datum hoort bij de merknaam in de kop; de procedure zegt: \u201eUitgezonderd zijn tekst in een uitgeschakeld bedieningselement\u201d en \u201etekst in een logo of merknaam\u201d."));
+  assert.deepEqual(await checkInstrumentVerdict(dir, "1.4.3", "final"), []);
+
+  // Moved to another criterion with the passage that places it there: only where a round can still take it as a finding (#811).
+  const cross = { criterion: "1.4.11", page: "P1", where: "rand om de kop", evidence: [again], noteNl: "De rand om de kop is lichtgrijs op wit." };
+  const moveTo = (belongsTo: string): Verdict => ({ ...final, crossCandidates: [{ ...cross, criterion: belongsTo }], verification: { judgeOutcome: "failed", findings: [final.verification!.findings[0]!, { key: "F2", reproduced: false, evidence: [again], dropped: "wrongCriterion", belongsTo, reasonNl: "Het gaat om de rand; de procedure zegt \u201eContrast van randen, pictogrammen en de focusaanduiding hoort bij 1.4.11\u201d." }] } });
+  write(verify.output, moveTo("1.4.11"));
+  assert.deepEqual(await checkInstrumentVerdict(dir, "1.4.3", "final"), [], "the judge of 1.4.11 passed: its verifier rules on what is passed on");
+  write(verify.output, moveTo("1.4.5"));
+  assert.match((await checkInstrumentVerdict(dir, "1.4.3", "final")).join(), /criterion 1\.4\.5 is not in this run/);
+  const judgePath = join(dir, "verdicts", "1.4.11", "oordeel.json");
+  const passedJudge = readFileSync(judgePath, "utf8");
+  const shown = observe("b-1411", "contrast");
+  write(join("verdicts", "1.4.11", "oordeel.json"), { criterion: "1.4.11", outcome: "failed", rule: "R1", summaryNl: "De rand van het zoekveld steekt te weinig af op de startpagina.", observations: [seen([shown])], findings: [finding("F1", [shown])] });
+  assert.deepEqual(await checkInstrumentVerdict(dir, "1.4.11", "judge"), []);
+  write(verify.output, moveTo("1.4.11"));
+  assert.match((await checkInstrumentVerdict(dir, "1.4.3", "final")).join(), /the judge of 1\.4\.11 failed it, and a failed criterion gets no finishing round/);
+  writeFileSync(judgePath, passedJudge);
+  assert.deepEqual(await checkInstrumentVerdict(dir, "1.4.11", "judge"), []);
+  write(verify.output, final);
+  assert.deepEqual(await checkInstrumentVerdict(dir, "1.4.3", "final"), []);
 });
 
 test("a task that has to be done again gets a session of its own", async () => {

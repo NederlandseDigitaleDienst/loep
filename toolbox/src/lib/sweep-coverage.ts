@@ -24,6 +24,9 @@ export interface SweepCoverageGap {
   limitationNl?: string;
 }
 
+/** The file key of a state for a key of its coverage, where the two differ: a failed measurement is recorded under its file. */
+const FILE_OF_COVERAGE: Record<string, string> = { reflow320: "reflow", orderCompared: "order", textAndLanguage: "languages", imageTextRecognised: "pictures", targetSize: "targets" };
+
 /** What a reason says when the browser or the machine failed the measurement, not the site model: a crash, a time limit, a page that gave no answer. */
 const MEASUREMENT_FAILED = /geen antwoord binnen \d+ seconden|crash|Timeout \d+ ?ms exceeded|has been closed/i;
 
@@ -72,7 +75,17 @@ export function sweepCoverageGaps(run: RunData): { coverage: SweepCoverageGap[];
     if (!state.reached) continue;
     // A state that did not open a second time, with the wider spacing or on the dark scheme, was tried: that is told, and running the sweep again does not change it.
     const triedInVain = (name: string): boolean => (state.variantsNotReached ?? []).some((entry) => name.startsWith(entry.variant));
-    const owed = Object.entries(stateCoverage(state as CapturedState, run)).filter(([name, there]) => !there && name !== "singleKeys" && !triedInVain(name)).map(([name]) => name);
+    // A measurement that threw in the first opening: one on full screen throws however often it is tried, another may not.
+    const failedAs = (name: string) => (state.measurementsFailed ?? []).find((entry) => entry.variant === (FILE_OF_COVERAGE[name] ?? name));
+    const absent = Object.entries(stateCoverage(state as CapturedState, run)).filter(([name, there]) => !there && name !== "singleKeys" && !triedInVain(name)).map(([name]) => name);
+    const owed = absent.filter((name) => failedAs(name) === undefined);
+    for (const name of absent.filter((name) => failedAs(name) !== undefined)) {
+      const failed = failedAs(name)!;
+      const place = { check: "coverage", page: null, url: state.url, state: state.id, measured: { missing: [name], failed: failed.variant } };
+      const limitationNl = `In deze toestand kon ${name} niet worden gemeten: ${failed.reasonNl}. Wat die meting zou laten zien, is voor deze toestand niet vastgesteld.`;
+      if (failed.again) coverage.push({ ...place, missingNl: `In deze toestand mislukte de meting ${name}: ${failed.reasonNl}. Draai collect opnieuw.`, fixedBy: "sweep", limitationNl });
+      else limitations.push({ ...place, missingNl: limitationNl });
+    }
     const missing = [...["screenshot", "engines", "facts", "tabwalk"].filter((name) => !state.files[name]), ...owed.filter((name) => name !== "visibleTextAndNames")];
     if (missing.length > 0) coverage.push({ check: "coverage", page: null, url: state.url, state: state.id, missingNl: `In deze toestand ontbreken metingen: ${missing.join(", ")}. Draai collect opnieuw.`, measured: { missing }, fixedBy: "sweep" });
     // A component that did not open on one of its page types: the recipe or the postcondition does not hold there, or the component is not on

@@ -19,6 +19,11 @@ test("the name of a report outside its run says what it is, which site, which da
   assert.equal(handoutSite("https://WWW.Example.NL"), "example.nl");
 });
 
+test("the name of a report outside its run has the address the report names, not the page a run with a login started from", () => {
+  const behindLogin = { site: { baseUrl: "https://mijn.example.nl/zaken/overzicht/", address: "https://www.example.nl/", name: "Voorbeeld" }, evaluatedAt: "2026-11-15T10:20:30.000Z" } as never;
+  assert.equal(handoutName("rapport.pdf", behindLogin, false), "rapport-example.nl-2026-11-15-concept.pdf");
+});
+
 test("handout copies the report that is there to a folder outside the run and leaves the run as it was", async () => {
   const folder = mkdtempSync(join(tmpdir(), "loep-handout-"));
   try {

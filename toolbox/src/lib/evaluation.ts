@@ -316,6 +316,8 @@ export interface Evaluation {
   site: {
     name: string;
     baseUrl: string;
+    /** The address the report names for the site, when that is not `baseUrl`: the one given with `evaluate --url`, or the origin in a run with a login, whose start address is a page behind it. Read it with `siteAddressOf`. */
+    address?: string;
     /** Every origin of the site, the one of `baseUrl` first. Only when the site is spread over more than one (`inventory --also-origin`); read it with `siteOrigins`. */
     origins?: string[];
     organisation: string | null;
@@ -414,7 +416,7 @@ export interface EvaluationChain {
     local?: true;
   };
   /** POST requests that only read and were let through, such as a question to a search service or the request of an embedded player. Absent when there were none, and in older evaluations. */
-  reads?: { method: string; origin: string; path: string; /** The search service whose form a body had to have; absent in evaluations from before it was asked. */ service?: string; reasonNl: string; /** A fixed read rule of loep, such as the POST of an embedded video player; absent for a rule of the site model. */ fixed?: true }[];
+  reads?: { method: string; origin: string; path: string; /** The search service whose form a body had to have; absent in evaluations from before it was asked. */ service?: string; reasonNl: string; /** A fixed read rule of loep, such as the POST of an embedded video player; absent for a rule of the site model. */ fixed?: true; /** A fixed rule for a test server on this machine. */ extra?: true; /** A fixed rule of loep for the test environment of the run, such as a Connect call that only reads. */ testEnvironment?: true }[];
 }
 
 /** The verdict of the judge (`a`), that of the verifier (`final`) and that of the finishing round, for a criterion that had one. */
@@ -617,6 +619,8 @@ export interface VersionAccuracy {
   /** What the measurement ran on. Absent in the files and evaluations from before this was kept (#794). */
   agent?: string;
   model?: string;
+  /** The model read a number in a picture before the measurement. Absent when nobody checked that (#799). */
+  images?: true;
 }
 
 /** What the report says when this version was never measured as a whole. */
@@ -625,8 +629,8 @@ export const VERSION_NOT_MEASURED_NL = "Deze versie van loep is niet vergeleken 
 /** The sentence about how accurate this version of loep is, for the report. */
 export function versionAccuracyNl(accuracy: VersionAccuracy | null | undefined, dateNl: (iso: string) => string, judgedOn?: JudgedOn[] | null): string {
   if (!accuracy) return VERSION_NOT_MEASURED_NL;
-  const { version, measuredAt, againstNl, resultNl, agent, model } = accuracy;
-  const measured = agent === undefined || model === undefined ? null : { agent, model };
+  const { version, measuredAt, againstNl, resultNl, agent, model, images } = accuracy;
+  const measured = agent === undefined || model === undefined ? null : { agent, model, ...(images === true ? { images } : {}) };
   const withNl = measured === null ? "" : ` met ${measuredWithNl(measured)}`;
   const text = `Deze versie van loep (${version}) is het laatst als geheel gemeten op ${dateNl(measuredAt)}${withNl}, tegen ${againstNl.replace(/\.$/, "")}. Uitkomst: ${resultNl}`;
   // An evaluation from before this was kept says what it always said: its report may be signed.
@@ -653,6 +657,10 @@ export function measuredWithProblems(value: unknown): string[] {
   const entry = (value !== null && typeof value === "object" ? value : {}) as Record<string, unknown>;
   return ["agent", "model"].filter((key) => typeof entry[key] !== "string" || (entry[key] as string).trim() === "").map((key) => `${key} must say what was measured with, as in the backlog of the measurement`);
 }
+
+/** A release also needs that the model saw images in the measurement; earlier files do not say it. */
+export const measuredImagesProblems = (value: unknown): string[] =>
+  (value as { images?: unknown } | null)?.images === true ? [] : ["images must be true: the model has to read the number in a picture before the measurement, as loep doctor --probe checks"];
 
 export interface AiGenerated {
   /** The models that drafted the verdicts, as the agents and whoever ran the evaluation gave them; nothing in the run confirms them. */

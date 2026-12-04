@@ -23,6 +23,7 @@ import type { SkipLinkAim } from "../src/lib/rundata.ts";
 import { mediaReport } from "../src/instruments/media.ts";
 import { downEventTargets, downKind, probeDownEvent } from "../src/instruments/pointer.ts";
 import { coversContent, overlays } from "../src/session/recipe.ts";
+import { textBehindSomething } from "../src/commands/modelsweep.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
 
 let site: FixtureServer;
@@ -189,6 +190,49 @@ test("the hover probe measures the boundary and the drawing of a control while i
   assert.ok(pointedAt.candidates.every((row) => row.ratio < 3));
   // A run from before this probe says that it was not looked at.
   assert.equal((uiContrast({ ...run, states: {} } as unknown as RunData, "1.4.11") as { pointedAt: { examined: boolean } }).pointedAt.examined, false);
+  await page.context().close();
+});
+
+test("a slider the browser draws gets no ratio of its own in the sweep or under the pointer, and is a row of its own in the dossier (#804)", async () => {
+  const page = await open("/sliders.html");
+  const sliders = ["#volume", "#middle", "#flush", "#gradient", "#hairline", "#under", "#ringed", "#mid-border", "#ramp", "#veiled"];
+  const atRest = (await pageContrast(page)).controls;
+  for (const id of sliders) {
+    const measured = atRest.find((control) => control.where === id)!;
+    assert.deepEqual([measured.outcome, measured.outside, measured.edgeRatio, measured.fillRatio], ["cantTell", null, null, null], `${id}: ${JSON.stringify(measured)}`);
+    assert.match((measured as { reason?: string }).reason ?? "", /contrast <ref> --between/, id);
+  }
+  // A slider the page draws, and a field, are measured as before.
+  // A slider the page draws, also one with a range input clipped away in its thumb, and a field, are measured as before.
+  for (const id of ["#drawn", "#field", "#clipped"]) assert.equal((atRest.find((control) => control.where === id) as { reason?: string }).reason, undefined, id);
+  assert.equal(atRest.find((control) => control.where === "#clipped")!.outcome, "duidelijk");
+  assert.equal(atRest.find((control) => control.where === "#field")!.outcome, "duidelijk");
+
+  const targets = await call<Described[]>(page, "hoverTargets");
+  const nonText: NonNullable<States["hoverNonText"]> = [];
+  const outDir = await mkdtemp(join(tmpdir(), "loep-slider-"));
+  for (const id of ["#volume", "#middle"]) await probeHoverTarget(page, targets.find((entry) => entry.path.join() === id)!, { label: "P1", outDir, screenshot: (trigger) => `${trigger}.png`, nonText });
+  assert.deepEqual(nonText.map((row) => [row.where, row.boundary!.outcome, row.boundary!.fillRatio]), [["#volume", "cantTell", null], ["#middle", "cantTell", null]]);
+
+  // Two pages and a state with the same sliders: never one row for different sliders, nor one for a slider on more pages or in a state.
+  const second = { ...nonText[0]!, page: "P2" };
+  const inState = { ...nonText[0]!, state: "menu-open" };
+  const run = {
+    pages: ["P1", "P2"].map((label) => ({ label, item: { slug: label.toLowerCase() }, tabwalk: { stops: [] }, tabwalkDark: null })),
+    contrast: ["p1", "p2"].map((slug) => ({ url: "x", slug, scheme: "light", measurements: [], controls: atRest, graphics: [] })),
+    states: { hoverNonText: [...nonText, second, inState] },
+  } as unknown as RunData;
+  type Row = { where: string; outcome: string; occurrences: number; reason?: string; on?: string; part?: string };
+  const dossier = uiContrast(run, "1.4.11") as { controls: { candidates: Row[] }; pointedAt: { cantTell: Row[] } };
+  const rows = dossier.controls.candidates.filter((row) => row.reason?.includes("--between"));
+  assert.equal(rows.length, sliders.length * 2, "every slider on every page");
+  assert.ok(rows.every((row) => row.occurrences === 1));
+  assert.deepEqual(dossier.pointedAt.cantTell.map((row) => [row.where, row.on, row.part, Boolean(row.reason?.includes("--between"))]), [
+    ["#middle", "P1", "schuifregelaar", true],
+    ["#volume", "P1", "schuifregelaar", true],
+    ["#volume", "P2", "schuifregelaar", true],
+    ["#volume", "menu-open op P1", "schuifregelaar", true],
+  ]);
   await page.context().close();
 });
 
@@ -367,6 +411,21 @@ test("a column that stays in place next to the content covers nothing; a bar ove
   assert.equal(bar!.covers!.scrolled!.example, "Link onderaan, achter de vaste balk");
   assert.equal(coversContent(bar!), true);
   assert.equal(await over.evaluate(() => window.scrollY), 0);
+  assert.equal(bar!.modal, false, "a bar is no dialog");
+  // A closed help dialog inside a fixed bar does not make the bar a dialog; an open dialog in a fixed layer does.
+  await over.evaluate(() => {
+    const help = document.createElement("div");
+    help.id = "hulp";
+    help.style.cssText = "position:fixed;top:0;left:0;width:300px;height:60px;background:#eee";
+    help.innerHTML = "Hulp<dialog>Uitleg</dialog>";
+    const layer = document.createElement("div");
+    layer.id = "venster";
+    layer.style.cssText = "position:fixed;top:100px;left:100px;width:400px;height:300px;background:#fff";
+    layer.innerHTML = "<dialog open>Weet u het zeker?</dialog>";
+    document.body.append(help, layer);
+  });
+  const layers = await overlays(over);
+  assert.deepEqual(["#hulp", "#venster"].map((id) => layers.find((layer) => layer.path.join(" ") === id)?.modal), [false, true]);
   await over.context().close();
 });
 
@@ -505,6 +564,27 @@ test("the tab walk of a page that puts focus in its search field on load starts 
   await page.locator("input").focus();
   const fromFocus = (await tabWalk(page, { focusDir: join(dir, "focus-on"), focusPath: "focus-on" })) as { stops: { text: string }[] };
   assert.equal(fromFocus.stops[0]!.text, "Aangedreven door een zoekdienst");
+  assert.equal((fromFocus as { completedBy?: string }).completedBy, "left-document", "a walk that left the document from the middle saw only what came after its start");
+  // A dialog that keeps focus inside: the walk comes back to its first stop and has seen all of it.
+  await page.evaluate(() => {
+    document.body.innerHTML = '<div role="dialog"><button id="een">Een</button><button id="twee">Twee</button></div>';
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Tab" && document.activeElement?.id === "twee") {
+        event.preventDefault();
+        document.getElementById("een")!.focus();
+      }
+    });
+    document.getElementById("een")!.focus();
+  });
+  let focusWhenAsked: string | null = null;
+  const stillOpen = async (): Promise<boolean> => {
+    focusWhenAsked = await page.evaluate(() => document.activeElement?.id ?? null);
+    return true;
+  };
+  const trapped = (await tabWalk(page, { focusDir: join(dir, "focus-trap"), focusPath: "focus-trap", stillOpen })) as { outcome: string; completedBy?: string; stateStillReachedAfterwards?: boolean };
+  assert.deepEqual([trapped.outcome, trapped.completedBy, trapped.stateStillReachedAfterwards], ["completed", "back-at-first-stop", true]);
+  // The walk began on Een; its first stop is Twee, and it ends when Tab brings focus back there.
+  assert.equal(focusWhenAsked, "twee", "asked right after the last Tab, before the walk takes focus away");
   await page.context().close();
 });
 
@@ -558,5 +638,34 @@ test("the boundary of a radio button clipped to a pixel is measured on the label
   assert.equal(controls.find((control) => control.where === "#hidden-box")!.box.width, labelWidth);
   assert.equal((await elementContrast(page, ["#box-label"]))!.control!.where, "#hidden-box");
   assert.equal(controls.find((control) => control.where === "#by-mail")!.box.width, 13);
+  await page.context().close();
+});
+
+test("an element without text gets a name from the DOM: aria-labelledby, title, the alt of an image or the label of an icon", async () => {
+  const page = await open("/search-focus.html");
+  await page.evaluate(() => {
+    document.body.innerHTML = `
+      <span id="kop">Nieuwsbrief</span>
+      <button id="a" aria-labelledby="kop"></button>
+      <button id="b" title="Zoeken"></button>
+      <button id="c"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="Menu" width="16" height="16"></button>
+      <button id="d"><svg role="img" aria-label="Sluiten" width="16" height="16"></svg></button>
+      <button id="e">Verder</button>`;
+  });
+  const facts = await call<{ controls: { path: string[]; text: string; domLabel?: string }[] }>(page, "collectFacts");
+  const label = (id: string) => facts.controls.find((control) => control.path.join(" ").endsWith(`#${id}`))?.domLabel;
+  assert.deepEqual(["a", "b", "c", "d", "e"].map(label), ["Nieuwsbrief", "Zoeken", "Menu", "Sluiten", undefined], "an element with text of its own needs none");
+  await page.context().close();
+});
+
+test("a control under an open dialog lies behind a layer, a control inside the dialog does not, also under another element there, and a sticky header is no dialog (#829)", async () => {
+  const page = await open("/layer.html");
+  const [inHeader] = await textBehindSomething(page, ["#kop"]);
+  assert.ok(inHeader, "a sticky layer that holds both is no dialog: what lies over the button is reported");
+  await page.click("#opent");
+  const [behind, inside, underBadge] = await textBehindSomething(page, ["#opent", "#sluit", "#onder"]);
+  assert.ok(behind, "the button of the page under the dialog");
+  assert.equal(inside, null);
+  assert.equal(underBadge, null, "the badge is part of the same dialog");
   await page.context().close();
 });

@@ -1,3 +1,4 @@
+import { aboutPlace, observationContradictions, type Contradiction, type DossierContradiction } from "./contradictions.ts";
 import { budgetOutPointNl, writeOriginsNl, writeOriginsOf } from "./writes.ts";
 
 export const OUTCOMES = ["passed", "failed", "inapplicable", "cantTell"] as const;
@@ -176,7 +177,10 @@ export interface Verdict {
   nothingFound?: { coverageNl: string };
   /** Version 2, judge and verifier: one ruling per candidate of the walk-through for this criterion. */
   candidates?: CandidateRuling[];
-  /** Version 2: required for a pass that cites a measurement whose methods disagreed. */
+  /**
+   * Version 2: required for a pass that cites a measurement whose methods disagreed, and for a
+   * finding that a measurement by code contradicts (#867): the observation of one's own that refutes it.
+   */
   resolved?: Resolution[];
   /** Version 2: what was seen that belongs to another criterion. */
   crossCandidates?: CrossCandidate[];
@@ -466,7 +470,7 @@ export const COMMAND_ALIASES: Record<string, string> = { engines: "rules", tabwa
 export const canonicalCommand = (command: string): string => COMMAND_ALIASES[command] ?? command;
 const SHOWING = new Set<string>([...LOOK_COMMANDS, ...MEASURE_COMMANDS]);
 /** Every word that can follow `session` on the command line as a command in a session (an agent types it as `loep <command>`): the commands that act, look, measure and record, with their older names. */
-export const SESSION_COMMANDS: string[] = [...LOOK_COMMANDS, ...MEASURE_COMMANDS, ...Object.keys(COMMAND_ALIASES), "open", "click", "key", "tab", "type", "select", "hover", "scroll", "back", "state", "replay", "status", "tools", "wait", "sheet", "dossier"];
+export const SESSION_COMMANDS: string[] = [...LOOK_COMMANDS, ...MEASURE_COMMANDS, ...Object.keys(COMMAND_ALIASES), "open", "click", "key", "tab", "type", "select", "hover", "scroll", "back", "state", "replay", "status", "tools", "wait", "sheet", "dossier", "cutout"];
 // "loep" is also an ordinary word, so only the word with a command behind it counts as naming one.
 const NAMES_A_COMMAND = new RegExp(`\\bloep (?:${SESSION_COMMANDS.join("|")})\\b`, "i");
 
@@ -491,6 +495,8 @@ export interface ObservationRef {
   entered?: string;
   /** How many requests that could change something the guard held back while the command ran: a method other than GET and HEAD, or a message over a socket. Absent when none. */
   writesHeldBack?: number;
+  /** What this measurement by code speaks against (#867), such as a finding on 1.4.1 about two elements `distinct` set apart 3 to 1. Absent when nothing. */
+  contradicts?: Contradiction[];
 }
 
 export type ObservationIndex = ReadonlyMap<string, ObservationRef>;
@@ -518,6 +524,7 @@ export function indexObservations(records: Iterable<ObservationRecordLike>): Map
     // What the guard refused while the command ran (see `Blocked`); a record from a test may leave it out.
     const blocked = (record as { blocked?: unknown }).blocked;
     const writesHeldBack = (Array.isArray(blocked) ? blocked : []).filter((entry) => WRITE_REFUSALS.has(String((entry as { kind?: unknown } | null)?.kind))).length;
+    const contradicts = observationContradictions({ command: canonicalCommand(record.command), error: record.error, result: record.result, target: (record as { target?: unknown }).target });
     index.set(record.id, {
       command: canonicalCommand(record.command),
       failed: record.error !== null,
@@ -527,6 +534,7 @@ export function indexObservations(records: Iterable<ObservationRecordLike>): Map
       unreliable: methods.length > 0 && methods.every((method) => typeof method?.knownUnreliable === "string"),
       ...(canonicalCommand(record.command) === "type" && record.error === null && typeof result.entered === "string" && result.entered !== "" ? { entered: result.entered } : {}),
       ...(writesHeldBack > 0 ? { writesHeldBack } : {}),
+      ...(contradicts.length > 0 ? { contradicts } : {}),
     });
   }
   return index;
@@ -558,15 +566,29 @@ interface InstrumentContext {
   vendorPrefixes?: string[];
   /** Rows of the dossier that a pass has to explain one by one (`rowsToExplain`): a measurement that says something is lost. */
   explainOnPass?: { part: string; text: string }[];
-  /** The rules a rule engine failed in the dossier part `engine` (`failedEngineRules`). Each needs an observation that settles it. Without them, nothing is checked. */
+  /** The rules a rule engine failed in the dossier part `engine`, on the pages and inside probed windows (`failedEngineRules`). Each needs an observation that settles it. Without them, nothing is checked. */
   engineFailures?: string[];
+  /** Pages and states where the sweep could not measure what a pass rests on (`placesToMeasure`): each needs a measurement of one's own there. Without them, nothing is checked. */
+  measureOnPass?: { part: string; place: string; command: string }[];
+  /** The pages of the legend an observation was made on, and the pages the legend gives an address for. Without them, whether a finding or a drop was looked at on its own page is not checked. */
+  pagesOf?: (ref: string) => string[];
+  addressedPages?: string[];
+  /** What the dossier measured by code that speaks against a finding on this criterion (`dossierContradictions`, #867). Without them, only observations are held against a finding. */
+  contradictions?: DossierContradiction[];
+  /**
+   * Per part of the dossier, the pages on which a row says code measured something ("aard": "meting",
+   * `pagesWithMeasurements`). A finding that cites such a part may show it on such a page with a
+   * cutout of the sweep's screenshot, once an `open` of that page failed in the same session.
+   */
+  measuredPages?: Record<string, string[]>;
 }
 
 /** The rules that a rule engine failed in the dossier part `engine`, each once. */
 export function failedEngineRules(evidence: Record<string, unknown>): string[] {
-  const results = (evidence.engine as { results?: unknown } | undefined)?.results;
-  if (!Array.isArray(results)) return [];
-  return [...new Set(results.filter((row) => row?.outcome === "failed" && typeof row.rule === "string").map((row) => row.rule as string))].sort();
+  const part = evidence.engine as { results?: unknown; inDialogs?: { rows?: unknown } } | undefined;
+  // What failed inside a window the probe opened needs settling as much as what failed on the page.
+  const rows = [part?.results, part?.inDialogs?.rows].flatMap((list) => (Array.isArray(list) ? list : []));
+  return [...new Set(rows.filter((row) => row?.outcome === "failed" && typeof row.rule === "string").map((row) => row.rule as string))].sort();
 }
 
 /**
@@ -588,6 +610,30 @@ export function rowsToExplain(evidence: Record<string, unknown>, paths: string[]
   return [...rows.values()];
 }
 
+/**
+ * Where the sweep left a gap that a pass on this criterion cannot rest on: for 1.4.4 the pages and
+ * states where only the text larger failed or was not laid next to 200% zoom. A pass names each
+ * place in an observation that cites a measurement of `command` of one's own. A state the sweep
+ * never measured this way (`statesWithoutMeasurement`, an older or stopped sweep) is a gap the gate
+ * reports for the sweep, not a place for the judge, and so is a run without this measurement at all.
+ */
+export function placesToMeasure(evidence: Record<string, unknown>, criterion: string): { part: string; place: string; command: string }[] {
+  if (criterion !== "1.4.4") return [];
+  const scaling = (evidence.zoom as { textScaling?: Record<string, unknown> } | undefined)?.textScaling;
+  if (!scaling) return [];
+  const list = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter((row): row is Record<string, unknown> => row !== null && typeof row === "object") : []);
+  const places = new Map<string, { part: string; place: string; command: string }>();
+  const add = (part: string, place: unknown): void => {
+    if (typeof place === "string" && place !== "" && !places.has(place)) places.set(place, { part, place, command: "zoom" });
+  };
+  for (const row of list(scaling.notMeasured)) add("zoom.textScaling.notMeasured", row.page);
+  for (const row of list(scaling.statesNotMeasured)) add("zoom.textScaling.statesNotMeasured", row.state);
+  for (const label of Array.isArray(scaling.notComparedWithZoom) ? scaling.notComparedWithZoom : []) add("zoom.textScaling.notComparedWithZoom", label);
+  // A narrow state has no 200% of its own by design (zoomNotApplicableNl): its zoom is the reflow at 320 pixels, no place to measure.
+  for (const row of list(scaling.states)) if (row.notComparedWithZoom === true && row.zoomNotApplicableNl === undefined) add("zoom.textScaling.states", row.state);
+  return [...places.values()];
+}
+
 export interface JudgeContext extends InstrumentContext {
   /** The session of this attempt of the judge: when given, a finding needs an observation of that session. */
   session?: string;
@@ -598,7 +644,104 @@ export interface VerificationContext extends InstrumentContext {
   session: string;
   /** The verdict of the judge, already validated. */
   judge: Verdict;
+  /** The procedure of this criterion as the verifier's task gave it. Without it, the passage a drop on the norm quotes is not checked. */
+  procedureText?: string;
+  /**
+   * Why a finding cannot move to this criterion as a finding, or null when it can: its judge failed it, so it gets
+   * no finishing round to rule on what is passed on (#811). Without it, where a finding moves is not checked.
+   */
+  cannotReceive?: (criterion: string) => string | null;
 }
+
+/** An address as a page of the legend is compared: origin and path without a closing slash, and the query. Null when it is no address. */
+function addressParts(url: string): { place: string; query: URLSearchParams } | null {
+  try {
+    const parsed = new URL(url);
+    return { place: `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`, query: parsed.searchParams };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether an observed address is the page of the legend at `pageUrl`: the same origin and path, and every
+ * query parameter of the page with the same value. More parameters are a search or a filter on that page.
+ */
+function isLegendPage(observed: string, pageUrl: string): boolean {
+  const [seen, page] = [addressParts(observed), addressParts(pageUrl)];
+  return !!seen && !!page && seen.place === page.place && [...page.query].every(([name, value]) => seen.query.getAll(name).includes(value));
+}
+
+/** The pages of the legend that have an address. */
+export const addressedPages = (legend: Record<string, unknown>): string[] => Object.entries(legend).filter(([, entry]) => typeof (entry as { url?: unknown } | null)?.url === "string").map(([label]) => label);
+
+/** The part of an observation record that says where it was made. */
+export interface PlacedRecordLike {
+  command?: string;
+  args?: unknown;
+  state?: { start?: unknown } | null;
+  page?: { url?: string } | null;
+  /** The element it was about; `frame.url` when that sits in an embedded window. */
+  target?: unknown;
+  /** For a cutout: `from`, the picture of the run it was cut from. */
+  result?: unknown;
+}
+
+/** The pages of the legend whose files hold a picture of the run: the folder of the page, or of a state opened on it. */
+function pagesOfPicture(from: string, legend: Record<string, unknown>): string[] {
+  const under = (dir: unknown): boolean => typeof dir === "string" && dir !== "" && from.startsWith(`${dir.replace(/\/+$/, "")}/`);
+  return Object.entries(legend).flatMap(([label, entry]) => {
+    const page = entry as { files?: unknown; states?: { files?: unknown; capturedOn?: unknown }[] } | null;
+    if (under(page?.files)) return [label];
+    const state = (Array.isArray(page?.states) ? page.states : []).find((candidate) => under(candidate?.files));
+    return state ? [typeof state.capturedOn === "string" && Object.hasOwn(legend, state.capturedOn) ? state.capturedOn : label] : [];
+  });
+}
+
+/**
+ * The pages of the legend an observation was made on: a label it was given (`loep document D05`, `loep open P03`),
+ * the address where it started or ended, or the address of the embedded window its element sits in. A cutout
+ * belongs to the page whose screenshot of the sweep it was cut from, or the page a state of that picture was opened on.
+ */
+export function pagesOfObservation(record: PlacedRecordLike | undefined, legend: Record<string, unknown>): string[] {
+  if (!record) return [];
+  const from = (record.result as { from?: unknown } | null | undefined)?.from;
+  if (record.command === "cutout" && typeof from === "string") return [...new Set(pagesOfPicture(from, legend))];
+  const named = (Array.isArray(record.args) ? record.args : []).filter((arg): arg is string => typeof arg === "string" && Object.hasOwn(legend, arg));
+  const start = record.state?.start as { url?: unknown } | undefined;
+  const frame = (record.target as { frame?: { url?: unknown } } | null | undefined)?.frame;
+  const urls = [start?.url, record.page?.url, frame?.url].filter((url): url is string => typeof url === "string");
+  const addressed = Object.entries(legend)
+    .filter(([, entry]) => {
+      const url = (entry as { url?: unknown } | null)?.url;
+      return typeof url === "string" && urls.some((observed) => isLegendPage(observed, url));
+    })
+    .map(([label]) => label);
+  return [...new Set([...named, ...addressed])];
+}
+
+/** The shortest quotation of the procedure that can carry a drop on the norm: a clause, not a word. */
+export const MIN_PROCEDURE_QUOTE = 25;
+
+/** Text of a procedure or a quotation of it as it is compared: without the marks of markdown, in lower case. */
+const procedureComparable = (text: string): string =>
+  comparableText(text.replace(/[`*]/g, "").replace(/[\u2018\u2019\u201a\u201b\u2032]/g, "'").replace(/[\u2010-\u2015\u2212]/g, "-")).toLowerCase();
+
+/**
+ * Whether a text quotes, between quotation marks, a passage of at least `MIN_PROCEDURE_QUOTE` characters of the procedure.
+ * With `naming`, the passage itself names that criterion: a sentence that places a defect there, not one about what this criterion asks.
+ */
+export function quotesProcedure(text: string, procedure: string, naming?: string): boolean {
+  const source = procedureComparable(procedure);
+  // Backticks inside a quotation are code to quotedFragments; here they are only the procedure's markdown.
+  return quotedFragments(text.replace(/`/g, "")).some((fragment) => {
+    const passage = procedureComparable(fragment).replace(/[.,;:]$/, "");
+    return passage.length >= MIN_PROCEDURE_QUOTE && source.includes(passage) && (naming === undefined || new RegExp(`(^|[^\\d.])${naming.replaceAll(".", "\\.")}(?![\\d])`).test(passage));
+  });
+}
+
+/** Whether an open point names a finding: by its key, or by a page of its places. */
+const namesFinding = (point: string, key: string, pages: string[]): boolean => [key, ...pages].some((name) => new RegExp(`(^|[^\\w])${name}(?![\\w])`).test(point));
 
 const CRITERION_ID = /^\d\.\d\.\d{1,2}$/;
 
@@ -864,6 +1007,76 @@ function recommendationProblems(verdict: Partial<Verdict>, context: InstrumentCo
 }
 
 /**
+ * A finding rests on what the agent saw itself at its place (#871): a row of the dossier, above all
+ * one with "aard": "kandidaat", is a lead and never carries a finding alone. So among the
+ * observations that show it, at least one was made on a page of its locations (in a state of that
+ * page, or in a document by its label). A finding on pages the legend gives no address for is not
+ * held to this, nor a check without the pages of the observations.
+ */
+function placeProblems(finding: Partial<Finding>, at: string, refs: string[], context: InstrumentContext, showsOwn: (ref: string) => boolean, whose: string, onMeasurement: boolean): string[] {
+  if (!context.pagesOf) return [];
+  const pages = [...new Set((Array.isArray(finding.locations) ? finding.locations : []).map((location) => location?.page).filter((page): page is string => typeof page === "string"))];
+  if (!pages.some((page) => context.addressedPages?.includes(page))) return [];
+  if (refs.some((ref) => showsOwn(ref) && context.pagesOf!(ref).some((page) => pages.includes(page)))) return [];
+  return [
+    `${at}: a finding rests on what you saw yourself at its place, never on a row of the dossier alone: a row with "aard": "kandidaat" is a lead, not a defect. Cite in its evidence an observation${whose} of a look or measure command made on ${pages.join(" or ")} (a page of its locations, or a state opened there) that shows the defect${onMeasurement ? ", or a cutout of the sweep's screenshot of that page (cutout pages/<page>/...) after an open of that page failed in your session" : ""}. When you cannot make one, it is no finding: a lead you looked at and saw nothing wrong with is "noIssue"; what you could not look at is "open", with a point "niet bereikbaar:" (the page no longer loads) or "proef werkte niet:" (the instrument failed) in missingNl. A row with "aard": "meting" is never set aside as "noIssue" without an observation of your own`,
+  ];
+}
+
+/**
+ * A finding that a measurement by code contradicts stands only with an observation of one's own
+ * that refutes it (#867), named in `resolved`: the measurement in `observations` (its number, or
+ * the part of the dossier), the refuting observation in `by`. A measurement counts when the finding
+ * cites it, when an observation ruled for the finding cites it, or when it was made in this session
+ * (or, for a verifier, in the session of the judge) on an element at a place of the finding.
+ */
+function contradictionProblems(verdict: Partial<Verdict>, finding: Partial<Finding>, at: string, refs: string[], context: InstrumentContext, ownSession: string | null, whose: string): string[] {
+  const index = context.observations;
+  const locations = Array.isArray(finding.locations) ? finding.locations : [];
+  const ruledFor = (Array.isArray(verdict.observations) ? verdict.observations : []).filter((observation) => observation?.ruling === "finding" && observation.finding === finding.key).flatMap((observation) => (Array.isArray(observation.evidence) ? observation.evidence : []));
+  const cited = new Set([...refs, ...ruledFor.filter((ref): ref is string => typeof ref === "string")]);
+  const judge = (context as Partial<VerificationContext>).judge;
+  const judgeSessions = judge
+    ? [...(judge.observations ?? []), ...(judge.findings ?? [])]
+        .flatMap((entry) => (Array.isArray(entry?.evidence) ? entry.evidence : []))
+        .filter((ref): ref is string => typeof ref === "string" && OBSERVATION_ID.test(ref))
+        .map(sessionOfObservation)
+    : [];
+  const sessions = new Set([...(ownSession === null ? [] : [ownSession]), ...judgeSessions]);
+  const against: { ref: string; textNl: string }[] = [];
+  for (const [id, observation] of index) {
+    for (const contradiction of observation.contradicts ?? []) {
+      if (contradiction.criterion !== context.criterion || observation.failed) continue;
+      if (cited.has(id) || (sessions.has(sessionOfObservation(id)) && aboutPlace(contradiction, locations))) against.push({ ref: id, textNl: contradiction.textNl });
+    }
+  }
+  for (const contradiction of context.contradictions ?? []) {
+    if (contradiction.criterion === context.criterion && aboutPlace(contradiction, locations)) against.push({ ref: contradiction.part, textNl: contradiction.textNl });
+  }
+  const resolved = Array.isArray(verdict.resolved) ? verdict.resolved : [];
+  const own = (ref: unknown): ref is string => typeof ref === "string" && (ownSession === null || sessionOfObservation(ref) === ownSession);
+  // What refutes a measurement is a look or another measurement, not the same measurement again.
+  const refutes = (ref: unknown): boolean => {
+    const observation = typeof ref === "string" ? index.get(ref) : undefined;
+    return own(ref) && !!observation && SHOWING.has(observation.command) && !observation.failed && !(observation.contradicts ?? []).some((contradiction) => contradiction.criterion === context.criterion);
+  };
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const { ref, textNl } of against) {
+    if (seen.has(ref)) continue;
+    seen.add(ref);
+    const entry = resolved.find((candidate) => Array.isArray(candidate?.observations) && candidate.observations.includes(ref));
+    // What refutes a measurement is another kind of observation: a crop, a look in another kind of vision, not the same command again.
+    const measuredBy = index.get(ref)?.command;
+    if (entry && isText(entry.howNl, 10) && Array.isArray(entry.by) && entry.by.some((by) => by !== ref && refutes(by) && index.get(by)!.command !== measuredBy)) continue;
+    problems.push(
+      `${at}: a measurement by code speaks against this finding: ${textNl} (${ref}). The finding stands only when an observation${whose} refutes that measurement: add an entry to "resolved" with "${ref}" in observations, that observation in "by" (another command than the measurement, such as a crop or a look with --vision achromatopsia, not the same command again) and in howNl what it shows that the measurement missed. Without one, it is no finding: drop it, or rule what you saw "noIssue"`,
+    );
+  }
+  return problems;
+}
+
+/**
  * The rules that tie a verdict to the observation log.
  * `ownSession`: when given, only observations of that session count as showing a finding.
  */
@@ -890,9 +1103,18 @@ function instrumentRules(verdict: Partial<Verdict>, context: InstrumentContext, 
     else if (keys.has(finding.key)) problems.push(`${at}: key "${finding.key}" is used twice`);
     else keys.add(finding.key);
     const refs = Array.isArray(finding.evidence) ? finding.evidence.filter((ref): ref is string => typeof ref === "string") : [];
-    if (!refs.some((ref) => shows(ref) && own(ref) && index.get(ref)!.replayable)) {
-      problems.push(`${at}: a finding needs at least one observation${whose} of a look or measure command (${[...SHOWING].join(", ")}) that succeeded and was made in a state that starts with "open"`);
-    }
+    // A measurement of the sweep may be shown in its own screenshot, cut out, when the page no longer loads (#871).
+    // Only on a page of the finding where a cited row measured it, and only after the page failed to open in this session.
+    const findingPages = (Array.isArray(finding.locations) ? finding.locations : []).map((location) => location?.page).filter((page): page is string => typeof page === "string");
+    const measuredHere = findingPages.filter((page) => refs.some((ref) => context.measuredPages?.[ref]?.includes(page)));
+    const unreachable = context.pagesOf ? measuredHere.filter((page) => [...index].some(([id, entry]) => entry.command === "open" && entry.failed && own(id) && context.pagesOf!(id).includes(page))) : [];
+    const onMeasurement = measuredHere.length > 0;
+    const showsHere = (ref: string): boolean =>
+      (shows(ref) && own(ref) && index.get(ref)!.replayable) || (unreachable.length > 0 && own(ref) && index.get(ref)?.command === "cutout" && !index.get(ref)!.failed && context.pagesOf!(ref).some((page) => unreachable.includes(page)));
+    if (!refs.some(showsHere)) {
+      problems.push(`${at}: a finding needs at least one observation${whose} of a look or measure command (${[...SHOWING].join(", ")}) that succeeded and was made in a state that starts with "open"${onMeasurement ? ", or, when an open of that page failed in your session, a cutout of the sweep's screenshot of the page where the row measured it" : ""}. When you cannot make one, it is no finding: what you could not look at is "open", with a point "niet bereikbaar:" (the page no longer loads) or "proef werkte niet:" (the instrument failed) in missingNl`);
+    } else problems.push(...placeProblems(finding, at, refs, context, showsHere, whose, onMeasurement));
+    problems.push(...contradictionProblems(verdict, finding, at, refs, context, ownSession, whose));
     (Array.isArray(finding.locations) ? finding.locations : []).forEach((location, place) => {
       if (location?.wholePage === true || isText(location?.heading, 2) || isText(location?.text, 2)) return;
       problems.push(`${at}.locations[${place}]: a reader must be able to find the place without the selector; give "heading" (the nearest heading above, as the page has it) or "text" (the link text, the label or the sentence around it, as the page has it), which a command on the element prints under "place"; only for something about the page as a whole (its title, its language) set "wholePage": true`);
@@ -958,6 +1180,16 @@ function instrumentRules(verdict: Partial<Verdict>, context: InstrumentContext, 
     for (const row of context.explainOnPass ?? []) {
       const quoted = row.text.slice(0, 30).toLowerCase();
       if (!said.some((text) => text.includes(quoted))) problems.push(`${row.part} measures a loss at "${row.text}"; a "passed" outcome needs an observation with ruling "noIssue" that names this text and cites a look or measure observation${whose} showing that nothing is lost there, as the procedure says when that holds. Otherwise it is a finding`);
+    }
+    // Where the sweep could not measure, a pass rests on a measurement of one's own at that place.
+    for (const gap of context.measureOnPass ?? []) {
+      const measuredThere = (Array.isArray(verdict.observations) ? verdict.observations : []).some(
+        (observation) =>
+          observation.ruling === "noIssue" &&
+          (Array.isArray(observation.evidence) ? observation.evidence : []).some((ref) => typeof ref === "string" && shows(ref) && own(ref) && index.get(ref)!.command === canonicalCommand(gap.command)) &&
+          new RegExp(`(?<![\\w-])${gap.place.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(`${observation.checkedNl ?? ""} ${observation.observedNl ?? ""}`),
+      );
+      if (!measuredThere) problems.push(`${gap.part} names "${gap.place}": the sweep did not measure only the text larger there, or did not lay it next to 200% zoom. A "passed" outcome needs an observation with ruling "noIssue" that names "${gap.place}" and cites a "${gap.command}" observation${whose} made there (N8). That observation counts also when only the text larger failed in it: then the pass rests on 200% zoom alone`);
     }
   }
   if (verdict.outcome === "passed" || verdict.outcome === "inapplicable") {
@@ -1169,6 +1401,27 @@ export function validateVerification(input: unknown, context: VerificationContex
     } else if (check.reproduced === false) {
       if (!DROP_REASONS.includes(check.dropped as (typeof DROP_REASONS)[number])) problems.push(`${at}: dropped must be one of ${DROP_REASONS.join(", ")}`);
       if (!isText(check.reasonNl, 20)) problems.push(`${at}: reasonNl must say why the finding was dropped`);
+      // A drop rests on what the verifier saw itself, never on reading the judge's verdict alone. Only a session
+      // that ran out of budget may leave a finding it did not get to without one, and then says so in "budget op:".
+      const judgeFinding = judge.findings.find((finding, position) => (finding.key ?? `F${position + 1}`) === key);
+      const findingPages = [...new Set((judgeFinding?.locations ?? []).map((location) => location?.page).filter((page): page is string => typeof page === "string"))];
+      const ranOut = (Array.isArray(verdict.missingNl) ? verdict.missingNl : []).some((point) => typeof point === "string" && openPoint(point).kind?.prefix === "budget op" && namesFinding(point, key, findingPages));
+      const own = Array.isArray(check.evidence) ? check.evidence.filter(ownShowing) : [];
+      if (own.length === 0 && !(check.dropped === "notReproduced" && ranOut)) {
+        problems.push(`${at}: a dropped finding needs in evidence at least one look or measure observation of session "${context.session}": where you looked for the defect and did not see it, or where you saw it and the procedure allows it or places it elsewhere. A claim about the site in reasonNl rests on such an observation too. Without one the finding stays, or, when your budget ran out after two extensions, it is "notReproduced" next to a point "budget op:" that names it (${[key, ...findingPages].join(" or ")})`);
+      } else if (own.length > 0 && context.pagesOf && findingPages.some((page) => context.addressedPages?.includes(page)) && !own.some((ref) => context.pagesOf!(ref as string).some((page) => findingPages.includes(page)))) {
+        problems.push(`${at}: a dropped finding is looked at where the judge saw it: cite an observation of your own made on ${findingPages.join(" or ")}, a page of its places`);
+      }
+      // That the norm does not call it a defect, or that it belongs elsewhere, is a reading. It rests on a passage of
+      // the procedure, which is the reading of the norm this evaluation holds to, not on the verifier's own.
+      if (check.dropped === "notSupported" && typeof context.procedureText === "string" && isText(check.reasonNl) && !quotesProcedure(check.reasonNl, context.procedureText)) {
+        problems.push(`${at}: a finding dropped as notSupported rests on the procedure, not on your own reading: quote in reasonNl, between quotation marks and word for word (at least ${MIN_PROCEDURE_QUOTE} characters), the passage of the procedure for this criterion that allows the deviation, from "Wat het criterium vraagt", a decision rule, the way of working or the pitfalls. Is there no such passage, keep the finding`);
+      }
+      if (check.dropped === "wrongCriterion" && typeof check.belongsTo === "string" && typeof context.procedureText === "string" && isText(check.reasonNl) && !quotesProcedure(check.reasonNl, context.procedureText, check.belongsTo)) {
+        problems.push(`${at}: a finding dropped as wrongCriterion rests on the procedure, not on your own reading: quote in reasonNl, between quotation marks and word for word (at least ${MIN_PROCEDURE_QUOTE} characters), the passage of the procedure for this criterion that places this defect under ${check.belongsTo} and names it. Is there no such passage, keep the finding`);
+      }
+      const unreceived = check.dropped === "wrongCriterion" && typeof check.belongsTo === "string" ? (context.cannotReceive?.(check.belongsTo) ?? null) : null;
+      if (unreceived) problems.push(`${at}: ${unreceived}; passed on there it is a finding nowhere. Keep the finding under this criterion, and pass it on in crossCandidates as well if you want ${check.belongsTo} to see it`);
       if (check.dropped === "wrongCriterion" && !(typeof check.belongsTo === "string" && CRITERION_ID.test(check.belongsTo) && check.belongsTo !== context.criterion)) problems.push(`${at}: belongsTo must name the criterion the finding does belong to`);
       else if (check.dropped === "wrongCriterion" && !(Array.isArray(verdict.crossCandidates) && verdict.crossCandidates.some((cross) => cross?.criterion === check.belongsTo))) problems.push(`${at}: a finding that belongs to criterion ${check.belongsTo} reaches that criterion only through an entry for it in crossCandidates, with an observation of your own`);
       if (finalKeys.has(key)) problems.push(`${at}: a dropped finding cannot stay in findings`);

@@ -3,6 +3,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { DECISIONS_DIR } from "./decisions.ts";
 import { ALL_SECRET_FILES } from "./login.ts";
 import { PACK_ARCHIVE, PACK_RECORD, SUMMARY_FILE } from "./pack.ts";
+import { DECLARATION_FILE } from "./writes.ts";
 
 /*
  * What the seal of a run covers, and the guard that keeps a write from landing under it. The
@@ -40,10 +41,10 @@ export const outsideSeal = (name: string): boolean => OUTSIDE_SEAL.files.include
 /**
  * Files of a run that are never hashed: the index itself, the archive of a packed run with its
  * record and the summary made beside it (all after the seal, and the seal covers what is in the
- * archive), the sessions of a login and the register of secrets (a secret, no evidence) and
- * half-written files.
+ * archive), the sessions of a login and the register of secrets (a secret, no evidence), a
+ * declaration kept for a retry of inventory (gone once the inventory succeeds) and half-written files.
  */
-export const notHashed = (name: string): boolean => name === SEAL_INDEX || name === PACK_RECORD || name === PACK_ARCHIVE || name === SUMMARY_FILE || ALL_SECRET_FILES.includes(name) || name.endsWith(".tmp");
+export const notHashed = (name: string): boolean => name === SEAL_INDEX || name === PACK_RECORD || name === PACK_ARCHIVE || name === SUMMARY_FILE || ALL_SECRET_FILES.includes(name) || name === DECLARATION_FILE || name.endsWith(".tmp");
 
 /** The sealed run a path lies in: the nearest folder at or above it with a seal. Null when no folder above it is sealed. */
 export function sealedRunOf(path: string): string | null {

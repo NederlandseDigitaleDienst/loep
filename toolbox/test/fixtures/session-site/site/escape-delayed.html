@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Escape meldt later</title>
+<style>
+  #venster { position: fixed; top: 60px; left: 60px; width: 420px; padding: 16px; background: #ffffff; border: 1px solid #333333; }
+</style>
+</head>
+<body>
+<main>
+<h1>Bericht</h1>
+<button id="open" type="button">Toon bericht</button>
+<div id="venster" role="dialog" aria-label="Bericht" hidden>
+  <p>Er is een bericht voor u.</p>
+  <button id="sluit" type="button">Sluiten</button>
+</div>
+</main>
+<script>
+  const venster = document.getElementById("venster");
+  const open = document.getElementById("open");
+  open.addEventListener("click", () => {
+    venster.hidden = false;
+    document.getElementById("sluit").focus();
+  });
+  // Escape closes at once, and reports it to the site half a second later.
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || venster.hidden) return;
+    venster.hidden = true;
+    open.focus();
+    setTimeout(() => {
+      document.body.dataset.sent = "na-escape";
+      fetch("/na-escape", { method: "POST", body: "gesloten" }).catch(() => undefined);
+    }, 500);
+  });
+</script>
+</body>
+</html>

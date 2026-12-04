@@ -54,6 +54,7 @@ export const METHODS: MethodSpec[] = [
   spec("computed-style", ["contrast"], "computed-style", "loep", "toolbox", "EUPL-1.2", "som met de berekende tekstkleur en de eerste dekkende achtergrondkleur"),
   spec("chromium-backgrounds", ["contrast"], "background-sampling", "chromium", { browser: "chromium" }, "BSD-3-Clause", "de achtergrondkleuren die Chromium zelf achter de tekst bepaalt (CDP CSS.getBackgroundColors)"),
   spec("image-text", ["contrast"], "ocr-pixels", "tesseract", { binary: "tesseract" }, "Apache-2.0", "tekst in een afbeelding gevonden met tekstherkenning, kleuren gemeten op de pixels binnen het kader van elke regel", true),
+  spec("point-pair", ["contrast"], "pointed-points", "loep", "toolbox", "EUPL-1.2", "kleuren gemeten op twee punten die de agent aanwees, op de pixels die Chromium daar opnieuw tekent op acht keer de schaal"),
   spec("image-box", ["contrast"], "pointed-pixels", "loep", "toolbox", "EUPL-1.2", "kleuren gemeten op de pixels binnen een kader dat de agent in het beeld aanwees"),
   spec("pixel-diff", ["focus"], "pixel-diff", "loep", "toolbox", "EUPL-1.2", "schermafbeelding zonder en met focus vergeleken"),
   spec("style-change", ["focus"], "computed-style-change", "loep", "toolbox", "EUPL-1.2", "berekende outline, box-shadow, rand en achtergrond zonder en met focus vergeleken"),

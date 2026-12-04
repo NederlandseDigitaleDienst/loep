@@ -44,6 +44,7 @@ export const AUDIT_COMMANDS = [
   "decide",
   "purpose",
   "login",
+  "check-login",
   "watch-session",
   "mail",
   "secrets",

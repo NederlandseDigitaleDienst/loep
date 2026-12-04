@@ -1,10 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, isAbsolute } from "node:path";
 import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
-import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, toChoice, type Choice, type RawChoice } from "./backend.ts";
-import { probeProblemNl } from "./probe.ts";
+import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, streamErrorsOf, toChoice, toolsUsed, type Choice, type RawChoice } from "./backend.ts";
+import { askModel, type Answer } from "./probe.ts";
 import { signalTree } from "./process.ts";
+import { putAgent, startedNl, takeRun } from "./started.ts";
 import { redact } from "./redact.ts";
 import { homeDir, stateDir, statePath, toolboxCli, workflowFile } from "./paths.ts";
 import { readStateOrThrow } from "./state.ts";
@@ -28,8 +29,8 @@ export interface WavesOptions {
   choice: Choice;
   /** A model per role (`walks=sonnet`), only on Claude Code; the workflow checks the roles and the names. */
   models?: Record<string, string> | null;
-  /** Why the model of a role does not answer, or null; left out, the model is asked. */
-  probe?: ((choice: Choice) => Promise<string | null>) | undefined;
+  /** What came of the question to a model; left out, the model is asked. */
+  probe?: ((choice: Choice) => Promise<Answer>) | undefined;
   /** Sites that no agent of this run may open. */
   neverOpen?: string[] | null;
   /** A person said to go on with what is left of the budget for sending. */
@@ -66,7 +67,22 @@ const realPath = (path: string): string => {
  * that the harness does not know has nothing written down, so there both flags are needed.
  */
 export function choiceOfRun(run: string, given: Partial<RawChoice>): Choice {
-  // An unreadable state may well hold this run, so the flags cannot stand in for what it says.
+  const kept = keptChoice(run);
+  if (kept !== null) {
+    if (given.passEnv !== undefined) throw new Error("deze run is van het harnas en neemt pass-env uit de backlog; laat --pass-env weg");
+    const asked: RawChoice = { ...kept, ...given };
+    if (!sameChoice(kept, asked)) throw new Error(`deze run draait op ${choiceNl(kept)}, niet op ${choiceNl(asked)}; laat --agent, --model, --command en --images weg`);
+    return kept;
+  }
+  if (given.agent === undefined || given.model === undefined) {
+    throw new Error("waves heeft --agent en --model nodig: deze run is niet door het harnas gestart, en loep kiest zelf geen agent of model");
+  }
+  return toChoice({ agent: given.agent, model: given.model, command: given.command ?? null, passEnv: given.passEnv ?? [], ...(given.images === undefined ? {} : { images: given.images }) });
+}
+
+/** What the harness started this run on, or null when it did not start it. */
+function keptChoice(run: string): Choice | null {
+  // An unreadable state may well hold this run, so nothing else can stand in for what it says.
   const state = readStateOrThrow(statePath());
   const wanted = realPath(run);
   let kept: Choice | null = null;
@@ -81,16 +97,7 @@ export function choiceOfRun(run: string, given: Partial<RawChoice>): Choice {
       kept ??= choice;
     }
   }
-  if (kept !== null) {
-    if (given.passEnv !== undefined) throw new Error("deze run is van het harnas en neemt pass-env uit de backlog; laat --pass-env weg");
-    const asked: RawChoice = { ...kept, ...given };
-    if (!sameChoice(kept, asked)) throw new Error(`deze run draait op ${choiceNl(kept)}, niet op ${choiceNl(asked)}; laat --agent, --model en --command weg`);
-    return kept;
-  }
-  if (given.agent === undefined || given.model === undefined) {
-    throw new Error("waves heeft --agent en --model nodig: deze run is niet door het harnas gestart, en loep kiest zelf geen agent of model");
-  }
-  return toChoice({ agent: given.agent, model: given.model, command: given.command ?? null, passEnv: given.passEnv ?? [] });
+  return kept;
 }
 
 /** The instruction that turns an answer into the object the workflow asked for. */
@@ -117,14 +124,109 @@ export function jsonIn(answer: string): unknown {
  * The agents that are running, so a person who stops the waves stops them too: without that they keep
  * measuring the site, hold their sessions and write into the run after the person believes it stopped.
  */
-const live = new Set<ChildProcess>();
+const live = new Map<ChildProcess, ReturnType<typeof putAgent> | null>();
+
+/** Somebody stopped the waves: nothing starts any more, and the process ends when its agents are gone. */
+let stopping = false;
+
+/** How long after the start of an agent loep puts down what its start script started, also a slow script. */
+const FAMILY_MS = [2_000, 15_000];
+
+/** A start script can pass a Ctrl-C on to the waves, so a second one this soon is the same one. */
+const SAME_SIGNAL_MS = 1_000;
+
+/** For lines that nobody reads any more. One function, so more waves in one process do not add up. */
+const unread = (): void => {};
+
+/** How long stopped waves wait for their agents; those that take longer are put down, as the waves themselves are. */
+const STOP_MS = 60_000;
+
+/**
+ * How agents are paced. Eight opencode processes that start at once all write into the same SQLite database of
+ * opencode, and one of them can stop with "database is locked" before it did anything (#900). So an agent that
+ * starts while others run waits a few seconds after the last start, and an agent that stopped on a busy database
+ * starts again after a pause, without that counting as anything. Tests set shorter times.
+ */
+export const pacing = { staggerMs: 3_000, busyPauseMs: 5_000, busyRestarts: 3 };
+
+/** What a busy or locked SQLite database says, in the words of SQLite and of the drivers above it. */
+const DATABASE_BUSY = /database is locked|database table is locked|database is busy|SQLITE_BUSY|SQLITE_LOCKED/i;
+
+/**
+ * Whether an opencode agent stopped on its own busy database before it did anything. Only its errors are read:
+ * stderr and the error events of its stream, not the output of its tools, where a page or a log can say the same
+ * words. And only an agent that used no tool: one that walked the site may have sent a form or opened a session,
+ * and starting it again would do that twice. Such an agent fails as before, and the workflow decides.
+ */
+export function stoppedOnBusyDatabase(choice: Choice, stdout: string, stderr: string): boolean {
+  if (isClaude(choice.agent)) return false;
+  if (toolsUsed(stdout).length > 0) return false;
+  return DATABASE_BUSY.test(`${stderr}\n${streamErrorsOf(stdout)}`);
+}
+
+/**
+ * When the last agent started, and how many have their turn but no process yet: those count as running, so
+ * agents that ask in the same moment do not all start at once.
+ */
+let lastStart = Number.NEGATIVE_INFINITY;
+let starting = 0;
+
+/**
+ * Wait until this agent may start: at once when no other runs, else a few seconds after the last start. The
+ * caller has a place in `starting` from here until its process is in `live`, and gives it back with `started`.
+ */
+async function turnToStart(): Promise<void> {
+  const now = Date.now();
+  const at = live.size > 0 || starting > 0 ? Math.max(now, lastStart + pacing.staggerMs) : now;
+  lastStart = at;
+  starting++;
+  if (at > now) await new Promise((resolve) => setTimeout(resolve, at - now));
+}
+const started = (): void => {
+  starting--;
+};
+
+/** How one start of an agent ended: its answer, or null, with the exit code and the last line of its errors. */
+interface Ended {
+  answer: string | null;
+  code: number | null;
+  last: string;
+  busy: boolean;
+}
 
 /**
  * One agent: one question, one answer, nothing kept. An agent that exited with a non-zero code, or whose
  * stream holds an error of the model, has no answer: the promise rejects, and the workflow counts it as
- * no attempt instead of a failed one, so its task comes back in the next round.
+ * no attempt instead of a failed one, so its task comes back in the next round. An agent that stopped on
+ * a busy database starts again first, a few times, and the workflow never hears of it (#900).
  */
-export function runAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: string, run: string): Promise<string> {
+export async function runAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: string, run: string, log: (line: string) => void = unread): Promise<string> {
+  const program = programOf(choice);
+  for (let restarts = 0; ; restarts++) {
+    await turnToStart();
+    let starts: Promise<Ended>;
+    try {
+      // Never settled: the process ends as soon as the agents that run are gone.
+      if (stopping) return new Promise(() => {});
+      // The process is in `live` as soon as this returns.
+      starts = startAgent(choice, prompt, options, cwd, run);
+    } finally {
+      started();
+    }
+    const ended = await starts;
+    if (ended.answer !== null && ended.code === 0) return ended.answer;
+    if (ended.busy && restarts < pacing.busyRestarts && !stopping) {
+      log(`${options.label ?? "agent"}: ${program} vond zijn database bezet, opnieuw over ${Math.round(pacing.busyPauseMs / 1000)}s (${restarts + 1} van ${pacing.busyRestarts}); dit telt niet als poging`);
+      await new Promise((resolve) => setTimeout(resolve, pacing.busyPauseMs));
+      continue;
+    }
+    const why = ended.last === "" ? "" : `: ${ended.last}`;
+    throw new Error(`${program} gaf geen antwoord (code ${String(ended.code)})${why}`);
+  }
+}
+
+/** One start of the program of an agent, until its output closes. */
+function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: string, run: string): Promise<Ended> {
   const program = programOf(choice);
   return new Promise((resolve, reject) => {
     // The model of the run, unless a person gave this role another one with --models. Only the command line
@@ -135,7 +237,26 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
       env: regieEnvOf(choice),
       stdio: ["ignore", "pipe", "pipe"],
     });
-    live.add(child);
+    let unplaced: Error | null = null;
+    live.set(child, null);
+    try {
+      if (child.pid !== undefined) live.set(child, putAgent(child.pid, run));
+    } catch (error) {
+      // An agent a stop cannot find must not run. The waves hear it once it is gone, so they do not end before it.
+      unplaced = new Error(`de agent is niet vast te leggen en is gestopt: ${error instanceof Error ? error.message : String(error)}`);
+      if (child.pid !== undefined) signalTree(child.pid, "SIGTERM");
+    }
+    // Before anybody can stop it: a Ctrl-C also reaches the start script, and when that is gone, nothing
+    // leads to the agent under it any more (#790, review).
+    const family = FAMILY_MS.map((ms) =>
+      setTimeout(() => {
+        try {
+          live.get(child)?.putAll();
+        } catch {
+          // The agent itself is down; a stop tries this again.
+        }
+      }, ms).unref(),
+    );
     let out = "";
     let err = "";
     child.stdout.setEncoding("utf8");
@@ -146,20 +267,23 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
     child.stderr.on("data", (chunk: string) => {
       err += chunk;
     });
-    child.on("error", (error) => {
+    const gone = (): void => {
+      family.forEach((timer) => clearTimeout(timer));
+      // Not after a stop: that also ends a filter in a start script, which closes the output while the agent
+      // still stops. What is in there then holds up the next waves until it is gone.
+      if (!stopping) live.get(child)?.leave();
       live.delete(child);
+    };
+    child.on("error", (error) => {
+      gone();
       reject(new Error(`${program} start niet: ${error.message}`));
     });
     child.on("close", (code) => {
-      live.delete(child);
+      gone();
+      if (unplaced !== null) return reject(unplaced);
       const answer = finalTextOf(choice.agent, out);
       const last = redact(err.trim().split("\n").at(-1) ?? "", secretValues(choice));
-      if (answer === null || code !== 0) {
-        const why = last === "" ? "" : `: ${last}`;
-        reject(new Error(`${program} gaf geen antwoord (code ${String(code)})${why}`));
-        return;
-      }
-      resolve(answer);
+      resolve({ answer, code, last, busy: (answer === null || code !== 0) && stoppedOnBusyDatabase(choice, out, err) });
     });
   });
 }
@@ -177,13 +301,15 @@ export function workflowFunction(): (...values: unknown[]) => Promise<Record<str
 /** The workflow's `agent()`, with one retry when it asked for a shape and the answer was not that shape. */
 function agentFactory(choice: Choice, cwd: string, run: string, log: (line: string) => void, onUnrecorded: (error: Error) => void): (prompt: string, options?: AgentOptions) => Promise<unknown> {
   return async (prompt: string, options: AgentOptions = {}) => {
+    // Nothing is recorded or said about an agent that does not start, and the workflow waits for the end.
+    if (stopping) return new Promise(() => {});
     const label = options.label ?? "agent";
     const asked = options.schema === undefined ? prompt : schemaPrompt(prompt, options.schema);
     const started = Date.now();
     // Not for the agent that asks where the run stands: it judges nothing.
     if (options.phase !== "Stand") {
       try {
-        recordJudgedOn(run, { agent: choice.agent, model: typeof options.model === "string" ? options.model : choice.model });
+        recordJudgedOn(run, { agent: choice.agent, model: typeof options.model === "string" ? options.model : choice.model, images: true });
       } catch (error) {
         // No agent starts unrecorded. The workflow takes this for a failure of the model, so the caller hears what it is.
         const problem = new Error(`${AGENTS_LOG} in de run is niet bij te werken, dus er start geen agent: ${error instanceof Error ? error.message : String(error)}`);
@@ -192,12 +318,12 @@ function agentFactory(choice: Choice, cwd: string, run: string, log: (line: stri
       }
     }
     log(`${label} begint`);
-    let answer = await runAgent(choice, asked, options, cwd, run);
+    let answer = await runAgent(choice, asked, options, cwd, run, log);
     if (options.schema !== undefined) {
       let parsed = jsonIn(answer);
       if (parsed === null) {
         log(`${label}: geen JSON in het antwoord, één nieuwe poging`);
-        answer = await runAgent(choice, `${asked}\n\nJe vorige antwoord was geen JSON-object. Antwoord nu met alleen het JSON-object.`, options, cwd, run);
+        answer = await runAgent(choice, `${asked}\n\nJe vorige antwoord was geen JSON-object. Antwoord nu met alleen het JSON-object.`, options, cwd, run, log);
         parsed = jsonIn(answer);
       }
       if (parsed === null) {
@@ -218,9 +344,35 @@ function agentFactory(choice: Choice, cwd: string, run: string, log: (line: stri
  * four as parameters runs it anywhere, without a copy of the rounds in a second language.
  */
 export async function runWaves(options: WavesOptions): Promise<Record<string, unknown>> {
+  // Without a run there is nothing two could work on, and the workflow itself says what is wrong.
+  if (!existsSync(options.run)) return workWaves(options);
+  // Two pools would take the same tasks and write the same files. Nothing is asked or started before this.
+  const taken = await takeRun(options.run);
+  if ("running" in taken) {
+    throw new Error(
+      taken.running.length === 0
+        ? "op deze run starten op hetzelfde moment nog golven. Er is niets gestart. Draai dit commando over een minuut opnieuw; het begint alleen als er dan niets meer loopt"
+        : `op deze run loopt nog ${startedNl(taken.running)}, van golven die al begonnen. Er is niets gestart. Draai dit commando over een paar minuten opnieuw; het begint pas als er niets meer loopt${taken.running.some(({ name }) => name === "waves") ? "" : ". Blijft hetzelfde proces staan, kijk dan wat het is. Het kan iets zijn dat een startscript liet draaien, zoals een tunnel. Stop het alleen als je dat zeker weet"}`,
+    );
+  }
+  try {
+    return await workWaves(options);
+  } finally {
+    taken.release();
+  }
+}
+
+async function workWaves(options: WavesOptions): Promise<Record<string, unknown>> {
   // stderr, because the answer of the command is the history on stdout: a person reading along sees the
   // same lines, and whoever pipes the answer gets JSON and nothing else.
-  const log = options.log ?? ((line: string): void => console.error(line));
+  // Whoever reads this can go first, as with `| head`. Node hides the first failed line only, and an error on
+  // the next one would end the waves, also while they wait for their agents after a stop.
+  process.stderr.off("error", unread).on("error", unread);
+  // Nothing once somebody stopped the waves: the workflow then takes its stopped agents for an outage.
+  const write = options.log ?? ((line: string): void => console.error(line));
+  const log = (line: string): void => {
+    if (!stopping) write(line);
+  };
   const { choice } = options;
   if (!isClaude(choice.agent) && Object.keys(options.models ?? {}).length > 0) {
     throw new Error(`--models werkt alleen bij claude; op ${choice.agent} draait elke rol op het model van de run (${choice.model})`);
@@ -231,9 +383,18 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
   }
   const missing = notReadyNl(choice);
   if (missing !== null) throw new Error(`de golven starten niet: ${missing}. loep kiest geen andere agent`);
-  for (const model of roleModels) {
-    const silent = await (options.probe ?? probeProblemNl)({ ...choice, model });
-    if (silent !== null) throw new Error(`de golven starten niet: ${choiceNl({ ...choice, model })} werkt niet: ${silent}`);
+  // Also for a run of the harness, which asked at its start: that can have been another version of loep, which
+  // asked something else. What is recorded below says that every model here read a picture.
+  let down: string | null = null;
+  for (const model of new Set([choice.model, ...roleModels])) {
+    const { problemNl, noAnswer } = await (options.probe ?? askModel)({ ...choice, model });
+    if (problemNl === null) continue;
+    const whyNl = `${choiceNl({ ...choice, model })} werkt niet: ${problemNl}`;
+    // The model of the run can be busy or down. The workflow has a pause for that, and whoever runs the waves
+    // knows it and tries again later. A model somebody just named for a role may as well be a typo.
+    if (noAnswer !== true || roleModels.includes(model)) throw new Error(`de golven starten niet: ${whyNl}`);
+    down = whyNl;
+    break;
   }
   log(`golven op ${choiceNl(choice)}`);
   const cwd = workDirFor(options.run);
@@ -242,12 +403,44 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
   // A person stops the waves with a signal: the agents it started stop with it. Without this they are
   // reparented and keep measuring the site after the person believes the run stopped.
   const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+  let stoppedAt = 0;
   const forward = (signal: NodeJS.Signals): void => {
-    for (const child of live) {
-      if (child.pid !== undefined) signalTree(child.pid, "SIGTERM");
+    // loep stop sends its signal more than once, so only a second Ctrl-C means: do not wait.
+    if (stopping && (signal !== "SIGINT" || Date.now() - stoppedAt < SAME_SIGNAL_MS)) return;
+    const end = (): void => {
+      for (const each of signals) process.off(each, forward);
+      process.kill(process.pid, signal);
+    };
+    if (stopping) return end();
+    stopping = true;
+    stoppedAt = Date.now();
+    const signalled = new Set<number>();
+    for (const [child, put] of live) {
+      // Before the signal: a start script can be gone while its agent still stops.
+      try {
+        put?.putAll();
+      } catch {
+        // The agent has to stop, also when that cannot be written down.
+      }
+      for (const one of child.pid === undefined ? [] : signalTree(child.pid, "SIGTERM")) signalled.add(one);
     }
-    process.off(signal, forward);
-    process.kill(process.pid, signal);
+    // Only now: looking these up takes time, and every agent has to hear the stop first.
+    for (const put of live.values()) put?.stopPlaced(signalled);
+    if (live.size > 0) {
+      try {
+        write(`gestopt; loep wacht hooguit een minuut tot ${live.size === 1 ? "de agent" : `de ${String(live.size)} agents`} klaar ${live.size === 1 ? "is" : "zijn"}${signal === "SIGINT" ? ". Na een seconde kun je met nog een Ctrl-C het wachten overslaan" : ""}`);
+      } catch {
+        // A log that fails must not hold up the stop.
+      }
+    }
+    // Until their output closes, and not until they exit: an agent holds the output of a start script that is
+    // gone. As long as the waves are there, no others begin on this run.
+    const until = Date.now() + STOP_MS;
+    const wait = (): void => {
+      if (live.size === 0 || Date.now() >= until) end();
+      else setTimeout(wait, 50);
+    };
+    wait();
   };
   for (const signal of signals) process.on(signal, forward);
   const workflow = workflowFunction();
@@ -260,12 +453,20 @@ export async function runWaves(options: WavesOptions): Promise<Record<string, un
     ...(options.sendingAccepted === true ? { sendingAccepted: true } : {}),
   };
   let unrecorded: Error | null = null;
-  const history = await workflow(
-    args,
-    agentFactory(choice, cwd, options.run, log, (error) => (unrecorded ??= error)),
-    (thunks: Array<() => Promise<unknown>>) => Promise.all(thunks.map((thunk) => thunk())),
-    log,
-  );
+  let history: Record<string, unknown>;
+  try {
+    history = await workflow(
+      args,
+      // With this error as its first answer, the workflow pauses as it does for any outage, and no agent starts.
+      down === null ? agentFactory(choice, cwd, options.run, log, (error) => (unrecorded ??= error)) : () => Promise.reject(new Error(down)),
+      (thunks: Array<() => Promise<unknown>>) => Promise.all(thunks.map((thunk) => thunk())),
+      log,
+    );
+  } finally {
+    // The last agents ended because somebody stopped the waves: that is no outcome and no error, and the
+    // signal ends the process.
+    if (stopping) await new Promise(() => {});
+  }
   if (unrecorded !== null) throw unrecorded;
   return history;
 }

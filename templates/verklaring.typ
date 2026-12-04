@@ -159,7 +159,7 @@
     text(size: if doc.site.name.len() > 28 { 26pt } else { 34pt }, weight: 800, tracking: -0.02em, doc.site.name)
   })
   v(8pt)
-  link(doc.site.baseUrl, text(fill: white, mono(doc.site.baseUrl, size: 10pt)))
+  link(doc.site.address, text(fill: white, mono(doc.site.address, size: 10pt)))
   v(11mm)
 })
 

@@ -9,6 +9,7 @@ import { overflowGeometryAtSize, textSpacing } from "../instruments/overflow.ts"
 import { groupAnswers, markKnownNames, nameDifferences, namesOf, sayName, type NameAnswer } from "../instruments/methods/names.ts";
 import { fileAsShown, imageTextContrast, pointedContrast, type ImageTextAnswer, type ImageTextLine, type PointedAnswer } from "../instruments/methods/imagetext.ts";
 import { ocr, overlap, type OcrAnswer } from "../instruments/methods/ocr.ts";
+import { CROP_MARGIN, pointsContrast, pointsOf, type PointsAnswer } from "../instruments/points.ts";
 import { idOf, knownError, methodById, runMethod, sortRan, toolStatus, versionOf, type BrowserVersions, type Ran } from "../instruments/methods/registry.ts";
 import { engineOf, flagOf, groupFindings, matchShare, runRuleEngines, type AlfaPage, type ElementGroup, type EngineId, type RulesRun } from "../instruments/methods/rules.ts";
 import { compareSource, htmlValidate, locateSourceFindings, sourcePlaces, vnu, type SourceAnswer } from "../instruments/methods/source.ts";
@@ -555,6 +556,41 @@ function pointedBox(value: string | boolean | undefined, element: { width: numbe
 }
 
 /**
+ * Contrast between two points the agent chose in the picture of an element, such as the two sides
+ * of the edge of the thumb of a slider: the colours are read, never given. Only this method answers.
+ */
+async function contrastBetween(context: Context, options: Options): Promise<Outcome> {
+  let points: ReturnType<typeof pointsOf>;
+  try {
+    points = pointsOf(options.between);
+  } catch (error) {
+    throw new UsageError((error as Error).message);
+  }
+  // The points are in the picture of crop <ref>, with the margin it was made with.
+  const margin = options.margin === undefined ? CROP_MARGIN : Number(options.margin);
+  if (!Number.isFinite(margin) || margin < 0 || margin > 200) throw new UsageError("--margin moet een getal van 0 tot 200 zijn: de marge waarmee crop <ref> het beeld maakte waarin je de punten aanwees");
+  const path = context.images.image();
+  const { page } = context.surface;
+  const ran = await runMethod<PointsAnswer>("point-pair", browsersOf(context), () => pointsContrast(context.surface.top.page, page, context.target!.path, points, path, Math.round(margin)));
+  const state = await elementState(context).catch(() => null);
+  const live = state?.hover ? "hover" : state?.focus ? "focus" : null;
+  const answer = ran.ok ? ran.value.result : null;
+  // A refusal is a measurement that did not answer, with its reason: no colours, no ratio.
+  const refused = ran.ok && ran.value.result.ratio === null ? ran.value.result.refused : null;
+  const measured = !ran.ok ? measuredBy([], [], { failed: [ran.failure] }) : refused !== null ? measuredBy([], [], { failed: [{ method: ran.value.method, implementation: ran.value.implementation, version: ran.value.version, kind: "failed", reason: refused, ms: ran.value.ms }] }) : measuredBy([ran.value]);
+  return {
+    result: { ...measured, between: points, margin: Math.round(margin), pointedBy: "agent", ...(answer ? { points: answer.points } : {}), ...(answer && answer.ratio !== null && answer.gradient ? { gradient: true } : {}), ...(live ? { liveState: live } : {}) },
+    print: {
+      image: context.images.relative(path),
+      ...(answer && answer.ratio !== null ? { colours: `${answer.foreground} en ${answer.background}`, colourPair: "de twee kleuren die elkaar op de grens tussen de punten raken; een lijn van een pixel op die grens hoort bij de kant die het dichtst bij haar helderheid ligt, zoals WCAG zegt. Op een verloop het minst contrasterende paar, ook met de kleuren bij de punten", ratio: answer.ratio, ...(answer.gradient ? { gradient: "op een verloop: de minst contrasterende kleuren, zoals WCAG vraagt" } : {}) } : { notMeasured: refused ?? (ran.ok ? "" : ran.failure.reason) }),
+      ...(answer ? { points: answer.points.map((point, index) => `${index + 1}: ${point.at.join(",")} ${point.colour ?? "niet gelezen"}${point.gradient ? ` (verloop van ${point.gradient.join(" tot ")})` : ""} op ${point.on || "niets"}`) } : {}),
+      ...(live ? { state: live } : {}),
+      note: "de twee punten zijn door de agent aangewezen; de kleuren zijn gelezen op wat de browser daar nu tekent, opnieuw getekend op acht keer de schaal, en de verhouding is naar beneden afgerond. Welke grens dit is en of zij de knop of het element laat zien, stel je zelf vast op image, waar de punten genummerd staan",
+    },
+  };
+}
+
+/**
  * Contrast in a box the agent points at in the picture of an element: for a letter or a short label
  * that text recognition does not find. Only the pixels are asked; no other method knows what a box is.
  */
@@ -584,6 +620,7 @@ async function contrastAt(context: Context, options: Options): Promise<Outcome> 
 export const contrastWith = (raw: Handler, single: Handler): Handler =>
   holding(async (context, args, options) => {
     if (options.at !== undefined) return contrastAt(context, options);
+    if (options.between !== undefined) return contrastBetween(context, options);
     if (!context.services) return single(context, args, options);
     const browsers = browsersOf(context);
     const { page } = context.surface;

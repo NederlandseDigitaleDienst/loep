@@ -42,8 +42,12 @@ export async function sweepStep(step: SweepStep, options: SweepOptions): Promise
     else if ((result.hoverCoverage?.notExamined ?? 0) > 0) lines.push(`aanwijzen en focus: ${result.hoverCoverage!.notExamined} van ${result.hoverCoverage!.found} bedieningselementen niet onderzocht (grens ${result.hoverCoverage!.limit})`);
     return lines;
   }
-  const result = await documents(run);
-  return [result.documents === 0 ? "geen documenten in de steekproef" : `${result.documents} documenten: ${result.read} ingelezen, ${result.notRead} van een soort die niet wordt ingelezen, ${result.failed} niet op te halen of te openen`];
+  const result = await documents(run, { fresh });
+  const media = result.media;
+  return [
+    result.documents === 0 ? "geen documenten in de steekproef" : `${result.documents} documenten: ${result.read} ingelezen, ${result.notRead} van een soort die niet wordt ingelezen, ${result.failed} niet op te halen of te openen`,
+    ...(media ? [`${media.files} audio- en videobestanden: ${media.listened} beluisterd, ${media.notRead} niet op te halen of te lezen, ${media.notExamined} niet onderzocht (een grens van de veegronde)`] : []),
+  ];
 }
 
 /**

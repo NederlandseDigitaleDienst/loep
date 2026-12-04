@@ -79,6 +79,15 @@ function sweepWork(runDir: string, pages: InventoryPageRead[], sample: { slug: s
     const forms = facts?.counts?.forms ?? page?.counts?.forms;
     return { loadSeconds: typeof page?.loadMs === "number" ? page.loadMs / 1000 : null, links, controls, forms: typeof forms === "number" ? forms : 0, newTemplate, arrowWalks: walk ? (walk.arrowReach ?? []).length : null, newOperable, pressable: facts?.listeners ? DOWN_EVENTS.some((event) => Object.keys(facts.listeners![event] ?? {}).length > 0) : null };
   });
+  // The audio and video files `documents` listens to: one per address, with the duration the browser read.
+  const media = new Map<string, number | null>();
+  for (const item of sample ?? pages) {
+    const found = readIfThere<{ media?: { elements?: { src?: string | null; durationSeconds?: number | null; listen?: { src?: string | null } }[] } }>(join(runDir, "pages", item.slug, "facts.json"));
+    for (const element of found?.media?.elements ?? []) {
+      const src = element.listen?.src ?? element.src;
+      if (src && !media.has(src)) media.set(src, element.durationSeconds ?? null);
+    }
+  }
   const limits = sessionLimits(runDir);
   // The same precedence as the sweep: a delay the run was given, or a 429 that made it go slower, wins over a
   // shorter one of a session process started before it was set (#749, review).
@@ -93,6 +102,7 @@ function sweepWork(runDir: string, pages: InventoryPageRead[], sample: { slug: s
     capturedStates: states.captured,
     navigationDelaySeconds: navigationDelayMs / 1000,
     limits: { press: MAX_DOWN_TARGETS, hover: MAX_HOVER_TARGETS },
+    ...(media.size > 0 ? { mediaFiles: [...media.values()] } : {}),
   };
 }
 

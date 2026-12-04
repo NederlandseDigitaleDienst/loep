@@ -18,7 +18,7 @@ import { tabWalk } from "../instruments/keyboard.ts";
 import { agreementLine, measuredBy, TOOLBOX_VERSION } from "../instruments/methods.ts";
 import { visualOrder } from "../instruments/order.ts";
 import { overflowAtSize, textSpacing } from "../instruments/overflow.ts";
-import { RAISED_FONT_PX, textScaling, textSizes, type TextGrowth } from "../instruments/textsize.ts";
+import { RAISED_FONT_PX, textScaling, textSizes, zoomOnly, type TextGrowth } from "../instruments/textsize.ts";
 import { targetSize } from "../instruments/target.ts";
 import { timeLimits } from "../instruments/timelimits.ts";
 import { timerNl } from "../lib/timelimits.ts";
@@ -765,7 +765,7 @@ const contrast: Handler = async (context) => {
     .sort((a, b) => (a.entry.ratio ?? 99) - (b.entry.ratio ?? 99))
     .slice(0, MAX_TEXT_PRINTED)
     .map(({ entry, count }) => ({ text: entry.text.slice(0, 30), fg: entry.foreground, bg: entry.background, ratio: entry.ratio, required: entry.required, outcome: entry.outcome, ...(entry.reason ? { reason: entry.reason } : {}), ...(count > 1 ? { pieces: count } : {}) }));
-  const control = measured.control ? { outside: measured.control.outside, edge: measured.control.edge, fill: measured.control.fill, edgeRatio: measured.control.edgeRatio, fillRatio: measured.control.fillRatio, outcome: measured.control.outcome } : null;
+  const control = measured.control ? { outside: measured.control.outside, edge: measured.control.edge, fill: measured.control.fill, edgeRatio: measured.control.edgeRatio, fillRatio: measured.control.fillRatio, outcome: measured.control.outcome, ...(measured.control.reason ? { reason: measured.control.reason } : {}) } : null;
   const graphic = measured.graphic ? { fg: measured.graphic.foreground, bg: measured.graphic.background, ratio: measured.graphic.ratio, outcome: measured.graphic.outcome } : null;
   // Shapes with the same colours are one line: a diagram has many lines of one grey.
   const shapeGroups = new Map<string, { entry: (typeof measured.shapes)[number]; count: number }>();
@@ -857,8 +857,24 @@ const zoom: Handler = async (context) => {
     atZoom = await textSizes(page);
   });
   const picture = context.images.image("-textonly");
-  const scaling = await textScaling(page, before, atZoom, picture);
   const line = (entry: TextGrowth): string => `${entry.tag}: ${entry.text.slice(0, 40)} (${entry.drawn}px, zoom ${entry.byZoom ?? "-"}x, alleen tekst ${entry.byTextOnly ?? "-"}x)`;
+  // A page that does not let its font size be set keeps its measurement at 200% zoom: then a pass rests on zoom alone.
+  const tried = await textScaling(page, before, atZoom, picture).then(
+    (scaling) => ({ ok: true as const, scaling }),
+    (error: Error) => ({ ok: false as const, only: zoomOnly(before, atZoom, `alleen de tekst vergroten lukte niet: ${error.message.split("\n")[0]}`) }),
+  );
+  if (!tried.ok) {
+    const only = tried.only;
+    return {
+      result: { ...(outcome.result as Record<string, unknown>), textScaling: only },
+      print: {
+        ...outcome.print,
+        textScaling: `${only.failedNl}. ${only.blocks} stukken tekst: ${only.doubledByZoom} tot 200% met zoom`,
+        ...(only.notDoubledByZoom.length > 0 ? { notDoubledByZoom: only.notDoubledByZoom.length, firstNotDoubledByZoom: only.notDoubledByZoom.slice(0, MAX_LISTED).map(line) } : {}),
+      },
+    };
+  }
+  const scaling = tried.scaling;
   return {
     result: { ...(outcome.result as Record<string, unknown>), textScaling: scaling },
     print: {
@@ -869,6 +885,8 @@ const zoom: Handler = async (context) => {
       textOnly: {
         newlyClipped: scaling.textOnly.newlyClipped.length,
         ...(scaling.textOnly.newlyClipped.length > 0 ? { firstClipped: scaling.textOnly.newlyClipped.slice(0, MAX_LISTED).map(where) } : {}),
+        textGone: scaling.textOnly.textGone.length,
+        ...(scaling.textOnly.textGone.length > 0 ? { firstGone: scaling.textOnly.textGone.slice(0, MAX_LISTED).map(where) } : {}),
         controlsGone: scaling.textOnly.controlsGone.length,
         horizontalScroll: scaling.textOnly.horizontalScroll,
         image: context.images.relative(picture),

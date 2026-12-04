@@ -3,11 +3,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 import { PNG } from "pngjs";
 import { call } from "../src/browser/call.ts";
 import { frameAsPage } from "../src/browser/frame.ts";
-import { INPAGE_PATH, loadSampled } from "../src/browser/session.ts";
+import { INPAGE_PATH, launchBrowser, loadSampled, newContext } from "../src/browser/session.ts";
 import { pageContrast } from "../src/instruments/contrast.ts";
 import { collectFacts } from "../src/instruments/facts.ts";
 import { tabWalk } from "../src/instruments/keyboard.ts";
@@ -20,7 +20,7 @@ import { inventory } from "../src/commands/inventory.ts";
 import type { SiteStates } from "../src/commands/modelsweep.ts";
 import { sample } from "../src/commands/sample.ts";
 import { states } from "../src/commands/states.ts";
-import { legend, measuredWhereNl } from "../src/lib/extractors.ts";
+import { legend, measuredWhereNl, siteStates } from "../src/lib/extractors.ts";
 import { loadRun } from "../src/lib/rundata.ts";
 import type { SiteModel } from "../src/lib/sitemodel.ts";
 import { indexObservations, validateJudgeVerdict, type Finding, type JudgeContext, type Verdict } from "../src/lib/verdict.ts";
@@ -384,6 +384,62 @@ test("an instrument that takes a page measures inside a frame when it is given t
   }
 });
 
+test("contrast --between measures two points inside a frame of another origin, and refuses where the page lies over the frame (#804)", async () => {
+  await loep("open", ["/slider-frame.html"]);
+  const one = async (selector: string): Promise<number> => Number(((await loep("find", [`css:${selector}`])).found as string[])[0]!.split(" ")[0]);
+  const volume = await one("#volume");
+  const width = (observation((await loep("crop", [volume])).id).result as { box: { width: number } }).box.width;
+  // The thumb against the black around it, as on the page itself.
+  const thumb = 16 + 8 + (width - 16) * 0.8;
+  const measured = await loep("contrast", [volume], { between: `${thumb},24,${thumb},13` });
+  assert.deepEqual([measured.colours, measured.ratio], ["#0075ff en #000000", 4.9]);
+  assert.deepEqual(observation(measured.id).target?.path, ["#other", "#volume"]);
+  // Lower in the frame a bar of the page lies over it: that is not what the frame shows there.
+  const middle = await one("#middle");
+  const covered = await loep("contrast", [middle], { between: `${thumb},24,${thumb},13` });
+  assert.equal(covered.ratio, undefined);
+  assert.match(covered.notMeasured as string, /ligt .* iets van de pagina eromheen: div#bar/);
+});
+
+const FRAME_READS: [string, (view: Page) => Promise<unknown>][] = [
+  ["a read in loep's own world", (view) => call(view, "boundaryTargets")],
+  ["a session on the frame that is detached", async (view) => (await view.context().newCDPSession(view)).detach()],
+  ["the facts of the frame", (view) => collectFacts(view)],
+];
+for (const [name, read] of FRAME_READS) {
+  test(`after ${name}, a frame of another origin that is added to the tab still answers (#808)`, async () => {
+    const browser = await launchBrowser();
+    try {
+      const context = await newContext(browser);
+      await context.addInitScript({ path: INPAGE_PATH });
+      const page = await context.newPage();
+      await page.goto(`${site.origin}/toggles.html`);
+      const add = async (src: string): Promise<Page> => {
+        await page.evaluate((address) => {
+          const element = document.createElement("iframe");
+          element.src = address;
+          document.body.replaceChildren(element);
+        }, src);
+        const frame = (await (await page.locator("iframe").elementHandle())!.contentFrame())!;
+        await frame.waitForURL(src);
+        // A frame that does not answer never does: with a limit that is a failed check, not a test that hangs.
+        const view = frameAsPage(page, frame);
+        view.catch(() => undefined);
+        const answered = await Promise.race([view, new Promise<null>((resolve) => setTimeout(() => resolve(null), 8000))]);
+        assert.ok(answered, `${new URL(src).hostname} does not answer`);
+        return answered;
+      };
+      await read(await add(`${site.origin}/radios.html`));
+      const targets = async (view: Page): Promise<number> => (await call<unknown[]>(view, "boundaryTargets")).length;
+      assert.ok((await targets(await add(`${site.otherOrigin}/radios.html`))) > 0);
+      // And a frame in the process of the page again: it is found while Runtime is already enabled.
+      assert.ok((await targets(await add(`${site.origin}/hover-boundary.html`))) > 0);
+    } finally {
+      await browser.close();
+    }
+  });
+}
+
 test("a frame that a zoom around it shows at half its size is pictured, operated and marked where it is shown", async () => {
   const browser = await chromium.launch();
   try {
@@ -500,10 +556,13 @@ test("the probes and the capture of a state work inside a window that counts, on
     assert.ok(result.examined.hoverTargets > 0);
     assert.deepEqual(site.requests.filter((request) => request.method !== "GET").map((request) => request.path), [], "nothing was written");
     // The dossier says where the probes were done.
-    const row = (legend(data, "2.1.1") as Record<string, { measured?: string; states?: { state: string; frame?: string }[] }>);
+    const row = (legend(data, "2.1.1") as Record<string, { measured?: string; states?: string[] }>);
     assert.match(row[label]!.measured!, /De proeven met formulieren, knoppen, losse toetsen, aanwijzen en indrukken zijn ook daar gedaan, binnen het venster$/);
     const onPage = data.pages.find((entry) => entry.item.url === page)!.label;
-    assert.equal(row[onPage]!.states!.find((state) => state.state === "component-speler")!.frame, `gemeten in het ingesloten venster ${player}, op de pagina waar het staat`);
+    // The legend names the state of the page; where it was measured stands once, with the state in siteStates (#852).
+    assert.ok(row[onPage]!.states!.includes("component-speler"));
+    const speler = (siteStates(data, "2.1.1") as { components: { state?: string; frame?: string }[] }).components.find((entry) => entry.state === "component-speler")!;
+    assert.equal(speler.frame, `gemeten in het ingesloten venster ${player}, op de pagina waar het staat`);
 
     // A states.json from before the pointer measured the non-text contrast is measured again, not taken over with nothing found.
     assert.ok(result.hoverNonText!.length > 0);

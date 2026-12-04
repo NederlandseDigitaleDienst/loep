@@ -115,7 +115,7 @@ test("the order of code and screen is measured per page and at 320 wide, and tex
 
 test("the language of a text alternative is recorded with the lang that holds for it and what the detectors find", async () => {
   const page = await open("/between.html");
-  const found = await languagesOf(page, { blocks: true });
+  const found = await languagesOf(page, { blocks: "state" });
   const alt = found.textAlternatives.find((piece) => piece.kind === "alt")!;
   assert.equal(alt.text, "The town hall seen from the market square at night");
   assert.equal(alt.declared, "nl", "the lang of the page holds for the image");
@@ -149,8 +149,17 @@ test("walking back with Shift+Tab and with the arrow keys notes a stop that slid
     window.scrollTo(0, third.getBoundingClientRect().top + window.scrollY - 62);
     document.querySelector<HTMLElement>('#alle a[href="#a5"]')!.focus({ preventScroll: true });
   });
-  const walked = await focusCoveredInState(page, out, "focus-covered");
+  // Whether the state held is asked right after the walk back, while focus is still where the walk left it.
+  let focusWhenAsked: string | null = null;
+  const walked = await focusCoveredInState(page, out, "focus-covered", async () => {
+    focusWhenAsked = await page.evaluate(() => document.activeElement?.tagName ?? null);
+    return true;
+  });
+  assert.equal(walked.stateStillReachedAfterwards, true);
+  // The walk back left the document, so focus was on the body; the arrow keys start on the fifth item again afterwards.
+  assert.deepEqual([walked.walks[0]!.completedBy, focusWhenAsked], ["left-document", "BODY"], "asked before focus was put back for the arrow keys");
   const back = walked.walks.find((walk) => walk.key === "Shift+Tab")!;
+  assert.ok(back.completedBy === undefined ? back.outcome === "limit-reached" : ["left-document", "back-at-start", "revisited", "stuck"].includes(back.completedBy), "a walk back says how it ended");
   assert.ok(back.stops.length >= 4, JSON.stringify(back.stops.map((stop) => stop.text)));
   const covered = back.stops.find((stop) => stop.text === "Onderwerp 3")!;
   assert.match(covered.coveredBy ?? "", /header/, "the third item went under the fixed header");

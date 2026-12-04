@@ -1,4 +1,4 @@
-import { LANE_LABEL_NL, runningStep, slowestLane, SWEEP_COEFFICIENTS, sweepPlans, type RunningStep, type SweepWork } from "./estimate-sweep.ts";
+import { LANE_LABEL_NL, listenSeconds, runningStep, slowestLane, SWEEP_COEFFICIENTS, sweepPlans, type RunningStep, type SweepWork } from "./estimate-sweep.ts";
 import type { StepProgress, SweepCommand } from "./progress.ts";
 import type { AgentPhaseId, AgentPhaseTiming, StageTiming, StepStage } from "./timing.ts";
 import { costOf, PRICES, PRICES_SOURCE, type Tokens, totalTokens } from "./prices.ts";
@@ -172,7 +172,7 @@ export const SLOW_SITE_NOT_COVERED_NL = "een trage site: deze inventaris heeft d
 export const SLOW_SITE_NOTE = "een site die tijdens het onderzoek trager wordt dan bij de inventaris, of die meer pagina's tegelijk slecht verdraagt";
 
 export type Scheduling = "pool" | "groups";
-export type RowId = "inventory" | "explore" | "collect" | "contrast" | "states" | "gate" | AgentPhaseId | "weighing" | "merge" | "report" | "between";
+export type RowId = "inventory" | "explore" | "collect" | "contrast" | "states" | "documents" | "gate" | AgentPhaseId | "weighing" | "merge" | "report" | "between";
 
 /** What the estimate is computed from, and where each number was read. */
 export interface EstimateBasis {
@@ -267,6 +267,7 @@ const LABEL_NL: Record<RowId, string> = {
   collect: "collect",
   contrast: "contrast",
   states: "states",
+  documents: "documents (audio en video beluisteren)",
   gate: "poort (gate, bladen bekijken)",
   walks: "rondgangen",
   judges: "beoordelen",
@@ -336,6 +337,7 @@ export function estimate(basis: EstimateBasis, progress: Progress = { stages: {}
     collect: plans.collect.seconds / 60,
     contrast: plans.contrast.seconds / 60,
     states: plans.states.seconds / 60,
+    documents: listenSeconds(work) / 60,
     gate: COEFFICIENTS.gateMinutes,
     walks: phaseMinutes("walks", agents.walks, basis),
     judges: phaseMinutes("judges", agents.judges, basis),
@@ -348,8 +350,10 @@ export function estimate(basis: EstimateBasis, progress: Progress = { stages: {}
   };
   const rows: EstimateRow[] = [];
   const phaseOf = (id: RowId): AgentPhaseTiming | undefined => progress.phases.find((phase) => phase.phase === id);
-  for (const id of ["inventory", "explore", "collect", "contrast", "states", "gate", "walks", "judges", "verifiers", "finishers", "merge", "weighing", "report"] as const) {
+  for (const id of ["inventory", "explore", "collect", "contrast", "states", "documents", "gate", "walks", "judges", "verifiers", "finishers", "merge", "weighing", "report"] as const) {
     if (id === "finishers" && noFinish) continue;
+    // Only listening to audio and video is reckoned: a run without media files has no row for it, as before.
+    if (id === "documents" && minutes.documents === 0) continue;
     const afterEvaluate = id === "weighing" || id === "merge";
     if ((id === "weighing" && !hasWeighing) || (id === "merge" && !hasMerge)) continue;
     const estimatedSeconds = id === "inventory" ? null : afterEvaluate ? weighingSeconds(findings) : Math.round(minutes[id] * 60);
@@ -379,6 +383,7 @@ export function estimate(basis: EstimateBasis, progress: Progress = { stages: {}
       else if (slowest) noteNl = `alle groepen samen houden de ${plans.states.atOnce} browsers bezet`;
     }
     if (id === "inventory" && measuredSeconds === null) continue;
+    if (id === "documents" && !done) noteNl = `${(work.mediaFiles ?? []).length} audio- en videobestanden; het ophalen van documenten is niet geschat`;
     if (id === "finishers" && !phase) {
       const share = COEFFICIENTS.finishShare;
       if (finishBand) noteNl = `aantal vooraf onbekend: gerekend met ${agents.finishers} van ${basis.criteria} criteria, ${durationNl(finishBand[0])} (geen) tot ${durationNl(finishBand[1])} (${Math.ceil(basis.criteria * share.high)}); niet gemeten`;

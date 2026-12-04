@@ -48,6 +48,8 @@ export interface Positioned {
   region: string | null;
   path: string[];
   box: { x: number; y: number; width: number; height: number };
+  /** Set for an `<input type="range">` that the browser draws. */
+  slider?: boolean;
 }
 
 /** How clearly a control stands out from what surrounds it (WCAG 1.4.11). */
@@ -67,7 +69,16 @@ export interface ControlContrast {
    * "tekstlink": a link without a boundary of its own; it is recognised by its text, not by a border.
    */
   outcome: "duidelijk" | "kandidaat" | "tekstlink" | "cantTell";
+  /** Why it is not measured; only for a slider that the browser draws. */
+  reason?: string;
 }
+
+/**
+ * Why a slider that the browser draws is not measured. Its thumb shows the value; a line across the
+ * box runs over whatever lies there, such as the border of the track, and which boundary shows the
+ * thumb is not for code to decide. A person or agent points at it and loep measures the two sides.
+ */
+export const SLIDER_REASON = "een schuifregelaar wordt herkend aan zijn knop, en welke grens die laat zien, bepaalt loep niet: wijs de twee kanten van die grens aan en meet ze met contrast <ref> --between x1,y1,x2,y2";
 
 export interface GraphicContrast {
   tag: string;
@@ -179,6 +190,7 @@ export const NON_TEXT_RATIO = 3;
 
 export function measureControl(control: Positioned, image: PNG): ControlContrast {
   const base = { tag: control.tag, text: control.text.slice(0, 60), region: control.region, where: control.path.join(" >>> "), box: control.box };
+  if (control.slider) return { ...base, outside: null, edge: null, fill: null, edgeRatio: null, fillRatio: null, outcome: "cantTell", reason: SLIDER_REASON };
   const outside = ringColour(image, control.box, 3);
   const edge = ringColour(image, control.box, 0);
   // The fill is read a few pixels in, past the border and before the label.

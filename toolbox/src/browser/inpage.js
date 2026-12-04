@@ -178,7 +178,8 @@
     if (type === "click" && frozenListeners === null && this instanceof Element) clickTargets.add(this);
     // Also after the counts were frozen: a component that only starts to listen when it is first drawn or opened is found in the state it is opened in.
     if (DOWN_EVENT_TYPES.includes(type) && this instanceof Element) downTargets.add(this);
-    if ((DOWN_EVENT_TYPES.includes(type) || HOVER_FOCUS_TYPES.includes(type)) && this instanceof Element) {
+    // A click or submit listener too: the form probe leaves a form without fields alone when a script of its own handles the click (WCAG 3.3.4).
+    if ((DOWN_EVENT_TYPES.includes(type) || HOVER_FOCUS_TYPES.includes(type) || type === "click" || type === "submit") && this instanceof Element) {
       const known = listenerCode.get(this) ?? new Set();
       known.add(`${type}:${codeOf(rest[0])}`);
       listenerCode.set(this, known);
@@ -693,27 +694,32 @@
   }
 
   /** Rendered text of the flattened tree: follows shadow roots and slots, skips what is not displayed. */
-  function flatText(node, parts = []) {
+  /** Each text node with text that is shown and given to assistive technology, in reading order. */
+  function eachVisibleTextNode(node, visit) {
     if (node.nodeType === Node.TEXT_NODE) {
-      if (node.textContent.trim()) parts.push(node.textContent);
-      return parts;
+      if (node.textContent.trim()) visit(node);
+      return;
     }
     if (node.nodeType === Node.ELEMENT_NODE) {
-      if (["script", "style", "noscript", "template"].includes(node.localName)) return parts;
+      if (["script", "style", "noscript", "template"].includes(node.localName)) return;
       // Not checkVisibility(): an element with display:contents has no box but its children are rendered.
       const style = getComputedStyle(node);
-      if (style.display === "none" || style.visibility === "hidden" || node.getAttribute("aria-hidden") === "true") return parts;
+      if (style.display === "none" || style.visibility === "hidden" || node.getAttribute("aria-hidden") === "true") return;
       if (node.localName === "slot") {
         const assigned = node.assignedNodes({ flatten: true });
-        for (const child of assigned.length ? assigned : node.childNodes) flatText(child, parts);
-        return parts;
+        for (const child of assigned.length ? assigned : node.childNodes) eachVisibleTextNode(child, visit);
+        return;
       }
       if (node.shadowRoot) {
-        for (const child of node.shadowRoot.childNodes) flatText(child, parts);
-        return parts;
+        for (const child of node.shadowRoot.childNodes) eachVisibleTextNode(child, visit);
+        return;
       }
     }
-    for (const child of node.childNodes) flatText(child, parts);
+    for (const child of node.childNodes) eachVisibleTextNode(child, visit);
+  }
+
+  function flatText(node, parts = []) {
+    eachVisibleTextNode(node, (text) => parts.push(text.textContent));
     return parts;
   }
 
@@ -796,8 +802,32 @@
     return `${landmark.getAttribute("role") ?? landmark.localName}${label ? `:${label}` : ""}`;
   }
 
+  /**
+   * What names an element without text of its own, from the DOM alone: the text that
+   * aria-labelledby points at, the title, the alt of an image inside it or the label of an icon
+   * inside it. The accessibility tree is not asked: behind an open modal it is empty. Empty when
+   * the element has text, or none of these.
+   */
+  function domLabel(element, shown) {
+    const root = element.getRootNode();
+    const labelled = (element.getAttribute("aria-labelledby") ?? "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((id) => (typeof root.getElementById === "function" ? root.getElementById(id) : document.getElementById(id))?.textContent ?? "")
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (labelled) return labelled.slice(0, 80);
+    if (shown) return "";
+    const icon = element.querySelector("img[alt]:not([alt='']), svg[aria-label], svg > title");
+    const fromIcon = icon ? (icon.localName === "img" ? icon.getAttribute("alt") : icon.localName === "title" ? icon.textContent : icon.getAttribute("aria-label")) : "";
+    return ((element.getAttribute("title") ?? "").trim() || (fromIcon ?? "").trim()).slice(0, 80);
+  }
+
   function describe(element) {
     const style = getComputedStyle(element);
+    const shown = text(element);
+    const label = domLabel(element, shown);
     return {
       region: region(element),
       ref: register(element),
@@ -805,9 +835,10 @@
       path: path(element),
       box: box(shownAs(element) ?? element),
       visible: shownAs(element) !== null,
-      text: text(element),
+      text: shown,
       roleAttr: element.getAttribute("role"),
       ariaLabel: element.getAttribute("aria-label"),
+      ...(label ? { domLabel: label } : {}),
       ariaHidden: closestComposed(element, '[aria-hidden="true"]') !== null,
       lang: element.getAttribute("lang"),
       fontSizePx: Number.parseFloat(style.fontSize),
@@ -1673,13 +1704,137 @@
     return false;
   }
 
+  const INLINE_DISPLAY = /^inline(?:-|$)|^contents$|^ruby/;
+  /** How far a target looks along its line for words around it: enough for any sentence. */
+  const LINE_REACH = 200;
+
+  /**
+   * The inline content of a block in reading order, as one flat list: text, a break where a <br> or a
+   * nested block ends the logical line, and each control as one item whose own text is not read.
+   * Shadow roots and slots are followed as they are rendered, so the text of a component counts where
+   * it shows. Built once per block and measurement.
+   */
+  function lineItems(block) {
+    const items = [];
+    const visit = (node) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        items.push({ text: node });
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return;
+      if (node.nodeType === Node.ELEMENT_NODE && node !== block) {
+        if (node.localName === "br") {
+          items.push({ break: true });
+          return;
+        }
+        const style = getComputedStyle(node);
+        const display = style.display;
+        if (display === "none") return;
+        // Out of the flow (positioned or floated) it is not part of the line, and it does not end it either.
+        if (style.position === "absolute" || style.position === "fixed" || style.float !== "none") return;
+        if (node.matches(CONTROL) && !node.matches("label,option")) {
+          items.push({ control: node });
+          return;
+        }
+        // An element that only has a tabindex can be a target too. Its text is read past, but is never
+        // sentence text: it belongs to that target.
+        if (node.matches(INTERACTIVE)) items.push({ control: node });
+        // A nested block is a line of its own: a target in it has that block as its block.
+        if (node.localName !== "slot" && !INLINE_DISPLAY.test(display)) {
+          items.push({ break: true });
+          return;
+        }
+      }
+      const slotted = node.localName === "slot" ? node.assignedNodes({ flatten: true }) : [];
+      const children = slotted.length > 0 ? slotted : node.shadowRoot ? node.shadowRoot.childNodes : node.childNodes;
+      for (const child of children) visit(child);
+    };
+    visit(block);
+    return items;
+  }
+
+  /**
+   * The inline exception of WCAG 2.5.8: the target is in a sentence, or its size is constrained by the
+   * line-height of text that is not a target. Being inline in a li or span is not enough: a page number
+   * alone in its li sits in no sentence. The target counts as inline only when it has visible text of
+   * its own and its logical line (the inline content of its block up to a <br> or a nested block) holds
+   * a visible word of two letters or more between it and the nearest other control on either side.
+   * Digits do not count, so "11 12 13" with the current page as plain text is no sentence; nor does
+   * text with aria-current or aria-hidden (an icon ligature), text of an element with a tabindex, or
+   * text drawn outside the block. Positioned and floated elements are left out of the line. A logical
+   * line does not depend on the width of the window, so a sentence that wraps at 320 pixels keeps its
+   * link in it.
+   */
+  function inlineInText(element, cache) {
+    if (getComputedStyle(element).display !== "inline") return false;
+    let block = composedParent(element);
+    while (block && INLINE_DISPLAY.test(getComputedStyle(block).display)) block = composedParent(block);
+    if (!block) return false;
+    let items = cache.get(block);
+    if (!items) {
+      items = lineItems(block);
+      cache.set(block, items);
+    }
+    const at = items.findIndex((item) => item.control === element);
+    if (at < 0) return false;
+    const range = document.createRange();
+    // A target without visible text of its own, such as an icon, is not a word in a sentence.
+    const ownText = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let hasOwnText = false;
+    for (let node = ownText.nextNode(); node && !hasOwnText; node = ownText.nextNode()) {
+      if (!/[\p{L}\p{N}]/u.test(node.data) || !node.parentElement || node.parentElement.closest("[aria-hidden=true]") || !isVisible(node.parentElement)) continue;
+      range.selectNodeContents(node);
+      const rect = node.parentElement.getBoundingClientRect();
+      hasOwnText = rect.width > 1 && rect.height > 1 && [...range.getClientRects()].some((line) => line.width > 0);
+    }
+    if (!hasOwnText) return false;
+    const blockRect = block.getBoundingClientRect();
+    const isWord = (node) => {
+      if (!/\p{L}{2,}/u.test(node.data) || element.contains(node)) return false;
+      const parent = node.parentElement ?? (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null);
+      if (!parent) return false;
+      for (let up = parent; up && up !== block; up = composedParent(up)) {
+        if (up.matches("[aria-hidden=true],[aria-current]:not([aria-current=false])")) return false;
+        // Text of an element with only a tabindex belongs to that element, a target of its own.
+        if (up.matches(INTERACTIVE) && !up.matches("label,option")) return false;
+      }
+      if (block.matches("[aria-hidden=true],[aria-current]:not([aria-current=false])")) return false;
+      if (!isVisible(parent)) return false;
+      // Text hidden for the eye, such as a 1 pixel "visually hidden" span, constrains no line.
+      const own = parent.getBoundingClientRect();
+      if (own.width <= 1 || own.height <= 1) return false;
+      range.selectNodeContents(node);
+      // Text moved off screen (left: -10000px) is not next to the target.
+      return [...range.getClientRects()].some((rect) => rect.width > 0 && rect.right > blockRect.left && rect.left < blockRect.right && rect.bottom > blockRect.top && rect.top < blockRect.bottom);
+    };
+    // Outward from the target, nearest first, up to the end of the logical line on either side.
+    let left = true;
+    let right = true;
+    for (let step = 1; step <= LINE_REACH && (left || right); step++) {
+      for (const index of [at - step, at + step]) {
+        const goingLeft = index < at;
+        if (goingLeft ? !left : !right) continue;
+        const item = items[index];
+        // Another control ends the search on that side: one label before a row of links is no sentence
+        // around each of them ("Volg ons: [icon] [icon]").
+        if (!item || item.break || item.control) {
+          if (goingLeft) left = false;
+          else right = false;
+          continue;
+        }
+        if (isWord(item.text)) return true;
+      }
+    }
+    return false;
+  }
+
   function targetSizes() {
+    const lines = new Map();
     return deepQueryAll(INTERACTIVE)
       .filter((element) => shownAs(element) !== null && !member(element, "disabled"))
       .map((element) => {
         const rect = shownAs(element).getBoundingClientRect();
-        const inline = getComputedStyle(element).display === "inline" && closestComposed(composedParent(element) ?? element, "p,li,td,dd,span") !== null;
-        return { ...describe(element), width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10, inlineInText: inline };
+        return { ...describe(element), width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10, inlineInText: inlineInText(element, lines) };
       });
   }
 
@@ -1766,6 +1921,63 @@
     return flatText(document.body).map((chunk) => chunk.replace(/\s+/g, " ").trim()).filter(Boolean);
   }
 
+  /** The opacity a node is drawn with: its own and that of everything around it, multiplied. */
+  function drawnOpacity(node) {
+    let opacity = 1;
+    for (let current = node.nodeType === Node.ELEMENT_NODE ? node : composedParent(node); current; current = composedParent(current)) {
+      opacity *= Number.parseFloat(getComputedStyle(current).opacity) || 0;
+      if (opacity === 0) break;
+    }
+    return opacity;
+  }
+
+  /**
+   * Where text chunks stand in the window: per chunk (as textChunks gives them) the box of the
+   * text nodes that make it up, in window coordinates, with the opacity it is drawn with. Only
+   * chunks that are shown get a box. With `insideOf` (the chain of an element), `inside` says
+   * whether the text is the element's own: part of it in the tree and within its box, such as a
+   * changed label. Both: a tooltip is often a child of the element drawn outside it, and a tooltip
+   * in a portal elsewhere in the tree can be drawn over a wide element.
+   */
+  function chunkBoxes(chunks, insideOf = null) {
+    const wanted = new Set(chunks);
+    const container = insideOf ? resolve(insideOf) : null;
+    const around = container ? container.getBoundingClientRect() : null;
+    const boxes = [];
+    const walk = (node) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const chunk = node.textContent.replace(/\s+/g, " ").trim();
+        if (!chunk || !wanted.has(chunk)) return;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const box = range.getBoundingClientRect();
+        if (box.width <= 0 || box.height <= 0) return;
+        const within = around !== null && box.x >= around.x - 1 && box.y >= around.y - 1 && box.right <= around.right + 1 && box.bottom <= around.bottom + 1;
+        const owned = within && isComposedAncestor(container, node);
+        boxes.push({ chunk, x: box.x, y: box.y, width: box.width, height: box.height, opacity: drawnOpacity(node), inside: owned });
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return;
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if (["script", "style", "noscript", "template"].includes(node.localName)) return;
+        const style = getComputedStyle(node);
+        if (style.display === "none" || style.visibility === "hidden" || node.getAttribute("aria-hidden") === "true") return;
+        if (node.localName === "slot") {
+          const assigned = node.assignedNodes({ flatten: true });
+          for (const child of assigned.length ? assigned : node.childNodes) walk(child);
+          return;
+        }
+        if (node.shadowRoot) {
+          for (const child of node.shadowRoot.childNodes) walk(child);
+          return;
+        }
+      }
+      for (const child of node.childNodes) walk(child);
+    };
+    walk(document.body);
+    return boxes;
+  }
+
   function liveRegionTexts() {
     return deepQueryAll("[aria-live],[role=status],[role=alert],[role=log],output")
       .map((element) => flatText(element).join(" ").replace(/\s+/g, " ").trim())
@@ -1804,9 +2016,12 @@
     };
   }
 
-  /** Visible forms with their fields and the control that submits them. */
-  function formsReport() {
-    const forms = deepQueryAll("form,[role=form]").filter((form) => fieldsWithin(form).length > 0);
+  /**
+   * Visible forms with their fields and the control that submits them. With `withoutFields`, also a
+   * visible form that has no field but a control that submits it, such as a form with only a button to withdraw.
+   */
+  function formsReport(withoutFields = false) {
+    const forms = deepQueryAll("form,[role=form]").filter((form) => fieldsWithin(form).length > 0 || (withoutFields && form.localName === "form" && composedWithin(form, "button[type=submit],button:not([type]),input[type=submit],input[type=image]").length > 0));
     return forms.map((form) => {
       const buttons = composedWithin(form, "button,input[type=submit],[role=button]");
       const submit =
@@ -1816,6 +2031,112 @@
         null;
       return { ...describe(form), fields: fieldsWithin(form).map(describeField), submit: submit ? describe(submit) : null, action: formAction(form, submit) };
     });
+  }
+
+  /** Words in a heading or button of a form that announce a step to read back the input before it is sent. */
+  const REVIEW_WORDS = /controleer|controleren|overzicht|samenvatting|nalezen|nakijken|bekijk uw|bekijk je/i;
+  /** Words of a control that takes the user back to change the input. */
+  const EDIT_WORDS = /wijzig|aanpas|corrigeer|bewerk|vorige stap|terug naar (?:de )?(?:vorige )?stap/i;
+  /** The label of a checkbox with which the user confirms the input or the consequence before sending. */
+  const CHECK_LABEL = /gecontroleerd|nagekeken|naar waarheid|juist en volledig|ik weet dat|ik begrijp dat|ik bevestig|bevestig dat|ik ben me ervan bewust|ik ben mij ervan bewust/i;
+
+  const ownName = (element) =>
+    (element.getAttribute("aria-label") || (element.localName === "input" ? element.getAttribute("value") ?? "" : element.textContent) || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  const isSubmitControl = (element) => {
+    const type = (element.getAttribute("type") ?? "").toLowerCase();
+    return type === "submit" || type === "image" || (element.localName === "button" && type === "");
+  };
+  const labelOfBox = (box) => ((box.labels?.[0] ?? box.closest("label"))?.textContent ?? box.getAttribute("aria-label") ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
+
+  /**
+   * What the markup of a form says about a step before it is sent (WCAG 3.3.4), also in its parts that
+   * are hidden now, such as the later steps of a form in steps: the names of the controls that submit it,
+   * its headings, the text just before it, a checkbox to confirm, and a part to read back the input with
+   * a control to change it. Read from the markup only: nothing is clicked.
+   */
+  function confirmationFacts(formRef) {
+    const form = registered(formRef);
+    if (!form) return null;
+    const controls = [...form.querySelectorAll("button,input[type=submit],input[type=image],input[type=button],[role=button],a[href]")];
+    const submits = controls.filter(isSubmitControl);
+    const submitNames = [...new Set(submits.map(ownName).filter(Boolean))].slice(0, 5);
+    // The control that submits the form: the first one that is shown, else the first one, as a hidden last step of a form in steps has it.
+    const primary = submits.find(isVisible) ?? submits[0] ?? null;
+    let actionUrl = null;
+    try {
+      actionUrl = new URL(primary?.getAttribute("formaction") || form.getAttribute("action") || location.href, document.baseURI).href;
+    } catch {
+      actionUrl = null;
+    }
+    const otherNames = [...new Set(controls.filter((control) => !isSubmitControl(control)).map(ownName).filter(Boolean))].slice(0, 10);
+    const headings = [...form.querySelectorAll(`${HEADING},legend`)].map((heading) => heading.textContent.replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 8);
+    const labelledBy = (form.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+    const formName = (form.getAttribute("aria-label") || labelledBy || form.getAttribute("title") || "").replace(/\s+/g, " ").trim().slice(0, 120);
+    // The text just before the form: its earlier siblings back to the nearest heading, else those of its parent.
+    const before = [];
+    for (let start = form, level = 0; start && level < 2 && before.length === 0; start = start.parentElement, level++) {
+      for (let sibling = start.previousElementSibling, count = 0; sibling && count < 6; sibling = sibling.previousElementSibling, count++) {
+        if (["script", "style", "template", "nav", "header", "footer"].includes(sibling.localName)) break;
+        before.unshift(sibling.textContent.replace(/\s+/g, " ").trim());
+        if (sibling.matches(HEADING)) break;
+      }
+    }
+    const checkbox = [...form.querySelectorAll("input[type=checkbox],[role=checkbox]")].map(labelOfBox).find((label) => CHECK_LABEL.test(label)) ?? null;
+    const reviewHeading = headings.find((heading) => REVIEW_WORDS.test(heading)) ?? otherNames.find((name) => REVIEW_WORDS.test(name)) ?? null;
+    const editControl = otherNames.find((name) => EDIT_WORDS.test(name)) ?? null;
+    const handlers = [form.getAttribute("onsubmit") ?? "", ...controls.filter(isSubmitControl).map((control) => control.getAttribute("onclick") ?? "")].join(" ");
+    return {
+      submitNames,
+      primarySubmit: primary ? ownName(primary) : null,
+      actionUrl,
+      dialogTrigger: primary !== null && (primary.getAttribute("aria-haspopup") === "dialog" || (primary.getAttribute("aria-controls") ?? "").split(/\s+/).some((id) => document.getElementById(id)?.matches?.("dialog,[role=dialog],[role=alertdialog]") === true)),
+      headings,
+      formName,
+      textBefore: before.join(" ").slice(-500),
+      checkbox,
+      review: reviewHeading && editControl ? `${reviewHeading}; ${editControl}` : null,
+      inlineConfirm: /\bconfirm\s*\(/.test(handlers),
+      hasPassword: form.querySelector("input[type=password]") !== null,
+      search: form.getAttribute("role") === "search" || form.closest("search,[role=search]") !== null,
+      method: (form.getAttribute("method") || "get").toLowerCase(),
+    };
+  }
+
+  /** The visible controls that take the user back to change the input, and which of the given values the page now shows as text. */
+  function reviewSignals(values, formRef = null) {
+    const form = formRef === null ? null : registered(formRef);
+    const edit = deepQueryAll("button,a[href],[role=button],input[type=button],input[type=submit]")
+      .filter(isVisible)
+      // Only in the main content or in the form itself: a link back in a menu or footer is no step to change the input.
+      .filter((element) => closestComposed(element, "main,[role=main]") !== null || (form?.isConnected === true && isComposedAncestor(form, element)))
+      .map((element) => text(element, 80) || ownName(element))
+      .filter((name) => EDIT_WORDS.test(name));
+    const shown = textChunks().join(" | ");
+    return { editControls: [...new Set(edit)], valuesShown: values.filter((value) => value.length >= 3 && shown.includes(value)).length };
+  }
+
+  /**
+   * The control a form probe clicks: whether it submits that form, whether it sends the form elsewhere than the form says or to
+   * another window (formmethod, formaction, formtarget, or a target on the form), and whether a script listens for its click or the submission.
+   */
+  function clickedControlFacts(controlRef, formRef) {
+    const control = registered(controlRef);
+    const form = registered(formRef);
+    if (!control || !form) return null;
+    const target = (form.getAttribute("target") ?? "").trim().toLowerCase();
+    return {
+      submits: isSubmitControl(control) && (control.form === form || isComposedAncestor(form, control)),
+      ownRoute: ["formmethod", "formaction", "formtarget"].some((name) => control.hasAttribute(name)) || (target !== "" && target !== "_self"),
+      listens: listenerSignature(control, ["click", "submit"]) !== "" || listenerSignature(form, ["click", "submit"]) !== "",
+    };
+  }
+
+  /** Whether the checkbox of a form with which the user confirms is checked; null when the form has none. */
+  function confirmationBoxChecked(formRef) {
+    const form = registered(formRef);
+    const box = form ? [...form.querySelectorAll("input[type=checkbox],[role=checkbox]")].find((entry) => CHECK_LABEL.test(labelOfBox(entry))) : null;
+    if (!box) return null;
+    return box.localName === "input" ? box.checked : box.getAttribute("aria-checked") === "true";
   }
 
   /**
@@ -1887,6 +2208,70 @@
 
   const regionText = (element) => flatText(element).join(" ").replace(/\s+/g, " ").trim();
 
+  const PAGE_LEVEL = "html,body,main,[role=main]";
+  const BLOCK = "section,article,aside,details,li,form,dialog,[role=region],[role=dialog],[role=tabpanel]";
+  /** A part of the page around a trigger that holds more than this share of the text of the page is the page, not the trigger's block. */
+  const MAX_BLOCK_SHARE = 0.3;
+
+  /**
+   * The parts of the page that belong to the trigger at the selector chain: the trigger itself, what its
+   * aria-controls names, its parent, its neighbours, and the nearest section, article or other block
+   * around it. A parent, neighbour or block is left out when it is the page or main, holds a landmark
+   * (main, header, nav and the like), or holds more than a third of the text of the page.
+   */
+  function triggerBlocks(chain) {
+    const trigger = chain ? resolve(chain) : null;
+    if (!trigger) return [];
+    const blocks = [trigger];
+    const root = trigger.getRootNode();
+    for (const id of (trigger.getAttribute("aria-controls") ?? "").split(/\s+/).filter(Boolean)) {
+      const target = root.getElementById?.(id) ?? document.getElementById(id);
+      if (target) blocks.push(target);
+    }
+    const pageText = Math.max(1, flatText(document.body).join("").length);
+    const small = (candidate) =>
+      candidate !== null &&
+      !candidate.matches(PAGE_LEVEL) &&
+      candidate.querySelector(LANDMARK) === null &&
+      flatText(candidate).join("").length <= pageText * MAX_BLOCK_SHARE;
+    const parent = composedParent(trigger);
+    const candidates = [parent, trigger.previousElementSibling];
+    for (let next = trigger.nextElementSibling, count = 0; next && count < 2; next = next.nextElementSibling, count++) candidates.push(next);
+    candidates.push(parent ? closestComposed(parent, BLOCK) : null);
+    for (const candidate of candidates) if (small(candidate)) blocks.push(candidate);
+    return blocks;
+  }
+
+  /**
+   * Where each of the given pieces of visible text (as `textChunks` gives them) stands: the
+   * element that holds it, its landmark, the status region around it with its role and
+   * aria-live, and whether it is near the trigger at `chain` (see `triggerBlocks`). A piece
+   * that is no longer shown has no place.
+   */
+  function textPlaces(texts, chain, options = {}) {
+    const wanted = new Set(texts);
+    const places = new Map();
+    const blocks = triggerBlocks(chain);
+    // What the trigger may have revealed, wherever it stands: a menu at the foot of the page. The caller counts it only
+    // when pressing again hides it (see `activate`): a part a timer unhid looks the same.
+    const revealed = revealedRegions(chain, options);
+    eachVisibleTextNode(document.body, (node) => {
+      const chunk = node.textContent.replace(/\s+/g, " ").trim();
+      if (!wanted.has(chunk) || places.has(chunk)) return;
+      const element = node.parentElement ?? node.parentNode?.host ?? null;
+      if (!element) return;
+      const status = closestComposed(element, STATUS_REGION);
+      places.set(chunk, {
+        where: path(element).join(" >>> "),
+        region: region(element),
+        near: blocks.some((block) => isComposedAncestor(block, element)),
+        revealed: revealed.some((root) => isComposedAncestor(root, element)),
+        statusRegion: status ? { where: path(status).join(" >>> "), role: status.getAttribute("role") ?? (status.localName === "output" ? "status" : null), ariaLive: status.getAttribute("aria-live") } : null,
+      });
+    });
+    return texts.map((chunk) => ({ text: chunk, ...(places.get(chunk) ?? { where: null, region: null, near: false, revealed: false, statusRegion: null }) }));
+  }
+
   /** Remember every status region, hidden ones included, and the visible text, before a form is sent. */
   function markStatusRegions() {
     regionsBefore = new Map(deepQueryAll(STATUS_REGION).map((element) => [element, { text: regionText(element), hidden: hiddenHow(element), source: (element.textContent ?? "").replace(/\s+/g, " ").trim() }]));
@@ -1935,8 +2320,504 @@
     return form ? fieldsWithin(form).map(describeField) : [];
   }
 
+  /**
+   * The group of a field: the largest ancestor, up to four levels and inside the form, that holds
+   * no other field. Its text is where an error message for that field would appear.
+   */
+  function fieldGroup(field, form) {
+    let group = field;
+    for (let node = composedParent(field), depth = 0; node && node !== form && depth < 4; node = composedParent(node), depth++) {
+      if (node.querySelectorAll(FIELD).length > 1) break;
+      group = node;
+    }
+    return group;
+  }
+
+  /**
+   * How each field of a form looks now, in the order of `fieldStates`: its border, outline, shadow,
+   * background, text colour and height, the colour of its label, whether it still has focus, and the
+   * visible text of its group and of what it names with aria-describedby. Compared before and after a
+   * submission, it shows a field that only changed colour. Focus is taken away first (not with `blur`
+   * false: before the first attempt a field with autofocus that checks itself when it is left would turn
+   * red, so it keeps focus, is marked so and is not compared), and transitions
+   * are run to their end, so that neither a focus ring nor a colour halfway through a fade counts.
+   * The width is left out: a scrollbar that comes or goes changes it.
+   */
+  function fieldLooks(formRef, blur = true) {
+    const form = registered(formRef);
+    if (!form?.isConnected) return null;
+    if (blur) deepActiveElement()?.blur?.();
+    const active = deepActiveElement();
+    const settled = (element) => {
+      for (const animation of element.getAnimations?.() ?? []) {
+        // Only a transition: a running animation can be endless, and finishing it throws.
+        if (typeof CSSTransition !== "undefined" && animation instanceof CSSTransition) {
+          try {
+            animation.finish();
+          } catch {
+            // A transition that cannot finish keeps its look of now.
+          }
+        }
+      }
+      return getComputedStyle(element);
+    };
+    return fieldsWithin(form).filter((field) => field.isConnected).map((field) => {
+      const label = field.labels?.[0] ?? null;
+      const style = settled(field);
+      const labelStyle = label ? settled(label) : null;
+      const rect = field.getBoundingClientRect();
+      const sides = ["Top", "Right", "Bottom", "Left"];
+      const border = sides.map((side) => `${style[`border${side}Width`]} ${style[`border${side}Style`]} ${style[`border${side}Color`]}`);
+      const root = field.getRootNode();
+      const described = (field.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean).map((id) => root.getElementById?.(id) ?? null).filter(Boolean);
+      const texts = [fieldGroup(field, form), ...(label ? [label] : []), ...described].flatMap((element) => flatText(element)).map((chunk) => chunk.replace(/\s+/g, " ").trim()).filter(Boolean);
+      return {
+        look: {
+          border: new Set(border).size === 1 ? border[0] : border.join(" / "),
+          outline: `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`,
+          boxShadow: style.boxShadow,
+          background: style.backgroundColor,
+          color: style.color,
+          height: `${Math.round(rect.height)}`,
+          labelColor: labelStyle ? labelStyle.color : null,
+        },
+        focused: active === field,
+        text: [...new Set(texts)],
+      };
+    });
+  }
+
+  /** Roles whose items are reached with the arrow keys from one Tab stop. */
+  const ARROW_COMPOSITES = "[role=menu],[role=menubar],[role=tablist],[role=listbox],[role=radiogroup],[role=tree],[role=treegrid],[role=grid],[role=toolbar]";
+
+  /**
+   * Where an arrow-key walk can start in the page as it is now: per list, menu, tab set or group of
+   * radio buttons that is visible, the item that takes focus with Tab (the first one otherwise).
+   */
+  function arrowStarts() {
+    const starts = [];
+    const seen = new Set();
+    for (const container of deepQueryAll(ARROW_COMPOSITES)) {
+      if (!isVisible(container)) continue;
+      const items = [...container.querySelectorAll("a[href],button,input,[tabindex],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=tab],[role=option],[role=treeitem],[role=gridcell],[role=radio]")].filter((item) => isVisible(item) && !member(item, "disabled"));
+      const first = items.find((item) => item.tabIndex >= 0) ?? null;
+      if (!first || seen.has(first)) continue;
+      seen.add(first);
+      starts.push({ path: path(first), tag: first.localName, inputType: first.getAttribute("type") });
+    }
+    for (const radio of deepQueryAll("input[type=radio]")) {
+      if (!shownAs(radio)) continue;
+      const name = radio.getAttribute("name");
+      const key = `radio|${radio.form ? path(radio.form).join(">>>") : ""}|${name ?? path(radio).join(">>>")}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      starts.push({ path: path(radio), tag: "input", inputType: "radio" });
+    }
+    return starts;
+  }
+
   function contains(containerRef, element = deepActiveElement()) {
     return element ? isComposedAncestor(registered(containerRef), element) : false;
+  }
+
+  // The elements that were visible before a control was activated. What is visible afterwards and not in here, the control revealed.
+  let shownBefore = new WeakSet();
+  /** The elements that stood in the page with text of their own but were not shown at `markShown`: a closed menu, a hidden answer. */
+  let hiddenWithText = new WeakSet();
+  /** Whether `markShown` was called on this page: without it, nothing counts as revealed. */
+  let shownMarked = false;
+  /** The classes of each element at the last `markShown`: a class that changed since is how a carousel marks its slide. */
+  let classesBefore = new WeakMap();
+  /** How often `markShown` added to the baseline since it was set; the first time closes the window in which the page is left alone. */
+  let shownAdds = 0;
+  /** The parents of what became visible while the page was left alone (between `markShown` and its first `add`): a carousel turning by itself. */
+  let turnedByItself = new WeakSet();
+  const MAX_NEWLY_SHOWN = 3000;
+
+  /**
+   * Remember every element that is visible now; `newlyShown` then names what became visible since. With `add` the
+   * elements visible now are added to those of the earlier call: what showed by itself meanwhile (a carousel, a late banner) is no reveal.
+   */
+  function markShown(add = false) {
+    if (!add) {
+      shownBefore = new WeakSet();
+      hiddenWithText = new WeakSet();
+      turnedByItself = new WeakSet();
+      shownAdds = 0;
+    } else if (shownAdds++ === 0) {
+      for (const element of newlyShown()) {
+        const parent = composedParent(element);
+        if (parent) turnedByItself.add(parent);
+      }
+    }
+    shownMarked = true;
+    classesBefore = new WeakMap();
+    let count = 0;
+    for (const element of deepElements(document.body)) {
+      if (element.classList.length > 0) classesBefore.set(element, new Set(element.classList));
+      if (!isVisible(element)) {
+        if (!add && (element.textContent ?? "").trim() !== "") hiddenWithText.add(element);
+        continue;
+      }
+      shownBefore.add(element);
+      count++;
+    }
+    return count;
+  }
+
+  function newlyShown() {
+    const found = [];
+    for (const element of deepElements(document.body)) {
+      if (shownBefore.has(element) || !isVisible(element)) continue;
+      found.push(element);
+      if (found.length >= MAX_NEWLY_SHOWN) break;
+    }
+    return found;
+  }
+
+  /** How many elements became visible since `markShown`. */
+  function shownSince() {
+    return newlyShown().length;
+  }
+
+  /** The outermost elements that became visible since `markShown`: each one whose container was visible already. */
+  function revealedRoots(limit = 5, triggerChain = null) {
+    const trigger = triggerChain ? resolve(triggerChain) : null;
+    const fresh = new Set(newlyShown());
+    const roots = [];
+    for (const element of fresh) {
+      let inner = false;
+      for (let parent = composedParent(element); parent && !inner; parent = composedParent(parent)) inner = fresh.has(parent);
+      // A part that holds the trigger is a re-render of the page around it, not what the trigger opened.
+      if (!inner && !(trigger && isComposedAncestor(element, trigger))) roots.push(element);
+    }
+    // The largest first: a panel before a stray icon that came along.
+    const area = (element) => {
+      const rect = element.getBoundingClientRect();
+      return rect.width * rect.height;
+    };
+    return roots
+      .sort((first, second) => area(second) - area(first))
+      .slice(0, limit)
+      .map((element) => ({ ...describe(element), focusables: composedWithin(element, INTERACTIVE).filter((inner) => inner.tabIndex >= 0).length }));
+  }
+
+  /**
+   * The regions the trigger at the selector chain revealed since `markShown`: the outermost elements that stood in the
+   * page with their text but hidden, and are shown now. An element that was empty and got text (a late banner, a line
+   * far from the trigger) is no revealed region, nor the page, main, or a part that holds the trigger. Nor is a part
+   * that took the place of a sibling of the same kind that was shown and is hidden now: that is a carousel turning by itself.
+   */
+  function revealedRegions(chain, options = {}) {
+    if (!shownMarked || !chain) return [];
+    const trigger = resolve(chain);
+    const fresh = new Set(newlyShown());
+    const roots = [];
+    for (const element of fresh) {
+      if (!hiddenWithText.has(element) || element.matches(PAGE_LEVEL) || (trigger && isComposedAncestor(element, trigger))) continue;
+      let inner = false;
+      for (let parent = composedParent(element); parent && !inner; parent = composedParent(parent)) inner = fresh.has(parent);
+      if (inner) continue;
+      const parent = composedParent(element);
+      // The siblings of a slotted element are what its slot was given, not the fallback content of the slot.
+      const siblings = !parent ? [] : parent.localName === "slot" ? parent.assignedElements() : [...parent.children];
+      // A swap is between parts of one kind: the same tag, and a class in common, or one of the two without class, or
+      // classes that differ only in what changed since `markShown` (`li.active` against a bare `li`). A part that held the
+      // trigger is a swap partner too (a carousel with a button in each slide), unless the trigger went away right after
+      // the press (`triggerGoneAtPress`) and nothing under the same parent turned by itself while the page was left alone:
+      // then the trigger made way for what it showed, as a "read on" does.
+      const changedClasses = (node) => {
+        const was = classesBefore.get(node) ?? new Set();
+        const now = new Set(node.classList);
+        return new Set([...was, ...now].filter((name) => was.has(name) !== now.has(name)));
+      };
+      const sameKind = (sibling) => {
+        if (sibling.localName !== element.localName) return false;
+        const mine = new Set(element.classList);
+        const theirs = new Set(sibling.classList);
+        if (mine.size === 0 || theirs.size === 0 || [...theirs].some((name) => mine.has(name))) return true;
+        const changed = new Set([...changedClasses(element), ...changedClasses(sibling)]);
+        return [...mine, ...theirs].every((name) => mine.has(name) === theirs.has(name) || changed.has(name));
+      };
+      const swapped = siblings.some(
+        (sibling) => sibling !== element && sameKind(sibling) && !(options.triggerGoneAtPress && !turnedByItself.has(parent) && trigger && isComposedAncestor(sibling, trigger)) && shownBefore.has(sibling) && !isVisible(sibling),
+      );
+      if (!swapped) roots.push(element);
+    }
+    return roots;
+  }
+
+  /** Whether focus stands in a part that the trigger at the selector chain revealed (see `revealedRegions`): a timer does not move focus. */
+  /** A part of the page around which a trigger and what it opens belong together. */
+  const SECTION = "section,article,aside,nav,header,footer,form,dialog,details,[role=region],[role=navigation],[role=banner],[role=contentinfo],[role=complementary],[role=dialog]";
+
+  /**
+   * Whether the element or a part around it stays put while the page scrolls: a banner or a notice, not what a button opened
+   * in its place. The walk up stops at the first part that also holds the trigger: a menu in a sticky header is the header's.
+   */
+  function pinned(element, trigger) {
+    for (let node = element; node && node !== document.body; node = composedParent(node)) {
+      if (isComposedAncestor(node, trigger)) return false;
+      const position = getComputedStyle(node).position;
+      if (position === "fixed" || position === "sticky") return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whether focus stands in a part that the trigger at the selector chain revealed (see `revealedRegions`) and that belongs
+   * to the trigger: what its aria-controls or aria-owns names, or a part after it in the same section. A part that stays put
+   * while the page scrolls (a cookie or newsletter banner that takes focus by itself) never counts.
+   */
+  function focusInRevealed(chain, options = {}) {
+    const active = deepActiveElement();
+    // The trigger as `activate` holds it: looked up again by its chain only when that is gone.
+    const trigger = registry[0] ?? (chain ? resolve(chain) : null);
+    if (active === null || !trigger) return false;
+    const root = revealedRegions(chain, options).find((region) => isComposedAncestor(region, active));
+    if (!root) return false;
+    const owner = trigger.getRootNode();
+    const named = ["aria-controls", "aria-owns"].flatMap((attribute) => (trigger.getAttribute(attribute) ?? "").split(/\s+/).filter(Boolean));
+    const targets = named.map((id) => owner.getElementById?.(id) ?? document.getElementById(id)).filter(Boolean);
+    if (targets.some((target) => isComposedAncestor(target, root) || isComposedAncestor(root, target))) return true;
+    if (pinned(root, trigger)) return false;
+    const section = closestComposed(trigger, SECTION);
+    const after = Boolean(trigger.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING);
+    return section !== null && after && isComposedAncestor(section, root);
+  }
+
+  /** The element a control names in aria-controls, when it is shown now. */
+  function controlledRegion(chain) {
+    const trigger = resolve(chain);
+    if (!trigger) return null;
+    for (const id of (trigger.getAttribute("aria-controls") ?? "").split(/\s+/).filter(Boolean)) {
+      const root = trigger.getRootNode();
+      const element = (typeof root.getElementById === "function" ? root.getElementById(id) : null) ?? document.getElementById(id);
+      if (element && isVisible(element)) return { ...describe(element), focusables: composedWithin(element, INTERACTIVE).filter((inner) => inner.tabIndex >= 0).length, wasShown: shownBefore.has(element), containsTrigger: isComposedAncestor(element, trigger) };
+    }
+    return null;
+  }
+
+  /** The state a control shows assistive technology through its attributes, and an open <details> around a summary. */
+  function triggerState(chain) {
+    const element = resolve(chain);
+    if (!element) return null;
+    const details = element.localName === "summary" ? element.closest("details") : null;
+    return {
+      expanded: details ? String(details.open) : element.getAttribute("aria-expanded"),
+      selected: element.getAttribute("aria-selected"),
+      pressed: element.getAttribute("aria-pressed"),
+    };
+  }
+
+  const MAX_REGION_ITEMS = 12;
+
+  /** What an opened region holds for structure and images: headings, paragraphs of only bold text, lists, tables and images. */
+  function regionContent(ref) {
+    const region = registered(ref);
+    if (!region) return null;
+    const within = (selector) => [...(region.matches(selector) ? [region] : []), ...composedWithin(region, selector)].filter(isVisible);
+    const headings = within(HEADING)
+      .slice(0, MAX_REGION_ITEMS)
+      .map((element) => ({ level: Number(element.getAttribute("aria-level")) || Number(element.localName.slice(1)) || null, text: text(element, 80), tag: element.localName }));
+    // A paragraph whose whole text is bold looks like a heading to a sighted reader, and is none for assistive technology.
+    const allBold = (element) => {
+      const own = text(element, 120);
+      if (!own || own.length > 100 || element.querySelector(HEADING) !== null) return false;
+      const bold = [...element.querySelectorAll("b,strong")];
+      if (bold.length === 0) return false;
+      // Bold by the tag, and drawn bold too: a stylesheet can make a <b> look like any other text.
+      return bold.map((inner) => text(inner, 120)).join(" ").trim() === own && bold.every((inner) => Number(getComputedStyle(inner).fontWeight) >= 600);
+    };
+    const boldBlocks = within("p,div,li").filter(allBold);
+    // The innermost block only: a div around the paragraph says the same.
+    const boldOnly = [...new Set(boldBlocks.filter((element) => !boldBlocks.some((other) => other !== element && isComposedAncestor(element, other))).map((element) => text(element, 80)))].slice(0, MAX_REGION_ITEMS);
+    const images = within("img,svg,[role=img],input[type=image]")
+      .filter((element) => !(element.localName === "svg" && closestComposed(composedParent(element) ?? element, "svg")))
+      .slice(0, MAX_REGION_ITEMS)
+      .map((element) => ({
+        ref: register(element),
+        tag: element.localName,
+        src: (member(element, "currentSrc") || element.getAttribute("src") || "").split("/").pop().split("?")[0] || null,
+        alt: element.getAttribute("alt"),
+        ariaLabel: element.getAttribute("aria-label"),
+        size: `${Math.round(element.getBoundingClientRect().width)}x${Math.round(element.getBoundingClientRect().height)}`,
+        inControl: closestComposed(composedParent(element) ?? element, "a[href],button,[role=button],[role=link]") ? text(closestComposed(composedParent(element) ?? element, "a[href],button,[role=button],[role=link]"), 60) : null,
+      }));
+    return { headings, boldOnly, lists: within("ul,ol,dl,[role=list]").length, tables: within("table,[role=table],[role=grid]").length, images };
+  }
+
+  /**
+   * The element an engine names, and the frame element in this document it stands in when it is inside an
+   * embedded frame (`host`, null otherwise). A deep path of Alfa crosses shadow roots (`#shadow`) and frames
+   * (`#document`); a selector chain of axe goes through shadow roots with " >>> " and into frames with " | ";
+   * an XPath of Alfa without a deep path is followed step by step as well. A frame this document cannot look
+   * into (another origin) settles the question by the frame itself: the element is then the frame. Null when it does not resolve.
+   */
+  function elementForTarget(target) {
+    try {
+      const deep = typeof target === "object" && target !== null ? target.deep : null;
+      const plain = typeof target === "object" && target !== null ? String(target.target) : String(target);
+      // Alfa's own path has the same steps without the shadow roots and frames; followed by local name, an SVG element resolves too, which an XPath does not.
+      const steps = deep ?? (plain.startsWith("/") ? plain : null);
+      if (steps) {
+        let current = document;
+        let host = null;
+        for (const step of steps.split("/").filter(Boolean)) {
+          if (step === "#shadow") {
+            current = current.shadowRoot;
+          } else if (step === "#document") {
+            host ??= current;
+            current = current.contentDocument;
+            // A frame of another origin: where the frame stands says where what is in it stands.
+            if (!current) return { element: host, host };
+          } else {
+            const [, name, nth] = /^(.+?)\[(\d+)\]$/.exec(step) ?? [];
+            current = [...(current?.children ?? [])].filter((child) => child.localName === name)[Number(nth) - 1] ?? null;
+          }
+          if (!current) return null;
+        }
+        return { element: current, host };
+      }
+      // A target in an embedded frame: the frame stands in this document, and where it stands settles it.
+      const frames = plain.split(" | ");
+      const own = frames.length > 1 ? frames[0] : plain;
+      let root = document;
+      let element = null;
+      for (const part of own.split(" >>> ")) {
+        element = root.querySelector(part);
+        if (!element) return null;
+        root = element.shadowRoot ?? element;
+      }
+      return { element, host: frames.length > 1 ? element : null };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * For each engine target: true when it stands inside the registered region, false when it stands elsewhere
+   * or is the document itself, and null when it could not be found back. A null is not outside: the caller keeps it.
+   * Null for the whole list when the region itself is gone: then nothing can be settled.
+   */
+  function targetsWithin(ref, targets) {
+    const region = registered(ref);
+    if (!region || !region.isConnected) return null;
+    return targets.map((target) => {
+      const plain = typeof target === "object" && target !== null ? String(target.target) : String(target);
+      if (plain === "document") return false;
+      const found = elementForTarget(target);
+      if (!found) return null;
+      const element = found.host ?? found.element;
+      if (element.nodeType !== Node.ELEMENT_NODE) return null;
+      return isComposedAncestor(region, element);
+    });
+  }
+
+  /** For each selector chain of path(): whether that element stands inside the registered region. */
+  function pathsWithin(ref, chains) {
+    const region = registered(ref);
+    return chains.map((chain) => {
+      const element = resolve(chain);
+      return region !== undefined && region !== null && element !== null && isComposedAncestor(region, element);
+    });
+  }
+
+  const CLOSE_GLYPH = /^[×✕✖]$/;
+
+  /** Whether an element lays over the page as a dialog does: a dialog role, aria-modal, or fixed or absolute positioning on it or around it. */
+  function overlayLike(element) {
+    if (element.matches?.("dialog,[role=dialog],[role=alertdialog],[aria-modal=true]")) return true;
+    for (let current = element; current && current !== document.body && current !== document.documentElement; current = composedParent(current)) {
+      const position = getComputedStyle(current).position;
+      if (position === "fixed" || (current === element && position === "absolute")) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whether activating the element can submit a form or reset one: a submit or reset button, also one inside a web
+   * component whose host is a submit button or a form-associated element in a form. A button in a form with
+   * method="dialog" only closes its dialog.
+   */
+  function submitsOrResets(element) {
+    for (let current = element; current; current = current.getRootNode() instanceof ShadowRoot ? current.getRootNode().host : null) {
+      const type = (current.getAttribute("type") ?? "").toLowerCase();
+      const form = current.form ?? closestComposed(current, "form");
+      if (type === "reset" || (current.localName === "input" && ["submit", "image", "reset"].includes(type))) return true;
+      const native = current.localName === "button" && (type === "" || type === "submit");
+      const associated = current.localName.includes("-") && (current.constructor?.formAssociated === true || type === "submit");
+      if ((native || associated) && form && (form.getAttribute("method") ?? "").toLowerCase() !== "dialog") return true;
+      if (associated && type === "submit") return true;
+    }
+    return false;
+  }
+
+  /**
+   * Candidates for the close control of a dialog or overlay: every control that cannot submit, reset or go to another
+   * address, and every single close sign (×) that is no control. Whether the accessible name says close is decided
+   * outside, from the accessibility tree, so aria-labelledby, aria-label, the text and a title count as a browser counts them.
+   */
+  function closeCandidates(ref) {
+    const region = registered(ref);
+    if (!region || !region.isConnected || !overlayLike(region)) return [];
+    const found = [];
+    for (const element of composedWithin(region, "*")) {
+      if (!isVisible(element)) continue;
+      const control = element.matches(INTERACTIVE);
+      if (control) {
+        if (submitsOrResets(element)) continue;
+        if (element.localName === "a" && element.hasAttribute("href") && !["", "#"].includes(element.getAttribute("href").trim())) continue;
+        found.push({ ...describe(element), glyph: false, keyboard: element.tabIndex >= 0 && !member(element, "disabled") });
+      } else if (element.children.length === 0 && CLOSE_GLYPH.test(text(element, 4)) && !closestComposed(composedParent(element) ?? element, INTERACTIVE)) {
+        found.push({ ...describe(element), glyph: true, keyboard: false });
+      }
+    }
+    return found.slice(0, 60);
+  }
+
+  /** Whether a registered region still stands in the page and is visible; null when it left the document, so nobody can tell. */
+  function regionShown(ref) {
+    const region = registered(ref);
+    if (!region || !region.isConnected) return null;
+    return isVisible(region);
+  }
+
+  /** Put focus on the first control inside a registered region that takes it; false when there is none. */
+  function focusFirstWithin(ref) {
+    const region = registered(ref);
+    if (!region) return false;
+    const first = composedWithin(region, INTERACTIVE).find((element) => element.tabIndex >= 0 && isVisible(element) && !member(element, "disabled"));
+    if (!first) return false;
+    first.focus();
+    return deepActiveElement() === first;
+  }
+
+  /** The reference number of the element at a selector chain, registered now; -1 when it is not in the page. */
+  function refFor(chain) {
+    const element = resolve(chain);
+    return element ? register(element) : -1;
+  }
+
+  /** Put focus on a registered element and say whether it got there. */
+  function focusRef(ref) {
+    const element = registered(ref);
+    if (!element) return false;
+    element.focus({ preventScroll: false });
+    return deepActiveElement() === element;
+  }
+
+  /** Whether focus stands on a registered element itself. */
+  function focusIs(ref) {
+    const element = registered(ref);
+    return element !== undefined && element !== null && deepActiveElement() === element;
+  }
+
+  /** Whether the first registered element holds the second, or is it. */
+  function holdsRef(outerRef, innerRef) {
+    const outer = registered(outerRef);
+    const inner = registered(innerRef);
+    return Boolean(outer && inner && isComposedAncestor(outer, inner));
   }
 
   function triggers() {
@@ -2266,7 +3147,9 @@
       .filter((element) => shownAs(element) !== null && !member(element, "disabled"))
       .map((element) => {
         const drawn = drawnBy(element) ?? shownAs(element);
-        return drawn !== element ? { ...describe(element), box: box(drawn), drawnBy: path(drawn) } : describe(element);
+        if (drawn !== element) return { ...describe(element), box: box(drawn), drawnBy: path(drawn) };
+        // A slider the browser draws is recognised by its thumb, which a line across its box does not find (#804). Clipped away, the page draws it.
+        return element.matches("input[type=range]") && !visuallyHidden(element) ? { ...describe(element), slider: true } : describe(element);
       });
   }
 
@@ -2359,7 +3242,7 @@
         const rect = element.getBoundingClientRect();
         const scale = element.offsetWidth > 0 ? rect.width / element.offsetWidth : 1;
         const drawn = Number.parseFloat(getComputedStyle(element).fontSize) * scale;
-        return { tag: element.localName, text: text(element, 80), path: path(element), drawn: Math.round(drawn * 10) / 10 };
+        return { tag: element.localName, text: text(element, 80), path: path(element), region: region(element), drawn: Math.round(drawn * 10) / 10 };
       });
   }
 
@@ -2631,14 +3514,18 @@
     return pieces;
   }
 
-  /** Blocks of visible text with the language that holds for each: what a component shows when it is open. */
-  function textBlocksWithLang(max = 300) {
+  /**
+   * Blocks of visible text with the language that holds for each: what a component shows when it
+   * is open. With `minWords` only blocks of at least that many words count towards `max`, so a long
+   * page with many short labels still yields the paragraphs deep in its content.
+   */
+  function textBlocksWithLang(max = 300, minWords = 0) {
     const blocks = [];
     for (const element of deepElements(document.body)) {
       if (blocks.length >= max) break;
       if (["script", "style", "noscript", "template", "option"].includes(element.localName)) continue;
       const own = [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim()).map((node) => node.textContent).join(" ").replace(/\s+/g, " ").trim();
-      if (!own || !isVisible(element) || visuallyHidden(element)) continue;
+      if (!own || own.split(" ").length < minWords || !isVisible(element) || visuallyHidden(element)) continue;
       blocks.push({ kind: "tekst", text: own.slice(0, 300), words: own.split(" ").length, declared: declaredLang(element), tag: element.localName, region: region(element), path: path(element) });
     }
     return blocks;
@@ -2720,13 +3607,37 @@
     resolve,
     visibleDialogs,
     textChunks,
+    chunkBoxes,
     liveRegionTexts,
     formsReport,
+    confirmationFacts,
+    reviewSignals,
+    confirmationBoxChecked,
+    clickedControlFacts,
     submitTarget,
     markStatusRegions,
     statusMessages,
+    textPlaces,
     fieldStates,
+    fieldLooks,
+    arrowStarts,
     contains,
+    markShown,
+    shownSince,
+    revealedRoots,
+    focusInRevealed,
+    controlledRegion,
+    triggerState,
+    regionContent,
+    targetsWithin,
+    pathsWithin,
+    closeCandidates,
+    regionShown,
+    focusFirstWithin,
+    refFor,
+    focusRef,
+    focusIs,
+    holdsRef,
     triggers,
     hoverTargets,
     boundaryTargets,

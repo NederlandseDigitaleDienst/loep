@@ -109,6 +109,11 @@ export async function startServer(port = 0): Promise<FixtureServer> {
         response.writeHead(307, { location: `${otherOrigin}/submit` }).end();
         return;
       }
+      // A form the server takes in silence: "no content", and the page stays.
+      if (path === "/opslaan-stil") {
+        response.writeHead(204).end();
+        return;
+      }
       // The usual answer to a form: go and fetch the page that says how it went.
       if (path === "/submit-see-other") {
         response.writeHead(303, { location: "/elsewhere.html" }).end();
