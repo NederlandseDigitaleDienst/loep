@@ -1449,10 +1449,16 @@
     var button = d && byText(d, "button", "Meer opties");
     if (button) { button.focus(); button.click(); }
   }
-  function tabs(fr, stops, t0, gap, who) {
-    var actions = [[t0, function () { if (fr.ready) { fr.ready = false; fr.frame.contentWindow.location.reload(); } }], [t0 + 0.9, function () { menu(fr); }], [t0 + 1.5, function () { focusOn(fr, stops[0]); }]];
+  // times: reload, menu open, focus on the first stop, then one per Tab. Or t0 and a gap between them.
+  function tabTimes(stops, t0, gap) {
+    var list = [t0, t0 + 0.9, t0 + 1.5];
+    stops.slice(1).forEach(function (_, i) { list.push(t0 + 1.5 + gap * (i + 1)); });
+    return list;
+  }
+  function tabs(fr, stops, times, who) {
+    var actions = [[times[0], function () { if (fr.ready) { fr.ready = false; fr.frame.contentWindow.location.reload(); } }], [times[1], function () { menu(fr); }], [times[2], function () { focusOn(fr, stops[0]); }]];
     stops.slice(1).forEach(function (name, i) {
-      actions.push([t0 + 1.5 + gap * (i + 1), function () {
+      actions.push([times[3 + i], function () {
         focusOn(fr, name);
         tile("R", { k: "key", text: "Tab", p: pn(finding.n) + " 700", cls: name === null ? "pf-bad" : "pf-hi", say: who + ", Tab " + (i + 1) + ": " + (name === null ? "focus verlaat de pagina" : "focus op " + name) });
       }]);
@@ -1474,18 +1480,24 @@
   var menuShot = function () { return on(finding, [0, 0, 700, 620]); };
   // The Tabs are planned when a moment starts; until the last one has been seen, the picture moves.
   function tabsEnd(stops, gap) { return 3 + gap * (stops.length - 1) + 1; }
+  // The judge opens the menu on "Meer opties" and presses Tab on "Tab"; the checker's three Tabs fall
+  // in its first sentence, and the focus leaves the page on "verlaat".
+  var judgeMenu = word("judge", 0, 1, 0.75, 2.4);
+  var judgeTimes = [0.3, judgeMenu, judgeMenu + 0.4, Math.max(judgeMenu + 1, word("judge", 0, 2, 0.8, 5))];
+  var checkMenu = Math.max(1.2, word("check", 0, 0, 0.15, 2.4));
+  var checkTimes = [0.1, checkMenu, checkMenu + 0.4, Math.max(checkMenu + 1, word("check", 0, 0, 0.55, 5.4)), word("check", 0, 1, 0.3, 7.8), word("check", 0, 2, 0, 10.2)];
   cue("judge", M.judge.at, 9, [[0, null], [1.5, menuShot], [9, menuShot]],
     [[BOOK.judge.lines[0].after, function () { line("judge"); }]]
-      .concat([[0.2, function () { tabsFor("before", M.judge.stops, 1.5, 2, "b-243"); }]])).busyUntil = tabsEnd(M.judge.stops, 2);
+      .concat([[0.2, function () { tabsFor("before", M.judge.stops, judgeTimes.slice(0, M.judge.stops.length + 2), "b-243"); }]])).busyUntil = judgeTimes[judgeTimes.length - 1] + 1;
   cue("check", M.check.at, 13, [[0, null], [1.5, menuShot], [13, menuShot]],
     [[BOOK.check.lines[0].after, function () { line("check"); }],
-      [0.2, function () { tabsFor("before", M.check.stops, 1.5, 2.4, "v-243"); }]]).busyUntil = tabsEnd(M.check.stops, 2.4);
+      [0.2, function () { tabsFor("before", M.check.stops, checkTimes.slice(0, M.check.stops.length + 2), "v-243"); }]]).busyUntil = checkTimes[checkTimes.length - 1] + 1;
   // Actions of a hold are known only when the hold starts: the copy must be there.
   var scheduled = [];
-  function tabsFor(which, stops, t0, gap, who) {
+  function tabsFor(which, stops, times, who) {
     var fr = which === "before" ? before : after;
     if (!fr) return;
-    tabs(fr, stops, t0, gap, who).forEach(function (a) { scheduled.push(a); });
+    tabs(fr, stops, times, who).forEach(function (a) { scheduled.push(a); });
   }
   // The finding, and the measurements that carry it: the camera goes from one to the next.
   var evidence = M.finding.evidence.map(function (id) { return D.commands.filter(function (c) { return c[8] === id; })[0]; }).filter(Boolean);
@@ -2235,7 +2247,7 @@
   key(M.recheck.at - 30, pairShot);
   cue("recheck", M.recheck.at, 15, [[0, null], [1.5, afterShot], [12, afterShot], [14, pairShot], [15, pairShot]],
     [[BOOK.recheck.lines[0].after, function () { line("recheck"); }],
-      [0.2, function () { tabsFor("after", M.recheck.stops, 1.5, 2.4, "nameting"); }],
+      [0.2, function () { tabsFor("after", M.recheck.stops, tabTimes(M.recheck.stops, 1.5, 2.4), "nameting"); }],
       [BOOK.recheck.lines[1].after, function () { line("recheck", 1); }]]).busyUntil = tabsEnd(M.recheck.stops, 2.4);
   key(end, pairShot);
 
