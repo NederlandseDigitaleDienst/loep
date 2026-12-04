@@ -212,12 +212,28 @@
  ],
  "replays": [
   {
-   "text": "In de laatste ronde gaan ze alle dertien nog een keer langs, elk op een verse pagina. Zo weet loep zeker dat het straks ook achter elke klik kan meten.",
+   "text": "In de laatste ronde gaan ze alle dertien nog een keer langs, elk op een verse pagina. Een vakje wordt pas groen als het recept de pagina weer precies zo krijgt als de agent haar zag. Pas dan telt de meting die erachter komt. Alle dertien worden groen.",
    "subs": [
     "In de laatste ronde gaan alle dertien nog eens langs",
     {
-     "text": "Zo weet loep dat het achter elke klik kan meten",
-     "from": "Zo weet"
+     "text": "elk op een verse pagina",
+     "from": "elk op"
+    },
+    {
+     "text": "Groen als het recept de pagina weer zo krijgt",
+     "from": "Een vakje"
+    },
+    {
+     "text": "als de agent haar zag",
+     "from": "als de agent"
+    },
+    {
+     "text": "Pas dan telt de meting erachter",
+     "from": "Pas dan"
+    },
+    {
+     "text": "Alle dertien worden groen",
+     "from": "Alle dertien worden"
     }
    ]
   }
@@ -553,7 +569,16 @@
   }
  ],
  "c312": [
-  null
+  {
+   "text": "Bij de Engelse woorden komt de controleur tot hetzelfde oordeel. Bij het menu niet.",
+   "subs": [
+    "Bij de Engelse woorden: hetzelfde oordeel",
+    {
+     "text": "Bij het menu niet",
+     "from": "Bij het menu"
+    }
+   ]
+  }
  ],
  "finding": [
   {

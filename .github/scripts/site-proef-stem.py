@@ -167,8 +167,19 @@ def duration(path: Path) -> float:
     return float(out.strip())
 
 
+# English loanwords the cloned voice says in English: IPA between slashes, which eleven_v4 reads.
+# Only the text sent to ElevenLabs changes; captions and tekst.json keep the plain word.
+PRONOUNCE = [(re.compile(r"\bagents\b", re.I), "/ˈeɪdʒənts/"), (re.compile(r"\bagent\b", re.I), "/ˈeɪdʒənt/")]
+
+
+def pronounce(text: str) -> str:
+    for pattern, ipa in PRONOUNCE:
+        text = pattern.sub(ipa, text)
+    return text
+
+
 def cache_key(voice: str, say: str, previous: str, following: str) -> str:
-    parts = [voice, VOICE_ID, MODEL, SETTINGS, say, previous, following] if voice == "elevenlabs" else [voice, MAC_VOICE, MAC_RATE, say]
+    parts = [voice, VOICE_ID, MODEL, SETTINGS, pronounce(say), pronounce(previous), pronounce(following)] if voice == "elevenlabs" else [voice, MAC_VOICE, MAC_RATE, say]
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()[:20]
 
 
@@ -207,6 +218,7 @@ def synthesize(voice: str, say: str, previous: str, following: str, raw: Path, k
         raw.with_suffix(".aiff").rename(raw)
         return
     budget.take()
+    say, previous, following = pronounce(say), pronounce(previous), pronounce(following)
     body = {"text": say, "model_id": MODEL, "language_code": "nl", "voice_settings": SETTINGS}
     if previous:
         body["previous_text"] = previous
