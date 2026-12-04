@@ -67,7 +67,7 @@ export interface ExploreTime {
   explorer: number;
   /** An outage of the site within the rounds, which does not count. */
   outage: number;
-  /** Everything else that does not count: a step that failed and ran again, a login, a wait between the commands of a sweep, a night. */
+  /** Everything else that does not count: a step that failed and ran again, a login or a wait between the commands of a sweep, a night. */
   other: number;
 }
 
@@ -99,7 +99,8 @@ function merged(spans: [number, number][]): [number, number][] {
  * - After that a command counts from its own start to its end, as the manifest records it, and the time
  *   between two commands only before a `gate`: that is the look at the pictures. Between the commands of a
  *   sweep the run waits for nothing, so time there is a command that failed and ran again, or a pause.
- * - A `login` never counts: a person logs in. Neither does an outage of the site (`outages`).
+ * - An outage of the site (`outages`) never counts. A new login by a person leaves no step in the
+ *   manifest: between the commands of a sweep it does not count, during the explorer's part it does.
  *
  * Two commands that ran at the same time count once. A stretch of the explorer's part, and a command,
  * counts at most `MOST_PER_STRETCH`: the manifest cannot tell an agent at work from a question to a
@@ -120,13 +121,11 @@ export function exploreTime(steps: Step[], now?: string, outages: readonly Outag
     const verdict = round.findLastIndex((step) => step.command === "gate");
     const counted = round.slice(0, verdict >= 0 ? verdict + 1 : round.length);
     const sweepAt = counted.findIndex((step) => SWEEP_COMMANDS.includes(step.command));
-    const logins = merged(counted.filter((step) => step.command === "login").map((step) => [time(step.startedAt ?? step.at), time(step.at)]));
     const first = time(counted[0]!.startedAt ?? counted[0]!.at);
     let cursor = first;
-    const away = merged([...logins, ...down]);
     const add = (from: number, to: number, mine: boolean): void => {
       if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return;
-      const net = Math.min(MOST_PER_STRETCH, to - from - overlap(from, to, away));
+      const net = Math.min(MOST_PER_STRETCH, to - from - overlap(from, to, down));
       used += net;
       if (mine) explorer += net;
     };
@@ -137,7 +136,7 @@ export function exploreTime(steps: Step[], now?: string, outages: readonly Outag
       // Between two commands: the explorer at work, or after the sweep the look at the pictures before a gate.
       if (exploring || step.command === "gate") add(cursor, begin, exploring);
       // A step that began before the one before it ended ran beside it: only what comes after counts. One that also ended before it is a clock that went back.
-      if (step.command !== "login") add(end >= cursor ? Math.max(cursor, begin) : begin, end, exploring);
+      add(end >= cursor ? Math.max(cursor, begin) : begin, end, exploring);
       if (Number.isFinite(end)) cursor = end;
     });
     if (Number.isFinite(first) && Number.isFinite(cursor) && cursor > first) {
@@ -188,7 +187,8 @@ export function exploreTimeNl(total: number, spent: ExploreTime): string {
     ...(whole(spent.outage) > 0 ? [`${whole(spent.outage)} minuten storing van de site`] : []),
     ...(whole(spent.other) > 0 ? [`${whole(spent.other)} minuten waarin loep niet verkende of mat, zoals een stap die opnieuw moest, een inlog of wachten`] : []),
   ];
-  return `${whole(spent.used)} van ${total} minuten, waarvan ${whole(spent.explorer)} voor de verkenner zelf en de rest voor de veegrondes en de poort${skipped.length > 0 ? `; niet meegeteld zijn ${skipped.join(" en ")}` : ""}`;
+  const part = whole(spent.used) === 0 ? "" : whole(spent.explorer) >= whole(spent.used) ? ", allemaal voor de verkenner zelf" : `, waarvan ${whole(spent.explorer)} voor de verkenner zelf en de rest voor de veegrondes en de poort`;
+  return `${whole(spent.used)} van ${total} minuten${part}${skipped.length > 0 ? `; niet meegeteld zijn ${skipped.join(" en ")}` : ""}`;
 }
 
 /** What the gate and `explore` say when the time for the exploration is used up. */

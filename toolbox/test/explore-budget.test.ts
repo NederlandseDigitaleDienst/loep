@@ -177,8 +177,7 @@ test("an outage of the site, a sweep that crashed and ran again, and a new login
   const steps = [
     command("explore", begin, 0, 0, { totalMinutes: 240, maxMinutes: 40 }),
     command("check-site", begin, 69, 70),
-    // A person logged in again, and the collect crashed for an hour before one finished.
-    command("login", begin, 70, 80),
+    // A person logged in again, and the collect crashed for an hour before one finished: neither leaves a step.
     command("collect", begin, 140, 170, { only: null }),
     command("contrast", begin, 170, 175),
     command("states", begin, 175, 195),
@@ -194,7 +193,7 @@ test("an outage of the site, a sweep that crashed and ran again, and a new login
     exploreTimeNl(240, spent),
     "121 van 240 minuten, waarvan 40 voor de verkenner zelf en de rest voor de veegrondes en de poort; niet meegeteld zijn 40 minuten storing van de site en 70 minuten waarin loep niet verkende of mat, zoals een stap die opnieuw moest, een inlog of wachten",
   );
-  assert.equal(exploreTimeNl(240, exploreTime(steps.slice(0, 2))), "70 van 240 minuten, waarvan 70 voor de verkenner zelf en de rest voor de veegrondes en de poort");
+  assert.equal(exploreTimeNl(240, exploreTime(steps.slice(0, 2))), "70 van 240 minuten, allemaal voor de verkenner zelf");
   const routed = route([gap], [], true, steps, () => false, undefined, outages);
   assert.deepEqual(routed.exploreTime, { totalMinutes: 240, usedMinutes: 121, explorerMinutes: 40, outageMinutes: 40, otherMinutes: 70, sweepMinutes: 60, spent: false });
   assert.equal(routed.next, "explore", "a new round with a sweep still fits");
