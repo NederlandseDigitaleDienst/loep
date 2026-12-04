@@ -985,6 +985,8 @@
     }
     decidedSoFar += solved.length;
     BOOK["decision" + (i + 1)] = { at: g.t, lines: [L(text)] };
+    // The decision taken when the repair begins is said in that moment, over its own card: not before it, with the card still to come.
+    if (g.t === M.decided) { BOOK["decision" + (i + 1)].hold = 0; BOOK["decision" + (i + 1)].inRepair = true; }
   });
   // The introduction: its slides are text in the page, so the words are in one place. Each holds the
   // clock as long as it takes to read, until a spoken fragment sets the length.
@@ -999,7 +1001,7 @@
       lines.push(L(text, after));
       after += Math.max(2.5, text.split(/\s+/).length / 3.6 + 0.5);
     });
-    BOOK[sl.getAttribute("data-slide")] = { hold: Math.max(4, Math.round(after + 1)), lines: lines };
+    BOOK[sl.getAttribute("data-slide")] = { hold: Math.max(4, Math.round(after + 1)), lines: lines, slide: true };
   });
   D.book = BOOK;
   // The recorded voice, when it is on: each line gets its fragment and its length from the script of the voice.
@@ -1011,6 +1013,16 @@
       var prev = BOOK[id].lines[i - 1];
       if (prev && prev.file) l.after = Math.max(l.after, prev.after + prev.seconds + 0.7);
     });
+    // A slide that is spoken goes on when the voice is done: the next fragment after a breath, and a
+    // paragraph the voice does not say separately gives no extra time. Pause to read it all.
+    var b = BOOK[id];
+    if (b.slide && b.lines.some(function (l) { return l.file; })) {
+      var end = b.lines[0].after;
+      b.lines.forEach(function (l, i) {
+        if (i > 0) l.after = end;
+        if (l.file) end = l.after + l.seconds + 0.7; else l.quiet = true;
+      });
+    }
   });
   // A spoken line keeps the next one waiting: its length and half a second, on the clock of playing.
   var speakUntil = 0, cued = null, gateLog = {}, saidLast = "", gating = null, hurryUntil = null;
@@ -1076,7 +1088,7 @@
     var b = h.id && BOOK[h.id];
     if (!b || !b.lines.some(function (l) { return l.file; })) return;
     var base = h.d, end = base - 0.05, need = 0, moving = 0;
-    b.lines.forEach(function (l) { need = Math.max(need, l.after + (l.file ? l.seconds + BREATH : reading(l.text))); });
+    b.lines.forEach(function (l) { need = Math.max(need, l.after + (l.file ? l.seconds + BREATH : l.quiet ? 0 : reading(l.text))); });
     h.actions.forEach(function (a) { if (a[0] < end) moving = Math.max(moving, a[0] + 0.3); });
     h.path.forEach(function (k) { if (k[0] < base - 0.45) moving = Math.max(moving, k[0]); });
     moving = Math.max(moving, h.busyUntil || 0);
@@ -2265,14 +2277,20 @@
   at(M.signed + 1, function () { show("sign"); set(seal, M.seal); });
   // Act three, the repair. The decision of the owner, then the cause: the fix in the design system,
   // shown without a time on our clock, with its own date on its card.
-  cue("repair", M.decided, 26, [[0, null], [26, aside]], [
-    [0.1, function () { act("doc"); show("decision"); current("decision"); }],
-    [4, function () { act("bench"); benchX = benchTarget = 0; current("finding"); toLine(cardsBy.ds, "this._tabOut(event)) return"); }],
+  var decisionHere = Object.keys(BOOK).filter(function (id) { return BOOK[id].inRepair; })[0];
+  var decided = decisionHere && BOOK[decisionHere].lines[0];
+  // The rest of the moment waits until the decision has been said.
+  var dr = decided && decided.file ? Math.max(0, 0.1 + decided.seconds + BREATH - 4) : 0;
+  if (dr) BOOK.repair.lines.forEach(function (l) { l.after += dr; });
+  if (decided && decided.file) voiced.push([M.decided + 0.0001, decided.file, true]);
+  cue("repair", M.decided, 26 + dr, [[0, null], [26 + dr, aside]], [
+    [0.1, function () { act("doc"); show("decision"); current("decision"); if (decisionHere) line(decisionHere); }],
+    [4 + dr, function () { act("bench"); benchX = benchTarget = 0; current("finding"); toLine(cardsBy.ds, "this._tabOut(event)) return"); }],
     [BOOK.repair.lines[0].after, function () { line("repair", 0); }],
-    [8, function () { current("ds"); toLine(cardsBy.ds, "this._tabOut(event)) return"); markRows(cardsBy.ds, "this._tabOut(event)) return", "this._tabOut(event)) return"); }],
+    [8 + dr, function () { current("ds"); toLine(cardsBy.ds, "this._tabOut(event)) return"); markRows(cardsBy.ds, "this._tabOut(event)) return", "this._tabOut(event)) return"); }],
     [BOOK.repair.lines[1].after, function () { line("repair", 1); }],
-    [12.5, function () { toLine(cardsBy.ds, "private _tabOut"); markRows(cardsBy.ds, "private _tabOut", "return true;"); }],
-    [20, function () { current("release"); }],
+    [12.5 + dr, function () { toLine(cardsBy.ds, "private _tabOut"); markRows(cardsBy.ds, "private _tabOut", "return true;"); }],
+    [20 + dr, function () { current("release"); }],
     [BOOK.repair.lines[2].after, function () { line("repair", 2); }]
   ]);
   // The site takes the fix over, each step on its own time.
