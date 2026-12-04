@@ -704,6 +704,8 @@
   function introPaint() {
     var h = holding !== null ? holds[holding] : null;
     var k = h && h.slide != null ? (h.outro ? 100 : 0) + h.slide : -1;
+    // Between two slides the clock is outside a hold for a frame: the slide stays until the next comes.
+    if (k < 0 && introShown !== null && introShown >= 0 && (t < introEnd || (introShown >= 100 && t > closeAt))) return;
     if (k === introShown) return;
     introShown = k;
     ui.intro.classList.toggle("pf-on", k >= 0 && k < 100);
@@ -973,9 +975,8 @@
   }
   // How long a moment holds the clock: its own length, or to the end of its longest spoken fragment and the pause after it.
   function holdLength(id, fallback) {
-    var b = BOOK[id], d = b.hold || fallback || 0;
-    b.lines.forEach(function (l) { if (l.seconds) d = Math.max(d, l.after + l.seconds + 0.5); });
-    return d;
+    var b = BOOK[id];
+    return b.hold || fallback || 0;
   }
   // A moment of the script: the hold starts just after its run time, so a jump to that time lands at its start.
   function cue(id, x, fallback, path, actions, tick) {
@@ -987,6 +988,27 @@
   }
   // Run times where a spoken line begins, in order: the clock does not pass one while the voice still speaks.
   var voiced = [];
+  // With the voice, a moment lasts as long as the picture moves and the voice speaks, and a breath
+  // after: not its reading time. A line without a fragment keeps its reading time. What a moment did
+  // at its end (putting things back, the camera going out) moves along with the new end. A moment
+  // that draws itself frame by frame (tick) is never shortened, only lengthened.
+  var BREATH = 0.7;
+  function reading(text) { return Math.max(2.5, text.split(/\s+/).length / 3.6 + 0.5); }
+  function fitToVoice(h) {
+    var b = h.id && BOOK[h.id];
+    if (!b || !b.lines.some(function (l) { return l.file; })) return;
+    var base = h.d, end = base - 0.05, need = 0, moving = 0;
+    b.lines.forEach(function (l) { need = Math.max(need, l.after + (l.file ? l.seconds + BREATH : reading(l.text))); });
+    h.actions.forEach(function (a) { if (a[0] < end) moving = Math.max(moving, a[0] + 0.3); });
+    h.path.forEach(function (k) { if (k[0] < end) moving = Math.max(moving, k[0]); });
+    moving = Math.max(moving, h.busyUntil || 0);
+    var d = Math.max(need, moving, h.tick ? base : 0);
+    if (Math.abs(d - base) < 0.05) return;
+    h.actions.forEach(function (a) { if (a[0] >= end) a[0] += d - base; });
+    h.path.forEach(function (k) { if (k[0] >= end) k[0] += d - base; });
+    h.fitted = { from: base, need: need, moving: moving };
+    h.d = d;
+  }
   // The lines outside the holds come on their own run time.
   Object.keys(BOOK).forEach(function (id) {
     if (BOOK[id].at == null || BOOK[id].hold !== undefined) return;
@@ -1392,12 +1414,14 @@
     before = live(finding, "before", { width: 700, height: finding.h, scheme: "light" });
   });
   var menuShot = function () { return on(finding, [0, 0, 700, 620]); };
+  // The Tabs are planned when a moment starts; until the last one has been seen, the picture moves.
+  function tabsEnd(stops, gap) { return 3 + gap * (stops.length - 1) + 1; }
   cue("judge", M.judge.at, 9, [[0, null], [1.5, menuShot], [9, menuShot]],
     [[BOOK.judge.lines[0].after, function () { line("judge"); }]]
-      .concat([[0.2, function () { tabsFor("before", M.judge.stops, 1.5, 2, "b-243"); }]]));
+      .concat([[0.2, function () { tabsFor("before", M.judge.stops, 1.5, 2, "b-243"); }]])).busyUntil = tabsEnd(M.judge.stops, 2);
   cue("check", M.check.at, 13, [[0, null], [1.5, menuShot], [13, menuShot]],
     [[BOOK.check.lines[0].after, function () { line("check"); }],
-      [0.2, function () { tabsFor("before", M.check.stops, 1.5, 2.4, "v-243"); }]]);
+      [0.2, function () { tabsFor("before", M.check.stops, 1.5, 2.4, "v-243"); }]]).busyUntil = tabsEnd(M.check.stops, 2.4);
   // Actions of a hold are known only when the hold starts: the copy must be there.
   var scheduled = [];
   function tabsFor(which, stops, t0, gap, who) {
@@ -2123,7 +2147,7 @@
   cue("recheck", M.recheck.at, 15, [[0, null], [1.5, afterShot], [12, afterShot], [14, pairShot], [15, pairShot]],
     [[BOOK.recheck.lines[0].after, function () { line("recheck"); }],
       [0.2, function () { tabsFor("after", M.recheck.stops, 1.5, 2.4, "nameting"); }],
-      [BOOK.recheck.lines[1].after, function () { line("recheck", 1); }]]);
+      [BOOK.recheck.lines[1].after, function () { line("recheck", 1); }]]).busyUntil = tabsEnd(M.recheck.stops, 2.4);
   key(end, pairShot);
 
 
@@ -2269,7 +2293,8 @@
     if (played < speakUntil) {
       var wait = null;
       for (var i = 0; i < voiced.length; i++) if (voiced[i][0] > t) { wait = voiced[i][0]; break; }
-      if (wait !== null && wait <= next) next = Math.max(t, wait - 1e-6);
+      // It slows down just enough to get there as the sentence ends, so the picture keeps moving.
+      if (wait !== null) next = Math.max(t, Math.min(next, wait - 1e-6, t + ((wait - t) * dt) / Math.max(dt, speakUntil - played)));
     }
     var k = nextHold();
     if (k >= 0 && holds[k].t <= next) { enter(k); return; }
@@ -2361,6 +2386,7 @@
   }
 
   voiced.sort(function (a, b) { return a[0] - b[0]; });
+  if (voice.active()) holds.forEach(fitToVoice);
   layout();
   capacity(el.left);
   capacity(el.right);
@@ -2409,8 +2435,17 @@
     },
     state: function () { return { t: t, clock: clock(t), holding: holding, lines: drawn, rate: Math.pow(10, lr), live: liveCount, cam: cam, view: viewSize() }; },
     holdTimes: function () { return holds.map(function (h) { return h.t; }); },
-    holdInfo: function () { return holds.map(function (h) { var b = BOOK[h.id]; return [h.t, h.d, h.id || "", b ? b.hold || 0 : 0, b ? Math.max.apply(null, b.lines.map(function (l) { return l.seconds ? l.after + l.seconds : 0; })) : 0,
-      Math.max.apply(null, [0].concat(h.actions.map(function (x) { return x[0]; }))), Math.max.apply(null, [0].concat(h.path.slice(0, -1).map(function (x) { return x[0]; })))]; }); },
+    // For checks: per moment its length, what the lines need, until when the picture moves, and the dead time after.
+    holdInfo: function () {
+      return holds.map(function (h) {
+        var b = h.id && BOOK[h.id], need = 0, moving = 0, end = h.d - 0.05;
+        if (b) b.lines.forEach(function (l) { need = Math.max(need, l.after + (l.file ? l.seconds + BREATH : reading(l.text))); });
+        h.actions.forEach(function (a) { if (a[0] < end) moving = Math.max(moving, a[0] + 0.3); });
+        h.path.forEach(function (k) { if (k[0] < end) moving = Math.max(moving, k[0]); });
+        moving = Math.max(moving, h.busyUntil || 0);
+        return [h.t, h.d, h.id || "", need, moving, !!h.tick];
+      });
+    },
     lineDebug: lineDebug,
     fits: function () {
       var targets = { "recept knop": [home, buttonBox()], "recept venster": [home, sheetBox], "inzoomen": [zoomPage, M.contrast.box, DETAIL], "menu 2.4.3": [finding, [0, 0, 700, 620]], "voor en na": [finding, [0, 0, W, 1000]] };
