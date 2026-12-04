@@ -306,17 +306,27 @@ def timed_captions(line: dict, mp3: Path) -> list[dict] | None:
 
 # --- the run --------------------------------------------------------------------------------------
 
+def write_book_js(out: Path):
+    """The same script as a plain script: on Toon the page runs in a sandbox where fetch is refused."""
+    book = json.loads((out / "draaiboek.json").read_text())
+    (out / "draaiboek.js").write_text("window.loepVoiceBook = " + json.dumps(book, ensure_ascii=False, separators=(",", ":")) + ";\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--voice", choices=["say", "elevenlabs"], default="say")
     parser.add_argument("--dry-run", action="store_true", help="show what would be made and asked, make and ask nothing")
     parser.add_argument("--show-book", action="store_true", help="print the points of BOOK and stop")
     parser.add_argument("--budget",type=int, default=80, help="calls to ElevenLabs in total, across runs")
+    parser.add_argument("--book-js", action="store_true", help="write draaiboek.js from draaiboek.json and stop")
     parser.add_argument("--only", help="comma-separated lines to make, as id (its first line) or id.N; no draaiboek.json then")
     parser.add_argument("--out", type=Path, default=OUT, help="where the fragments go")
     parser.add_argument("--env-file", type=Path, default=CACHE / ".env")
     args = parser.parse_args()
 
+    if args.book_js:
+        write_book_js(args.out)
+        return
     book = read_book()
     if args.show_book:
         for b in book:
@@ -412,6 +422,7 @@ def main():
             "voice": args.voice, "seconds": total, "fragments": len(spoken),
             "lines": [{k: l[k] for k in ("id", "line", "at", "hold", "after", "subtitle", "subs", "spoken", "file", "seconds")} for l in lines],
         }, ensure_ascii=False, indent=1) + "\n")
+        write_book_js(out)
 
     for l in lines:
         if not l["say"]:

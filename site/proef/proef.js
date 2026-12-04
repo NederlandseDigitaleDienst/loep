@@ -33,10 +33,14 @@
   // The recorded voice. One audio element, unlocked by the click that starts playing, so a browser lets
   // it speak later too. Off for a visitor who asks for less motion, and off when the visitor says so,
   // for the rest of the visit. Without it everything runs on reading time, the captions stay.
-  var SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+  // A tenth of a second of silence from our own address: on Toon a data: address for sound is refused.
+  var SILENT = "stem/stil.mp3";
+  // In a sandbox without an origin, storage throws: then a choice lasts for this page only.
+  function stored(key) { try { return sessionStorage.getItem(key); } catch (e) { return null; } }
+  function store(key, value) { try { sessionStorage.setItem(key, value); } catch (e) { /* this page only */ } }
   var voice = {
     lines: null,
-    on: !reduced && sessionStorage.getItem("loep-proef-stem") !== "uit",
+    on: !reduced && stored("loep-proef-stem") !== "uit",
     el: new Audio(),
     unlocked: false,
     active: function () { return !!(voice.lines && voice.on); },
@@ -93,7 +97,7 @@
   function set(node, text) { if (node.textContent !== text) node.textContent = text; }
   // The subtitle. A line of the narrator shows until its time is over (on the clock of playing, so a
   // pause keeps it); a message of the page itself stays until the next line.
-  var sub = { on: sessionStorage.getItem("loep-proef-ondertitel") !== "uit", until: Infinity, text: "" };
+  var sub = { on: stored("loep-proef-ondertitel") !== "uit", until: Infinity, text: "" };
   function say(text, opts) {
     opts = opts || {};
     set(ui.say, text);
@@ -2762,7 +2766,7 @@
   }
   function setVoice(on) {
     voice.on = on;
-    try { sessionStorage.setItem("loep-proef-stem", on ? "aan" : "uit"); } catch (e) { /* a visit without storage keeps it for this page */ }
+    store("loep-proef-stem", on ? "aan" : "uit");
     if (ui.voiceButton.selected !== on) ui.voiceButton.selected = on;
     if (voice.lines) rebuildHere();
   }
@@ -2770,21 +2774,20 @@
   ui.subToggle.selected = sub.on;
   ui.subToggle.addEventListener("change", function () {
     sub.on = !!ui.subToggle.selected;
-    try { sessionStorage.setItem("loep-proef-ondertitel", sub.on ? "aan" : "uit"); } catch (e) { /* kept for this page only */ }
+    store("loep-proef-ondertitel", sub.on ? "aan" : "uit");
     ui.say.classList.toggle("pf-on", sub.on && !!sub.text);
   });
   ui.voiceButton.addEventListener("change", function () { setVoice(!!ui.voiceButton.selected); });
   // The script of the voice: which fragment goes with which line, and how long it is. Without it, or
   // with less motion asked for, there is no voice and no button for it.
-  if (!reduced && window.fetch) {
-    fetch("stem/draaiboek.json").then(function (r) { return r.ok ? r.json() : null; }).then(function (book) {
-      if (!book || !book.lines) return;
-      var lines = {};
-      book.lines.forEach(function (l) { if (l.file) (lines[l.id] = lines[l.id] || [])[l.line] = { file: l.file, seconds: l.seconds, spoken: l.spoken, subs: l.subs }; });
-      voice.lines = lines;
-      ui.voiceButton.hidden = false;
-      if (voice.on) rebuildHere();
-    }).catch(function () {});
+  // A plain script (stem/draaiboek.js), not a fetch: on Toon the page has no origin to fetch from.
+  var book = window.loepVoiceBook;
+  if (!reduced && book && book.lines) {
+    var lines = {};
+    book.lines.forEach(function (l) { if (l.file) (lines[l.id] = lines[l.id] || [])[l.line] = { file: l.file, seconds: l.seconds, spoken: l.spoken, subs: l.subs }; });
+    voice.lines = lines;
+    ui.voiceButton.hidden = false;
+    if (voice.on) rebuildHere();
   }
 
   // Play waits until every screenshot is decoded, so the stack never shows holes.
