@@ -109,6 +109,11 @@
     narrow.appendChild(nmarks);
     var marks = document.createElement("div");
     marks.className = "pf-marks";
+    // Which variant of the page is shown: scheme and width, as the director sets it.
+    var tag = document.createElement("p");
+    tag.className = "pf-tag";
+    box.appendChild(tag);
+    e.tag = tag;
     box.appendChild(label);
     box.appendChild(face);
     box.appendChild(narrow);
@@ -138,6 +143,7 @@
       c.forEach(function (i) {
         var e = pages[i];
         e.x = ci * (W + GAP_X);
+        e.col = ci;
         e.y = y + LABEL;
         e.box.style.left = e.x + "px";
         e.box.style.top = e.y + "px";
@@ -165,17 +171,38 @@
     return cols.length === k ? cols : null;
   }
 
-  // A page shows the light or dark screenshot, the narrow one, or the live copy on top.
-  function setMode(e, mode) {
+  // A page shows the light or dark screenshot, the narrow one, both schemes side by side, or the
+  // live copy on top. The director sets scheme and width; the visitor's own preference plays no part.
+  var TAGS = { licht: "licht, 1280 breed", donker: "donker, 1280 breed", smal: "licht, 360 breed", beide: "licht | donker, ook 320 breed" };
+  function setMode(e, mode, tag) {
+    e.tag.textContent = tag || TAGS[mode];
     if (e.mode === mode) return;
     e.mode = mode;
     e.box.classList.toggle("pf-dark", mode === "donker");
     e.box.classList.toggle("pf-is-narrow", mode === "smal");
+    e.box.classList.toggle("pf-both", mode === "beide");
     Object.keys(e.frames).forEach(function (k) { scheme(e.frames[k]); });
   }
+  // The pages being measured right now carry their variant; the tag stays in sight while the camera rides down.
+  var taggedPages = [];
+  function tagged(e, on) {
+    e.box.classList.toggle("pf-tagged", on);
+    taggedPages = taggedPages.filter(function (o) { return o !== e; });
+    if (on) taggedPages.push(e);
+    else e.tag.style.transform = "";
+  }
+  function pinTags(c, v) {
+    var top = c.y - v.h / 2 / c.s, left = c.x - v.w / 2 / c.s;
+    taggedPages.forEach(function (e) {
+      var y = Math.max(0, Math.min(e.h - 200, top - e.y + 8 / c.s));
+      var x = Math.max(e.mode === "smal" ? e.nx : 0, Math.min(W - 400, left - e.x + 8 / c.s));
+      e.tag.style.transform = "translate(" + x.toFixed(1) + "px," + y.toFixed(1) + "px)";
+    });
+  }
   function scheme(fr) {
-    if (!fr.ready || fr.width !== W) return;
-    fr.frame.contentDocument.documentElement.setAttribute("data-scheme", fr.e.mode === "donker" ? "dark" : "light");
+    if (!fr.ready) return;
+    var dark = fr.scheme ? fr.scheme === "dark" : fr.e.mode === "donker";
+    fr.frame.contentDocument.documentElement.setAttribute("data-scheme", dark ? "dark" : "light");
   }
 
   // ---------- live copies ----------
@@ -185,7 +212,7 @@
   function live(e, key, opts) {
     opts = opts || {};
     if (e.frames[key]) return e.frames[key];
-    var fr = { e: e, key: key, width: opts.width || W, x: opts.x || 0, scale: opts.scale || 1, ready: false };
+    var fr = { e: e, key: key, width: opts.width || W, x: opts.x || 0, scale: opts.scale || 1, scheme: opts.scheme || null, ready: false };
     var frame = document.createElement("iframe");
     frame.title = pn(e.n);
     frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
@@ -235,6 +262,7 @@
   function apply(c) {
     var v = viewSize();
     el.world.style.transform = "translate(" + (v.w / 2 - c.x * c.s) + "px," + (v.h / 2 - c.y * c.s) + "px) scale(" + c.s + ")";
+    if (taggedPages.length) pinTags(c, v);
     // Lines of a fixed width on screen, recalculated only when the zoom changes a step.
     var step = Math.round(Math.log(c.s) / Math.log(1.25));
     if (step !== pxStep) { pxStep = step; el.world.style.setProperty("--pf-px", (1 / Math.pow(1.25, step)).toFixed(4) + "px"); }
@@ -479,7 +507,7 @@
     return [r.left, r.top, r.width, r.height];
   }
   var sheetBox = [W - 620, 0, 620, 800];
-  at(rFrom - 25, function () { live(home, "rec"); });
+  at(rFrom - 25, function () { live(home, "rec", { scheme: "light" }); });
   key(rFrom - 12, overview);
   key(rFrom - 2, function () { return on(home, buttonBox()); });
   key(made[2][0] + 0.6, function () { return on(home, buttonBox()); });
@@ -545,7 +573,7 @@
     for (var v = 0; v < n; v++) {
       (function (v) {
         var start = from + v * part;
-        at(start, function () { clearMarks(e); setMode(e, mode(v)); });
+        at(start, function () { clearMarks(e); setMode(e, mode(v)); tagged(e, true); });
         var mine = items.filter(function (it) { return it[0] === v; });
         mine.forEach(function (it, k) {
           var t = start + part * 0.05 + ((k + 0.5) * part * 0.9) / mine.length;
@@ -559,7 +587,7 @@
         if (lead && !mine.length) key(start + part / 2, function () { return ride(e, 0); });
       })(v);
     }
-    at(from + span, function () { clearMarks(e); setMode(e, "licht"); });
+    at(from + span, function () { clearMarks(e); setMode(e, "licht"); tagged(e, false); });
   }
   var V3 = ["licht", "donker", "smal"];
   at(collect.from, function () {
@@ -583,41 +611,48 @@
   var zoomPage = byN[M.contrast.n];
   at(contrast.from, function () {
     var total = pages.reduce(function (n, e) { return n + e.p.contrast.length; }, 0);
-    say("Contrast, " + D.atOnce.contrast + " pagina's tegelijk: elk stukje tekst tegen zijn achtergrond, " + num(total) + " metingen.");
+    say("Contrast in " + D.atOnce.contrast + " rondes tegelijk, licht en donker op 1280 en 320 breed. Elke ronde loopt de " + pages.length + " pagina's af: " + num(total) + " metingen.");
   });
-  var V4 = ["licht", "donker", "smal", "smal"];
-  batches(contrast, D.atOnce.contrast, 4, function (e, from, span, lead) {
-    if (lead) {
-      at(from - 1, function () { dropAll(); live(e, "ride"); });
-      at(from + span + 0.5, function () { drop(e, "ride"); });
-    }
-    phases(e, from, span, 4, function (v) { return V4[v]; }, e.p.contrast, function (e, m, t, v) {
-      var outcome = D.outcomes[m[6]];
-      var problem = outcome === "failed" || outcome === "cantTell";
-      // The run measured 320 wide; the screenshot is 360 wide, so marks on the narrow page would sit wrong: there only the line.
-      if (v < 2) mark(e, [m[2], m[3], m[4], m[5]], "pf-m-" + outcome + (problem ? " pf-keep" : ""), "L");
-      var value = m[7] != null ? ratio(m[7]) + (m[8] ? " ≥" + ratio(m[8]) : "") : D.kinds[m[1]];
-      line("L", [clock(t), "contrast", value, (OUT[outcome] || outcome) + "  " + pn(e.n) + " " + D.variants[m[0]] + " " + m[9]], outcome === "cantTell" ? "pf-doubt" : outcome === "failed" ? "pf-bad" : "");
-    }, lead, function (m) { return m[3] + m[5] / 2; });
+  // The run measured contrast in four passes at the same time (light and dark, 1280 and 320 wide),
+  // each pass walking the pages in the order of the sample. So all four stand on the same page:
+  // the page shows light on the left and dark on the right, every pass lands in the margin.
+  var perPage = (contrast.to - contrast.from) / pages.length;
+  pages.forEach(function (e, i) {
+    var from = contrast.from + i * perPage;
+    at(from, function () { clearMarks(e); setMode(e, "beide"); tagged(e, true); });
+    key(from + perPage * 0.15, function () { return group([e]); });
+    key(from + perPage * 0.85, function () { return group([e]); });
+    var items = e.p.contrast;
+    items.forEach(function (m, k) {
+      var t = from + perPage * 0.05 + ((k + 0.5) * perPage * 0.9) / items.length;
+      at(t, function () {
+        var outcome = D.outcomes[m[6]];
+        var problem = outcome === "failed" || outcome === "cantTell";
+        var centre = m[2] + m[4] / 2;
+        // A mark only where its own scheme is shown, and only for the 1280 passes: 320 wide sits elsewhere.
+        if ((m[0] === 0 && centre < W / 2) || (m[0] === 1 && centre >= W / 2)) mark(e, [m[2], m[3], m[4], m[5]], "pf-m-" + outcome + (problem ? " pf-keep" : ""), "L");
+        var value = m[7] != null ? ratio(m[7]) + (m[8] ? " ≥" + ratio(m[8]) : "") : D.kinds[m[1]];
+        line("L", [clock(t), "contrast", value, (OUT[outcome] || outcome) + "  " + pn(e.n) + " " + D.variants[m[0]] + " " + m[9]], outcome === "cantTell" ? "pf-doubt" : outcome === "failed" ? "pf-bad" : "");
+      });
+    });
+    at(from + perPage, function () { clearMarks(e); setMode(e, "licht"); tagged(e, false); });
   });
   // the moment: the one text that just reaches the requirement, close up
   (function () {
-    var count = Math.ceil(pages.length / D.atOnce.contrast), span = (contrast.to - contrast.from) / count;
-    var b = Math.floor(pages.indexOf(zoomPage) / D.atOnce.contrast);
-    var from = contrast.from + b * span + span * 0.1, part = (span * 0.86) / 4;
-    var mine = zoomPage.p.contrast.filter(function (m) { return m[0] === 0; });
-    var k = mine.findIndex(function (m) { return m[2] === M.contrast.box[0] && m[3] === M.contrast.box[1]; });
-    var t = from + part * 0.05 + ((k + 0.5) * part * 0.9) / mine.length;
+    var i = pages.indexOf(zoomPage), from = contrast.from + i * perPage;
+    var items = zoomPage.p.contrast;
+    var k = items.findIndex(function (m) { return m[0] === 0 && m[2] === M.contrast.box[0] && m[3] === M.contrast.box[1]; });
+    var t = from + perPage * 0.05 + ((k + 0.5) * perPage * 0.9) / items.length;
     var box = M.contrast.box;
     // Close up the screenshot is not sharp enough: the live copy of the page takes over.
-    at(t - 2, function () { live(zoomPage, "zoom"); });
+    at(t - 2, function () { live(zoomPage, "zoom", { scheme: "light" }); });
     at(contrast.to, function () { drop(zoomPage, "zoom"); });
     hold(t + 0.0001, 8, [
       [0, null],
       [1.5, function () { return on(zoomPage, box); }],
       [3, function () { return on(zoomPage, box, DETAIL); }],
       [6.5, function () { return on(zoomPage, box, DETAIL); }],
-      [8, function () { return group(pages.slice(b * D.atOnce.contrast, b * D.atOnce.contrast + D.atOnce.contrast)); }]
+      [8, function () { return group(pages.filter(function (o) { return o.col === zoomPage.col; })); }]
     ], [[0.1, function () {
       say("Wit op groen: " + ratio(4.5) + " : 1, en de eis is " + ratio(4.5) + " : 1. Precies genoeg.");
       line("L", [clock(t), "contrast", M.contrast.fg + " op " + M.contrast.bg, "beschikbaar  " + pn(zoomPage.n) + "  " + box.join(",")], "pf-hi");
@@ -684,13 +719,15 @@
   }
   var before = null, after = null;
   // The page of the finding shows only its copies from here: the marks of the measurements at 1280 would sit wrong on it.
-  function special() {
+  function special(tag) {
     finding.box.classList.add("pf-special");
+    setMode(finding, "licht", tag);
+    tagged(finding, true);
     [finding.wide, finding.narrowMarks].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); });
   }
   at(M.judge.at - 60, function () {
-    special();
-    before = live(finding, "before", { width: 700, height: finding.h });
+    special("licht, 700 breed, zoals de agent");
+    before = live(finding, "before", { width: 700, height: finding.h, scheme: "light" });
   });
   var menuShot = function () { return on(finding, [0, 0, 700, 620]); };
   hold(M.judge.at + 0.0001, 9, [[0, null], [1.5, menuShot], [9, menuShot]],
@@ -731,10 +768,10 @@
   at(M.signed, function () { say("Een mens leest het rapport en tekent."); line("R", [clock(M.signed), "getekend", "zegel", M.seal.slice(0, 16) + "…"], "pf-hi"); });
   key(10790, overview);
   at(M.recheck.at - 200, function () {
-    special();
+    special("licht, 700 breed: " + "0.3.11 | " + M.recheck.version);
     drop(finding, "before");
-    before = live(finding, "before", { width: 700, height: Math.floor(finding.h / 0.9), scale: 0.9 });
-    after = live(finding, "after", { width: 700, height: Math.floor(finding.h / 0.9), scale: 0.9, x: 640, version: M.recheck.version });
+    before = live(finding, "before", { width: 700, height: Math.floor(finding.h / 0.9), scale: 0.9, scheme: "light" });
+    after = live(finding, "after", { width: 700, height: Math.floor(finding.h / 0.9), scale: 0.9, x: 640, version: M.recheck.version, scheme: "light" });
   });
   var pairShot = function () { return on(finding, [0, 0, W, 1000]); };
   var afterShot = function () { return on(finding, [640, 0, 630, 1000]); };
@@ -942,6 +979,8 @@
       fire(to);
       t = to;
     }
+    played += 60;
+    expire();
     lr = Math.log10(target(t));
     paint();
     return clock(t);
