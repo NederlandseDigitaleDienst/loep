@@ -27,13 +27,22 @@ thread = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(thread)
 Run, local = thread.Run, thread.local
 
-TRACK = ["home-80e5c5fe", "over-nerds-362505fb", "richtlijnen-d8bc4dbe", "richtlijnen-algoritmen-645ec728", "richtlijnen-open-source-8e7b79a6"]
+ZOOM_PAGE = "richtlijnen-algoritmen-645ec728"
+FINDING_PAGE = "richtlijnen-open-source-8e7b79a6"
+VARIANTS = ("licht 1280", "donker 1280", "licht 320", "donker 320")
+OUTCOMES = ("passed", "failed", "cantTell", "exempt", "tekstlink", "duidelijk", "kandidaat", "inapplicable")
+KINDS = ("tekst", "bediening", "beeld")
+IMAGE_WIDTH = 640  # the stand-ins; close up, the camera shows the live copy
 STEP_NAMES = {
     "inventory": "Pagina's vinden", "sample": "Steekproef", "explore": "Verkennen", "check-site": "Recepten naspelen",
     "collect": "Meten", "contrast": "Contrast", "states": "Toestanden", "documents": "Documenten", "gate": "Poort",
     "tasks": "Taken", "evaluate": "Rapport",
 }
 RECIPE = "process-feedback"
+
+
+def check_replays(run):
+    return run.json("site-check.json")["replays"]
 
 
 def main(run_dir: Path, site: Path) -> None:
@@ -50,27 +59,44 @@ def main(run_dir: Path, site: Path) -> None:
     # Steps in their real order. The two gates, the task rounds and the walks are named from what they did.
     out_steps = [{"command": s["command"], "name": STEP_NAMES.get(s["command"], s["command"]), "from": sec(s["startedAt"]), "to": sec(s["at"])} for s in steps]
 
-    # Pages on the track, with their Tab stops and contrast measurements where the run placed them.
-    track = []
+    # Every page of the sample, in the order of the run, with its Tab stops and contrast measurements
+    # where the run placed them, and the screenshots the run took of it as stand-ins.
+    from PIL import Image
+
+    pictures = site / "proef" / "beelden"
+    pictures.mkdir(parents=True, exist_ok=True)
     contrast = run.json("contrast.json")
-    for slug in TRACK:
-        item = next(i for i in sample if i["slug"] == slug)
+    track = []
+    for item in sample:
+        slug = item["slug"]
+        sizes = {}
+        for name, out_name, width in (("screenshot-light.png", "licht", IMAGE_WIDTH), ("screenshot-dark.png", "donker", IMAGE_WIDTH), ("screenshot-narrow.png", "smal", None)):
+            image = Image.open(run.root / "pages" / slug / name).convert("RGB")
+            sizes[out_name] = image.size
+            if width and image.width > width:
+                image = image.resize((width, round(image.height * width / image.width)), Image.LANCZOS)
+            image.save(pictures / f"{number[slug]:02d}-{out_name}.webp", "WEBP", quality=62 if width else 45, method=6)
         stops = []
-        for variant, label in (("", "licht"), ("-dark", "donker"), ("-narrow", "smal")):
-            for s in run.json(f"pages/{slug}/probes/tabwalk{variant}.json")["stops"]:
-                b = s["box"]
-                stops.append({"v": label, "box": [b["x"], b["y"], b["width"], b["height"]], "text": (s.get("text") or s.get("ariaLabel") or "")[:40], "tag": s["tag"],
-                              "visible": bool(s.get("focusVisible")), "compared": not s.get("focusNotMeasured"), "ratio": s.get("indicatorRatio")})
+        for v, variant in enumerate(("", "-dark", "-narrow")):
+            name = f"pages/{slug}/probes/tabwalk{variant}.json"
+            if name not in (run.index or {}) and not (run.root / name).exists():
+                continue
+            for st in run.json(name)["stops"]:
+                b = st["box"]
+                stops.append([v, round(b["x"]), round(b["y"]), round(b["width"]), round(b["height"]), (st.get("text") or st.get("ariaLabel") or "")[:28], st["tag"],
+                              0 if st.get("focusNotMeasured") else 1, st.get("indicatorRatio")])
         measures = []
         for block in (b for b in contrast if b["slug"] == slug):
-            where = ("licht" if block["scheme"] == "light" else "donker") + (" 320" if "width" in block else " 1280")
+            where = VARIANTS.index(("licht" if block["scheme"] == "light" else "donker") + (" 320" if "width" in block else " 1280"))
             for kind, label in (("measurements", "tekst"), ("controls", "bediening"), ("graphics", "beeld")):
                 for m in block[kind]:
                     b = m["box"]
-                    measures.append({"at": where, "kind": label, "box": [b["x"], b["y"], b["width"], b["height"]], "text": (m.get("text") or "")[:40], "outcome": m["outcome"],
-                                     "ratio": m.get("ratio"), "required": m.get("required"), "fg": m.get("foreground"), "bg": m.get("background")})
+                    measures.append([where, KINDS.index(label), round(b["x"]), round(b["y"]), round(b["width"]), round(b["height"]), OUTCOMES.index(m["outcome"]),
+                                     m.get("ratio"), m.get("required"), (m.get("text") or "")[:28]])
         path = item["url"].split("nerds.digitaledienst.overheid.nl", 1)[1].split("#")[0]
-        track.append({"slug": slug, "n": number[slug], "title": title(item), "path": path, "stops": stops, "contrast": measures})
+        track.append({"slug": slug, "n": number[slug], "title": title(item), "path": path, "h": sizes["licht"][1], "hn": sizes["smal"][1], "stops": stops, "contrast": measures})
+    zoom = next(m for m in next(p for p in track if p["slug"] == ZOOM_PAGE)["contrast"] if m[0] == 0 and m[9] == "beschikbaar")
+    zoom_detail = next(m for block in contrast if block["slug"] == ZOOM_PAGE and block["scheme"] == "light" and "width" not in block for m in block["measurements"] if m.get("text") == "beschikbaar")
 
     # Every command of an agent, on its own time.
     raw = []
@@ -89,9 +115,27 @@ def main(run_dir: Path, site: Path) -> None:
             spoken = (methods[0].get("result") or {}).get("spoken") or []
             said = spoken[0] if spoken else None
         arg = " ".join(str(a) for a in o.get("args") or [])[:32]
-        raw.append((sec(o["time"]), o["session"], o["command"], arg, number.get(slug, 0), (o.get("page") or {}).get("viewport", {}).get("width"), o.get("error") is not None, said, o["id"]))
+        # Where on the page the command looked: the element it found, the focus it saw, the part it cut out.
+        box = None
+        if o["command"] == "find" and (result.get("items") or []):
+            box = result["items"][0].get("box")
+        elif o["command"] in ("look", "tab") and result.get("focusRef") is not None:
+            box = next((i.get("box") for i in result.get("items") or [] if i.get("ref") == result["focusRef"]), None)
+        elif o["command"] == "crop":
+            box = result.get("box")
+        if box and (box.get("width", 0) < 2 or box.get("height", 0) < 2):
+            box = None
+        box = [round(box["x"]), round(box["y"]), round(box["width"]), round(box["height"])] if box else None
+        page = o.get("page") or {}
+        raw.append((sec(o["time"]), o["session"], o["command"], arg, number.get(slug, 0), page.get("viewport", {}).get("width"), o.get("error") is not None, said, o["id"],
+                    box, 1 if page.get("scheme") == "dark" else 0))
     raw.sort()
     commands = [list(r) for r in raw]
+
+    # The recipes replayed by check-site, with the pages they were replayed on.
+    replays = [{"recipe": r["recipe"], "ok": r["ok"], "after": r["after"][:60],
+                "pages": sorted({number[by_url[t["url"].split("#")[0]]] for t in r.get("onPageTypes") or [] if t.get("reached") and t["url"].split("#")[0] in by_url})}
+               for r in check_replays(run)]
 
     # The recipe the explorer recorded, step by step on the commands that made it, and its replays.
     recipe = run.json(f"recipes/{RECIPE}.json")
@@ -132,7 +176,8 @@ def main(run_dir: Path, site: Path) -> None:
     finding = final["findings"][0]
     signature = run.json("signed/signature.json")
     moments = {
-        "contrast": {"page": TRACK.index("richtlijnen-algoritmen-645ec728"), "text": "beschikbaar"},
+        "contrast": {"n": number[ZOOM_PAGE], "box": zoom[2:6], "fg": zoom_detail.get("foreground"), "bg": zoom_detail.get("background")},
+        "page": number[FINDING_PAGE],
         "judge": {"id": "b-243-0046", "at": ids["b-243-0046"][0], "stops": ["Feedback", "GitHub"]},
         "check": {"id": "v-243-0043", "at": ids["v-243-0043"][0], "stops": ["Feedback", "GitHub", None, "Ga direct naar de inhoud"]},
         "finding": {"title": finding["titleNl"], "evidence": [e for e in carrying["evidence"] if e in ids], "at": next(c["check"][0] for c in criteria if c["id"] == "2.4.3")},
@@ -152,10 +197,12 @@ def main(run_dir: Path, site: Path) -> None:
             return {k: scrub(v) for k, v in value.items()}
         return value
 
-    data = {"t0": t0.strftime("%H:%M:%S"), "date": t0.strftime("%Y-%m-%d"), "steps": out_steps, "track": track, "commands": commands, "recipe": recipe_out, "criteria": criteria, "moments": moments}
+    at_once = {s["command"]: s.get("atOnce") for s in steps if s.get("atOnce")}
+    data = {"t0": t0.strftime("%H:%M:%S"), "date": t0.strftime("%Y-%m-%d"), "steps": out_steps, "atOnce": at_once, "variants": VARIANTS, "outcomes": OUTCOMES, "kinds": KINDS,
+            "track": track, "commands": commands, "replays": replays, "recipe": recipe_out, "criteria": criteria, "moments": moments}
     data = scrub(data)
     (site / "proef" / "data.js").write_text("window.loepProef = " + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";\n")
-    print(f"proef/data.js: {len(track)} pages, {sum(len(p['stops']) for p in track)} Tab stops, {sum(len(p['contrast']) for p in track)} contrast measurements, {len(commands)} commands, {len(criteria)} criteria")
+    print(f"proef/data.js: {len(json.dumps(data)) // 1024} kB, {len(track)} pages, {sum(len(p['stops']) for p in track)} Tab stops, {sum(len(p['contrast']) for p in track)} contrast measurements, {len(commands)} commands, {len(criteria)} criteria")
 
 
 if __name__ == "__main__":

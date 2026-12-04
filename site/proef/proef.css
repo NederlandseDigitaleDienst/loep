@@ -10,7 +10,7 @@ body {
 .pf {
   height: 100dvh;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto auto;
+  grid-template-rows: minmax(0, 1fr) auto;
   overflow: hidden;
 }
 
@@ -24,9 +24,26 @@ body {
 }
 
 .pf-stage {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-columns: clamp(17rem, 19vw, 32rem) minmax(0, 1fr) clamp(17rem, 19vw, 32rem);
   min-height: 0;
+}
+
+/* The line from the margin to the place on the page of what just landed. */
+.pf-links {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.pf-links path {
+  fill: none;
+  stroke: var(--semantics-content-accent-color);
+  stroke-width: 1.5;
 }
 
 /* The camera: one layer, moved with a transform only. */
@@ -43,37 +60,94 @@ body {
   --pf-px: 1px;
 }
 
-.pf-address {
-  position: absolute;
-  left: 0;
-  top: -900px;
-  margin: 0;
-  font: 600 300px/1 var(--primitives-font-family-monospace);
-  color: var(--context-content-color);
-  white-space: nowrap;
-}
-
 .pf-entry {
   position: absolute;
-  top: 0;
-  visibility: hidden;
+  opacity: 0;
+  outline: calc(var(--pf-px) * 2) solid transparent;
 }
 
 .pf-entry.pf-found {
+  opacity: 0.5;
+}
+
+.pf-entry.pf-chosen {
+  opacity: 1;
+}
+
+/* A page an agent is working on right now. */
+.pf-entry.pf-busy {
+  outline-color: var(--semantics-categories-paars-filled-background-color);
+  outline-width: calc(var(--pf-px) * 4);
+}
+
+.pf-face,
+.pf-face img {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+.pf-face img {
+  width: 100%;
+  height: 100%;
+}
+
+.pf-img-donker,
+.pf-dark .pf-img-licht,
+.pf-is-narrow .pf-face,
+.pf-special .pf-face,
+.pf-special .pf-narrow {
+  visibility: hidden;
+}
+
+.pf-dark .pf-img-donker {
   visibility: visible;
 }
 
-.pf-entry iframe {
+.pf-narrow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  visibility: hidden;
+}
+
+.pf-narrow img {
   display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pf-is-narrow .pf-narrow {
+  visibility: visible;
+}
+
+.pf-is-narrow:not(.pf-special) .pf-live {
+  visibility: hidden;
+}
+
+/* A live copy waits under the screenshot until it has drawn itself, so nothing flashes. */
+.pf-live {
+  position: absolute;
+  top: 0;
+  left: 0;
   border: 0;
+  transform-origin: 0 0;
   background: Canvas;
+  opacity: 0;
+}
+
+.pf-live.pf-ready {
+  opacity: 1;
 }
 
 .pf-entry-label {
   position: absolute;
   inset: auto 0 100% 0;
   margin: 0 0 12px;
-  font: 600 28px/1.2 var(--primitives-font-family-monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 600 32px/1.2 var(--primitives-font-family-monospace);
   color: var(--context-content-secondary-color);
   white-space: nowrap;
 }
@@ -125,9 +199,8 @@ body {
 }
 
 .pf-m-outside {
-  inset: -300px 0 auto 0;
-  height: 72px;
   display: grid;
+  background: var(--semantics-surfaces-base-background-color);
   place-items: center;
   border: 6px solid var(--semantics-content-critical-color);
   font: 600 32px/1 var(--primitives-font-family-monospace);
@@ -140,8 +213,9 @@ body {
   flex-direction: column;
   justify-content: flex-end;
   overflow: hidden;
+  min-width: 0;
   min-height: 0;
-  padding: 0 var(--primitives-space-12);
+  padding: 0 var(--primitives-space-8);
 }
 
 .pf-margin ol {
@@ -150,13 +224,25 @@ body {
   padding: 0;
 }
 
+/* Every line has a gutter of its own for the mark of an active line, so nothing moves when it lights up. */
 .pf-margin li {
   display: grid;
-  grid-template-columns: 8ch 10ch 13ch minmax(0, 1fr);
+  grid-template-columns: 8ch 10ch 12ch minmax(0, 1fr);
   gap: 1ch;
+  padding-inline-start: 6px;
+  border-inline-start: 4px solid transparent;
   font: 12px/1.45 var(--primitives-font-family-monospace);
   color: var(--context-content-secondary-color);
   white-space: nowrap;
+}
+
+.pf-right li {
+  grid-template-columns: 8ch 7ch 15ch minmax(0, 1fr);
+}
+
+.pf-margin li .pf-path {
+  direction: rtl;
+  text-align: left;
 }
 
 .pf-margin li span {
@@ -179,7 +265,7 @@ body {
 .pf-margin li.pf-hi {
   color: var(--context-content-color);
   background: var(--semantics-surfaces-tinted-background-color);
-  box-shadow: inset 4px 0 0 var(--semantics-content-accent-color);
+  border-inline-start-color: var(--semantics-content-accent-color);
 }
 
 /* The panel: the narrator, the controls, the steps and the criteria. Fixed heights, nothing pushes. */
@@ -206,7 +292,7 @@ body {
   align-items: center;
 }
 
-.pf-controls nldd-button {
+.pf-controls nldd-button[data-pf="toggle"] {
   width: 12rem;
 }
 
@@ -226,6 +312,7 @@ body {
 }
 
 .pf-clock > span:first-child {
+  min-width: 8ch;
   font-size: 2.25rem;
   font-weight: 600;
   line-height: 1;
@@ -327,9 +414,7 @@ body {
 
 .pf-source {
   margin: 0;
-  padding: 0 var(--primitives-space-24) var(--primitives-space-8);
-  text-align: end;
-  font: 11px/1.3 var(--primitives-font-family-sans-serif);
+  font: 12px/1.3 var(--primitives-font-family-sans-serif);
   color: var(--context-content-secondary-color);
 }
 
