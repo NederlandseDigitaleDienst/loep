@@ -4,10 +4,19 @@
  * report is written, so a release sees them before a person reads the report. It notes, it does not refuse:
  * a "hij" can point at a thing, as in "de knop die hij niet bereikt", and that sentence is noted too. A note
  * that costs a second read is cheaper than a gender that stays in a report.
+ * Only a person from an earlier sentence gives way to a thing or an agent named before the pronoun (#896):
+ * a warning that fires on every button teaches the signer to ignore it.
  */
 
 /** The words that name a person in general: the reader, the visitor, the user, the owner, and "wie" or "iemand" for any of them. */
 export const GENERIC_PERSON = /\b(bezoekers?|lezers?|gebruikers?|eigenaars?|onderzoekers?|iemand|wie)\b/i;
+
+/**
+ * The nouns of a thing, or of an agent, that a "hij" or "hem" in a report points at more often than at a
+ * person: "zet hem in een menuknop" is the button. The last part of a compound counts, so "accountknop" and
+ * "zoekveld" are a thing too.
+ */
+const THING = /(?:knop|menu|venster|veld|link|pagina|formulier|scherm|element|pictogram|icoon|afbeelding|tabel|lijst|balk|vak|dialoog|banner|carrousel|video|bestand|document|label|tooltip|filter|schuifregelaar|agent|browser|schermlezer)\b/i;
 
 /** The plural forms: those ask the verb "zijn" in "de bezoekers zijn tevreden", so "zijn" after them is no possessive. */
 const PLURAL_PERSON = /\b(?:bezoekers|lezers|gebruikers|eigenaars|onderzoekers)\b/i;
@@ -79,7 +88,10 @@ function personsIn(text: string): { index: number; length: number }[] {
 function genderedWord(sentence: string, person: boolean): string | null {
   const persons = personsIn(sentence);
   for (const pronoun of sentence.matchAll(/\b(hij|hem)\b/gi)) {
-    if (person || persons.some((match) => match.index < pronoun.index)) return pronoun[1]!.toLowerCase();
+    if (persons.some((match) => match.index < pronoun.index)) return pronoun[1]!.toLowerCase();
+    // A person from an earlier sentence is not the nearest noun when the sentence itself names a thing or
+    // an agent before the pronoun: "Houd de accountknop binnen het venster of zet hem in een menuknop".
+    if (person && !THING.test(sentence.slice(0, pronoun.index))) return pronoun[1]!.toLowerCase();
   }
   for (const zijn of sentence.matchAll(/\bzijn\b/gi)) {
     const earlier = persons.some((match) => match.index < zijn.index);

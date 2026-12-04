@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { genderedLines, genderedSentences, quoteNl, readerNotesNl } from "../src/lib/gender.ts";
+import { REPORT_TEXT } from "../src/lib/report-markdown.ts";
 
 /*
  * A person in general gets no gender in the report (#727): the reader of a finding can be anyone. The
@@ -96,4 +97,22 @@ test("een zin die te lang is wordt op een heel woord afgekapt, met een teken dat
   const cut = quoted.slice(0, -1);
   assert.ok(long.startsWith(cut) && /\s/.test(long[cut.length] ?? ""), `afgekapt midden in een woord: ${quoted}`);
   assert.ok(!quoted.includes("  "), quoted);
+});
+
+test("een 'hem' over een knop en een 'hij' over een agent slaan niet aan (#896)", () => {
+  // De persoon staat in een eerdere zin, en de zin zelf noemt vóór het voornaamwoord een ding of een agent.
+  const button = ["###### 1.4.10 Accountknop valt buiten beeld", "", "De bezoeker op een telefoon ziet de accountknop niet.", "", "Houd de accountknop op smalle schermen binnen het venster of zet hem in een menuknop."].join("\n");
+  assert.deepEqual(readerNotesNl(button), []);
+  const agent = ["Wie het rapport leest, wil weten hoe het tot stand kwam.", "", "Elke agent heeft bij de start van zijn sessie zelf opgegeven op welk model hij draaide."].join("\n");
+  assert.deepEqual(readerNotesNl(agent), []);
+  assert.deepEqual(genderedSentences("De bezoeker zoekt de knop. Het zoekveld staat bovenaan, maar hij ziet het niet."), []);
+  // Zonder ding vóór het voornaamwoord blijft de persoon van de zin ervoor tellen.
+  assert.deepEqual(readerNotesNl("De bezoeker ziet de knop niet.\n\nHij moet verder zoeken."), ['de rapporttekst noemt een persoon in het algemeen "hij": Hij moet verder zoeken.']);
+  // Een persoon in dezelfde zin telt nog steeds, ook met een ding ervoor.
+  assert.deepEqual(genderedSentences("Het menu is dicht, dus de bezoeker weet niet waar hij is."), ["Het menu is dicht, dus de bezoeker weet niet waar hij is."]);
+});
+
+test("de vaste tekst van loep over de agents noemt geen 'hij' (#896)", () => {
+  assert.deepEqual(genderedSentences(REPORT_TEXT.agentModelsNote, { report: true }), []);
+  assert.doesNotMatch(REPORT_TEXT.agentModelsNote, /\b(?:hij|hem|zijn)\b/i);
 });

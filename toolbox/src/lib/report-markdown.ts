@@ -186,7 +186,7 @@ export const REPORT_TEXT = {
   modelNote: "opgegeven door wie het onderzoek uitvoerde; de toolbox legt niet zelf vast welk model draaide",
   modelNoteOperator: "opgegeven door wie het onderzoek uitvoerde",
   agentModels: "Model per rol, zoals elke agent het zelf opgaf",
-  agentModelsNote: "Elke agent heeft bij de start van zijn sessie zelf opgegeven op welk model hij draaide, of dat hij het niet wist (onbekend). De toolbox legt dat vast en kan het niet controleren.",
+  agentModelsNote: "Elke agent gaf bij de start van de sessie zelf het model op waarop die draaide, of onbekend als de agent het niet wist. De toolbox legt dat vast en kan het niet controleren.",
   extensions: "Verlengd budget",
   extensionsNote: "Een agent kan het budget van zijn sessie hooguit twee keer zelf verlengen, elke keer met de helft van waarmee hij begon. De reden die hij opgaf, staat in het sessiebestand van de run.",
   trace: { judge: "Oordeel beoordelaar", final: "Eindoordeel (verificatie)", finish: "Afmaakronde" },
