@@ -1979,11 +1979,27 @@
       roots.forEach(function (r) { var st = d.createElement("style"); st.textContent = SPACING; (r.head || r).appendChild(st); });
     }
     function more1(fr) { var d = doc(fr); return d && byText(d, "button", "Meer opties"); }
+    var linkMark = null;
+    // The menu that is open now, wherever it sits among the shadow roots.
+    function openPopover(d) {
+      var found = null;
+      (function walk(scope) {
+        scope.querySelectorAll("*").forEach(function (n) {
+          try { if (!found && n.matches(":popover-open") && n.getBoundingClientRect().width > 0) found = n; } catch (err) { /* no popovers here */ }
+          if (!found && n.shadowRoot) walk(n.shadowRoot);
+        });
+      })(d || document.createDocumentFragment());
+      return found;
+    }
     var h = spot("f1412", click[0], { page: home, view: [380, -40, 780, 420],
       tile: function () { return agentTile(cmd("v-1412-0002") || click); },
-      steps: [[0.6, function (fr) { spaced(fr); }],
-        [1.8, function (fr) { markIn(fr, home, more1(fr), "pf-m-agent", "R"); }],
-        [2.6, function (fr) { var b = more1(fr); if (b) b.click(); tile("R", agentTile(click)); }]] });
+      // On the words: the link Over NeRDS in the bar, the spacing on "ruimere", Meer opties on
+      // "schuift", the menu on "menu", and the link in it on "bereikbaar".
+      steps: [[word("f1412", 0, 0, 0.85, 0.4), function (fr) { var d = doc(fr); linkMark = d && markIn(fr, home, byText(d, "a", "Over NeRDS"), "pf-m-agent", null); }],
+        [word("f1412", 0, 1, 0.1, 0.6), function (fr) { if (linkMark) linkMark.remove(); spaced(fr); }],
+        [word("f1412", 0, 2, 0.3, 1.8), function (fr) { markIn(fr, home, more1(fr), "pf-m-agent", "R"); }],
+        [word("f1412", 0, 2, 0.55, 2.6), function (fr) { var b = more1(fr); if (b) b.click(); tile("R", agentTile(click)); }],
+        [word("f1412", 0, 2, 0.9, 3.4), function (fr) { markIn(fr, home, openPopover(doc(fr)), "pf-m-now", null); }]] });
     verdictCell("1.4.12", h);
     more("f1412", "1.4.12 voldoet", click[0]);
   })();
