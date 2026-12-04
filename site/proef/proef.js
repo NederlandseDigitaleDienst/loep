@@ -981,6 +981,11 @@
   if (voice.active()) Object.keys(BOOK).forEach(function (id) {
     var v = voice.lines[id];
     if (v) BOOK[id].lines.forEach(function (l, i) { if (v[i] && v[i].file) { l.file = v[i].file; l.seconds = v[i].seconds; l.spoken = v[i].spoken || ""; l.subs = v[i].subs || null; } });
+    // A later line of a moment waits until the one before has been said, and a breath.
+    BOOK[id].lines.forEach(function (l, i) {
+      var prev = BOOK[id].lines[i - 1];
+      if (prev && prev.file) l.after = Math.max(l.after, prev.after + prev.seconds + 0.7);
+    });
   });
   // A spoken line keeps the next one waiting: its length and half a second, on the clock of playing.
   var speakUntil = 0, cued = null, gateLog = {}, saidLast = "", gating = null, hurryUntil = null;
@@ -1053,7 +1058,8 @@
     var d = Math.max(need, moving, h.tick ? base : 0);
     if (Math.abs(d - base) < 0.05) return;
     // Steps of a moment keep their time: they are on a word of the voice, or before the end.
-    h.actions.forEach(function (a) { if (a[0] >= end && a[2] !== "fixed") a[0] += d - base; });
+    // Only what happened at the old end moves; a later line of the voice already has its own time.
+    h.actions.forEach(function (a) { if (a[0] >= end && a[0] <= base + 0.05 && a[2] !== "fixed") a[0] += d - base; });
     // The camera stays on the moment until the new end: its last still key moves along too.
     h.path.forEach(function (k) { if (k[0] >= base - 0.45) k[0] += d - base; });
     h.fitted = { from: base, need: need, moving: moving };
@@ -1574,7 +1580,7 @@
         [e.wide, e.narrowMarks].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); });
         setMode(e, o.dark ? "donker" : "licht", (o.dark ? "donker, " : "licht, ") + width + " breed" + (scale !== 1 ? ", " + Math.round(scale * 100) + "%" : ""));
         tagged(e, true);
-      }], [BOOK[id].lines[0].after, function () { line(id); }],
+      }]].concat(BOOK[id].lines.map(function (l, i) { return [l.after, function () { line(id, i); }]; })).concat([
       [0.9, function () {
         var pad = o.pad || 4;
         if (o.box) mark(e, [ox + o.box[0] * scale - pad, o.box[1] * scale - pad, o.box[2] * scale + 2 * pad, o.box[3] * scale + 2 * pad], o.cls || "pf-m-now", "R");
@@ -1587,7 +1593,7 @@
         [e.wide, e.narrowMarks].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); });
         tagged(e, false);
         setMode(e, prev || "licht");
-      }]]));
+      }]])));
     h.lines = true;
     return h;
   }
