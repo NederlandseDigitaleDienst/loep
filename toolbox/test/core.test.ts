@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { aliasRepresentatives, checkSite, exploreContext } from "../src/commands/explore.ts";
 import { buildSample, CENSUS_LIMIT, chooseOnVariation, contentKindsOfType, extraPagesFor, LEGACY_SEED, MAX_EXTRA_PER_TYPE, sample, seededOrder } from "../src/commands/sample.ts";
 import { contentReadOutside, formPagesNl, landingAddress, parseSitemap, passwordPagesNl, readsOutsideRunNl, sitemapEntries, type Inventory, type InventoryPage } from "../src/commands/inventory.ts";
-import { progressLine, sayingItRuns } from "../src/instruments/limit.ts";
+import { observeStepTimes, progressLine, sayingItRuns } from "../src/instruments/limit.ts";
 import { canonicalJson, sha256, slugForUrl, stableId } from "../src/lib/canonical.ts";
 import { isChallenge } from "../src/lib/challenge.ts";
 import { changedSinceCommit, complianceStatus, evaluationHash, knownCommit, resolveCriterion } from "../src/lib/evaluation.ts";
@@ -739,3 +739,20 @@ test("a limit of a procedure about a screen reader or a login follows the run", 
   assert.throws(() => parseProcedure(`---\nid: "1.1.1"\nversion: 1\nclass: oordeel\nevidence: [images]\nlimits: "{zonder-browser: Er is geen browser gebruikt.}"\n---\n${base.body}\n`, "1.1.1"), /limits: a part that depends on the run/);
 });
 
+
+test("the steps of sayingItRuns are timed for whoever observes them, the outermost only (#927)", async () => {
+  const seen: { what: string; ms: number }[] = [];
+  const quiet = (): void => undefined;
+  observeStepTimes((what, ms) => seen.push({ what, ms }));
+  try {
+    await Promise.all([
+      sayingItRuns("states toetsen 1/2 P01", () => sayingItRuns("states P01 formulieren", () => new Promise((resolve) => setTimeout(resolve, 40)), 1000, quiet), 1000, quiet),
+      sayingItRuns("collect 2/2 http://127.0.0.1/b.html", async () => undefined, 1000, quiet),
+    ]);
+  } finally {
+    observeStepTimes(null);
+  }
+  await sayingItRuns("collect 1/1 http://127.0.0.1/", async () => undefined, 1000, quiet);
+  assert.deepEqual(seen.map((entry) => entry.what).sort(), ["collect 2/2 http://127.0.0.1/b.html", "states toetsen 1/2 P01"]);
+  assert.ok(seen.find((entry) => entry.what.startsWith("states"))!.ms >= 35);
+});
