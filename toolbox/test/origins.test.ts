@@ -81,6 +81,7 @@ test("the address a report names is the one given, the origin in a run with a lo
   // Given with --url: a main domain on none of the origins of the run.
   assert.equal(siteAddressFor(`${docs}/start`, { url: "https://www.example.nl", loggedIn: true }), "https://www.example.nl/");
   for (const wrong of ["www.example.nl", "ftp://example.nl/", "niet een adres"]) assert.throws(() => siteAddressFor(`${main}/`, { url: wrong, loggedIn: false }), /geen http- of https-adres/);
+  assert.throws(() => siteAddressFor(`${main}/`, { url: "https://gebruiker:geheim@www.example.nl/", loggedIn: false }), (error: Error) => /gebruikersnaam of wachtwoord/.test(error.message) && !error.message.includes("geheim"));
   // A run with a login started from the page a person pointed at after logging in: the report names the origin.
   assert.equal(siteAddressFor(`${main}/mijn/zaken/overzicht?tab=2`, { loggedIn: true }), `${main}/`);
   assert.equal(siteAddressFor(`${main}/`, { loggedIn: true }), undefined, "the start address is the origin already");

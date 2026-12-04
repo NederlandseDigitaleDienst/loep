@@ -61,6 +61,8 @@ export function siteAddressFor(baseUrl: string, options: { url?: string | undefi
   if (options.url !== undefined) {
     const url = URL.canParse(options.url) ? new URL(options.url) : null;
     if (url === null || (url.protocol !== "http:" && url.protocol !== "https:")) throw new Error(`--url "${options.url}" is geen http- of https-adres`);
+    // The address goes into the evaluation, the report and the statement: never a name or password in it.
+    if (url.username !== "" || url.password !== "") throw new Error("--url bevat een gebruikersnaam of wachtwoord; geef het adres zonder");
     return url.href;
   }
   if (!options.loggedIn) return undefined;
