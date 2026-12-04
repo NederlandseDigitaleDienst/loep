@@ -6,12 +6,14 @@ system's fonts as data URIs in a stylesheet of the site's own, loads the rest
 of global.css without its font stylesheets, and serves the favicon and touch
 icon from the site itself, on every page of the site. A page that does not load
 the design system, such as the published example report, must load nothing
-from elsewhere.
+from elsewhere. A script or stylesheet of the site's own gets the start of its
+hash in its address, so a browser does not keep an old one after a publish.
 
 Usage: python3 site-toon.py <site-dir> <out-dir>
 """
 
 import base64
+import hashlib
 import re
 import shutil
 import sys
@@ -30,6 +32,18 @@ ICONS = ("favicon.svg", "touch-icon.png")
 def fetch(url: str) -> bytes:
     with urllib.request.urlopen(url, timeout=60) as response:
         return response.read()
+
+
+def versioned(page: Path, text: str) -> str:
+    """Add ?v=<hash> to the address of every script and stylesheet of the site's own on a page."""
+
+    def stamp(match: re.Match[str]) -> str:
+        file = page.parent / match.group(2)
+        if not file.is_file():
+            return match.group(0)
+        return f"{match.group(1)}{match.group(2)}?v={hashlib.sha256(file.read_bytes()).hexdigest()[:10]}{match.group(3)}"
+
+    return re.sub(r'(<script\b[^>]*\bsrc="|<link\b[^>]*\brel="stylesheet"[^>]*\bhref=")([^":?#]+\.(?:js|css))(")', stamp, text)
 
 
 def main(site: Path, out: Path) -> None:
@@ -80,7 +94,7 @@ def main(site: Path, out: Path) -> None:
         for icon in ICONS:
             text = text.replace(dist + icon, root + icon)
         links = [f'<link rel="stylesheet" href="{root}fonts.css">'] + [f'<link rel="stylesheet" href="{dist}css/{name}">' for name in parts]
-        page.write_text(text.replace(stylesheet, "\n  ".join(links)))
+        page.write_text(versioned(page, text.replace(stylesheet, "\n  ".join(links))))
 
 
 if __name__ == "__main__":
