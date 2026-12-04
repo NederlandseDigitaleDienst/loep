@@ -22,6 +22,7 @@
   function part(name) { return root.querySelector("[data-pf='" + name + "']"); }
   var el = {
     stage: part("stage"), view: part("view"), world: part("world"), left: part("left"), right: part("right"), links: part("links"), say: part("say"),
+    nowL: part("nowL"), nowR: part("nowR"), countL: part("countL"), countR: part("countR"),
     toggle: part("toggle"), auto: part("auto"), clock: part("clock"), rate: part("rate"), tempo: part("tempo"), steps: part("steps"), criteria: part("criteria")
   };
   var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -355,34 +356,101 @@
     pages.forEach(function (e) { if (e.flash && e.flash <= played) { e.flash = 0; e.box.classList.remove("pf-busy"); } });
   }
 
+  // ---------- the margins: a wall of small tiles, one per measurement ----------
+  // Left the script measures, right the agents look. A tile shows what was measured in the shape of
+  // its kind: the two colours of a contrast, the ring of a Tab stop, the picture an agent took.
+  // The newest tile is briefly larger; below the wall one line says in words what just happened.
   var pending = { L: [], R: [] };
-  function line(side, cells, cls) { pending[side].push([cells, cls || ""]); }
-  var names = ["pf-t", "pf-k", "pf-v", "pf-o"];
+  var counts = { L: {}, R: {} };
+  function tile(side, spec) {
+    pending[side].push(spec);
+    counts[side][spec.c || spec.k] = (counts[side][spec.c || spec.k] || 0) + 1;
+  }
+  function node(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  var SHEET = 100, ACROSS = 10;
+  function render(s) {
+    var li = node("li", "pf-tile pf-t-" + s.k + (s.cls ? " " + s.cls : ""));
+    if (s.k === "page") {
+      li.style.backgroundImage = "url(beelden/" + two(s.n) + "-licht.webp)";
+    } else if (s.k === "stop") {
+      var ring = node("span", "pf-ring" + (s.v === 2 ? " pf-ring-narrow" : ""), s.text || s.tag);
+      li.appendChild(ring);
+      li.appendChild(node("span", "pf-seq", String(s.seq)));
+      if (s.v === 1) li.classList.add("pf-on-dark");
+    } else if (s.k === "swatch") {
+      if (s.bg) li.style.background = "#" + s.bg;
+      var word = node("span", "pf-word", s.word || "Aa");
+      if (s.fg) word.style.color = "#" + s.fg;
+      li.appendChild(word);
+      li.appendChild(node("span", "pf-ratio", s.ratio));
+    } else if (s.k === "rule") {
+      li.appendChild(node("span", "pf-sign", s.sign));
+      li.appendChild(node("span", "pf-rule", s.rule));
+      var bar = node("span", "pf-bar");
+      bar.style.width = Math.min(100, 18 * Math.log2(1 + s.count)) + "%";
+      li.appendChild(bar);
+    } else if (s.k === "pic") {
+      var sheet = Math.floor(s.spot / SHEET), cell = s.spot % SHEET;
+      li.style.backgroundImage = "url(duimen/" + two(sheet) + ".webp)";
+      li.style.backgroundPosition = ((cell % ACROSS) * 100) / (ACROSS - 1) + "% " + (Math.floor(cell / ACROSS) * 100) / (ACROSS - 1) + "%";
+    } else if (s.k === "vo") {
+      var wave = node("span", "pf-wave");
+      for (var i = 0; i < 7; i++) wave.appendChild(node("i"));
+      li.appendChild(wave);
+      li.appendChild(node("span", "pf-text", s.text));
+    } else {
+      // key, say, act: a sign and a few words
+      if (s.sign) li.appendChild(node("span", "pf-sign", s.sign));
+      if (s.text) li.appendChild(node("span", "pf-text", s.text));
+    }
+    if (s.p) li.appendChild(node("span", "pf-p", s.p));
+    return li;
+  }
   var lineEnd = { L: null, R: null };
+  var grown = { L: null, R: null };
   function flush() {
     ["L", "R"].forEach(function (side) {
       var list = side === "L" ? el.left : el.right;
       var batch = pending[side];
       if (!batch.length) return;
       pending[side] = [];
-      var frag = document.createDocumentFragment();
-      batch.slice(-LINES).forEach(function (b) {
-        var li = document.createElement("li");
-        if (b[1]) li.className = b[1];
-        b[0].forEach(function (text, i) {
-          var span = document.createElement("span");
-          span.className = names[i];
-          // A path keeps its end, where pages differ: it is cut at the start.
-          if (i === 3 && /^\//.test(text)) { span.className += " pf-path"; text = "‎" + text + "‎"; }
-          span.textContent = text;
-          li.appendChild(span);
-        });
-        frag.appendChild(li);
-      });
+      var room = capacity(list);
+      var frag = document.createDocumentFragment(), last = null;
+      batch.slice(-room).forEach(function (spec) { last = render(spec); last.spec = spec; frag.appendChild(last); });
       list.appendChild(frag);
-      while (list.children.length > LINES) list.removeChild(list.firstChild);
+      // Whole rows leave at the top, so the wall moves up a row at a time and nothing shifts sideways.
+      var cols = list.cols || 1;
+      var over = list.children.length - room;
+      if (over > 0) for (var k = Math.ceil(over / cols) * cols; k > 0 && list.firstChild; k--) list.removeChild(list.firstChild);
+      if (grown[side]) grown[side].classList.remove("pf-grown");
+      last.classList.add("pf-grown");
+      grown[side] = last;
+      set(side === "L" ? el.nowL : el.nowR, last.spec.say || "");
+      (side === "L" ? el.nowL : el.nowR).className = "pf-nowline" + (last.spec.cls ? " " + last.spec.cls : "");
       lineEnd[side] = null;
+      countsText();
     });
+  }
+  var TILE = 60, TILE_GAP = 4;
+  function capacity(list) {
+    if (!list.cols) {
+      var w = list.clientWidth, h = list.clientHeight;
+      list.cols = Math.max(1, Math.floor((w + TILE_GAP) / (TILE + TILE_GAP)));
+      list.rows = Math.max(2, Math.floor((h + TILE_GAP) / (TILE + TILE_GAP)));
+    }
+    return list.cols * list.rows;
+  }
+  function countsText() {
+    function words(side, names) {
+      return names.filter(function (n) { return counts[side][n[0]]; }).map(function (n) { return num(counts[side][n[0]]) + " " + n[1]; }).join(", ");
+    }
+    set(el.countL, words("L", [["page", "pagina's"], ["stop", "Tab-stops"], ["rule", "regels"], ["swatch", "contrasten"], ["replay", "naspelingen"]]));
+    set(el.countR, words("R", [["pic", "beelden"], ["key", "toetsen"], ["find", "zoekacties"], ["speak", "uitspraken"], ["vo", "VoiceOver"], ["act", "acties"]]));
   }
   // The line that just landed is tied to its place on the page while that is on screen.
   function links() {
@@ -393,7 +461,7 @@
       var list = side === "L" ? el.left : el.right;
       if (!lm || !list.lastChild || mode !== "playing" && mode !== "paused") { path.setAttribute("d", ""); return; }
       if (!lineEnd[side]) {
-        var r = list.lastChild.getBoundingClientRect();
+        var r = (grown[side] || list.lastChild).getBoundingClientRect();
         lineEnd[side] = { x: (side === "L" ? r.right : r.left) - stage.left, y: r.top + r.height / 2 - stage.top };
       }
       var p = toScreen(lm.world.x, lm.world.y);
@@ -452,22 +520,38 @@
   pages.forEach(function (e, i) {
     at(inventory.from + ((i + 0.5) * (inventory.to - inventory.from)) / pages.length, function () {
       e.box.classList.add("pf-found");
-      line("L", [clock(inventory.from + i), "gevonden", pn(e.n), e.p.path]);
+      tile("L", { k: "page", n: e.n, p: pn(e.n), say: "Gevonden: " + e.p.path });
     });
     at(sample.from + ((i + 0.5) * (sample.to - sample.from)) / pages.length, function () {
       e.box.classList.add("pf-chosen");
-      line("L", [clock(sample.from), "steekproef", pn(e.n), e.p.title]);
     });
   });
   at(inventory.from + 1, function () { say("loep krijgt één adres en zoekt de pagina's van de site."); });
   at(sample.from, function () { say("Alle " + pages.length + " pagina's gaan in de steekproef, ook de foutpagina."); });
 
   // 2. Every command of an agent, on its own time, on its place on the page where the run has one.
+  var SIGNS = { open: "↗", click: "⊙", select: "▾", type: "Aa", scroll: "↕", zoom: "⊕", reflow: "⇔", spacing: "↔", swipe: "⇠", drag: "✥", focus: "◎", html: "</>", ax: "ax",
+    name: "naam", style: "css", contrast: "◐", taborder: "1→2", state: "□", target: "⌖", wait: "⏱", status: "i", hover: "↖", press: "⊙" };
+  function agentTile(c) {
+    var cmd = c[2], arg = (c[3] || "").replace(/^https?:\/\/[^/]+/, "");
+    var where = pn(c[4]) + (c[5] && c[5] !== W ? " " + c[5] : "");
+    var said = c[1] + ": " + cmd + (arg ? " " + arg : "") + (c[4] ? ", " + pn(c[4]) : "") + (c[5] && c[5] !== W ? ", " + c[5] + " breed" : "") + (c[6] ? ", fout" : "");
+    var spec;
+    if (cmd === "voiceover") spec = { k: "vo", text: c[7] || "", say: c[7] ? "VoiceOver zegt: “" + c[7] + "”" : said, cls: "pf-hi" };
+    else if (c[11] != null) spec = { k: "pic", c: "pic", spot: c[11] };
+    else if (cmd === "speak") spec = { k: "say", c: "speak", text: c[7] || arg };
+    else if (cmd === "tab") spec = { k: "key", text: "Tab" + (arg && arg !== "1" ? " ×" + arg : "") };
+    else if (cmd === "key") spec = { k: "key", text: arg };
+    else if (cmd === "find") spec = { k: "find", sign: "⌕", text: arg };
+    else spec = { k: "act", c: "act", sign: SIGNS[cmd] || cmd.slice(0, 4), text: arg };
+    spec.p = spec.text === where ? "" : where;
+    spec.say = spec.say || said;
+    if (c[6]) spec.cls = "pf-bad";
+    return spec;
+  }
   D.commands.forEach(function (c) {
     at(c[0], function () {
-      var value = c[2] + (c[3] ? " " + c[3] : "");
-      var tail = (c[7] ? "VoiceOver: “" + c[7] + "”  " : "") + pn(c[4]) + (c[5] && c[5] !== W ? " " + c[5] : "");
-      line("R", [clock(c[0]), c[1], value, c[6] ? "fout  " + tail : tail], c[6] ? "pf-bad" : c[7] ? "pf-hi" : "");
+      tile("R", agentTile(c));
       var e = byN[c[4]];
       if (e && e.box.classList.contains("pf-chosen")) blink(e, c[9] && c[5] === W && e.mode !== "smal" ? c[9] : null);
     });
@@ -480,7 +564,7 @@
     var host = d && d.getElementById("feedback-text");
     return host && (host.shadowRoot ? host.shadowRoot.querySelector("textarea") : host.querySelector("textarea"));
   }
-  function recipeStep(i, when) {
+  function recipeStep(i, when, replayed) {
     var s = recipe.steps[i];
     var d = doc(home.frames.rec);
     if (d) {
@@ -498,7 +582,7 @@
         mark(home, [r.left - 6, r.top - 6, r.width + 12, r.height + 12], "pf-m-tab", "L");
       }
     }
-    line("L", [when, "recept", s.command + " " + (s.args[0] || ""), s.name + "  ✓"], "pf-hi");
+    if (replayed) tile("L", { k: "act", c: "replay", sign: SIGNS[s.command] || "▶", text: s.name, p: pn(home.n), say: "Naspelen: " + s.command + " " + s.name, cls: "pf-hi" });
   }
   function buttonBox() {
     var d = doc(home.frames.rec), b = d && d.getElementById("feedback-open");
@@ -520,7 +604,6 @@
       if (c[1] === "select") recipeStep(1, clock(c[0]));
       if (c[1] === "type") recipeStep(2, clock(c[0]));
       if (c[1] === "state" && /process-feedback/.test(c[2])) {
-        line("L", [clock(c[0]), "recept", "opgeslagen", recipe.name + ", " + recipe.steps.length + " stappen"], "pf-hi");
         say("Het recept process-feedback is opgenomen: Feedback openen, Vraag kiezen, een tekst typen.");
       }
     });
@@ -530,22 +613,21 @@
 
   // 4. check-site replays every recipe on fresh pages, four rounds, until all of them work.
   checks.forEach(function (c, i) {
-    at(c.from, function () { line("L", [clock(c.from), "naspelen", "ronde " + (i + 1), D.replays.length + " recepten"]); });
     D.replays.forEach(function (r, k) {
       var t = c.from + ((k + 1) * (c.to - c.from)) / (D.replays.length + 1);
       at(t, function () {
-        line("L", [clock(t), "naspelen", r.recipe.replace(/^component-/, ""), (r.ok ? "zelfde uitkomst  " : "anders  ") + r.pages.map(pn).join(" ")], r.ok ? "" : "pf-bad");
+        tile("L", { k: "act", c: "replay", sign: r.ok ? "▶ ✓" : "▶ ✕", text: r.recipe.replace(/^component-/, ""), p: "ronde " + (i + 1), say: "Naspelen, ronde " + (i + 1) + ": " + r.recipe + (r.ok ? ", zelfde uitkomst" : ", andere uitkomst"), cls: r.ok ? "" : "pf-bad" });
         r.pages.forEach(function (n) { if (byN[n]) blink(byN[n], null, 0.4); });
       });
     });
   });
   at(checks[0].from, function () { say("Een script speelt elk recept na op een verse pagina, vier rondes, tot alles klopt."); });
   at(lastCheck.from, function () { var fr = home.frames.rec; if (fr && fr.ready) { fr.ready = false; fr.frame.classList.remove("pf-ready"); fr.frame.contentWindow.location.reload(); } });
-  at(replayAt, function () { recipeStep(0, clock(replayAt)); });
-  at(replayAt + 4, function () { recipeStep(1, clock(replayAt + 4)); });
-  at(replayAt + 6, function () { recipeStep(2, clock(replayAt + 6)); });
+  at(replayAt, function () { recipeStep(0, clock(replayAt), true); });
+  at(replayAt + 4, function () { recipeStep(1, clock(replayAt + 4), true); });
+  at(replayAt + 6, function () { recipeStep(2, clock(replayAt + 6), true); });
   at(replayAt + 9, function () {
-    line("L", [clock(replayAt + 9), "naspelen", recipe.replay.ok ? "klopt" : "mislukt", "na: " + recipe.replay.after], "pf-hi");
+    tile("L", { k: "act", c: "replay", sign: recipe.replay.ok ? "▶ ✓" : "▶ ✕", text: recipe.name, p: pn(home.n), say: "Nagespeeld: " + recipe.name + (recipe.replay.ok ? ", dezelfde uitkomst" : ", mislukt"), cls: "pf-hi" });
     say("Nagespeeld, met dezelfde uitkomst: het venster gaat open en de tekst staat erin.");
   });
   at(replayAt + 14, function () { drop(home, "rec"); });
@@ -601,8 +683,24 @@
     phases(e, from, span, 3, function (v) { return V3[v]; }, e.p.stops, function (e, s, t, v) {
       var box = [s[1], s[2], s[3], s[4]];
       mark(e, box, s[7] ? "pf-m-tab" : "pf-m-tab pf-m-cantTell pf-keep", "L", v === 2);
-      line("L", [clock(t), "tab " + V3[v], s[6] + (s[8] ? " " + ratio(s[8]) + ":1" : ""), (s[7] ? "" : "niet te vergelijken  ") + pn(e.n) + " " + s[5]], s[7] ? "" : "pf-doubt");
+      var seq = (e.seq = (e.seqV === v ? e.seq : 0) + 1);
+      e.seqV = v;
+      tile("L", { k: "stop", v: v, seq: seq, text: (s[5] || "").slice(0, 14), tag: s[6], p: pn(e.n), cls: s[7] ? "" : "pf-doubt",
+        say: "Tab " + seq + ", " + TAGS[V3[v]] + ": " + (s[5] || s[6]) + (s[7] ? "" : ", focus niet te vergelijken") + ", " + pn(e.n) });
     }, lead, function (s) { return s[2] + s[4] / 2; });
+    // The two rule engines run first on the light and on the dark page.
+    var part3 = span / 3;
+    [0, 1].forEach(function (v) {
+      var list = e.p.engines.filter(function (r) { return r[0] === v; });
+      list.forEach(function (r, k) {
+        at(from + v * part3 + part3 * 0.02 + ((k + 0.5) * part3 * 0.3) / list.length, function () {
+          var outcome = D.outcomes[r[3]];
+          tile("L", { k: "rule", sign: outcome === "passed" ? "✓" : outcome === "failed" ? "✕" : "?", rule: r[2].replace(/^sia-/, ""), count: r[4], p: pn(e.n),
+            cls: outcome === "failed" ? "pf-bad" : outcome === "cantTell" ? "pf-doubt" : "",
+            say: (r[1] ? "axe-core" : "Alfa") + " " + r[2] + ", " + (v ? "donker" : "licht") + ": " + (OUT[outcome] || outcome) + ", " + r[4] + " elementen, " + pn(e.n) });
+        });
+      });
+    });
   });
   key(collect.to, overview);
 
@@ -617,6 +715,13 @@
   // each pass walking the pages in the order of the sample. So all four stand on the same page:
   // the page shows light on the left and dark on the right, every pass lands in the margin.
   var perPage = (contrast.to - contrast.from) / pages.length;
+  function swatch(e, m, outcome) {
+    var edge = m[7] != null && m[8] != null && ratio(m[7]) === ratio(m[8]);
+    return { k: "swatch", fg: m[10], bg: m[11], word: (m[9] || "").split(/\s+/)[0].slice(0, 9) || D.kinds[m[1]],
+      ratio: m[7] != null ? ratio(m[7]) : OUT[outcome] || outcome, p: pn(e.n),
+      cls: outcome === "cantTell" ? "pf-doubt" : outcome === "failed" ? "pf-bad" : edge ? "pf-edge" : "",
+      say: "Contrast, " + D.variants[m[0]] + ": " + (m[9] ? "“" + m[9] + "” " : D.kinds[m[1]] + " ") + (m[7] != null ? ratio(m[7]) + (m[8] ? " tegen " + ratio(m[8]) : "") + ", " : "") + (OUT[outcome] || outcome) + ", " + pn(e.n) };
+  }
   pages.forEach(function (e, i) {
     var from = contrast.from + i * perPage;
     at(from, function () { clearMarks(e); setMode(e, "beide"); tagged(e, true); });
@@ -631,8 +736,7 @@
         var centre = m[2] + m[4] / 2;
         // A mark only where its own scheme is shown, and only for the 1280 passes: 320 wide sits elsewhere.
         if ((m[0] === 0 && centre < W / 2) || (m[0] === 1 && centre >= W / 2)) mark(e, [m[2], m[3], m[4], m[5]], "pf-m-" + outcome + (problem ? " pf-keep" : ""), "L");
-        var value = m[7] != null ? ratio(m[7]) + (m[8] ? " ≥" + ratio(m[8]) : "") : D.kinds[m[1]];
-        line("L", [clock(t), "contrast", value, (OUT[outcome] || outcome) + "  " + pn(e.n) + " " + D.variants[m[0]] + " " + m[9]], outcome === "cantTell" ? "pf-doubt" : outcome === "failed" ? "pf-bad" : "");
+        tile("L", swatch(e, m, outcome));
       });
     });
     at(from + perPage, function () { clearMarks(e); setMode(e, "licht"); tagged(e, false); });
@@ -659,7 +763,11 @@
       // Close up only the light 1280 pass counts: that is where this text was measured.
       setMode(zoomPage, "licht");
       say("Wit op groen: " + ratio(4.5) + " : 1, en de eis is " + ratio(4.5) + " : 1. Precies genoeg.");
-      line("L", [clock(t), "contrast", M.contrast.fg + " op " + M.contrast.bg, "beschikbaar  " + pn(zoomPage.n) + "  " + box.join(",")], "pf-hi");
+      var m = zoomPage.p.contrast[k];
+      var spec = swatch(zoomPage, m, "passed");
+      spec.cls = "pf-hi pf-edge";
+      spec.say = "Contrast " + M.contrast.fg + " op " + M.contrast.bg + ": " + ratio(m[7]) + " tegen een eis van " + ratio(m[8]) + ", beschikbaar, " + pn(zoomPage.n);
+      tile("L", spec);
     }]]);
   })();
   key(contrast.to, overview);
@@ -716,7 +824,7 @@
     stops.slice(1).forEach(function (name, i) {
       actions.push([t0 + 1.5 + gap * (i + 1), function () {
         focusOn(fr, name);
-        line("R", [clock(t), who, "Tab " + (i + 1), name === null ? "focus verlaat de pagina" : "focus op " + name], name === null ? "pf-bad" : "pf-hi");
+        tile("R", { k: "key", text: "Tab", p: pn(finding.n) + " 700", cls: name === null ? "pf-bad" : "pf-hi", say: who + ", Tab " + (i + 1) + ": " + (name === null ? "focus verlaat de pagina" : "focus op " + name) });
       }]);
     });
     return actions;
@@ -761,7 +869,10 @@
     say("2.4.3 voldoet niet: " + M.finding.title + ".");
   }]].concat(evidence.map(function (c, i) {
     return [0.8 + i * 1.3, function () {
-      line("R", [clock(c[0]), c[1], c[2] + (c[3] ? " " + c[3] : ""), "draagt de bevinding  " + pn(c[4]) + (c[5] !== W ? " " + c[5] : "")], "pf-hi");
+      var spec = agentTile(c);
+      spec.cls = "pf-hi";
+      spec.say = "Draagt de bevinding: " + spec.say;
+      tile("R", spec);
       var e = byN[c[4]];
       if (e) blink(e, c[9] && c[5] === W ? c[9] : null, 1.2);
     }];
@@ -769,7 +880,23 @@
 
   // 9. The report, the signature, and the repair: on its place, 0.3.11 and 0.3.14 next to each other, the same Tabs.
   at(M.report, function () { say("Het rapport is klaar en verzegeld."); });
-  at(M.signed, function () { say("Een mens leest het rapport en tekent."); line("R", [clock(M.signed), "getekend", "zegel", M.seal.slice(0, 16) + "…"], "pf-hi"); });
+  at(M.signed, function () { say("Een mens leest het rapport en tekent het, met de functie erbij. Het zegel begint met " + M.seal.slice(0, 12) + "."); });
+  // The decisions of the site owner, in the panel: the third party, next to the script and the agents.
+  var DECIDED = { gepland: "herstel gepland", opgelost: "opgelost", zienswijze: "een zienswijze", onbesloten: "nog niet besloten" };
+  (function () {
+    var groups = [];
+    M.decisions.forEach(function (d) {
+      var g = groups[groups.length - 1];
+      if (g && d[0] - g.t < 30) g.list.push(d); else groups.push({ t: d[0], list: [d] });
+    });
+    groups.forEach(function (g) {
+      at(g.t, function () {
+        var by = {};
+        g.list.forEach(function (d) { (by[d[1]] = by[d[1]] || []).push(d[2]); });
+        say("Een mens besluit: " + Object.keys(by).map(function (k) { return by[k].join(", ") + " " + DECIDED[k]; }).join("; ") + ".");
+      });
+    });
+  })();
   key(10790, overview);
   at(M.recheck.at - 200, function () {
     special("licht, 700 breed: " + "0.3.11 | " + M.recheck.version);
@@ -972,7 +1099,7 @@
   var resized = 0;
   // The stage is what is left above the panel. Whatever changes its size (the window, a font that
   // loads late, a component that upgrades), the camera is measured again on the real stage.
-  function remeasure() { size = null; layout(); apply((cam = frameCam())); lineEnd = { L: null, R: null }; }
+  function remeasure() { size = null; el.left.cols = el.right.cols = 0; layout(); apply((cam = frameCam())); lineEnd = { L: null, R: null }; }
   new ResizeObserver(function () { clearTimeout(resized); resized = setTimeout(remeasure, 60); }).observe(el.view);
 
   // For screenshots and checks: run the clock to a run time, skipping the holds on the way; then play.

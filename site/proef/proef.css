@@ -249,61 +249,256 @@ body {
 .pf-margin {
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
   overflow: hidden;
   min-width: 0;
   min-height: 0;
-  padding: 0 var(--primitives-space-8);
+  padding: var(--primitives-space-8) var(--primitives-space-12) 0;
 }
 
-.pf-margin ol {
+.pf-mtitle {
+  margin: 0;
+  font: 600 15px/1.3 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-color);
+}
+
+.pf-count {
+  margin: 2px 0 var(--primitives-space-8);
+  min-height: 2.6em;
+  font: 12px/1.3 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-secondary-color);
+}
+
+/* The wall: fixed squares, filling from the bottom; whole rows leave at the top. */
+.pf-wall {
+  flex: 1;
+  min-height: 0;
   list-style: none;
   margin: 0;
   padding: 0;
-}
-
-/* Every line has a gutter of its own for the mark of an active line, so nothing moves when it lights up. */
-.pf-margin li {
   display: grid;
-  grid-template-columns: 8ch 10ch 12ch minmax(0, 1fr);
-  gap: 1ch;
-  padding-inline-start: 6px;
-  border-inline-start: 4px solid transparent;
-  font: 12px/1.45 var(--primitives-font-family-monospace);
-  color: var(--context-content-secondary-color);
-  white-space: nowrap;
-}
-
-.pf-right li {
-  grid-template-columns: 8ch 7ch 15ch minmax(0, 1fr);
-}
-
-.pf-margin li .pf-path {
-  direction: rtl;
-  text-align: left;
-}
-
-.pf-margin li span {
+  grid-template-columns: repeat(auto-fill, 60px);
+  grid-auto-rows: 60px;
+  gap: 4px;
+  align-content: end;
   overflow: hidden;
+}
+
+.pf-tile {
+  position: relative;
+  box-sizing: border-box;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--semantics-dividers-color);
+  background: var(--semantics-surfaces-tinted-background-color);
+  color: var(--context-content-color);
+  font: 10px/1.15 var(--primitives-font-family-sans-serif);
+  text-align: center;
+}
+
+.pf-tile.pf-grown {
+  z-index: 2;
+  transform: scale(1.5);
+  box-shadow: 0 0 0 2px var(--semantics-content-accent-color);
+}
+
+.pf-left .pf-tile.pf-grown {
+  transform-origin: 100% 100%;
+}
+
+.pf-right .pf-tile.pf-grown {
+  transform-origin: 0 100%;
+}
+
+.pf-tile.pf-bad {
+  border: 2px solid var(--semantics-content-critical-color);
+}
+
+.pf-tile.pf-doubt {
+  border: 2px dashed var(--semantics-content-warning-color);
+}
+
+.pf-tile.pf-hi {
+  border: 2px solid var(--semantics-content-accent-color);
+}
+
+.pf-tile .pf-p {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  font: 8px/1 var(--primitives-font-family-monospace);
+  color: var(--context-content-secondary-color);
+}
+
+.pf-tile .pf-sign {
+  font: 700 18px/1 var(--primitives-font-family-sans-serif);
+}
+
+.pf-tile .pf-text {
+  max-width: 100%;
+  max-height: 2.3em;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+/* A page that was found: its own screenshot. */
+.pf-t-page {
+  background-size: 100% auto;
+  background-position: top center;
+  background-color: #fff;
+}
+
+/* A Tab stop: the ring, narrower on the narrow page, on a dark tile for the dark page. */
+.pf-t-stop .pf-ring {
+  box-sizing: border-box;
+  width: 90%;
+  padding: 2px;
+  border: 2px solid var(--semantics-content-accent-color);
+  border-radius: 3px;
+  overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.pf-margin li .pf-k {
+.pf-t-stop .pf-ring-narrow {
+  width: 45%;
+}
+
+.pf-t-stop .pf-seq {
+  font: 700 13px/1 var(--primitives-font-family-monospace);
+}
+
+.pf-t-stop.pf-on-dark {
+  background: #1b1f27;
+  color: #e8ecf2;
+}
+
+/* A contrast: the real two colours, a word in them, and the ratio on a plain label. */
+.pf-t-swatch {
+  border-color: transparent;
+}
+
+.pf-t-swatch .pf-word {
+  font: 600 13px/1.1 var(--primitives-font-family-sans-serif);
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.pf-t-swatch .pf-ratio {
+  padding: 0 3px;
+  font: 10px/1.3 var(--primitives-font-family-monospace);
+  background: var(--semantics-surfaces-base-background-color);
   color: var(--context-content-color);
 }
 
-.pf-margin li.pf-bad .pf-o {
+.pf-t-swatch .pf-p {
+  background: var(--semantics-surfaces-base-background-color);
+}
+
+/* Just reaches the requirement: 4,5 against 4,5. */
+.pf-tile.pf-edge {
+  border: 2px solid var(--semantics-content-warning-color);
+  outline: 2px solid var(--semantics-content-warning-color);
+  outline-offset: -6px;
+}
+
+/* A rule of an engine: outcome, rule, and a bar for how many elements. */
+.pf-t-rule {
+  align-items: stretch;
+}
+
+.pf-t-rule .pf-sign {
+  font-size: 14px;
+}
+
+.pf-t-rule .pf-rule {
+  font: 10px/1.2 var(--primitives-font-family-monospace);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.pf-t-rule .pf-bar {
+  height: 4px;
+  background: var(--context-content-secondary-color);
+}
+
+.pf-t-rule.pf-bad .pf-bar {
+  background: var(--semantics-content-critical-color);
+}
+
+/* A picture an agent took, from the sprite sheet. */
+.pf-t-pic {
+  background-size: 1000% 1000%;
+  background-color: #808080;
+}
+
+/* A key on a keycap. */
+.pf-t-key .pf-text {
+  padding: 4px 6px;
+  border: 1px solid var(--context-content-secondary-color);
+  border-bottom-width: 3px;
+  border-radius: 4px;
+  font: 600 12px/1 var(--primitives-font-family-monospace);
+}
+
+.pf-t-find .pf-text {
+  font-style: italic;
+}
+
+/* Speech: a bubble. */
+.pf-t-say .pf-text {
+  padding: 3px 4px;
+  border-radius: 8px 8px 8px 0;
+  background: var(--semantics-surfaces-base-background-color);
+  border: 1px solid var(--context-content-secondary-color);
+}
+
+/* VoiceOver: a wave and the words it spoke, on black like its caption panel. */
+.pf-t-vo {
+  background: #000;
+  color: #fff;
+}
+
+.pf-wave {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+}
+
+.pf-wave i {
+  display: block;
+  width: 3px;
+  background: currentColor;
+}
+
+.pf-wave i:nth-child(1), .pf-wave i:nth-child(7) { height: 4px; }
+.pf-wave i:nth-child(2), .pf-wave i:nth-child(6) { height: 9px; }
+.pf-wave i:nth-child(3), .pf-wave i:nth-child(5) { height: 14px; }
+.pf-wave i:nth-child(4) { height: 16px; }
+
+.pf-t-vo .pf-p {
+  color: #ccc;
+}
+
+/* The one line in words: what the newest tile measured. */
+.pf-nowline {
+  margin: 0;
+  height: 3.9em;
+  padding: var(--primitives-space-4) 0 var(--primitives-space-8);
+  overflow: hidden;
+  font: 13px/1.3 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-color);
+  border-top: 1px solid var(--semantics-dividers-color);
+}
+
+.pf-nowline.pf-bad {
   color: var(--semantics-content-critical-color);
-}
-
-.pf-margin li.pf-doubt .pf-o {
-  color: var(--semantics-content-warning-color);
-}
-
-.pf-margin li.pf-hi {
-  color: var(--context-content-color);
-  background: var(--semantics-surfaces-tinted-background-color);
-  border-inline-start-color: var(--semantics-content-accent-color);
 }
 
 /* The panel: the narrator, the controls, the steps and the criteria. Fixed heights, nothing pushes. */

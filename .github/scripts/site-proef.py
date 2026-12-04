@@ -32,7 +32,9 @@ FINDING_PAGE = "richtlijnen-open-source-8e7b79a6"
 VARIANTS = ("licht 1280", "donker 1280", "licht 320", "donker 320")
 OUTCOMES = ("passed", "failed", "cantTell", "exempt", "tekstlink", "duidelijk", "kandidaat", "inapplicable")
 KINDS = ("tekst", "bediening", "beeld")
-IMAGE_WIDTH = 640  # the stand-ins; close up, the camera shows the live copy
+IMAGE_WIDTH = 640
+THUMB, THUMBS_ACROSS = 96, 10
+THUMBS_PER_SHEET = THUMBS_ACROSS * THUMBS_ACROSS  # the stand-ins; close up, the camera shows the live copy
 STEP_NAMES = {
     "inventory": "Pagina's vinden", "sample": "Steekproef", "explore": "Verkennen", "check-site": "Recepten naspelen",
     "collect": "Meten", "contrast": "Contrast", "states": "Toestanden", "documents": "Documenten", "gate": "Poort",
@@ -91,10 +93,19 @@ def main(run_dir: Path, site: Path) -> None:
             for kind, label in (("measurements", "tekst"), ("controls", "bediening"), ("graphics", "beeld")):
                 for m in block[kind]:
                     b = m["box"]
+                    # The two colours that were compared: text on background, a control's edge or fill against what is around it.
+                    fg = m.get("foreground") or m.get("edge") or m.get("fill")
+                    bg = m.get("background") or m.get("outside")
                     measures.append([where, KINDS.index(label), round(b["x"]), round(b["y"]), round(b["width"]), round(b["height"]), OUTCOMES.index(m["outcome"]),
-                                     m.get("ratio"), m.get("required"), (m.get("text") or "")[:28]])
+                                     m.get("ratio"), m.get("required"), (m.get("text") or "")[:28], (fg or "")[1:7], (bg or "")[1:7]])
+        # The two rule engines, light and dark: every rule that applied, with its outcome and how many elements.
+        engines = []
+        for v, scheme in enumerate(("light", "dark")):
+            for r in run.json(f"pages/{slug}/engines-{scheme}.json")["results"]:
+                if r.get("outcome") in ("passed", "failed", "cantTell"):
+                    engines.append([v, 0 if r["engine"] == "alfa" else 1, r["rule"], OUTCOMES.index(r["outcome"]), r.get("nodeCount") or 0])
         path = item["url"].split("nerds.digitaledienst.overheid.nl", 1)[1].split("#")[0]
-        track.append({"slug": slug, "n": number[slug], "title": title(item), "path": path, "h": sizes["licht"][1], "hn": sizes["smal"][1], "stops": stops, "contrast": measures})
+        track.append({"slug": slug, "n": number[slug], "title": title(item), "path": path, "h": sizes["licht"][1], "hn": sizes["smal"][1], "stops": stops, "contrast": measures, "engines": engines})
     zoom = next(m for m in next(p for p in track if p["slug"] == ZOOM_PAGE)["contrast"] if m[0] == 0 and m[9] == "beschikbaar")
     zoom_detail = next(m for block in contrast if block["slug"] == ZOOM_PAGE and block["scheme"] == "light" and "width" not in block for m in block["measurements"] if m.get("text") == "beschikbaar")
 
@@ -110,7 +121,7 @@ def main(run_dir: Path, site: Path) -> None:
         slug = by_url.get(url)
         result = o.get("result") if isinstance(o.get("result"), dict) else {}
         said = None
-        if o["command"] == "voiceover":
+        if o["command"] in ("voiceover", "speak"):
             methods = result.get("methods") or [{}]
             spoken = (methods[0].get("result") or {}).get("spoken") or []
             said = spoken[0] if spoken else None
@@ -127,10 +138,28 @@ def main(run_dir: Path, site: Path) -> None:
             box = None
         box = [round(box["x"]), round(box["y"]), round(box["width"]), round(box["height"])] if box else None
         page = o.get("page") or {}
+        # The picture the command took, if any: the first one, not the WebKit copy or the before.
+        images = [i["path"] for i in o.get("images") or [] if i["path"].endswith(".png")]
+        picture = next((i for i in images if not re.search(r"-(webkit|before|unfocused|textonly)\.png$", i)), images[0] if images else None)
         raw.append((sec(o["time"]), o["session"], o["command"], arg, number.get(slug, 0), page.get("viewport", {}).get("width"), o.get("error") is not None, said, o["id"],
-                    box, 1 if page.get("scheme") == "dark" else 0))
+                    box, 1 if page.get("scheme") == "dark" else 0, picture))
     raw.sort()
-    commands = [list(r) for r in raw]
+    # Thumbnails of the pictures at tile size, in sprite sheets: one request per hundred pictures.
+    thumbs = site / "proef" / "duimen"
+    thumbs.mkdir(parents=True, exist_ok=True)
+    for old in thumbs.glob("*.webp"):
+        old.unlink()
+    with_picture = [r for r in raw if r[11]]
+    for sheet in range(0, len(with_picture), THUMBS_PER_SHEET):
+        canvas = Image.new("RGB", (THUMB * THUMBS_ACROSS, THUMB * THUMBS_ACROSS), (128, 128, 128))
+        for k, r in enumerate(with_picture[sheet:sheet + THUMBS_PER_SHEET]):
+            image = Image.open(run.root / r[11]).convert("RGB")
+            image.thumbnail((THUMB, THUMB), Image.LANCZOS)
+            canvas.paste(image, ((k % THUMBS_ACROSS) * THUMB + (THUMB - image.width) // 2, (k // THUMBS_ACROSS) * THUMB + (THUMB - image.height) // 2))
+        canvas.save(thumbs / f"{sheet // THUMBS_PER_SHEET:02d}.webp", "WEBP", quality=60, method=6)
+    spot = {id(r): k for k, r in enumerate(with_picture)}
+    commands = [list(r[:11]) + [spot.get(id(r))] for r in raw]
+    print(f"proef/duimen: {len(with_picture)} pictures, {sum(f.stat().st_size for f in thumbs.glob('*.webp')) // 1024} kB")
 
     # The recipes replayed by check-site, with the pages they were replayed on.
     replays = [{"recipe": r["recipe"], "ok": r["ok"], "after": r["after"][:60],
