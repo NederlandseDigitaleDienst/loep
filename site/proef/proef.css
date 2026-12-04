@@ -389,6 +389,7 @@ body {
 }
 
 .pf-criteria li {
+  box-sizing: border-box;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -479,5 +480,17 @@ body {
 @media (min-width: 1500px) {
   .pf-criteria {
     grid-template-columns: repeat(28, minmax(0, 1fr));
+  }
+}
+
+/* On a low window the panel gives up air, not content. */
+@media (max-height: 850px) {
+  .pf-panel {
+    gap: var(--primitives-space-8);
+    padding-block: var(--primitives-space-8);
+  }
+
+  .pf-say {
+    font-size: 1rem;
   }
 }

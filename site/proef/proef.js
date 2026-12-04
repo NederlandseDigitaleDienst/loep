@@ -929,10 +929,10 @@
   }
   }
   var resized = 0;
-  window.addEventListener("resize", function () {
-    clearTimeout(resized);
-    resized = setTimeout(function () { size = null; layout(); apply((cam = frameCam())); lineEnd = { L: null, R: null }; }, 100);
-  });
+  // The stage is what is left above the panel. Whatever changes its size (the window, a font that
+  // loads late, a component that upgrades), the camera is measured again on the real stage.
+  function remeasure() { size = null; layout(); apply((cam = frameCam())); lineEnd = { L: null, R: null }; }
+  new ResizeObserver(function () { clearTimeout(resized); resized = setTimeout(remeasure, 60); }).observe(el.view);
 
   // For screenshots and checks: run the clock to a run time, skipping the holds on the way; then play.
   D.seek = function (to) {
