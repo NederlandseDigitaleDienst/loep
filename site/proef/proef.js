@@ -1631,7 +1631,7 @@
         e.box.classList.add("pf-special");
         e.box.style.setProperty("--pf-copy-x", ox + "px");
         [e.wide, e.narrowMarks].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); });
-        setMode(e, o.dark ? "donker" : "licht", (o.dark ? "donker, " : "licht, ") + width + " breed" + (scale !== 1 ? ", " + Math.round(scale * 100) + "%" : ""));
+        setMode(e, o.dark ? "donker" : "licht", critLabel(h, x) + (o.note ? o.note + ", " : "") + (o.dark ? "donker, " : "licht, ") + width + " breed" + (scale !== 1 ? ", " + Math.round(scale * 100) + "%" : ""));
         tagged(e, true);
       }]].concat(BOOK[id].lines.map(function (l, i) { return [l.after, function () { line(id, i); }]; })).concat([
       [o.markAt || 0.9, function () {
@@ -1654,6 +1654,14 @@
   }
   // A verdict lights its cell while the moment lasts.
   function verdictCell(id, h) { h.crit = id; }
+  // On the tag of the page in a moment: the criterion it is about, and its verdict at that time, so the
+  // number is in the picture and the subtitle can stay short.
+  function critLabel(h, x) {
+    if (!h.crit || Array.isArray(h.crit)) return "";
+    var c = crit(h.crit), now = null;
+    [c.judge, c.check, c.finish].filter(Boolean).forEach(function (r) { if (x >= r[0] - 0.001) now = r[1]; });
+    return c.id + " " + c.title + (now ? ": " + WORD[now] : "") + ", ";
+  }
   var MORE = [];
   function more(id, name, x) { MORE.push({ name: name, t: x, moment: id, small: true }); }
 
@@ -1948,9 +1956,10 @@
   // 1.4.4: the agent sets the page to 200 percent, as a window of 640 at twice the size.
   if (c144) {
     // The block on "twee keer zo groot", the measurement on "1,78".
-    spot("f144", c144[0] - 1, { page: byN[c144[4]], width: 640, scale: 2, box: c144[9], cls: "pf-m-failed",
+    var h_f144 = spot("f144", c144[0] - 1, { page: byN[c144[4]], width: 640, scale: 2, box: c144[9], cls: "pf-m-failed",
       tile: function () { return { k: "act", c: "act", sign: "⊕", text: "1,78 ×", p: pn(c144[4]) + " 640", say: "1.4.4 voldoet niet: op 200% wordt de tekst in het citaatblok maar 1,78 keer zo groot.", cls: "pf-bad" }; },
       markAt: word("f144", 0, 1, 0.5, 0.9), tileAt: word("f144", 0, 2, 0.45, 2.5) });
+    verdictCell("1.4.4", h_f144);
     more("f144", "1.4.4", c144[0] - 1);
   }
   // The last round: 2.4.7 turns. In the copy at 320 by 800, as in the run: the feedback window opens, the
@@ -2017,7 +2026,7 @@
     var found = cmd("v-211-0125"), style = cmd("v-211-0126");
     if (!found || !style) return;
     var box = found[9];
-    var h = spot("f211", style[0], { page: home, box: box, cls: "pf-m-failed", view: [box[0] - 60, box[1] - 140, box[2] + 120, 420],
+    var h = spot("f211", style[0], { page: home, box: box, cls: "pf-m-failed", note: "melding van Alfa", view: [box[0] - 60, box[1] - 140, box[2] + 120, 420],
       tile: function () { return agentTile(found); },
       steps: [[3, function () {
         [home.wide].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); });
@@ -2141,7 +2150,8 @@
     at(v.at - 400, function () { live(e, "vo", { scheme: "light" }); });
     // The window of the feedback and, to its left, room for the panel of VoiceOver in the lower left corner.
     var sheet = function () { return on(e, [W - 620 - VO_W - 32, 0, 620 + VO_W + 32, 800]); };
-    cue("voiceover", v.at, 13, [[0, null], [2, sheet], [12, sheet], [13, overview]], [
+    // The criteria where what VoiceOver said serves as evidence light up in the panel while it lasts.
+    var voHold = cue("voiceover", v.at, 13, [[0, null], [2, sheet], [12, sheet], [13, overview]], [
       [BOOK.voiceover.lines[0].after, function () { line("voiceover"); }],
       [1.2, function () { var d = vdoc(), b = d && d.getElementById("feedback-open"); if (b) b.click(); }],
       [3.5, function () { speak(0); }],
@@ -2150,6 +2160,7 @@
       [BOOK.voiceover.lines[1].after, function () { line("voiceover", 1); }],
       [12.5, function () { hideCaption(); if (cursor) { cursor.remove(); cursor = null; } }]
     ]);
+    voHold.crit = ["3.3.1", "4.1.2", "4.1.3", "3.3.7"];
     at(v.at + 30, function () { drop(e, "vo"); });
   })();
 
@@ -2425,7 +2436,7 @@
       [x.c.judge, x.c.check, x.c.finish].filter(Boolean).forEach(function (r, i) { if (t >= r[0]) { if (now && now !== r[1]) flip = true; now = r[1]; first = i === 0; } });
       var solved = solvedAt[x.c.id] != null && t >= solvedAt[x.c.id];
       var cls = now ? "pf-" + now + (first ? " pf-first" : "") + (flip ? " pf-flip" : "") + (solved ? " pf-solved" : "") : "";
-      if (holding !== null && holds[holding].crit === x.c.id) cls += " pf-spot";
+      if (holding !== null && [].concat(holds[holding].crit).indexOf(x.c.id) >= 0) cls += " pf-spot";
       if (x.li.className !== cls) x.li.className = cls;
       set(x.mark, solved ? "✓" : now ? MARK[now] : "");
       var label = x.c.id + " " + x.c.title + ": " + (now ? WORD[now] : "nog niet beoordeeld") + (solved ? ", opgelost bij de nameting" : "");
