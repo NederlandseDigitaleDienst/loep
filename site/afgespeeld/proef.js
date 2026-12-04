@@ -1075,7 +1075,7 @@
     finding: { hold: null, lines: [L("2.4.3 voldoet niet: " + M.finding.title + ".", 0.1),
       // Said as the sentence about P03 is written.
       L("De controleur vond hetzelfde op een andere pagina, op een andere breedte: P03, 1008 breed. Ook daar verlaat de focus de pagina na het menu.", FORM.observed[0] + SENT)] },
-    report: { hold: 17, lines: [L("Om 19:24 loopt de evaluatie nog eens, en het rapport is klaar. loep schrijft het zelf, van voorblad tot bijlagen.", 0.1), L("2.4.3 voldoet niet: “" + SENTENCE + "”.", 7),
+    report: { hold: 18, lines: [L("Om 19:24 loopt de evaluatie nog eens, en het rapport is klaar. loep schrijft het zelf, van voorblad tot bijlagen.", 0.1), L("2.4.3 voldoet niet: “" + SENTENCE + "”.", 7),
       L("In bijlage A staat die waarneming woord voor woord, met dezelfde negen nummers.", 12.2)] },
     sign: { hold: 12, lines: [L("Een mens leest het rapport en tekent het: " + signer.role + ", " + signer.organisation + ".", 0.1),
       L("Daarna is het verzegeld: een sha256 over het getekende rapport. Wie een teken verandert, krijgt een ander zegel.", 6)] },
@@ -2688,7 +2688,7 @@
   // Act two, the document. The report is written: a sheet on the desk, read to the sentence of 2.4.3.
   // W5: then on to annex A, where the worksheet of 15:23:56 slides over the third observation and dissolves
   // into it: the text in the report is the same text, and the line from final.json becomes its label.
-  var W5 = { scroll: [10.5, 12.5], over: [12.5, 13.5], label: 13.8, dissolve: [14.3, 15.7] };
+  var W5 = { scroll: [10.5, 12.5], over: [12.5, 13.5], label: 14, dissolve: [15.6, 16.8], end: 18 };
   var overlay = null;
   // The annexes are a second tab of the report. They are shown under the report itself, so the page
   // scrolls on to them instead of switching: what is on screen stays where it is.
@@ -2698,72 +2698,66 @@
     var panel = li.closest("[role=tabpanel]");
     if (panel && panel.hidden) panel.hidden = false;
     // The components in the annex lay themselves out after it is shown: measured again each time.
-    spots.observation = topOf(d, li);
+    // Its top just under the edge, so the subtitle leaves the numbers under Bewijs free.
+    spots.observation = topOf(d, li) + 140 - 16;
   }
+  // The worksheet over the item is a copy of that item, so its text falls on the same lines. Only the
+  // first line differs: the line from final.json, and the numbers under Bewijs are drawn as on the worksheet.
   function buildOverlay(d, li) {
-    var o = d.createElement("div");
+    var o = li.cloneNode(true);
+    o.removeAttribute("id");
+    Array.prototype.forEach.call(o.querySelectorAll("[id]"), function (n) { n.removeAttribute("id"); });
     o.setAttribute("aria-hidden", "true");
-    var cs = d.defaultView.getComputedStyle(li);
-    o.style.cssText = "position:absolute;z-index:10;pointer-events:none;box-sizing:content-box;padding:12px 16px;margin:-12px 0 0 -16px;" +
-      "background:#fff;border:2px solid #154273;border-radius:4px;box-shadow:0 8px 24px rgb(0 0 0 / 0.25);" +
-      "font:" + cs.font + ";color:" + cs.color + ";";
-    var head = d.createElement("div");
-    head.style.cssText = "font-family:var(--primitives-font-family-monospace, monospace);font-size:0.85em;";
-    o.appendChild(head);
-    var ul = d.createElement("ul");
-    ul.style.cssText = "margin:0;padding-left:" + d.defaultView.getComputedStyle(li.querySelector("ul")).paddingLeft + ";";
-    [["Onderzocht", M.observation.checked], ["Hoe", M.observation.how.text], ["Waargenomen", M.observation.observed.map(function (x) { return x.text; }).join(" ")]].forEach(function (f) {
-      var item = d.createElement("li");
-      item.textContent = f[0] + ": " + f[1];
-      ul.appendChild(item);
-    });
-    var proof = d.createElement("li");
-    proof.appendChild(d.createTextNode("Bewijs: "));
-    M.observation.evidence.forEach(function (id, i) {
-      var chip = d.createElement("span");
-      chip.textContent = id;
-      chip.style.cssText = "display:inline-block;margin:1px 3px 1px 0;padding:0 4px;border:1.5px solid #154273;border-radius:3px;font:0.8em var(--primitives-font-family-monospace, monospace);";
-      proof.appendChild(chip);
-    });
-    ul.appendChild(proof);
-    o.appendChild(ul);
-    d.body.appendChild(o);
-    return { box: o, head: head, li: li, label: null };
+    // Out of the flow, and not counted: the items after it keep their numbers.
+    o.style.cssText = "position:absolute;z-index:10;pointer-events:none;list-style:none;counter-increment:none;box-sizing:border-box;margin:0;" +
+      "background:#fff;outline:2px solid #154273;outline-offset:8px;box-shadow:0 0 0 8px #fff,0 8px 28px 8px rgb(0 0 0 / 0.25);";
+    var sub = o.querySelector("ul");
+    while (o.firstChild && o.firstChild !== sub) o.removeChild(o.firstChild);
+    var head = d.createElement("span");
+    head.style.cssText = "display:inline-block;max-width:100%;white-space:nowrap;overflow:hidden;vertical-align:bottom;";
+    o.insertBefore(head, sub);
+    Array.prototype.forEach.call(o.querySelectorAll("code"), function (c) { c.style.boxShadow = "0 0 0 1.5px #154273"; });
+    li.parentElement.appendChild(o);
+    return { box: o, head: head, li: li, label: null, fit: false };
   }
   function placeOverlay(h) {
     var d = reportDoc(), li = spots && spots.obsLi;
     if (!d || !li) return;
+    var shown = h < W5.over[0] ? 0 : h < W5.dissolve[0] ? ease((h - W5.over[0]) / (W5.over[1] - W5.over[0])) : 1 - ease((h - W5.dissolve[0]) / (W5.dissolve[1] - W5.dissolve[0]));
+    if (overlay) overlay.box.style.display = shown > 0 ? "" : "none";
+    if (!shown) return;
+    // Built once the annex is open and laid out, at the width of the item.
     if (!overlay || overlay.li !== li) overlay = buildOverlay(d, li);
     var o = overlay.box;
-    var shown = h < W5.over[0] ? 0 : h < W5.dissolve[0] ? ease((h - W5.over[0]) / (W5.over[1] - W5.over[0])) : 1 - ease((h - W5.dissolve[0]) / (W5.dissolve[1] - W5.dissolve[0]));
-    o.style.display = shown > 0 ? "" : "none";
-    if (!shown) return;
-    var r = li.getBoundingClientRect(), win = d.defaultView;
-    o.style.left = r.left + win.scrollX + "px";
-    o.style.top = r.top + win.scrollY + "px";
-    o.style.width = r.width + "px";
-    o.style.opacity = shown.toFixed(3);
-    var slide = h < W5.over[1] ? (1 - ease((h - W5.over[0]) / (W5.over[1] - W5.over[0]))) * 160 : 0;
-    o.style.transform = slide ? "translateX(" + slide.toFixed(1) + "px)" : "";
+    o.style.width = li.getBoundingClientRect().width + "px";
     var label = h >= W5.label;
     if (overlay.label !== label) {
       overlay.label = label;
-      overlay.head.textContent = "";
+      var head = overlay.head;
+      head.textContent = "";
+      head.style.fontFamily = label ? "" : "var(--primitives-font-family-monospace, monospace)";
+      head.style.fontSize = "";
       if (label) {
         var strong = d.createElement("strong");
         strong.textContent = "Uitkomst: " + M.observation.labelNl;
-        overlay.head.style.fontFamily = "inherit";
-        overlay.head.style.fontSize = "inherit";
-        overlay.head.appendChild(strong);
-        overlay.head.appendChild(d.createTextNode(", zie bevinding " + M.observation.findingId));
+        head.appendChild(strong);
+        head.appendChild(d.createTextNode(", zie bevinding " + M.observation.findingId));
       } else {
-        overlay.head.style.fontFamily = "var(--primitives-font-family-monospace, monospace)";
-        overlay.head.style.fontSize = "0.85em";
-        overlay.head.textContent = "verdicts/" + M.observation.criterion + "/final.json, " + clock(M.observation.written) + ', "ruling": "' + M.observation.ruling + '", "finding": "' + M.observation.findingKey + '"';
+        head.textContent = "verdicts/" + M.observation.criterion + "/final.json, " + clock(M.observation.written) + ', "ruling": "' + M.observation.ruling + '", "finding": "' + M.observation.findingKey + '"';
+        // On one line, like the label it becomes: smaller where the column is narrow.
+        if (head.scrollWidth > head.clientWidth) head.style.fontSize = (0.95 * head.clientWidth / head.scrollWidth) + "em";
       }
     }
+    // Put it where the item is: measured without the slide, then moved by the difference.
+    o.style.transform = "";
+    var r = li.getBoundingClientRect(), q = o.getBoundingClientRect();
+    o.style.left = (parseFloat(o.style.left) || 0) + r.left - q.left + "px";
+    o.style.top = (parseFloat(o.style.top) || 0) + r.top - q.top + "px";
+    o.style.opacity = shown.toFixed(3);
+    var slide = h < W5.over[1] ? (1 - ease((h - W5.over[0]) / (W5.over[1] - W5.over[0]))) * 160 : 0;
+    o.style.transform = slide ? "translateX(" + slide.toFixed(1) + "px)" : "";
   }
-  cue("report", M.report, 17, [[0, null], [1.5, aside], [17, aside]], [
+  cue("report", M.report, W5.end, [[0, null], [1.5, aside], [W5.end, aside]], [
     [0.1, function () { act("doc"); show("report"); current("report"); spots = measureReport(); }],
     [BOOK.report.lines[0].after, function () { line("report"); }],
     [7, function () { spots = spots || measureReport(); if (spots) highlight(spots.sentenceNode); }],
