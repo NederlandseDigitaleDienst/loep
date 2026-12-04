@@ -256,6 +256,27 @@ def main(run_dir: Path, site: Path) -> None:
                           "lines": spoken[:6], "error": c[6], "cited": sorted({tuple(x) for x in cited.get(c[8], [])})})
     moments["voiceover"] = voiceover
 
+    # The states step: what loep tried on every control, per probe. The run keeps no time per probe.
+    states_run = run.json("states.json")
+    state_items = []
+    for kind, items in states_run.items():
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            label = item.get("control") or item.get("dialogName") or item.get("fromTabStop") or ""
+            label = re.sub(r'^\w+ "', "", label).split('"')[0] if '"' in label else label
+            if kind == "arrowFocus":
+                label = item.get("key") or ""
+            page = item.get("page") or ""
+            entry = [kind, label[:24], int(page[1:]) if re.fullmatch(r"P\d+", page) else 0]
+            text = (item.get("texts") or [None])[0] if kind == "hoverContrast" else None
+            if text:
+                entry.append([(text.get("foreground") or "")[1:7], (text.get("background") or "")[1:7], text.get("ratio"), item.get("trigger")])
+            state_items.append(entry)
+    data_states = state_items
+
     # The rechecks after the repair: per finding, what, when and what was seen. Titles from the verdicts.
     repairs = []
     for folder in sorted((run.root / "rechecks").glob("NERD-*")):
@@ -287,7 +308,7 @@ def main(run_dir: Path, site: Path) -> None:
 
     at_once = {s["command"]: s.get("atOnce") for s in steps if s.get("atOnce")}
     data = {"t0": t0.strftime("%H:%M:%S"), "date": t0.strftime("%Y-%m-%d"), "steps": out_steps, "atOnce": at_once, "variants": VARIANTS, "outcomes": OUTCOMES, "kinds": KINDS,
-            "track": track, "commands": commands, "replays": replays, "recipe": recipe_out, "criteria": criteria, "moments": moments}
+            "track": track, "commands": commands, "replays": replays, "recipe": recipe_out, "criteria": criteria, "moments": moments, "states": data_states}
     data = scrub(data)
     (site / "proef" / "data.js").write_text("window.loepProef = " + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";\n")
     print(f"proef/data.js: {len(json.dumps(data)) // 1024} kB, {len(track)} pages, {sum(len(p['stops']) for p in track)} Tab stops, {sum(len(p['contrast']) for p in track)} contrast measurements, {len(commands)} commands, {len(criteria)} criteria")

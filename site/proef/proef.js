@@ -22,7 +22,7 @@
   function part(name) { return root.querySelector("[data-pf='" + name + "']"); }
   var el = {
     stage: part("stage"), view: part("view"), world: part("world"), left: part("left"), right: part("right"), links: part("links"), say: part("say"),
-    nowL: part("nowL"), nowR: part("nowR"), countL: part("countL"), countR: part("countR"),
+    nowL: part("nowL"), nowR: part("nowR"), countL: part("countL"), countR: part("countR"), restL: part("restL"), restR: part("restR"),
     toggle: part("toggle"), auto: part("auto"), clock: part("clock"), rate: part("rate"), tempo: part("tempo"), steps: part("steps"), criteria: part("criteria")
   };
   var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -321,6 +321,9 @@
 
   var lastMark = { L: null, R: null };
   function mark(e, box, cls, side, narrow) {
+    // A mark lies on its own page or not at all: a box outside the variant's page has no place.
+    var width = narrow ? 360 : W, height = narrow ? e.p.hn : e.h;
+    if (box[0] < 0 || box[1] < 0 || box[0] + box[2] > width + 1 || box[1] + box[3] > height + 1) return null;
     var m = document.createElement("div");
     m.className = "pf-m " + cls;
     m.style.left = box[0] + "px";
@@ -354,8 +357,11 @@
   function expire() {
     if (captionUntil && captionUntil <= played) { captionUntil = 0; hideCaption(); }
     // A side with nothing to do goes quiet: its wall dims, its title stays.
-    if (played - lastTile.L > 3) el.left.classList.add("pf-idle");
-    if (played - lastTile.R > 3) el.right.classList.add("pf-idle");
+    var idleL = played - lastTile.L > 3, idleR = played - lastTile.R > 3;
+    el.left.classList.toggle("pf-idle", idleL);
+    el.right.classList.toggle("pf-idle", idleR);
+    set(el.restL, !idleL ? "" : t >= gates[0].from ? "Het script is klaar met meten; nu werken de agents." : "Het script wacht even.");
+    set(el.restR, !idleR ? "" : t < firstOf.rondgang ? "De agents wachten tot het meten klaar is." : "De agents zijn even stil.");
     transient = transient.filter(function (x) { if (x[1] <= played) { x[0].remove(); return false; } return true; });
     pages.forEach(function (e) { if (e.flash && e.flash <= played) { e.flash = 0; e.box.classList.remove("pf-busy"); } });
   }
@@ -439,7 +445,6 @@
       (side === "L" ? el.nowL : el.nowR).className = "pf-nowline" + (last.spec.cls ? " " + last.spec.cls : "");
       lineEnd[side] = null;
       lastTile[side] = played;
-      list.classList.remove("pf-idle");
       countsText();
     });
   }
@@ -456,7 +461,7 @@
     function words(side, names) {
       return names.filter(function (n) { return counts[side][n[0]]; }).map(function (n) { return num(counts[side][n[0]]) + " " + n[1]; }).join(", ");
     }
-    set(el.countL, words("L", [["page", "pagina's"], ["stop", "Tab-stops"], ["rule", "regels"], ["swatch", "contrasten"], ["replay", "naspelingen"]]));
+    set(el.countL, words("L", [["page", "pagina's"], ["stop", "Tab-stops"], ["rule", "regels"], ["swatch", "contrasten"], ["replay", "naspelingen"], ["state", "toestanden"]]));
     set(el.countR, words("R", [["pic", "beelden"], ["key", "toetsen"], ["find", "zoekacties"], ["speak", "uitspraken"], ["vo", "VoiceOver"], ["act", "acties"]]));
   }
   // The line that just landed is tied to its place on the page while that is on screen.
@@ -466,7 +471,8 @@
       var path = el.links.children[side === "L" ? 0 : 1];
       var lm = lastMark[side];
       var list = side === "L" ? el.left : el.right;
-      if (!lm || !list.lastChild || mode !== "playing" && mode !== "paused") { path.setAttribute("d", ""); return; }
+      // In the overview no lines, only the flash on the page: a line is for close up, over a short distance.
+      if (!lm || !list.lastChild || cam.s < 0.3 || mode !== "playing" && mode !== "paused") { path.setAttribute("d", ""); return; }
       if (!lineEnd[side]) {
         var r = (grown[side] || list.lastChild).getBoundingClientRect();
         lineEnd[side] = { x: (side === "L" ? r.right : r.left) - stage.left, y: r.top + r.height / 2 - stage.top };
@@ -475,6 +481,7 @@
       var px = p.x + view.left - stage.left, py = p.y + view.top - stage.top;
       if (px < view.left - stage.left || px > view.right - stage.left || py < 0 || py > view.height) { path.setAttribute("d", ""); return; }
       var a = lineEnd[side];
+      if (Math.abs(px - a.x) > stage.width * 0.45) { path.setAttribute("d", ""); return; }
       path.setAttribute("d", "M" + a.x.toFixed(1) + " " + a.y.toFixed(1) + "L" + px.toFixed(1) + " " + py.toFixed(1));
     });
   }
@@ -786,6 +793,20 @@
   key(contrast.to, overview);
 
   // 7. States, the gate, the walks: the whole stack in view, the agents flash over it.
+  // The states step: every probe as a tile, spread evenly over the step (the run keeps no time per probe).
+  var PROBES = { hover: ["↖", "aanwijzen"], hoverContrast: ["◐", "contrast bij aanwijzen of focus"], downEvents: ["⊙↓", "indrukken en loslaten"], dialogs: ["□", "venster"],
+    arrowFocus: ["⇣", "pijltjestoets"], formErrors: ["!", "formulier leeg versturen"], settings: ["▾", "instelling wijzigen"] };
+  D.states.forEach(function (st, i) {
+    var t = states.from + ((i + 0.5) * (states.to - states.from)) / D.states.length;
+    at(t, function () {
+      var probe = PROBES[st[0]] || ["?", st[0]];
+      var spec = st[3] ? { k: "swatch", fg: st[3][0], bg: st[3][1], word: (st[1] || "").split(/\s+/)[0].slice(0, 9), ratio: st[3][2] != null ? ratio(st[3][2]) : "", c: "state" }
+        : { k: "act", c: "state", sign: probe[0], text: st[1] };
+      spec.p = pn(st[2]);
+      spec.say = "Toestand, " + probe[1] + ": " + (st[1] || "") + (st[2] ? ", " + pn(st[2]) : "");
+      tile("L", spec);
+    });
+  });
   at(states.from, function () { say("Menu's en vensters gaan open en dicht; loep drukt op pijltjestoetsen en wijst aan met de muis."); });
   at(gates[0].from, function () { say("Een agent bekijkt de beelden van de metingen: alleen bruikbaar bewijs gaat door."); });
   at(firstOf.rondgang, function () { say("Vijftien agents lopen elk een soort pagina rond en schrijven op wat ze zien."); });
@@ -812,7 +833,7 @@
     if (name === null) {
       if (d.activeElement && d.activeElement.blur) d.activeElement.blur();
       ring = mark(e, [fr.x + 40, 520, 620, 80], "pf-m-outside", "R");
-      ring.textContent = "focus buiten de pagina";
+      if (ring) ring.textContent = "focus buiten de pagina";
       return;
     }
     var target = stopElement(d, name);
