@@ -373,7 +373,7 @@
       text(size: if site.name.len() > 28 { 32pt } else { 44pt }, weight: 800, tracking: -0.02em, site.name)
     })
     v(10pt)
-    link(site.baseUrl, text(fill: white, mono(site.baseUrl, size: 10.5pt)))
+    link(derived.siteAddress, text(fill: white, mono(derived.siteAddress, size: 10.5pt)))
   })
   block(width: 100%, height: bottom-height, inset: (x: side, top: bottom-top, bottom: bottom-bottom), spacing: 0pt, {
     cover-bottom-upper
@@ -1154,9 +1154,9 @@
 
 #facts(
   ("Site", site.name),
-  ("URL", url-link(site.baseUrl)),
-  // A site on more than one origin (inventory --also-origin): the further origins it covers.
-  ..if site.at("origins", default: ()).len() > 1 { (("Ook onderdeel van de site", site.origins.slice(1).map(url-link).join(linebreak())),) },
+  ("URL", url-link(derived.siteAddress)),
+  // A site on more than one origin (inventory --also-origin), or named by an address on none of them: the further origins it covers.
+  ..if derived.furtherOrigins.len() > 0 { (("Ook onderdeel van de site", derived.furtherOrigins.map(url-link).join(linebreak())),) },
   ("Organisatie", or-none(site.organisation, "Niet opgegeven")),
   ("Datum", derived.dateNl),
   ("Norm", (..evaluation.standards.wcag, evaluation.standards.en301549).join(linebreak())),

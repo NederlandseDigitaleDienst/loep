@@ -1,5 +1,6 @@
 import { signatureIsCurrent } from "../commands/sign.ts";
 import { pageIndex } from "./defects.ts";
+import { siteAddressOf } from "./origins.ts";
 import { evaluationHash, madeWith, OUTCOME_LABEL, type CriterionOutcome, type CriterionResult, type Evaluation, type ReportFinding } from "./evaluation.ts";
 
 /**
@@ -121,7 +122,8 @@ export interface DifferenceSide {
 }
 
 export interface Difference {
-  site: { name: string; baseUrl: string };
+  /** The site, with the address the newer report names for it (`siteAddressOf`). */
+  site: { name: string; address: string };
   previous: DifferenceSide;
   current: DifferenceSide;
   /** Criteria whose outcome changed. */
@@ -218,7 +220,7 @@ export function compareEvaluations(previous: Evaluation, current: Evaluation): D
   ];
 
   return {
-    site: { name: current.site.name, baseUrl: current.site.baseUrl },
+    site: { name: current.site.name, address: siteAddressOf(current.site) },
     previous: describe(previous),
     current: describe(current),
     outcomes: current.criteria.flatMap((criterion) => {

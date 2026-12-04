@@ -5,7 +5,7 @@ import { redactor } from "../src/commands/feedback.ts";
 import { formPagesNl, pageLimitNl, pageLimitReason, type Inventory, type InventoryPage } from "../src/commands/inventory.ts";
 import { buildSample } from "../src/commands/sample.ts";
 import { documentScopeNl } from "../src/lib/documents.ts";
-import { isPrivateHost, loginServicesLinked, thirdPartiesOutOfScopeNl, notFoundProbes, originsNl, originsOfRun, pagesInScopeNl, parseOrigin, isInScope, scopePrefix, privateFromPublicSite, scopeHost, scopeHostOf, siteHosts, siteLabel, siteOrigins } from "../src/lib/origins.ts";
+import { isPrivateHost, loginServicesLinked, thirdPartiesOutOfScopeNl, notFoundProbes, originsNl, originsOfRun, pagesInScopeNl, parseOrigin, isInScope, scopePrefix, privateFromPublicSite, scopeHost, scopeHostOf, furtherOrigins, siteAddressFor, siteAddressOf, siteHosts, siteLabel, siteOrigins } from "../src/lib/origins.ts";
 import { otherDomains } from "../src/lib/statement.ts";
 import { urlInScope } from "../src/session/safety.ts";
 
@@ -75,6 +75,24 @@ test("the statement names the further origins as domains of the website, before 
   const site = { name: "Voorbeeld", baseUrl: `${main}/`, organisation: null };
   assert.deepEqual(otherDomains({ site }, {}), []);
   assert.deepEqual(otherDomains({ site: { ...site, origins: [main, docs] } }, { subdomains: ["https://help.example.nl", docs] }), [docs, "https://help.example.nl"]);
+});
+
+test("the address a report names is the one given, the origin in a run with a login, or else the start address", () => {
+  // Given with --url: a main domain on none of the origins of the run.
+  assert.equal(siteAddressFor(`${docs}/start`, { url: "https://www.example.nl", loggedIn: true }), "https://www.example.nl/");
+  for (const wrong of ["www.example.nl", "ftp://example.nl/", "niet een adres"]) assert.throws(() => siteAddressFor(`${main}/`, { url: wrong, loggedIn: false }), /geen http- of https-adres/);
+  // A run with a login started from the page a person pointed at after logging in: the report names the origin.
+  assert.equal(siteAddressFor(`${main}/mijn/zaken/overzicht?tab=2`, { loggedIn: true }), `${main}/`);
+  assert.equal(siteAddressFor(`${main}/`, { loggedIn: true }), undefined, "the start address is the origin already");
+  assert.equal(siteAddressFor(`${main}/mijn/zaken/`, { loggedIn: false }), undefined, "without a login the start address is what the operator chose");
+
+  const site = { name: "Voorbeeld", baseUrl: `${docs}/start`, origins: [docs, main], organisation: null };
+  assert.equal(siteAddressOf(site), `${docs}/start`);
+  assert.deepEqual(furtherOrigins(site), [main]);
+  assert.equal(siteAddressOf({ ...site, address: `${main}/` }), `${main}/`);
+  assert.deepEqual(furtherOrigins({ ...site, address: `${main}/` }), [docs], "the origin of the address is not named again");
+  assert.deepEqual(furtherOrigins({ ...site, address: "https://www.example.nl/" }), [docs, main], "an address on none of the origins names them all");
+  assert.deepEqual(otherDomains({ site: { ...site, address: "https://www.example.nl/" } }, {}), [docs, main]);
 });
 
 test("a document on a further origin of the site is within reach; one on another subdomain is not", () => {

@@ -316,6 +316,8 @@ export interface Evaluation {
   site: {
     name: string;
     baseUrl: string;
+    /** The address the report names for the site, when that is not `baseUrl`: the one given with `evaluate --url`, or the origin in a run with a login, whose start address is a page behind it. Read it with `siteAddressOf`. */
+    address?: string;
     /** Every origin of the site, the one of `baseUrl` first. Only when the site is spread over more than one (`inventory --also-origin`); read it with `siteOrigins`. */
     origins?: string[];
     organisation: string | null;

@@ -167,6 +167,18 @@ test("links and open places are told apart from plain text", () => {
   assert.deepEqual(statementSpans('Gebruik <button aria-expanded="false">.'), [{ text: 'Gebruik <button aria-expanded="false">.' }]);
 });
 
+test("the statement and the answer sheet name the address the report names as the main domain, and every origin besides it", () => {
+  const evaluation = exampleEvaluation();
+  evaluation.site.origins = [new URL(evaluation.site.baseUrl).origin, "https://docs.voorbeeld.overheid.example"];
+  evaluation.site.address = "https://www.voorbeeld.example/";
+  const result = renderStatement(evaluation, { organisation: "Gemeente Voorbeeld" }, { concept: true });
+  assert.match(result.markdown, /hoofddomein: <https:\/\/www\.voorbeeld\.example\/>/);
+  assert.ok(!result.markdown.includes(evaluation.site.baseUrl), "the page the run started from is not named as the website");
+  assert.match(result.markdown, /domeinen die behoren tot de website: <https:\/\/voorbeeld\.overheid\.example>, <https:\/\/docs\.voorbeeld\.overheid\.example>/);
+  assert.equal(statementDocument(evaluation, { organisation: "Gemeente Voorbeeld" }, { concept: true }).site.address, "https://www.voorbeeld.example/");
+  assert.match(renderAnswerSheet(evaluation, { organisation: "Gemeente Voorbeeld" }), /- Hoofddomein: https:\/\/www\.voorbeeld\.example\/\n/);
+});
+
 test("the documents for the PDF carry the status, the open items and the nine steps", () => {
   const evaluation = signed(exampleEvaluation());
   const document = statementDocument(evaluation, { organisation: "Gemeente Voorbeeld" }, { concept: false });
