@@ -2001,3 +2001,191 @@ pre {
 .pf-said li {
   margin: 0 0 var(--primitives-space-8);
 }
+
+/* The worksheet of the checker of 2.4.3, above the wall of the agents: the numbers of its commands land
+   in a tray, and at 15:23:56 the observation is written above them. */
+.pf-obs {
+  display: none;
+  flex: none;
+  margin: 0 0 var(--primitives-space-8);
+  padding: var(--primitives-space-8);
+  border: 1px solid var(--semantics-dividers-color);
+  background: var(--semantics-surfaces-base-background-color);
+  color: var(--context-content-color);
+}
+
+.pf-obs.pf-on {
+  display: block;
+}
+
+.pf-obs-head {
+  margin: 0;
+  font: 600 12px/1.3 var(--primitives-font-family-sans-serif);
+}
+
+.pf-obs-form {
+  display: none;
+  margin: var(--primitives-space-8) 0 0;
+}
+
+.pf-obs-machine {
+  display: none;
+  margin: var(--primitives-space-4) 0 0;
+  font: 11px/1.3 var(--primitives-font-family-monospace);
+  color: var(--context-content-secondary-color);
+}
+
+.pf-obs-tray {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 22px;
+  margin: var(--primitives-space-8) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pf-obs-chip {
+  padding: 3px 5px;
+  border: 2px solid var(--semantics-content-accent-color);
+  border-radius: 3px;
+  font: 600 11px/1.2 var(--primitives-font-family-monospace);
+  color: var(--semantics-content-accent-color);
+  background: var(--semantics-surfaces-base-background-color);
+}
+
+.pf-obs-chip.pf-obs-aside {
+  border: 1px dashed var(--context-content-secondary-color);
+  font-family: var(--primitives-font-family-sans-serif);
+  font-weight: 400;
+  color: var(--context-content-secondary-color);
+}
+
+.pf-drop {
+  animation: pf-drop 0.5s ease-out;
+}
+
+@keyframes pf-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-14px);
+  }
+}
+
+/* A screenshot of the checker, laid over the copy of the page it was taken of. */
+.pf-obs-shot {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  margin: 0;
+  outline: calc(var(--pf-px) * 4) solid var(--semantics-categories-paars-filled-background-color);
+}
+
+.pf-obs-shot img {
+  display: block;
+}
+
+.pf-obs-shot figcaption,
+.pf-obs-strip::before {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  padding: calc(var(--pf-px) * 2) calc(var(--pf-px) * 6);
+  font: calc(var(--pf-px) * 14) / 1.3 var(--primitives-font-family-sans-serif);
+  white-space: nowrap;
+  color: #fff;
+  background: var(--semantics-categories-paars-filled-background-color);
+}
+
+.pf-obs-shot.pf-drop {
+  animation-name: pf-shot;
+  animation-duration: 0.8s;
+}
+
+@keyframes pf-shot {
+  from {
+    opacity: 0;
+    transform: translateY(-60px);
+  }
+}
+
+/* The order in the code, from the checker's measurement of it, over its screenshot of the whole page. */
+.pf-obs-strip {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  outline: calc(var(--pf-px) * 2) solid var(--semantics-categories-paars-filled-background-color);
+  background: #fff;
+}
+
+.pf-obs-strip::before {
+  content: "Volgorde in de code, v-243-0048";
+}
+
+.pf-obs-strip img {
+  display: block;
+  opacity: 0.3;
+}
+
+.pf-obs-strip svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.pf-obs-seq {
+  stroke: var(--semantics-content-accent-color);
+  stroke-width: calc(var(--pf-px) * 2.5 / 0.8);
+}
+
+.pf-obs-up {
+  stroke: var(--semantics-content-critical-color);
+  stroke-width: calc(var(--pf-px) * 5 / 0.8);
+}
+
+.pf-obs-stop {
+  fill: none;
+  stroke: var(--semantics-content-accent-color);
+  stroke-width: calc(var(--pf-px) * 2.5 / 0.8);
+}
+
+.pf-obs-stop.pf-obs-menu {
+  stroke: var(--semantics-content-critical-color);
+}
+
+.pf-obs-numtext {
+  font: 700 calc(var(--pf-px) * 17 / 0.8) / 1 var(--primitives-font-family-monospace);
+  text-anchor: middle;
+  fill: #fff;
+  stroke: var(--semantics-content-accent-color);
+  stroke-width: calc(var(--pf-px) * 9 / 0.8);
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+.pf-obs-numtext.pf-obs-left {
+  text-anchor: end;
+  dominant-baseline: central;
+}
+
+.pf-obs-numtext.pf-obs-menu {
+  stroke: var(--semantics-content-critical-color);
+}
+
+.pf-obs-where {
+  font: 600 calc(var(--pf-px) * 22 / 0.8) / 1 var(--primitives-font-family-sans-serif);
+  text-anchor: middle;
+  fill: var(--context-content-color);
+  stroke: #fff;
+  stroke-width: calc(var(--pf-px) * 6 / 0.8);
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-drop,
+  .pf-obs-shot.pf-drop {
+    animation: none;
+  }
+
+}

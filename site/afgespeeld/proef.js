@@ -1032,6 +1032,7 @@
   });
   var otherRepairs = M.repairs.filter(function (r) { return r.criterion !== "2.4.3"; });
   var VO = M.voiceover, R = M.repair, signer = M.signer;
+  var OBS_P03 = M.observation.steps.filter(function (s) { return s.id === "v-243-0034"; })[0];
   var SENTENCE = "Tab vanuit het menu Meer opties slaat de rest van de pagina over";
   // The count of the engine rule that reports scroll areas without a keyboard, on the start page.
   // The first evaluation after the last round: every criterion has its verdict.
@@ -1062,7 +1063,9 @@
     voiceover: { hold: 13, lines: [L("Nu luistert loep met een echte schermlezer: VoiceOver in Safari, op " + pn(VO[0].n) + ".", 0.1),
       L("Verderop dient wat VoiceOver zei als bewijs bij de oordelen over 3.3.1, 4.1.2, 4.1.3 en 3.3.7. Geen bevinding steunt erop.", 8.5)] },
     judge: { hold: 13, lines: [L("De beoordelaar van 2.4.3 opent het menu Meer opties op " + pn(M.page) + ", 700 breed, en drukt één keer op Tab. De focus gaat naar GitHub.", 0.1)] },
-    check: { hold: 13, lines: [L("De controleur drukt drie keer op Tab. Na GitHub verlaat de focus de pagina.", 0.1)] },
+    w1: { hold: 10, lines: [L("Eerst " + pn(OBS_P03.n) + ", op " + OBS_P03.width + " breed. Menu open, één keer Tab, en de focus is van de pagina af.", 0.1)] },
+    w3: { hold: 7, lines: [L("Dan kijkt de controleur in de code. Het menu staat helemaal achteraan, na de voet.", 0.1)] },
+    check: { hold: 14, lines: [L("De controleur drukt drie keer op Tab. Na GitHub verlaat de focus de pagina.", 0.1)] },
     finding: { hold: null, lines: [L("2.4.3 voldoet niet: " + M.finding.title + ".", 0.1),
       L("De controleur vond hetzelfde op een andere pagina, op een andere breedte: P03, 1008 breed. Ook daar verlaat de focus de pagina na het menu.", 4.7)] },
     report: { hold: 11.5, lines: [L("Om 19:24 loopt de evaluatie nog eens, en het rapport is klaar. loep schrijft het zelf, van voorblad tot bijlagen.", 0.1), L("2.4.3 voldoet niet: “" + SENTENCE + "”.", 7)] },
@@ -1332,8 +1335,11 @@
     if (c[6]) spec.cls = "pf-bad";
     return spec;
   }
+  // A command a moment plays itself gets its tile from that moment, not a second one from the clock.
+  var owned = {};
   D.commands.forEach(function (c) {
     at(c[0], function () {
+      if (owned[c[8]]) return;
       tile("R", agentTile(c));
       var e = byN[c[4]];
       if (e && e.box.classList.contains("pf-chosen")) blink(e, c[9] && c[5] === W && e.mode !== "smal" ? c[9] : null);
@@ -1624,7 +1630,8 @@
     if (name === "Ga direct naar de inhoud") return deep(d, ["nldd-skip-link", "a"]);
     if (name === "Richtlijnen") return deep(d, ["#sidebar-open", "button"]);
     if (name === "Bekijken") return deep(d, ["#content nldd-collection nldd-card nldd-container:nth-of-type(2) nldd-button", "a"]);
-    return null;
+    if (name === "Meer opties") return byText(d, "button", name);
+    return byText(d, "a", name);
   }
   var ring = null;
   function focusOn(fr, name) {
@@ -1695,9 +1702,15 @@
   cue("judge", M.judge.at, 9, [[0, null], [1.5, menuShot], [9, menuShot]],
     [[BOOK.judge.lines[0].after, function () { line("judge"); }]]
       .concat([[0.2, function () { tabsFor("before", M.judge.stops, judgeTimes.slice(0, M.judge.stops.length + 2), "b-243"); }]])).busyUntil = judgeTimes[judgeTimes.length - 1] + 1;
-  cue("check", M.check.at, 13, [[0, null], [1.5, menuShot], [13, menuShot]],
+  // W2: the same on P21 at 700 wide. Its numbers land on the worksheet as the menu opens, after the
+  // third Tab, and with the screenshot the checker took of where the focus landed.
+  var checkLast = checkTimes[checkTimes.length - 1];
+  cue("check", M.check.at, 14, [[0, null], [1.5, menuShot], [12.6, menuShot], [14, null]],
     [[BOOK.check.lines[0].after, function () { line("check"); }],
-      [0.2, function () { tabsFor("before", M.check.stops, checkTimes.slice(0, M.check.stops.length + 2), "v-243"); }]]).busyUntil = checkTimes[checkTimes.length - 1] + 1;
+      [0.2, function () { tabsFor("before", M.check.stops, checkTimes.slice(0, M.check.stops.length + 2), "v-243"); }],
+      [checkTimes[1], function () { obChip("v-243-0041"); obChip("v-243-0042"); }],
+      [checkLast + 0.05, function () { obChip("v-243-0043"); }],
+      [checkLast + 0.9, function () { obChip("v-243-0044"); obShot(finding, "v-243-0044", 0); }]]).busyUntil = checkLast + 2;
   // Actions of a hold are known only when the hold starts: the copy must be there.
   var scheduled = [];
   function tabsFor(which, stops, times, who) {
@@ -1705,6 +1718,166 @@
     if (!fr) return;
     tabs(fr, stops, times, who).forEach(function (a) { scheduled.push(a); });
   }
+  // Observation 3 of 2.4.3 as it grew. While measuring, each command of the checker that ends up under
+  // Bewijs leaves its number on a worksheet in the margin of the agents (W1 on P03, W2 on P21, W3 in the
+  // code). At 15:23:56 the checker writes the observation from them (W4); at 19:24 the report prints it
+  // in appendix A (W5). Which sentence goes with which numbers is the replay's own link, made by page and
+  // width, by kind of command or by an outcome; the run only says which numbers carry the observation.
+  var OB = M.observation, obStep = {};
+  OB.steps.forEach(function (s) { obStep[s.id] = s; });
+  function obCommand(id) { return D.commands.filter(function (c) { return c[8] === id; })[0]; }
+  var p03 = byN[obStep["v-243-0034"].n], p03Width = obStep["v-243-0034"].width, p03X = (W - p03Width) / 2;
+  var W1 = obStep["v-243-0033"].at - 0.3, W3 = obStep["v-243-0047"].at - 0.1;
+  ["v-243-0033", "v-243-0034", "v-243-0035", "v-243-0036", "v-243-0037", "v-243-0038", "v-243-0047", "v-243-0048"].forEach(function (id) { owned[id] = true; });
+  // The worksheet: above the wall of the agents, a tray where the numbers land.
+  var obSheet = node("section", "pf-obs");
+  obSheet.setAttribute("aria-hidden", "true");
+  obSheet.appendChild(node("p", "pf-obs-head", "Werkblad van de controleur van " + OB.criterion));
+  var obForm = node("dl", "pf-obs-form"), obField = {};
+  [["checked", "Onderzocht"], ["how", "Hoe"], ["observed", "Waargenomen"], ["evidence", "Bewijs"]].forEach(function (f) {
+    var row = node("div", "pf-obs-row pf-obs-" + f[0]);
+    row.appendChild(node("dt", null, f[1]));
+    obField[f[0]] = row.appendChild(node("dd"));
+    obForm.appendChild(row);
+  });
+  obSheet.appendChild(obForm);
+  var obMachine = obSheet.appendChild(node("p", "pf-obs-machine"));
+  var obTray = obSheet.appendChild(node("ol", "pf-obs-tray"));
+  el.right.parentNode.insertBefore(obSheet, el.right);
+  // A number on the worksheet. What the checker did that is not under Bewijs lands too, grey and without number.
+  var obChips = {};
+  function obChip(id) {
+    var s = obStep[id];
+    var c = node("li", "pf-obs-chip" + (s.inEvidence ? "" : " pf-obs-aside"), s.inEvidence ? id : s.cmd === "focus" ? "focus" : s.arg === "ArrowDown" ? "pijl omlaag" : s.cmd);
+    obChips[id] = c;
+    obTray.appendChild(c);
+    obSheet.classList.add("pf-on");
+    // Only when played: a jump puts the numbers in place without anything falling.
+    if (landingTo === null) c.classList.add("pf-drop");
+    return c;
+  }
+  // The tile of one of the checker's commands, and its number on the worksheet.
+  function obDo(id) {
+    var c = obCommand(id), spec = agentTile(c);
+    var st = obStep[id];
+    if (st.inEvidence) spec.cls = (spec.cls ? spec.cls + " " : "") + "pf-hi";
+    // A Tab after which the focus is outside the page is the defect itself.
+    if (st.stops && st.stops[st.stops.length - 1] === null) { spec.cls = "pf-bad"; spec.say = c[1] + ", Tab: " + st.saidNl; }
+    tile("R", spec);
+    obChip(id);
+  }
+  // The picture the checker took, laid over the copy it was taken of.
+  var obShots = {};
+  function obShot(e, id, x) {
+    var s = obStep[id], fig = node("figure", "pf-obs-shot");
+    var img = node("img");
+    img.alt = "";
+    img.src = s.picture;
+    img.width = s.size[0];
+    img.height = s.size[1];
+    fig.appendChild(img);
+    fig.appendChild(node("figcaption", null, "Schermafbeelding " + id));
+    fig.style.left = x + "px";
+    e.box.insertBefore(fig, e.wide);
+    obShots[id] = fig;
+    if (landingTo === null) fig.classList.add("pf-drop");
+    return fig;
+  }
+  function p03Shot() { return on(p03, [p03X, 0, p03Width, 640]); }
+
+  // W1: P03 at 1008 wide. The checker focuses Meer opties, opens it, presses arrow down, then Tab, and the
+  // focus leaves the page; three more and it is on Home at the top. Then a screenshot.
+  var p03Tabs = obStep["v-243-0037"].stops;
+  var w1Hold = cue("w1", W1, 10, [[0, null], [1.2, p03Shot], [8.8, p03Shot], [10, null]], [
+    [0.1, function () { line("w1"); }],
+    [0.6, function () { obDo("v-243-0033"); focusOn(p03.frames.ev, "Meer opties"); }],
+    [1.6, function () { obDo("v-243-0034"); var fr = p03.frames.ev; menu(fr); focusOn(fr, "Over NeRDS"); }],
+    [2.6, function () { obDo("v-243-0035"); }],
+    [3.6, function () { obDo("v-243-0036"); focusOn(p03.frames.ev, null); }],
+    [4.8, function () { focusOn(p03.frames.ev, p03Tabs[0]); }],
+    [5.4, function () { focusOn(p03.frames.ev, p03Tabs[1]); }],
+    [6.0, function () { obDo("v-243-0037"); focusOn(p03.frames.ev, p03Tabs[2]); }],
+    [7.0, function () { obDo("v-243-0038"); obShot(p03, "v-243-0038", p03X); }]
+  ]);
+  w1Hold.busyUntil = 8;
+
+  // W3: the order in the code, from 0048, on its own screenshot of the whole page next to the copy: the
+  // last stops are the footer at the bottom, the stops after them are the menu at the top.
+  var ORDER_K = 0.8, orderX = 720, obStrip = null;
+  // The camera starts at the footer, at the bottom of the page, and follows the order up to the menu at the top.
+  function stripAt(y) { return function () { return on(finding, [orderX - 40, y * ORDER_K - 210, 640, 420]); }; }
+  var orderUp = OB.order.jumps[0], orderFrom = OB.order.stops.filter(function (st) { return st.i === orderUp.from; })[0], orderTo = OB.order.stops.filter(function (st) { return st.i === orderUp.to; })[0];
+  function orderStrip() {
+    var o = OB.order, s = obStep[o.id], NS = "http://www.w3.org/2000/svg";
+    var box = node("div", "pf-obs-strip");
+    box.style.left = orderX + "px";
+    box.style.width = s.size[0] * ORDER_K + "px";
+    box.style.height = s.size[1] * ORDER_K + "px";
+    var img = node("img");
+    img.alt = "";
+    img.src = s.picture;
+    img.width = s.size[0] * ORDER_K;
+    img.height = s.size[1] * ORDER_K;
+    box.appendChild(img);
+    var svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 " + s.size[0] + " " + s.size[1]);
+    svg.setAttribute("width", s.size[0] * ORDER_K);
+    svg.setAttribute("height", s.size[1] * ORDER_K);
+    function add(tag, attrs, text) {
+      var n = document.createElementNS(NS, tag);
+      Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+      if (text != null) n.textContent = text;
+      svg.appendChild(n);
+      return n;
+    }
+    var mid = o.stops.map(function (st) { return [st.x + st.w / 2, st.y + st.h / 2]; });
+    o.stops.forEach(function (st, i) {
+      if (i) {
+        var up = o.jumps.some(function (j) { return j.from === o.stops[i - 1].i && j.to === st.i; });
+        var ln = add("line", { x1: mid[i - 1][0], y1: mid[i - 1][1], x2: mid[i][0], y2: mid[i][1], class: up ? "pf-obs-up" : "pf-obs-seq" });
+        if (up) { box.upLine = ln; box.upLength = Math.hypot(mid[i][0] - mid[i - 1][0], mid[i][1] - mid[i - 1][1]); }
+      }
+    });
+    o.stops.forEach(function (st) {
+      add("rect", { x: st.x - 4, y: st.y - 4, width: st.w + 8, height: st.h + 8, class: "pf-obs-stop pf-obs-" + st.where });
+    });
+    // The order number of each stop, and once per group where it is: the footer, the menu.
+    // Stacked stops (the menu) carry their number on the left, stops in a row above.
+    o.stops.forEach(function (st, i) {
+      var left = st.where === "menu";
+      add("text", { x: left ? st.x - 14 : mid[i][0], y: left ? (st.h > 40 ? st.y - 8 : mid[i][1]) : st.y - 14, class: "pf-obs-numtext pf-obs-" + st.where + (left ? " pf-obs-left" : "") }, String(st.i));
+    });
+    var groups = {};
+    o.stops.forEach(function (st) {
+      var g = groups[st.where] = groups[st.where] || { from: st.i, to: st.i, top: st.y, bottom: st.y + st.h };
+      g.to = st.i;
+      g.top = Math.min(g.top, st.y);
+      g.bottom = Math.max(g.bottom, st.y + st.h);
+    });
+    // The menu is named above it, at the top of the page; the footer below it, at the bottom.
+    var WHERE = { voet: "de voet", menu: "het menu" };
+    Object.keys(groups).forEach(function (k) {
+      var g = groups[k];
+      if (WHERE[k]) add("text", { x: s.size[0] / 2, y: k === "menu" ? g.top - 60 : g.bottom + 70, class: "pf-obs-where" }, g.from + " tot " + g.to + ": " + WHERE[k]);
+    });
+    box.appendChild(svg);
+    finding.box.insertBefore(box, finding.wide);
+    if (landingTo === null) box.classList.add("pf-drop");
+    return box;
+  }
+  // The jump up is drawn as the camera follows it, on the time of the moment: a jump in time draws it whole.
+  var UP_FROM = 2.6, UP_TO = 4.4;
+  cue("w3", W3, 7, [[0, null], [1.4, stripAt(orderFrom.y)], [UP_FROM, stripAt(orderFrom.y)], [UP_TO, stripAt(orderTo.y)], [5.9, stripAt(orderTo.y)], [7, null]], [
+    [0.1, function () { line("w3"); }],
+    [0.4, function () { obDo("v-243-0047"); }],
+    [1.4, function () { obDo("v-243-0048"); obStrip = orderStrip(); }]
+  ], function (h) {
+    if (!obStrip || !obStrip.upLine) return;
+    var f = ease((h - UP_FROM) / (UP_TO - UP_FROM));
+    obStrip.upLine.style.strokeDasharray = obStrip.upLength;
+    obStrip.upLine.style.strokeDashoffset = (obStrip.upLength * (1 - f)).toFixed(1);
+  }).busyUntil = UP_TO + 1;
+
   // The finding, and the measurements that carry it: the camera goes from one to the next.
   var evidence = M.finding.evidence.map(function (id) { return D.commands.filter(function (c) { return c[8] === id; })[0]; }).filter(Boolean);
   var jumps = [[0, null]];
@@ -1715,7 +1888,7 @@
     if (e === finding || !c[5] || c[5] === W || narrowed[e.n]) return;
     narrowed[e.n] = c[5];
     at(M.finding.at - 1200, function () { live(e, "ev", { width: c[5], x: (W - c[5]) / 2, scheme: c[10] ? "dark" : "light" }); });
-    at(M.finding.at, function () {
+    at(e === p03 ? W1 - 20 : M.finding.at, function () {
       e.box.classList.add("pf-special");
       e.box.style.setProperty("--pf-copy-x", (W - c[5]) / 2 + "px");
       // Marks measured at 1280 would sit wrong on the narrower copy.
@@ -1725,6 +1898,8 @@
     });
     at(M.finding.at + 60, function () {
       drop(e, "ev");
+      Object.keys(obShots).forEach(function (id) { obShots[id].remove(); });
+      if (obStrip) obStrip.remove();
       e.box.classList.remove("pf-special");
       e.box.style.removeProperty("--pf-copy-x");
       [e.wide, e.narrowMarks].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); });
@@ -2532,7 +2707,7 @@
   keys.sort(function (a, b) { return a[0] - b[0]; });
   // Lines only in the holds where the line is the moment: the close-up of a contrast, the Tabs of 2.4.3,
   // the measurements that carry the finding, and the Tabs after the report.
-  var lineMoments = [zoomAt, M.judge.at, M.check.at, M.finding.at, M.recheck.at];
+  var lineMoments = [zoomAt, M.judge.at, W1, M.check.at, W3, M.finding.at, M.recheck.at];
   holds.forEach(function (h) { h.lines = h.lines || lineMoments.some(function (x) { return Math.abs(h.t - x) < 0.01; }); });
   holds.sort(function (a, b) { return a.t - b.t; });
 
@@ -2886,7 +3061,7 @@
         modes: pages.map(function (e) { return e.mode + "/" + e.tag.textContent + "/" + e.box.className.replace(" pf-busy", "").replace(" pf-out", ""); }).join("|"),
         frames: pages.map(function (e) { return Object.keys(e.frames).sort().join(","); }).join("|"),
         cam: { x: +cam.x.toFixed(2), y: +cam.y.toFixed(2), s: +cam.s.toFixed(5) },
-        left: wall(el.left), right: wall(el.right), desk: desk.className + "/" + (desk.getAttribute("data-act") || "") + "/" +
+        left: wall(el.left), right: wall(el.right), sheet: obSheet.className + "/" + Array.prototype.map.call(obTray.children, function (c) { return c.textContent; }).join(","), desk: desk.className + "/" + (desk.getAttribute("data-act") || "") + "/" +
           Object.keys(cardsBy).filter(function (k) { return cardsBy[k].className.indexOf("pf-current") >= 0; }).join(",")
       };
     },
