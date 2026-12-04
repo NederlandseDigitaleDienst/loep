@@ -232,8 +232,11 @@ test("agents die tegelijk draaien starten een paar seconden na elkaar, een agent
   );
   const started = readFileSync(times, "utf8").trim().split("\n").map(Number).sort((a, b) => a - b);
   assert.equal(started.length, 3);
-  assert.ok(started[1]! - started[0]! >= 350, `tweede start na ${started[1]! - started[0]!} ms`);
-  assert.ok(started[2]! - started[1]! >= 350, `derde start na ${started[2]! - started[1]!} ms`);
+  // Each timestamp includes the startup of a node process on a busy runner, so one gap can come out short by
+  // a startup's worth. Without staggering the gaps are close to 0; the sum of two 400 ms gaps stays well above.
+  assert.ok(started[1]! - started[0]! >= 200, `tweede start na ${started[1]! - started[0]!} ms`);
+  assert.ok(started[2]! - started[1]! >= 200, `derde start na ${started[2]! - started[1]!} ms`);
+  assert.ok(started[2]! - started[0]! >= 650, `derde start ${started[2]! - started[0]!} ms na de eerste`);
 });
 
 test("een agent draait op het model van de run, of op dat van zijn rol (#787)", async () => {
