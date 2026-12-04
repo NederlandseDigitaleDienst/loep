@@ -1911,15 +1911,16 @@
       mark(e, [ox + r.left - 4, r.top - 4, r.width + 8, r.height + 8], "pf-m-now", "R");
     }
     var h = spot("f247", f[0], { page: e, width: 320, height: 800, view: [ox - 160, 0, 640, 1000],
-      steps: [[0.3, function (fr) {
-          var d = doc(fr), b = d && byText(d, "button", "Feedback"); if (b) b.click();
-          // What the subtitle said alone before: the trigger and, below, the severity, now on the wall.
+      // The trigger on "zag iets"; the window on the narrow screen when the agent measures again; Enter
+      // on "Enter"; the button below the edge on "schuift onder de rand".
+      steps: [[word("f247", 0, 1, 0.3, 0.3), function () {
           tile("R", { k: "act", c: "act", sign: "↻", text: "2.4.11", p: "15:13", say: "Aanleiding: de controleur van 2.4.11, om 15:13.", cls: "pf-hi" });
         }],
-        [1.4, function (fr) { ringAt(fr); }],
-        [2.4, function (fr) { if (btn) { btn.click(); } }],
-        [2.9, function (fr) {
-          [e.wide].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); }); ringAt(fr);
+        [word("f247", 1, 0, 0.5, 0.6), function (fr) { var d = doc(fr), b = d && byText(d, "button", "Feedback"); if (b) b.click(); }],
+        [word("f247", 1, 1, 0.05, 1.4), function (fr) { ringAt(fr); }],
+        [word("f247", 1, 1, 0.4, 2.4), function (fr) { if (btn) { btn.click(); } }],
+        [word("f247", 1, 1, 0.6, 2.9), function (fr) { [e.wide].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); }); ringAt(fr); }],
+        [word("f247", 1, 3, 0.5, 3.4), function () {
           tile("R", { k: "act", c: "act", sign: "↓", text: "725 → 857", p: pn(1) + " 320", say: "2.4.7 voldoet niet: de knop met de focus schuift van 725 naar 857 pixels, onder de rand van 800. Ernst: midden.", cls: "pf-bad" });
         }]] });
     verdictCell("2.4.7", h);
