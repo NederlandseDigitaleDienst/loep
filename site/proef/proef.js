@@ -1581,12 +1581,14 @@
         setMode(e, o.dark ? "donker" : "licht", (o.dark ? "donker, " : "licht, ") + width + " breed" + (scale !== 1 ? ", " + Math.round(scale * 100) + "%" : ""));
         tagged(e, true);
       }]].concat(BOOK[id].lines.map(function (l, i) { return [l.after, function () { line(id, i); }]; })).concat([
-      [0.9, function () {
+      [o.markAt || 0.9, function () {
         var pad = o.pad || 4;
         if (o.box) mark(e, [ox + o.box[0] * scale - pad, o.box[1] * scale - pad, o.box[2] * scale + 2 * pad, o.box[3] * scale + 2 * pad], o.cls || "pf-m-now", "R");
         (o.more || []).forEach(function (b) { mark(e, [ox + b[0] * scale - 4, b[1] * scale - 4, b[2] * scale + 8, b[3] * scale + 8], o.cls || "pf-m-now", null); });
+      }, "fixed"],
+      [o.tileAt || 0.9, function () {
         if (o.tile) { var spec = o.tile(); spec.cls = "pf-hi"; spec.c = "again"; tile("R", spec); }
-      }]].concat((o.steps || []).map(function (st) { return [st[0], function () { st[1](fr); }, "fixed"]; }))
+      }, "fixed"]].concat((o.steps || []).map(function (st) { return [st[0], function () { st[1](fr); }, "fixed"]; }))
       .concat([[d, function () {
         e.box.classList.remove("pf-special");
         e.box.style.removeProperty("--pf-copy-x");
@@ -1889,7 +1891,10 @@
   }
   // 1.4.4: the agent sets the page to 200 percent, as a window of 640 at twice the size.
   if (c144) {
-    spot("f144", c144[0] - 1, { page: byN[c144[4]], width: 640, scale: 2, box: c144[9], cls: "pf-m-failed", tile: function () { return agentTile(c144); } });
+    // The block on "twee keer zo groot", the measurement on "1,78".
+    spot("f144", c144[0] - 1, { page: byN[c144[4]], width: 640, scale: 2, box: c144[9], cls: "pf-m-failed",
+      tile: function () { return { k: "act", c: "act", sign: "⊕", text: "1,78 ×", p: pn(c144[4]) + " 640", say: "1.4.4 voldoet niet: op 200% wordt de tekst in het citaatblok maar 1,78 keer zo groot.", cls: "pf-bad" }; },
+      markAt: word("f144", 0, 1, 0.5, 0.9), tileAt: word("f144", 0, 2, 0.45, 2.5) });
     more("f144", "1.4.4", c144[0] - 1);
   }
   // The last round: 2.4.7 turns. In the copy at 320 by 800, as in the run: the feedback window opens, the
