@@ -167,6 +167,10 @@ def main(run_dir: Path, site: Path, ds_repo: Path, nerds_repo: Path) -> None:
 
     # Steps in their real order. The two gates, the task rounds and the walks are named from what they did.
     out_steps = [{"command": s["command"], "name": STEP_NAMES.get(s["command"], s["command"]), "from": sec(s["startedAt"]), "to": sec(s["at"])} for s in steps]
+    # A round of check-site: how many recipes it played back and how many problems it found.
+    for o, s in zip(out_steps, steps):
+        if s["command"] == "check-site":
+            o["replays"], o["problems"] = s.get("replays"), s.get("problems")
 
     # Every page of the sample, in the order of the run, with its Tab stops and contrast measurements
     # where the run placed them, and the screenshots the run took of it as stand-ins.
@@ -276,9 +280,44 @@ def main(run_dir: Path, site: Path, ds_repo: Path, nerds_repo: Path) -> None:
     print(f"proef/duimen: {len(with_picture)} pictures, {sum(f.stat().st_size for f in thumbs.glob('*.webp')) // 1024} kB")
 
     # The recipes replayed by check-site, with the pages they were replayed on.
-    replays = [{"recipe": r["recipe"], "ok": r["ok"], "after": r["after"][:60],
+    # The replays of the last round, each with its recipe: the page and width it starts on, its steps
+    # with the place of each, and the postcondition before and after as check-site read it.
+    # What the explorer typed, by the name of the value in the recipe: the run keeps it on the command.
+    entered = {}
+    for c in raw:
+        if c[1] == "verken" and c[2] == "type":
+            obs = run.json(f"observations/verken/{c[8].split('-')[1]}.json")
+            entered[obs["args"][-1]] = (obs.get("result") or {}).get("entered")
+
+    def outcome(before: str, after: str) -> str:
+        """The postcondition of a replay in a few words: the count that changed, or the text."""
+        import re
+        if "Gekopieerd" in before:
+            return "Gekopieerd: niet zichtbaar, dan zichtbaar"
+        if 'waarde "' in after:
+            return "waarde leeg, dan “" + after.split('waarde "', 1)[1].rstrip('"') + "”"
+        b, a = re.findall(r"\d+", before), re.findall(r"\d+", after)
+        if "aria-expanded" in before:
+            return f"open: {b[-1]}, dan {a[-1]}"
+        if "dialoog" in before:
+            return f"dialoog open: {b[0]}, dan {a[0]}"
+        return f"zichtbaar: {b[-1]}, dan {a[-1]}"
+
+    def replay_out(r):
+        rec = run.json(f"recipes/{r['recipe']}.json")
+        url = rec["start"]["url"].split("#")[0]
+        return {"recipe": r["recipe"], "ok": r["ok"], "outcome": outcome(r["before"], r["after"]),
+                "page": number[by_url[url]] if url in by_url else None, "width": rec["start"]["width"], "saved": sec(rec["savedAt"]),
+                "steps": [[st["command"], [entered.get(x, x) for x in st["args"]] if st["command"] == "type" else st["args"], st["target"], st["locators"].get("name"), st["locators"].get("role"), st["locators"].get("nth", 0)] for st in rec["steps"]],
                 "pages": sorted({number[by_url[t["url"].split("#")[0]]] for t in r.get("onPageTypes") or [] if t.get("reached") and t["url"].split("#")[0] in by_url})}
-               for r in check_replays(run)]
+    replays = [replay_out(r) for r in check_replays(run)]
+
+    # One state measured while the mouse points at a control: the button Feedback on the start page.
+    hover_row = next(r for r in run.json("states.json")["hoverContrast"]
+                     if r["control"].startswith('button "Feedback"') and r["page"] == "P01" and r["trigger"] == "hover" and not r.get("viewport"))
+    ht = hover_row["texts"][0]
+    hover = {"page": 1, "control": hover_row["control"], "where": hover_row["where"], "text": ht["text"],
+             "fg": ht["foreground"], "bg": ht["background"], "ratio": ht["ratio"], "required": ht["required"]}
 
     # The recipe the explorer recorded, step by step on the commands that made it, and its replays.
     recipe = run.json(f"recipes/{RECIPE}.json")
@@ -417,7 +456,7 @@ def main(run_dir: Path, site: Path, ds_repo: Path, nerds_repo: Path) -> None:
 
     at_once = {s["command"]: s.get("atOnce") for s in steps if s.get("atOnce")}
     data = {"t0": t0.strftime("%H:%M:%S"), "date": t0.strftime("%Y-%m-%d"), "steps": out_steps, "atOnce": at_once, "variants": VARIANTS, "outcomes": OUTCOMES, "kinds": KINDS,
-            "track": track, "commands": commands, "replays": replays, "recipe": recipe_out, "criteria": criteria, "moments": moments, "states": data_states,
+            "hover": hover, "track": track, "commands": commands, "replays": replays, "recipe": recipe_out, "criteria": criteria, "moments": moments, "states": data_states,
             # The gate before the agents begin: every check with its note and whether it held.
             "gate": [[c["noteNl"], bool(c["ok"])] for c in run.json("gate.json")["checks"]]}
     data = scrub(data)

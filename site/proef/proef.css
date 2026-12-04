@@ -1689,3 +1689,136 @@ pre {
 .pf-m.pf-m-off {
   visibility: hidden;
 }
+
+/* Recorded and played back, side by side. */
+.pf-compare {
+  width: min(52rem, 92%);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--primitives-space-8) var(--primitives-space-24);
+  inset: auto auto var(--primitives-space-16) 50%;
+  transform: translateX(-50%);
+}
+
+.pf-compare ol {
+  margin: 0;
+  padding-left: 1.4em;
+}
+
+.pf-compare-out {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-weight: 600;
+}
+
+/* The rounds of check-site: a row of boxes per round, one per recipe. */
+.pf-rounds {
+  position: absolute;
+  z-index: 5;
+  inset: var(--primitives-space-12) auto auto var(--primitives-space-12);
+  padding: var(--primitives-space-12) var(--primitives-space-16);
+  background: var(--semantics-surfaces-base-background-color);
+  color: var(--context-content-color);
+  border: 1px solid var(--semantics-dividers-color);
+  font: 13px/1.4 var(--primitives-font-family-sans-serif);
+  display: none;
+}
+
+.pf-rounds.pf-on {
+  display: block;
+}
+
+.pf-rounds.pf-on.pf-held {
+  display: none;
+}
+
+.pf-round {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 0;
+  opacity: 0.35;
+}
+
+.pf-round.pf-on {
+  opacity: 1;
+}
+
+.pf-round-name {
+  width: 5.5em;
+}
+
+.pf-box {
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border: 1px solid var(--context-content-secondary-color);
+}
+
+.pf-box.pf-box-ok {
+  border-color: var(--semantics-content-success-color);
+  background: var(--semantics-content-success-color);
+}
+
+.pf-box-bad {
+  width: auto;
+  height: auto;
+  padding: 0 6px;
+  font-size: 12px;
+  visibility: hidden;
+}
+
+.pf-box-bad.pf-box-on {
+  visibility: visible;
+  border-color: var(--semantics-content-critical-color);
+  color: var(--semantics-content-critical-color);
+}
+
+/* A state measured with its own colours: the text as it was, on the background it had. */
+.pf-swatch {
+  inset: auto auto var(--primitives-space-16) 50%;
+  transform: translateX(-50%);
+  width: auto;
+}
+
+.pf-chip {
+  display: inline-block;
+  padding: 2px 10px;
+  font-weight: 600;
+}
+
+/* The close, without motion: every slide in one section that scrolls. */
+.pf-outro.pf-all {
+  overflow-y: auto;
+  align-content: start;
+}
+
+.pf-outro.pf-all .pf-slide {
+  grid-area: auto;
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  padding-block: var(--primitives-space-16);
+}
+
+.pf-outro.pf-all .pf-slide h2 {
+  font-size: clamp(1.5rem, 2.4vw, 2.25rem);
+}
+
+.pf-outro-links {
+  margin: var(--primitives-space-16) 0;
+  padding-left: 1.25em;
+  font: clamp(1.125rem, 1.6vw, 1.5rem) / 1.5 var(--primitives-font-family-sans-serif);
+}
+
+.pf-outro-again[hidden] {
+  display: none;
+}
+
+.pf-slide a {
+  color: var(--context-link-color);
+}
+
+.pf-slide a:hover {
+  color: var(--context-link-is-hovered-color);
+}

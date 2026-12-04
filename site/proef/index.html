@@ -23,6 +23,7 @@
     .pf-about-text { position: static; width: auto; }
     .pf-intro, .pf-slide { position: static; visibility: visible; opacity: 1; transform: none; padding: 0; }
     .pf-slide h2 { font-size: 1.25rem; }
+    .pf-outro-again { display: none; }
   </style></noscript>
 </head>
 <body>
@@ -32,20 +33,24 @@
   <noscript><p>Zonder JavaScript speelt dit onderzoek niet af. Hieronder staat wat loep die dag deed, en het oordeel per criterium.</p></noscript>
   <section class="pf-intro" data-pf="intro" aria-label="Inleiding">
     <div class="pf-slide" data-slide="intro1">
-      <h2>loep onderzoekt hoe toegankelijk een website is</h2>
-      <p>Volgens WCAG 2.2 en 2.1, niveau A en AA. Scripts en agents doen het werk, een mens tekent voor de uitkomst. Een experiment van de Nederlandse Digitale Dienst.</p>
+      <h2>Een toegankelijkheidsonderzoek dat je vaker kunt doen</h2>
+      <p>Scripts en agents toetsen een site op WCAG. Een mens leest het rapport en tekent.</p>
     </div>
     <div class="pf-slide" data-slide="intro2">
-      <h2>Zo vaak als je wilt</h2>
-      <p>Een onderzoek gebeurt meestal eens in de drie jaar, op een pagina of vijftien. Intussen gaat er elke week iets nieuws live.</p>
+      <h2>Nu gebeurt zo'n onderzoek meestal eens in de drie jaar</h2>
+      <p>Op een pagina of vijftien. Intussen gaat er elke week iets nieuws live.</p>
     </div>
     <div class="pf-slide" data-slide="intro3">
-      <h2>Elke uitspraak heeft een bron</h2>
-      <p>Elke zin in het rapport verwijst naar een vastgelegde waarneming. Wat niet vast te stellen was, staat er ook in.</p>
+      <h2>Elke zin in het rapport wijst naar een meting</h2>
+      <p>Een oordeel zonder vastgelegde waarneming laat een script niet door.</p>
     </div>
     <div class="pf-slide" data-slide="intro4">
-      <h2>Wat je nu ziet</h2>
-      <p>Het onderzoek van nerds.digitaledienst.overheid.nl op 29 oktober 2026, van 12:58 tot 21:18, in een paar minuten.</p>
+      <h2>29 oktober 2026: drie uur in een paar minuten</h2>
+      <p>Het echte onderzoek van nerds.digitaledienst.overheid.nl, alle 29 pagina's, op een kopie van de site van die dag.</p>
+    </div>
+    <div class="pf-slide" data-slide="intro5">
+      <h2>Wat je ziet, gebeurde echt</h2>
+      <p>Elke klik, elke Tab en elke meting komt uit de run, op het tijdstip waarop ze gebeurde. Alleen de klok loopt sneller.</p>
     </div>
     <nldd-button class="pf-skip" appearance="secondary" text="Sla de inleiding over" data-pf="skip" hidden></nldd-button>
   </section>
@@ -246,14 +251,52 @@
         <p>Veraf zijn de pagina's de schermafbeeldingen die loep toen maakte. Dichtbij is het een kopie van NeRDS 0.3.11, gebouwd uit <a href="https://github.com/NederlandseDigitaleDienst/NeRDS">de broncode</a> (EUPL 1.2), en voor het herstel 0.3.14.</p>
         <p>Bij contrast staat elke pagina vier keer naast elkaar. De smalle versies op 320 breed zijn opnames van diezelfde kopie, want op die breedte bewaarde de run geen schermafbeelding. Ze staan even hoog als de brede, dus kleiner dan op ware grootte.</p>
         <p>Tekst in een schermafbeelding, en in een tegel die de gemeten kleuren van de site toont, hoort bij de meting. Die tekst houdt het contrast dat de site had, ook als dat te laag is.</p>
-        <p>Eerst komen vier dia's als inleiding, die je kunt overslaan. Het tempo kiest de weergave zelf. Tussen twee momenten gaat hij snel, bij een moment wacht hij. Met Vorige en Volgende, of met de stappen onder de klok, spring je naar het begin van een stap of moment.</p>
+        <p>Eerst komen vijf dia's als inleiding, die je kunt overslaan, en aan het eind zes dia's als slot. Het tempo kiest de weergave zelf. Tussen twee momenten gaat hij snel, bij een moment wacht hij. Met Vorige en Volgende, of met de stappen onder de klok, spring je naar het begin van een stap of moment.</p>
         <p>De Tabs van 2.4.3 spelen we na door de focus te zetten in de volgorde die de run vond, niet met echte toetsaanslagen.</p>
         <p>Binnen het meten bewaart de run geen tijd per pagina of per meting. Die verdelen we gelijk over de tijd van de stap.</p>
+        <p>Van de rondes waarin een script de recepten naspeelt, bewaart de run per ronde het aantal recepten en problemen, niet de tijd van elke naspeling. Welk onderdeel in ronde 1 geen recept had, is afgeleid uit de sporen in de run, omdat de laatste ronde het bestand met de details overschreef. De dertien naspelingen van de laatste ronde spelen we aan het eind van die ronde achter elkaar na, elk in een eigen kopie.</p>
+        <p>Om 15:59 had elk criterium een oordeel; daar eindigt het onderzoek zelf, na drie uur. Om 19:24 liep de evaluatie nog eens, en die versie is om 19:41 getekend.</p>
         <p>Het rapport, het aftekenen en het herstel horen niet bij de site en liggen daarom op een eigen werkblad. De kaarten van de pull requests zijn opgebouwd uit de openbare repositories: titel, tijd, omvang en de echte wijziging, zonder de namen van wie eraan werkten. De klok loopt alleen over dit onderzoek en de site; de wijziging in het designsysteem draagt haar eigen datum op haar kaart.</p>
         <p>Het rapport in beeld is de versie die later die avond is gepubliceerd. Daarin staan al de handtekening, de besluiten en de nametingen, die er om 19:24 nog niet in stonden.</p>
       </div>
     </details>
   </div>
+  <section class="pf-intro pf-outro" data-pf="outro" aria-labelledby="pf-outro-title">
+    <h2 class="pf-hidden" id="pf-outro-title">Tot slot</h2>
+    <div class="pf-slide" data-slide="outro1">
+      <h2>In drie uur: 7.241 waarnemingen en 56 oordelen</h2>
+      <p>131 sessies van agents, 21.584 contrastmetingen, 3.670 Tab-stops. 9 criteria voldoen niet.</p>
+    </div>
+    <div class="pf-slide" data-slide="outro2">
+      <h2>Meten is nog geen oordelen</h2>
+      <p>Een regel-engine meldde 38 scrollgebieden op de startpagina zonder toetsenbord. De controleur mat dat ze niet scrollen, en 2.1.1 voldoet.</p>
+      <p>Twee oordelen draaiden om bij een tweede blik: 2.4.3 bij de controleur, 2.4.7 in de laatste ronde.</p>
+    </div>
+    <div class="pf-slide" data-slide="outro3">
+      <h2>Elke zin is terug te volgen</h2>
+      <p>Van de bevinding in het rapport naar de uitsnede, en van daar naar het commando dat haar maakte, met tijd en sessie.</p>
+    </div>
+    <div class="pf-slide" data-slide="outro4">
+      <h2>Het bleef niet bij een rapport</h2>
+      <p>Dezelfde avond kwam NeRDS 0.3.14 uit. Zes van de acht gebreken waren daarna opgelost, nagemeten door loep. Voor de andere twee is herstel gepland.</p>
+    </div>
+    <div class="pf-slide" data-slide="outro5">
+      <h2>loep is een experiment</h2>
+      <p>“Het instrument meet en legt bewijs vast; het oordeel is van de mens die het rapport aftekent.”</p>
+      <p>“Gemeten is steeds tegen de sleutel van de eigen testsite. Met het oordeel van een deskundige is deze keten nog niet vergeleken.”</p>
+      <p><a href="https://github.com/NederlandseDigitaleDienst/loep/blob/main/docs/methode.md">Lees de methode</a> voordat je een rapport ergens voor gebruikt.</p>
+    </div>
+    <div class="pf-slide" data-slide="outro6">
+      <h2>Zelf proberen</h2>
+      <p>Vraag je assistent: “Toets https://voorbeeld.nl op toegankelijkheid.”</p>
+      <ul class="pf-outro-links">
+        <li><a href="../#assistent">Begin met je assistent</a></li>
+        <li><a href="../voorbeeld/nerds/2026-10-29/">Lees het rapport van dit onderzoek</a></li>
+        <li><a href="https://github.com/NederlandseDigitaleDienst/loep">Bekijk de code</a></li>
+      </ul>
+      <nldd-button class="pf-outro-again" appearance="secondary" text="Speel opnieuw af" data-pf="outroAgain" hidden></nldd-button>
+    </div>
+  </section>
 </main>
 </body>
 </html>

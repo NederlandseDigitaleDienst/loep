@@ -24,7 +24,7 @@
   var ui = {
     say: part("say"), toggle: part("toggle"), back: part("back"), next: part("next"), again: part("again"), clock: part("clock"), rate: part("rate"),
     meter: part("meter"), steps: part("steps"), criteria: part("criteria"), site: part("site"), read: part("read"), announce: part("announce"),
-    intro: part("intro"), skip: part("skip"), points: []
+    intro: part("intro"), skip: part("skip"), outro: part("outro"), outroAgain: part("outroAgain"), points: []
   };
   var pristine = part("stage").cloneNode(true);
   var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -321,6 +321,8 @@
       doc.addEventListener("click", function (ev) { if (ev.isTrusted) ev.preventDefault(); }, true);
       doc.addEventListener("submit", function (ev) { ev.preventDefault(); }, true);
       frame.contentWindow.open = function () { return null; };
+      // The copy may not write to the clipboard of the visitor; a copy button still does what it did in the run.
+      try { Object.defineProperty(frame.contentWindow.navigator, "clipboard", { value: { writeText: function () { return Promise.resolve(); }, readText: function () { return Promise.resolve(""); } } }); } catch (err) { /* keep the browser's own */ }
       fr.ready = true;
       scheme(fr);
       setTimeout(function () { frame.classList.add("pf-ready"); }, 250);
@@ -659,12 +661,17 @@
   }
   // The slide of the moment over the stage; when the last one ends, it gives way to the stage behind it.
   function introPaint() {
-    var k = holding !== null && holds[holding].slide != null ? holds[holding].slide : -1;
+    var h = holding !== null ? holds[holding] : null;
+    var k = h && h.slide != null ? (h.outro ? 100 : 0) + h.slide : -1;
     if (k === introShown) return;
     introShown = k;
-    ui.intro.classList.toggle("pf-on", k >= 0);
+    ui.intro.classList.toggle("pf-on", k >= 0 && k < 100);
+    ui.outro.classList.toggle("pf-on", k >= 100);
+    // Without motion the close is one section to read, all slides at once.
+    ui.outro.classList.toggle("pf-all", reduced && k >= 100);
     slides.forEach(function (sl, i) { sl.classList.toggle("pf-on", i === k); });
-    ui.skip.hidden = k < 0;
+    outroSlides.forEach(function (sl, i) { sl.classList.toggle("pf-on", i + 100 === k); });
+    ui.skip.hidden = !(k >= 0 && k < 100);
   }
   var introShown = null;
   // Close up in a moment only the page of the moment is in view: a neighbour would be its screenshot,
@@ -745,7 +752,11 @@
   var checks = step("check-site"), collect = step("collect")[0], contrast = step("contrast")[0], states = step("states")[0], gates = step("gate");
   var lastCheck = checks[checks.length - 1];
   // The end: the last finding the owner marks as solved, after the rechecks.
-  var end = Math.max.apply(null, M.decisions.filter(function (d) { return d[1] === "opgelost"; }).map(function (d) { return d[0]; })) + 4;
+  // After the last decision the camera takes in the whole picture, then the closing slides.
+  var closeAt = Math.max.apply(null, M.decisions.map(function (d) { return d[0]; })) + 4;
+  // Slides follow each other a millisecond of run time apart: each hold must lie before the next slide.
+  var SLIDE = 0.001;
+  var end = closeAt + 0.01;
   var home = byN[1];
   var finding = byN[M.page];
   var recipe = D.recipe, made = recipe.made, rFrom = made[0][0], rTo = recipe.savedAt;
@@ -781,18 +792,29 @@
   var decisionGroups = [];
   M.decisions.forEach(function (d) {
     var g = decisionGroups[decisionGroups.length - 1];
-    if (g && d[0] - g.t < 30) g.list.push(d); else decisionGroups.push({ t: d[0], list: [d] });
+    // Decisions within two minutes of each other are one moment; the same decision twice is said once.
+    if (g && d[0] - g.t < 120) { if (!g.list.some(function (x) { return x[1] === d[1] && x[2] === d[2]; })) g.list.push(d); }
+    else decisionGroups.push({ t: d[0], list: [d] });
   });
   var otherRepairs = M.repairs.filter(function (r) { return r.criterion !== "2.4.3"; });
   var VO = M.voiceover, R = M.repair, signer = M.signer;
   var SENTENCE = "Tab vanuit het menu Meer opties slaat de rest van de pagina over";
+  // The count of the engine rule that reports scroll areas without a keyboard, on the start page.
+  // The first evaluation after the last round: every criterion has its verdict.
+  var evaluated = step("evaluate")[0].to;
+  function sia84() { var r = (byN[1].p.engines || []).filter(function (x) { return x[2] === "sia-r84"; })[0]; return r ? r[4] : "?"; }
   var BOOK = {
     find: { at: inventory.from + 1, lines: [L("loep krijgt één adres en zoekt de pagina's van de site.")] },
     sample: { at: sample.from, lines: [L("Alle " + pages.length + " pagina's gaan in de steekproef, ook de foutpagina.")] },
     explore: { at: explore.from, lines: [L("Een agent verkent de site en schrijft recepten om menu's en vensters te openen.")] },
     recipe: { at: recipeAt ? recipeAt[0] : null, lines: [L("Het recept process-feedback is opgenomen: Feedback openen, Vraag kiezen, een tekst typen.")] },
-    checks: { at: checks[0].from, lines: [L("Een script speelt elk recept na op een verse pagina, vier rondes, tot alles klopt.")] },
-    replayed: { at: replayAt + 9, hold: 3, lines: [L("Nagespeeld, met dezelfde uitkomst: het venster gaat open en de tekst staat erin.")] },
+    checks: { at: checks[0].from, lines: [L("Een recept is hoe loep een menu of venster opnieuw opent, zodat ook wat achter een klik zit gemeten wordt. Een script speelt elk recept na op een verse pagina.")] },
+    round1: { at: checks[0].to, lines: [L("Ronde 1: elf recepten doen wat ze zeggen. Maar de knop Kopieer op " + pn(4) + " staat in geen enkel recept.")] },
+    recorded: { hold: 5, lines: [L("De agent zoekt de knop op, klikt, en het label Gekopieerd verschijnt. Dat wordt het recept code-kopieren.", 0.1)] },
+    recorded2: { hold: 4, lines: [L("Er komt er nog een bij: Meer opties in de hoofdnavigatie, een knop die pas op 1008 breed verschijnt.", 0.1)] },
+    round2: { at: checks[1].to, lines: [L("Ronde 2: dertien recepten, geen probleem. “OK: het sitemodel klopt en elk recept doet wat het zegt.”")] },
+    replayed: { at: replayAt + 9, hold: 7, lines: [L("Opgenomen door de agent, nagespeeld door het script: dezelfde stappen, dezelfde uitkomst. Het venster gaat open en de tekst staat erin.", 0.1)] },
+    replays: { hold: 14, lines: [L("De laatste ronde: dertien recepten, elk op een verse pagina, en elk doet wat het belooft.", 0.1)] },
     collect: { at: collect.from, lines: [L("Nu meet loep, " + D.atOnce.collect + " pagina's tegelijk: twee regel-engines, en een Tab-loop over alles wat focus krijgt, licht, donker en smal.")] },
     contrast: { at: contrast.from, lines: [L("Dezelfde pagina wordt tegelijk in licht en donker gemeten, op 1280 en op 320 breed: " +
       num(pages.reduce(function (n, e) { return n + e.p.contrast.length; }, 0)) + " contrastmetingen over " + pages.length + " pagina's.")] },
@@ -809,7 +831,7 @@
     check: { hold: 13, lines: [L("De controleur drukt drie keer op Tab. Na GitHub verlaat de focus de pagina.", 0.1)] },
     finding: { hold: null, lines: [L("2.4.3 voldoet niet: " + M.finding.title + ".", 0.1),
       L("De controleur vond hetzelfde op een andere pagina, op een andere breedte: P03, 1008 breed. Ook daar verlaat de focus de pagina na het menu.", 4.7)] },
-    report: { hold: 16, lines: [L("Het rapport is klaar. loep schrijft het zelf, van voorblad tot bijlagen.", 0.1), L("2.4.3 voldoet niet: “" + SENTENCE + "”.", 7)] },
+    report: { hold: 16, lines: [L("Om 19:24 loopt de evaluatie nog eens, en het rapport is klaar. loep schrijft het zelf, van voorblad tot bijlagen.", 0.1), L("2.4.3 voldoet niet: “" + SENTENCE + "”.", 7)] },
     sign: { hold: 12, lines: [L("Een mens leest het rapport en tekent het: " + signer.role + ", " + signer.organisation + ".", 0.1),
       L("Daarna is het verzegeld: een sha256 over het getekende rapport. Wie een teken verandert, krijgt een ander zegel.", 6)] },
     repair: { hold: 26, lines: [L("De bevinding was niet nieuw: een eerder onderzoek met loep vond haar al op " + R.earlier.date + ".", 4),
@@ -828,7 +850,16 @@
     f312: { hold: 3, lines: [L("3.1.2 voldoet niet: een link begint met vijf Engelse woorden, zonder eigen taal.", 0.1)] },
     c312: { hold: 2, lines: [L("De controleur meet 3.1.2 opnieuw op een verse pagina en komt tot hetzelfde oordeel.", 0.1)] },
     f144: { hold: 4, lines: [L("De agent zet de pagina op 200%. De tekst in het citaatblok wordt maar 1,78 keer zo groot: 1.4.4 voldoet niet.", 0.1)] },
-    f247: { hold: 5, lines: [L("In de laatste ronde draait 2.4.7 om: na Enter op Link toevoegen schuift de knop met de focus van 725 naar 857 pixels, onder de rand van het scherm van 800.", 0.1)] },
+    f247: { hold: 7, lines: [L("In de laatste ronde draait 2.4.7 om. De aanleiding kwam om 15:13 van de controleur van 2.4.11.", 0.1),
+      L("Na Enter op Link toevoegen schuift de knop met de focus van 725 naar 857 pixels, onder de rand van het scherm van 800. Ernst: midden.", 2.9)] },
+    f246: { hold: 4, lines: [L("2.4.6 voldoet niet: op " + pn(13) + " staan onder één kop twee uitklappers die allebei Praktische tips heten, met verschillende tips erin.", 0.1)] },
+    f246b: { hold: 4, lines: [L("Nagemeten in NeRDS 0.3.14: de twee uitklappers hebben nu elk een eigen naam. 2.4.6 is opgelost.", 0.1)] },
+    f211: { hold: 6, lines: [L("Meten is nog geen oordelen. De regel-engine Alfa meldt op de startpagina " + sia84() + " scrollgebieden die het toetsenbord niet bereikt, zoals deze paginatitel.", 0.1),
+      L("De controleur meet: overflow visible, de titel scrolt niet. 2.1.1 voldoet.", 3)] },
+    f1412: { hold: 5, lines: [L("Met de ruimere tekstafstand uit WCAG past Over NeRDS niet meer in de navigatie. De link schuift achter de knop Meer opties en blijft te bereiken: 1.4.12 voldoet.", 0.1)] },
+    closing: { hold: 4, lines: [L("Dit was het hele onderzoek: 29 pagina's, de metingen links, de agents rechts, en 56 oordelen.", 0.1)] },
+    evaluated: { at: evaluated, lines: [L(clock(evaluated).slice(0, 5) + ": elk criterium heeft een oordeel. Het onderzoek zelf duurde drie uur.")] },
+    hover: { hold: 4, lines: [L("Ook de toestanden worden gemeten. Wijst de muis Feedback aan, dan komt er een grijs vlak achter de tekst: " + ratio(D.hover.ratio) + " : 1, de eis is " + ratio(D.hover.required) + " : 1.", 0.1)] },
     others: { at: Math.max.apply(null, otherRepairs.map(function (r) { return r.to; })) + 1,
       lines: [L("Ook nagemeten en opgelost: " + otherRepairs.map(function (r) { return r.criterion; }).join(", ") + ".")] }
   };
@@ -840,10 +871,17 @@
   // The introduction: its slides are text in the page, so the words are in one place. Each holds the
   // clock as long as it takes to read, until a spoken fragment sets the length.
   var slides = Array.prototype.slice.call(ui.intro.querySelectorAll(".pf-slide"));
-  slides.forEach(function (sl) {
-    var text = sl.querySelector("h2").textContent + ". " + sl.querySelector("p").textContent;
-    var words = text.split(/\s+/).length;
-    BOOK[sl.getAttribute("data-slide")] = { hold: Math.max(4, Math.round(words / 3 + 1.5)), lines: [L(text, 0.1)] };
+  var outroSlides = Array.prototype.slice.call(ui.outro.querySelectorAll(".pf-slide"));
+  // A slide is said line by line: the heading with its first paragraph, then each paragraph after it.
+  slides.concat(outroSlides).forEach(function (sl) {
+    var parts = Array.prototype.map.call(sl.querySelectorAll("p"), function (x) { return x.textContent; });
+    parts[0] = sl.querySelector("h2").textContent + ". " + parts[0];
+    var lines = [], after = 0.1;
+    parts.forEach(function (text) {
+      lines.push(L(text, after));
+      after += Math.max(2.5, text.split(/\s+/).length / 3 + 0.5);
+    });
+    BOOK[sl.getAttribute("data-slide")] = { hold: Math.max(4, Math.round(after + 1)), lines: lines };
   });
   D.book = BOOK;
   function line(id, i) { say(BOOK[id].lines[i || 0].text); }
@@ -864,11 +902,20 @@
   // 0. The introduction, before anything is found: one slide after the other.
   var slideHolds = slides.map(function (sl, i) {
     var id = sl.getAttribute("data-slide");
-    var h = cue(id, i * 0.00002, BOOK[id].hold, [[0, null], [1, overview]], [[0.1, function () { line(id); }]]);
+    var h = cue(id, i * SLIDE, BOOK[id].hold, [[0, null], [1, overview]], [[0.1, function () { line(id); }]]);
     h.slide = i;
     return h;
   });
-  var introEnd = slides.length * 0.00002 + 0.0002;
+  var introEnd = slides.length * SLIDE + 0.0002;
+
+  // The close: the whole picture for a moment, then the slides that say what was seen.
+  cue("closing", closeAt, 4, [[0, null], [1.5, overview], [4, overview]], [[0.1, function () { line("closing"); }]]);
+  outroSlides.forEach(function (sl, i) {
+    var id = sl.getAttribute("data-slide");
+    var h = cue(id, closeAt + SLIDE * (i + 1), BOOK[id].hold, [[0, null], [1, overview]], [[0.1, function () { line(id); }]]);
+    h.slide = i;
+    h.outro = true;
+  });
 
   // 1. One address; loep finds the pages, and takes all of them in the sample. The stack grows.
   key(0, overview);
@@ -968,16 +1015,13 @@
   // The run keeps the replays of the last round only: the earlier rounds are one tile each.
   checks.forEach(function (c, i) {
     if (i < checks.length - 1) {
-      at(c.from, function () { tile("L", { k: "act", c: "round", sign: "▶", text: "ronde " + (i + 1), say: "Naspelen, ronde " + (i + 1) + ": de run bewaart alleen wat de laatste ronde naspeelde." }); });
+      at(c.to, function () {
+        tile("L", { k: "act", c: "round", sign: c.problems ? "▶ ✕" : "▶ ✓", text: "ronde " + (i + 1), cls: c.problems ? "pf-bad" : "",
+          say: "Naspelen, ronde " + (i + 1) + ": " + c.replays + " recepten nagespeeld, " + (c.problems ? c.problems + " onderdeel zonder recept" : "alles klopt") });
+      });
       return;
     }
-    D.replays.forEach(function (r, k) {
-      var t = c.from + ((k + 1) * (c.to - c.from)) / (D.replays.length + 1);
-      at(t, function () {
-        tile("L", { k: "act", c: "replay", sign: r.ok ? "▶ ✓" : "▶ ✕", text: r.recipe.replace(/^component-/, ""), p: "ronde " + (i + 1), say: "Naspelen, ronde " + (i + 1) + ": " + r.recipe + (r.ok ? ", zelfde uitkomst" : ", andere uitkomst"), cls: r.ok ? "" : "pf-bad" });
-        r.pages.forEach(function (n) { if (byN[n]) blink(byN[n], null, 0.4); });
-      });
-    });
+    // The last round plays its recipes in a row at its end, in the copies (see "The last round" below).
   });
   at(lastCheck.from, function () { var fr = home.frames.rec; if (fr && fr.ready) { fr.ready = false; fr.frame.classList.remove("pf-ready"); fr.frame.contentWindow.location.reload(); } });
   at(replayAt, function () { recipeStep(0, clock(replayAt), true); });
@@ -1328,7 +1372,7 @@
     var e = o.page, width = o.width || W, scale = o.scale || 1, ox = (W - width * scale) / 2, key = "spot-" + id, prev = null, fr = null;
     var rect = o.box ? [ox + o.box[0] * scale - 40, Math.max(0, o.box[1] * scale - 220), o.box[2] * scale + 80, 520] : [ox, 0, width * scale, 700];
     if (o.view) rect = o.view;
-    at(x - 300, function () { fr = live(e, key, { width: width, x: ox, scale: scale, height: o.height || Math.ceil(e.h / scale), scheme: o.dark ? "dark" : "light" }); });
+    at(x - 300, function () { fr = live(e, key, { width: width, x: ox, scale: scale, height: o.height || Math.ceil(e.h / scale), scheme: o.dark ? "dark" : "light", version: o.version }); });
     at(x + 120, function () { drop(e, key); });
     var d = BOOK[id].hold;
     // The tile of the moment stays in the wall while it lasts, so its line has a start.
@@ -1362,8 +1406,180 @@
   function more(id, name, x) { MORE.push({ name: name, t: x, moment: id, small: true }); }
 
   // The recipe the script plays back: the moment the window is open and the text is in it.
-  cue("replayed", replayAt + 9, 3, [[0, null], [3, function () { return on(home, sheetBox); }]], [[0.1, function () { line("replayed"); }]]);
+  // Recorded and played back side by side: the agent's commands on the right, the script's steps on
+  // the left, and the outcome check-site read.
+  var compare = node("div", "pf-gate pf-compare");
+  el.view.appendChild(compare);
+  (function () {
+    var left = node("div", "pf-compare-col"), right = node("div", "pf-compare-col");
+    left.appendChild(node("p", "pf-gate-title", "Nagespeeld door het script, ronde " + checks.length + ", " + clock(replayAt).slice(0, 5)));
+    right.appendChild(node("p", "pf-gate-title", "Opgenomen door de agent, " + clock(recipe.made[0][0]).slice(0, 5)));
+    // The same steps on both sides: the recipe's own, with the time the agent did each and what it typed.
+    var full = D.replays.filter(function (r) { return r.recipe === recipe.name; })[0];
+    var done = recipe.made.filter(function (c) { return ["click", "select", "type"].indexOf(c[1]) >= 0; });
+    var ls = node("ol", null), rs = node("ol", null);
+    recipe.steps.forEach(function (st, i) {
+      var value = full && full.steps[i] && full.steps[i][1].length ? ": “" + full.steps[i][1][0] + "”" : "";
+      var text = st.command + " " + st.name + value;
+      ls.appendChild(node("li", null, text));
+      rs.appendChild(node("li", null, (done[i] ? clock(done[i][0]) + ", " : "") + text));
+    });
+    left.appendChild(ls);
+    right.appendChild(rs);
+    compare.appendChild(left);
+    compare.appendChild(right);
+    var out = node("p", "pf-compare-out", "Uitkomst, volgens check-site: " + recipe.replay.after.replace(/^.*waarde /, "waarde ") + (recipe.replay.ok ? ". Zelfde uitkomst." : "."));
+    compare.appendChild(out);
+  })();
+  cue("replayed", replayAt + 9, 7, [[0, null], [7, function () { return on(home, sheetBox); }]], [[0.1, function () { line("replayed"); compare.classList.add("pf-on"); }], [7, function () { compare.classList.remove("pf-on"); }]]);
   more("replayed", "Recept nagespeeld", replayAt + 9);
+
+  // The rounds of check-site as rows of boxes, one per recipe, ticked as the round goes. The run keeps
+  // the count per round, not the time of each replay: the boxes share the time of the round evenly.
+  var rounds = node("div", "pf-rounds");
+  el.view.appendChild(rounds);
+  rounds.appendChild(node("p", "pf-gate-title", "Recepten naspelen"));
+  checks.forEach(function (c, i) {
+    var row = node("p", "pf-round");
+    row.appendChild(node("span", "pf-round-name", "Ronde " + (i + 1)));
+    var boxes = [];
+    for (var k = 0; k < (c.replays || 0); k++) boxes.push(row.appendChild(node("span", "pf-box")));
+    var bad = null;
+    if (c.problems) { bad = row.appendChild(node("span", "pf-box pf-box-bad", "Kopieer")); bad.title = "onderdeel zonder recept"; }
+    rounds.appendChild(row);
+    boxes.forEach(function (b, k) { at(c.from + ((k + 1) * (c.to - c.from)) / (boxes.length + 1), function () { b.classList.add("pf-box-ok"); }); });
+    if (bad) at(c.to, function () { bad.classList.add("pf-box-on"); });
+    at(c.from, function () { row.classList.add("pf-on"); });
+  });
+  at(checks[0].from, function () { rounds.classList.add("pf-on"); });
+  at(collect.from, function () { rounds.classList.remove("pf-on"); });
+  more("round1", "Ronde 1", checks[0].to);
+  more("round2", "Ronde 2", checks[1].to);
+
+  // Between round 1 and 2 the agent records the missing button, and one more: both in the copy.
+  var codeRecipe = D.replays.filter(function (r) { return r.recipe === "component-code-kopieren"; })[0];
+  var navRecipe = D.replays.filter(function (r) { return r.recipe === "component-meer-opties-hoofdnavigatie"; })[0];
+  var cFind = cmd("verken-0189"), cClick = cmd("verken-0190"), nFind = cmd("verken-0193"), nClick = cmd("verken-0194");
+  function press(fr, steps) {
+    var d = doc(fr);
+    if (!d) return null;
+    var hit = null;
+    steps.forEach(function (st) { var tgt = deep(d, st[2]); if (tgt) { hit = tgt; perform(tgt, st); } });
+    return hit;
+  }
+  function perform(tgt, st) {
+    if (st[0] === "click") tgt.click();
+    else if (st[0] === "select") {
+      var sel = tgt.tagName === "SELECT" ? tgt : tgt.querySelector && tgt.querySelector("select");
+      if (sel) { for (var o = 0; o < sel.options.length; o++) if (sel.options[o].text.trim() === st[1][0]) sel.selectedIndex = o; sel.dispatchEvent(new Event("change", { bubbles: true })); }
+    } else if (st[0] === "type") {
+      var field = tgt.matches && tgt.matches("input, textarea") ? tgt : (tgt.shadowRoot || tgt).querySelector && (tgt.shadowRoot || tgt).querySelector("input, textarea");
+      if (field) { field.value = st[1][0] || ""; field.dispatchEvent(new Event("input", { bubbles: true, composed: true })); }
+    }
+  }
+  if (codeRecipe && cFind && cClick) {
+    spot("recorded", cClick[0], { page: byN[4], box: cFind[9], cls: "pf-m-agent", view: [cFind[9][0] - 520, cFind[9][1] - 260, 640, 420],
+      tile: function () { return agentTile(cClick); },
+      steps: [[1.6, function (fr) { press(fr, codeRecipe.steps); }], [3, function () { tile("R", agentTile(cmd("verken-0191"))); }]] });
+    more("recorded", "Opgenomen: Kopieer", cClick[0]);
+  }
+  if (navRecipe && nFind && nClick) {
+    var nx = (W - 1008) / 2;
+    spot("recorded2", nClick[0], { page: byN[10], width: 1008, box: nFind[9], cls: "pf-m-agent", view: [nx + nFind[9][0] - 300, -70, 720, 470],
+      tile: function () { return agentTile(nClick); },
+      steps: [[1.4, function (fr) { press(fr, navRecipe.steps); }], [2.6, function () { tile("R", agentTile(cmd("verken-0195"))); }]] });
+    more("recorded2", "Opgenomen: Meer opties", nClick[0]);
+  }
+
+  // The last round, all thirteen in a row, each in its own fresh copy: the control gets its mark, the
+  // steps happen, the menu or window opens, and the tile says what changed.
+  (function () {
+    var T = lastCheck.to, seq = [], o = 0.6;
+    D.replays.forEach(function (r, k) {
+      var e = byN[r.page];
+      if (!e) return;
+      var d = 0.75 + 0.35 * r.steps.length;
+      seq.push({ r: r, e: e, key: "rp-" + k, at: o, d: d, ox: (W - r.width) / 2 });
+      o += d;
+    });
+    var total = o + 0.8;
+    BOOK.replays.hold = Math.ceil(total);
+    seq.forEach(function (q) {
+      at(checks[1].to, function () { live(q.e, q.key, { width: q.r.width, x: q.ox, height: 800, scheme: "light" }); });
+      at(T + 1, function () { drop(q.e, q.key); });
+    });
+    function only(q) {
+      // Any other copy of this page, such as one loaded ahead for a later moment, steps aside.
+      Object.keys(q.e.frames).forEach(function (k) { q.e.frames[k].frame.style.visibility = k === q.key ? "" : "hidden"; });
+    }
+    function targetBox(q) {
+      var d = doc(q.e.frames[q.key]), tgt = d && deep(d, q.r.steps[0][2]);
+      if (!tgt) return null;
+      var b = tgt.getBoundingClientRect();
+      return b.width ? [q.ox + b.left, b.top, b.width, b.height] : null;
+    }
+    function viewOf(q) {
+      var b = targetBox(q) || [q.ox + q.r.width / 2 - 60, 60, 120, 40];
+      var w = Math.max(560, Math.min(q.r.width + 160, 900)), h = w * 0.62;
+      return on(q.e, [Math.max(q.ox - 80, b[0] + b[2] / 2 - w / 2), Math.max(0, b[1] + b[3] / 2 - h / 3), w, h]);
+    }
+    var path = [[0, null]], actions = [[0.1, function () { line("replays"); }]];
+    seq.forEach(function (q) {
+      path.push([q.at, function () { return viewOf(q); }]);
+      path.push([q.at + q.d - 0.15, function () { return viewOf(q); }]);
+      actions.push([q.at - 0.05, function () {
+        if (q.prev === undefined) q.prev = q.e.mode;
+        tagged(q.e, true);
+        q.e.box.style.setProperty("--pf-copy-x", q.ox + "px");
+        setMode(q.e, "licht", "licht, " + q.r.width + " breed");
+        only(q);
+        [q.e.wide, q.e.narrowMarks].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); });
+      }]);
+      // What happens in the copy waits for the copy: a step runs once its time has come and the copy is loaded.
+      q.todo = [[0.15, function () {
+        // The run's window was 800 high: a control further down is scrolled to, as the browser did.
+        var d = doc(q.e.frames[q.key]), tgt = d && deep(d, q.r.steps[0][2]);
+        if (tgt) tgt.scrollIntoView({ block: "center" });
+        var b = targetBox(q);
+        if (b) mark(q.e, [b[0] - 5, b[1] - 5, b[2] + 10, b[3] + 10], "pf-m-tab", "L"); }]];
+      q.r.steps.forEach(function (st, j) {
+        q.todo.push([0.4 + j * 0.35, function () { var d = doc(q.e.frames[q.key]), tgt = d && deep(d, st[2]); if (tgt) perform(tgt, st); }]);
+        actions.push([q.at + 0.4 + j * 0.35, function () {
+          tile("L", { k: "act", c: "act", sign: SIGNS[st[0]] || "▶", text: st[3] || st[0], p: pn(q.r.page), say: "Naspelen: " + st[0] + " " + (st[3] || "") + (st[0] === "type" ? ", “" + st[1][0] + "”" : "") });
+        }]);
+      });
+      actions.push([q.at + q.d - 0.2, function () {
+        tile("L", { k: "act", c: "replay", sign: q.r.ok ? "▶ ✓" : "▶ ✕", text: q.r.recipe.replace(/^(component|process)-/, ""), p: pn(q.r.page) + (q.r.width !== W ? " " + q.r.width : ""),
+          say: "Nagespeeld: " + q.r.recipe + ", " + q.r.outcome, cls: "pf-hi" });
+      }]);
+    });
+    actions.push([total - 0.1, function () {
+      seq.forEach(function (q) {
+        if (q.prev === undefined) return;
+        q.e.box.classList.remove("pf-special");
+        Object.keys(q.e.frames).forEach(function (k) { q.e.frames[k].frame.style.visibility = ""; });
+        q.e.box.style.removeProperty("--pf-copy-x");
+        [q.e.wide, q.e.narrowMarks].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); });
+        tagged(q.e, false);
+        setMode(q.e, q.prev || "licht");
+        q.prev = undefined;
+      });
+    }]);
+    path.push([total, overview]);
+    // The copy shows once it is loaded; until then the page stays as the run photographed it.
+    function tick(held) {
+      seq.forEach(function (q) {
+        var now = held >= q.at - 0.05 && held < q.at + q.d - 0.05 && held < total - 0.1, fr = q.e.frames[q.key];
+        if (!now) return;
+        q.e.box.classList.toggle("pf-special", !!(fr && fr.ready));
+        if (!fr || !fr.ready) return;
+        while (q.todo.length && held >= q.at + q.todo[0][0]) q.todo.shift()[1]();
+      });
+    }
+    var h = cue("replays", T, Math.ceil(total), path, actions, tick);
+    h.lines = true;
+    more("replays", "Ronde " + checks.length + " nagespeeld", T);
+  })();
 
   // One Tab stop close up: the real focus on Home in the copy of P01, with its contrast from the run.
   var homeStop = home.p.stops.filter(function (st) { return st[5] === "Home"; })[0];
@@ -1441,6 +1657,92 @@
         [2.9, function (fr) { [e.wide].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); }); ringAt(fr); }]] });
     verdictCell("2.4.7", h);
     more("f247", "2.4.7 draait om", f[0]);
+  })();
+
+  // Mark an element found in the copy; side "R" gives it the line of the moment.
+  function markIn(fr, e, el, cls, side, ox) {
+    if (!el) return null;
+    var r = el.getBoundingClientRect();
+    return r.width ? mark(e, [(ox || 0) + r.left - 4, r.top - 4, r.width + 8, r.height + 8], cls, side) : null;
+  }
+  function tipsIn(fr) {
+    var d = doc(fr);
+    return d ? Array.prototype.slice.call(d.querySelectorAll("#content > details")).filter(function (x, i) { return i === 1 || i === 2; }) : [];
+  }
+
+  // 2.4.6: two expanders under one heading with the same name, and after the repair each its own.
+  (function () {
+    var c = crit("2.4.6"), e = byN[13];
+    if (!c || !c.judge || !e) return;
+    var view = [270, 3190, 1000, 520];
+    var h = spot("f246", c.judge[0], { page: e, view: view,
+      steps: [[0.9, function (fr) { tipsIn(fr).forEach(function (x, i) { markIn(fr, e, x.querySelector("summary") || x, "pf-m-failed", i ? null : "R"); }); }]],
+      tile: function () { return { k: "find", sign: "⌕", text: "Praktische tips", p: pn(13), say: "Twee uitklappers, één naam: Praktische tips, " + pn(13) }; } });
+    verdictCell("2.4.6", h);
+    more("f246", "2.4.6", c.judge[0]);
+    var fix = M.repairs.filter(function (r) { return r.criterion === "2.4.6"; })[0];
+    if (!fix) return;
+    spot("f246b", fix.from, { page: e, view: view, version: M.recheck.version,
+      steps: [[0.9, function (fr) { tipsIn(fr).forEach(function (x, i) { markIn(fr, e, x.querySelector("summary") || x, "pf-m-passed", i ? null : "R"); }); }]],
+      tile: function () { return { k: "find", sign: "⌕", text: "2.4.6 opgelost", p: pn(13), say: "Nagemeten in NeRDS " + M.recheck.version + ": twee namen, " + pn(13) }; } });
+    more("f246b", "2.4.6 nagemeten", fix.from);
+  })();
+
+  // A rule of an engine is no verdict: Alfa reports scroll areas, the checker measures that they do not scroll.
+  (function () {
+    var found = cmd("v-211-0125"), style = cmd("v-211-0126");
+    if (!found || !style) return;
+    var box = found[9];
+    var h = spot("f211", style[0], { page: home, box: box, cls: "pf-m-failed", view: [box[0] - 60, box[1] - 140, box[2] + 120, 420],
+      tile: function () { return agentTile(found); },
+      steps: [[3, function () {
+        [home.wide].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); });
+        mark(home, [box[0] - 4, box[1] - 4, box[2] + 8, box[3] + 8], "pf-m-passed", "R");
+        tile("R", agentTile(style));
+      }]] });
+    verdictCell("2.1.1", h);
+    more("f211", "2.1.1 voldoet", style[0]);
+  })();
+
+  // 1.4.12 passes: with the text spacing of WCAG, Over NeRDS moves behind Meer opties and stays reachable.
+  (function () {
+    var click = cmd("v-1412-0008");
+    if (!click) return;
+    var SPACING = "*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}p{margin-bottom:2em!important}";
+    function spaced(fr) {
+      var d = doc(fr);
+      if (!d) return;
+      var roots = [d];
+      (function walk(scope) { scope.querySelectorAll("*").forEach(function (n) { if (n.shadowRoot) { roots.push(n.shadowRoot); walk(n.shadowRoot); } }); })(d);
+      roots.forEach(function (r) { var st = d.createElement("style"); st.textContent = SPACING; (r.head || r).appendChild(st); });
+    }
+    function more1(fr) { var d = doc(fr); return d && byText(d, "button", "Meer opties"); }
+    var h = spot("f1412", click[0], { page: home, view: [380, -40, 780, 420],
+      tile: function () { return agentTile(cmd("v-1412-0002") || click); },
+      steps: [[0.6, function (fr) { spaced(fr); }],
+        [1.8, function (fr) { markIn(fr, home, more1(fr), "pf-m-agent", "R"); }],
+        [2.6, function (fr) { var b = more1(fr); if (b) b.click(); tile("R", agentTile(click)); }]] });
+    verdictCell("1.4.12", h);
+    more("f1412", "1.4.12 voldoet", click[0]);
+  })();
+
+  // One state: the mouse on Feedback, measured with the colours of that state.
+  (function () {
+    var hv = D.hover, at0 = states.from + 30;
+    if (!hv) return;
+    var sw = node("div", "pf-gate pf-swatch");
+    el.view.appendChild(sw);
+    sw.appendChild(node("p", "pf-gate-title", "Aangewezen met de muis, " + pn(hv.page)));
+    var chip = node("span", "pf-chip", hv.text);
+    chip.style.color = hv.fg;
+    chip.style.background = hv.bg;
+    sw.appendChild(chip);
+    sw.appendChild(node("span", null, " " + hv.fg + " op " + hv.bg + ", " + ratio(hv.ratio) + " : 1, eis " + ratio(hv.required) + " : 1"));
+    function feedback(fr) { var d = doc(fr); return d && deep(d, hv.where.split(" >>> ")); }
+    spot("hover", at0, { page: byN[hv.page], view: [760, -40, 620, 300],
+      tile: function () { return { k: "act", c: "act", sign: SIGNS.hover, text: hv.text, p: pn(hv.page), say: "Aanwijzen: " + hv.control + ", " + ratio(hv.ratio) + " : 1" }; },
+      steps: [[0.8, function (fr) { markIn(fr, byN[hv.page], feedback(fr), "pf-m-passed", "R"); sw.classList.add("pf-on"); }], [3.9, function () { sw.classList.remove("pf-on"); }]] });
+    more("hover", "Aanwijzen", at0);
   })();
 
   // What the run did, as a table and lists, is in the page itself (written by site-proef.py).
@@ -1709,14 +2011,17 @@
     ["Inleiding", 0], ["Pagina's vinden", Math.max(inventory.from, introEnd)], ["Steekproef", sample.from], ["Verkennen", explore.from], ["Recepten naspelen", checks[0].from], ["Meten", collect.from],
     ["Contrast", contrast.from], ["Toestanden", states.from], ["Poort", gates[0].from], ["Rondgang", firstOf.rondgang],
     ["Beoordelen", firstOf.beoordelaar], ["Controleren", firstOf.controleur], ["Laatste ronde", firstOf["laatste ronde"]],
-    ["Rapport", M.report, "human-doc"], ["Mens tekent", M.signed, "human"], ["Mens besluit", M.decided, "human"], ["Herstel", R.site[0].t], ["Nameting", M.recheck.at]
-  ].map(function (c) { return { name: c[0], t: c[1], human: c[2] === "human", step: true, moment: c[0] === "Inleiding" ? "intro1" : undefined }; }).concat([
+    ["Rapport", M.report, "human-doc"], ["Mens tekent", M.signed, "human"], ["Mens besluit", M.decided, "human"], ["Herstel", R.site[0].t], ["Nameting", M.recheck.at],
+    ["Tot slot", closeAt]
+  ].map(function (c) { return { name: c[0], t: c[1], human: c[2] === "human", step: true, moment: { "Inleiding": "intro1", "Tot slot": "closing" }[c[0]] }; }).concat([
     { name: "Contrast van dichtbij", t: BOOK.zoom.at, moment: "zoom" },
     { name: "VoiceOver", t: BOOK.voiceover.at, moment: "voiceover" },
     { name: "2.4.3", t: BOOK.judge.at, moment: "judge" }
   ]).concat(MORE).concat(slides.slice(1).map(function (sl, i) {
-    return { name: sl.querySelector("h2").textContent, t: (i + 1) * 0.00002, moment: sl.getAttribute("data-slide"), small: true };
-  })).sort(function (a, b) { return a.t - b.t; });
+    return { name: sl.querySelector("h2").textContent, t: (i + 1) * SLIDE, moment: sl.getAttribute("data-slide"), small: true };
+  })).concat(outroSlides.map(function (sl, i) {
+    return { name: sl.querySelector("h2").textContent, t: closeAt + SLIDE * (i + 1), moment: sl.getAttribute("data-slide"), small: true };
+  })).concat([{ name: "Elk criterium een oordeel", t: evaluated, small: true }]).sort(function (a, b) { return a.t - b.t; });
   points.forEach(function (pt) { if (pt.moment) pt.hold = holds.filter(function (h) { return Math.abs(h.t - pt.t - 0.0001) < 1e-6; })[0]; });
   var stepsOnly = points.filter(function (pt) { return pt.step; });
 
@@ -1890,6 +2195,7 @@
     apply(cam);
     solo();
     uncover();
+    rounds.classList.toggle("pf-held", holding !== null);
     introPaint();
     drawLines();
   }
@@ -2076,6 +2382,10 @@
   ui.back.addEventListener("click", back);
   ui.next.addEventListener("click", forward);
   ui.again.addEventListener("click", function () { jump(0, !reduced); });
+  if (!reduced) {
+    ui.outroAgain.hidden = false;
+    ui.outroAgain.addEventListener("click", function () { jump(0, true); ui.toggle.focus(); });
+  }
   // Skip the introduction: straight to the first step of the run, playing.
   ui.skip.addEventListener("click", function () {
     var k = points.findIndex(function (pt) { return pt.name === "Pagina's vinden"; });
@@ -2103,10 +2413,7 @@
       // Still: no playing. The steps and moments show their own still; it starts at the end.
       ui.toggle.classList.add("pf-gone");
       jump(points.length - 1);
-      run.land(run.end);
-      run.finish();
-      run.paint();
-      say("Je systeem vraagt om minder beweging, dus dit speelt niet af. Kies een stap voor een stilstaand beeld; je ziet nu de eindstand.");
+      say("Je systeem vraagt om minder beweging, dus dit speelt niet af. Kies een stap voor een stilstaand beeld; je ziet nu het slot.");
     } else {
       ui.toggle.removeAttribute("disabled");
       ui.toggle.addEventListener("click", function () { if (player.mode === "playing") pause(); else play(); });
