@@ -460,6 +460,7 @@
     var v = viewSize();
     el.world.style.transform = "translate(" + (v.w / 2 - c.x * c.s) + "px," + (v.h / 2 - c.y * c.s) + "px) scale(" + c.s + ")";
     if (taggedPages.length) pinTags(c, v);
+    if (voPanel && voPanel.corner) placeVo(c, v);
     // Lines of a fixed width on screen, recalculated only when the zoom changes a step.
     var step = Math.round(Math.log(c.s) / Math.log(1.25));
     if (step !== pxStep) { pxStep = step; el.world.style.setProperty("--pf-px", (1 / Math.pow(1.25, step)).toFixed(4) + "px"); }
@@ -2099,7 +2100,7 @@
   // 8b. VoiceOver in Safari: a real screen reader. What it said comes in a panel that belongs to the page it
   // reads, in its lower left corner: an instrument, not a subtitle. The utterance before stays above, small,
   // so the reading from element to element shows. The run keeps the sentences, not the element or a picture.
-  var VO_W = 560, VO_H = 184;
+  var VO_W = 376, VO_H = 104;
   var voPanel = null, captionUntil = 0;
   function showCaption(text, e, at) {
     if (!voPanel || voPanel.page !== e || !voPanel.el.isConnected) {
@@ -2108,7 +2109,7 @@
       var head = el.appendChild(node("p", "pf-vo-head"));
       var icon = head.appendChild(document.createElement("nldd-icon"));
       icon.setAttribute("icon", "speaker-volume-high");
-      icon.setAttribute("size", "20");
+      icon.setAttribute("size", "16");
       head.appendChild(document.createTextNode("VoiceOver in Safari, " + pn(e.n)));
       voPanel = { page: e, el: el, prev: el.appendChild(node("p", "pf-vo-prev")), now: el.appendChild(node("p", "pf-vo-now")) };
       e.wide.appendChild(el);
@@ -2116,8 +2117,18 @@
     var pos = at || [16, 16];
     voPanel.el.style.left = pos[0] + "px";
     voPanel.el.style.top = pos[1] + "px";
+    voPanel.corner = !!at;
+    if (at) placeVo(cam, viewSize());
     voPanel.prev.textContent = voPanel.now.textContent;
     voPanel.now.textContent = text;
+  }
+  // In the lower left corner of what the camera shows of the page, just above the band of the subtitle.
+  function placeVo(c, v) {
+    var e = voPanel.page, band = Math.min(100, v.h * 0.18);
+    var y = c.y + (v.h / 2 - band - 16) / c.s - e.y - VO_H;
+    var x = Math.max(0, c.x - v.w / 2 / c.s - e.x) + 16 / c.s;
+    voPanel.el.style.top = Math.max(0, y).toFixed(1) + "px";
+    voPanel.el.style.left = Math.min(x, W - 620 - VO_W - 16).toFixed(1) + "px";
   }
   function hideCaption() { if (voPanel) { voPanel.el.remove(); voPanel = null; } }
   VO.forEach(function (v, i) {
