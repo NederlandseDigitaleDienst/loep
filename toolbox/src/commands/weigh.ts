@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { canonicalJson, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import type { Evaluation } from "../lib/evaluation.ts";
@@ -21,8 +21,47 @@ const STAMP = join("verdicts", "weging.stamp.json");
  * parts together into PROPOSAL, in the order of their names.
  */
 const PARTS = join("verdicts", "weging");
-/** The hash of the PROPOSAL that check-weigh last put together from the parts: one the agent wrote itself is left alone. */
+/** What check-weigh last saw of the parts and last put together from them; see PartsRecord. */
 const PARTS_STAMP = join("verdicts", "weging.delen.json");
+
+/**
+ * The provenance of a PROPOSAL put together from parts. `proposalSha256` is the PROPOSAL the last merge wrote:
+ * one with another hash the agent wrote itself. `partsSha256` is the parts as check-weigh last saw them: parts
+ * that did not change since are left over and never replace a whole answer, parts that did are newer work.
+ * `parts` says where each entry of the PROPOSAL came from, so a fault is named in the part that holds it.
+ */
+interface PartsRecord {
+  proposalSha256?: string;
+  partsSha256: string;
+  parts: { name: string; tasks: number; findings: number; together: number }[];
+}
+
+/** The parts in the order check-weigh puts them together, with their text and one hash over names and text. */
+async function readParts(runDir: string): Promise<{ names: string[]; texts: string[]; sha256: string }> {
+  const dir = join(runDir, PARTS);
+  const names = existsSync(dir) ? (await readdir(dir)).filter((name) => name.endsWith(".json")).sort((a, b) => a.localeCompare(b, "en", { numeric: true })) : [];
+  const texts = await Promise.all(names.map((name) => readFile(join(dir, name), "utf8")));
+  return { names, texts, sha256: sha256(canonicalJson(names.map((name, index) => [name, texts[index]]))) };
+}
+
+async function readPartsRecord(runDir: string): Promise<PartsRecord | undefined> {
+  return existsSync(join(runDir, PARTS_STAMP)) ? await readJson<PartsRecord>(join(runDir, PARTS_STAMP)) : undefined;
+}
+
+/**
+ * Remove the parts of a weighing that no longer counts, when they are exactly the parts that check-weigh last
+ * saw. Their content is in PROPOSAL, which stays. Without this, a weighing again after "merge" with fewer
+ * findings, and so fewer parts, would put the last parts of the earlier attempt behind the new ones. Parts that
+ * changed since are work of a new attempt and stay.
+ */
+async function clearStaleParts(runDir: string): Promise<void> {
+  const record = await readPartsRecord(runDir);
+  if (!record) return;
+  const parts = await readParts(runDir);
+  if (parts.names.length > 0 && parts.sha256 !== record.partsSha256) return;
+  for (const name of parts.names) await rm(join(runDir, PARTS, name));
+  await rm(join(runDir, PARTS_STAMP));
+}
 /** The work folder of the agent that weighs the findings. */
 const WEIGH_WORK = "weeg";
 
@@ -140,6 +179,7 @@ export async function weighInto(runDir: string, evaluation: Evaluation): Promise
   if (findings === 0) return none;
   const inputSha256 = await writeTask(runDir, evaluation);
   const state = await standing(runDir, inputSha256);
+  if (state === "findings" || state === "task") await clearStaleParts(runDir);
   if (state === "none") return none;
   if (state !== "current") {
     // A weighing that does not count is not applied, and the evaluation says that it is there and why.
@@ -175,27 +215,27 @@ export async function weigh(runDir: string): Promise<WeighResult> {
 const PART_KEYS = ["tasks", "findings", "together"] as const;
 
 /**
- * Put the parts of a weighing together into PROPOSAL, when there are parts and PROPOSAL is not one the agent
- * wrote itself. PROPOSAL is written when it is missing or when it is the result of an earlier merge: the agent
- * then changed a part and checks again. A PROPOSAL the agent wrote or changed by hand is never overwritten,
- * so parts left over from an earlier attempt do not replace a whole answer. Returns the problems with the parts.
+ * Put the parts of a weighing together into PROPOSAL. PROPOSAL is written when it is missing, when it is the
+ * result of the last merge (the agent changed a part and checks again), or when the parts changed since
+ * check-weigh last saw them: then they are newer than a PROPOSAL from an earlier attempt or version. A PROPOSAL
+ * the agent wrote or changed by hand is not overwritten by parts that did not change since, so parts left over
+ * from an earlier attempt never replace a whole answer. No timestamps of files decide. Returns the problems with
+ * the parts.
  */
 async function mergeParts(runDir: string): Promise<string[]> {
-  const dir = join(runDir, PARTS);
-  if (!existsSync(dir)) return [];
-  const names = (await readdir(dir)).filter((name) => name.endsWith(".json")).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-  if (names.length === 0) return [];
-  if (existsSync(join(runDir, PROPOSAL))) {
-    const merged = existsSync(join(runDir, PARTS_STAMP)) ? (await readJson<{ proposalSha256?: string }>(join(runDir, PARTS_STAMP))).proposalSha256 : undefined;
-    if (merged !== (await sha256File(join(runDir, PROPOSAL)))) return [];
-  }
+  const parts = await readParts(runDir);
+  if (parts.names.length === 0) return [];
+  const record = await readPartsRecord(runDir);
+  if (existsSync(join(runDir, PROPOSAL)) && record?.proposalSha256 !== (await sha256File(join(runDir, PROPOSAL))) && record?.partsSha256 === parts.sha256) return [];
   const problems: string[] = [];
   const whole: Record<(typeof PART_KEYS)[number], unknown[]> = { tasks: [], findings: [], together: [] };
-  for (const name of names) {
+  const origin: PartsRecord["parts"] = [];
+  const partOf = new Map<string, string>();
+  for (const [index, name] of parts.names.entries()) {
     const path = join(PARTS, name);
     let part: unknown;
     try {
-      part = await readJson<unknown>(join(runDir, path));
+      part = JSON.parse(parts.texts[index]!);
     } catch (error) {
       problems.push(`cannot read ${path}: ${(error as Error).message}`);
       continue;
@@ -204,16 +244,47 @@ async function mergeParts(runDir: string): Promise<string[]> {
       problems.push(`${path} is not a JSON object with "tasks", "findings" or "together"`);
       continue;
     }
+    const counts = { name, tasks: 0, findings: 0, together: 0 };
     for (const [key, value] of Object.entries(part)) {
       if (!(PART_KEYS as readonly string[]).includes(key)) problems.push(`${path} has "${key}"; a part holds only "tasks", "findings" and "together"`);
       else if (!Array.isArray(value)) problems.push(`${path}: "${key}" is not a list`);
-      else whole[key as (typeof PART_KEYS)[number]].push(...value);
+      else {
+        whole[key as (typeof PART_KEYS)[number]].push(...value);
+        counts[key as (typeof PART_KEYS)[number]] = value.length;
+      }
     }
+    // A finding in two parts: say which two, which "findings[37]" of the whole would not.
+    for (const entry of Array.isArray((part as { findings?: unknown }).findings) ? (part as { findings: unknown[] }).findings : []) {
+      const id = entry !== null && typeof entry === "object" ? (entry as { finding?: unknown }).finding : undefined;
+      if (typeof id !== "string") continue;
+      const first = partOf.get(id);
+      if (first !== undefined && first !== path) problems.push(`${path}: "${id}" is also in ${first}; a finding is weighed once, in one part`);
+      else partOf.set(id, path);
+    }
+    origin.push(counts);
   }
-  if (problems.length > 0) return problems;
+  if (problems.length > 0) {
+    // Seen, not merged: parts that stay like this do not replace a whole answer the agent writes next.
+    await writeJson(join(runDir, PARTS_STAMP), { ...(record?.proposalSha256 ? { proposalSha256: record.proposalSha256 } : {}), partsSha256: parts.sha256, parts: [] } satisfies PartsRecord);
+    return problems;
+  }
   const proposalSha256 = await writeJson(join(runDir, PROPOSAL), { tasks: whole.tasks, findings: whole.findings, ...(whole.together.length > 0 ? { together: whole.together } : {}) });
-  await writeJson(join(runDir, PARTS_STAMP), { proposalSha256, parts: names });
+  await writeJson(join(runDir, PARTS_STAMP), { proposalSha256, partsSha256: parts.sha256, parts: origin } satisfies PartsRecord);
   return [];
+}
+
+/** Name the part a problem of a merged PROPOSAL stands in: "findings[37]" becomes "verdicts/weging/deel-04.json findings[7]". */
+function inParts(problems: string[], record: PartsRecord): string[] {
+  return problems.map((problem) =>
+    problem.replace(/^(tasks|findings|together)\[(\d+)\]/, (match, key: (typeof PART_KEYS)[number], at: string) => {
+      let index = Number(at);
+      for (const part of record.parts) {
+        if (index < part[key]) return `${join(PARTS, part.name)} ${key}[${index}]`;
+        index -= part[key];
+      }
+      return match;
+    }),
+  );
 }
 
 /** Validate the weighing against the findings as they are now; one that passes is stamped. */
@@ -231,6 +302,8 @@ export async function checkWeigh(runDir: string): Promise<string[]> {
     return [`cannot read ${PROPOSAL}: ${(error as Error).message}`];
   }
   const problems = validateWeighing(proposal, evaluation);
+  const record = await readPartsRecord(runDir);
+  if (problems.length > 0 && record?.proposalSha256 === (await sha256File(join(runDir, PROPOSAL)))) return inParts(problems, record);
   if (problems.length === 0) await writeJson(join(runDir, STAMP), { ...(await currentStamp(runDir, sha256(canonicalJson(input)))), stampedAt: new Date().toISOString() });
   return problems;
 }
