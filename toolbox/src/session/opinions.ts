@@ -24,6 +24,7 @@ import type { Jobs } from "./jobs.ts";
 import type { StateRecord } from "./observations.ts";
 import { SecondBrowsers, type SecondBrowser } from "./second.ts";
 import { counterpart, pageFacts, remember, syncRefs, tgs, type Surface } from "./surface.ts";
+import { textDecoder } from "../lib/text-decoder.ts";
 
 /** What a command gets from the session it runs in, besides the page. Absent when a recorded step is replayed. */
 export interface Services {
@@ -1349,7 +1350,7 @@ export const source: Handler = async (context, _args, options) => {
   const charset = /charset=([\w-]+)/i.exec(received.headers()["content-type"] ?? "")?.[1] ?? "utf-8";
   let text: string;
   try {
-    text = new TextDecoder(charset).decode(body);
+    text = textDecoder(charset).decode(body);
   } catch {
     text = body.toString("utf8");
   }
