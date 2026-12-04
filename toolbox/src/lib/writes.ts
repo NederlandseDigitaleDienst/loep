@@ -564,11 +564,14 @@ export async function declareForRun(runDir: string, permission: WritePermission,
     const before = saved ? grantsOf(saved).find((candidate) => sameDeclarer(candidate.declaredBy, grant.declaredBy)) : undefined;
     const wanted = grantOriginsOf(grant);
     const kept = before ? grantOriginsOf(before).filter((origin) => wanted.includes(origin)) : [];
-    // The most the budget can come to: a ceiling it grows to counts as much as a number.
-    const most = (candidate: WriteGrant): number => Math.max(candidate.maxWrites ?? DEFAULT_MAX_WRITES, candidate.scaleUpTo ?? 0);
-    const higher = before !== undefined && most(grant) > most(before);
+    // The budget of a grant is its number, or more with the site model up to its ceiling (see `grantMaxWrites`).
+    // It stays within what was confirmed for every site model only when neither the number nor the ceiling is
+    // higher: a fixed 9 is more than a confirmed 5 that grows to 20 on a site with few forms.
+    const base = (candidate: WriteGrant): number => candidate.maxWrites ?? DEFAULT_MAX_WRITES;
+    const ceiling = (candidate: WriteGrant): number => candidate.scaleUpTo ?? 0;
+    const higher = before !== undefined && (base(grant) > base(before) || ceiling(grant) > ceiling(before));
     if (!before || kept.length === 0 || higher) {
-      if (higher) notesNl.push(`het budget is hoger dan in de bewaarde verklaring (${most(before!)}): een mens bevestigt opnieuw`);
+      if (higher) notesNl.push(`het budget is hoger dan in de bewaarde verklaring (${base(before!)}${scaleUpNl(before!)}): een mens bevestigt opnieuw`);
       else if (saved && !before) notesNl.push("de bewaarde verklaring is van iemand anders dan --declared-by: een mens bevestigt opnieuw");
       return confirmGrant(permission, grant, terminal);
     }
