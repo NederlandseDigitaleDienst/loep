@@ -577,9 +577,12 @@
   var pending = { L: [], R: [] };
   var counts = { L: {}, R: {} };
   var total = { L: 0, R: 0 };
+  var recent = { L: [], R: [] };
   function tile(side, spec) {
     spec.seq = total[side]++;
     pending[side].push(spec);
+    recent[side].push(spec);
+    if (recent[side].length > 400) recent[side].shift();
     counts[side][spec.c || spec.k] = (counts[side][spec.c || spec.k] || 0) + 1;
   }
   function node(tag, cls, text) {
@@ -645,11 +648,7 @@
       var batch = pending[side];
       if (!batch.length) return;
       pending[side] = [];
-      var room = capacity(list), cols = list.cols || list.lastCols || 1;
-      // Whole rows leave at the top, so the wall moves up a row at a time and nothing shifts sideways.
-      // Which tiles show follows from their number alone: the same, played or jumped to.
-      var first = Math.max(0, Math.ceil((total[side] - room) / cols)) * cols;
-      while (list.firstChild && !(list.firstChild.spec && list.firstChild.spec.seq >= first)) list.removeChild(list.firstChild);
+      var first = trim(side), cols = list.cols || list.lastCols || 1;
       var frag = document.createDocumentFragment(), last = null;
       batch.forEach(function (spec) { if (spec.seq >= first) { last = render(spec); last.spec = spec; frag.appendChild(last); } });
       list.appendChild(frag);
@@ -672,6 +671,22 @@
       }
       countsText();
     });
+  }
+  // Whole rows leave at the top, so the wall moves up a row at a time and nothing shifts sideways.
+  // Which tiles show follows from their number and the size of the wall alone: the same, played or jumped to.
+  function trim(side) {
+    var list = side === "L" ? el.left : el.right;
+    var room = capacity(list), cols = list.cols || list.lastCols || 1;
+    var first = Math.max(0, Math.ceil((total[side] - room) / cols)) * cols;
+    while (list.firstChild && !(list.firstChild.spec && list.firstChild.spec.seq >= first)) list.removeChild(list.firstChild);
+    // A wall that got higher takes back the rows it dropped before.
+    var top = list.firstChild && list.firstChild.spec ? list.firstChild.spec.seq : null;
+    if (top !== null && top > first) {
+      var frag = document.createDocumentFragment();
+      recent[side].forEach(function (spec) { if (spec.seq >= first && spec.seq < top) { var n = render(spec); n.spec = spec; frag.appendChild(n); } });
+      list.insertBefore(frag, list.firstChild);
+    }
+    return first;
   }
   var TILE = 60, TILE_GAP = 4;
   function capacity(list) {
@@ -1045,11 +1060,7 @@
     var l = BOOK[id].lines[i || 0], spoken = !!(l.file && l.spoken);
     saidLast = id + "." + ((i || 0) + 1);
     var h = holding !== null ? holds[holding] : null, slide = !!(h && h.slide != null);
-    // A slide shows its own text, the same as the line: the subtitle only gives what the voice says, smaller.
-    if (slide && !spoken) say("");
-    else if (spoken && l.subs && l.subs.length) say(l.subs[0].text, { small: slide, until: played + l.seconds + 0.6,
-      queue: l.subs.slice(1).map(function (x) { return { at: played + x.at, text: x.text }; }) });
-    else say(spoken ? l.spoken : l.text, { small: slide, until: played + (l.file ? l.seconds + 0.6 : reading(l.text) + 1) });
+    caption(l, slide);
     if (!l.file) return;
     // Landing on a point: a line on that very time (not one of a moment, which plays when entered) is said once playing starts.
     if (landingTo !== null) { cued = holding === null && Math.abs(landingTo - BOOK[id].at) < 1e-6 ? l : null; return; }
@@ -1057,6 +1068,14 @@
   }
   // For checks: every fragment the voice starts, on the clock of playing.
   var spokenLog = [];
+  // A slide shows its own text, the same as the line: the subtitle only gives what the voice says, smaller.
+  function caption(l, slide) {
+    var spoken = !!(l.file && l.spoken);
+    if (slide && !spoken) say("");
+    else if (spoken && l.subs && l.subs.length) say(l.subs[0].text, { small: slide, until: played + l.seconds + 0.6,
+      queue: l.subs.slice(1).map(function (x) { return { at: played + x.at, text: x.text }; }) });
+    else say(spoken ? l.spoken : l.text, { small: slide, until: played + (l.file ? l.seconds + 0.6 : reading(l.text) + 1) });
+  }
   function speak(l) {
     spokenLog.push([played, l.seconds, saidLast, t]);
     voiceEnd = played + l.seconds;
@@ -2625,6 +2644,8 @@
       break;
     }
     played += 60;
+    // The line that begins on the very point landed on starts again from its first words, with the voice.
+    if (cued) caption(cued, false);
     expire();
     lastTile.L = lastTile.R = played;
     landingTo = null;
@@ -2689,9 +2710,20 @@
   var resized = 0;
   // The stage is what is left above the panel. Whatever changes its size (the window, a font that
   // loads late, a component that upgrades), the camera is measured again on the real stage.
-  function remeasure() { size = null; geo = null; el.left.cols = el.right.cols = 0; layout(); apply((cam = frameCam())); }
+  function remeasure() {
+    size = null; geo = null; el.left.cols = el.right.cols = 0; layout(); apply((cam = frameCam()));
+    if (el.left.clientWidth) trim("L");
+    if (el.right.clientWidth) trim("R");
+  }
   var observer = new ResizeObserver(function () { clearTimeout(resized); resized = setTimeout(remeasure, 60); });
   observer.observe(el.view);
+  // A wall gets lower when the text around it takes another line: it drops its oldest rows at once,
+  // so the newest tile stays in view.
+  var walls = new ResizeObserver(function (list) {
+    list.forEach(function (x) { var side = x.target === el.left ? "L" : "R"; x.target.cols = 0; if (x.target.clientWidth) trim(side); });
+  });
+  walls.observe(el.left);
+  walls.observe(el.right);
   // A copy that is still loading after a jump: playing waits for it, a few seconds at most.
   var since = performance.now();
   function loading() {
@@ -2722,7 +2754,7 @@
     prefetch: function () { prefetch(); },
     voiceFailed: function () { speakUntil = 0; },
     upcoming: upcoming,
-    destroy: function () { observer.disconnect(); clearTimeout(resized); },
+    destroy: function () { observer.disconnect(); walls.disconnect(); clearTimeout(resized); },
     // For checks: what is on screen now, as data.
     snapshot: function () {
       function wall(list) { return Array.prototype.map.call(list.children, function (li) { return li.spec ? li.spec.seq + ":" + (li.spec.say || li.spec.text || li.spec.k) : "s"; }); }
