@@ -3070,8 +3070,13 @@
   // is silent, so the next line or the end of the moment comes soon. Never faster than one step per BEAT.
   function squeeze(h, dt) {
     if (!voice.active() || played < voiceEnd || !h.id) return 1;
-    var b = BOOK[h.id], next = h.d, target = GAP, steps = 0;
-    b.lines.forEach(function (l) { if (l.file && l.after > held + 1e-6 && l.after < next) { next = l.after; target = QUIET; } });
+    var b = BOOK[h.id], next = h.d, target = GAP, steps = 0, reads = false;
+    // A line not recorded yet keeps its reading time with the voice on, and the picture does not hurry to it.
+    b.lines.forEach(function (l) {
+      if (!l.file && held >= l.after - 1e-6 && held < l.after + reading(l.text)) reads = true;
+      if (l.after > held + 1e-6 && l.after < next) { next = l.after; target = QUIET; }
+    });
+    if (reads) return 1;
     (h.voiceAt || []).forEach(function (x) { if (x > held + 1e-6 && x < next) { next = x; target = QUIET; } });
     if (next - held < 1e-6) return 1;
     var beats = h.beats || h.actions.map(function (a) { return a[0]; }).concat(h.path.map(function (k) { return k[0]; }));
