@@ -1717,7 +1717,7 @@
   // On a small screen the transport is one size smaller, so the three buttons fit on one line at 320 wide.
   if (window.matchMedia && window.matchMedia("(max-width: 600px)").matches) {
     [ui.back, ui.toggle, ui.next, ui.again].forEach(function (b) { b.setAttribute("size", "md"); });
-    ui.toggle.setAttribute("width", "9rem");
+    ui.toggle.setAttribute("width", "8.5rem");
   }
   var run = Replay();
   var points = run.points;
@@ -1753,7 +1753,7 @@
     fps.frames++;
     if (now - fps.since > 1000) { fps.last = Math.round((fps.frames * 1000) / (now - fps.since)); fps.frames = 0; fps.since = now; }
     if (run.loading()) { run.paint(); frameId = requestAnimationFrame(tick); return; }
-    if (run.step(dt)) { player.mode = "ended"; button("Speel opnieuw af", "arrow-clockwise"); run.finish(); run.paint(); return; }
+    if (run.step(dt)) { player.mode = "ended"; button("Opnieuw", "arrow-clockwise"); run.finish(); run.paint(); return; }
     frameId = requestAnimationFrame(tick);
   }
   function play() {
@@ -1767,7 +1767,7 @@
   function pause() {
     player.mode = "paused";
     cancelAnimationFrame(frameId);
-    button("Speel verder", "play");
+    button("Verder", "play");
     run.paint();
   }
   // A jump builds the stage anew and runs forward to the point, without animation. It lands on the
@@ -1792,7 +1792,7 @@
     landed = { i: i, at: performance.now() };
     if (reduced) { player.mode = "paused"; return; }
     if (playing) play();
-    else { player.mode = "paused"; button(i === 0 ? "Speel af" : "Speel verder", "play"); run.paint(); }
+    else { player.mode = "paused"; button(i === 0 ? "Speel af" : "Verder", "play"); run.paint(); }
   }
   // Back goes to the start of the current point, or to the one before if that is where the clock is.
   function currentIndex() {
