@@ -166,7 +166,7 @@ OBSERVED_LINKS = [
     ("Het menu staat in de code ", ["v-243-0048", "v-243-0047"], "soort meting"),
     ("Het blijft open ", ["v-243-0036", "v-243-0043"], "menu nog open"),
 ]
-OBSERVATION_PICTURES = ("0033", "0038", "0041", "0044", "0048")
+OBSERVATION_PICTURES = ("0038", "0044", "0048")
 SENTENCE_ABBREVIATIONS = re.compile(r"(?:^|\s)(?:bijv|bv|bijvoorbeeld|o\.a|e\.d|enz|nl|ca|zgn|resp|d\.w\.z|i\.p\.v|m\.b\.v|m\.n|t\.o\.v|incl|excl|max|min|vgl|z\.o\.z)\.$", re.I)
 
 
