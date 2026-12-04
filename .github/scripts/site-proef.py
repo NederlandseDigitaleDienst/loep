@@ -498,15 +498,19 @@ def write_desk(index: Path, data: dict) -> None:
         return f"{n:,}".replace(",", ".")
 
     def diff_table(f: dict) -> str:
+        # A file that is only added has no old line numbers: then it gets one number column.
+        new_only = all(sign in "+@" for sign, *_ in f["lines"])
         rows = []
         for sign, old, new, text in f["lines"]:
             if sign == "@":
-                rows.append(f'<tr class="pf-d-hunk"><td colspan="3"></td><td><code>{escape(text)}</code></td></tr>')
+                rows.append(f'<tr class="pf-d-hunk"><td colspan="{2 if new_only else 3}"></td><td><code>{escape(text)}</code></td></tr>')
                 continue
             cls = {"+": "pf-d-add", "-": "pf-d-del", " ": ""}[sign]
             mark = {"+": "+", "-": "−", " ": ""}[sign]
-            rows.append(f'<tr class="{cls}"><td>{old or ""}</td><td>{new or ""}</td><td>{mark}</td><td><code>{escape(text)}</code></td></tr>')
-        head = '<thead class="pf-sr"><tr><th scope="col">Oud</th><th scope="col">Nieuw</th><th scope="col">Wijziging</th><th scope="col">Regel</th></tr></thead>'
+            olds = "" if new_only else f'<td>{old or ""}</td>'
+            rows.append(f'<tr class="{cls}">{olds}<td>{new or ""}</td><td>{mark}</td><td><code>{escape(text)}</code></td></tr>')
+        oldh = "" if new_only else '<th scope="col">Oud</th>'
+        head = f'<thead class="pf-sr"><tr>{oldh}<th scope="col">{"Regel" if new_only else "Nieuw"}</th><th scope="col">Wijziging</th><th scope="col">Code</th></tr></thead>'
         return (f'<figure class="pf-file"><figcaption><span>{escape(f["path"])}</span> <span class="pf-d-count">+{f["added"]} −{f["removed"]}</span></figcaption>'
                 f'<div class="pf-d-scroll"><table class="pf-difftab">{head}<tbody>{"".join(rows)}</tbody></table></div></figure>')
 
@@ -523,7 +527,7 @@ def write_desk(index: Path, data: dict) -> None:
                 f'<p class="pf-pr-repo">{escape(c["repo"])}</p>{head}'
                 f'<p class="pf-pr-meta"><span class="pf-merged">Gemerged</span> <span>{day(c["merged"])}</span> '
                 f'<span>{c["files"]} {"bestand" if c["files"] == 1 else "bestanden"}, +{num(c["added"])} −{num(c["removed"])}</span></p>'
-                f'<div class="pf-pr-body">{files}{more}<p><a href="{c["url"]}">Pull request {c["number"]} op GitHub</a></p></div></li>')
+                f'<div class="pf-pr-body" tabindex="0" aria-label="De wijzigingen in pull request {c["number"]}">{files}{more}<p><a href="{c["url"]}">Pull request {c["number"]} op GitHub</a></p></div></li>')
 
     s = m["signer"]
     decided = next(d for d in m["decisions"] if d[0] == m["decided"])

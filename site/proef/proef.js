@@ -2081,5 +2081,6 @@
   D.fits = function () { return run.fits(); };
   D.holdTimes = function () { return run.holdTimes(); };
   D.play = function () { if (player.mode !== "playing") play(); };
+  D.pause = function () { if (player.mode === "playing") pause(); };
   D.state = function () { var st = run.state(); st.mode = player.mode; st.fps = fps.last; return st; };
 })();

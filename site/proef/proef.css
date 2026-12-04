@@ -1088,6 +1088,19 @@ pre {
   container-type: inline-size;
 }
 
+/* The cards beside the current one are the previous and the next: they step back and fade out at
+   the edge of the desk, so no readable line is cut off there. */
+.pf-bench > .pf-card:not(.pf-current) {
+  opacity: 0.45;
+  -webkit-mask-image: linear-gradient(to bottom, #000 6rem, transparent 9rem);
+  mask-image: linear-gradient(to bottom, #000 6rem, transparent 9rem);
+}
+
+.pf-act-bench {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 4rem, #000 calc(100% - 4rem), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 4rem, #000 calc(100% - 4rem), transparent);
+}
+
 .pf-bench {
   list-style: none;
   margin: 0;
@@ -1107,7 +1120,7 @@ pre {
 }
 
 .pf-bench > .pf-pr {
-  width: min(46rem, 94cqw);
+  width: min(60rem, 94cqw);
 }
 
 /* A pull request card: its head stays, its diff scrolls below it. */
@@ -1178,20 +1191,26 @@ pre {
   color: var(--context-content-secondary-color);
 }
 
+/* Code does not wrap: a line that runs on is read as a new one. The card is wide enough for the
+   lines we show; a longer one scrolls sideways inside the card. */
 .pf-difftab {
-  width: 100%;
+  min-width: 100%;
   tab-size: 2;
   border-collapse: collapse;
-  font: 12.5px/1.5 var(--primitives-font-family-monospace);
+  font: 12px/1.5 var(--primitives-font-family-monospace);
 }
 
 .pf-difftab td {
-  padding: 0 6px;
+  padding: 0 4px;
   vertical-align: top;
-  white-space: pre-wrap;
+  white-space: pre;
 }
 
-.pf-difftab td:nth-child(-n+3) {
+.pf-difftab td:last-child {
+  padding-inline: 6px 12px;
+}
+
+.pf-difftab td:not(:last-child) {
   width: 1%;
   text-align: end;
   white-space: nowrap;
@@ -1216,7 +1235,12 @@ pre {
   background: var(--semantics-surfaces-tinted-background-color);
 }
 
+/* The lines the replay points at, marked as one row: one bar at its start, one tint across. */
 .pf-difftab tr.pf-d-hi td {
+  background: color-mix(in srgb, var(--semantics-content-accent-color) 16%, transparent);
+}
+
+.pf-difftab tr.pf-d-hi td:first-child {
   box-shadow: inset 3px 0 0 var(--semantics-content-accent-color);
 }
 
