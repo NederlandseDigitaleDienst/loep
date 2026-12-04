@@ -1684,3 +1684,8 @@ pre {
 .pf-view.pf-aside .pf-entry-label {
   visibility: hidden;
 }
+
+/* A mark whose element is covered in the copy, by a sheet or a menu that opened over it. */
+.pf-m.pf-m-off {
+  visibility: hidden;
+}

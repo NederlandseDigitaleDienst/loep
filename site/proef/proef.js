@@ -558,7 +558,7 @@
       var lm = lastMark[side];
       if (lm && lm.seq !== lineFor[side]) {
         lineFor[side] = lm.seq;
-        lines[side].push({ world: lm.world, page: !!lm.page, tile: list.lastChild, born: played });
+        lines[side].push({ world: lm.world, page: !!lm.page, m: lm.m, tile: list.lastChild, born: played });
         if (lines[side].length > 4) lines[side].shift();
       }
       countsText();
@@ -600,6 +600,63 @@
     canvas.width = Math.round(geo.w * dpr);
     canvas.height = Math.round(geo.h * dpr);
   }
+  // A mark belongs to an element. When something opens in a copy over that element (a sheet, a
+  // dialog, a menu), the element is no longer the top one at its place: the mark goes, and its line
+  // with it, until the element is in view again. The check asks the copy what is on top at the middle
+  // of the mark, through shadow roots, and keeps the mark when that element or one of its ancestors
+  // covers about the same box.
+  function topAt(d, x, y) {
+    var hit = d.elementFromPoint(x, y);
+    while (hit && hit.shadowRoot) {
+      var inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === hit) break;
+      hit = inner;
+    }
+    return hit;
+  }
+  function upward(n) { return n.assignedSlot || n.parentElement || (n.getRootNode && n.getRootNode().host) || null; }
+  function overlap(a, b) {
+    var w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    if (w <= 0 || h <= 0) return 0;
+    var i = w * h;
+    return i / (a.width * a.height + b.width * b.height - i);
+  }
+  function markShown(m, frames) {
+    var r = m.getBoundingClientRect();
+    if (!r.width || !r.height) return true;
+    var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    for (var i = 0; i < frames.length; i++) {
+      var f = frames[i], fb = f.frame.getBoundingClientRect();
+      if (cx < fb.left || cx > fb.right || cy < fb.top || cy > fb.bottom) continue;
+      var d = doc(f);
+      if (!d) return true;
+      var k = fb.width / f.frame.width;
+      var box = { left: (r.left - fb.left) / k, top: (r.top - fb.top) / k, right: (r.right - fb.left) / k, bottom: (r.bottom - fb.top) / k };
+      box.width = box.right - box.left;
+      box.height = box.bottom - box.top;
+      var n = topAt(d, (cx - fb.left) / k, (cy - fb.top) / k);
+      if (!n) return true;
+      for (var up = 0; n && up < 12; up++, n = upward(n)) {
+        if (n.nodeType !== 1) continue;
+        var nb = n.getBoundingClientRect();
+        if (overlap(box, nb) >= 0.3) return true;
+        // A small mark on a larger element, such as a ring on a word, counts when it lies inside it.
+        if (box.width * box.height < 0.3 * nb.width * nb.height && nb.left <= box.left + 2 && nb.top <= box.top + 2 && nb.right >= box.right - 2 && nb.bottom >= box.bottom - 2 && nb.width * nb.height < 9 * box.width * box.height) return true;
+      }
+      return false;
+    }
+    return true;
+  }
+  function uncover() {
+    pages.forEach(function (e) {
+      var frames = Object.keys(e.frames).map(function (k) { return e.frames[k]; }).filter(function (f) { return f.ready; });
+      var marks = e.box.querySelectorAll(frames.length ? ".pf-m" : ".pf-m-off");
+      for (var i = 0; i < marks.length; i++) {
+        var off = frames.length ? !markShown(marks[i], frames) : false;
+        if (marks[i].classList.contains("pf-m-off") !== off) marks[i].classList.toggle("pf-m-off", off);
+      }
+    });
+  }
   // The slide of the moment over the stage; when the last one ends, it gives way to the stage behind it.
   function introPaint() {
     var k = holding !== null && holds[holding].slide != null ? holds[holding].slide : -1;
@@ -621,6 +678,12 @@
     });
   }
   var drawn = 0;
+  function lineDebug() {
+    var h = holding !== null ? holds[holding] : null;
+    return { clock: clock(played), hold: h ? { lines: h.lines } : null, cam: +cam.s.toFixed(2), grownR: !!grown.R, grownL: !!grown.L,
+      R: lines.R.map(function (ln) { return { page: ln.page, off: !!(ln.m && ln.m.classList.contains("pf-m-off")), conn: ln.tile.isConnected, p: toScreen(ln.world.x, ln.world.y) }; }),
+      L: lines.L.map(function (ln) { return { page: ln.page, off: !!(ln.m && ln.m.classList.contains("pf-m-off")), conn: ln.tile.isConnected, p: toScreen(ln.world.x, ln.world.y) }; }), drawn: drawn };
+  }
   function drawLines() {
     drawn = 0;
     if (!ctx) return;
@@ -641,7 +704,7 @@
         var rank = list.length - 1 - k, ln = list[k];
         // In a hold only the line of the moment, for as long as it lasts.
         var a = h ? (rank === 0 ? 0.9 : 0) : WEIGHT[rank] * Math.max(0, 1 - (played - ln.born) / LIFE);
-        if (a < 0.02 || (ln.page && cam.s >= 0.3)) continue;
+        if (a < 0.02 || (ln.page && cam.s >= 0.3) || (ln.m && ln.m.classList.contains("pf-m-off"))) continue;
         var p = toScreen(ln.world.x, ln.world.y);
         if (p.x < 0 || p.y < 0 || p.x > geo.vw || p.y > geo.vh) continue;
         var px = p.x + geo.vx, py = p.y + geo.vy;
@@ -1268,7 +1331,8 @@
     at(x - 300, function () { fr = live(e, key, { width: width, x: ox, scale: scale, height: o.height || Math.ceil(e.h / scale), scheme: o.dark ? "dark" : "light" }); });
     at(x + 120, function () { drop(e, key); });
     var d = BOOK[id].hold;
-    return cue(id, x, d, [[0, null], [0.8, function () { return on(e, rect); }], [d - 0.4, function () { return on(e, rect); }], [d, function () { return along(keys, x); }]],
+    // The tile of the moment stays in the wall while it lasts, so its line has a start.
+    var h = cue(id, x, d, [[0, null], [0.8, function () { return on(e, rect); }], [d - 0.4, function () { return on(e, rect); }], [d, function () { return along(keys, x); }]],
       [[0.05, function () {
         prev = e.mode;
         e.box.classList.add("pf-special");
@@ -1289,6 +1353,8 @@
         tagged(e, false);
         setMode(e, prev || "licht");
       }]]));
+    h.lines = true;
+    return h;
   }
   // A verdict lights its cell while the moment lasts.
   function verdictCell(id, h) { h.crit = id; }
@@ -1633,7 +1699,7 @@
   // Lines only in the holds where the line is the moment: the close-up of a contrast, the Tabs of 2.4.3,
   // the measurements that carry the finding, and the Tabs after the report.
   var lineMoments = [zoomAt, M.judge.at, M.check.at, M.finding.at, M.recheck.at];
-  holds.forEach(function (h) { h.lines = lineMoments.some(function (x) { return Math.abs(h.t - x) < 0.01; }); });
+  holds.forEach(function (h) { h.lines = h.lines || lineMoments.some(function (x) { return Math.abs(h.t - x) < 0.01; }); });
   holds.sort(function (a, b) { return a.t - b.t; });
 
   // ---------- the panel ----------
@@ -1823,6 +1889,7 @@
     cam = frameCam();
     apply(cam);
     solo();
+    uncover();
     introPaint();
     drawLines();
   }
@@ -1895,6 +1962,7 @@
     },
     state: function () { return { t: t, clock: clock(t), holding: holding, lines: drawn, rate: Math.pow(10, lr), live: liveCount, cam: cam, view: viewSize() }; },
     holdTimes: function () { return holds.map(function (h) { return h.t; }); },
+    lineDebug: lineDebug,
     fits: function () {
       var targets = { "recept knop": [home, buttonBox()], "recept venster": [home, sheetBox], "inzoomen": [zoomPage, M.contrast.box, DETAIL], "menu 2.4.3": [finding, [0, 0, 700, 620]], "voor en na": [finding, [0, 0, W, 1000]] };
       var v = viewSize(), out = {};
@@ -2080,6 +2148,7 @@
   D.snapshot = function () { return run.snapshot(); };
   D.fits = function () { return run.fits(); };
   D.holdTimes = function () { return run.holdTimes(); };
+  D.lineDebug = function () { return run.lineDebug(); };
   D.play = function () { if (player.mode !== "playing") play(); };
   D.pause = function () { if (player.mode === "playing") pause(); };
   D.state = function () { var st = run.state(); st.mode = player.mode; st.fps = fps.last; return st; };
