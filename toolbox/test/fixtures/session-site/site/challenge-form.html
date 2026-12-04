@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Formulier naar de controle - Testsite sessie</title>
+</head>
+<body>
+<main>
+<h1>Formulier naar de controle</h1>
+<form id="send" method="post" action="/cdn-cgi/challenge-platform/h/b/flow/form"><input name="x" value="y"><button>Verstuur</button></form>
+<script>
+  // A form to the path of the check is a navigation, and no check sends one (#914).
+  document.getElementById("send").submit();
+</script>
+</main>
+</body>
+</html>

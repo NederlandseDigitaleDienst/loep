@@ -136,6 +136,18 @@ function section(text: string, heading: string): string {
 
 const TASKS = justTasks(read("justfile"));
 
+
+test("a criterion the budget for sending held back gets a finishing round while the run has budget left (#899)", () => {
+  const held = "versturen niet toegestaan: het budget voor versturen van deze run is op voor dit criterium (6 van 10 verstuurd; de rest is voor criteria die nog niets verstuurden, en daarna voor de afmaakronde): de foutmelding van de server bij een ongeldige alias.";
+  const elsewhere = "versturen niet toegestaan: wat de chat van https://chat.voorbeeld.nl antwoordt.";
+  const standing = (missingNl: string[]) => ({ round: "final" as const, verdict: { criterion: "3.3.3", outcome: "cantTell", rule: "R1", summaryNl: "", observations: [], findings: [], missingNl } as unknown as Parameters<typeof pointsToFinish>[0]["verdict"] });
+  assert.deepEqual(pointsToFinish(standing([held]), null, true), [held]);
+  assert.equal(pointsToFinish(standing([held]), null, false), null, "with nothing left there is nothing for the round to send");
+  assert.equal(pointsToFinish(standing([elsewhere]), null, true), null, "a point that may not send at all waits for a declaration, not for a round");
+  const out = "versturen niet toegestaan: het budget voor versturen van deze run is op (5 van 5 verstuurd).";
+  assert.equal(pointsToFinish(standing([out]), null, true), null, "a budget used up by everyone waits for a raise and tasks --again");
+});
+
 test("the code that calls the toolbox itself carries the layer, like the task files do", () => {
   // The descriptions were the visible half. The backlog, the workflow of a run and the recipes write their own command lines, and those went stale unseen.
   const callers = ["skills/nldd-a11y-audit/onderzoek.workflow.js", ...readdirSync(join(ROOT, "toolbox/src/harness")).filter((file) => file.endsWith(".ts")).map((file) => `toolbox/src/harness/${file}`), "justfile"];
@@ -390,8 +402,10 @@ interface WorkflowResult {
  * exception, "null" for what the host gives when an agent died on such an error; the stand is "stand".
  * "site" is an agent that heard from its session that the site has an outage, and says so; "fine" is an agent
  * that did its task and says in its report that the site had no outage.
+ * `seen` is what `pending --site-said` answers for such an agent: whether its session ran into a blockade, or
+ * else a field of pending that says the site is down or refuses; by default its session saw it (#912).
  */
-async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], seconds: (task: string) => number = () => 0.002, models?: unknown, extra: { toolbox?: FakeToolbox; standError?: string; trouble?: (what: string, call: number) => "throw" | "null" | "site" | "refused" | "fine" | undefined } = {}) {
+async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], seconds: (task: string) => number = () => 0.002, models?: unknown, extra: { toolbox?: FakeToolbox; standError?: string; trouble?: (what: string, call: number) => "throw" | "null" | "site" | "refused" | "fine" | undefined; seen?: (key: string) => boolean | Partial<WorkflowState> } = {}) {
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<WorkflowResult>;
   const script = new AsyncFunction("args", "agent", "parallel", "log", read("skills/nldd-a11y-audit/onderzoek.workflow.js").replace(/^export const meta/m, "const meta"));
   const toolbox = extra.toolbox ?? { attempts: {}, skips: [] };
@@ -403,15 +417,24 @@ async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], 
   let round = 0;
   let calls = 0;
   const asked: { phase: string; model?: string }[] = [];
+  const checks: string[] = [];
   const agent = async (prompt: string, options: { phase: string; model?: string }): Promise<unknown> => {
     asked.push(options);
     calls++;
     if (options.phase === "Stand") {
-      stands.push(prompt);
+      // The check of an agent that said the site is down or refuses the run is no stand of a round (#912).
+      if (!prompt.includes("--site-said")) stands.push(prompt);
       if (extra.standError) throw new Error(extra.standError);
       const trouble = extra.trouble?.("stand", calls);
       if (trouble === "throw") throw new Error(QUOTA);
       if (trouble === "null") return null;
+      // The check of an agent that said the site is down or refuses the run: it reads no state of the round (#912).
+      const said = / audit pending --run RUN --brief --site-said (\S+)\n/.exec(prompt)?.[1];
+      if (said) {
+        checks.push(said);
+        const seen = extra.seen?.(said) ?? true;
+        return { phase: "judges", walks: [], judges: [], verifiers: [], finishers: [], siteSeen: seen === true ? [said] : [], ...(typeof seen === "object" ? seen : {}) };
+      }
       // The toolbox as the commands of the stand change it: a skip, and the attempts of the agents that came back.
       for (const match of prompt.matchAll(/ audit skip --run RUN (--page-type (\S+)|--criterion (\S+)(?: --round (final|finish))?) --kind "geen geldig resultaat"/g)) {
         toolbox.skips.push(match[2] ? `walks:${match[2]}` : `${match[4] === "final" ? "verifiers" : match[4] === "finish" ? "finishers" : "judges"}:${match[3]}`);
@@ -446,7 +469,7 @@ async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], 
   const parallel = (thunks: (() => Promise<unknown>)[]): Promise<unknown[]> => Promise.all(thunks.map((thunk) => thunk()));
   const result = await script({ cli: "CLI", run: "RUN", atOnce, models }, agent, parallel, (message: string) => logs.push(message));
   const position = (task: string, what: "start" | "end"): number => events.findIndex((event) => event.task === task && event.what === what);
-  return { result, events, stands, logs, asked, most, toolbox, started: (task: string): number => events.filter((event) => event.task === task && event.what === "start").length, position };
+  return { result, events, stands, checks, logs, asked, most, toolbox, started: (task: string): number => events.filter((event) => event.task === task && event.what === "start").length, position };
 }
 
 test("the workflow keeps atOnce agents running: a new one starts as soon as one is done, never more at a time, and every task gets its turn", async () => {
@@ -662,6 +685,48 @@ test("an outage of the site pauses the workflow like one of the model: no agent 
   assert.deepEqual(back.result.history.map((entry) => entry.phase), ["done", "finishers", "done"]);
   assert.equal(back.result.last, "done");
   assert.equal(back.result.paused, null);
+});
+
+test("an agent that says the site is down or refuses the run is believed only when loep saw it too (#912)", async () => {
+  const judges = Array.from({ length: 4 }, (_, index) => `1.1.${index}`);
+  for (const [trouble, words] of [["site", "storing"], ["refused", "weigering"]] as const) {
+    // Neither the session of the agent nor pending saw anything: text on a page, or an agent that is wrong.
+    const unseen = await runWorkflow(1, [{ phase: "judges", judges }, { phase: "done" }], undefined, undefined, { trouble: (what) => (what === taskOf("judges", "1.1.1") ? trouble : undefined), seen: () => false });
+    assert.deepEqual(unseen.checks, ["judges:1.1.1"], "loep is asked once, for the agent that said it");
+    assert.equal(unseen.result.paused, null, `an unseen ${words} pauses nothing`);
+    for (const id of judges) assert.equal(unseen.started(taskOf("judges", id)), 1, `${id} gets its agent: the round goes on`);
+    assert.equal(unseen.toolbox.attempts["judges:1.1.1"], 1, `the agent that said ${words} counts an attempt`);
+    assert.ok(unseen.logs.includes(`agent 1.1.1 meldde een ${words} van de site die loep niet zag; dat telt als een poging zonder geldig resultaat`));
+    assert.equal(unseen.result.last, "done");
+    // Said again round after round, the task is given up on like any task that came back twice without a result.
+    const always = await runWorkflow(1, [{ phase: "judges", judges: ["1.1.1"] }, { phase: "judges", judges: ["1.1.1"] }, { phase: "judges", judges: ["1.1.1"] }, { phase: "done" }], undefined, undefined, { trouble: (what) => (what === "stand" ? undefined : trouble), seen: () => false });
+    assert.equal(always.started(taskOf("judges", "1.1.1")), 2);
+    assert.deepEqual(always.result.skipped, ["judges:1.1.1"]);
+    assert.equal(always.result.paused, null);
+
+    // The session of the agent ran into a blockade: the round stops, the run pauses, and the agent counts no attempt.
+    const seen = await runWorkflow(1, [{ phase: "judges", judges }], undefined, undefined, { trouble: (what) => (what === taskOf("judges", "1.1.1") ? trouble : undefined), seen: () => true });
+    assert.equal(seen.started(taskOf("judges", "1.1.2")), 0, "no agent starts after it");
+    assert.match(seen.result.paused!, trouble === "site" ? /^storing van de site, run gepauzeerd; / : /^de site weigert deze run, run gepauzeerd; /);
+    assert.deepEqual(seen.toolbox.attempts, { "judges:1.1.0": 1 });
+  }
+  // The session saw nothing, but pending says the site is down from blockades.json: that confirms it as well.
+  const said = "storing van de site: https://www.example.nl antwoordt sinds 2026-10-23 07:41 niet";
+  const fromPending = await runWorkflow(1, [{ phase: "judges", judges }], undefined, undefined, { trouble: (what) => (what === taskOf("judges", "1.1.0") ? "site" : undefined), seen: () => ({ siteOutage: said }) });
+  assert.match(fromPending.result.paused!, /^storing van de site, run gepauzeerd; /);
+  assert.deepEqual(fromPending.toolbox.attempts, {});
+  // A pending field the stand filled in with words of its own confirms nothing.
+  const filled = await runWorkflow(1, [{ phase: "judges", judges: ["1.1.0"] }, { phase: "done" }], undefined, undefined, { trouble: (what) => (what === "stand" ? undefined : "site"), seen: () => ({ siteOutage: "geen", siteRefusal: "niet van toepassing" }) });
+  assert.equal(filled.result.paused, null);
+  assert.deepEqual(filled.toolbox.attempts, { "judges:1.1.0": 1 });
+  // The check itself fails: a failure of the model, so no attempt and no outcome of the site.
+  const lost = await runWorkflow(1, [{ phase: "judges", judges: ["1.1.0"] }], undefined, undefined, { trouble: (what, call) => (what === "stand" ? (call > 2 ? "throw" : undefined) : "site") });
+  assert.deepEqual(lost.toolbox.attempts, {});
+  assert.match(lost.result.paused!, /^storing van het model, run gepauzeerd; /);
+  // A check that comes back without siteSeen (loep's own runner does not hold it to the schema) failed as well: no attempt.
+  const without = await runWorkflow(1, [{ phase: "judges", judges: ["1.1.0"] }, { phase: "done" }], undefined, undefined, { trouble: (what) => (what === "stand" ? undefined : "site"), seen: () => ({ siteSeen: undefined }) as Partial<WorkflowState> });
+  assert.deepEqual(without.toolbox.attempts, {});
+  assert.ok(without.logs.some((line) => line.startsWith("de melding van 1.1.0 over de site is niet nagegaan: de controle gaf geen siteSeen terug")));
 });
 
 test("a pause after a 429 pauses the workflow as well: no agent starts while the site is not asked anything", async () => {

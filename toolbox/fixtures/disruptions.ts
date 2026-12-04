@@ -83,7 +83,7 @@ export const DISRUPTIONS: Disruption[] = [
     page: "/controle.html",
     on: "thirdParty",
     via: "/",
-    descriptionNl: "Kijkpunt antwoordt als een site achter Cloudflare (een kop cf-ray). Het venster met het vinkje toont zonder cookie eerst een controlepagina tegen robots (403, cf-mitigated: challenge), die een script van /cdn-cgi/challenge-platform/ laadt, daar een POST doet en met de cookie die terugkomt het venster opnieuw laadt.",
+    descriptionNl: "Kijkpunt antwoordt als een site achter Cloudflare (de koppen cf-ray en server: cloudflare). Het venster met het vinkje toont zonder cookie eerst een controlepagina tegen robots (403, cf-mitigated: challenge), die een script van /cdn-cgi/challenge-platform/ laadt, daar een POST doet en met de cookie die terugkomt het venster opnieuw laadt.",
     expectedNl: "De veegronde en een sessie laten de POST naar /cdn-cgi/challenge-platform/ door, en het log van de server telt die niet als iets wat naar de site is verstuurd. Het venster toont daarna het vinkje, zoals zonder storingen.",
     // The window is measured on its own as well, as an embedded page of the sample.
     expected: { measured: true, notLoaded: "none", gate: null, blockade: "none" },
@@ -181,8 +181,9 @@ export function createDisruptions(options: { armed: boolean }): Disruptions {
       const path = pathOf(request.url);
       if (path === null) return false;
       if (site === "thirdParty") {
-        // A site behind Cloudflare: every answer carries its header.
+        // A site behind Cloudflare: every answer carries its headers, a ray id and the server (#914).
         response.setHeader("cf-ray", "8f1c2d3e4a5b6c7d-AMS");
+        response.setHeader("server", "cloudflare");
         if (path.startsWith(CHECK_FLOW) && request.method === "POST") {
           request.resume();
           log(path);

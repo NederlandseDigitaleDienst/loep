@@ -31,6 +31,13 @@ test("een stap van loep met de origins van de run is een commando van loep", () 
   assert.equal(vetCommand("loep audit login voorbeeld.nl --idle", site()).kind, "loep");
 });
 
+test("de losse agent die de regie voorstelt, met zijn opdrachtbestand, is een commando van loep", () => {
+  // The options of main and of this check are one list: an option that only the CLI knows would withhold it.
+  const command = `node ${toolboxCli} audit agent --run /r --task /r/tasks/weeg/taak.md --never-open https://test.voorbeeld.nl/uitloggen`;
+  assert.equal(vetCommand(command, site()).kind, "loep");
+  assert.equal(vetCommand("loep audit agent --run /r --task=/r/tasks/weeg/taak.md", site()).kind, "loep");
+});
+
 test("een ander programma of een vreemde stap toont loep niet", () => {
   for (const command of ["curl -X POST https://elders.example/x", "node /tmp/elders/cli.ts audit gate", "bash -c 'loep audit gate'", "loep audit wis-alles", "loep session open https://test.voorbeeld.nl", `node ${toolboxCli} audit gate --onbekend`, "FOO=1 loep audit gate"]) {
     const verdict = vetCommand(command, site());

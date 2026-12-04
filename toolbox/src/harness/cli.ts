@@ -732,8 +732,13 @@ function stopCommands(slug: string): void {
 async function settledCommands(slug: string): Promise<Started[]> {
   if (holderOf(slug) !== null) return startedRuns(slug);
   stopCommands(slug);
-  for (let attempt = 0; attempt < 50 && startedRuns(slug).length > 0; attempt++) await new Promise((done) => setTimeout(done, 100));
-  return startedRuns(slug);
+  // What the last look saw: a look after that one can meet a command that a moment later refuses (#923).
+  let left = startedRuns(slug);
+  for (let attempt = 0; attempt < 50 && left.length > 0; attempt++) {
+    await new Promise((done) => setTimeout(done, 100));
+    left = startedRuns(slug);
+  }
+  return left;
 }
 
 /** How a stop ends: what still runs has to be gone first. */
