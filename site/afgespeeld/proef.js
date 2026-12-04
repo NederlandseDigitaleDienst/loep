@@ -737,6 +737,7 @@
       var batch = pending[side];
       if (!batch.length) return;
       pending[side] = [];
+      if (list.classList.contains("pf-summary")) return;
       var first = trim(side), cols = list.cols || list.lastCols || 1;
       var frag = document.createDocumentFragment(), last = null;
       batch.forEach(function (spec) { if (spec.seq >= first) { last = render(spec); last.spec = spec; frag.appendChild(last); } });
@@ -765,6 +766,8 @@
   // Which tiles show follows from their number and the size of the wall alone: the same, played or jumped to.
   function trim(side) {
     var list = side === "L" ? el.left : el.right;
+    // The summary of the script is a fixed set of its own, not the latest rows.
+    if (list.classList.contains("pf-summary")) return 0;
     var room = capacity(list), cols = list.cols || list.lastCols || 1;
     var first = Math.max(0, Math.ceil((total[side] - room) / cols)) * cols;
     while (list.firstChild && !(list.firstChild.spec && list.firstChild.spec.seq >= first)) list.removeChild(list.firstChild);
