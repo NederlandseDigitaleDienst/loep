@@ -497,6 +497,12 @@ export interface ObservationRef {
   writesHeldBack?: number;
   /** What this measurement by code speaks against (#867), such as a finding on 1.4.1 about two elements `distinct` set apart 3 to 1. Absent when nothing. */
   contradicts?: Contradiction[];
+  /**
+   * The site did not answer here, as the session itself recorded it: a navigation that failed, a status of
+   * 400 or more, or a blockade of the run (an outage, a refusal or a pause). Only this backs a point
+   * "niet bereikbaar"; a page that loaded does not (#916). Absent otherwise.
+   */
+  unanswered?: true;
 }
 
 export type ObservationIndex = ReadonlyMap<string, ObservationRef>;
@@ -514,6 +520,18 @@ export interface ObservationRecordLike {
 
 /** The kinds of refusal that held back a request that could change something (see `Blocked`): a method other than GET and HEAD, and a message over a socket. */
 const WRITE_REFUSALS = new Set(["method", "socket"]);
+/** Commands that load a page: when one fails, the page did not load. */
+const NAVIGATIONS = new Set(["open", "replay", "goto", "back"]);
+
+/** Whether the session recorded that the site did not answer this command: see `ObservationRef.unanswered`. */
+function siteDidNotAnswer(record: ObservationRecordLike): boolean {
+  const { blocked, blockades } = record as { blocked?: unknown; blockades?: unknown };
+  if (Array.isArray(blockades) && blockades.length > 0) return true;
+  if (Array.isArray(blocked) && blocked.some((entry) => (entry as { kind?: unknown } | null)?.kind === "blockade")) return true;
+  if (record.error !== null && NAVIGATIONS.has(canonicalCommand(record.command))) return true;
+  const status = (record.result as { status?: unknown } | null)?.status;
+  return typeof status === "number" && status >= 400;
+}
 
 export function indexObservations(records: Iterable<ObservationRecordLike>): Map<string, ObservationRef> {
   const index = new Map<string, ObservationRef>();
@@ -535,6 +553,7 @@ export function indexObservations(records: Iterable<ObservationRecordLike>): Map
       ...(canonicalCommand(record.command) === "type" && record.error === null && typeof result.entered === "string" && result.entered !== "" ? { entered: result.entered } : {}),
       ...(writesHeldBack > 0 ? { writesHeldBack } : {}),
       ...(contradicts.length > 0 ? { contradicts } : {}),
+      ...(siteDidNotAnswer(record) ? { unanswered: true as const } : {}),
     });
   }
   return index;
@@ -1344,6 +1363,10 @@ function attemptProblems(missing: string[], attempts: NonNullable<Verdict["attem
     if (prefix === NOT_SENT) {
       if (!evidence.some(heldBack)) problems.push(`${at}: cite the observation of session "${session}" in which a request that could change something was held back: its answer lists it under "blocked" as "method: POST ..." or "socket: SEND ...". An observation of open does not count, because a page sends by itself while it loads. When nothing was held back, nothing was sent: the point is not "${NOT_SENT}:"`);
     } else if (new Set(evidence.filter(own)).size < MIN_ATTEMPT_OBSERVATIONS) problems.push(`${at}: a real attempt shows in the observation log: cite at least ${MIN_ATTEMPT_OBSERVATIONS} observations of session "${session}" (a command that failed counts), made in more than one way`);
+    // A point "niet bereikbaar" lays the blame on the site: it stands only on a try the session saw fail (#916). One is
+    // enough: a window that stays empty on a page that loads shows only when its own address is opened apart.
+    else if (prefix === UNREACHABLE && !evidence.some((ref) => own(ref) && index.get(ref)!.unanswered))
+      problems.push(`${at}: "${UNREACHABLE}:" stands only when the session saw the site not answer: cite among the attempts an observation of session "${session}" in which loading failed: an open (or replay, goto, back) that ended in an error, a status of 400 or more, or a request the run held back because the site was down or refused it ("blocked" lists it as "blockade"). A page that loaded shows no part that did not load: for a window that stays empty, open its own address apart. When it loads, measure it; when loep held back a request of the page itself, the point is "proef werkte niet:" or "${OUTSIDE_SCOPE}:"`);
     for (const ref of evidence) {
       const problem = typeof ref === "string" ? refProblem(ref, context) : "evidence reference is not text";
       if (problem) problems.push(`${at}: ${problem}`);

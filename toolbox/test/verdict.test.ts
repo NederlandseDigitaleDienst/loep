@@ -700,10 +700,25 @@ test("a part of the site that did not load is its own kind: not the owner's, not
   // check-verdict accepts it, for the judge and for the verifier.
   assert.equal(validateJudgeVerdict({ ...passed, outcome: "cantTell", missingNl: [point] }, context).join("\n"), "");
   const verification = { judgeOutcome: "cantTell" as const, findings: [], attackNl: "Het chatvenster op P02 twee keer opnieuw geopend; het laadde niet.", attackEvidence: ["v143-0002"] };
-  const afterOpen: VerificationContext = { ...context, session: "v143", judge: { ...passed, outcome: "cantTell", missingNl: [point] } };
-  assert.deepEqual(validateVerification({ ...passed, outcome: "cantTell", missingNl: [point], observations: [{ ...seen, evidence: ["v143-0002"] }], verification, attempts: [{ missing: 1, triedNl: "Het chatvenster op P02 twee keer opnieuw geopend en bekeken; het bleef leeg.", evidence: ["v143-0001", "v143-0003"] }] }, afterOpen), []);
+  // The session saw the window fail: an open with a time-out, and one with a server error.
+  const tried = indexObservations([
+    ...[...observations.keys()].map((id) => record(id, observations.get(id)!.command, id === "v143-0002" ? { result: { agreement: "agree", differences: [] } } : {})),
+    record("v143-0011", "open", { error: "page.goto: Timeout 30000ms exceeded", result: null }),
+    record("v143-0012", "open", { result: { status: 503, url: "https://chat.example.nl/widget" } }),
+  ]);
+  const afterOpen: VerificationContext = { ...context, observations: tried, session: "v143", judge: { ...passed, outcome: "cantTell", missingNl: [point] } };
+  const attempt = { missing: 1, triedNl: "Het chatvenster op P02 twee keer los geopend, om 14:05 en om 14:40; het gaf een time-out en daarna 503.", evidence: ["v143-0011", "v143-0012"] };
+  assert.deepEqual(validateVerification({ ...passed, outcome: "cantTell", missingNl: [point], observations: [{ ...seen, evidence: ["v143-0002"] }], verification, attempts: [attempt] }, afterOpen), []);
   // Without the attempt the verifier may not leave it (#318).
   assert.match(validateVerification({ ...passed, outcome: "cantTell", missingNl: [point], observations: [{ ...seen, evidence: ["v143-0002"] }], verification }, afterOpen).join(), /stays open only after a real attempt: give one entry in attempts with "missing": 1/);
+  // The observations of the attempt are pages that loaded: nothing shows that the site did not answer (#916).
+  const loaded = validateVerification({ ...passed, outcome: "cantTell", missingNl: [point], observations: [{ ...seen, evidence: ["v143-0002"] }], verification, attempts: [{ ...attempt, evidence: ["v143-0001", "v143-0003"] }] }, afterOpen).join();
+  assert.match(loaded, /"niet bereikbaar:" stands only when the session saw the site not answer: cite among the attempts an observation of session "v143" in which loading failed/);
+  // A try in the page, where the window stayed empty, and one of the window's own address that failed: that is the attempt the round asks for.
+  assert.deepEqual(validateVerification({ ...passed, outcome: "cantTell", missingNl: [point], observations: [{ ...seen, evidence: ["v143-0002"] }], verification, attempts: [{ ...attempt, evidence: ["v143-0003", "v143-0011"] }] }, afterOpen), []);
+  // A failed open of another session is no try of this one.
+  const elsewhere = indexObservations([...[...tried.keys()].map((id) => record(id, tried.get(id)!.command)), record("j143-0011", "open", { error: "page.goto: Timeout 30000ms exceeded", result: null })]);
+  assert.match(validateVerification({ ...passed, outcome: "cantTell", missingNl: [point], observations: [{ ...seen, evidence: ["v143-0002"] }], verification, attempts: [{ ...attempt, evidence: ["v143-0001", "v143-0003", "j143-0011"] }] }, { ...afterOpen, observations: elsewhere }).join(), /stands only when the session saw the site not answer/);
   // What did not load, and when: both are needed, so the report can say it and a later round knows what to try.
   const open = (text: string): string => validateJudgeVerdict({ ...passed, outcome: "cantTell", missingNl: [text] }, context).join("\n");
   assert.match(open("niet bereikbaar: het chatvenster laadde niet, tussen 14:05 en 14:40."), /names what did not load/);
@@ -899,4 +914,20 @@ test("an address in the scope of the run is never outside the scope, and an addr
   // Two addresses, one of them outside: the point still stands for that one.
   assert.deepEqual(outsideScopePointProblems([`${point("https://chat.example.nl/nldd")} En ook https://data.example.nl/x`], inScope), []);
   assert.deepEqual(outsideScopePointProblems("geen lijst", inScope), []);
+});
+
+test("the index marks an observation in which the site did not answer: a failed navigation, an error status or a blockade (#916)", () => {
+  const blockade = { at: "2026-12-04T10:00:00.000Z", kind: "blockade", method: "GET", url: "https://www.example.nl/", resourceType: "document", reasonNl: "storing van de site: ..." };
+  const index = indexObservations([
+    record("j1-0001", "open", { error: "page.goto: net::ERR_CONNECTION_REFUSED", result: null }),
+    record("j1-0002", "open", { result: { status: 404 } }),
+    record("j1-0003", "replay", { error: "te laat geladen", result: null }),
+    record("j1-0004", "look", { blocked: [blockade] } as Partial<ObservationRecordLike>),
+    record("j1-0005", "look", { blockades: [{ origin: "https://www.example.nl", reason: "outage" }] } as Partial<ObservationRecordLike>),
+    record("j1-0006", "open", { result: { status: 200 } }),
+    record("j1-0007", "look", { error: "geen element met nummer 12" }),
+    record("j1-0008", "open", { blocked: [{ ...blockade, kind: "scope" }] } as Partial<ObservationRecordLike>),
+  ]);
+  const unanswered = [...index].filter(([, entry]) => entry.unanswered).map(([id]) => id);
+  assert.deepEqual(unanswered, ["j1-0001", "j1-0002", "j1-0003", "j1-0004", "j1-0005"], "a page that loaded, a command on a missing element and a request outside the scope are no site that did not answer");
 });

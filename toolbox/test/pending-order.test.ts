@@ -116,9 +116,9 @@ test("pending lists the verifiers and the finishers by the size of their candida
     writeFileSync(join(dir, path), JSON.stringify(value));
   };
   let made = 0;
-  const observe = (session: string): string => {
+  const observe = (session: string, error: string | null = null): string => {
     const id = `${session}-${String(++made).padStart(4, "0")}`;
-    write(join("observations", session, `${String(made).padStart(4, "0")}.json`), { id, command: "look", error: null, state: { id: "s1", start: { url: home }, steps: [] }, target: null, page: { url: home }, result: {} });
+    write(join("observations", session, `${String(made).padStart(4, "0")}.json`), { id, command: error ? "open" : "look", error, state: { id: "s1", start: { url: home }, steps: [] }, target: null, page: { url: home }, result: {} });
     return id;
   };
   const open = (id: string, session: string): Verdict => ({
@@ -130,7 +130,7 @@ test("pending lists the verifiers and the finishers by the size of their candida
     findings: [],
     missingNl: [point],
     // A part that did not load stays open only after a real attempt, in every round (#318).
-    attempts: [{ missing: 1, triedNl: "Het deel twee keer opnieuw geopend, met tijd ertussen, en het venster bekeken.", evidence: [observe(session), observe(session)] }],
+    attempts: [{ missing: 1, triedNl: "Het deel twee keer opnieuw geopend, met tijd ertussen, en het venster bekeken.", evidence: [observe(session, "page.goto: Timeout 45000ms exceeded"), observe(session)] }],
   });
   // Descending size is not the order of the index.
   const sizes: Record<string, number> = { "1.4.5": 10, "1.4.11": 900, "2.4.3": 500 };

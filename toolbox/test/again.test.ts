@@ -48,9 +48,9 @@ const seen = (evidence: string[], ruling: "noIssue" | "open" = "noIssue"): Verdi
 const passEvidence = async (id: string, session: string): Promise<string[]> => (readDossierInFull(dir, session, id), [observe(session, "look"), ...(await task(id)).passCommands.map((command) => observe(session, command))]);
 const again = (ids: string[]): ReturnType<typeof instrumentTasks> => instrumentTasks(dir, { ...options, again: ids });
 
-/** Every round leaves a probe that did not work or a part that did not load only after a real attempt in its own session (#318). */
+/** Every round leaves a probe that did not work or a part that did not load only after a real attempt in its own session (#318), and a part that did not load only on a try that failed (#916). */
 const attemptsFor = (points: string[], session: string): Verdict["attempts"] => {
-  const tried = points.flatMap((point, position) => (/^(proef werkte niet|niet bereikbaar):/.test(point) ? [{ missing: position + 1, triedNl: "Het deel twee keer opnieuw geopend, met tijd ertussen, en het venster bekeken.", evidence: [observe(session, "open"), observe(session, "look")] }] : []));
+  const tried = points.flatMap((point, position) => (/^(proef werkte niet|niet bereikbaar):/.test(point) ? [{ missing: position + 1, triedNl: "Het deel twee keer opnieuw geopend, met tijd ertussen, en het venster bekeken.", evidence: [observe(session, "open", point.startsWith("niet bereikbaar:") ? "page.goto: Timeout 45000ms exceeded" : null), observe(session, "look")] }] : []));
   return tried.length > 0 ? tried : undefined;
 };
 
