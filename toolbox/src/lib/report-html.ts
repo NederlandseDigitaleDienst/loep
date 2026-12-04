@@ -52,7 +52,7 @@ export const RENDERER_VERSION = (JSON.parse(readFileSync(new URL("../../package.
 const require = createRequire(import.meta.url);
 
 /** The files of the design system that go into the page, read once. */
-interface Assets {
+export interface Assets {
   /** Per entry stylesheet, such as global.css, the stylesheet with all it imports and every font as a data URI. */
   css: (entry: string) => string;
   script: string;
@@ -62,7 +62,7 @@ interface Assets {
 let assets: Assets | null = null;
 
 /** The stylesheets with everything they import, with every font as a data URI, and the bundle of all components. */
-function loadAssets(): Assets {
+export function loadAssets(): Assets {
   if (assets) return assets;
   // The package exports no package.json; the bundle sits in dist, with the package root above it.
   const dist = dirname(require.resolve("@nldd/design-system/bundle"));
@@ -138,7 +138,7 @@ function plain(text: string): string {
   return text.replace(/\s+/g, " ").trim().replace(/`([^`]*)`/g, "$1");
 }
 
-function attr(text: string): string {
+export function attr(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
@@ -168,14 +168,14 @@ const ID = {
 
 // ---------------------------------------------------------------- building blocks
 
-interface Element {
+export interface Element {
   tag: string;
   attrs?: Record<string, string | number | boolean | null | undefined>;
   children?: string;
 }
 
 /** One element; attributes in the order given, a boolean as a bare attribute. */
-function el({ tag, attrs = {}, children = "" }: Element): string {
+export function el({ tag, attrs = {}, children = "" }: Element): string {
   const list = Object.entries(attrs)
     .filter(([, value]) => value !== undefined && value !== null && value !== false)
     .map(([name, value]) => (value === true ? ` ${name}` : ` ${name}="${typeof value === "number" ? value : attr(String(value))}"`))

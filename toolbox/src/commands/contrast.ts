@@ -1,4 +1,5 @@
 import { progressLine, sayingItRuns } from "../instruments/limit.ts";
+import { recordTimeline } from "../lib/timeline.ts";
 import { ProgressFile } from "../lib/progress.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -43,6 +44,10 @@ const PAGE_LIMIT_MS = 15 * 60_000;
  * passes run at the same time, at most four; what is written is the same as with one after the other.
  */
 export async function contrast(runDir: string, options: { fresh?: boolean; atOnce?: number } = {}): Promise<PageContrast[]> {
+  return recordTimeline(runDir, "contrast", () => contrastRecorded(runDir, options));
+}
+
+async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOnce?: number }): Promise<PageContrast[]> {
   const startedAt = stepStart();
   const sample = await readJson<Sample>(join(runDir, "sample.json"));
   const settings = sweepAtOnce(runDir, options.atOnce ?? 1);

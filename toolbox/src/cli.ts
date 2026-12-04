@@ -146,6 +146,10 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          The expected time per part and in total, computed from the inventory (sharper after
                                          sample, explore and the sweep), next to what the run measured so far. --at-once is the
                                          number of agents at the same time, and of pages in the sweep. Writes nothing
+  timeline --run <run>                   Draw the timeline of the run into tijdlijn.html in the run: the steps, per page and
+                                         state when it began and ended and how many ran at once, the steps of each recipe with
+                                         their time and the time limits they hit, the sample and the recipes of the explorer.
+                                         Reads the run and writes only that page; it goes into no report or run sheet
   gaps --run <run> [<run> ...] [--json]  Every open point of one or more runs, per kind (veegronde mist, budget op, proef
                                          werkte niet, niet bereikbaar, versturen niet toegestaan, buiten de afbakening, mens
                                          nodig, keuze nodig) and per criterion, equal points taken together and counted: the
@@ -526,7 +530,7 @@ async function main(): Promise<void> {
   }
   // `gaps` and `feedback` read the verdicts and the evaluation of finished runs and nothing else of them: they need no permission to write and no login.
   // A recheck only reads the run and writes in a folder of its own; its session runs in that folder, not here.
-  const readsOnly = command === "gaps" || command === "feedback" || command === "contribute" || command === "handout" || command === "recheck" || command === "check-recheck";
+  const readsOnly = command === "gaps" || command === "feedback" || command === "contribute" || command === "handout" || command === "recheck" || command === "check-recheck" || command === "timeline";
   // A sealed run is final. A step that measures in it or records a step in its manifest refuses
   // before it starts: no browser, no agent, nothing written. These refuse on any run with a seal,
   // also one that no longer matches: measuring again means opening the seal on purpose. What is
@@ -1174,6 +1178,14 @@ async function main(): Promise<void> {
       for (const problem of problems) process.stdout.write(`- ${problem}\n`);
       process.stdout.write(problems.length === 0 ? "OK: de nameting wijst naar eigen, nieuwe waarnemingen en is vastgelegd\n" : `${problems.length} problemen\n`);
       process.exitCode = problems.length === 0 ? 0 : 1;
+      return;
+    }
+    case "timeline": {
+      if (!values.run) throw new Error("timeline vraagt --run <run>");
+      const { timeline } = await import("./commands/timeline.ts");
+      const result = timeline(values.run);
+      process.stdout.write(`${result.path}\n`);
+      if (result.commands === 0) process.stdout.write(`${result.noTimesNl} Die komen er bij de volgende check-site of veegronde.\n`);
       return;
     }
     case "handout": {

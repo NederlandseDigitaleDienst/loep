@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { timelineBound } from "../lib/timeline.ts";
 import { chromium, type APIResponse, type Browser, type BrowserContext, type Page, type Request, type Response, type Route } from "playwright";
 import type { Crowd } from "../lib/atonce.ts";
 import { CHALLENGE_RULE, isChallenge, servedByCloudflare } from "../lib/challenge.ts";
@@ -651,7 +652,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     if (spaced && loadsTab(route)) return spaced.before(route.request().url()).then(() => proceed(route, context, follow).catch(() => undefined));
     return proceed(route, context, follow);
   };
-  await context.route("**/*", async (route) => {
+  await context.route("**/*", timelineBound(async (route: Route) => {
     const method = route.request().method();
     const refuse = (): Promise<void> => {
       // Also a GET: its "no content" is no answer of the site (see `wasRefused`).
@@ -712,7 +713,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     if (!isWriteOrigin(writes, route.request().url())) return refuse();
     // The sweep shares the budget for sending with the sessions: a write past it, or too soon after the previous one, is held back. The same request as one sent before is answered from its recording.
     return sendOrReplay(context, route, writes!, { onRefused: () => countRefusal(guard, route.request()) }).then(() => undefined);
-  });
+  }));
   if (guard || writes) {
     await context.routeWebSocket(/.*/, (socket) => {
       // A socket opens a connection of its own, and on this machine WebKit does that past the proxy.

@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { noteTimelineLimit, timelineSpan } from "../lib/timeline.ts";
 
 export type Limited<T> = { ok: true; value: T } | { ok: false; reason: string };
 
@@ -63,6 +64,7 @@ export async function withinTime<T>(limitMs: number, work: () => Promise<T>, sto
   try {
     const outcome = await Promise.race([work().then((value) => ({ value }), (error: Error) => ({ failed: (error.message ?? String(error)).split("\n")[0]! })), limit]);
     if (outcome === "timeout") {
+      noteTimelineLimit(limitMs);
       await stop?.stop();
       return { ok: false, reason: `geen antwoord binnen ${limitMs / 1000} seconden` };
     }
@@ -92,7 +94,9 @@ export async function sayingItRuns<T>(what: string, work: () => Promise<T>, ever
   // Only the outermost step is told: a step within a step is part of its time already.
   const observer = insideStep.getStore() === undefined ? stepObserver : null;
   try {
-    return await (observer ? insideStep.run(true, work) : work());
+    // In a command that records its timeline (#933), each step is a span of it, also a step within a step.
+    const spanned = (): Promise<T> => timelineSpan(what, work);
+    return await (observer ? insideStep.run(true, spanned) : spanned());
   } finally {
     clearInterval(timer);
     observer?.(what, Date.now() - started);

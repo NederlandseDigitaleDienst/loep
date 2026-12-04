@@ -24,6 +24,7 @@ export const AUDIT_COMMANDS = [
   "waves",
   "agent",
   "estimate",
+  "timeline",
   "gaps",
   "feedback",
   "evaluate",

@@ -30,6 +30,7 @@ import { VOICEOVER_COMMAND_MS, voiceoverOutcome } from "./voiceover-command.ts";
 import { DEFAULT_DAEMON_LIMITS, DEFAULT_SESSION_LIMITS, Politeness, printedScope, type Blocked, type DaemonLimits, type Scope, type SessionLimits } from "./safety.ts";
 import { find, homeOf, leftScope, openSurface, pageFacts, resolvePath, resolveRef, resolveStep, sayFrame, stateOf, syncRefs, tgs, toRecord, type Env, type Refused, type Surface, type TargetInfo } from "./surface.ts";
 import { runPace } from "../lib/pace.ts";
+import { openTimelineFrame } from "../lib/timeline.ts";
 
 /** The code a session measured with: evaluate names a session that ran on other code than the rest of the run. */
 const SESSION_TOOLBOX = (({ commit, dirty }) => ({ commit, dirty }))(toolchain(null).toolbox);
@@ -921,16 +922,24 @@ export const blockerSteps = new WeakMap<Step[], number>();
 
 export async function runSteps(env: Env, surface: Surface, steps: Step[], images: Images, matches?: string[], speech?: LastStepSpeech): Promise<{ index: number; command: string; reason: string; timedOut?: boolean } | null> {
   const closing = blockerSteps.get(steps) ?? 0;
+  const recipe = recipeNames.get(steps);
   let skipTo = -1;
   for (const [index, step] of steps.entries()) {
     if (index < skipTo) continue;
-    const info = step.target ? await resolveStepWaiting(surface, step) : null;
+    // In a command that records its timeline: how long this step took and what it waited on (#933).
+    const timed = openTimelineFrame("step", `stap ${index + 1} ${step.command}`, { ...(recipe ? { recipe } : {}), index: index + 1, action: step.command, target: stepTargetNl(step) });
+    const within = <T>(work: () => Promise<T>): Promise<T> => (timed ? timed.run(work) : work());
+    const info = step.target ? await within(() => resolveStepWaiting(surface, step)) : null;
     if (step.target && !info && index < closing) {
       skipTo = closing;
       matches?.push(`stap ${index + 1} tot en met ${closing} overgeslagen: de blokkade die ze sluiten, was er al niet meer`);
+      timed?.end("skipped", "de blokkade was er al niet meer");
       continue;
     }
-    if (step.target && !info) return { index, command: step.command, reason: STEP_NOT_FOUND_NL };
+    if (step.target && !info) {
+      timed?.end("failed", STEP_NOT_FOUND_NL);
+      return { index, command: step.command, reason: STEP_NOT_FOUND_NL };
+    }
     // The reader listens in the tab itself, and in the embedded frame the step acts in.
     const listening: Surface["page"][] = [];
     if (speech && index === steps.length - 1 && step.command !== "goto") {
@@ -940,15 +949,20 @@ export async function runSteps(env: Env, surface: Surface, steps: Step[], images
     // Worth saying only when the selector chain did not lead to the element by itself.
     if (info && info.matchedBy !== "selector") matches?.push(`stap ${index + 1} (${step.command}): gevonden via ${info.matchedBy === "role-and-name" ? "rol en naam" : info.matchedBy === "structure" ? "de plek in de code, zonder id" : "de selector, al is het element anders dan bij het opnemen"}`);
     try {
-      await execute({ env, surface, images, target: info }, step.command, step.args, step.options, step.locators ?? null);
-      await leftScope(env, surface);
+      await within(async () => {
+        await execute({ env, surface, images, target: info }, step.command, step.args, step.options, step.locators ?? null);
+        await leftScope(env, surface);
+      });
+      timed?.end("ok");
     } catch (error) {
       // A step that closes a blocker and cannot act on its element: the blocker is there in the code but not in view, so it is gone as well.
       if (index < closing) {
         skipTo = closing;
         matches?.push(`stap ${index + 1} tot en met ${closing} overgeslagen: de blokkade die ze sluiten, stond niet in beeld (${firstLine(error)})`);
+        timed?.end("skipped", `de blokkade stond niet in beeld (${firstLine(error)})`);
         continue;
       }
+      timed?.end("failed", firstLine(error), isTimeout(error));
       return { index, command: step.command, reason: firstLine(error), ...(isTimeout(error) ? { timedOut: true } : {}) };
     } finally {
       for (const page of listening) {
@@ -958,4 +972,23 @@ export async function runSteps(env: Env, surface: Surface, steps: Step[], images
     }
   }
   return null;
+}
+
+/** The name of a recipe by its steps, as `loadRecipes` read it: what the timeline shows for a step. */
+export const recipeNames = new WeakMap<Step[], string>();
+
+/** The element of a step in a few words for the timeline: its role and name as recorded, else the end of its selector. No value that was typed. */
+export function stepTargetNl(step: Step): string | undefined {
+  if (step.command === "goto") {
+    try {
+      const url = new URL(step.args[0] ?? "");
+      return `${url.pathname}${url.search}`.slice(0, 120);
+    } catch {
+      return undefined;
+    }
+  }
+  const name = step.locators?.name?.replace(/\s+/g, " ").trim();
+  if (name) return `${step.locators?.role ?? step.locators?.tag ?? "element"} "${name.slice(0, 60)}"`;
+  const last = step.target?.at(-1);
+  return last ? last.split(" > ").slice(-2).join(" > ").slice(0, 80) : undefined;
 }

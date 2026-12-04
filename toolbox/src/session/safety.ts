@@ -1,6 +1,7 @@
 import { createWriteStream, existsSync, readFileSync } from "node:fs";
+import { noteTimelineWait, timelineBound } from "../lib/timeline.ts";
 import { join } from "node:path";
-import type { BrowserContext, CDPSession, Frame, Page, Request } from "playwright";
+import type { BrowserContext, CDPSession, Frame, Page, Request, Route } from "playwright";
 import { answeredByCloudflare, bodyOf, environmentFollow, environmentReadOf, fulfillAnswer, opensNoConnection, markRefused, PAUSE_IN_PAGE_SECONDS, passOn, proceed, sendOrReplay, setTestEnvironment } from "../browser/session.ts";
 import { LOCAL_ONLY_ENV, REFUSED_HEADER, REFUSED_STATUS, requireBoundary, shieldedFetch, shieldOf } from "../browser/boundary.ts";
 import { REFUSED_ANSWER } from "../browser/onward.ts";
@@ -468,7 +469,7 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
   }
   // A personal link from a mail can say `afmelden`, and then it is about the mail and not about the session.
   const loggingOut = (url: string): boolean => logsOut(url) && !(runDir !== undefined && shieldForRun(runDir)?.touchesGuarded(url));
-  await context.route("**/*", async (route) => {
+  await context.route("**/*", timelineBound(async (route: Route) => {
     const request = route.request();
     const method = request.method();
     const url = request.url();
@@ -594,7 +595,7 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
     }
     note("scope", method, url, type);
     return refuse();
-  });
+  }));
   await context.routeWebSocket(/.*/, (socket) => {
     const url = socket.url();
     // A probe that acts on a field holds the context: a socket opened then never connects (see hold.ts).
@@ -1001,7 +1002,10 @@ export class Politeness {
     }
     const wait = (this.last.get(host) ?? 0) + this.delayMs - Date.now();
     this.last.set(host, Date.now() + Math.max(0, wait));
-    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    if (wait > 0) {
+      noteTimelineWait("pace", wait);
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
   }
 
   /** A navigation happened that nobody announced, such as a click on a link. */
