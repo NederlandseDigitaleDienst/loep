@@ -532,7 +532,7 @@
       var batch = pending[side];
       if (!batch.length) return;
       pending[side] = [];
-      var room = capacity(list), cols = list.cols || 1;
+      var room = capacity(list), cols = list.cols || list.lastCols || 1;
       // Whole rows leave at the top, so the wall moves up a row at a time and nothing shifts sideways.
       // Which tiles show follows from their number alone: the same, played or jumped to.
       var first = Math.max(0, Math.ceil((total[side] - room) / cols)) * cols;
@@ -558,8 +558,12 @@
   function capacity(list) {
     if (!list.cols) {
       var w = list.clientWidth, h = list.clientHeight;
+      // A wall that has given way to the desk has no size: it keeps the size it had, until it is back.
+      if (!w && list.lastCols) return list.lastCols * list.lastRows;
       list.cols = Math.max(1, Math.floor((w + TILE_GAP) / (TILE + TILE_GAP)));
       list.rows = Math.max(2, Math.floor((h + TILE_GAP) / (TILE + TILE_GAP)));
+      list.lastCols = list.cols;
+      list.lastRows = list.rows;
     }
     return list.cols * list.rows;
   }
@@ -960,6 +964,7 @@
       var m = zoomPage.p.contrast[k];
       var spec = swatch(zoomPage, m, "passed");
       spec.cls = "pf-hi pf-edge";
+      spec.c = "again"; // the same measurement once more, close up: not counted twice
       spec.say = "Contrast " + M.contrast.fg + " op " + M.contrast.bg + ": " + ratio(m[7]) + " tegen een eis van " + ratio(m[8]) + ", beschikbaar, " + pn(zoomPage.n);
       tile("L", spec);
     }]]);
@@ -1266,6 +1271,15 @@
     if (name) desk.setAttribute("data-act", name); else desk.removeAttribute("data-act");
     desk.classList.toggle("pf-on", !!name);
     el.view.classList.toggle("pf-aside", !!name);
+    // A diff that scrolls can be reached with the keyboard while the bench shows it.
+    Array.prototype.forEach.call(desk.querySelectorAll(".pf-pr-body"), function (b) {
+      if (name === "bench") b.setAttribute("tabindex", "0"); else b.removeAttribute("tabindex");
+    });
+    // The walls give way to the desk, and come back with the site; the camera is measured on the new stage at once.
+    if (el.stage.classList.contains("pf-on-desk") !== !!name) {
+      el.stage.classList.toggle("pf-on-desk", !!name);
+      remeasure();
+    }
   }
   function show(key) { cardsBy[key].classList.add("pf-shown"); }
   var benchX = 0, benchTarget = 0;
@@ -1288,10 +1302,10 @@
   function toLine(card, text) { afterLayout.push(function () { scrollToLine(card, text); }); }
   // Scroll a card so that a line of its diff stands a third from the top.
   function scrollToLine(card, text) {
-    var rows = card.querySelectorAll(".pf-difftab tr");
+    var rows = card.querySelectorAll(".pf-difftab tr"), box = card.querySelector(".pf-pr-body") || card;
     for (var i = 0; i < rows.length; i++) {
       if (rows[i].textContent.indexOf(text) < 0) continue;
-      card.scrollTop += rows[i].getBoundingClientRect().top - card.getBoundingClientRect().top - card.clientHeight / 3;
+      box.scrollTop += rows[i].getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3;
       return rows[i];
     }
     return null;
@@ -1335,7 +1349,7 @@
   // shown without a time on our clock, with its own date on its card.
   cue("repair", M.decided, 26, [[0, null], [26, aside]], [
     [0.1, function () { act("doc"); show("decision"); current("decision"); }],
-    [4, function () { act("bench"); benchX = benchTarget = 0; current("finding"); }],
+    [4, function () { act("bench"); benchX = benchTarget = 0; current("finding"); toLine(cardsBy.ds, "this._tabOut(event)) return"); }],
     [BOOK.repair.lines[0].after, function () { line("repair", 0); }],
     [8, function () { current("ds"); toLine(cardsBy.ds, "this._tabOut(event)) return"); markRows(cardsBy.ds, "this._tabOut(event)) return", "this._tabOut(event)) return"); }],
     [BOOK.repair.lines[1].after, function () { line("repair", 1); }],
@@ -1597,6 +1611,8 @@
   }
 
   layout();
+  capacity(el.left);
+  capacity(el.right);
   pages.forEach(function (e) { e.box.setAttribute("inert", ""); });
   apply(along(keys, 0));
   var resized = 0;

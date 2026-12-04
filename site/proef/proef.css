@@ -1078,6 +1078,30 @@ body {
   width: min(46rem, 94cqw);
 }
 
+/* A pull request card: its head stays, its diff scrolls below it. */
+.pf-bench > .pf-pr {
+  display: flex;
+  flex-direction: column;
+}
+
+.pf-pr-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* What we take out of a large pull request is the heading; its own title is smaller below it. */
+.pf-card .pf-pr-pick {
+  margin: 0 0 var(--primitives-space-4, 4px);
+  font: 600 1.25em/1.3 var(--primitives-font-family-sans-serif);
+  overflow-wrap: anywhere;
+}
+
+.pf-pr-title-small {
+  font-size: 13px;
+  color: var(--context-content-secondary-color);
+}
+
 .pf-pr-repo {
   font: 13px/1.3 var(--primitives-font-family-monospace);
   color: var(--context-content-secondary-color);
@@ -1227,6 +1251,53 @@ body {
 
 /* A narrow or low window (a phone, or a laptop at 200% zoom): the page scrolls, the camera keeps a
    stage of its own, the margins step aside, and the panel wraps instead of cutting off. */
+/* While the report and the repair are on the desk, the walls have nothing to do: they shrink to a
+   line with their title and counts above the stage, and the desk gets the width. */
+@media (min-width: 1001px) and (min-height: 561px) {
+  .pf-stage.pf-on-desk {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: "left right" "view view";
+  }
+
+  .pf-on-desk .pf-view {
+    grid-area: view;
+  }
+
+  .pf-on-desk .pf-left {
+    grid-area: left;
+  }
+
+  .pf-on-desk .pf-right {
+    grid-area: right;
+  }
+
+  .pf-on-desk .pf-margin {
+    flex-direction: row;
+    align-items: baseline;
+    gap: var(--primitives-space-12);
+    padding-block-end: var(--primitives-space-8);
+  }
+
+  .pf-on-desk .pf-wall,
+  .pf-on-desk .pf-rest,
+  .pf-on-desk .pf-nowline {
+    display: none;
+  }
+
+  .pf-on-desk .pf-mtitle {
+    flex: none;
+  }
+
+  .pf-on-desk .pf-count {
+    min-height: 0;
+    margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
 @media (max-width: 1000px), (max-height: 560px) {
   .pf {
     height: auto;

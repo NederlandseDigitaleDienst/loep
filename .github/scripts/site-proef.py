@@ -508,17 +508,20 @@ def write_desk(index: Path, data: dict) -> None:
         return (f'<figure class="pf-file"><figcaption><span>{escape(f["path"])}</span> <span class="pf-d-count">+{f["added"]} −{f["removed"]}</span></figcaption>'
                 f'<div class="pf-d-scroll"><table class="pf-difftab">{head}<tbody>{"".join(rows)}</tbody></table></div></figure>')
 
-    def pr_card(c: dict, key: str, kind: str) -> str:
+    def pr_card(c: dict, key: str, kind: str, pick: str = "") -> str:
+        """A pull request as a card. pick: what we take out of a large one, as the heading above its own title."""
         files = "".join(diff_table(f) for f in c["diff"])
         others = "".join(f'<li><span>{escape(r[0])}</span> <span class="pf-d-count">+{r[1]} −{r[2]}</span></li>' for r in c["others"])
         rest = f'<li>en {c["rest"]} andere bestanden</li>' if c.get("rest") else ""
         more = f'<ul class="pf-pr-more">{others}{rest}</ul>' if others or rest else ""
+        title = f'{escape(c["title"])} <span class="pf-pr-num">#{c["number"]}</span>'
+        head = (f'<h3 class="pf-pr-pick">{escape(pick)}</h3><p class="pf-pr-title pf-pr-title-small">{title}</p>' if pick
+                else f'<h3 class="pf-pr-title">{title}</h3>')
         return (f'<li class="pf-card pf-pr" data-card="{key}"><p class="pf-c-kind">{kind}</p>'
-                f'<p class="pf-pr-repo">{escape(c["repo"])}</p>'
-                f'<h3 class="pf-pr-title">{escape(c["title"])} <span class="pf-pr-num">#{c["number"]}</span></h3>'
+                f'<p class="pf-pr-repo">{escape(c["repo"])}</p>{head}'
                 f'<p class="pf-pr-meta"><span class="pf-merged">Gemerged</span> <span>{day(c["merged"])}</span> '
                 f'<span>{c["files"]} {"bestand" if c["files"] == 1 else "bestanden"}, +{num(c["added"])} −{num(c["removed"])}</span></p>'
-                f'{files}{more}<p><a href="{c["url"]}">Pull request {c["number"]} op GitHub</a></p></li>')
+                f'<div class="pf-pr-body">{files}{more}<p><a href="{c["url"]}">Pull request {c["number"]} op GitHub</a></p></div></li>')
 
     s = m["signer"]
     decided = next(d for d in m["decisions"] if d[0] == m["decided"])
@@ -543,7 +546,8 @@ def write_desk(index: Path, data: dict) -> None:
         f'<h3>2.4.3 Focusvolgorde</h3><p class="pf-c-quote">“{escape(sentence)}”</p>'
         f'<p>Een eerder onderzoek met loep vond dezelfde bevinding op {rep["earlier"]["date"]}.</p>'
         f'<p><a href="{report}#NERD-G-2eaa">De bevinding in het rapport</a></p></li>',
-        pr_card(rep["ds"], "ds", "In het designsysteem"),
+        pr_card(rep["ds"], "ds", "In het designsysteem",
+                f'Uit deze pull request: het menu, {rep["ds"]["diff"][0]["path"]}, +{rep["ds"]["diff"][0]["added"]}'),
         f'<li class="pf-card pf-c-release" data-card="release"><p class="pf-c-kind">Release</p><h3>{escape(rep["release"]["name"])}</h3>'
         f'<p class="pf-pr-meta">{day(rep["release"]["date"])}</p><p>Uit de changelog:</p><blockquote lang="en">{escape(rep["release"]["line"])}</blockquote>'
         f'<p><a href="{rep["release"]["url"]}">Wat er veranderde in 0.13.2</a></p></li>',
