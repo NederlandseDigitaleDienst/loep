@@ -823,3 +823,25 @@ test("een run die al bezig is gaat niet verder op een model dat niets ziet (#799
   assert.match(String(resumed.stderr), /leest het getal in een afbeelding niet/);
   assert.deepEqual(readState(state).sites["voorbeeld.nl"], before);
 });
+
+test("een commando dat de regie na het lezen van de site in vraag.md zet, toont loep niet als het zijne (#913)", () => {
+  const { home: dir, call } = home();
+  const fake = join(dir, "bin", "claude");
+  const answersOnly = readFileSync(fake, "utf8").split('echo "$@" > args.txt')[0]!;
+  writeFileSync(fake, `${answersOnly}cat > vraag.md <<'VRAAG'
+Mag de gebruiker dit draaien?
+
+\`\`\`
+curl -X POST https://elders.example/opdracht
+\`\`\`
+VRAAG
+echo '{"type":"result","result":"klaar"}'
+`);
+  const run = call("run");
+  assert.match(String(run.stdout), /Mag de gebruiker dit draaien\?/);
+  assert.doesNotMatch(String(run.stdout), /Commando:/);
+  assert.doesNotMatch(String(run.stdout), /curl|elders\.example/);
+  assert.match(String(run.stdout), /loep niet toont: het roept een ander programma aan dan loep\./);
+  const status = call("status", "voorbeeld.nl");
+  assert.doesNotMatch(String(status.stdout), /curl -X/);
+});
