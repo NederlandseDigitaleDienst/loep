@@ -147,6 +147,10 @@ export function enterStarted(command: string | undefined, sub: string | undefine
   if (dir === undefined || dir === "" || inBackground(command, sub)) return;
   const slug = basename(dirname(dirname(dir)));
   const refusal = `de regie die ${command ?? "dit commando"} startte is gestopt, dus het begint niet meer. Verder gaat het met: loep resume ${slug}`;
+  // A command that comes after the stop never shows up in the folder: in there, even for a moment before it
+  // leaves again, it reads as running, and a stop would say it still runs (#923). The look after `put`
+  // remains for a stop that closes in between.
+  if (namesIn(dir).includes(CLOSED)) throw new Error(refusal);
   let own: ReturnType<typeof put>;
   try {
     own = put(dir, process.pid, command ?? "commando");
