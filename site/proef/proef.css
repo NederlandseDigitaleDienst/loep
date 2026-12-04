@@ -570,9 +570,11 @@ pre {
 
 /* The panel: the narrator, the controls, the steps and the criteria. Fixed heights, nothing pushes. */
 .pf-panel {
+  /* One scale for the panel: its air, the clock and the rows. Buttons keep their size, text stays 12px or more. */
+  --pf-ui: 0.9;
   display: grid;
-  gap: var(--primitives-space-12);
-  padding: var(--primitives-space-16) var(--primitives-space-24);
+  gap: calc(var(--primitives-space-12) * var(--pf-ui));
+  padding: calc(var(--primitives-space-16) * var(--pf-ui)) calc(var(--primitives-space-24) * var(--pf-ui));
   border-top: 2px solid var(--context-content-color);
 }
 
@@ -631,7 +633,7 @@ pre {
 .pf-controls {
   display: flex;
   align-items: center;
-  gap: var(--primitives-space-32);
+  gap: calc(var(--primitives-space-32) * var(--pf-ui));
 }
 
 .pf-transport {
@@ -666,7 +668,7 @@ pre {
 
 .pf-clock > .pf-time {
   min-width: 8ch;
-  font-size: 2.25rem;
+  font-size: calc(2.25rem * var(--pf-ui));
   font-weight: 600;
   line-height: 1;
 }
@@ -675,7 +677,7 @@ pre {
 .pf-tempo {
   display: grid;
   gap: 4px;
-  width: 7rem;
+  width: calc(7rem * var(--pf-ui));
 }
 
 .pf-rate {
@@ -693,24 +695,35 @@ pre {
     var(--semantics-dividers-color);
 }
 
-/* One row of steps, every step its own fixed cell: nothing wraps, nothing moves. */
+/* One row of steps, every step its own fixed cell: a name may take two lines, nothing moves. On a
+   screen too narrow for all of them the row scrolls on its own, and the current step stays in view. */
 .pf-steps {
+  --pf-step-font: clamp(12px, 0.5vw, 13px);
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 6px;
-  font: 12px/1.3 var(--primitives-font-family-monospace);
+  /* Each step at least as wide as its longest word and at most as its whole name, bold or not, so the
+     row does not shift while it plays. */
+  grid-template-columns: repeat(var(--pf-n, 20), auto);
+  gap: 4px;
+  font: var(--pf-step-font)/1.3 var(--primitives-font-family-monospace);
   color: var(--context-content-secondary-color);
+}
+
+@media (max-width: 1299px) {
+  .pf-steps {
+    grid-template-columns: repeat(var(--pf-n, 20), minmax(6rem, min-content));
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding-block-end: 4px;
+  }
 }
 
 /* Every step and moment is a button that jumps to its start; the bar under them fills as the clock goes. */
 .pf-steps li {
   position: relative;
   display: grid;
-  min-width: 0;
   border-block-end: 3px solid var(--semantics-dividers-color);
 }
 
@@ -731,7 +744,6 @@ pre {
 .pf-point {
   display: grid;
   align-content: start;
-  min-width: 0;
   margin: 0;
   padding: 2px 2px 3px;
   border: 0;
@@ -754,9 +766,20 @@ pre {
 
 .pf-point-name {
   height: 2.6em;
+  /* Clipped below the two lines, but not a scroll container: the step stays as wide as its longest word. */
+  overflow: clip;
+  font: var(--pf-step-font)/1.3 var(--primitives-font-family-sans-serif);
+  hyphens: manual;
+}
+
+/* The name once more in bold, without height: the width the step needs when it is the current one. */
+.pf-point-name::after {
+  content: attr(data-name);
+  display: block;
+  height: 0;
   overflow: hidden;
-  font: 12px/1.3 var(--primitives-font-family-sans-serif);
-  hyphens: auto;
+  visibility: hidden;
+  font-weight: 700;
 }
 
 /* A moment between the steps: the clock holds for it. */
@@ -781,21 +804,6 @@ pre {
   font-weight: 700;
 }
 
-/* Between the narrow layout and a wide screen twenty steps do not fit on one row without breaking words: two rows of ten. */
-@media (min-width: 1001px) and (max-width: 1499px) {
-  .pf-steps {
-    grid-auto-flow: row;
-    grid-template-columns: repeat(11, minmax(0, 1fr));
-    row-gap: 6px;
-  }
-
-  .pf-point-name {
-    height: 1.3em;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-}
-
 .pf-criteria {
   list-style: none;
   margin: 0;
@@ -803,7 +811,7 @@ pre {
   display: grid;
   grid-template-columns: repeat(19, minmax(0, 1fr));
   gap: 3px;
-  font: 11px/1 var(--primitives-font-family-monospace);
+  font: 12px/1 var(--primitives-font-family-monospace);
 }
 
 .pf-criteria li {
@@ -811,7 +819,7 @@ pre {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  height: 22px;
+  height: calc(22px * var(--pf-ui));
   padding: 0 4px;
   border: 2px solid var(--semantics-dividers-color);
   color: var(--context-content-secondary-color);
@@ -895,9 +903,16 @@ pre {
   color: var(--context-link-color);
 }
 
-@media (min-width: 1500px) {
+@media (min-width: 1660px) {
   .pf-criteria {
     grid-template-columns: repeat(28, minmax(0, 1fr));
+  }
+}
+
+/* On a wide screen every name fits on one line: the steps give up the second. */
+@media (min-width: 2200px) {
+  .pf-point-name {
+    height: 1.3em;
   }
 }
 
@@ -1547,27 +1562,6 @@ pre {
     overflow-wrap: anywhere;
   }
 
-  /* Steps: time and name on one line, two or more to a row. */
-  .pf-steps {
-    grid-auto-flow: row;
-    grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
-    row-gap: 4px;
-  }
-
-  .pf-point {
-    display: flex;
-    gap: 6px;
-    min-height: 24px;
-    align-items: baseline;
-    padding-block: 2px;
-  }
-
-  .pf-point-name {
-    height: auto;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
   .pf-criteria,
   .pf-criteria:is(*) {
     grid-template-columns: repeat(auto-fill, minmax(3.6rem, 1fr));
@@ -1722,6 +1716,9 @@ pre {
   margin: 0 0 var(--primitives-space-16);
   font: 600 clamp(2rem, 4.2vw, 4.5rem) / 1.1 var(--primitives-font-family-sans-serif);
   text-wrap: balance;
+  /* A long Dutch word on a narrow screen breaks, instead of pushing the page sideways. */
+  hyphens: auto;
+  overflow-wrap: break-word;
 }
 
 .pf-slide p {

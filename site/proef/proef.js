@@ -2412,7 +2412,7 @@
     ["Rapport", M.report, "human-doc"], ["Mens tekent", M.signed, "human"], ["Mens besluit", M.decided, "human"], ["Herstel", R.site[0].t], ["Nameting", M.recheck.at],
     ["Tot slot", closeAt]
   ].map(function (c) { return { name: c[0], t: c[1], human: c[2] === "human", step: true, moment: { "Inleiding": "intro1", "Tot slot": "closing" }[c[0]] }; }).concat([
-    { name: "Contrast van dichtbij", t: BOOK.zoom.at, moment: "zoom" },
+    { name: "Contrast dichtbij", t: BOOK.zoom.at, moment: "zoom" },
     { name: "VoiceOver", t: BOOK.voiceover.at, moment: "voiceover" },
     { name: "2.4.3", t: BOOK.judge.at, moment: "judge" }
   ]).concat(MORE).concat(slides.slice(1).map(function (sl, i) {
@@ -2443,6 +2443,14 @@
     stepsOnly.forEach(function (pt) { if (t >= pt.t) cur = pt; });
     return cur;
   }
+  // In a row of steps that scrolls, the current step is scrolled into view, without moving the page.
+  function inView(li) {
+    var row = ui.steps;
+    if (li.hidden || row.scrollWidth <= row.clientWidth + 1) return;
+    var l = li.offsetLeft - row.offsetLeft, r = l + li.offsetWidth;
+    if (l < row.scrollLeft) row.scrollLeft = l;
+    else if (r > row.scrollLeft + row.clientWidth) row.scrollLeft = r - row.clientWidth;
+  }
   function paintPanel(t) {
     set(el.clock, clock(t));
     var cur = currentPoint();
@@ -2450,7 +2458,9 @@
       var pt = points[i];
       u.li.classList.toggle("pf-done", t >= pt.t);
       var on = pt === cur;
-      if (on !== u.button.hasAttribute("aria-current")) { if (on) u.button.setAttribute("aria-current", "step"); else u.button.removeAttribute("aria-current"); }
+      if (on !== u.button.hasAttribute("aria-current")) {
+        if (on) { u.button.setAttribute("aria-current", "step"); inView(u.li); } else u.button.removeAttribute("aria-current");
+      }
       // The bar along the steps: full for what is past, filling for the step the clock is in.
       var k = stepsOnly.indexOf(pt), fill = 0;
       if (k >= 0) {
@@ -2758,11 +2768,6 @@
 
   // ---------- the player: play, pause, jump ----------
 
-  // On a small screen the transport is one size smaller, so the three buttons fit on one line at 320 wide.
-  if (window.matchMedia && window.matchMedia("(max-width: 600px)").matches) {
-    [ui.back, ui.toggle, ui.next, ui.again, ui.voiceButton, ui.subToggle].forEach(function (b) { b.setAttribute("size", "md"); });
-    ui.toggle.setAttribute("width", "8.5rem");
-  }
   var run = Replay();
   var points = run.points;
   // The steps in the panel are buttons: each jumps to the start of its step or moment.
@@ -2781,6 +2786,7 @@
     var name = document.createElement("span");
     name.className = "pf-point-name";
     name.textContent = pt.name;
+    name.setAttribute("data-name", pt.name);
     b.appendChild(time);
     b.appendChild(document.createTextNode(" "));
     b.appendChild(name);
@@ -2789,6 +2795,8 @@
     ui.steps.appendChild(li);
     ui.points.push({ li: li, button: b, fill: null });
   });
+  // One row: as many columns as there are visible steps.
+  ui.steps.style.setProperty("--pf-n", ui.points.filter(function (u) { return !u.li.hidden; }).length);
 
   var frameId = 0, last = 0, fps = { frames: 0, since: 0, last: 0 };
   function button(text, icon) { ui.toggle.setAttribute("text", text); ui.toggle.setAttribute("start-icon", icon); }
