@@ -54,6 +54,17 @@ STEP_NAMES = {
 RECIPE = "process-feedback"
 
 
+def narrow_320(site: Path, n: int):
+    """Height at 320 wide of the copy of the page, from beelden/NN-320-licht.webp (made by site-proef-smal.mjs)."""
+    from PIL import Image
+
+    image = site / "proef" / "beelden" / f"{n:02d}-320-licht.webp"
+    if not image.exists():
+        return None
+    w, h = Image.open(image).size
+    return round(h * 320 / w)
+
+
 def check_replays(run):
     return run.json("site-check.json")["replays"]
 
@@ -124,7 +135,7 @@ def main(run_dir: Path, site: Path) -> None:
                 if r.get("outcome") in ("passed", "failed", "cantTell"):
                     engines.append([v, 0 if r["engine"] == "alfa" else 1, r["rule"], OUTCOMES.index(r["outcome"]), r.get("nodeCount") or 0])
         path = item["url"].split("nerds.digitaledienst.overheid.nl", 1)[1].split("#")[0]
-        track.append({"slug": slug, "n": number[slug], "title": title(item), "path": path, "h": sizes["licht"][1], "hn": sizes["smal"][1], "stops": stops, "contrast": measures, "engines": engines})
+        track.append({"slug": slug, "n": number[slug], "title": title(item), "path": path, "h": sizes["licht"][1], "hn": sizes["smal"][1], "h320": narrow_320(site, number[slug]), "stops": stops, "contrast": measures, "engines": engines})
     zoom = next(m for m in next(p for p in track if p["slug"] == ZOOM_PAGE)["contrast"] if m[0] == 0 and m[9] == "beschikbaar")
     zoom_detail = next(m for block in contrast if block["slug"] == ZOOM_PAGE and block["scheme"] == "light" and "width" not in block for m in block["measurements"] if m.get("text") == "beschikbaar")
 

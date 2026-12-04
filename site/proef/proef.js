@@ -71,6 +71,7 @@
 
   // ---------- the band: every page, in the order of the run ----------
 
+  var QGAP = 80, QUAD = [["licht", 1280, "licht"], ["donker", 1280, "donker"], ["licht", 320, "320-licht"], ["donker", 320, "320-donker"]];
   var pages = D.track.map(function (p) {
     var e = { p: p, n: p.n, h: p.h, mode: "licht", marks: [], flash: 0 };
     e.f = Math.min(1, p.h / p.hn);            // the narrow page, scaled to fit the height of the page
@@ -119,12 +120,81 @@
     box.appendChild(face);
     box.appendChild(narrow);
     box.appendChild(marks);
+    box.appendChild(buildQuad(e));
     el.world.appendChild(box);
     e.box = box; e.face = face; e.wide = marks; e.narrowMarks = nmarks; e.frames = {};
     return e;
   });
   var byN = {};
   pages.forEach(function (e) { byN[e.n] = e; });
+
+  // Four variants measured at once: the same page four times, whole, side by side on the place of the
+  // one page, each at its true size and with its own label. Wide 1280 from the run; 320 wide from the copy.
+  // All four as high as the page: the narrow ones then stand visibly narrower next to the wide ones.
+  function buildQuad(e) {
+    var p = e.p, h320 = p.h320 || p.hn, k = Math.min(1, p.h / h320);
+    var quad = document.createElement("div");
+    quad.className = "pf-quad";
+    var x = 0;
+    e.quad = { el: quad, subs: [], w: 0, h: p.h };
+    QUAD.forEach(function (q) {
+      var w = q[1], h = w === W ? p.h : h320, scale = w === W ? 1 : k;
+      var sub = document.createElement("div");
+      sub.className = "pf-sub";
+      sub.style.left = x + "px";
+      sub.style.width = w + "px";
+      sub.style.height = h + "px";
+      sub.style.transform = "scale(" + scale + ")";
+      var img = document.createElement("img");
+      img.alt = "";
+      img.width = w;
+      img.height = h;
+      img.dataset.src = "beelden/" + two(p.n) + "-" + q[2] + ".webp";
+      var layer = document.createElement("div");
+      layer.className = "pf-marks";
+      sub.appendChild(img);
+      sub.appendChild(layer);
+      var chip = document.createElement("p");
+      chip.className = "pf-chip";
+      chip.style.left = x + "px";
+      chip.textContent = q[0] + "\n" + w;
+      quad.appendChild(sub);
+      quad.appendChild(chip);
+      e.quad.subs.push({ x: x, w: w, h: h, k: scale, img: img, layer: layer });
+      x += w * scale + QGAP;
+    });
+    e.quad.w = x - QGAP;
+    quad.style.width = e.quad.w + "px";
+    quad.style.height = e.quad.h + "px";
+    quad.style.left = (W - e.quad.w) / 2 + "px";
+    return quad;
+  }
+  function quadImages() { pages.forEach(function (e) { e.quad.subs.forEach(function (s) { if (!s.img.src) s.img.src = s.img.dataset.src; }); }); }
+  // The camera on the four: the whole of them, with room above for the labels.
+  function quadShot(e) {
+    var v = viewSize(), q = e.quad, room = 48;
+    var s = Math.min(1, (v.w * 0.94) / q.w, (v.h * 0.94 - room) / q.h);
+    var x0 = e.x + (W - q.w) / 2, y0 = e.y - room / s;
+    return { x: x0 + q.w / 2, y: y0 + (q.h + room / s) / 2, s: s };
+  }
+  function quadMark(e, v, box, cls, side) {
+    var sub = e.quad.subs[v];
+    if (box[0] < 0 || box[1] < 0 || box[0] + box[2] > sub.w + 1 || box[1] + box[3] > sub.h + 1) return null;
+    var m = document.createElement("div");
+    m.className = "pf-m " + cls;
+    m.style.left = box[0] + "px";
+    m.style.top = box[1] + "px";
+    m.style.width = Math.max(box[2], 4) + "px";
+    m.style.height = Math.max(box[3], 4) + "px";
+    sub.layer.appendChild(m);
+    var world = { x: e.x + (W - e.quad.w) / 2 + sub.x + (box[0] + box[2] / 2) * sub.k, y: e.y + (box[1] + box[3] / 2) * sub.k };
+    if (side) {
+      if (lastMark[side] && lastMark[side].m) lastMark[side].m.classList.remove("pf-m-now");
+      m.classList.add("pf-m-now");
+      lastMark[side] = { m: m, world: world };
+    }
+    return m;
+  }
 
   // The band in columns: contiguous runs of pages, as many columns as make the whole stack largest on screen.
   var sheet = { w: 0, h: 0 };
@@ -174,9 +244,9 @@
 
   // A page shows the light or dark screenshot, the narrow one, both schemes side by side, or the
   // live copy on top. The director sets scheme and width; the visitor's own preference plays no part.
-  var TAGS = { licht: "licht, 1280 breed", donker: "donker, 1280 breed", smal: "licht, 360 breed", beide: "licht | donker, ook 320 breed" };
+  var TAGS = { licht: "licht, 1280 breed", donker: "donker, 1280 breed", smal: "licht, 360 breed", beide: "" };
   function setMode(e, mode, tag) {
-    e.tag.textContent = tag || TAGS[mode];
+    e.tag.textContent = tag != null ? tag : TAGS[mode];
     if (e.mode === mode) return;
     e.mode = mode;
     e.box.classList.toggle("pf-dark", mode === "donker");
@@ -341,7 +411,7 @@
   }
   // When a page moves on to its next variant, what passed goes; what needs a closer look stays.
   function clearMarks(e) {
-    [e.wide, e.narrowMarks].forEach(function (layer) {
+    [e.wide, e.narrowMarks].concat(e.quad.subs.map(function (s) { return s.layer; })).forEach(function (layer) {
       Array.prototype.slice.call(layer.children).forEach(function (m) { if (!m.classList.contains("pf-keep")) m.remove(); });
     });
   }
@@ -701,6 +771,7 @@
     at(from + span, function () { clearMarks(e); setMode(e, "licht"); tagged(e, false); });
   }
   var V3 = ["licht", "donker", "smal"];
+  at(collect.from, quadImages);
   at(collect.from, function () {
     say("Nu meet loep, " + D.atOnce.collect + " pagina's tegelijk: twee regel-engines, en een Tab-loop over alles wat focus krijgt, licht, donker en smal.");
   });
@@ -738,7 +809,7 @@
   var zoomPage = byN[M.contrast.n];
   at(contrast.from, function () {
     var total = pages.reduce(function (n, e) { return n + e.p.contrast.length; }, 0);
-    say("Contrast in " + D.atOnce.contrast + " rondes tegelijk, licht en donker op 1280 en 320 breed. Elke ronde loopt de " + pages.length + " pagina's af: " + num(total) + " metingen.");
+    say("Dezelfde pagina wordt tegelijk in licht en donker gemeten, op 1280 en op 320 breed: " + num(total) + " contrastmetingen over " + pages.length + " pagina's.");
   });
   // The run measured contrast in four passes at the same time (light and dark, 1280 and 320 wide),
   // each pass walking the pages in the order of the sample. So all four stand on the same page:
@@ -758,22 +829,21 @@
   }
   pages.forEach(function (e, i) {
     var from = contrast.from + i * perPage;
-    at(from, function () { clearMarks(e); setMode(e, "beide"); tagged(e, true); });
-    key(from + perPage * 0.15, function () { return group([e]); });
-    key(from + perPage * 0.85, function () { return group([e]); });
+    at(from, function () { clearMarks(e); setMode(e, "beide"); });
+    key(from + perPage * 0.15, function () { return quadShot(e); });
+    key(from + perPage * 0.85, function () { return quadShot(e); });
     var items = e.p.contrast;
     items.forEach(function (m, k) {
       var t = from + perPage * 0.05 + ((k + 0.5) * perPage * 0.9) / items.length;
       at(t, function () {
         var outcome = D.outcomes[m[6]];
         var problem = outcome === "failed" || outcome === "cantTell";
-        var centre = m[2] + m[4] / 2;
-        // A mark only where its own scheme is shown, and only for the 1280 passes: 320 wide sits elsewhere.
-        if ((m[0] === 0 && centre < W / 2) || (m[0] === 1 && centre >= W / 2)) mark(e, [m[2], m[3], m[4], m[5]], "pf-m-" + outcome + (problem ? " pf-keep" : ""), "L");
+        // Every pass marks its own page of the four.
+        quadMark(e, m[0], [m[2], m[3], m[4], m[5]], "pf-m-" + outcome + (problem ? " pf-keep" : ""), "L");
         tile("L", swatch(e, m, outcome));
       });
     });
-    at(from + perPage, function () { clearMarks(e); setMode(e, "licht"); tagged(e, false); });
+    at(from + perPage, function () { clearMarks(e); setMode(e, "licht"); });
   });
   // the moment: the one text that just reaches the requirement, close up
   (function () {
@@ -1135,7 +1205,15 @@
   })();
   key(10790, overview);
   at(M.recheck.at - 200, function () {
-    special("licht, 700 breed: " + "0.3.11 | " + M.recheck.version);
+    // Two whole pages next to each other, each with its own label: the version of the audit and the repaired one.
+    special("");
+    [[0, "0.3.11"], [640, M.recheck.version]].forEach(function (c) {
+      var chip = node("p", "pf-chip", "NeRDS " + c[1] + "\nlicht, 700 breed");
+      chip.style.left = c[0] + "px";
+      chip.style.bottom = "auto";
+      chip.style.top = "0";
+      finding.box.appendChild(chip);
+    });
     drop(finding, "before");
     before = live(finding, "before", { width: 700, height: Math.floor(finding.h / 0.9), scale: 0.9, scheme: "light" });
     after = live(finding, "after", { width: 700, height: Math.floor(finding.h / 0.9), scale: 0.9, x: 640, version: M.recheck.version, scheme: "light" });

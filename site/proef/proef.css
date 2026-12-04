@@ -105,17 +105,54 @@ body {
   visibility: visible;
 }
 
-/* Both schemes at once: light on the left half, dark on the right, a seam between. */
-.pf-both .pf-img-donker {
-  clip-path: inset(0 0 0 50%);
+/* Four variants at once: the same page four times, whole, on the place of the one page. */
+.pf-quad {
+  position: absolute;
+  top: 0;
+  display: none;
+  background: var(--semantics-surfaces-base-background-color);
+  outline: calc(var(--pf-px) * 24) solid var(--semantics-surfaces-base-background-color);
 }
 
-.pf-both .pf-face::after {
-  content: "";
+.pf-entry.pf-both {
+  z-index: 4;
+}
+
+.pf-both .pf-quad {
+  display: block;
+}
+
+.pf-both .pf-face,
+.pf-both .pf-narrow,
+.pf-both > .pf-marks,
+.pf-both .pf-entry-label {
+  visibility: hidden;
+}
+
+.pf-sub {
   position: absolute;
-  inset: 0 auto 0 50%;
-  width: calc(var(--pf-px) * 2);
-  background: var(--semantics-content-accent-color);
+  top: 0;
+  transform-origin: 0 0;
+  outline: calc(var(--pf-px) * 2) solid var(--semantics-dividers-color);
+  background: var(--semantics-surfaces-base-background-color);
+}
+
+.pf-sub img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pf-chip {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  margin: 0 0 calc(var(--pf-px) * 4);
+  padding: calc(var(--pf-px) * 2) calc(var(--pf-px) * 6);
+  font: calc(var(--pf-px) * 13) / 1.25 var(--primitives-font-family-sans-serif);
+  white-space: pre;
+  color: var(--context-background-color);
+  background: var(--context-content-color);
 }
 
 /* The variant on show, at a fixed size on screen, on the top edge of the page. */
@@ -135,6 +172,10 @@ body {
 
 .pf-tagged .pf-tag {
   visibility: visible;
+}
+
+.pf-tag:empty {
+  display: none;
 }
 
 .pf-entry.pf-tagged {
@@ -888,17 +929,18 @@ body {
   color: var(--context-content-secondary-color);
 }
 
-/* A measurement without a value: a small swatch, no words. */
+/* A measurement without a value: only a small dot in its colours, no frame, no words. */
 .pf-t-quiet {
   background: transparent;
-  border-style: dotted;
+  border-color: transparent;
 }
 
 .pf-t-quiet .pf-dot {
-  width: 18px;
-  height: 18px;
-  border: 4px solid transparent;
+  width: 14px;
+  height: 14px;
+  border: 3px solid transparent;
   box-sizing: border-box;
+  opacity: 0.7;
 }
 
 .pf-wall.pf-summary,
