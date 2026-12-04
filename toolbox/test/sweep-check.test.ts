@@ -7,7 +7,7 @@ import { DEFECTS } from "../fixtures/defects.ts";
 import { EVIDENCE, isAgentOnly } from "../fixtures/evidence.ts";
 import { DISRUPTED_PAGES, DISRUPTIONS, GATE_CHECKS } from "../fixtures/disruptions.ts";
 import { DEFAULT_PORTS } from "../fixtures/serve.ts";
-import { baselineOf, compareWithBaseline, evaluate, fixturePorts, installModel, sweepWrites, writesOutsidePermission, KEY_PAGES_WITH_DISRUPTIONS, mergeRows, placeOf, reportMarkdown, summaryLine, SWEEP_PAGES, sweepPlan, type Report, type Row } from "../scripts/sweep-check.ts";
+import { baselineOf, compareWithBaseline, evaluate, stateEvidenceNoteNl, fixturePorts, installModel, sweepWrites, writesOutsidePermission, KEY_PAGES_WITH_DISRUPTIONS, mergeRows, placeOf, reportMarkdown, summaryLine, SWEEP_PAGES, sweepPlan, type Report, type Row } from "../scripts/sweep-check.ts";
 
 const row = (defect: string, found: boolean | null, twin: boolean | null): Row => ({ defect, criterion: defect.split("-")[0]!, kind: found === null ? "agent" : "script", whereNl: "probes/x.json", found, missingOn: found === false ? ["/"] : [], twin, twinOn: twin ? ["/"] : [] });
 
@@ -166,5 +166,29 @@ test("what the fixture received counts against what the permission of each run l
     assert.equal(writesOutsidePermission([{ ...received[0]!, path: "/contact.html?stap=2" }, received[1]!], origins, [run]).length, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("evidence of a state that is missing says why, as the run says it: not opened, not written, or a walk that did not see the whole state (#929)", () => {
+  const run = mkdtempSync(join(tmpdir(), "loep-sweep-check-note-"));
+  const where = "site-states/component-menu-smal/tabwalk.json: met het menu open komen de links ervan pas na de voet";
+  const states = (state: Record<string, unknown>): void => writeFileSync(join(run, "site-states.json"), JSON.stringify({ states: [{ id: "component-menu-smal", ...state }] }));
+  try {
+    assert.equal(stateEvidenceNoteNl(run, "probes/tabwalk.json: iets"), null, "evidence outside a state has no note");
+    assert.equal(stateEvidenceNoteNl(run, where), "de toestand component-menu-smal staat niet in site-states.json");
+    states({ reached: false, reasonNl: "geen antwoord binnen 180 seconden", files: {} });
+    assert.equal(stateEvidenceNoteNl(run, where), "de toestand component-menu-smal ging niet open: geen antwoord binnen 180 seconden", "a state that ran out of time says so");
+    states({ reached: true, files: {}, measurementsFailed: [{ variant: "tabwalk", reasonNl: "de pagina antwoordde niet" }] });
+    assert.equal(stateEvidenceNoteNl(run, where), "tabwalk.json is in de toestand component-menu-smal niet geschreven (tabwalk: de pagina antwoordde niet)");
+    mkdirSync(join(run, "site-states", "component-menu-smal"), { recursive: true });
+    states({ reached: true, files: { tabwalk: "site-states/component-menu-smal/tabwalk.json" } });
+    writeFileSync(join(run, "site-states", "component-menu-smal", "tabwalk.json"), JSON.stringify({ outcome: "trapped", initialFocus: { path: ["#menuknop"] }, stops: [{}, {}], stateStillReachedBefore: true, stateStillReachedAfterwards: true }));
+    assert.equal(stateEvidenceNoteNl(run, where), "de Tab-loop in de toestand component-menu-smal liep vanaf #menuknop en eindigde na 2 stops met trapped");
+    // The note goes with the row into the line of the regression and into the table.
+    const missing: Row = { ...row("2.4.3-mobiel-menu", false, null), noteNl: "de toestand ging niet open" };
+    assert.match(compareWithBaseline([missing], baselineOf([row("2.4.3-mobiel-menu", true, null)])).regressions[0]!, /ontbreekt nu \(\/\); de toestand ging niet open$/);
+    assert.match(reportMarkdown({ ok: false, problems: [], regressions: [], improvements: [], seconds: { defect: {}, clean: {} }, rows: [missing] }), /\| ontbreekt \(\/\): de toestand ging niet open \|/);
+  } finally {
+    rmSync(run, { recursive: true, force: true });
   }
 });

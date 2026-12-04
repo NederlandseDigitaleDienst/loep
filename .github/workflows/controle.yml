@@ -334,6 +334,9 @@ jobs:
           path: |
             ${{ runner.temp }}/veegronde/runs/*/*.json
             ${{ runner.temp }}/veegronde/runs/*/pages/*/facts.json
+            ${{ runner.temp }}/veegronde/runs/*/pages/*/probes/tabwalk*.json
+            ${{ runner.temp }}/veegronde/runs/*/site-states/*/tabwalk.json
+            ${{ runner.temp }}/veegronde/runs/*/site-states/*/focus-covered.json
             !${{ runner.temp }}/veegronde/runs/*/secrets.json
             !${{ runner.temp }}/veegronde/runs/*/login-session.json
             !${{ runner.temp }}/veegronde/runs/*/idle-session.json

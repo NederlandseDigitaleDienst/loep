@@ -184,6 +184,28 @@ export async function withoutSmoothScrolling<T>(page: Page, walk: () => Promise<
   }
 }
 
+/**
+ * Put focus back on the element at `path`, as a walk that has to start where an opening left focus needs it
+ * after other measurements moved focus (#929). Without a path, or when the element no longer takes focus,
+ * focus goes to nothing at the top of the document, so the next Tab starts at the first stop. Returns
+ * whether focus is on the element again.
+ */
+export function focusBack(page: Page, path: string[] | null): Promise<boolean> {
+  return page.evaluate((chain) => {
+    const library = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null; deepActiveElement: () => Element | null } }).__loep;
+    const element = chain ? library.resolve(chain) : null;
+    element?.focus({ preventScroll: true });
+    if (element && library.deepActiveElement() === element) return true;
+    // A browser continues from where focus last was, also after a blur, so focus is put on the body for a moment.
+    const previous = document.body.getAttribute("tabindex");
+    document.body.setAttribute("tabindex", "-1");
+    document.body.focus({ preventScroll: true });
+    if (previous === null) document.body.removeAttribute("tabindex");
+    else document.body.setAttribute("tabindex", previous);
+    return false;
+  }, path);
+}
+
 /** Walk the page with Tab and record where focus goes, what it looks like and whether anything hides it. */
 export function tabWalk(page: Page, options: TabWalkOptions): Promise<Record<string, unknown>> {
   return withoutSmoothScrolling(page, () => walkWithTab(page, options));
