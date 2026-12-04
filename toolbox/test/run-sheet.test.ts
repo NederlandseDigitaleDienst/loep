@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -463,8 +463,11 @@ test("the check holds the kind of a run, the pointer to another sheet and the na
   assert.deepEqual(sheetLeaks({ ...sheet, runKind: "onderzoek" as never }, site), ["een soort run die loep niet kent, in runKind"]);
   assert.deepEqual(sheetLeaks({ ...sheet, evidenceOf: "kopie-van-r1" }, site), ["een verwijzing die geen nummer van een meetblad is, in evidenceOf"]);
   assert.deepEqual(sheetLeaks({ ...sheet, runKind: "trial", trialName: "voorbeeldstad" }, site), ["de host van de site, in trialName", "de naam van de site, in trialName"]);
-  assert.deepEqual(sheetLeaks({ ...sheet, runKind: "trial", trialName: "proef-voorbeeldstad" }, site), ["de host van de site, in trialName"]);
+  assert.deepEqual(sheetLeaks({ ...sheet, runKind: "trial", trialName: "proef-voorbeeldstad" }, site), ["de host van de site, in trialName", "de naam van de site, in trialName"]);
   assert.deepEqual(sheetLeaks({ ...sheet, runKind: "trial", trialName: "Proef Op De Site" }, site), ["een naam van een proef die geen woord van loep is, in trialName"]);
+  // A later part of the host, and a word of the name of the site or its organisation, are as telling as the first part.
+  assert.deepEqual(sheetLeaks({ ...sheet, runKind: "trial", trialName: "proef-voorbeeldstad" }, { baseUrl: "https://loket.voorbeeldstad.nl/" }), ["de host van de site, in trialName"]);
+  assert.deepEqual(sheetLeaks({ ...sheet, runKind: "trial", trialName: "proef-voorbeeldstad" }, { baseUrl: "https://loket.example.org/", names: ["Gemeente Voorbeeldstad"] }), ["de naam van de site, in trialName"]);
   assert.throws(() => contribute(join(tmpdir(), "bestaat-niet"), { key: "een-sleutel", trial: "Een Proef" }), /geen naam voor een proef/);
 });
 
@@ -509,6 +512,15 @@ test("a copy of a run whose evidence was judged again is a trial that points to 
   assert.deepEqual([of("bewaard/2026-12-03").runKind, of("echt/2026-12-03").runKind, of("echt/2026-12-03").evidenceOf], ["audit", "audit", null]);
   assert.deepEqual([of("variant/2026-12-04").runKind, of("variant/2026-12-04").evidenceOf], ["trial", of("bron/2026-12-04").id]);
   assert.deepEqual([of("los-a").evidenceOf, of("los-b").evidenceOf], [null, null]);
+  // A run that was moved while it went on, with a backup of it kept elsewhere: its first sessions ran where it stood
+  // then, not in the backup, so it is no copy of the backup (a link at the old place leads to where it stands now).
+  write("reserve/2026-12-05", { seed: "zaad-vijf", steps: [1, 2], sessions: [["oud/2026-12-05", 1]], verdict: "fff1" });
+  write("nieuw/2026-12-05", { seed: "zaad-vijf", steps: [1, 2, 4], sessions: [["oud/2026-12-05", 1], ["nieuw/2026-12-05", 3]], verdict: "fff6" });
+  const moved = contributeAll(root, { key: "een-sleutel" });
+  const movedId = contribute(join(root, "nieuw/2026-12-05"), { key: "een-sleutel" }).sheet.id;
+  assert.deepEqual(moved.sheets.filter((sheet) => sheet.id === movedId).map((sheet) => [sheet.runKind, sheet.evidenceOf]), [["audit", null]]);
+  rmSync(join(root, "reserve"), { recursive: true });
+  rmSync(join(root, "nieuw"), { recursive: true });
   // On its own, a copy has no run to point to: what is not known is not guessed.
   assert.equal(contribute(join(root, "proef/r1"), { key: "een-sleutel" }).sheet.evidenceOf, null);
   // Nothing of the folders comes on a sheet, and the check lets the pointer through.

@@ -73,7 +73,7 @@ Een meetblad zegt iets over loep en niets over de site. Er staan regelnummers, c
 
 7. **Zeg wat er is gebeurd,** met de aantallen van loep uit stap 5: hoeveel meetbladen nieuw zijn ingestuurd, hoeveel er zijn bijgewerkt en hoeveel er al stonden. Zeg erbij dat weghalen kan. Noem geen site.
 
-   Is een run een proef die loep niet zelf herkent, zoals een run met een procedure of opdracht die nog niet is uitgebracht, en is ze niet gemaakt met `evaluate --trial`? Vraag dan de gebruiker of ze een proef is en welke naam ze krijgt, en geef die mee met `--trial <naam>`. De naam is één woord van kleine letters, cijfers en streepjes, komt op het meetblad, en noemt de site niet. Kies geen naam op grond van de naam van een map.
+   Is een run een proef die loep niet zelf herkent, zoals een run met een procedure of opdracht die nog niet is uitgebracht, en is ze niet gemaakt met `evaluate --trial`? Vraag dan de gebruiker of ze een proef is en welke naam ze krijgt, en geef die mee met `--run <map> --trial <naam>` voor die ene run. Niet met `--under`: dan wordt elke run onder de map een proef. De naam is één woord van kleine letters, cijfers en streepjes, komt op het meetblad, en noemt de site niet. Kies geen naam op grond van de naam van een map.
 
 ## Wat de gebruiker moet weten
 

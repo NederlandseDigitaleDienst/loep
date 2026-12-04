@@ -23,7 +23,8 @@ const USAGE = `loep <command> [options]
                                          The sheet of a finished run: what it says about loep and nothing about the site.
                                          It reads a run of any version, writes nothing in it and sends nothing. The sheet
                                          says whether the run is an audit, on a test site of loep, or a trial; --trial
-                                         marks runs evaluated before evaluate --trial was there
+                                         marks runs evaluated before evaluate --trial was there; with --under it marks every
+                                         run under the folder
   session <commando>                     What an agent does in a browser window during the investigation:
                                          open, look, click, speak. loep session --help
   add|run|status|pause|resume|stop|log|watch|doctor

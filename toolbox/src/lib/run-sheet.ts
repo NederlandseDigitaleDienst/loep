@@ -436,10 +436,14 @@ export function sheetLeaks(sheet: RunSheet, site: { baseUrl?: string | undefined
     if (host.includes(".")) for (const { at, text } of strings) if (text.toLowerCase().includes(host)) found.add(`de host van de site, in ${at}`);
     if (!host.includes(".")) for (const { at, text } of given) if (text.toLowerCase() === host) found.add(`de host van de site, in ${at}`);
   }
-  // The name of a trial is a person's own word, without dots: the first part of a host is as telling there as the whole host.
-  for (const host of hosts) if (sheet.trialName && sheet.trialName.includes(host.split(".")[0]!) && host.split(".")[0]!.length >= 4) found.add("de host van de site, in trialName");
+  // The name of a trial is a person's own word, without dots: each part of a host is as telling there as the whole host,
+  // the first (voorbeeldstad.nl) and a later one (loket.voorbeeldstad.nl) alike. The last part is the domain of all sites.
+  for (const host of hosts) for (const part of host.split(".").slice(0, -1)) if (sheet.trialName && part.length >= 4 && sheet.trialName.includes(part)) found.add("de host van de site, in trialName");
   const names = (site.names ?? []).filter((name): name is string => typeof name === "string" && name.trim().length >= 4).map((name) => name.trim().toLowerCase());
   for (const { at, text } of given) if (names.includes(text.trim().toLowerCase())) found.add(`de naam van de site, in ${at}`);
+  // And each longer word of the name of the site or its organisation: "Gemeente Voorbeeldstad" in proef-voorbeeldstad.
+  const nameWords = names.flatMap((name) => name.split(/[^\p{L}\p{N}]+/u)).filter((word) => word.length >= 5);
+  if (sheet.trialName && nameWords.some((word) => sheet.trialName!.includes(word))) found.add("de naam van de site, in trialName");
   return [...found].sort();
 }
 

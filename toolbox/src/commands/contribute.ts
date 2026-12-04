@@ -7,9 +7,9 @@
  * nldd-a11y-contribute asks, and pushes with that person's own access.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { engineName } from "../lib/quick.ts";
 import { loadRechecks } from "./recheck.ts";
 import { buildSheet, sheetLeaks, TRIAL_NAME, type RunSheet, type SheetSource } from "../lib/run-sheet.ts";
@@ -172,10 +172,21 @@ export interface Contribution {
 
 /** Of a run: what tells its evidence (the seed of its manifest), its steps by command and moment, the folder each session of an agent ran in, and whether `variant` made it as a copy. */
 export interface Evidence {
+  /** The folder the run stands in, as the file system resolves it. */
+  dir: string;
   mark: string | null;
   steps: string[];
   sessions: { startedAt: string; runDir: string }[];
   variant: boolean;
+}
+
+/** A folder as the file system resolves it, so a link to a folder and the folder are one. A folder that is gone stays as written. */
+function realDir(dir: string): string {
+  try {
+    return realpathSync(dir);
+  } catch {
+    return resolve(dir);
+  }
 }
 
 /** The folder each session of an agent ran in, as the session wrote it down when it started. */
@@ -186,7 +197,7 @@ function sessionDirs(runDir: string): Evidence["sessions"] {
     .filter((entry) => entry.isDirectory())
     .flatMap((entry) => {
       const session = jsonOr<{ startedAt?: unknown; scope?: { runDir?: unknown } }>(join(sessions, entry.name, "session.json"), {});
-      return typeof session.startedAt === "string" && typeof session.scope?.runDir === "string" ? [{ startedAt: session.startedAt, runDir: session.scope.runDir }] : [];
+      return typeof session.startedAt === "string" && typeof session.scope?.runDir === "string" ? [{ startedAt: session.startedAt, runDir: realDir(session.scope.runDir) }] : [];
     });
 }
 
@@ -216,7 +227,7 @@ export function contribute(runDir: string, options: { outDir?: string | undefine
   const site = (source.evaluation as { site?: { baseUrl?: string; address?: string; origins?: string[]; name?: string; organisation?: string } }).site ?? {};
   const leaks = sheetLeaks(sheet, { baseUrl: site.baseUrl ?? source.quick?.summary.site, address: site.address, origins: site.origins, names: [site.name, site.organisation] });
   const evaluatedAt = source.evaluation.evaluatedAt ?? "";
-  const evidence: Evidence = { mark: source.runMark ?? null, steps: source.steps.map((step) => `${step.command ?? ""}@${step.at ?? ""}`), sessions: sessionDirs(runDir), variant: existsSync(join(runDir, "variant.json")) };
+  const evidence: Evidence = { dir: realDir(runDir), mark: source.runMark ?? null, steps: source.steps.map((step) => `${step.command ?? ""}@${step.at ?? ""}`), sessions: sessionDirs(runDir), variant: existsSync(join(runDir, "variant.json")) };
   if (leaks.length > 0 || !options.outDir) return { sheet, leaks, file: null, state: null, evaluatedAt, evidence };
   mkdirSync(options.outDir, { recursive: true });
   return { sheet, leaks, ...writeSheet(options.outDir, sheet), evaluatedAt, evidence };
@@ -229,7 +240,9 @@ export function contribute(runDir: string, options: { outDir?: string | undefine
  * - The two hold the same evidence: the same seed, which is made once, at the first inventory of a run.
  * - One went on from the other: its steps are the steps of the other, each at the same moment, with more after them.
  * - The longer one is the copy, not the folder the run went on in while the shorter was kept as a backup: `variant`
- *   made it (variant.json), or its sessions before that point ran in another folder than its sessions after it.
+ *   made it (variant.json), or its sessions before that point ran in the folder of the shorter one (and maybe in the
+ *   folder of a sweep it was given) and its sessions after it in another folder. A run that was moved while it went on, with a backup of it kept elsewhere, is so no
+ *   copy: its first sessions ran where it stood then, not where the backup stands.
  *
  * Returns per id of the later sheet the id of the sheet whose evidence it judged again, the nearest when there are more.
  */
@@ -241,7 +254,7 @@ export function evidenceReused(runs: readonly { id: string; evidence: Evidence }
     const cut = earlier.steps.at(-1)!.slice(earlier.steps.at(-1)!.indexOf("@") + 1);
     const before = new Set(later.sessions.filter((session) => session.startedAt <= cut).map((session) => session.runDir));
     const after = later.sessions.filter((session) => session.startedAt > cut).map((session) => session.runDir);
-    return before.size > 0 && after.length > 0 && after.every((dir) => !before.has(dir));
+    return before.has(earlier.dir) && after.length > 0 && after.every((dir) => !before.has(dir));
   };
   for (const later of runs) {
     if (later.evidence.mark === null) continue;
