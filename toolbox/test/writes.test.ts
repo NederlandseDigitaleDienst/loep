@@ -805,11 +805,15 @@ test("a declared budget without --max-writes grows with the forms and processes 
     // What the person sees and types over names the ceiling, not only the start.
     const shown: string[] = [];
     await confirmDeclaration(grown, { interactive: true, ask: async (question: string) => (shown.push(question), "https://site.example.nl") });
-    assert.match(shown.join("\n"), /ten hoogste 5 keer iets versturen, en met de formulieren en processen die volgens het sitemodel iets versturen 2 meer per stuk, tot ten hoogste 20\./);
+    assert.match(shown.join("\n"), /ten hoogste 5 keer iets versturen, of 2 per formulier of proces dat volgens het goedgekeurde sitemodel iets verstuurt als dat meer is, tot ten hoogste 20\./);
     // Before the site model, and with few parts that send, the budget is what was declared.
     assert.equal(writeBudget(dir, grown).max, DEFAULT_MAX_WRITES);
-    const model = (forms: number, extra: Record<string, unknown>[] = []) =>
-      writeFileSync(join(dir, "site.json"), JSON.stringify({ components: [...Array.from({ length: forms }, (_, index) => ({ id: `f${index}`, type: "form" })), { id: "menu", type: "menu" }, ...extra], processes: [{ id: "aanvraag", sendsTo: "https://site.example.nl/api/aanvraag/*" }, { id: "zoeken" }] }));
+    // A model counts once check-site passed it, and as long as it is the model it passed.
+    const model = (forms: number, extra: Record<string, unknown>[] = []) => {
+      const text = JSON.stringify({ components: [...Array.from({ length: forms }, (_, index) => ({ id: `f${index}`, type: "form" })), { id: "menu", type: "menu" }, ...extra], processes: [{ id: "aanvraag", sendsTo: "https://site.example.nl/api/aanvraag/*" }, { id: "zoeken" }] });
+      writeFileSync(join(dir, "site.json"), text);
+      writeFileSync(join(dir, "site-check.json"), JSON.stringify({ ok: true, siteSha256: createHash("sha256").update(text).digest("hex") }));
+    };
     model(1);
     assert.equal(writeBudget(dir, grown).max, DEFAULT_MAX_WRITES, "a form and a process that sends: 4, below what was declared");
     model(2);
@@ -819,6 +823,10 @@ test("a declared budget without --max-writes grows with the forms and processes 
     model(30);
     assert.equal(writeBudget(dir, grown).max, MAX_SCALED_WRITES, "never past the ceiling");
     assert.equal(writeBudget(dir, grown).reserved, MAX_SCALED_WRITES / 2);
+    // An agent that adds forms to the model after check-site does not raise the budget.
+    writeFileSync(join(dir, "site.json"), JSON.stringify({ components: Array.from({ length: 40 }, (_, index) => ({ id: `x${index}`, type: "form" })), processes: [] }));
+    assert.equal(writeBudget(dir, grown).max, DEFAULT_MAX_WRITES);
+    model(30);
     // A budget a person chose does not grow; a model that cannot be read leaves the declared budget.
     const fixed: WritePermission = { ...grown, maxWrites: 6 };
     delete fixed.scaleUpTo;

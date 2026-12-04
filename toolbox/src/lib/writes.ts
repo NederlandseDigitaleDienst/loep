@@ -497,6 +497,8 @@ function extensionShownNl(options: {
   added: readonly string[];
   declaredBy: { name: string; role: string };
   maxWrites: number | undefined;
+  /** The ceiling the budget grows to with the site model, when it does (see `scaleUpNl`). */
+  scaleUpTo?: number | undefined;
   loginHere: boolean;
   site: readonly string[];
 }): string {
@@ -509,7 +511,7 @@ function extensionShownNl(options: {
     ...added.map((origin) => `Origin: ${origin}`),
     `Naam: ${options.declaredBy.name}`,
     `Functie: ${options.declaredBy.role}`,
-    `Je verklaart dat ook ${added.length > 1 ? "deze origins testomgevingen zijn" : "deze origin een testomgeving is"} waar versturen geen gevolgen heeft. ${added.length > 1 ? "Ze delen" : "Ze deelt"} het budget van de verklaring: ten hoogste ${options.maxWrites ?? DEFAULT_MAX_WRITES} verzendingen voor de hele run, alle origins samen. De naam komt in manifest.json van de run; het rapport en de verklaring noemen alleen de functie.`,
+    `Je verklaart dat ook ${added.length > 1 ? "deze origins testomgevingen zijn" : "deze origin een testomgeving is"} waar versturen geen gevolgen heeft. ${added.length > 1 ? "Ze delen" : "Ze deelt"} het budget van de verklaring: ten hoogste ${options.maxWrites ?? DEFAULT_MAX_WRITES} verzendingen voor de hele run${scaleUpNl({ ...(options.scaleUpTo !== undefined ? { scaleUpTo: options.scaleUpTo } : {}) })}, alle origins samen. De naam komt in manifest.json van de run; het rapport en de verklaring noemen alleen de functie.`,
     ...(options.loginHere
       ? [`Deze run is ingelogd. Daarom mogen ook de waarden van de inlogsessie naar ${added.join(" en ")}, en gaan aanroepen die alleen lezen (Connect) en het vernieuwen van de inlog daarheen zonder dat ze van het budget aftellen.`]
       : [`Aanroepen die alleen lezen (Connect) gaan ook naar ${added.join(" en ")} zonder dat ze van het budget aftellen.`]),
@@ -581,6 +583,7 @@ export async function declareForRun(runDir: string, permission: WritePermission,
       added,
       declaredBy: grant.declaredBy,
       maxWrites: grant.maxWrites,
+      scaleUpTo: grant.scaleUpTo,
       loginHere: loginOrigin !== undefined && kept.includes(loginOrigin),
       site: options.site,
     });
@@ -671,7 +674,9 @@ export async function extendDeclaration(runDir: string, addresses: readonly stri
     ],
     added: origins,
     declaredBy,
-    maxWrites: grant.maxWrites,
+    // What the budget is now, grown with the site model, and how far it may still grow.
+    maxWrites: grantMaxWrites(grant, runDir),
+    scaleUpTo: grant.scaleUpTo,
     // With a login on this grant, the values of the session go to every origin of it, and the read rules of loep hold there.
     loginHere: manifest.login !== undefined && grantOriginsOf(grant).includes(manifest.login.origin),
     site,
@@ -902,14 +907,19 @@ const SENDING_COMPONENTS = new Set(["form", "search", "chat"]);
 
 /**
  * How many parts of the site model of a run send something: components that are a form, a search or
- * a chat or have a `sendsTo`, and processes with a `sendsTo`. 0 without a site model, or with one that
- * cannot be read: the budget then stays what was declared.
+ * a chat or have a `sendsTo`, and processes with a `sendsTo`. Only a model that passed `check-site` and
+ * has not changed since counts, the way `approvedSendsTo` reads it: an agent that edits site.json does not
+ * raise the budget by itself. 0 without such a model: the budget then stays what was declared.
  */
 export function sendingParts(runDir: string): number {
   const path = join(runDir, "site.json");
-  if (!existsSync(path)) return 0;
+  const checkPath = join(runDir, "site-check.json");
+  if (!existsSync(path) || !existsSync(checkPath)) return 0;
   try {
-    const model = JSON.parse(readFileSync(path, "utf8")) as { components?: unknown; processes?: unknown };
+    const raw = readFileSync(path);
+    const check = JSON.parse(readFileSync(checkPath, "utf8")) as { ok?: unknown; siteSha256?: unknown };
+    if (check.ok !== true || check.siteSha256 !== createHash("sha256").update(raw).digest("hex")) return 0;
+    const model = JSON.parse(raw.toString("utf8")) as { components?: unknown; processes?: unknown };
     const list = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter(isRecord) : []);
     const components = list(model.components).filter((component) => SENDING_COMPONENTS.has(String(component.type)) || typeof component.sendsTo === "string");
     const processes = list(model.processes).filter((process) => typeof process.sendsTo === "string");
@@ -932,7 +942,7 @@ export function grantMaxWrites(grant: Pick<WriteGrant, "maxWrites" | "scaleUpTo"
 
 /** That the budget grows with the site model, for after the number in a sentence; empty for a grant that does not grow. */
 export const scaleUpNl = (grant: Pick<WriteGrant, "scaleUpTo">): string =>
-  grant.scaleUpTo === undefined ? "" : `, en met de formulieren en processen die volgens het sitemodel iets versturen ${WRITES_PER_SENDING_PART} meer per stuk, tot ten hoogste ${grant.scaleUpTo}`;
+  grant.scaleUpTo === undefined ? "" : `, of ${WRITES_PER_SENDING_PART} per formulier of proces dat volgens het goedgekeurde sitemodel iets verstuurt als dat meer is, tot ten hoogste ${grant.scaleUpTo}`;
 
 /** A session of the finishing round, such as a-331 or a-331-2: what is left of the budget is for the criteria still open, and no share is kept from it. */
 const isFinisher = (sender: string | undefined): boolean => sender !== undefined && /^a-\d+(?:-\d+)?$/.test(sender);
@@ -1109,6 +1119,9 @@ export const budgetOutPointNl = (budget: Pick<WriteBudget, "sent" | "max">): str
   budget.sent < budget.max
     ? `versturen niet toegestaan: het budget voor versturen van deze run is op voor dit criterium (${budget.sent} van ${budget.max} verstuurd; de rest is voor criteria die nog niets verstuurden, en daarna voor de afmaakronde)`
     : `versturen niet toegestaan: het budget voor versturen van deze run is op (${budget.sent} van ${budget.max} verstuurd)`;
+
+/** How a point of `budgetOutPointNl` says that only the share of its criterion was used, while the run had budget left: what the finishing round may still send (#899). */
+export const SHARE_OUT = /budget voor versturen van deze run is op voor dit criterium/i;
 
 export type WriteClaim = { ok: true; entry: PassedWrite } | { ok: false; budget: "out" | "share" | "spacing"; reasonNl: string; waitMs?: number };
 

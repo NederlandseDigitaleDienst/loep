@@ -1037,19 +1037,21 @@ function notSentDeclaration(evaluation: Evaluation, items: OpenGroup[]): NotSent
         : "";
   const spentIds = items.map((item) => item.criterion).filter((id) => budgetSpent(evaluation, evaluation.criteria.find((criterion) => criterion.id === id)?.missingNl ?? []));
   // The budget is raised in this evaluation, and a new finishing round measures what it held back: no new evaluation is needed (#899).
+  // On this machine nobody declared anything: whoever runs the evaluation raises it.
+  const raiser = evaluation.chain?.writes.local ? "Wie het onderzoek uitvoert" : "Wie de testomgeving verklaarde";
   const raiseNl = (ids: string[]): string => `Daarna meet een nieuwe afmaakronde ze (tasks --run <run> --again ${ids.join(",")}), en wordt het rapport opnieuw gemaakt.`;
   if (spentIds.length === items.length)
     return {
       items,
       onlyCriteria: items.map((item) => item.criterion).filter((id) => waitsOnlyOnSending(evaluation.criteria.find((criterion) => criterion.id === id)?.missingNl ?? [])),
-      declarationNl: "Dit onderzoek mocht versturen, maar het budget voor versturen was op voordat deze punten aan de beurt kwamen. Wie de testomgeving verklaarde, verhoogt het budget in dit onderzoek met",
+      declarationNl: `Dit onderzoek mocht versturen, maar het budget voor versturen was op voordat deze punten aan de beurt kwamen. ${raiser} verhoogt het budget in dit onderzoek met`,
       flags: "writes --run <run> --max-writes <aantal>",
       originNl: `${raiseNl(spentIds)} ${named}Elk bericht komt echt aan bij wie de chat of het formulier ontvangt. Kies daarom een budget dat de ontvanger verwacht.`,
       headingNl: REPORT_TEXT.investigate.notSentBudget,
       introNl: REPORT_TEXT.investigate.notSentBudgetIntro,
     };
-  const spentNl = spentIds.length > 0 ? ` Bij ${spentIds.length === 1 ? "criterium" : "de criteria"} ${spentIds.join(", ")} mocht dit onderzoek wel versturen, maar was het budget voor versturen op. Daarvoor is geen nieuw onderzoek nodig: wie de testomgeving verklaarde, verhoogt het budget met writes --run <run> --max-writes <aantal>. ${raiseNl(spentIds)}` : "";
-  const already = evaluation.chain?.writes.allowed && spentIds.length === 0 ? "Dit onderzoek mocht alleen versturen naar de testomgeving die bij de onderzoeksgegevens staat; deze punten gaan over een ander adres. " : "";
+  const spentNl = spentIds.length > 0 ? ` Bij ${spentIds.length === 1 ? "criterium" : "de criteria"} ${spentIds.join(", ")} mocht dit onderzoek wel versturen, maar was het budget voor versturen op. Daarvoor is geen nieuw onderzoek nodig: ${raiser.charAt(0).toLowerCase()}${raiser.slice(1)} verhoogt het budget met writes --run <run> --max-writes <aantal>. ${raiseNl(spentIds)}` : "";
+  const already = evaluation.chain?.writes.allowed ? "Dit onderzoek mocht alleen versturen naar de testomgeving die bij de onderzoeksgegevens staat; deze punten gaan over een ander adres. " : "";
   return {
     items,
     onlyCriteria: items.map((item) => item.criterion).filter((id) => waitsOnlyOnSending(evaluation.criteria.find((criterion) => criterion.id === id)?.missingNl ?? [])),

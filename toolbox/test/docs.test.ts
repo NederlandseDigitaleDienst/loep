@@ -144,6 +144,8 @@ test("a criterion the budget for sending held back gets a finishing round while 
   assert.deepEqual(pointsToFinish(standing([held]), null, true), [held]);
   assert.equal(pointsToFinish(standing([held]), null, false), null, "with nothing left there is nothing for the round to send");
   assert.equal(pointsToFinish(standing([elsewhere]), null, true), null, "a point that may not send at all waits for a declaration, not for a round");
+  const out = "versturen niet toegestaan: het budget voor versturen van deze run is op (5 van 5 verstuurd).";
+  assert.equal(pointsToFinish(standing([out]), null, true), null, "a budget used up by everyone waits for a raise and tasks --again");
 });
 
 test("the code that calls the toolbox itself carries the layer, like the task files do", () => {

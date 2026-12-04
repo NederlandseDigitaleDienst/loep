@@ -64,7 +64,7 @@ import { CRITERIA, criterionById } from "../lib/wcag.ts";
 import { agentLoginNl } from "../lib/login.ts";
 import { agentMailboxNl } from "../lib/mailbox.ts";
 import { readsAllowedNl } from "../lib/reads.ts";
-import { budgetEmptyNl, criterionSender, DEFAULT_WRITE_SPACING_SECONDS, grantMaxWrites, grantOriginsOf, grantsOf, reservedNl, reservedWrites, spacingNl, WRITES_BLOCKED_NL, writeBudget, writeBudgets, writeBudgetsNl, writesAfterExtensions, writesAfterRaises, writesAllowedNl, writesForRun, writesLow, type WriteBudget, type WriteGrant, type WritePermission } from "../lib/writes.ts";
+import { budgetEmptyNl, criterionSender, DEFAULT_WRITE_SPACING_SECONDS, grantMaxWrites, grantOriginsOf, SHARE_OUT, grantsOf, reservedNl, reservedWrites, spacingNl, WRITES_BLOCKED_NL, writeBudget, writeBudgets, writeBudgetsNl, writesAfterExtensions, writesAfterRaises, writesAllowedNl, writesForRun, writesLow, type WriteBudget, type WriteGrant, type WritePermission } from "../lib/writes.ts";
 import { sweepCandidates } from "../lib/statusmessages.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
@@ -592,7 +592,8 @@ export function pointsToFinish(standing: Standing, missedBy: SkipKind | null = n
   const verdict = standing.verdict!;
   const points = verdict.missingNl ?? [];
   // A point without a kind is from before the kinds existed: nobody can say it is the owner's, so it is the evaluation's.
-  const heldBack = (point: string): boolean => budgetLeft && openPoint(point).kind?.prefix === NOT_SENT && SENDING_BUDGET_OUT.test(point);
+  // Only a point about the share of the criterion: one about a budget used up by everyone waits for a raise and `tasks --again` (#400).
+  const heldBack = (point: string): boolean => budgetLeft && openPoint(point).kind?.prefix === NOT_SENT && SHARE_OUT.test(point);
   return verdict.outcome === "cantTell" && points.some((point) => openPoint(point).kind?.reader !== "owner" || heldBack(point)) ? points : null;
 }
 
@@ -1149,7 +1150,8 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
       let earlierRounds = was?.finish?.earlier ?? [];
       let ranAgain = Boolean(was?.finish && (was.finish.again || earlierRounds.length > 0));
       const missed = missedBy(runDir, task, standing);
-      let points = ranAgain ? was!.finish!.points : pointsToFinish(standing, missed, budgetLeft);
+      // A finisher written before, while there was budget, keeps its round when the budget ran out since.
+      let points = ranAgain ? was!.finish!.points : pointsToFinish(standing, missed, budgetLeft || Boolean(was?.finish));
       const unruled = passedOnPoints(passing, task.criterion, standing, observations.records);
       if (!ranAgain && unruled.length > 0) points = [...(points ?? standing.verdict?.missingNl ?? []), ...unruled];
       if (again.has(task.criterion)) {

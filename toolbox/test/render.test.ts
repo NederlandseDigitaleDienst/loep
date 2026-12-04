@@ -417,6 +417,10 @@ test("a run that might send and ran out of its budget waits for more sends, not 
   const worklist = renderMarkdown(evaluation).split("### Nog uitzoeken")[1]!.split("\n## ")[0]!;
   assert.ok(worklist.includes("**Pas te meten met een hoger budget voor versturen**"), worklist);
   assert.ok(!worklist.includes("dit onderzoek mocht daar niets versturen"), worklist);
+  // On this machine nobody declared anything: whoever runs the evaluation raises the budget.
+  evaluation.chain = { ...evaluation.chain!, writes: { ...evaluation.chain!.writes, local: true } };
+  assert.match(deriveReport(evaluation).todo.investigate.notSent!.declarationNl, /Wie het onderzoek uitvoert verhoogt het budget/);
+  evaluation.chain = { ...evaluation.chain!, writes: { allowed: true, noteNl: "Versturen mocht naar https://chat.voorbeeld.nl." } };
 
   // Next to a criterion that needs a person, the sentence does not send the reader to a new evaluation either.
   evaluation.criteria.find((entry) => entry.id === mixed)!.missingNl = [spent, "mens nodig: wat NVDA voorleest bij het menu op P01."];
