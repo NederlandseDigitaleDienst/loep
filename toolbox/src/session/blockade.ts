@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { noteTimelineWait } from "../lib/timeline.ts";
 import { join } from "node:path";
 import { canonicalJson } from "../lib/canonical.ts";
 import { loginCookieHeader, loginForRun } from "../lib/login.ts";
@@ -32,6 +33,12 @@ export interface BlockadeEntry {
   withLogin?: boolean;
   /** An outage or a refusal only: when the site answered again. Until then it refuses after its pause too, while one request asks whether the site is back. */
   back?: string;
+  /**
+   * An outage only, and only when it differs from `at`: when the site began to refuse. `at` is when the last of the
+   * failed navigations returned, which under a long navigation timeout is minutes later. The chain of outages is
+   * measured from this moment, so a slow page does not make an old link fall outside it (#793, review).
+   */
+  since?: string;
   /** A 429 only, and only when it is false: the answer came on a file of a page, not on the page itself, so it pauses and never ends the run. */
   navigation?: boolean;
   /** A lasting 429 only: the seconds of pauses the origin got before it was given up, so the report does not claim pauses of an entry of an older run, which had none. */
@@ -73,6 +80,12 @@ export const SHORT_RETRY_AFTER_SECONDS = 60;
  */
 export const FAILURE_PAUSE_SECONDS = 300;
 export const LONGEST_FAILURE_PAUSE_SECONDS = 2400;
+/**
+ * An outage that starts this soon after the one request said the site was back is the same outage, not a new
+ * one: a site that answers one request and refuses the next page has not rested. The pause keeps growing over
+ * such a chain, so the run stops restarting every five minutes on a site that only lets one request through (#793).
+ */
+export const RELAPSE_SECONDS = 600;
 /**
  * A 429 is a pause as well, and not the end of the run. A Retry-After up to this many seconds is taken
  * as it is; a longer one, or none, gets the doubling below. A site that asks a day is not taken at its word.
@@ -371,6 +384,20 @@ export function sitePauseNl(runDir: string, now = Date.now()): string | null {
 }
 
 /**
+ * The stretches in which the site did not answer: each outage of an origin of the site, from when loep
+ * noticed it until the site answered again, or else until the end of its pause, which it lasted at least.
+ * The time for the exploration leaves them out (#903).
+ */
+export function siteOutages(runDir: string): { from: string; to: string }[] {
+  if (!existsSync(join(runDir, BLOCKADES_FILE))) return [];
+  const own = originsOfSite(runDir);
+  return readBlockades(runDir).flatMap((entry) => {
+    const to = entry.back ?? entry.until;
+    return entry.reason === "outage" && to !== null && (own === null || own.has(entry.origin)) ? [{ from: entry.at, to }] : [];
+  });
+}
+
+/**
  * The origins of the site that the session process stops asking anything: after a 429 (for a pause,
  * or for the rest of the run when the pauses are spent), for a pause after navigations to one origin
  * failed again and again while another origin loaded, during an outage: navigations failed again
@@ -563,10 +590,43 @@ export class Blockade {
     this.write();
   }
 
-  private noteOutage(origin: string, url: string): void {
-    const seconds = Math.min(FAILURE_PAUSE_SECONDS * 2 ** this.outageOf(origin).length, LONGEST_FAILURE_PAUSE_SECONDS);
+  /**
+   * `since` is when the site started refusing, not when the last of the failed navigations returned: a note comes
+   * after several navigations, each of which may take the whole navigation timeout, and a site that started at nine
+   * minutes is then noted at eleven and would count as new.
+   */
+  private noteOutage(origin: string, url: string, since?: number): void {
+    const seconds = Math.min(FAILURE_PAUSE_SECONDS * 2 ** this.outageChain(origin, since ?? this.now()), LONGEST_FAILURE_PAUSE_SECONDS);
     const now = this.now();
-    this.note({ origin, reason: "outage", at: new Date(now).toISOString(), until: new Date(now + seconds * 1000).toISOString(), url: url.slice(0, 300) });
+    // `at` stays the moment of the note, which the texts and the order of the entries use; the start of the refusal
+    // gets its own field, so a later chain still measures from when the site began to fail and not from when the note came.
+    const began = since !== undefined && since < now ? { since: new Date(since).toISOString() } : {};
+    this.note({ origin, reason: "outage", at: new Date(now).toISOString(), until: new Date(now + seconds * 1000).toISOString(), url: url.slice(0, 300), ...began });
+  }
+
+  /**
+   * How many outages of this origin lie in the chain that the one noted at `at` continues. An outage the site never
+   * answered always belongs to it: the next one is the failed request after its pause, however late that request came,
+   * as `pending` may ask only long after the pause ended. One the site answered belongs to it when the next began within
+   * RELAPSE_SECONDS of that answer. An answer therefore does not start the count over, and neither does a chain that
+   * finally stays down. A site that was back for longer than RELAPSE_SECONDS starts short again.
+   */
+  private outageChain(origin: string, at: number): number {
+    const outages = this.entries.filter((entry) => entry.origin === origin && entry.reason === "outage").sort((a, b) => a.at.localeCompare(b.at));
+    let count = 0;
+    let later = at;
+    for (let index = outages.length - 1; index >= 0; index--) {
+      const entry = outages[index]!;
+      if (entry.back) {
+        // Another process may have answered this origin after this process saw its first failure: the streak then
+        // began before the answer, and the site fell over right after it, which is a relapse and not a new outage.
+        const gap = Math.max(0, later - Date.parse(entry.back));
+        if (!(gap < RELAPSE_SECONDS * 1000)) break;
+      }
+      count++;
+      later = Date.parse(entry.since ?? entry.at);
+    }
+    return count;
   }
 
   /** The address the one request after the pause of a refusal asks: the page the person logged in on, or the last page the origin served. */
@@ -670,10 +730,13 @@ export class Blockade {
       if (probe) {
         // The pause of an outage is over and its one question is on its way. Wait for that answer instead of asking
         // again every millisecond; the deadline still bounds how long the caller waits.
+        const waited = Date.now();
         await (Number.isFinite(left) ? Promise.race([probe, new Promise<void>((resolve) => setTimeout(resolve, left))]) : probe);
+        noteTimelineWait("blockade", Date.now() - waited);
         continue;
       }
       const wait = Math.min(Math.max(0, end - this.now()), left);
+      noteTimelineWait("blockade", Math.max(1, wait));
       await new Promise<void>((resolve) => setTimeout(resolve, Math.max(1, wait)));
     }
     return null;
@@ -789,7 +852,7 @@ export class Blockade {
     this.failures.delete(origin);
     // Something else of the site loaded meanwhile: this origin fails, not the site. Nothing else did: the site, or the network of this machine, is down.
     // An embedded frame of another party that fails is a pause for that frame, never an outage of the site.
-    if (this.ofSite(origin) && ![...this.loadedOrigins].some(([other, at]) => other !== origin && at >= streak.since)) return this.noteOutage(origin, url);
+    if (this.ofSite(origin) && ![...this.loadedOrigins].some(([other, at]) => other !== origin && at >= streak.since)) return this.noteOutage(origin, url, streak.since);
     const before = this.entries.filter((entry) => entry.origin === origin && entry.reason === "failures").length;
     const seconds = Math.min(FAILURE_PAUSE_SECONDS * 2 ** before, LONGEST_FAILURE_PAUSE_SECONDS);
     const now = this.now();

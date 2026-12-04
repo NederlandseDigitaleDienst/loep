@@ -1,4 +1,5 @@
 import { gotoEnd } from "../browser/onward.ts";
+import { noteTimelineWait } from "../lib/timeline.ts";
 import { writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -92,7 +93,10 @@ export async function act(context: Context, pauseMs: number, action: () => Promi
   // What an action changes is read on the whole tab, whichever document the action was in.
   const { page } = surface.top;
   const wait = Math.max(env.politeness.remaining(page.url()), env.politeness.remaining(surface.page.url()));
-  if (wait > 0) await page.waitForTimeout(wait);
+  if (wait > 0) {
+    noteTimelineWait("pace", wait);
+    await page.waitForTimeout(wait);
+  }
   const before = await changeState(surface);
   const fullscreenBefore = await fullscreenReading(page);
   const navigations = surface.navigations;

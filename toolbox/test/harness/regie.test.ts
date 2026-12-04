@@ -48,6 +48,7 @@ test("wat de skill vooraf vraagt staat in de prompt, in plaats van een vraag aan
   assert.match(text, /verantwoorden hoe de site ervoor staat/);
   assert.match(text, /"https:\/\/docs\.voorbeeld\.nl\/"/);
   assert.match(text, /archief\.voorbeeld\.nl/);
+  assert.match(text, /audit agent --run \/runs\/voorbeeld --task <taakbestand> --never-open archief\.voorbeeld\.nl/);
   assert.match(text, /login --run \/runs\/voorbeeld --url https:\/\/www\.voorbeeld\.nl\/inloggen --role "testgebruiker"/);
   assert.match(text, /--idle/);
   assert.match(text, /--mailbox imap:\/\/mail\.voorbeeld\.nl:993/);
@@ -83,6 +84,7 @@ test("de spelregels noemen de werkstroom, de tool en de stop bij een mens", () =
   assert.match(text, /audit waves --run \/runs\/voorbeeld --at-once 3/);
   assert.match(text, /onderzoek\.workflow\.js/);
   assert.match(text, /subagent-tool/);
+  assert.match(text, /audit agent --run \/runs\/voorbeeld --task <taakbestand>/);
   assert.match(text, /vraag\.md/);
   assert.match(text, /uitvoer\.log/);
   assert.match(text, /curl en wget zijn geweigerd/);

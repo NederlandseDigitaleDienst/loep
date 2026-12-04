@@ -1,4 +1,5 @@
 import { sayingItRuns, withinTime } from "../instruments/limit.ts";
+import { recordTimeline } from "../lib/timeline.ts";
 import { readFile, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -409,6 +410,10 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
 }
 
 export async function collect(options: CollectOptions): Promise<void> {
+  return recordTimeline(options.run, "collect", () => collectRecorded(options));
+}
+
+async function collectRecorded(options: CollectOptions): Promise<void> {
   const startedAt = stepStart();
   const sample = await readJson<Sample>(join(options.run, "sample.json"));
   const pages = sample.items.filter((item) => !options.only || item.url.includes(options.only));

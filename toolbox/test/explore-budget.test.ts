@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { explore } from "../src/commands/explore.ts";
 import { afterEveryReturn, MAX_RETURNS_TO_EXPLORER, route, type Gap } from "../src/commands/gate.ts";
-import { EXPLORE_MAX_COMMANDS, EXPLORE_MAX_MINUTES, EXPLORE_TOTAL_MINUTES, exploreMinutesUsed, exploreRoundBudget, exploreTotalMinutes, parseExploreMinutes, SWEEP_MINUTES, sweepMinutes } from "../src/lib/explore-budget.ts";
+import { EXPLORE_MAX_COMMANDS, EXPLORE_MAX_MINUTES, EXPLORE_TOTAL_MINUTES, exploreMinutesUsed, exploreRoundBudget, exploreTime, exploreTimeNl, exploreTotalMinutes, parseExploreMinutes, SWEEP_MINUTES, sweepMinutes } from "../src/lib/explore-budget.ts";
 import type { Manifest, ManifestStep } from "../src/lib/manifest.ts";
 
 // A run on a site with many kinds of pages went back to the explorer twice, and its three rounds took
@@ -59,7 +59,7 @@ test("the run of the issue: the second round gets what is left after a sweep, th
   assert.equal(exploreMinutesUsed(steps()), 191);
   assert.equal(sweepMinutes(steps()), 45);
   const afterFirst = route([gap], [], true, steps(), () => false);
-  assert.deepEqual([afterFirst.next, afterFirst.exploreTime], ["explore", { totalMinutes: 240, usedMinutes: 191, sweepMinutes: 45, spent: false }]);
+  assert.deepEqual([afterFirst.next, afterFirst.exploreTime], ["explore", { totalMinutes: 240, usedMinutes: 191, explorerMinutes: 70, outageMinutes: 0, otherMinutes: 0, sweepMinutes: 45, spent: false }]);
   // 49 minutes are left: the sweep fits, and the explorer gets a short session.
   const second = await explore(run);
   assert.deepEqual([second.round, second.minutes, second.usedMinutes], [2, 10, 191]);
@@ -119,12 +119,12 @@ test("a pause, a question to a person, a night or a clock that jumps does not us
   const night = [task, command("check-site", begin, 599, 600), command("collect", begin, 600, 630), command("gate", begin, 640, 641)];
   assert.equal(exploreMinutesUsed(night), 80 + 1 + 30 + 10 + 1, "the night counts as long as a session can grow, no more");
   assert.equal(route([gap], [], true, night, () => false).next, "explore", "a return is left");
-  // A person answered a question after two hours, between two commands of the sweep.
+  // A person answered a question after two hours, between two commands of the sweep: between those the run waits for nothing, so that does not count (#903).
   const question = [task, command("check-site", begin, 29, 30), command("collect", begin, 30, 50), command("contrast", begin, 170, 175), command("gate", begin, 175, 176)];
-  assert.equal(exploreMinutesUsed(question), 30 + 20 + 80 + 5 + 1);
+  assert.equal(exploreMinutesUsed(question), 30 + 20 + 5 + 1);
   // The time between the verdict of the gate and the next task is a person deciding, and never counts.
   const waited = [...question, command("explore", begin, 900, 900, { totalMinutes: 240, maxMinutes: 40 }), command("gate", begin, 930, 930)];
-  assert.equal(exploreMinutesUsed(waited), 136 + 30);
+  assert.equal(exploreMinutesUsed(waited), 56 + 30);
   // A clock that went back counts nothing for that stretch; one that jumped ahead no more than a session.
   assert.equal(exploreMinutesUsed([task, command("check-site", begin, -30, -30), command("gate", begin, -20, -20)]), 10);
   assert.equal(exploreMinutesUsed([task, command("collect", begin, 0, 2000)]), 80);
@@ -165,4 +165,53 @@ test("a sweep that is still running or stopped halfway is not the estimate of a 
   const halfway = [...full, command("collect", begin, 40, 43, { only: null }), command("contrast", begin, 43, 44)];
   assert.equal(sweepMinutes(halfway), 35);
   assert.equal(sweepMinutes(halfway.slice(4)), SWEEP_MINUTES);
+});
+
+test("an outage of the site, a sweep that crashed and ran again, and a new login do not count (#903)", async () => {
+  const begin = Date.UTC(2026, 10, 1);
+  // The site was down for half an hour while the explorer worked, and ten minutes during the collect that ran in the end.
+  const outages = [
+    { from: at(begin, 20), to: at(begin, 50) },
+    { from: at(begin, 155), to: at(begin, 165) },
+  ];
+  const steps = [
+    command("explore", begin, 0, 0, { totalMinutes: 240, maxMinutes: 40 }),
+    command("check-site", begin, 69, 70),
+    // A person logged in again, and the collect crashed for an hour before one finished: neither leaves a step.
+    command("collect", begin, 140, 170, { only: null }),
+    command("contrast", begin, 170, 175),
+    command("states", begin, 175, 195),
+    command("documents", begin, 195, 200),
+    command("gate", begin, 200, 201),
+    // The look at the pictures before the verdict counts.
+    command("gate", begin, 230, 231),
+  ];
+  const spent = exploreTime(steps, undefined, outages);
+  assert.deepEqual(spent, { used: 40 + 20 + 5 + 20 + 5 + 1 + 29 + 1, explorer: 40, outage: 40, other: 10 + 60 });
+  assert.equal(exploreMinutesUsed(steps), 70 + 30 + 5 + 20 + 5 + 1 + 29 + 1, "without the outages they count, the crashes and the login still not");
+  assert.equal(
+    exploreTimeNl(240, spent),
+    "121 van 240 minuten, waarvan 40 voor de verkenner zelf en de rest voor de veegrondes en de poort; niet meegeteld zijn 40 minuten storing van de site en 70 minuten waarin loep niet verkende of mat, zoals een stap die opnieuw moest, een inlog of wachten",
+  );
+  assert.equal(exploreTimeNl(240, exploreTime(steps.slice(0, 2))), "70 van 240 minuten, allemaal voor de verkenner zelf");
+  const routed = route([gap], [], true, steps, () => false, undefined, outages);
+  assert.deepEqual(routed.exploreTime, { totalMinutes: 240, usedMinutes: 121, explorerMinutes: 40, outageMinutes: 40, otherMinutes: 70, sweepMinutes: 60, spent: false });
+  assert.equal(routed.next, "explore", "a new round with a sweep still fits");
+
+  // explore and the gate read the outages from the run.
+  const dir = mkdtempSync(join(tmpdir(), "loep-explore-outage-"));
+  try {
+    writeFileSync(join(dir, "inventory.json"), readFileSync(join(run, "inventory.json")));
+    // The first round used 161 minutes, and a sweep of 81 no longer fits in the 79 that are left.
+    const first = [command("explore", begin, 0, 0, { totalMinutes: 240, maxMinutes: 40 }), command("check-site", begin, 78, 79), command("collect", begin, 79, 149, { only: null }), command("contrast", begin, 149, 151), command("states", begin, 151, 159), command("documents", begin, 159, 160), command("gate", begin, 160, 161)];
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ steps: first }));
+    await assert.rejects(explore(dir), /de tijd voor de verkenning is op: 161 van 240 minuten, waarvan 79 voor de verkenner zelf en de rest voor de veegrondes en de poort\. Een nieuwe ronde met een veegronde van ongeveer 81 minuten/);
+    // During the collect the site was down for 20 minutes: a first pause that ended without an answer, and a second after which it answered. Another origin was down as well.
+    const entry = (origin: string, from: number, until: number, back?: number) => ({ origin, reason: "outage", at: at(begin, from), until: at(begin, until), url: `${origin}/`, ...(back === undefined ? {} : { back: at(begin, back) }) });
+    writeFileSync(join(dir, "blockades.json"), JSON.stringify({ origins: [entry("https://voorbeeld.test", 100, 105), entry("https://voorbeeld.test", 105, 115, 120), entry("https://elders.test", 0, 100, 100)] }));
+    const second = await explore(dir);
+    assert.deepEqual([second.round, second.usedMinutes], [2, 141], "only the outage of the site does not count, until it answered again");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

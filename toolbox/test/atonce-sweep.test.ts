@@ -129,6 +129,8 @@ describe("the sweep with four at once writes what it writes with one at a time",
     visit(run);
     // The manifest holds when each step ran and how long it took; it is compared below on what it says about the sweep.
     files.delete("manifest.json");
+    // The timeline records when each page, state and step ran; with four at once that order and those times differ by design.
+    files.delete("tijdlijn.jsonl");
     return files;
   }
 

@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { challengesNl } from "../lib/challenge.ts";
 import { purposeForRun } from "../lib/purpose.ts";
 import { BASIS_NL, criterionBasis, placeBasis, type Basis } from "../lib/basis.ts";
 import { replaysNl } from "../lib/recordings.ts";
@@ -6,7 +7,7 @@ import { findingCutout, type CutoutContext } from "../lib/cutout.ts";
 import { join } from "node:path";
 import { approvedReads, frameStanding, type AcceptedGapDecider } from "../lib/sitemodel.ts";
 import { readJson, sha256File } from "../lib/canonical.ts";
-import { aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL, evaluationHash, idsAcrossVersionsNl, knownCommit, measuredWithProblems, OUTCOME_LABEL, markVendor, openCriteria, resolveCriterion, summarise, versionAccuracyProblems, type BrowserUse, type CriterionResult, type Evaluation, type PointAnswer, type RoundVerdicts, type VersionAccuracy } from "../lib/evaluation.ts";
+import { aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL, evaluationHash, idsAcrossVersionsNl, knownCommit, measuredWithProblems, OUTCOME_LABEL, markVendor, openCriteria, resolveCriterion, summarise, TRIAL_NAME, versionAccuracyProblems, type BrowserUse, type CriterionResult, type Evaluation, type PointAnswer, type RoundVerdicts, type VersionAccuracy } from "../lib/evaluation.ts";
 import { matchFindings, sideOf } from "../lib/difference.ts";
 import { keyCheckDeviates, keyCheckFor, keyCheckLinesNl } from "../lib/keycheck.ts";
 import { documentScopeNl, evaluationDocuments, omittedByPageLimit, siteDocuments } from "../lib/documents.ts";
@@ -24,7 +25,7 @@ import { openPoint, sessionOfObservation, UNREACHABLE, waitsOnlyOnSending, type 
 import { loginNl, NOT_LOGGED_IN_NL } from "../lib/login.ts";
 import { mailboxLimitationsNl } from "../lib/mailbox.ts";
 import { secretLimitationsNl } from "../lib/secrets.ts";
-import { fixedReadsOfSweep, fixedReadsUsed, heldBackSearches, heldBackSearchNl, readsAllowedNl, refusedCoveredReads } from "../lib/reads.ts";
+import { challengesOfSweep, fixedReadsOfSweep, fixedReadsUsed, heldBackSearches, heldBackSearchNl, readsAllowedNl, refusedCoveredReads } from "../lib/reads.ts";
 import { LOCAL_TEST_ENVIRONMENT_NL, WRITES_BLOCKED_NL, writesAllowedNl } from "../lib/writes.ts";
 import { blockadesNl } from "../session/blockade.ts";
 import { slowedAfter429Nl } from "../lib/pace.ts";
@@ -47,6 +48,8 @@ export interface EvaluateOptions {
   previous?: string | undefined;
   /** The address the report names for the site (`--url`); the scope stays that of the inventory. */
   url?: string | undefined;
+  /** `--trial <name>`: the run tries out loep itself and is no audit of a release (#925). Once given, it stays on the evaluations after it. */
+  trial?: string | undefined;
 }
 
 /** Where the measurement of each version of loep as a whole is kept, one file per version. */
@@ -130,11 +133,26 @@ export async function gatherVerdicts(runDir: string, task: InstrumentTask, obser
   return { verdicts, hashes, answers, rejected };
 }
 
+/** The name of the trial on the evaluation that is in the run, or undefined. */
+function trialOfRun(runDir: string): string | undefined {
+  const file = join(runDir, "evaluation.json");
+  if (!existsSync(file)) return undefined;
+  try {
+    const trial = (JSON.parse(readFileSync(file, "utf8")) as { trial?: unknown }).trial;
+    return typeof trial === "string" && TRIAL_NAME.test(trial) ? trial : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   const startedAt = stepStart();
   const run = await loadRun(options.run);
   // The address the report names for the site; a wrong --url stops here, before any work.
   const address = siteAddressFor(run.inventory.baseUrl, { url: options.url, loggedIn: Boolean(run.login) });
+  if (options.trial !== undefined && !TRIAL_NAME.test(options.trial)) throw new Error(`--trial "${options.trial}" is geen naam voor een proef: één woord van kleine letters, cijfers en streepjes, hoogstens 40 tekens, zoals procedures-877. De naam komt op het meetblad; noem er de site niet in.`);
+  // A trial stays one: an evaluation made again without --trial keeps the name of the one before it.
+  const trial = options.trial ?? trialOfRun(options.run);
   const manifest = await readJson<Manifest>(join(options.run, "manifest.json"));
   // A run is judged with instruments: one judge per criterion, then a verifier who writes the final verdict.
   if (!isInstrumentRun(options.run)) throw new Error(NO_TASKS_NL);
@@ -257,6 +275,11 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     ...(run.reads ?? []).map((rule) => ({ method: rule.method, origin: rule.origin, path: rule.path, service: rule.service, reasonNl: rule.reasonNl })),
     ...fixedReadsUsed([...(observations.records.values() as Iterable<{ reads?: { rule: string; fixed?: true }[] }>), fixedReadsOfSweep(options.run)]).map((rule) => ({ method: rule.method, origin: rule.origin, path: rule.path, ...("query" in rule && rule.query ? { query: rule.query } : {}), reasonNl: rule.reasonNl, fixed: true as const, ...("extra" in rule && rule.extra ? { extra: true as const } : {}), ...("testEnvironment" in rule ? { testEnvironment: true as const } : {}) })),
   ];
+  // Cloudflare's check went past the guard for sending, in a session and in the sweep: the report names every request of it (#914).
+  const challengesPassedNl = challengesNl([
+    ...[...(observations.records.values() as Iterable<{ challenges?: { method: string; url: string }[] }>)].flatMap((record) => record.challenges ?? []),
+    ...challengesOfSweep(options.run),
+  ]);
   // A 429 that made the run go slower: the site asked for less traffic, and the run gave it (#749).
   const slowedNl = slowedAfter429Nl(options.run);
   const limitations = [
@@ -264,6 +287,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     screenReader.limitationNl,
     `Versturen van formulieren: ${run.writes ? writesAllowedNl(run.writes) : WRITES_BLOCKED_NL}.`,
     ...(readsAllowedNl(readsOfRun) ? [`Leesverzoeken: ${readsAllowedNl(readsOfRun)}.`] : []),
+    ...(challengesPassedNl ? [`${challengesPassedNl}.`] : []),
     // A site that blocked the run: what the sessions could not ask any more is missing.
     ...blockadesNl(options.run),
     ...(slowedNl ? [slowedNl] : []),
@@ -326,10 +350,13 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
       typeNl: "Automatisch onderzoek: regel-engines, scripts die het gedrag in de browser meten, een verkenning en een rondgang per paginatype door een taalmodel, beoordeling per criterium door een taalmodel met meetinstrumenten, en een tweede ronde waarin een andere agent elke bevinding moet bevestigen.",
       deviationsNl: [
         "Stap 4 (beoordelen) is niet door een mens uitgevoerd maar door een taalmodel, volgens een vaste procedure per criterium.",
-        ...(run.sample.method === "census" ? ["Er is geen steekproef getrokken: alle pagina's van de site zijn onderzocht."] : []),
+        ...(run.sample.method === "census" ? [run.sample.populationSource === "list" ? "Er is geen steekproef getrokken: alle pagina's van de opgegeven lijst zijn onderzocht. Pagina's buiten die lijst zijn niet bekeken." : "Er is geen steekproef getrokken: alle pagina's van de site zijn onderzocht."] : []),
+        // WCAG-EM step 3 asks for pages drawn at random next to the ones chosen; a list given as the sample has none (#898).
+        ...(run.sample.method === "fixed-list" ? ["Er zijn geen willekeurig getrokken pagina's: de steekproef is een vooraf opgegeven lijst. WCAG-EM vraagt naast gericht gekozen pagina's ook een willekeurige keuze."] : []),
         `Volledige processen (stap 3c) zijn alleen onderzocht voor zover de verkenner ze als reeks stappen kon vastleggen.${run.writes ? "" : " Een proces stopt voor het versturen."}`,
         screenReader.deviationNl,
         ...otherCodeNl(options.run, manifest.toolbox.commit),
+        ...(trial ? [`Deze run is een proef (${trial}): ze toetst loep zelf, zoals een procedure of een opdracht die nog niet is uitgebracht. Ze is geen onderbouwing voor een toegankelijkheidsverklaring.`] : []),
       ],
     },
     standards: { wcag: ["WCAG 2.2 niveau A en AA", "WCAG 2.1 niveau A en AA"], en301549: documents ? "EN 301 549 v3.2.1, hoofdstuk 9 (webpagina's) en hoofdstuk 10 (documenten)" : "EN 301 549 v3.2.1, hoofdstuk 9" },
@@ -345,6 +372,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     },
     sample: run.sample,
     purpose: purposeForRun(options.run),
+    ...(trial ? { trial } : {}),
     baseline: {
       browsers: [
         { name: "Chromium (Chrome for Testing)", version: manifest.browser.version, engine: secondBrowsers.length > 0 ? "Blink; alle metingen" : "Blink" },

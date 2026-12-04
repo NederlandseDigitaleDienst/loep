@@ -7,7 +7,7 @@ import { DEFECTS } from "../fixtures/defects.ts";
 import { EVIDENCE, isAgentOnly } from "../fixtures/evidence.ts";
 import { DISRUPTED_PAGES, DISRUPTIONS, GATE_CHECKS } from "../fixtures/disruptions.ts";
 import { DEFAULT_PORTS } from "../fixtures/serve.ts";
-import { baselineOf, compareWithBaseline, evaluate, fixturePorts, installModel, sweepWrites, writesOutsidePermission, KEY_PAGES_WITH_DISRUPTIONS, mergeRows, placeOf, reportMarkdown, summaryLine, SWEEP_PAGES, sweepPlan, type Report, type Row } from "../scripts/sweep-check.ts";
+import { baselineOf, caseTimes, compareWithBaseline, pageOfStep, evaluate, stateEvidenceNoteNl, fixturePorts, installModel, sweepWrites, writesOutsidePermission, KEY_PAGES_WITH_DISRUPTIONS, mergeRows, placeOf, reportMarkdown, summaryLine, SWEEP_PAGES, sweepPlan, type Report, type Row } from "../scripts/sweep-check.ts";
 
 const row = (defect: string, found: boolean | null, twin: boolean | null): Row => ({ defect, criterion: defect.split("-")[0]!, kind: found === null ? "agent" : "script", whereNl: "probes/x.json", found, missingOn: found === false ? ["/"] : [], twin, twinOn: twin ? ["/"] : [] });
 
@@ -167,4 +167,44 @@ test("what the fixture received counts against what the permission of each run l
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("evidence of a state that is missing says why, as the run says it: not opened, not written, or a walk that did not see the whole state (#929)", () => {
+  const run = mkdtempSync(join(tmpdir(), "loep-sweep-check-note-"));
+  const where = "site-states/component-menu-smal/tabwalk.json: met het menu open komen de links ervan pas na de voet";
+  const states = (state: Record<string, unknown>): void => writeFileSync(join(run, "site-states.json"), JSON.stringify({ states: [{ id: "component-menu-smal", ...state }] }));
+  try {
+    assert.equal(stateEvidenceNoteNl(run, "probes/tabwalk.json: iets"), null, "evidence outside a state has no note");
+    assert.equal(stateEvidenceNoteNl(run, where), "de toestand component-menu-smal staat niet in site-states.json");
+    states({ reached: false, reasonNl: "geen antwoord binnen 180 seconden", files: {} });
+    assert.equal(stateEvidenceNoteNl(run, where), "de toestand component-menu-smal ging niet open: geen antwoord binnen 180 seconden", "a state that ran out of time says so");
+    states({ reached: true, files: {}, measurementsFailed: [{ variant: "tabwalk", reasonNl: "de pagina antwoordde niet" }] });
+    assert.equal(stateEvidenceNoteNl(run, where), "tabwalk.json is in de toestand component-menu-smal niet geschreven (tabwalk: de pagina antwoordde niet)");
+    mkdirSync(join(run, "site-states", "component-menu-smal"), { recursive: true });
+    states({ reached: true, files: { tabwalk: "site-states/component-menu-smal/tabwalk.json" } });
+    writeFileSync(join(run, "site-states", "component-menu-smal", "tabwalk.json"), JSON.stringify({ outcome: "trapped", initialFocus: { path: ["#menuknop"] }, stops: [{}, {}], stateStillReachedBefore: true, stateStillReachedAfterwards: true }));
+    assert.equal(stateEvidenceNoteNl(run, where), "de Tab-loop in de toestand component-menu-smal liep vanaf #menuknop en eindigde na 2 stops met trapped");
+    // The note goes with the row into the line of the regression and into the table.
+    const missing: Row = { ...row("2.4.3-mobiel-menu", false, null), noteNl: "de toestand ging niet open" };
+    assert.match(compareWithBaseline([missing], baselineOf([row("2.4.3-mobiel-menu", true, null)])).regressions[0]!, /ontbreekt nu \(\/\); de toestand ging niet open$/);
+    assert.match(reportMarkdown({ ok: false, problems: [], regressions: [], improvements: [], seconds: { defect: {}, clean: {} }, rows: [missing] }), /\| ontbreekt \(\/\): de toestand ging niet open \|/);
+  } finally {
+    rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("the time of a step goes to the page it is about, and a case gets the time of its page (#927)", () => {
+  const origins = { site: "http://127.0.0.1:4710", thirdParty: "http://localhost:4712" };
+  const labels = new Map([["P01", "http://127.0.0.1:4710/"], ["P02", "http://127.0.0.1:4710/sitemap.html"]]);
+  assert.equal(pageOfStep("collect 3/8 http://127.0.0.1:4710/nieuws/zomerfeest.html", origins, labels), "/nieuws/zomerfeest.html");
+  assert.equal(pageOfStep("contrast 2/9 http://localhost:4712/controle.html donker 320 breed", origins, labels), "Kijkpunt /controle.html");
+  assert.equal(pageOfStep("states toetsen 2/8 P02", origins, labels), "/sitemap.html");
+  assert.equal(pageOfStep("states menu-open aanwijzen en indrukken in toestand", origins, labels), "toestanden");
+  const cases = caseTimes({ "/sitemap.html": { collect: 10.5, states: 20 }, "Kijkpunt /controle.html": { collect: 3 }, "/": { collect: 99 } });
+  assert.deepEqual(Object.keys(cases), DISRUPTIONS.map((entry) => entry.id));
+  assert.equal(cases["too-many-requests"], 30.5);
+  assert.equal(cases["robot-check"], 3);
+  assert.equal(cases.unavailable, 0);
+  const report: Report = { ok: true, problems: [], regressions: [], improvements: [], seconds: { defect: { collect: 10 }, clean: {} }, times: { defect: { pages: {}, cases, slowedAfter429Ms: 2000 } }, rows: [] };
+  assert.match(reportMarkdown(report), /Lindewaard: Per storing, alle stappen op haar pagina samen: stylesheet-once 0 s, .*too-many-requests 30\.5 s.*\. Na de 429 ging de run verder met 2000 ms tussen twee navigaties naar dezelfde site\./);
 });

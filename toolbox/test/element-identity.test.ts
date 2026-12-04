@@ -150,6 +150,8 @@ test("a Tab walk in a state saw all of it only when it came round, and counts on
   assert.equal(stateWalkValidity(left, back("completed", true, "revisited")).sawAll, false, "nor one that came to a stop it had seen");
   assert.equal(stateWalkValidity(left, back("completed", true, "left-document", "#elders")).sawAll, false, "a walk back from another place does not join the walk forward");
   assert.equal(stateWalkValidity(forward({ completedBy: "left-document", initialFocus: null }), back("completed", true, "left-document", null)).sawAll, true, "both from the document itself");
+  assert.equal(stateWalkValidity(forward({ completedBy: "left-document", initialFocus: null, startedAtTop: true }), back("completed", true, "left-document", "#menuknop")).sawAll, true, "from the top of the document to its end is all of it (#929)");
+  assert.equal(stateWalkValidity(forward({ completedBy: "left-document", initialFocus: null, startedAtTop: true }), undefined).sawAll, true);
   assert.equal(stateWalkValidity(forward({ completedBy: "left-document", initialFocus: { path: ["#ember412 > input"] } }), back("completed", true, "left-document", "#ember977 > input")).sawAll, true, "a generated id differs between the two openings");
   assert.deepEqual(stateWalkValidity(left, back("completed", false)), { forwardValid: true, backValid: false, sawAll: false, reasonNl: "de Tab-loop verliet het document vanaf het midden en de loop terug met Shift+Tab verliet het document niet vanaf dezelfde plek" });
   const closedAfter = stateWalkValidity(forward({ stateStillReachedAfterwards: false }), back("completed"));

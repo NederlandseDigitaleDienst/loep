@@ -209,7 +209,7 @@ Een run van uren hoef je niet via het transcript te volgen. `loep watch` leest d
 
 ## Als loep om een mens stopt
 
-De regie schrijft dan `vraag.md` in `~/onderzoeken/.loep/<slug>/`: de vraag, het exacte commando en wat er daarna moet bestaan. `loep run` en `loep status` tonen hetzelfde. Je draait het commando zelf:
+De regie schrijft dan `vraag.md` in `~/onderzoeken/.loep/<slug>/`: de vraag, het exacte commando en wat er daarna moet bestaan. `loep run` en `loep status` tonen hetzelfde. De regie schrijft dat commando nadat ze de site heeft gelezen, dus loep kijkt het eerst na. Roept het iets anders aan dan een stap van loep, kiest het welk programma loep voor een agent start, of opent het versturen naar een origin die niet bij de run hoort, dan toont loep het niet en zegt waarom. Opent het versturen naar de site zelf of noemt het een andere origin, dan zegt loep dat erbij. Elke regel van de vraag zelf begint met `>`, zodat een commando in de tekst van de regie niet leest als een commando van loep. Je draait het commando zelf:
 
 ```
 loep audit login <site>          # het testaccount, als de site achter een inlog zit

@@ -9,6 +9,10 @@ import type { ManifestStep } from "./manifest.ts";
  * itself worked 93 of those minutes: the time is in the sweep and the gate after each round. So the
  * budget is on the wall time of the rounds together, and before a new round starts the gate and
  * `explore` check that a sweep still fits in what is left.
+ *
+ * Wall time alone also counted what was no exploring at all. In one run the gate found 323 of 240
+ * minutes used, after an outage of the site of half an hour, four crashes of the sweep by loep itself
+ * and a new login (#903). Those do not count any more: see `exploreTime`.
  */
 
 /** Budget of one session of the exploring agent, the first round at least. */
@@ -49,37 +53,102 @@ export function exploreTotalMinutes(steps: Step[]): number | null {
 
 const time = (value: string | undefined): number => (value ? Date.parse(value) : NaN);
 
+/** A stretch of time in which the site did not answer, as `blockades.json` keeps an outage: from when loep noticed until it answered again. */
+export interface Outage {
+  from: string;
+  to: string;
+}
+
+/** What the rounds of the exploration took, in minutes; see `exploreTime`. */
+export interface ExploreTime {
+  /** What counts against the total. */
+  used: number;
+  /** Of that, the explorer's own part: from each `explore` to the first command of the sweep after it. */
+  explorer: number;
+  /** An outage of the site within the rounds, which does not count. */
+  outage: number;
+  /** Everything else that does not count: a step that failed and ran again, a login or a wait between the commands of a sweep, a night. */
+  other: number;
+}
+
+const toMinutes = (ms: number): number => Math.round(ms / 6_000) / 10;
+
+/** The milliseconds of [from, to] that fall in one of `spans`, which do not overlap. */
+function overlap(from: number, to: number, spans: [number, number][]): number {
+  return spans.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(to, b) - Math.max(from, a)), 0);
+}
+
+/** Spans merged where they overlap, so that time in two of them is taken out once. */
+function merged(spans: [number, number][]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const [a, b] of spans.filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b > a).sort((x, y) => x[0] - y[0])) {
+    const last = out.at(-1);
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
 /**
- * Wall minutes of the exploration so far: per round, from its `explore` to the last `gate` before
- * the next round, or to `now` for the round the gate is judging. Only time in which the run works
- * counts. A command counts from its own start to its end, as the manifest records it, and two
- * commands that ran at the same time count once. The time between two commands is an agent at work,
- * the explorer or the one that looks at the pictures, or else a pause: a question to a person, a
- * limit that stopped the run until the next morning. The manifest cannot tell them apart, so such a
- * stretch counts at most `MOST_PER_STRETCH`; so does a command, in case the machine slept while it
- * ran or the clock jumped. A clock that went back counts nothing. Without pauses this is the wall
- * time; the time between the verdict of the gate and the next `explore` is never counted.
+ * What the exploration took so far: per round, from its `explore` to the last `gate` before the next
+ * round, or to `now` for the round the gate is judging. Only time in which loep explored or measured
+ * counts (#903):
+ *
+ * - The explorer's part, from `explore` to the first command of the sweep (`collect`, `contrast`,
+ *   `states`, `documents`), counts as wall time: the explorer works between the commands of the manifest.
+ * - After that a command counts from its own start to its end, as the manifest records it, and the time
+ *   between two commands only before a `gate`: that is the look at the pictures. Between the commands of a
+ *   sweep the run waits for nothing, so time there is a command that failed and ran again, or a pause.
+ * - An outage of the site (`outages`) never counts. A new login by a person leaves no step in the
+ *   manifest: between the commands of a sweep it does not count, during the explorer's part it does.
+ *
+ * Two commands that ran at the same time count once. A stretch of the explorer's part, and a command,
+ * counts at most `MOST_PER_STRETCH`: the manifest cannot tell an agent at work from a question to a
+ * person or a limit that stopped the run until the next morning, and a machine can sleep while a command
+ * runs. A clock that went back counts nothing. The time between the verdict of the gate and the next
+ * `explore` is never counted.
  */
-export function exploreMinutesUsed(steps: Step[], now?: string): number {
+export function exploreTime(steps: Step[], now?: string, outages: readonly Outage[] = []): ExploreTime {
   const starts = steps.flatMap((step, index) => (step.command === "explore" ? [index] : []));
-  const stretch = (from: number, to: number): number => (Number.isFinite(from) && Number.isFinite(to) ? Math.min(MOST_PER_STRETCH, Math.max(0, to - from)) : 0);
+  const down = merged(outages.map(({ from, to }) => [time(from), time(to)]));
   let used = 0;
+  let explorer = 0;
+  let outage = 0;
+  let wall = 0;
   starts.forEach((start, n) => {
     const round = steps.slice(start, starts[n + 1] ?? steps.length);
     if (n === starts.length - 1 && now) round.push({ command: "gate", startedAt: now, at: now });
     const verdict = round.findLastIndex((step) => step.command === "gate");
     const counted = round.slice(0, verdict >= 0 ? verdict + 1 : round.length);
-    let cursor = time(counted[0]!.startedAt ?? counted[0]!.at);
-    for (const step of counted) {
+    const sweepAt = counted.findIndex((step) => SWEEP_COMMANDS.includes(step.command));
+    const first = time(counted[0]!.startedAt ?? counted[0]!.at);
+    let cursor = first;
+    const add = (from: number, to: number, mine: boolean): void => {
+      if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return;
+      const net = Math.min(MOST_PER_STRETCH, to - from - overlap(from, to, down));
+      used += net;
+      if (mine) explorer += net;
+    };
+    counted.forEach((step, index) => {
       const end = time(step.at);
       const begin = Number.isFinite(time(step.startedAt)) ? time(step.startedAt) : end;
+      const exploring = sweepAt < 0 || index < sweepAt;
+      // Between two commands: the explorer at work, or after the sweep the look at the pictures before a gate.
+      if (exploring || step.command === "gate") add(cursor, begin, exploring);
       // A step that began before the one before it ended ran beside it: only what comes after counts. One that also ended before it is a clock that went back.
-      used += stretch(cursor, begin) + stretch(end >= cursor ? Math.max(cursor, begin) : begin, end);
+      add(end >= cursor ? Math.max(cursor, begin) : begin, end, exploring);
       if (Number.isFinite(end)) cursor = end;
+    });
+    if (Number.isFinite(first) && Number.isFinite(cursor) && cursor > first) {
+      wall += cursor - first;
+      outage += overlap(first, cursor, down);
     }
   });
-  return Math.round(used / 6_000) / 10;
+  return { used: toMinutes(used), explorer: toMinutes(explorer), outage: toMinutes(outage), other: toMinutes(Math.max(0, wall - used - outage)) };
 }
+
+/** What counts against the total so far, in minutes: see `exploreTime`. */
+export const exploreMinutesUsed = (steps: Step[], now?: string, outages: readonly Outage[] = []): number => exploreTime(steps, now, outages).used;
 
 /**
  * Minutes of one sweep in this run: the last `collect` of the whole sample with the `contrast`,
@@ -111,9 +180,20 @@ export function exploreRoundBudget(total: number | null, used: number, sweep: nu
   return { commands: Math.round((EXPLORE_MAX_COMMANDS * minutes) / EXPLORE_MAX_MINUTES), minutes };
 }
 
+/** How much of the total the rounds used, and how much of that went to the explorer itself, with what did not count. */
+export function exploreTimeNl(total: number, spent: ExploreTime): string {
+  const whole = (minutes: number): number => Math.round(minutes);
+  const skipped = [
+    ...(whole(spent.outage) > 0 ? [`${whole(spent.outage)} minuten storing van de site`] : []),
+    ...(whole(spent.other) > 0 ? [`${whole(spent.other)} minuten waarin loep niet verkende of mat, zoals een stap die opnieuw moest, een inlog of wachten`] : []),
+  ];
+  const part = whole(spent.used) === 0 ? "" : whole(spent.explorer) >= whole(spent.used) ? ", allemaal voor de verkenner zelf" : `, waarvan ${whole(spent.explorer)} voor de verkenner zelf en de rest voor de veegrondes en de poort`;
+  return `${whole(spent.used)} van ${total} minuten${part}${skipped.length > 0 ? `; niet meegeteld zijn ${skipped.join(" en ")}` : ""}`;
+}
+
 /** What the gate and `explore` say when the time for the exploration is used up. */
-export function exploreTimeSpentNl(total: number, used: number, sweep: number): string {
-  return `de tijd voor de verkenning is op: ${Math.round(used)} van ${total} minuten voor alle rondes samen, van explore tot de uitspraak van de poort, en een nieuwe ronde met een veegronde van ongeveer ${Math.round(sweep)} minuten past er niet meer in`;
+export function exploreTimeSpentNl(total: number, spent: ExploreTime, sweep: number): string {
+  return `de tijd voor de verkenning is op: ${exploreTimeNl(total, spent)}. Een nieuwe ronde met een veegronde van ongeveer ${Math.round(sweep)} minuten past er niet meer in`;
 }
 
 /** Read `--explore-minutes`: a whole number of minutes, enough for at least one short round. */

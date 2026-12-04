@@ -4,10 +4,44 @@
  * report is written, so a release sees them before a person reads the report. It notes, it does not refuse:
  * a "hij" can point at a thing, as in "de knop die hij niet bereikt", and that sentence is noted too. A note
  * that costs a second read is cheaper than a gender that stays in a report.
+ * Only a person from an earlier sentence gives way, to a thing that stands nearest before the pronoun or to a
+ * thing or an agent that starts the sentence (#896): a warning that fires on every button teaches the signer
+ * to ignore it.
  */
 
 /** The words that name a person in general: the reader, the visitor, the user, the owner, and "wie" or "iemand" for any of them. */
 export const GENERIC_PERSON = /\b(bezoekers?|lezers?|gebruikers?|eigenaars?|onderzoekers?|iemand|wie)\b/i;
+
+/**
+ * The nouns of a thing that a "hem" or "hij" in a report points at more often than at a person: "zet hem in een
+ * menuknop" is the button. Only "de" words: "hij" and "hem" never stand for "het zoekveld" or "het menu", so a
+ * neuter thing leaves the person of the sentence before as what the pronoun points at. A word counts when it ends
+ * in one of these, so "accountknop" and "zoekbalk" are a thing too, and "flink" is not a link.
+ */
+const THING = /(?:knop|(?<!f)link|pagina|lijst|balk|tabel|afbeelding|foto|banner|carrousel|video|tooltip|schuifregelaar|dialoog|kop|melding)$/i;
+
+/** Who a sentence can start with and that "hij" then points at, though it is no person: "Elke agent ... op welk model hij draaide". */
+const ACTOR = /(?:agent|browser|schermlezer|toolbox)$/i;
+
+/** The words that start a noun phrase of a "de" word, or of any word: "het" is left out, since a "het" word is never "hij" or "hem". */
+const DETERMINER = /^(?:de|een|elke|iedere|geen)$/i;
+
+/**
+ * Whether a thing, not a person from an earlier sentence, is what "hij" or "hem" points at: the noun phrase
+ * nearest before the pronoun names a thing, or the sentence starts with a thing or an agent as its subject.
+ * Any thing somewhere in the sentence is not enough: in a report nearly every sentence names a button or a
+ * page, and "Bij het veld voor de naam weet hij niet wat hij moet invullen" is still the visitor.
+ */
+function thingBefore(before: string): boolean {
+  const words = before.split(/[^\p{L}-]+/u).filter((word) => word !== "");
+  const starts = words.flatMap((word, index) => (DETERMINER.test(word) ? [index] : []));
+  if (starts.length === 0) return false;
+  const nearest = words.slice(starts.at(-1)! + 1, starts.at(-1)! + 4);
+  if (nearest.some((word) => THING.test(word))) return true;
+  if (starts[0] !== 0) return false;
+  const subject = words.slice(1, 4);
+  return subject.some((word) => THING.test(word) || ACTOR.test(word));
+}
 
 /** The plural forms: those ask the verb "zijn" in "de bezoekers zijn tevreden", so "zijn" after them is no possessive. */
 const PLURAL_PERSON = /\b(?:bezoekers|lezers|gebruikers|eigenaars|onderzoekers)\b/i;
@@ -79,7 +113,10 @@ function personsIn(text: string): { index: number; length: number }[] {
 function genderedWord(sentence: string, person: boolean): string | null {
   const persons = personsIn(sentence);
   for (const pronoun of sentence.matchAll(/\b(hij|hem)\b/gi)) {
-    if (person || persons.some((match) => match.index < pronoun.index)) return pronoun[1]!.toLowerCase();
+    if (persons.some((match) => match.index < pronoun.index)) return pronoun[1]!.toLowerCase();
+    // A person from an earlier sentence gives way to a thing that the sentence itself puts nearer to the
+    // pronoun: "Houd de accountknop binnen het venster of zet hem in een menuknop".
+    if (person && !thingBefore(sentence.slice(0, pronoun.index))) return pronoun[1]!.toLowerCase();
   }
   for (const zijn of sentence.matchAll(/\bzijn\b/gi)) {
     const earlier = persons.some((match) => match.index < zijn.index);

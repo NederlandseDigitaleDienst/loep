@@ -3,6 +3,7 @@
  * nothing in it is ever passed to a language model. It is parsed here and not by a library
  * because so little is needed: the headers, the text and the addresses of the links.
  */
+import { textDecoder } from "./text-decoder.ts";
 
 export interface ParsedMail {
   /** Lower-case names, each with its values. */
@@ -46,7 +47,7 @@ function decodeTransfer(body: Buffer, encoding: string): Buffer {
 
 function decodeText(body: Buffer, charset: string | null): string {
   try {
-    return new TextDecoder(charset ?? "utf-8").decode(body);
+    return textDecoder(charset ?? "utf-8").decode(body);
   } catch {
     return body.toString("utf8");
   }

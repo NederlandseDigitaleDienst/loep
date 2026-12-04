@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isInScope, originsNl, scopePrefix, siteOrigins, type OriginSource } from "./origins.ts";
+import { decodeWindows1252, textDecoder } from "./text-decoder.ts";
 
 /**
  * Documents a site publishes next to its pages: PDF, word processor, presentation and
@@ -123,7 +124,7 @@ export function decodeText(bytes: Buffer, charset: string | null, partial = fals
   let validUtf8 = true;
   let utf8 = "";
   try {
-    utf8 = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: partial });
+    utf8 = textDecoder("utf-8", { fatal: true }).decode(bytes, { stream: partial });
   } catch {
     validUtf8 = false;
   }
@@ -131,13 +132,13 @@ export function decodeText(bytes: Buffer, charset: string | null, partial = fals
   for (const label of [charset, bom]) {
     if (!label) continue;
     try {
-      return { text: new TextDecoder(label).decode(bytes, { stream: partial }), validUtf8, decodedAs: label };
+      return { text: textDecoder(label).decode(bytes, { stream: partial }), validUtf8, decodedAs: label };
     } catch {
       // A name the decoder does not know: decoded as below.
     }
   }
   if (validUtf8) return { text: utf8, validUtf8, decodedAs: "utf-8" };
-  return { text: new TextDecoder("windows-1252").decode(bytes, { stream: partial }), validUtf8, decodedAs: "windows-1252" };
+  return { text: decodeWindows1252(bytes), validUtf8, decodedAs: "windows-1252" };
 }
 
 /** The names of the entries of a zip archive whose local headers lie in `start`. */

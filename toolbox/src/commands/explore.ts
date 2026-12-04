@@ -1,11 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
+import { recordTimeline, timelineSpan } from "../lib/timeline.ts";
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { confirmLogin, launchBrowser } from "../browser/session.ts";
 import { readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { type Manifest, stepStart, writeManifest } from "../lib/manifest.ts";
 import { readTemplate } from "../lib/templates.ts";
-import { EXPLORE_TOTAL_MINUTES, exploreMinutesUsed, exploreRoundBudget, exploreTimeSpentNl, exploreTotalMinutes, sweepMinutes } from "../lib/explore-budget.ts";
+import { EXPLORE_TOTAL_MINUTES, exploreRoundBudget, exploreTime, exploreTimeSpentNl, exploreTotalMinutes, sweepMinutes } from "../lib/explore-budget.ts";
 import { agentLoginNl, loginForRun } from "../lib/login.ts";
 import { heldBackSearches, heldBackSearchNl, recordReads, type HeldBackSearch } from "../lib/reads.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
@@ -17,7 +18,7 @@ import { acceptedGapFor, approvedReads, frameAddress, literalSearchTermNl, NOT_O
 import { cliCall } from "../lib/commands.ts";
 import { LOOK_COMMANDS } from "../lib/verdict.ts";
 import { readObservation } from "../session/observations.ts";
-import { endOf, isLasting, readBlockades, refusalNl, refusedRunNl, sitePauseNl } from "../session/blockade.ts";
+import { endOf, isLasting, readBlockades, refusalNl, refusedRunNl, siteOutages, sitePauseNl } from "../session/blockade.ts";
 import { holds, loadRecipes, MAX_RECIPE_STEPS, replayEnv, replayFromClean, replaySteps } from "../session/recipe.ts";
 import { openSurface, type Env } from "../session/surface.ts";
 import { pageLooksOperable, pageOperables } from "../instruments/operables.ts";
@@ -88,10 +89,11 @@ export async function explore(runDir: string, options: ExploreOptions = {}): Pro
   const round = steps.filter((step) => step.command === "explore").length + 1;
   // A run whose first round had no total keeps going without one, unless somebody gives one now.
   const totalMinutes = options.totalMinutes ?? (round === 1 ? EXPLORE_TOTAL_MINUTES : exploreTotalMinutes(steps));
-  const usedMinutes = exploreMinutesUsed(steps);
+  const spent = exploreTime(steps, undefined, siteOutages(runDir));
+  const usedMinutes = spent.used;
   const sweep = sweepMinutes(steps);
   const budget = round === 1 ? exploreRoundBudget(null, 0, 0) : exploreRoundBudget(totalMinutes, usedMinutes, sweep);
-  if (!budget) throw new Error(`geen nieuwe ronde voor de verkenner: ${exploreTimeSpentNl(totalMinutes!, usedMinutes, sweep)}. Draai gate: wat nog open is, wordt een beperking. Moet er toch nog verkend worden, geef dan meer tijd met explore --explore-minutes <minuten voor alle rondes samen>`);
+  if (!budget) throw new Error(`geen nieuwe ronde voor de verkenner: ${exploreTimeSpentNl(totalMinutes!, spent, sweep)}. Draai gate: wat nog open is, wordt een beperking. Moet er toch nog verkend worden, geef dan meer tijd met explore --explore-minutes <minuten voor alle rondes samen>`);
   const inventory = await readJson<Inventory>(join(runDir, "inventory.json"));
   const context = exploreContext(inventory);
   const absoluteRun = resolve(runDir);
@@ -452,6 +454,10 @@ async function searchTermProblem(env: Env, chosen: { term: string; page: string 
  * outcome is written next to the model; the sweep only accepts a model that passed.
  */
 export async function checkSite(runDir: string, options: { navigationDelayMs?: number; progress?: (line: string) => void } = {}): Promise<SiteCheck> {
+  return recordTimeline(runDir, "check-site", () => checkSiteRecorded(runDir, options));
+}
+
+async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: number; progress?: (line: string) => void }): Promise<SiteCheck> {
   const startedAt = stepStart();
   const began = Date.now();
   // While it runs, a line per recipe: a check that a time limit cuts off still shows how far it came (#460).
@@ -499,7 +505,7 @@ export async function checkSite(runDir: string, options: { navigationDelayMs?: n
       const env: Env = { ...(await replayEnv(browser, runDir, options.navigationDelayMs === undefined ? {} : { navigationDelayMs: options.navigationDelayMs })), reads: withRunTerms(runDir, model.readRequests ?? []) };
       const term = searchTermForRun(runDir);
       say(`${entries.length} ${entries.length === 1 ? "recept" : "recepten"} afspelen`);
-      for (const [index, entry] of entries.entries()) {
+      for (const [index, entry] of entries.entries()) await timelineSpan(`check-site ${entry.kind} ${entry.id}`, async () => {
         const entryStart = Date.now();
         const recipe = recipes[entry.recipe]!;
         let reasonNl: string | null = null;
@@ -543,7 +549,7 @@ export async function checkSite(runDir: string, options: { navigationDelayMs?: n
           if (row.reached || row.accepted) continue;
           problems.push(`component "${entry.id}" (recept ${entry.recipe}): gaat op paginatype "${row.pageType}" (${row.url}) niet open in een staand venster van ${row.viewport.width} bij ${row.viewport.height}: ${row.reasonNl ?? "geen reden vastgelegd"}. ${notOpenedAdviceNl(row.reasonNl)}${model.components.find((component) => component.id === entry.id)?.siteWide ? ' Het onderdeel heeft "pageTypes": "all"; staat het niet op elke pagina, geef dan de lijst van paginatypen waar het wel staat.' : ""}`);
         }
-      }
+      });
       // Another search term has to stand in the text of the page the explorer named.
       if (model.searchTerm) {
         const searchStart = Date.now();

@@ -8,14 +8,15 @@
  * --sheets       a folder with sheets of runs (`contribute --out`), such as a clone of the collection
  * --runs         a file with the folders of finished evaluations, one per line: each is read as its sheet
  *                would be. Without --sheets and --runs the register holds the calibration only. Nothing
- *                that tells a site is written: sites are counted, not named.
+ *                that tells a site is written: sites are counted, not named. Only audits of a site of an
+ *                owner count: a run on a test site of loep and a trial are left out and counted (#925).
  * --out          default validatie/regelregister/<date>
  *
  * A measurement, not a step of an evaluation: nothing reads the register yet.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { sheetSource } from "../src/commands/contribute.ts";
-import { buildSheet, fieldRunOfSheet, type RunSheet } from "../src/lib/run-sheet.ts";
+import { contribute, evidenceReused, sheetSource, withEvidenceOf, type Evidence } from "../src/commands/contribute.ts";
+import { fieldRunOfSheet, isAudit, type RunSheet } from "../src/lib/run-sheet.ts";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -29,10 +30,12 @@ const read = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8")) as T
  * A finished evaluation in a folder, read the way a contributed sheet is: the register sees of a run
  * what a sheet holds and nothing more, so a register from folders and one from sheets are the same.
  */
-function fieldRun(dir: string): FieldRun | null {
+function fieldSheet(dir: string): { sheet: RunSheet; evidence: Evidence } | null {
   const source = sheetSource(dir);
+  if (!source || source.evaluation.criteria.length === 0) return null;
   // The key only has to tell the sites of this one build apart; nothing made with it is written.
-  return source && source.evaluation.criteria.length > 0 ? fieldRunOfSheet(buildSheet(source, "rule-register")) : null;
+  const { sheet, evidence } = contribute(dir, { key: "rule-register" });
+  return evidence ? { sheet, evidence } : null;
 }
 
 const { values } = parseArgs({ options: { calibration: { type: "string" }, sheets: { type: "string" }, runs: { type: "string" }, out: { type: "string" } } });
@@ -54,9 +57,15 @@ for (const name of values.sheets ? readdirSync(values.sheets).filter((entry) => 
   const sheet = read<RunSheet>(join(values.sheets!, name));
   if (sheet.kind === "run-sheet" && sheet.criteria.length > 0) sheets.set(sheet.id, sheet);
 }
-const fromFolders = folders.map(fieldRun).filter((run): run is FieldRun => run !== null);
+const folderSheets = folders.map(fieldSheet).filter((entry) => entry !== null);
+// A copy whose evidence was judged again is known next to the run it came from, as contribute --under knows it.
+const reused = evidenceReused(folderSheets.map((entry) => ({ id: entry.sheet.id, evidence: entry.evidence })));
+const fromFolders = folderSheets.map((entry) => (reused.has(entry.sheet.id) ? withEvidenceOf(entry.sheet, reused.get(entry.sheet.id)!) : entry.sheet));
 if (fromFolders.length < folders.length) process.stderr.write(`${folders.length - fromFolders.length} van de ${folders.length} mappen hebben geen afgerond onderzoek en tellen niet mee\n`);
-const runs = [...fromFolders, ...[...sheets.values()].map(fieldRunOfSheet)];
+const all = [...fromFolders, ...sheets.values()];
+const notAudits = all.filter((sheet) => !isAudit(sheet)).length;
+if (notAudits > 0) process.stderr.write(`${notAudits} van de ${all.length} onderzoeken zijn een run op een testsite van loep of een proef en tellen niet mee\n`);
+const runs: FieldRun[] = all.filter(isAudit).map(fieldRunOfSheet);
 
 const date = new Date().toISOString().slice(0, 10);
 const register = buildRegister({ date, catalogue, calibration, runs });
