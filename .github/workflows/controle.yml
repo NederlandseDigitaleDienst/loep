@@ -222,8 +222,15 @@ jobs:
       - uses: ./.github/actions/browsers-and-tools
 
       # No package source has veraPDF; the tests that need it fail with CI=true when it is missing.
+      # The installer is cached, keyed on the script (and so on its version, URL and sha256): with
+      # a hit nothing is downloaded, and the script checks the sha256 of the cached file too.
+      - name: veraPDF uit de cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/verapdf-downloads
+          key: verapdf-${{ hashFiles('toolbox/scripts/install-verapdf.sh') }}
       - name: veraPDF
-        run: sudo sh toolbox/scripts/install-verapdf.sh
+        run: sudo sh toolbox/scripts/install-verapdf.sh /opt/verapdf "$RUNNER_TEMP/verapdf-downloads"
 
       - name: Tests
         run: just test-shard ${{ matrix.shard }} ${{ matrix.total }}
