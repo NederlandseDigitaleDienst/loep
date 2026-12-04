@@ -44,7 +44,7 @@ import {
  */
 
 /** The version of the design system this rendering is written against; package.json pins the same. */
-export const DESIGN_SYSTEM_VERSION = "0.28.0";
+export const DESIGN_SYSTEM_VERSION = "0.29.3";
 
 /** The version of the toolbox doing the rendering, from its package.json. A fragment says when it differs from the version that measured. */
 export const RENDERER_VERSION = (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version;
