@@ -590,10 +590,11 @@ export class Blockade {
   }
 
   /**
-   * How many outages of this origin lie in the chain that the one noted at `at` continues: each of them is followed
-   * by the next within RELAPSE_SECONDS of the moment it stopped refusing, whether that was its answer or the end of
-   * its pause. An answer therefore does not start the count over, and neither does a chain that finally stays down.
-   * A site that was gone for longer than RELAPSE_SECONDS starts short again.
+   * How many outages of this origin lie in the chain that the one noted at `at` continues. An outage the site never
+   * answered always belongs to it: the next one is the failed request after its pause, however late that request came,
+   * as `pending` may ask only long after the pause ended. One the site answered belongs to it when the next began within
+   * RELAPSE_SECONDS of that answer. An answer therefore does not start the count over, and neither does a chain that
+   * finally stays down. A site that was back for longer than RELAPSE_SECONDS starts short again.
    */
   private outageChain(origin: string, at: number): number {
     const outages = this.entries.filter((entry) => entry.origin === origin && entry.reason === "outage").sort((a, b) => a.at.localeCompare(b.at));
@@ -601,13 +602,12 @@ export class Blockade {
     let later = at;
     for (let index = outages.length - 1; index >= 0; index--) {
       const entry = outages[index]!;
-      const end = entry.back ? Date.parse(entry.back) : endOf(entry);
-      // A lasting entry gave the run up; nothing after it belongs to the same chain.
-      if (end === null) return count;
-      // Another process may have answered this origin after this process saw its first failure: the streak then
-      // began before the answer, and the site fell over right after it, which is a relapse and not a new outage.
-      const gap = Math.max(0, later - end);
-      if (!(gap < RELAPSE_SECONDS * 1000)) break;
+      if (entry.back) {
+        // Another process may have answered this origin after this process saw its first failure: the streak then
+        // began before the answer, and the site fell over right after it, which is a relapse and not a new outage.
+        const gap = Math.max(0, later - Date.parse(entry.back));
+        if (!(gap < RELAPSE_SECONDS * 1000)) break;
+      }
       count++;
       later = Date.parse(entry.since ?? entry.at);
     }

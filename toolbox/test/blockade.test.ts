@@ -665,7 +665,7 @@ test("short pauses the site asked for do not count toward the doubling, and Retr
   assert.equal(answer(new Date(clock - 5_000).toUTCString()), 1);
 });
 
-test("an outage pauses longer each time the one request after a pause gets no answer, ends with an answer or a page that loads, and starts short again", async () => {
+test("an outage pauses longer each time the one request after a pause gets no answer, ends with an answer or a page that loads, and keeps growing when the site falls over again at once", async () => {
   const run = newRun();
   let clock = Date.parse("2026-10-23T07:41:00Z");
   let answers = false;
@@ -756,6 +756,22 @@ test("a chain of outages that finally stays down keeps the longest pause instead
   const last = entries.at(-1)!;
   assert.ok(Date.parse(last.at) > Date.parse(before.at), "the new entry is a new one");
   assert.equal(Date.parse(last.until!) - Date.parse(last.at), LONGEST_FAILURE_PAUSE_SECONDS * 1000);
+});
+
+test("a failed request long after the pause still doubles the pause: the site never answered in between", async () => {
+  const run = newRun();
+  let clock = Date.parse("2026-10-23T07:41:00Z");
+  const blockade = new Blockade(run, () => clock, async () => false);
+  blockade.loaded("https://other.example.nl/");
+  clock += 1000;
+  for (let attempt = 0; attempt < MAX_FAILED_NAVIGATIONS; attempt++) blockade.failed(`https://www.example.nl/${attempt}`);
+  const first = blockade.refuses("https://www.example.nl/")!;
+  assert.equal(endOf(first)! - clock, FAILURE_PAUSE_SECONDS * 1000);
+  // Nothing asks the site until `pending` runs, well past a relapse after the end of the pause.
+  clock = endOf(first)! + (RELAPSE_SECONDS + 600) * 1000;
+  const [second] = await blockade.outages();
+  assert.notEqual(second, first, "the failed request noted a new pause");
+  assert.equal(endOf(second!)! - clock, 2 * FAILURE_PAUSE_SECONDS * 1000);
 });
 
 test("a note that comes after the navigations timed out still counts from when the site began to fail", async () => {
