@@ -1206,7 +1206,7 @@
   }
   // The bench slides to its card at the pace of the replay, so a pause stops it too.
   function slideBench(dt) {
-    if (Math.abs(benchTarget - benchX) < 0.5) benchX = benchTarget; else benchX += (benchTarget - benchX) * Math.min(1, dt * 5);
+    if (reduced || Math.abs(benchTarget - benchX) < 0.5) benchX = benchTarget; else benchX += (benchTarget - benchX) * Math.min(1, dt * 5);
     benchList.style.transform = "translateX(" + benchX.toFixed(1) + "px)";
   }
   // Scroll a card so that a line of its diff stands a third from the top.
