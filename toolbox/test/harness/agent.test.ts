@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { AGENT_LOGS_DIR, runOneAgent, workPrompt } from "../../src/harness/agent.ts";
+import { AGENT_LOGS_DIR, isJudgedTask, runOneAgent, workPrompt } from "../../src/harness/agent.ts";
+import { AGENTS_LOG, readJudgedOn } from "../../src/lib/judged-on.ts";
 import type { Choice } from "../../src/harness/backend.ts";
 import { workflowFunction } from "../../src/harness/waves.ts";
 import { SEE } from "./see.ts";
@@ -88,6 +89,25 @@ test("één agent geeft zijn eindtekst, met het logboek in de run en zonder gehe
   }
   const prompt = readFileSync(join(choice.command!, "..", "prompt"), "utf8");
   assert.equal(prompt, workPrompt(task));
+});
+
+test("een rondgang of oordeel via audit agent staat in agents.jsonl, een weging niet (#902, review)", async () => {
+  const { run, task } = aRun();
+  assert.equal(isJudgedTask(run, join(run, "rondgang", "start.md")), true);
+  assert.equal(isJudgedTask(run, join(run, "tasks", "1.1.1", "beoordeel.md")), true);
+  assert.equal(isJudgedTask(run, join(run, "tasks", "1.1.1", "verifieer.md")), true);
+  assert.equal(isJudgedTask(run, join(run, "tasks", "1.1.1", "afmaak.md")), true);
+  assert.equal(isJudgedTask(run, task), false);
+  assert.equal(isJudgedTask(run, join(run, "explore", "verken.md")), false);
+  assert.equal(isJudgedTask(run, join(run, "tasks", "a", "b", "beoordeel.md")), false);
+  const { choice } = fakeClaude(`printf '%s\\n' '{"type":"result","result":"klaar"}'`);
+  await runOneAgent({ run, task, choice, probe: SEEN, log: () => {} });
+  assert.equal(existsSync(join(run, AGENTS_LOG)), false);
+  mkdirSync(join(run, "tasks", "1.1.1"), { recursive: true });
+  const judge = join(run, "tasks", "1.1.1", "beoordeel.md");
+  writeFileSync(judge, "Beoordeel.\n");
+  await runOneAgent({ run, task: judge, choice, probe: SEEN, log: () => {} });
+  assert.deepEqual(readJudgedOn(run), [{ agent: "claude", model: "proefmodel", images: true }]);
 });
 
 test("een agent zonder antwoord is een fout, en het logboek zegt waarom (#902)", async () => {

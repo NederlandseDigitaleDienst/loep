@@ -1,6 +1,9 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { TASK_FILES } from "../commands/instrument-tasks.ts";
+import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
 import { RECHECKS_DIR } from "../lib/seal.ts";
+import { maskText } from "../lib/secrets.ts";
 import { choiceNl, notReadyNl, secretValues, type Choice } from "./backend.ts";
 import { askModel, type Answer } from "./probe.ts";
 import { redact } from "./redact.ts";
@@ -60,6 +63,18 @@ const inside = (folder: string, path: string): boolean => {
 /** Whether the task belongs to a recheck: that folder lies outside the seal, and so does the log of its agent. */
 export const isRecheckTask = (run: string, task: string): boolean => inside(join(resolve(run), RECHECKS_DIR), resolve(task));
 
+/**
+ * Whether the task is a walk or a verdict, as the waves give them: the agent and the model of those go into
+ * `agents.jsonl`, and the report says from that whether the measurement of this version holds (#794).
+ */
+export function isJudgedTask(run: string, task: string): boolean {
+  const rel = relative(resolve(run), resolve(task)).split("\\").join("/");
+  return Object.values(TASK_FILES).some((file) => {
+    const [before, after] = file("\u0000").split("\\").join("/").split("\u0000") as [string, string];
+    return rel.startsWith(before) && rel.endsWith(after) && rel.length > before.length + after.length && !rel.slice(before.length, rel.length - after.length).includes("/");
+  });
+}
+
 /** Where the log of this start goes: beside the task of a recheck, else in the folder of the run for these logs. */
 function logFileFor(run: string, task: string, at: Date): string {
   const stamp = at.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
@@ -84,10 +99,22 @@ export async function runOneAgent(options: OneAgentOptions): Promise<OneAgentRes
   if (missing !== null) throw new Error(`de agent start niet: ${missing}. loep kiest geen andere agent`);
   const { problemNl } = await (options.probe ?? askModel)(choice);
   if (problemNl !== null) throw new Error(`de agent start niet: ${choiceNl(choice)} werkt niet: ${problemNl}`);
+  // As the waves do: no walk or verdict starts without its agent and model written down first.
+  if (isJudgedTask(run, task)) {
+    try {
+      recordJudgedOn(run, { agent: choice.agent, model: choice.model, images: true });
+    } catch (error) {
+      throw new Error(`${AGENTS_LOG} in de run is niet bij te werken, dus er start geen agent: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   const logFile = logFileFor(run, task, new Date());
   mkdirSync(dirname(logFile), { recursive: true });
   const secrets = secretValues(choice);
-  const write = (text: string): void => appendFileSync(logFile, text.endsWith("\n") ? text : `${text}\n`);
+  // The keys of the agent, and the secrets of the run as every file of a run is written: the log lies under the seal.
+  const write = (text: string): void => {
+    const clean = maskText(logFile, redact(text, secrets));
+    appendFileSync(logFile, clean.endsWith("\n") ? clean : `${clean}\n`);
+  };
   write(`# ${new Date().toISOString()} agent op ${choiceNl(choice)}\n# opdracht: ${task}`);
   say(`agent op ${choiceNl(choice)} voor ${task}; logboek in ${logFile}`);
   const cwd = workDirFor(run);
@@ -103,7 +130,7 @@ export async function runOneAgent(options: OneAgentOptions): Promise<OneAgentRes
         label: basename(task),
         transcript: (stdout, stderr, code) => {
           starts += 1;
-          write(`# start ${starts}: afsluitcode ${String(code)}\n# uitvoer\n${redact(stdout, secrets)}\n# fouten\n${redact(stderr, secrets)}`);
+          write(`# start ${starts}: afsluitcode ${String(code)}\n# uitvoer\n${stdout}\n# fouten\n${stderr}`);
         },
       },
       cwd,
