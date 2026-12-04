@@ -558,11 +558,29 @@ body {
   max-width: 90ch;
 }
 
-.pf-controls nldd-button[data-pf="toggle"] {
-  width: 12rem;
+/* The bar of a media player: the transport together, then the clock with its tempo, then what is not a control. */
+.pf-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--primitives-space-32);
 }
 
-.pf-controls {
+.pf-transport {
+  display: flex;
+  align-items: center;
+  gap: var(--primitives-space-8);
+}
+
+.pf-transport > * {
+  flex: none;
+}
+
+.pf-again {
+  margin-inline-start: var(--primitives-space-12);
+}
+
+.pf-aside-controls {
+  margin-inline-start: auto;
   display: flex;
   align-items: center;
   gap: var(--primitives-space-16);
@@ -571,32 +589,37 @@ body {
 .pf-clock {
   margin: 0;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--primitives-space-8);
   font-family: var(--primitives-font-family-monospace);
   font-variant-numeric: tabular-nums;
 }
 
-.pf-clock > span:first-child {
+.pf-clock > .pf-time {
   min-width: 8ch;
   font-size: 2.25rem;
   font-weight: 600;
   line-height: 1;
 }
 
+/* The tempo on a place of its own next to the clock: the word or factor, and under it the meter. */
+.pf-tempo {
+  display: grid;
+  gap: 4px;
+  width: 7rem;
+}
+
 .pf-rate {
-  display: inline-block;
-  width: 9ch;
   font-size: 0.875rem;
+  line-height: 1;
   color: var(--context-content-secondary-color);
 }
 
 /* The tempo, as the director sets it: a meter that cannot be operated, on a scale of powers of ten. */
 .pf-meter {
-  align-self: center;
-  width: 6rem;
-  height: 6px;
-  border-radius: 3px;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
   background: linear-gradient(var(--semantics-content-accent-color), var(--semantics-content-accent-color)) 0 0 / calc(var(--pf-tempo, 0) * 100%) 100% no-repeat,
     var(--semantics-dividers-color);
 }
@@ -668,6 +691,10 @@ body {
   content: "◆ ";
 }
 
+.pf-point-time {
+  white-space: nowrap;
+}
+
 .pf-steps li.pf-human .pf-point {
   font-style: italic;
 }
@@ -679,6 +706,21 @@ body {
 .pf-point[aria-current] {
   color: var(--context-content-color);
   font-weight: 700;
+}
+
+/* Between the narrow layout and a wide screen twenty steps do not fit on one row without breaking words: two rows of ten. */
+@media (min-width: 1001px) and (max-width: 1499px) {
+  .pf-steps {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    row-gap: 6px;
+  }
+
+  .pf-point-name {
+    height: 1.3em;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
 }
 
 .pf-criteria {
@@ -726,9 +768,9 @@ body {
 }
 
 .pf-site {
-  align-self: center;
-  margin-inline-start: var(--primitives-space-8);
+  margin: 0;
   padding: 2px 6px;
+  font-family: var(--primitives-font-family-monospace);
   font-size: 0.875rem;
   color: var(--context-content-secondary-color);
   border: 1px solid transparent;
@@ -1284,15 +1326,24 @@ body {
     row-gap: var(--primitives-space-8);
   }
 
-  .pf-controls nldd-button[data-pf="toggle"] {
-    width: auto;
+  .pf-aside-controls {
+    margin-inline-start: 0;
+    flex-basis: 100%;
+  }
+
+  .pf-transport {
+    flex-wrap: wrap;
+  }
+
+  .pf-again {
+    margin-inline-start: 0;
   }
 
   .pf-clock {
     flex-wrap: wrap;
   }
 
-  .pf-clock > span:first-child {
+  .pf-clock > .pf-time {
     font-size: 1.75rem;
   }
 

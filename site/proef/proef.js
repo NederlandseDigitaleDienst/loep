@@ -1653,6 +1653,11 @@
 
   // ---------- the player: play, pause, jump ----------
 
+  // On a small screen the transport is one size smaller, so the three buttons fit on one line at 320 wide.
+  if (window.matchMedia && window.matchMedia("(max-width: 600px)").matches) {
+    [ui.back, ui.toggle, ui.next, ui.again].forEach(function (b) { b.setAttribute("size", "md"); });
+    ui.toggle.setAttribute("width", "9rem");
+  }
   var run = Replay();
   var points = run.points;
   // The steps in the panel are buttons: each jumps to the start of its step or moment.

@@ -203,12 +203,17 @@
   <div class="pf-panel">
     <p class="pf-say" data-pf="say">Zo onderzocht loep op 29 oktober 2026 een site, van het eerste adres tot het herstel. Speel af om te kijken.</p>
     <div class="pf-controls" data-pf="controls">
-        <nldd-button appearance="primary" start-icon="play" text="Speel af" data-pf="toggle" disabled></nldd-button>
-        <nldd-button appearance="secondary" start-icon="media-backward-end" text="Vorige" data-pf="back" disabled></nldd-button>
-        <nldd-button appearance="secondary" start-icon="media-forward-end" text="Volgende" data-pf="next" disabled></nldd-button>
-        <nldd-button appearance="secondary" start-icon="arrow-clockwise" text="Opnieuw" data-pf="again" disabled></nldd-button>
-        <p class="pf-clock"><span data-pf="clock">12:58:44</span><span class="pf-rate" data-pf="rate">stil</span><span class="pf-meter" data-pf="meter" aria-hidden="true"></span><span class="pf-site" data-pf="site">nerds.digitaledienst.overheid.nl</span></p>
+      <div class="pf-transport">
+        <nldd-icon-button appearance="secondary" size="lg" hide-lg-text icon="media-backward-end" text="Vorige stap" data-pf="back" disabled></nldd-icon-button>
+        <nldd-button appearance="primary" size="lg" width="11.5rem" single-line start-icon="play" text="Speel af" data-pf="toggle" disabled></nldd-button>
+        <nldd-icon-button appearance="secondary" size="lg" hide-lg-text icon="media-forward-end" text="Volgende stap" data-pf="next" disabled></nldd-icon-button>
+        <nldd-icon-button class="pf-again" appearance="neutral-transparent" size="lg" hide-lg-text icon="arrow-clockwise" text="Opnieuw vanaf het begin" data-pf="again" disabled></nldd-icon-button>
+      </div>
+      <p class="pf-clock"><span class="pf-time" data-pf="clock">12:58:44</span><span class="pf-tempo"><span class="pf-rate" data-pf="rate">stil</span><span class="pf-meter" data-pf="meter" aria-hidden="true"></span></span></p>
+      <div class="pf-aside-controls">
         <a class="pf-read" data-pf="read" href="../voorbeeld/" hidden>Lees het rapport</a>
+        <p class="pf-site" data-pf="site">nerds.digitaledienst.overheid.nl</p>
+      </div>
     </div>
     <p class="pf-sr" data-pf="announce" aria-live="polite"></p>
     <ol class="pf-steps" data-pf="steps" aria-label="Spring naar een stap"></ol>
