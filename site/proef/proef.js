@@ -1040,7 +1040,7 @@
     }
   });
   // A spoken line keeps the next one waiting: its length and half a second, on the clock of playing.
-  var speakUntil = 0, cued = null, gateLog = {}, saidLast = "", gating = null, hurryUntil = null;
+  var speakUntil = 0, voiceEnd = 0, cued = null, gateLog = {}, saidLast = "", gating = null, hurryUntil = null;
   function line(id, i) {
     var l = BOOK[id].lines[i || 0], spoken = !!(l.file && l.spoken);
     saidLast = id + "." + ((i || 0) + 1);
@@ -1055,8 +1055,12 @@
     if (landingTo !== null) { cued = holding === null && Math.abs(landingTo - BOOK[id].at) < 1e-6 ? l : null; return; }
     speak(l);
   }
+  // For checks: every fragment the voice starts, on the clock of playing.
+  var spokenLog = [];
   function speak(l) {
-    speakUntil = played + l.seconds + BREATH;
+    spokenLog.push([played, l.seconds, saidLast, t]);
+    voiceEnd = played + l.seconds;
+    speakUntil = voiceEnd + GAP;
     hurryUntil = null;
     voice.speak(l.file, upcoming());
   }
@@ -1083,7 +1087,11 @@
   // after: not its reading time. A line without a fragment keeps its reading time. What a moment did
   // at its end (putting things back, the camera going out) moves along with the new end. A moment
   // that draws itself frame by frame (tick) is never shortened, only lengthened.
-  var BREATH = 0.7, HURRY = 0.3;
+  // Between two moments the next line comes at most GAP and HURRY after the last one ended.
+  var BREATH = 0.7, GAP = 0.5, HURRY = 0.2;
+  // Within a moment, where the voice is silent, the picture goes faster: the next line comes after
+  // QUIET at most, the end of the moment after GAP. Each step that happens in between keeps BEAT.
+  var QUIET = 0.7, BEAT = 0.25;
   function reading(text) { return Math.max(2.5, text.split(/\s+/).length / 3.6 + 0.5); }
   // When in a moment the voice says a word: line li, part of the subtitle, and how far into that part
   // (0 to 1). Without the voice the same place, in proportion to the reading time of the moment;
@@ -1127,17 +1135,23 @@
   // 0. The introduction, before anything is found: one slide after the other.
   var slideHolds = slides.map(function (sl, i) {
     var id = sl.getAttribute("data-slide");
-    var h = cue(id, i * SLIDE, BOOK[id].hold, [[0, null], [1, overview]], [[0.1, function () { line(id); }]]);
+    var h = cue(id, i * SLIDE, BOOK[id].hold, [[0, null], [1, overview]], slideLines(id));
     h.slide = i;
     return h;
   });
   var introEnd = slides.length * SLIDE + 0.0002;
+  // A slide says its first line at the start, and each later line that has a fragment on its own time.
+  function slideLines(id) {
+    var out = [[0.1, function () { line(id); }]];
+    BOOK[id].lines.forEach(function (l, i) { if (i && l.file) out.push([l.after, function () { line(id, i); }]); });
+    return out;
+  }
 
   // The close: the whole picture for a moment, then the slides that say what was seen.
   cue("closing", closeAt, 4, [[0, null], [1.5, overview], [4, overview]], [[0.1, function () { line("closing"); }]]);
   outroSlides.forEach(function (sl, i) {
     var id = sl.getAttribute("data-slide");
-    var h = cue(id, closeAt + SLIDE * (i + 1), BOOK[id].hold, [[0, null], [1, overview]], [[0.1, function () { line(id); }]]);
+    var h = cue(id, closeAt + SLIDE * (i + 1), BOOK[id].hold, [[0, null], [1, overview]], slideLines(id));
     h.slide = i;
     h.outro = true;
   });
@@ -1900,6 +1914,8 @@
     }
     var h = cue("replays", T, Math.ceil(total), path, actions, tick);
     h.lines = true;
+    // Where the voice is silent, each replay keeps its own beat, not each of its steps.
+    h.beats = seq.map(function (q) { return q.at; }).concat([total - 0.1], path.map(function (k) { return k[0]; }));
     more("replays", "Ronde " + checks.length + " nagespeeld", T);
   })();
 
@@ -2342,7 +2358,7 @@
     [12.5 + dr, function () { toLine(cardsBy.ds, "private _tabOut"); markRows(cardsBy.ds, "private _tabOut", "return true;"); }],
     [20 + dr, function () { current("release"); }],
     [BOOK.repair.lines[2].after, function () { line("repair", 2); }]
-  ]);
+  ]).voiceAt = decided && decided.file ? [0.1] : [];
   // The site takes the fix over, each step on its own time.
   R.site.forEach(function (c) {
     var id = "site" + c.number;
@@ -2509,6 +2525,7 @@
     holding = k;
     held = 0;
     scheduled = [];
+    spokenLog.push([played, 0, "[" + (holds[k].id || "hold") + " " + holds[k].d.toFixed(1) + "]", t]);
   }
   // One frame of playing. stop: a run time not to pass (for checks).
   function advance(dt, stop) {
@@ -2517,7 +2534,7 @@
     played += dt;
     if (holding !== null) {
       var h = holds[holding], was = held;
-      held += dt;
+      held = Math.min(h.d, held + dt * squeeze(h, dt));
       if (h.tick) h.tick(held);
       h.actions.concat(scheduled).forEach(function (a) { if (a[0] > was && a[0] <= held) a[1](); });
       if (held >= h.d) { done[holding] = true; holding = null; scheduled = []; }
@@ -2534,7 +2551,7 @@
       var left = Math.max(dt, played < speakUntil ? speakUntil - played : hurryUntil - played);
       var rate = target(t) * natural(t, wait) / Math.max(dt, left);
       next = Math.max(t, Math.min(wait, t + dt * rate));
-      lr = Math.log10(Math.max(1, rate));
+      lr += (Math.log10(Math.max(1, rate)) - lr) * Math.min(1, dt * 6);
       var g = gateLog[saidLast] || (gateLog[saidLast] = { s: 0, still: 0, run: 0, longest: 0, silent: 0, from: t, to: t });
       g.s += dt; g.to = next; gating = g;
       if (played >= speakUntil) g.silent += dt;
@@ -2554,6 +2571,19 @@
       gating = null;
     }
     t = next;
+  }
+  // How much faster than the clock of playing a moment runs now: 1 while the voice speaks, more where it
+  // is silent, so the next line or the end of the moment comes soon. Never faster than one step per BEAT.
+  function squeeze(h, dt) {
+    if (!voice.active() || played < voiceEnd || !h.id) return 1;
+    var b = BOOK[h.id], next = h.d, target = GAP, steps = 0;
+    b.lines.forEach(function (l) { if (l.file && l.after > held + 1e-6 && l.after < next) { next = l.after; target = QUIET; } });
+    (h.voiceAt || []).forEach(function (x) { if (x > held + 1e-6 && x < next) { next = x; target = QUIET; } });
+    if (next - held < 1e-6) return 1;
+    var beats = h.beats || h.actions.map(function (a) { return a[0]; }).concat(h.path.map(function (k) { return k[0]; }));
+    beats.concat(scheduled.map(function (a) { return a[0]; })).forEach(function (x) { if (x > held && x < next - 1e-6) steps++; });
+    var left = Math.max(target - (played - voiceEnd), steps * BEAT, dt);
+    return Math.max(1, (next - held) / left);
   }
   // A whole hold at once, its actions in their order, as playing would run them.
   function runHold(k) {
@@ -2701,6 +2731,7 @@
     holdTimes: function () { return holds.map(function (h) { return h.t; }); },
     // For checks: per moment its length, what the lines need, until when the picture moves, and the dead time after.
     gateLog: function () { return gateLog; },
+    spokenLog: function () { return spokenLog; },
     holdInfo: function () {
       return holds.map(function (h) {
         var b = h.id && BOOK[h.id], need = 0, moving = 0, end = h.d - 0.05;
@@ -2941,6 +2972,18 @@
     }
     player.mode = "paused";
     return marks ? { total: n / 60, passed: passed } : n / 60;
+  };
+  // For checks: played from the start with the voice, every silence longer than a second between two fragments.
+  D.silences = function (min) {
+    var total = D.duration();
+    var log = run.spokenLog(), out = [];
+    if (min === 0) return log.map(function (x) { return [Math.round(x[0] * 10) / 10, x[1], x[2], clock(x[3])]; });
+    log = log.filter(function (x) { return x[1]; });
+    for (var i = 1; i < log.length; i++) {
+      var gap = log[i][0] - (log[i - 1][0] + log[i - 1][1]);
+      if (gap > (min || 1)) out.push({ s: Math.round(gap * 10) / 10, after: log[i - 1][2], next: log[i][2], at: clock(log[i - 1][3]) });
+    }
+    return { total: total, spoken: log.length, gaps: out };
   };
   D.voiceState = function () { var a = voice.el; return { on: voice.active(), src: (a.getAttribute("src") || "").replace(/^.*\//, ""), paused: a.paused, time: Math.round(a.currentTime * 10) / 10, mode: player.mode, clock: clock(run.time()) }; };
   D.voice = function (on) { setVoice(on); return voice.active(); };
