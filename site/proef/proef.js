@@ -1685,7 +1685,8 @@
     rounds.appendChild(row);
     roundBoxes.push(boxes);
     var list = boxes.filter(Boolean);
-    list.forEach(function (b, k) { at(c.from + ((k + 1) * (c.to - c.from)) / (list.length + 1), function () { b.classList.add("pf-box-ok"); }); });
+    // The last round is played again in the copies at its end: there a box turns green when its replay is done.
+    if (i < checks.length - 1) list.forEach(function (b, k) { at(c.from + ((k + 1) * (c.to - c.from)) / (list.length + 1), function () { b.classList.add("pf-box-ok"); }); });
     if (missing) {
       var note = node("p", "pf-rounds-note", "Eén onderdeel had nog geen recept: de knop Kopieer bij een codevoorbeeld.");
       rounds.appendChild(note);
@@ -1832,6 +1833,8 @@
         }]);
       });
       actions.push([q.at + q.d - 0.2, function () {
+        var box = roundBoxes[roundBoxes.length - 1][q.k];
+        if (box && q.r.ok) box.classList.add("pf-box-ok");
         tile("L", { k: "act", c: "replay", sign: q.r.ok ? "▶ ✓" : "▶ ✕", text: q.r.recipe.replace(/^(component|process)-/, ""), p: pn(q.r.page) + (q.r.width !== W ? " " + q.r.width : ""),
           say: "Nagespeeld: " + q.r.recipe + ", " + q.r.outcome, cls: "pf-hi" });
       }]);
