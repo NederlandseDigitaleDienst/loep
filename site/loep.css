@@ -510,30 +510,366 @@
   color: var(--semantics-content-accent-color);
 }
 
-/* ---------- The replay of the audit ---------- */
+/* ---------- The replay of the audit: a machine with a fixed raster ---------- */
 
-.lp-lane-script {
-  --lp-lane-color: var(--semantics-categories-groen-filled-background-color);
-  --lp-lane-on-color: var(--semantics-categories-groen-filled-content-color);
-  --lp-lane-background: var(--semantics-categories-groen-tinted-background-color);
-  --lp-lane-content: var(--semantics-categories-groen-tinted-content-color);
-  --lp-lane-content-secondary: var(--semantics-categories-groen-tinted-content-secondary-color);
+/* The bar on top: the clock, the station that runs, and the tempo. Values in a monospaced face. */
+.lp-machine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--primitives-space-8) var(--primitives-space-32);
+  padding-block: var(--primitives-space-16);
+  border-block: 2px solid var(--context-content-color);
+  color: var(--context-content-color);
 }
 
-.lp-lane-agent {
-  --lp-lane-color: var(--semantics-categories-paars-filled-background-color);
-  --lp-lane-on-color: var(--semantics-categories-paars-filled-content-color);
-  --lp-lane-background: var(--semantics-categories-paars-tinted-background-color);
-  --lp-lane-content: var(--semantics-categories-paars-tinted-content-color);
-  --lp-lane-content-secondary: var(--semantics-categories-paars-tinted-content-secondary-color);
+@media (min-width: 64rem) {
+  .lp-machine {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
 }
 
-.lp-lane-mens {
-  --lp-lane-color: var(--semantics-categories-oranje-filled-background-color);
-  --lp-lane-on-color: var(--semantics-categories-oranje-filled-content-color);
-  --lp-lane-background: var(--semantics-categories-oranje-tinted-background-color);
-  --lp-lane-content: var(--semantics-categories-oranje-tinted-content-color);
-  --lp-lane-content-secondary: var(--semantics-categories-oranje-tinted-content-secondary-color);
+.lp-machine p {
+  margin: 0;
+}
+
+.lp-machine-clock {
+  display: flex;
+  align-items: baseline;
+  gap: var(--primitives-space-16);
+  grid-row: span 2;
+}
+
+.lp-machine-time {
+  font-family: var(--primitives-font-family-monospace);
+  font-size: clamp(2.5rem, 7vw, 5.5rem);
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.lp-machine-tempo {
+  font: var(--primitives-font-body-sm-regular-snug);
+  font-family: var(--primitives-font-family-monospace);
+  color: var(--context-content-secondary-color);
+  font-variant-numeric: tabular-nums;
+  min-width: 5ch;
+}
+
+.lp-machine-station {
+  display: grid;
+  gap: var(--primitives-space-4);
+}
+
+.lp-machine-name {
+  font: var(--primitives-font-display-3-md);
+}
+
+.lp-machine-detail {
+  font: var(--primitives-font-body-md-regular-snug);
+  color: var(--context-content-secondary-color);
+}
+
+.lp-machine-now {
+  font: var(--primitives-font-body-sm-regular-snug);
+  font-family: var(--primitives-font-family-monospace);
+  color: var(--context-content-secondary-color);
+  min-height: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 40rem) {
+  .lp-machine-name {
+    font: var(--primitives-font-display-4-sm);
+  }
+}
+
+/* The pages that went in, side by side. */
+.lp-machine-pages {
+  list-style: none;
+  margin: var(--primitives-space-16) 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(29, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.lp-machine-pages img {
+  display: block;
+  width: 100%;
+  height: auto;
+  box-shadow: 0 0 0 1px var(--semantics-dividers-color);
+}
+
+.lp-replay-waiting .lp-machine-pages li {
+  visibility: hidden;
+}
+
+.lp-machine-pages li.lp-in {
+  visibility: visible;
+}
+
+/* The field: one band per station, a label with its counter on the left, the raster on the right. */
+.lp-field {
+  position: relative;
+  display: grid;
+  gap: var(--primitives-space-16);
+  margin-block-start: var(--primitives-space-16);
+}
+
+.lp-band {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--primitives-space-8) var(--primitives-space-24);
+  padding-block-start: var(--primitives-space-12);
+  border-block-start: 1px solid var(--semantics-dividers-color);
+}
+
+@media (min-width: 64rem) {
+  .lp-band {
+    grid-template-columns: 13rem minmax(0, 1fr);
+  }
+}
+
+.lp-band-label p {
+  margin: 0;
+}
+
+.lp-band-name {
+  font: var(--primitives-font-body-md-semi-bold-snug);
+  color: var(--context-content-color);
+}
+
+.lp-band-count {
+  font: var(--primitives-font-body-sm-regular-snug);
+  color: var(--context-content-secondary-color);
+}
+
+.lp-band-n {
+  display: block;
+  font-family: var(--primitives-font-family-monospace);
+  font-size: clamp(1.5rem, 3vw, 2.25rem);
+  font-weight: 600;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: var(--context-content-color);
+}
+
+.lp-band-what {
+  font: var(--primitives-font-body-sm-regular-snug);
+  color: var(--context-content-secondary-color);
+}
+
+.lp-band-field {
+  position: relative;
+  min-width: 0;
+}
+
+.lp-band-field canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.lp-band-field canvas img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.lp-band-now .lp-band-name::after {
+  content: " \2190 nu";
+  font: var(--primitives-font-body-sm-semi-bold-snug);
+  color: var(--semantics-content-accent-color);
+}
+
+/* The cell the machine stops at: a square ring around it, a fixed size. */
+.lp-band-ring {
+  position: absolute;
+  width: 1.5rem;
+  height: 1.5rem;
+  transform: translate(-50%, -50%);
+  border: 3px solid var(--semantics-content-accent-color);
+  box-shadow: 0 0 0 2px var(--context-background-color, var(--semantics-surfaces-base-background-color));
+  pointer-events: none;
+}
+
+.lp-band-ring[hidden] {
+  display: none;
+}
+
+/* The card of one measurement, over the field while the machine stands still. */
+.lp-zoom {
+  position: absolute;
+  inset-block-start: var(--primitives-space-16);
+  inset-inline-end: 0;
+  width: min(36rem, 100%);
+  z-index: 1;
+  background: var(--semantics-surfaces-base-background-color);
+  border: 2px solid var(--context-content-color);
+  padding: var(--primitives-space-24);
+  box-sizing: border-box;
+}
+
+.lp-zoom-left {
+  inset-inline-end: auto;
+  inset-inline-start: 0;
+}
+
+.lp-zoom[hidden] {
+  display: none;
+}
+
+.lp-zoom .lp-moment {
+  border: 0;
+  padding: 0;
+}
+
+/* The glyphs of the field, for the legend and the cards. */
+.lp-glyph,
+.lp-moment-glyph {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  vertical-align: -0.05rem;
+  box-sizing: border-box;
+}
+
+.lp-glyph-F {
+  background: var(--context-content-color);
+}
+
+.lp-glyph-T {
+  background: var(--semantics-content-critical-color);
+  clip-path: polygon(0 0, 0 100%, 100% 100%);
+}
+
+.lp-glyph-O {
+  border: 2px solid var(--semantics-content-accent-color);
+}
+
+.lp-glyph-D {
+  background: radial-gradient(circle, var(--context-content-secondary-color) 0 0.15rem, transparent 0.16rem);
+}
+
+.lp-replay-legend {
+  margin: var(--primitives-space-16) 0 0;
+  max-width: 60rem;
+  font: var(--primitives-font-body-sm-regular-snug);
+  color: var(--context-content-secondary-color);
+}
+
+/* Five measurements up close. */
+.lp-moments {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  gap: var(--primitives-space-16);
+}
+
+.lp-moment {
+  display: grid;
+  gap: var(--primitives-space-8);
+  align-content: start;
+  padding: var(--primitives-space-20);
+  border: 1px solid var(--semantics-dividers-color);
+  color: var(--context-content-color);
+}
+
+.lp-moment p,
+.lp-moment dl,
+.lp-moment figure {
+  margin: 0;
+}
+
+.lp-moment-who {
+  font: var(--primitives-font-body-sm-semi-bold-snug);
+  color: var(--context-content-secondary-color);
+}
+
+.lp-moment-title {
+  margin: 0;
+  font: var(--primitives-font-display-5-md);
+}
+
+.lp-moment-big {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--primitives-space-8);
+  font-family: var(--primitives-font-family-monospace);
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.lp-moment-big code,
+.lp-moment-facts code {
+  font-family: var(--primitives-font-family-monospace);
+}
+
+.lp-moment-hash {
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.lp-moment-glyph {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.lp-swatch {
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid var(--context-content-color);
+}
+
+.lp-moment-facts {
+  display: grid;
+  gap: var(--primitives-space-4);
+  font: var(--primitives-font-body-sm-regular-snug);
+}
+
+.lp-moment-facts div {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: var(--primitives-space-8);
+}
+
+.lp-moment-facts dt {
+  color: var(--context-content-secondary-color);
+}
+
+.lp-moment-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.lp-moment-note {
+  font: var(--primitives-font-body-sm-regular-snug);
+}
+
+.lp-moment-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.lp-moment-frame {
+  position: relative;
+  display: block;
+  color-scheme: light;
+  box-shadow: 0 0 0 1px var(--semantics-dividers-color);
+}
+
+.lp-moment-mark {
+  position: absolute;
+  outline: 3px solid var(--semantics-content-accent-color);
+  outline-offset: 3px;
 }
 
 .lp-hidden {
@@ -546,158 +882,6 @@
   white-space: nowrap;
 }
 
-.lp-replay-panel {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--primitives-space-32);
-}
-
-@media (min-width: 64rem) {
-  .lp-replay-panel {
-    grid-template-columns: minmax(0, 3fr) minmax(0, 9fr);
-    gap: var(--primitives-space-48);
-    align-items: start;
-  }
-}
-
-.lp-replay-state {
-  display: grid;
-  gap: var(--primitives-space-24);
-  align-content: start;
-}
-
-.lp-replay-clock {
-  margin: 0;
-  display: grid;
-  gap: var(--primitives-space-4);
-  color: var(--context-content-color);
-}
-
-.lp-replay-time {
-  font: var(--primitives-font-display-2-md);
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-
-@media (min-width: 64rem) {
-  .lp-replay-time {
-    font: var(--primitives-font-display-2-lg);
-    line-height: 1;
-  }
-}
-
-@media (max-width: 40rem) {
-  .lp-replay-time {
-    font: var(--primitives-font-display-2-sm);
-    line-height: 1;
-  }
-
-  .lp-replay-counts dd {
-    font: var(--primitives-font-display-4-sm);
-  }
-}
-
-.lp-replay-phase {
-  font: var(--primitives-font-display-5-md);
-  color: var(--context-content-secondary-color);
-}
-
-/* Who is at work: the lane colour is a dot beside the name, the words say the state. */
-.lp-replay-lanes {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--primitives-space-6);
-  font: var(--primitives-font-body-sm-regular-snug);
-  color: var(--context-content-secondary-color);
-}
-
-.lp-replay-lanes li {
-  display: flex;
-  gap: var(--primitives-space-8);
-  align-items: center;
-}
-
-.lp-replay-who {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--primitives-space-6);
-  min-width: 4.5rem;
-  font: var(--primitives-font-body-sm-semi-bold-snug);
-  color: var(--context-content-color);
-}
-
-.lp-replay-who::before {
-  content: "";
-  width: 0.75rem;
-  height: 0.75rem;
-  border-radius: var(--primitives-corner-radius-full);
-  border: 2px solid var(--lp-lane-color);
-}
-
-.lp-replay-lanes li.lp-active .lp-replay-who::before {
-  background: var(--lp-lane-color);
-}
-
-.lp-replay-lanes li.lp-active {
-  color: var(--context-content-color);
-}
-
-.lp-replay-counts {
-  margin: 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--primitives-space-16) var(--primitives-space-24);
-}
-
-.lp-replay-counts div {
-  display: flex;
-  flex-direction: column-reverse;
-  justify-content: flex-end;
-}
-
-.lp-replay-counts dt {
-  font: var(--primitives-font-body-sm-regular-snug);
-  color: var(--context-content-secondary-color);
-}
-
-.lp-replay-counts dd {
-  margin: 0;
-  font: var(--primitives-font-display-4-md);
-  font-variant-numeric: tabular-nums;
-  color: var(--context-content-color);
-}
-
-/* What loep does right now: a fixed height, so the panel does not jump while it plays. */
-.lp-replay-now {
-  display: flex;
-  gap: var(--primitives-space-12);
-  align-items: flex-start;
-  min-height: 5.5rem;
-  padding-block-start: var(--primitives-space-16);
-  border-block-start: 1px solid var(--semantics-dividers-color);
-}
-
-.lp-replay-now p {
-  margin: 0;
-  font: var(--primitives-font-body-sm-regular-snug);
-  color: var(--context-content-color);
-  overflow-wrap: anywhere;
-}
-
-.lp-replay-shot {
-  flex: none;
-  width: 7.5rem;
-  height: auto;
-  aspect-ratio: 240 / 150;
-  border-radius: var(--primitives-corner-radius-sm);
-  box-shadow: 0 0 0 1px var(--semantics-dividers-color);
-}
-
-.lp-replay-shot[hidden] {
-  display: none;
-}
 
 /* The grid of criteria: a cell per criterion, its state in a mark and in words for a screen reader. */
 .lp-replay-grid {
@@ -721,8 +905,8 @@
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr));
-  gap: var(--primitives-space-6);
+  grid-template-columns: repeat(auto-fill, minmax(4.25rem, 1fr));
+  gap: var(--primitives-space-4);
 }
 
 .lp-cell {
@@ -730,8 +914,8 @@
   justify-content: space-between;
   align-items: center;
   gap: var(--primitives-space-4);
-  min-height: 2.5rem;
-  padding: var(--primitives-space-4) var(--primitives-space-8);
+  min-height: 2.25rem;
+  padding: var(--primitives-space-2) var(--primitives-space-6);
   box-sizing: border-box;
   border-radius: var(--primitives-corner-radius-sm);
   border: 2px solid var(--semantics-dividers-color);
