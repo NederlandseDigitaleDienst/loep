@@ -492,7 +492,8 @@
   var inventory = step("inventory")[0], sample = step("sample")[0], explore = step("explore")[0];
   var checks = step("check-site"), collect = step("collect")[0], contrast = step("contrast")[0], states = step("states")[0], gates = step("gate");
   var lastCheck = checks[checks.length - 1];
-  var end = M.recheck.at + 1;
+  // The end: the last finding the owner marks as solved, after the rechecks.
+  var end = Math.max.apply(null, M.decisions.filter(function (d) { return d[1] === "opgelost"; }).map(function (d) { return d[0]; })) + 4;
   var home = byN[1];
   var finding = byN[M.page];
   var recipe = D.recipe, made = recipe.made, rFrom = made[0][0], rTo = recipe.savedAt;
@@ -1084,6 +1085,52 @@
       [13, function () { say(M.recheck.observed.split(". ")[0] + "."); }]]);
   key(end, pairShot);
 
+  // 10. The repair as a chain, each link on its real time and each a link to where it happened.
+  // The fix in the design system came first, at 15:02, from outside loep; NeRDS took it over that evening.
+  var chainBox = part("chain");
+  var links2 = [[M.report, "report", "Rapport: 2.4.3 voldoet niet", REPORT + "#NERD-G-2eaa"]].concat(M.chain);
+  var repair243 = M.repairs.filter(function (r) { return r.criterion === "2.4.3"; })[0];
+  links2.push([repair243.to, "recheck", "Nameting: opgelost", REPORT + "#nameting-NERD-2.4.3-43f9"]);
+  var chainItems = links2.map(function (c) {
+    var li = node("li", "pf-link pf-link-" + c[1]);
+    li.appendChild(node("span", "pf-link-time", clock(c[0]).slice(0, 5)));
+    var a = node("a", null, c[2]);
+    a.href = c[3];
+    if (/^https:/.test(c[3])) { a.target = "_blank"; a.rel = "noopener"; }
+    li.appendChild(a);
+    if (/design-system\/pull\/318/.test(c[3])) {
+      li.appendChild(node("pre", "pf-diff", "menu.ts\n+ if (event.key === 'Tab' && this._tabOut(event)) return;\n+ const next = event.shiftKey ? anchor : nextTabbableAfter(anchor, this);\n+ (this as HTMLElement).hidePopover();\n+ (next ?? anchor).focus();"));
+    }
+    chainBox.appendChild(li);
+    return { t: c[0], li: li, c: c };
+  });
+  function paintChain(t) {
+    chainBox.classList.toggle("pf-on", t >= M.decided || finished);
+    chainItems.forEach(function (x) { x.li.classList.toggle("pf-lit", t >= x.t); });
+  }
+  at(M.chain[0][0], function () { say("Intussen, buiten loep: in het designsysteem gaat PR 318 erin, met een fix voor Tab uit een menu."); });
+  at(M.chain[1][0], function () { say("Om 15:03 komt versie 0.13.2 van het designsysteem uit, met die fix."); });
+  var CHAIN_SAY = [
+    "Het rapport noemt de fout: Tab vanuit het menu Meer opties slaat de rest van de pagina over.",
+    "De fix stond om 15:02 al in het designsysteem, in PR 318: Tab vanuit het laatste item gaat verder na de knop die het menu opende.",
+    "Om 15:03 kwam die uit in versie 0.13.2 van het designsysteem.",
+    "Om 20:52 neemt NeRDS versie 0.13.2 over, in PR 460.",
+    "Om 21:02 lost PR 462 vijf andere bevindingen op in NeRDS zelf.",
+    "Om 21:10 staat NeRDS 0.3.14 klaar, met alles erin."
+  ];
+  var lastLink = M.chain[M.chain.length - 1][0];
+  hold(lastLink + 0.0001, 3 * CHAIN_SAY.length + 1, [[0, null], [1, overview], [3 * CHAIN_SAY.length + 1, overview]], CHAIN_SAY.map(function (text, i) {
+    return [0.1 + 3 * i, function () {
+      say(text);
+      chainItems.forEach(function (x, k) { x.li.classList.toggle("pf-current", k === i); });
+    }];
+  }).concat([[3 * CHAIN_SAY.length + 0.9, function () { chainItems.forEach(function (x) { x.li.classList.remove("pf-current"); }); }]]));
+  // The other five fixes are measured again too: their cells turn as their rechecks end.
+  var others = M.repairs.filter(function (r) { return r.criterion !== "2.4.3"; });
+  at(Math.max.apply(null, others.map(function (r) { return r.to; })) + 1, function () {
+    say("Ook nagemeten en opgelost: " + others.map(function (r) { return r.criterion; }).join(", ") + ".");
+  });
+
   events.sort(function (a, b) { return a[0] - b[0]; });
   keys.sort(function (a, b) { return a[0] - b[0]; });
   holds.sort(function (a, b) { return a.t - b.t; });
@@ -1113,10 +1160,13 @@
     el.criteria.appendChild(li);
     return { c: c, li: li, mark: li.lastChild, label: "" };
   });
+  var solvedAt = {};
+  M.repairs.forEach(function (r) { if (r.outcome === "opgelost") solvedAt[r.criterion] = r.to; });
   var MARK = { passed: "✓", failed: "✕", inapplicable: "–" };
   var WORD = { passed: "voldoet", failed: "voldoet niet", inapplicable: "niet van toepassing" };
   function paintPanel(t) {
     set(el.clock, clock(t));
+    paintChain(t);
     chapters.forEach(function (c, i) {
       var active = t >= c[1] && (i === chapters.length - 1 || t < chapters[i + 1][1]);
       c[2].classList.toggle("pf-done", t >= c[1]);
@@ -1125,10 +1175,11 @@
     cells.forEach(function (x) {
       var now = null, first = false, flip = false;
       [x.c.judge, x.c.check, x.c.finish].filter(Boolean).forEach(function (r, i) { if (t >= r[0]) { if (now && now !== r[1]) flip = true; now = r[1]; first = i === 0; } });
-      var cls = now ? "pf-" + now + (first ? " pf-first" : "") + (flip ? " pf-flip" : "") : "";
+      var solved = solvedAt[x.c.id] != null && t >= solvedAt[x.c.id];
+      var cls = now ? "pf-" + now + (first ? " pf-first" : "") + (flip ? " pf-flip" : "") + (solved ? " pf-solved" : "") : "";
       if (x.li.className !== cls) x.li.className = cls;
-      set(x.mark, now ? MARK[now] : "");
-      var label = x.c.id + " " + x.c.title + ": " + (now ? WORD[now] : "nog niet beoordeeld");
+      set(x.mark, solved ? "✓" : now ? MARK[now] : "");
+      var label = x.c.id + " " + x.c.title + ": " + (now ? WORD[now] : "nog niet beoordeeld") + (solved ? ", opgelost bij de nameting" : "");
       if (x.label !== label) { x.label = label; x.li.setAttribute("aria-label", label); }
     });
   }

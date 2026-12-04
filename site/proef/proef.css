@@ -799,3 +799,84 @@ body {
 .pf-criteria li a {
   color: inherit;
 }
+
+/* The repair chain, over the top of the middle lane: links light up on their time. */
+.pf-chain {
+  position: absolute;
+  left: calc(clamp(17rem, 19vw, 32rem) + var(--primitives-space-12));
+  right: calc(clamp(17rem, 19vw, 32rem) + var(--primitives-space-12));
+  bottom: var(--primitives-space-8);
+  z-index: 5;
+  list-style: none;
+  margin: 0;
+  padding: var(--primitives-space-8);
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+  background: var(--semantics-surfaces-base-background-color);
+  border: 1px solid var(--semantics-dividers-color);
+  visibility: hidden;
+}
+
+.pf-chain.pf-on {
+  visibility: visible;
+}
+
+.pf-link {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 4px 6px;
+  border-top: 4px solid var(--semantics-dividers-color);
+  font: 12px/1.3 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-secondary-color);
+  opacity: 0.45;
+}
+
+.pf-link.pf-lit {
+  opacity: 1;
+  color: var(--context-content-color);
+  border-top-color: var(--semantics-content-accent-color);
+}
+
+.pf-link.pf-current {
+  background: var(--semantics-surfaces-tinted-background-color);
+  border-top-color: var(--semantics-content-warning-color);
+}
+
+.pf-link-time {
+  font: 600 12px/1.2 var(--primitives-font-family-monospace);
+}
+
+.pf-link a {
+  color: var(--context-link-color);
+}
+
+.pf-diff {
+  display: none;
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  z-index: 6;
+  margin: 0 0 6px;
+  padding: 8px 10px;
+  width: max-content;
+  max-width: 44rem;
+  font: 12px/1.45 var(--primitives-font-family-monospace);
+  white-space: pre;
+  background: var(--semantics-surfaces-base-background-color);
+  border: 1px solid var(--semantics-dividers-color);
+  color: var(--semantics-content-success-color);
+}
+
+.pf-link.pf-current .pf-diff {
+  display: block;
+}
+
+.pf-criteria li.pf-solved {
+  border-style: solid;
+  border-color: var(--semantics-content-success-color);
+  background: var(--semantics-surfaces-tinted-background-color);
+}

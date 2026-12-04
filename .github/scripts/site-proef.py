@@ -33,6 +33,17 @@ VARIANTS = ("licht 1280", "donker 1280", "licht 320", "donker 320")
 OUTCOMES = ("passed", "failed", "cantTell", "exempt", "tekstlink", "duidelijk", "kandidaat", "inapplicable")
 KINDS = ("tekst", "bediening", "beeld")
 IMAGE_WIDTH = 640
+# The repair chain, from git and the GitHub API of both public repositories (times in CET on the day of the run).
+# [time, kind, label, url]
+DS = "https://github.com/NederlandseDigitaleDienst/design-system"
+NERDS = "https://github.com/NederlandseDigitaleDienst/NeRDS"
+CHAIN = [
+    ["15:02:34", "pr", "Designsysteem PR 318, met de fix voor Tab uit een menu", DS + "/pull/318"],
+    ["15:03:00", "release", "Designsysteem 0.13.2", DS + "/compare/v0.13.1...v0.13.2"],
+    ["20:52:15", "pr", "NeRDS PR 460: designsysteem 0.13.2", NERDS + "/pull/460"],
+    ["21:02:37", "pr", "NeRDS PR 462: vijf andere bevindingen", NERDS + "/pull/462"],
+    ["21:10:55", "release", "NeRDS 0.3.14", NERDS + "/tree/v0.3.14"],
+]
 THUMB, THUMBS_ACROSS = 96, 10
 THUMBS_PER_SHEET = THUMBS_ACROSS * THUMBS_ACROSS  # the stand-ins; close up, the camera shows the live copy
 STEP_NAMES = {
@@ -52,6 +63,7 @@ def main(run_dir: Path, site: Path) -> None:
     steps = run.json("manifest.json")["steps"]
     t0 = local(steps[0]["startedAt"])
     sec = lambda stamp: round((local(stamp) - t0).total_seconds(), 3)
+    sec_cet = lambda clock: round((t0.replace(hour=int(clock[:2]), minute=int(clock[3:5]), second=int(clock[6:8]), microsecond=0) - t0).total_seconds(), 3)
 
     sample = run.json("sample.json")["items"]
     number = {item["slug"]: i + 1 for i, item in enumerate(sample)}
@@ -243,6 +255,23 @@ def main(run_dir: Path, site: Path) -> None:
         voiceover.append({"id": c[8], "at": c[0], "session": c[1], "n": c[4], "path": url.split("overheid.nl", 1)[-1].split("#")[0] or "/", "width": c[5],
                           "lines": spoken[:6], "error": c[6], "cited": sorted({tuple(x) for x in cited.get(c[8], [])})})
     moments["voiceover"] = voiceover
+
+    # The rechecks after the repair: per finding, what, when and what was seen. Titles from the verdicts.
+    repairs = []
+    for folder in sorted((run.root / "rechecks").glob("NERD-*")):
+        criterion = folder.name.split("-")[1]
+        session = next(p for p in sorted(folder.iterdir()) if p.is_dir())
+        outcome = json.loads((session / "uitkomst.json").read_text())["findings"][0]
+        times = [sec(json.loads(f.read_text())["time"]) for f in (session / "observations").rglob("*.json") if "time" in json.loads(f.read_text())]
+        title = None
+        for file in ("final", "afmaak", "oordeel"):
+            name = f"verdicts/{criterion}/{file}.json"
+            if (run.root / name).exists():
+                title = title or next((f["titleNl"] for f in run.json(name).get("findings", []) if f.get("titleNl")), None)
+        repairs.append({"criterion": criterion, "title": title, "from": min(times), "to": max(times), "outcome": outcome["outcome"]})
+    moments["repairs"] = repairs
+    # The repair outside the run, from the public repositories of the design system and of NeRDS.
+    moments["chain"] = [[sec_cet(c[0]), *c[1:]] for c in CHAIN]
     moments["decisions"] = decisions
     moments["decided"] = decisions[0][0]
 
