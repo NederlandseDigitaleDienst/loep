@@ -70,7 +70,7 @@
       });
     },
     pause: function () { if (voice.el.src && !voice.el.ended) voice.el.pause(); },
-    resume: function () { if (voice.el.src && voice.el.currentTime > 0 && !voice.el.ended && voice.el.src.indexOf("stem/") >= 0) voice.el.play().catch(function () {}); },
+    resume: function () { if (voice.el.src && voice.el.currentTime > 0 && !voice.el.ended && voice.el.src.indexOf(SILENT) < 0) voice.el.play().catch(function () {}); },
     stop: function () { voice.el.pause(); voice.el.removeAttribute("src"); voice.el.load(); }
   };
   voice.el.addEventListener("error", function () { if (voice.el.getAttribute("src") && run) run.voiceFailed(); });
@@ -365,6 +365,26 @@
 
   // ---------- live copies ----------
 
+  // A copy is written into its frame as srcdoc, with a <base> to its own folder: a site that forbids
+  // being framed (frame-ancestors 'none') still shows it, and the copy keeps the origin of this page.
+  var copies = {};
+  function copyUrl(path) { return new URL(path, location.href).href; }
+  function copyHtml(path) {
+    var url = copyUrl(path);
+    if (!copies[url]) copies[url] = fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status + " " + url); return r.text(); });
+    return copies[url];
+  }
+  function copyInto(frame, path) {
+    var url = copyUrl(path);
+    copyHtml(path).then(function (html) {
+      var base = '<base href="' + url.replace(/[^/]*$/, "") + '">';
+      html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, function (h) { return h + base; }) : base + html;
+      if (frame.isConnected) frame.srcdoc = html;
+    }, function () { delete copies[url]; });
+  }
+  // The copies of the moments still to come, fetched ahead so a moment does not wait for its page.
+  function prefetchCopies(paths) { paths.forEach(function (p) { copyHtml(p).catch(function () { /* fetched again when shown */ }); }); }
+
   // A copy of a page in an iframe on the place of the page: [version, width, x, scale] say which and where.
   var liveCount = 0;
   function live(e, key, opts) {
@@ -382,7 +402,7 @@
     frame.style.transform = "translate(" + fr.x + "px,0) scale(" + fr.scale + ")";
     frame.onload = function () {
       var doc = frame.contentDocument;
-      if (!doc) return;
+      if (!doc || !frame.hasAttribute("srcdoc")) return;
       // Nothing in the copy leaves it: no links, no forms, no new windows.
       doc.addEventListener("click", function (ev) { if (ev.isTrusted) ev.preventDefault(); }, true);
       doc.addEventListener("submit", function (ev) { ev.preventDefault(); }, true);
@@ -394,13 +414,15 @@
       setTimeout(function () { frame.classList.add("pf-ready"); }, 250);
     };
     var path = /^\/deze-pagina-bestaat-niet/.test(e.p.path) ? "/404.html" : e.p.path;
-    frame.src = "nerds-" + (opts.version || "0.3.11") + path;
     e.box.insertBefore(frame, e.wide);
+    copyInto(frame, "nerds-" + (opts.version || "0.3.11") + path);
     fr.frame = frame;
     e.frames[key] = fr;
     liveCount++;
     return fr;
   }
+  // Loading the page again: the same srcdoc, parsed anew.
+  function reloadCopy(fr) { if (fr.frame.hasAttribute("srcdoc")) fr.frame.setAttribute("srcdoc", fr.frame.getAttribute("srcdoc")); }
   function drop(e, key) {
     var fr = e.frames[key];
     if (!fr) return;
@@ -1209,7 +1231,7 @@
     }
     // The last round plays its recipes in a row at its end, in the copies (see "The last round" below).
   });
-  at(lastCheck.from, function () { var fr = home.frames.rec; if (fr && fr.ready) { fr.ready = false; fr.frame.classList.remove("pf-ready"); fr.frame.contentWindow.location.reload(); } });
+  at(lastCheck.from, function () { var fr = home.frames.rec; if (fr && fr.ready) { fr.ready = false; fr.frame.classList.remove("pf-ready"); reloadCopy(fr); } });
   at(replayAt, function () { recipeStep(0, clock(replayAt), true); });
   at(replayAt + 4, function () { recipeStep(1, clock(replayAt + 4), true); });
   at(replayAt + 6, function () { recipeStep(2, clock(replayAt + 6), true); });
@@ -1466,7 +1488,7 @@
     return list;
   }
   function tabs(fr, stops, times, who) {
-    var actions = [[times[0], function () { if (fr.ready) { fr.ready = false; fr.frame.contentWindow.location.reload(); } }], [times[1], function () { menu(fr); }], [times[2], function () { focusOn(fr, stops[0]); }]];
+    var actions = [[times[0], function () { if (fr.ready) { fr.ready = false; reloadCopy(fr); } }], [times[1], function () { menu(fr); }], [times[2], function () { focusOn(fr, stops[0]); }]];
     stops.slice(1).forEach(function (name, i) {
       actions.push([times[3 + i], function () {
         focusOn(fr, name);
@@ -2102,15 +2124,16 @@
     frame.setAttribute("tabindex", "-1");
     frame.setAttribute("aria-hidden", "true");
     frame.setAttribute("inert", "");
-    frame.src = REPORT + "index.html";
     report = { frame: frame, ready: false };
     frame.onload = function () {
       var d = frame.contentDocument;
+      if (!d || !frame.hasAttribute("srcdoc")) return;
       d.documentElement.setAttribute("data-scheme", "light");
       d.addEventListener("click", function (ev) { ev.preventDefault(); }, true);
       report.ready = true;
     };
     part("sheets").appendChild(frame);
+    copyInto(frame, REPORT + "index.html");
   }
   // The first element with this text that comes after a given element in the document.
   function textIn(d, after, text) {
@@ -2567,6 +2590,15 @@
     return busy;
   }
 
+  // On the first play: the pages of the run, then the report.
+  var prefetched = false;
+  function prefetch() {
+    if (prefetched) return;
+    prefetched = true;
+    var paths = pages.map(function (e) { return /^\/deze-pagina-bestaat-niet/.test(e.p.path) ? "/404.html" : e.p.path; });
+    prefetchCopies(paths.map(function (p) { return "nerds-0.3.11" + p; }));
+    prefetchCopies([REPORT + "index.html"]);
+  }
   return {
     points: points, end: end,
     images: function () { return Array.prototype.slice.call(el.world.querySelectorAll("img")); },
@@ -2576,6 +2608,7 @@
     holding: function () { return holding; },
     // The line of the point a jump landed on is said when playing starts.
     startVoice: function () { if (cued) { speak(cued); cued = null; } },
+    prefetch: function () { prefetch(); },
     voiceFailed: function () { speakUntil = 0; },
     upcoming: upcoming,
     destroy: function () { observer.disconnect(); clearTimeout(resized); },
@@ -2674,6 +2707,7 @@
     voice.unlock();
     voice.resume();
     run.startVoice();
+    run.prefetch();
     button("Pauzeer", "pause");
     last = performance.now();
     cancelAnimationFrame(frameId);
