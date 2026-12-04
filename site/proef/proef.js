@@ -2061,18 +2061,17 @@
 
   // What the run did, as a table and lists, is in the page itself (written by site-proef.py).
 
-  // 8b. VoiceOver in Safari: a real screen reader. What it said comes in a caption panel at the page,
-  // the way VoiceOver shows its own; the run keeps the sentences, not the element or a picture.
-  var caption = node("div", "pf-vo-cap");
+  // 8b. VoiceOver in Safari: a real screen reader. What it said comes in a bar like the caption panel of
+  // VoiceOver: one line, at the bottom in the middle, each utterance replacing the last at once. The run
+  // keeps the sentences, not the element or a picture. Which reader and page it is, stands outside the bar.
+  var caption = node("div", "pf-vo");
+  var captionSource = caption.appendChild(node("p", "pf-vo-src"));
+  var captionBar = caption.appendChild(node("p", "pf-vo-cap"));
   el.view.appendChild(caption);
   var captionUntil = 0;
-  function showCaption(lines, e, box) {
-    caption.textContent = "";
-    lines.forEach(function (l) { caption.appendChild(node("p", null, l)); });
-    var at = e ? toScreen(e.x + (box ? box[0] : W / 2 - 200), e.y + (box ? box[1] + box[3] : 600)) : null;
-    var v = viewSize();
-    var x = at ? Math.max(8, Math.min(v.w - 428, at.x)) : 16, y = at ? Math.max(8, Math.min(v.h - 140, at.y + 10)) : v.h - 140;
-    caption.style.transform = "translate(" + x.toFixed(0) + "px," + y.toFixed(0) + "px)";
+  function showCaption(text, e) {
+    captionSource.textContent = "VoiceOver in Safari, " + pn(e.n);
+    captionBar.textContent = text;
     caption.classList.add("pf-on");
   }
   function hideCaption() { caption.classList.remove("pf-on"); }
@@ -2080,7 +2079,7 @@
     if (i === 0) return;
     at(v.at, function () {
       if (!v.lines.length) return;
-      showCaption([v.lines[0]], byN[v.n], null);
+      showCaption(v.lines[0], byN[v.n]);
       captionUntil = played + 1.6;
     });
   });
@@ -2098,7 +2097,7 @@
       var d = vdoc(), box = d ? targets[k](d) : null;
       if (cursor) cursor.remove();
       cursor = box ? mark(e, box, "pf-m-vo", "R") : null;
-      showCaption(v.lines.slice(0, k + 1), e, box);
+      showCaption(v.lines[k], e);
       var spec = { k: "vo", text: v.lines[k], p: pn(e.n), cls: "pf-hi", say: "VoiceOver zegt: “" + v.lines[k] + "”" };
       tile("R", spec);
     }
