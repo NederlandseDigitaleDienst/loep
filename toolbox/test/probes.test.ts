@@ -206,7 +206,7 @@ test("the hover probe measures the boundary and the drawing of a control while i
 
 test("a slider the browser draws gets no ratio of its own in the sweep or under the pointer, and is a row of its own in the dossier (#804)", async () => {
   const page = await open("/sliders.html");
-  const sliders = ["#volume", "#middle", "#flush", "#gradient", "#hairline", "#under", "#ringed", "#mid-border", "#ramp", "#veiled"];
+  const sliders = ["#volume", "#middle", "#flush", "#gradient", "#hairline", "#under", "#ringed", "#mid-border", "#ramp", "#soft", "#fade", "#hidden-on-ramp", "#ring-on-grey", "#veiled"];
   const atRest = (await pageContrast(page)).controls;
   for (const id of sliders) {
     const measured = atRest.find((control) => control.where === id)!;
@@ -244,6 +244,57 @@ test("a slider the browser draws gets no ratio of its own in the sweep or under 
     ["#volume", "P2", "schuifregelaar", true],
     ["#volume", "menu-open op P1", "schuifregelaar", true],
   ]);
+  await page.context().close();
+});
+
+test("a slider the page draws is measured by the part that moves with its value, in the sweep and under the pointer (#806)", async () => {
+  const page = await open("/own-sliders.html");
+  const values = (): Promise<string[]> => page.evaluate(() => [...document.querySelectorAll("[role=slider]")].map((slider) => slider.getAttribute("aria-valuenow")!));
+  const before = await values();
+  const atRest = (await pageContrast(page)).controls;
+  const of = (id: string): (typeof atRest)[number] => atRest.find((control) => control.where === id)!;
+  // The box holds a dark track and a light thumb: the thumb is measured against the page and the track, not the box against the page.
+  const box = of("#box");
+  assert.deepEqual([box.outcome, box.thumb?.where, box.thumb?.adjacent.map((entry) => [entry.colour, entry.fillRatio])], ["kandidaat", "#box > span:nth-of-type(2)", [["#ffffff", 1.6], ["#333333", 7.8]]]);
+  // A thumb that is hidden is no thumb to see: no ratio from the track, only the reason, and the colours read along the box.
+  const unseen = of("#unseen");
+  assert.deepEqual([unseen.outcome, unseen.thumb, unseen.edge], ["cantTell", undefined, "#333333"]);
+  assert.match(unseen.reason!, /tekent niets/);
+  // The thumb is the ::after of the track; the marks on the track, one of them where the value is, do not move.
+  assert.deepEqual([of("#pseudo").outcome, of("#pseudo").thumb?.where], ["kandidaat", "#pseudo::after"]);
+  // The filled part of the track grows with the value and is no thumb; the thumb with its grey border is.
+  assert.deepEqual([of("#filled").outcome, of("#filled").thumb?.where, of("#filled").edge], ["duidelijk", "#filled > span:nth-of-type(3)", "#767676"]);
+  // A slider that is the thumb itself is measured as itself.
+  assert.deepEqual([of("#bar").outcome, of("#bar").thumb?.where, of("#bar").thumb?.box], ["duidelijk", "#bar", { x: 121, y: 306, width: 6, height: 24 }]);
+  // A thumb whose rim fades into the page: its middle against the page.
+  assert.deepEqual([of("#soft-own").outcome, of("#soft-own").fill, of("#soft-own").fillRatio], ["duidelijk", "#1f4e79", 6.3]);
+  // Nothing moves with the arrow keys: no thumb, and the reason says what to do.
+  assert.equal(of("#stuck").outcome, "cantTell");
+  assert.match(of("#stuck").reason!, /verschuift geen onderdeel.*--between/);
+  // Nothing moves with the arrow keys there, and the page, wider than the window, scrolled sideways instead: back where it was.
+  assert.equal(await page.evaluate(() => window.scrollX), 0);
+  // Every value is back where it was, and focus is where the Tab for text shown with focus left it: on the first slider, not the last one moved.
+  assert.deepEqual(await values(), before);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "box");
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+
+  // Under the pointer the thumb is measured in that state.
+  const targets = await call<Described[]>(page, "hoverTargets");
+  const nonText: NonNullable<States["hoverNonText"]> = [];
+  const outDir = await mkdtemp(join(tmpdir(), "loep-own-slider-"));
+  for (const id of ["#bar", "#unseen"]) await probeHoverTarget(page, targets.find((entry) => entry.path.join() === id)!, { label: "P1", outDir, screenshot: (trigger) => `${trigger}.png`, nonText });
+  assert.deepEqual(nonText.map((row) => [row.where, row.boundary!.outcome, row.boundary!.thumb?.where ?? null]), [["#bar", "duidelijk", "#bar"], ["#unseen", "cantTell", null]]);
+  assert.deepEqual(await values(), before);
+  // In the dossier a thumb that is a candidate is the thumb of the slider; one without a thumb a slider of its own row.
+  const run = {
+    pages: [{ label: "P1", item: { slug: "p1" }, tabwalk: { stops: [] }, tabwalkDark: null }],
+    contrast: [{ url: "x", slug: "p1", scheme: "light", measurements: [], controls: atRest, graphics: [] }],
+    states: { hoverNonText: nonText },
+  } as unknown as RunData;
+  const dossier = uiContrast(run, "1.4.11") as { controls: { candidates: { where: string; thumb?: { where: string }; reason?: string }[] }; pointedAt: { cantTell: { where: string; part: string }[] } };
+  assert.equal(dossier.controls.candidates.find((row) => row.where === "#box")?.thumb?.where, "#box > span:nth-of-type(2)");
+  assert.match(dossier.controls.candidates.find((row) => row.where === "#unseen")?.reason ?? "", /tekent niets/);
+  assert.deepEqual(dossier.pointedAt.cantTell.map((row) => [row.where, row.part]), [["#unseen", "schuifregelaar"]]);
   await page.context().close();
 });
 

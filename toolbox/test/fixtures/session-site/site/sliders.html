@@ -26,6 +26,18 @@ p { margin: 0 0 32px; }
 #mid-border { --thumb: #595959; --border: 1px solid #a0a0a0; background: transparent; }
 /* A thumb of the colour of its track, which turns dark gradually further on: the thumb itself has no boundary there. */
 #ramp { --thumb: #e0e0e0; background: linear-gradient(90deg, #e0e0e0 0 120px, #333333 144px); }
+/* Thumbs without a hard edge (#819): a fill whose rim fades into the page over about two pixels, and one that fades from its middle to its rim. */
+#soft { --thumb: radial-gradient(circle, #1f4e79 60%, #ffffff 72%); height: 24px; background: transparent; }
+#soft::-webkit-slider-thumb { width: 24px; height: 24px; }
+#fade { --thumb: radial-gradient(circle closest-side, #000000, #ffffff); height: 24px; background: transparent; }
+#fade::-webkit-slider-thumb { width: 24px; height: 24px; }
+/* A thumb that is not there, on a track that turns dark gradually within the place of the thumb: nothing of it is a thumb. */
+#hidden-on-ramp { --thumb: #1f4e79; background: linear-gradient(90deg, #e0e0e0 0 96px, #333333 106px); }
+#hidden-on-ramp::-webkit-slider-thumb { opacity: 0; }
+/* A dark thumb with a lighter ring on a grey page: the ring is a boundary of its own, not a soft edge. */
+.grey { background: #777777; padding: 12px 0; }
+#ring-on-grey { --thumb: #222222; height: 24px; background: transparent; }
+#ring-on-grey::-webkit-slider-thumb { width: 24px; height: 24px; box-shadow: 0 0 0 4px #666666; }
 /* A black block over the thumb that lets the pointer through. */
 #veil { position: absolute; left: 92px; top: -2px; width: 24px; height: 20px; background: #000000; pointer-events: none; }
 /* A thumb the page draws, with a range input clipped away inside it. */
@@ -51,6 +63,26 @@ p { margin: 0 0 32px; }
 <p><span class="knob"><input type="range" id="clipped" aria-label="Weggeknipt"></span></p>
 <p><span id="drawn" role="slider" tabindex="0" aria-label="Eigen schuif" aria-valuenow="20" style="display:block"><span></span></span></p>
 <p><label for="field">Naam</label> <input id="field" type="text" style="border:1px solid #767676"></p>
+<p><input type="range" id="soft" class="own" value="50" aria-label="Zachte rand"></p>
+<p><input type="range" id="fade" class="own" value="50" aria-label="Vervaagt naar de rand"></p>
+<p><input type="range" id="hidden-on-ramp" class="own" value="50" aria-label="Verborgen knop op een verloop"></p>
+<p class="grey"><input type="range" id="ring-on-grey" class="own" value="50" aria-label="Ring op grijs"></p>
 </main>
+<script>
+// The sliders the page draws move their thumb with the value, as a slider of a library does.
+const drawn = document.querySelector("#drawn");
+drawn.addEventListener("keydown", (event) => {
+  const step = { ArrowRight: 10, ArrowLeft: -10 }[event.key];
+  if (step === undefined) return;
+  event.preventDefault();
+  const value = Math.min(100, Math.max(0, Number(drawn.getAttribute("aria-valuenow")) + step));
+  drawn.setAttribute("aria-valuenow", String(value));
+  drawn.querySelector("span").style.left = `${Math.round(value * 2.2)}px`;
+});
+const clipped = document.querySelector("#clipped");
+const knob = () => (clipped.parentElement.style.left = `${Math.round(Number(clipped.value) * 2)}px`);
+clipped.addEventListener("input", knob);
+knob();
+</script>
 </body>
 </html>

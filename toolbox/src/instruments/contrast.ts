@@ -4,6 +4,7 @@ import { call } from "../browser/call.ts";
 import { regionScreenshot, wholePageScreenshot, type ScreenshotClip } from "../browser/screenshot.ts";
 import type { ColorScheme } from "../browser/session.ts";
 import type { ForcedProbe } from "./forced.ts";
+import { thumbContrast, type ThumbReport } from "./thumb.ts";
 import { backgroundBehind, backgroundRange, blend, colourShares, containsColour, contrastRatio, floorRatio, requiredRatio, ringColour, type Rgb } from "../lib/contrast.ts";
 
 export interface TextRun {
@@ -50,6 +51,10 @@ export interface Positioned {
   box: { x: number; y: number; width: number; height: number };
   /** Set for an `<input type="range">` that the browser draws. */
   slider?: boolean;
+  /** Set for a slider the page draws: an element with the role slider, or a range input clipped away (#806). */
+  customSlider?: boolean;
+  /** What draws a control that is clipped away, such as its label. */
+  drawnBy?: string[];
 }
 
 /** How clearly a control stands out from what surrounds it (WCAG 1.4.11). */
@@ -69,8 +74,10 @@ export interface ControlContrast {
    * "tekstlink": a link without a boundary of its own; it is recognised by its text, not by a border.
    */
   outcome: "duidelijk" | "kandidaat" | "tekstlink" | "cantTell";
-  /** Why it is not measured; only for a slider that the browser draws. */
+  /** Why it is not measured; only for a slider. */
   reason?: string;
+  /** For a slider the page draws whose thumb was found: which part it is, how loep knows, and the colours it meets (#806). */
+  thumb?: ThumbReport;
 }
 
 /**
@@ -202,6 +209,17 @@ export function measureControl(control: Positioned, image: PNG): ControlContrast
   return { ...base, outside: hex(outside.colour), edge: hex(edge.colour), fill: hex(fill.colour), edgeRatio, fillRatio, outcome: clear ? "duidelijk" : control.tag === "a" ? "tekstlink" : "kandidaat" };
 }
 
+/**
+ * A slider the page draws, measured by its thumb in the state the page is in now (#806). Without a
+ * thumb, the colours read along the box are kept, but the outcome is `cantTell` with the reason.
+ */
+export async function measureSlider(page: Page, control: Positioned, read: ControlContrast, notMoved: string | null = null): Promise<ControlContrast> {
+  if (notMoved) return { ...read, outcome: "cantTell", reason: `de schuif tekent de pagina zelf, en loep zoekt de knop door de waarde een stap te verschuiven en terug te zetten. ${notMoved}. Wijs de twee kanten van de grens die de stand laat zien aan en meet ze met contrast <ref> --between x1,y1,x2,y2` };
+  const measured = await thumbContrast(page, control);
+  if (measured.outcome === "cantTell") return { ...read, outcome: "cantTell", reason: measured.reason! };
+  return { ...read, ...measured };
+}
+
 export function measureGraphic(graphic: Positioned & { inControl: string | null; controlHasText: boolean | null }, image: PNG): GraphicContrast {
   const base = { tag: graphic.tag, region: graphic.region, where: graphic.path.join(" >>> "), box: graphic.box, inControl: graphic.inControl, controlHasText: graphic.controlHasText };
   const shares = colourShares(image, graphic.box);
@@ -301,7 +319,12 @@ async function measureBelowTheLimit(page: Page, clip: ScreenshotClip, width: num
 }
 
 /** Measure the contrast of every piece of visible text, control and small graphic on the page as it is now. */
-export async function pageContrast(page: Page): Promise<Pick<PageContrast, "measurements" | "controls" | "graphics" | "screenshotClippedAt">> {
+/** Why a slider is not moved in an opened state: moving it gives it focus, and that can close what was opened. */
+export const STATE_NOT_MOVED = "In een geopende toestand doet loep dat niet, omdat de toestand kan sluiten als de schuif focus krijgt; op de pagina zelf is de schuif wel gemeten";
+/** How many sliders the page draws are moved on one page. */
+const MAX_SLIDERS = 20;
+
+export async function pageContrast(page: Page, options: { moveSliders?: boolean } = { moveSliders: true }): Promise<Pick<PageContrast, "measurements" | "controls" | "graphics" | "screenshotClippedAt">> {
   // Text and screenshot are taken from the same page state, so positions match pixel for pixel.
   const runs = await call<TextRun[]>(page, "textRuns");
   const shot = await wholePageScreenshot(page);
@@ -343,6 +366,13 @@ export async function pageContrast(page: Page): Promise<Pick<PageContrast, "meas
       else measurements.push(measured);
     }
   }
+  // A slider the page draws is measured by its thumb, which a step of its value shows; after the Tab above, with focus put back where it was.
+  let sliders = 0;
+  for (const [index, control] of controls.entries()) {
+    if (!control.customSlider) continue;
+    const notMoved = !options.moveSliders ? STATE_NOT_MOVED : ++sliders > MAX_SLIDERS ? `Op deze pagina doet loep dat bij de eerste ${MAX_SLIDERS} schuiven` : null;
+    controlResults[index] = await measureSlider(page, control, controlResults[index]!, notMoved);
+  }
   return {
     measurements,
     controls: controlResults,
@@ -367,7 +397,7 @@ export interface ElementContrast {
  * has focus. Measured on a picture of the window as it is: taking a picture of the whole
  * page would resize the window and can end a hover state.
  */
-export async function elementContrast(page: Page, target: string[], options: { textOnly?: boolean } = {}): Promise<ElementContrast | null> {
+export async function elementContrast(page: Page, target: string[], options: { textOnly?: boolean; notMoved?: string } = {}): Promise<ElementContrast | null> {
   const found = await page.evaluate(([chain, textOnly]) => {
     const library = (window as unknown as { __loep: Record<string, (...values: never[]) => unknown> & { registry: Element[] } }).__loep;
     const element = (library.resolve as (chain: string[]) => HTMLElement | null)(chain as string[]);
@@ -396,9 +426,10 @@ export async function elementContrast(page: Page, target: string[], options: { t
   // Positions are relative to the page; the picture shows the window.
   const inWindow = <T extends { box: Positioned["box"] }>(item: T): T => ({ ...item, box: { ...item.box, x: item.box.x - left, y: item.box.y - top } });
   const onPage = <T extends { box: Positioned["box"] }>(item: T): T => ({ ...item, box: { ...item.box, x: item.box.x + left, y: item.box.y + top } });
+  const control = found.control ? onPage(measureControl(inWindow(found.control as unknown as Positioned), image)) : null;
   return {
     text: (found.runs as unknown as TextRun[]).map((run) => onPage(measure(inWindow(run), image))),
-    control: found.control ? onPage(measureControl(inWindow(found.control as unknown as Positioned), image)) : null,
+    control: control && (found.control as unknown as Positioned).customSlider ? await measureSlider(page, found.control as unknown as Positioned, control, options.notMoved ?? null) : control,
     graphic: found.graphic ? onPage(measureGraphic(inWindow(found.graphic as unknown as Graphic), image)) : null,
     shapes: (found.shapes as unknown as Shape[]).flatMap((shape) => measureShape(inWindow(shape), image).map(onPage)),
   };

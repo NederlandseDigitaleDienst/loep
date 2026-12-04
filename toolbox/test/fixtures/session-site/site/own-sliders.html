@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Eigen schuifregelaars - Testsite sessie</title>
+<style>
+/* Whole pixels everywhere, on a white page: the thumb is found by what moves, and read by drawing it with and without. */
+body { margin: 0; padding: 24px; background: #ffffff; font: 16px/24px sans-serif; color: #1a1a1a; }
+h1 { margin: 0 0 24px; font-size: 32px; line-height: 40px; }
+.row { margin: 0 0 32px; }
+[role=slider] { position: relative; display: block; }
+.thumb { position: absolute; display: block; }
+/* A box of 96 by 34 with a dark track and a light thumb: the box says nothing about the thumb. */
+#box { width: 96px; height: 34px; }
+#box .track { position: absolute; left: 0; top: 13px; width: 96px; height: 8px; background: #333333; }
+#box .thumb { top: 7px; width: 20px; height: 20px; border-radius: 50%; background: #cccccc; }
+/* A thick track with a thumb that is hidden: the track is no thumb. */
+#unseen { width: 200px; height: 24px; background: #333333; }
+#unseen .thumb { top: 0; width: 24px; height: 24px; background: #ffffff; opacity: 0; }
+/* The thumb is the ::after of the track; marks of 6 pixels stand on the track, one where the value is. */
+#pseudo { width: 200px; height: 8px; margin-top: 8px; background: #cccccc; --at: 90px; }
+#pseudo::after { content: ""; position: absolute; left: var(--at); top: -6px; width: 20px; height: 20px; border-radius: 50%; background: #e8e8e8; }
+#pseudo .mark { position: absolute; top: 1px; width: 2px; height: 6px; background: #333333; }
+/* A filled part of the track grows with the value; the thumb moves. */
+#filled { width: 200px; height: 24px; }
+#filled .track { position: absolute; left: 0; top: 8px; width: 200px; height: 8px; background: #dddddd; }
+#filled .fill { position: absolute; left: 0; top: 8px; height: 8px; background: #1f4e79; }
+#filled .thumb { transition: all 0.2s; top: 2px; box-sizing: border-box; width: 20px; height: 20px; border-radius: 50%; background: #ffffff; border: 2px solid #767676; }
+/* The slider is the thumb itself: a bar of 6 by 24 on a track that is no control. */
+.rail { position: relative; width: 200px; height: 24px; }
+.rail .track { position: absolute; left: 0; top: 8px; width: 200px; height: 8px; background: #cccccc; }
+#bar { position: absolute; top: 0; width: 6px; height: 24px; background: #1f4e79; }
+/* A thumb without a hard edge: its rim fades into the page. */
+#soft-own { width: 200px; height: 24px; }
+#soft-own .track { position: absolute; left: 0; top: 10px; width: 200px; height: 4px; background: #dddddd; }
+#soft-own .thumb { top: 0; width: 24px; height: 24px; background: radial-gradient(circle, #1f4e79 60%, #ffffff 72%); }
+/* A slider that does not answer to the arrow keys: nothing moves. */
+#stuck { width: 200px; height: 24px; }
+#stuck .track { position: absolute; left: 0; top: 8px; width: 200px; height: 8px; background: #333333; }
+#stuck .thumb { left: 90px; top: 2px; width: 20px; height: 20px; border-radius: 50%; background: #1f4e79; }
+</style></head>
+<body>
+<main>
+<h1>Eigen schuifregelaars</h1>
+<div class="row"><span id="box" role="slider" tabindex="0" aria-label="Vak" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" data-width="96" data-thumb="20"><span class="track"></span><span class="thumb"></span></span></div>
+<div class="row"><span id="unseen" role="slider" tabindex="0" aria-label="Verborgen knop" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" data-width="200" data-thumb="24"><span class="thumb"></span></span></div>
+<div class="row"><span id="pseudo" role="slider" tabindex="0" aria-label="Knop uit een pseudo-element" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" data-width="200" data-thumb="20" data-pseudo><span class="mark" style="left:0"></span><span class="mark" style="left:49px"></span><span class="mark" style="left:99px"></span><span class="mark" style="left:149px"></span><span class="mark" style="left:198px"></span></span></div>
+<div class="row"><span id="filled" role="slider" tabindex="0" aria-label="Gevulde baan" aria-valuemin="0" aria-valuemax="100" aria-valuenow="30" data-width="200" data-thumb="20"><span class="track"></span><span class="fill"></span><span class="thumb"></span></span></div>
+<div class="row"><div class="rail"><span class="track"></span><span id="bar" role="slider" tabindex="0" aria-label="Staaf" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" data-width="200" data-thumb="6" data-self></span></div></div>
+<div class="row"><span id="soft-own" role="slider" tabindex="0" aria-label="Zachte knop" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" data-width="200" data-thumb="24"><span class="track"></span><span class="thumb"></span></span></div>
+<div class="row"><span id="stuck" role="slider" tabindex="0" aria-label="Vast" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"><span class="track"></span><span class="thumb"></span></span></div>
+</main>
+<!-- Wider than the window: an arrow key that no slider takes scrolls the page sideways. -->
+<div style="width: 3000px; height: 1px"></div>
+<script>
+// Each slider moves its thumb with its value, as a slider of a library does; the arrow keys change the value by 10.
+for (const slider of document.querySelectorAll("[data-width]")) {
+  const travel = Number(slider.dataset.width) - Number(slider.dataset.thumb);
+  const draw = () => {
+    const value = Number(slider.getAttribute("aria-valuenow"));
+    const at = Math.round((travel * value) / 100);
+    if ("pseudo" in slider.dataset) slider.style.setProperty("--at", `${at}px`);
+    else if ("self" in slider.dataset) slider.style.left = `${at}px`;
+    else slider.querySelector(".thumb").style.left = `${at}px`;
+    const fill = slider.querySelector(".fill");
+    if (fill) fill.style.width = `${at + 10}px`;
+  };
+  slider.addEventListener("keydown", (event) => {
+    const step = { ArrowRight: 10, ArrowUp: 10, ArrowLeft: -10, ArrowDown: -10 }[event.key];
+    if (step === undefined) return;
+    event.preventDefault();
+    const value = Math.min(100, Math.max(0, Number(slider.getAttribute("aria-valuenow")) + step));
+    slider.setAttribute("aria-valuenow", String(value));
+    draw();
+  });
+  draw();
+}
+</script>
+</body>
+</html>

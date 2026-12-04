@@ -182,7 +182,9 @@ export async function probeHoverTarget(page: Page, target: Described, options: H
     const nonText = options.nonText !== undefined && trigger === "hover";
     if (text || nonText) {
       // Measured on the window as it is, with the pointer or focus still on the control, and after the new content was read: measuring may scroll.
-      const measured = await elementContrast(page, target.path).catch(() => null);
+      // A slider the page draws is found by moving its value; not while new content is up, whose closing on Escape is tested below.
+      const notMoved = appeared.length > 0 || dialogsAfter !== dialogsBefore ? "Bij aanwijzen verscheen er nieuwe inhoud, en of die met Escape verdwijnt, test loep daarna; daarom verschuift loep de schuif hier niet" : undefined;
+      const measured = await elementContrast(page, target.path, notMoved ? { notMoved } : {}).catch(() => null);
       const control = `${target.tag} "${target.text.slice(0, 40)}" [${target.region ?? "-"}]`;
       const where = target.path.join(" >>> ");
       if (text && measured && measured.text.length > 0) options.contrast!.push({ page: options.label, control, where, trigger, texts: measured.text.map((entry) => ({ text: entry.text.slice(0, 60), foreground: entry.foreground, background: entry.background, ratio: entry.ratio, required: entry.required, outcome: entry.outcome, reason: entry.reason })) });

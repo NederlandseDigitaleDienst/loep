@@ -368,7 +368,7 @@ async function measurePage(browser: Browser, url: string, origin: string, wanted
     // Last: the contrast measurement presses Tab to see text that only shows with focus.
     if (wanted.contrast) {
       await own(CONTRAST_METHODS, ["afw4f7"], async () => {
-        const outcomes = (await pageContrast(page)).measurements.map((entry) => (entry.outcome === "exempt" ? "inapplicable" : entry.outcome));
+        const outcomes = (await pageContrast(page, { moveSliders: false })).measurements.map((entry) => (entry.outcome === "exempt" ? "inapplicable" : entry.outcome));
         return { pixels: { afw4f7: strongest(outcomes) } };
       });
     }
