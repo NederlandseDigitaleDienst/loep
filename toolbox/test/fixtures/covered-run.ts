@@ -19,6 +19,7 @@ export function coveredPage(label: string, url: string, extra: Record<string, un
     zoom200: { content: {} },
     portrait: { content: {} },
     textspacing: { controls: {} },
+    textScaling: { note: "", blocks: 0, comparedWithZoom: 0, doubledByZoom: 0, doubledByTextOnly: 0, onlyByTextOnly: [], byNeither: [], textOnly: { newlyClipped: [], textGone: [], controlsGone: [], horizontalScroll: false } },
     content: {},
     targets: [],
     skiplink: {},

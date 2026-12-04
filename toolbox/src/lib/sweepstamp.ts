@@ -36,8 +36,20 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * that an animation on scroll hides again once it is out of view keeps its shown state when the page is back at the top.
  * 20: a read of data (fetch, XHR) with GET or HEAD from a host outside the scope of the run passes again, as it now does in a
  * session, so what it fills is measured; the POST of an embedded player that a fixed read rule covers passes too (`FIXED_READS`).
+ * 21: the Tab walk in a state says how it completed (back at its first stop or out of the document) and whether the state
+ * held before and after it, so 2.1.1 only calls a clickable of the state no Tab stop after a walk that saw all of the state.
+ * 21: a state is measured at 200% in half the window of the tab, also inside an embedded window (before: half the window
+ * of the frame), not at all below 640 pixels wide, and says whether it was still open at the small size; a fixed layer says
+ * whether it is a dialog.
+ * 21: per page and per state the harmless test value pasted into every password field and field for a one-time code (3.3.8).
+ * 21: per page and per state the repeated items and icons that differ only in colour, with the ratio between the colours (1.4.1).
+ * 21: the form probe records the step before sending (`confirmationStep`, WCAG 3.3.4) and takes on a form without fields
+ * that points at a transaction.
+ * 21: per page and per state only the text larger (the default font size doubled), against the default size and next to 200% zoom (1.4.4).
+ * 21: per audio and video element, on a page and in a state, the address of its file and of its tracks, its language and the
+ * text and links around it (`MediaElement.listen`), so that `documents` can listen to each file once.
  */
-export const SWEEP_STAMP_VERSION = 20;
+export const SWEEP_STAMP_VERSION = 21;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,

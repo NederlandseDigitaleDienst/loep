@@ -24,6 +24,11 @@ export type EngineOutcome = "failed" | "cantTell" | "passed" | "inapplicable";
 export interface EngineNode {
   /** Selector chain (axe) or XPath (Alfa) that locates the element. */
   target: string;
+  /**
+   * Alfa only, and only when it differs from `target`: the path with every shadow root and frame it crosses
+   * (`#shadow`, `#document`), which the page can follow back. Alfa's own XPath leaves those out.
+   */
+  deep?: string;
   html?: string;
   message?: string;
 }
@@ -79,28 +84,41 @@ function axeTarget(target: unknown[]): string {
   return target.map((part) => (Array.isArray(part) ? part.join(" >>> ") : String(part))).join(" | ");
 }
 
+/**
+ * Every element a failed or open result named, also past the `MAX_NODES_PER_RULE` a result keeps: the limit is one of
+ * storage, not of what the engine found. Only for results of this process; a result read back from a file has none.
+ */
+const everyNode = new WeakMap<EngineResult, EngineNode[]>();
+
+/** Every element the result named: all of them when the run is of this process, else the ones the result kept. */
+export const allNodesOf = (result: EngineResult): EngineNode[] => everyNode.get(result) ?? result.nodes;
+
 function fromAxe(results: AxeResults): EngineResult[] {
   const convert = (rules: AxeRule[], outcome: EngineOutcome): EngineResult[] =>
-    rules.map((rule) => ({
-      engine: "axe-core" as const,
-      rule: rule.id,
-      ruleUrl: rule.helpUrl.split("?")[0]!,
-      outcome,
-      criteria: rule.tags.map(criterionIdFromAxeTag).filter((id): id is string => id !== undefined).sort(compareCriterionIds),
-      description: rule.help,
-      impact: rule.impact,
-      nodeCount: rule.nodes.length,
-      nodes: rule.nodes.slice(0, MAX_NODES_PER_RULE).map((node) => ({
-        target: axeTarget(node.target),
-        ...(outcome === "failed" || outcome === "cantTell"
-          ? {
-              // Comments carry no meaning and some libraries put a random marker in them on every load.
-              html: node.html.replace(/<!--[\s\S]*?-->/g, "").slice(0, 400),
-              message: [...node.any, ...node.all, ...node.none].map((check) => check.message).join(" ").slice(0, 600),
-            }
-          : {}),
-      })),
-    }));
+    rules.map((rule) => {
+      const result: EngineResult = {
+        engine: "axe-core" as const,
+        rule: rule.id,
+        ruleUrl: rule.helpUrl.split("?")[0]!,
+        outcome,
+        criteria: rule.tags.map(criterionIdFromAxeTag).filter((id): id is string => id !== undefined).sort(compareCriterionIds),
+        description: rule.help,
+        impact: rule.impact,
+        nodeCount: rule.nodes.length,
+        nodes: rule.nodes.slice(0, MAX_NODES_PER_RULE).map((node) => ({
+          target: axeTarget(node.target),
+          ...(outcome === "failed" || outcome === "cantTell"
+            ? {
+                // Comments carry no meaning and some libraries put a random marker in them on every load.
+                html: node.html.replace(/<!--[\s\S]*?-->/g, "").slice(0, 400),
+                message: [...node.any, ...node.all, ...node.none].map((check) => check.message).join(" ").slice(0, 600),
+              }
+            : {}),
+        })),
+      };
+      if ((outcome === "failed" || outcome === "cantTell") && rule.nodes.length > result.nodes.length) everyNode.set(result, [...result.nodes, ...rule.nodes.slice(MAX_NODES_PER_RULE).map((node) => ({ target: axeTarget(node.target) }))]);
+      return result;
+    });
   return [
     ...convert(results.violations, "failed"),
     ...convert(results.incomplete, "cantTell"),
@@ -121,6 +139,10 @@ interface AlfaJson {
   rule: { uri: string; requirements: { type: string; chapter?: string; title?: string }[] };
   target?: { type?: string; name?: string } | null;
   expectations?: [string, { type: string; error?: { message?: string }; value?: { message?: string } }][];
+}
+
+function alfaDeep(outcome: AlfaOutcome): string | null {
+  return (outcome as unknown as { deep?: string | null }).deep ?? null;
 }
 
 function alfaTarget(outcome: AlfaOutcome): string {
@@ -156,14 +178,25 @@ function fromAlfa(outcomes: AlfaOutcome[]): EngineResult[] {
       grouped.set(key, result);
     }
     result.nodeCount++;
-    if (json.outcome === "inapplicable" || result.nodes.length >= MAX_NODES_PER_RULE) continue;
+    if (json.outcome === "inapplicable") continue;
+    const kept = result.nodes.length < MAX_NODES_PER_RULE;
+    if (!kept && json.outcome !== "failed" && json.outcome !== "cantTell") continue;
     const messages = (json.expectations ?? [])
       .map(([, expectation]) => (expectation.type === "err" ? expectation.error?.message : undefined))
       .filter(Boolean);
-    result.nodes.push({
-      target: alfaTarget(outcome),
+    const target = alfaTarget(outcome);
+    const deep = alfaDeep(outcome);
+    const node: EngineNode = {
+      target,
+      ...(deep !== null && deep !== target ? { deep } : {}),
       ...(json.outcome === "failed" || json.outcome === "cantTell" ? { message: messages.join(" ").slice(0, 600) } : {}),
-    });
+    };
+    if (json.outcome === "failed" || json.outcome === "cantTell") {
+      const every = everyNode.get(result) ?? [];
+      every.push(node);
+      everyNode.set(result, every);
+    }
+    if (kept) result.nodes.push(node);
   }
   return [...grouped.values()];
 }
@@ -216,7 +249,7 @@ export async function runEngines(page: Page): Promise<EngineRun> {
 
   try {
     const audited = await auditInWorker(await alfaPageOf(page), ALFA_LIMIT_MS);
-    const outcomes: AlfaOutcome[] = audited.map((entry) => ({ toJSON: () => entry.json, target: entry.path === null ? undefined : { path: () => entry.path } }) as AlfaOutcome);
+    const outcomes: AlfaOutcome[] = audited.map((entry) => ({ toJSON: () => entry.json, target: entry.path === null ? undefined : { path: () => entry.path }, deep: entry.deep }) as AlfaOutcome);
     results.push(...fromAlfa(outcomes));
     status.alfa = { ok: true, version: require("@siteimprove/alfa-rules/package.json").version as string };
   } catch (error) {

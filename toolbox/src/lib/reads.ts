@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appendRunLine, readJson, writeJson } from "./canonical.ts";
+import { ENVIRONMENT_READS, type EnvironmentRead } from "./environment-reads.ts";
 import { recogniseSearch, SEARCH_SERVICE_IDS, SEARCH_SERVICES, type SearchServiceId } from "./searchbody.ts";
 
 /**
@@ -505,7 +506,7 @@ export const heldBackSearchNl = (entry: HeldBackSearch): string =>
 export const SEARCH_HELD_BACK_NL =
   "loep herkende de body als zoekvraag, maar geen leesverzoek van het sitemodel dekt dit adres: daarom is ze tegengehouden. De verkenner legt het adres vast in readRequests van site.json; na check-site gaat de zoekvraag door. Blijft daardoor iets open, noem dit adres dan in het punt `proef werkte niet:`";
 
-type ReadText = { method: string; origin: string; path: string; query?: Record<string, string>; service?: string; reasonNl: string; /** A fixed rule of loep (`FixedRead`), not one of the site model. */ fixed?: true; /** A fixed rule for a test server on this machine (`FixedRead.extra`). */ extra?: true };
+type ReadText = { method: string; origin: string; path: string; query?: Record<string, string>; service?: string; reasonNl: string; /** A fixed rule of loep (`FixedRead`), not one of the site model. */ fixed?: true; /** A fixed rule for a test server on this machine (`FixedRead.extra`). */ extra?: true; /** A fixed rule of loep for the test environment of the run (`EnvironmentRead`). */ testEnvironment?: true };
 
 /** One rule in the words of a report: method, address, service and why it may pass. */
 export const readNl = (rule: ReadText): string =>
@@ -517,13 +518,15 @@ export const readNl = (rule: ReadText): string =>
  */
 export const readsAllowedNl = (rules: readonly ReadText[]): string | null => {
   const model = rules.filter((rule) => !rule.fixed);
-  const fixed = rules.filter((rule) => rule.fixed && !rule.extra);
+  const fixed = rules.filter((rule) => rule.fixed && !rule.extra && !rule.testEnvironment);
+  const environment = rules.filter((rule) => rule.fixed && rule.testEnvironment);
   const extra = rules.filter((rule) => rule.fixed && rule.extra);
   const parts = [
     ...(model.length > 0
       ? [`${model.length === 1 ? "één adres is" : `${model.length} adressen zijn`} toegelaten voor leesverzoeken: ${model.map(readNl).join("; ")}. Een verzoek daarheen ging alleen door als loep de body herkende als zoekvraag aan die dienst; elk ander verzoek dat iets kan wijzigen is tegengehouden`]
       : []),
     ...(fixed.length > 0 ? [`${fixed.length === 1 ? "één vaste leesregel van loep liet" : `${fixed.length} vaste leesregels van loep lieten`} verzoeken door van een ingesloten speler of venster: ${fixed.map(readNl).join("; ")}`] : []),
+    ...(environment.length > 0 ? [`${environment.length === 1 ? "één vaste leesregel van loep voor de testomgeving liet" : `${environment.length} vaste leesregels van loep voor de testomgeving lieten`} verzoeken door naar een verklaarde origin van de testomgeving, zonder dat ze van het budget voor versturen afgingen: ${environment.map(readNl).join("; ")}`] : []),
     ...(extra.length > 0 ? [`${extra.length === 1 ? "één extra vaste leesregel voor een testserver op deze machine liet" : `${extra.length} extra vaste leesregels voor een testserver op deze machine lieten`} verzoeken door, uit een bestand naast de regels van loep (LOEP_EXTRA_FIXED_READS of ${EXTRA_FIXED_READS_FILE} in de run): ${extra.map(readNl).join("; ")}`] : []),
   ];
   // A part after a full stop starts a sentence: "één" then is "Eén".
@@ -531,7 +534,7 @@ export const readsAllowedNl = (rules: readonly ReadText[]): string | null => {
 };
 
 /** The fixed rules that let a request through in these observations of a session (or the sweep, see `fixedReadsOfSweep`), in the order of the file. */
-export function fixedReadsUsed(observations: Iterable<{ reads?: readonly { rule: string; fixed?: true }[] }>, rules: readonly FixedRead[] = fixedReads()): FixedRead[] {
+export function fixedReadsUsed(observations: Iterable<{ reads?: readonly { rule: string; fixed?: true }[] }>, rules: readonly (FixedRead | EnvironmentRead)[] = [...fixedReads(), ...ENVIRONMENT_READS]): (FixedRead | EnvironmentRead)[] {
   const used = new Set<string>();
   for (const observation of observations) for (const entry of observation.reads ?? []) if (entry.fixed) used.add(entry.rule);
   return rules.filter((rule) => used.has(rule.id));

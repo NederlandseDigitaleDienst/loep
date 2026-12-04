@@ -59,6 +59,12 @@ export interface TabWalkOptions {
    */
   continueAfterFocusLoss?: boolean;
   /**
+   * Asked right after the last key press, before focus is taken away and the page scrolled for the
+   * pictures without focus: whether what was opened is still open. A menu that closes when focus
+   * leaves it would look closed afterwards. Its answer is `stateStillReachedAfterwards`.
+   */
+  stillOpen?: () => Promise<boolean | null>;
+  /**
    * Where to write the numbered picture of the order. It is taken here, as soon as the walk
    * is done, so it shows the page in the state the stops were counted in: a probe after the
    * walk can press keys that change the page, such as an arrow key that turns a slide.
@@ -219,6 +225,9 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
   let firstKey: string | null = null;
   const thrownAway: { where: string; tag: string; text: string; afterStop: number }[] = [];
   let outcome = "limit-reached";
+  // How a complete walk ended: focus came back to the first stop, or it left the document. A walk
+  // that did not start at the top and left the document has only seen the part after its start.
+  let completedBy: "back-at-first-stop" | "left-document" | null = null;
   for (let index = 0; index < maxStops; index++) {
     await page.keyboard.press("Tab");
     let state = await call<(Record<string, unknown> & { path: string[] }) | null>(page, "focusState");
@@ -229,6 +238,7 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
       const lost = options.continueAfterFocusLoss && thrownAway.length < MAX_FOCUS_LOSSES ? await focusThrownAway(page, stops as { path: string[] }[]) : null;
       if (!lost) {
         outcome = thrownAway.length > 0 ? "focus-lost-continued" : "completed";
+        completedBy = "left-document";
         break;
       }
       thrownAway.push({ ...lost.thrower, afterStop: stops.length });
@@ -265,6 +275,7 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
     firstKey ??= key;
     if (visits === 2 && stops.length > 0 && key === firstKey) {
       outcome = "completed";
+      completedBy = "back-at-first-stop";
       break;
     }
     if (visits >= 3) {
@@ -284,6 +295,7 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
     focused.push(await capture(stop));
   }
 
+  const heldAfterWalk = options.stillOpen ? await options.stillOpen() : undefined;
   // The same properties without focus, to tell whether focus changes anything visible.
   const unfocused = (await page.evaluate((refs) => {
     const library = (window as unknown as { __loep: { registry: Element[]; deepActiveElement: () => HTMLElement | null } }).__loep;
@@ -325,7 +337,7 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
     }
   }
   if (options.orderPicture) await tabOrderScreenshot(page, stops, options.orderPicture);
-  return { outcome, stopCount: stops.length, initialFocus, stops, ...(thrownAway.length > 0 ? { focusThrownAwayBy: thrownAway } : {}) };
+  return { outcome, ...(completedBy ? { completedBy } : {}), stopCount: stops.length, initialFocus, stops, ...(thrownAway.length > 0 ? { focusThrownAwayBy: thrownAway } : {}), ...(heldAfterWalk !== undefined ? { stateStillReachedAfterwards: heldAfterWalk } : {}) };
 }
 
 const MAX_ARROW_STEPS = 40;
@@ -491,6 +503,12 @@ export interface CoverWalk {
   from: string | null;
   /** "completed": focus came back to where it was or left the document; "stuck": the key did not move it; "limit-reached". */
   outcome: "completed" | "stuck" | "limit-reached";
+  /**
+   * How the walk ended: focus left the document, came back to where it began, came to a stop it had
+   * visited already, or did not move. Only "left-document" from where a forward walk began says the
+   * two together went through all of it. Absent in older runs and when the walk reached its limit.
+   */
+  completedBy?: "left-document" | "back-at-start" | "revisited" | "stuck";
   stops: CoverStop[];
 }
 
@@ -517,20 +535,24 @@ async function walkWithKey(page: Page, key: CoverWalk["key"], options: { max: nu
   const visited = new Set<string>();
   let previous = start?.path.join(" >>> ") ?? null;
   let outcome: CoverWalk["outcome"] = "limit-reached";
+  let completedBy: CoverWalk["completedBy"];
   for (let index = 0; index < options.max; index++) {
     await page.keyboard.press(key);
     const state = await call<FocusNow | null>(page, "focusState");
     if (!state) {
       outcome = "completed";
+      completedBy = "left-document";
       break;
     }
     const where = state.path.join(" >>> ");
     if (where === previous) {
       outcome = key === "Shift+Tab" ? "completed" : "stuck";
+      completedBy = "stuck";
       break;
     }
     if (visited.has(where) || where === start?.path.join(" >>> ")) {
       outcome = "completed";
+      completedBy = where === start?.path.join(" >>> ") ? "back-at-start" : "revisited";
       break;
     }
     visited.add(where);
@@ -546,15 +568,18 @@ async function walkWithKey(page: Page, key: CoverWalk["key"], options: { max: nu
     }
     stops.push(stop);
   }
-  return { key, from: start?.path.join(" >>> ") ?? null, outcome, stops };
+  return { key, from: start?.path.join(" >>> ") ?? null, outcome, ...(completedBy ? { completedBy } : {}), stops };
 }
 
 /**
  * In an opened state: walk back with Shift+Tab from where focus is after opening, and with the
  * arrow keys down and up from there and from the first items of a menu, list or tab set that the
  * walk met. At each stop: what lies over the middle of the focused element (WCAG 2.4.11).
+ *
+ * `stillOpen` is asked right after the walk back with Shift+Tab, before focus is put anywhere
+ * else: whether the state was still open after it, as `stateStillReachedAfterwards`.
  */
-export async function focusCoveredInState(page: Page, dir: string, relative: string): Promise<{ walks: CoverWalk[] }> {
+export async function focusCoveredInState(page: Page, dir: string, relative: string, stillOpen?: () => Promise<boolean | null>): Promise<{ walks: CoverWalk[]; stateStillReachedAfterwards?: boolean | null }> {
   const start = await call<FocusNow | null>(page, "focusState");
   const refocus = (path: string[] | null): Promise<boolean> =>
     path === null
@@ -565,6 +590,7 @@ export async function focusCoveredInState(page: Page, dir: string, relative: str
           return element !== null;
         }, path);
   const walks: CoverWalk[] = [await coverWalk(page, "Shift+Tab", { max: COVER_STOPS, dir, relative, prefix: "terug" })];
+  const heldAfterBack = stillOpen ? await stillOpen() : undefined;
   const starts: (string[] | null)[] = [start?.path ?? null];
   for (const stop of walks[0]!.stops) if (stop.roleAttr && ARROW_ITEM.has(stop.roleAttr) && starts.length <= ARROW_STARTS) starts.push(stop.where.split(" >>> "));
   for (const [number, from] of starts.entries()) {
@@ -574,5 +600,5 @@ export async function focusCoveredInState(page: Page, dir: string, relative: str
       if (walk.stops.length > 0) walks.push(walk);
     }
   }
-  return { walks };
+  return { walks, ...(heldAfterBack !== undefined ? { stateStillReachedAfterwards: heldAfterBack } : {}) };
 }

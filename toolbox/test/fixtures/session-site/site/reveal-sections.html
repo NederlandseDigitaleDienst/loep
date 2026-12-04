@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Menu's in een kop - Testsite sessie</title><link rel="stylesheet" href="/site.css">
+<style>.ruimte { height: 300px; } #vast { position: sticky; top: 0; background: #fff; }</style></head>
+<body>
+<header id="kop">
+<div class="balk"><button id="nav-menu" type="button">Menu in de kop</button></div>
+<div class="ruimte"></div>
+<div class="ruimte"></div>
+<nav id="kop-nav" hidden><a href="#een">Eerste link in de kop</a> <a href="#twee">Tweede link in de kop</a></nav>
+</header>
+<main><h1>Menu's in een kop</h1>
+<div class="ruimte"></div>
+<div class="ruimte"></div>
+<header id="vast">
+<div class="balk"><button id="sticky-menu" type="button">Menu in een vaste kop</button></div>
+<div class="ruimte"></div>
+<div class="ruimte"></div>
+<div id="vast-menu" hidden><p>Keuzes in de vaste kop</p><button type="button">Eerste keuze in de vaste kop</button></div>
+</header>
+<div class="ruimte"></div>
+</main>
+<script>
+// A menu button in a header and its nav further down in the same header: the nav is a section of its own.
+document.getElementById("nav-menu").addEventListener("click", () => {
+  const nav = document.getElementById("kop-nav");
+  nav.hidden = !nav.hidden;
+  if (!nav.hidden) nav.querySelector("a").focus();
+});
+// A menu in a sticky header: the header stays put, the menu belongs to the button in it.
+document.getElementById("sticky-menu").addEventListener("click", () => {
+  const menu = document.getElementById("vast-menu");
+  menu.hidden = !menu.hidden;
+  if (!menu.hidden) menu.querySelector("button").focus();
+});
+</script>
+</body>
+</html>

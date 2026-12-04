@@ -34,7 +34,7 @@ export const DISCRIMINATORS = ["width", "scheme", "viewport", "colorScheme"];
 export function evidenceFile(path: string): string | null {
   const plain = path.split(sep).join("/");
   if (!plain.endsWith(".json") || bookkeeping(plain)) return null;
-  const match = /^(pages|site-states|documents)\/[^/]+\/(.+)$/.exec(plain);
+  const match = /^(pages|site-states|documents|media)\/[^/]+\/(.+)$/.exec(plain);
   return match ? `${match[1]}/*/${match[2]}` : plain;
 }
 

@@ -18,7 +18,7 @@ import { DownRun, HoverRun, probePointerInStates } from "../src/commands/states.
 import { probeSingleKeysInStates } from "../src/commands/states.ts";
 import { buildSample, sample } from "../src/commands/sample.ts";
 import { tabWalk } from "../src/instruments/keyboard.ts";
-import { legend, siteStates, targetSize } from "../src/lib/extractors.ts";
+import { legend, siteStates, stateCoverage, targetSize } from "../src/lib/extractors.ts";
 import { loadRun, type PageData, type RunData } from "../src/lib/rundata.ts";
 import type { SendRefusal, SentWrite } from "../src/lib/sendrefusals.ts";
 import { acceptedGapFor, frameStanding, literalSearchTermNl, loadSiteModel, NOT_OPENED_ON_PAGE_TYPE, notOpenedAdviceNl, readSiteModel, REVIEW_MISSING, searchTermForRun, siteDescription, validateSiteModel, type ModelContext, type SiteModel } from "../src/lib/sitemodel.ts";
@@ -349,6 +349,7 @@ function gatePage(label: string, url: string, options: { links?: number; reached
     zoom200: { content: {} },
     portrait: { content: {} },
     textspacing: { controls: {} },
+    textScaling: { textOnly: {} },
     narrow: { links: [], controls: [] },
     smallest: { viewport: { width: 320, height: 640 }, targets: [], links: [], controls: [], textspacing: { controls: {} } },
     engines: { light: {}, dark: {} },
@@ -475,10 +476,10 @@ test("the gate reports missing coverage, and what needs a write request as a lim
   assert.match(gateChecks(wideOnly).gaps[0]!.missingNl, /contrastLight320, contrastDark320\)\. Draai contrast opnieuw/);
   // What a state owes: sizes, the spacing in force before it opened, and the dark scheme.
   const opened = (files: Record<string, string>, more: Partial<SiteStates["states"][number]> = {}): SiteStates["states"][number] => ({ id: "component-menu", kind: "component", modelId: "menu", pageTypes: ["start"], url: "https://site.nl/P1", viewport: { width: 1280, height: 800 }, reached: true, reasonNl: null, stillReachedAfterMeasuring: true, dir: null, files: { screenshot: "s.png", engines: "e.json", facts: "f.json", contrast: "c.json", tabwalk: "t.json", ...files }, engineSummary: null, contrast: null, largestOverlayShare: 0, perPageType: [], ...more });
-  const all = { targets: "g.json", textSpacing: "x.json", contrastDark: "d.json", order: "o.json", text: "t.txt", languages: "l.json", pictures: "p.json", focusCovered: "k.json" };
+  const all = { targets: "g.json", textSpacing: "x.json", contrastDark: "d.json", order: "o.json", text: "t.txt", languages: "l.json", pictures: "p.json", focusCovered: "k.json", reflow: "r.json", zoom200: "z.json", textScaling: "s.json" };
   assert.deepEqual(names(withModel([complete("P1")], { states: [opened(all)] })), []);
   const older = gateChecks(withModel([complete("P1")], { states: [opened({})] }));
-  assert.match(older.gaps[0]!.missingNl, /contrastDark, targetSize, textSpacingBeforeOpening, orderCompared, textAndLanguage, imageTextRecognised, focusCoveredBackwardAndArrows/);
+  assert.match(older.gaps[0]!.missingNl, /contrastDark, targetSize, textSpacingBeforeOpening, orderCompared, textAndLanguage, imageTextRecognised, focusCoveredBackwardAndArrows, reflow320, zoom200, textOnlyLarger\. Draai collect opnieuw/);
   const notDark = gateChecks(withModel([complete("P1")], { states: [opened({ ...all, contrastDark: undefined } as unknown as Record<string, string>, { variantsNotReached: [{ variant: "contrastDark", reasonNl: "stap 1 (click) vond het element niet terug" }] })] }));
   assert.deepEqual(notDark.gaps, [], "a state that was tried on dark and did not open is no gap of the sweep");
   assert.deepEqual(notDark.warnings.map((gap) => [gap.check, gap.state]), [["state-not-reopened", "component-menu"]]);
@@ -637,7 +638,7 @@ test("the gate sends back a run in which the measurements that close a criterion
   assert.match(found[1]!, /niet gedaan in het smalle venster/);
   assert.match(found[2]!, /niet gedaan in de toestanden van het sitemodel/);
   // A component that was not opened on its page types, and one that was but did not open on one of them.
-  const component = (perPageType?: unknown) => ({ id: "component-menu", kind: "component", modelId: "menu", pageTypes: ["start", "tekst"], url: "https://site.nl/", viewport: { width: 360, height: 740 }, reached: true, reasonNl: null, stillReachedAfterMeasuring: true, dir: "site-states/component-menu", files: { screenshot: "s", engines: "e", facts: "f", tabwalk: "t", contrast: "c", contrastDark: "d", targets: "g", textSpacing: "x", order: "o", text: "t", languages: "l", pictures: "p", focusCovered: "k" }, engineSummary: {}, contrast: null, largestOverlayShare: 0, ...(perPageType ? { perPageType } : {}) }) as unknown as SiteStates["states"][number];
+  const component = (perPageType?: unknown) => ({ id: "component-menu", kind: "component", modelId: "menu", pageTypes: ["start", "tekst"], url: "https://site.nl/", viewport: { width: 360, height: 740 }, reached: true, reasonNl: null, stillReachedAfterMeasuring: true, dir: "site-states/component-menu", files: { screenshot: "s", engines: "e", facts: "f", tabwalk: "t", contrast: "c", contrastDark: "d", targets: "g", textSpacing: "x", order: "o", text: "t", languages: "l", pictures: "p", focusCovered: "k", reflow: "r", zoom200: "z", textScaling: "s" }, engineSummary: {}, contrast: null, largestOverlayShare: 0, ...(perPageType ? { perPageType } : {}) }) as unknown as SiteStates["states"][number];
   assert.match(missing(withModel([complete], {}, [component()]))[0]!, /openedPerPageType/);
   const instances = [{ pageType: "start", url: "https://site.nl/", viewport: { width: 360, height: 740 }, reached: true, reasonNl: null, opened: ["Start"], screenshot: "a.png", rotatedQuarterTurn: 0 }, { pageType: "tekst", url: "https://site.nl/contact/", viewport: { width: 360, height: 740 }, reached: false, reasonNl: "stap 1 (click) vond het element niet terug", opened: [], screenshot: null, rotatedQuarterTurn: 0 }];
   const partly = gateChecks(withModel([complete], {}, [component(instances)]));
@@ -701,7 +702,7 @@ test("a frame the model names as a component nobody can operate is a limitation 
 });
 
 test("the gate flags components that did not open, a blocker that stayed and something that covers most pages", () => {
-  const state = (id: string, reached: boolean): SiteStates["states"][number] => ({ id: `component-${id}`, kind: "component", modelId: id, pageTypes: ["start"], url: "https://site.nl/", viewport: { width: 1280, height: 800 }, reached, reasonNl: reached ? null : "stap 1 (click) vond het element niet terug", stillReachedAfterMeasuring: reached, dir: null, files: reached ? { screenshot: "s.png", engines: "e.json", facts: "f.json", contrast: "c.json", contrastDark: "d.json", targets: "g.json", textSpacing: "x.json", tabwalk: "t.json", order: "o.json", text: "t.txt", languages: "l.json", pictures: "p.json", focusCovered: "k.json" } : {}, engineSummary: null, contrast: null, largestOverlayShare: 0, ...(reached ? { perPageType: [] } : {}) });
+  const state = (id: string, reached: boolean): SiteStates["states"][number] => ({ id: `component-${id}`, kind: "component", modelId: id, pageTypes: ["start"], url: "https://site.nl/", viewport: { width: 1280, height: 800 }, reached, reasonNl: reached ? null : "stap 1 (click) vond het element niet terug", stillReachedAfterMeasuring: reached, dir: null, files: reached ? { screenshot: "s.png", engines: "e.json", facts: "f.json", contrast: "c.json", contrastDark: "d.json", targets: "g.json", textSpacing: "x.json", tabwalk: "t.json", order: "o.json", text: "t.txt", languages: "l.json", pictures: "p.json", focusCovered: "k.json", reflow: "r.json", zoom200: "z.json", textScaling: "s.json" } : {}, engineSummary: null, contrast: null, largestOverlayShare: 0, ...(reached ? { perPageType: [] } : {}) });
   const withStates = (states: SiteStates["states"], dismissals: SiteStates["dismissals"] = []): RunData => gateRun([gatePage("P1", "https://site.nl/"), gatePage("P2", "https://site.nl/contact/")], { siteModel: validModel(), siteStates: { siteSha256: "", seeded: { blockers: ["cookies"], cookies: 1, storedValues: 0 }, dismissals, states } });
   const four = ["a", "b", "c", "d"].map((id) => state(id, true));
   assert.deepEqual(names(withStates([...four, state("e", false)])), [], "four of five opened: at the threshold");
@@ -790,7 +791,7 @@ test("a gap whose measurement failed is for the sweep, a gap in the site model f
   assert.deepEqual(owners(failed), [["pages-loaded", "explorer"], ["pages-loaded", "sweep"]]);
   // A component that did not open on a page type because the page did not answer, and one whose step found nothing.
   const row = (url: string, reasonNl: string) => ({ pageType: url.endsWith("/") ? "start" : "tekst", url, viewport: { width: 360, height: 740 }, reached: false, reasonNl, opened: [], screenshot: null, rotatedQuarterTurn: 0 });
-  const menu = { id: "component-menu", kind: "component", modelId: "menu", pageTypes: ["start", "tekst"], url: "https://site.nl/", viewport: { width: 360, height: 740 }, reached: true, reasonNl: null, stillReachedAfterMeasuring: true, dir: "site-states/component-menu", files: { screenshot: "s", engines: "e", facts: "f", tabwalk: "t", contrast: "c", contrastDark: "d", targets: "g", textSpacing: "x", order: "o", text: "t", languages: "l", pictures: "p", focusCovered: "k" }, engineSummary: {}, contrast: null, largestOverlayShare: 0, perPageType: [row("https://site.nl/", "de pagina laadt niet: geen antwoord binnen 20 seconden"), row("https://site.nl/contact/", "stap 1 (click) vond het element niet terug")] } as unknown as SiteStates["states"][number];
+  const menu = { id: "component-menu", kind: "component", modelId: "menu", pageTypes: ["start", "tekst"], url: "https://site.nl/", viewport: { width: 360, height: 740 }, reached: true, reasonNl: null, stillReachedAfterMeasuring: true, dir: "site-states/component-menu", files: { screenshot: "s", engines: "e", facts: "f", tabwalk: "t", contrast: "c", contrastDark: "d", targets: "g", textSpacing: "x", order: "o", text: "t", languages: "l", pictures: "p", focusCovered: "k", reflow: "r", zoom200: "z", textScaling: "s" }, engineSummary: {}, contrast: null, largestOverlayShare: 0, perPageType: [row("https://site.nl/", "de pagina laadt niet: geen antwoord binnen 20 seconden"), row("https://site.nl/contact/", "stap 1 (click) vond het element niet terug")] } as unknown as SiteStates["states"][number];
   assert.deepEqual(owners(withModel([complete], {}, [menu])), [[NOT_OPENED_ON_PAGE_TYPE, "sweep"], [NOT_OPENED_ON_PAGE_TYPE, "explorer"]]);
   // A run without contrast is incomplete: running the sweep closes that.
   assert.deepEqual(owners(withModel([complete], { contrast: null })), [["sweep-complete", "sweep"]]);
@@ -1004,9 +1005,15 @@ test("the 2.5.8 extractor does not count a focusable region around a small targe
   const small = target("button", "button.small", { x: 100, y: 100, width: 16, height: 16 });
   const far = target("button", "button.far", { x: 400, y: 100, width: 16, height: 16 });
   const near = target("button", "button.near", { x: 120, y: 100, width: 16, height: 16 });
-  const spacing = (targets: unknown[]): string[] => (targetSize(gateRun([{ ...gatePage("P1", "https://site.nl/"), targets } as unknown as PageData]), "2.5.8") as { smallerThanMinimum: { spacing: string }[] }).smallerThanMinimum.map((entry) => entry.spacing);
-  assert.ok(spacing([main, small, far]).every((text) => text.startsWith("genoeg ruimte")), "the main with tabindex=-1 around them is no neighbour");
-  assert.ok(spacing([main, small, near]).every((text) => text.startsWith("te dicht bij button")), "a real neighbour still counts");
+  type Dossier = { smallerThanMinimum: { spacing: string }[]; enoughRoom: { rows: number; examples: Record<string, unknown>[] } };
+  const dossier = (targets: unknown[]): Dossier => targetSize(gateRun([{ ...gatePage("P1", "https://site.nl/"), targets } as unknown as PageData]), "2.5.8") as Dossier;
+  const apart = dossier([main, small, far]);
+  assert.deepEqual(apart.smallerThanMinimum, [], "the main with tabindex=-1 around them is no neighbour");
+  assert.equal(apart.enoughRoom.rows, 2, "small targets with room enough are counted");
+  assert.deepEqual(apart.enoughRoom.examples.map((row) => [row.size, "spacing" in row, "box" in row]), [["16x16", false, false], ["16x16", false, false]], "an example is short: no spacing, no box");
+  const close = dossier([main, small, near]);
+  assert.ok(close.smallerThanMinimum.length === 2 && close.smallerThanMinimum.every((row) => row.spacing.startsWith("te dicht bij button")), "a real neighbour still counts, and each row that is too close is listed in full");
+  assert.equal(close.enoughRoom.rows, 0);
 });
 
 test("the Tab walk goes through a frame with several controls and carries on behind it", async () => {
@@ -1205,20 +1212,23 @@ test("explore, check-site, the sweep and the gate work together on a site with a
   assert.equal(blocker.spokenByItself, undefined);
 
   // The dossier: a legend of states per page, and what was found in each state.
-  const startLegend = (legend(data, "1.4.3") as Record<string, { pageType: string; coverage: Record<string, boolean>; states: { state: string; open: string | null }[] }>)[start.label]!;
+  const startLegend = (legend(data, "1.4.3") as Record<string, { pageType: string; coverage?: Record<string, boolean>; states: string[] }>)[start.label]!;
+  // Of the coverage the legend names only what is missing (#852).
+  const startMissing = startLegend.coverage ?? {};
+  const measuredOnStart = (name: string): boolean => !(name in startMissing);
   assert.equal(startLegend.pageType, "type-1");
-  assert.deepEqual(startLegend.states.map((state) => state.state), ["default", "blocker-cookies", "blocker-cookies-dark", "blocker-cookies-narrow", "blocker-cookies-narrow-dark", "component-menu", "component-wissel", "component-dialoog", "process-invullen", "process-zoeken"]);
-  assert.equal(startLegend.coverage.tabWalkWithFocusNarrow, true);
-  assert.equal(startLegend.coverage.tabWalkWithFocusDark, true);
-  assert.equal(startLegend.coverage.contrastLight, false, "contrast has not run yet");
+  assert.deepEqual(startLegend.states, ["blocker-cookies", "blocker-cookies-dark", "blocker-cookies-narrow", "blocker-cookies-narrow-dark", "component-menu", "component-wissel", "component-dialoog", "process-invullen", "process-zoeken"]);
+  assert.equal(measuredOnStart("tabWalkWithFocusNarrow"), true);
+  assert.equal(measuredOnStart("tabWalkWithFocusDark"), true);
+  assert.equal(startMissing.contrastLight, false, "contrast has not run yet");
   assert.equal(start.tabwalkNarrow?.outcome, "completed");
   // Every page at 320 wide: sizes, names and the wider spacing.
   assert.equal(start.smallest?.viewport.width, 320);
   assert.ok(start.smallest!.targets.length > 0 && start.smallest!.links.length > 0);
   assert.ok(start.smallest!.links.every((link) => link.ax !== undefined), "each link has the name assistive technology gets");
   assert.equal(typeof start.smallest!.textspacing.newlyClipped.length, "number");
-  for (const name of ["targetSize320", "textSpacing320", "visibleTextAndNames320"]) assert.equal(startLegend.coverage[name], true, name);
-  assert.equal(startLegend.coverage.contrastLight320, false, "contrast has not run yet");
+  for (const name of ["targetSize320", "textSpacing320", "visibleTextAndNames320"]) assert.equal(measuredOnStart(name), true, name);
+  assert.equal(startMissing.contrastLight320, false, "contrast has not run yet");
   // Every state: sizes, the dark scheme, and the spacing in force before the recipe ran.
   for (const state of states.states.filter((entry) => entry.reached)) {
     assert.ok(existsSync(join(run, state.files.targets!)), `${state.id} has the size of its controls`);
@@ -1228,8 +1238,9 @@ test("explore, check-site, the sweep and the gate work together on a site with a
     assert.equal(state.variantsNotReached, undefined);
   }
   assert.equal(typeof menu.contrastDark?.measured, "number");
-  const menuLegend = startLegend.states.find((state) => state.state === "component-menu") as unknown as { coverage: Record<string, boolean> };
-  assert.deepEqual(menuLegend.coverage, { contrast: true, contrastDark: true, targetSize: true, textSpacingBeforeOpening: true, visibleTextAndNames: true, orderCompared: true, textAndLanguage: true, imageTextRecognised: true, focusCoveredBackwardAndArrows: true, openedPerPageType: true });
+  // Everything was measured in the menu, so its row in the dossier names nothing missing.
+  assert.equal((siteStates(data, "1.4.3") as { components: { state?: string; coverage?: unknown }[] }).components.find((entry) => entry.state === "component-menu")!.coverage, undefined);
+  assert.deepEqual(stateCoverage(menu, data), { contrast: true, contrastDark: true, targetSize: true, textSpacingBeforeOpening: true, visibleTextAndNames: true, orderCompared: true, textAndLanguage: true, imageTextRecognised: true, focusCoveredBackwardAndArrows: true, reflow320: true, zoom200: true, textOnlyLarger: true, openedPerPageType: true });
   // In each state: the text and its language, every picture read, and the walks back and with the arrow keys.
   const menuEvidence = data.stateEvidence!["component-menu"]!;
   assert.ok(menuEvidence.languages!.textBlocks!.some((piece) => piece.text.includes("Alles over ons")), "the text of the opened menu with its language");
@@ -1237,10 +1248,14 @@ test("explore, check-site, the sweep and the gate work together on a site with a
   assert.ok(Array.isArray(menuEvidence.pictures!.pictures));
   assert.equal(menuEvidence.focusCovered!.walks[0]!.key, "Shift+Tab");
   // Every page: the order of code and screen wide and at 320, spaced text, the language of text alternatives, the pictures read, and the widths in between.
-  for (const name of ["orderComparedWide", "orderCompared320", "spacedTextSearched", "textAlternativesLanguage", "imageTextRecognised", "controlsBetweenWidthsSearched"]) assert.equal(startLegend.coverage[name], true, name);
+  for (const name of ["orderComparedWide", "orderCompared320", "spacedTextSearched", "textAlternativesLanguage", "imageTextRecognised", "controlsBetweenWidthsSearched"]) assert.equal(measuredOnStart(name), true, name);
   assert.ok(start.widths!.widthsTried.length > 3);
   assert.deepEqual(start.widths!.controls, [], "nothing on this site only shows between the measured widths");
-  assert.equal(data.stateEvidence!["component-menu"]!.links!.length > 0, true);
+  assert.equal(data.stateEvidence!["component-menu"]!.facts!.links.length > 0, true);
+  assert.ok(Array.isArray(data.stateEvidence!["component-menu"]!.facts!.clickables), "the clickables of a state travel with its evidence (2.1.1)");
+  const menuWalk = data.stateEvidence!["component-menu"]!.tabwalk!;
+  assert.ok(menuWalk.stateStillReachedBefore !== undefined && menuWalk.stateStillReachedAfterwards !== undefined, "the Tab walk of a state says whether the state held around it");
+  assert.ok(menuWalk.outcome !== "completed" || menuWalk.completedBy !== undefined, "a completed walk says how it completed");
   // The component on each page type it stands on, in a portrait window, with what it opened and a picture.
   assert.deepEqual(menu.perPageType!.map((row) => [row.pageType, row.viewport.width, row.reached, row.opened]), [["type-1", 800, true, ["Alles over ons"]]]);
   assert.ok(existsSync(join(run, menu.perPageType![0]!.screenshot!)));
@@ -1250,7 +1265,12 @@ test("explore, check-site, the sweep and the gate work together on a site with a
   assert.deepEqual([startPage.reflow.content!.headings, startPage.zoom200.content!.headings, startPage.portrait.content!.rotatedQuarterTurn], [["Start"], ["Start"], []]);
   assert.ok(startPage.narrow!.links.length > 0);
   assert.deepEqual([startPage.textspacing.controls, startPage.smallest!.textspacing.controls], [{ appeared: [], disappeared: [] }, { appeared: [], disappeared: [] }]);
-  for (const name of ["contentComparedAt320", "contentComparedAt200Percent", "contentComparedInPortrait", "controlsInNarrowWindow", "controlsWithTextSpacing"]) assert.equal(startLegend.coverage[name], true, name);
+  for (const name of ["contentComparedAt320", "contentComparedAt200Percent", "contentComparedInPortrait", "controlsInNarrowWindow", "controlsWithTextSpacing"]) assert.equal(measuredOnStart(name), true, name);
+  // Only the text larger, on every page and in every state (1.4.4).
+  assert.equal(measuredOnStart("textOnlyLarger"), true);
+  assert.ok(startPage.textScaling && !("failedNl" in startPage.textScaling), `the start page with the larger font size: ${JSON.stringify(startPage.textScaling)}`);
+  assert.deepEqual(startPage.textScaling.textOnly.newlyClipped, [], "nothing on this start page is cut off by the larger text");
+  assert.ok(existsSync(join(run, menu.files.textScaling!)) && existsSync(join(run, menu.files.textScalingScreenshot!)), "the opened menu with only the text larger");
 
   // The single keys in each state, opened the same way: once per blocker, once per component and process.
   const keyBrowser = await launchBrowser();
@@ -1272,7 +1292,9 @@ test("explore, check-site, the sweep and the gate work together on a site with a
   } finally {
     await keyBrowser.close();
   }
-  const dossier = siteStates(data, "1.4.3") as { examined: boolean; blockers: { closedBeforeMeasuring: string; capturedWithTheBlockerInPlace: { open: string; reached: boolean }[] }[]; components: { id: string; state: string; open: string; reached: boolean; textContrastFailureCount: number; textBehindALayerLeftOut: number; files: Record<string, string> }[]; processes: { state: string; open: string; capturedOn: string }[]; framesLeftOutOfTheSample: unknown[]; notExaminableWithoutWriteRequest: unknown[] };
+  const dossier = siteStates(data, "1.4.3") as { examined: boolean; blockers: { closedBeforeMeasuring: string; capturedWithTheBlockerInPlace: { open: string; reached: boolean }[] }[]; components: { id: string; state: string; open: string; reached: boolean; textContrastFailureCount: number; textBehindALayerLeftOut: number; files: string }[]; processes: { state: string; open: string; capturedOn: string }[]; framesLeftOutOfTheSample: unknown[]; notExaminableWithoutWriteRequest: unknown[]; filesInEachState: Record<string, string> };
+  // A state names its folder; how each file in it is called stands once (#852).
+  const fileOf = (component: { files: string }, name: string): string | null => (dossier.filesInEachState[name] ? join(component.files, dossier.filesInEachState[name]!) : null);
   assert.equal(dossier.examined, true);
   // What was said by itself when a state opened goes to the criteria about status messages and errors, and stays out of the others.
   assert.deepEqual(["4.1.3", "3.3.1", "1.4.3"].map((criterion) => JSON.stringify(siteStates(data, criterion)).includes("spokenByItselfOnOpening")), [true, true, false]);
@@ -1282,14 +1304,18 @@ test("explore, check-site, the sweep and the gate work together on a site with a
   assert.equal(typeof dossier.components[0]!.textContrastFailureCount, "number");
   assert.equal(dossier.framesLeftOutOfTheSample.length, 1);
   assert.equal(dossier.notExaminableWithoutWriteRequest.length, 1, "the component that needs a write request is named as such");
-  for (const component of dossier.components.filter((entry) => entry.reached)) for (const name of ["tabwalk", "order", "reflow", "zoom200", "textSpacing"]) assert.ok(component.files[name] && existsSync(join(run, component.files[name]!)), `${component.id} has ${name} in its opened state`);
+  for (const component of dossier.components.filter((entry) => entry.reached)) for (const name of ["tabwalk", "order", "reflow", "zoom200", "textSpacing"]) assert.ok(fileOf(component, name) && existsSync(join(run, fileOf(component, name)!)), `${component.id} has ${name} in its opened state`);
 
   // Text of the page behind an open dialog is marked and left out; text in the dialog is not.
   const dialog = dossier.components.find((component) => component.id === "dialoog")!;
-  const measured = (JSON.parse(readFileSync(join(run, dialog.files.contrast!), "utf8")) as { measurements: { text: string; behindOverlay?: string }[] }).measurements;
+  const measured = (JSON.parse(readFileSync(join(run, fileOf(dialog, "contrast")!), "utf8")) as { measurements: { text: string; behindOverlay?: string }[] }).measurements;
   assert.ok(measured.find((entry) => entry.text.startsWith("Tekst van de pagina achter"))?.behindOverlay, "the page behind the dialog");
   assert.equal(measured.find((entry) => entry.text.startsWith("Tekst in het venster"))?.behindOverlay, undefined);
   assert.ok(dialog.textBehindALayerLeftOut >= 1);
+  // The same for the boundaries of controls: the button under the dimming layer is marked, the one in the dialog is not (#829).
+  const parts = (JSON.parse(readFileSync(join(run, fileOf(dialog, "contrast")!), "utf8")) as { controls: { text: string; behindOverlay?: string }[] }).controls;
+  assert.ok(parts.find((entry) => entry.text.startsWith("Open venster"))?.behindOverlay, "the button behind the dialog");
+  assert.equal(parts.find((entry) => entry.text.startsWith("Sluiten"))?.behindOverlay, undefined);
 
   // One name per state: whatever the dossier calls a state opens in a session, on any page it belongs to.
   const daemon = await Daemon.create(run, { hosts: [new URL(origin).host], baseUrl: `${origin}/`, strict: false }, { navigationDelayMs: 20 });
@@ -1308,7 +1334,6 @@ test("explore, check-site, the sweep and the gate work together on a site with a
     };
     const banner = async (): Promise<number> => ((await daemon.handle({ op: "command", session: "rechter", command: "find", args: ["css:#banner"] })).print.total as number) ?? 0;
     const commands = [
-      ...Object.values(legend(data, "1.4.3") as Record<string, { states: { open: string | null }[] }>).flatMap((entry) => entry.states.map((state) => state.open)),
       ...dossier.blockers.flatMap((blocker) => blocker.capturedWithTheBlockerInPlace.filter((state) => state.reached).map((state) => state.open)),
       ...dossier.components.filter((component) => component.reached).map((component) => component.open),
       ...dossier.processes.map((process) => process.open),
@@ -1484,4 +1509,23 @@ test("the advice for a component that does not open on a page type depends on wh
     assert.match(notOpenedAdviceNl(reason), /maak het recept (of|en) de postconditie geldig op elk paginatype van het onderdeel\.$/i);
   }
   assert.match(notOpenedAdviceNl("na de stappen geldt de postconditie niet: x"), /^De stappen vonden hun element op dit paginatype/);
+});
+
+test("a blocker that came up during the interaction probe and stayed is a gap of the gate, once per page and blocker", () => {
+  const pages = [gatePage("P1", "https://site.nl/"), gatePage("P2", "https://site.nl/contact/")];
+  const base = gateRun(pages);
+  const withBlockers = (notClosed: { url: string; blocker: string; reasonNl: string | null; where?: string }[]): RunData => ({ ...base, states: { ...base.states!, blockers: { closedOnPage: 3, notClosed } } }) as RunData;
+  assert.deepEqual(names(withBlockers([])), []);
+  const checked = gateChecks(
+    withBlockers([
+      { url: "https://site.nl/contact/", blocker: "cookies", reasonNl: "stap 1 (click) vond het element niet", where: "states:forms" },
+      { url: "https://site.nl/contact/", blocker: "cookies", reasonNl: "stap 1 (click) vond het element niet", where: "states:pointer" },
+    ]),
+  );
+  assert.deepEqual(checked.gaps.map((gap) => `${gap.check}:${gap.page}`), ["blocker-closed-during-probes:P2"]);
+  assert.match(checked.gaps[0]!.missingNl, /^De blokkade "cookies" kwam tijdens de interactieproef op deze pagina op en is niet gesloten: stap 1 \(click\) vond het element niet\. Wat de proeven hier zagen of niet zagen, is gemeten met de blokkade ervoor\. Draai states opnieuw/);
+  // A new sweep may not see it again; one that keeps coming becomes a limitation, not work for the explorer.
+  assert.equal(checked.gaps[0]!.fixedBy, "sweep");
+  assert.match(checked.gaps[0]!.limitationNl!, /ging ook bij een nieuwe meting niet dicht \(stap 1 \(click\) vond het element niet\)/);
+  assert.equal(checked.checks.find((check) => check.name === "blocker-closed-during-probes")!.ok, false);
 });

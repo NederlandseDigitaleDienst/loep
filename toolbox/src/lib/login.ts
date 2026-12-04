@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Page } from "playwright";
 import { gotoEnd } from "../browser/onward.ts";
 import { readJson, writeJson } from "./canonical.ts";
@@ -42,6 +42,17 @@ export interface LoginMark {
   loginUrl: string;
   /** The page the person pointed at after logging in: it shows only with a session. */
   landingUrl: string;
+  /**
+   * Where a visitor without a session ends up on the landing page, when that is neither the login
+   * page nor a page with a password field: an app that sends the browser in the page itself to its
+   * own screen with a button to log in elsewhere. Absent when the login page tells it.
+   */
+  loggedOutUrl?: string;
+  /**
+   * How long after the landing page loaded a visitor without a session was sent away in the page
+   * itself, in milliseconds: to the login page or to `loggedOutUrl`. Absent when the site fell back at once.
+   */
+  loggedOutAfterMs?: number;
   /** The role of the test account, in the words of who logged in. Never the name of a person. */
   role: string | null;
   loggedInAt: string;
@@ -79,6 +90,8 @@ export function loginSessionProblems(value: unknown, origin?: string | null): st
   const own = originOf(value.origin);
   if (!own) problems.push("origin ontbreekt of is geen adres met http:// of https://");
   for (const key of ["loginUrl", "landingUrl"] as const) if (originOf(value[key]) === null) problems.push(`${key} ontbreekt of is geen adres`);
+  if (value.loggedOutUrl !== undefined && originOf(value.loggedOutUrl) === null) problems.push("loggedOutUrl is geen adres");
+  if (value.loggedOutAfterMs !== undefined && (typeof value.loggedOutAfterMs !== "number" || !(value.loggedOutAfterMs >= 0))) problems.push("loggedOutAfterMs is geen aantal milliseconden");
   if (typeof value.loggedInAt !== "string" || Number.isNaN(Date.parse(value.loggedInAt))) problems.push("loggedInAt ontbreekt of is geen tijdstip");
   if (value.role !== null && typeof value.role !== "string") problems.push("role is geen tekst");
   const state = value.storageState;
@@ -97,26 +110,39 @@ export function loginSessionProblems(value: unknown, origin?: string | null): st
 }
 
 /** The part of a session that may be told. */
-export const markOf = (session: LoginMark): LoginMark => ({ origin: session.origin, loginUrl: session.loginUrl, landingUrl: session.landingUrl, role: session.role, loggedInAt: session.loggedInAt });
+export const markOf = (session: LoginMark): LoginMark => ({
+  origin: session.origin,
+  loginUrl: session.loginUrl,
+  landingUrl: session.landingUrl,
+  ...(session.loggedOutUrl ? { loggedOutUrl: session.loggedOutUrl } : {}),
+  ...(session.loggedOutAfterMs !== undefined ? { loggedOutAfterMs: session.loggedOutAfterMs } : {}),
+  role: session.role,
+  loggedInAt: session.loggedInAt,
+});
 
 /** The files of a run that hold a secret. Never in a commit, a task for an agent or a message. */
 export const SECRET_FILES: readonly string[] = [LOGIN_SESSION_FILE, IDLE_SESSION_FILE];
 /** And with the register: every file of a run that holds real values on purpose. */
 export const ALL_SECRET_FILES: readonly string[] = [...SECRET_FILES, RUN_SECRETS_FILE];
 
+/** The first line of the `.gitignore` of a run when the sessions of a login come first. */
+const SESSIONS_IGNORE_NL = "# Sessiebestanden van een inlog: wie ze heeft, is ingelogd. Nooit in een commit.";
+/** The first line when a declaration kept for a retry of inventory comes first: files that follow it hold a secret or a name too. */
+export const DECLARATION_IGNORE_NL = "# Bestanden van deze run met een naam of een geheim, zoals de bewaarde verklaring en de sessies van een inlog. Nooit in een commit.";
+
 /**
  * Put a `.gitignore` in the run that keeps its secret files out of git, for whoever keeps the
  * run in a repository. A line that is missing is added; what is there stays, so a run that is
  * already sealed does not change when nothing is missing.
  */
-export function ignoreSecrets(runDir: string, names: readonly string[] = SECRET_FILES): void {
+export function ignoreSecrets(runDir: string, names: readonly string[] = SECRET_FILES, headerNl: string = SESSIONS_IGNORE_NL): void {
   const path = join(runDir, ".gitignore");
   const existing = existsSync(path) ? readFileSync(path, "utf8") : "";
   const lines = new Set(existing.split("\n").map((line) => line.trim().replace(/^\//, "")));
   const missing = names.filter((name) => !lines.has(name));
   if (missing.length === 0) return;
   mkdirSync(runDir, { recursive: true });
-  const lead = existing === "" ? "# Sessiebestanden van een inlog: wie ze heeft, is ingelogd. Nooit in een commit.\n" : existing.endsWith("\n") ? "" : "\n";
+  const lead = existing === "" ? `${headerNl}\n` : existing.endsWith("\n") ? "" : "\n";
   writeFileSync(path, `${existing}${lead}${missing.map((name) => `${name}\n`).join("")}`);
 }
 
@@ -156,10 +182,39 @@ export function siteOriginOfRun(runDir: string): string | null {
   return existsSync(path) ? ((JSON.parse(readFileSync(path, "utf8")) as { origin?: string }).origin ?? null) : null;
 }
 
-/** Every origin a run is about, as `inventory` fixed them. */
+/** Per run: the origins of its site as commands know them before inventory.json is there, each with how many announced it. */
+const announcedSites = new Map<string, Map<string, number>>();
+
+/**
+ * Say which origins the site of a run has before its inventory is written: the inventory itself (its start address and
+ * every --also-origin, once its own checks passed) and the dry run of the login. Without this a first inventory would
+ * treat every origin of the site but that of the login as another party: no login values, every page refused. Adds to
+ * what others announced; the function it returns takes back only what this call added.
+ */
+export function announceSiteOrigins(runDir: string, origins: readonly string[]): () => void {
+  const key = resolve(runDir);
+  const counts = announcedSites.get(key) ?? new Map<string, number>();
+  announcedSites.set(key, counts);
+  const added = [...new Set(origins)];
+  for (const origin of added) counts.set(origin, (counts.get(origin) ?? 0) + 1);
+  let undone = false;
+  return () => {
+    if (undone) return;
+    undone = true;
+    for (const origin of added) {
+      const left = (counts.get(origin) ?? 1) - 1;
+      if (left > 0) counts.set(origin, left);
+      else counts.delete(origin);
+    }
+    if (counts.size === 0 && announcedSites.get(key) === counts) announcedSites.delete(key);
+  };
+}
+
+/** Every origin a run is about, as `inventory` fixed them, and as a command announced them before. */
 export function siteOriginsOfRun(runDir: string): string[] {
   const path = join(runDir, "inventory.json");
-  return existsSync(path) ? siteOrigins(JSON.parse(readFileSync(path, "utf8")) as Parameters<typeof siteOrigins>[0]) : [];
+  const fixed = existsSync(path) ? siteOrigins(JSON.parse(readFileSync(path, "utf8")) as Parameters<typeof siteOrigins>[0]) : [];
+  return [...new Set([...fixed, ...(announcedSites.get(resolve(runDir))?.keys() ?? [])])];
 }
 
 // ---- A session as a secret ----------------------------------------------------------------------------------------
@@ -184,13 +239,55 @@ function storedSecrets(value: string): string[] {
 /**
  * What may go where. A cookie goes where a browser sends it, and no further. A stored value has no
  * address of its own: a script sends it, also to a service on another origin, so it goes to the origins
- * of the run as well. A request to any other origin is held back by the scope of the run already.
+ * of the run as well, and to the origins declared a test environment (`declaredOriginsOfRun`). A request
+ * to any other origin is held back by the scope of the run already.
  */
 function sessionSecrets(state: StorageState, siteOrigins: readonly string[]): NewSecret[] {
   return [
     ...state.cookies.filter((cookie) => looksSecret(cookie.value)).map((cookie): NewSecret => ({ value: cookie.value, source: SESSION_COOKIE_SOURCE, origins: [], domains: [cookie.domain], ...(cookie.secure ? { secure: true } : {}) })),
     ...state.origins.flatMap((entry) => entry.localStorage.flatMap((item) => storedSecrets(item.value).map((value): NewSecret => ({ value, source: SESSION_STORAGE_SOURCE, origins: [...new Set([entry.origin, ...siteOrigins])] })))),
   ];
+}
+
+/**
+ * The origins a person declared a test environment for this run together with the site of the login: an app there
+ * sends a stored value of its session to its own services, such as an API on another host, declared in the same
+ * breath. A grant that does not hold the origin of the login, such as a chat of another party next to a site on this
+ * machine, gets no value of the session. Asked of the permission this process was started with, since the manifest
+ * only holds it when inventory is done.
+ */
+export function declaredOriginsOfRun(runDir: string, loginOrigin: string): string[] {
+  const writes = current?.runDir === runDir && current.writes !== undefined ? current.writes : writesForRun(runDir);
+  if (!writes) return [];
+  return grantsOf(writes)
+    .filter((grant) => grant.declaredBy && !grant.local && grantOriginsOf(grant).includes(loginOrigin))
+    .flatMap(grantOriginsOf);
+}
+
+/** The origins declared with the site of the login of a run, kept while its manifest and the permission of this process stay the same: asked for every request off the site. */
+const declaredWithLoginCache = new Map<string, { stamp: string; current: Current | null; origins: string[] }>();
+
+/**
+ * Whether a request to `url` stays inside the run for a secret of it: its origin was declared a test environment
+ * together with the site of the login of the run (`declaredOriginsOfRun`). A run without a login has none.
+ */
+export function declaredWithLogin(runDir: string, url: string): boolean {
+  let origin: string;
+  try {
+    origin = new URL(url).origin;
+  } catch {
+    return false;
+  }
+  const path = join(runDir, "manifest.json");
+  const stat = existsSync(path) ? statSync(path) : null;
+  const stamp = stat ? `${stat.mtimeMs}:${stat.size}` : "";
+  let cached = declaredWithLoginCache.get(runDir);
+  if (!cached || cached.stamp !== stamp || cached.current !== current) {
+    const login = loginForRun(runDir);
+    cached = { stamp, current, origins: login ? declaredOriginsOfRun(runDir, login.origin) : [] };
+    declaredWithLoginCache.set(runDir, cached);
+  }
+  return cached.origins.includes(origin);
 }
 
 /**
@@ -205,7 +302,7 @@ export function registerSessionSecrets(runDir: string): void {
     if (!existsSync(path)) continue;
     const session = JSON.parse(readFileSync(path, "utf8")) as Partial<LoginSession>;
     // A file that cannot be used says so where it is read for use.
-    if (session.storageState?.cookies && session.storageState.origins && session.origin) registerSecrets(runDir, sessionSecrets(session.storageState, siteOriginsOfRun(runDir)));
+    if (session.storageState?.cookies && session.storageState.origins && session.origin) registerSecrets(runDir, sessionSecrets(session.storageState, [...siteOriginsOfRun(runDir), ...declaredOriginsOfRun(runDir, session.origin)]));
   }
 }
 
@@ -421,7 +518,7 @@ export function loginCookieHeader(address: string): string | null {
 
 // ---- A session that ran out -------------------------------------------------------------------------------------
 
-const samePage = (first: string, second: string): boolean => {
+export const samePage = (first: string, second: string): boolean => {
   try {
     const [a, b] = [new URL(first), new URL(second)];
     return a.origin === b.origin && a.pathname.replace(/\/$/, "") === b.pathname.replace(/\/$/, "");
@@ -435,11 +532,63 @@ const samePage = (first: string, second: string): boolean => {
  * not. The rule: the browser ended up on the address of the login page while another page
  * was asked, or the page shows a password field. The login page itself says nothing either way.
  */
-export function loggedOutReasonNl(mark: Pick<LoginMark, "loginUrl">, seen: { asked: string; final: string; passwordField: boolean }): string | null {
-  if (samePage(seen.asked, mark.loginUrl)) return null;
-  if (samePage(seen.final, mark.loginUrl)) return "de site leidde om naar de inlogpagina";
+export function loggedOutReasonNl(mark: Pick<LoginMark, "loginUrl" | "loggedOutUrl">, seen: { asked: string; final: string; passwordField: boolean }): string | null {
+  const screens = mark.loggedOutUrl ? [mark.loginUrl, mark.loggedOutUrl] : [mark.loginUrl];
+  if (screens.some((screen) => samePage(seen.asked, screen))) return null;
+  if (screens.some((screen) => samePage(seen.final, screen))) return "de site leidde om naar de inlogpagina";
   if (seen.passwordField) return "de pagina toont een wachtwoordveld";
   return null;
+}
+
+const withoutHashOf = (address: string): string => address.replace(/#.*$/, "");
+
+/**
+ * The address of the page once it stops changing: an app may send the browser elsewhere a few
+ * seconds after the page loaded, in the page itself. Waits until the address, without its hash,
+ * held for `quietMs`, and never longer than `maxMs`. For logging in, once.
+ */
+export async function settledUrl(page: Page, { quietMs = 6000, maxMs = 20_000 }: { quietMs?: number; maxMs?: number } = {}): Promise<string> {
+  const end = Date.now() + maxMs;
+  let address = withoutHashOf(page.url());
+  let since = Date.now();
+  while (Date.now() < end && Date.now() - since < quietMs) {
+    await page.waitForTimeout(250).catch(() => undefined);
+    const now = withoutHashOf(page.url());
+    if (now !== address) [address, since] = [now, Date.now()];
+  }
+  await page.waitForLoadState("load").catch(() => undefined);
+  return page.url();
+}
+
+/**
+ * On a page of the site that sends a visitor without a session away in the page a while after it loaded
+ * (`loggedOutAfterMs`): wait until that would have happened, counted from when this page
+ * loaded, so a page that loaded long ago costs nothing. Returns the address then, or as soon
+ * as it changed. On any other site the address right away.
+ */
+export async function addressAfterLateRedirect(page: Page, mark: Pick<LoginMark, "loggedOutAfterMs" | "origin">, asked: string): Promise<string> {
+  if (mark.loggedOutAfterMs === undefined) return page.url();
+  // Only the site of the login was seen to send a visitor away late. A page asked on another origin in the run, such
+  // as documentation anybody can read, is not waited on. The address asked decides, not where the server sent the
+  // browser: a page of the site may first go to the party that logs in and move on from there later.
+  if (originOf(asked) !== mark.origin) return page.url();
+  const windowMs = Math.min(mark.loggedOutAfterMs * 1.5 + 1000, 15_000);
+  const sinceLoad = await page
+    .evaluate(() => {
+      const entry = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+      return performance.now() - (entry && entry.loadEventEnd > 0 ? entry.loadEventEnd : 0);
+    })
+    .catch(() => 0);
+  const first = withoutHashOf(page.url());
+  const end = Date.now() + Math.max(0, windowMs - sinceLoad);
+  while (Date.now() < end) {
+    if (withoutHashOf(page.url()) !== first) {
+      await page.waitForLoadState("load").catch(() => undefined);
+      break;
+    }
+    await page.waitForTimeout(200).catch(() => undefined);
+  }
+  return page.url();
 }
 
 /** Whether a password field shows on the page, through shadow roots. */
@@ -471,7 +620,8 @@ export function throwIfLoginExpired(): void {
 export async function landingFellBack(page: Page, mark: LoginMark): Promise<string | null> {
   await gotoEnd(page, mark.landingUrl, { waitUntil: "load" });
   await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
-  return loggedOutReasonNl(mark, { asked: mark.landingUrl, final: page.url(), passwordField: await passwordFieldShows(page) });
+  const final = await addressAfterLateRedirect(page, mark, mark.landingUrl);
+  return loggedOutReasonNl(mark, { asked: mark.landingUrl, final, passwordField: await passwordFieldShows(page) });
 }
 
 /** Stop with a `LoginExpired` when the page that only shows with a session is the login screen. */
@@ -490,7 +640,9 @@ export async function confirmLoginOn(page: Page, mark: LoginMark): Promise<void>
 export async function watchLogin(page: Page, asked: string): Promise<boolean> {
   const mark = runLoginMark();
   if (!mark) return false;
-  const suspicion = loggedOutReasonNl(mark, { asked, final: page.url(), passwordField: await passwordFieldShows(page) });
+  // A site that sends a visitor without a session away in the page itself does so a moment after the page loaded.
+  const final = await addressAfterLateRedirect(page, mark, asked);
+  const suspicion = loggedOutReasonNl(mark, { asked, final, passwordField: await passwordFieldShows(page) });
   if (!suspicion) return false;
   if (samePage(asked, mark.landingUrl) || (await landingFellBack(page, mark))) expire(asked, suspicion);
   return true;

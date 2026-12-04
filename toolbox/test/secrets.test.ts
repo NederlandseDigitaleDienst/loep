@@ -21,7 +21,7 @@ import { seal } from "../src/commands/verify.ts";
 import { setFixedReads } from "../src/lib/reads.ts";
 import { appendRunLine, writeFileAtomic, writeJson } from "../src/lib/canonical.ts";
 import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, RUN_SECRETS_FILE, registerSessionSecrets, renewSessionSecrets, SESSION_COOKIE_SOURCE, sessionWithAliases, setRunLogin, writeLoginFile, type LoginSession } from "../src/lib/login.ts";
-import { endContextSecrets, MAX_PREVIOUS, MAX_SLOTS, MIN_BINARY_VALUE, maskBytes, maskText, readPrivate, readSecretEvents, readSecretsFile, registerSecret, scanRun, secretLimitationsNl, secretsLinesNl, Shield, shieldForRun, type RunSecret } from "../src/lib/secrets.ts";
+import { endContextSecrets, MAX_EVERY_CHARACTER, MAX_PATTERN_COST, MAX_PREVIOUS, MAX_SLOTS, MIN_BINARY_VALUE, maskBytes, maskText, readPrivate, readSecretEvents, readSecretsFile, registerSecret, scanRun, secretLimitationsNl, secretsLinesNl, Shield, shieldForRun, spellings, type RunSecret } from "../src/lib/secrets.ts";
 import type { ReceivedMail } from "../src/lib/mailbox.ts";
 import { notHashed } from "../src/lib/seal.ts";
 import { cookieFitsHost } from "../src/lib/timelimits.ts";
@@ -587,6 +587,38 @@ test("the values of a session are in the register, the browser starts with alias
   } finally {
     rmSync(run, { recursive: true, force: true });
   }
+});
+
+test("a stored value of a session may also go to an origin declared a test environment with the site, never to one declared apart", () => {
+  const site = "http://localhost:1";
+  const api = "http://api.localhost:1";
+  const chat = "http://chat.localhost:1";
+  const declaredBy = { name: "T", role: "beheerder" };
+  const reachOf = (run: string): { cookie: string[]; stored: string[] } => {
+    const secrets = readSecretsFile(run)!.secrets;
+    return { cookie: secrets.find((secret) => secret.real === COOKIE)!.origins, stored: secrets.find((secret) => secret.real === STORED)!.origins };
+  };
+  const withGrant = (writes: unknown, inProcess = false): { cookie: string[]; stored: string[] } => {
+    const run = runOn(site);
+    try {
+      writeLoginFile(join(run, LOGIN_SESSION_FILE), loginSession(site));
+      if (inProcess) setRunLogin(run, { writes: writes as never });
+      else writeFileSync(join(run, "manifest.json"), JSON.stringify({ writes }));
+      registerSessionSecrets(run);
+      return reachOf(run);
+    } finally {
+      setRunLogin(null);
+      rmSync(run, { recursive: true, force: true });
+    }
+  };
+  const declared = { origin: site, alsoOrigins: [api], local: false, declaredBy, declaredAt: "2026-12-03T10:00:00.000Z" };
+  const fromManifest = withGrant(declared);
+  assert.ok(fromManifest.stored.includes(api), JSON.stringify(fromManifest));
+  assert.deepEqual(fromManifest.cookie, [], "a cookie goes where the browser sends it, and no further");
+  assert.ok(withGrant(declared, true).stored.includes(api), "during inventory the permission comes from the process");
+  assert.ok(!withGrant({ ...declared, local: true, declaredBy: null }).stored.includes(api), "a grant for this machine is no declaration");
+  const apart = withGrant({ origin: chat, local: false, declaredBy, declaredAt: "2026-12-03T10:00:00.000Z" });
+  assert.ok(!apart.stored.includes(chat), "a declaration without the site of the login gets no value of the session");
 });
 
 test("a session cookie is nowhere in the run after a run with a login, the site gets it, and one the site renews is a secret at once", async () => {
@@ -1160,17 +1192,112 @@ test("I: a mail that cannot be taken in is skipped, named without its content, a
 
 const randomValue = (length: number): string => randomBytes(length).toString("base64url").slice(0, length);
 
-test("a value of some kilobytes is one value like any other, also spelled in a mix right across its length", () => {
-  const long = randomValue(6000);
+/** A random value with a sign at each of these places. */
+const withSigns = (length: number, at: readonly number[], signs = "+/=.~"): string => [...randomValue(length)].map((character, index) => (at.includes(index) ? signs[index % signs.length]! : character)).join("");
+
+test("a value of some kilobytes is one value like any other, also with its signs spelled in a mix right across its length", () => {
+  const places = [0, 511, 512, 513, 2048, 5999];
+  const long = withSigns(6000, places);
   const shield = new Shield({ secrets: [secretFor(long)] });
   const alias = shield.secrets[0]!.alias;
   assert.equal(shield.inward(`voor ${long} na`), `voor ${alias} na`);
-  for (const at of [0, 511, 512, 513, 2048, 5999]) {
+  for (const at of places) {
     const mixed = `${long.slice(0, at)}%${long.charCodeAt(at).toString(16)}${long.slice(at + 1)}`;
     assert.equal(shield.inward(`voor ${mixed} na`), `voor ${alias} na`, `escaped at ${at}`);
   }
+  // As Go writes a value in a script: + as \u002b and / as \/, both in one value.
+  const go = long.replaceAll("+", "\\u002b").replaceAll("/", "\\/").replaceAll("=", "&#61;");
+  assert.equal(shield.inward(`voor ${go} na`), `voor ${alias} na`);
   const almost = `${long.slice(0, 5000)}!${long.slice(5001)}`;
   assert.equal(shield.inward(almost), almost, "the same up to one character is another value");
+});
+
+test("a long value is still found in each spelling there is for it, also when its signs cost more than a shield may compile", () => {
+  const long = withSigns(400, [3, 50, 51, 200, 399]);
+  const signs = Array.from({ length: 2 * MAX_PATTERN_COST + 200 }, (_, index) => (index % 2 === 0 ? "+/=&<"[index % 5]! : "a"));
+  const expensive = signs.join("");
+  for (const value of [long, expensive]) {
+    const shield = new Shield({ secrets: [secretFor(value)] });
+    const alias = shield.secrets[0]!.alias;
+    const forms = spellings(value, value).map(([spelled]) => spelled);
+    assert.ok(forms.length >= 8, `${forms.length}`);
+    for (const form of forms) {
+      assert.equal(shield.inward(`<p>${form}</p>`), `<p>${alias}</p>`, form.slice(0, 40));
+      assert.equal(shield.inward(`${form} en ${form}`), `${alias} en ${alias}`, form.slice(0, 40));
+    }
+    assert.deepEqual(shield.carriedTo("http://elders.example/", [`t=${forms[1]}`], ["http://localhost:1/"]).length, 1);
+  }
+});
+
+test("what a long value no longer matches: a letter in it escaped by itself, and over the budget a mix of signs; a short value still is", () => {
+  const long = withSigns(MAX_EVERY_CHARACTER + 1, [10, 20]);
+  const letter = [...long].findIndex((character) => /[A-Za-z]/.test(character));
+  const escaped = `${long.slice(0, letter)}&#${long.charCodeAt(letter)};${long.slice(letter + 1)}`;
+  const shield = new Shield({ secrets: [secretFor(long)] });
+  assert.equal(shield.inward(escaped), escaped, "a letter escaped by itself in a long value");
+  const short = long.slice(0, MAX_EVERY_CHARACTER);
+  const shortShield = new Shield({ secrets: [secretFor(short)] });
+  const shortEscaped = `${short.slice(0, letter)}&#${short.charCodeAt(letter)};${short.slice(letter + 1)}`;
+  assert.equal(shortShield.inward(shortEscaped), shortShield.secrets[0]!.alias, "a value up to the limit keeps a choice for every character");
+  // Over the budget a value is found by its whole spellings alone.
+  const expensive = Array.from({ length: 2 * MAX_PATTERN_COST + 200 }, (_, index) => (index % 2 === 0 ? "+/"[index % 4 === 0 ? 0 : 1]! : "a")).join("");
+  const mixed = expensive.replace("+", "%2B").replace("/", "&#47;");
+  assert.equal(new Shield({ secrets: [secretFor(expensive)] }).inward(mixed), mixed);
+});
+
+/** Room for code in these tests: x64 code is about twice the size of arm64 code (23 MB here on arm64, 49 MB on the x64 runners), and the old patterns took 240 MB. */
+const MAX_TEST_CODE = 96 * 1024 * 1024;
+
+test("a register of a run with a login, with some dozens of cookies and their old values, stays far under the room for code, and a large body is swapped", () => {
+  // In a real run 62 session cookies made 210 MB of compiled patterns, in a region of some 256 MB, and the process stopped.
+  const script = `
+    import v8 from "node:v8";
+    import { randomBytes } from "node:crypto";
+    const { Shield } = await import(${JSON.stringify(fileURLToPath(new URL("../src/lib/secrets.ts", import.meta.url)))});
+    const code = () => v8.getHeapSpaceStatistics().filter((space) => space.space_name.startsWith("code")).reduce((sum, space) => sum + space.space_used_size, 0);
+    const value = (length) => randomBytes(length).toString("base64").slice(0, length);
+    const secrets = Array.from({ length: 62 }, (_, index) => {
+      const length = index % 4 === 0 ? 48 : 400;
+      return { real: value(length), alias: "loepsecret" + String(index).padStart(length - 10, "x"), source: "session-cookie", origins: ["https://a.example"], ...(index < 32 ? { slot: String(index), previous: Array.from({ length: 8 }, () => value(length)) } : {}), at: "" };
+    });
+    const before = code();
+    const shield = new Shield({ secrets });
+    const line = "<p>" + secrets.map((secret, index) => index % 2 === 0 ? secret.real : encodeURIComponent(secret.previous?.[3] ?? secret.real)).join(" ") + "</p>";
+    const body = Buffer.from(line.repeat(Math.ceil(1_000_000 / line.length)));
+    const swapped = shield.inwardBytes(body, "text/html").toString("latin1");
+    shield.reaching("https://a.example/").inwardBytes(body, "text/html");
+    const left = secrets.filter((secret) => swapped.includes(secret.real) || (secret.previous ?? []).some((old) => swapped.includes(encodeURIComponent(old))));
+    console.log(JSON.stringify({ code: code() - before, left: left.length }));
+  `;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 120_000 });
+  assert.equal(result.status, 0, result.stderr.slice(-2000));
+  const { code, left } = JSON.parse(result.stdout.trim().split("\n").at(-1)!) as { code: number; left: number };
+  assert.equal(left, 0);
+  assert.ok(code < MAX_TEST_CODE, `${(code / 1024 / 1024).toFixed(1)} MB of code`);
+});
+
+test("a cookie that went from a long token to a short value keeps its old tokens within the room for code", () => {
+  // A short value counts as a word and always has its pattern; its old long values may not ride along on that.
+  const script = `
+    import v8 from "node:v8";
+    import { randomBytes } from "node:crypto";
+    const { Shield } = await import(${JSON.stringify(fileURLToPath(new URL("../src/lib/secrets.ts", import.meta.url)))});
+    const code = () => v8.getHeapSpaceStatistics().filter((space) => space.space_name.startsWith("code")).reduce((sum, space) => sum + space.space_used_size, 0);
+    const value = (length) => randomBytes(length).toString("base64").slice(0, length);
+    const secrets = Array.from({ length: 32 }, (_, index) => ({ real: value(7), alias: "loepsecret" + String(index).padStart(6, "x"), source: "session-cookie", origins: ["https://a.example"], slot: String(index), previous: Array.from({ length: 8 }, () => value(400)), at: "" }));
+    const before = code();
+    const shield = new Shield({ secrets });
+    const line = "<p>" + secrets.map((secret) => encodeURIComponent(secret.previous[3])).join(" ") + "</p>";
+    const body = Buffer.from(line.repeat(Math.ceil(1_000_000 / line.length)));
+    const swapped = shield.inwardBytes(body, "text/html").toString("latin1");
+    const left = secrets.filter((secret) => swapped.includes(encodeURIComponent(secret.previous[3])));
+    console.log(JSON.stringify({ code: code() - before, left: left.length }));
+  `;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 120_000 });
+  assert.equal(result.status, 0, result.stderr.slice(-2000));
+  const { code, left } = JSON.parse(result.stdout.trim().split("\n").at(-1)!) as { code: number; left: number };
+  assert.equal(left, 0);
+  assert.ok(code < MAX_TEST_CODE, `${(code / 1024 / 1024).toFixed(1)} MB of code`);
 });
 
 test("a run with a session token of some kilobytes works: the browser starts, the site gets it, and it is nowhere in the run", async () => {
@@ -1251,6 +1378,95 @@ test("a stored token goes to every origin of the run, as a script sends it to it
     await site.close();
     rmSync(run, { recursive: true, force: true });
   }
+});
+
+/** A request the page sends to the API with a stored value in a header: `prefix` goes in front of the value. */
+type Ask = { path: string; method: string; header: string; prefix?: string };
+
+const DECLARED = { local: false, declaredBy: { name: "T", role: "beheerder" }, declaredAt: "2026-12-03T10:00:00.000Z", spacingSeconds: 0 };
+
+/**
+ * What an API on a host of its own heard of a stored value of the login, under this permission, when the page asks it
+ * these requests in a session or in the sweep. `/weg` on the API sends the browser on to a host nobody declared, which
+ * says what it got in that header.
+ */
+async function storedValueTo(writes: (site: string, api: string) => unknown, asks: Ask[], where: "session" | "sweep" = "session"): Promise<{ heard: { method: string; path: string; value: string | undefined }[]; elsewhere: (string | undefined)[]; blocked: Guard["blocked"] }> {
+  const other = await siteWith((_request, response) => void response.writeHead(200, { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }).end("ander"));
+  const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "x-organisatie, authorization", "access-control-allow-methods": "GET, POST" };
+  const api = await siteWith((request, response) => {
+    if (request.url === "/weg" && request.method !== "OPTIONS") return void response.writeHead(302, { ...cors, location: `${other.origin}/ik` }).end();
+    response.writeHead(200, { ...cors, "content-type": "text/plain" }).end("api");
+  });
+  const site = await siteWith((_request, response) => html(response, "<h1>App</h1>"));
+  const run = runOn(site.origin);
+  const login = { ...loginSession(site.origin), storageState: { cookies: [], origins: [{ origin: site.origin, localStorage: [{ name: "org", value: STORED }] }] } };
+  writeFileSync(join(run, "manifest.json"), JSON.stringify({ login: { origin: site.origin, loginUrl: login.loginUrl, landingUrl: login.landingUrl }, writes: writes(site.origin, api.origin) }));
+  writeLoginFile(join(run, LOGIN_SESSION_FILE), login);
+  setRunLogin(run);
+  if (where === "sweep") setRunScope(run);
+  const browser = await launched("chromium");
+  const session = where === "session" ? await sessionOn(run, browser) : null;
+  const context = session ? session.page.context() : await newContext(browser, { runDir: run });
+  try {
+    const page = session ? session.page : await context.newPage();
+    if (session) await loadPage(page, `${site.origin}/`);
+    else await page.goto(`${site.origin}/`);
+    for (const ask of asks) {
+      await page.evaluate(([url, ask]) => fetch(url!, { method: ask.method, headers: { [ask.header]: `${ask.prefix ?? ""}${localStorage.getItem("org")}` } }).catch(() => undefined), [`${api.origin}${ask.path}`, ask] as const);
+    }
+    assert.deepEqual(filesHolding(run, STORED), []);
+    const heard = api.heard.filter((request) => request.method !== "OPTIONS").map((request) => {
+      const header = asks.find((ask) => ask.path === request.url && ask.method === request.method)?.header ?? "x-organisatie";
+      return { method: request.method, path: request.url, value: request.headers[header] as string | undefined };
+    });
+    const elsewhere = other.heard.filter((request) => request.method !== "OPTIONS").map((request) => request.headers["x-organisatie"] as string | undefined);
+    return { heard, elsewhere, blocked: session?.guard.blocked ?? [] };
+  } finally {
+    setRunLogin(null);
+    if (where === "sweep") setRunScope(null);
+    await context.close();
+    await api.close();
+    await other.close();
+    await site.close();
+    rmSync(run, { recursive: true, force: true });
+  }
+}
+
+const withSite = (site: string, api: string): unknown => ({ origin: site, alsoOrigins: [api], ...DECLARED });
+const apart = (site: string, api: string): unknown => ({ origin: site, ...DECLARED, alsoGrants: [{ origin: api, ...DECLARED }] });
+
+test("a stored value goes to an API declared a test environment together with the site of the login, with GET as with a write, also as authorization", async () => {
+  const asks: Ask[] = [
+    { path: "/ik", method: "GET", header: "x-organisatie" },
+    { path: "/ik", method: "POST", header: "x-organisatie" },
+    { path: "/sleutel", method: "GET", header: "authorization", prefix: "Bearer " },
+  ];
+  const { heard, blocked } = await storedValueTo(withSite, asks);
+  assert.deepEqual(heard, [{ method: "GET", path: "/ik", value: STORED }, { method: "POST", path: "/ik", value: STORED }, { method: "GET", path: "/sleutel", value: `Bearer ${STORED}` }], JSON.stringify(blocked));
+  assert.ok(!blocked.some((entry) => entry.kind === "scope"), JSON.stringify(blocked));
+});
+
+test("the sweep sends a stored value to an API declared together with the site of the login, as a session does", async () => {
+  const { heard } = await storedValueTo(withSite, [{ path: "/ik", method: "GET", header: "x-organisatie" }, { path: "/sleutel", method: "GET", header: "authorization", prefix: "Bearer " }], "sweep");
+  assert.deepEqual(heard, [{ method: "GET", path: "/ik", value: STORED }, { method: "GET", path: "/sleutel", value: `Bearer ${STORED}` }]);
+});
+
+test("a redirect from a declared API to a host nobody declared does not take the stored value along, in a session and in the sweep", async () => {
+  for (const where of ["session", "sweep"] as const) {
+    const { heard, elsewhere } = await storedValueTo(withSite, [{ path: "/weg", method: "GET", header: "x-organisatie" }], where);
+    assert.deepEqual(heard, [{ method: "GET", path: "/weg", value: STORED }], where);
+    // Chromium follows the redirect of a fetch itself, past the route, as it does from the site: at most the alias arrives, which the boundary does not swap for a host outside the reach of the value.
+    assert.ok(elsewhere.every((value) => value !== STORED && !value?.includes(STORED)), `${where}: ${JSON.stringify(elsewhere)}`);
+  }
+});
+
+test("a stored value stays off an API declared in a grant of its own, without the site of the login, in a session and in the sweep", async () => {
+  const { heard, blocked } = await storedValueTo(apart, [{ path: "/ik", method: "GET", header: "x-organisatie" }, { path: "/ik", method: "POST", header: "x-organisatie" }]);
+  assert.ok(!heard.some((request) => request.value === STORED), JSON.stringify(heard));
+  assert.ok(!heard.some((request) => request.method === "GET"), "the read is held back");
+  assert.ok(blocked.some((entry) => entry.kind === "scope" && /geheim/.test(entry.reasonNl ?? "")), JSON.stringify(blocked));
+  const swept = await storedValueTo(apart, [{ path: "/ik", method: "GET", header: "x-organisatie" }], "sweep");
+  assert.deepEqual(swept.heard, [], "the sweep holds the read back too");
 });
 
 test("a stored token stays off an address that is no part of the run: the scope holds the request back and says so, with or without secrets", async () => {
@@ -1905,3 +2121,4 @@ test("a run without secrets has no boundary: no proxy, no register, no file more
   assert.equal(child.stderr, "");
   assert.equal(child.stdout, "false", "a run without secrets does not load a line of mockttp");
 });
+

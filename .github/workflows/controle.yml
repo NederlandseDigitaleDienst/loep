@@ -138,12 +138,14 @@ jobs:
         run: |
           if [ "$EVENT" = merge_group ]; then
             changed="$(git diff --name-only "$QUEUE_BASE" HEAD)"
+            # A procedure that asks for other evidence changes what its dossier holds, and the check holds every dossier to a ceiling (#852).
+            if git diff "$QUEUE_BASE" HEAD -- 'procedures/*.md' | grep -Eq '^[-+](evidence|inapplicable_if_zero):'; then changed="$(printf '%s\nprocedures/evidence' "$changed")"; fi
           else
             changed="toolbox/src/lib/"
           fi
           # The code of the sweep, the versions of the rule engines, the fixture site with its key, and the check itself.
           # A change to this workflow or its actions runs both, so that every part of it has run once before it lands.
-          if echo "$changed" | grep -Eq '^(toolbox/src/|toolbox/package-lock\.json|toolbox/fixtures/|toolbox/scripts/sweep-check\.ts|\.github/workflows/controle\.yml|\.github/actions/)'; then echo "src=true" >> "$GITHUB_OUTPUT"; else echo "src=false" >> "$GITHUB_OUTPUT"; fi
+          if echo "$changed" | grep -Eq '^(toolbox/src/|toolbox/package-lock\.json|toolbox/fixtures/|toolbox/scripts/sweep-check\.ts|procedures/evidence$|\.github/workflows/controle\.yml|\.github/actions/)'; then echo "src=true" >> "$GITHUB_OUTPUT"; else echo "src=false" >> "$GITHUB_OUTPUT"; fi
           if echo "$changed" | grep -Eq '^(toolbox/src/(lib/|instruments/contrast\.ts|commands/contrast\.ts|commands/calibrate\.ts)|toolbox/package-lock\.json|toolbox/scripts/calibrate-compare\.ts|\.github/workflows/controle\.yml|\.github/actions/)'; then echo "ijk=true" >> "$GITHUB_OUTPUT"; else echo "ijk=false" >> "$GITHUB_OUTPUT"; fi
 
   installatie:

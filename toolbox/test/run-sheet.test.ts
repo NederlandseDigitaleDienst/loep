@@ -175,6 +175,11 @@ test("the check holds a sheet to what it may contain, and a site with an ordinar
   // The host of the site in a value, with or without www. What is said names the kind and the field, never the value: it is passed on in the open.
   assert.deepEqual(sheetLeaks({ ...sheet, purpose: "www.voorbeeldstad.nl" }, site), ["de host van de site, in purpose", "een adres, in purpose"]);
   assert.deepEqual(sheetLeaks({ ...sheet, models: ["voorbeeldstad.nl-model"] }, site), ["de host van de site, in models", "een adres, in models"]);
+  // The host of the address the report names (evaluate --url) and of a further origin are the site too, also when the run never visited them.
+  const named = { ...site, address: "https://www.hoofdsite.example/", origins: ["https://loket.voorbeeld.example"] };
+  assert.deepEqual(sheetLeaks({ ...sheet, models: ["hoofdsite.example-model"] }, site), [], "a host the check is not told about is not found");
+  assert.deepEqual(sheetLeaks({ ...sheet, models: ["hoofdsite.example-model"] }, named), ["de host van de site, in models"]);
+  assert.deepEqual(sheetLeaks({ ...sheet, models: ["loket.voorbeeld.example"] }, named), ["de host van de site, in models"]);
   // The name of the site where an agent or an engine gave a string: as a model, as a rule.
   assert.deepEqual(sheetLeaks({ ...sheet, models: ["Voorbeeldstad"] }, site), ["de naam van de site, in models"]);
   assert.deepEqual(sheetLeaks({ ...sheet, sweep: [{ ...sheet.sweep[0]!, rule: "voorbeeldstad" }] }, site), ["de naam van de site, in sweep"]);

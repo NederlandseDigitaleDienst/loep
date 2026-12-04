@@ -23,6 +23,7 @@ import type { SkipLinkAim } from "../src/lib/rundata.ts";
 import { mediaReport } from "../src/instruments/media.ts";
 import { downEventTargets, downKind, probeDownEvent } from "../src/instruments/pointer.ts";
 import { coversContent, overlays } from "../src/session/recipe.ts";
+import { textBehindSomething } from "../src/commands/modelsweep.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
 
 let site: FixtureServer;
@@ -410,6 +411,21 @@ test("a column that stays in place next to the content covers nothing; a bar ove
   assert.equal(bar!.covers!.scrolled!.example, "Link onderaan, achter de vaste balk");
   assert.equal(coversContent(bar!), true);
   assert.equal(await over.evaluate(() => window.scrollY), 0);
+  assert.equal(bar!.modal, false, "a bar is no dialog");
+  // A closed help dialog inside a fixed bar does not make the bar a dialog; an open dialog in a fixed layer does.
+  await over.evaluate(() => {
+    const help = document.createElement("div");
+    help.id = "hulp";
+    help.style.cssText = "position:fixed;top:0;left:0;width:300px;height:60px;background:#eee";
+    help.innerHTML = "Hulp<dialog>Uitleg</dialog>";
+    const layer = document.createElement("div");
+    layer.id = "venster";
+    layer.style.cssText = "position:fixed;top:100px;left:100px;width:400px;height:300px;background:#fff";
+    layer.innerHTML = "<dialog open>Weet u het zeker?</dialog>";
+    document.body.append(help, layer);
+  });
+  const layers = await overlays(over);
+  assert.deepEqual(["#hulp", "#venster"].map((id) => layers.find((layer) => layer.path.join(" ") === id)?.modal), [false, true]);
   await over.context().close();
 });
 
@@ -548,6 +564,27 @@ test("the tab walk of a page that puts focus in its search field on load starts 
   await page.locator("input").focus();
   const fromFocus = (await tabWalk(page, { focusDir: join(dir, "focus-on"), focusPath: "focus-on" })) as { stops: { text: string }[] };
   assert.equal(fromFocus.stops[0]!.text, "Aangedreven door een zoekdienst");
+  assert.equal((fromFocus as { completedBy?: string }).completedBy, "left-document", "a walk that left the document from the middle saw only what came after its start");
+  // A dialog that keeps focus inside: the walk comes back to its first stop and has seen all of it.
+  await page.evaluate(() => {
+    document.body.innerHTML = '<div role="dialog"><button id="een">Een</button><button id="twee">Twee</button></div>';
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Tab" && document.activeElement?.id === "twee") {
+        event.preventDefault();
+        document.getElementById("een")!.focus();
+      }
+    });
+    document.getElementById("een")!.focus();
+  });
+  let focusWhenAsked: string | null = null;
+  const stillOpen = async (): Promise<boolean> => {
+    focusWhenAsked = await page.evaluate(() => document.activeElement?.id ?? null);
+    return true;
+  };
+  const trapped = (await tabWalk(page, { focusDir: join(dir, "focus-trap"), focusPath: "focus-trap", stillOpen })) as { outcome: string; completedBy?: string; stateStillReachedAfterwards?: boolean };
+  assert.deepEqual([trapped.outcome, trapped.completedBy, trapped.stateStillReachedAfterwards], ["completed", "back-at-first-stop", true]);
+  // The walk began on Een; its first stop is Twee, and it ends when Tab brings focus back there.
+  assert.equal(focusWhenAsked, "twee", "asked right after the last Tab, before the walk takes focus away");
   await page.context().close();
 });
 
@@ -601,5 +638,34 @@ test("the boundary of a radio button clipped to a pixel is measured on the label
   assert.equal(controls.find((control) => control.where === "#hidden-box")!.box.width, labelWidth);
   assert.equal((await elementContrast(page, ["#box-label"]))!.control!.where, "#hidden-box");
   assert.equal(controls.find((control) => control.where === "#by-mail")!.box.width, 13);
+  await page.context().close();
+});
+
+test("an element without text gets a name from the DOM: aria-labelledby, title, the alt of an image or the label of an icon", async () => {
+  const page = await open("/search-focus.html");
+  await page.evaluate(() => {
+    document.body.innerHTML = `
+      <span id="kop">Nieuwsbrief</span>
+      <button id="a" aria-labelledby="kop"></button>
+      <button id="b" title="Zoeken"></button>
+      <button id="c"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="Menu" width="16" height="16"></button>
+      <button id="d"><svg role="img" aria-label="Sluiten" width="16" height="16"></svg></button>
+      <button id="e">Verder</button>`;
+  });
+  const facts = await call<{ controls: { path: string[]; text: string; domLabel?: string }[] }>(page, "collectFacts");
+  const label = (id: string) => facts.controls.find((control) => control.path.join(" ").endsWith(`#${id}`))?.domLabel;
+  assert.deepEqual(["a", "b", "c", "d", "e"].map(label), ["Nieuwsbrief", "Zoeken", "Menu", "Sluiten", undefined], "an element with text of its own needs none");
+  await page.context().close();
+});
+
+test("a control under an open dialog lies behind a layer, a control inside the dialog does not, also under another element there, and a sticky header is no dialog (#829)", async () => {
+  const page = await open("/layer.html");
+  const [inHeader] = await textBehindSomething(page, ["#kop"]);
+  assert.ok(inHeader, "a sticky layer that holds both is no dialog: what lies over the button is reported");
+  await page.click("#opent");
+  const [behind, inside, underBadge] = await textBehindSomething(page, ["#opent", "#sluit", "#onder"]);
+  assert.ok(behind, "the button of the page under the dialog");
+  assert.equal(inside, null);
+  assert.equal(underBadge, null, "the badge is part of the same dialog");
   await page.context().close();
 });

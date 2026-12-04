@@ -92,6 +92,8 @@ export async function overflowGeometryAtSize(page: Page, viewport: { width: numb
 }
 
 const SETTLE_AFTER_RESIZE_MS = 250;
+/** A window at 200% zoom is half as wide: below this width that is narrower than 320 pixels, which is the reflow of 1.4.10, not 1.4.4. */
+export const ZOOM200_MIN_WIDTH = 640;
 export const TEXT_SPACING_NOTE = "WCAG 1.4.12: line height 1.5, paragraph spacing 2em, letter spacing 0.12em, word spacing 0.16em, forced in the document and in every shadow root, also in shadow roots that appear later";
 
 export interface TextSpacingResult {

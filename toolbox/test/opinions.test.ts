@@ -1391,7 +1391,7 @@ test("paste puts a fixed value in a field the way a user does and says when the 
   assert.equal(refused.reason, "een paste-handler van de pagina hield het plakken tegen");
   assert.deepEqual(refused.appeared, ["Plakken is hier niet toegestaan."]);
   const record = observation(refused.id).result as unknown as { arrived: boolean; prevented: string; pasteEvent: { fired: boolean; prevented: boolean }; lengthBefore: number; lengthAfter: number; fieldType: string };
-  assert.deepEqual({ arrived: record.arrived, prevented: record.prevented, pasteEvent: record.pasteEvent, lengthBefore: record.lengthBefore, lengthAfter: record.lengthAfter, fieldType: record.fieldType }, { arrived: false, prevented: "paste", pasteEvent: { fired: true, prevented: true }, lengthBefore: 0, lengthAfter: 0, fieldType: "password" });
+  assert.deepEqual({ arrived: record.arrived, prevented: record.prevented, pasteEvent: record.pasteEvent, lengthBefore: record.lengthBefore, lengthAfter: record.lengthAfter, fieldType: record.fieldType }, { arrived: false, prevented: "paste", pasteEvent: { fired: true, prevented: true, onField: true }, lengthBefore: 0, lengthAfter: 0, fieldType: "password" });
   const input = await loep("paste", ["css:#no-input", "text"]);
   assert.deepEqual({ arrived: input.arrived, prevented: input.prevented }, { arrived: false, prevented: "beforeinput-handler" });
   const fixed = await loep("paste", ["css:#read-only", "text"]);

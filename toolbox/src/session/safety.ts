@@ -1,15 +1,16 @@
 import { createWriteStream, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, CDPSession, Frame, Page, Request } from "playwright";
-import { answeredByCloudflare, bodyOf, fulfillAnswer, opensNoConnection, PAUSE_IN_PAGE_SECONDS, passOn, proceed, sendOrReplay } from "../browser/session.ts";
+import { answeredByCloudflare, bodyOf, environmentFollow, environmentReadOf, fulfillAnswer, opensNoConnection, markRefused, PAUSE_IN_PAGE_SECONDS, passOn, proceed, sendOrReplay, setTestEnvironment } from "../browser/session.ts";
 import { LOCAL_ONLY_ENV, REFUSED_HEADER, REFUSED_STATUS, requireBoundary, shieldedFetch, shieldOf } from "../browser/boundary.ts";
 import { REFUSED_ANSWER } from "../browser/onward.ts";
+import { holdsConnection, holdsFrame } from "../browser/hold.ts";
 import { readJson } from "../lib/canonical.ts";
 import { mailboxForRun, ownRegistration, readMailboxState } from "../lib/mailbox.ts";
 import { maskFile, shieldForRun } from "../lib/secrets.ts";
 import { isChallenge } from "../lib/challenge.ts";
 import { excludedBy, notFoundProbes, privateFromPublicSite, scopeHost, scopeHostOf, scopePrefix, siteOrigins, WEB_SCHEMES } from "../lib/origins.ts";
-import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, loginCookieHeader, logsOut } from "../lib/login.ts";
+import { declaredWithLogin, IDLE_SESSION_FILE, LOGIN_SESSION_FILE, loginCookieHeader, logsOut, siteOriginsOfRun } from "../lib/login.ts";
 import { fixedReadFor, onReadOrigin, pathOf, readDecision, readRuleFor, type ReadRequest } from "../lib/reads.ts";
 import { searchServicesOf, type SearchServiceId } from "../lib/searchbody.ts";
 import { SEARCH_FALLBACK, SEARCH_NONE } from "../lib/searchterm.ts";
@@ -120,6 +121,23 @@ export function setRunScope(runDir: string | null): void {
 
 export const runScope = (): Pick<Scope, "hosts" | "siteHosts" | "runDir" | "excludedPaths" | "notFoundProbes"> | null => sweepScope;
 
+/** The hosts of the site of a run as a scope names them. */
+export function siteHostsOfRun(runDir: string | undefined, also: readonly string[] = []): string[] {
+  if (runDir === undefined) return [];
+  return [...new Set([...siteOriginsOfRun(runDir), ...also].map((origin) => scopeHost(new URL(origin))))];
+}
+
+/**
+ * The scope of a run with a login where the sweep has none: the inventory, the check whether the login holds and the
+ * dry run of the login. The site of the inventory (or as a command announced it before) and the site of the login are the
+ * scope: a secret of the run, an authorization header or a token stays off every other host, whatever the method, as in the sweep.
+ */
+export function loginScopeOf(runDir: string, loginOrigin: string | null): Pick<Scope, "hosts" | "siteHosts" | "runDir" | "excludedPaths" | "notFoundProbes"> | null {
+  const hosts = siteHostsOfRun(runDir, loginOrigin ? [loginOrigin] : []);
+  if (hosts.length === 0) return null;
+  return { hosts, siteHosts: hosts, runDir };
+}
+
 const AUTHORIZATION_OUTSIDE_NL = "het verzoek naar een host buiten de run droeg een authorization-header, zoals een inlogtoken; zoiets gaat nooit naar een andere partij";
 const SECRET_OUTSIDE_NL = "het adres, een header, de body of een cookie van het verzoek naar een host buiten de run bevatte een geheim van de run, zoals een inlogtoken of een cookie van de site; zoiets gaat nooit naar een andere partij";
 const TOKEN_OUTSIDE_NL = "in deze run is ingelogd, en het verzoek naar een host buiten de run droeg iets wat een inlogtoken kan zijn (een JWT, of een header met een naam als token of session); zoiets gaat nooit naar een andere partij";
@@ -128,9 +146,9 @@ const TOKEN_OUTSIDE_NL = "in deze run is ingelogd, en het verzoek naar een host 
  * The name of a header that holds a token of a session, as sites name it (`x-auth-token`, `x-csrftoken`, `x-session-id`).
  * Not the name of a parameter of the query: a map service asks for its tiles with `token=` too.
  */
-const TOKEN_NAME = /token|session|jwt|csrf|xsrf|(?:^|[-_])auth(?:$|[-_])/i;
+export const TOKEN_NAME = /token|session|jwt|csrf|xsrf|(?:^|[-_])auth(?:$|[-_])/i;
 /** A JSON Web Token: two parts in base64url that each start with `{"`, and a signature. */
-const JWT = /eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]*/;
+export const JWT = /eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]*/;
 
 /** Whether a run has a login: then the page can hold a token the site gave it after the login, which is in no register. */
 const hasLogin = (runDir: string): boolean => existsSync(join(runDir, LOGIN_SESSION_FILE)) || existsSync(join(runDir, IDLE_SESSION_FILE));
@@ -142,10 +160,13 @@ const hasLogin = (runDir: string): boolean => existsSync(join(runDir, LOGIN_SESS
  * with a login a token the page got from the site after it is in no register, so there a JWT anywhere, and a header
  * named for a token, count as well; a token of another shape in the query or the path is not recognized. Asked for
  * every request that leaves the hosts of the site: a read with GET, a rendering resource and a fixed read rule alike.
+ * An origin a person declared a test environment together with the site of the login is the run (`declaredWithLogin`):
+ * an app there sends its session to its own API on another host, with GET as with a write.
  * `url`: where the request goes when that is not its own address, as for the next step of a redirect that is fetched
  * or repeated with the headers, the body and the cookies the browser has for that address.
  */
 export async function secretLeavesRunNl(context: BrowserContext, scope: Pick<Scope, "hosts" | "siteHosts" | "runDir">, request: Request, url: string = request.url()): Promise<string | null> {
+  if (scope.runDir !== undefined && declaredWithLogin(scope.runDir, url)) return null;
   const headers = request.headers();
   // A preflight asks whether the request with that header may follow: it is held back as that request would be.
   const preflight = (headers["access-control-request-headers"] ?? "").toLowerCase().split(",").map((name) => name.trim());
@@ -411,6 +432,8 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
     guard.blocked.push({ at: new Date().toISOString(), kind, method, url: url.slice(0, MAX_URL), resourceType });
   };
   watchNotLoaded(context, scope, (entry) => (guard.notLoaded ??= []).push(entry));
+  // The test environment of the run, for the read rules of loep there: from the scope, which has the permission also where this process has no `runWrites`.
+  if (scope.writes) setTestEnvironment(context, { origins: scope.writes.origins, loggedIn: runDir !== undefined && hasLogin(runDir) });
   // What the boundary refused is no answer of the site: it stands in what the session reports, as anything the guard holds back.
   // Only with a boundary: elsewhere such a header comes from the site.
   if (runDir !== undefined && shieldForRun(runDir)) {
@@ -451,7 +474,10 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
     const url = request.url();
     const type = request.resourceType();
     // An aborted navigation replaces the page with an error page. "No content" leaves the page as it was.
-    const refuse = (): Promise<void> => (request.isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient"));
+    const refuse = (): Promise<void> => {
+      markRefused(request);
+      return request.isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient");
+    };
     // The next step of a redirect that is fetched or repeated here carries the headers of this request, and a repeat its body: off the hosts of the site, it is asked again whether a secret of the run goes with it.
     const keepsSecrets = (allowed: (target: string) => boolean) => async (target: string): Promise<boolean> => {
       if (!allowed(target)) return false;
@@ -480,6 +506,15 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
       return proceed(route, context, (target) => inScope(scope, target));
     }
     if (method !== "GET" && method !== "HEAD") {
+      // A read of the test environment of the run: a Connect call that only gets data, or the renewal of the login. Recorded as a read, never counted as sending.
+      // The rules hold only on an origin the person who declared the test environment named, so a secret of the run may go there; a redirect stays on those origins.
+      // A strict scope gives no free read to a declared host the inventory did not set: such a request goes on as a write would, through the budget.
+      const environment = scope.strict && !inScope(scope, url) ? null : environmentReadOf(context, request);
+      if (environment) {
+        (guard.reads ??= []).push({ at: new Date().toISOString(), method, url: url.slice(0, MAX_URL), rule: environment.id, fixed: true });
+        const { mayRepeat, mayFollow } = environmentFollow(context, request, environment);
+        return passOn(route, context, mayRepeat, (target) => mayFollow(target) && (!scope.strict || inScope(scope, target))).then(() => undefined);
+      }
       // A fixed read rule of loep: an embedded player fetching what it shows. Recorded as a read, never counted as sending; a strict scope keeps it out.
       // A navigation, such as a form posting to that address, is no fetch of a player and is never covered.
       // Only a fixed read to the site itself goes without asking whether it carries a secret of the run: a window of another party is in the scope, but is that other party.
@@ -562,6 +597,11 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
   });
   await context.routeWebSocket(/.*/, (socket) => {
     const url = socket.url();
+    // A probe that acts on a field holds the context: a socket opened then never connects (see hold.ts).
+    if (holdsConnection(context)) {
+      note("socket", "GET", url, "websocket");
+      return void socket.close();
+    }
     const refusedBy = blockade?.refuses(url);
     // The socket opens, so the page keeps working, and what the server says still arrives. Nothing the page says is passed on.
     // A socket opens a connection of its own, and on this machine WebKit does that past the proxy.
@@ -596,6 +636,8 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
       });
     }
     socket.onMessage((message) => {
+      // A probe that acts on a field holds back every frame, also to a write origin (see hold.ts).
+      if (holdsFrame(context)) return note("socket", "SEND", url, "websocket");
       // What the check says goes to Cloudflare and takes nothing from the budget: the site never gets it.
       if (challenge && server) return void server.send(message);
       if (!free) return note("socket", "SEND", url, "websocket");

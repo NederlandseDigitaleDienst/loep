@@ -64,8 +64,8 @@ export async function collectFacts(page: Page): Promise<Record<string, unknown>>
   const inFrames = await frameListeners(page);
   facts.frameListeners = inFrames.frames;
   facts.framesNotInspected = inFrames.notInspected;
-  // Audio and video as they are in this state of the page; read only, nothing is pressed.
-  facts.media = await mediaReport(page);
+  // Audio and video as they are in this state of the page; read only, nothing is pressed. With what the sweep needs to listen to each file once.
+  facts.media = await mediaReport(page, { listenFacts: true });
   return facts;
 }
 

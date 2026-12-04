@@ -9,6 +9,7 @@ import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
 import { LONGEST_FAILURE_PAUSE_SECONDS, runBlockade } from "../session/blockade.ts";
 import { guardedDownload, scopeForRun, type Guard, type Scope } from "../session/safety.ts";
+import { listenToRunMedia } from "./listen-media.ts";
 import type { Sample } from "./sample.ts";
 
 /** A document larger than this is not fetched; the reason is recorded. A report of a government with many photos and maps can be 150 MB, and the file is streamed to disk. */
@@ -99,6 +100,8 @@ export interface DocumentsResult {
   read: number;
   notRead: number;
   failed: number;
+  /** The audio and video files of the run, each listened to once (`listenToRunMedia`); absent when the run has none. */
+  media?: { files: number; listened: number; notRead: number; notExamined: number };
 }
 
 const DOCUMENT_TOOLS: { implementation: string; command: string; args: string[]; licence: string }[] = [
@@ -117,10 +120,10 @@ export async function documentTools(): Promise<{ implementation: string; version
 }
 
 /**
- * Fetch and measure every document of the sample, without a language model. A run without
- * documents writes nothing but its line in the manifest.
+ * Fetch and measure every document of the sample, without a language model, and listen to every
+ * audio and video file the sweep found. A run without either writes nothing but its line in the manifest.
  */
-export async function documents(runDir: string): Promise<DocumentsResult> {
+export async function documents(runDir: string, options: { fresh?: boolean | undefined } = {}): Promise<DocumentsResult> {
   const startedAt = stepStart();
   const sample = await readJson<Sample>(join(runDir, "sample.json"));
   const chosen = sample.documents ?? [];
@@ -137,6 +140,8 @@ export async function documents(runDir: string): Promise<DocumentsResult> {
     }
     if (guard.blocked.length > 0) await writeEvidence(runDir, RUN_FILES, "documentsBlocked", guard.blocked);
   }
+  const listened = await listenToRunMedia(runDir, { fresh: options.fresh === true, say: (line) => process.stderr.write(`${line}\n`) });
+  if (listened.files.length > 0) result.media = { files: listened.files.length, listened: listened.files.filter((row) => row.status === "listened").length, notRead: listened.files.filter((row) => row.status === "notRead").length, notExamined: listened.files.filter((row) => row.status === "notExamined").length };
   // Which programs measured, with their versions: a report must be able to say what ran.
   await writeManifest(runDir, { command: "documents", startedAt, ...result, ...(chosen.length > 0 ? { tools: await documentTools() } : {}) });
   return result;

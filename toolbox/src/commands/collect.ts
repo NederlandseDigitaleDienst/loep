@@ -20,11 +20,14 @@ import { controlsOnlyWithSpacing, overflowProbe, textSpacing, visibleControlKeys
 import { CONTENT_VERSION, missedNl, missedResources, missedToRetry, pageContentPath, pageKey, pageStampPath, readStamp, remeasureReason, SWEEP_STAMP_VERSION, type ContentNow, type PageStamp } from "../lib/sweepstamp.ts";
 import { runScope, watchNotLoaded, type NotLoaded } from "../session/safety.ts";
 import { languagesOf } from "../instruments/languages.ts";
+import { textScaling, textSizes, type TextSize } from "../instruments/textsize.ts";
 import { visualOrder } from "../instruments/order.ts";
 import { picturesWithText, recountRecognised, type PictureReport } from "../instruments/pictures.ts";
 import { Crowd, inOrder, sweepAtOnce, withSpacing } from "../lib/atonce.ts";
 import { betweenWidths } from "../instruments/widths.ts";
 import { timeLimits } from "../instruments/timelimits.ts";
+import { mayHoldPasteField, passwordFieldsIn, PASTE_KIND, PASTE_NOTE, pasteProbe, type PasteProbe } from "../instruments/paste.ts";
+import { colourOnlyOrReason } from "../instruments/colouronly.ts";
 import { ModelSweep } from "./modelsweep.ts";
 import { SESSION_WATCH_FILE, startSessionWatch } from "./watch-session.ts";
 import type { Sample, SampleItem } from "./sample.ts";
@@ -208,8 +211,10 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
           // The order of the code against the order on screen, and text laid out with spaces or line breaks (1.3.2).
           await writeEvidence(dir, PAGE_PROBES, "order", await visualOrder(page));
           await writeEvidence(dir, PAGE_PROBES, "spacedtext", { candidates: await call(page, "spacedText") });
-          // The language of text alternatives and names, which the text of the page does not hold (3.1.2).
-          await writeEvidence(dir, PAGE_PROBES, "languages", await languagesOf(page, { blocks: false }));
+          // The language of text alternatives and names, which the text of the page does not hold, and of its longer blocks of text (3.1.2).
+          await writeEvidence(dir, PAGE_PROBES, "languages", await languagesOf(page, { blocks: "page" }));
+          // Repeated items and icons that differ only in colour, with the ratio between the colours (1.4.1). It scrolls and scrolls back.
+          await writeEvidence(dir, PAGE_PROBES, "colouronly", await colourOnlyOrReason(page));
           // The walk draws its numbered picture itself, before any other key is pressed.
           const walk = await tabWalk(page, { continueAfterFocusLoss: true, fromTop: true, focusDir: join(dir, "probes", "focus"), focusPath: "probes/focus", orderPicture: join(dir, "probes", "tabwalk.png") });
           summary.tabwalk = { outcome: walk.outcome, stops: walk.stopCount };
@@ -238,10 +243,14 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
     }
   }
 
+  // The drawn size of the text at 200% zoom, for the comparison with only the text larger below.
+  let zoomSizes: TextSize[] = [];
   for (const probe of VIEWPORT_PROBES) {
     const context = await open({ viewport: probe.viewport, deviceScaleFactor: probe.deviceScaleFactor });
     try {
       await measureLoaded(entry.url, sampledIn(context, `collect:${probe.name}`), async ({ page }) => {
+        // Optional: a page that does not answer this keeps its zoom measurement, and only the text larger is then not laid next to zoom.
+        if (probe.name === "zoom200") zoomSizes = await textSizes(page).catch(() => []);
         const { report, visibleControls, clickables, content } = await overflowProbe(page, join(dir, "probes", `${probe.name}.png`));
         await writeEvidence(dir, PAGE_PROBES, probe.name, { ...probe, ...report, visibleControls, clickables, content });
         summary[probe.name] = { horizontalScroll: report.horizontalScroll, offenders: (report.offenders as unknown[]).length, clipped: (report.clipped as unknown[]).length };
@@ -319,6 +328,55 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
           const media = await withinTime(MEDIA_LIMIT_MS, () => mediaReport(page, { tryControls: true }));
           await writeEvidence(dir, PAGE_PROBES, "media", media.ok ? media.value : { note: "Niet gemeten: de meting van audio en video kwam niet terug.", elements: [], framesNotInspected: [{ address: page.url(), reason: media.reason }] });
         }
+      });
+    } finally {
+      await context.close().catch(() => undefined);
+    }
+  }
+
+  // Pasting into every password field and field for a one-time code (3.3.8), on a page that is then thrown away.
+  // A page whose facts show no such field is not loaded again for it; the file says so.
+  {
+    const facts = await readJson<{ controls?: Parameters<typeof mayHoldPasteField>[0] }>(join(dir, "facts.json")).catch(() => null);
+    if (facts && !mayHoldPasteField(facts.controls ?? [])) {
+      await writeEvidence(dir, PAGE_PROBES, "paste", { note: PASTE_NOTE, pasted: PASTE_KIND, fields: [], skippedNl: "De feiten van de pagina tonen geen wachtwoordveld en geen veld voor een eenmalige code." } satisfies PasteProbe);
+    } else {
+      // The probe closes the context it pasted in, so every attempt gets a context of its own. A paste that fails leaves
+      // no file: the page is then one the dossier names as not examined, and the rest of the page stands.
+      const opened: BrowserContext[] = [];
+      try {
+        const fresh = async (): Promise<Awaited<ReturnType<ReturnType<typeof sampledIn>>>> => {
+          const context = await open({});
+          opened.push(context);
+          return sampledIn(context, "collect:paste")();
+        };
+        await measureLoaded(entry.url, fresh, async ({ page }) => {
+          const probe = await pasteProbe(page, sweep.guard, { passwordFieldsInFacts: passwordFieldsIn(facts?.controls ?? []) });
+          await writeEvidence(dir, PAGE_PROBES, "paste", probe);
+          summary.paste = { fields: probe.fields.length, arrived: probe.fields.filter((field) => field.arrived === true).length, refused: probe.fields.filter((field) => field.arrived === false).length };
+        });
+      } catch (error) {
+        // A session that ran out, or a browser that is gone, is no failure of the paste: it stops the page as everywhere else.
+        if (error instanceof LoginExpired || !browser.isConnected()) throw error;
+        const reason = (error as Error).message.split("\n")[0]!;
+        summary.paste = { failedNl: reason };
+        process.stderr.write(`${entry.url}: paste niet gemeten: ${reason}\n`);
+      } finally {
+        await Promise.all(opened.map((context) => context.close().catch(() => undefined)));
+      }
+    }
+  }
+
+  // Text at 200% the other way a browser offers (1.4.4): the default font size doubled in the default window,
+  // against the same page at the default size, and laid next to the sizes at 200% zoom.
+  {
+    const context = await open({});
+    try {
+      await measureLoaded(entry.url, sampledIn(context, "collect:textscaling"), async ({ page }) => {
+        // A page that does not let its font size be set (an embedded window measured in its place can refuse) keeps the rest of its measurements and says why.
+        const scaling = await (async () => textScaling(page, await textSizes(page), zoomSizes, join(dir, "probes", "textscaling.png")))().catch((error: Error) => ({ failedNl: `alleen de tekst vergroten lukte niet: ${firstLineOf(error)}` }));
+        await writeEvidence(dir, PAGE_PROBES, "textscaling", scaling);
+        summary.textScaling = "failedNl" in scaling ? { failed: true } : { newlyClipped: scaling.textOnly.newlyClipped.length, textGone: scaling.textOnly.textGone.length, byNeither: scaling.byNeither.length };
       });
     } finally {
       await context.close().catch(() => undefined);

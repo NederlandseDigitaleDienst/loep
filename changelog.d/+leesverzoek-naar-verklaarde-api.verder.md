@@ -1,0 +1,1 @@
+Een app achter een inlog die met GET gegevens ophaalt bij een API op een eigen host, krijgt nu antwoord als die API samen met de site als testomgeving is verklaard. loep hield zo'n leesverzoek met een waarde uit de sessie eerst tegen als een geheim dat de run verliet, ook al ging een verzoek dat iets kan wijzigen naar dezelfde API wel door.

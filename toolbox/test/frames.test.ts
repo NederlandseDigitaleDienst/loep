@@ -20,7 +20,7 @@ import { inventory } from "../src/commands/inventory.ts";
 import type { SiteStates } from "../src/commands/modelsweep.ts";
 import { sample } from "../src/commands/sample.ts";
 import { states } from "../src/commands/states.ts";
-import { legend, measuredWhereNl } from "../src/lib/extractors.ts";
+import { legend, measuredWhereNl, siteStates } from "../src/lib/extractors.ts";
 import { loadRun } from "../src/lib/rundata.ts";
 import type { SiteModel } from "../src/lib/sitemodel.ts";
 import { indexObservations, validateJudgeVerdict, type Finding, type JudgeContext, type Verdict } from "../src/lib/verdict.ts";
@@ -556,10 +556,13 @@ test("the probes and the capture of a state work inside a window that counts, on
     assert.ok(result.examined.hoverTargets > 0);
     assert.deepEqual(site.requests.filter((request) => request.method !== "GET").map((request) => request.path), [], "nothing was written");
     // The dossier says where the probes were done.
-    const row = (legend(data, "2.1.1") as Record<string, { measured?: string; states?: { state: string; frame?: string }[] }>);
+    const row = (legend(data, "2.1.1") as Record<string, { measured?: string; states?: string[] }>);
     assert.match(row[label]!.measured!, /De proeven met formulieren, knoppen, losse toetsen, aanwijzen en indrukken zijn ook daar gedaan, binnen het venster$/);
     const onPage = data.pages.find((entry) => entry.item.url === page)!.label;
-    assert.equal(row[onPage]!.states!.find((state) => state.state === "component-speler")!.frame, `gemeten in het ingesloten venster ${player}, op de pagina waar het staat`);
+    // The legend names the state of the page; where it was measured stands once, with the state in siteStates (#852).
+    assert.ok(row[onPage]!.states!.includes("component-speler"));
+    const speler = (siteStates(data, "2.1.1") as { components: { state?: string; frame?: string }[] }).components.find((entry) => entry.state === "component-speler")!;
+    assert.equal(speler.frame, `gemeten in het ingesloten venster ${player}, op de pagina waar het staat`);
 
     // A states.json from before the pointer measured the non-text contrast is measured again, not taken over with nothing found.
     assert.ok(result.hoverNonText!.length > 0);

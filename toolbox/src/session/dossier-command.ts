@@ -21,6 +21,10 @@ interface IndexTask {
 }
 
 const MAX_KEYS_SHOWN = 12;
+/** Said with the legend and the states of the site model: their `coverage` names only what is missing (#852). */
+export const COVERAGE_NOTE_NL = "`coverage` bij een pagina in `legend` of bij een toestand in `siteStates` noemt alleen de metingen die ontbreken; staat er geen `coverage`, dan is alles gemeten.";
+/** Whether the dossier has states of a site model, and so coverage in the short form. */
+const hasStates = (dossier: Record<string, unknown>): boolean => "siteStates" in dossier;
 const thousands = (value: number): string => value.toLocaleString("nl-NL");
 
 /** The dossier a session reads: that of the task the session belongs to, or of the criterion it names. */
@@ -86,6 +90,7 @@ export async function dossierAnswer(runDir: string, session: string, args: strin
     }
     const lines = [
       `Dossier voor ${criterion}. Lees een onderdeel met: loep dossier <onderdeel> [deel]. Dieper kan met een punt: een pagina (legend.P03), een rij (rows.4) of een veld.`,
+      ...(hasStates(dossier) ? [COVERAGE_NOTE_NL] : []),
       "",
       "Telt voor dit criterium. Lees deze helemaal; een oordeel \"passed\" kan pas als dat in deze sessie is gebeurd:",
       ...(counted.length > 0 ? counted : ["  (geen)"]),
@@ -113,6 +118,7 @@ export async function dossierAnswer(runDir: string, session: string, args: strin
       part: `deel ${chunk} van ${chunks.length}`,
       ...(chunk < chunks.length ? { next: `loep dossier ${shownName} ${chunk + 1}` } : {}),
       ...(chunks[chunk - 1]!.includes(", kolommen [") ? { note: "een rij in een tabel is een JSON-lijst met de waarden in de volgorde van de kolommen" } : {}),
+      ...(hasStates(dossier) && ["legend", "siteStates"].includes(path[0]!) ? { coverage: COVERAGE_NOTE_NL } : {}),
     },
     text: chunks[chunk - 1]!,
   };

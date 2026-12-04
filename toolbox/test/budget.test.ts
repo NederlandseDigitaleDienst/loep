@@ -79,6 +79,9 @@ test("what a criterion has to cover is read from the site model and the inventor
   // A criterion about forms applies where the inventory counted a form.
   assert.deepEqual(coverageOf(run, { inapplicableIfZero: ["forms"] }), { pageTypes: 1, states: 4 });
   assert.deepEqual(coverageOf(run, { inapplicableIfZero: ["video"] }), { pageTypes: 0, states: 0 });
+  // A video that only plays in an opened state counts on the page types of that state.
+  const withStates = { ...run, siteStates: { states: [{ id: "process-uitleg", reached: true, pageTypes: ["nieuws"] }] }, stateEvidence: { "process-uitleg": { counts: { video: 1 } } } } as unknown as RunData;
+  assert.deepEqual(coverageOf(withStates, { inapplicableIfZero: ["video"] }), { pageTypes: 1, states: 4 });
 });
 
 let site: FixtureServer;

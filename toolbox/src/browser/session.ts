@@ -2,19 +2,21 @@ import { fileURLToPath } from "node:url";
 import { chromium, type APIResponse, type Browser, type BrowserContext, type Page, type Request, type Response, type Route } from "playwright";
 import type { Crowd } from "../lib/atonce.ts";
 import { CLOUDFLARE_HEADER, isChallenge } from "../lib/challenge.ts";
-import { confirmLoginOn, LoginExpired, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
+import { confirmLoginOn, LoginExpired, loginForRun, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
+import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestEnvironment } from "../lib/environment-reads.ts";
 import { addressOf, fixedReadFor, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, type ReadRequest } from "../lib/reads.ts";
 import { claimInTurn, claimLink, isThisMachine, isWriteOrigin, runWrites, SocketFrames, type PassedWrite, type SendDeadline, type WriteAccess } from "../lib/writes.ts";
 import { LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, OriginBlocked, REFUSAL_STATUSES, runBlockade } from "../session/blockade.ts";
-import { excludedPageNl, MESSAGE_VALUES, noteRefusedByBlockade, onSite, runScope, secretLeavesRunNl } from "../session/safety.ts";
+import { excludedPageNl, loginScopeOf, siteHostsOfRun, MESSAGE_VALUES, noteRefusedByBlockade, onSite, runScope, secretLeavesRunNl } from "../session/safety.ts";
 import { answerRefusalNl, httpRecordings, httpReplayNl, httpSendOf, keptHeaders, playRecording, socketRecordings, type HttpRecordings, type PassedReplay, type Recorder } from "../lib/recordings.ts";
 import { shieldForRun, type Shield } from "../lib/secrets.ts";
 import { readableFrame } from "./call.ts";
 import { refusedByBrowser, type ClipboardWrite } from "./clipboard.ts";
 import { frameAsPage } from "./frame.ts";
+import { holdsConnection, holdsFrame } from "./hold.ts";
 import { gotoEnd, ONWARD_HEADER, onwardPage, passOnwardPage, REFUSED_ANSWER } from "./onward.ts";
 import { boundaryForContext, markInsideBoundary, shieldedFetch, shieldOf } from "./boundary.ts";
-import { trackRequests, waitForQuietNetwork, type SettleNote } from "./settle.ts";
+import { scriptsInFlight, trackRequests, waitForQuietNetwork, type SettleNote } from "./settle.ts";
 
 /** The read-only helper library that is injected into every page under test. */
 export const INPAGE_PATH = fileURLToPath(new URL("./inpage.js", import.meta.url));
@@ -211,6 +213,20 @@ async function forward(route: Route, context: BrowserContext, mayRepeat: MayGo, 
   }
 }
 
+/**
+ * The navigations the run answered with "no content" instead of sending them: that answer looks like one of the
+ * server and is none. A probe asks per request (`wasRefused`), so a real 204 next to a refusal stays an answer.
+ */
+const refusedNavigations = new WeakSet<Request>();
+
+/** Note a navigation that the run is about to answer with "no content" instead of sending it. */
+export const markRefused = (request: Request): void => {
+  if (request.isNavigationRequest()) refusedNavigations.add(request);
+};
+
+/** Whether the run answered this request itself with "no content" because it refused it. */
+export const wasRefused = (request: Request): boolean => refusedNavigations.has(request);
+
 export type WriteOutcome =
   | { kind: "sent"; entry: PassedWrite; repeated: PassedWrite | null }
   | { kind: "replayed"; replay: PassedReplay; noteNl: string }
@@ -223,8 +239,9 @@ export type WriteOutcome =
  * browser next has to be allowed by `mayFollow`; a redirect that repeats the request (307, 308) only goes
  * to the test environment, and that repeat is noted, not counted again. `sender`: the session whose page it is.
  * `until`: a write held back only for the spacing waits for its turn until then (see `claimInTurn`); absent, it does not wait.
+ * `onRefused`: called for a refused write before the browser gets its answer, so a probe that reads a count then sees it.
  */
-export async function sendOrReplay(context: BrowserContext, route: Route, writes: WriteAccess, options: { sender?: string | undefined; mayFollow?: (url: string) => boolean; until?: SendDeadline } = {}): Promise<WriteOutcome> {
+export async function sendOrReplay(context: BrowserContext, route: Route, writes: WriteAccess, options: { sender?: string | undefined; mayFollow?: (url: string) => boolean; until?: SendDeadline; onRefused?: () => void } = {}): Promise<WriteOutcome> {
   const request = route.request();
   const method = request.method();
   const url = request.url();
@@ -241,6 +258,8 @@ export async function sendOrReplay(context: BrowserContext, route: Route, writes
   }
   const claim = await claimInTurn(writes, method, url, { sender: options.sender }, options.until ?? null);
   if (!claim.ok) {
+    options.onRefused?.();
+    markRefused(request);
     await (request.isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient")).catch(() => undefined);
     return { kind: "refused", budget: claim.budget, reasonNl: claim.reasonNl };
   }
@@ -264,6 +283,7 @@ const keepsSecrets = (context: BrowserContext, scope: { hosts: string[]; siteHos
 /** In the sweep, a request to a host outside the run that carries a secret of the run, or an authorization header, does not go (see `secretLeavesRunNl`): whether it was refused. */
 async function refuseLeaving(route: Route, context: BrowserContext, scope: { hosts: string[]; runDir?: string | undefined }): Promise<boolean> {
   if (!(await secretLeavesRunNl(context, scope, route.request()))) return false;
+  markRefused(route.request());
   await (route.request().isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient")).catch(() => undefined);
   return true;
 }
@@ -389,7 +409,31 @@ export async function launchBrowser(): Promise<Browser> {
 export interface WriteGuard {
   active: boolean;
   blocked: number;
+  /** Socket messages of the page that went to the server, also on a socket opened before a probe watched. Absent until the first. */
+  sent?: number;
+  /**
+   * Navigations that could change something (no GET or HEAD) that the context refused, whatever the reason: past the budget,
+   * to an origin where the run may not send, to a site that refused the run. They are answered with "no content", so the
+   * browser sees no failed request and the page stays. Absent until the first.
+   */
+  refusedNavigations?: number;
 }
+
+/** Count a navigation that could change something and that the context refused: it is answered, so no probe sees it fail. */
+const countRefusal = (guard: WriteGuard | undefined, request: Request): void => {
+  if (!request.isNavigationRequest() || request.method() === "GET" || request.method() === "HEAD") return;
+  markRefused(request);
+  if (!guard) return;
+  guard.refusedNavigations = (guard.refusedNavigations ?? 0) + 1;
+};
+
+/** What a guard refused so far: socket messages and navigations that could change something. A probe tells a refused write by its growth. */
+export const refusedSoFar = (guard: WriteGuard): number => guard.blocked + (guard.refusedNavigations ?? 0);
+
+/** Count a socket message that went to the server. */
+const sentBy = (guard: WriteGuard | undefined): void => {
+  if (guard) guard.sent = (guard.sent ?? 0) + 1;
+};
 
 /** Whether the contexts of this browser are given permission to fill the clipboard. */
 export const hasClipboardPermission = (browser: Browser): boolean => browser.browserType().name() === "chromium";
@@ -449,6 +493,91 @@ const cloudflareHosts = new WeakMap<BrowserContext, Set<string>>();
 /** Whether a host answered through Cloudflare in this context. */
 export const answeredByCloudflare = (context: BrowserContext, host: string): boolean => cloudflareHosts.get(context)?.has(host) ?? false;
 
+/** Per context: how many holds are on (see `withWritesHeld`), and how many requests and socket frames they held back. */
+const heldWrites = new WeakMap<BrowserContext, { holds: number; held: number }>();
+
+/**
+ * Hold back every request that is no GET or HEAD, and every socket frame the page sends, in a whole context while
+ * `work` runs, whatever the run may send: for a step that never needs to write, such as closing a dialog. A held
+ * navigation is answered with "no content", so the page stays; any other request is aborted. `held` counts what was
+ * held back since the hold began. The route is registered last, so it goes before every other route of the context.
+ */
+export async function withWritesHeld<T>(context: BrowserContext, work: (held: () => number) => Promise<T>): Promise<T> {
+  const hold = await startHold(context);
+  try {
+    return await work(hold.held);
+  } finally {
+    await hold.release();
+  }
+}
+
+/** The origin of the login of the run this process works for, when it is `runDir`: the manifest has it only once a person logged in through loep. */
+const runLoginMarkOf = (runDir: string): string | null => (runOfLogin() === runDir ? (runLoginMark()?.origin ?? null) : null);
+
+/** Per context: the test environment of the run, for the read rules of loep there (see `environmentReadFor`). */
+const testEnvironments = new WeakMap<BrowserContext, TestEnvironment>();
+
+/** Give a context the test environment of the run; a session sets it from its scope, which knows the origins also when this process has no `runWrites`. */
+export function setTestEnvironment(context: BrowserContext, environment: TestEnvironment | null): void {
+  if (environment && environment.origins.length > 0) testEnvironments.set(context, environment);
+  else testEnvironments.delete(context);
+}
+
+/** The test environment a context reads with, or null: for the dry run of the login, which says whether the check of the login has it. */
+export const testEnvironmentOf = (context: BrowserContext): TestEnvironment | null => testEnvironments.get(context) ?? null;
+
+/** The read rule of loep for the test environment of this context that covers a request, or null; never for a navigation. */
+export function environmentReadOf(context: BrowserContext, request: Request): EnvironmentRead | null {
+  if (request.isNavigationRequest()) return null;
+  return environmentReadFor({ method: request.method(), url: request.url(), headers: request.headers(), bodyBytes: bodyBufferOf(request)?.length ?? null }, testEnvironments.get(context));
+}
+
+/** Whether a request may go on after a read of the test environment: repeated only under the same rule, followed only on the test environment. */
+export function environmentFollow(context: BrowserContext, request: Request, rule: EnvironmentRead): { mayRepeat: MayGo; mayFollow: MayGo } {
+  const environment = testEnvironments.get(context);
+  const same = { method: request.method(), headers: request.headers(), bodyBytes: bodyBufferOf(request)?.length ?? null };
+  return {
+    mayRepeat: (target) => environmentReadFor({ ...same, url: target }, environment)?.id === rule.id,
+    mayFollow: (target) => inTestEnvironment(target, environment?.origins ?? []),
+  };
+}
+
+/** Start a hold as `withWritesHeld` does; it lasts until `release`. Holds nest: writes pass again when the last one ends. */
+async function startHold(context: BrowserContext): Promise<{ held: () => number; release: () => Promise<void> }> {
+  const state = heldWrites.get(context) ?? { holds: 0, held: 0 };
+  heldWrites.set(context, state);
+  const start = state.held;
+  const route = (entry: Route): Promise<void> => {
+    const request = entry.request();
+    if (["GET", "HEAD", "OPTIONS"].includes(request.method())) return entry.fallback();
+    state.held++;
+    markRefused(request);
+    return request.isNavigationRequest() ? entry.fulfill({ status: 204, body: "" }) : entry.abort("blockedbyclient");
+  };
+  state.holds++;
+  await context.route("**/*", route);
+  let released = false;
+  return {
+    held: () => state.held - start,
+    release: async () => {
+      if (released) return;
+      released = true;
+      state.holds--;
+      await context.unroute("**/*", route).catch(() => undefined);
+    },
+  };
+}
+
+/**
+ * Hold back every write of the context of a page until that page is closed: for the last step on a page, after
+ * which a timer of the page can still send (a request half a second after Escape). The page closes with its timers.
+ */
+export async function holdWritesUntilClosed(page: Page): Promise<void> {
+  const hold = await startHold(page.context());
+  if (page.isClosed()) return hold.release();
+  page.once("close", () => void hold.release());
+}
+
 export async function newContext(browser: Browser, options: ContextOptions = {}, guard?: WriteGuard): Promise<BrowserContext> {
   // A run with a login starts every context with the session a person left behind; any other run starts clean, as it did.
   const login = options.storageState ?? runLoginState();
@@ -499,9 +628,17 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   // only writing is allowed: what is on a clipboard is no business of a page under test.
   if (hasClipboardPermission(browser)) await context.grantPermissions(["clipboard-write"]);
   const writes = options.writes === undefined ? runWrites() : options.writes;
+  // A read of the test environment is no write: a context that may send nothing (writes: null), such as the one that checks
+  // whether the login still holds, still reads as the app does, or the renewal of a short session would look like a logout.
+  const environment = writes ?? runWrites();
+  setTestEnvironment(context, environment ? { origins: environment.origins, loggedIn: login !== undefined } : null);
   const reads = options.reads ?? runReads();
   // In a command of the sweep, the scope of the run as a session has it: a secret of the run stays off a host outside it, as in a session.
-  const scope = runScope();
+  // A context with the login of a run outside the sweep (the inventory, the check of the login) keeps it off every host but the site too.
+  const scope = runScope() ?? (login !== undefined && runDir !== undefined ? loginScopeOf(runDir, loginForRun(runDir)?.origin ?? runLoginMarkOf(runDir)) : null);
+  // A fixed read without a scope (a run without a login): the hosts of the site are still the site, its own request does not leave. Read once, as the context opens.
+  const fixedHosts = scope === null ? siteHostsOfRun(runDir) : [];
+  const fixedScope = scope ?? { hosts: fixedHosts, siteHosts: fixedHosts, runDir };
   // An evaluation must never change the site under test: only safe requests pass. The
   // exceptions are the origin of a test environment that the run was given at inventory, and
   // the read requests of a checked site model: a question to a search service, by method, origin and path.
@@ -516,7 +653,12 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   };
   await context.route("**/*", async (route) => {
     const method = route.request().method();
-    const refuse = (): Promise<void> => (route.request().isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient"));
+    const refuse = (): Promise<void> => {
+      // Also a GET: its "no content" is no answer of the site (see `wasRefused`).
+      markRefused(route.request());
+      countRefusal(guard, route.request());
+      return route.request().isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient");
+    };
     // Logging out ends the session for everything that comes after: such a request never leaves, whatever its method.
     const personal = writes?.runDir !== undefined && shieldForRun(writes.runDir)?.touchesGuarded(route.request().url());
     if (logsOut(route.request().url()) && !personal) return refuse();
@@ -536,12 +678,20 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     }
     // Cloudflare's check whether the browser is a robot is answered by Cloudflare and never reaches the site.
     if (isChallenge(route.request().url(), (host) => viaCloudflare.has(host))) return proceed(route, context).catch(() => undefined);
+    // A read of the test environment of the run, such as a Connect call of an app that only gets data, or the renewal of the login: it takes nothing from the budget for sending.
+    // The rules hold only on an origin the person who declared the test environment named, so a secret of the run may go there; a redirect stays on those origins.
+    const environment = environmentReadOf(context, route.request());
+    if (environment) {
+      noteFixedRead({ method, address: addressOf(route.request().url()), rule: environment.id });
+      const { mayRepeat, mayFollow } = environmentFollow(context, route.request(), environment);
+      return passOn(route, context, mayRepeat, mayFollow).then(() => undefined);
+    }
     // A fixed read rule of loep, as in a session without --strict: an embedded player fetching what it shows. It takes nothing from the budget for sending.
     const fixed = route.request().isNavigationRequest() ? null : fixedReadFor(method, route.request().url(), route.request().headers());
     // What passed is noted for the report, which names every fixed rule that let something through.
     if (fixed) {
-      const fixedScope = scope ?? { hosts: [], runDir: writes?.runDir };
-      return refuseLeaving(route, context, fixedScope).then((refused) => {
+      const onTheSite = onSite(fixedScope, route.request().url());
+      return (onTheSite ? Promise.resolve(false) : refuseLeaving(route, context, fixedScope)).then((refused) => {
         if (refused) return undefined;
         noteFixedRead({ method, address: addressOf(route.request().url()), rule: fixed.id });
         // A repeat or a step on is asked again, as the read itself was: it carries the headers, and a repeat the body, of the read.
@@ -550,17 +700,21 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     }
     // A read request passes only when a rule covers it and its body is a question to the service of that rule; a covered request with another body is noted.
     const read = readDecision(reads, method, route.request().url(), route.request().headers(), bodyOf(route.request()));
+    // A search service off the site gets no secret of the run either.
+    if (read?.pass && scope && !onSite(scope, route.request().url()) && (await refuseLeaving(route, context, scope))) return undefined;
     if (read?.pass) return passOn(route, context, (target) => readRuleFor(reads, method, target)?.service === read.rule.service).then(() => undefined);
     if (read) noteRefusedRead({ method, address: addressOf(route.request().url()), rule: read.rule.id, reasonNl: read.reasonNl });
     // An aborted navigation replaces the page with an error page. "No content" leaves the page as it was.
-    if (!isWriteOrigin(writes, route.request().url())) return route.request().isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient");
+    if (!isWriteOrigin(writes, route.request().url())) return refuse();
     // The sweep shares the budget for sending with the sessions: a write past it, or too soon after the previous one, is held back. The same request as one sent before is answered from its recording.
-    return sendOrReplay(context, route, writes!).then(() => undefined);
+    return sendOrReplay(context, route, writes!, { onRefused: () => countRefusal(guard, route.request()) }).then(() => undefined);
   });
   if (guard || writes) {
     await context.routeWebSocket(/.*/, (socket) => {
       // A socket opens a connection of its own, and on this machine WebKit does that past the proxy.
       if (withoutConnections.has(context) && isThisMachine(new URL(socket.url()).hostname)) return void socket.close();
+      // A probe that acts on a field holds the context: a socket opened then never connects (see hold.ts).
+      if (holdsConnection(context)) return void socket.close();
       const server = socket.connectToServer();
       // The socket of Cloudflare's check passes what the page says, as its other requests pass: Cloudflare answers it and the site never gets it.
       const challenge = isChallenge(socket.url(), (host) => viaCloudflare.has(host));
@@ -583,6 +737,15 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
         });
       }
       socket.onMessage((message) => {
+        // A probe that acts on a field holds back every frame, also to a write origin (see hold.ts).
+        if (holdsFrame(context)) return void (guard && guard.blocked++);
+        // While a hold is on (`withWritesHeld`) no frame leaves, whatever the run may send.
+        const hold = heldWrites.get(context);
+        if (hold && hold.holds > 0) {
+          hold.held++;
+          if (guard) guard.blocked++;
+          return;
+        }
         if (challenge) return void server.send(message);
         if (free) {
           // A frame takes one from the budget of the run, and past it, or too soon, it is held back; only a heartbeat or a message of the protocol is just noted.
@@ -594,6 +757,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
               return playRecording(recording, (reply) => socket.send(reply));
             }
             if (!writes!.claim("SEND", socket.url(), { message: true }).ok) return void (guard?.active && guard.blocked++);
+            sentBy(guard);
             server.send(message);
             // Only a message with a test value starts a recording, and ends the one before it.
             const next = recordings!.start(socket.url(), message);
@@ -604,9 +768,13 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
             return;
           }
           writes!.record("SEND", socket.url());
+          sentBy(guard);
           server.send(message);
         } else if (guard?.active) guard.blocked++;
-        else server.send(message);
+        else {
+          sentBy(guard);
+          server.send(message);
+        }
       });
     });
   }
@@ -792,6 +960,13 @@ export async function retryOnce<T>(what: string, work: () => Promise<T>, crowd?:
 export const firstLineOf = (error: unknown): string => ((error as Error)?.message ?? String(error)).split("\n")[0]!;
 
 /**
+ * The context in which loep checks whether the login of the run still holds: the session, the boundary and the read rules
+ * of the test environment as in every context of the run, and nothing that could change something. The dry run of the login
+ * (`check-login`) opens its pages in this same context, so what it finds is what this check meets.
+ */
+export const loginCheckContext = (browser: Browser, guard?: WriteGuard): Promise<BrowserContext> => newContext(browser, { writes: null }, guard);
+
+/**
  * In a run with a login: open the page that only shows with a session and stop with a
  * `LoginExpired` when it is the login screen. A command of the sweep asks this before and
  * after its work, so that a session that ran out on pages anybody may see is noticed too.
@@ -800,7 +975,7 @@ export async function confirmLogin(browser: Browser): Promise<void> {
   const mark = runLoginMark();
   if (!mark) return;
   throwIfLoginExpired();
-  const context = await newContext(browser, { writes: null });
+  const context = await loginCheckContext(browser);
   try {
     await confirmLoginOn(await context.newPage(), mark);
   } finally {
@@ -948,6 +1123,9 @@ export class PageContexts {
   }
 }
 
+/** How long no new component may be defined, and no script be loading, before the settle stops waiting for the rest: those will not come. */
+export const DEFINITION_STALL_MS = 1500;
+
 /**
  * Wait until a page that has just loaded has stopped changing, then record the listeners it registered itself.
  * The network counts as quiet without a request that took too long (see `waitForQuietNetwork`); what
@@ -957,24 +1135,46 @@ export class PageContexts {
 export async function settlePage(page: Page): Promise<SettleNote | null> {
   if (page.context().browser()?.browserType().name() !== "chromium") await passOnwardPage(page, SETTLE_ANSWER_MS);
   const note = await waitForQuietNetwork(page, RENDERING.settleTimeoutMs);
-  const settled = page
-    .evaluate(async (timeout) => {
-      const names = new Set<string>();
-      const visit = (root: Document | ShadowRoot): void => {
-        for (const element of root.querySelectorAll("*")) {
-          if (element.localName.includes("-")) names.add(element.localName);
-          if (element.shadowRoot) visit(element.shadowRoot);
-        }
-      };
-      visit(document);
-      const defined = Promise.all([...names].map((name) => customElements.whenDefined(name)));
-      await Promise.race([
-        Promise.all([defined, document.fonts.ready]),
-        // The timer of the page itself, untouched: a wait of the toolbox is not a timer of the site (2.2.1).
-        (window as unknown as { __loep?: { wait?: (ms: number) => Promise<void> } }).__loep?.wait?.(timeout) ?? new Promise((resolve) => setTimeout(resolve, timeout)),
-      ]);
-    }, RENDERING.settleTimeoutMs)
-    .catch(() => undefined);
+  const settled = (async (): Promise<void> => {
+    const began = performance.now();
+    const left = (): number => Math.max(0, RENDERING.settleTimeoutMs - (performance.now() - began));
+    // Every element name with a hyphen that is not a component yet. Not each will become one: Angular, Starlight and
+    // other frameworks use such names for elements that are never registered. So the wait goes on while definitions
+    // still come in or a script is still on its way, and stops once neither happened for a while. Timed here, not in
+    // the page, so no timer of the page is touched (2.2.1).
+    let waiting = await page
+      .evaluate(() => {
+        const names = new Set<string>();
+        const visit = (root: Document | ShadowRoot): void => {
+          for (const element of root.querySelectorAll("*")) {
+            if (element.localName.includes("-") && !customElements.get(element.localName)) names.add(element.localName);
+            if (element.shadowRoot) visit(element.shadowRoot);
+          }
+        };
+        visit(document);
+        return [...names];
+      })
+      .catch(() => [] as string[]);
+    let quietSince = performance.now();
+    while (waiting.length > 0 && left() > 0 && (performance.now() - quietSince < DEFINITION_STALL_MS || scriptsInFlight(page) > 0)) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (scriptsInFlight(page) > 0) quietSince = performance.now();
+      const still = await page.evaluate((names) => names.filter((name) => !customElements.get(name)), waiting).catch(() => [] as string[]);
+      if (still.length < waiting.length) quietSince = performance.now();
+      waiting = still;
+    }
+    await page
+      .evaluate(
+        (timeout) =>
+          Promise.race([
+            document.fonts.ready.then(() => undefined),
+            // The timer of the page itself, untouched: a wait of the toolbox is not a timer of the site (2.2.1).
+            (window as unknown as { __loep?: { wait?: (ms: number) => Promise<void> } }).__loep?.wait?.(timeout) ?? new Promise((resolve) => setTimeout(resolve, timeout)),
+          ]),
+        left(),
+      )
+      .catch(() => undefined);
+  })();
   await answerWithin(SETTLE_ANSWER_MS, settled, busyNl(SETTLE_ANSWER_MS, " na het laden"));
   // From here on the test browser may register listeners of its own; the page's own are recorded now.
   // Every frame keeps its own count; a frame that cannot run a script, or does not answer, is reported as such when the counts are read.
