@@ -506,7 +506,8 @@ def write_still(index: Path, data: dict) -> None:
         out.append(f'<li><a href="{report}#sc-{c["id"]}">{c["id"]} {escape(c["title"])}</a>: {word.get(c["final"], c["final"])}{extra}</li>')
     out.append("</ul>\n<h2>Wat VoiceOver zei</h2>\n<ul>")
     for v in data["moments"]["voiceover"]:
-        said = "“" + "”, “".join(escape(x) for x in v["lines"][:3]) + "”" if v["lines"] else "niets, de toestand was in Safari niet na te spelen"
+        # VoiceOver spoke English: each quote carries its language, so a screen reader reads it as such.
+        said = ", ".join(f'<span lang="en">“{escape(x)}”</span>' for x in v["lines"][:3]) if v["lines"] else "niets, de toestand was in Safari niet na te spelen"
         wide = f", {v['width']} breed" if v["width"] != 1280 else ""
         cited = ". Bewijs bij " + ", ".join(c[0] for c in v["cited"]) if v["cited"] else ""
         out.append(f"<li>{clock(v['at'])}, {escape(v['path'])}{wide}: {said}{cited}.</li>")
@@ -554,7 +555,7 @@ def write_desk(index: Path, data: dict) -> None:
         oldh = "" if new_only else '<th scope="col">Oud</th>'
         head = f'<thead class="pf-sr"><tr>{oldh}<th scope="col">{"Regel" if new_only else "Nieuw"}</th><th scope="col">Wijziging</th><th scope="col">Code</th></tr></thead>'
         return (f'<figure class="pf-file"><figcaption><span>{escape(f["path"])}</span> <span class="pf-d-count">+{f["added"]} −{f["removed"]}</span></figcaption>'
-                f'<div class="pf-d-scroll"><table class="pf-difftab">{head}<tbody>{"".join(rows)}</tbody></table></div></figure>')
+                f'<div class="pf-d-scroll"><table class="pf-difftab">{head}<tbody lang="en">{"".join(rows)}</tbody></table></div></figure>')
 
     def pr_card(c: dict, key: str, kind: str, pick: str = "") -> str:
         """A pull request as a card. pick: what we take out of a large one, as the heading above its own title."""
@@ -562,14 +563,16 @@ def write_desk(index: Path, data: dict) -> None:
         others = "".join(f'<li><span>{escape(r[0])}</span> <span class="pf-d-count">+{r[1]} −{r[2]}</span></li>' for r in c["others"])
         rest = f'<li>en {c["rest"]} andere bestanden</li>' if c.get("rest") else ""
         more = f'<ul class="pf-pr-more">{others}{rest}</ul>' if others or rest else ""
-        title = f'{escape(c["title"])} <span class="pf-pr-num">#{c["number"]}</span>'
+        # The design system writes its pull requests in English.
+        lang = ' lang="en"' if c["repo"].endswith("/design-system") else ""
+        title = f'<span{lang}>{escape(c["title"])}</span> <span class="pf-pr-num">#{c["number"]}</span>'
         head = (f'<h3 class="pf-pr-pick">{escape(pick)}</h3><p class="pf-pr-title pf-pr-title-small">{title}</p>' if pick
                 else f'<h3 class="pf-pr-title">{title}</h3>')
         return (f'<li class="pf-card pf-pr" data-card="{key}"><p class="pf-c-kind">{kind}</p>'
                 f'<p class="pf-pr-repo">{escape(c["repo"])}</p>{head}'
                 f'<p class="pf-pr-meta"><span class="pf-merged">Gemerged</span> <span>{day(c["merged"])}</span> '
                 f'<span>{c["files"]} {"bestand" if c["files"] == 1 else "bestanden"}, +{num(c["added"])} −{num(c["removed"])}</span></p>'
-                f'<div class="pf-pr-body" tabindex="0" aria-label="De wijzigingen in pull request {c["number"]}">{files}{more}<p><a href="{c["url"]}">Pull request {c["number"]} op GitHub</a></p></div></li>')
+                f'<div class="pf-pr-body" role="region" tabindex="0" aria-label="De wijzigingen in pull request {c["number"]}">{files}{more}<p><a href="{c["url"]}">Pull request {c["number"]} op GitHub</a></p></div></li>')
 
     s = m["signer"]
     decided = next(d for d in m["decisions"] if d[0] == m["decided"])

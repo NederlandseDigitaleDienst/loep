@@ -1132,7 +1132,12 @@
   var outroSlides = Array.prototype.slice.call(ui.outro.querySelectorAll(".pf-slide"));
   // A slide is said line by line: the heading with its first paragraph, then each paragraph after it.
   slides.concat(outroSlides).forEach(function (sl) {
-    var parts = Array.prototype.map.call(sl.querySelectorAll("p"), function (x) { return x.textContent; });
+    // The source of a quote is for reading, not for saying.
+    var parts = Array.prototype.map.call(sl.querySelectorAll("p"), function (x) {
+      var c = x.cloneNode(true);
+      Array.prototype.forEach.call(c.querySelectorAll("cite"), function (n) { n.remove(); });
+      return c.textContent.trim();
+    });
     parts[0] = sl.querySelector("h2").textContent + ". " + parts[0];
     var lines = [], after = 0.1;
     parts.forEach(function (text) {
@@ -2255,6 +2260,8 @@
       icon.setAttribute("size", "16");
       head.appendChild(document.createTextNode("VoiceOver in Safari, " + pn(e.n)));
       voPanel = { page: e, el: el, prev: el.appendChild(node("p", "pf-vo-prev")), now: el.appendChild(node("p", "pf-vo-now")) };
+      // What VoiceOver said, it said in English.
+      voPanel.prev.lang = voPanel.now.lang = "en";
       e.wide.appendChild(el);
     }
     var pos = at || [16, 16];
@@ -2944,7 +2951,7 @@
   // One row: as many columns as there are visible steps.
   ui.steps.style.setProperty("--pf-n", ui.points.filter(function (u) { return !u.li.hidden; }).length);
 
-  var frameId = 0, last = 0, fps = { frames: 0, since: 0, last: 0 };
+  var frameId = 0, last = 0, fps = { frames: 0, since: 0, last: 0 }, loadWait = false;
   function button(text, icon) { ui.toggle.setAttribute("text", text); ui.toggle.setAttribute("start-icon", icon); }
   function tick(now) {
     if (player.mode !== "playing") return;
@@ -2952,7 +2959,12 @@
     last = now;
     fps.frames++;
     if (now - fps.since > 1000) { fps.last = Math.round((fps.frames * 1000) / (now - fps.since)); fps.frames = 0; fps.since = now; }
-    if (run.loading()) { run.paint(); frameId = requestAnimationFrame(tick); return; }
+    // While a copy of the site still loads, the picture waits, and the voice with it.
+    if (run.loading()) {
+      if (!loadWait) { loadWait = true; voice.pause(); }
+      run.paint(); frameId = requestAnimationFrame(tick); return;
+    }
+    if (loadWait) { loadWait = false; voice.resume(); }
     if (run.step(dt)) { player.mode = "ended"; button("Opnieuw", "arrow-clockwise"); run.finish(); run.paint(); return; }
     frameId = requestAnimationFrame(tick);
   }
@@ -2972,10 +2984,11 @@
   document.addEventListener("visibilitychange", function () {
     if (player.mode !== "playing") return;
     if (document.hidden) voice.pause();
-    else { voice.resume(); last = performance.now(); }
+    else { if (!loadWait) voice.resume(); last = performance.now(); }
   });
   function pause() {
     player.mode = "paused";
+    loadWait = false;
     voice.pause();
     cancelAnimationFrame(frameId);
     button("Verder", "play");

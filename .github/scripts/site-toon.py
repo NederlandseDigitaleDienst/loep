@@ -41,9 +41,10 @@ def versioned(page: Path, text: str) -> str:
         file = page.parent / match.group(2)
         if not file.is_file():
             return match.group(0)
-        return f"{match.group(1)}{match.group(2)}?v={hashlib.sha256(file.read_bytes()).hexdigest()[:10]}{match.group(3)}"
+        return f"{match.group(1)}{match.group(2)}?v={hashlib.sha256(file.read_bytes()).hexdigest()[:10]}{match.group(4)}"
 
-    return re.sub(r'(<script\b[^>]*\bsrc="|<link\b[^>]*\brel="stylesheet"[^>]*\bhref=")([^":?#]+\.(?:js|css))(")', stamp, text)
+    # An address that already has a ?v= (the replay stamps its own) gets the hash of the file as built.
+    return re.sub(r'(<script\b[^>]*\bsrc="|<link\b[^>]*\brel="stylesheet"[^>]*\bhref=")([^":?#]+\.(?:js|css))(\?v=[0-9a-f]+)?(")', stamp, text)
 
 
 def main(site: Path, out: Path) -> None:
