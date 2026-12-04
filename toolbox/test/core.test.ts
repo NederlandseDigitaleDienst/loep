@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { aliasRepresentatives, checkSite, exploreContext } from "../src/commands/explore.ts";
-import { buildSample, CENSUS_LIMIT, chooseOnVariation, contentKindsOfType, extraPagesFor, LEGACY_SEED, MAX_EXTRA_PER_TYPE, sample, seededOrder } from "../src/commands/sample.ts";
+import { buildSample, CENSUS_LIMIT, CHOSEN_REASON, chooseOnVariation, contentKindsOfType, extraPagesFor, LEGACY_SEED, MAX_EXTRA_PER_TYPE, sample, seededOrder } from "../src/commands/sample.ts";
 import { contentReadOutside, formPagesNl, landingAddress, parseSitemap, passwordPagesNl, readsOutsideRunNl, sitemapEntries, type Inventory, type InventoryPage } from "../src/commands/inventory.ts";
-import { progressLine, sayingItRuns } from "../src/instruments/limit.ts";
+import { observeStepTimes, progressLine, sayingItRuns } from "../src/instruments/limit.ts";
 import { canonicalJson, sha256, slugForUrl, stableId } from "../src/lib/canonical.ts";
 import { isChallenge } from "../src/lib/challenge.ts";
 import { changedSinceCommit, complianceStatus, evaluationHash, knownCommit, resolveCriterion } from "../src/lib/evaluation.ts";
@@ -375,6 +375,56 @@ test("a small site, a site without a model and a fixed list get no extra pages",
   assert.doesNotMatch(few.note, /In de lijst staan/);
 });
 
+test("a list given with --urls is the population a sample is drawn from, and only --chosen pages are given (#898)", () => {
+  // 77 documentation pages and 27 of other types, as in a run that took its list from its own crawl.
+  const docs = knowledgeBase(77);
+  const others = Array.from({ length: 27 }, (_, index) => page(100 + index, `o${index}`));
+  const listed = [...docs, ...others].map((entry) => ({ ...entry, foundVia: ["url-list"] }));
+  const model = modelOf([pageType("documentatie", docs.map((entry) => entry.url)), ...others.map((entry, index) => pageType(`ander-${index}`, [entry.url]))]);
+  const drawn = buildSample(inventory(listed), "seed", model);
+  assert.equal(drawn.method, "structured-plus-random");
+  assert.equal(drawn.populationSource, "list");
+  assert.ok(drawn.items.some((item) => item.kind === "random"), "a list gets pages drawn at random, as WCAG-EM asks");
+  assert.ok(drawn.items.every((item) => item.reason !== "vooraf opgegeven pagina" && item.reason !== CHOSEN_REASON));
+  const ofDocs = drawn.pageTypes!.find((type) => type.id === "documentatie")!;
+  assert.equal(ofDocs.pages, 77);
+  assert.ok(ofDocs.examined <= MAX_EXTRA_PER_TYPE + 1 + 1, `one type does not dominate: ${ofDocs.examined} of 77`);
+  assert.match(drawn.note, /^Uit de opgegeven lijst van 104 unieke pagina's/);
+  assert.match(drawn.note, /Pagina's buiten de opgegeven lijst zijn niet bekeken/);
+
+  // Two pages chosen on purpose: always in, named as chosen, and in place of an extra page of their type.
+  const picked = [docs[5]!.url, docs[6]!.url];
+  const withChosen = listed.map((entry) => (picked.includes(entry.url) ? { ...entry, foundVia: [...entry.foundVia, "chosen"] } : entry));
+  const both = buildSample(inventory(withChosen), "seed", model);
+  assert.equal(both.method, "structured-plus-random");
+  assert.deepEqual(both.items.filter((item) => item.reason === CHOSEN_REASON).map((item) => item.url), picked);
+  assert.equal(both.items.filter(isExtra).length, 0, "the two chosen pages take the place of the extra one of their type");
+  assert.match(both.note, /\(2 door wie het onderzoek leidt, elk paginatype/);
+
+  // Every page chosen (quick, or a repeat of an earlier sample): the list is the sample, and nothing is drawn.
+  const all = buildSample(inventory(listed.map((entry) => ({ ...entry, foundVia: [...entry.foundVia, "chosen"] }))), "seed", model);
+  assert.equal(all.method, "fixed-list");
+  assert.equal(all.items.length, 104);
+  assert.match(all.note, /Er is geen pagina willekeurig getrokken/);
+  assert.ok(all.items.every((item) => item.reason === CHOSEN_REASON));
+  assert.match(all.note, /In de lijst staan 77 van het type documentatie/);
+
+  // A short list is all examined, and the report does not call it the whole site.
+  const short = buildSample(inventory(listed.slice(0, 10)), "seed");
+  assert.equal(short.method, "census");
+  assert.match(short.note, /^De opgegeven lijst telt 10 unieke pagina's/);
+  assert.ok(short.items.every((item) => item.reason === "alle pagina's van de opgegeven lijst onderzocht"));
+  // A walk over the site is no list.
+  assert.equal(buildSample(inventory(docs.slice(0, 10)), "seed").populationSource, undefined);
+  // A short list examined whole warns when one type fills it; a drawn sample does not blame the list for what it drew.
+  const crowdedList = listed.slice(0, 50);
+  const shortModel = modelOf([pageType("documentatie", crowdedList.slice(0, 45).map((entry) => entry.url)), pageType("rest", crowdedList.slice(45).map((entry) => entry.url))]);
+  assert.match(buildSample(inventory(crowdedList), "seed", shortModel).note, /In de lijst staan 45 van het type documentatie/);
+  assert.doesNotMatch(both.note, /In de lijst staan/, "two chosen pages crowd no type, whatever the draw took");
+  const walked = docs.map((entry, index) => ({ ...entry, foundVia: index === 3 ? ["sitemap", "chosen"] : ["sitemap"] }));
+  assert.doesNotMatch(buildSample(inventory(walked.slice(0, 40)), "seed", modelOf([pageType("documentatie", walked.slice(0, 40).map((entry) => entry.url))])).note, /In de lijst staan/, "a census of a walk with one chosen page has no list to shorten");
+});
+
 test("a kind of content counts where a page has more of it than the usual page of its type", () => {
   const kinds = contentKindsOfType(knowledgeBase(60));
   assert.deepEqual(kinds.get(page(0).url), [], "the usual page adds nothing, also with a search form and images in its header");
@@ -739,3 +789,20 @@ test("a limit of a procedure about a screen reader or a login follows the run", 
   assert.throws(() => parseProcedure(`---\nid: "1.1.1"\nversion: 1\nclass: oordeel\nevidence: [images]\nlimits: "{zonder-browser: Er is geen browser gebruikt.}"\n---\n${base.body}\n`, "1.1.1"), /limits: a part that depends on the run/);
 });
 
+
+test("the steps of sayingItRuns are timed for whoever observes them, the outermost only (#927)", async () => {
+  const seen: { what: string; ms: number }[] = [];
+  const quiet = (): void => undefined;
+  observeStepTimes((what, ms) => seen.push({ what, ms }));
+  try {
+    await Promise.all([
+      sayingItRuns("states toetsen 1/2 P01", () => sayingItRuns("states P01 formulieren", () => new Promise((resolve) => setTimeout(resolve, 40)), 1000, quiet), 1000, quiet),
+      sayingItRuns("collect 2/2 http://127.0.0.1/b.html", async () => undefined, 1000, quiet),
+    ]);
+  } finally {
+    observeStepTimes(null);
+  }
+  await sayingItRuns("collect 1/1 http://127.0.0.1/", async () => undefined, 1000, quiet);
+  assert.deepEqual(seen.map((entry) => entry.what).sort(), ["collect 2/2 http://127.0.0.1/b.html", "states toetsen 1/2 P01"]);
+  assert.ok(seen.find((entry) => entry.what.startsWith("states"))!.ms >= 35);
+});

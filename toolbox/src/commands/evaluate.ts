@@ -326,7 +326,9 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
       typeNl: "Automatisch onderzoek: regel-engines, scripts die het gedrag in de browser meten, een verkenning en een rondgang per paginatype door een taalmodel, beoordeling per criterium door een taalmodel met meetinstrumenten, en een tweede ronde waarin een andere agent elke bevinding moet bevestigen.",
       deviationsNl: [
         "Stap 4 (beoordelen) is niet door een mens uitgevoerd maar door een taalmodel, volgens een vaste procedure per criterium.",
-        ...(run.sample.method === "census" ? ["Er is geen steekproef getrokken: alle pagina's van de site zijn onderzocht."] : []),
+        ...(run.sample.method === "census" ? [run.sample.populationSource === "list" ? "Er is geen steekproef getrokken: alle pagina's van de opgegeven lijst zijn onderzocht. Pagina's buiten die lijst zijn niet bekeken." : "Er is geen steekproef getrokken: alle pagina's van de site zijn onderzocht."] : []),
+        // WCAG-EM step 3 asks for pages drawn at random next to the ones chosen; a list given as the sample has none (#898).
+        ...(run.sample.method === "fixed-list" ? ["Er zijn geen willekeurig getrokken pagina's: de steekproef is een vooraf opgegeven lijst. WCAG-EM vraagt naast gericht gekozen pagina's ook een willekeurige keuze."] : []),
         `Volledige processen (stap 3c) zijn alleen onderzocht voor zover de verkenner ze als reeks stappen kon vastleggen.${run.writes ? "" : " Een proces stopt voor het versturen."}`,
         screenReader.deviationNl,
         ...otherCodeNl(options.run, manifest.toolbox.commit),

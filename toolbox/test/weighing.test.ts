@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -495,4 +495,89 @@ test("a weighing that is not applied says why, and a run that was moved keeps it
   const other = await weigh(moved);
   assert.deepEqual([other.weighing, other.reason], ["stale", "task"]);
   assert.match(weighingLineNl(other), /^De weging is gemaakt met een andere versie van de opdracht\. /);
+});
+
+test("a weighing of fifty findings can be written in parts, which check-weigh puts together (#895)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "weigh-parts-"));
+  const path = join(dir, "evaluation.json");
+  const count = 50;
+  writeFileSync(path, canonicalJson(evaluationWith({ "1.4.3": Array.from({ length: count }, (_, index) => ({ where: `#page > main > p:nth-child(${index + 1}) > a` })) })));
+  assert.equal((await weigh(dir)).findings, count);
+  const taskText = readFileSync(join(dir, "tasks", "weeg", "taak.md"), "utf8");
+  assert.ok(taskText.includes(join(dir, "verdicts", "weging")), "the task names the folder for the parts");
+  assert.match(taskText, /in delen/);
+
+  // Five parts of ten findings; the first holds the core tasks. The names sort as numbers, so deel-10 comes last.
+  const entries = Array.from({ length: count }, (_, index) => ({ finding: `T-1.4.3-${index + 1}`, task: null, affected: [affected("low-vision", "effort")] }));
+  const names = ["deel-1.json", "deel-2.json", "deel-3.json", "deel-9.json", "deel-10.json"];
+  const parts = join(dir, "verdicts", "weging");
+  names.forEach((name, index) => writeFileSync(join(parts, name), JSON.stringify({ ...(index === 0 ? { tasks: [{ id: "lezen", nameNl: "Iets lezen" }] } : {}), findings: entries.slice(index * 10, index * 10 + 10) })));
+  assert.deepEqual(await checkWeigh(dir), []);
+  const whole = await readJson<WeighingProposal>(join(dir, "verdicts", "weging.json"));
+  assert.deepEqual(whole.findings.map((entry) => entry.finding), entries.map((entry) => entry.finding), "the findings in the order of the parts");
+  assert.deepEqual(whole.tasks, [{ id: "lezen", nameNl: "Iets lezen" }]);
+  const applied = await weigh(dir);
+  assert.deepEqual({ weighing: applied.weighing, findings: applied.findings }, { weighing: "applied", findings: count });
+
+  // A fault in a part is fixed in the part: the next check puts the parts together again.
+  const third = join(parts, "deel-3.json");
+  const broken = JSON.parse(readFileSync(third, "utf8")) as WeighingProposal;
+  broken.findings[0]!.affected[0]!.textNl = "Dit hindert vrijwel niemand op deze site.";
+  writeFileSync(third, JSON.stringify(broken));
+  const fault = await checkWeigh(dir);
+  assert.equal(fault.length, 1);
+  assert.match(fault[0]!, /^verdicts[\\/]weging[\\/]deel-3\.json findings\[0\] \(T-1\.4\.3-21\)/, "the fault is named in the part that holds it");
+  assert.equal((await weigh(dir)).weighing, "stale");
+  writeFileSync(third, "{ \"findings\": [");
+  assert.match((await checkWeigh(dir)).join("\n"), /^cannot read verdicts[\\/]weging[\\/]deel-3\.json/);
+  writeFileSync(third, JSON.stringify({ findings: entries.slice(20, 30), extra: [] }));
+  assert.match((await checkWeigh(dir)).join("\n"), /deel-3\.json has "extra"/);
+  writeFileSync(third, JSON.stringify({ findings: entries.slice(10, 20) }));
+  assert.match((await checkWeigh(dir)).join("\n"), /deel-3\.json: "T-1\.4\.3-11" is also in verdicts[\\/]weging[\\/]deel-2\.json/);
+  writeFileSync(third, JSON.stringify({ findings: entries.slice(20, 30) }));
+  assert.deepEqual(await checkWeigh(dir), []);
+
+  // A whole answer the agent writes itself wins over parts left from an earlier attempt.
+  const own = { tasks: [{ id: "zoeken", nameNl: "Iets opzoeken" }], findings: entries };
+  writeFileSync(join(dir, "verdicts", "weging.json"), JSON.stringify(own));
+  assert.deepEqual(await checkWeigh(dir), []);
+  assert.deepEqual((await readJson<WeighingProposal>(join(dir, "verdicts", "weging.json"))).tasks, own.tasks);
+});
+
+test("weighing again in fewer parts leaves no part of the earlier attempt behind, and new parts replace an older whole answer (#895)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "weigh-parts-again-"));
+  const path = join(dir, "evaluation.json");
+  const evaluationOf = (count: number): string => canonicalJson(evaluationWith({ "1.4.3": Array.from({ length: count }, (_, index) => ({ where: `#page > main > p:nth-child(${index + 1}) > a` })) }));
+  const entriesOf = (count: number) => Array.from({ length: count }, (_, index) => ({ finding: `T-1.4.3-${index + 1}`, task: null, affected: [affected("low-vision", "effort")] }));
+  const parts = join(dir, "verdicts", "weging");
+  const writeParts = (count: number): void => {
+    const entries = entriesOf(count);
+    for (let index = 0; index * 10 < count; index++) writeFileSync(join(parts, `deel-${index + 1}.json`), JSON.stringify({ ...(index === 0 ? { tasks: [{ id: "lezen", nameNl: "Iets lezen" }] } : {}), findings: entries.slice(index * 10, index * 10 + 10) }));
+  };
+
+  // The first weighing: fifty findings in five parts.
+  writeFileSync(path, evaluationOf(50));
+  await weigh(dir);
+  writeParts(50);
+  assert.deepEqual(await checkWeigh(dir), []);
+  assert.equal((await weigh(dir)).weighing, "applied");
+
+  // After a merge there are thirty: the agent writes three parts, and deel-4 and deel-5 of the first attempt are gone.
+  writeFileSync(path, evaluationOf(30));
+  assert.equal((await weigh(dir)).reason, "findings");
+  assert.ok(!existsSync(join(parts, "deel-4.json")) && !existsSync(join(parts, "deel-5.json")), "the parts of the weighing that no longer counts are removed");
+  assert.ok(existsSync(join(dir, "verdicts", "weging.json")), "the weighing itself stays");
+  writeParts(30);
+  assert.deepEqual(await checkWeigh(dir), []);
+  assert.equal((await weigh(dir)).weighing, "applied");
+
+  // A whole answer from an earlier version, without parts: new parts replace it.
+  rmSync(parts, { recursive: true });
+  rmSync(join(dir, "verdicts", "weging.delen.json"));
+  writeFileSync(join(dir, "verdicts", "weging.json"), JSON.stringify({ tasks: [{ id: "zoeken", nameNl: "Iets opzoeken" }], findings: entriesOf(30) }));
+  writeFileSync(path, evaluationOf(30));
+  await weigh(dir);
+  writeParts(30);
+  assert.deepEqual(await checkWeigh(dir), []);
+  assert.deepEqual((await readJson<WeighingProposal>(join(dir, "verdicts", "weging.json"))).tasks, [{ id: "lezen", nameNl: "Iets lezen" }]);
 });
