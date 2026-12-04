@@ -1706,11 +1706,22 @@
         [word("recorded", 0, 3, 0.8, 4.5), function () { tile("R", agentTile(cmd("verken-0191"))); if (newBoxes[0]) newBoxes[0].classList.add("pf-box-in"); }]] });
     more("recorded", "Opgenomen: Kopieer", cClick[0]);
   }
+  // Meer opties in the main navigation, under two shadow roots; on 1008 at [602, 96, 44, 44].
+  function moreButton(fr) {
+    var d = doc(fr), bar = d && d.querySelector("html > body > nldd-shell > nldd-page > nldd-skip-link > nldd-top-navigation-bar > nldd-menu-bar:nth-of-type(1)");
+    var item = bar && bar.shadowRoot && bar.shadowRoot.querySelector("nav > div > nldd-menu-bar-item");
+    return item && item.shadowRoot ? item.shadowRoot.querySelector("nldd-tooltip > button") : null;
+  }
   if (navRecipe && nFind && nClick) {
     var nx = (W - 1008) / 2;
-    spot("recorded2", nClick[0], { page: byN[10], width: 1008, box: nFind[9], cls: "pf-m-agent", view: [nx + nFind[9][0] - 300, -70, 720, 470],
+    spot("recorded2", nClick[0], { page: byN[10], width: 1008, box: nFind[9], pad: 9, cls: "pf-m-agent", view: [nx + nFind[9][0] - 300, -70, 720, 470],
       tile: function () { return agentTile(nClick); },
-      steps: [[1.4, function (fr) { press(fr, navRecipe.steps); }], [2.6, function () { tile("R", agentTile(cmd("verken-0195"))); if (newBoxes[1]) newBoxes[1].classList.add("pf-box-in"); }]] });
+      steps: [[word("recorded2", 0, 0, 0.8, 1.0), function (fr) { var b = moreButton(fr); if (b) b.focus({ focusVisible: true, preventScroll: true }); }],
+        // One pixel narrower the whole bar folds into a Menu button; at 1008 Meer opties is back.
+        [word("recorded2", 0, 1, 0.05, 1.6), function (fr) { fr.frame.width = 1007; setMode(fr.e, "licht", "licht, 1007 breed"); }],
+        [word("recorded2", 0, 1, 0.5, 2.3), function (fr) { fr.frame.width = 1008; setMode(fr.e, "licht", "licht, 1008 breed"); var b = moreButton(fr); if (b) b.focus({ focusVisible: true, preventScroll: true }); }],
+        [word("recorded2", 0, 1, 0.85, 2.9), function (fr) { var b = moreButton(fr); if (b) b.click(); else press(fr, navRecipe.steps); }],
+        [word("recorded2", 0, 1, 1, 3.3), function () { tile("R", agentTile(cmd("verken-0195"))); if (newBoxes[1]) newBoxes[1].classList.add("pf-box-in"); }]] });
     more("recorded2", "Opgenomen: Meer opties", nClick[0]);
 
   }
