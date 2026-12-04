@@ -31,19 +31,17 @@ body {
 }
 
 /* The line from the margin to the place on the page of what just landed. */
+/* The lines from the walls to the pages, drawn on one canvas: the colour says who measures, the script on
+   the left in the accent colour, the agents on the right in the purple of their marks (read as color and caret-color). */
 .pf-links {
   position: absolute;
   inset: 0;
+  z-index: 5;
   width: 100%;
   height: 100%;
   pointer-events: none;
-  overflow: visible;
-}
-
-.pf-links path {
-  fill: none;
-  stroke: var(--semantics-content-accent-color);
-  stroke-width: 1.5;
+  color: var(--semantics-content-accent-color);
+  caret-color: var(--semantics-categories-paars-filled-background-color);
 }
 
 /* The camera: one layer, moved with a transform only. */

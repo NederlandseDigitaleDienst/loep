@@ -197,7 +197,7 @@
     if (box[0] < 0 || box[1] < 0 || box[0] + box[2] > sub.w + 1 || box[1] + box[3] > sub.h + 1) return null;
     if (gone) {
       if (lastMark[side] && lastMark[side].m) lastMark[side].m.classList.remove("pf-m-now");
-      lastMark[side] = { m: null, world: { x: e.x + (W - e.quad.w) / 2 + sub.x + (box[0] + box[2] / 2) * sub.k, y: e.y + (box[1] + box[3] / 2) * sub.k } };
+      lastMark[side] = { m: null, seq: ++markSeq, world: { x: e.x + (W - e.quad.w) / 2 + sub.x + (box[0] + box[2] / 2) * sub.k, y: e.y + (box[1] + box[3] / 2) * sub.k } };
       return null;
     }
     var m = document.createElement("div");
@@ -211,7 +211,7 @@
     if (side) {
       if (lastMark[side] && lastMark[side].m) lastMark[side].m.classList.remove("pf-m-now");
       m.classList.add("pf-m-now");
-      lastMark[side] = { m: m, world: world };
+      lastMark[side] = { m: m, seq: ++markSeq, world: world };
     }
     return m;
   }
@@ -409,7 +409,7 @@
 
   // ---------- marks on the pages, lines in the margins ----------
 
-  var lastMark = { L: null, R: null };
+  var lastMark = { L: null, R: null }, markSeq = 0;
   var landingTo = null; // the time a jump runs forward to, while it does
   function mark(e, box, cls, side, narrow) {
     // A mark lies on its own page or not at all: a box outside the variant's page has no place.
@@ -426,7 +426,7 @@
     if (side) {
       if (lastMark[side] && lastMark[side].m) lastMark[side].m.classList.remove("pf-m-now");
       m.classList.add("pf-m-now");
-      lastMark[side] = { m: m, world: world };
+      lastMark[side] = { m: m, seq: ++markSeq, world: world };
     }
     return m;
   }
@@ -440,7 +440,7 @@
   var played = 0; // seconds of playing, the clock of everything that comes and goes
   function blink(e, box, seconds) {
     var m = box ? mark(e, box, "pf-m-agent", "R") : null;
-    if (!box) lastMark.R = { m: null, world: { x: e.x + W / 2, y: e.y + 200 } };
+    if (!box) lastMark.R = { m: null, seq: ++markSeq, world: { x: e.x + W / 2, y: e.y + 200 } };
     e.box.classList.add("pf-busy");
     e.flash = played + (seconds || 0.6);
     if (m) transient.push([m, played + (seconds || 0.6)]);
@@ -523,7 +523,7 @@
   function fitWords(text) {
     return String(text).split(/\s+/).map(function (w) { return w.length > 10 ? w.slice(0, 9) + "…" : w; }).join(" ");
   }
-  var lineEnd = { L: null, R: null };
+  var lines = { L: [], R: [] }, lineFor = { L: 0, R: 0 };
   var lastTile = { L: 0, R: 0 };
   var grown = { L: null, R: null };
   function flush() {
@@ -549,8 +549,14 @@
       grown[side] = last;
       set(side === "L" ? el.nowL : el.nowR, last.spec.say || "");
       (side === "L" ? el.nowL : el.nowR).className = "pf-nowline" + (last.spec.cls ? " " + last.spec.cls : "");
-      lineEnd[side] = null;
       lastTile[side] = played;
+      // The tile that just landed draws a short line to its place on the page, if it has one.
+      var lm = lastMark[side];
+      if (lm && lm.seq !== lineFor[side]) {
+        lineFor[side] = lm.seq;
+        lines[side].push({ world: lm.world, tile: list.lastChild, born: played });
+        if (lines[side].length > 4) lines[side].shift();
+      }
       countsText();
     });
   }
@@ -574,30 +580,67 @@
     set(el.countL, words("L", [["page", "pagina's"], ["stop", "Tab-stops"], ["rule", "regels"], ["swatch", "contrasten"], ["replay", "naspelingen"], ["state", "toestanden"]]));
     set(el.countR, words("R", [["pic", "beelden"], ["key", "toetsen"], ["find", "zoekacties"], ["speak", "uitspraken"], ["vo", "VoiceOver"], ["act", "acties"]]));
   }
-  // The line that just landed is tied to its place on the page while that is on screen.
-  function links() {
-    var stage = el.stage.getBoundingClientRect(), view = el.view.getBoundingClientRect();
+  // The lines from the walls to the pages: every tile that lands draws one to its place on the page, from
+  // the side that measured it, and it fades as the next ones land. At a high tempo that is a fan of short
+  // flashes from both margins: the machine at work. One canvas over the stage, drawn every frame.
+  var canvas = el.links, ctx = canvas.getContext ? canvas.getContext("2d") : null, geo = null;
+  var LIFE = 1.2;                       // seconds a line takes to fade, on the clock of the screen
+  var WEIGHT = [0.9, 0.55, 0.32, 0.18]; // the newest line strongest, each older one weaker
+  function measureLines() {
+    var stage = el.stage.getBoundingClientRect(), view = el.view.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    var cs = getComputedStyle(canvas);
+    geo = { dpr: dpr, w: stage.width, h: stage.height, vx: view.left - stage.left, vy: view.top - stage.top, vw: view.width, vh: view.height,
+      color: { L: cs.color, R: cs.caretColor }, shown: cs.display !== "none", wall: {} };
+    geo.x = stage.left;
+    geo.y = stage.top;
+    canvas.width = Math.round(geo.w * dpr);
+    canvas.height = Math.round(geo.h * dpr);
+  }
+  var drawn = 0;
+  function drawLines() {
+    drawn = 0;
+    if (!ctx) return;
+    if (!geo) measureLines();
+    ctx.setTransform(geo.dpr, 0, 0, geo.dpr, 0, 0);
+    ctx.clearRect(0, 0, geo.w, geo.h);
+    // None before the first play, none for less motion, none over a caption or the desk.
+    if (!geo.shown || reduced || player.mode === "idle" || player.mode === "ended" || caption.classList.contains("pf-on") || desk.classList.contains("pf-on")) return;
+    var h = holding !== null ? holds[holding] : null;
+    if (h && !h.lines) return;
+    var st = el.stage.getBoundingClientRect();
+    geo.x = st.left;
+    geo.y = st.top;
+    ctx.lineWidth = 1.25;
     ["L", "R"].forEach(function (side) {
-      var path = el.links.children[side === "L" ? 0 : 1];
-      var lm = lastMark[side];
-      var list = side === "L" ? el.left : el.right;
-      // In the overview no lines, only the flash on the page: a line is for close up, over a short distance.
-      // Never over a caption, the report or the chain; in a hold only the line of that moment.
-      var covered = caption.classList.contains("pf-on") || desk.classList.contains("pf-on");
-      // Between the report and the signature the camera rides from one to the other: no line on the way.
-      var quiet = holding !== null ? !holds[holding].lines : t > M.report && t < M.signed + 1;
-      if (!lm || !list.lastChild || cam.s < 0.3 || covered || quiet || player.mode === "idle") { path.setAttribute("d", ""); return; }
-      if (!lineEnd[side]) {
-        var r = (grown[side] || list.lastChild).getBoundingClientRect();
-        lineEnd[side] = { x: (side === "L" ? r.right : r.left) - stage.left, y: r.top + r.height / 2 - stage.top };
+      var list = lines[side];
+      for (var k = list.length - 1; k >= 0; k--) {
+        var rank = list.length - 1 - k, ln = list[k];
+        // In a hold only the line of the moment, for as long as it lasts.
+        var a = h ? (rank === 0 ? 0.9 : 0) : WEIGHT[rank] * Math.max(0, 1 - (played - ln.born) / LIFE);
+        if (a < 0.02) continue;
+        var p = toScreen(ln.world.x, ln.world.y);
+        if (p.x < 0 || p.y < 0 || p.x > geo.vw || p.y > geo.vh) continue;
+        var px = p.x + geo.vx, py = p.y + geo.vy;
+        // From the tile itself, or from the enlarged one in a hold; a tile that left the wall has no line.
+        var from = rank === 0 && h && grown[side] ? grown[side] : ln.tile;
+        if (!from.isConnected) continue;
+        var r = from.getBoundingClientRect();
+        if (!r.width) continue;
+        var ox = (side === "L" ? r.right : r.left) - geo.x, oy = r.top + r.height / 2 - geo.y;
+        drawn++;
+        ctx.globalAlpha = a;
+        ctx.strokeStyle = geo.color[side];
+        ctx.beginPath();
+        ctx.moveTo(ox, oy);
+        ctx.lineTo(px, py);
+        ctx.stroke();
+        ctx.fillStyle = geo.color[side];
+        ctx.beginPath();
+        ctx.arc(px, py, 2.5, 0, 6.283);
+        ctx.fill();
       }
-      var p = toScreen(lm.world.x, lm.world.y);
-      var px = p.x + view.left - stage.left, py = p.y + view.top - stage.top;
-      if (px < view.left - stage.left || px > view.right - stage.left || py < 0 || py > view.height) { path.setAttribute("d", ""); return; }
-      var a = lineEnd[side];
-      if (Math.abs(px - a.x) > stage.width * 0.45) { path.setAttribute("d", ""); return; }
-      path.setAttribute("d", "M" + a.x.toFixed(1) + " " + a.y.toFixed(1) + "L" + px.toFixed(1) + " " + py.toFixed(1));
     });
+    ctx.globalAlpha = 1;
   }
 
   // ---------- the timeline ----------
@@ -965,6 +1008,8 @@
       var spec = swatch(zoomPage, m, "passed");
       spec.cls = "pf-hi pf-edge";
       spec.c = "again"; // the same measurement once more, close up: not counted twice
+      // Its line goes to the text on the page in the light, as the camera shows it; the frame is already there.
+      lastMark.L = { m: null, seq: ++markSeq, world: { x: zoomPage.x + box[0] + box[2] / 2, y: zoomPage.y + box[1] + box[3] / 2 } };
       spec.say = "Contrast " + M.contrast.fg + " op " + M.contrast.bg + ": " + ratio(m[7]) + " tegen een eis van " + ratio(m[8]) + ", beschikbaar, " + pn(zoomPage.n);
       tile("L", spec);
     }]]);
@@ -1583,7 +1628,7 @@
     showTempo();
     cam = frameCam();
     apply(cam);
-    links();
+    drawLines();
   }
   // At the end the report can be read: a link in the panel, and every criterion links to its place in it.
   var finished = false;
@@ -1618,7 +1663,7 @@
   var resized = 0;
   // The stage is what is left above the panel. Whatever changes its size (the window, a font that
   // loads late, a component that upgrades), the camera is measured again on the real stage.
-  function remeasure() { size = null; el.left.cols = el.right.cols = 0; layout(); apply((cam = frameCam())); lineEnd = { L: null, R: null }; }
+  function remeasure() { size = null; geo = null; el.left.cols = el.right.cols = 0; layout(); apply((cam = frameCam())); }
   var observer = new ResizeObserver(function () { clearTimeout(resized); resized = setTimeout(remeasure, 60); });
   observer.observe(el.view);
   // A copy that is still loading after a jump: playing waits for it, a few seconds at most.
@@ -1652,7 +1697,7 @@
           Object.keys(cardsBy).filter(function (k) { return cardsBy[k].className.indexOf("pf-current") >= 0; }).join(",")
       };
     },
-    state: function () { return { t: t, clock: clock(t), holding: holding, rate: Math.pow(10, lr), live: liveCount, cam: cam, view: viewSize() }; },
+    state: function () { return { t: t, clock: clock(t), holding: holding, lines: drawn, rate: Math.pow(10, lr), live: liveCount, cam: cam, view: viewSize() }; },
     holdTimes: function () { return holds.map(function (h) { return h.t; }); },
     fits: function () {
       var targets = { "recept knop": [home, buttonBox()], "recept venster": [home, sheetBox], "inzoomen": [zoomPage, M.contrast.box, DETAIL], "menu 2.4.3": [finding, [0, 0, 700, 620]], "voor en na": [finding, [0, 0, W, 1000]] };
@@ -1699,12 +1744,14 @@
     ui.points.push({ li: li, button: b, fill: null });
   });
 
-  var frameId = 0, last = 0;
+  var frameId = 0, last = 0, fps = { frames: 0, since: 0, last: 0 };
   function button(text, icon) { ui.toggle.setAttribute("text", text); ui.toggle.setAttribute("start-icon", icon); }
   function tick(now) {
     if (player.mode !== "playing") return;
     var dt = Math.min(now - last, 100) / 1000;
     last = now;
+    fps.frames++;
+    if (now - fps.since > 1000) { fps.last = Math.round((fps.frames * 1000) / (now - fps.since)); fps.frames = 0; fps.since = now; }
     if (run.loading()) { run.paint(); frameId = requestAnimationFrame(tick); return; }
     if (run.step(dt)) { player.mode = "ended"; button("Speel opnieuw af", "arrow-clockwise"); run.finish(); run.paint(); return; }
     frameId = requestAnimationFrame(tick);
@@ -1821,5 +1868,5 @@
   D.fits = function () { return run.fits(); };
   D.holdTimes = function () { return run.holdTimes(); };
   D.play = function () { if (player.mode !== "playing") play(); };
-  D.state = function () { var st = run.state(); st.mode = player.mode; return st; };
+  D.state = function () { var st = run.state(); st.mode = player.mode; st.fps = fps.last; return st; };
 })();
