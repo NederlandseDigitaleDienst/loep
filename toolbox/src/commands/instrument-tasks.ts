@@ -23,6 +23,7 @@ const dossierPartsOfFile = (runDir: string, path: string): string => dossierPart
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadAllProcedures, type Procedure } from "../lib/procedures.ts";
 import { readTemplate } from "../lib/templates.ts";
+import { imagesNotSeen, imagesNotSeenIn, imagesNotSeenNl, IMAGES_NOT_SEEN_PROBLEM_NL } from "../lib/images-not-seen.ts";
 import { endOf, readBlockades, siteGivenUpNl, siteOutageNl, sitePauseNl, siteRefusalNl } from "../session/blockade.ts";
 import { loadRun, type RunData } from "../lib/rundata.ts";
 import { dossierContradictions } from "../lib/contradictions.ts";
@@ -1329,6 +1330,8 @@ export interface InstrumentPending {
   sendingLow?: string;
   /** The sweep of this round is not complete: no agent may start, because what it writes changes the candidates and the dossier (#765). */
   sweepIncomplete?: string;
+  /** An agent of an open task wrote that it could not see the images (`imagesNotSeenNl`): no agent starts until a person chose another model (#800). */
+  imagesNotSeen?: string;
   /** Once the run is done and the site answers again after an outage or a pause it asked for: the criteria whose counting verdict rests on a measurement from before that, open with a point "niet bereikbaar". `tasks --again` gives each a new finishing round. Absent when there is none. */
   again?: string[];
   noteNl: string;
@@ -1339,10 +1342,10 @@ export interface InstrumentPending {
  * paths, so the agent that reads it out has nothing long to copy. The workflow derives each path from
  * its id, as `TASK_FILES` does.
  */
-export function briefPending(pending: InstrumentPending): { phase: InstrumentPending["phase"]; siteOutage?: string; siteRefusal?: string; siteGivenUp?: string; sitePause?: string; sendingLow?: string; sweepIncomplete?: string; again?: string[] } & Record<Phase, { id: string; attempts: number; stalled?: number }[]> {
+export function briefPending(pending: InstrumentPending): { phase: InstrumentPending["phase"]; siteOutage?: string; siteRefusal?: string; siteGivenUp?: string; sitePause?: string; sendingLow?: string; sweepIncomplete?: string; imagesNotSeen?: string; again?: string[] } & Record<Phase, { id: string; attempts: number; stalled?: number }[]> {
   const brief = (list: { pageType?: string; criterion?: string; attempts: number; stalled?: number }[]): { id: string; attempts: number; stalled?: number }[] =>
     list.map((entry) => ({ id: entry.pageType ?? entry.criterion!, attempts: entry.attempts, ...(entry.stalled ? { stalled: entry.stalled } : {}) }));
-  return { phase: pending.phase, walks: brief(pending.walks), judges: brief(pending.judges), verifiers: brief(pending.verifiers), finishers: brief(pending.finishers), ...(pending.siteOutage ? { siteOutage: pending.siteOutage } : {}), ...(pending.siteRefusal ? { siteRefusal: pending.siteRefusal } : {}), ...(pending.siteGivenUp ? { siteGivenUp: pending.siteGivenUp } : {}), ...(pending.sitePause ? { sitePause: pending.sitePause } : {}), ...(pending.again ? { again: pending.again } : {}), ...(pending.sendingLow ? { sendingLow: pending.sendingLow } : {}), ...(pending.sweepIncomplete ? { sweepIncomplete: pending.sweepIncomplete } : {}) };
+  return { phase: pending.phase, walks: brief(pending.walks), judges: brief(pending.judges), verifiers: brief(pending.verifiers), finishers: brief(pending.finishers), ...(pending.siteOutage ? { siteOutage: pending.siteOutage } : {}), ...(pending.siteRefusal ? { siteRefusal: pending.siteRefusal } : {}), ...(pending.siteGivenUp ? { siteGivenUp: pending.siteGivenUp } : {}), ...(pending.sitePause ? { sitePause: pending.sitePause } : {}), ...(pending.again ? { again: pending.again } : {}), ...(pending.sendingLow ? { sendingLow: pending.sendingLow } : {}), ...(pending.sweepIncomplete ? { sweepIncomplete: pending.sweepIncomplete } : {}), ...(pending.imagesNotSeen ? { imagesNotSeen: pending.imagesNotSeen } : {}) };
 }
 
 /**
@@ -1485,11 +1488,20 @@ export async function instrumentPending(runDir: string, options: { run?: RunData
     };
   };
   const given: string[] = [];
+  // Open tasks whose agent wrote that it could not see the images: the run waits for a person (#800).
+  const notSeen: { taskNl: string; path: string; text: string }[] = [];
+  const blind = (taskNl: string, output: string): void => {
+    const text = imagesNotSeenIn(absolute(output));
+    if (text !== null) notSeen.push({ taskNl, path: absolute(output), text });
+  };
   const walks: InstrumentPending["walks"] = [];
   for (const walk of index.walks) {
     if (await walkIsCurrent(runDir, walk, observations)) continue;
     if (skipped(runDir, walk.output)) given.push(`rondgang ${walk.pageType}`);
-    else walks.push({ pageType: walk.pageType, task: absolute(walk.prompt), ...open("walks", walk.pageType, walk.session) });
+    else {
+      walks.push({ pageType: walk.pageType, task: absolute(walk.prompt), ...open("walks", walk.pageType, walk.session) });
+      blind(`rondgang ${walk.pageType}`, walk.output);
+    }
   }
   const judges: InstrumentPending["judges"] = [];
   const verifiers: InstrumentPending["verifiers"] = [];
@@ -1500,6 +1512,7 @@ export async function instrumentPending(runDir: string, options: { run?: RunData
       if (skipped(runDir, task.judge.output)) given.push(`beoordeling ${task.criterion}`);
       else {
         judges.push({ criterion: task.criterion, task: absolute(task.judge.prompt), ...open("judges", task.criterion, task.judge.session) });
+        blind(`beoordeling ${task.criterion}`, task.judge.output);
         candidatesOf.set(`judge ${task.criterion}`, absolute(task.judge.candidates));
       }
       continue;
@@ -1509,6 +1522,7 @@ export async function instrumentPending(runDir: string, options: { run?: RunData
       if (skipped(runDir, task.verify.output)) given.push(`verificatie ${task.criterion}`);
       else {
         verifiers.push({ criterion: task.criterion, task: absolute(task.verify.prompt), ...open("verifiers", task.criterion, task.verify.session) });
+        blind(`verificatie ${task.criterion}`, task.verify.output);
         candidatesOf.set(`verify ${task.criterion}`, absolute(task.verify.candidates));
       }
     }
@@ -1529,6 +1543,7 @@ export async function instrumentPending(runDir: string, options: { run?: RunData
         if (skipped(runDir, task.finish.output)) given.push(`afmaakronde ${task.criterion}`);
         else {
           finishers.push({ criterion: task.criterion, task: absolute(task.finish.prompt), ...open("finishers", task.criterion, task.finish.session) });
+          blind(`afmaakronde ${task.criterion}`, task.finish.output);
           candidatesOf.set(`finish ${task.criterion}`, absolute(task.finish.candidates));
         }
       }
@@ -1566,7 +1581,8 @@ export async function instrumentPending(runDir: string, options: { run?: RunData
   const outageNl = afterOutage.length > 0 ? ` De site antwoordt weer, en ${afterOutage.join(", ")} ${afterOutage.length === 1 ? "staat" : "staan"} open met een punt "${UNREACHABLE}" van daarvoor.` : "";
   const handedNl = handedOver.length > 0 ? ` Een afmaakronde gaf iets door aan ${handedOver.join(", ")} waarover nog niemand besliste.` : "";
   const againNl = again.length > 0 ? `${outageNl}${handedNl} Zet een nieuwe afmaakronde klaar met tasks --again ${again.join(",")} en draai daarna pending.` : "";
-  return {
+  const imagesNotSeen = notSeen.length > 0 ? imagesNotSeenNl(notSeen, "start de werkstroom opnieuw") : null;
+  const pending: InstrumentPending = {
     flow: INSTRUMENT_FLOW,
     phase,
     walks: longestFirst(walks, (walk) => sizeOf(walk.task)),
@@ -1578,6 +1594,7 @@ export async function instrumentPending(runDir: string, options: { run?: RunData
     ...(again.length > 0 ? { again } : {}),
     ...(sendingLow ? { sendingLow } : {}),
   };
+  return imagesNotSeen ? { ...pending, imagesNotSeen, noteNl: `${imagesNotSeen}. ${pending.noteNl}` } : pending;
 }
 
 const stampNow = async (runDir: string, path: string, stamp: object): Promise<void> => void (await writeJson(join(runDir, stampOf(path)), { ...stamp, stampedAt: new Date().toISOString() }));
@@ -1598,6 +1615,8 @@ export async function checkWalk(runDir: string, pageType: string): Promise<strin
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [`there is no list at ${path}: nothing was written there. Look at what the command or tool that should have written it answered; a refused or failed write leaves no file. Write the list there again (if you may not write there directly, write it in your own work folder and copy it with cp), and run this check only once the write has succeeded`];
     return [`cannot read ${path}: ${(error as Error).message.split("\n")[0]}. Write the list there as one JSON object, as the task shows under "Vorm van het resultaat"`];
   }
+  // A walk by an agent that could not see the pages does not count, whatever its form (#800).
+  if (imagesNotSeen(list) !== null) return [IMAGES_NOT_SEEN_PROBLEM_NL];
   const problems = validateCandidates(list, { pageType, pageLabels: labels, criteria: loadAllProcedures().procedures.map((procedure) => procedure.id), idPrefix: walk.page, observations: observations.index });
   if (problems.length === 0) await stampNow(runDir, walk.output, (await walkStamp(runDir, walk, observations.sha))!);
   return problems;
@@ -1635,6 +1654,8 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
   } catch (error) {
     return [`cannot read ${part.output}: ${(error as Error).message}`];
   }
+  // A verdict by an agent that could not see the screenshots does not count, a failure no more than a pass (#800).
+  if (imagesNotSeen(verdict) !== null) return [IMAGES_NOT_SEEN_PROBLEM_NL];
   // Whose elements are someone else's is said at inventory; a run without it has no vendor to advise.
   const inventoryPath = join(runDir, "inventory.json");
   const vendorPrefixes = existsSync(inventoryPath) ? (await readJson<{ vendor?: { tagPrefixes?: string[] } }>(inventoryPath)).vendor?.tagPrefixes : undefined;
@@ -1809,7 +1830,10 @@ export async function recordAttempts(runDir: string, keys: string[]): Promise<Re
     const at = key.indexOf(":");
     const phase = key.slice(0, at) as Phase;
     const id = key.slice(at + 1);
-    if (at < 0 || !PHASES.includes(phase) || !partNamed(index, phase === "walks" ? { pageType: id } : { criterion: id, round: rounds[phase] })) throw new Error(`--attempted: "${key}" is no task of this run; write <phase>:<id>, with phase ${PHASES.join(", ")}`);
+    const part = at < 0 || !PHASES.includes(phase) ? null : partNamed(index, phase === "walks" ? { pageType: id } : { criterion: id, round: rounds[phase] });
+    if (!part) throw new Error(`--attempted: "${key}" is no task of this run; write <phase>:<id>, with phase ${PHASES.join(", ")}`);
+    // An agent that could not see the images did not get to try: the task keeps its attempts for a model that sees them (#800).
+    if (imagesNotSeenIn(join(runDir, part.output)) !== null) continue;
     attempts[key] = (attempts[key] ?? 0) + 1;
   }
   await writeJson(join(runDir, INDEX), { ...index, attempts });

@@ -3,6 +3,7 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { PNG } from "pngjs";
 import { readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { imagesNotSeen, imagesNotSeenIn, imagesNotSeenNl, IMAGES_NOT_SEEN_PROBLEM_NL } from "../lib/images-not-seen.ts";
 import { startedDownload } from "../lib/documents.ts";
 import { enginesToRetry, enginesWithoutResult, type EngineRun } from "../lib/engines.ts";
 import { expectedFocusable, reachedByKeyboard, representativePages } from "../lib/extractors.ts";
@@ -152,6 +153,8 @@ export interface Gate {
     /** Every task of the review, each for an agent of its own. */
     tasks: { task: string; answers: string; pageTypes: string[] }[];
     answered: boolean;
+    /** An agent of the review could not see the sheets, and what a person does next. Absent when none said so (#800). */
+    imagesNotSeen?: string;
     sheets: Sheet[];
     /** Page types nobody can look at: there is no picture of any of their pages. Each is a gap of the check "sheets". */
     withoutSheet: string[];
@@ -894,6 +897,8 @@ export interface Answers {
 
 /** Check the form of the agent's answers against the sheets they are about. Problems are in Dutch: the agent reads them. */
 export function validateAnswers(value: unknown, sheets: Sheet[]): string[] {
+  // An agent that could not see the sheets has no answers that count, whatever their form (#800).
+  if (imagesNotSeen(value) !== null) return [IMAGES_NOT_SEEN_PROBLEM_NL];
   const problems: string[] = [];
   const given = (value as Answers | null)?.sheets;
   if (!Array.isArray(given)) return ["het antwoord heeft geen lijst sheets"];
@@ -1055,7 +1060,10 @@ async function setAsideStaleAnswers(outDir: string, parts: ReviewPart[]): Promis
     if (!existsSync(path)) continue;
     let given: unknown;
     try {
-      given = (await readJson<Answers>(path)).sheets;
+      const answers = await readJson<Answers>(path);
+      // An agent that could not see the sheets: the answer stays where the gate finds it, until a person takes it away (#800).
+      if (imagesNotSeen(answers) !== null) continue;
+      given = answers.sheets;
     } catch {
       continue;
     }
@@ -1202,7 +1210,12 @@ export async function gate(runDir: string, outDir: string = runDir): Promise<Gat
   for (let nr = parts.length + 1; existsSync(join(outDir, "gate", `poort-${nr}.md`)); nr++) await rm(join(outDir, "gate", `poort-${nr}.md`));
 
   await setAsideStaleAnswers(outDir, parts);
-  const answers = await currentAnswers(outDir, sheets);
+  // An agent that could not see the sheets wrote so: its answers do not count, and nobody should start the same model again (#800).
+  const notSeen = parts.flatMap((part) => {
+    const text = imagesNotSeenIn(join(outDir, part.answers));
+    return text === null ? [] : [{ taskNl: `de poort (${part.task})`, path: join(absoluteOut, part.answers), text }];
+  });
+  const answers = notSeen.length > 0 ? null : await currentAnswers(outDir, sheets);
   const reviewed = answers ? reviewGaps(answers, sheets) : { gaps: [], warnings: [] };
   await markRejectedPictures(reviewed.gaps, run, runDir);
   const remarks = (answers?.sheets ?? []).flatMap((entry) => (typeof entry.remarkNl === "string" && entry.remarkNl.trim() ? [{ pageType: entry.pageType, remarkNl: entry.remarkNl.trim() }] : []));
@@ -1239,6 +1252,7 @@ export async function gate(runDir: string, outDir: string = runDir): Promise<Gat
       answers: join(absoluteOut, parts[0]!.answers),
       tasks: parts.map((part) => ({ task: join(absoluteOut, part.task), answers: join(absoluteOut, part.answers), pageTypes: part.sheets.map((sheet) => sheet.pageType) })),
       answered: answers !== null,
+      ...(notSeen.length > 0 ? { imagesNotSeen: imagesNotSeenNl(notSeen, "draai gate opnieuw") } : {}),
       sheets,
       withoutSheet: (run.siteModel?.pageTypes ?? []).map((type) => type.id).filter((id) => !sheets.some((sheet) => sheet.pageType === id)),
       candidates: join(absoluteOut, "gate", "candidates.json"),

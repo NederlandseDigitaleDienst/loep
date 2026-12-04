@@ -19,6 +19,7 @@ import { whyCandidateNl } from "./statusmessages.ts";
 import { atNewPlace, contentKey, contentKeyAt, domName, elementPath, indexOnLoad, mergeOnLoad, newInState, stateWalkValidity, withoutPageStops, type IdentifiableElement, type OnLoadIndex } from "./element-identity.ts";
 import { ZOOM200_MIN_WIDTH } from "../instruments/overflow.ts";
 import { coversContent, type Overlay } from "../session/recipe.ts";
+import { darkScreenshot, DARK_SAME_AS_LIGHT_NL } from "./dark-screenshot.ts";
 
 /**
  * Extractors turn the raw evidence of a run into compact, deduplicated tables for
@@ -2686,12 +2687,14 @@ export const tables: Extractor = (run, criterion) => ({
 /** Files a reviewer can open to look at the page itself, one page per template. */
 export const screenshots: Extractor = (run) => {
   const perType = pagePerType(run);
+  const chosen = perType ? perType.map(({ page }) => page) : representativePages(run);
   return {
     note: perType
       ? "Volledige pagina op 1280 pixels breed, licht en donker, en op 360 pixels breed. Eén pagina per paginatype uit het sitemodel, elk paginatype zonder grens; `pageType` zegt welk. Van elke andere pagina staan dezelfde bestanden in haar map (`files` in de legenda)."
       : "Volledige pagina op 1280 pixels breed, licht en donker. Eén pagina per sjabloon, hooguit twaalf; van elke andere pagina staan dezelfde bestanden in haar map (`files` in de legenda).",
+    ...(chosen.some((page) => darkScreenshot(run, page).darkSameAsLight) ? { darkNote: DARK_SAME_AS_LIGHT_NL } : {}),
     ...(run.pages.some((page) => page.facts.screenshotClippedAt) ? { clippedNote: "Een pagina met `screenshotClippedAt` is hoger dan een schermafbeelding mag zijn: haar afbeeldingen stoppen bij `limit` pixels, de pagina is `pageHeight` pixels hoog. Wat daaronder staat, zie je op geen afbeelding." } : {}),
-    pages: (perType ?? representativePages(run).map((page) => ({ page, type: null }))).map(({ page, type }) => ({ page: page.label, ...(type ? { pageType: type } : {}), url: page.item.url, light: `${page.dir}/screenshot-light.png`, dark: `${page.dir}/screenshot-dark.png`, ...(type ? { narrow: `${page.dir}/screenshot-narrow.png` } : {}), accessibilityTree: `${page.dir}/aria.yaml`, ...(page.facts.screenshotClippedAt ? { screenshotClippedAt: page.facts.screenshotClippedAt } : {}) })),
+    pages: (perType ?? chosen.map((page) => ({ page, type: null }))).map(({ page, type }) => ({ page: page.label, ...(type ? { pageType: type } : {}), url: page.item.url, light: `${page.dir}/screenshot-light.png`, ...darkScreenshot(run, page), ...(type ? { narrow: `${page.dir}/screenshot-narrow.png` } : {}), accessibilityTree: `${page.dir}/aria.yaml`, ...(page.facts.screenshotClippedAt ? { screenshotClippedAt: page.facts.screenshotClippedAt } : {}) })),
   };
 };
 
@@ -3474,6 +3477,7 @@ export const contrast: Extractor = (run) => {
     }
   }
   const cantTellPages = new Set([...combos.values()].filter((combo) => combo.outcome === "cantTell").flatMap((combo) => [...combo.pages]));
+  const forCantTell = run.pages.filter((page) => cantTellPages.has(page.label)).slice(0, 12).map((page) => ({ page: page.label, light: `${page.dir}/screenshot-light.png`, ...darkScreenshot(run, page) }));
   const rows = [...combos.values()].map((combo) => ({ ...combo, windows: [...combo.windows].sort().reverse(), pages: pagesText([...combo.pages].sort(), run.pages.length) }));
   const measuredIn = (scheme: string, width: number | null): number => run.contrast!.filter((page) => page.scheme === scheme && (page.width ?? null) === width).length;
   const failuresIn = (measured: { measurements: PageContrastRow[] } | undefined) =>
@@ -3507,7 +3511,8 @@ export const contrast: Extractor = (run) => {
     lowestPassing: of("passed").slice(0, 8),
     passedCombinations: of("passed").length,
     // The pages the rows under cantTell are about, not one page per page type: those are the pictures a judge needs for them.
-    screenshotsForCantTell: run.pages.filter((page) => cantTellPages.has(page.label)).slice(0, 12).map((page) => ({ page: page.label, light: `${page.dir}/screenshot-light.png`, dark: `${page.dir}/screenshot-dark.png` })),
+    screenshotsForCantTell: forCantTell,
+    ...(forCantTell.some((entry) => entry.darkSameAsLight) ? { darkNote: DARK_SAME_AS_LIGHT_NL } : {}),
   };
 };
 
