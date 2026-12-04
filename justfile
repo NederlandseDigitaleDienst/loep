@@ -96,9 +96,11 @@ test *flags:
 test-shard i n:
     cd {{toolbox}} && node --test $(node scripts/test-shard.ts {{i}} {{n}})
 
+# Bewust zonder --test-force-exit: die vlag verbergt een fout die na de laatste test valt en een handle die blijft openstaan. Dan is het voorstel groen en hangt of faalt hetzelfde bestand in de queue, waar de delen zonder die vlag draaien
+
 # Draai alle tests behalve die in toolbox/test/heavy-tests.txt (browser, testsite of veraPDF): een paar minuten, voor tussendoor en voor de snelle controle op een voorstel. Een nieuw testbestand hoort er vanzelf bij
 test-quick:
-    cd {{toolbox}} && node --test --test-force-exit $(node scripts/test-shard.ts --light)
+    cd {{toolbox}} && node --test $(node scripts/test-shard.ts --light)
 
 # Controleer de types
 check:
