@@ -398,6 +398,11 @@
       if (s.fg) word.style.color = "#" + s.fg;
       li.appendChild(word);
       li.appendChild(node("span", "pf-ratio", s.ratio));
+    } else if (s.k === "quiet") {
+      var dot = node("span", "pf-dot");
+      if (s.bg) dot.style.background = "#" + s.bg;
+      if (s.fg) dot.style.borderColor = "#" + s.fg;
+      li.appendChild(dot);
     } else if (s.k === "rule") {
       li.appendChild(node("span", "pf-sign", s.sign));
       li.appendChild(node("span", "pf-rule", s.rule));
@@ -740,8 +745,13 @@
   // the page shows light on the left and dark on the right, every pass lands in the margin.
   var perPage = (contrast.to - contrast.from) / pages.length, zoomAt = 0;
   function swatch(e, m, outcome) {
+    // Without a value (a text link judged as text, a picture without a ratio) the tile is small and quiet.
+    if (m[7] == null) return { k: "quiet", c: "swatch", fg: m[10], bg: m[11], cls: outcome === "cantTell" ? "pf-doubt" : "",
+      say: "Contrast, " + D.variants[m[0]] + ": " + (m[9] ? "“" + m[9] + "” " : D.kinds[m[1]] + " ") + (OUT[outcome] || outcome) + ", " + pn(e.n) };
     var edge = m[7] != null && m[8] != null && ratio(m[7]) === ratio(m[8]);
-    return { k: "swatch", fg: m[10], bg: m[11], word: (m[9] || "").split(/\s+/)[0].slice(0, 9) || D.kinds[m[1]],
+    // A text shows its first word in its own colours; a control or a picture its shape in its colour.
+    var word = D.kinds[m[1]] === "tekst" ? (m[9] || "").split(/\s+/)[0].slice(0, 9) || "Aa" : D.kinds[m[1]] === "beeld" ? "◆" : "▭";
+    return { k: "swatch", fg: m[10], bg: m[11], word: word,
       ratio: m[7] != null ? ratio(m[7]) : OUT[outcome] || outcome, p: pn(e.n),
       cls: outcome === "cantTell" ? "pf-doubt" : outcome === "failed" ? "pf-bad" : edge ? "pf-edge" : "",
       say: "Contrast, " + D.variants[m[0]] + ": " + (m[9] ? "“" + m[9] + "” " : D.kinds[m[1]] + " ") + (m[7] != null ? ratio(m[7]) + (m[8] ? " tegen " + ratio(m[8]) : "") + ", " : "") + (OUT[outcome] || outcome) + ", " + pn(e.n) };
@@ -798,6 +808,48 @@
   key(contrast.to, overview);
 
   // 7. States, the gate, the walks: the whole stack in view, the agents flash over it.
+  // When the scripts are done, their wall does not keep the last few contrasts of the last page: it
+  // becomes a summary, a few of every kind, interleaved, dimmed, with the counts in words below.
+  function summarizeLeft() {
+    var list = el.left, room = capacity(list);
+    pending.L = [];
+    countsText();
+    var pick = function (arr, n) { var out = []; for (var i = 0; i < n && arr.length; i++) out.push(arr[Math.floor((i + 0.5) * arr.length / n)]); return out; };
+    var stops = [], rules = [], swatches = [], quiet = [];
+    pages.forEach(function (e) {
+      e.p.stops.forEach(function (st, k) { if (k % 7 === 3) stops.push({ k: "stop", v: st[0], seq: k + 1, text: (st[5] || "").slice(0, 14), tag: st[6], p: pn(e.n) }); });
+      e.p.engines.forEach(function (r) {
+        var o = D.outcomes[r[3]];
+        rules.push({ k: "rule", sign: o === "passed" ? "✓" : o === "failed" ? "✕" : "?", rule: r[2].replace(/^sia-/, ""), count: r[4], p: pn(e.n), cls: o === "failed" ? "pf-bad" : o === "cantTell" ? "pf-doubt" : "" });
+      });
+      e.p.contrast.forEach(function (m) { var sp = swatch(e, m, D.outcomes[m[6]]); (sp.k === "quiet" ? quiet : swatches).push(sp); });
+    });
+    var seenWord = {};
+    var distinct = function (x) { var k = x.word + x.fg + x.bg; if (seenWord[k]) return false; seenWord[k] = true; return true; };
+    var bad = swatches.filter(function (x) { return (x.cls === "pf-bad" || x.cls === "pf-doubt") && distinct(x); });
+    var good = swatches.filter(function (x) { return !x.cls && distinct(x); });
+    var groups = [
+      pick(pages.map(function (e) { return { k: "page", n: e.n, p: pn(e.n) }; }), 4),
+      pick(stops, 6),
+      pick(rules.filter(function (x) { return x.cls; }), 3).concat(pick(rules.filter(function (x) { return !x.cls; }), 3)),
+      pick(bad, 3).concat(swatches.filter(function (x) { return x.cls === "pf-edge"; }).slice(0, 1), pick(good, 6)),
+      pick(D.states.map(function (st) { var pr = PROBES[st[0]] || ["?"]; return { k: "act", c: "state", sign: pr[0], text: st[1], p: pn(st[2]) }; }), 4),
+      pick(D.replays.map(function (r) { return { k: "act", c: "replay", sign: "▶ ✓", text: r.recipe.replace(/^component-/, "") }; }), 3),
+      pick(quiet, 2)
+    ];
+    var specs = [];
+    for (var round = 0; specs.length < room && groups.some(function (g) { return g.length; }); round++) {
+      groups.forEach(function (g) { if (g.length && specs.length < room) specs.push(g.shift()); });
+    }
+    while (list.firstChild) list.removeChild(list.firstChild);
+    specs.forEach(function (sp) { list.appendChild(render(sp)); });
+    list.classList.add("pf-summary");
+    grown.L = null;
+    set(el.nowL, "Samen: " + el.countL.textContent + ".");
+    el.nowL.className = "pf-nowline";
+  }
+  at(gates[0].from, summarizeLeft);
+
   // The states step: every probe as a tile, spread evenly over the step (the run keeps no time per probe).
   var PROBES = { hover: ["↖", "aanwijzen"], hoverContrast: ["◐", "contrast bij aanwijzen of focus"], downEvents: ["⊙↓", "indrukken en loslaten"], dialogs: ["□", "venster"],
     arrowFocus: ["⇣", "pijltjestoets"], formErrors: ["!", "formulier leeg versturen"], settings: ["▾", "instelling wijzigen"] };

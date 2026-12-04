@@ -108,8 +108,15 @@ def main(run_dir: Path, site: Path) -> None:
                     # The two colours that were compared: text on background, a control's edge or fill against what is around it.
                     fg = m.get("foreground") or m.get("edge") or m.get("fill")
                     bg = m.get("background") or m.get("outside")
+                    value = m.get("ratio")
+                    if kind == "controls" and value is None:
+                        # A control is seen by its edge or its fill against what is around it: the stronger of the two counts.
+                        options = [(m.get(r), m.get(c)) for r, c in (("edgeRatio", "edge"), ("fillRatio", "fill")) if m.get(r) is not None]
+                        if options:
+                            value, fg = max(options, key=lambda o: o[0])
+                            value = None if value <= 1 else value
                     measures.append([where, KINDS.index(label), round(b["x"]), round(b["y"]), round(b["width"]), round(b["height"]), OUTCOMES.index(m["outcome"]),
-                                     m.get("ratio"), m.get("required"), (m.get("text") or "")[:28], (fg or "")[1:7], (bg or "")[1:7]])
+                                     value, m.get("required"), (m.get("text") or "")[:28], (fg or "")[1:7], (bg or "")[1:7]])
         # The two rule engines, light and dark: every rule that applied, with its outcome and how many elements.
         engines = []
         for v, scheme in enumerate(("light", "dark")):
