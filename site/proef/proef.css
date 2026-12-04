@@ -905,3 +905,95 @@ body {
 .pf-wall.pf-summary.pf-idle {
   opacity: 0.6;
 }
+
+/* A narrow or low window (a phone, or a laptop at 200% zoom): the page scrolls, the camera keeps a
+   stage of its own, the margins step aside, and the panel wraps instead of cutting off. */
+@media (max-width: 1000px), (max-height: 560px) {
+  .pf {
+    height: auto;
+    overflow: visible;
+    grid-template-rows: auto auto;
+  }
+
+  .pf-stage {
+    grid-template-columns: minmax(0, 1fr);
+    height: max(16rem, 62svh);
+  }
+
+  .pf-margin,
+  .pf-links {
+    display: none;
+  }
+
+  .pf-chain {
+    left: var(--primitives-space-8);
+    right: var(--primitives-space-8);
+    grid-auto-flow: row;
+  }
+
+  .pf-panel {
+    padding-inline: var(--primitives-space-16);
+  }
+
+  .pf-say {
+    height: auto;
+    min-height: 2.6em;
+    font-size: 1rem;
+  }
+
+  .pf-controls {
+    flex-wrap: wrap;
+    row-gap: var(--primitives-space-8);
+  }
+
+  .pf-controls nldd-button[data-pf="toggle"] {
+    width: auto;
+  }
+
+  .pf-clock {
+    flex-wrap: wrap;
+  }
+
+  .pf-clock > span:first-child {
+    font-size: 1.75rem;
+  }
+
+  .pf-site {
+    margin-inline-start: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .pf-tempo input {
+    width: min(12rem, 100%);
+  }
+
+  /* Steps: time and name on one line, two or more to a row. */
+  .pf-steps {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+    row-gap: 4px;
+  }
+
+  .pf-steps li {
+    display: flex;
+    gap: 6px;
+    padding-block-end: 1px;
+  }
+
+  .pf-steps li span:last-child {
+    height: auto;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .pf-criteria,
+  .pf-criteria:is(*) {
+    grid-template-columns: repeat(auto-fill, minmax(3.6rem, 1fr));
+  }
+
+  .pf-about-text {
+    position: static;
+    width: auto;
+    margin-top: var(--primitives-space-8);
+  }
+}
