@@ -21,6 +21,8 @@
     .pf-hidden { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
     .pf-panel { border: 0; padding: 0; }
     .pf-about-text { position: static; width: auto; }
+    .pf-intro, .pf-slide { position: static; visibility: visible; opacity: 1; transform: none; padding: 0; }
+    .pf-slide h2 { font-size: 1.25rem; }
   </style></noscript>
 </head>
 <body>
@@ -28,6 +30,25 @@
   <h1 class="pf-hidden">Het onderzoek van 29 oktober, afgespeeld op een kopie van de site zoals die toen was</h1>
   <p class="pf-hidden">In het midden staan alle 29 onderzochte pagina's onder elkaar, zoals loep ze tijdens het onderzoek fotografeerde; dichtbij is het een kopie van NeRDS 0.3.11, de versie die toen online stond. Links verschijnen de metingen van de scripts, rechts de commando's van de agents, elk op hun plek en tijd uit de run. Onderin staan de klok, de stappen en de 56 criteria. De ingebedde pagina's worden door het afspelen bediend, niet door jou. De regel boven de klok zegt wat er te zien is.</p>
   <noscript><p>Zonder JavaScript speelt dit onderzoek niet af. Hieronder staat wat loep die dag deed, en het oordeel per criterium.</p></noscript>
+  <section class="pf-intro" data-pf="intro" aria-label="Inleiding">
+    <div class="pf-slide" data-slide="intro1">
+      <h2>loep onderzoekt hoe toegankelijk een website is</h2>
+      <p>Volgens WCAG 2.2 en 2.1, niveau A en AA. Scripts en agents doen het werk, een mens tekent voor de uitkomst. Een experiment van de Nederlandse Digitale Dienst.</p>
+    </div>
+    <div class="pf-slide" data-slide="intro2">
+      <h2>Zo vaak als je wilt</h2>
+      <p>Een onderzoek gebeurt meestal eens in de drie jaar, op een pagina of vijftien. Intussen gaat er elke week iets nieuws live.</p>
+    </div>
+    <div class="pf-slide" data-slide="intro3">
+      <h2>Elke uitspraak heeft een bron</h2>
+      <p>Elke zin in het rapport verwijst naar een vastgelegde waarneming. Wat niet vast te stellen was, staat er ook in.</p>
+    </div>
+    <div class="pf-slide" data-slide="intro4">
+      <h2>Wat je nu ziet</h2>
+      <p>Het onderzoek van nerds.digitaledienst.overheid.nl op 29 oktober 2026, van 12:58 tot 21:18, in een paar minuten.</p>
+    </div>
+    <nldd-button class="pf-skip" appearance="secondary" text="Sla de inleiding over" data-pf="skip" hidden></nldd-button>
+  </section>
   <section class="pf-hidden" data-pf="still" aria-label="De run in getallen"><!-- still:start -->
 <table>
 <caption>Wat loep deed op 29 oktober</caption>
@@ -225,7 +246,7 @@
         <p>Veraf zijn de pagina's de schermafbeeldingen die loep toen maakte. Dichtbij is het een kopie van NeRDS 0.3.11, gebouwd uit <a href="https://github.com/NederlandseDigitaleDienst/NeRDS">de broncode</a> (EUPL 1.2), en voor het herstel 0.3.14.</p>
         <p>Bij contrast staat elke pagina vier keer naast elkaar. De smalle versies op 320 breed zijn opnames van diezelfde kopie, want op die breedte bewaarde de run geen schermafbeelding. Ze staan even hoog als de brede, dus kleiner dan op ware grootte.</p>
         <p>Tekst in een schermafbeelding, en in een tegel die de gemeten kleuren van de site toont, hoort bij de meting. Die tekst houdt het contrast dat de site had, ook als dat te laag is.</p>
-        <p>Het tempo kiest de weergave zelf. Tussen twee momenten gaat hij snel, bij een moment wacht hij. Met Vorige en Volgende, of met de stappen onder de klok, spring je naar het begin van een stap of moment.</p>
+        <p>Eerst komen vier dia's als inleiding, die je kunt overslaan. Het tempo kiest de weergave zelf. Tussen twee momenten gaat hij snel, bij een moment wacht hij. Met Vorige en Volgende, of met de stappen onder de klok, spring je naar het begin van een stap of moment.</p>
         <p>De Tabs van 2.4.3 spelen we na door de focus te zetten in de volgorde die de run vond, niet met echte toetsaanslagen.</p>
         <p>Binnen het meten bewaart de run geen tijd per pagina of per meting. Die verdelen we gelijk over de tijd van de stap.</p>
         <p>Het rapport, het aftekenen en het herstel horen niet bij de site en liggen daarom op een eigen werkblad. De kaarten van de pull requests zijn opgebouwd uit de openbare repositories: titel, tijd, omvang en de echte wijziging, zonder de namen van wie eraan werkten. De klok loopt alleen over dit onderzoek en de site; de wijziging in het designsysteem draagt haar eigen datum op haar kaart.</p>

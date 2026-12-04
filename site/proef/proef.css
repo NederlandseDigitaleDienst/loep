@@ -672,6 +672,10 @@ pre {
   border-block-end: 3px solid var(--semantics-dividers-color);
 }
 
+.pf-steps li[hidden] {
+  display: none;
+}
+
 .pf-steps li::after {
   content: "";
   position: absolute;
@@ -739,7 +743,7 @@ pre {
 @media (min-width: 1001px) and (max-width: 1499px) {
   .pf-steps {
     grid-auto-flow: row;
-    grid-template-columns: repeat(10, minmax(0, 1fr));
+    grid-template-columns: repeat(11, minmax(0, 1fr));
     row-gap: 6px;
   }
 
@@ -1524,5 +1528,135 @@ pre {
 
 .pf-view.pf-aside .pf-tag,
 .pf-view.pf-aside .pf-chip {
+  visibility: hidden;
+}
+
+/* The gate: its checks on a card in the middle of the stage, while the moment lasts. */
+.pf-gate {
+  position: absolute;
+  z-index: 6;
+  inset: 50% auto auto 50%;
+  width: min(36rem, 90%);
+  box-sizing: border-box;
+  padding: var(--primitives-space-16) var(--primitives-space-20, 20px);
+  transform: translate(-50%, -50%);
+  background: var(--semantics-surfaces-base-background-color);
+  color: var(--context-content-color);
+  border: 1px solid var(--semantics-content-accent-color);
+  box-shadow: 0 0 0 2px var(--semantics-content-accent-color);
+  font: 14px/1.45 var(--primitives-font-family-sans-serif);
+  visibility: hidden;
+}
+
+.pf-gate.pf-on {
+  visibility: visible;
+}
+
+.pf-gate-title {
+  margin: 0 0 var(--primitives-space-8);
+  font-weight: 600;
+}
+
+.pf-gate ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pf-gate .pf-no {
+  color: var(--semantics-content-critical-color);
+}
+
+/* The criterion of the moment, in the panel. */
+.pf-criteria li.pf-spot {
+  outline: 3px solid var(--semantics-content-accent-color);
+  outline-offset: 1px;
+}
+
+/* The introduction: a few slides over the whole stage before the run begins. The stage and the
+   introduction share the first row of the page; the panel stays below. */
+.pf-stage,
+.pf-intro {
+  grid-row: 1;
+  grid-column: 1;
+}
+
+.pf-panel {
+  grid-row: 2;
+  grid-column: 1;
+}
+
+.pf-intro {
+  position: relative;
+  z-index: 8;
+  display: grid;
+  min-height: 0;
+  background: var(--semantics-surfaces-base-background-color);
+  color: var(--context-content-color);
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.6s, visibility 0s 0.6s;
+}
+
+.pf-intro.pf-on {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 0.6s;
+}
+
+.pf-slide {
+  grid-area: 1 / 1;
+  align-self: center;
+  justify-self: center;
+  box-sizing: border-box;
+  width: min(60rem, 100%);
+  padding: var(--primitives-space-32);
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(0.75rem);
+  transition: opacity 0.5s, transform 0.5s, visibility 0s 0.5s;
+}
+
+.pf-slide.pf-on {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition: opacity 0.5s, transform 0.5s;
+}
+
+.pf-slide h2 {
+  margin: 0 0 var(--primitives-space-16);
+  font: 600 clamp(2rem, 4.2vw, 4.5rem) / 1.1 var(--primitives-font-family-sans-serif);
+  text-wrap: balance;
+}
+
+.pf-slide p {
+  margin: 0;
+  max-width: 44rem;
+  font: clamp(1.125rem, 1.6vw, 1.75rem) / 1.45 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-secondary-color);
+}
+
+.pf-skip[hidden] {
+  display: none;
+}
+
+.pf-skip {
+  position: absolute;
+  inset: auto auto var(--primitives-space-24) var(--primitives-space-24);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-intro,
+  .pf-intro.pf-on,
+  .pf-slide,
+  .pf-slide.pf-on {
+    transition: none;
+    transform: none;
+  }
+}
+
+/* Behind the desk the stack is dimmed: its labels step back with it, they are not to be read there. */
+.pf-view.pf-aside .pf-entry-label {
   visibility: hidden;
 }

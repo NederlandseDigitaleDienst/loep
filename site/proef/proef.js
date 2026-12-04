@@ -23,7 +23,8 @@
   // The panel stays; the stage is built anew for every jump in time, from a copy of how it was at the start.
   var ui = {
     say: part("say"), toggle: part("toggle"), back: part("back"), next: part("next"), again: part("again"), clock: part("clock"), rate: part("rate"),
-    meter: part("meter"), steps: part("steps"), criteria: part("criteria"), site: part("site"), read: part("read"), announce: part("announce"), points: []
+    meter: part("meter"), steps: part("steps"), criteria: part("criteria"), site: part("site"), read: part("read"), announce: part("announce"),
+    intro: part("intro"), skip: part("skip"), points: []
   };
   var pristine = part("stage").cloneNode(true);
   var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -340,7 +341,8 @@
     liveCount--;
   }
   function dropAll(except) {
-    pages.forEach(function (e) { Object.keys(e.frames).forEach(function (k) { if (k !== except) drop(e, k); }); });
+    // The copy of a moment still to come stays: it is loaded ahead so it is sharp when the moment begins.
+    pages.forEach(function (e) { Object.keys(e.frames).forEach(function (k) { if (k !== except && k.indexOf("spot-") !== 0) drop(e, k); }); });
   }
   function doc(fr) { return fr && fr.ready ? fr.frame.contentDocument : null; }
 
@@ -598,10 +600,20 @@
     canvas.width = Math.round(geo.w * dpr);
     canvas.height = Math.round(geo.h * dpr);
   }
+  // The slide of the moment over the stage; when the last one ends, it gives way to the stage behind it.
+  function introPaint() {
+    var k = holding !== null && holds[holding].slide != null ? holds[holding].slide : -1;
+    if (k === introShown) return;
+    introShown = k;
+    ui.intro.classList.toggle("pf-on", k >= 0);
+    slides.forEach(function (sl, i) { sl.classList.toggle("pf-on", i === k); });
+    ui.skip.hidden = k < 0;
+  }
+  var introShown = null;
   // Close up in a moment only the page of the moment is in view: a neighbour would be its screenshot,
   // blown up and blurred. It steps back until the moment is over.
   function solo() {
-    var close = holding !== null && cam.s >= 0.5;
+    var close = holding !== null && cam.s >= 0.35;
     pages.forEach(function (e) {
       var mine = cam.x >= e.x && cam.x <= e.x + W && cam.y >= e.y - LABEL && cam.y <= e.y + Math.max(e.h, 1000);
       var out = close && !mine;
@@ -717,7 +729,7 @@
     explore: { at: explore.from, lines: [L("Een agent verkent de site en schrijft recepten om menu's en vensters te openen.")] },
     recipe: { at: recipeAt ? recipeAt[0] : null, lines: [L("Het recept process-feedback is opgenomen: Feedback openen, Vraag kiezen, een tekst typen.")] },
     checks: { at: checks[0].from, lines: [L("Een script speelt elk recept na op een verse pagina, vier rondes, tot alles klopt.")] },
-    replayed: { at: replayAt + 9, lines: [L("Nagespeeld, met dezelfde uitkomst: het venster gaat open en de tekst staat erin.")] },
+    replayed: { at: replayAt + 9, hold: 3, lines: [L("Nagespeeld, met dezelfde uitkomst: het venster gaat open en de tekst staat erin.")] },
     collect: { at: collect.from, lines: [L("Nu meet loep, " + D.atOnce.collect + " pagina's tegelijk: twee regel-engines, en een Tab-loop over alles wat focus krijgt, licht, donker en smal.")] },
     contrast: { at: contrast.from, lines: [L("Dezelfde pagina wordt tegelijk in licht en donker gemeten, op 1280 en op 320 breed: " +
       num(pages.reduce(function (n, e) { return n + e.p.contrast.length; }, 0)) + " contrastmetingen over " + pages.length + " pagina's.")] },
@@ -745,6 +757,15 @@
     version: { hold: 6, lines: [L("Om " + clock(R.version.t).slice(0, 5) + " komt " + R.version.name + " uit, met beide erin.", 0.1)] },
     recheck: { hold: 15, lines: [L("Het designsysteem is hersteld. In NeRDS " + M.recheck.version + " gaat de focus na het menu verder op de pagina.", 0.1),
       L(M.recheck.observed.split(". ")[0] + ".", 13)] },
+    tabstop: { hold: 3, lines: [L("Eén Tab-stop van dichtbij: de focus op Home, met een rand van " + ratio(9.7) + " : 1 tegen de achtergrond.", 0.1)] },
+    gateCheck: { hold: 4, lines: [L("De poort: pas als alle metingen er zijn en bruikbaar zijn, mogen de agents beginnen. Op 29 oktober klopten alle twaalf controles.", 0.1)] },
+    f131: { hold: 3, lines: [L("1.3.1 voldoet niet: Home, Richtlijnen en Over NeRDS staan in de hoofdnavigatie als losse links, niet als lijst.", 0.1)] },
+    f1410: { hold: 3, lines: [L("1.4.10 voldoet: op 320 pixels breed schuift geen van de 29 pagina's opzij.", 0.1)] },
+    f244: { hold: 4, lines: [L("2.4.4 voldoet niet: op de pagina Versies heten links alleen #458 of 6cf3c2b. De agent legt de regel vast in een uitsnede.", 0.1)] },
+    f312: { hold: 3, lines: [L("3.1.2 voldoet niet: een link begint met vijf Engelse woorden, zonder eigen taal.", 0.1)] },
+    c312: { hold: 2, lines: [L("De controleur meet 3.1.2 opnieuw op een verse pagina en komt tot hetzelfde oordeel.", 0.1)] },
+    f144: { hold: 4, lines: [L("De agent zet de pagina op 200%. De tekst in het citaatblok wordt maar 1,78 keer zo groot: 1.4.4 voldoet niet.", 0.1)] },
+    f247: { hold: 5, lines: [L("In de laatste ronde draait 2.4.7 om: na Enter op Link toevoegen schuift de knop met de focus van 725 naar 857 pixels, onder de rand van het scherm van 800.", 0.1)] },
     others: { at: Math.max.apply(null, otherRepairs.map(function (r) { return r.to; })) + 1,
       lines: [L("Ook nagemeten en opgelost: " + otherRepairs.map(function (r) { return r.criterion; }).join(", ") + ".")] }
   };
@@ -752,6 +773,14 @@
     var by = {};
     g.list.forEach(function (d) { (by[d[1]] = by[d[1]] || []).push(d[2]); });
     BOOK["decision" + (i + 1)] = { at: g.t, lines: [L("Een mens besluit: " + Object.keys(by).map(function (k) { return by[k].join(", ") + " " + DECIDED[k]; }).join("; ") + ".")] };
+  });
+  // The introduction: its slides are text in the page, so the words are in one place. Each holds the
+  // clock as long as it takes to read, until a spoken fragment sets the length.
+  var slides = Array.prototype.slice.call(ui.intro.querySelectorAll(".pf-slide"));
+  slides.forEach(function (sl) {
+    var text = sl.querySelector("h2").textContent + ". " + sl.querySelector("p").textContent;
+    var words = text.split(/\s+/).length;
+    BOOK[sl.getAttribute("data-slide")] = { hold: Math.max(4, Math.round(words / 3 + 1.5)), lines: [L(text, 0.1)] };
   });
   D.book = BOOK;
   function line(id, i) { say(BOOK[id].lines[i || 0].text); }
@@ -768,6 +797,15 @@
   }
   // The lines outside the holds come on their own run time.
   Object.keys(BOOK).forEach(function (id) { if (BOOK[id].at != null && BOOK[id].hold === undefined) at(BOOK[id].at, function () { line(id); }); });
+
+  // 0. The introduction, before anything is found: one slide after the other.
+  var slideHolds = slides.map(function (sl, i) {
+    var id = sl.getAttribute("data-slide");
+    var h = cue(id, i * 0.00002, BOOK[id].hold, [[0, null], [1, overview]], [[0.1, function () { line(id); }]]);
+    h.slide = i;
+    return h;
+  });
+  var introEnd = slides.length * 0.00002 + 0.0002;
 
   // 1. One address; loep finds the pages, and takes all of them in the sample. The stack grows.
   key(0, overview);
@@ -1216,6 +1254,129 @@
     }];
   })));
 
+
+  // 8c. More moments: one finding at a time, and the mechanical work in between, each once close up.
+  // Every moment stands on one command or verdict of the run: its page, its box, its numbers.
+  function cmd(id) { return D.commands.filter(function (c) { return c[8] === id; })[0]; }
+  function crit(id) { return D.criteria.filter(function (c) { return c.id === id; })[0]; }
+  function cellOf(id) { return cells.filter(function (x) { return x.c.id === id; })[0]; }
+  // A moment on a live copy of a page. o: page, width, scale, box (in the copy), cls, tile, steps.
+  function spot(id, x, o) {
+    var e = o.page, width = o.width || W, scale = o.scale || 1, ox = (W - width * scale) / 2, key = "spot-" + id, prev = null, fr = null;
+    var rect = o.box ? [ox + o.box[0] * scale - 40, Math.max(0, o.box[1] * scale - 220), o.box[2] * scale + 80, 520] : [ox, 0, width * scale, 700];
+    if (o.view) rect = o.view;
+    at(x - 300, function () { fr = live(e, key, { width: width, x: ox, scale: scale, height: o.height || Math.ceil(e.h / scale), scheme: o.dark ? "dark" : "light" }); });
+    at(x + 120, function () { drop(e, key); });
+    var d = BOOK[id].hold;
+    return cue(id, x, d, [[0, null], [0.8, function () { return on(e, rect); }], [d - 0.4, function () { return on(e, rect); }], [d, function () { return along(keys, x); }]],
+      [[0.05, function () {
+        prev = e.mode;
+        e.box.classList.add("pf-special");
+        e.box.style.setProperty("--pf-copy-x", ox + "px");
+        [e.wide, e.narrowMarks].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); });
+        setMode(e, o.dark ? "donker" : "licht", (o.dark ? "donker, " : "licht, ") + width + " breed" + (scale !== 1 ? ", " + Math.round(scale * 100) + "%" : ""));
+        tagged(e, true);
+      }], [BOOK[id].lines[0].after, function () { line(id); }],
+      [0.9, function () {
+        if (o.box) mark(e, [ox + o.box[0] * scale - 4, o.box[1] * scale - 4, o.box[2] * scale + 8, o.box[3] * scale + 8], o.cls || "pf-m-now", "R");
+        (o.more || []).forEach(function (b) { mark(e, [ox + b[0] * scale - 4, b[1] * scale - 4, b[2] * scale + 8, b[3] * scale + 8], o.cls || "pf-m-now", null); });
+        if (o.tile) { var spec = o.tile(); spec.cls = "pf-hi"; spec.c = "again"; tile("R", spec); }
+      }]].concat((o.steps || []).map(function (st) { return [st[0], function () { st[1](fr); }]; }))
+      .concat([[d, function () {
+        e.box.classList.remove("pf-special");
+        e.box.style.removeProperty("--pf-copy-x");
+        [e.wide, e.narrowMarks].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); });
+        tagged(e, false);
+        setMode(e, prev || "licht");
+      }]]));
+  }
+  // A verdict lights its cell while the moment lasts.
+  function verdictCell(id, h) { h.crit = id; }
+  var MORE = [];
+  function more(id, name, x) { MORE.push({ name: name, t: x, moment: id, small: true }); }
+
+  // The recipe the script plays back: the moment the window is open and the text is in it.
+  cue("replayed", replayAt + 9, 3, [[0, null], [3, function () { return on(home, sheetBox); }]], [[0.1, function () { line("replayed"); }]]);
+  more("replayed", "Recept nagespeeld", replayAt + 9);
+
+  // One Tab stop close up: the real focus on Home in the copy of P01, with its contrast from the run.
+  var homeStop = home.p.stops.filter(function (st) { return st[5] === "Home"; })[0];
+  var tabAt = collect.from + 220;
+  if (homeStop) {
+    spot("tabstop", tabAt, { page: home, box: [homeStop[1], homeStop[2], homeStop[3], homeStop[4]], cls: "pf-m-tab",
+      view: [homeStop[1] - 260, 0, 760, 360],
+      tile: function () { return { k: "key", text: "Tab", p: pn(home.n), say: "Tab-stop: Home, " + pn(home.n) + ", focusrand " + ratio(homeStop[8]) + " : 1" }; },
+      steps: [[0.6, function (fr) { var d = doc(fr), a = d && byText(d, "a", "Home"); if (a) { fr.e.box.removeAttribute("inert"); try { a.focus({ focusVisible: true, preventScroll: true }); } catch (err) { a.focus(); } fr.e.box.setAttribute("inert", ""); } }]] });
+    more("tabstop", "Eén Tab-stop", tabAt);
+  }
+
+  // The gate: what is checked before the agents may begin.
+  var gateCard = node("div", "pf-gate");
+  el.view.appendChild(gateCard);
+  gateCard.appendChild(node("p", "pf-gate-title", "De poort, " + clock(gates[0].from).slice(0, 5)));
+  var gateList = node("ul", null);
+  (D.gate || []).forEach(function (g) { gateList.appendChild(node("li", g[1] ? "pf-ok" : "pf-no", (g[1] ? "✓ " : "✕ ") + g[0])); });
+  gateCard.appendChild(gateList);
+  cue("gateCheck", gates[0].from + 3, 4, [[0, null], [4, overview]], [[0.1, function () { line("gateCheck"); gateCard.classList.add("pf-on"); }], [4, function () { gateCard.classList.remove("pf-on"); }]]);
+  more("gateCheck", "De poort", gates[0].from + 3);
+
+  // Findings, each on its own page, at the moment the judge decides.
+  var c131 = cmd("v-131-0002"), c244a = cmd("v-244-0002"), c244b = cmd("v-244-0003"), c244crop = cmd("v-244-0012"), c312 = cmd("v-312-0002"), c144 = cmd("v-144-0009");
+  if (c131) {
+    var h_f131 = spot("f131", crit("1.3.1").judge[0], { page: byN[c131[4]], box: c131[9], cls: "pf-m-failed", tile: function () { return agentTile(c131); } });
+    verdictCell("1.3.1", h_f131);
+    more("f131", "1.3.1", crit("1.3.1").judge[0]);
+  }
+  // A criterion that passes, with its evidence: the page at 320 wide, nothing slides sideways.
+  var h1410 = spot("f1410", crit("1.4.10").judge[0], { page: home, width: 320, view: [W / 2 - 240, 0, 480, 760] });
+  verdictCell("1.4.10", h1410);
+  more("f1410", "1.4.10 voldoet", crit("1.4.10").judge[0]);
+  if (c244a && c244b && c244crop) {
+    var x244 = crit("2.4.4").judge[0];
+    var h_f244 = spot("f244", x244, { page: byN[c244a[4]], box: c244crop[9], cls: "pf-m-agent",
+      tile: function () { return agentTile(c244crop); },
+      steps: [[2.2, function () { var e = byN[c244a[4]]; mark(e, [c244a[9][0] - 3, c244a[9][1] - 3, c244a[9][2] + 6, c244a[9][3] + 6], "pf-m-failed", "R"); }],
+        [2.8, function () { var e = byN[c244b[4]]; mark(e, [c244b[9][0] - 3, c244b[9][1] - 3, c244b[9][2] + 6, c244b[9][3] + 6], "pf-m-failed", "R"); }]] });
+    verdictCell("2.4.4", h_f244);
+    more("f244", "2.4.4", x244);
+  }
+  if (c312) {
+    var x312 = crit("3.1.2").judge[0];
+    var h_f312 = spot("f312", x312, { page: byN[c312[4]], box: c312[9], cls: "pf-m-failed", tile: function () { return agentTile(c312); } });
+    verdictCell("3.1.2", h_f312);
+    more("f312", "3.1.2", x312);
+    var y312 = crit("3.1.2").check[0];
+    var h_c312 = spot("c312", y312, { page: byN[c312[4]], box: c312[9], cls: "pf-m-failed" });
+    verdictCell("3.1.2", h_c312);
+    more("c312", "3.1.2 bevestigd", y312);
+  }
+  // 1.4.4: the agent sets the page to 200 percent, as a window of 640 at twice the size.
+  if (c144) {
+    spot("f144", c144[0] - 1, { page: byN[c144[4]], width: 640, scale: 2, box: c144[9], cls: "pf-m-failed", tile: function () { return agentTile(c144); } });
+    more("f144", "1.4.4", c144[0] - 1);
+  }
+  // The last round: 2.4.7 turns. In the copy at 320 by 800, as in the run: the feedback window opens, the
+  // focus goes to Link toevoegen, Enter, and the new field pushes the button below the edge of the screen.
+  (function () {
+    var f = crit("2.4.7").finish;
+    if (!f) return;
+    var btn = null, e = home, ox = (W - 320) / 2;
+    function ringAt(fr) {
+      var d = doc(fr), b = d && byText(d, "button", "Link toevoegen");
+      if (!b) return;
+      btn = b;
+      var r = b.getBoundingClientRect();
+      mark(e, [ox + r.left - 4, r.top - 4, r.width + 8, r.height + 8], "pf-m-now", "R");
+    }
+    var h = spot("f247", f[0], { page: e, width: 320, height: 800, view: [ox - 160, 0, 640, 1000],
+      steps: [[0.3, function (fr) { var d = doc(fr), b = d && byText(d, "button", "Feedback"); if (b) b.click(); }],
+        [1.4, function (fr) { ringAt(fr); }],
+        [2.4, function (fr) { if (btn) { btn.click(); } }],
+        [2.9, function (fr) { [e.wide].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); }); ringAt(fr); }]] });
+    verdictCell("2.4.7", h);
+    more("f247", "2.4.7 draait om", f[0]);
+  })();
+
   // What the run did, as a table and lists, is in the page itself (written by site-proef.py).
 
   // 8b. VoiceOver in Safari: a real screen reader. What it said comes in a caption panel at the page,
@@ -1479,15 +1640,17 @@
 
   // The points a visitor can jump to: the steps of the run, and the moments the clock holds for in between.
   var points = [
-    ["Pagina's vinden", inventory.from], ["Steekproef", sample.from], ["Verkennen", explore.from], ["Recepten naspelen", checks[0].from], ["Meten", collect.from],
+    ["Inleiding", 0], ["Pagina's vinden", Math.max(inventory.from, introEnd)], ["Steekproef", sample.from], ["Verkennen", explore.from], ["Recepten naspelen", checks[0].from], ["Meten", collect.from],
     ["Contrast", contrast.from], ["Toestanden", states.from], ["Poort", gates[0].from], ["Rondgang", firstOf.rondgang],
     ["Beoordelen", firstOf.beoordelaar], ["Controleren", firstOf.controleur], ["Laatste ronde", firstOf["laatste ronde"]],
     ["Rapport", M.report, "human-doc"], ["Mens tekent", M.signed, "human"], ["Mens besluit", M.decided, "human"], ["Herstel", R.site[0].t], ["Nameting", M.recheck.at]
-  ].map(function (c) { return { name: c[0], t: c[1], human: c[2] === "human", step: true }; }).concat([
+  ].map(function (c) { return { name: c[0], t: c[1], human: c[2] === "human", step: true, moment: c[0] === "Inleiding" ? "intro1" : undefined }; }).concat([
     { name: "Contrast van dichtbij", t: BOOK.zoom.at, moment: "zoom" },
     { name: "VoiceOver", t: BOOK.voiceover.at, moment: "voiceover" },
     { name: "2.4.3", t: BOOK.judge.at, moment: "judge" }
-  ]).sort(function (a, b) { return a.t - b.t; });
+  ]).concat(MORE).concat(slides.slice(1).map(function (sl, i) {
+    return { name: sl.querySelector("h2").textContent, t: (i + 1) * 0.00002, moment: sl.getAttribute("data-slide"), small: true };
+  })).sort(function (a, b) { return a.t - b.t; });
   points.forEach(function (pt) { if (pt.moment) pt.hold = holds.filter(function (h) { return Math.abs(h.t - pt.t - 0.0001) < 1e-6; })[0]; });
   var stepsOnly = points.filter(function (pt) { return pt.step; });
 
@@ -1533,6 +1696,7 @@
       [x.c.judge, x.c.check, x.c.finish].filter(Boolean).forEach(function (r, i) { if (t >= r[0]) { if (now && now !== r[1]) flip = true; now = r[1]; first = i === 0; } });
       var solved = solvedAt[x.c.id] != null && t >= solvedAt[x.c.id];
       var cls = now ? "pf-" + now + (first ? " pf-first" : "") + (flip ? " pf-flip" : "") + (solved ? " pf-solved" : "") : "";
+      if (holding !== null && holds[holding].crit === x.c.id) cls += " pf-spot";
       if (x.li.className !== cls) x.li.className = cls;
       set(x.mark, solved ? "✓" : now ? MARK[now] : "");
       var label = x.c.id + " " + x.c.title + ": " + (now ? WORD[now] : "nog niet beoordeeld") + (solved ? ", opgelost bij de nameting" : "");
@@ -1659,6 +1823,7 @@
     cam = frameCam();
     apply(cam);
     solo();
+    introPaint();
     drawLines();
   }
   // At the end the report can be read: a link in the panel, and every criterion links to its place in it.
@@ -1755,7 +1920,9 @@
   // The steps in the panel are buttons: each jumps to the start of its step or moment.
   points.forEach(function (pt, i) {
     var li = document.createElement("li");
-    if (pt.moment) li.className = "pf-moment";
+    if (pt.moment && !pt.step) li.className = "pf-moment";
+    // The small moments are reached with Previous and Next; the row of steps keeps the large ones.
+    if (pt.small) li.hidden = true;
     if (pt.human) li.classList.add("pf-human");
     var b = document.createElement("button");
     b.type = "button";
@@ -1841,6 +2008,12 @@
   ui.back.addEventListener("click", back);
   ui.next.addEventListener("click", forward);
   ui.again.addEventListener("click", function () { jump(0, !reduced); });
+  // Skip the introduction: straight to the first step of the run, playing.
+  ui.skip.addEventListener("click", function () {
+    var k = points.findIndex(function (pt) { return pt.name === "Pagina's vinden"; });
+    jump(k, !reduced);
+    ui.toggle.focus();
+  });
   // Left and right arrows go to the point before and after, when the focus is on the steps or the buttons.
   // No keys without focus on these controls, and no single letters.
   function arrows(ev) {
@@ -1848,7 +2021,8 @@
     ev.preventDefault();
     var onStep = ev.target.closest && ev.target.closest(".pf-point");
     if (ev.key === "ArrowLeft") back(); else forward();
-    if (onStep && ui.points[landed.i]) ui.points[landed.i].button.focus();
+    if (!onStep) return;
+    for (var k = landed.i; k >= 0; k--) if (!points[k].small) { ui.points[k].button.focus(); break; }
   }
   ui.steps.addEventListener("keydown", arrows);
   part("controls").addEventListener("keydown", function (ev) { if (ev.target !== ui.read) arrows(ev); });
@@ -1886,6 +2060,14 @@
   D.jump = function (i) { var t0 = performance.now(); jump(i); return performance.now() - t0; };
   D.points = function () { return points.map(function (pt) { return { name: pt.name, t: pt.t }; }); };
   // Play to a run time in frames of 1/60 s, holds included, and stop there: for the check that playing and jumping agree.
+  // For checks: how long the whole replay takes on screen, played from the start without a voice, in seconds.
+  D.duration = function () {
+    jump(0);
+    cancelAnimationFrame(frameId);
+    var n = 0, end = run.end;
+    while ((run.time() < end || run.holding() !== null) && n < 2e6) { run.advance(1 / 60); n++; }
+    return n / 60;
+  };
   D.playTo = function (to) {
     cancelAnimationFrame(frameId);
     player.mode = "playing";

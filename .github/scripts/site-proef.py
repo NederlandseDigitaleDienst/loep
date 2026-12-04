@@ -417,7 +417,9 @@ def main(run_dir: Path, site: Path, ds_repo: Path, nerds_repo: Path) -> None:
 
     at_once = {s["command"]: s.get("atOnce") for s in steps if s.get("atOnce")}
     data = {"t0": t0.strftime("%H:%M:%S"), "date": t0.strftime("%Y-%m-%d"), "steps": out_steps, "atOnce": at_once, "variants": VARIANTS, "outcomes": OUTCOMES, "kinds": KINDS,
-            "track": track, "commands": commands, "replays": replays, "recipe": recipe_out, "criteria": criteria, "moments": moments, "states": data_states}
+            "track": track, "commands": commands, "replays": replays, "recipe": recipe_out, "criteria": criteria, "moments": moments, "states": data_states,
+            # The gate before the agents begin: every check with its note and whether it held.
+            "gate": [[c["noteNl"], bool(c["ok"])] for c in run.json("gate.json")["checks"]]}
     data = scrub(data)
     (site / "proef" / "data.js").write_text("window.loepProef = " + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";\n")
     write_still(site / "proef" / "index.html", data)
