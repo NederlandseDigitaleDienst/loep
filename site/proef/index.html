@@ -202,14 +202,16 @@
   </div>
   <div class="pf-panel">
     <p class="pf-say" data-pf="say">Zo onderzocht loep op 29 oktober 2026 een site, van het eerste adres tot het herstel. Speel af om te kijken.</p>
-    <div class="pf-controls">
+    <div class="pf-controls" data-pf="controls">
         <nldd-button appearance="primary" start-icon="play" text="Speel af" data-pf="toggle" disabled></nldd-button>
-        <p class="pf-clock"><span data-pf="clock">12:58:44</span><span class="pf-rate" data-pf="rate">×40</span><span class="pf-site" data-pf="site">nerds.digitaledienst.overheid.nl</span></p>
-        <label class="pf-tempo"><span>Tempo</span><input type="range" min="0" max="100" step="1" value="40" data-pf="tempo" aria-valuetext="40 keer zo snel"></label>
-        <nldd-button appearance="secondary" text="Automatisch" data-pf="auto" disabled></nldd-button>
+        <nldd-button appearance="secondary" start-icon="media-backward-end" text="Vorige" data-pf="back" disabled></nldd-button>
+        <nldd-button appearance="secondary" start-icon="media-forward-end" text="Volgende" data-pf="next" disabled></nldd-button>
+        <nldd-button appearance="secondary" start-icon="arrow-clockwise" text="Opnieuw" data-pf="again" disabled></nldd-button>
+        <p class="pf-clock"><span data-pf="clock">12:58:44</span><span class="pf-rate" data-pf="rate">stil</span><span class="pf-meter" data-pf="meter" aria-hidden="true"></span><span class="pf-site" data-pf="site">nerds.digitaledienst.overheid.nl</span></p>
         <a class="pf-read" data-pf="read" href="../voorbeeld/" hidden>Lees het rapport</a>
     </div>
-    <ol class="pf-steps" data-pf="steps" aria-label="Stappen"></ol>
+    <p class="pf-sr" data-pf="announce" aria-live="polite"></p>
+    <ol class="pf-steps" data-pf="steps" aria-label="Spring naar een stap"></ol>
     <ol class="pf-criteria" data-pf="criteria" aria-label="De 56 criteria"></ol>
     <details class="pf-about">
       <summary>Over deze weergave</summary>
@@ -218,6 +220,7 @@
         <p>Veraf zijn de pagina's de schermafbeeldingen die loep toen maakte. Dichtbij is het een kopie van NeRDS 0.3.11, gebouwd uit <a href="https://github.com/NederlandseDigitaleDienst/NeRDS">de broncode</a> (EUPL 1.2), en voor het herstel 0.3.14.</p>
         <p>Bij contrast staat elke pagina vier keer naast elkaar. De smalle versies op 320 breed zijn opnames van diezelfde kopie, want op die breedte bewaarde de run geen schermafbeelding. Ze staan even hoog als de brede, dus kleiner dan op ware grootte.</p>
         <p>Tekst in een schermafbeelding, en in een tegel die de gemeten kleuren van de site toont, hoort bij de meting. Die tekst houdt het contrast dat de site had, ook als dat te laag is.</p>
+        <p>Het tempo kiest de weergave zelf. Tussen twee momenten gaat hij snel, bij een moment wacht hij. Met Vorige en Volgende, of met de stappen onder de klok, spring je naar het begin van een stap of moment.</p>
         <p>De Tabs van 2.4.3 spelen we na door de focus te zetten in de volgorde die de run vond, niet met echte toetsaanslagen.</p>
         <p>Binnen het meten bewaart de run geen tijd per pagina of per meting. Die verdelen we gelijk over de tijd van de stap.</p>
         <p>Het rapport, het aftekenen en het herstel horen niet bij de site en liggen daarom op een eigen werkblad. De kaarten van de pull requests zijn opgebouwd uit de openbare repositories: titel, tijd, omvang en de echte wijziging, zonder de namen van wie eraan werkten. De klok loopt alleen over dit onderzoek en de site; de wijziging in het designsysteem draagt haar eigen datum op haar kaart.</p>

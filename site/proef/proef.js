@@ -20,12 +20,14 @@
   var root = document.getElementById("proef");
   if (!D || !root) return;
   function part(name) { return root.querySelector("[data-pf='" + name + "']"); }
-  var el = {
-    stage: part("stage"), view: part("view"), world: part("world"), left: part("left"), right: part("right"), links: part("links"), say: part("say"),
-    nowL: part("nowL"), nowR: part("nowR"), countL: part("countL"), countR: part("countR"), restL: part("restL"), restR: part("restR"),
-    toggle: part("toggle"), auto: part("auto"), clock: part("clock"), rate: part("rate"), tempo: part("tempo"), steps: part("steps"), criteria: part("criteria")
+  // The panel stays; the stage is built anew for every jump in time, from a copy of how it was at the start.
+  var ui = {
+    say: part("say"), toggle: part("toggle"), back: part("back"), next: part("next"), again: part("again"), clock: part("clock"), rate: part("rate"),
+    meter: part("meter"), steps: part("steps"), criteria: part("criteria"), site: part("site"), read: part("read"), announce: part("announce"), points: []
   };
+  var pristine = part("stage").cloneNode(true);
   var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var player = { mode: "idle" };
 
   var W = 1280;          // the width the run measured at, and the width of a page in the band
   var LABEL = 64;        // room above a page for its label
@@ -47,7 +49,7 @@
   function ratio(r) { return r == null ? "" : String(r).replace(".", ","); }
   function pn(n) { return n ? "P" + two(n) : ""; }
   function set(node, text) { if (node.textContent !== text) node.textContent = text; }
-  function say(text) { set(el.say, text); }
+  function say(text) { set(ui.say, text); }
   function deep(doc, path) {
     var node = doc;
     for (var i = 0; i < path.length; i++) {
@@ -68,6 +70,17 @@
     })(doc);
     return found;
   }
+
+  // ---------- one replay: the whole state as it follows from the run time ----------
+
+  // A replay starts at time 0 and only goes forward. To go back, the stage is restored and a new replay
+  // runs forward to the new time without animation: the state at a time is the same, played or jumped to.
+  function Replay() {
+  var el = {
+    stage: part("stage"), view: part("view"), world: part("world"), left: part("left"), right: part("right"), links: part("links"), say: ui.say,
+    nowL: part("nowL"), nowR: part("nowR"), countL: part("countL"), countR: part("countR"), restL: part("restL"), restR: part("restR"),
+    clock: ui.clock, rate: ui.rate, criteria: ui.criteria
+  };
 
   // ---------- the band: every page, in the order of the run ----------
 
@@ -178,9 +191,15 @@
     var x0 = e.x + (W - q.w) / 2, y0 = e.y - room / s;
     return { x: x0 + q.w / 2, y: y0 + (q.h + room / s) / 2, s: s };
   }
-  function quadMark(e, v, box, cls, side) {
+  // gone: the mark would be cleared again before the time a jump lands on, so it is not drawn at all.
+  function quadMark(e, v, box, cls, side, gone) {
     var sub = e.quad.subs[v];
     if (box[0] < 0 || box[1] < 0 || box[0] + box[2] > sub.w + 1 || box[1] + box[3] > sub.h + 1) return null;
+    if (gone) {
+      if (lastMark[side] && lastMark[side].m) lastMark[side].m.classList.remove("pf-m-now");
+      lastMark[side] = { m: null, world: { x: e.x + (W - e.quad.w) / 2 + sub.x + (box[0] + box[2] / 2) * sub.k, y: e.y + (box[1] + box[3] / 2) * sub.k } };
+      return null;
+    }
     var m = document.createElement("div");
     m.className = "pf-m " + cls;
     m.style.left = box[0] + "px";
@@ -391,6 +410,7 @@
   // ---------- marks on the pages, lines in the margins ----------
 
   var lastMark = { L: null, R: null };
+  var landingTo = null; // the time a jump runs forward to, while it does
   function mark(e, box, cls, side, narrow) {
     // A mark lies on its own page or not at all: a box outside the variant's page has no place.
     var width = narrow ? 360 : W, height = narrow ? e.p.hn : e.h;
@@ -443,7 +463,9 @@
   // The newest tile is briefly larger; below the wall one line says in words what just happened.
   var pending = { L: [], R: [] };
   var counts = { L: {}, R: {} };
+  var total = { L: 0, R: 0 };
   function tile(side, spec) {
+    spec.seq = total[side]++;
     pending[side].push(spec);
     counts[side][spec.c || spec.k] = (counts[side][spec.c || spec.k] || 0) + 1;
   }
@@ -510,14 +532,15 @@
       var batch = pending[side];
       if (!batch.length) return;
       pending[side] = [];
-      var room = capacity(list);
-      var frag = document.createDocumentFragment(), last = null;
-      batch.slice(-room).forEach(function (spec) { last = render(spec); last.spec = spec; frag.appendChild(last); });
-      list.appendChild(frag);
+      var room = capacity(list), cols = list.cols || 1;
       // Whole rows leave at the top, so the wall moves up a row at a time and nothing shifts sideways.
-      var cols = list.cols || 1;
-      var over = list.children.length - room;
-      if (over > 0) for (var k = Math.ceil(over / cols) * cols; k > 0 && list.firstChild; k--) list.removeChild(list.firstChild);
+      // Which tiles show follows from their number alone: the same, played or jumped to.
+      var first = Math.max(0, Math.ceil((total[side] - room) / cols)) * cols;
+      while (list.firstChild && !(list.firstChild.spec && list.firstChild.spec.seq >= first)) list.removeChild(list.firstChild);
+      var frag = document.createDocumentFragment(), last = null;
+      batch.forEach(function (spec) { if (spec.seq >= first) { last = render(spec); last.spec = spec; frag.appendChild(last); } });
+      list.appendChild(frag);
+      last = list.lastChild;
       if (grown[side]) grown[side].classList.remove("pf-grown");
       // It grows into the wall from its own corner, so its frame stays inside the wall on every side.
       var col = (list.children.length - 1) % cols;
@@ -559,7 +582,7 @@
       var covered = caption.classList.contains("pf-on") || desk.classList.contains("pf-on");
       // Between the report and the signature the camera rides from one to the other: no line on the way.
       var quiet = holding !== null ? !holds[holding].lines : t > M.report && t < M.signed + 1;
-      if (!lm || !list.lastChild || cam.s < 0.3 || covered || quiet || mode !== "playing" && mode !== "paused") { path.setAttribute("d", ""); return; }
+      if (!lm || !list.lastChild || cam.s < 0.3 || covered || quiet || player.mode === "idle") { path.setAttribute("d", ""); return; }
       if (!lineEnd[side]) {
         var r = (grown[side] || list.lastChild).getBoundingClientRect();
         lineEnd[side] = { x: (side === "L" ? r.right : r.left) - stage.left, y: r.top + r.height / 2 - stage.top };
@@ -614,6 +637,78 @@
     return 1;
   }
 
+  // ---------- the script of the narrator ----------
+  // Every line the narrator says, in one place. A line is shown as a caption; "spoken" and "seconds" are
+  // for a recorded voice later. A moment that holds the clock lasts as long as its entry says: the
+  // hold, or longer if a spoken fragment needs it. So a voice can set the pace without touching the director.
+  function L(text, after) { return { after: after || 0, text: text, spoken: "", seconds: null }; }
+  var recipeAt = made.filter(function (c) { return c[1] === "state" && /process-feedback/.test(c[2]); })[0];
+  var DECIDED = { gepland: "herstel gepland", opgelost: "opgelost", zienswijze: "een zienswijze", onbesloten: "nog niet besloten" };
+  var decisionGroups = [];
+  M.decisions.forEach(function (d) {
+    var g = decisionGroups[decisionGroups.length - 1];
+    if (g && d[0] - g.t < 30) g.list.push(d); else decisionGroups.push({ t: d[0], list: [d] });
+  });
+  var otherRepairs = M.repairs.filter(function (r) { return r.criterion !== "2.4.3"; });
+  var VO = M.voiceover, R = M.repair, signer = M.signer;
+  var SENTENCE = "Tab vanuit het menu Meer opties slaat de rest van de pagina over";
+  var BOOK = {
+    find: { at: inventory.from + 1, lines: [L("loep krijgt één adres en zoekt de pagina's van de site.")] },
+    sample: { at: sample.from, lines: [L("Alle " + pages.length + " pagina's gaan in de steekproef, ook de foutpagina.")] },
+    explore: { at: explore.from, lines: [L("Een agent verkent de site en schrijft recepten om menu's en vensters te openen.")] },
+    recipe: { at: recipeAt ? recipeAt[0] : null, lines: [L("Het recept process-feedback is opgenomen: Feedback openen, Vraag kiezen, een tekst typen.")] },
+    checks: { at: checks[0].from, lines: [L("Een script speelt elk recept na op een verse pagina, vier rondes, tot alles klopt.")] },
+    replayed: { at: replayAt + 9, lines: [L("Nagespeeld, met dezelfde uitkomst: het venster gaat open en de tekst staat erin.")] },
+    collect: { at: collect.from, lines: [L("Nu meet loep, " + D.atOnce.collect + " pagina's tegelijk: twee regel-engines, en een Tab-loop over alles wat focus krijgt, licht, donker en smal.")] },
+    contrast: { at: contrast.from, lines: [L("Dezelfde pagina wordt tegelijk in licht en donker gemeten, op 1280 en op 320 breed: " +
+      num(pages.reduce(function (n, e) { return n + e.p.contrast.length; }, 0)) + " contrastmetingen over " + pages.length + " pagina's.")] },
+    zoom: { hold: 8, lines: [L("Wit op groen: " + ratio(4.5) + " : 1, en de eis is " + ratio(4.5) + " : 1. Precies genoeg.", 0.1)] },
+    states: { at: states.from, lines: [L("Menu's en vensters gaan open en dicht; loep drukt op pijltjestoetsen en wijst aan met de muis.")] },
+    gate: { at: gates[0].from, lines: [L("Een agent bekijkt de beelden van de metingen: alleen bruikbaar bewijs gaat door.")] },
+    walk: { at: firstOf.rondgang, lines: [L("Vijftien agents lopen elk een soort pagina rond en schrijven op wat ze zien.")] },
+    judges: { at: firstOf.beoordelaar, lines: [L("Per criterium beoordeelt een agent de site, met een dossier van alle metingen.")] },
+    checkers: { at: firstOf.controleur, lines: [L("Een tweede agent controleert elk oordeel, op een verse pagina.")] },
+    lastRound: { at: firstOf["laatste ronde"], lines: [L("Drie criteria krijgen nog een laatste ronde.")] },
+    voiceover: { hold: 13, lines: [L("Nu luistert loep met een echte schermlezer: VoiceOver in Safari, op " + pn(VO[0].n) + ".", 0.1),
+      L("Verderop dient wat VoiceOver zei als bewijs bij de oordelen over 3.3.1, 4.1.2, 4.1.3 en 3.3.7. Geen bevinding steunt erop.", 8.5)] },
+    judge: { hold: 9, lines: [L("De beoordelaar van 2.4.3 opent het menu Meer opties op " + pn(M.page) + ", 700 breed, en drukt één keer op Tab. De focus gaat naar GitHub.", 0.1)] },
+    check: { hold: 13, lines: [L("De controleur drukt drie keer op Tab. Na GitHub verlaat de focus de pagina.", 0.1)] },
+    finding: { hold: null, lines: [L("2.4.3 voldoet niet: " + M.finding.title + ".", 0.1)] },
+    report: { hold: 16, lines: [L("Het rapport is klaar. loep schrijft het zelf, van voorblad tot bijlagen.", 0.1), L("2.4.3 voldoet niet: “" + SENTENCE + "”.", 7)] },
+    sign: { hold: 12, lines: [L("Een mens leest het rapport en tekent het: " + signer.role + ", " + signer.organisation + ".", 0.1),
+      L("Daarna is het verzegeld: een sha256 over het getekende rapport. Wie een teken verandert, krijgt een ander zegel.", 6)] },
+    repair: { hold: 26, lines: [L("De bevinding was niet nieuw: een eerder onderzoek met loep vond haar al op " + R.earlier.date + ".", 4),
+      L("In het designsysteem was het menu al hersteld, in pull request " + R.ds.number + ": Tab na het laatste item sluit het menu en gaat verder na de knop die het opende.", 8),
+      L("Die wijziging zit in versie 0.13.2 van het designsysteem.", 20)] },
+    site460: { hold: 8, lines: [L("Om " + clock(R.site[0].t).slice(0, 5) + " neemt de site versie 0.13.2 van het designsysteem over, in pull request 460: twee regels.", 0.1)] },
+    site462: { hold: 6, lines: [L("Om " + clock(R.site[1].t).slice(0, 5) + " volgen in pull request 462 de andere bevindingen, in de site zelf.", 0.1)] },
+    version: { hold: 6, lines: [L("Om " + clock(R.version.t).slice(0, 5) + " komt " + R.version.name + " uit, met beide erin.", 0.1)] },
+    recheck: { hold: 15, lines: [L("Het designsysteem is hersteld. In NeRDS " + M.recheck.version + " gaat de focus na het menu verder op de pagina.", 0.1),
+      L(M.recheck.observed.split(". ")[0] + ".", 13)] },
+    others: { at: Math.max.apply(null, otherRepairs.map(function (r) { return r.to; })) + 1,
+      lines: [L("Ook nagemeten en opgelost: " + otherRepairs.map(function (r) { return r.criterion; }).join(", ") + ".")] }
+  };
+  decisionGroups.forEach(function (g, i) {
+    var by = {};
+    g.list.forEach(function (d) { (by[d[1]] = by[d[1]] || []).push(d[2]); });
+    BOOK["decision" + (i + 1)] = { at: g.t, lines: [L("Een mens besluit: " + Object.keys(by).map(function (k) { return by[k].join(", ") + " " + DECIDED[k]; }).join("; ") + ".")] };
+  });
+  D.book = BOOK;
+  function line(id, i) { say(BOOK[id].lines[i || 0].text); }
+  // How long a moment holds the clock: its own length, or to the end of its longest spoken fragment.
+  function holdLength(id, fallback) {
+    var b = BOOK[id], d = b.hold || fallback || 0;
+    b.lines.forEach(function (l) { if (l.seconds) d = Math.max(d, l.after + l.seconds); });
+    return d;
+  }
+  // A moment of the script: the hold starts just after its run time, so a jump to that time lands at its start.
+  function cue(id, x, fallback, path, actions, tick) {
+    BOOK[id].at = x;
+    return hold(x + 0.0001, holdLength(id, fallback), path, actions, tick);
+  }
+  // The lines outside the holds come on their own run time.
+  Object.keys(BOOK).forEach(function (id) { if (BOOK[id].at != null && BOOK[id].hold === undefined) at(BOOK[id].at, function () { line(id); }); });
+
   // 1. One address; loep finds the pages, and takes all of them in the sample. The stack grows.
   key(0, overview);
   // One address goes in: it lights up in the panel while loep looks for the pages behind it.
@@ -629,8 +724,6 @@
       e.box.classList.add("pf-chosen");
     });
   });
-  at(inventory.from + 1, function () { say("loep krijgt één adres en zoekt de pagina's van de site."); });
-  at(sample.from, function () { say("Alle " + pages.length + " pagina's gaan in de steekproef, ook de foutpagina."); });
 
   // 2. Every command of an agent, on its own time, on its place on the page where the run has one.
   var SIGNS = { open: "↗", click: "⊙", select: "▾", type: "Aa", scroll: "↕", zoom: "⊕", reflow: "⇔", spacing: "↔", swipe: "⇠", drag: "✥", focus: "◎", html: "</>", ax: "ax",
@@ -659,7 +752,6 @@
       if (e && e.box.classList.contains("pf-chosen")) blink(e, c[9] && c[5] === W && e.mode !== "smal" ? c[9] : null);
     });
   });
-  at(explore.from, function () { say("Een agent verkent de site en schrijft recepten om menu's en vensters te openen."); });
 
   // 3. The recipe process-feedback, recorded on the start page: it really happens in the copy.
   function textarea() {
@@ -706,9 +798,6 @@
       if (c[1] === "click") recipeStep(0, clock(c[0]));
       if (c[1] === "select") recipeStep(1, clock(c[0]));
       if (c[1] === "type") recipeStep(2, clock(c[0]));
-      if (c[1] === "state" && /process-feedback/.test(c[2])) {
-        say("Het recept process-feedback is opgenomen: Feedback openen, Vraag kiezen, een tekst typen.");
-      }
     });
   });
   var typed = "Testbericht van loep (toegankelijkheidso"; // as far as the run kept it
@@ -729,14 +818,12 @@
       });
     });
   });
-  at(checks[0].from, function () { say("Een script speelt elk recept na op een verse pagina, vier rondes, tot alles klopt."); });
   at(lastCheck.from, function () { var fr = home.frames.rec; if (fr && fr.ready) { fr.ready = false; fr.frame.classList.remove("pf-ready"); fr.frame.contentWindow.location.reload(); } });
   at(replayAt, function () { recipeStep(0, clock(replayAt), true); });
   at(replayAt + 4, function () { recipeStep(1, clock(replayAt + 4), true); });
   at(replayAt + 6, function () { recipeStep(2, clock(replayAt + 6), true); });
   at(replayAt + 9, function () {
     tile("L", { k: "act", c: "replay", sign: recipe.replay.ok ? "▶ ✓" : "▶ ✕", text: recipe.name, p: pn(home.n), say: "Nagespeeld: " + recipe.name + (recipe.replay.ok ? ", dezelfde uitkomst" : ", mislukt"), cls: "pf-hi" });
-    say("Nagespeeld, met dezelfde uitkomst: het venster gaat open en de tekst staat erin.");
   });
   at(replayAt + 14, function () { drop(home, "rec"); });
   key(lastCheck.from - 10, overview);
@@ -781,9 +868,6 @@
   }
   var V3 = ["licht", "donker", "smal"];
   at(collect.from, quadImages);
-  at(collect.from, function () {
-    say("Nu meet loep, " + D.atOnce.collect + " pagina's tegelijk: twee regel-engines, en een Tab-loop over alles wat focus krijgt, licht, donker en smal.");
-  });
   batches(collect, D.atOnce.collect, 3, function (e, from, span, lead) {
     if (lead) {
       at(from - 1, function () { dropAll(); live(e, "ride"); });
@@ -816,10 +900,6 @@
   // 6. Contrast: four pages at a time; every text, control and graphic against its background, light and dark, 1280 and 320 wide.
   var OUT = { passed: "voldoet", cantTell: "kan niet bepalen", exempt: "vrijgesteld", failed: "voldoet niet", duidelijk: "duidelijk", kandidaat: "nader bekijken", tekstlink: "tekstlink", inapplicable: "n.v.t." };
   var zoomPage = byN[M.contrast.n];
-  at(contrast.from, function () {
-    var total = pages.reduce(function (n, e) { return n + e.p.contrast.length; }, 0);
-    say("Dezelfde pagina wordt tegelijk in licht en donker gemeten, op 1280 en op 320 breed: " + num(total) + " contrastmetingen over " + pages.length + " pagina's.");
-  });
   // The run measured contrast in four passes at the same time (light and dark, 1280 and 320 wide),
   // each pass walking the pages in the order of the sample. So all four stand on the same page:
   // the page shows light on the left and dark on the right, every pass lands in the margin.
@@ -848,7 +928,7 @@
         var outcome = D.outcomes[m[6]];
         var problem = outcome === "failed" || outcome === "cantTell";
         // Every pass marks its own page of the four.
-        quadMark(e, m[0], [m[2], m[3], m[4], m[5]], "pf-m-" + outcome + (problem ? " pf-keep" : ""), "L");
+        quadMark(e, m[0], [m[2], m[3], m[4], m[5]], "pf-m-" + outcome + (problem ? " pf-keep" : ""), "L", !problem && landingTo !== null && landingTo >= from + perPage);
         tile("L", swatch(e, m, outcome));
       });
     });
@@ -867,7 +947,7 @@
     at(contrast.from - 5, function () { live(zoomPage, "zoom", { scheme: "light" }); });
     at(contrast.to, function () { drop(zoomPage, "zoom"); });
     zoomAt = t;
-    hold(t + 0.0001, 8, [
+    cue("zoom", t, 8, [
       [0, null],
       [1.5, function () { return on(zoomPage, box); }],
       [3, function () { return on(zoomPage, box, DETAIL); }],
@@ -876,7 +956,7 @@
     ], [[0.1, function () {
       // Close up only the light 1280 pass counts: that is where this text was measured.
       setMode(zoomPage, "licht");
-      say("Wit op groen: " + ratio(4.5) + " : 1, en de eis is " + ratio(4.5) + " : 1. Precies genoeg.");
+      line("zoom");
       var m = zoomPage.p.contrast[k];
       var spec = swatch(zoomPage, m, "passed");
       spec.cls = "pf-hi pf-edge";
@@ -943,12 +1023,6 @@
       tile("L", spec);
     });
   });
-  at(states.from, function () { say("Menu's en vensters gaan open en dicht; loep drukt op pijltjestoetsen en wijst aan met de muis."); });
-  at(gates[0].from, function () { say("Een agent bekijkt de beelden van de metingen: alleen bruikbaar bewijs gaat door."); });
-  at(firstOf.rondgang, function () { say("Vijftien agents lopen elk een soort pagina rond en schrijven op wat ze zien."); });
-  at(firstOf.beoordelaar, function () { say("Per criterium beoordeelt een agent de site, met een dossier van alle metingen."); });
-  at(firstOf.controleur, function () { say("Een tweede agent controleert elk oordeel, op een verse pagina."); });
-  at(firstOf["laatste ronde"], function () { say("Drie criteria krijgen nog een laatste ronde."); });
   key(states.from + 40, overview);
 
   // 8. 2.4.3, on its own page at 700 wide: the judge presses Tab once, the checker three times, in the copy of 0.3.11.
@@ -1012,11 +1086,11 @@
     before = live(finding, "before", { width: 700, height: finding.h, scheme: "light" });
   });
   var menuShot = function () { return on(finding, [0, 0, 700, 620]); };
-  hold(M.judge.at + 0.0001, 9, [[0, null], [1.5, menuShot], [9, menuShot]],
-    [[0.1, function () { say("De beoordelaar van 2.4.3 opent het menu Meer opties op " + pn(finding.n) + ", 700 breed, en drukt één keer op Tab. De focus gaat naar GitHub."); }]]
+  cue("judge", M.judge.at, 9, [[0, null], [1.5, menuShot], [9, menuShot]],
+    [[BOOK.judge.lines[0].after, function () { line("judge"); }]]
       .concat([[0.2, function () { tabsFor("before", M.judge.stops, 1.5, 2, "b-243"); }]]));
-  hold(M.check.at + 0.0001, 13, [[0, null], [1.5, menuShot], [13, menuShot]],
-    [[0.1, function () { say("De controleur drukt drie keer op Tab. Na GitHub verlaat de focus de pagina."); }],
+  cue("check", M.check.at, 13, [[0, null], [1.5, menuShot], [13, menuShot]],
+    [[BOOK.check.lines[0].after, function () { line("check"); }],
       [0.2, function () { tabsFor("before", M.check.stops, 1.5, 2.4, "v-243"); }]]);
   // Actions of a hold are known only when the hold starts: the copy must be there.
   var scheduled = [];
@@ -1051,9 +1125,7 @@
     jumps.push([0.8 + i * 1.3 + 0.9, s]);
   });
   jumps.push([1.3 * evidence.length + 2, overview]);
-  hold(M.finding.at + 0.0001, 1.3 * evidence.length + 2, jumps, [[0.1, function () {
-    say("2.4.3 voldoet niet: " + M.finding.title + ".");
-  }]].concat(evidence.map(function (c, i) {
+  cue("finding", M.finding.at, 1.3 * evidence.length + 2, jumps, [[BOOK.finding.lines[0].after, function () { line("finding"); }]].concat(evidence.map(function (c, i) {
     return [0.8 + i * 1.3, function () {
       var spec = agentTile(c);
       spec.cls = "pf-hi";
@@ -1081,7 +1153,6 @@
     caption.classList.add("pf-on");
   }
   function hideCaption() { caption.classList.remove("pf-on"); }
-  var VO = M.voiceover;
   VO.forEach(function (v, i) {
     if (i === 0) return;
     at(v.at, function () {
@@ -1110,12 +1181,13 @@
     }
     at(v.at - 400, function () { live(e, "vo", { scheme: "light" }); });
     var sheet = function () { return on(e, [W - 620, 0, 620, 800]); };
-    hold(v.at + 0.0001, 13, [[0, null], [2, sheet], [12, sheet], [13, overview]], [
-      [0.1, function () { say("Nu luistert loep met een echte schermlezer: VoiceOver in Safari, op " + pn(e.n) + "."); }],
+    cue("voiceover", v.at, 13, [[0, null], [2, sheet], [12, sheet], [13, overview]], [
+      [BOOK.voiceover.lines[0].after, function () { line("voiceover"); }],
       [1.2, function () { var d = vdoc(), b = d && d.getElementById("feedback-open"); if (b) b.click(); }],
       [3.5, function () { speak(0); }],
       [6, function () { speak(1); }],
-      [8.5, function () { speak(2); say("Verderop dient wat VoiceOver zei als bewijs bij de oordelen over 3.3.1, 4.1.2, 4.1.3 en 3.3.7. Geen bevinding steunt erop."); }],
+      [8.5, function () { speak(2); }],
+      [BOOK.voiceover.lines[1].after, function () { line("voiceover", 1); }],
       [12.5, function () { hideCaption(); if (cursor) { cursor.remove(); cursor = null; } }]
     ]);
     at(v.at + 30, function () { drop(e, "vo"); });
@@ -1163,7 +1235,6 @@
     n.style.background = "rgb(255 220 160 / 0.6)";
   }
   var ease = function (x) { x = Math.max(0, Math.min(1, x)); return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; };
-  var SENTENCE = "Tab vanuit het menu Meer opties slaat de rest van de pagina over";
   var spots = null;
   function measureReport() {
     var d = reportDoc();
@@ -1181,7 +1252,6 @@
   var desk = part("desk"), deskDoc = part("doc"), bench = part("bench"), benchList = bench.firstElementChild;
   var cardsBy = {};
   Array.prototype.forEach.call(desk.querySelectorAll("[data-card]"), function (c) { cardsBy[c.getAttribute("data-card")] = c; });
-  var R = M.repair, signer = M.signer;
   // The text behind the replay (the run in numbers, the desk) is for reading, not for Tab: its links stay
   // out of the tab order, where they would be invisible stops before the controls. Without JavaScript they count.
   Array.prototype.forEach.call(document.querySelectorAll("[data-pf=still] a, [data-pf=desk] a"), function (a) { a.setAttribute("tabindex", "-1"); });
@@ -1199,18 +1269,25 @@
   }
   function show(key) { cardsBy[key].classList.add("pf-shown"); }
   var benchX = 0, benchTarget = 0;
+  // Where a card stands is read from the layout only when the frame is painted, not between the
+  // events of a jump: reading the layout there would make the browser lay out the page again and again.
+  var benchCard = null, benchSnap = false;
   function current(key) {
     Object.keys(cardsBy).forEach(function (k) { cardsBy[k].classList.toggle("pf-current", k === key); });
     var c = cardsBy[key];
-    if (c.parentElement === benchList) benchTarget = bench.clientWidth / 2 - (c.offsetLeft + c.offsetWidth / 2);
+    if (c.parentElement === benchList) benchCard = c;
   }
   // The bench slides to its card at the pace of the replay, so a pause stops it too.
   function slideBench(dt) {
-    if (reduced || Math.abs(benchTarget - benchX) < 0.5) benchX = benchTarget; else benchX += (benchTarget - benchX) * Math.min(1, dt * 5);
+    if (benchCard && bench.clientWidth) { benchTarget = bench.clientWidth / 2 - (benchCard.offsetLeft + benchCard.offsetWidth / 2); benchCard = null; }
+    if (reduced || benchSnap || Math.abs(benchTarget - benchX) < 0.5) benchX = benchTarget; else benchX += (benchTarget - benchX) * Math.min(1, dt * 5);
+    benchSnap = false;
     benchList.style.transform = "translateX(" + benchX.toFixed(1) + "px)";
   }
+  var afterLayout = [];
+  function toLine(card, text) { afterLayout.push(function () { scrollToLine(card, text); }); }
   // Scroll a card so that a line of its diff stands a third from the top.
-  function toLine(card, text) {
+  function scrollToLine(card, text) {
     var rows = card.querySelectorAll(".pf-difftab tr");
     for (var i = 0; i < rows.length; i++) {
       if (rows[i].textContent.indexOf(text) < 0) continue;
@@ -1229,9 +1306,11 @@
   }
 
   // Act two, the document. The report is written: a sheet on the desk, read to the sentence of 2.4.3.
-  hold(M.report + 0.0001, 16, [[0, null], [1.5, aside], [16, aside]], [
-    [0.1, function () { act("doc"); show("report"); current("report"); spots = measureReport(); say("Het rapport is klaar. loep schrijft het zelf, van voorblad tot bijlagen."); }],
-    [7, function () { if (spots) highlight(spots.sentenceNode); say("2.4.3 voldoet niet: “" + SENTENCE + "”."); }]
+  cue("report", M.report, 16, [[0, null], [1.5, aside], [16, aside]], [
+    [0.1, function () { act("doc"); show("report"); current("report"); spots = measureReport(); }],
+    [BOOK.report.lines[0].after, function () { line("report"); }],
+    [7, function () { spots = spots || measureReport(); if (spots) highlight(spots.sentenceNode); }],
+    [BOOK.report.lines[1].after, function () { line("report", 1); }]
   ], function (h) {
     if (!spots) spots = measureReport();
     if (!spots) return;
@@ -1242,54 +1321,38 @@
   key(M.report + 1, aside);
   // The signature: a person, by function, and the seal that is set on the signed report.
   var seal = desk.querySelector("[data-pf=seal]");
-  hold(M.signed + 0.0001, 12, [[0, null], [12, aside]], [
+  cue("sign", M.signed, 12, [[0, null], [12, aside]], [
     [0.1, function () {
       act("doc"); show("sign"); current("sign"); deskDoc.classList.add("pf-signing"); set(seal, "");
       spots = spots || measureReport(); if (spots) { scrollReport(spots.signature); highlight(spots.signatureNode); }
-      say("Een mens leest het rapport en tekent het: " + signer.role + ", " + signer.organisation + ".");
     }],
-    [6, function () { say("Daarna is het verzegeld: een sha256 over het getekende rapport. Wie een teken verandert, krijgt een ander zegel."); }],
+    [BOOK.sign.lines[0].after, function () { line("sign"); }],
+    [BOOK.sign.lines[1].after, function () { line("sign", 1); }],
     [11.5, function () { deskDoc.classList.remove("pf-signing"); set(seal, M.seal); }]
   ], function (h) { if (h > 6) set(seal, M.seal.slice(0, Math.min(64, Math.floor((h - 6) * 24)))); });
   at(M.signed + 1, function () { show("sign"); set(seal, M.seal); });
   // Act three, the repair. The decision of the owner, then the cause: the fix in the design system,
   // shown without a time on our clock, with its own date on its card.
-  hold(M.decided + 0.0001, 26, [[0, null], [26, aside]], [
+  cue("repair", M.decided, 26, [[0, null], [26, aside]], [
     [0.1, function () { act("doc"); show("decision"); current("decision"); }],
-    [4, function () { act("bench"); benchX = benchTarget = 0; current("finding"); say("De bevinding was niet nieuw: een eerder onderzoek met loep vond haar al op " + R.earlier.date + "."); }],
-    [8, function () { current("ds"); toLine(cardsBy.ds, "this._tabOut(event)) return"); markRows(cardsBy.ds, "this._tabOut(event)) return", "this._tabOut(event)) return"); say("In het designsysteem was het menu al hersteld, in pull request " + R.ds.number + ": Tab na het laatste item sluit het menu en gaat verder na de knop die het opende."); }],
+    [4, function () { act("bench"); benchX = benchTarget = 0; current("finding"); }],
+    [BOOK.repair.lines[0].after, function () { line("repair", 0); }],
+    [8, function () { current("ds"); toLine(cardsBy.ds, "this._tabOut(event)) return"); markRows(cardsBy.ds, "this._tabOut(event)) return", "this._tabOut(event)) return"); }],
+    [BOOK.repair.lines[1].after, function () { line("repair", 1); }],
     [12.5, function () { toLine(cardsBy.ds, "private _tabOut"); markRows(cardsBy.ds, "private _tabOut", "return true;"); }],
-    [20, function () { current("release"); say("Die wijziging zit in versie 0.13.2 van het designsysteem."); }]
+    [20, function () { current("release"); }],
+    [BOOK.repair.lines[2].after, function () { line("repair", 2); }]
   ]);
   // The site takes the fix over, each step on its own time.
-  var SITE_SAY = {
-    460: "Om " + clock(R.site[0].t).slice(0, 5) + " neemt de site versie 0.13.2 van het designsysteem over, in pull request 460: twee regels.",
-    462: "Om " + clock(R.site[1].t).slice(0, 5) + " volgen in pull request 462 de andere bevindingen, in de site zelf."
-  };
   R.site.forEach(function (c) {
-    hold(c.t + 0.0001, c.number === 460 ? 8 : 6, [[0, null], [8, aside]], [[0.1, function () { act("bench"); current("site-" + c.number); say(SITE_SAY[c.number]); }]]);
+    var id = "site" + c.number;
+    cue(id, c.t, 6, [[0, null], [8, aside]], [[0.1, function () { act("bench"); current("site-" + c.number); line(id); }]]);
   });
-  hold(R.version.t + 0.0001, 6, [[0, null], [6, aside]], [[0.1, function () { act("bench"); current("version"); say("Om " + clock(R.version.t).slice(0, 5) + " komt " + R.version.name + " uit, met beide erin."); }]]);
+  cue("version", R.version.t, 6, [[0, null], [6, aside]], [[0.1, function () { act("bench"); current("version"); line("version"); }]]);
   key(M.recheck.at - 120, aside);
   // Then the site comes back for the recheck: the closing piece is on the stage again.
   at(M.recheck.at - 100, function () { act(null); });
 
-  // The decisions of the site owner, in the panel: the third party, next to the script and the agents.
-  var DECIDED = { gepland: "herstel gepland", opgelost: "opgelost", zienswijze: "een zienswijze", onbesloten: "nog niet besloten" };
-  (function () {
-    var groups = [];
-    M.decisions.forEach(function (d) {
-      var g = groups[groups.length - 1];
-      if (g && d[0] - g.t < 30) g.list.push(d); else groups.push({ t: d[0], list: [d] });
-    });
-    groups.forEach(function (g) {
-      at(g.t, function () {
-        var by = {};
-        g.list.forEach(function (d) { (by[d[1]] = by[d[1]] || []).push(d[2]); });
-        say("Een mens besluit: " + Object.keys(by).map(function (k) { return by[k].join(", ") + " " + DECIDED[k]; }).join("; ") + ".");
-      });
-    });
-  })();
   key(10790, overview);
   at(M.recheck.at - 200, function () {
     // Two whole pages next to each other, each with its own label: the version of the audit and the repaired one.
@@ -1308,17 +1371,12 @@
   var pairShot = function () { return on(finding, [0, 0, W, 1000]); };
   var afterShot = function () { return on(finding, [640, 0, 630, 1000]); };
   key(M.recheck.at - 30, pairShot);
-  hold(M.recheck.at + 0.0001, 15, [[0, null], [1.5, afterShot], [12, afterShot], [14, pairShot], [15, pairShot]],
-    [[0.1, function () { say("Het designsysteem is hersteld. In NeRDS " + M.recheck.version + " gaat de focus na het menu verder op de pagina."); }],
+  cue("recheck", M.recheck.at, 15, [[0, null], [1.5, afterShot], [12, afterShot], [14, pairShot], [15, pairShot]],
+    [[BOOK.recheck.lines[0].after, function () { line("recheck"); }],
       [0.2, function () { tabsFor("after", M.recheck.stops, 1.5, 2.4, "nameting"); }],
-      [13, function () { say(M.recheck.observed.split(". ")[0] + "."); }]]);
+      [BOOK.recheck.lines[1].after, function () { line("recheck", 1); }]]);
   key(end, pairShot);
 
-  // The other five fixes are measured again too: their cells turn as their rechecks end.
-  var others = M.repairs.filter(function (r) { return r.criterion !== "2.4.3"; });
-  at(Math.max.apply(null, others.map(function (r) { return r.to; })) + 1, function () {
-    say("Ook nagemeten en opgelost: " + others.map(function (r) { return r.criterion; }).join(", ") + ".");
-  });
 
   events.sort(function (a, b) { return a[0] - b[0]; });
   keys.sort(function (a, b) { return a[0] - b[0]; });
@@ -1330,22 +1388,20 @@
 
   // ---------- the panel ----------
 
-  var chapters = [
+  // The points a visitor can jump to: the steps of the run, and the moments the clock holds for in between.
+  var points = [
     ["Pagina's vinden", inventory.from], ["Steekproef", sample.from], ["Verkennen", explore.from], ["Recepten naspelen", checks[0].from], ["Meten", collect.from],
     ["Contrast", contrast.from], ["Toestanden", states.from], ["Poort", gates[0].from], ["Rondgang", firstOf.rondgang],
     ["Beoordelen", firstOf.beoordelaar], ["Controleren", firstOf.controleur], ["Laatste ronde", firstOf["laatste ronde"]],
-    ["Rapport", M.report], ["Mens tekent", M.signed, "human"], ["Mens besluit", M.decided, "human"], ["Herstel", M.repair.site[0].t], ["Nameting", M.recheck.at]
-  ];
-  chapters.forEach(function (c) {
-    var li = document.createElement("li");
-    li.innerHTML = "<span></span><span></span>";
-    li.firstChild.textContent = clock(c[1]).slice(0, 5);
-    li.lastChild.textContent = c[0];
-    li.title = c[0];
-    if (c[2]) li.className = "pf-human";
-    el.steps.appendChild(li);
-    c[2] = li;
-  });
+    ["Rapport", M.report, "human-doc"], ["Mens tekent", M.signed, "human"], ["Mens besluit", M.decided, "human"], ["Herstel", R.site[0].t], ["Nameting", M.recheck.at]
+  ].map(function (c) { return { name: c[0], t: c[1], human: c[2] === "human", step: true }; }).concat([
+    { name: "Contrast van dichtbij", t: BOOK.zoom.at, moment: "zoom" },
+    { name: "VoiceOver", t: BOOK.voiceover.at, moment: "voiceover" },
+    { name: "2.4.3", t: BOOK.judge.at, moment: "judge" }
+  ]).sort(function (a, b) { return a.t - b.t; });
+  points.forEach(function (pt) { if (pt.moment) pt.hold = holds.filter(function (h) { return Math.abs(h.t - pt.t - 0.0001) < 1e-6; })[0]; });
+  var stepsOnly = points.filter(function (pt) { return pt.step; });
+
   var cells = D.criteria.map(function (c) {
     var li = document.createElement("li");
     li.innerHTML = "<span></span><span aria-hidden='true'></span>";
@@ -1357,12 +1413,31 @@
   M.repairs.forEach(function (r) { if (r.outcome === "opgelost") solvedAt[r.criterion] = r.to; });
   var MARK = { passed: "✓", failed: "✕", inapplicable: "–" };
   var WORD = { passed: "voldoet", failed: "voldoet niet", inapplicable: "niet van toepassing" };
+  // Which point is current: a moment while its hold runs, otherwise the step the clock is in.
+  function currentPoint() {
+    var h = holding !== null ? holds[holding] : null;
+    // A moment is current while its hold runs, and when a jump has just landed on its start.
+    for (var i = 0; i < points.length; i++) if (points[i].hold && (points[i].hold === h || Math.abs(t - points[i].t) < 1e-6)) return points[i];
+    var cur = stepsOnly[0];
+    stepsOnly.forEach(function (pt) { if (t >= pt.t) cur = pt; });
+    return cur;
+  }
   function paintPanel(t) {
     set(el.clock, clock(t));
-    chapters.forEach(function (c, i) {
-      var active = t >= c[1] && (i === chapters.length - 1 || t < chapters[i + 1][1]);
-      c[2].classList.toggle("pf-done", t >= c[1]);
-      if (active !== c[2].hasAttribute("aria-current")) { if (active) c[2].setAttribute("aria-current", "step"); else c[2].removeAttribute("aria-current"); }
+    var cur = currentPoint();
+    ui.points.forEach(function (u, i) {
+      var pt = points[i];
+      u.li.classList.toggle("pf-done", t >= pt.t);
+      var on = pt === cur;
+      if (on !== u.button.hasAttribute("aria-current")) { if (on) u.button.setAttribute("aria-current", "step"); else u.button.removeAttribute("aria-current"); }
+      // The bar along the steps: full for what is past, filling for the step the clock is in.
+      var k = stepsOnly.indexOf(pt), fill = 0;
+      if (k >= 0) {
+        var to = k + 1 < stepsOnly.length ? stepsOnly[k + 1].t : end;
+        fill = t >= to ? 1 : t <= pt.t ? 0 : (t - pt.t) / (to - pt.t);
+      } else fill = pt === cur ? Math.min(1, held / pt.hold.d) : t > pt.t + 0.001 ? 1 : 0;
+      var f = fill.toFixed(3);
+      if (u.fill !== f) { u.fill = f; u.li.style.setProperty("--pf-fill", f); }
     });
     cells.forEach(function (x) {
       var now = null, first = false, flip = false;
@@ -1376,42 +1451,28 @@
     });
   }
 
-  // ---------- playback and tempo ----------
+  // ---------- tempo ----------
 
-  // The slider shows the real tempo at every moment. The director moves it until the visitor takes it;
-  // then the visitor's choice is the base, and the director only slows down and speeds up relative to it.
-  // On a narrow screen there is less to look at at once: it starts at half the tempo.
+  // The director sets the tempo alone: it slows down where one thing should be seen and races through
+  // the waiting. The visitor sees it at the clock, as a number and on a meter, but does not set it.
+  // On a narrow screen there is less to look at at once: it goes at half the tempo.
   var narrowScreen = window.matchMedia && window.matchMedia("(max-width: 1000px)").matches;
   var BASE = narrowScreen ? 20 : 40;
-  var userBase = null;
   var lr = Math.log10(BASE); // the tempo now, as a power of ten; it ramps at a fixed rate, it never jumps
   var RAMP = 2.5;            // powers of ten per second
-  function target(t) { return holding !== null ? 1 : (userBase || BASE) * factor(t); }
-  function tempoText(r) { return r < 1.5 ? "echte tijd" : num(Math.round(r)) + " keer zo snel"; }
-  var lastText = "";
+  var MAXLR = Math.log10(BASE * 400);
+  function target(t) { return holding !== null ? 1 : BASE * factor(t); }
   function showTempo() {
-    var r = Math.pow(10, lr);
-    if (document.activeElement !== el.tempo) el.tempo.value = String(Math.round((lr / 4) * 100));
-    set(el.rate, holding !== null ? "vertraagd" : "×" + num(Math.round(r)));
-    var text = holding !== null ? "stilgezet voor een moment" : tempoText(r);
-    if (text !== lastText) { lastText = text; el.tempo.setAttribute("aria-valuetext", text); }
+    var still = player.mode !== "playing";
+    set(el.rate, still ? "stil" : holding !== null ? "vertraagd" : "×" + num(Math.round(Math.pow(10, lr))));
+    var w = still ? 0 : Math.max(0.04, lr / MAXLR);
+    var f = (Math.round(w * 50) / 50).toFixed(2);
+    if (ui.meter.dataset.f !== f) { ui.meter.dataset.f = f; ui.meter.style.setProperty("--pf-tempo", f); }
   }
-  el.tempo.addEventListener("input", function () {
-    var r = Math.pow(10, (+el.tempo.value / 100) * 4);
-    userBase = r / (holding !== null ? 1 : factor(t));
-    lr = Math.log10(r);
-    el.auto.removeAttribute("disabled");
-    showTempo();
-  });
-  // The button goes away by being disabled; focus goes back to the slider it belongs to, not to the page.
-  el.auto.addEventListener("click", function () {
-    var had = el.auto.matches(":focus-within");
-    userBase = null;
-    el.auto.setAttribute("disabled", "");
-    if (had) el.tempo.focus();
-  });
 
-  var t = 0, fired = 0, holding = null, held = 0, done = {}, mode = "idle", last = 0, frameId = 0, heldFrom = 0;
+  // ---------- going forward ----------
+
+  var t = 0, fired = 0, holding = null, held = 0, done = {};
   function fire(upto) {
     while (fired < events.length && events[fired][0] <= upto) { events[fired][1](); fired++; }
   }
@@ -1426,7 +1487,16 @@
     }
     return along(keys, t);
   }
-  function advance(dt) {
+  function enter(k) {
+    fire(holds[k].t);
+    t = holds[k].t;
+    holds[k].from = along(keys, t);
+    holding = k;
+    held = 0;
+    scheduled = [];
+  }
+  // One frame of playing. stop: a run time not to pass (for checks).
+  function advance(dt, stop) {
     var goal = Math.log10(target(t));
     lr += Math.max(-RAMP * dt, Math.min(RAMP * dt, goal - lr));
     played += dt;
@@ -1439,19 +1509,50 @@
       return;
     }
     var next = t + dt * Math.pow(10, lr);
+    if (stop != null) next = Math.min(next, stop);
     var k = nextHold();
-    if (k >= 0 && holds[k].t <= next) {
-      fire(holds[k].t);
-      t = holds[k].t;
-      holds[k].from = along(keys, t);
-      holding = k;
-      held = 0;
-      scheduled = [];
-      return;
-    }
+    if (k >= 0 && holds[k].t <= next) { enter(k); return; }
     if (next >= end) next = end;
     fire(next);
     t = next;
+  }
+  // A whole hold at once, its actions in their order, as playing would run them.
+  function runHold(k) {
+    var h = holds[k];
+    for (;;) {
+      var next = Infinity;
+      h.actions.concat(scheduled).forEach(function (a) { if (a[0] > held && a[0] < next) next = a[0]; });
+      if (next > h.d) break;
+      var was = held;
+      held = next;
+      if (h.tick) h.tick(held);
+      h.actions.concat(scheduled).forEach(function (a) { if (a[0] > was && a[0] <= held) a[1](); });
+    }
+    held = h.d;
+    if (h.tick) h.tick(held);
+    done[k] = true;
+    holding = null;
+    scheduled = [];
+  }
+  // Run forward to a time without animation: every event, every hold on the way, as if played.
+  function land(to) {
+    to = Math.min(to, end);
+    landingTo = to;
+    for (;;) {
+      var k = nextHold();
+      if (k >= 0 && holds[k].t <= to) { enter(k); runHold(k); continue; }
+      fire(to);
+      t = Math.max(t, to);
+      break;
+    }
+    played += 60;
+    expire();
+    lastTile.L = lastTile.R = played;
+    landingTo = null;
+    benchSnap = true;
+    slideBench(0);
+    lr = Math.log10(target(t));
+    paint();
   }
   function paint() {
     var area = textarea();
@@ -1463,112 +1564,241 @@
     }
     expire();
     flush();
+    while (afterLayout.length) afterLayout.shift()();
     paintPanel(t);
     showTempo();
     cam = frameCam();
     apply(cam);
     links();
   }
-  var fps = { frames: 0, since: 0, last: 0 };
-  function tick(now) {
-    if (mode !== "playing") return;
-    var dt = Math.min(now - last, 100) / 1000;
-    last = now;
-    fps.frames++;
-    if (now - fps.since > 1000) { fps.last = Math.round((fps.frames * 1000) / (now - fps.since)); fps.frames = 0; fps.since = now; }
-    advance(dt);
-    slideBench(dt);
-    paint();
-    if (t >= end && holding === null) { mode = "ended"; button("Speel opnieuw af", "arrow-clockwise"); finish(); return; }
-    frameId = requestAnimationFrame(tick);
-  }
   // At the end the report can be read: a link in the panel, and every criterion links to its place in it.
   var finished = false;
   function finish() {
     if (finished) return;
     finished = true;
-    var read = part("read");
-    read.href = REPORT;
-    read.hidden = false;
+    ui.read.href = REPORT;
+    ui.read.hidden = false;
     cells.forEach(function (x) {
       var a = node("a", null, x.c.id);
       a.href = REPORT + "#sc-" + x.c.id;
       x.li.replaceChild(a, x.li.firstChild);
     });
   }
-  function button(text, icon) { el.toggle.setAttribute("text", text); el.toggle.setAttribute("start-icon", icon); }
-  function play() {
-    if (mode === "ended") { location.reload(); return; }
-    mode = "playing";
-    button("Pauzeer", "pause");
-    last = performance.now();
-    fps.since = last;
-    frameId = requestAnimationFrame(tick);
-  }
-  function pause() {
-    mode = "paused";
-    cancelAnimationFrame(frameId);
-    button("Speel verder", "play");
+  // A still for someone who asks for less motion: the moment itself, as its hold shows it in the middle.
+  function still(pt) {
+    var k = pt.hold ? holds.indexOf(pt.hold) : -1;
+    if (k < 0) return;
+    enter(k);
+    runHold(k);
+    holding = k;
+    var path = pt.hold.path;
+    held = path.length > 2 ? path[path.length - 2][0] : pt.hold.d;
+    paint();
   }
 
   layout();
   pages.forEach(function (e) { e.box.setAttribute("inert", ""); });
   apply(along(keys, 0));
-  paintPanel(0);
-  showTempo();
-  // Play waits until every screenshot is decoded, so the stack never shows holes.
-  var images = Array.prototype.slice.call(el.world.querySelectorAll("img"));
-  Promise.all(images.map(function (img) { return img.decode ? img.decode().catch(function () {}) : Promise.resolve(); })).then(start);
-  function start() {
-  if (reduced) {
-    // Still: the whole stack with what needs a closer look, the steps and criteria at the end.
-    fire(end);
-    flush();
-    paintPanel(end);
-    dropAll();
-    apply(overview());
-    el.toggle.classList.add("pf-gone");
-    finish();
-    say("Je systeem vraagt om minder beweging, dus dit speelt niet af: je ziet de eindstand, met alle pagina's stil.");
-  } else {
-    el.toggle.removeAttribute("disabled");
-    el.toggle.addEventListener("click", function () { if (mode === "playing") pause(); else play(); });
-  }
-  }
   var resized = 0;
   // The stage is what is left above the panel. Whatever changes its size (the window, a font that
   // loads late, a component that upgrades), the camera is measured again on the real stage.
   function remeasure() { size = null; el.left.cols = el.right.cols = 0; layout(); apply((cam = frameCam())); lineEnd = { L: null, R: null }; }
-  new ResizeObserver(function () { clearTimeout(resized); resized = setTimeout(remeasure, 60); }).observe(el.view);
+  var observer = new ResizeObserver(function () { clearTimeout(resized); resized = setTimeout(remeasure, 60); });
+  observer.observe(el.view);
+  // A copy that is still loading after a jump: playing waits for it, a few seconds at most.
+  var since = performance.now();
+  function loading() {
+    if (performance.now() - since > 4000) return false;
+    var busy = report && !report.ready;
+    pages.forEach(function (e) { Object.keys(e.frames).forEach(function (k) { if (!e.frames[k].ready) busy = true; }); });
+    return busy;
+  }
 
-  // For screenshots and checks: run the clock to a run time, skipping the holds on the way; then play.
-  D.seek = function (to) {
-    while (t < to) {
-      var k = nextHold();
-      if (k >= 0 && holds[k].t <= to) { fire(holds[k].t); t = holds[k].t; done[k] = true; continue; }
-      fire(to);
-      t = to;
+  return {
+    points: points, end: end,
+    images: function () { return Array.prototype.slice.call(el.world.querySelectorAll("img")); },
+    land: land, still: still, advance: advance, finish: finish, paint: paint, loading: loading,
+    step: function (dt, stop) { advance(dt, stop); slideBench(dt); paint(); return t >= end && holding === null; },
+    time: function () { return t; },
+    holding: function () { return holding; },
+    destroy: function () { observer.disconnect(); clearTimeout(resized); },
+    // For checks: what is on screen now, as data.
+    snapshot: function () {
+      function wall(list) { return Array.prototype.map.call(list.children, function (li) { return li.spec ? li.spec.seq + ":" + (li.spec.say || li.spec.text || li.spec.k) : "s"; }); }
+      return {
+        t: t, clock: clock(t), say: el.say.textContent, marks: el.world.querySelectorAll(".pf-m:not(.pf-m-agent)").length, counts: [el.countL.textContent, el.countR.textContent],
+        criteria: cells.map(function (x) { return x.li.className + x.mark.textContent; }).join("|"),
+        // pf-busy is the flash of under a second on a page an agent touches: it goes on the clock of the screen, not of the run.
+        modes: pages.map(function (e) { return e.mode + "/" + e.tag.textContent + "/" + e.box.className.replace(" pf-busy", ""); }).join("|"),
+        frames: pages.map(function (e) { return Object.keys(e.frames).sort().join(","); }).join("|"),
+        cam: { x: +cam.x.toFixed(2), y: +cam.y.toFixed(2), s: +cam.s.toFixed(5) },
+        left: wall(el.left), right: wall(el.right), desk: desk.className + "/" + (desk.getAttribute("data-act") || "") + "/" +
+          Object.keys(cardsBy).filter(function (k) { return cardsBy[k].className.indexOf("pf-current") >= 0; }).join(",")
+      };
+    },
+    state: function () { return { t: t, clock: clock(t), holding: holding, rate: Math.pow(10, lr), live: liveCount, cam: cam, view: viewSize() }; },
+    holdTimes: function () { return holds.map(function (h) { return h.t; }); },
+    fits: function () {
+      var targets = { "recept knop": [home, buttonBox()], "recept venster": [home, sheetBox], "inzoomen": [zoomPage, M.contrast.box, DETAIL], "menu 2.4.3": [finding, [0, 0, 700, 620]], "voor en na": [finding, [0, 0, W, 1000]] };
+      var v = viewSize(), out = {};
+      Object.keys(targets).forEach(function (k) {
+        var x = targets[k], e = x[0], b = x[1], c = on(e, b, x[2]);
+        var l = v.w / 2 + (e.x + b[0] - c.x) * c.s, r = l + b[2] * c.s, tp = v.h / 2 + (e.y + b[1] - c.y) * c.s, bt = tp + b[3] * c.s;
+        out[k] = { scale: +c.s.toFixed(2), inside: l >= 0 && r <= v.w && tp >= 0 && bt <= v.h, room: Math.round(Math.min(l, v.w - r, tp, v.h - bt)) };
+      });
+      return { view: v, targets: out };
     }
-    played += 60;
-    benchX = benchTarget;
-    slideBench(0);
-    expire();
-    lr = Math.log10(target(t));
-    paint();
-    return clock(t);
   };
-  // Does every target of a close-up fit in the middle, with room around it, at this size of the window?
-  D.fits = function () {
-    var targets = { "recept knop": [home, buttonBox()], "recept venster": [home, sheetBox], "inzoomen": [zoomPage, M.contrast.box, DETAIL], "menu 2.4.3": [finding, [0, 0, 700, 620]], "voor en na": [finding, [0, 0, W, 1000]] };
-    var v = viewSize(), out = {};
-    Object.keys(targets).forEach(function (k) {
-      var x = targets[k], e = x[0], b = x[1], c = on(e, b, x[2]);
-      var l = v.w / 2 + (e.x + b[0] - c.x) * c.s, r = l + b[2] * c.s, tp = v.h / 2 + (e.y + b[1] - c.y) * c.s, bt = tp + b[3] * c.s;
-      out[k] = { scale: +c.s.toFixed(2), inside: l >= 0 && r <= v.w && tp >= 0 && bt <= v.h, room: Math.round(Math.min(l, v.w - r, tp, v.h - bt)) };
-    });
-    return { view: v, targets: out };
+  }
+
+  // ---------- the player: play, pause, jump ----------
+
+  var run = Replay();
+  var points = run.points;
+  // The steps in the panel are buttons: each jumps to the start of its step or moment.
+  points.forEach(function (pt, i) {
+    var li = document.createElement("li");
+    if (pt.moment) li.className = "pf-moment";
+    if (pt.human) li.classList.add("pf-human");
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "pf-point";
+    var time = document.createElement("span");
+    time.className = "pf-point-time";
+    time.textContent = clock(pt.t).slice(0, 5);
+    var name = document.createElement("span");
+    name.className = "pf-point-name";
+    name.textContent = pt.name;
+    b.appendChild(time);
+    b.appendChild(document.createTextNode(" "));
+    b.appendChild(name);
+    b.addEventListener("click", function () { jump(i); });
+    li.appendChild(b);
+    ui.steps.appendChild(li);
+    ui.points.push({ li: li, button: b, fill: null });
+  });
+
+  var frameId = 0, last = 0;
+  function button(text, icon) { ui.toggle.setAttribute("text", text); ui.toggle.setAttribute("start-icon", icon); }
+  function tick(now) {
+    if (player.mode !== "playing") return;
+    var dt = Math.min(now - last, 100) / 1000;
+    last = now;
+    if (run.loading()) { run.paint(); frameId = requestAnimationFrame(tick); return; }
+    if (run.step(dt)) { player.mode = "ended"; button("Speel opnieuw af", "arrow-clockwise"); run.finish(); run.paint(); return; }
+    frameId = requestAnimationFrame(tick);
+  }
+  function play() {
+    if (player.mode === "ended") { jump(0, true); return; }
+    player.mode = "playing";
+    button("Pauzeer", "pause");
+    last = performance.now();
+    cancelAnimationFrame(frameId);
+    frameId = requestAnimationFrame(tick);
+  }
+  function pause() {
+    player.mode = "paused";
+    cancelAnimationFrame(frameId);
+    button("Speel verder", "play");
+    run.paint();
+  }
+  // A jump builds the stage anew and runs forward to the point, without animation. It lands on the
+  // start of a step or a moment, never halfway through a movement: there a sentence of the voice will begin.
+  function jump(i, autoplay) {
+    i = Math.max(0, Math.min(points.length - 1, i));
+    var playing = autoplay || player.mode === "playing";
+    cancelAnimationFrame(frameId);
+    run.destroy();
+    part("stage").replaceWith(pristine.cloneNode(true));
+    ui.criteria.textContent = "";
+    ui.read.hidden = true;
+    ui.site.classList.remove("pf-now");
+    var b0 = performance.now();
+    run = Replay();
+    D.lastBuild = performance.now() - b0;
+    if (reduced) { run.land(points[i].t); run.still(run.points[i]); }
+    else run.land(points[i].t);
+    // The live region says the name of the step, and nothing else.
+    set(ui.announce, "");
+    setTimeout(function () { set(ui.announce, points[i].name); }, 60);
+    landed = { i: i, at: performance.now() };
+    if (reduced) { player.mode = "paused"; return; }
+    if (playing) play();
+    else { player.mode = "paused"; button(i === 0 ? "Speel af" : "Speel verder", "play"); run.paint(); }
+  }
+  // Back goes to the start of the current point, or to the one before if that is where the clock is.
+  function currentIndex() {
+    var now = run.time(), k = 0;
+    points.forEach(function (pt, i) { if (now >= pt.t) k = i; });
+    return k;
+  }
+  var landed = { i: -1, at: 0 };
+  function back() {
+    var k = currentIndex();
+    var fresh = landed.i === k && performance.now() - landed.at < 1500;
+    jump(!fresh && (run.time() > points[k].t + 0.001 || run.holding() !== null) ? k : k - 1);
+  }
+  function forward() { jump(currentIndex() + 1); }
+  ui.back.addEventListener("click", back);
+  ui.next.addEventListener("click", forward);
+  ui.again.addEventListener("click", function () { jump(0, !reduced); });
+  // Left and right arrows go to the point before and after, when the focus is on the steps or the buttons.
+  // No keys without focus on these controls, and no single letters.
+  function arrows(ev) {
+    if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight" || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    ev.preventDefault();
+    var onStep = ev.target.closest && ev.target.closest(".pf-point");
+    if (ev.key === "ArrowLeft") back(); else forward();
+    if (onStep && ui.points[landed.i]) ui.points[landed.i].button.focus();
+  }
+  ui.steps.addEventListener("keydown", arrows);
+  part("controls").addEventListener("keydown", function (ev) { if (ev.target !== ui.read) arrows(ev); });
+
+  // Play waits until every screenshot is decoded, so the stack never shows holes.
+  run.paint();
+  Promise.all(run.images().map(function (img) { return img.decode ? img.decode().catch(function () {}) : Promise.resolve(); })).then(function () {
+    [ui.back, ui.next, ui.again].forEach(function (b) { b.removeAttribute("disabled"); });
+    if (reduced) {
+      // Still: no playing. The steps and moments show their own still; it starts at the end.
+      ui.toggle.classList.add("pf-gone");
+      jump(points.length - 1);
+      run.land(run.end);
+      run.finish();
+      run.paint();
+      say("Je systeem vraagt om minder beweging, dus dit speelt niet af. Kies een stap voor een stilstaand beeld; je ziet nu de eindstand.");
+    } else {
+      ui.toggle.removeAttribute("disabled");
+      ui.toggle.addEventListener("click", function () { if (player.mode === "playing") pause(); else play(); });
+    }
+  });
+
+  // For screenshots and checks.
+  D.seek = function (to) {
+    cancelAnimationFrame(frameId);
+    run.destroy();
+    part("stage").replaceWith(pristine.cloneNode(true));
+    ui.criteria.textContent = "";
+    ui.site.classList.remove("pf-now");
+    run = Replay();
+    run.land(to);
+    if (player.mode === "playing") { last = performance.now(); frameId = requestAnimationFrame(tick); }
+    return clock(run.time());
   };
-  D.holdTimes = function () { return holds.map(function (h) { return h.t; }); };
-  D.play = function () { if (mode !== "playing") play(); };
-  D.state = function () { return { t: t, clock: clock(t), holding: holding, rate: Math.pow(10, lr), fps: fps.last, live: liveCount, cam: cam, view: viewSize() }; };
+  D.jump = function (i) { var t0 = performance.now(); jump(i); return performance.now() - t0; };
+  D.points = function () { return points.map(function (pt) { return { name: pt.name, t: pt.t }; }); };
+  // Play to a run time in frames of 1/60 s, holds included, and stop there: for the check that playing and jumping agree.
+  D.playTo = function (to) {
+    cancelAnimationFrame(frameId);
+    player.mode = "playing";
+    var n = 0;
+    while ((run.time() < to || run.holding() !== null) && n++ < 2e6) { run.advance(1 / 60, to); if (n % 20 === 0) run.paint(); }
+    player.mode = "paused";
+    run.paint();
+    return clock(run.time());
+  };
+  D.snapshot = function () { return run.snapshot(); };
+  D.fits = function () { return run.fits(); };
+  D.holdTimes = function () { return run.holdTimes(); };
+  D.play = function () { if (player.mode !== "playing") play(); };
+  D.state = function () { var st = run.state(); st.mode = player.mode; return st; };
 })();

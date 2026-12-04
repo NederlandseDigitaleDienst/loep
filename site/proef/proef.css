@@ -591,21 +591,14 @@ body {
   color: var(--context-content-secondary-color);
 }
 
-.pf-tempo {
-  display: grid;
-  gap: 2px;
-  font: var(--primitives-font-body-sm-regular-snug);
-  color: var(--context-content-secondary-color);
-}
-
-.pf-tempo input {
-  width: 12rem;
-  accent-color: var(--semantics-content-accent-color);
-}
-
-.pf-tempo input:focus-visible {
-  outline: var(--semantics-focus-ring-outline);
-  outline-offset: var(--semantics-focus-ring-outline-offset);
+/* The tempo, as the director sets it: a meter that cannot be operated, on a scale of powers of ten. */
+.pf-meter {
+  align-self: center;
+  width: 6rem;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(var(--semantics-content-accent-color), var(--semantics-content-accent-color)) 0 0 / calc(var(--pf-tempo, 0) * 100%) 100% no-repeat,
+    var(--semantics-dividers-color);
 }
 
 /* One row of steps, every step its own fixed cell: nothing wraps, nothing moves. */
@@ -621,33 +614,71 @@ body {
   color: var(--context-content-secondary-color);
 }
 
+/* Every step and moment is a button that jumps to its start; the bar under them fills as the clock goes. */
 .pf-steps li {
+  position: relative;
   display: grid;
   min-width: 0;
-  padding-block-end: 3px;
   border-block-end: 3px solid var(--semantics-dividers-color);
 }
 
-.pf-steps li span:last-child {
+.pf-steps li::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: -3px;
+  width: calc(var(--pf-fill, 0) * 100%);
+  height: 3px;
+  background: var(--semantics-content-accent-color);
+}
+
+.pf-point {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  margin: 0;
+  padding: 2px 2px 3px;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.pf-point:hover .pf-point-name {
+  text-decoration: underline;
+}
+
+.pf-point:focus-visible {
+  outline: var(--semantics-focus-ring-outline);
+  outline-offset: 1px;
+}
+
+.pf-point-name {
   height: 2.6em;
   overflow: hidden;
   font: 12px/1.3 var(--primitives-font-family-sans-serif);
   hyphens: auto;
 }
 
-.pf-steps li.pf-human {
+/* A moment between the steps: the clock holds for it. */
+.pf-steps li.pf-moment .pf-point-time::before {
+  content: "◆ ";
+}
+
+.pf-steps li.pf-human .pf-point {
   font-style: italic;
 }
 
 .pf-steps li.pf-done {
   color: var(--context-content-color);
-  border-block-end-color: var(--context-content-secondary-color);
 }
 
-.pf-steps li[aria-current] {
+.pf-point[aria-current] {
   color: var(--context-content-color);
   font-weight: 700;
-  border-block-end-color: var(--semantics-content-accent-color);
 }
 
 .pf-criteria {
@@ -1270,10 +1301,6 @@ body {
     overflow-wrap: anywhere;
   }
 
-  .pf-tempo input {
-    width: min(12rem, 100%);
-  }
-
   /* Steps: time and name on one line, two or more to a row. */
   .pf-steps {
     grid-auto-flow: row;
@@ -1281,13 +1308,15 @@ body {
     row-gap: 4px;
   }
 
-  .pf-steps li {
+  .pf-point {
     display: flex;
     gap: 6px;
-    padding-block-end: 1px;
+    min-height: 24px;
+    align-items: baseline;
+    padding-block: 2px;
   }
 
-  .pf-steps li span:last-child {
+  .pf-point-name {
     height: auto;
     white-space: nowrap;
     text-overflow: ellipsis;
