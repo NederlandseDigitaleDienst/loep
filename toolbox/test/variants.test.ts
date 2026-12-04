@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -11,10 +10,11 @@ import { comparisonMarkdown, compareVariants, MARGIN, pairedBootstrap, REPORT_MA
 import { sweepToolchain } from "../src/lib/manifest.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const USAGE_FIXTURE = fileURLToPath(new URL("./fixtures/verbruik.json", import.meta.url));
-const scratch = mkdtempSync(join(tmpdir(), "loep-variants-"));
+const scratch = tempDir("loep-variants-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 const write = (path: string, value: unknown): void => {
@@ -107,7 +107,7 @@ test("a variant copy keeps the sweep and leaves out what the agent phases wrote"
 });
 
 test("sweepToolchain names the code of the sweep of a copy, and nothing for a run that is no copy or a copy of the same code", () => {
-  const dir = mkdtempSync(join(tmpdir(), "sweep-toolchain-"));
+  const dir = tempDir("sweep-toolchain-");
   const current = { commit: "d03c1c884f5f9bcb9c8a251e95f24fd0415c382f", dirty: false, lockfileSha256: "aa", version: "0.16.0" };
   assert.equal(sweepToolchain(dir, current), null, "no variant.json");
   const old = { commit: "886b74a15776cc0652c6172d9329a1f80fe7dcb8", dirty: false, lockfileSha256: "bb", version: "0.10.0+unreleased" };

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
@@ -11,6 +10,7 @@ import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser
 import { languagesOf, type LanguagePieceFound, type LanguagesFound } from "../src/instruments/languages.ts";
 import { BLOCK_ROWS_FILE, blockStrength, language, sideFilesOf, mainLanguageOf, sureLanguages, wholePageInOtherLanguage } from "../src/lib/extractors.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /**
  * The blocks of visible text on a page are measured on their language too, not only in the
@@ -25,7 +25,7 @@ let browser: Browser;
 let scratch: string;
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-page-language-"));
+  scratch = tempDir("loep-page-language-");
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "fixture.log") });
   browser = await launchBrowser();
 });

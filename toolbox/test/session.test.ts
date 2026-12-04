@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { after, before, mock, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -21,6 +20,7 @@ import type { Observation } from "../src/session/observations.ts";
 import { scopeForRun } from "../src/session/safety.ts";
 import { printedScope } from "../src/session/safety.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 let site: FixtureServer;
@@ -29,7 +29,7 @@ let daemon: Daemon;
 
 before(async () => {
   site = await startServer();
-  run = mkdtempSync(join(tmpdir(), "loep-test-"));
+  run = tempDir("loep-test-");
   daemon = await Daemon.create(run, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { navigationDelayMs: 50, maxSessions: 3, secondBrowsers: false });
   assert.equal((await daemon.handle({ op: "start", session: "main" })).ok, true);
 });
@@ -802,7 +802,7 @@ test("a command that takes too long is cut off and the page is closed", async ()
 });
 
 test("the scope of a run is its own host plus the hosts of embedded frames", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-scope-"));
+  const dir = tempDir("loep-scope-");
   try {
     await assert.rejects(scopeForRun(dir, {}), /onbekend welke site in scope is/);
     writeFileSync(join(dir, "inventory.json"), JSON.stringify({ baseUrl: "https://www.example.nl/", origin: "https://www.example.nl", pages: [{ url: "https://www.example.nl/contact" }, { url: "https://video.example.org/embed/1" }] }));
@@ -821,7 +821,7 @@ test("the scope of a run is its own host plus the hosts of embedded frames", asy
 });
 
 test("the command line starts a session in the background, sends commands and stops it", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-cli-"));
+  const dir = tempDir("loep-cli-");
   // A refused command prints its reason as JSON too, and exits with a non-zero code.
   const cli = async (...args: string[]): Promise<Record<string, unknown>> => {
     const output = await promisify(execFile)(process.execPath, [CLI, ...args, "--run", dir]).catch((error: { stdout: string; code: number }) => ({ stdout: error.stdout, code: error.code }));
@@ -971,7 +971,7 @@ test("what a page writes to the clipboard is recorded in every browser, with the
 
 test("the sweep records what a button that says it copies wrote to the clipboard", async () => {
   const browser = await launchBrowser();
-  const outDir = mkdtempSync(join(tmpdir(), "loep-copy-"));
+  const outDir = tempDir("loep-copy-");
   try {
     const context = await newContext(browser, { writes: null });
     await context.addInitScript({ path: INPAGE_PATH });

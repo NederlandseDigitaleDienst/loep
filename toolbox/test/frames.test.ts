@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
@@ -30,6 +29,7 @@ import { holds, replayFromClean } from "../src/session/recipe.ts";
 import { DEFAULT_DAEMON_LIMITS, Politeness } from "../src/session/safety.ts";
 import { find, openSurface, type Env } from "../src/session/surface.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 let site: FixtureServer;
 let run: string;
@@ -38,7 +38,7 @@ let daemon: Daemon;
 // The other origin is in scope, as it is in a run whose inventory found the frame: a frame from a host outside the scope does not load at all.
 before(async () => {
   site = await startServer();
-  run = mkdtempSync(join(tmpdir(), "loep-frames-"));
+  run = tempDir("loep-frames-");
   daemon = await Daemon.create(run, { hosts: [new URL(site.origin).host, new URL(site.otherOrigin).host], baseUrl: `${site.origin}/`, strict: false }, { navigationDelayMs: 50, secondBrowsers: false });
   assert.equal((await daemon.handle({ op: "start", session: "main" })).ok, true);
 });
@@ -256,7 +256,7 @@ test("a form and a button in a frame of another origin write nothing, and the re
 });
 
 test("a frame from a host outside the scope does not load, and look says its content cannot be read", async () => {
-  const strictRun = mkdtempSync(join(tmpdir(), "loep-frames-scope-"));
+  const strictRun = tempDir("loep-frames-scope-");
   const narrow = await Daemon.create(strictRun, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { navigationDelayMs: 50, secondBrowsers: false });
   try {
     await narrow.handle({ op: "start", session: "main" });
@@ -273,7 +273,7 @@ test("a frame from a host outside the scope does not load, and look says its con
 });
 
 test("the same holds when the browser runs a frame of another site in a process of its own", async () => {
-  const isolatedRun = mkdtempSync(join(tmpdir(), "loep-frames-oopif-"));
+  const isolatedRun = tempDir("loep-frames-oopif-");
   let browser: Browser | null = null;
   try {
     browser = await chromium.launch({ args: ["--site-per-process"] });
@@ -308,7 +308,7 @@ test("the same holds when the browser runs a frame of another site in a process 
 
 test("the sweep measures an embedded window where it stands, with the instruments it measures a page with", async () => {
   const browser = await chromium.launch();
-  const dir = mkdtempSync(join(tmpdir(), "loep-frames-sweep-"));
+  const dir = tempDir("loep-frames-sweep-");
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     await context.addInitScript({ path: INPAGE_PATH });
@@ -475,7 +475,7 @@ test("a frame that a zoom around it shows at half its size is pictured, operated
 });
 
 test("the probes and the capture of a state work inside a window that counts, on the page it stands on", { timeout: 600_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-frames-states-"));
+  const dir = tempDir("loep-frames-states-");
   const page = `${site.origin}/embedded.html`;
   const player = `${site.origin}/player.html`;
   try {

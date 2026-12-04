@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { after, test } from "node:test";
 import { AGENTS_LOG, readJudgedOn } from "../../src/lib/judged-on.ts";
@@ -11,6 +10,7 @@ import { familyOf, signalGroup } from "../../src/harness/process.ts";
 import { putAgent, takeRun, wavesFolder } from "../../src/harness/started.ts";
 import { updateSite } from "../../src/harness/state.ts";
 import { choiceOfRun, jsonIn, pacing, runAgent, runWaves, workDirFor, workflowFunction } from "../../src/harness/waves.ts";
+import { tempDir } from "../temp-dir.ts";
 
 /*
  * The waves run the workflow file that the audit already had, with the three globals the Workflow tool
@@ -19,7 +19,7 @@ import { choiceOfRun, jsonIn, pacing, runAgent, runWaves, workDirFor, workflowFu
  */
 
 // What loep keeps about waves is in the home of the person, and these tests stay out of it.
-const HOME = mkdtempSync(join(tmpdir(), "waves-thuis-"));
+const HOME = tempDir("waves-thuis-");
 process.env["HOME"] = HOME;
 after(() => rmSync(HOME, { recursive: true, force: true }));
 
@@ -63,7 +63,7 @@ test("een antwoord met JSON in een codeblok of met tekst eromheen leest ook", ()
 });
 
 test("de werkmap van een agent is die van de site, ook buiten de vaste map", () => {
-  const home = mkdtempSync(join(tmpdir(), "waves-"));
+  const home = tempDir("waves-");
   const before = process.env["LOEP_HOME"];
   process.env["LOEP_HOME"] = home;
   try {
@@ -81,7 +81,7 @@ test("de werkmap van een agent is die van de site, ook buiten de vaste map", () 
  * task back in the next round instead of counting it.
  */
 function fakeClaude(script: string): string {
-  const dir = mkdtempSync(join(tmpdir(), "waves-agent-"));
+  const dir = tempDir("waves-agent-");
   writeFileSync(join(dir, "claude"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   return dir;
 }
@@ -132,7 +132,7 @@ const OPENCODE: Choice = { agent: "opencode", model: "proef/model", command: nul
 
 /** A fake opencode that fails with `error` on its first `fails` starts, and counts its starts in a file. */
 function fakeOpencode(fails: number, error: string): { dir: string; starts: () => number } {
-  const dir = mkdtempSync(join(tmpdir(), "waves-opencode-"));
+  const dir = tempDir("waves-opencode-");
   const count = join(dir, "starts");
   writeFileSync(
     join(dir, "opencode"),
@@ -163,7 +163,7 @@ test("een bezette database van opencode telt niet als poging: de agent start opn
 });
 
 test("ook SQLITE_BUSY in de stroom van opencode is een bezette database (#900)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "waves-opencode-"));
+  const dir = tempDir("waves-opencode-");
   const count = join(dir, "starts");
   writeFileSync(
     join(dir, "opencode"),
@@ -185,7 +185,7 @@ test("blijft de database bezet, dan stopt de agent na een paar nieuwe starts met
 
 /** A fake opencode that writes `lines` as its stream, exits with `code`, and counts its starts. */
 function fakeOpencodeStream(lines: unknown[], code: number): { dir: string; starts: () => number } {
-  const dir = mkdtempSync(join(tmpdir(), "waves-opencode-"));
+  const dir = tempDir("waves-opencode-");
   const count = join(dir, "starts");
   const stream = join(dir, "stream");
   writeFileSync(stream, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
@@ -226,7 +226,7 @@ test("een andere fout start de agent niet opnieuw (#900)", async () => {
 });
 
 test("agents die tegelijk draaien starten een paar seconden na elkaar, een agent alleen start meteen (#900)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "waves-opencode-"));
+  const dir = tempDir("waves-opencode-");
   const times = join(dir, "times");
   writeFileSync(join(dir, "opencode"), `#!/bin/sh\n'${process.execPath}' -e 'console.log(Math.round(performance.timeOrigin))' >> '${times}'\nsleep 1\nprintf '%s\\n' '{"type":"text","part":{"text":"klaar"}}'\n`, { mode: 0o755 });
   await withPacing({ staggerMs: 400 }, () =>
@@ -258,7 +258,7 @@ test("een agent draait op het model van de run, of op dat van zijn rol (#787)", 
 
 /** Run the body with a home of loep of its own. */
 async function withHome(body: (home: string) => Promise<void>): Promise<void> {
-  const home = mkdtempSync(join(tmpdir(), "waves-home-"));
+  const home = tempDir("waves-home-");
   const before = process.env["LOEP_HOME"];
   process.env["LOEP_HOME"] = home;
   try {
@@ -303,7 +303,7 @@ test("op opencode is een model per rol een fout, en geen optie die niets doet (#
 });
 
 test("een agent van de golven start met het commando van de gebruiker (#787)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "waves-command-"));
+  const dir = tempDir("waves-command-");
   const command = join(dir, "start-agent");
   writeFileSync(command, `#!/bin/sh\nprintf '%s\\n' '{"type":"result","result":"via het script"}'\n`, { mode: 0o755 });
   assert.equal(await runAgent({ ...CLAUDE, command }, "vraag", {}, dir, "/x/run"), "via het script");
@@ -326,7 +326,7 @@ test("een model per rol krijgt vooraf ook een vraag, en gaat niet samen met vlam
 });
 
 test("een stop van de golven bereikt de agent achter een startscript, die in hun groep blijft (#787)", { timeout: 60_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "waves-stop-"));
+  const dir = tempDir("waves-stop-");
   writeFileSync(join(dir, "claude"), `#!/bin/sh\nsleep 60 &\necho "$! $(ps -o pgid= -p $!)" > '${dir}/agent.tmp' && mv '${dir}/agent.tmp' '${dir}/agent'\nwait\n`, { mode: 0o755 });
   const script = `import { runWaves } from ${JSON.stringify(new URL("../../src/harness/waves.ts", import.meta.url).href)};
 await runWaves({ run: ${JSON.stringify(join(dir, "run"))}, choice: ${JSON.stringify(CLAUDE)}, probe: async () => ({ problemNl: null, blind: false }), log: () => {} });`;
@@ -447,7 +447,7 @@ setTimeout(() => process.exit(1), 60000);
 }
 
 test("een tweede golf op dezelfde run begint niet, ook niet met een andere naam of map van loep (#790)", { timeout: 60_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "waves-samen-"));
+  const dir = tempDir("waves-samen-");
   const waves = wavesIn(dir);
   try {
     slowAgent(dir);
@@ -481,7 +481,7 @@ for (const [how, launcher, signal, group] of [
   ["een kill -9 van de golven en hun startscript", "node", "SIGKILL", false],
 ] as const) {
   test(`nieuwe golven beginnen pas als de oude agent weg is, na ${how} (#790)`, { timeout: 90_000 }, async () => {
-    const dir = mkdtempSync(join(tmpdir(), "waves-na-stop-"));
+    const dir = tempDir("waves-na-stop-");
     const waves = wavesIn(dir);
     try {
       const agent = slowAgent(dir, launcher);
@@ -533,7 +533,7 @@ for (const [how, signal, launch] of [
   ["het sluiten van de terminal", "SIGHUP", "nohup "],
 ] as const) {
   test(`een tunnel van het startscript stopt mee, en houdt nieuwe golven niet tegen, na ${how} (#790)`, { timeout: 60_000 }, async () => {
-    const dir = mkdtempSync(join(tmpdir(), "waves-tunnel-stop-"));
+    const dir = tempDir("waves-tunnel-stop-");
     const waves = wavesIn(dir);
     try {
       // De tunnel is agent 1, en het script wacht daarna zelf, zoals bij een agent zonder exec.
@@ -566,7 +566,7 @@ for (const [how, signal, launch] of [
 }
 
 test("wat een agent na het vastleggen startte, stopt ook mee als de agent niet meer onder het script hangt (#790)", { timeout: 90_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "waves-laat-kind-"));
+  const dir = tempDir("waves-laat-kind-");
   const waves = wavesIn(dir);
   try {
     // De agent hoort Ctrl-C niet en het stopsignaal wel. Zijn kind hoort Ctrl-C ook niet, en
@@ -598,7 +598,7 @@ setTimeout(() => process.exit(1), 60000);
 });
 
 test("de golven wachten ook op hun agent als niemand hun regels meer leest (#790)", { timeout: 60_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "waves-epipe-"));
+  const dir = tempDir("waves-epipe-");
   const waves = wavesIn(dir);
   try {
     const agent = slowAgent(dir, "node");
@@ -636,7 +636,7 @@ await runWaves({ run: ${JSON.stringify(run)}, choice: ${JSON.stringify(CLAUDE)},
 });
 
 test("van starts op hetzelfde moment krijgt er nooit meer dan één de run (#790)", { timeout: 120_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "waves-tegelijk-"));
+  const dir = tempDir("waves-tegelijk-");
   const run = join(dir, "run");
   mkdirSync(run);
   // Elk proces neemt de run steeds even, en schrijft op wanneer hij hem had. Soms ligt er iets van een proces dat weg is.
@@ -714,7 +714,7 @@ test("een lege HOME wijst niet naar de map waar iemand werkt (#790)", () => {
 });
 
 test("wat in de ene map niet vast te leggen is, komt wel in de andere, en weghalen geeft nooit een fout (#790)", { skip: process.getuid?.() === 0 ? "root mag overal schrijven" : false }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "waves-twee-"));
+  const dir = tempDir("waves-twee-");
   const run = join(dir, "run");
   const regie = join(dir, "regie");
   mkdirSync(run);
@@ -745,7 +745,7 @@ test("wat in de ene map niet vast te leggen is, komt wel in de andere, en weghal
 });
 
 test("wat een startscript laat draaien, houdt na een gewone afloop niets tegen (#790)", { timeout: 60_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "waves-tunnel-"));
+  const dir = tempDir("waves-tunnel-");
   const regie = join(dir, "regie");
   mkdirSync(regie);
   const before = process.env["LOEP_STARTED"];
@@ -824,7 +824,7 @@ for (const [how, agent] of [
   ["de agent sluit af met code 129", `exec '${process.execPath}' -e 'process.on("SIGHUP", () => process.exit(129)); setTimeout(() => {}, 60000)'`],
 ] as const) {
   test(`een tunnel stopt ook mee als de golven het einde van de agent eerder horen dan het signaal: ${how} (#901)`, { timeout: 60_000 }, async () => {
-    const dir = mkdtempSync(join(tmpdir(), "waves-tunnel-eerst-"));
+    const dir = tempDir("waves-tunnel-eerst-");
     const waves = wavesIn(dir);
     try {
       writeFileSync(join(dir, "claude"), `#!/bin/sh\nnohup sleep 60 </dev/null >/dev/null 2>&1 &\necho $! >> '${dir}/agents'\necho $$ > '${dir}/script'\n${agent}\n`, { mode: 0o755 });

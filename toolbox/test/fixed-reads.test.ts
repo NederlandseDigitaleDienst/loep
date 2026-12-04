@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { fixedReadFor, fixedReadProblems, fixedReads, fixedReadsUsed, loadFixedReads, readsAllowedNl } from "../src/lib/reads.ts";
+import { tempDir } from "./temp-dir.ts";
 
 type Case = { rule: string; method: string; url: string; headers?: Record<string, string>; passes: boolean };
 const corpus = (JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/fixed-reads-corpus.json", import.meta.url)), "utf8")) as { cases: Case[] }).cases;
@@ -37,7 +37,7 @@ test("a fixed rule names one exact https origin and one exact path, without a wo
   assert.deepEqual(fixedReadProblems({ ...rule, query: { cat: "Summary" } }, "regel"), []);
   for (const query of [{}, { cat: "" }, { cat: 1 }, "cat=Summary"]) assert.match(fixedReadProblems({ ...rule, query }, "regel").join(" "), /query noemt/, JSON.stringify(query));
   // A file with a rule that does not pass its checks stops loep: it never lets a request through.
-  const dir = mkdtempSync(join(tmpdir(), "loep-fixed-reads-"));
+  const dir = tempDir("loep-fixed-reads-");
   try {
     const path = join(dir, "fixed-reads.json");
     writeFileSync(path, JSON.stringify({ rules: [{ ...rule, path: "/api/update" }] }));

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,6 +8,7 @@ import { contribute, contributeAll, contributionNl, contributorKey, defaultKeyFi
 import { FIXTURES } from "../src/lib/fixtures.ts";
 import { buildRegister, type RuleCatalogue } from "../src/lib/rule-register.ts";
 import { buildSheet, fieldRunOfSheet, findingsBucket, isAudit, modelId, populationBucket, sheetLeaks, siteAddress, TECHNOLOGIES, type SheetSource } from "../src/lib/run-sheet.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /** An evaluation with the name and address of the site in every place a sentence can stand. */
 const EVALUATION = {
@@ -223,7 +224,7 @@ test("the register reads a sheet as it reads the run: the same record either way
 });
 
 test("contribute reads a run, writes nothing in it, and writes the sheet under its id only when asked", () => {
-  const folder = mkdtempSync(join(tmpdir(), "loep-contribute-"));
+  const folder = tempDir("loep-contribute-");
   const run = join(folder, "run");
   mkdirSync(join(run, "pages", "afval-1a2b"), { recursive: true });
   mkdirSync(join(run, "observations", "v-244"), { recursive: true });
@@ -308,7 +309,7 @@ test("contribute reads a run, writes nothing in it, and writes the sheet under i
 });
 
 test("every finished run under a folder gives a sheet, and the same run in two folders gives one, of the folder evaluated last", () => {
-  const root = mkdtempSync(join(tmpdir(), "loep-runs-"));
+  const root = tempDir("loep-runs-");
   const write = (folder: string, evaluation: unknown, mark: string): void => {
     mkdirSync(join(root, folder), { recursive: true });
     writeFileSync(join(root, folder, "evaluation.json"), typeof evaluation === "string" ? evaluation : JSON.stringify(evaluation));
@@ -362,7 +363,7 @@ test("every finished run under a folder gives a sheet, and the same run in two f
 });
 
 test("a quick measurement gives a sheet too: per rule the places on a strong and on a weak ground, and how the comparison ended", () => {
-  const run = join(mkdtempSync(join(tmpdir(), "loep-quick-sheet-")), "run");
+  const run = join(tempDir("loep-quick-sheet-"), "run");
   mkdirSync(join(run, "quick"), { recursive: true });
   const count = (path: string, criterion: string, rule: string, strong: boolean, places: number) => ({ path, criterion, rule, element: `a[href="/afvalwijzer"] in nav`, strong, places });
   const summary = {
@@ -399,7 +400,7 @@ test("a quick measurement gives a sheet too: per rule the places on a strong and
 });
 
 test("the key of a contributor is made once, for that person only, and not by someone who only looks", () => {
-  const file = join(mkdtempSync(join(tmpdir(), "loep-sleutel-")), "loep", "bijdrage.sleutel");
+  const file = join(tempDir("loep-sleutel-"), "loep", "bijdrage.sleutel");
   // A look at what a sheet holds writes nothing: a key for that one look, and no file.
   const looking = contributorKey(file, false);
   assert.match(looking, /^[0-9a-f]{64}$/);
@@ -472,7 +473,7 @@ test("the check holds the kind of a run, the pointer to another sheet and the na
 });
 
 test("a copy of a run whose evidence was judged again is a trial that points to the sheet of the run it came from (#925)", () => {
-  const root = mkdtempSync(join(tmpdir(), "loep-evidence-"));
+  const root = tempDir("loep-evidence-");
   const at = (hour: number): string => `2026-12-02T${String(hour).padStart(2, "0")}:00:00.000Z`;
   const write = (folder: string, run: { seed: string; steps: number[]; sessions: [string, number][]; verdict: string; variant?: boolean }): string => {
     const dir = join(root, folder);

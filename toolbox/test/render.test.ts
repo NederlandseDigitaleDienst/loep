@@ -2,8 +2,7 @@ import type { JudgedOn } from "../src/lib/judged-on.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { groupsFor } from "../src/lib/groups.ts";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -20,6 +19,7 @@ import { makePdf, TEMPLATES, tool, unshownCheck, unshownPattern, unshownTexts, u
 import { passedOnPlace, passedOnPointNl, SEVERITIES } from "../src/lib/verdict.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { weighed } from "./fixtures/weighed.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
@@ -38,7 +38,7 @@ const signed = (evaluation: Evaluation): Evaluation => ({
 
 test("the example report calls no person in general hij, and render notes the sentence when one does (#735)", async () => {
   assert.deepEqual(readerNotesNl(renderMarkdown(exampleEvaluation())), [], "the fixture itself holds the rule");
-  const dir = mkdtempSync(join(tmpdir(), "render-hij-"));
+  const dir = tempDir("render-hij-");
   const evaluation = exampleEvaluation();
   evaluation.criteria.find((entry) => entry.outcome === "failed")!.summaryNl = "De bezoeker verliest het overzicht. Hij kan de kaart niet openen.";
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
@@ -48,7 +48,7 @@ test("the example report calls no person in general hij, and render notes the se
 });
 
 test("the note about a person is said also when no PDF is made and also on the command line (#735)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "render-hij-cli-"));
+  const dir = tempDir("render-hij-cli-");
   const evaluation = exampleEvaluation();
   evaluation.criteria.find((entry) => entry.outcome === "failed")!.summaryNl = "De bezoeker verliest het overzicht. Hij kan de kaart niet openen.";
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
@@ -237,7 +237,7 @@ test("a place passed on to a failed criterion that nobody ruled on stands in the
 });
 
 test("the PDF shows a place passed on to a failed criterion in the work list (#629)", async (context) => {
-  const dir = mkdtempSync(join(tmpdir(), "render-to-check-"));
+  const dir = tempDir("render-to-check-");
   const evaluation = exampleEvaluation();
   const failed = evaluation.criteria.find((entry) => entry.outcome === "failed")!;
   failed.limitsNl = [passedOnPointNl({ fromNl: "de verifieerder van 1.4.10", page: "P02", where: "knop Zoeken", id: "XV1410-01", noteNl: "De knop heeft geen toegankelijke naam." })];
@@ -470,7 +470,7 @@ test("a report to account for says what is still missing for status B, per open 
   assert.match(forB.basisNl, / criteria gemeten met een instrument, 0 vastgesteld door een agent op eigen waarnemingen, 0 vastgesteld door een persoon, \d+ open\./);
   assert.deepEqual(forB.openNl.find((row) => row.criterion === open.id), { criterion: open.id, closesNl: "een proef van loep die werkt: een nieuwe afmaakronde (tasks --again) na een herstel in loep; een persoon die het vaststelt en het vastlegt met answer" });
   assert.ok(renderMarkdown(evaluation).includes("**Wat er nog ontbreekt voor status B**"));
-  const dir = mkdtempSync(join(tmpdir(), "render-for-b-"));
+  const dir = tempDir("render-for-b-");
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
   const result = await render(dir);
   if (result.pdf === null) return context.skip("Typst is not installed");
@@ -478,7 +478,7 @@ test("a report to account for says what is still missing for status B, per open 
 });
 
 test("the PDF shows a limit with its criterion and in the appendix (#318)", async (context) => {
-  const dir = mkdtempSync(join(tmpdir(), "render-limit-"));
+  const dir = tempDir("render-limit-");
   const evaluation = exampleEvaluation();
   const failed = evaluation.criteria.find((entry) => entry.outcome === "failed")!;
   failed.limitsNl = ["proef werkte niet: de lijnen in het diagram op P05 gaven geen verhouding."];
@@ -491,7 +491,7 @@ test("the PDF shows a limit with its criterion and in the appendix (#318)", asyn
 });
 
 test("the PDF shows the recommendations in their own part", async (context) => {
-  const dir = mkdtempSync(join(tmpdir(), "render-recommendation-"));
+  const dir = tempDir("render-recommendation-");
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(withRecommendation().evaluation));
   const result = await render(dir);
   if (result.pdf === null) return context.skip("Typst is not installed");
@@ -526,7 +526,7 @@ test("a variant copy names the code of the sweep next to that of the agent phase
 });
 
 test("the PDF of a variant copy names the code of the sweep; one that is no copy does not", async (context) => {
-  const dir = mkdtempSync(join(tmpdir(), "render-sweep-"));
+  const dir = tempDir("render-sweep-");
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(withSweepFromOlderCode({ name: "chromium", version: "152.0.1" })));
   const result = await render(dir);
   if (result.pdf === null) return context.skip("Typst is not installed");
@@ -537,7 +537,7 @@ test("the PDF of a variant copy names the code of the sweep; one that is no copy
   assert.ok(flat.includes("Toolbox van de veegronde"));
   assert.ok(flat.includes("browser chromium 152.0.1"));
 
-  const plainDir = mkdtempSync(join(tmpdir(), "render-nosweep-"));
+  const plainDir = tempDir("render-nosweep-");
   writeFileSync(join(plainDir, "evaluation.json"), canonicalJson(exampleEvaluation()));
   const plain = await render(plainDir);
   const plainText = await tool("pdftotext", [plain.pdf!, "-"]);
@@ -577,7 +577,7 @@ test("appendix A says per examined place what it came to, with the finding of a 
 });
 
 test("the PDF says per examined place what it came to, and still renders a verdict from before rulings", async (context) => {
-  const dir = mkdtempSync(join(tmpdir(), "render-rulings-"));
+  const dir = tempDir("render-rulings-");
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(withRulings().evaluation));
   const result = await render(dir);
   if (result.pdf === null) return context.skip("Typst is not installed");
@@ -590,7 +590,7 @@ test("the PDF says per examined place what it came to, and still renders a verdi
   assert.ok(flat.includes("2. Uitkomst: in orde"));
   assert.ok(flat.includes("3. Uitkomst: open, nog niet vastgesteld"));
   assert.ok(flat.includes("4. Uitkomst: doorgegeven aan een ander criterium"));
-  const oldDir = mkdtempSync(join(tmpdir(), "render-rulings-old-"));
+  const oldDir = tempDir("render-rulings-old-");
   writeFileSync(join(oldDir, "evaluation.json"), canonicalJson(exampleEvaluation()));
   const old = await render(oldDir);
   assert.ok(old.pdf !== null);
@@ -611,7 +611,7 @@ test("the report says per page type how many pages it has, how many were examine
   assert.ok(markdown.includes("### Paginatypen"));
   assert.ok(markdown.includes("- **artikel** (Artikel in de kennisbank): 197 pagina's, 6 bekeken: de voorbeeldpagina van de verkenner, 4 gekozen op variatie in inhoud en 1 willekeurig gekozen."));
   assert.ok(markdown.includes("- **contact**: 1 pagina, 1 bekeken: de voorbeeldpagina van de verkenner."));
-  const dir = mkdtempSync(join(tmpdir(), "render-pagetypes-"));
+  const dir = tempDir("render-pagetypes-");
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
   const result = await render(dir);
   if (result.pdf === null) return context.skip("Typst is not installed");
@@ -624,7 +624,7 @@ test("the report says per page type how many pages it has, how many were examine
 });
 
 test("the PDF names the read requests that were let through among the facts of the evaluation", async (context) => {
-  const dir = mkdtempSync(join(tmpdir(), "render-reads-"));
+  const dir = tempDir("render-reads-");
   const evaluation = exampleEvaluation();
   evaluation.chain!.reads = [{ method: "POST", origin: "https://zoek.example.nl", path: "/multi_search", service: "typesense", reasonNl: "Het zoekveld stuurt de zoekvraag naar de zoekdienst." }];
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
@@ -644,7 +644,7 @@ test("a site on two origins names the second under the address, in the Markdown 
   const main = new URL(two.site.baseUrl).origin;
   two.site.origins = [main, "https://docs.example.nl"];
   assert.match(renderMarkdown(two), /\n- URL: <[^>]+>\n- Ook onderdeel van de site: <https:\/\/docs\.example\.nl>\n/);
-  const dir = mkdtempSync(join(tmpdir(), "render-origins-"));
+  const dir = tempDir("render-origins-");
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(two));
   const result = await render(dir);
   if (result.pdf === null) return context.skip("Typst is not installed");
@@ -668,7 +668,7 @@ test("an address given with evaluate --url is the URL of the report, and every o
   const derived = deriveReport(evaluation);
   assert.equal(derived.siteAddress, "https://www.example.nl/");
   assert.deepEqual(derived.furtherOrigins, ["https://voorbeeld.overheid.example", "https://docs.example.nl"]);
-  const dir = mkdtempSync(join(tmpdir(), "render-address-"));
+  const dir = tempDir("render-address-");
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
   const result = await render(dir);
   if (result.pdf === null) return context.skip("Typst is not installed");
@@ -696,7 +696,7 @@ test("a quote from the site with emoji or a script no bundled font has still giv
     { page: finding.locations[0]!.page, where: finding.locations[0]!.where, heading: "Tips 💡", text: "een vinkje ✅ en een raket 🚀" },
     { page: finding.locations[0]!.page, where: finding.locations[0]!.where, text: "简体中文" },
   ];
-  const dir = mkdtempSync(join(tmpdir(), "render-emoji-"));
+  const dir = tempDir("render-emoji-");
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
   // Through the command, for its exit code: text of the site must not stop the report.
   const run = await tool(process.execPath, [CLI, "render", "--run", dir]);
@@ -719,7 +719,7 @@ test("a quote from the site with emoji or a script no bundled font has still giv
 });
 
 test("a character without a glyph in a template stays a problem, the same character from the data a warning", async (context) => {
-  const dir = mkdtempSync(join(tmpdir(), "render-glyph-"));
+  const dir = tempDir("render-glyph-");
   const template = join(dir, "proef.typ");
   // The rule that sets text as code points, as the report has it.
   const report = readFileSync(join(TEMPLATES, "rapport.typ"), "utf8");
@@ -741,7 +741,7 @@ test("a character without a glyph in a template stays a problem, the same charac
 });
 
 test("the PDF shows the part for what waits for sending, with the flags of inventory", async (context) => {
-  const dir = mkdtempSync(join(tmpdir(), "render-not-sent-"));
+  const dir = tempDir("render-not-sent-");
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(withNotSent().evaluation));
   const result = await render(dir);
   if (result.pdf === null) return context.skip("Typst is not installed");
@@ -789,7 +789,7 @@ test("the PDF of a toolbox without a commit gives the version only, and says not
     const evaluation = exampleEvaluation();
     evaluation.toolchain.toolbox.commit = commit;
     evaluation.toolchain.toolbox.dirty = true;
-    const dir = mkdtempSync(join(tmpdir(), "render-nocommit-"));
+    const dir = tempDir("render-nocommit-");
     writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
     const result = await render(dir);
     if (result.pdf === null) return context.skip("Typst is not installed");
@@ -1183,7 +1183,7 @@ test("verification and measured states are shown only when the evaluation has th
 });
 
 test("the PDF is made for an evaluation with and without defects, passes its checks and is the same twice", async (context) => {
-  const dir = mkdtempSync(join(tmpdir(), "render-"));
+  const dir = tempDir("render-");
   const made: Record<string, Buffer> = {};
   const described = withInstruments();
   described.site.descriptionNl = "Dit is de website van een gemeente.\n\nInwoners vragen er een vergunning aan.";
@@ -1239,7 +1239,7 @@ test("the cover holds its longest texts: nothing runs over the rule or off the p
   const derived = deriveReport(evaluation);
   assert.ok(derived.statusLine.unfinished && derived.defects !== null, "the evaluation has every long text the cover can show");
 
-  const dir = mkdtempSync(join(tmpdir(), "render-cover-"));
+  const dir = tempDir("render-cover-");
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
   const result = await render(dir);
   if (result.pdf === null) return context.skip("Typst is not installed");
@@ -1334,7 +1334,7 @@ const AGENT_MODELS: NonNullable<Evaluation["judgment"]["models"]> = [
 ];
 
 test("the models the agents gave are counted per role from the session files and the answers of the gate", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "models-"));
+  const dir = tempDir("models-");
   const session = (name: string, content: Record<string, unknown>): void => {
     mkdirSync(join(dir, "observations", name), { recursive: true });
     writeFileSync(join(dir, "observations", name, "session.json"), JSON.stringify({ session: name, ...content }));
@@ -1360,7 +1360,7 @@ test("the models the agents gave are counted per role from the session files and
     { role: "verifier", roleNl: "verifieerder", agents: 2, models: [{ model: "ander-model-2", agents: 1 }, { model: "voorbeeld-model-4.5[1m]", agents: 1 }], notGiven: 0 },
   ]);
   // A run without sessions has nothing to count.
-  assert.deepEqual(await reportedModels(mkdtempSync(join(tmpdir(), "models-empty-"))), []);
+  assert.deepEqual(await reportedModels(tempDir("models-empty-")), []);
 });
 
 test("the report shows per role which model each agent gave, and says so when the operator named another", () => {
@@ -1691,7 +1691,7 @@ test("the evaluation and the metadata of the PDF say, readable by a machine, tha
   // An evaluation from before the mark was kept was made by a language model as well.
   assert.deepEqual(deriveReport(exampleEvaluation()).aiKeywords, ["AI-generated", `AI-model: ${exampleEvaluation().judgment.model}`]);
 
-  const dir = mkdtempSync(join(tmpdir(), "render-ai-"));
+  const dir = tempDir("render-ai-");
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
   const result = await render(dir);
   if (result.pdf === null) return context.skip("Typst is not installed");
@@ -1713,7 +1713,7 @@ test("the report always says how accurate this version of loep is: measured as a
   assert.ok(renderMarkdown(measured).includes("### Nauwkeurigheid van deze versie\n\nDeze versie van loep (0.0.1) is het laatst als geheel gemeten op 18 oktober 2026, tegen het oordeel van een menselijke deskundige op drie sites. Uitkomst: Bij 41 van de 50 criteria"));
 
   // evaluate reads the file of its own version; without one there is no measurement, and a wrong file stops it.
-  const versions = mkdtempSync(join(tmpdir(), "versies-"));
+  const versions = tempDir("versies-");
   assert.equal(readVersionAccuracy("0.0.1", versions), null);
   // The files of earlier versions do not say what they ran on. Half of it counts as nothing.
   for (const half of [{}, { agent: "opencode" }, { model: "vlam/een-model" }, { agent: " ", model: "vlam/een-model" }]) {
@@ -1760,7 +1760,7 @@ test("the report always says how accurate this version of loep is: measured as a
   assert.throws(() => readVersionAccuracy("0.0.2", versions), /version must be "0\.0\.2".*measuredAt must be a date/);
 
   // The PDF has the block too.
-  const dir = mkdtempSync(join(tmpdir(), "render-accuracy-"));
+  const dir = tempDir("render-accuracy-");
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(exampleEvaluation()));
   const result = await render(dir);
   if (result.pdf === null) return context.skip("Typst is not installed");

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { PNG } from "pngjs";
@@ -9,8 +8,9 @@ import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { INPAGE_PATH, launchBrowser } from "../src/browser/session.ts";
 import { alternates, colourOnly, colourPair, differingColours, fillsBox, sameSilhouette, silhouetteOf, type ColourOnlyReport } from "../src/instruments/colouronly.ts";
 import { ratiosOf, VISIONS } from "../src/instruments/distinct.ts";
+import { tempDir } from "./temp-dir.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "loep-colouronly-"));
+const dir = tempDir("loep-colouronly-");
 let fixture: FixtureServer;
 let browser: Browser;
 

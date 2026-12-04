@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
@@ -10,6 +9,7 @@ import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser
 import type { Described } from "../src/instruments/activate.ts";
 import { pointerPath, probeHoverTarget, STAYS_UNKNOWN_NL } from "../src/instruments/hover.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /**
  * Whether content that appears on hover stays when the pointer moves onto it (WCAG 1.4.13, #838):
@@ -22,7 +22,7 @@ let browser: Browser;
 let scratch: string;
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-hover-pointer-"));
+  scratch = tempDir("loep-hover-pointer-");
   site = await startServer();
   testsite = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log") });
   browser = await launchBrowser();

@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import type { Browser } from "playwright";
@@ -20,6 +19,7 @@ import { notHashed } from "../src/lib/seal.ts";
 import { aliasFor, leakRefusalNl, readSecretEvents as eventsOf, registerSecret, scanRun, searchedSpellings, Shield, shieldForRun } from "../src/lib/secrets.ts";
 import { decideWrites, recordWrites, reservedWrites, writeAccess, writeBudget, writesForRun, type PassedWrite, type WritePermission } from "../src/lib/writes.ts";
 import { guardContext, guardedDownload, guardRedirects, scopeForRun, TEST_VALUES, type Guard } from "../src/session/safety.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const TOKEN = "Zk3vQ9xT7bLp2nWd5sGh8JmR4cYf6AeU1oKi0tXa_-q";
 const ADDRESS = "loep-1a2b3c4d@example.com";
@@ -351,7 +351,7 @@ test("an alias has the length of its value and swaps in every spelling, both way
 
 /** A run with a mailbox, as `inventory` leaves it. */
 async function mailboxRun(origin: string, extra: Partial<WritePermission> = {}): Promise<string> {
-  const run = mkdtempSync(join(tmpdir(), "loep-mail-"));
+  const run = tempDir("loep-mail-");
   const granted = permission(origin, extra);
   writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${origin}/`, origin, pages: [] }));
   await recordWrites(run, granted);
@@ -1398,7 +1398,7 @@ test("a sealed run is not cleaned up in place", async () => {
 // ---- Without a mailbox -------------------------------------------------------------------------------------------------
 
 test("a run without a mailbox has no shield and no sentence, and what opens a mail refuses", async () => {
-  const run = mkdtempSync(join(tmpdir(), "loep-nomail-"));
+  const run = tempDir("loep-nomail-");
   try {
     mkdirSync(run, { recursive: true });
     await recordWrites(run, permission(origin));

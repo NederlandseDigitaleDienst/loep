@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright";
@@ -21,6 +20,7 @@ import type { Observation } from "../src/session/observations.ts";
 import { Jobs } from "../src/session/jobs.ts";
 import { layoutDifferences, layoutLine, stateForSecondBrowser, waitOutcome } from "../src/session/opinions.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 let site: FixtureServer;
 let run: string;
@@ -28,7 +28,7 @@ let daemon: Daemon;
 
 before(async () => {
   site = await startServer();
-  run = mkdtempSync(join(tmpdir(), "loep-opinions-"));
+  run = tempDir("loep-opinions-");
   // The methods of this file all run in Chromium or in this process; the second browsers have a file of their own.
   daemon = await Daemon.create(run, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { navigationDelayMs: 0, secondBrowsers: false });
   assert.equal((await daemon.handle({ op: "start", session: "main" })).ok, true);
@@ -378,7 +378,7 @@ test("sheet lays the pictures of a walk out on one image with the numbers of the
 });
 
 test("a session keeps its clock and count when its process went away, and a loep command does not load the commands", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-resume-"));
+  const dir = tempDir("loep-resume-");
   const scope = { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false };
   const first = await Daemon.create(dir, scope, { navigationDelayMs: 0, secondBrowsers: false });
   try {

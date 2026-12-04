@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -10,20 +9,21 @@ import { AGENTS_LOG, readJudgedOn } from "../../src/lib/judged-on.ts";
 import type { Choice } from "../../src/harness/backend.ts";
 import { workflowFunction } from "../../src/harness/waves.ts";
 import { SEE } from "./see.ts";
+import { tempDir } from "../temp-dir.ts";
 
 /*
  * One agent for one task file, the way the waves start theirs (#902): the same words around the task, the agent
  * and the model of the run, a log in the run, and the final text as the answer.
  */
 
-const HOME = mkdtempSync(join(tmpdir(), "agent-thuis-"));
+const HOME = tempDir("agent-thuis-");
 process.env["HOME"] = HOME;
 process.env["LOEP_HOME"] = HOME;
 after(() => rmSync(HOME, { recursive: true, force: true }));
 
 // loep refuses a choice whose agent is not on PATH, also with an own command. CI has no claude, so a stub stands
 // on PATH for that check; each test runs its own fake through `command`.
-const STUB = mkdtempSync(join(tmpdir(), "agent-pad-"));
+const STUB = tempDir("agent-pad-");
 writeFileSync(join(STUB, "claude"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
 process.env["PATH"] = `${STUB}:${process.env["PATH"] ?? "/usr/bin:/bin"}`;
 after(() => rmSync(STUB, { recursive: true, force: true }));
@@ -33,7 +33,7 @@ const SEEN = async (): Promise<{ problemNl: null; blind: false }> => ({ problemN
 
 /** A fake claude: it reads the picture of the question before the agent, and answers the task with `answer`. */
 function fakeClaude(answer: string): { bin: string; choice: Choice } {
-  const bin = mkdtempSync(join(tmpdir(), "agent-bin-"));
+  const bin = tempDir("agent-bin-");
   writeFileSync(
     join(bin, "claude"),
     `#!/bin/sh

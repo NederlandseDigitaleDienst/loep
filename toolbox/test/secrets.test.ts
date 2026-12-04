@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import fs, { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { syncBuiltinESMExports } from "node:module";
 import { connect, type AddressInfo, type Socket } from "node:net";
-import { networkInterfaces, tmpdir } from "node:os";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { after, mock, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -28,6 +28,7 @@ import { cookieFitsHost } from "../src/lib/timelimits.ts";
 import { decideWrites, isThisMachine, recordWrites, trialFetch } from "../src/lib/writes.ts";
 import { guardContext, guardedDownload, guardRedirects, guardRedirectsByRoute, scopeForRun, setRunScope, type Guard } from "../src/session/safety.ts";
 import { SecondBrowsers } from "../src/session/second.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /*
  * What the boundary promises whatever the source of a secret. The route of a mail stands in
@@ -84,7 +85,7 @@ const page = (content: string): string => `<!doctype html><html lang="nl"><title
 const html = (response: ServerResponse, content: string, headers: Record<string, string | string[]> = {}): void => void response.writeHead(200, { "content-type": "text/html; charset=utf-8", ...headers }).end(page(content));
 
 function runOn(origin: string): string {
-  const run = mkdtempSync(join(tmpdir(), "loep-geheimen-"));
+  const run = tempDir("loep-geheimen-");
   writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${origin}/`, origin, pages: [] }));
   return run;
 }
@@ -482,7 +483,7 @@ test("F: a value that came in before it was known is found, stays where it is, a
 
 test("what passes a place that writes loses a known value there, and that is noted; outside a run with secrets nothing changes", async () => {
   const run = runOn("http://localhost:1");
-  const clean = mkdtempSync(join(tmpdir(), "loep-geen-geheimen-"));
+  const clean = tempDir("loep-geen-geheimen-");
   try {
     registerSecret(run, TOKEN, { source: "test" });
     const alias = readSecretsFile(run)!.secrets[0]!.alias;
@@ -1016,7 +1017,7 @@ test("6: a site with a new cookie name for each answer cannot make the register 
 // ---- Where a run ends --------------------------------------------------------------------------------------------------
 
 test("7: a file named secrets.json above a run is not a register, whatever is in it", async () => {
-  const outer = mkdtempSync(join(tmpdir(), "loep-boven-"));
+  const outer = tempDir("loep-boven-");
   const run = join(outer, "onderzoek", "run");
   mkdirSync(join(run, "pages"), { recursive: true });
   writeFileSync(join(run, "manifest.json"), "{}");
@@ -1047,7 +1048,7 @@ test("7: a file named secrets.json above a run is not a register, whatever is in
     assert.equal(maskText(join(outer, "los", "a.txt"), text), text, "a folder of that name, with nothing to stop the climb");
     rmSync(join(outer, RUN_SECRETS_FILE), { recursive: true });
     // Also a real register of another run stops at the root of this one.
-    const other = mkdtempSync(join(tmpdir(), "loep-buiten-"));
+    const other = tempDir("loep-buiten-");
     registerSecret(other, TOKEN, { source: "test", origins: ["http://localhost:1"] });
     cpSync(join(other, RUN_SECRETS_FILE), join(outer, RUN_SECRETS_FILE));
     rmSync(other, { recursive: true, force: true });
@@ -1538,7 +1539,7 @@ test("a cookie of the site that the browser would send to a host outside the run
 test("a fixed read to a window of another party that the inventory found is that other party: a cookie of the site or an authorization header stays off it, in a session and in the sweep", async () => {
   const frame = await siteWith((_request, response) => void response.writeHead(200, { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }).end("{}"));
   const site = await siteWith((_request, response) => html(response, "<h1>App</h1>"));
-  const run = mkdtempSync(join(tmpdir(), "loep-geheimen-"));
+  const run = tempDir("loep-geheimen-");
   // The inventory found the window on a page, so its host is in the scope of the run. It is still not the site.
   writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${site.origin}/`, origin: site.origin, pages: [{ url: `${site.origin}/` }, { url: `${frame.origin}/venster.html` }] }));
   // Cookies do not look at the port: the cookie of the site on 127.0.0.1 is one the browser holds for the window too, as a cookie on a whole domain reaches every host of it.
@@ -1584,7 +1585,7 @@ test("a fixed read to a window of another party that the inventory found is that
 test("a GET to a window of another party that the inventory found is that other party: a cookie or a token of the site stays off it, in a session and in the sweep", async () => {
   const frame = await siteWith((_request, response) => void response.writeHead(200, { "access-control-allow-origin": "*" }).end("{}"));
   const site = await siteWith((_request, response) => html(response, "<h1>App</h1>"));
-  const run = mkdtempSync(join(tmpdir(), "loep-geheimen-"));
+  const run = tempDir("loep-geheimen-");
   writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${site.origin}/`, origin: site.origin, pages: [{ url: `${site.origin}/` }, { url: `${frame.origin}/venster.html` }] }));
   registerSecret(run, COOKIE, { source: SESSION_COOKIE_SOURCE, origins: [], domains: ["127.0.0.1"] });
   const alias = shieldForRun(run)!.secrets[0]!.alias;
@@ -1624,7 +1625,7 @@ test("a GET to a window of another party that the inventory found is that other 
 test("a value that may go only to a window of another party is that party's own: a GET to that window passes with it, in a session and in the sweep", async () => {
   const frame = await siteWith((_request, response) => void response.writeHead(200, { "access-control-allow-origin": "*" }).end("{}"));
   const site = await siteWith((_request, response) => html(response, "<h1>App</h1>"));
-  const run = mkdtempSync(join(tmpdir(), "loep-geheimen-"));
+  const run = tempDir("loep-geheimen-");
   writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${site.origin}/`, origin: site.origin, pages: [{ url: `${site.origin}/` }, { url: `${frame.origin}/venster.html` }] }));
   registerSecret(run, COOKIE, { source: SESSION_COOKIE_SOURCE, origins: [frame.origin] });
   const alias = shieldForRun(run)!.secrets[0]!.alias;
@@ -1657,7 +1658,7 @@ test("a host of --allow-host is one the run added on purpose, as the API of the 
   const api = await siteWith((_request, response) => void response.writeHead(200, { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }).end("{}"));
   const frame = await siteWith((_request, response) => void response.writeHead(200, { "access-control-allow-origin": "*" }).end("{}"));
   const site = await siteWith((_request, response) => html(response, "<h1>App</h1>"));
-  const run = mkdtempSync(join(tmpdir(), "loep-geheimen-"));
+  const run = tempDir("loep-geheimen-");
   writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${site.origin}/`, origin: site.origin, pages: [{ url: `${site.origin}/` }, { url: `${frame.origin}/venster.html` }] }));
   registerSecret(run, COOKIE, { source: SESSION_COOKIE_SOURCE, origins: [], domains: ["127.0.0.1"] });
   const alias = shieldForRun(run)!.secrets[0]!.alias;
@@ -1685,7 +1686,7 @@ test("WebKit: a redirect of the site to a window of another party is asked again
     if (request.url!.startsWith("/door")) return void response.writeHead(307, { location: `${frame.origin}/speler` }).end();
     html(response, "<h1>App</h1>");
   });
-  const run = mkdtempSync(join(tmpdir(), "loep-geheimen-"));
+  const run = tempDir("loep-geheimen-");
   writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${site.origin}/`, origin: site.origin, pages: [{ url: `${site.origin}/` }, { url: `${frame.origin}/venster.html` }] }));
   registerSecret(run, TOKEN, { source: "test" });
   const alias = shieldForRun(run)!.secrets[0]!.alias;
@@ -2002,7 +2003,7 @@ test("fourth review: a real value goes into a JSON body in the way JSON writes i
 
 test("fourth review: a recheck and its run take the same lock on their one register", () => {
   const run = runOn("http://localhost:1");
-  const workspace = mkdtempSync(join(tmpdir(), "loep-naloop-"));
+  const workspace = tempDir("loep-naloop-");
   registerSecret(run, TOKEN, { source: "test" });
   symlinkSync(join(run, RUN_SECRETS_FILE), join(workspace, RUN_SECRETS_FILE));
   try {

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkMerge, merge } from "../src/commands/merge.ts";
@@ -13,6 +12,7 @@ import { evaluationHash, summarise, type Evaluation, type ReportFinding } from "
 import { renderMarkdown } from "../src/lib/report-markdown.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { typesSeal } from "./fixtures/terminal.ts";
+import { tempDir } from "./temp-dir.ts";
 
 type Draft = Partial<ReportFinding> & { where: string | string[]; page?: string };
 
@@ -354,7 +354,7 @@ test("a proposal that does more than that is refused", () => {
 });
 
 test("the merge step runs without the proposal, applies a validated one, and drops it when the findings change", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "merge-"));
+  const dir = tempDir("merge-");
   const path = join(dir, "evaluation.json");
   const evaluation = proposalCase();
   writeFileSync(path, canonicalJson(evaluation));

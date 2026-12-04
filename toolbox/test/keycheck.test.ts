@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { KeyCheck } from "../src/lib/keycheck.ts";
@@ -8,6 +7,7 @@ import { keyCheckDeviates, keyCheckFor, keyCheckLinesNl } from "../src/lib/keych
 import { renderHtml } from "../src/lib/report-html.ts";
 import { renderMarkdown } from "../src/lib/report-markdown.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /*
  * A run on loep's own test sites knows what the site holds: the key in toolbox/fixtures says where the
@@ -32,7 +32,7 @@ const check = (overrides: Partial<KeyCheck> = {}): KeyCheck => ({
 });
 
 test("een run zonder sleutel heeft geen toets, en een testsite heeft de hare (#781)", async () => {
-  const home = mkdtempSync(join(tmpdir(), "keycheck-"));
+  const home = tempDir("keycheck-");
   try {
     const real = join(home, "voorbeeld.nl", "2026-11-30");
     const fixture = join(home, "lindewaard", "2026-11-30");

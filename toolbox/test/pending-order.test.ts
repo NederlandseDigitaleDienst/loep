@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { briefPending, checkInstrumentVerdict, instrumentPending, instrumentTasks, loadInstrumentIndex, longestFirst, recordAttempts, siteSeen, skip, unskip } from "../src/commands/instrument-tasks.ts";
@@ -8,6 +7,7 @@ import { BLOCKADES_FILE } from "../src/session/blockade.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import type { Verdict } from "../src/lib/verdict.ts";
+import { tempDir } from "./temp-dir.ts";
 
 test("longestFirst puts the heaviest first and keeps the given order for equal weights", () => {
   assert.deepEqual(longestFirst(["a", "bbb", "cc", "ddd", "e"], (item) => item.length), ["bbb", "ddd", "cc", "a", "e"]);
@@ -16,7 +16,7 @@ test("longestFirst puts the heaviest first and keeps the given order for equal w
 });
 
 test("pending lists the judges by the size of their candidates file, a missing file weighing nothing", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-order-"));
+  const dir = tempDir("loep-order-");
   after(() => rmSync(dir, { recursive: true, force: true }));
   const home = "https://www.example.nl/";
   const run = coveredRun([coveredPage("P1", home)], {
@@ -99,7 +99,7 @@ test("pending lists the judges by the size of their candidates file, a missing f
 });
 
 test("pending lists the verifiers and the finishers by the size of their candidates file", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-order-"));
+  const dir = tempDir("loep-order-");
   after(() => rmSync(dir, { recursive: true, force: true }));
   const home = "https://www.example.nl/";
   const point = "niet bereikbaar: het chatvenster op P1 (https://chat.example.nl/widget) laadde niet, ook los geopend, tussen 14:05 en 14:40; de andere pagina's laadden wel.";
@@ -170,7 +170,7 @@ test("pending lists the verifiers and the finishers by the size of their candida
 });
 
 test("after a pause of the workflow a task whose session has no time left gets a fresh one, without an attempt, and pending says so (#359)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-pause-"));
+  const dir = tempDir("loep-pause-");
   after(() => rmSync(dir, { recursive: true, force: true }));
   const home = "https://www.example.nl/";
   const run = coveredRun([coveredPage("P1", home)], {
@@ -223,7 +223,7 @@ test("after a pause of the workflow a task whose session has no time left gets a
 });
 
 test("a task whose sessions did work and stopped without a result is given up on after a few of them (#751)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-stalled-"));
+  const dir = tempDir("loep-stalled-");
   after(() => rmSync(dir, { recursive: true, force: true }));
   const home = "https://www.example.nl/";
   const run = coveredRun([coveredPage("P1", home)], {
@@ -274,7 +274,7 @@ test("a task whose sessions did work and stopped without a result is given up on
 });
 
 test("a session that stopped at a blockade of the site counts no attempt, and neither does one that only asked where things stand (#751, review)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-blocked-"));
+  const dir = tempDir("loep-blocked-");
   after(() => rmSync(dir, { recursive: true, force: true }));
   const home = "https://www.example.nl/";
   const run = coveredRun([coveredPage("P1", home)], {
@@ -320,7 +320,7 @@ test("a session that stopped at a blockade of the site counts no attempt, and ne
 });
 
 test("pending --site-said confirms an agent that says the site is down only when its session ran into a blockade (#912)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-seen-"));
+  const dir = tempDir("loep-seen-");
   after(() => rmSync(dir, { recursive: true, force: true }));
   const home = "https://www.example.nl/";
   const run = coveredRun([coveredPage("P1", home)], {
