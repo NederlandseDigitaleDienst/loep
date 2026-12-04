@@ -921,48 +921,59 @@ pre {
   box-shadow: 0 0 0 calc(var(--pf-px) * 7) rgb(255 255 255 / 0.7);
 }
 
-/* At the bottom in the middle, as VoiceOver puts its panel, above the band of the subtitle. */
+/* What VoiceOver said: a panel on the page it reads, in the colours of the instruments, with the
+   dark of its cursor in its head. The previous utterance stays above the current one, small. */
 .pf-vo {
   position: absolute;
-  left: 20%;
-  bottom: 112px;
-  z-index: 8;
-  width: 60%;
-  margin: 0;
-  visibility: hidden;
+  box-sizing: border-box;
+  width: 560px;
+  height: 184px;
+  overflow: hidden;
+  border: 2px solid #1a1a1a;
+  border-radius: 6px;
+  background: var(--semantics-surfaces-tinted-background-color);
+  color: var(--context-content-color);
   pointer-events: none;
 }
 
-.pf-vo.pf-on {
-  visibility: visible;
-}
-
-@media (width < 700px) {
-  .pf-vo {
-    left: 8px;
-    width: calc(100% - 16px);
-  }
-}
-
-.pf-vo-src {
-  display: inline-block;
-  margin: 0 0 6px;
-  padding: 2px 8px;
+.pf-vo-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 14px;
   background: #1a1a1a;
   color: #fff;
-  font: 0.875rem/1.4 var(--primitives-font-family-sans-serif);
+  --context-content-color: #fff;
+  font: 600 20px/1.3 var(--primitives-font-family-sans-serif);
 }
 
-.pf-vo-cap {
+.pf-vo-prev,
+.pf-vo-now {
   margin: 0;
-  padding: 8px 14px;
-  border-radius: 8px;
-  background: rgb(0 0 0 / 0.75);
-  color: #fff;
-  font: 18px/1.3 system-ui, -apple-system, sans-serif;
-  white-space: nowrap;
+  padding: 0 14px;
+  font-family: var(--primitives-font-family-monospace);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pf-vo-prev {
+  padding-top: 10px;
+  min-height: 1.4em;
+  font-size: 17px;
+  line-height: 1.4;
+  color: var(--context-content-secondary-color);
+}
+
+.pf-vo-now {
+  padding-top: 6px;
+  font-size: 24px;
+  line-height: 1.35;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 
 /* A resting wall goes grey, not faint: its text keeps its contrast. */

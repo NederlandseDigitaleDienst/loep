@@ -806,7 +806,7 @@
     ctx.setTransform(geo.dpr, 0, 0, geo.dpr, 0, 0);
     ctx.clearRect(0, 0, geo.w, geo.h);
     // None before the first play, none for less motion, none over a caption or the desk.
-    if (!geo.shown || reduced || player.mode === "idle" || player.mode === "ended" || caption.classList.contains("pf-on") || desk.classList.contains("pf-on")) return;
+    if (!geo.shown || reduced || player.mode === "idle" || player.mode === "ended" || voPanel || desk.classList.contains("pf-on")) return;
     var h = holding !== null ? holds[holding] : null;
     if (h && !h.lines) return;
     var st = el.stage.getBoundingClientRect();
@@ -2087,20 +2087,30 @@
 
   // What the run did, as a table and lists, is in the page itself (written by site-proef.py).
 
-  // 8b. VoiceOver in Safari: a real screen reader. What it said comes in a bar like the caption panel of
-  // VoiceOver: one line, at the bottom in the middle, each utterance replacing the last at once. The run
-  // keeps the sentences, not the element or a picture. Which reader and page it is, stands outside the bar.
-  var caption = node("div", "pf-vo");
-  var captionSource = caption.appendChild(node("p", "pf-vo-src"));
-  var captionBar = caption.appendChild(node("p", "pf-vo-cap"));
-  el.view.appendChild(caption);
-  var captionUntil = 0;
-  function showCaption(text, e) {
-    captionSource.textContent = "VoiceOver in Safari, " + pn(e.n);
-    captionBar.textContent = text;
-    caption.classList.add("pf-on");
+  // 8b. VoiceOver in Safari: a real screen reader. What it said comes in a panel that belongs to the page it
+  // reads, in its lower left corner: an instrument, not a subtitle. The utterance before stays above, small,
+  // so the reading from element to element shows. The run keeps the sentences, not the element or a picture.
+  var VO_W = 560, VO_H = 184;
+  var voPanel = null, captionUntil = 0;
+  function showCaption(text, e, at) {
+    if (!voPanel || voPanel.page !== e || !voPanel.el.isConnected) {
+      hideCaption();
+      var el = node("div", "pf-vo");
+      var head = el.appendChild(node("p", "pf-vo-head"));
+      var icon = head.appendChild(document.createElement("nldd-icon"));
+      icon.setAttribute("icon", "speaker-volume-high");
+      icon.setAttribute("size", "20");
+      head.appendChild(document.createTextNode("VoiceOver in Safari, " + pn(e.n)));
+      voPanel = { page: e, el: el, prev: el.appendChild(node("p", "pf-vo-prev")), now: el.appendChild(node("p", "pf-vo-now")) };
+      e.wide.appendChild(el);
+    }
+    var pos = at || [16, 16];
+    voPanel.el.style.left = pos[0] + "px";
+    voPanel.el.style.top = pos[1] + "px";
+    voPanel.prev.textContent = voPanel.now.textContent;
+    voPanel.now.textContent = text;
   }
-  function hideCaption() { caption.classList.remove("pf-on"); }
+  function hideCaption() { if (voPanel) { voPanel.el.remove(); voPanel = null; } }
   VO.forEach(function (v, i) {
     if (i === 0) return;
     at(v.at, function () {
@@ -2123,12 +2133,14 @@
       var d = vdoc(), box = d ? targets[k](d) : null;
       if (cursor) cursor.remove();
       cursor = box ? mark(e, box, "pf-m-vo", "R") : null;
-      showCaption(v.lines[k], e);
+      // In the lower left corner of what the camera shows of the page, next to the window of the feedback.
+      showCaption(v.lines[k], e, [W - 620 - VO_W - 16, 800 - VO_H - 16]);
       var spec = { k: "vo", text: v.lines[k], p: pn(e.n), cls: "pf-hi", say: "VoiceOver zegt: “" + v.lines[k] + "”" };
       tile("R", spec);
     }
     at(v.at - 400, function () { live(e, "vo", { scheme: "light" }); });
-    var sheet = function () { return on(e, [W - 620, 0, 620, 800]); };
+    // The window of the feedback and, to its left, room for the panel of VoiceOver in the lower left corner.
+    var sheet = function () { return on(e, [W - 620 - VO_W - 32, 0, 620 + VO_W + 32, 800]); };
     cue("voiceover", v.at, 13, [[0, null], [2, sheet], [12, sheet], [13, overview]], [
       [BOOK.voiceover.lines[0].after, function () { line("voiceover"); }],
       [1.2, function () { var d = vdoc(), b = d && d.getElementById("feedback-open"); if (b) b.click(); }],
