@@ -1740,7 +1740,7 @@
   // The worksheet: above the wall of the agents, a tray where the numbers land.
   var obSheet = node("section", "pf-obs");
   obSheet.setAttribute("aria-hidden", "true");
-  obSheet.appendChild(node("p", "pf-obs-head", "Werkblad van de controleur van " + OB.criterion));
+  obSheet.appendChild(node("p", "pf-obs-head", "Meetnummers van de controleur van " + OB.criterion));
   var obForm = node("dl", "pf-obs-form"), obField = {};
   [["checked", "Onderzocht"], ["how", "Hoe"], ["observed", "Waargenomen"], ["evidence", "Bewijs"]].forEach(function (f) {
     var row = node("div", "pf-obs-row pf-obs-" + f[0]);
