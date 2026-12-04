@@ -33,47 +33,102 @@
   // The recorded voice. One audio element, unlocked by the click that starts playing, so a browser lets
   // it speak later too. Off for a visitor who asks for less motion, and off when the visitor says so,
   // for the rest of the visit. Without it everything runs on reading time, the captions stay.
-  // A tenth of a second of silence from our own address: on Toon a data: address for sound is refused.
-  var SILENT = "stem/stil.mp3";
   // In a sandbox without an origin, storage throws: then a choice lasts for this page only.
   function stored(key) { try { return sessionStorage.getItem(key); } catch (e) { return null; } }
   function store(key, value) { try { sessionStorage.setItem(key, value); } catch (e) { /* this page only */ } }
+  // Each fragment is fetched once and played with Web Audio: one request per fragment, also in a
+  // browser that would ask for a sound file in pieces, and a fragment that fails is asked again.
+  var Ctx = window.AudioContext || window.webkitAudioContext;
   var voice = {
     lines: null,
-    on: !reduced && stored("loep-proef-stem") !== "uit",
-    el: new Audio(),
-    unlocked: false,
+    on: !!Ctx && !reduced && stored("loep-proef-stem") !== "uit",
+    ctx: null,
+    node: null,
+    current: "",
+    started: 0,
+    seq: 0,
+    data: {},
     active: function () { return !!(voice.lines && voice.on); },
+    // Within the click that starts playing: the browser lets the voice speak from here on.
     unlock: function () {
-      if (voice.unlocked) return;
-      voice.unlocked = true;
-      voice.el.src = SILENT;
-      voice.el.play().catch(function () {});
+      if (!Ctx) return;
+      if (!voice.ctx) {
+        voice.ctx = new Ctx();
+        var b = voice.ctx.createBufferSource();
+        b.buffer = voice.ctx.createBuffer(1, 1, 22050);
+        b.connect(voice.ctx.destination);
+        b.start(0);
+      }
+      if (voice.ctx.state !== "running") voice.ctx.resume().catch(function () {});
+    },
+    // The sound of a fragment, fetched with a few tries: after half a second, one, two, or as long as the server asks.
+    load: function (file) {
+      if (!voice.data[file]) {
+        voice.data[file] = fetchRetry("stem/" + file, 4).then(function (r) { return r.arrayBuffer(); });
+        voice.data[file].catch(function () { delete voice.data[file]; });
+      }
+      return voice.data[file];
     },
     speak: function (file, next) {
-      if (!voice.active() || player.mode !== "playing") return;
-      voice.el.src = "stem/" + file;
-      voice.el.play().catch(function (err) {
-        if (err && err.name === "NotAllowedError") setVoice(false);
-        else if (run) run.voiceFailed();
-      });
+      if (!voice.active() || player.mode !== "playing" || !voice.ctx) return;
+      voice.halt();
+      var seq = ++voice.seq, asked = performance.now();
+      voice.current = file;
+      voice.load(file).then(function (raw) {
+        // decodeAudioData takes the buffer over: a copy, so the fragment can be played again.
+        return new Promise(function (ok, fail) { voice.ctx.decodeAudioData(raw.slice(0), ok, fail); });
+      }).then(function (buffer) {
+        if (seq !== voice.seq) return;
+        // Late after a retry: the fragment starts where the picture is, or not at all.
+        var late = (performance.now() - asked) / 1000;
+        if (late > buffer.duration - 0.3) return;
+        var node = voice.ctx.createBufferSource();
+        node.buffer = buffer;
+        node.connect(voice.ctx.destination);
+        node.onended = function () { if (voice.node === node) voice.node = null; };
+        node.start(0, late > 0.25 ? late : 0);
+        voice.node = node;
+        voice.started = voice.ctx.currentTime - (late > 0.25 ? late : 0);
+      }).catch(function () { if (seq === voice.seq && run) run.voiceFailed(); });
       voice.preload(next);
     },
-    loaded: {},
-    preload: function (files) {
-      (files || []).forEach(function (f) {
-        if (voice.loaded[f]) return;
-        var a = new Audio();
-        a.preload = "auto";
-        a.src = "stem/" + f;
-        voice.loaded[f] = a;
-      });
-    },
-    pause: function () { if (voice.el.src && !voice.el.ended) voice.el.pause(); },
-    resume: function () { if (voice.el.src && voice.el.currentTime > 0 && !voice.el.ended && voice.el.src.indexOf(SILENT) < 0) voice.el.play().catch(function () {}); },
-    stop: function () { voice.el.pause(); voice.el.removeAttribute("src"); voice.el.load(); }
+    preload: function (files) { (files || []).forEach(function (f) { voice.load(f).catch(function () { /* asked again when it is said */ }); }); },
+    halt: function () { if (voice.node) { try { voice.node.stop(); } catch (e) { /* already ended */ } voice.node = null; } },
+    pause: function () { if (voice.ctx && voice.ctx.state === "running") voice.ctx.suspend().catch(function () {}); },
+    resume: function () { if (voice.ctx && voice.ctx.state !== "running") voice.ctx.resume().catch(function () {}); },
+    stop: function () { voice.seq++; voice.halt(); voice.current = ""; }
   };
-  voice.el.addEventListener("error", function () { if (voice.el.getAttribute("src") && run) run.voiceFailed(); });
+  // A request that fails, or that the server refuses for now (429, 503), is made again after a pause.
+  function fetchRetry(url, tries) {
+    return fetch(url).then(function (r) {
+      if (r.ok) return r;
+      if (tries > 1 && (r.status === 429 || r.status >= 500)) return wait(r, tries).then(function () { return fetchRetry(url, tries - 1); });
+      throw new Error(r.status + " " + url);
+    }, function (err) {
+      if (tries > 1) return wait(null, tries).then(function () { return fetchRetry(url, tries - 1); });
+      throw err;
+    });
+  }
+  function wait(r, tries) {
+    var after = r && +r.headers.get("Retry-After");
+    var ms = after > 0 ? Math.min(after, 20) * 1000 : 500 * Math.pow(2, 4 - tries);
+    return new Promise(function (ok) { setTimeout(ok, ms); });
+  }
+
+  // A picture the server refused or lost (a limit on requests, a dropped connection) is asked for again,
+  // a few times, a little later each time.
+  root.addEventListener("error", function (ev) {
+    var img = ev.target;
+    if (!img || img.tagName !== "IMG" || !img.getAttribute("src")) return;
+    var n = +(img.getAttribute("data-retry") || 0);
+    if (n >= 4) return;
+    img.setAttribute("data-retry", n + 1);
+    setTimeout(function () {
+      if (!img.isConnected) return;
+      var src = img.getAttribute("src").replace(/[?&]r=\d+$/, "");
+      img.setAttribute("src", src + (src.indexOf("?") < 0 ? "?" : "&") + "r=" + (n + 1));
+    }, 500 * Math.pow(2, n));
+  }, true);
 
   var W = 1280;          // the width the run measured at, and the width of a page in the band
   var LABEL = 64;        // room above a page for its label
@@ -142,6 +197,8 @@
 
   // A replay starts at time 0 and only goes forward. To go back, the stage is restored and a new replay
   // runs forward to the new time without animation: the state at a time is the same, played or jumped to.
+  // The text of every copy, fetched once for the visit: a jump builds the stage anew, not its copies.
+  var copies = {};
   function Replay() {
   var el = {
     stage: part("stage"), view: part("view"), world: part("world"), left: part("left"), right: part("right"), links: part("links"), say: ui.say,
@@ -169,7 +226,9 @@
       var img = document.createElement("img");
       img.alt = "";
       img.className = "pf-img pf-img-" + k;
-      img.src = "beelden/" + two(p.n) + "-" + k + ".webp";
+      // The light one at once; the dark one when the page first shows it, so a visit starts with few requests.
+      if (k === "licht") img.src = "beelden/" + two(p.n) + "-" + k + ".webp";
+      else img.setAttribute("data-src", "beelden/" + two(p.n) + "-" + k + ".webp");
       img.width = W;
       img.height = p.h;
       img.decoding = "async";
@@ -182,7 +241,7 @@
     narrow.style.transform = "translate(" + e.nx + "px,0) scale(" + e.f + ")";
     var nimg = document.createElement("img");
     nimg.alt = "";
-    nimg.src = "beelden/" + two(p.n) + "-smal.webp";
+    nimg.setAttribute("data-src", "beelden/" + two(p.n) + "-smal.webp");
     nimg.width = 360;
     nimg.height = p.hn;
     var nmarks = document.createElement("div");
@@ -250,7 +309,15 @@
     quad.style.left = (W - e.quad.w) / 2 + "px";
     return quad;
   }
-  function quadImages() { pages.forEach(function (e) { e.quad.subs.forEach(function (s) { if (!s.img.src) s.img.src = s.img.dataset.src; }); }); }
+  // The pictures a page shows only in another variant, dark or narrow, or in the four side by side:
+  // loaded the first time it needs them.
+  function variants(e, four) {
+    if (!e) return;
+    var scope = four ? e.quad.el : e.box;
+    Array.prototype.forEach.call(scope.querySelectorAll("img[data-src]"), function (img) {
+      if (!img.getAttribute("src") && (four || !e.quad.el.contains(img))) img.setAttribute("src", img.getAttribute("data-src"));
+    });
+  }
   // The camera on the four: the whole of them, with room above for the labels.
   function quadShot(e) {
     var v = viewSize(), q = e.quad, room = 96;
@@ -336,6 +403,9 @@
     e.tag.textContent = tag != null ? tag : TAGS[mode];
     if (e.mode === mode) return;
     e.mode = mode;
+    if (mode !== "licht") variants(e);
+    // The four of the next page in the row of contrast come along, so they are there when it is its turn.
+    if (mode === "beide") { variants(e, true); variants(pages[pages.indexOf(e) + 1], true); }
     e.box.classList.toggle("pf-dark", mode === "donker");
     e.box.classList.toggle("pf-is-narrow", mode === "smal");
     e.box.classList.toggle("pf-both", mode === "beide");
@@ -367,17 +437,16 @@
 
   // A copy is written into its frame as srcdoc, with a <base> to its own folder: a site that forbids
   // being framed (frame-ancestors 'none') still shows it, and the copy keeps the origin of this page.
-  var copies = {};
   function copyUrl(path) { return new URL(path, location.href).href; }
   function copyHtml(path) {
     var url = copyUrl(path);
-    if (!copies[url]) copies[url] = fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status + " " + url); return r.text(); });
+    if (!copies[url]) copies[url] = fetchRetry(url, 4).then(function (r) { return r.text(); });
     return copies[url];
   }
   function copyInto(frame, path) {
     var url = copyUrl(path);
     copyHtml(path).then(function (html) {
-      var folder = url.replace(/[^/]*$/, ""), base = '<base href="' + folder + '">';
+      var folder = url.replace(/[^/]*$/, ""), base = '<base href="' + folder + '">' + GUARD;
       // Addresses of the copy itself absolute as well: Firefox fetches ahead before it has seen the <base>.
       var absolute = function (v) { return /^(#|[a-z][a-z0-9+.-]*:|\/\/)/i.test(v) ? v : new URL(v, folder).href; };
       // Only in the markup: the text of an inline script stays as it is.
@@ -392,8 +461,10 @@
       if (frame.isConnected) frame.srcdoc = html;
     }, function () { delete copies[url]; });
   }
-  // The copies of the moments still to come, fetched ahead so a moment does not wait for its page.
-  function prefetchCopies(paths) { paths.forEach(function (p) { copyHtml(p).catch(function () { /* fetched again when shown */ }); }); }
+  // First in the copy: it counts every script or stylesheet that did not load, and every module that
+  // could not be imported, so a copy without its components is loaded again before it shows.
+  var GUARD = "<script>window.__loepFailed=0;addEventListener('error',function(e){var t=e.target;if(t&&(t.tagName==='SCRIPT'||t.tagName==='LINK'))window.__loepFailed++;},true);" +
+    "addEventListener('unhandledrejection',function(e){if(/import|fetch/i.test(String(e.reason&&e.reason.message||e.reason)))window.__loepFailed++;});<\/script>";
 
   // A copy of a page in an iframe on the place of the page: [version, width, x, scale] say which and where.
   var liveCount = 0;
@@ -423,10 +494,24 @@
       frame.contentWindow.open = function () { return null; };
       // The copy may not write to the clipboard of the visitor; a copy button still does what it did in the run.
       try { Object.defineProperty(frame.contentWindow.navigator, "clipboard", { value: { writeText: function () { return Promise.resolve(); }, readText: function () { return Promise.resolve(""); } } }); } catch (err) { /* keep the browser's own */ }
+      if (broken()) return;
       fr.ready = true;
       scheme(fr);
-      setTimeout(function () { frame.classList.add("pf-ready"); }, 250);
+      setTimeout(function () { if (!broken()) frame.classList.add("pf-ready"); }, 250);
+      // A component that is imported late can still fail: looked at once more.
+      setTimeout(broken, 2000);
     };
+    // A copy with a part that did not load is parsed again, a little later each time; it shows only when whole.
+    var tries = 0;
+    function broken() {
+      var w = frame.contentWindow;
+      if (!w || !w.__loepFailed || tries >= 4 || !frame.isConnected) return false;
+      tries++;
+      fr.ready = false;
+      frame.classList.remove("pf-ready");
+      setTimeout(function () { reloadCopy(fr); }, 500 * Math.pow(2, tries - 1));
+      return true;
+    }
     var path = /^\/deze-pagina-bestaat-niet/.test(e.p.path) ? "/404.html" : e.p.path;
     e.box.insertBefore(frame, e.wide);
     copyInto(frame, "nerds-" + (opts.version || "0.3.11") + path);
@@ -1083,9 +1168,9 @@
     hurryUntil = null;
     voice.speak(l.file, upcoming());
   }
-  // The next fragments after now, to load ahead.
+  // The next fragment after now, to load ahead.
   function upcoming() {
-    return voiced.filter(function (v) { return v[0] > t; }).slice(0, 2).map(function (v) { return v[1]; });
+    return voiced.filter(function (v) { return v[0] > t; }).slice(0, 1).map(function (v) { return v[1]; });
   }
   // How long a moment holds the clock: its own length, or to the end of its longest spoken fragment and the pause after it.
   function holdLength(id, fallback) {
@@ -1341,7 +1426,7 @@
     at(from + span, function () { clearMarks(e); setMode(e, "licht"); tagged(e, false); });
   }
   var V3 = ["licht", "donker", "smal"];
-  at(collect.from, quadImages);
+  at(contrast.from - 2, function () { variants(pages[0], true); });
   batches(collect, D.atOnce.collect, 3, function (e, from, span, lead) {
     if (lead) {
       at(from - 1, function () { dropAll(); live(e, "ride"); });
@@ -2733,15 +2818,6 @@
     return busy;
   }
 
-  // On the first play: the pages of the run, then the report.
-  var prefetched = false;
-  function prefetch() {
-    if (prefetched) return;
-    prefetched = true;
-    var paths = pages.map(function (e) { return /^\/deze-pagina-bestaat-niet/.test(e.p.path) ? "/404.html" : e.p.path; });
-    prefetchCopies(paths.map(function (p) { return "nerds-0.3.11" + p; }));
-    prefetchCopies([REPORT + "index.html"]);
-  }
   return {
     points: points, end: end,
     images: function () { return Array.prototype.slice.call(el.world.querySelectorAll("img")); },
@@ -2751,7 +2827,6 @@
     holding: function () { return holding; },
     // The line of the point a jump landed on is said when playing starts.
     startVoice: function () { if (cued) { speak(cued); cued = null; } },
-    prefetch: function () { prefetch(); },
     voiceFailed: function () { speakUntil = 0; },
     upcoming: upcoming,
     destroy: function () { observer.disconnect(); walls.disconnect(); clearTimeout(resized); },
@@ -2849,7 +2924,6 @@
     voice.unlock();
     voice.resume();
     run.startVoice();
-    run.prefetch();
     button("Pauzeer", "pause");
     last = performance.now();
     cancelAnimationFrame(frameId);
@@ -2958,7 +3032,7 @@
   // with less motion asked for, there is no voice and no button for it.
   // A plain script (stem/draaiboek.js), not a fetch: on Toon the page has no origin to fetch from.
   var book = window.loepVoiceBook;
-  if (!reduced && book && book.lines) {
+  if (!reduced && Ctx && book && book.lines) {
     var lines = {};
     book.lines.forEach(function (l) { if (l.file) (lines[l.id] = lines[l.id] || [])[l.line] = { file: l.hash ? l.file + "?v=" + l.hash : l.file, seconds: l.seconds, spoken: l.spoken, subs: l.subs }; });
     voice.lines = lines;
@@ -3025,7 +3099,10 @@
     }
     return { total: total, spoken: log.length, gaps: out };
   };
-  D.voiceState = function () { var a = voice.el; return { on: voice.active(), src: (a.getAttribute("src") || "").replace(/^.*\//, ""), paused: a.paused, time: Math.round(a.currentTime * 10) / 10, mode: player.mode, clock: clock(run.time()) }; };
+  D.voiceState = function () {
+    var c = voice.ctx, speaking = !!(voice.node && c && c.state === "running");
+    return { on: voice.active(), src: voice.node ? voice.current.replace(/^.*\//, "") : "", paused: !speaking, time: speaking ? Math.round((c.currentTime - voice.started) * 10) / 10 : 0, mode: player.mode, clock: clock(run.time()) };
+  };
   D.voice = function (on) { setVoice(on); return voice.active(); };
   D.playTo = function (to) {
     cancelAnimationFrame(frameId);
