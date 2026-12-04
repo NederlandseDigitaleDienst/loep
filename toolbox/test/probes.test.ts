@@ -271,6 +271,10 @@ test("a slider the page draws is measured by the part that moves with its value,
   // Nothing moves with the arrow keys: no thumb, and the reason says what to do.
   assert.equal(of("#stuck").outcome, "cantTell");
   assert.match(of("#stuck").reason!, /verschuift geen onderdeel.*--between/);
+  // A thumb that grows while the slider has focus moves all the same: the parts are compared with focus on the slider both times.
+  assert.deepEqual([of("#grow").outcome, of("#grow").thumb?.where], ["duidelijk", "#grow > span:nth-of-type(2)"], of("#grow").reason);
+  // Half of what a thumb meets is white, the other half stripes of dark colours, none of them one colour: not clear on the white alone.
+  assert.equal(of("#blend").outcome, "kandidaat", JSON.stringify(of("#blend")));
   // Nothing moves with the arrow keys there, and the page, wider than the window, scrolled sideways instead: back where it was.
   assert.equal(await page.evaluate(() => window.scrollX), 0);
   // Every value is back where it was, and focus is where the Tab for text shown with focus left it: on the first slider, not the last one moved.
@@ -284,6 +288,11 @@ test("a slider the page draws is measured by the part that moves with its value,
   const outDir = await mkdtemp(join(tmpdir(), "loep-own-slider-"));
   for (const id of ["#bar", "#unseen"]) await probeHoverTarget(page, targets.find((entry) => entry.path.join() === id)!, { label: "P1", outDir, screenshot: (trigger) => `${trigger}.png`, nonText });
   assert.deepEqual(nonText.map((row) => [row.where, row.boundary!.outcome, row.boundary!.thumb?.where ?? null]), [["#bar", "duidelijk", "#bar"], ["#unseen", "cantTell", null]]);
+  // In an opened state the slider is not moved: focus on it could close the state.
+  const inState: NonNullable<States["hoverNonText"]> = [];
+  await probeHoverTarget(page, targets.find((entry) => entry.path.join() === "#bar")!, { label: "P1", outDir, screenshot: (trigger) => `${trigger}.png`, nonText: inState, inState: true });
+  assert.deepEqual([inState[0]?.boundary?.outcome, inState[0]?.boundary?.thumb], ["cantTell", undefined]);
+  assert.match(inState[0]!.boundary!.reason!, /geopende toestand/);
   assert.deepEqual(await values(), before);
   // In the dossier a thumb that is a candidate is the thumb of the slider; one without a thumb a slider of its own row.
   const run = {

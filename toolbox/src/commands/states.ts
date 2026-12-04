@@ -513,7 +513,7 @@ export class HoverRun implements HoverRows {
   private async point(page: Page, place: Place, target: HoverTarget, number: number, named: { page: string; control: string }, into: HoverRows): Promise<void> {
     const measured: NonNullable<States["hoverContrast"]> = [];
     const nonText: NonNullable<States["hoverNonText"]> = [];
-    const rows = await probeHoverTarget(page, target, { label: place.label, outDir: this.runDir, contrast: measured, nonText, screenshot: (trigger) => join("states", `${place.shot}-${trigger}-${number}.png`) });
+    const rows = await probeHoverTarget(page, target, { label: place.label, outDir: this.runDir, contrast: measured, nonText, ...(place.state ? { inState: true } : {}), screenshot: (trigger) => join("states", `${place.shot}-${trigger}-${number}.png`) });
     const where = { ...(place.state ? { state: place.state } : {}), ...(place.narrow ? { viewport: "smal" as const } : {}) };
     for (const row of rows) into.hover.push({ ...row, ...where });
     for (const row of measured) into.contrast.push({ ...row, ...where });

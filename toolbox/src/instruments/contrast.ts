@@ -214,7 +214,7 @@ export function measureControl(control: Positioned, image: PNG): ControlContrast
  * thumb, the colours read along the box are kept, but the outcome is `cantTell` with the reason.
  */
 export async function measureSlider(page: Page, control: Positioned, read: ControlContrast, notMoved: string | null = null): Promise<ControlContrast> {
-  if (notMoved) return { ...read, outcome: "cantTell", reason: `de schuif tekent de pagina zelf, en loep zoekt de knop door de waarde een stap te verschuiven en terug te zetten. ${notMoved}. Wijs de twee kanten van de grens die de stand laat zien aan en meet ze met contrast <ref> --between x1,y1,x2,y2` };
+  if (notMoved) return { ...read, outcome: "cantTell", reason: `de pagina tekent de schuif zelf, en loep zoekt de knop door de waarde een stap te verschuiven en terug te zetten. ${notMoved}. Wijs de twee kanten van de grens die de stand laat zien aan en meet ze met contrast <ref> --between x1,y1,x2,y2` };
   const measured = await thumbContrast(page, control);
   if (measured.outcome === "cantTell") return { ...read, outcome: "cantTell", reason: measured.reason! };
   return { ...read, ...measured };
@@ -368,9 +368,12 @@ export async function pageContrast(page: Page, options: { moveSliders?: boolean 
   }
   // A slider the page draws is measured by its thumb, which a step of its value shows; after the Tab above, with focus put back where it was.
   let sliders = 0;
+  const address = page.url();
   for (const [index, control] of controls.entries()) {
     if (!control.customSlider) continue;
-    const notMoved = !options.moveSliders ? STATE_NOT_MOVED : ++sliders > MAX_SLIDERS ? `Op deze pagina doet loep dat bij de eerste ${MAX_SLIDERS} schuiven` : null;
+    // A slider whose step took the page to another address leaves the others on a page that is not this one.
+    const away = page.url() !== address ? "Een andere schuif op deze pagina bracht de pagina met een stap naar een ander adres; daarom verschuift loep hier niets meer" : null;
+    const notMoved = !options.moveSliders ? STATE_NOT_MOVED : (away ?? (++sliders > MAX_SLIDERS ? `Op deze pagina doet loep dat bij de eerste ${MAX_SLIDERS} schuiven` : null));
     controlResults[index] = await measureSlider(page, control, controlResults[index]!, notMoved);
   }
   return {

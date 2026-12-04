@@ -36,6 +36,14 @@ h1 { margin: 0 0 24px; font-size: 32px; line-height: 40px; }
 #stuck { width: 200px; height: 24px; }
 #stuck .track { position: absolute; left: 0; top: 8px; width: 200px; height: 8px; background: #333333; }
 #stuck .thumb { left: 90px; top: 2px; width: 20px; height: 20px; border-radius: 50%; background: #1f4e79; }
+/* A thumb that grows while the slider has focus, as many do: it moves all the same. */
+#grow { width: 200px; height: 24px; }
+#grow .track { position: absolute; left: 0; top: 8px; width: 200px; height: 8px; background: #dddddd; }
+#grow .thumb { top: 2px; width: 20px; height: 20px; border-radius: 50%; background: #1f4e79; }
+#grow:focus-visible .thumb { transform: scale(1.2); }
+/* A square thumb on white, with stripes of dark colours where its right half stands: half of what it meets is no one colour. */
+#blend { width: 200px; height: 24px; background: linear-gradient(90deg, #ffffff 0 100px, #1f4e79 100px, #7a1f1f 103px, #1f6a1f 106px, #5a1f79 109px, #1f4e79 112px, #7a1f1f 115px); }
+#blend .thumb { top: 2px; width: 20px; height: 20px; background: #1f4e79; }
 </style></head>
 <body>
 <main>
@@ -47,6 +55,8 @@ h1 { margin: 0 0 24px; font-size: 32px; line-height: 40px; }
 <div class="row"><div class="rail"><span class="track"></span><span id="bar" role="slider" tabindex="0" aria-label="Staaf" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" data-width="200" data-thumb="6" data-self></span></div></div>
 <div class="row"><span id="soft-own" role="slider" tabindex="0" aria-label="Zachte knop" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" data-width="200" data-thumb="24"><span class="track"></span><span class="thumb"></span></span></div>
 <div class="row"><span id="stuck" role="slider" tabindex="0" aria-label="Vast" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"><span class="track"></span><span class="thumb"></span></span></div>
+<div class="row"><span id="grow" role="slider" tabindex="0" aria-label="Groeit met focus" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" data-width="200" data-thumb="20"><span class="track"></span><span class="thumb"></span></span></div>
+<div class="row"><span id="blend" role="slider" tabindex="0" aria-label="Verloop" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" data-width="200" data-thumb="20"><span class="thumb"></span></span></div>
 </main>
 <!-- Wider than the window: an arrow key that no slider takes scrolls the page sideways. -->
 <div style="width: 3000px; height: 1px"></div>

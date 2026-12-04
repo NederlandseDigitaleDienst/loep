@@ -1,6 +1,7 @@
 import type { Page } from "playwright";
 import { PNG } from "pngjs";
 import { call } from "../browser/call.ts";
+import { withWritesHeld } from "../browser/session.ts";
 import { ownWorld } from "../browser/world.ts";
 import { contrastRatio, floorRatio, type Rgb } from "../lib/contrast.ts";
 
@@ -132,8 +133,7 @@ export async function findThumb(page: Page, control: string[]): Promise<ThumbSea
     }
     return last;
   };
-  const before = await read();
-  if (!before) return { thumb: null, reason: "de schuif is van de pagina verdwenen" };
+  if (!(await read())) return { thumb: null, reason: "de schuif is van de pagina verdwenen" };
   const url = page.url();
   const focused = await ownWorld(page).evaluate((chain: string[]) => {
     const library = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep;
@@ -152,30 +152,37 @@ export async function findThumb(page: Page, control: string[]): Promise<ThumbSea
   let found: ThumbSearch = { thumb: null, reason: "de schuif krijgt geen focus, dus loep kan de waarde niet met de pijltjestoetsen verschuiven om de knop te vinden" };
   try {
     if (!focused) return found;
-    let reason = "";
-    for (const [key, back] of ARROWS) {
-      await page.keyboard.press(key);
-      const after = await settled();
-      if (!after) return (found = { thumb: null, reason: "na een stap van de schuif was de schuif van de pagina verdwenen" });
-      const scrolled = after.scrolled !== before.scrolled;
-      // Without a value, what moved tells whether the step did anything.
-      const stepped = before.value !== null ? after.value !== before.value : signature(after) !== signature(before);
-      if (!stepped) {
-        // The value may stand at its end: the other way round is tried once. A scrolled page is put back at the end.
-        reason = scrolled ? "de pijltjestoetsen verschuiven de pagina en niet de waarde van de schuif, dus welk onderdeel de knop is, blijkt niet" : "bij een stap met de pijltjestoetsen verschuift geen onderdeel van de schuif, dus welk onderdeel de knop is, blijkt niet";
-        continue;
+    // Read with focus on the slider, as after a step: a thumb that grows or a ring that shows with focus is no move.
+    const before = await settled();
+    if (!before) return (found = { thumb: null, reason: "de schuif is van de pagina verdwenen" });
+    // A step to find the thumb never needs to send: whatever the page sends on a new value is held back, also to a test environment.
+    found = await withWritesHeld(page.context(), async (): Promise<ThumbSearch> => {
+      let reason = "";
+      for (const [key, back] of ARROWS) {
+        await page.keyboard.press(key);
+        const after = await settled();
+        if (!after) return { thumb: null, reason: "na een stap van de schuif was de schuif van de pagina verdwenen" };
+        const scrolled = after.scrolled !== before.scrolled;
+        // Without a value, what moved tells whether the step did anything.
+        const stepped = before.value !== null ? after.value !== before.value : signature(after) !== signature(before);
+        if (!stepped) {
+          // The value may stand at its end: the other way round is tried once. A scrolled page is put back at the end.
+          reason = scrolled ? "de pijltjestoetsen verschuiven de pagina en niet de waarde van de schuif, dus welk onderdeel de knop is, blijkt niet" : "bij een stap met de pijltjestoetsen verschuift geen onderdeel van de schuif, dus welk onderdeel de knop is, blijkt niet";
+          continue;
+        }
+        await page.keyboard.press(back);
+        const again = await settled();
+        // Back at the same value; a page may draw that a pixel apart from how it first drew it. Without a value, the parts tell.
+        const restored = again !== null && (before.value !== null ? again.value === before.value : signature(again) === signature(before));
+        if (page.url() !== url) return { thumb: null, reason: "na een stap van de schuif ging de pagina naar een ander adres" };
+        if (scrolled) return { thumb: null, reason: "met de stap van de schuif schoof ook de pagina, dus wat met de waarde meeschuift, blijkt niet" };
+        // The two readings after a key: both with the focus a key gives, such as a ring or a thumb that grows only with :focus-visible.
+        const thumb = thumbOf(again ?? before, after);
+        return typeof thumb === "string" ? { thumb: null, reason: thumb } : { thumb, key, restored };
       }
-      await page.keyboard.press(back);
-      const again = await settled();
-      // Back at the same value; a page may draw that a pixel apart from how it first drew it. Without a value, the parts tell.
-      const restored = again !== null && (before.value !== null ? again.value === before.value : signature(again) === signature(before));
-      if (page.url() !== url) return (found = { thumb: null, reason: "na een stap van de schuif ging de pagina naar een ander adres" });
-      if (scrolled) return (found = { thumb: null, reason: "met de stap van de schuif schoof ook de pagina, dus wat met de waarde meeschuift, blijkt niet" });
-      const thumb = thumbOf(before, after);
-      found = typeof thumb === "string" ? { thumb: null, reason: thumb } : { thumb, key, restored };
-      return found;
-    }
-    return (found = { thumb: null, reason });
+      return { thumb: null, reason };
+    });
+    return found;
   } finally {
     await ownWorld(page)
       .evaluate(() => {
@@ -494,7 +501,7 @@ const POINT_IT_OUT = "Wijs de twee kanten van de grens die de stand laat zien aa
 export async function thumbContrast(page: Page, control: { path: string[]; drawnBy?: string[] }): Promise<MeasuredThumb> {
   const none = { outside: null, edge: null, fill: null, edgeRatio: null, fillRatio: null };
   const search = await findThumb(page, control.path).catch((error: Error) => ({ thumb: null, reason: `de knop is niet gezocht: ${error.message.split("\n")[0]}` }) as ThumbSearch);
-  if (!search.thumb) return { ...none, outcome: "cantTell", reason: `de schuif tekent de pagina zelf, en welk onderdeel de knop is, staat niet vast: ${search.reason}. ${POINT_IT_OUT}` };
+  if (!search.thumb) return { ...none, outcome: "cantTell", reason: `de pagina tekent de schuif zelf, en welk onderdeel de knop is, staat niet vast: ${search.reason}. ${POINT_IT_OUT}` };
   if (!search.restored) return { ...none, outcome: "cantTell", reason: `na een stap heen en terug had de schuif niet meer de waarde van ervoor, dus de knop is niet gemeten. ${POINT_IT_OUT}` };
   const pictures = await sliderPictures(page, search.thumb).catch((error: Error) => error.message.split("\n")[0]!);
   const colours = typeof pictures === "string" ? pictures : thumbColours(pictures);
