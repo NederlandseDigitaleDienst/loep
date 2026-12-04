@@ -809,10 +809,10 @@
     explore: { at: explore.from, lines: [L("Een agent verkent de site en schrijft recepten om menu's en vensters te openen.")] },
     recipe: { at: recipeAt ? recipeAt[0] : null, lines: [L("Het recept process-feedback is opgenomen: Feedback openen, Vraag kiezen, een tekst typen.")] },
     checks: { at: checks[0].from, lines: [L("Een recept is hoe loep een menu of venster opnieuw opent, zodat ook wat achter een klik zit gemeten wordt. Een script speelt elk recept na op een verse pagina.")] },
-    round1: { at: checks[0].to, lines: [L("Ronde 1: elf recepten doen wat ze zeggen. Maar de knop Kopieer op " + pn(4) + " staat in geen enkel recept.")] },
-    recorded: { hold: 5, lines: [L("De agent zoekt de knop op, klikt, en het label Gekopieerd verschijnt. Dat wordt het recept code-kopieren.", 0.1)] },
+    round1: { at: checks[0].to, lines: [L("Ronde 1: elf recepten geven dezelfde uitkomst als bij het opnemen. Eén onderdeel had nog geen recept: de knop Kopieer bij een codevoorbeeld op " + pn(4) + ".")] },
+    recorded: { hold: 7.5, lines: [L("De agent zoekt de knop op, klikt, en het label Gekopieerd verschijnt. Dat wordt het recept code-kopieren.", 0.1)] },
     recorded2: { hold: 4, lines: [L("Er komt er nog een bij: Meer opties in de hoofdnavigatie, een knop die pas op 1008 breed verschijnt.", 0.1)] },
-    round2: { at: checks[1].to, lines: [L("Ronde 2: dertien recepten, geen probleem. “OK: het sitemodel klopt en elk recept doet wat het zegt.”")] },
+    round2: { at: checks[1].to, lines: [L("De agent neemt er twee recepten bij op. Daarna kloppen ze alle dertien.")] },
     replayed: { at: replayAt + 9, hold: 7, lines: [L("Opgenomen door de agent, nagespeeld door het script: dezelfde stappen, dezelfde uitkomst. Het venster gaat open en de tekst staat erin.", 0.1)] },
     replays: { hold: 14, lines: [L("De laatste ronde: dertien recepten, elk op een verse pagina, en elk doet wat het belooft.", 0.1)] },
     collect: { at: collect.from, lines: [L("Nu meet loep, " + D.atOnce.collect + " pagina's tegelijk: twee regel-engines, en een Tab-loop over alles wat focus krijgt, licht, donker en smal.")] },
@@ -827,7 +827,7 @@
     lastRound: { at: firstOf["laatste ronde"], lines: [L("Drie criteria krijgen nog een laatste ronde.")] },
     voiceover: { hold: 13, lines: [L("Nu luistert loep met een echte schermlezer: VoiceOver in Safari, op " + pn(VO[0].n) + ".", 0.1),
       L("Verderop dient wat VoiceOver zei als bewijs bij de oordelen over 3.3.1, 4.1.2, 4.1.3 en 3.3.7. Geen bevinding steunt erop.", 8.5)] },
-    judge: { hold: 9, lines: [L("De beoordelaar van 2.4.3 opent het menu Meer opties op " + pn(M.page) + ", 700 breed, en drukt één keer op Tab. De focus gaat naar GitHub.", 0.1)] },
+    judge: { hold: 13, lines: [L("De beoordelaar van 2.4.3 opent het menu Meer opties op " + pn(M.page) + ", 700 breed, en drukt één keer op Tab. De focus gaat naar GitHub.", 0.1)] },
     check: { hold: 13, lines: [L("De controleur drukt drie keer op Tab. Na GitHub verlaat de focus de pagina.", 0.1)] },
     finding: { hold: null, lines: [L("2.4.3 voldoet niet: " + M.finding.title + ".", 0.1),
       L("De controleur vond hetzelfde op een andere pagina, op een andere breedte: P03, 1008 breed. Ook daar verlaat de focus de pagina na het menu.", 4.7)] },
@@ -840,16 +840,16 @@
     site460: { hold: 8, lines: [L("Om " + clock(R.site[0].t).slice(0, 5) + " neemt de site versie 0.13.2 van het designsysteem over, in pull request 460: twee regels.", 0.1)] },
     site462: { hold: 6, lines: [L("Om " + clock(R.site[1].t).slice(0, 5) + " volgen in pull request 462 de andere bevindingen, in de site zelf.", 0.1)] },
     version: { hold: 6, lines: [L("Om " + clock(R.version.t).slice(0, 5) + " komt " + R.version.name + " uit, met beide erin.", 0.1)] },
-    recheck: { hold: 15, lines: [L("Het designsysteem is hersteld. In NeRDS " + M.recheck.version + " gaat de focus na het menu verder op de pagina.", 0.1),
+    recheck: { hold: 19, lines: [L("Het designsysteem is hersteld. In NeRDS " + M.recheck.version + " gaat de focus na het menu verder op de pagina.", 0.1),
       L(M.recheck.observed.split(". ")[0] + ".", 13)] },
-    tabstop: { hold: 3, lines: [L("Eén Tab-stop van dichtbij: de focus op Home, met een rand van " + ratio(9.7) + " : 1 tegen de achtergrond.", 0.1)] },
+    tabstop: { hold: 5, lines: [L("Eén Tab-stop van dichtbij: de focus op Home, met een rand van " + ratio(9.7) + " : 1 tegen de achtergrond.", 0.1)] },
     gateCheck: { hold: 4, lines: [L("De poort: pas als alle metingen er zijn en bruikbaar zijn, mogen de agents beginnen. Op 29 oktober klopten alle twaalf controles.", 0.1)] },
-    f131: { hold: 3, lines: [L("1.3.1 voldoet niet: Home, Richtlijnen en Over NeRDS staan in de hoofdnavigatie als losse links, niet als lijst.", 0.1)] },
+    f131: { hold: 5.5, lines: [L("1.3.1 voldoet niet: Home, Richtlijnen en Over NeRDS staan in de hoofdnavigatie als losse links, niet als lijst.", 0.1)] },
     f1410: { hold: 3, lines: [L("1.4.10 voldoet: op 320 pixels breed schuift geen van de 29 pagina's opzij.", 0.1)] },
     f244: { hold: 4, lines: [L("2.4.4 voldoet niet: op de pagina Versies heten links alleen #458 of 6cf3c2b. De agent legt de regel vast in een uitsnede.", 0.1)] },
     f312: { hold: 3, lines: [L("3.1.2 voldoet niet: een link begint met vijf Engelse woorden, zonder eigen taal.", 0.1)] },
     c312: { hold: 2, lines: [L("De controleur meet 3.1.2 opnieuw op een verse pagina en komt tot hetzelfde oordeel.", 0.1)] },
-    f144: { hold: 4, lines: [L("De agent zet de pagina op 200%. De tekst in het citaatblok wordt maar 1,78 keer zo groot: 1.4.4 voldoet niet.", 0.1)] },
+    f144: { hold: 6, lines: [L("De agent zet de pagina op 200%. De tekst in het citaatblok wordt maar 1,78 keer zo groot: 1.4.4 voldoet niet.", 0.1)] },
     f247: { hold: 7, lines: [L("In de laatste ronde draait 2.4.7 om. De aanleiding kwam om 15:13 van de controleur van 2.4.11.", 0.1),
       L("Na Enter op Link toevoegen schuift de knop met de focus van 725 naar 857 pixels, onder de rand van het scherm van 800. Ernst: midden.", 2.9)] },
     f246: { hold: 4, lines: [L("2.4.6 voldoet niet: op " + pn(13) + " staan onder één kop twee uitklappers die allebei Praktische tips heten, met verschillende tips erin.", 0.1)] },
@@ -863,10 +863,32 @@
     others: { at: Math.max.apply(null, otherRepairs.map(function (r) { return r.to; })) + 1,
       lines: [L("Ook nagemeten en opgelost: " + otherRepairs.map(function (r) { return r.criterion; }).join(", ") + ".")] }
   };
+  // Said per defect, not per criterion: 1.4.1 and 1.4.11 are one defect, as in the report.
+  // Between two decisions nothing happens: the clock races to the next.
   decisionGroups.forEach(function (g, i) {
-    var by = {};
+    var next = decisionGroups[i + 1];
+    if (next && next.t - g.t > 60 && g.t > M.recheck.at) zones.push({ from: g.t + 8, to: next.t - 2, factor: 400 });
+  });
+  function cap(text) { return text.charAt(0).toUpperCase() + text.slice(1); }
+  var COUNT = ["geen", "één", "twee", "drie", "vier", "vijf", "zes", "zeven", "acht", "negen"];
+  function defects(list) { return list.filter(function (c) { return !(c === "1.4.11" && list.indexOf("1.4.1") >= 0); }); }
+  var decidedSoFar = 0;
+  decisionGroups.forEach(function (g, i) {
+    var by = {}, last = i === decisionGroups.length - 1;
     g.list.forEach(function (d) { (by[d[1]] = by[d[1]] || []).push(d[2]); });
-    BOOK["decision" + (i + 1)] = { at: g.t, lines: [L("Een mens besluit: " + Object.keys(by).map(function (k) { return by[k].join(", ") + " " + DECIDED[k]; }).join("; ") + ".")] };
+    var solved = defects(by.opgelost || []), planned = defects(by.gepland || []);
+    var rest = defects(g.list.filter(function (d) { return d[1] !== "opgelost"; }).map(function (d) { return d[2]; })
+      .filter(function (c, k, a) { return a.indexOf(c) === k; }));
+    var text;
+    if (solved.length) {
+      text = cap(COUNT[solved.length] + " gebreken zijn opgelost.") + (rest.length ? " Bij " + COUNT[rest.length] + " volgt het besluit later." : "");
+    } else if (last && decidedSoFar && planned.length) {
+      text = "Voor de andere " + COUNT[planned.length] + " wordt herstel gepland.";
+    } else {
+      text = "Een mens besluit: " + Object.keys(by).map(function (k) { return by[k].join(", ") + " " + DECIDED[k]; }).join("; ") + ".";
+    }
+    decidedSoFar += solved.length;
+    BOOK["decision" + (i + 1)] = { at: g.t, lines: [L(text)] };
   });
   // The introduction: its slides are text in the page, so the words are in one place. Each holds the
   // clock as long as it takes to read, until a spoken fragment sets the length.
@@ -1016,8 +1038,9 @@
   checks.forEach(function (c, i) {
     if (i < checks.length - 1) {
       at(c.to, function () {
-        tile("L", { k: "act", c: "round", sign: c.problems ? "▶ ✕" : "▶ ✓", text: "ronde " + (i + 1), cls: c.problems ? "pf-bad" : "",
-          say: "Naspelen, ronde " + (i + 1) + ": " + c.replays + " recepten nagespeeld, " + (c.problems ? c.problems + " onderdeel zonder recept" : "alles klopt") });
+        tile("L", { k: "act", c: "round", sign: "▶ ✓", text: "ronde " + (i + 1),
+          // A part without a recipe is missing, not failed: no red for it.
+          say: "Naspelen, ronde " + (i + 1) + ": " + c.replays + " recepten, dezelfde uitkomst" + (c.problems ? "; " + c.problems + " onderdeel nog zonder recept" : "") });
       });
       return;
     }
@@ -1436,23 +1459,55 @@
 
   // The rounds of check-site as rows of boxes, one per recipe, ticked as the round goes. The run keeps
   // the count per round, not the time of each replay: the boxes share the time of the round evenly.
+  // The card sits at the top of the margin of the script, for the whole step, so it covers no page.
   var rounds = node("div", "pf-rounds");
-  el.view.appendChild(rounds);
-  rounds.appendChild(node("p", "pf-gate-title", "Recepten naspelen"));
+  el.left.parentNode.insertBefore(rounds, el.left);
+  rounds.appendChild(node("p", "pf-rounds-title", "Recepten naspelen"));
+  rounds.appendChild(node("p", "pf-rounds-key", "Elk vakje is één recept dat het script naspeelt. Groen: dezelfde uitkomst als bij het opnemen."));
+  var NEW = ["component-code-kopieren", "component-meer-opties-hoofdnavigatie"];
+  var roundBoxes = [], newBoxes = [];
   checks.forEach(function (c, i) {
     var row = node("p", "pf-round");
     row.appendChild(node("span", "pf-round-name", "Ronde " + (i + 1)));
     var boxes = [];
-    for (var k = 0; k < (c.replays || 0); k++) boxes.push(row.appendChild(node("span", "pf-box")));
-    var bad = null;
-    if (c.problems) { bad = row.appendChild(node("span", "pf-box pf-box-bad", "Kopieer")); bad.title = "onderdeel zonder recept"; }
+    // The thirteen of the later rounds, in the order of the last; round 1 lacks the two recorded after it.
+    D.replays.forEach(function (r, k) {
+      if (i === 0 && NEW.indexOf(r.recipe) >= 0) return;
+      var b = row.appendChild(node("span", "pf-box"));
+      boxes[k] = b;
+      if (i === 1 && NEW.indexOf(r.recipe) >= 0) { b.classList.add("pf-box-new"); newBoxes[NEW.indexOf(r.recipe)] = b; }
+    });
+    var missing = null;
+    if (c.problems) missing = row.appendChild(node("span", "pf-box pf-box-missing"));
     rounds.appendChild(row);
-    boxes.forEach(function (b, k) { at(c.from + ((k + 1) * (c.to - c.from)) / (boxes.length + 1), function () { b.classList.add("pf-box-ok"); }); });
-    if (bad) at(c.to, function () { bad.classList.add("pf-box-on"); });
-    at(c.from, function () { row.classList.add("pf-on"); });
+    roundBoxes.push(boxes);
+    var list = boxes.filter(Boolean);
+    list.forEach(function (b, k) { at(c.from + ((k + 1) * (c.to - c.from)) / (list.length + 1), function () { b.classList.add("pf-box-ok"); }); });
+    if (missing) {
+      var note = node("p", "pf-rounds-note", "Eén onderdeel had nog geen recept: de knop Kopieer bij een codevoorbeeld.");
+      rounds.appendChild(note);
+      at(c.to, function () { missing.classList.add("pf-box-on"); note.classList.add("pf-on"); });
+    }
+    // Row 2 is there once round 1 is done, so the two new recipes can be seen arriving in it.
+    at(i === 1 ? checks[0].to : c.from, function () { row.classList.add("pf-on"); });
+    at(c.from, function () { row.classList.add("pf-now"); });
+    at(c.to, function () { row.classList.remove("pf-now"); });
   });
-  at(checks[0].from, function () { rounds.classList.add("pf-on"); });
-  at(collect.from, function () { rounds.classList.remove("pf-on"); });
+  var roundNow = rounds.appendChild(node("p", "pf-rounds-now"));
+  // While the last round is played again, the box of the recipe that runs lights up, with its name.
+  function lightBox(k, name) {
+    roundBoxes[roundBoxes.length - 1].forEach(function (b, j) { if (b) b.classList.toggle("pf-box-lit", j === k); });
+    roundNow.textContent = "";
+    if (k < 0) return;
+    roundNow.appendChild(document.createTextNode("Nu nagespeeld: "));
+    roundNow.appendChild(node("code", null, name));
+  }
+  function showRounds(on) {
+    rounds.classList.toggle("pf-on", on);
+    el.left.cols = 0;
+  }
+  at(checks[0].from, function () { showRounds(true); });
+  at(collect.from, function () { showRounds(false); });
   more("round1", "Ronde 1", checks[0].to);
   more("round2", "Ronde 2", checks[1].to);
 
@@ -1480,15 +1535,16 @@
   if (codeRecipe && cFind && cClick) {
     spot("recorded", cClick[0], { page: byN[4], box: cFind[9], cls: "pf-m-agent", view: [cFind[9][0] - 520, cFind[9][1] - 260, 640, 420],
       tile: function () { return agentTile(cClick); },
-      steps: [[1.6, function (fr) { press(fr, codeRecipe.steps); }], [3, function () { tile("R", agentTile(cmd("verken-0191"))); }]] });
+      steps: [[1.6, function (fr) { press(fr, codeRecipe.steps); }], [3, function () { tile("R", agentTile(cmd("verken-0191"))); if (newBoxes[0]) newBoxes[0].classList.add("pf-box-in"); }]] });
     more("recorded", "Opgenomen: Kopieer", cClick[0]);
   }
   if (navRecipe && nFind && nClick) {
     var nx = (W - 1008) / 2;
     spot("recorded2", nClick[0], { page: byN[10], width: 1008, box: nFind[9], cls: "pf-m-agent", view: [nx + nFind[9][0] - 300, -70, 720, 470],
       tile: function () { return agentTile(nClick); },
-      steps: [[1.4, function (fr) { press(fr, navRecipe.steps); }], [2.6, function () { tile("R", agentTile(cmd("verken-0195"))); }]] });
+      steps: [[1.4, function (fr) { press(fr, navRecipe.steps); }], [2.6, function () { tile("R", agentTile(cmd("verken-0195"))); if (newBoxes[1]) newBoxes[1].classList.add("pf-box-in"); }]] });
     more("recorded2", "Opgenomen: Meer opties", nClick[0]);
+
   }
 
   // The last round, all thirteen in a row, each in its own fresh copy: the control gets its mark, the
@@ -1499,7 +1555,7 @@
       var e = byN[r.page];
       if (!e) return;
       var d = 0.75 + 0.35 * r.steps.length;
-      seq.push({ r: r, e: e, key: "rp-" + k, at: o, d: d, ox: (W - r.width) / 2 });
+      seq.push({ r: r, e: e, k: k, key: "rp-" + k, at: o, d: d, ox: (W - r.width) / 2 });
       o += d;
     });
     var total = o + 0.8;
@@ -1533,6 +1589,7 @@
         q.e.box.style.setProperty("--pf-copy-x", q.ox + "px");
         setMode(q.e, "licht", "licht, " + q.r.width + " breed");
         only(q);
+        lightBox(q.k, q.r.recipe);
         [q.e.wide, q.e.narrowMarks].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); });
       }]);
       // What happens in the copy waits for the copy: a step runs once its time has come and the copy is loaded.
@@ -1554,6 +1611,7 @@
       }]);
     });
     actions.push([total - 0.1, function () {
+      lightBox(-1);
       seq.forEach(function (q) {
         if (q.prev === undefined) return;
         q.e.box.classList.remove("pf-special");
@@ -2195,7 +2253,6 @@
     apply(cam);
     solo();
     uncover();
-    rounds.classList.toggle("pf-held", holding !== null);
     introPaint();
     drawLines();
   }

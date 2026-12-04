@@ -1711,46 +1711,64 @@ pre {
   font-weight: 600;
 }
 
-/* The rounds of check-site: a row of boxes per round, one per recipe. */
+/* The rounds of check-site, at the top of the margin of the script: a row of boxes per round, one per
+   recipe. The boxes wrap rather than leave the margin. */
 .pf-rounds {
-  position: absolute;
-  z-index: 5;
-  inset: var(--primitives-space-12) auto auto var(--primitives-space-12);
-  padding: var(--primitives-space-12) var(--primitives-space-16);
+  display: none;
+  flex: none;
+  margin: 0 0 var(--primitives-space-8);
+  padding: var(--primitives-space-8);
+  border: 1px solid var(--semantics-dividers-color);
   background: var(--semantics-surfaces-base-background-color);
   color: var(--context-content-color);
-  border: 1px solid var(--semantics-dividers-color);
-  font: 13px/1.4 var(--primitives-font-family-sans-serif);
-  display: none;
+  font: 12px/1.35 var(--primitives-font-family-sans-serif);
 }
 
 .pf-rounds.pf-on {
   display: block;
 }
 
-.pf-rounds.pf-on.pf-held {
-  display: none;
+:where(.pf-rounds p) {
+  margin: 0;
+}
+
+.pf-rounds-title {
+  font-weight: 600;
+}
+
+.pf-rounds-key {
+  margin-bottom: 4px;
+  color: var(--context-content-secondary-color);
 }
 
 .pf-round {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  margin: 4px 0 0;
-  opacity: 0.35;
+  gap: 2px;
+  margin-top: 3px;
+  visibility: hidden;
 }
 
 .pf-round.pf-on {
-  opacity: 1;
+  visibility: visible;
+}
+
+.pf-round:not(.pf-now) .pf-round-name {
+  color: var(--context-content-secondary-color);
+}
+
+.pf-round.pf-now .pf-round-name {
+  font-weight: 600;
 }
 
 .pf-round-name {
-  width: 5.5em;
+  flex: 0 0 4.2em;
 }
 
 .pf-box {
-  width: 14px;
-  height: 14px;
+  width: 10px;
+  height: 10px;
   box-sizing: border-box;
   border: 1px solid var(--context-content-secondary-color);
 }
@@ -1760,18 +1778,63 @@ pre {
   background: var(--semantics-content-success-color);
 }
 
-.pf-box-bad {
-  width: auto;
-  height: auto;
-  padding: 0 6px;
-  font-size: 12px;
+/* A recipe the agent records after round 1: it arrives in the row of round 2. */
+.pf-box.pf-box-new {
+  width: 0;
+  border-width: 0;
+  margin-inline: -1px;
+  transition: width 0.4s, margin 0.4s;
+}
+
+.pf-box.pf-box-new.pf-box-in {
+  width: 10px;
+  border-width: 1px;
+  margin-inline: 0;
+}
+
+.pf-box.pf-box-new.pf-box-in:not(.pf-box-ok) {
+  border-color: var(--semantics-content-accent-color);
+  border-width: 2px;
+}
+
+/* A part of the site that had no recipe yet: missing, not failed. */
+.pf-box.pf-box-missing {
+  border: 1px dashed var(--context-content-secondary-color);
   visibility: hidden;
 }
 
-.pf-box-bad.pf-box-on {
+.pf-box.pf-box-missing.pf-box-on {
   visibility: visible;
-  border-color: var(--semantics-content-critical-color);
-  color: var(--semantics-content-critical-color);
+}
+
+.pf-box.pf-box-lit {
+  outline: 2px solid var(--semantics-content-accent-color);
+  outline-offset: 1px;
+}
+
+.pf-rounds-note {
+  display: none;
+  margin-top: 4px;
+}
+
+.pf-rounds-note.pf-on {
+  display: block;
+}
+
+.pf-rounds-now {
+  margin-top: 4px;
+  min-height: 1.35em;
+  overflow-wrap: anywhere;
+}
+
+.pf-rounds-now code {
+  font-size: 11px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-box.pf-box-new {
+    transition: none;
+  }
 }
 
 /* A state measured with its own colours: the text as it was, on the background it had. */
