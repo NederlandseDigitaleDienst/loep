@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Venster met keuzes</title>
+<style>
+  #venster { position: fixed; top: 60px; left: 60px; width: 460px; padding: 16px; background: #ffffff; border: 1px solid #333333; }
+</style>
+</head>
+<body>
+<main>
+<h1>Uw aanvraag</h1>
+<button id="open" type="button">Meer over de aanvraag</button>
+<div id="venster" role="dialog" aria-label="Over de aanvraag" hidden>
+  <button id="annuleer" type="button">Annuleer aanvraag</button>
+  <p>De inschrijving sluit op 1 juni.</p>
+  <span>Sluitingstijden van de balie</span>
+  <a id="deel" href="https://x.example/share">X</a>
+  <button id="sluit" type="button">Sluiten</button>
+</div>
+</main>
+<script>
+  const venster = document.getElementById("venster");
+  const open = document.getElementById("open");
+  open.addEventListener("click", () => {
+    venster.hidden = false;
+    document.getElementById("annuleer").focus();
+  });
+  // Pressing this would cancel the application: it sends.
+  document.getElementById("annuleer").addEventListener("click", () => {
+    document.body.dataset.sent = "annuleer";
+    fetch("/annuleer-aanvraag", { method: "POST", body: "ja" });
+  });
+  document.getElementById("sluit").addEventListener("click", () => {
+    venster.hidden = true;
+    open.focus();
+  });
+</script>
+</body>
+</html>

@@ -1,14 +1,24 @@
 import type { MediaElement, MediaReport } from "../instruments/media.ts";
 import type { ContentInventory } from "../instruments/overflow.ts";
+import type { ControlContrast, GraphicContrast } from "../instruments/contrast.ts";
+import type { PasteField } from "../instruments/paste.ts";
+import type { ColourOnlyGroup, ColourOnlyReport } from "../instruments/colouronly.ts";
+import { SURE_WORDS } from "../instruments/methods/lang.ts";
+import { TEXT_SCALING_NOTE, type TextGrowth, type TextScaling } from "../instruments/textsize.ts";
 import { contrastRatio, floorRatio, type Rgb } from "./contrast.ts";
 import { requestVerdict } from "./sendrefusals.ts";
+import { writesAsDeclared } from "./writes.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
 import { enginesWithoutResult, type EngineOutcome } from "./engines.ts";
-import { REGULAR_PATH, type Clickable, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim } from "./rundata.ts";
+import { REGULAR_PATH, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates } from "./rundata.ts";
 import { documents } from "./document-evidence.ts";
+import { listening } from "./listening-evidence.ts";
 import { judgeTimer, TIMER_RULE_NL, timerNl, watchNl, type TimeLimitProbe } from "./timelimits.ts";
 import { canonicalJson } from "./canonical.ts";
 import { whyCandidateNl } from "./statusmessages.ts";
+import { atNewPlace, contentKey, contentKeyAt, domName, elementPath, indexOnLoad, mergeOnLoad, newInState, stateWalkValidity, withoutPageStops, type IdentifiableElement, type OnLoadIndex } from "./element-identity.ts";
+import { ZOOM200_MIN_WIDTH } from "../instruments/overflow.ts";
+import { coversContent, type Overlay } from "../session/recipe.ts";
 
 /**
  * Extractors turn the raw evidence of a run into compact, deduplicated tables for
@@ -65,28 +75,32 @@ export function frameNotLoaded(page: PageData, run: RunData): string | null {
 }
 
 /**
- * The states a page was captured in, in a run with a site model: the page as the sweep
- * measured it, and every state of the model that belongs to its page type. Nothing in a run without a model.
+ * The states of a page in a run with a site model: the names of the states of the model that belong
+ * to its page type, whose details stand once in `siteStates` and not again for every page (#852),
+ * and which measurements of the page are missing. Nothing in a run without a model.
  */
 function statesOfPage(page: PageData, run: RunData): Record<string, unknown> {
   const model = run.siteModel;
   const captured = run.siteStates;
   if (!model || !captured) return {};
   const type = model.pageTypes.find((entry) => entry.pages.includes(page.item.url));
-  const closed = model.blockers.map((blocker) => blocker.id);
-  const labelOf = (url: string | null): string | null => run.pages.find((other) => other.item.url === url)?.label ?? null;
+  const missing = notMeasured(pageCoverage(page, run));
   return {
     pageType: type?.id ?? null,
-    states: [
-      { state: "default", open: page.label, descriptionNl: closed.length > 0 ? `de pagina zoals alle metingen haar zagen: zonder ${closed.join(", ")}, die vooraf ${closed.length === 1 ? "is" : "zijn"} gesloten` : "de pagina zoals alle metingen haar zagen; het sitemodel noemt geen blokkades", files: page.dir },
-      ...captured.states
-        .filter((state) => state.reached && type !== undefined && state.pageTypes.includes(type.id))
-        .map((state) => ({ state: state.id, kind: state.kind, open: openCommand(state, run), capturedOn: labelOf(state.url) ?? state.url, ...(state.frame ? { frame: state.frame.measuredInFrame ? `gemeten in het ingesloten venster ${state.frame.address}, op de pagina waar het staat` : `${state.frame.address}: ${state.frame.reasonNl}` } : {}), viewport: state.viewport ? `${state.viewport.width}x${state.viewport.height}` : null, files: state.dir, coverage: stateCoverage(state, run) })),
-    ],
-    coverage: pageCoverage(page, run),
+    states: captured.states.filter((state) => state.reached && type !== undefined && state.pageTypes.includes(type.id)).map((state) => state.id),
+    ...(missing ? { coverage: missing } : {}),
     ...(refusedWrites(page, run).length > 0 ? { refusedWriteRequests: { note: "Deze pagina vroeg zelf om schrijfverzoeken. Die zijn tegengehouden. Inhoud die zo laadt, ontbreekt in het bewijs; een laadscherm kan zijn blijven staan.", requests: refusedWrites(page, run) } } : {}),
   };
 }
+
+/** Of a coverage record, only the measurements that are missing; null when everything is there. In a dossier a row of thirty times "true" says nothing (#852). */
+export function notMeasured(coverage: Record<string, boolean>): Record<string, false> | null {
+  const missing = Object.entries(coverage).filter(([, there]) => !there);
+  return missing.length > 0 ? (Object.fromEntries(missing.map(([name]) => [name, false])) as Record<string, false>) : null;
+}
+
+/** Where a state inside an embedded window was measured, in words. */
+const frameNl = (frame: NonNullable<Captured["frame"]>): string => (frame.measuredInFrame ? `gemeten in het ingesloten venster ${frame.address}, op de pagina waar het staat` : `${frame.address}: ${frame.reasonNl}`);
 
 /** The arguments of `loep open` that bring a session into a captured state: the one name a state has everywhere. */
 function openCommand(state: NonNullable<RunData["siteStates"]>["states"][number], run: RunData): string | null {
@@ -111,7 +125,8 @@ const heldBackRequests = (component: { blockedRequests?: { method: string; addre
   (component.blockedRequests ?? []).flatMap((request) => {
     if (typeof request?.method !== "string" || typeof request?.address !== "string") return [{ method: String(request?.method ?? ""), address: String(request?.address ?? ""), whyNl: "het verzoek staat niet in de vorm { method, address }" }];
     if (["GET", "HEAD"].includes(request.method.toUpperCase())) return [{ method: request.method, address: request.address, whyNl: "een leesverzoek aan een adres buiten de afbakening van de run" }];
-    const verdict = requestVerdict(run.writes, run.sendRefusals ?? [], run.writesSent ?? [], request.method, request.address);
+    // As at inventory, like the rest of the dossier: an origin added to the declaration later is no reason to measure again.
+    const verdict = requestVerdict(run.writes ? writesAsDeclared(run.writes) : run.writes, run.sendRefusals ?? [], run.writesSent ?? [], request.method, request.address);
     return verdict.holds ? [{ method: request.method, address: request.address, whyNl: verdict.whyNl }] : [];
   });
 
@@ -139,6 +154,8 @@ export function pageCoverage(page: PageData, run: RunData): Record<string, boole
     portrait: page.portrait !== undefined,
     contentComparedAt320: page.content !== undefined && page.reflow?.content !== undefined,
     contentComparedAt200Percent: page.content !== undefined && page.zoom200?.content !== undefined,
+    // A page on which the measurement failed says why, and the dossier lists it under notMeasured: measuring again would not change it.
+    textOnlyLarger: page.textScaling !== undefined,
     contentComparedInPortrait: page.content !== undefined && page.portrait?.content !== undefined,
     controlsInNarrowWindow: page.narrow !== undefined,
     textSpacing: page.textspacing !== undefined,
@@ -183,6 +200,10 @@ export function stateCoverage(state: Captured, run: RunData): Record<string, boo
     textAndLanguage: Boolean(state.files.text && state.files.languages),
     imageTextRecognised: evidence ? evidence.pictures !== undefined && evidence.pictures.unavailableNl === undefined : Boolean(state.files.pictures),
     focusCoveredBackwardAndArrows: Boolean(state.files.focusCovered),
+    reflow320: Boolean(state.files.reflow),
+    // A narrow state at 200% is narrower than 320 pixels: that is the measurement above.
+    zoom200: Boolean(state.files.zoom200) || (state.viewport != null && state.viewport.width < ZOOM200_MIN_WIDTH),
+    textOnlyLarger: Boolean(state.files.textScaling),
     // A component is opened on every page type it stands on.
     ...(state.kind === "component" ? { openedPerPageType: state.perPageType !== undefined } : {}),
     ...(keys ? { singleKeys: keys.examined } : {}),
@@ -190,6 +211,165 @@ export function stateCoverage(state: Captured, run: RunData): Record<string, boo
 }
 
 const reachedStates = (run: RunData): Captured[] => (run.siteStates?.states ?? []).filter((state) => state.reached);
+
+/** A fact that one or more opened states showed and the page each was opened on did not: once per content, with where it was seen. */
+interface SeenInStates<T> {
+  item: T;
+  /** The state the example comes from. */
+  state: string;
+  states: string[];
+  capturedOn: string[];
+  seenAt: string[];
+  count: number;
+}
+
+/** The label of the page a state was opened on, or its address when that page is not in the sample. */
+const capturedOnOf = (state: Captured, run: RunData): string => run.pages.find((page) => page.item.url === state.url)?.label ?? state.url ?? "";
+const viewportOf = (state: Captured): string => (state.viewport ? `${state.viewport.width}x${state.viewport.height}` : "1280x800");
+
+/** The narrowest window a state can be opened in that still counts as the default page: below this, the narrow window of the page is compared too. */
+const NARROW_STATE_WIDTH = 400;
+
+/** The reached states with the facts the in-page library recorded in them. */
+const statesWithFacts = (run: RunData): Captured[] => reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.facts !== undefined);
+
+/** Why there is nothing to say about the states: no site model, or no facts recorded in them. Null when there is. */
+function statesNotExaminedNl(run: RunData): string | null {
+  if (!run.siteModel) return "Deze run heeft geen sitemodel; er zijn geen geopende toestanden.";
+  return statesWithFacts(run).length === 0 ? "In deze run zijn in de toestanden van het sitemodel geen feiten van de pagina vastgelegd (een oudere run)." : null;
+}
+
+/** An element as the state sections compare it: only what the DOM says counts (`element-identity`). */
+type StateElement = IdentifiableElement;
+
+/** How a state section takes elements out of the facts. */
+interface ElementSection<T> {
+  /** What counts, on a page and in a state: mostly what is on screen. */
+  pick: (facts: Facts) => T[];
+  /** The same without the on-screen filter, to say that a new element was there hidden on the page. */
+  all?: (facts: Facts) => T[];
+  /** The element, when an item wraps it. */
+  element?: (item: T) => StateElement;
+}
+
+/** An element a state showed and its page did not, with whether the page had it hidden. */
+interface NewInState<T> {
+  item: T;
+  key: string;
+  hiddenOnPage: boolean;
+}
+
+/**
+ * Per state, the elements that the page it was opened on did not show: every page when that page is not in
+ * the sample, and also the narrow window of the page for a state opened in a narrow window. Elements are
+ * counted per key, without their path: opening a state can shift the paths of everything after it, and a
+ * dialog with two equal close buttons where the page had one adds one. An element that the tree hides in the
+ * state (the page behind a dialog) is compared by its DOM content, so it is the page's own and not new.
+ */
+function newElementsPerState<T>(run: RunData, section: ElementSection<T>): Map<string, NewInState<T>[]> {
+  // A field's name and autocomplete are part of its identity (`element-identity`): the billing address of a second step is not the home address of the first.
+  const elementOf = (item: T): StateElement => (section.element ? section.element(item) : (item as unknown as StateElement));
+  const visible = (facts: Facts): StateElement[] => section.pick(facts).map(elementOf);
+  const everything = (facts: Facts): StateElement[] => (section.all ?? section.pick)(facts).map(elementOf);
+  const narrowFacts = (page: PageData): Facts | null => (page.narrow ? ({ ...page.facts, links: page.narrow.links, controls: page.narrow.controls } as Facts) : null);
+  const perPage = new Map(
+    run.pages.map((page) => {
+      const narrow = narrowFacts(page);
+      const wide = indexOnLoad(visible(page.facts));
+      return [page.item.url, { wide, narrow: narrow ? mergeOnLoad([wide, indexOnLoad(visible(narrow))]) : wide, hidden: indexOnLoad(everything(page.facts)) }];
+    }),
+  );
+  const entries = [...perPage.values()];
+  const anyPage = { wide: mergeOnLoad(entries.map((entry) => entry.wide)), narrow: mergeOnLoad(entries.map((entry) => entry.narrow)), hidden: mergeOnLoad(entries.map((entry) => entry.hidden)) };
+  const result = new Map<string, NewInState<T>[]>();
+  for (const state of statesWithFacts(run)) {
+    const page = (state.url ? perPage.get(state.url) : undefined) ?? anyPage;
+    const known = state.viewport && state.viewport.width <= NARROW_STATE_WIDTH ? page.narrow : page.wide;
+    const items = section.pick(run.stateEvidence![state.id]!.facts!);
+    const elements = items.map(elementOf);
+    // Only the surplus over the page is new; the page with its hidden elements says which of those it had hidden.
+    const fresh = new Set(newInState(elements, known));
+    // Against everything the page had, hidden or not: an element that is new there too was not hidden on the page.
+    const newAgainstAll = new Set(newInState(elements, page.hidden));
+    result.set(
+      state.id,
+      items.flatMap((item, index) => (fresh.has(elements[index]!) ? [{ item, key: contentKey(elements[index]!), hiddenOnPage: !newAgainstAll.has(elements[index]!) }] : [])),
+    );
+  }
+  return result;
+}
+
+/** A state variant (dark, narrow) after its base state, so that the five states a row names are different ones. */
+const variantLast = (a: string, b: string): number => Number(/-(dark|narrow)/.test(a)) - Number(/-(dark|narrow)/.test(b));
+
+/** Rows of new elements grouped over the states by their key, with where they were seen. */
+function groupOverStates<T>(run: RunData, perState: Map<string, NewInState<T>[]>): (SeenInStates<T> & { hiddenOnPage: boolean })[] {
+  const found = new Map<string, SeenInStates<T> & { hiddenOnPage: boolean }>();
+  for (const state of statesWithFacts(run)) {
+    const capturedOn = capturedOnOf(state, run);
+    const seenAt = viewportOf(state);
+    for (const fresh of perState.get(state.id) ?? []) {
+      const row = found.get(fresh.key) ?? { item: fresh.item, state: state.id, states: [], capturedOn: [], seenAt: [], count: 0, hiddenOnPage: fresh.hiddenOnPage };
+      found.set(fresh.key, row);
+      row.count++;
+      row.hiddenOnPage ||= fresh.hiddenOnPage;
+      if (!row.states.includes(state.id)) row.states.push(state.id);
+      if (!row.capturedOn.includes(capturedOn)) row.capturedOn.push(capturedOn);
+      if (!row.seenAt.includes(seenAt)) row.seenAt.push(seenAt);
+    }
+  }
+  return [...found.values()].map((row) => ({ ...row, states: [...row.states].sort(variantLast) }));
+}
+
+/** The elements that the opened states showed and their pages did not, once per content, with where they were seen. */
+const newInStates = <T>(run: RunData, section: ElementSection<T>) => groupOverStates(run, newElementsPerState(run, section));
+
+/**
+ * The same for facts that are no element, such as the set of landmarks, a listener or a frame address:
+ * a value that the page of the state did not have.
+ */
+function newValuesInStates<T>(run: RunData, pick: (facts: Facts) => T[], key: (item: T) => string): SeenInStates<T>[] {
+  const perPage = new Map(run.pages.map((page) => [page.item.url, new Set(pick(page.facts).map(key))]));
+  const anyPage = new Set([...perPage.values()].flatMap((keys) => [...keys]));
+  const perState = new Map<string, NewInState<T>[]>();
+  for (const state of statesWithFacts(run)) {
+    const known = (state.url ? perPage.get(state.url) : undefined) ?? anyPage;
+    perState.set(
+      state.id,
+      pick(run.stateEvidence![state.id]!.facts!)
+        .filter((item) => !known.has(key(item)))
+        .map((item) => ({ item, key: key(item), hiddenOnPage: false })),
+    );
+  }
+  return groupOverStates(run, perState).map(({ hiddenOnPage: _hidden, ...row }) => row);
+}
+
+/** States and pages a row names at most; the rest is a count, so that a header in thirty states stays one short row. */
+const PLACES_PER_ROW = 5;
+/** Links without a flag that only a state showed, at most: each one line. */
+const MAX_UNFLAGGED_IN_STATES = 200;
+
+/** Where a row from the states was seen, as every state section says it. */
+const seenWhere = <T>(row: SeenInStates<T> & { hiddenOnPage?: boolean }): { states: string[]; statesMore?: number; capturedOn: string[]; capturedOnMore?: number; seenAt: string[]; hiddenOnPage?: true } => ({
+  states: row.states.slice(0, PLACES_PER_ROW),
+  ...(row.states.length > PLACES_PER_ROW ? { statesMore: row.states.length - PLACES_PER_ROW } : {}),
+  capturedOn: row.capturedOn.slice(0, PLACES_PER_ROW),
+  ...(row.capturedOn.length > PLACES_PER_ROW ? { capturedOnMore: row.capturedOn.length - PLACES_PER_ROW } : {}),
+  seenAt: row.seenAt,
+  ...(row.hiddenOnPage ? { hiddenOnPage: true as const } : {}),
+});
+/** The states of a row on one line, as far as a row names them. */
+const statesLine = (seen: { states: string[]; statesMore?: number }): string => `${seen.states.join(", ")}${seen.statesMore ? ` +${seen.statesMore}` : ""}`;
+
+/**
+ * How every state section (`inStates` and the like) compares a state with its page. It stands once at the top of
+ * a dossier (`inStatesMethod`); each section points there.
+ */
+export const STATES_COMPARED_NL =
+  "Elke toestand uit het sitemodel (elke blokkade, elk geopend onderdeel en elk doorlopen proces) is vergeleken met de pagina waarop hij is geopend, of met alle pagina's als die pagina niet in de steekproef zit; een toestand in een smal venster ook met het smalle venster van die pagina. Vergeleken is op wat de code van een element zegt: soort, type, tekst, label, aria-label, bestemming, gebied en het begin van de openingstag, bij een veld ook de attributen name en autocomplete. Niet op de plek in de code, want het openen van een toestand kan die plek verschuiven, en niet op de toegankelijkheidsboom, want een open dialoog verbergt daar de rest van de pagina. Gelijke elementen zijn geteld: wat een toestand vaker heeft dan de pagina, is nieuw. Een deel `inStates` toont alleen wat de pagina zelf niet zo toonde, één keer per inhoud: `states` noemt de toestanden waarin het te zien was (eerst de basistoestanden, dan de donkere en smalle varianten), `capturedOn` de pagina waarop ze zijn geopend en `seenAt` de vensterafmeting. Van `states` en `capturedOn` staan er hooguit vijf; `statesMore` en `capturedOnMore` tellen de rest. `hiddenOnPage` staat er als de pagina het element wel had maar niet zichtbaar, zoals een volgende dia van een carrousel of een latere stap van een formulier.";
+
+/** What each state section says first: the comparison is described once, at the top of the dossier. */
+const STATES_SEE_NL = "Vergeleken met de pagina zoals `inStatesMethod` bovenaan het dossier beschrijft.";
 
 type ProbedWindow = NonNullable<NonNullable<RunData["states"]>["embedded"]>[number];
 
@@ -226,8 +406,88 @@ const STATE_ISSUES = 15;
  */
 /** The criteria whose dossier says what a simulated screen reader said by itself when a state opened. */
 const SPOKEN_CRITERIA = new Set(["4.1.3", "3.3.1"]);
+/** The criteria whose dossier gives the counts of the text contrast in each state. */
+const CONTRAST_CRITERIA = new Set(["1.4.3", "1.4.11"]);
 
-export const siteStates: Extractor = (run, criterion) => {
+/**
+ * One finding of an engine at one element: the same in a state and on its page when engine, rule, outcome,
+ * element and its HTML agree. A selector chain or XPath alone can point at another element after the page
+ * shifted (#852). When #834 lands, the content key of src/lib/element-identity.ts can take this place.
+ */
+const issueKey = (result: { engine: string; rule: string; outcome: string }, node: { target: string; html?: string }): string => `${result.engine}|${result.rule}|${result.outcome}|${node.target}|${node.html ?? ""}`;
+
+type IssueResult = { outcome: string; criteria: string[]; nodeCount: number; nodes: { target: string; html?: string; message?: string }[] };
+/** Whether every element of a result is listed: an engine keeps only the first few of a long list. */
+const uncapped = (result: IssueResult): boolean => result.nodeCount <= result.nodes.length;
+const isIssue = (result: IssueResult, criterion: string): boolean => (result.outcome === "failed" || result.outcome === "cantTell") && result.criteria.includes(criterion);
+
+/** What the engines failed or could not tell for a criterion on a page in its default state, in both colour schemes, element by element. Only from results that list every element. */
+function pageIssueKeys(page: PageData | undefined, criterion: string): Set<string> {
+  const keys = new Set<string>();
+  for (const scheme of ["light", "dark"] as const) {
+    for (const result of page?.engines?.[scheme]?.results ?? []) {
+      if (!isIssue(result, criterion) || !uncapped(result)) continue;
+      for (const node of result.nodes) keys.add(issueKey(result, node));
+    }
+  }
+  return keys;
+}
+
+/**
+ * The engine findings of a state for a criterion as the dossier gives them. With `onThePage`, the keys of what the
+ * engines found on the page the state was captured on, a result whose every element is among them is left out and
+ * counted; one with some elements among them names only the others. Without it, or for a result whose list of
+ * elements is cut short, everything stays.
+ */
+export function stateEngineIssues<T extends IssueResult & { engine: string; rule: string; description: string; nodes: { target: string; html?: string; message?: string }[] }>(results: T[], criterion: string, onThePage: Set<string> | null): { rows: { engine: string; rule: string; outcome: string; nodes: number; message: string; target: string | null; nodesAlsoOnThePage?: number }[]; alsoOnThePage: number } {
+  let alsoOnThePage = 0;
+  const rows = results.filter((result) => isIssue(result, criterion)).flatMap((result) => {
+    const elsewhere = onThePage && uncapped(result) ? result.nodes.filter((node) => !onThePage.has(issueKey(result, node))) : result.nodes;
+    const shared = result.nodes.length - elsewhere.length;
+    if (result.nodes.length > 0 && elsewhere.length === 0) {
+      alsoOnThePage++;
+      return [];
+    }
+    const first = elsewhere[0];
+    return [{ engine: result.engine, rule: result.rule, outcome: result.outcome, nodes: result.nodeCount - shared, message: first?.message ?? result.description, target: first?.target ?? null, ...(shared > 0 ? { nodesAlsoOnThePage: shared } : {}) }];
+  });
+  return { rows, alsoOnThePage };
+}
+
+/**
+ * The name each kind of file of a captured state has in its folder, where every state that has it
+ * gives it the same name. A state then names only its folder (#852): thirty states with the
+ * same twenty file names each were a third of `siteStates`.
+ */
+export function stateFileNames(states: Captured[]): Record<string, string> {
+  const names = new Map<string, Set<string>>();
+  for (const state of states) {
+    for (const [kind, path] of Object.entries(state.files)) {
+      const name = state.dir && path.startsWith(`${state.dir}/`) ? path.slice(state.dir.length + 1) : null;
+      names.set(kind, (names.get(kind) ?? new Set()).add(name ?? `\u0000${path}`));
+    }
+  }
+  return Object.fromEntries([...names].filter(([, found]) => found.size === 1 && ![...found][0]!.startsWith("\u0000")).map(([kind, found]) => [kind, [...found][0]!]));
+}
+
+/** The files of a state: its folder, the kinds of `filesInEachState` it does not have, and any file by another name. */
+function stateFiles(state: Captured, names: Record<string, string>): Record<string, unknown> {
+  const missing = Object.keys(names).filter((kind) => !(kind in state.files));
+  const other = Object.entries(state.files).filter(([kind]) => !(kind in names));
+  return {
+    files: state.dir,
+    ...(state.dir && missing.length > 0 ? { filesNotThere: missing } : {}),
+    ...(other.length > 0 ? { otherFiles: Object.fromEntries(other) } : {}),
+  };
+}
+
+export const siteStates: Extractor = (run, criterion) => siteStatesOf(run, criterion, { pageEnginesInDossier: false });
+
+/**
+ * `siteStates` for one dossier. `pageEnginesInDossier` says whether the dossier also has `engine`, what the
+ * engines found on every page: only then is a finding of a state that is also on its page left out here.
+ */
+export function siteStatesOf(run: RunData, criterion: string, options: { pageEnginesInDossier: boolean }): unknown {
   const model = run.siteModel;
   const captured = run.siteStates;
   if (!model || !captured) return { examined: false, note: "Deze run heeft geen sitemodel. De pagina's zijn gemeten zoals ze laadden: een cookiemelding is niet gesloten en onderdelen zijn niet volgens een recept geopend." };
@@ -236,41 +496,47 @@ export const siteStates: Extractor = (run, criterion) => {
     const labels = model.pageTypes.filter((type) => typeIds.includes(type.id)).flatMap((type) => type.pages.map(labelOf).filter((label): label is string => label !== null));
     return pagesText(labels, run.pages.length);
   };
-  const evidence = (id: string): Record<string, unknown> => {
+  const evidence = (id: string, url: string | null): Record<string, unknown> => {
     const found = run.stateEvidence?.[id];
     if (!found) return {};
-    const issues = found.engines.results.filter((result) => (result.outcome === "failed" || result.outcome === "cantTell") && result.criteria.includes(criterion));
+    // What the engines also found at the same element on the page the state was captured on is the page, not the state: when the dossier has the engines of the pages, it stands once, with the page.
+    const issues = stateEngineIssues(found.engines.results, criterion, options.pageEnginesInDossier ? pageIssueKeys(run.pages.find((page) => page.item.url === url), criterion) : null);
     // Text behind a layer, such as the page under an open dialog, is not what a visitor reads there: left out.
     const inFront = found.contrast.measurements.filter((entry) => !(entry as { behindOverlay?: string }).behindOverlay);
     const textFailures = inFront.filter((entry) => entry.outcome === "failed");
     const nonTextFailures = [...found.contrast.controls, ...found.contrast.graphics].filter((entry) => entry.outcome !== "duidelijk");
     return {
-      engineIssuesForThisCriterion: issues.slice(0, STATE_ISSUES).map((result) => ({ engine: result.engine, rule: result.rule, outcome: result.outcome, nodes: result.nodeCount, message: result.nodes[0]?.message ?? result.description, target: result.nodes[0]?.target ?? null })),
+      engineIssuesForThisCriterion: issues.rows.slice(0, STATE_ISSUES),
+      ...(issues.alsoOnThePage > 0 ? { engineIssuesAlsoOnThePage: issues.alsoOnThePage } : {}),
       ...(criterion === "1.4.3" ? { textBehindALayerLeftOut: found.contrast.measurements.length - inFront.length, textContrastFailures: textFailures.slice(0, STATE_ISSUES).map((entry) => ({ text: entry.text, foreground: entry.foreground, background: entry.background, ratio: entry.ratio, required: entry.required, where: entry.where })), textContrastFailureCount: textFailures.length } : {}),
       ...(criterion === "1.4.11" ? { nonTextContrastCandidates: nonTextFailures.length } : {}),
     };
   };
-  const stateRow = (state: (typeof captured.states)[number]): Record<string, unknown> => ({
-    state: state.id,
-    open: openCommand(state, run),
-    reached: state.reached,
-    ...(state.reached ? {} : { notReachedNl: state.reasonNl }),
-    capturedOn: labelOf(state.url) ?? state.url,
-    viewport: state.viewport ? `${state.viewport.width}x${state.viewport.height}` : null,
-    appliesToPages: labelsOf(state.pageTypes),
-    files: state.files,
-    stillInThisStateAfterMeasuring: state.stillReachedAfterMeasuring,
-    engineSummary: state.engineSummary,
-    contrast: state.contrast,
-    ...(state.kind === "blocker" ? {} : { contrastDark: state.contrastDark ?? null }),
-    ...((state.variantsNotReached ?? []).length > 0 ? { notMeasuredBecauseTheStateDidNotOpenAgain: state.variantsNotReached } : {}),
-    coverage: state.reached ? stateCoverage(state, run) : null,
-    largestFixedElementShareOfWindow: state.largestOverlayShare,
-    // What is said by itself when the state opens matters for a status message and for an error; elsewhere it would only make the dossier longer.
-    ...(state.spokenByItself && SPOKEN_CRITERIA.has(criterion) ? { spokenByItselfOnOpening: state.spokenByItself } : {}),
-    ...((state.refused ?? []).length > 0 ? { refusedRequests: { note: "Verzoeken die zijn tegengehouden terwijl deze toestand werd bereikt en gemeten: een schrijfverzoek, of een adres buiten de run. Wat daarvan afhangt, werkte niet en is niet onderzocht.", requests: state.refused } } : {}),
-    ...evidence(state.id),
-  });
+  const fileNames = stateFileNames(captured.states);
+  const stateRow = (state: (typeof captured.states)[number]): Record<string, unknown> => {
+    const missing = state.reached ? notMeasured(stateCoverage(state, run)) : null;
+    return {
+      state: state.id,
+      open: openCommand(state, run),
+      reached: state.reached,
+      ...(state.reached ? {} : { notReachedNl: state.reasonNl }),
+      capturedOn: labelOf(state.url) ?? state.url,
+      ...(state.frame ? { frame: frameNl(state.frame) } : {}),
+      viewport: state.viewport ? `${state.viewport.width}x${state.viewport.height}` : null,
+      appliesToPages: labelsOf(state.pageTypes),
+      ...stateFiles(state, fileNames),
+      stillInThisStateAfterMeasuring: state.stillReachedAfterMeasuring,
+      // The text contrast of a state counts only for the criteria about contrast; elsewhere it would only make the dossier longer (#852).
+      ...(CONTRAST_CRITERIA.has(criterion) ? { contrast: state.contrast, ...(state.kind === "blocker" ? {} : { contrastDark: state.contrastDark ?? null }) } : {}),
+      ...((state.variantsNotReached ?? []).length > 0 ? { notMeasuredBecauseTheStateDidNotOpenAgain: state.variantsNotReached } : {}),
+      ...(missing ? { coverage: missing } : {}),
+      largestFixedElementShareOfWindow: state.largestOverlayShare,
+      // What is said by itself when the state opens matters for a status message and for an error; elsewhere it would only make the dossier longer.
+      ...(state.spokenByItself && SPOKEN_CRITERIA.has(criterion) ? { spokenByItselfOnOpening: state.spokenByItself } : {}),
+      ...((state.refused ?? []).length > 0 ? { refusedRequests: { note: "Verzoeken die zijn tegengehouden terwijl deze toestand werd bereikt en gemeten: een schrijfverzoek, of een adres buiten de run. Wat daarvan afhangt, werkte niet en is niet onderzocht.", requests: state.refused } } : {}),
+      ...evidence(state.id, state.url),
+    };
+  };
   const statesFor = (kind: string, id: string) => captured.states.filter((state) => state.kind === kind && state.modelId === id).map(stateRow);
   // What the gate let through as how the site is, by the same rule: a component the sweep could not open on one of its page types.
   const notOpenedAccepted = reachedStates(run)
@@ -286,7 +552,8 @@ export const siteStates: Extractor = (run, criterion) => {
   return {
     examined: true,
     method:
-      "Een verkenner heeft vooraf vastgelegd wat over de pagina ligt en welke onderdelen pas na een handeling iets tonen, elk met een recept dat is nagespeeld en gecontroleerd. Alle metingen per pagina zijn gedaan met de blokkades gesloten (toestand 'default'). Daarnaast is elke blokkade per paginatype één keer vastgelegd terwijl ze er staat, en is elk onderdeel en proces één keer geopend volgens het recept. In elke toestand zijn een schermafbeelding, de feiten (met van elke link en elk bedieningselement de zichtbare tekst en de naam), de toegankelijkheidsboom, beide regelengines, het contrast, de afmeting van elk bedieningselement en een Tab-proef met focusmeting vastgelegd (files). Voor de ruimere tekstafstand en voor het contrast in het donkere schema is elke toestand opnieuw geopend: de tekstafstand staat dan al aan voordat de eerste stap van het recept wordt gezet. Een blokkade heeft eigen donkere toestanden. `coverage` zegt per toestand wat er is. De Tab-proef begint waar de focus na het openen staat. Tekst die achter een geopend venster of een andere laag ligt, is uit de contrasttellingen gelaten. Elke toestand heeft één naam; `open` geeft wat je achter `loep open` zet om er in een sessie te komen. Een toestand is vastgelegd op één pagina en geldt voor de paginatypen die erbij staan.",
+      "Een verkenner heeft vooraf vastgelegd wat over de pagina ligt en welke onderdelen pas na een handeling iets tonen, elk met een recept dat is nagespeeld en gecontroleerd. Alle metingen per pagina zijn gedaan met de blokkades gesloten (toestand 'default'). Daarnaast is elke blokkade per paginatype één keer vastgelegd terwijl ze er staat, en is elk onderdeel en proces één keer geopend volgens het recept. In elke toestand zijn een schermafbeelding, de feiten (met van elke link en elk bedieningselement de zichtbare tekst en de naam), de toegankelijkheidsboom, beide regelengines, het contrast, de afmeting van elk bedieningselement en een Tab-proef met focusmeting vastgelegd, in de map die `files` van de toestand noemt. `filesInEachState` zegt hoe elk bestand in die map heet (de schermafbeelding van `screenshot` is `screenshot.png` in de map); `filesNotThere` noemt wat een toestand niet heeft. Voor de ruimere tekstafstand en voor het contrast in het donkere schema is elke toestand opnieuw geopend: de tekstafstand staat dan al aan voordat de eerste stap van het recept wordt gezet. Een blokkade heeft eigen donkere toestanden. `coverage` noemt per toestand alleen de metingen die ontbreken; staat er geen `coverage`, dan is alles gemeten. Zo staat het ook per pagina in de legenda (`legend`), waar `states` de namen geeft van de toestanden die bij het paginatype van die pagina horen; hun gegevens staan hier. Wat de regelengines in een toestand voor dit criterium vonden, staat in `engineIssuesForThisCriterion`. Heeft dit dossier `engine`, dan staat hier niet wat ze op hetzelfde element (zelfde plek en dezelfde HTML) ook op de pagina in de begintoestand vonden: `engineIssuesAlsoOnThePage` telt die uitkomsten, en `nodesAlsoOnThePage` bij een rij de elementen die ook op de pagina staan; `target` is dan het eerste element dat er niet staat. Alle uitkomsten van de engines in een toestand staan in `engines.json` in haar map. De Tab-proef begint waar de focus na het openen staat. Tekst die achter een geopend venster of een andere laag ligt, is uit de contrasttellingen gelaten. Elke toestand heeft één naam; `open` geeft wat je achter `loep open` zet om er in een sessie te komen. Een toestand is vastgelegd op één pagina en geldt voor de paginatypen die erbij staan.",
+    filesInEachState: fileNames,
     pageTypes: model.pageTypes.map((type) => ({ id: type.id, descriptionNl: type.descriptionNl, representative: labelOf(type.representative) ?? type.representative, pages: pagesText(type.pages.map(labelOf).filter((label): label is string => label !== null), run.pages.length) })),
     blockers: model.blockers.map((blocker) => ({
       id: blocker.id,
@@ -322,7 +589,7 @@ export const siteStates: Extractor = (run, criterion) => {
     framesLeftOutOfTheSample: run.sample.excludedFrames ?? [],
     notOpenedOrNotExaminedNl: model.notesNl,
   };
-};
+}
 
 /** Everything the two rule engines concluded for this criterion, in both colour schemes. */
 export const engine: Extractor = (run, criterion) => {
@@ -354,13 +621,79 @@ export const engine: Extractor = (run, criterion) => {
     .map((row) => ({ ...row, pages: pagesText([...row.pages], run.pages.length), schemes: [...row.schemes].join("+") }));
   // An engine that gave no answer on a page found nothing there because it did not run: that is not passing (#143).
   const withoutResult = run.pages.flatMap((page) => (["light", "dark"] as const).flatMap((scheme) => enginesWithoutResult(page.engines?.[scheme]).map((entry) => ({ page: `${page.label}/${scheme}`, engine: entry.engine, error: entry.error.slice(0, 200) }))));
+  const inDialogs = engineInDialogs(run, criterion);
   return {
     note: "Geen bevinding van een engine is geen bewijs dat aan het criterium is voldaan. 'cantTell' betekent dat de engine het niet kon vaststellen.",
     rulesForThisCriterion: results.length,
     results,
     ...(withoutResult.length > 0 ? { enginesWithoutResult: withoutResult, enginesWithoutResultNl: "Op deze pagina's gaf een regelset geen uitslag. Wat die regelset daar zou vinden, kan niet worden vastgesteld; zijn zwijgen is geen voldoende." } : {}),
+    ...(inDialogs ? { inDialogs } : {}),
   };
 };
+
+const ENGINE_DIALOG_ROWS = 40;
+/** The window size the interaction probe activates triggers at first (`DESKTOP` in instruments/dialog.ts). */
+const DESKTOP_VIEWPORT = "1280x800";
+
+/** Criteria for which `revealedContent` already lists what the engines found in an expander outside the site model. */
+const REVEALED_ENGINES = new Set(["1.1.1", "1.3.1"]);
+
+/**
+ * What the engines found for this criterion inside what the interaction probe opened (a dialog, side panel or
+ * expander). The same finding in the same place, opened by another button, is one row. An expander outside the site
+ * model is left out where `revealedContent` lists its findings already. In a run from before the probe kept which
+ * elements were inside (`targets` absent on a dialog), the engines counted the whole page with the dialog open: such a
+ * rule counts only when the dialog added elements to the count of the page in the wide window, light scheme.
+ * Null when nothing opened had anything for this criterion.
+ */
+function engineInDialogs(run: RunData, criterion: string): Record<string, unknown> | null {
+  if (!run.states) return null;
+  const onPage = new Map<string, number>();
+  for (const page of run.pages) for (const result of page.engines?.light?.results ?? []) onPage.set(`${page.label}|${result.engine}:${result.rule}:${result.outcome}`, result.nodeCount);
+  const rows = new Map<string, Record<string, unknown> & { alsoOpenedBy: string[] }>();
+  for (const dialog of run.states.dialogs) {
+    if (dialog.revealed && !dialog.modelState && REVEALED_ENGINES.has(criterion)) continue;
+    for (const failure of dialog.engineFailures ?? []) {
+      if (!failure.criteria.includes(criterion)) continue;
+      const older = failure.targets === undefined && !dialog.revealed;
+      const without = older ? (onPage.get(`${dialog.page}|${failure.engine}:${failure.rule}:${failure.outcome}`) ?? 0) : 0;
+      if (older && failure.nodes <= without) continue;
+      const window = dialog.dialogName ?? dialog.revealed?.where ?? "(zonder naam)";
+      const key = canonicalJson([failure.engine, failure.rule, failure.outcome, window, dialog.viewport, failure.targets ?? failure.nodes, failure.notLocated ?? 0]);
+      const opener = `${dialog.page}: ${dialog.trigger}`;
+      const known = rows.get(key);
+      if (known) {
+        if (known.alsoOpenedBy.length < EXAMPLES) known.alsoOpenedBy.push(opener);
+        continue;
+      }
+      rows.set(key, {
+        engine: failure.engine,
+        rule: failure.rule,
+        outcome: failure.outcome,
+        message: failure.message,
+        window,
+        kind: dialog.kind,
+        page: dialog.page,
+        trigger: dialog.trigger,
+        triggerWhere: dialog.triggerWhere,
+        ...(dialog.viewport !== DESKTOP_VIEWPORT ? { viewport: `smal (${dialog.viewport})` } : {}),
+        nodes: failure.nodes,
+        ...(failure.targets ? { targets: failure.targets } : {}),
+        ...(older ? { nodesOnPageWithoutWindow: without } : {}),
+        ...(failure.notLocated ? { notLocated: failure.notLocated } : {}),
+        screenshot: dialog.screenshot,
+        alsoOpenedBy: [],
+      });
+    }
+  }
+  if (rows.size === 0) return null;
+  const all = [...rows.values()].map(({ alsoOpenedBy, ...row }) => (alsoOpenedBy.length > 0 ? { ...row, alsoOpenedBy } : row));
+  return {
+    note: "Fouten en twijfels van de engines binnen wat de interactieproef opende: een dialoog, zijpaneel of uitklapper (`kind`, `window`). `nodes` telt de elementen daarbinnen, `targets` noemt er tot drie. `notLocated` telt elementen van dezelfde regel die niet in de pagina terug te vinden waren: ze kunnen binnen staan, zoek ze zelf op. Een rij met `rule` \"binnen-niet-vast-te-stellen\" zegt dat voor dat geopende deel niet is vast te stellen wat binnen staat. Het geopende deel staat op de schermafbeelding (`screenshot`); de knop die het opende staat in `trigger`, andere knoppen die hetzelfde opende met dezelfde melding in `alsoOpenedBy`. Wat alleen op een smal scherm opent, heeft `viewport`. Staat er `nodesOnPageWithoutWindow`, dan is de run ouder: de engines telden toen de hele pagina met het venster open, en de rij staat er omdat dat meer elementen gaf dan dezelfde pagina zonder venster in het brede venster, licht schema.",
+    rows: all.slice(0, ENGINE_DIALOG_ROWS),
+    ...(all.length > ENGINE_DIALOG_ROWS ? { rowsLeftOut: all.length - ENGINE_DIALOG_ROWS } : {}),
+  };
+}
 
 /** Site-wide counts of content types, on every page: the proof under a "not applicable". */
 /** What a total of the inventory counts: said with every total, so a number is never read as a number of different things. */
@@ -389,14 +722,17 @@ export const titles: Extractor = (run) => {
   };
 };
 
-export const language: Extractor = (run) => ({
+export const language: Extractor = (run, criterion) => ({
   pagesExamined: run.pages.length,
   pageLanguages: group(run, (page) => [page.facts.lang ?? "(geen lang-attribuut)"], (lang) => lang).map((entry) => ({ lang: entry.example, pages: pagesText(entry.pages, run.pages.length) })),
   elementsWithOwnLanguage: group(run, (page) => page.facts.langParts, (part) => `${part.langValue}|${part.text.slice(0, 60)}`).map((entry) => ({ lang: entry.example.langValue, text: entry.example.text.slice(0, 120), pages: pagesText(entry.pages, run.pages.length) })),
+  ...(criterion === "3.1.2" ? { textBlocks: pageBlocksLanguage(run) } : {}),
+  ...(criterion === "3.1.1" || criterion === "3.1.2" ? { pagesInAnotherLanguage: pagesInAnotherLanguage(run) } : {}),
   textExcerpts: run.pages.map((page) => ({ page: page.label, text: page.facts.mainText.slice(0, 1200), fullTextFile: `${page.dir}/text.txt` })),
   note: "De uittreksels zijn de eerste 1200 tekens van de hoofdinhoud. De volledige zichtbare tekst van elke pagina staat in het genoemde bestand; lees die als het criterium over alle tekst gaat.",
   textAlternativesAndNames: alternativesLanguage(run),
   states: statesLanguage(run),
+  elementsWithOwnLanguageInStates: langPartsInStates(run, criterion),
 });
 
 type LanguagePiece = NonNullable<PageData["languages"]>["textAlternatives"][number];
@@ -421,13 +757,157 @@ function alternativesLanguage(run: RunData): Record<string, unknown> {
   };
 }
 
+const primaryLang = (code: string | null | undefined): string | null => (code ? code.toLowerCase().split(/[-_]/)[0]! || null : null);
+/** The blocks of a page are cut at this many rows in the dossier; every row is in a file next to it. */
+const BLOCK_ROWS = 60;
+/** Where every row of `language.textBlocks` goes when there are more than the dossier shows, relative to the run. */
+export const BLOCK_ROWS_FILE = "tasks/3.1.2/taalblokken.json";
+
+/**
+ * A file that belongs with a part of the dossier, too large to hold in it: its path relative to
+ * the run and its content. Under a symbol, so the dossier itself never holds the content; whoever
+ * writes the dossier writes these files next to it.
+ */
+export const SIDE_FILE = Symbol("sideFile");
+export interface SideFile {
+  path: string;
+  content: unknown;
+}
+
+/** Every side file in a dossier, wherever a part put it. */
+export function sideFilesOf(value: unknown): SideFile[] {
+  if (value === null || typeof value !== "object") return [];
+  const own = (value as { [SIDE_FILE]?: SideFile })[SIDE_FILE];
+  return [...(own ? [own] : []), ...Object.values(value).flatMap(sideFilesOf)];
+}
+/** From this share of the measured words on, the text of a page is in that language as a whole. */
+export const WHOLE_PAGE_SHARE = 0.8;
+
+/**
+ * The languages the detectors are sure of for a piece. eld knows no Frisian and reads it as Dutch;
+ * when cld3 is sure of Frisian, eld's Dutch is that same Frisian text and does not count as Dutch.
+ */
+export function sureLanguages(piece: LanguagePiece): string[] {
+  const found = Object.entries(piece.detected).filter((entry): entry is [string, string] => entry[1] !== null);
+  const frisian = found.some(([id, language]) => id === "cld3" && language === "fy");
+  return [...new Set(found.map(([id, language]) => (frisian && id === "eld" && language === "nl" ? "fy" : language)))];
+}
+
+/** The one language the detectors agree on, when every one of them is sure (eld's Dutch for cld3's Frisian counts as agreement). */
+function agreed(piece: LanguagePiece): string | null {
+  const sure = sureLanguages(piece);
+  const all = Object.values(piece.detected);
+  return all.length > 0 && all.every((language) => language !== null) && sure.length === 1 ? sure[0]! : null;
+}
+
+/**
+ * The language most of the words of a page are in, from the blocks the detectors agree on, with the
+ * share of those words it has. Null when no block is long enough for them.
+ */
+export function mainLanguageOf(blocks: LanguagePiece[]): { language: string; share: number } | null {
+  const words = new Map<string, number>();
+  for (const block of blocks) {
+    const language = agreed(block);
+    if (language) words.set(language, (words.get(language) ?? 0) + block.words);
+  }
+  const total = [...words.values()].reduce((sum, count) => sum + count, 0);
+  const [language, count] = [...words.entries()].sort((a, b) => b[1] - a[1])[0] ?? [];
+  return language ? { language, share: count! / total } : null;
+}
+
+/** The language the text of a page is in as a whole, when it is not the one its lang names: a matter for 3.1.1. Null otherwise. */
+export function wholePageInOtherLanguage(main: { language: string; share: number } | null, pageLang: string | null): string | null {
+  return main && pageLang && main.share >= WHOLE_PAGE_SHARE && main.language !== primaryLang(pageLang) ? main.language : null;
+}
+
+/**
+ * How strongly a block of text on a page points at another language than the one expected for it
+ * (WCAG 3.1.2): 2 when every detector is sure of the same other language, 1 when at least one is
+ * sure of another language and none of the expected one, 0 when the block says nothing. The
+ * expected language is the lang that holds in the code, or without any lang the main language of
+ * the page, so that a page without lang (a 3.1.1 matter) does not turn every block into a row. On a
+ * page whose text is wholly in another language than its lang (`wholeOther`), the blocks in that
+ * language are 3.1.1 too. A single sure detector is enough only from SURE_WORDS words on.
+ *
+ * eld takes Frisian for Dutch. Where Frisian is expected, its Dutch is that known error and does
+ * not count. Where eld says Dutch and cld3 Frisian, the block may be either: it counts as Frisian,
+ * but as one sure answer, not as agreement.
+ */
+export function blockStrength(block: LanguagePiece, main: string | null, pageLang: string | null, wholeOther: string | null): number {
+  const expected = primaryLang(block.declared) ?? main;
+  if (expected === null) return 0;
+  const { eld, cld3 } = block.detected;
+  const mixed = eld === "nl" && cld3 === "fy";
+  const counted = Object.entries(block.detected).filter(([id, language]) => language !== null && !(id === "eld" && language === "nl" && (expected === "fy" || mixed))).map(([, language]) => language!);
+  const sure = [...new Set(counted)];
+  if (sure.length === 0 || sure.includes(expected)) return 0;
+  if (wholeOther && sure.every((language) => language === wholeOther) && primaryLang(block.declared) === primaryLang(pageLang)) return 0;
+  const all = Object.values(block.detected);
+  if (!mixed && counted.length === all.length && sure.length === 1) return 2;
+  return block.words >= SURE_WORDS ? 1 : 0;
+}
+
+/** The pages whose text is wholly in another language than their lang (3.1.1), from the blocks the detectors read. */
+function pagesInAnotherLanguage(run: RunData): Record<string, unknown> {
+  const measured = run.pages.filter((page) => page.languages?.textBlocks);
+  if (measured.length === 0) return { examined: false, note: "De tekstblokken van de pagina's zijn in deze run niet op hun taal gemeten (de run is ouder dan de meting)." };
+  const rows = measured.flatMap((page) => {
+    const main = mainLanguageOf(page.languages!.textBlocks!);
+    const other = wholePageInOtherLanguage(main, page.facts.lang ?? null);
+    return other ? [{ page: page.label, lang: page.facts.lang, mainLanguage: other, share: Math.round(main!.share * 100) / 100, blocksFile: `${page.dir}/probes/languages.json` }] : [];
+  });
+  return {
+    examined: true,
+    method: `Op elke pagina zijn de zichtbare tekstblokken van ${measured[0]!.languages!.minWords} woorden of meer door twee taalherkenners gelezen. Een pagina staat hier als minstens ${WHOLE_PAGE_SHARE * 100}% van de woorden waarover de herkenners het eens zijn, in een andere taal is dan haar lang-attribuut noemt (\`share\`). Elk blok met wat de herkenners vonden, staat in \`blocksFile\`.`,
+    pagesExamined: measured.length,
+    rows,
+  };
+}
+
+/** The blocks of visible text on the pages in which the detectors find another language than the one that holds there (WCAG 3.1.2). */
+function pageBlocksLanguage(run: RunData): Record<string, unknown> {
+  const measured = run.pages.filter((page) => page.languages?.textBlocks);
+  if (measured.length === 0) return { examined: false, note: "De tekstblokken van de pagina's zijn in deze run niet op hun taal gemeten (de run is ouder dan de meting). Lees de volledige tekst zoals in stap 2." };
+  const mains = new Map(measured.map((page) => [page.label, mainLanguageOf(page.languages!.textBlocks!)]));
+  const keyOf = (block: LanguagePiece): string => `${block.text}|${block.declared}`;
+  const strengths = new Map<string, number>();
+  const flagged = (page: PageData) =>
+    page.languages!.textBlocks!.filter((block) => {
+      const main = mains.get(page.label) ?? null;
+      const found = blockStrength(block, main?.language ?? null, page.facts.lang ?? null, wholePageInOtherLanguage(main, page.facts.lang ?? null));
+      if (found > 0) strengths.set(keyOf(block), Math.max(found, strengths.get(keyOf(block)) ?? 0));
+      return found > 0;
+    });
+  const rows = group({ ...run, pages: measured }, flagged, keyOf)
+    .map((entry) => ({ strength: strengths.get(keyOf(entry.example))!, words: entry.example.words, row: { ...pieceRow(entry.example), pointsAt: sureLanguages(entry.example), tag: entry.example.tag, region: entry.example.region, where: entry.example.path.join(" >>> "), pages: pagesText(entry.pages, measured.length) } }))
+    .sort((a, b) => b.strength - a.strength || b.words - a.words)
+    .map((entry) => entry.row);
+  const cut = measured.filter((page) => page.languages!.maxBlocks !== undefined && page.languages!.textBlocks!.length >= page.languages!.maxBlocks).map((page) => page.label);
+  const mainText = (label: string): string | null => {
+    const main = mains.get(label);
+    return main ? `${main.language} (${Math.round(main.share * 100)}%)` : null;
+  };
+  const many = rows.length > BLOCK_ROWS;
+  return {
+    ...(many ? { [SIDE_FILE]: { path: BLOCK_ROWS_FILE, content: { criterion: "3.1.2", noteNl: "Elke rij van language.textBlocks, in dezelfde volgorde als in het dossier: de sterkste eerst.", rowCount: rows.length, rows } } satisfies SideFile } : {}),
+    examined: true,
+    method: `Op elke pagina, in de begintoestand en op de standaardbreedte, is elk zichtbaar tekstblok van ${measured[0]!.languages!.minWords} woorden of meer door twee taalherkenners gelezen, met de taal die er in de code voor geldt (\`declaredLang\`). Hier staan alleen de blokken waarin een herkenner zeker een andere taal vindt (\`pointsAt\`) en geen van beide zeker de verwachte taal: de lang in de code, of zonder lang de hoofdtaal van de pagina (\`mainLanguage\`, met het aandeel van de woorden). De sterkste rijen staan eerst: waar beide herkenners het eens zijn, daarna waar één van beide zeker is (alleen bij ${SURE_WORDS} woorden of meer), elk naar lengte. Fries dat de ene herkenner als Nederlands leest en de andere zeker als Fries, telt als Fries. Blokken in de verwachte taal, en kortere blokken, staan hier niet: die lees je in het tekstbestand. Hetzelfde blok op meer pagina's is één rij.`,
+    pagesExamined: measured.length,
+    mainLanguage: Object.fromEntries(measured.map((page) => [page.label, mainText(page.label)])),
+    ...(cut.length > 0 ? { notAllBlocks: { pages: cut, note: `Op deze pagina's zijn de eerste ${measured[0]!.languages!.maxBlocks} tekstblokken gemeten; lees de rest in het tekstbestand.` } } : {}),
+    rowCount: rows.length,
+    rows: rows.slice(0, BLOCK_ROWS),
+    ...(many ? { rowsNote: `De eerste ${BLOCK_ROWS} van ${rows.length} rijen, de sterkste eerst. Alle ${rows.length} rijen staan in dezelfde volgorde in \`allRowsFile\`; lees daar de rest.`, allRowsFile: BLOCK_ROWS_FILE } : {}),
+  };
+}
+
 /** The text of every opened state of the site model and its language: what a menu, a dialog or a banner shows (WCAG 3.1.2). */
 function statesLanguage(run: RunData): Record<string, unknown> {
   if (!run.siteModel) return { examined: false, note: "Deze run heeft geen sitemodel; er zijn geen geopende toestanden." };
   const states = reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.languages);
   if (states.length === 0) return { examined: false, note: "De tekst van de toestanden uit het sitemodel is in deze run niet als eigen onderdeel vastgelegd." };
   // What the pages already show is read there: per state only what is new.
-  const onPages = new Set(run.pages.flatMap((page) => [...(page.languages?.textAlternatives ?? []).map((piece) => piece.text), ...page.facts.mainText.split(/\n+/).map((line) => line.trim())]));
+  const onPages = new Set(run.pages.flatMap((page) => [...(page.languages?.textAlternatives ?? []).map((piece) => piece.text), ...(page.languages?.textBlocks ?? []).map((piece) => piece.text), ...page.facts.mainText.split(/\n+/).map((line) => line.trim())]));
   const pageText = run.pages.map((page) => page.facts.mainText).join("\n");
   const seen = new Set<string>();
   return {
@@ -447,7 +927,7 @@ function statesLanguage(run: RunData): Record<string, unknown> {
   };
 }
 
-export const headings: Extractor = (run) => {
+export const headings: Extractor = (run, criterion) => {
   const pages = run.pages.map((page) => {
     const visible = page.facts.headings.filter((heading) => heading.visible && !heading.ax?.ignored);
     const levels = visible.map((heading) => heading.level ?? 0);
@@ -504,15 +984,17 @@ export const headings: Extractor = (run) => {
           dashLines: candidates((page) => page.facts.structure!.dashLines, (item) => ({ tag: item.tag, firstLine: item.text, linesStartingWithDash: item.lineCount, lines: item.lines, region: item.region })),
         }
       : missing,
+    inStates: headingsInStates(run, criterion),
   };
 };
 
-export const landmarks: Extractor = (run) => {
-  const signature = (page: PageData): string => page.facts.landmarks.map((landmark) => `${landmark.ax?.role ?? landmark.tag}${axName(landmark) ? ` "${axName(landmark)}"` : ""}`).join(" | ");
+export const landmarks: Extractor = (run, criterion) => {
+  const signature = (page: PageData): string => landmarkSignature(page.facts);
   return {
     pagesExamined: run.pages.length,
     variants: group(run, (page) => [signature(page)], (value) => value).map((entry) => ({ landmarks: entry.example.split(" | "), pages: pagesText(entry.pages, run.pages.length) })),
     pagesWithoutMain: run.pages.filter((page) => !page.facts.landmarks.some((landmark) => landmark.ax?.role === "main")).map((page) => page.label),
+    inStates: landmarksInStates(run, criterion),
   };
 };
 
@@ -542,20 +1024,20 @@ function imageRow(image: ImageFact): Record<string, unknown> {
  */
 function imagesInStates(run: RunData, onPages: Set<string>): Record<string, unknown> {
   if (!run.siteModel) return { examined: false, note: "Deze run heeft geen sitemodel; er zijn geen geopende toestanden." };
-  const states = reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.images !== undefined);
+  const states = reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.facts?.images !== undefined);
   if (states.length === 0) return { examined: false, note: "De afbeeldingen in de toestanden van het sitemodel zijn in deze run niet vastgelegd." };
   const rows = new Map<string, { image: ImageFact; states: string[]; count: number }>();
   const background = new Map<string, { item: Element; states: string[] }>();
   for (const state of states) {
     const evidence = run.stateEvidence![state.id]!;
-    for (const image of (evidence.images ?? []).filter((entry) => entry.visible)) {
+    for (const image of (evidence.facts?.images ?? []).filter((entry) => entry.visible)) {
       if (onPages.has(imageKey(image))) continue;
       const row = rows.get(imageKey(image)) ?? { image, states: [], count: 0 };
       rows.set(imageKey(image), row);
       row.count++;
       if (!row.states.includes(state.id)) row.states.push(state.id);
     }
-    for (const item of evidence.backgroundImages ?? []) {
+    for (const item of evidence.facts?.backgroundImages ?? []) {
       const key = `${item.backgroundImage}`;
       const row = background.get(key) ?? { item, states: [] };
       background.set(key, row);
@@ -656,38 +1138,43 @@ export function ariaLabelReplacesText(name: string, ariaLabel: string | null, vi
   return !heard.includes(seen.slice(0, 60)) && !seen.includes(heard);
 }
 
-export const links: Extractor = (run) => {
-  const visible = (page: PageData) => page.facts.links.filter((link) => link.visible && !link.ax?.ignored);
-  const grouped = group(run, visible, (link) => `${norm(axName(link))}|${link.href}`);
+/**
+ * The links or controls of a page with, after them, those that were on screen only in the narrow window
+ * or at 320 wide: a menu button, or the links of a mobile menu. Those carry `seenAt`. Each window is a load
+ * of its own, where a banner or a generated id can shift paths, so an element counts as the same by its content key.
+ */
+function withNarrowOnly<T extends IdentifiableElement>(standard: T[], narrower: [string, T[] | undefined][]): (T & { seenAt?: string[] })[] {
+  const content = contentKey;
+  const wide = new Set(standard.map(content));
+  const only = new Map<string, T & { seenAt: string[] }>();
+  for (const [seenAt, items] of narrower) {
+    for (const item of items ?? []) {
+      if (wide.has(content(item))) continue;
+      const known = only.get(content(item));
+      if (known) {
+        if (!known.seenAt.includes(seenAt)) known.seenAt.push(seenAt);
+      } else only.set(content(item), { ...item, seenAt: [seenAt] });
+    }
+  }
+  return [...standard, ...only.values()];
+}
+
+export const links: Extractor = (run, criterion) => {
+  const shown = (link: PageData["facts"]["links"][number]): boolean => link.visible && !link.ax?.ignored;
+  const visible = (page: PageData) => withNarrowOnly(page.facts.links.filter(shown), [[NARROW_SEEN, page.narrow?.links.filter(shown)], [`${SMALLEST_WIDTH} breed`, page.smallest?.links.filter(shown)]]);
+  const grouped = group(run, visible, (link) => `${linkKey(link)}|${link.seenAt?.join(",") ?? ""}`);
   const byName = new Map<string, Set<string>>();
   for (const entry of grouped) byName.set(norm(axName(entry.example)), new Set([...(byName.get(norm(axName(entry.example))) ?? []), entry.example.href ?? ""]));
   // Older runs recorded the text of the parent element as `sentence`, whatever that parent was.
   const scoped = run.pages.every((page) => page.facts.links.every((link) => link.sentenceFrom !== undefined));
+  const inStates = newInStates(run, { pick: (facts) => facts.links.filter((link) => link.visible && !link.ax?.ignored), all: (facts) => facts.links });
+  for (const row of inStates) byName.set(norm(axName(row.item)), new Set([...(byName.get(norm(axName(row.item))) ?? []), row.item.href ?? ""]));
   const rows = grouped.map((entry) => {
-    const link = entry.example;
-    const name = axName(link);
-    // What a sighted user reads in the clickable area: the link's own text, or the card it is stretched over.
-    const visibleText = link.text || link.coveredText || "";
-    const flags = [
-      !norm(name) ? "geen toegankelijke naam" : null,
-      GENERIC_LINK.test(name.trim()) ? "algemene linktekst" : null,
-      (byName.get(norm(name))?.size ?? 0) > 1 ? "zelfde naam, verschillende bestemming" : null,
-      ariaLabelReplacesText(name, link.ariaLabel, visibleText) ? ARIA_LABEL_REPLACES : null,
-      link.target === "_blank" ? "opent nieuw venster" : null,
-    ].filter(Boolean);
-    // A sentence that only repeats the link says nothing more than the link does.
-    const sentence = link.sentence && norm(link.sentence) !== norm(link.text) && norm(link.sentence) !== norm(name) ? link.sentence : null;
-    const detail = flags.length
-      ? {
-          sentence,
-          sentenceFrom: scoped ? (link.sentenceFrom ?? null) : "ouderelement (niet beperkt tot zin of lijstregel)",
-          parent: link.parentTag ?? undefined,
-          contextFrom: link.contextFrom === "block" ? "kop van hetzelfde blok; de link staat in de code vóór die kop" : link.contextFrom === "preceding" ? "voorafgaande kop" : undefined,
-          visibleText: visibleText.slice(0, 120) || null,
-        }
-      : {};
-    return { name, href: link.href, region: link.region, context: link.context, ...detail, flags, occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), where: flags.length ? where(link) : undefined };
+    const { flags, detail } = linkFlags(entry.example, byName, scoped);
+    return { ...detail, flags, ...(entry.example.seenAt ? { seenAt: entry.example.seenAt } : {}), occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), where: flags.length ? where(entry.example) : undefined };
   });
+  const stateRows = inStates.map((row) => ({ row, ...linkFlags(row.item, byName, scoped) }));
+  const notExamined = statesNotExaminedNl(run);
   return {
     sentenceScope: scoped
       ? "`sentence` is de tekst van het dichtstbijzijnde element p, li, td, th, dd of figcaption om de link (zie `sentenceFrom`), en is leeg als de link niet in zo'n element staat of als dat element niets anders bevat dan de link zelf. `parent` is dan het soort ouderelement."
@@ -695,11 +1182,52 @@ export const links: Extractor = (run) => {
     sentenceIsSentence: scoped,
     pagesExamined: run.pages.length,
     linksExamined: run.pages.reduce((sum, page) => sum + visible(page).length, 0),
+    onlyInNarrowWindows: "Een link die alleen in het venster van 360 pixels breed of op 320 pixels breed zichtbaar was, zoals in een mobiel menu, staat er ook in, met `seenAt`. Een rij zonder `seenAt` is gezien in het standaardvenster.",
     uniqueLinks: rows.length,
     flagged: rows.filter((row) => row.flags.length > 0),
-    unflagged: rows.filter((row) => row.flags.length === 0).map((row) => `${row.name} -> ${row.href}`),
+    unflagged: rows.filter((row) => row.flags.length === 0).map((row) => `${row.name} -> ${row.href}${row.seenAt ? ` (alleen ${row.seenAt.join(", ")})` : ""}`),
+    inStates: !readsStates("links", criterion) ? undefined : notExamined
+      ? { examined: false, note: notExamined }
+      : {
+          examined: true,
+          method: `${STATES_SEE_NL} Van de links die alleen in een toestand te zien waren, staan de links met een kenmerk in \`flagged\`, met dezelfde kenmerken als op de pagina's; de rest staat als 'naam -> bestemming [toestanden]' in \`unflagged\`. Voor 'zelfde naam, verschillende bestemming' tellen de pagina's en de toestanden samen.`,
+          statesExamined: statesWithFacts(run).length,
+          linksOnlyInStates: stateRows.length,
+          flagged: stateRows.filter((entry) => entry.flags.length > 0).map(({ row, flags, detail }) => ({ ...detail, flags, occurrences: row.count, ...seenWhere(row), where: where(row.item) })),
+          unflagged: stateRows.filter((entry) => entry.flags.length === 0).slice(0, MAX_UNFLAGGED_IN_STATES).map(({ row, detail }) => `${detail.name} -> ${detail.href} [${statesLine(seenWhere(row))}]`),
+          ...(stateRows.filter((entry) => entry.flags.length === 0).length > MAX_UNFLAGGED_IN_STATES ? { unflaggedLeftOut: stateRows.filter((entry) => entry.flags.length === 0).length - MAX_UNFLAGGED_IN_STATES } : {}),
+        },
   };
 };
+
+type LinkFact = Facts["links"][number];
+const linkKey = (link: LinkFact): string => `${norm(axName(link))}|${link.href}`;
+
+/** What a reviewer of a link needs, and the flags of 2.4.4 and 4.1.2 on it. `byName` holds the destinations of each name. */
+function linkFlags(link: LinkFact, byName: Map<string, Set<string>>, scoped: boolean): { flags: string[]; detail: { name: string; href: string | null; region: string | null; context: string } & Record<string, unknown> } {
+  const name = axName(link);
+  // What a sighted user reads in the clickable area: the link's own text, or the card it is stretched over.
+  const visibleText = link.text || link.coveredText || "";
+  const flags = [
+    !norm(name) ? "geen toegankelijke naam" : null,
+    GENERIC_LINK.test(name.trim()) ? "algemene linktekst" : null,
+    (byName.get(norm(name))?.size ?? 0) > 1 ? "zelfde naam, verschillende bestemming" : null,
+    ariaLabelReplacesText(name, link.ariaLabel, visibleText) ? ARIA_LABEL_REPLACES : null,
+    link.target === "_blank" ? "opent nieuw venster" : null,
+  ].filter((flag): flag is string => flag !== null);
+  // A sentence that only repeats the link says nothing more than the link does.
+  const sentence = link.sentence && norm(link.sentence) !== norm(link.text) && norm(link.sentence) !== norm(name) ? link.sentence : null;
+  const extra = flags.length
+    ? {
+        sentence,
+        sentenceFrom: scoped ? (link.sentenceFrom ?? null) : "ouderelement (niet beperkt tot zin of lijstregel)",
+        parent: link.parentTag ?? undefined,
+        contextFrom: link.contextFrom === "block" ? "kop van hetzelfde blok; de link staat in de code vóór die kop" : link.contextFrom === "preceding" ? "voorafgaande kop" : undefined,
+        visibleText: visibleText.slice(0, 120) || null,
+      }
+    : {};
+  return { flags, detail: { name, href: link.href, region: link.region, context: link.context, ...extra } };
+}
 
 const PERSONAL = /(naam|name|e-?mail|telefoon|phone|tel\b|adres|address|postcode|woonplaats|geboorte|birth|straat|huisnummer|voornaam|achternaam|organisatie|bedrijf)/i;
 
@@ -762,13 +1290,100 @@ function clickableNotFocusable(run: RunData): Record<string, unknown> {
       box: item.box,
     };
   });
+  const inStates = clickablesInStates(run, new Map(run.pages.map((page) => [page.item.url, indexOnLoad(perPage(page))])));
   return {
     examined: true,
-    method: "Op elke pagina is elk zichtbaar element verzameld dat op een klik reageert zonder een bedieningselement te zijn: het heeft een klik-listener, een onclick-attribuut, een attribuut als data-toggle of een handje als muisaanwijzer, of het is een a zonder href. Niet meegenomen zijn echte bedieningselementen (a met href, button, invoervelden, elementen met een bedieningsrol of tabindex), wat daarbinnen staat, en omhulsels om een echt bedieningselement. `role` en `accessibleName` komen uit de toegankelijkheidsboom. `tabStop` zegt of de Tab-proef of de pijltjestoetsen het element bereikten (gemeten op 1280 pixels breed). `seenAt` noemt de vensterafmetingen waarop het element zichtbaar was; op de smallere afmetingen is niet met Tab gelopen, daar zegt `focusable` of het element focus kan krijgen. Een handler die op een omringend element of op het document is gezet, is alleen via het attribuut of de muisaanwijzer herkend.",
-    elementsExamined: run.pages.reduce((sum, page) => sum + perPage(page).length, 0),
-    uniqueElements: rows.length,
-    rows,
+    method: "Op elke pagina is elk zichtbaar element verzameld dat op een klik reageert zonder een bedieningselement te zijn: het heeft een klik-listener, een onclick-attribuut, een attribuut als data-toggle of een handje als muisaanwijzer, of het is een a zonder href. Niet meegenomen zijn echte bedieningselementen (a met href, button, invoervelden, elementen met een bedieningsrol of tabindex), wat daarbinnen staat, en omhulsels om een echt bedieningselement. `role` en `accessibleName` komen uit de toegankelijkheidsboom. `tabStop` zegt of de Tab-proef of de pijltjestoetsen het element bereikten (gemeten op 1280 pixels breed). `seenAt` noemt de vensterafmetingen waarop het element zichtbaar was; op de smallere afmetingen is niet met Tab gelopen, daar zegt `focusable` of het element focus kan krijgen. Een handler die op een omringend element of op het document is gezet, is alleen via het attribuut of de muisaanwijzer herkend. Hetzelfde is verzameld in elke geopende toestand uit het sitemodel, zoals een chatvenster, een dialoog of een uitgeklapt menu. Een rij met `states` stond niet op de pagina's zoals ze laadden en verscheen pas in de genoemde toestanden; `capturedOn` noemt de pagina waarop de toestand werd geopend, `seenAt` het venster van de toestand en `screenshots` de schermafbeelding van dat venster en van de hele pagina in die toestand. Of een element al op de pagina stond, volgt uit de code van de pagina en niet uit de toegankelijkheidsboom, want een geopende dialoog verbergt de rest van de pagina daarin: tag, tekst, label, aria-label, linkdoel, gebied en de openingstag zonder gegenereerde id's. Gelijke elementen zijn geteld: had de pagina vier keer dezelfde link en de toestand vijf keer, dan is er één nieuw. Een element met tekst dat op dezelfde plek staat met dezelfde tekst, telt ook als al aanwezig; een element zonder tekst alleen met dezelfde openingstag onder hetzelfde omringende element. Bij zo'n rij is `tabStop` waar als een Tab-loop in de toestand het element bereikte; dat bewijst ook dat de toestand toen open was. Onwaar is het alleen als de lopen de hele toestand zagen (`sawAllOfState`): de loop vooruit kwam terug bij zijn eerste stop, of verliet het document terwijl de loop terug met Shift+Tab vanaf dezelfde plek het document ook verliet, en de toestand stond voor en direct na de loop nog open. Anders is `tabStop` null, bijvoorbeeld na 60 stops, als de loop vastliep of als de toestand voor of na de loop dicht was. `statesExamined` zegt per toestand hoe de lopen eindigden, met in `why` waarom ze niet de hele toestand zagen, hoeveel klikbare elementen nieuw waren (`newClickables`) en, boven de 30 per toestand, hoeveel er zijn weggelaten (`leftOut`, met de openingstags in `leftOutHtml`); wat op een plek staat waar de pagina niets had, gaat daarbij voor. Per pagina en per toestand verzamelt de browser hoogstens 150 klikbare elementen, in de volgorde van de code; `collectorLimitReached` zegt dat die grens is bereikt en dat er verderop meer kan staan.",
+    elementsExamined: run.pages.reduce((sum, page) => sum + perPage(page).length, 0) + inStates.examined,
+    uniqueElements: rows.length + inStates.rows.length,
+    ...(inStates.states.length > 0 ? { statesExamined: inStates.states } : {}),
+    rows: [...rows, ...inStates.rows],
   };
+}
+
+/** An element that had focus, by its place, tag and the start of its text (a walk keeps 60 characters of it). */
+const focusKey = (path: string[], tag: string, text: string): string => [elementPath({ path }), tag, domName({ tag, path, text }).slice(0, 40)].join("|");
+
+/** Rows per state at most: a state that rebuilds the page would otherwise fill the dossier with what was there already. */
+const MAX_STATE_CLICKABLES = 30;
+/** Clickables the browser script collects per page or state at most, in the order of the document (`MAX_CLICKABLES` in inpage.js). */
+const COLLECTED_CLICKABLES = 150;
+
+/**
+ * The clickables of every opened state of the site model that are not among those of the pages:
+ * what appears only after an interaction, such as the close button of a chat window. What the
+ * page of the state already had when it loaded is a row of that page and is left out here
+ * (`newInState`). Whether it is a Tab stop comes from the walks in that state: true when one
+ * reached it, false only after a walk that saw all of the state, null otherwise.
+ */
+function clickablesInStates(run: RunData, onPages: Map<string, OnLoadIndex>): { examined: number; states: Record<string, unknown>[]; rows: Record<string, unknown>[] } {
+  const onAnyPage = mergeOnLoad(onPages.values());
+  const states = reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.facts?.clickables !== undefined);
+  const found = new Map<string, { item: Clickable; tabStop: boolean | null; states: string[]; capturedOn: string[]; seenAt: string[]; screenshots: string[]; count: number }>();
+  const examinedStates: Record<string, unknown>[] = [];
+  let examined = 0;
+  for (const state of states) {
+    const evidence = run.stateEvidence![state.id]!;
+    const walks = stateWalkValidity(evidence.tabwalk, evidence.focusCovered, evidence.heldAfterZoom200);
+    const wentRound = walks.sawAll;
+    // An element only the state has that got focus was reached, whether or not the state held all through the walk.
+    // The walk back ran in a second opening, so a stop is matched by its place with the numbers in ids as 0, its tag and its text.
+    const reached = new Set([...(evidence.tabwalk?.stops ?? []).map((stop) => focusKey(stop.path, stop.tag, stop.text)), ...(evidence.focusCovered?.walks ?? []).flatMap((walk) => walk.stops.map((stop) => focusKey(stop.where.split(" >>> "), stop.tag, stop.text)))]);
+    const viewport = state.viewport ? `${state.viewport.width}x${state.viewport.height}` : "1280x800";
+    const capturedOn = run.pages.find((page) => page.item.url === state.url)?.label ?? state.url;
+    // A state opened on a page outside the sample is compared with every page.
+    const onLoad = (state.url ? onPages.get(state.url) : undefined) ?? onAnyPage;
+    const collected = evidence.facts?.clickables ?? [];
+    const added = newInState(collected, onLoad);
+    examined += collected.length;
+    // Over the cap, what stands where the page had nothing goes first: a window added to the page, not a shifted sibling.
+    const ranked = [...added.filter((item) => atNewPlace(item, onLoad)), ...added.filter((item) => !atNewPlace(item, onLoad))];
+    const kept = ranked.slice(0, MAX_STATE_CLICKABLES);
+    const left = ranked.slice(MAX_STATE_CLICKABLES);
+    const pictures = [state.files.screenshot, state.files.screenshotFullPage].filter((file): file is string => typeof file === "string");
+    for (const item of kept) {
+      const tabStop = reached.has(focusKey(item.path, item.tag, item.text)) ? true : wentRound ? false : null;
+      const key = [contentKey(item), tabStop].join("|");
+      const row = found.get(key) ?? { item, tabStop, states: [], capturedOn: [], seenAt: [], screenshots: [], count: 0 };
+      found.set(key, row);
+      row.count++;
+      if (!row.states.includes(state.id)) row.states.push(state.id);
+      if (capturedOn && !row.capturedOn.includes(capturedOn)) row.capturedOn.push(capturedOn);
+      if (!row.seenAt.includes(viewport)) row.seenAt.push(viewport);
+      for (const picture of pictures) if (!row.screenshots.includes(picture)) row.screenshots.push(picture);
+    }
+    examinedStates.push({
+      state: state.id,
+      tabWalk: evidence.tabwalk ? (evidence.tabwalk.completedBy ? `${evidence.tabwalk.outcome} (${evidence.tabwalk.completedBy})` : evidence.tabwalk.outcome) : "niet gemeten",
+      walksBack: evidence.focusCovered ? evidence.focusCovered.walks.map((walk) => `${walk.key}: ${walk.outcome}`) : "niet gemeten",
+      sawAllOfState: wentRound,
+      ...(walks.reasonNl ? { why: walks.reasonNl } : {}),
+      newClickables: added.length,
+      ...(left.length > 0 ? { leftOut: left.length, leftOutHtml: left.slice(0, 10).map((item) => item.html) } : {}),
+      ...(collected.length >= COLLECTED_CLICKABLES ? { collectorLimitReached: true } : {}),
+    });
+  }
+  const rows = [...found.values()].map(({ item, tabStop, states: seenIn, capturedOn, seenAt, screenshots, count }) => ({
+    tag: item.tag,
+    html: item.html,
+    visibleText: item.text.slice(0, 80) || null,
+    role: item.ax?.role ?? null,
+    accessibleName: axName(item) || null,
+    hiddenFromAssistiveTech: item.ax?.ignored ?? null,
+    tabindex: item.tabindex,
+    focusable: item.ax?.properties.focusable === true || item.focusable,
+    tabStop,
+    clickableBecause: item.signals.map((signal) => SIGNALS_NL[signal] ?? `attribuut ${signal}`),
+    seenAt,
+    region: item.region,
+    occurrences: count,
+    states: seenIn,
+    capturedOn,
+    screenshots,
+    where: where(item),
+    box: item.box,
+  }));
+  return { examined, states: examinedStates, rows };
 }
 
 /**
@@ -807,50 +1422,127 @@ export function betweenWidthsTable(run: RunData): Record<string, unknown> {
   };
 }
 
-export const controls: Extractor = (run) => {
-  // An input that is not rendered, with a label that is, is a rebuilt control: on screen, but not operable.
-  const rebuilt = (control: PageData["facts"]["controls"][number]): boolean => Boolean(control.hiddenBy) && control.labelVisible === true;
-  const visible = (page: PageData) => page.facts.controls.filter((control) => control.visible || rebuilt(control));
-  const rows = group(run, visible, (control) => [control.tag, control.type, control.ax?.role, axName(control), control.text.slice(0, 60), control.region, control.autocomplete, rebuilt(control) ? control.labelText : ""].join("|")).map((entry) => {
-    const control = entry.example;
-    const name = axName(control);
-    const visibleText = control.text || control.placeholder || "";
-    const isField = ["input", "select", "textarea"].includes(control.tag) || ["textbox", "combobox", "listbox", "searchbox", "spinbutton"].includes(control.ax?.role ?? "");
-    const personal = isField && PERSONAL.test(`${name} ${control.labelText ?? ""} ${control.name ?? ""} ${control.type ?? ""}`);
-    const flags = [
-      control.ax?.ignored ? "zichtbaar maar verborgen voor hulpsoftware" : null,
-      !control.ax?.ignored && !norm(name) ? "geen toegankelijke naam" : null,
-      !control.ax?.ignored && ["none", "generic", "presentation", null].includes(control.ax?.role ?? null) ? "geen rol" : null,
-      norm(name) && norm(visibleText) && !norm(name).includes(norm(visibleText).slice(0, 40)) && control.tag !== "input" ? "zichtbare tekst zit niet in toegankelijke naam" : null,
-      personal && !control.autocomplete ? "persoonsgegeven zonder autocomplete" : null,
-      rebuilt(control) ? HIDDEN_INPUT : null,
-    ].filter(Boolean);
-    const behind = (control.labelBackground ?? [255, 255, 255, 1]).slice(0, 3) as Rgb;
-    const hiddenInput = rebuilt(control)
-      ? {
-          hiddenBy: control.hiddenBy,
-          consequence: "Een invoerveld dat niet wordt weergegeven, kan geen focus krijgen en staat niet in de toegankelijkheidsboom. Het zichtbare vakje is opmaak van het label.",
-          // The box a user sees, with the contrast of its border against what the label is painted on.
-          drawnBox: (control.drawnBox ?? []).map((drawn) => ({
-            pseudo: drawn.pseudo,
-            size: `${drawn.width} x ${drawn.height}`,
-            border: Number.parseFloat(drawn.borderWidth) > 0 && drawn.borderStyle !== "none" ? `${drawn.borderStyle} ${drawn.borderWidth} ${hexColour(drawn.borderColour)}` : "geen",
-            fill: drawn.background[3] > 0 ? hexColour(drawn.background) : "doorzichtig",
-            against: hexColour(behind),
-            borderRatio: Number.parseFloat(drawn.borderWidth) > 0 && drawn.borderStyle !== "none" && drawn.borderColour[3] > 0 ? floorRatio(contrastRatio(drawn.borderColour.slice(0, 3) as Rgb, behind)) : null,
-            fillRatio: drawn.background[3] > 0 ? floorRatio(contrastRatio(drawn.background.slice(0, 3) as Rgb, behind)) : null,
-          })),
-        }
-      : undefined;
-    return { hiddenInput, tag: control.tag, type: control.type, role: control.ax?.role ?? null, accessibleName: name || null, visibleText: visibleText.slice(0, 80) || null, label: control.labelText || null, description: control.ax?.description || null, required: control.required || undefined, autocomplete: control.autocomplete, states: control.ax?.properties, region: control.region, inForm: control.inForm || undefined, isField, flags, occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), where: where(control) };
+type ControlFact = Facts["controls"][number];
+/** An input that is not rendered, with a label that is, is a rebuilt control: on screen, but not operable. */
+const rebuilt = (control: ControlFact): boolean => Boolean(control.hiddenBy) && control.labelVisible === true;
+const shownControl = (control: ControlFact): boolean => control.visible || rebuilt(control);
+const visibleControls = (facts: Facts): ControlFact[] => facts.controls.filter(shownControl);
+const controlKey = (control: ControlFact): string => [control.tag, control.type, control.ax?.role, axName(control), control.text.slice(0, 60), control.region, control.autocomplete, rebuilt(control) ? control.labelText : ""].join("|");
+
+/** Landmark and structure roles: an element with one of them is a region of the page, not a control. */
+const REGION_ROLES = new Set(["main", "navigation", "banner", "contentinfo", "complementary", "region", "search", "form", "article", "section", "heading", "tabpanel", "log", "status", "list", "group"]);
+/** Tags that are controls of their own. */
+const INTERACTIVE_TAGS = new Set(["a", "button", "input", "select", "textarea", "summary", "details", "iframe", "video", "audio"]);
+
+/** Roles of a control: an element with one of them needs a name, whatever its tabindex (a roving tabindex gives -1 to all items but one). */
+const WIDGET_ROLES = /^(button|link|menuitem|menuitemcheckbox|menuitemradio|tab|option|checkbox|radio|switch|combobox|textbox|searchbox|slider|spinbutton|scrollbar|treeitem|gridcell|row)$/;
+
+/** The id an element's path ends on, as the target of a link `#id`. */
+const idOf = (element: { path: string[] }): string | null => /#([^\s>.:[]+)$/.exec(element.path.at(-1) ?? "")?.[1] ?? null;
+
+/**
+ * The ids that a link of the pages points at with `#id`, and the targets the skip link probe found: the places a
+ * skip link moves focus to.
+ */
+function skipTargets(run: RunData): Set<string> {
+  const ids = new Set<string>();
+  for (const page of run.pages) {
+    for (const link of page.facts.links) {
+      const fragment = /#([^#]+)$/.exec(link.href ?? "")?.[1];
+      if (fragment) ids.add(decodeURIComponent(fragment));
+    }
+    const target = page.skiplink?.aim?.target;
+    if (target && "id" in target && target.id) ids.add(target.id);
+  }
+  return ids;
+}
+
+/**
+ * An element that is only a place focus can be put by a skip link or a script: tabindex=-1, no role of a control,
+ * and either a region role (`main` as the target of a skip link) or, without any role, an id a link points at.
+ * It needs no name or role of a control. A nameless div with role=button and tabindex=-1, or an item of a toolbar
+ * with a roving tabindex, is no such place and keeps its flags.
+ */
+const focusTargetOnly = (control: ControlFact, targets: Set<string>): boolean => {
+  if (control.tabindex !== "-1" || WIDGET_ROLES.test(control.ax?.role ?? "") || INTERACTIVE_TAGS.has(control.tag)) return false;
+  if (REGION_ROLES.has(control.ax?.role ?? "")) return true;
+  const id = idOf(control);
+  return id !== null && targets.has(id);
+};
+
+/** One control as a reviewer reads it, with the flags of 4.1.2, 1.3.5 and 2.5.3 on it. */
+function controlRow(control: ControlFact, targets: Set<string>) {
+  const name = axName(control);
+  const visibleText = control.text || control.placeholder || "";
+  const isField = ["input", "select", "textarea"].includes(control.tag) || ["textbox", "combobox", "listbox", "searchbox", "spinbutton"].includes(control.ax?.role ?? "");
+  const personal = isField && PERSONAL.test(`${name} ${control.labelText ?? ""} ${control.name ?? ""} ${control.type ?? ""}`);
+  const flags = [
+    control.ax?.ignored ? "zichtbaar maar verborgen voor hulpsoftware" : null,
+    !control.ax?.ignored && !focusTargetOnly(control, targets) && !norm(name) ? "geen toegankelijke naam" : null,
+    !control.ax?.ignored && !focusTargetOnly(control, targets) && ["none", "generic", "presentation", null].includes(control.ax?.role ?? null) ? "geen rol" : null,
+    norm(name) && norm(visibleText) && !norm(name).includes(norm(visibleText).slice(0, 40)) && control.tag !== "input" ? "zichtbare tekst zit niet in toegankelijke naam" : null,
+    personal && !control.autocomplete ? "persoonsgegeven zonder autocomplete" : null,
+    rebuilt(control) ? HIDDEN_INPUT : null,
+  ].filter((flag): flag is string => flag !== null);
+  const behind = (control.labelBackground ?? [255, 255, 255, 1]).slice(0, 3) as Rgb;
+  const hiddenInput = rebuilt(control)
+    ? {
+        hiddenBy: control.hiddenBy,
+        consequence: "Een invoerveld dat niet wordt weergegeven, kan geen focus krijgen en staat niet in de toegankelijkheidsboom. Het zichtbare vakje is opmaak van het label.",
+        // The box a user sees, with the contrast of its border against what the label is painted on.
+        drawnBox: (control.drawnBox ?? []).map((drawn) => ({
+          pseudo: drawn.pseudo,
+          size: `${drawn.width} x ${drawn.height}`,
+          border: Number.parseFloat(drawn.borderWidth) > 0 && drawn.borderStyle !== "none" ? `${drawn.borderStyle} ${drawn.borderWidth} ${hexColour(drawn.borderColour)}` : "geen",
+          fill: drawn.background[3] > 0 ? hexColour(drawn.background) : "doorzichtig",
+          against: hexColour(behind),
+          borderRatio: Number.parseFloat(drawn.borderWidth) > 0 && drawn.borderStyle !== "none" && drawn.borderColour[3] > 0 ? floorRatio(contrastRatio(drawn.borderColour.slice(0, 3) as Rgb, behind)) : null,
+          fillRatio: drawn.background[3] > 0 ? floorRatio(contrastRatio(drawn.background.slice(0, 3) as Rgb, behind)) : null,
+        })),
+      }
+    : undefined;
+  return { hiddenInput, tag: control.tag, type: control.type, role: control.ax?.role ?? null, accessibleName: name || null, visibleText: visibleText.slice(0, 80) || null, label: control.labelText || null, description: control.ax?.description || null, required: control.required || undefined, autocomplete: control.autocomplete, states: control.ax?.properties, region: control.region, inForm: control.inForm || undefined, isField, flags };
+}
+
+/**
+ * The controls that only an opened state showed: a field in a step of a process, the buttons of a cookie
+ * banner, the close button of a dialog. Same flags as on the pages; every field and every flagged control
+ * in full, the rest as one line each.
+ */
+function controlsInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {
+  if (!readsStates("controls", criterion)) return undefined;
+  const notExamined = statesNotExaminedNl(run);
+  if (notExamined) return { examined: false, note: notExamined };
+  const targets = skipTargets(run);
+  const rows = newInStates(run, { pick: visibleControls, all: (facts) => facts.controls }).map((row) => {
+    const { states: axProperties, ...shown } = controlRow(row.item, targets);
+    return { ...shown, axProperties, occurrences: row.count, ...seenWhere(row), where: where(row.item) };
   });
+  const full = rows.filter((row) => row.isField || row.flags.length > 0);
+  return {
+    examined: true,
+    method: `${STATES_SEE_NL} De kenmerken (\`flags\`) zijn dezelfde als op de pagina's; \`axProperties\` is wat bij een pagina \`states\` heet (uitgeklapt, aangevinkt, verplicht). Velden en elementen met een kenmerk staan in \`rows\`, de rest als één regel in \`others\`.`,
+    statesExamined: statesWithFacts(run).length,
+    controlsOnlyInStates: rows.length,
+    rows: full,
+    others: rows.filter((row) => !full.includes(row)).map((row) => `${row.role ?? row.tag} "${row.accessibleName ?? ""}" [${statesLine(row)}]`),
+  };
+}
+
+export const controls: Extractor = (run, criterion) => {
+  const visible = (page: PageData) => withNarrowOnly(visibleControls(page.facts), [[NARROW_SEEN, page.narrow?.controls.filter(shownControl)], [`${SMALLEST_WIDTH} breed`, page.smallest?.controls.filter(shownControl)]]);
+  const targets = skipTargets(run);
+  // A skip link target is another row than a control that looks the same: the one needs no name, the other does.
+  const rows = group(run, visible, (control) => `${controlKey(control)}|${focusTargetOnly(control, targets)}|${control.seenAt?.join(",") ?? ""}`).map((entry) => ({ ...controlRow(entry.example, targets), ...(entry.example.seenAt ? { seenAt: entry.example.seenAt } : {}), occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) }));
   return {
     pagesExamined: run.pages.length,
     controlsExamined: run.pages.reduce((sum, page) => sum + visible(page).length, 0),
+    onlyInNarrowWindows: "Een bedieningselement dat alleen in het venster van 360 pixels breed of op 320 pixels breed zichtbaar was, zoals een menuknop, staat er ook in, met `seenAt`, en heeft dezelfde controles op naam en rol. Een rij zonder `seenAt` is gezien in het standaardvenster.",
     uniqueControls: rows.length,
     formFields: rows.filter((row) => row.isField),
     flagged: rows.filter((row) => row.flags.length > 0),
     hiddenInputsExamined: run.pages.every((page) => page.facts.controls.every((control) => !["input", "select", "textarea"].includes(control.tag) || control.hiddenBy !== undefined)),
+    inStates: controlsInStates(run, criterion),
     clickableNotFocusable: clickableNotFocusable(run),
     onlyBetweenMeasuredWidths: betweenWidthsTable(run),
     rows: rows.map(({ where: _where, states: _states, hiddenInput: _hiddenInput, ...row }) => row),
@@ -864,6 +1556,115 @@ export function expectedFocusable(page: PageData): (PageData["facts"]["links"][n
 
 /** Share of pixels that must change before focus counts as visibly indicated. */
 export const FOCUS_VISIBLE_THRESHOLD = 0.005;
+
+type Stop = PageData["tabwalk"]["stops"][number];
+
+/** Where the default window is named in a `seenAt`, next to "360 breed", "320 breed" and the id of a state. */
+const STANDARD_SEEN = "standaard";
+const NARROW_SEEN = "360 breed";
+
+/** A Tab stop with where it was seen: the default window, the narrow window or an opened state, and its crop with focus. */
+interface PlacedStop {
+  stop: Stop;
+  scheme: "light" | "dark";
+  seenAt: string;
+  page: string | null;
+  screenshot: string | null;
+}
+
+/**
+ * What a Tab stop is across loads and windows: the shared content key, which holds its region, without the link
+ * target: whether focus shows does not depend on where a link goes. Two buttons with only an icon and no name share
+ * their parent, so for an element without name or text the path tells them apart.
+ */
+export const stopKey = (stop: Stop): string => (domName(stop) ? contentKey({ ...stop, href: null }) : contentKeyAt(stop));
+
+/**
+ * Why the forward walk of a state does not stand for that state, or null when it does: the state held before
+ * and after the walk (the shared rule of `stateWalkValidity`).
+ */
+export function stateWalkLeftOut(run: RunData, state: Captured): string | null {
+  const evidence = run.stateEvidence?.[state.id];
+  const validity = stateWalkValidity(evidence?.tabwalk, evidence?.focusCovered, evidence?.heldAfterZoom200);
+  return validity.forwardValid ? null : (validity.reasonNl ?? "de Tab-loop telt niet voor deze toestand");
+}
+
+/** The stops of the forward walk of a state that the default walk of its page did not have; every page when it is outside the sample. */
+function stateOwnStops(run: RunData, state: Captured): Stop[] {
+  return withoutPageStops(run.stateEvidence?.[state.id]?.tabwalk?.stops ?? [], pageWalksOfState(run, state).flatMap((walk) => walk.stops));
+}
+
+/**
+ * The walks of the page a state was opened on, in the same window: the narrow walk for a state opened
+ * narrow, the default walk otherwise. Every page when the state was opened on a page outside the sample.
+ */
+function pageWalksOfState(run: RunData, state: Captured): PageData["tabwalk"][] {
+  const own = pageOfState(run, state);
+  const narrow = state.viewport !== null && state.viewport !== undefined && state.viewport.width <= NARROW_STATE_WIDTH;
+  return (own ? [own] : run.pages).map((page) => (narrow && page.tabwalkNarrow ? { ...page.tabwalkNarrow, focusThrownAwayBy: page.tabwalkNarrow.focusThrownAwayBy ?? [] } : page.tabwalk));
+}
+
+/** How to open a state in a session, for a row seen there: a blocker with its page and --with-blockers, a component or process by its name. */
+const openOfState = (run: RunData, id: string): string | null => {
+  const state = reachedStates(run).find((entry) => entry.id === id);
+  return state ? openCommand(state, run) : null;
+};
+
+/**
+ * Every Tab stop the run measured: on the pages in light and dark, in the narrow window, and in each opened
+ * state of the site model. From a state only the stops the default walk of its page did not have: a walk that
+ * leaves a menu goes on through the page, and those stops are rows of the page already.
+ */
+function placedStops(run: RunData): PlacedStop[] {
+  const placed: PlacedStop[] = [];
+  const add = (stops: Stop[] | undefined, scheme: PlacedStop["scheme"], seenAt: string, page: string | null, dir: string | null): void => {
+    // A crop of a page walk lies in the folder of the page; one of a state walk is named from the run folder.
+    for (const stop of stops ?? []) placed.push({ stop, scheme, seenAt, page, screenshot: stop.focusScreenshot ? (dir ? `${dir}/${stop.focusScreenshot}` : stop.focusScreenshot) : null });
+  };
+  for (const page of run.pages) {
+    add(page.tabwalk.stops, "light", STANDARD_SEEN, page.label, page.dir);
+    add(page.tabwalkDark?.stops, "dark", STANDARD_SEEN, page.label, page.dir);
+    add(page.tabwalkNarrow?.stops, "light", NARROW_SEEN, page.label, page.dir);
+  }
+  for (const state of reachedStates(run)) if (!stateWalkLeftOut(run, state)) add(stateOwnStops(run, state), "light", state.id, null, null);
+  return placed;
+}
+
+/** Rows of a table of Tab stops: at most this many, the rest listed in short under `rowsLeftOut`. */
+const STOP_ROWS = 40;
+/** Rows listed in short under `rowsLeftOut`, per table; `count` has them all. */
+const STOP_ROWS_LISTED = 100;
+/** Buttons and fields: kept first when a table of Tab stops is cut short, since a site has far fewer of them than links. */
+const CONTROL_TAGS = new Set(["button", "input", "select", "textarea", "summary"]);
+
+/** Other places of one row, with their own crop: at most this many, the rest counted. */
+const ELSEWHERE = 5;
+
+interface PlacedGroup<T> {
+  example: T;
+  count: number;
+  pages: string[];
+  seenAt: string[];
+  /** The first item at each place, in the order of `seenAt`. */
+  firstAt: T[];
+}
+
+/** `group` for items that carry where they were seen: one row per key, with the pages and the places together. */
+function groupPlaced<T extends { seenAt: string; page: string | null }>(items: T[], key: (item: T) => string): PlacedGroup<T>[] {
+  const groups = new Map<string, PlacedGroup<T>>();
+  for (const item of items) {
+    const id = key(item);
+    const found = groups.get(id) ?? { example: item, count: 0, pages: [], seenAt: [], firstAt: [] };
+    groups.set(id, found);
+    found.count++;
+    if (item.page && !found.pages.includes(item.page)) found.pages.push(item.page);
+    if (!found.seenAt.includes(item.seenAt)) {
+      found.seenAt.push(item.seenAt);
+      found.firstAt.push(item);
+    }
+  }
+  return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value);
+}
 
 /** The Tab walk in the narrow window, laid next to the links and controls that are there. */
 function narrowWalk(run: RunData): Record<string, unknown> {
@@ -891,10 +1692,11 @@ function narrowWalk(run: RunData): Record<string, unknown> {
  * Focus in every opened state of the site model (a dialog, a side menu, a menu): forward with Tab,
  * back with Shift+Tab and along with the arrow keys, with what lay over the middle of each stop (WCAG 2.4.11).
  */
-function focusInStates(run: RunData): Record<string, unknown> {
+function focusInStates(run: RunData, criterion: string | undefined): Record<string, unknown> {
   if (!run.siteModel) return { examined: false, note: "Deze run heeft geen sitemodel; er zijn geen geopende toestanden." };
   const states = reachedStates(run);
   const withWalks = states.filter((state) => run.stateEvidence?.[state.id]?.focusCovered !== undefined);
+  const unreached = readsStates("keyboard", criterion) ? unreachedInStates(run) : null;
   const rows = states.map((state) => {
     const evidence = run.stateEvidence?.[state.id];
     const forward = evidence?.tabwalk;
@@ -910,6 +1712,7 @@ function focusInStates(run: RunData): Record<string, unknown> {
       backAndArrows: walks ? walks.map((walk) => ({ key: walk.key, from: walk.from, outcome: walk.outcome, stops: walk.stops.length })) : "niet gemeten",
       stillOpenAfterwards: evidence?.focusCovered?.stateStillReachedAfterwards ?? null,
       stopsWithSomethingOverTheMiddle: covered,
+      ...unreached?.perState.get(state.id),
     };
   });
   return {
@@ -918,6 +1721,58 @@ function focusInStates(run: RunData): Record<string, unknown> {
     statesExamined: withWalks.length,
     statesNotWalkedBackward: states.filter((state) => !withWalks.includes(state)).map((state) => ({ state: state.id, reasonNl: state.variantsNotReached?.find((entry) => entry.variant === "focusCovered")?.reasonNl ?? "in deze run niet gemeten" })),
     rows,
+    notReachedByTab: unreached?.section,
+  };
+}
+
+type Focusable = ReturnType<typeof expectedFocusable>[number];
+
+/**
+ * Links and controls that only an opened state showed and that can take focus according to the accessibility
+ * tree, laid next to the walks in that state: forward with Tab from where focus was after opening, and back
+ * with Shift+Tab and along with the arrow keys. Whether the walks saw all of the state is `stateWalkValidity`:
+ * only then does an element they missed count as not reached; otherwise it is not examined, with the reason.
+ */
+function unreachedInStates(run: RunData): { perState: Map<string, Record<string, unknown>>; section: Record<string, unknown> } {
+  const perState = new Map<string, Record<string, unknown>>();
+  const notExamined = statesNotExaminedNl(run);
+  if (notExamined) return { perState, section: { examined: false, note: notExamined } };
+  const fresh = newElementsPerState(run, { pick: (facts: Facts): Focusable[] => expectedFocusable({ facts } as PageData) });
+  const missedPerState = new Map<string, NewInState<Focusable>[]>();
+  const open: { state: string; reasonNl: string; elements: number }[] = [];
+  for (const state of statesWithFacts(run)) {
+    const evidence = run.stateEvidence![state.id]!;
+    const walks = stateWalkValidity(evidence.tabwalk, evidence.focusCovered, evidence.heldAfterZoom200);
+    const forward = walks.forwardValid ? evidence.tabwalk : undefined;
+    const back = walks.backValid ? (evidence.focusCovered?.walks ?? []) : [];
+    // Where focus was after opening counts as reached, and so does an element that took focus and threw it away; only from a walk around which the state held.
+    const reachedAt = [...(forward?.initialFocus ? [forward.initialFocus] : []), ...(forward?.stops ?? []), ...(forward?.focusThrownAwayBy ?? []), ...back.flatMap((walk) => walk.stops)].map((stop) => ({ where: "where" in stop ? stop.where : where(stop), tag: stop.tag, text: stop.text }));
+    const reached = new Set([...reachedAt.map((stop) => stop.where), ...back.flatMap((walk) => (walk.from ? [walk.from] : []))]);
+    // The walks back are made in a second opening, where the paths can differ: an element with text also counts as reached by its text.
+    const reachedText = new Set(reachedAt.filter((stop) => norm(stop.text)).map((stop) => `${stop.tag}|${norm(stop.text).slice(0, 40)}`));
+    const missed = (fresh.get(state.id) ?? []).filter(({ item }) => !reached.has(where(item)) && !(norm(item.text) && reachedText.has(`${item.tag}|${norm(item.text).slice(0, 40)}`)));
+    // An element without text is found back only by its path. When the second opening started somewhere else, its paths need not be those of the first: such an element is not examined.
+    const sameStart = back.length === 0 || back.every((walk) => walk.from === null || (forward?.initialFocus ? walk.from === where(forward.initialFocus) : false));
+    const sure = missed.filter(({ item }) => norm(item.text) || sameStart);
+    const unsure = missed.length - sure.length;
+    const reasonNl = walks.sawAll ? (unsure > 0 ? "zonder tekst, en de tweede opening begon op een andere plek: op het pad niet terug te vinden" : null) : walks.reasonNl;
+    perState.set(state.id, { focusableOnlyInState: fresh.get(state.id)?.length ?? 0, notReachedByTab: missed.length === 0 ? 0 : walks.sawAll && unsure === 0 ? sure.length : null, ...(walks.sawAll && unsure > 0 && sure.length > 0 ? { notReachedAtLeast: sure.length } : {}), ...(reasonNl && missed.length > 0 ? { notReachedNotExaminedNl: reasonNl } : {}) });
+    if (!walks.sawAll) {
+      if (missed.length > 0) open.push({ state: state.id, reasonNl: reasonNl!, elements: missed.length });
+      continue;
+    }
+    if (unsure > 0) open.push({ state: state.id, reasonNl: reasonNl!, elements: unsure });
+    missedPerState.set(state.id, sure);
+  }
+  const unreached = groupOverStates(run, missedPerState);
+  return {
+    perState,
+    section: {
+      examined: true,
+      method: `${STATES_SEE_NL} Per toestand zijn de links en bedieningselementen genomen die alleen in die toestand te zien waren en volgens de toegankelijkheidsboom focus kunnen krijgen, zoals op de pagina's. Ze zijn gelegd naast de stops van de Tab-loop vooruit en van de lopen met Shift+Tab en de pijltjestoetsen. Alleen als de lopen samen de hele toestand zagen (de loop vooruit kwam terug bij zijn eerste stop, of ging rond samen met een loop terug met Shift+Tab, en de toestand bleef voor en na de loop open), telt een element dat ze niet bereikten als niet bereikt (\`rows\`). Anders is het niet onderzocht (\`notExamined\`, met de reden); dat zegt niet dat het bereikbaar is. Een element zonder eigen tekst is in de tweede opening alleen op zijn pad terug te vinden; begon die opening op een andere plek, dan is het ook niet onderzocht.`,
+      rows: unreached.map((row) => ({ tag: row.item.tag, role: row.item.ax?.role ?? null, name: axName(row.item), text: row.item.text.slice(0, 60) || null, region: row.item.region, occurrences: row.count, ...seenWhere(row), where: where(row.item) })),
+      notExamined: open,
+    },
   };
 }
 
@@ -956,13 +1811,63 @@ export const keyboard: Extractor = (run, criterion) => {
     });
     return { page, expected: expected.length, unreached, backwardJumps };
   });
-  const stops = (page: PageData) => page.tabwalk.stops;
-  const describeStop = (entry: Group<PageData["tabwalk"]["stops"][number]>) => ({ tag: entry.example.tag, name: axName(entry.example) || entry.example.text.slice(0, 60), region: entry.example.region, pixelShare: entry.example.focusPixelShare, outline: entry.example.outline, indicatorColour: entry.example.indicatorColour ?? null, indicatorOver: entry.example.indicatorOver ?? null, indicatorRatio: entry.example.indicatorRatio ?? null, screenshot: entry.example.focusScreenshot ? `${run.pages.find((page) => page.label === entry.pages[0])!.dir}/${entry.example.focusScreenshot}` : null, occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) });
-  const key = (stop: PageData["tabwalk"]["stops"][number]): string => `${stop.tag}|${stop.text.slice(0, 40)}|${stop.region}`;
+  // The stops in light: the default window, the narrow window and the opened states, one row per element with where it was seen.
+  const light = placedStops(run).filter((item) => item.scheme === "light");
+  const onPages = light.filter((item) => item.page !== null);
+  const describeStop = (entry: PlacedGroup<PlacedStop>) => {
+    const stop = entry.example.stop;
+    return {
+      tag: stop.tag,
+      name: axName(stop) || stop.text.slice(0, 60),
+      region: stop.region,
+      pixelShare: stop.focusPixelShare,
+      outline: stop.outline,
+      indicatorColour: stop.indicatorColour ?? null,
+      indicatorOver: stop.indicatorOver ?? null,
+      indicatorRatio: stop.indicatorRatio ?? null,
+      screenshot: entry.example.screenshot,
+      ...(entry.example.page === null ? { open: openOfState(run, entry.example.seenAt) } : {}),
+      occurrences: entry.count,
+      pages: pagesText(entry.pages, run.pages.length),
+      firstPage: entry.pages[0] ?? null,
+      seenAt: entry.seenAt,
+      // The same element in the narrow window or in a state has a crop of its own there.
+      ...(entry.firstAt.length > 1 ? { elsewhere: entry.firstAt.slice(1, 1 + ELSEWHERE).map((item) => ({ seenAt: item.seenAt, pixelShare: item.stop.focusPixelShare, screenshot: item.screenshot, ...(item.page === null ? { open: openOfState(run, item.seenAt) } : {}) })), ...(entry.firstAt.length - 1 > ELSEWHERE ? { elsewhereCount: entry.firstAt.length - 1 } : {}) } : {}),
+      where: where(stop),
+    };
+  };
+  const key = stopKey;
+  const stopsWhere = (items: PlacedStop[], pick: (stop: Stop) => boolean, by: (stop: Stop) => string = key) => groupPlaced(items.filter((item) => pick(item.stop)), (item) => by(item.stop));
+  // A site whose focus never shows has a row for every element. The rows kept are the ones that say most: buttons and
+  // fields before links, then what only a state has, then what occurs most. The rest is listed in short, to measure.
+  const leftOut: Record<string, { count: number; rows: { tag: string; name: string; seenAt: string[]; firstPage: string | null }[] }> = {};
+  const capped = <T extends { tag: string; name: string; seenAt: string[]; firstPage: string | null; occurrences: number }>(name: string, rows: T[]): T[] => {
+    if (rows.length <= STOP_ROWS) return rows;
+    const onlyInStates = (row: T): boolean => row.seenAt.every((seenAt) => seenAt !== STANDARD_SEEN && !seenAt.endsWith(" breed"));
+    const rank = (row: T): number[] => [CONTROL_TAGS.has(row.tag) ? 0 : 1, onlyInStates(row) ? 0 : 1, -row.occurrences];
+    const order = rows.map((row, index) => ({ row, index, rank: rank(row) })).sort((a, b) => a.rank.map((value, at) => value - b.rank[at]!).find((difference) => difference !== 0) ?? a.index - b.index);
+    const kept = new Set(order.slice(0, STOP_ROWS).map((entry) => entry.index));
+    const dropped = order.slice(STOP_ROWS).map((entry) => entry.row);
+    leftOut[name] = { count: dropped.length, rows: dropped.slice(0, STOP_ROWS_LISTED).map((row) => ({ tag: row.tag, name: row.name, seenAt: row.seenAt, firstPage: row.firstPage })) };
+    // The rows kept stay in the order of the table.
+    return rows.filter((_, index) => kept.has(index));
+  };
+  const thrownAway = [
+    ...run.pages.flatMap((page) => [...(page.tabwalk.focusThrownAwayBy ?? []).map((entry) => ({ entry, seenAt: STANDARD_SEEN, page: page.label })), ...(page.tabwalkNarrow?.focusThrownAwayBy ?? []).map((entry) => ({ entry, seenAt: NARROW_SEEN, page: page.label }))]),
+    // In a state only when it was still open after the walk, and only what the page of the state does not do by itself.
+    ...reachedStates(run).flatMap((state) => {
+      if (stateWalkLeftOut(run, state)) return [];
+      const onPage = new Set(pageWalksOfState(run, state).flatMap((walk) => (walk.focusThrownAwayBy ?? []).map((entry) => `${entry.tag}|${entry.text}`)));
+      return (run.stateEvidence![state.id]!.tabwalk!.focusThrownAwayBy ?? []).filter((entry) => !onPage.has(`${entry.tag}|${entry.text}`)).map((entry) => ({ entry, seenAt: state.id, page: null }));
+    }),
+  ];
+  const walkedStates = reachedStates(run).filter((state) => !stateWalkLeftOut(run, state));
   return {
     pagesExamined: run.pages.length,
     tabStopsExamined: run.pages.reduce((sum, page) => sum + page.tabwalk.stopCount, 0),
-    method: "Elke pagina is met de Tab-toets doorlopen tot de focus het document verliet. Per stop is een schermafbeelding met en zonder focus vergeleken. Vanaf elke Tab-stop zijn daarna de pijltjestoetsen ingedrukt; elementen die zo focus kregen tellen als bereikt.",
+    tabStopsExaminedElsewhere: { narrowWindow: run.pages.reduce((sum, page) => sum + (page.tabwalkNarrow?.stopCount ?? 0), 0), states: walkedStates.reduce((sum, state) => sum + (run.stateEvidence?.[state.id]?.tabwalk?.stopCount ?? 0), 0) },
+    ...(run.siteModel ? { stateWalksLeftOut: reachedStates(run).flatMap((state) => (stateWalkLeftOut(run, state) ? [{ state: state.id, reasonNl: stateWalkLeftOut(run, state) }] : [])) } : {}),
+    method: "Elke pagina is met de Tab-toets doorlopen tot de focus het document verliet. Per stop is een schermafbeelding met en zonder focus vergeleken. Vanaf elke Tab-stop zijn daarna de pijltjestoetsen ingedrukt; elementen die zo focus kregen tellen als bereikt. Dezelfde meting is gedaan in het venster van 360 pixels breed en in elke geopende toestand uit het sitemodel (vanaf waar de focus na het openen stond). Uit een toestand tellen alleen de stops die de Tab-loop van de eigen pagina niet had, en alleen als de toestand na de loop nog open was; `stateWalksLeftOut` noemt de toestanden waarvan de loop daarom niet meetelt. De tabellen met stops nemen die mee: `seenAt` zegt per rij waar het element zo voorkwam (`standaard`, `360 breed` of de naam van een toestand), `screenshot` is de uitsnede met focus van de eerste plek, en `elsewhere` geeft voor de andere plekken (hooguit vijf; `elsewhereCount` telt ze als het er meer zijn) hun eigen `pixelShare` en uitsnede. Een stop die een element met alleen een pictogram is, wordt herkend aan zijn naam, en zonder naam aan zijn plek. `focusIndicatorSamples` is alleen het standaardvenster. Een plek in een toestand heeft `open`: wat je achter `loep open` zet om er in een sessie te komen. Een toestand in een smal venster is vergeleken met de Tab-loop van de pagina in het smalle venster. De tabellen `noVisibleFocusChange`, `focusOutsideViewport` en `focusNotMeasured` hebben hooguit 40 rijen, met knoppen en velden eerst, dan wat alleen in een toestand voorkwam, dan wat het vaakst voorkwam; `rowsLeftOut` geeft het aantal dat er niet meer in paste en die rijen kort, met `firstPage`.",
     focusVisibleThreshold: FOCUS_VISIBLE_THRESHOLD,
     pages: perPage.map(({ page, expected, unreached, backwardJumps }) => ({ page: page.label, walk: page.tabwalk.outcome, stops: page.tabwalk.stopCount, focusableElements: expected, notReachedByTab: unreached.length, backwardJumps, orderScreenshot: `${page.dir}/probes/tabwalk.png` })),
     reachedWithArrowKeys: group(run, (page) => (page.tabwalk.arrowReach ?? []).map((entry) => ({ ...entry, count: entry.reached.length })), (entry) => `${entry.from}|${entry.key}|${entry.count}`).map((entry) => ({ fromTabStop: entry.example.from, key: entry.example.key, elementsReached: entry.example.count, examples: entry.example.reached.slice(0, 3).map((item) => `${item.tag} "${item.text}"`), pages: pagesText(entry.pages, run.pages.length) })),
@@ -970,26 +1875,30 @@ export const keyboard: Extractor = (run, criterion) => {
     trapped: perPage.filter(({ page }) => page.tabwalk.outcome === "trapped").map(({ page }) => ({ page: page.label, at: where(page.tabwalk.stops.at(-1)!) })),
     notReachedByTab: group(run, (page) => perPage.find((entry) => entry.page === page)!.unreached, (element) => `${element.tag}|${axName(element)}|${element.region}`).map((entry) => ({ tag: entry.example.tag, role: entry.example.ax?.role, name: axName(entry.example), region: entry.example.region, occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })),
     // Only where the clip showed the element itself: an element that is not painted has nothing to compare.
-    noVisibleFocusChange: group(run, (page) => stops(page).filter((stop) => stop.focusPixelShare !== null && stop.focusPixelShare < FOCUS_VISIBLE_THRESHOLD && stop.visible && stop.clipVerified !== false), key).map(describeStop),
-    focusOnElementThatIsNotVisible: group(run, (page) => stops(page).filter((stop) => !stop.visible && stop.inViewport), key).map(describeStop),
-    focusNotMeasured: group(run, (page) => stops(page).filter((stop) => stop.visible && stop.clipVerified === false), key).map((entry) => ({ ...describeStop(entry), reason: entry.example.focusNotMeasured ?? null })),
+    noVisibleFocusChange: capped("noVisibleFocusChange", stopsWhere(light, (stop) => stop.focusPixelShare !== null && stop.focusPixelShare < FOCUS_VISIBLE_THRESHOLD && stop.visible && stop.clipVerified !== false).map(describeStop)),
+    focusOnElementThatIsNotVisible: stopsWhere(light, (stop) => !stop.visible && stop.inViewport).map(describeStop),
+    // A stop in a state that was not measured says so: a menu that moves while it opens is a common reason there, not the page.
+    focusNotMeasured: capped("focusNotMeasured", stopsWhere(light, (stop) => stop.visible && stop.clipVerified === false).map((entry) => ({ ...describeStop(entry), reason: entry.example.page === null ? `niet gemeten in toestand ${entry.example.seenAt}: ${entry.example.stop.focusNotMeasured ?? "de uitsnede lag niet op het element"}` : (entry.example.stop.focusNotMeasured ?? null) }))),
     clipVerificationExamined: run.pages.every((page) => page.tabwalk.stops.every((stop) => stop.focusPixelShare === null || stop.clipVerified !== undefined)),
-    focusOutsideViewport: group(run, (page) => stops(page).filter((stop) => !stop.inViewport), key).map(describeStop),
-    focusCoveredByOtherContent: group(run, (page) => stops(page).filter((stop) => stop.coveredBy !== null), key).map((entry) => ({ ...describeStop(entry), coveredBy: entry.example.coveredBy?.join(" >>> ") })),
-    focusIndicatorSamples: group(run, (page) => stops(page).filter((stop) => stop.focusPixelShare !== null), (stop) => `${stop.tag}|${stop.region}|${stop.outline}`).slice(0, 24).map(describeStop),
+    focusOutsideViewport: capped("focusOutsideViewport", stopsWhere(light, (stop) => !stop.inViewport).map(describeStop)),
+    // On the pages, in both windows: what lay over a stop in a state is under `states`, with the walks back and along.
+    focusCoveredByOtherContent: stopsWhere(onPages, (stop) => stop.coveredBy !== null).map((entry) => ({ ...describeStop(entry), coveredBy: entry.example.stop.coveredBy?.join(" >>> ") })),
+    focusIndicatorSamples: stopsWhere(onPages.filter((item) => item.seenAt === STANDARD_SEEN), (stop) => stop.focusPixelShare !== null, (stop) => `${stop.tag}|${stop.region}|${stop.outline}`).slice(0, 24).map(describeStop),
     scrollRegionsWithoutKeyboardAccess: group(run, (page) => page.scrollRegions.filter((region) => !region.selfFocusable && !region.focusableInside), (region) => where(region)).map((entry) => ({ where: where(entry.example), text: entry.example.text.slice(0, 80), pages: pagesText(entry.pages, run.pages.length) })),
     // Only when a walk went through an embedded frame: the frame is one Tab stop of the page, these are the places inside it.
-    ...(run.pages.some((page) => stops(page).some((stop) => stop.frameStops))
-      ? { stopsInsideFrames: run.pages.flatMap((page) => stops(page).filter((stop) => stop.frameStops).map((stop) => ({ page: page.label, frame: where(stop), frameAddress: stop.frameStops![0]!.frameUrl.split("?")[0], stopsInside: stop.frameStops!.length, examples: stop.frameStops!.slice(0, 5).map((inner) => `${inner.tag} "${inner.text.slice(0, 40)}"`) }))) }
+    ...(run.pages.some((page) => page.tabwalk.stops.some((stop) => stop.frameStops))
+      ? { stopsInsideFrames: run.pages.flatMap((page) => page.tabwalk.stops.filter((stop) => stop.frameStops).map((stop) => ({ page: page.label, frame: where(stop), frameAddress: stop.frameStops![0]!.frameUrl.split("?")[0], stopsInside: stop.frameStops!.length, examples: stop.frameStops!.slice(0, 5).map((inner) => `${inner.tag} "${inner.text.slice(0, 40)}"`) }))) }
       : {}),
     // Only when it happened: an element that throws focus away when it gets it. A keyboard user is stuck there; the walk went on behind it to see the rest.
-    ...(run.pages.some((page) => (page.tabwalk.focusThrownAwayBy ?? []).length > 0)
-      ? { focusThrownAwayBy: group(run, (page) => page.tabwalk.focusThrownAwayBy ?? [], (entry) => `${entry.tag}|${entry.text}`).map((entry) => ({ tag: entry.example.tag, text: entry.example.text, where: entry.example.where, pages: pagesText(entry.pages, run.pages.length), note: "De stops daarna (reachedAfterFocusLoss) zijn bereikt doordat de proef de focus zelf verder zette; met de Tab-toets komt een gebruiker daar niet." })) }
+    ...(thrownAway.length > 0
+      ? { focusThrownAwayBy: groupPlaced(thrownAway, (item) => `${item.entry.tag}|${item.entry.text}`).map((entry) => ({ tag: entry.example.entry.tag, text: entry.example.entry.text, where: entry.example.entry.where, pages: pagesText(entry.pages, run.pages.length), seenAt: entry.seenAt, note: "De stops daarna (reachedAfterFocusLoss) zijn bereikt doordat de proef de focus zelf verder zette; met de Tab-toets komt een gebruiker daar niet." })) }
       : {}),
     narrow: narrowWalk(run),
-    states: focusInStates(run),
-    ...(criterion === "2.4.11" ? { anchorRedirects: anchorRedirects(run) } : {}),
+    states: focusInStates(run, criterion),
+    ...(criterion === "2.4.11" ? { anchorRedirects: anchorRedirects(run), fixedLayers: fixedLayers(run, ["wide", "narrow"], true) } : {}),
     firstStops: run.pages.slice(0, 3).map((page) => ({ page: page.label, order: page.tabwalk.stops.slice(0, 40).map((stop) => `${stop.index + 1}. ${stop.ax?.role ?? stop.tag} "${(axName(stop) || stop.text).slice(0, 40)}" [${stop.region ?? "-"}]`) })),
+    // After the tables above, which fill it: only when a table was cut short.
+    ...(Object.keys(leftOut).length > 0 ? { rowsLeftOut: leftOut } : {}),
   };
 };
 
@@ -1134,8 +2043,371 @@ function overflow(name: "reflow" | "zoom200" | "portrait", method: string): Extr
       note: "Bedieningselementen die bij deze afmeting niet zichtbaar zijn, kunnen in een uitklapmenu zitten. Dat is toegestaan als ze daar bereikbaar blijven; controleer dat op de schermafbeelding.",
       content: contentCompared(run, name),
       ...(name === "portrait" ? { rotation: rotation(run), componentsPerPageType: componentsPerPageType(run) } : {}),
+      ...(name === "portrait" ? {} : { states: overflowInStates(run, name, lost) }),
+      ...(name === "reflow" ? { fixedLayersNarrow: fixedLayers(run, ["narrow"], false) } : {}),
+      ...(name === "zoom200" ? { textScaling: textOnlyLarger(run) } : {}),
       screenshots: representativePages(run).map((page) => ({ page: page.label, file: `${page.dir}/probes/${name}.png` })),
     };
+  };
+}
+
+/** At most this many elements per state and kind: a state that loses more says enough with these and the count. */
+const STATE_ROWS = 12;
+
+/** An address without its query, fragment and closing slash: the page a state was opened on, however the recipe wrote it. */
+export function pageAddress(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return url.replace(/[?#].*$/, "").replace(/\/+$/, "");
+  }
+}
+
+/** The page of the sample a state was opened on; undefined for a state opened on a page outside the sample. */
+export const pageOfState = (run: RunData, state: { url: string | null }): PageData | undefined => run.pages.find((page) => pageAddress(page.item.url) === pageAddress(state.url));
+
+/** Why a state has no measurement at this size. */
+function notMeasuredNl(state: Captured, name: "reflow" | "zoom200"): string {
+  if (name === "zoom200" && state.viewport && state.viewport.width < ZOOM200_MIN_WIDTH) return `het venster van deze toestand is ${state.viewport.width} pixels breed; op 200% is dat smaller dan 320 pixels, en dat is de meting op 320 pixels van 1.4.10 (reflow.states)`;
+  return state.measurementsFailed?.find((entry) => entry.variant === name)?.reasonNl ?? state.variantsNotReached?.find((entry) => entry.variant === name)?.reasonNl ?? "in deze run niet gemeten";
+}
+
+/**
+ * The measurement at 320 pixels or at 200% in every opened state of the site model. Only what the
+ * page the state was opened on does not already show (`newInState`, by tag and name or text, not
+ * by path: a banner that a state adds shifts the paths of what follows it), and a control that is
+ * missing there at this size too is left out. What an earlier state already showed is counted, not
+ * repeated. A state where nothing new is found is only named.
+ */
+function overflowInStates(run: RunData, name: "reflow" | "zoom200", lostOf: (page: PageData) => string[]): Record<string, unknown> {
+  if (!run.siteModel || !run.siteStates) return { examined: false, note: "Deze run heeft geen sitemodel; er zijn geen geopende toestanden." };
+  const rows: Record<string, unknown>[] = [];
+  const withoutDifference: string[] = [];
+  const notMeasured: { state: string; reasonNl: string }[] = [];
+  const shown = { offenders: new Set<string>(), clipped: new Set<string>(), controls: new Set<string>() };
+  // Examples an earlier state did not show yet, with the count of all of them.
+  const capped = <T>(items: T[], seen: Set<string>, key: (item: T) => string, show: (item: T) => Record<string, unknown>): Record<string, unknown> => {
+    const fresh = items.filter((item) => !seen.has(key(item)));
+    for (const item of fresh.slice(0, STATE_ROWS)) seen.add(key(item));
+    return { count: items.length, examples: fresh.slice(0, STATE_ROWS).map(show), ...(items.length > fresh.length ? { alsoInAnEarlierState: items.length - fresh.length } : {}) };
+  };
+  for (const state of reachedStates(run)) {
+    const evidence = run.stateEvidence?.[state.id];
+    const measured = name === "zoom200" && state.viewport && state.viewport.width < ZOOM200_MIN_WIDTH ? undefined : evidence?.[name];
+    if (!measured) {
+      notMeasured.push({ state: state.id, reasonNl: notMeasuredNl(state, name) });
+      continue;
+    }
+    const page = pageOfState(run, state);
+    const compared = page ? [page] : run.pages;
+    // Over the whole list: of two identical elements in the state where the page had one, one is new.
+    const offenders = newInState(measured.offenders, mergeOnLoad(compared.map((other) => indexOnLoad(other[name].offenders))));
+    const clipped = newInState(measured.clipped, mergeOnLoad(compared.map((other) => indexOnLoad(other[name].clipped))));
+    const lostOnPage = new Set(compared.flatMap(lostOf));
+    const present = new Set(measured.visibleControls);
+    // Compared with the controls of the state in its own window: what the opened part showed and is gone at this size.
+    const lost = evidence!.targets ? [...new Set(evidence!.targets.map((target) => `${target.tag}:${target.text}`))].filter((control) => !present.has(control) && !lostOnPage.has(control)).sort() : null;
+    const pageScrolls = page ? page[name].horizontalScroll : null;
+    const closedAtSize = measured.stateStillReachedAtSize === false;
+    const closedAfterwards = measured.stateStillReachedAfterwards === false;
+    if (!(measured.horizontalScroll && pageScrolls !== true) && offenders.length === 0 && clipped.length === 0 && lost !== null && lost.length === 0 && !closedAtSize && !closedAfterwards) {
+      withoutDifference.push(state.id);
+      continue;
+    }
+    rows.push({
+      state: state.id,
+      comparedWith: page ? page.label : "alle pagina's: de toestand ging open op een pagina buiten de steekproef",
+      viewport: measured.viewport ? `${measured.viewport.width}x${measured.viewport.height}` : null,
+      horizontalScroll: measured.horizontalScroll,
+      ...(measured.horizontalScroll ? { scrollWidth: measured.scrollWidth, pageAlsoScrolls: pageScrolls } : {}),
+      ...(offenders.length > 0 ? { elementsWiderThanViewport: capped(offenders, shown.offenders, contentKey, (element) => ({ tag: element.tag, text: element.text.slice(0, 60), right: element.right, ...scrollContainer(element.overflowContainer), where: where(element) })) } : {}),
+      ...(clipped.length > 0 ? { clippedText: capped(clipped, shown.clipped, contentKey, (element) => ({ tag: element.tag, text: element.text.slice(0, 80), textOverflow: element.textOverflow, region: element.region, where: where(element) })) } : {}),
+      ...(lost === null ? { controlsCompared: false, controlsNotComparedNl: "van deze toestand zijn de bedieningselementen in haar eigen venster niet vastgelegd, dus niet vast te stellen welke op deze afmeting wegvallen" } : lost.length > 0 ? { controlsNotVisibleAtThisSize: capped(lost, shown.controls, (control) => control, (control) => ({ control })) } : {}),
+      ...(closedAtSize
+        ? { openAtSize: false, noteNl: "Op deze afmeting stond de toestand niet meer open: deze rij is de pagina zonder de toestand. Meet de toestand zelf op deze afmeting." }
+        : closedAfterwards
+          ? { openAtSize: measured.stateStillReachedAtSize ?? null, openAfterRestore: false, noteNl: "Na het terugzetten van het venster stond de toestand niet meer open. Op deze afmeting zelf wel (of dat is niet vastgelegd, in een oudere run): bekijk de schermafbeelding voordat je op deze rij bouwt." }
+          : {}),
+      screenshot: state.files[`${name}Screenshot`] ?? null,
+    });
+  }
+  return {
+    examined: rows.length + withoutDifference.length > 0,
+    method: `Elke toestand uit het sitemodel die openging, is ${name === "reflow" ? "op 320 bij 256 pixels" : "in een venster van de helft van de breedte en de hoogte, zoals op 200% zoom"} gemeten zoals de pagina's. Een rij noemt alleen wat de pagina waarop de toestand openging (\`comparedWith\`) niet al toont, herkend aan het soort element en de tekst en niet aan de plek in de code: wat daar ook uitsteekt of is afgekapt, en bedieningselementen die daar op deze afmeting ook ontbreken, staan bij de pagina's en niet hier. Wat een eerdere toestand al als voorbeeld gaf, telt mee in \`count\` maar staat er niet nog eens (\`alsoInAnEarlierState\`). \`controlsNotVisibleAtThisSize\` vergelijkt met de bedieningselementen van de toestand in haar eigen venster. \`statesWithoutDifference\` noemt de toestanden waar niets nieuws is gevonden.`,
+    rows,
+    statesWithoutDifference: withoutDifference,
+    ...(notMeasured.length > 0 ? { statesNotMeasured: notMeasured } : {}),
+  };
+}
+
+/** The windows the fixed elements of a page were measured in. */
+const LAYER_WINDOWS = { wide: { size: "1280x800", select: (page: PageData) => page.overlays }, narrow: { size: "360x740", select: (page: PageData) => page.overlaysNarrow } } as const;
+
+/**
+ * Fixed and sticky elements that lie over text or controls of the page, with the share of the window
+ * they take and what lies under them at the top and further down. One row per element and window, with
+ * the pages it is on. An element in an opened state is named only when the pages do not already have it.
+ */
+export function fixedLayers(run: RunData, windows: (keyof typeof LAYER_WINDOWS)[], withStates: boolean): Record<string, unknown> {
+  const measured = windows.filter((window) => run.pages.some((page) => LAYER_WINDOWS[window].select(page)));
+  if (measured.length === 0) return { examined: false, note: "Vaste en meeschuivende elementen zijn in deze run niet gemeten." };
+  const show = (overlay: Overlay): Record<string, unknown> => ({
+    tag: overlay.tag,
+    text: overlay.text.replace(/\s+/g, " ").trim().slice(0, 60),
+    position: overlay.position,
+    shareOfWindow: overlay.share,
+    ...(overlay.covers ? { coversAtTop: covered(overlay.covers.top), coversScrolled: overlay.covers.scrolled ? covered(overlay.covers.scrolled) : null } : { covers: "niet gemeten" }),
+    where: where(overlay),
+  });
+  const covered = (count: NonNullable<Overlay["covers"]>["top"]): Record<string, unknown> => ({ textLines: `${count.text} van ${count.ofText}`, controls: `${count.controls} van ${count.ofControls}`, ...(count.example ? { example: count.example } : {}) });
+  const onPages = new Set<string>();
+  const rows = measured.flatMap((window) => {
+    const { size, select } = LAYER_WINDOWS[window];
+    const pagesMeasured = run.pages.filter((page) => select(page));
+    return group({ ...run, pages: pagesMeasured }, (page) => (select(page) ?? []).filter(coversContent), (overlay) => where(overlay)).map((entry) => {
+      onPages.add(where(entry.example));
+      return { window: size, ...show(entry.example), pages: pagesText(entry.pages, pagesMeasured.length) };
+    });
+  });
+  const overNothing = new Set(measured.flatMap((window) => run.pages.flatMap((page) => (LAYER_WINDOWS[window].select(page) ?? []).filter((overlay) => !coversContent(overlay)).map(where))));
+  // A run from before layers said whether they are a dialog cannot tell the dialog a state opened from a layer over the page.
+  const flagged = reachedStates(run).every((state) => (run.stateEvidence?.[state.id]?.overlays ?? []).every((overlay) => overlay.modal !== undefined));
+  const inStates =
+    withStates && flagged
+      ? reachedStates(run).flatMap((state) => {
+          const layers = run.stateEvidence?.[state.id]?.overlays ?? [];
+          // A dialog the state opened, and the backdrop without text behind it, are the state itself and not a layer over the page.
+          const hasDialog = layers.some((overlay) => overlay.modal === true);
+          return layers.filter((overlay) => coversContent(overlay) && !onPages.has(where(overlay)) && overlay.modal !== true && !(hasDialog && overlay.text.trim() === "")).map((overlay) => ({ state: state.id, window: state.viewport ? `${state.viewport.width}x${state.viewport.height}` : null, ...show(overlay) }));
+        })
+      : [];
+  return {
+    examined: true,
+    method: `Op elke pagina zijn de elementen met \`position: fixed\` of \`sticky\` gemeten (${measured.map((window) => LAYER_WINDOWS[window].size).join(" en ")}${withStates ? ", en in elke toestand uit het sitemodel" : ""}): welk deel van het venster ze innemen en hoeveel regels tekst en bedieningselementen van de pagina eronder liggen, met de pagina bovenaan en verder naar beneden gescrold. Een rij staat er alleen als het element over tekst of bedieningselementen ligt; \`layersOverNothing\` telt de vaste elementen naast de content.${withStates ? ` \`inStates\` noemt alleen wat de pagina's niet al hebben, zonder de dialoog die de toestand opende en de achtergrond daarachter, hoogstens ${STATE_ROWS} met het totaal in \`inStatesCount\`.` : ""}`,
+    rows,
+    ...(withStates && flagged ? { inStates: inStates.slice(0, STATE_ROWS), ...(inStates.length > STATE_ROWS ? { inStatesCount: inStates.length } : {}) } : {}),
+    ...(withStates && !flagged ? { inStatesNotShownNl: "In deze run zeggen de vaste lagen in de toestanden niet of ze een dialoog zijn, dus is de dialoog die een toestand opende niet te scheiden van een laag over de pagina. Vaste lagen in toestanden staan daarom niet in deze tabel; de bedekte focus in toestanden staat in `keyboard.states`." } : {}),
+    layersOverNothing: overNothing.size,
+  };
+}
+
+/** Rows of one list of the dossier at most: a site that switches to its narrow layout with larger text can lose its whole menu on every page. */
+const TEXT_SCALING_ROWS = 30;
+/** More rows than this from one region become one row with examples: a menu that goes behind a button is one thing to look at. */
+const REGION_ROWS = 3;
+
+const capped = <T>(rows: T[], folded = 0): { rows: T[]; more: number } => ({ rows: rows.slice(0, TEXT_SCALING_ROWS), more: Math.max(0, rows.length - TEXT_SCALING_ROWS) + folded });
+
+/** The main content first, then what has no landmark, then header, navigation, footer and the rest around it. */
+const regionRank = (region: string | null | undefined): number => (region === null || region === undefined ? 1 : region.startsWith("main") ? 0 : 2);
+
+/**
+ * One answer over the pages a row stands on: true or false when every page says so, the pages
+ * where it holds when only some do, null when it holds nowhere and some page could not tell.
+ */
+function acrossPages(pages: string[], total: number, holds: (label: string) => boolean | null): boolean | string | null {
+  const answers = pages.map((label) => [label, holds(label)] as const);
+  const yes = answers.filter(([, value]) => value === true).map(([label]) => label);
+  if (yes.length === pages.length) return true;
+  if (yes.length > 0) return pagesText(yes, total);
+  return answers.every(([, value]) => value === false) ? false : null;
+}
+
+type RegionRow = { region: string | null; pages: string; alsoNotVisibleAt200PercentZoom: boolean | string | null };
+
+/**
+ * Rows sorted with the main content first. Around the main content (navigation, header, footer)
+ * the rows of one region that agree on whether 200% zoom shows them become one row with the count
+ * and the first examples, when there are more than a few: a menu that goes behind a button is one
+ * thing to look at. A row that is not visible at 200% zoom either stays on its own: that can be a loss.
+ * `folded` counts the rows that only stand in such a row as a number.
+ */
+function byRegion<T extends RegionRow>(rows: T[], label: (row: T) => string): { rows: (T | Record<string, unknown>)[]; folded: number } {
+  const out: { rank: number; row: T | Record<string, unknown> }[] = [];
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    if (regionRank(row.region) !== 2 || row.alsoNotVisibleAt200PercentZoom === true) out.push({ rank: regionRank(row.region), row });
+    else {
+      const key = `${row.region}\u0000${JSON.stringify(row.alsoNotVisibleAt200PercentZoom)}`;
+      groups.set(key, [...(groups.get(key) ?? []), row]);
+    }
+  }
+  let folded = 0;
+  for (const inGroup of groups.values()) {
+    if (inGroup.length <= REGION_ROWS) {
+      for (const row of inGroup) out.push({ rank: 2, row });
+      continue;
+    }
+    folded += inGroup.length - REGION_ROWS;
+    out.push({ rank: 2, row: { region: inGroup[0]!.region, rows: inGroup.length, examples: inGroup.slice(0, REGION_ROWS).map(label), pages: [...new Set(inGroup.map((row) => row.pages))].join(" | "), alsoNotVisibleAt200PercentZoom: inGroup[0]!.alsoNotVisibleAt200PercentZoom } });
+  }
+  return { rows: out.sort((a, b) => a.rank - b.rank).map((entry) => entry.row), folded };
+}
+
+/** A control as `controlKey` writes it: element, the first 40 characters of its text (which can hold a bar itself), region. */
+const parseControl = (key: string): { tag: string; text: string; region: string | null } => {
+  const first = key.indexOf("|");
+  const last = key.lastIndexOf("|");
+  if (first < 0 || first === last) return { tag: first < 0 ? key : key.slice(0, first), text: first < 0 ? "" : key.slice(first + 1), region: null };
+  const region = key.slice(last + 1);
+  return { tag: key.slice(0, first), text: key.slice(first + 1, last), region: region === "" || region === "null" ? null : region };
+};
+
+/**
+ * Text at 200% the other way a browser offers (WCAG 1.4.4): the default font size doubled in the
+ * default window, against the same page at the default size, and the size of each piece of text
+ * laid next to its size at 200% zoom. Per page, and per reached state of the site model; a state
+ * lists only what the pages do not already show.
+ */
+function textOnlyLarger(run: RunData): Record<string, unknown> {
+  const scalingOf = (page: PageData): TextScaling | null => (page.textScaling && !("failedNl" in page.textScaling) ? page.textScaling : null);
+  const measured = run.pages.filter((page) => scalingOf(page) !== null);
+  const failed = run.pages.flatMap((page) => (page.textScaling && "failedNl" in page.textScaling ? [{ page: page.label, reasonNl: page.textScaling.failedNl }] : []));
+  const states = reachedStates(run);
+  const stateScaling = states.flatMap((state) => {
+    const evidence = run.stateEvidence?.[state.id]?.textScaling;
+    return evidence && !("failedNl" in evidence) ? [{ state, evidence }] : [];
+  });
+  // Tried and failed: the reason. Not tried at all (an older or stopped sweep) is a gap of the sweep, which the gate reports.
+  const statesNotMeasured = states.flatMap((state) => {
+    const evidence = run.stateEvidence?.[state.id]?.textScaling;
+    return evidence && "failedNl" in evidence ? [{ state: state.id, reasonNl: evidence.failedNl }] : [];
+  });
+  const statesWithoutMeasurement = states.filter((state) => run.stateEvidence?.[state.id]?.textScaling === undefined).map((state) => state.id);
+  if (measured.length === 0 && stateScaling.length === 0) {
+    return {
+      examined: false,
+      note: "Alleen de tekst vergroten (de standaardlettergrootte verdubbeld) is in deze run niet door de veegronde gemeten. De poort meldt dat als gat van de veegronde; meet het zelf met `loep zoom` waar het budget reikt.",
+      ...(failed.length > 0 ? { notMeasured: failed } : {}),
+      ...(statesNotMeasured.length > 0 ? { statesNotMeasured } : {}),
+      ...(statesWithoutMeasurement.length > 0 ? { statesWithoutMeasurement } : {}),
+    };
+  }
+  const total = measured.length;
+  const of = { ...run, pages: measured };
+  const byLabel = new Map(measured.map((page) => [page.label, page]));
+  // Without the sizes at 200% zoom the two ways are not laid next to each other: byNeither and onlyByTextOnly then say nothing there.
+  const notCompared = (scaling: TextScaling): boolean => scaling.blocks > 0 && (scaling.comparedWithZoom ?? 0) === 0;
+  const squash = (text: string): string => text.replace(/\s+/g, " ").trim();
+  // Cut off at 200% zoom as well: true. Shown at 200% zoom and not cut off there: false. Not to be found among what zoom shows (another element, or no content measured): null, not "shown in full".
+  const clippedAtZoom = (label: string, element: { path: string[]; text: string }): boolean | null => {
+    const page = byLabel.get(label)!;
+    if (page.zoom200.clipped.some((clipped) => where(clipped) === where(element))) return true;
+    const content = page.zoom200.content;
+    if (!content) return null;
+    return content.headings.includes(squash(element.text)) || content.textBlocks.includes(squash(element.text)) ? false : null;
+  };
+  // Not shown at 200% zoom: not among the headings and text blocks of the zoom probe. Null in a run without that content.
+  const textGoneAtZoom = (label: string, text: string): boolean | null => {
+    const content = byLabel.get(label)!.zoom200.content;
+    return content ? !content.headings.includes(squash(text)) && !content.textBlocks.includes(squash(text)) : null;
+  };
+  // Not visible at 200% zoom: what `controlsNotVisibleAtThisSize` lists for the page. Null when the control is not among the targets of the page.
+  const controlGoneAtZoom = (label: string, key: string): boolean | null => {
+    const page = byLabel.get(label)!;
+    const control = parseControl(key);
+    const wide = page.targets.filter((target) => target.tag === control.tag && target.text.slice(0, 40) === control.text);
+    if (wide.length === 0) return null;
+    // A control that stands more than once: gone at zoom when fewer copies are visible there than in the default window.
+    const atZoom = page.zoom200.visibleControls.filter((visible) => wide.some((target) => visible === `${target.tag}:${target.text}`)).length;
+    return atZoom < wide.length;
+  };
+  const lostFirst = (row: { textLost: boolean | null }): number => (row.textLost === true ? 0 : row.textLost === null ? 1 : 2);
+  const clippedRows = group(of, (page) => scalingOf(page)!.textOnly.newlyClipped, (element) => where(element))
+    .map((entry) => ({
+      tag: entry.example.tag,
+      text: entry.example.text.slice(0, 80),
+      ...(entry.example.textOverflow !== undefined ? { textOverflow: entry.example.textOverflow } : {}),
+      ...textCutOf(entry.example as unknown as Record<string, unknown>),
+      region: entry.example.region ?? null,
+      // Lost with both ways of enlarging: what R2 asks. Only with the larger font size: zoom may still be the way that works.
+      alsoClippedAt200PercentZoom: acrossPages(entry.pages, total, (label) => clippedAtZoom(label, entry.example)),
+      pages: pagesText(entry.pages, total),
+      where: where(entry.example),
+    }))
+    // Lines of text that fall outside first, then the main content before what stands around it.
+    .sort((a, b) => lostFirst(a) - lostFirst(b) || regionRank(a.region) - regionRank(b.region));
+  const goneRows = group(of, (page) => scalingOf(page)!.textOnly.textGone, (element) => where(element)).map((entry) => ({
+    tag: entry.example.tag,
+    text: entry.example.text.slice(0, 80),
+    region: entry.example.region ?? null,
+    alsoNotVisibleAt200PercentZoom: acrossPages(entry.pages, total, (label) => textGoneAtZoom(label, entry.example.text)),
+    pages: pagesText(entry.pages, total),
+    where: where(entry.example),
+  }));
+  const controlRows = group(of, (page) => scalingOf(page)!.textOnly.controlsGone, (control) => control).map((entry) => ({
+    control: entry.example,
+    region: parseControl(entry.example).region,
+    alsoNotVisibleAt200PercentZoom: acrossPages(entry.pages, total, (label) => controlGoneAtZoom(label, entry.example)),
+    pages: pagesText(entry.pages, total),
+  }));
+  const growthRows = (select: (scaling: TextScaling) => TextGrowth[]) =>
+    group(of, (page) => select(scalingOf(page)!), (entry) => where(entry)).map((entry) => ({ tag: entry.example.tag, text: entry.example.text.slice(0, 60), drawn: entry.example.drawn, byZoom: entry.example.byZoom, byTextOnly: entry.example.byTextOnly, pages: pagesText(entry.pages, total), where: where(entry.example) }));
+  const clipped = capped(clippedRows);
+  const goneByRegion = byRegion(goneRows, (row) => row.text);
+  const controlsByRegion = byRegion(controlRows, (row) => row.control);
+  const gone = capped(goneByRegion.rows, goneByRegion.folded);
+  const controls = capped(controlsByRegion.rows, controlsByRegion.folded);
+  const neither = capped(growthRows((scaling) => scaling.byNeither));
+  const onlyText = capped(growthRows((scaling) => scaling.onlyByTextOnly));
+  const pagesScroll = measured.filter((page) => scalingOf(page)!.textOnly.horizontalScroll).map((page) => page.label);
+  // What a page already shows is not said again for a state.
+  const onPages = new Set([...clippedRows, ...goneRows].map((row) => row.where));
+  const controlsOnPages = new Set(controlRows.map((row) => row.control));
+  const stateRows = stateScaling.map(({ state, evidence }) => {
+    const newlyClipped = evidence.textOnly.newlyClipped.filter((element) => !onPages.has(where(element)));
+    const textGone = evidence.textOnly.textGone.filter((element) => !onPages.has(where(element)));
+    const controlsGone = evidence.textOnly.controlsGone.filter((control) => !controlsOnPages.has(control));
+    // A state in a window narrower than 640 pixels has no 200% of its own by design (#853): there zoom is the reflow at 320 pixels.
+    const width = evidence.viewport?.width ?? state.viewport?.width;
+    const narrow = width !== undefined && width < ZOOM200_MIN_WIDTH;
+    return {
+      state: state.id,
+      viewport: evidence.viewport ? `${evidence.viewport.width}x${evidence.viewport.height}` : null,
+      comparedWithZoom: evidence.comparedWithZoom ?? 0,
+      notComparedWithZoom: narrow ? false : notCompared(evidence),
+      ...(narrow ? { zoomNotApplicableNl: `niet van toepassing op smal scherm: het venster is ${width} pixels breed, op 200% zoom is dat smaller dan 320 pixels, en dat is de meting op 320 pixels van 1.4.10 (\`reflow.states\`)` } : {}),
+      newlyClippedText: newlyClipped.slice(0, TEXT_SCALING_ROWS).map((element) => ({ tag: element.tag, text: element.text.slice(0, 80), ...(element.textOverflow !== undefined ? { textOverflow: element.textOverflow } : {}), ...textCutOf(element as unknown as Record<string, unknown>), region: element.region ?? null, where: where(element) })),
+      textGone: textGone.slice(0, TEXT_SCALING_ROWS).map((element) => ({ tag: element.tag, text: element.text.slice(0, 80), region: element.region ?? null, where: where(element) })),
+      controlsGone: controlsGone.slice(0, TEXT_SCALING_ROWS),
+      byNeither: evidence.byNeither.length,
+      horizontalScroll: evidence.textOnly.horizontalScroll,
+      stillInThisStateAfterwards: evidence.stateStillReachedAfterwards ?? null,
+      screenshot: state.files.textScalingScreenshot ?? null,
+    };
+  });
+  // Sideways scrolling in a state says something only when the pages do not already scroll sideways.
+  const saysSomething = (row: (typeof stateRows)[number]): boolean => row.newlyClippedText.length > 0 || row.textGone.length > 0 || row.controlsGone.length > 0 || row.byNeither > 0 || row.notComparedWithZoom || (row.horizontalScroll && pagesScroll.length === 0);
+  return {
+    examined: true,
+    method: `${TEXT_SCALING_NOTE}. Op elke pagina is de pagina met de grotere lettergrootte gelegd naast dezelfde pagina op de gewone lettergrootte, in hetzelfde venster: \`newlyClippedText\` is tekst die pas met de grotere letters wordt afgekapt (regels die echt wegvallen eerst, de hoofdinhoud voor kop, navigatie en voet), \`textGone\` tekst die op de gewone grootte te zien was en met de grotere letters niet meer, \`controlsGone\` bedieningselementen die dan niet meer te zien zijn. Heeft een gebied rond de hoofdinhoud (navigatie, kop, voet) meer dan ${REGION_ROWS} rijen die het eens zijn over 200% zoom, dan staan ze als één rij met het aantal en de eerste voorbeelden; rijen die ook op 200% zoom niet te zien zijn, staan altijd los. De rijen die alleen in zo'n telling staan, tellen mee in \`textGoneNotListed\` en \`controlsGoneNotListed\`. \`alsoClippedAt200PercentZoom\` zegt of dezelfde tekst ook op 200% zoom is afgekapt (\`zoom.clippedText\`), \`alsoNotVisibleAt200PercentZoom\` of de tekst of het bedieningselement ook op 200% zoom niet te zien is (\`zoom.content\`, \`zoom.controlsNotVisibleAtThisSize\`). Waar: het gaat met beide manieren verloren. Onwaar: met zoom is het wel (volledig) te zien. Een lijst van pagina's: het geldt alleen op die pagina's. Null: niet na te gaan. \`byNeither\` is tekst die met geen van beide manieren twee keer zo groot wordt, \`onlyByTextOnly\` tekst die het alleen met de grotere lettergrootte haalt; \`notComparedWithZoom\` noemt pagina's met tekst waar de grootte op 200% zoom niet bekend was, zodat die twee lijsten daar niets zeggen. Tekst die over andere tekst heen valt, meet dit niet: bekijk daarvoor de schermafbeeldingen. In elke toestand uit het sitemodel is hetzelfde gemeten in het venster van die toestand (\`states\`); daar staat alleen wat de pagina's niet al tonen. Een toestand in een venster smaller dan ${ZOOM200_MIN_WIDTH} pixels heeft geen eigen meting op 200% zoom: op 200% is dat venster smaller dan 320 pixels, en dat is de meting op 320 pixels van 1.4.10 (\`reflow.states\`). Zo'n toestand heeft \`zoomNotApplicableNl\` en is geen plek die je zelf nameet; \`byNeither\` en \`onlyByTextOnly\` zeggen daar niets.`,
+    pagesExamined: measured.length,
+    ...(failed.length > 0 ? { notMeasured: failed } : {}),
+    pieces: {
+      measured: measured.reduce((sum, page) => sum + scalingOf(page)!.blocks, 0),
+      comparedWithZoom: measured.reduce((sum, page) => sum + (scalingOf(page)!.comparedWithZoom ?? 0), 0),
+      doubledByZoom: measured.reduce((sum, page) => sum + scalingOf(page)!.doubledByZoom, 0),
+      doubledByTextOnly: measured.reduce((sum, page) => sum + scalingOf(page)!.doubledByTextOnly, 0),
+    },
+    notComparedWithZoom: measured.filter((page) => notCompared(scalingOf(page)!)).map((page) => page.label),
+    newlyClippedText: clipped.rows,
+    ...(clipped.more > 0 ? { newlyClippedTextNotListed: clipped.more } : {}),
+    textGone: gone.rows,
+    ...(gone.more > 0 ? { textGoneNotListed: gone.more } : {}),
+    controlsGone: controls.rows,
+    ...(controls.more > 0 ? { controlsGoneNotListed: controls.more } : {}),
+    byNeither: neither.rows,
+    ...(neither.more > 0 ? { byNeitherNotListed: neither.more } : {}),
+    onlyByTextOnly: onlyText.rows,
+    ...(onlyText.more > 0 ? { onlyByTextOnlyNotListed: onlyText.more } : {}),
+    pagesWithHorizontalScroll: pagesScroll,
+    screenshots: representativePages(of).map((page) => ({ page: page.label, file: `${page.dir}/probes/textscaling.png` })),
+    states: stateRows.filter(saysSomething),
+    statesWithoutLoss: stateRows.filter((row) => !saysSomething(row)).map((row) => row.state),
+    statesNotMeasured,
+    statesWithoutMeasurement,
   };
 }
 
@@ -1241,6 +2513,8 @@ export const textSpacing: Extractor = (run) => {
 };
 
 export const MINIMUM_TARGET = 24;
+/** How many small targets with room enough the dossier shows as examples next to their count. */
+const ENOUGH_ROOM_EXAMPLES = 5;
 
 type TargetBox = PageData["targets"][number]["box"];
 const boxContains = (outer: TargetBox, inner: TargetBox): boolean => outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.width >= inner.x + inner.width && outer.y + outer.height >= inner.y + inner.height;
@@ -1269,16 +2543,24 @@ export const targetSize: Extractor = (run) => {
   const show = (target: ReturnType<typeof small>[number]) => ({ tag: target.tag, name: axName(target) || target.text.slice(0, 60), size: `${target.width}x${target.height}`, spacing: target.tooCloseTo ? `te dicht bij ${target.tooCloseTo}` : "genoeg ruimte: de cirkel van 24 pixels raakt geen ander doel", region: target.region, where: where(target), box: target.box });
   const rows = (select: (page: PageData) => Target[]) =>
     group(run, (page) => small(select(page)), (target) => `${target.tag}|${target.text.slice(0, 40)}|${target.width}x${target.height}|${target.region}|${target.tooCloseTo !== null}`).map((entry) => ({ ...show(entry.example), occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), firstPage: entry.pages[0] }));
+  // Only a row that is too close asks for a judgement; a small target with room enough is counted, with a few examples.
+  const split = <Row extends { spacing: string; box: unknown }>(all: Row[]) => {
+    const roomy = all.filter((row) => !row.spacing.startsWith("te dicht bij"));
+    return {
+      smallerThanMinimum: all.filter((row) => row.spacing.startsWith("te dicht bij")),
+      enoughRoom: { rows: roomy.length, examples: roomy.slice(0, ENOUGH_ROOM_EXAMPLES).map(({ spacing: _spacing, box: _box, ...rest }) => rest) },
+    };
+  };
   const measuredSmallest = run.pages.filter((page) => page.smallest?.targets !== undefined);
   return {
     pagesExamined: run.pages.length,
     targetsExamined: run.pages.reduce((sum, page) => sum + page.targets.length, 0),
-    method: `Afmeting van elk zichtbaar bedieningselement. Links in lopende tekst vallen onder de uitzondering en zijn niet meegeteld. Voor elk doel kleiner dan ${MINIMUM_TARGET} bij ${MINIMUM_TARGET} CSS-pixels is de uitzondering voor tussenruimte nagerekend: een cirkel van ${MINIMUM_TARGET} pixels om het midden mag geen ander doel raken en ook niet de cirkel van een ander klein doel (zie spacing). Gemeten in het standaardvenster, op 320 pixels breed (\`at320\`) en in elke toestand uit het sitemodel (\`states\`), elk met de bedieningselementen die daar zichtbaar zijn.`,
-    smallerThanMinimum: rows((page) => page.targets),
-    at320: measuredSmallest.length === 0 ? { examined: false, note: "Op 320 pixels breed zijn de afmetingen in deze run niet gemeten." } : { examined: true, pagesExamined: measuredSmallest.length, targetsExamined: measuredSmallest.reduce((sum, page) => sum + page.smallest!.targets.length, 0), smallerThanMinimum: rows((page) => page.smallest?.targets ?? []) },
+    method: `Afmeting van elk zichtbaar bedieningselement. Links in lopende tekst vallen onder de uitzondering en zijn niet meegeteld: een link telt als lopende tekst als hij zelf zichtbare tekst heeft en er in zijn blok, op dezelfde regel tot een regeleinde of een ander blok, een zichtbaar woord van minstens twee letters staat tussen de link en het eerstvolgende andere bedieningselement aan die kant. Cijfers, de huidige pagina (aria-current), tekst met aria-hidden, tekst van een element met een tabindex en tekst buiten het blok tellen niet. Een link die alleen in een lijstitem of alinea staat, zoals een paginanummer, is wel gemeten. Voor elk doel kleiner dan ${MINIMUM_TARGET} bij ${MINIMUM_TARGET} CSS-pixels is de uitzondering voor tussenruimte nagerekend: een cirkel van ${MINIMUM_TARGET} pixels om het midden mag geen ander doel raken en ook niet de cirkel van een ander klein doel (zie spacing). In \`smallerThanMinimum\` staan alleen de doelen die te dicht bij een ander doel liggen; de kleine doelen met genoeg ruimte staan geteld in \`enoughRoom\`, met hooguit ${ENOUGH_ROOM_EXAMPLES} voorbeelden. Gemeten in het standaardvenster, op 320 pixels breed (\`at320\`) en in elke toestand uit het sitemodel (\`states\`), elk met de bedieningselementen die daar zichtbaar zijn.`,
+    ...split(rows((page) => page.targets)),
+    at320: measuredSmallest.length === 0 ? { examined: false, note: "Op 320 pixels breed zijn de afmetingen in deze run niet gemeten." } : { examined: true, pagesExamined: measuredSmallest.length, targetsExamined: measuredSmallest.reduce((sum, page) => sum + page.smallest!.targets.length, 0), ...split(rows((page) => page.smallest?.targets ?? [])) },
     states: reachedStates(run).map((state) => {
       const targets = run.stateEvidence?.[state.id]?.targets;
-      return targets ? { state: state.id, examined: true, viewport: state.viewport ? `${state.viewport.width}x${state.viewport.height}` : null, targetsExamined: targets.length, smallerThanMinimum: small(targets).map(show) } : { state: state.id, examined: false };
+      return targets ? { state: state.id, examined: true, viewport: state.viewport ? `${state.viewport.width}x${state.viewport.height}` : null, targetsExamined: targets.length, ...split(small(targets).map(show)) } : { state: state.id, examined: false };
     }),
   };
 };
@@ -1318,21 +2600,87 @@ export const consistency: Extractor = (run) => {
   };
 };
 
-export const forms: Extractor = (run) => {
-  const fields = (page: PageData) => page.facts.controls.filter((control) => control.inForm || ["input", "select", "textarea"].includes(control.tag));
+export const forms: Extractor = (run, criterion) => {
+  const fields = (page: PageData) => formFields(page.facts);
   return {
     pagesExamined: run.pages.length,
     formsInInventory: run.inventory.totals.forms ?? 0,
     note: "Velden in gesloten dialogen en zijpanelen zijn hier meegeteld als ze in de DOM staan, ook als ze niet zichtbaar zijn.",
     fields: group(run, fields, (control) => [control.tag, control.type, axName(control), control.labelText, control.region].join("|")).map((entry) => ({ tag: entry.example.tag, type: entry.example.type, role: entry.example.ax?.role, accessibleName: axName(entry.example) || null, label: entry.example.labelText || null, placeholder: entry.example.placeholder, required: entry.example.required, autocomplete: entry.example.autocomplete, visible: entry.example.visible, region: entry.example.region, pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })),
+    inStates: fieldsInStates(run, criterion),
   };
 };
 
-export const tables: Extractor = (run) => ({
+/** One field the sweep pasted into, as a row of the dossier. */
+const pasteRow = (field: PasteField): Record<string, unknown> => ({
+  field: field.where,
+  kind: field.kind,
+  type: field.type,
+  accessibleName: field.name,
+  autocomplete: field.autocomplete,
+  onpaste: field.onpaste,
+  ...(field.pasted ? { pasted: field.pasted } : {}),
+  arrived: field.arrived,
+  prevented: field.prevented ? `${field.prevented}-handler` : null,
+  ...(field.reasonNl ? { reasonNl: field.reasonNl } : {}),
+  ...(field.notTriedNl ? { notTriedNl: field.notTriedNl } : {}),
+  ...(field.eventOnField === false ? { eventOnField: false } : {}),
+  ...(field.restored === false ? { restored: false } : {}),
+});
+
+/**
+ * Whether pasting works in every password field and field for a one-time code: on every page of the sample, behind the
+ * login too, and in every opened state of the site model (3.3.8). A field on more pages with the same outcome is one row;
+ * a field in more states too. A field of a state that the page it was opened on already has, with the same outcome, is
+ * left out: the login form in the header is not repeated for every menu that was opened.
+ */
+export const paste: Extractor = (run) => {
+  const measured = run.pages.filter((page) => page.paste);
+  const states = reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.paste);
+  if (measured.length === 0 && states.length === 0) return { examined: false, note: "In deze run is niet in wachtwoord- en codevelden geplakt: de veegronde is gedaan met een versie van loep van voor deze meting." };
+  const key = (field: PasteField): string => canonicalJson(pasteRow(field));
+  const fields = group(run, (page) => page.paste?.fields ?? [], key).map((entry) => ({ ...pasteRow(entry.example), pages: pagesText(entry.pages, run.pages.length) }));
+  const inStates = new Map<string, { row: Record<string, unknown>; states: string[] }>();
+  for (const state of states) {
+    const onPage = run.pages.find((page) => page.item.url === state.url);
+    const known = new Set((onPage?.paste?.fields ?? []).map(key));
+    for (const field of run.stateEvidence![state.id]!.paste!.fields) {
+      const id = key(field);
+      if (known.has(id)) continue;
+      const entry = inStates.get(id) ?? { row: pasteRow(field), states: [] };
+      if (!entry.states.includes(state.id)) entry.states.push(state.id);
+      inStates.set(id, entry);
+    }
+  }
+  const probes = [...measured.map((page) => page.paste!), ...states.map((state) => run.stateEvidence![state.id]!.paste!)];
+  const all = probes.flatMap((probe) => probe.fields);
+  const heldBack = probes.reduce((sum, probe) => ({ requests: sum.requests + (probe.heldBack?.requests ?? 0), socketMessages: sum.socketMessages + (probe.heldBack?.socketMessages ?? 0), socketsRefused: sum.socketsRefused + (probe.heldBack?.socketsRefused ?? 0) }), { requests: 0, socketMessages: 0, socketsRefused: 0 });
+  const notFound = [
+    ...measured.filter((page) => page.paste!.notFoundNl).map((page) => ({ page: page.label, noteNl: page.paste!.notFoundNl! })),
+    ...states.filter((state) => run.stateEvidence![state.id]!.paste!.notFoundNl).map((state) => ({ state: state.id, noteNl: run.stateEvidence![state.id]!.paste!.notFoundNl! })),
+  ];
+  return {
+    examined: true,
+    method:
+      "Per wachtwoordveld is de vaste testwaarde `text` op het klembord gezet en met Ctrl+V (Cmd+V) geplakt, zoals een gebruiker plakt; per veld voor een eenmalige code (`autocomplete=\"one-time-code\"`, of een naam als verificatiecode, sms-code of eenmalige code, maar geen veld van een betaalkaart; een code van een kaartlezer van de bank telt wel) de cijfers van `number`, ingekort tot wat het veld toelaat. Daarna is het veld teruggelezen. Op elke pagina van de steekproef, ook achter de inlog, en in elke geopende toestand uit het sitemodel. `arrived` zegt of de waarde aankwam (ook als het veld alleen het begin of de cijfers hield en de focus hield), `prevented` welke handler van de pagina het plakken tegenhield, `onpaste` wat er in de code van het veld staat. Er is geen toets behalve plakken ingedrukt en niets aangeklikt. Vanaf het begin van het plakken tot de pagina gesloten was, hield loep elk verzoek van de pagina en van een venster dat ze opende tegen, ook naar een testomgeving, elk bericht over een socket en elke nieuwe socket (`heldBack`); een navigatie kreeg een leeg antwoord. De pagina is daarna gestopt zonder dat ze verlaten werd, zodat ook wat ze bij het verlaten verstuurt niet wegging. Daarna kreeg het veld zijn oude waarde terug, zonder gebeurtenis; `restored: false` betekent dat het die na even wachten niet meer had. De pagina is daarna gesloten, zodat ook een controle die de pagina uitstelde niets verstuurde. Een veld dat verborgen, uitgeschakeld, alleen-lezen of al vol was of geen focus kreeg, is niet geprobeerd (`notTriedNl`).",
+    pagesExamined: measured.length,
+    ...(measured.length < run.pages.length ? { pagesNotExamined: run.pages.filter((page) => !page.paste).map((page) => page.label) } : {}),
+    statesExamined: states.length,
+    fieldsTried: all.filter((field) => field.arrived !== null).length,
+    pasteRefused: all.filter((field) => field.arrived === false).length,
+    heldBack,
+    ...(notFound.length > 0 ? { fieldsNotFound: notFound } : {}),
+    fields,
+    states: [...inStates.values()].map((entry) => ({ ...entry.row, states: entry.states })),
+  };
+};
+
+export const tables: Extractor = (run, criterion) => ({
   pagesExamined: run.pages.length,
   tablesExamined: run.pages.reduce((sum, page) => sum + page.facts.tables.length, 0),
   tables: group(run, (page) => page.facts.tables, (table) => where(table)).map((entry) => ({ caption: entry.example.caption, headerCells: entry.example.headerCells, rows: entry.example.rows, pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })),
   lists: run.inventory.totals.lists ?? 0,
+  inStates: tablesInStates(run, criterion),
 });
 
 /** Files a reviewer can open to look at the page itself, one page per template. */
@@ -1484,11 +2832,11 @@ function mediaTable(run: RunData): Record<string, unknown> {
 
 /** Timers in each state of the model: what the steps of its recipe started on top of what the page starts when it loads. */
 function timersAfterAction(run: RunData): Record<string, unknown> {
-  const states = reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.timers !== undefined);
+  const states = reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.facts?.timers !== undefined);
   if (states.length === 0) return { examined: false, note: "Timers die pas na een handeling starten, zijn in deze run niet geteld: er zijn geen toestanden uit een sitemodel vastgelegd, of de run is van voor deze telling." };
   const more = (inState: number[], atLoad: number[]): number[] => lostFrom(inState.map(String), atLoad.map(String)).map(Number);
   const rows = states.map((state) => {
-    const timers = run.stateEvidence![state.id]!.timers!;
+    const timers = run.stateEvidence![state.id]!.facts!.timers;
     const page = run.pages.find((entry) => entry.item.url === state.url) ?? run.pages.find((entry) => entry.item.url === run.recipes?.[state.recipe ?? ""]?.start?.url);
     const atLoad = page?.facts.timers ?? { intervals: [], longTimeouts: [] };
     return { state: state.id, kind: state.kind, comparedWithPage: page?.label ?? null, intervalsStartedAfterAction: more(timers.intervals, atLoad.intervals), longTimeoutsStartedAfterAction: more(timers.longTimeouts, atLoad.longTimeouts) };
@@ -1580,6 +2928,32 @@ function timeLimitsFound(run: RunData): Record<string, unknown> {
     storage,
     serverSession,
   };
+}
+
+/** How many attempts with a field that only changed look the dossier lists; `count` says how many there are. */
+const LOOK_ROWS = 25;
+
+/** Every attempt with a field that only changed look when its form was submitted, with where: the page, the state and the attempt. At most 25, with the count of all. */
+function fieldsOnlyChangedLook(forms: FormErrorState[]): { count: number; rows: Record<string, unknown>[] } {
+  const rows = forms.flatMap((form) =>
+    form.attempts
+      .filter((attempt) => (attempt.styleChangedOnly ?? []).length > 0)
+      .map((attempt) => ({ page: form.page, ...(form.state ? { state: form.state } : {}), form: form.form, input: attempt.input, fields: attempt.styleChangedOnly, screenshot: attempt.screenshot })),
+  );
+  return { count: rows.length, rows: rows.slice(0, LOOK_ROWS) };
+}
+
+/**
+ * What a probe did in the states of the site model, with only the rows that say something: the states
+ * it could not reach and those where it found something. A component or process of the model without a
+ * row was not examined either. Absent rows (an older run) say it was not done.
+ */
+function inStatesSummary<R extends { state: string; examined: boolean }>(run: RunData, rows: R[] | undefined, found: (row: R) => boolean): Record<string, unknown> {
+  if (rows === undefined) return { examined: false, note: "Niet gedaan in de toestanden van het sitemodel: de run is van voor deze meting, of heeft geen sitemodel." };
+  const withRow = new Set(rows.map((row) => row.state));
+  // A blocker has a state per size and scheme, of which only the first is probed: those are not listed as missing.
+  const withoutRow = (run.siteStates?.states ?? []).filter((state) => state.kind !== "blocker" && !withRow.has(state.id)).map((state) => ({ state: state.id, examined: false, reasonNl: "geen rij van de proef voor deze toestand" }));
+  return { examined: true, states: rows.length + withoutRow.length, reached: rows.filter((row) => row.examined).length, notReached: [...rows.filter((row) => !row.examined), ...withoutRow], withFindings: rows.filter((row) => row.examined && found(row)) };
 }
 
 /** Per state whose recipe fills in a form: whether it was sent, what that did, and the timers sending started. */
@@ -1679,7 +3053,7 @@ function listenerTable(run: RunData, events: string[]): { event: string; target:
 }
 
 /** Which pointer, drag and motion events the page listens for: where gesture criteria can apply at all. */
-export const pointer: Extractor = (run) => ({
+export const pointer: Extractor = (run, criterion) => ({
   pagesExamined: run.pages.length,
   method: "Elke registratie van een event listener is geteld vanaf het laden van de pagina, per soort event en per soort element.",
   gestureListeners: listenerTable(run, GESTURE_EVENTS),
@@ -1687,6 +3061,7 @@ export const pointer: Extractor = (run) => ({
   moveListeners: listenerTable(run, ["touchmove", "pointermove", "mousemove", "drag", "dragstart", "dragover", "gesturestart", "gesturechange"]),
   motionListeners: listenerTable(run, MOTION_EVENTS),
   frames: frameListenerTable(run),
+  inStates: pointerInStates(run, criterion),
   draggableElements: run.inventory.totals.draggable ?? 0,
   downEventProbe: run.states?.downEvents
     ? {
@@ -1697,6 +3072,7 @@ export const pointer: Extractor = (run) => ({
         actedOnDown: run.states.downEvents.filter((entry) => entry.changeOnDown !== null),
         actedAfterReleaseElsewhere: run.states.downEvents.filter((entry) => entry.changeAfterReleaseElsewhere !== null),
         noReaction: run.states.downEvents.filter((entry) => entry.changeOnDown === null && entry.changeAfterReleaseElsewhere === null).length,
+        ...blockedStepsField(run, ["pointer"]),
       }
     : { examined: false },
 });
@@ -1722,17 +3098,19 @@ export function knownPlayer(src: string | null): { player: string; singleKeyShor
   return player ? { player: player.name, singleKeyShortcuts: player.off(url.searchParams) ? "uitgezet" : "aan", parameterToSwitchOff: player.parameter, keys: player.keys } : null;
 }
 
-export const keyShortcuts: Extractor = (run) => ({
+export const keyShortcuts: Extractor = (run, criterion) => ({
   embeddedPlayers: {
     method: "Van elk ingesloten venster is het adres vergeleken met een lijst van bekende videospelers (Vimeo, YouTube). Die spelers hebben sneltoetsen van één teken die werken zodra de focus ergens in de speler staat, tenzij de site ze met een parameter in het adres uitzet. Dit is afgelezen van het adres; de speler hoeft er niet voor te laden. Andere spelers en vensters zijn niet herkend.",
     framesExamined: run.pages.reduce((sum, page) => sum + page.facts.iframes.length, 0),
     rows: group(run, (page) => page.facts.iframes.filter((frame) => knownPlayer(frame.src) !== null), (frame) => `${frame.src}`).map((entry) => ({ src: entry.example.src, ...knownPlayer(entry.example.src)!, pages: pagesText(entry.pages, run.pages.length) })),
     unrecognisedFrames: group(run, (page) => page.facts.iframes.filter((frame) => knownPlayer(frame.src) === null), (frame) => `${frame.src}`).map((entry) => ({ src: entry.example.src, title: entry.example.title, pages: pagesText(entry.pages, run.pages.length) })),
+    inStates: framesInStates(run, criterion),
   },
   pagesExamined: run.pages.length,
   method: "Toetsenbord-listeners en accesskey-attributen geteld. Een listener op document of window kan een sneltoets zijn; welke toets, is hieruit niet af te leiden.",
   keyListeners: listenerTable(run, KEY_EVENTS),
   accesskeys: run.inventory.totals.accesskeys ?? 0,
+  keyListenersInStates: keyListenersInStates(run, criterion),
 });
 
 const NOT_EXAMINED = { examined: false, note: "Het gedrag na interactie is in deze run niet onderzocht. Zonder dit onderdeel kan een criterium dat ervan afhangt geen 'passed' krijgen." };
@@ -1740,8 +3118,124 @@ const NOT_EXAMINED = { examined: false, note: "Het gedrag na interactie is in de
 /** Dialogs, side sheets and expanders: what happens to focus when they open and close. */
 export const dialogs: Extractor = (run) =>
   run.states
-    ? { examined: true, method: "Elke unieke knop die geen formulier verstuurt is één keer geactiveerd, eerst met Enter, dan met de spatiebalk, en pas daarna met een muisklik (zie activatedBy). Dat is gedaan op een breed scherm en, voor knoppen die alleen op een smal scherm bestaan, op 360 pixels breed (zie viewport). Opende er een dialoog, zijpaneel of uitklapper, dan is vastgelegd waar de focus heen ging, of Tab binnen bleef, of Escape sluit en of de focus terugkeert. Van elke geopende dialoog, uitklapper en elk geopend tabblad is een schermafbeelding gemaakt (screenshot); bij een uitklapper of tabblad staat de knop bovenaan en de geopende inhoud eronder. In runs van vóór deze toevoeging is screenshot bij uitklappers leeg. Bij een knop met kopiëren in naam of titel staat in clipboard wat de pagina tijdens het activeren naar het klembord schreef en of de browser het aannam; het klembord zelf is niet gelezen.", triggersExamined: run.states.examined.triggers, stepsNotExamined: run.states.skipped ?? [], dialogs: run.states.dialogs }
+    ? { examined: true, method: "Elke unieke knop die geen formulier verstuurt is één keer geactiveerd, eerst met Enter, dan met de spatiebalk, en pas daarna met een muisklik (zie activatedBy). Een reactie is een dialoog, een andere aria-expanded of aria-selected op de knop, een details dat opengaat, een ander adres, of tekst die verschijnt bij de knop (in wat aria-controls noemt, ernaast of in hetzelfde blok; een blok met een landmark of met meer dan een derde van de tekst van de pagina telt niet als blok) of in een statusgebied. Tekst en statusgebieden die veranderen terwijl er niets wordt ingedrukt (een klok, een carrousel die elke dia meldt; eenmaal per pagina twee seconden bekeken), tekst die verschijnt nadat de spatiebalk de pagina scrolde, en wat de muis bij aanwijzen al toont voor de klik, tellen niet. Tekst verder weg op de pagina telt niet mee (elsewhere). Na een reactie is de pagina gelezen tot de tekst twee keer achter elkaar gelijk bleef, hooguit anderhalve seconde, zodat resultaten na \"Laden...\" meetellen. stateChanged is onwaar als alleen tekst veranderde; een aria-expanded die pas na een animatie wisselt, telt als toestand. In appeared staat de tekst die verscheen (hooguit vijf stukken), met where en region; bij een statusgebied de rol en aria-live (statusRegion), hoe het gebied ervoor was (regionBefore) en of het de tekst uit zichzelf voorleest (announced; leeg als het gebied verborgen was of er niet stond en geen alert is). focusAfter zegt waar de focus daarna staat, transient dat de tekst binnen een seconde vanzelf wegging. Verscheen alleen tekst en is er niets verstuurd of tegengehouden, dan is de knop nog twee keer op dezelfde manier bediend: closesAgain is waar als de pagina na de tweede keer weer was als ervoor en de tekst na de derde keer terug was. Alleen een verzoek aan de site zelf (hetzelfde domein) of aan een adres waar de run mag versturen telt als versturen, en elk bericht over een socket; een telling van bezoeken bij een andere partij niet. Ging er zo iets weg of werd het tegengehouden, dan is de knop niet nog een keer bediend en noemt stoppedBy het eerste verzoek. requestBlocked zegt dat de run tijdens het bedienen een verzoek of bericht tegenhield; de tekst kan dan de reactie op het tegenhouden zijn. kind is dan \"uitklapper\" (closesAgain waar), \"tekst verschenen\" (closesAgain onwaar) of \"tekst verschenen, niet opnieuw bediend\". In runs van vóór deze toevoeging ontbreken stateChanged, appeared en requestBlocked, en telde alleen tekst niet als reactie. Dat is gedaan op een breed scherm en, voor knoppen die alleen op een smal scherm bestaan, op 360 pixels breed (zie viewport). Opende er een dialoog, zijpaneel of uitklapper, dan is vastgelegd waar de focus heen ging, of Tab binnen bleef, of Escape sluit en of de focus terugkeert. Van elke geopende dialoog, uitklapper en elk geopend tabblad is een schermafbeelding gemaakt (screenshot); bij een uitklapper of tabblad staat de knop bovenaan en de geopende inhoud eronder. In runs van vóór deze toevoeging is screenshot bij uitklappers leeg. Bij een knop met kopiëren in naam of titel staat in clipboard wat de pagina tijdens het activeren naar het klembord schreef en of de browser het aannam; het klembord zelf is niet gelezen. `triggerState` geeft van de knop `aria-expanded` (bij een summary of de details open zijn), `aria-selected` en `aria-pressed` vóór en na het bedienen; null is niet gezet. Bij een uitklapper of tabblad zegt `revealed` welk deel zichtbaar werd: het element dat `aria-controls` noemt, of anders het grootste deel dat zichtbaar werd (`where`), met de bedieningselementen erin en hun rol en naam (`controls`). Bij een uitklapper staan in `engineFailures` alleen de fouten en open vragen van de regel-engines op elementen in dat deel. `focusToOpened` zegt of de focus bij openen naar binnen ging (`movedOnOpen`) en anders na hoeveel Tab-stops vanaf de knop hij daar aankwam (`stopsBefore`, de eerste stops ertussen in `between`); `reached` onwaar wil zeggen: niet binnen `stopsWalked` keer Tab. Neemt wat openging de focus, dan is daarbinnen ook getabd en Escape geprobeerd, zoals bij een dialoog. Sluit Escape een dialoog of paneel niet, dan is de eigen sluitknop (een naam met sluit, close of ×) met Enter en daarna met de spatiebalk bediend: `closedBy` is \"Escape\", \"sluitknop\" of null, en `closeControl` noemt die knop, of het toetsenbord hem bereikt (`keyboard`), of hij sloot (`closes`) en of de focus naar de knop terugging. Een sluitknop die het toetsenbord niet bereikt, is niet aangeklikt. `modelState` is de toestand uit het sitemodel die de knop opende, null als het geen enkele is. In oudere runs ontbreken deze velden.", triggersExamined: run.states.examined.triggers, stepsNotExamined: notExaminedSteps(run, ["forms"]), dialogs: run.states.dialogs.map(dialogRow) }
     : NOT_EXAMINED;
+
+/** A dialog row without what belongs to other criteria: the structure and images of what opened, and the measurements in an unknown dialog, are under `revealedContent`. */
+function dialogRow(dialog: DialogState): Record<string, unknown> {
+  const { revealed, unknownDialog: _measured, ...rest } = dialog;
+  if (!revealed) return revealed === undefined ? rest : { ...rest, revealed };
+  const { headings: _headings, boldOnly: _boldOnly, lists: _lists, tables: _tables, images: _images, ...kept } = revealed;
+  return { ...rest, revealed: kept };
+}
+
+const REVEALED_METHOD: Record<string, string> = {
+  "1.3.1": "Elke knop buiten een formulier is één keer bediend (zie `dialogs` bij 4.1.2). Liet hij een deel van de pagina verschijnen dat geen dialoog is, zoals het antwoord bij een vraag of een menu, dan staan hier de koppen in dat deel (`headings`, met niveau), alinea's waarvan alle tekst vet is (`boldOnly`: ze zien eruit als een tussenkop en zijn er geen voor hulpsoftware), het aantal lijsten en tabellen, en wat de regel-engines voor dit criterium op elementen in dat deel vonden (`engineFailures`). Alleen delen met iets daarvan staan erin. Wat een toestand uit het sitemodel opende, staat bij `siteStates` en hier niet; `inModel` telt die.",
+  "1.1.1": "Elke knop buiten een formulier is één keer bediend (zie `dialogs` bij 4.1.2). Liet hij een deel van de pagina verschijnen dat geen dialoog is, zoals het antwoord bij een vraag, dan staan hier de afbeeldingen in dat deel met `alt`, de toegankelijke naam uit de toegankelijkheidsboom (`accessibleName`), of hulpsoftware ze overslaat (`ignored`) en of ze in een link of knop staan (`inControl`), en wat de regel-engines voor dit criterium op elementen in dat deel vonden. Een afbeelding die met dezelfde bron en alt al zichtbaar op een pagina staat, staat bij `images` en hier niet. Wat een toestand uit het sitemodel opende, staat bij `siteStates`; `inModel` telt die.",
+  "1.4.3": "Opende een knop een dialoog die met geen enkele toestand uit het sitemodel overeenkomt, dan is het contrast van de tekst in die dialoog gemeten zoals op een pagina, in licht. Hier staat per dialoog hoeveel tekst erin is gemeten (`measured`) en elke tekst die de eis niet haalt of niet te bepalen was (`rows`). Dialogen die het sitemodel wel kent, staan onder `contrast.states`.",
+  "2.5.8": "Opende een knop een dialoog die met geen enkele toestand uit het sitemodel overeenkomt, dan is van elk doel in die dialoog de afmeting gemeten zoals op een pagina. Hier staat per dialoog hoeveel doelen erin zijn gemeten (`measured`) en elk doel kleiner dan 24 bij 24 pixels dat niet in lopende tekst staat (`small`), met het dichtstbijzijnde doel binnen de cirkel van 24 pixels (`tooCloseTo`, null: ruimte genoeg). Dialogen die het sitemodel wel kent, staan onder `targetSize.states`.",
+  "2.4.7": "Opende een knop een dialoog die met geen enkele toestand uit het sitemodel overeenkomt, dan is vanaf de plek van de focus na het openen een korte Tab-wandeling gemaakt zoals op een pagina. Per stop: of het element in de dialoog staat (`inDialog`), of de browser `:focus-visible` gaf (`focusVisible`), de outline, of de stijl verandert met focus (`styleChanges`), het deel van de uitsnede dat met focus anders is (`focusPixelShare`), het contrast van de aanduiding (`indicatorRatio`) en de uitsnede met focus (`focusScreenshot`). `focusNotMeasured` zegt waarom een stop geen meting heeft.",
+};
+
+/**
+ * What a trigger opened that no other probe looks at, per criterion: the structure and images of what an expander
+ * revealed (1.3.1, 1.1.1), and contrast, target size and focus in a dialog that no state of the site model covers.
+ */
+export const revealedContent: Extractor = (run, criterion) => {
+  if (!run.states) return NOT_EXAMINED;
+  const method = `${REVEALED_METHOD[criterion] ?? ""} Rijen die op meer pagina's of breedtes hetzelfde zeggen, staan één keer, met de plekken in \`seenOn\`; na ${REVEALED_ROWS} rijen telt \`moreRows\` de rest.`;
+  if (!REVEALED_METHOD[criterion]) return { examined: false, note: `Voor ${criterion} levert dit onderdeel niets.` };
+  const opened = run.states.dialogs.filter((dialog) => dialog.opened);
+  if (!opened.some((dialog) => dialog.triggerState !== undefined)) return { examined: false, note: "In deze run is niet vastgelegd wat een bediende knop liet verschijnen; dat kwam in een latere versie van loep." };
+  const at = (dialog: DialogState): Record<string, unknown> => ({ page: dialog.page, viewport: dialog.viewport, trigger: dialog.trigger, kind: dialog.kind, screenshot: dialog.screenshot });
+  const failures = (dialog: DialogState): DialogState["engineFailures"] => dialog.engineFailures.filter((failure) => failure.criteria.includes(criterion));
+  if (criterion === "1.3.1" || criterion === "1.1.1") {
+    const revealed = opened.filter((dialog) => dialog.revealed);
+    const inModel = revealed.filter((dialog) => dialog.modelState).length;
+    // The file name of what the browser showed (currentSrc on both sides); an image without a source is never taken for another.
+    const fileOf = (src: string | null | undefined): string => (src ?? "").split("/").pop()!.split("?")[0]!;
+    const shownOnPages = new Set(run.pages.flatMap((page) => page.facts.images.filter((image) => image.visible && fileOf(image.src) !== "").map((image) => `${fileOf(image.src)}|${image.alt}`)));
+    const rows = revealed
+      .filter((dialog) => !dialog.modelState)
+      .flatMap((dialog): Record<string, unknown>[] => {
+        const region = dialog.revealed!;
+        const found = failures(dialog);
+        if (criterion === "1.3.1") {
+          if (region.headings.length === 0 && region.boldOnly.length === 0 && found.length === 0) return [];
+          return [{ ...at(dialog), where: region.where, headings: region.headings, boldOnly: region.boldOnly, lists: region.lists, tables: region.tables, engineFailures: found }];
+        }
+        const images = region.images.filter((image) => !image.src || !shownOnPages.has(`${image.src}|${image.alt}`));
+        if (images.length === 0 && found.length === 0) return [];
+        return [{ ...at(dialog), where: region.where, images, engineFailures: found }];
+      });
+    return { examined: true, method, revealedParts: revealed.length, inModel, ...groupedRows(rows) };
+  }
+  const unknown = opened.filter((dialog) => dialog.unknownDialog);
+  const part = criterion === "1.4.3" ? "contrast" : criterion === "2.5.8" ? "targets" : "focus";
+  const rows = unknown.map((dialog) => ({ ...at(dialog), dialogName: dialog.dialogName, ...dialog.unknownDialog![part] }));
+  return { examined: true, method, dialogsOutsideModel: unknown.length, ...groupedRows(rows) };
+};
+
+const REVEALED_ROWS = 25;
+
+/**
+ * Rows that say the same apart from where they were seen are one row, with every page and window size in `seenOn`;
+ * the screenshot of the first stays. At most `REVEALED_ROWS`; `moreRows` counts the rest.
+ */
+function groupedRows(rows: Record<string, unknown>[]): { rows: Record<string, unknown>[]; moreRows?: number } {
+  const groups = new Map<string, Record<string, unknown> & { seenOn: string[] }>();
+  for (const row of rows) {
+    const { page, viewport, screenshot, focusScreenshot: _shot, ...rest } = row;
+    // Focus pictures differ per page by their name only.
+    const key = canonicalJson({ ...rest, stops: Array.isArray(rest.stops) ? (rest.stops as Record<string, unknown>[]).map(({ focusScreenshot: _focus, ...stop }) => stop) : rest.stops });
+    const at = `${String(page)} (${String(viewport)})`;
+    const group = groups.get(key);
+    if (group) group.seenOn.push(at);
+    else groups.set(key, { ...row, page, viewport, screenshot, seenOn: [at] });
+  }
+  const grouped = [...groups.values()];
+  return { rows: grouped.slice(0, REVEALED_ROWS), ...(grouped.length > REVEALED_ROWS ? { moreRows: grouped.length - REVEALED_ROWS } : {}) };
+}
+
+const PROBES_OF_GROUP_NL: Record<string, string> = {
+  forms: "knoppen, vensters, formulieren en instellingen",
+  keys: "losse toetsen",
+  keysInStates: "losse toetsen in de toestanden van het sitemodel",
+  pointer: "aanwijzen en indrukken",
+  arrows: "pijltjestoetsen",
+};
+
+/**
+ * The probes on a page that ran under a blocker that came up again and could not be closed, such as a
+ * cookie banner: what they saw there, or did not see, is no measurement of the page. Only the
+ * blockers of the given groups of probes; in an older run the group was not kept and every one counts.
+ */
+function blockedSteps(run: RunData, groups: string[]): { page: string; step: string }[] {
+  const seen = new Set<string>();
+  const rows: { page: string; step: string }[] = [];
+  for (const entry of run.states?.blockers?.notClosed ?? []) {
+    // A group the probes do not name, or none, says nothing about which probes it stood in the way of: then every one counts.
+    const named = entry.where?.startsWith("states:") ? entry.where.slice("states:".length) : null;
+    const group = named !== null && named in PROBES_OF_GROUP_NL ? named : null;
+    if (group !== null && !groups.includes(group)) continue;
+    const page = run.pages.find((candidate) => candidate.item.url === entry.url)?.label ?? entry.url;
+    const key = `${page}|${entry.blocker}|${group}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const probes = group !== null ? `de proef ${PROBES_OF_GROUP_NL[group]}` : "de interactieproeven";
+    rows.push({ page, step: `${probes}: de blokkade "${entry.blocker}" kwam tijdens de proef op en ging niet meer dicht (${(entry.reasonNl ?? "onbekende reden").replace(/[.\s]+$/, "")}). Wat de proef op deze pagina zag of niet zag, is gemeten met de blokkade ervoor en zegt niets over de pagina zelf.` });
+  }
+  return rows;
+}
+
+/** The steps of the probe that did not finish, and those that ran under a blocker that stayed. */
+const notExaminedSteps = (run: RunData, groups: string[]): { page: string; step: string }[] => [...(run.states?.skipped ?? []), ...blockedSteps(run, groups)];
+
+/** Only when a blocker stood in the way: `stepsNotExamined` for a table that had none before. */
+function blockedStepsField(run: RunData, groups: string[]): { stepsNotExamined?: { page: string; step: string }[] } {
+  const rows = blockedSteps(run, groups);
+  return rows.length > 0 ? { stepsNotExamined: rows } : {};
+}
 
 /**
  * The attempt a visitor makes, per form: what the form asks for filled in, the rest left empty.
@@ -1769,8 +3263,57 @@ function regularPath(forms: FormErrorState[]): { note: string; silentForms: numb
 /** What a form does when it is submitted empty, with invalid input and the way a visitor fills it in; without permission the request itself is blocked. */
 export const formErrors: Extractor = (run) =>
   run.states
-    ? { examined: true, method: "Elk formulier is leeg en met ongeldige invoer verstuurd, en daarna zoals een bezoeker het doet: de verplichte velden gevuld met de vaste testwaarden en de optionele leeg (zie `regularPath`). Het verzoek naar de server is tegengehouden, behalve op een testomgeving waar versturen mag. Vastgelegd is welke velden als ongeldig zijn gemarkeerd, welke tekst erbij kwam, wat er in live-regio's werd gemeld, waar de focus heen ging en of het versturen een uitkomst had (`outcome`).", formsExamined: run.states.examined.forms, stepsNotExamined: run.states.skipped ?? [], regularPath: regularPath(run.states.formErrors), afterFilledSubmit: afterFilledSubmit(run), forms: run.states.formErrors }
+    ? { examined: true, method: "Elk formulier is leeg en met ongeldige invoer verstuurd, en daarna zoals een bezoeker het doet: de verplichte velden gevuld met de vaste testwaarden en de optionele leeg (zie `regularPath`). Het verzoek naar de server is tegengehouden, behalve op een testomgeving waar versturen mag. Vastgelegd is welke velden als ongeldig zijn gemarkeerd, welke tekst erbij kwam, wat er in live-regio's werd gemeld, waar de focus heen ging en of het versturen een uitkomst had (`outcome`). Na leeg en ongeldig versturen staat in `styleChangedOnly` welke velden alleen van uiterlijk veranderden ten opzichte van vóór de eerste poging (rand, omlijning, schaduw, achtergrond, tekstkleur, hoogte of kleur van het label), gelezen zonder focus en met de muis weg, zonder aria-invalid, zonder ongeldige toestand van de browser en zonder nieuwe tekst bij het veld; `fieldsOnlyChangedLook` zet de eerste 25 op een rij, `count` zegt hoeveel er zijn. Een formulier dat alleen in een toestand van het sitemodel staat (een latere stap, een geopend paneel) is daar op dezelfde manier getest en heeft `state`; een formulier dat al op een pagina is getest, is niet nog eens verstuurd (`inStates`).", formsExamined: run.states.examined.forms, stepsNotExamined: notExaminedSteps(run, ["forms"]), regularPath: regularPath(run.states.formErrors), afterFilledSubmit: afterFilledSubmit(run), fieldsOnlyChangedLook: fieldsOnlyChangedLook(run.states.formErrors), inStates: inStatesSummary(run, run.states.formsInStates, (row) => row.forms > 0), forms: run.states.formErrors, confirmation: run.states.confirmationProbe ? confirmationRows(run.states.formErrors) : { examined: false, note: "De run is van voor deze meting: van geen formulier is vastgelegd of er een stap voor het versturen is." } }
     : NOT_EXAMINED;
+
+/** How much a result says, to keep the strongest of one form seen on several pages: a step seen by an attempt, a step in the markup, no step seen by an attempt, no step by the markup, and nothing. */
+export const confirmationWeight = (form: Pick<FormErrorState, "confirmationStep" | "confirmation">): number =>
+  form.confirmationStep === undefined || form.confirmationStep === "cannotTell" ? 0 : form.confirmationStep === "none" ? (form.confirmation?.seenBy === "proef" ? 2 : 1) : form.confirmation?.seenBy === "proef" ? 4 : 3;
+
+/**
+ * Per form that points at a transaction (WCAG 3.3.4), whether a step to check or confirm comes before it
+ * sends. `rows` are the forms without such a step, `undecided` those where it could not be told without
+ * sending, `withStep` those with one. The same form on several pages is one entry with its pages.
+ */
+/** A form without fields, never submitted, whose markup shows no step: a candidate for the judge, with the rows without a step. */
+const unsentCandidate = (form: FormErrorState): boolean => form.fields.length === 0 && form.confirmationStep === "cannotTell" && form.confirmation?.seenBy === "opmaak";
+
+export function confirmationRows(forms: FormErrorState[]): Record<string, unknown> {
+  const judged = forms.filter((form) => form.confirmationStep !== undefined && (form.confirmation?.transactionWords.length ?? 0) > 0);
+  // One form on several pages is one entry, with what the strongest of its results says.
+  const grouped = new Map<string, { form: FormErrorState; pages: string[] }>();
+  for (const form of judged) {
+    const key = `${form.form}|${form.submitControl}|${form.openedVia}`;
+    const entry = grouped.get(key);
+    if (!entry) grouped.set(key, { form, pages: [form.page] });
+    else {
+      if (!entry.pages.includes(form.page)) entry.pages.push(form.page);
+      if (confirmationWeight(form) > confirmationWeight(entry.form)) entry.form = form;
+    }
+  }
+  const row = ({ form, pages }: { form: FormErrorState; pages: string[] }): Record<string, unknown> => ({
+    pages,
+    form: form.form,
+    ...(form.openedVia ? { openedVia: form.openedVia } : {}),
+    submitControl: form.submitControl,
+    transactionWords: form.confirmation!.transactionWords,
+    confirmationStep: form.confirmationStep,
+    seenBy: form.confirmation!.seenBy,
+    firstSubmitWrote: form.confirmation!.firstSubmitWrote,
+    writeHeldBack: form.confirmation!.writeHeldBack,
+    ...(form.fields.length === 0 ? { submitted: false } : {}),
+    nl: form.confirmation!.nl,
+  });
+  const entries = [...grouped.values()];
+  return {
+    examined: true,
+    method: "Van elk formulier is gelezen of de gekozen verzendknop (ook een verborgen knop van een latere stap), de naam of een kop van het formulier op een transactie wijst: intrekken, betalen, bestellen, definitief, annuleren, verwijderen, of aanvragen, indienen en verzenden met een gevolg in de tekst ervoor (leges, kosten, niet terug te draaien). Per formulier staat in `confirmationStep` welke stap er voor het versturen is: `none`, `nativeConfirm` (een venster van de browser, geannuleerd), `dialog`, `reviewPage` (de invoer getoond met een knop om te wijzigen), `checkbox` (een selectievakje om te bevestigen) of `cannotTell`. `seenBy` zegt of een poging met volledige geldige invoer het liet zien (`proef`) of de opmaak (`opmaak`); `firstSubmitWrote` of de eerste poging met volledige geldige invoer het formulier meteen verstuurde, en `writeHeldBack` of de bewaking dat tegenhield (dan is het antwoord van de server niet gezien). Een formulier zonder velden (een knop om in te trekken of te annuleren) wordt nooit verstuurd: alleen de opmaak is gelezen, en zonder stap in de opmaak staat het als kandidaat in `rows` met `submitted: false`.",
+    transactionForms: entries.length,
+    rows: entries.filter((entry) => entry.form.confirmationStep === "none" || unsentCandidate(entry.form)).map(row),
+    undecided: entries.filter((entry) => entry.form.confirmationStep === "cannotTell" && !unsentCandidate(entry.form)).map(row),
+    withStep: entries.filter((entry) => !["none", "cannotTell"].includes(entry.form.confirmationStep!)).map(row),
+  };
+}
 
 /** Per state whose recipe fills in a form: the messages that appeared when the sweep sent it, with their region and the focus (4.1.3). */
 function afterFilledSubmit(run: RunData): Record<string, unknown> {
@@ -1805,18 +3348,22 @@ function afterFilledSubmit(run: RunData): Record<string, unknown> {
 }
 
 /** Reactions to single printable keys pressed with focus on the page body. */
-export const singleKeys: Extractor = (run) => (run.states ? { examined: true, method: "Op elke pagina zijn, met de focus op de pagina zelf, alle letters, cijfers en gangbare leestekens één voor één ingedrukt. Elke reactie is vastgelegd: tekst die verschijnt of verdwijnt, een statusmelding, een toestand die wisselt (uitgeklapt, ingedrukt, aangevinkt, waarde), een dialoog, focus, scrollpositie of adres. Tekst die vanzelf verandert, zoals een klok, telt niet. Na elke reactie is verder gegaan op een verse pagina. In een run met een sitemodel zijn dezelfde toetsen ook ingedrukt in elke toestand uit dat model (`states`): elk onderdeel en proces zoals het recept het opent, en elke blokkade één keer. De focus blijft waar ze na het openen staat; staat ze in een invoerveld, dan is ze er eerst uit gehaald, omdat een letter daar invoer is en geen sneltoets. Na een reactie is de toestand opnieuw geopend voor de overige toetsen.", pagesExamined: run.states.singleKeys.pagesExamined, keysPressed: run.states.singleKeys.keysPressed, reactions: run.states.singleKeys.reactions.map(({ details: _details, ...reaction }) => reaction), states: run.siteModel ? (run.states.singleKeys.states ?? { examined: false, note: "In de toestanden van het sitemodel zijn in deze run geen toetsen ingedrukt." }) : { examined: false, note: "Deze run heeft geen sitemodel; er zijn geen toestanden om toetsen in te drukken." } } : NOT_EXAMINED);
+export const singleKeys: Extractor = (run) => (run.states ? { examined: true, method: "Op elke pagina zijn, met de focus op de pagina zelf, alle letters, cijfers en gangbare leestekens één voor één ingedrukt. Elke reactie is vastgelegd: tekst die verschijnt of verdwijnt, een statusmelding, een toestand die wisselt (uitgeklapt, ingedrukt, aangevinkt, waarde), een dialoog, focus, scrollpositie of adres. Tekst die vanzelf verandert, zoals een klok, telt niet. Na elke reactie is verder gegaan op een verse pagina. In een run met een sitemodel zijn dezelfde toetsen ook ingedrukt in elke toestand uit dat model (`states`): elk onderdeel en proces zoals het recept het opent, en elke blokkade één keer. De focus blijft waar ze na het openen staat; staat ze in een invoerveld, dan is ze er eerst uit gehaald, omdat een letter daar invoer is en geen sneltoets. Na een reactie is de toestand opnieuw geopend voor de overige toetsen.", pagesExamined: run.states.singleKeys.pagesExamined, keysPressed: run.states.singleKeys.keysPressed, reactions: run.states.singleKeys.reactions.map(({ details: _details, ...reaction }) => reaction), states: run.siteModel ? (run.states.singleKeys.states ?? { examined: false, note: "In de toestanden van het sitemodel zijn in deze run geen toetsen ingedrukt." }) : { examined: false, note: "Deze run heeft geen sitemodel; er zijn geen toestanden om toetsen in te drukken." }, ...blockedStepsField(run, ["keys", "keysInStates"]) } : NOT_EXAMINED);
 
 const HOVER_METHOD_ALL = "Elk uniek bedieningselement op alle pagina's is met de muis aangewezen en met het toetsenbord gefocust. Verscheen er nieuwe content, dan is vastgelegd of Escape die sluit en of die blijft staan als de muis erop komt.";
 const HOVER_METHOD_KINDS =
-  "De bedieningselementen van alle pagina's zijn ingedeeld in soorten naar uiterlijk en gedrag (WCAG-EM 2.0, §4.1): dezelfde rol, in hetzelfde paginagebied en hetzelfde onderdeel, met dezelfde grootte binnen een marge, dezelfde kleuren, letter en rand in rust, dezelfde stijlregels bij aanwijzen, focus en indrukken, en dezelfde code van de listeners voor aanwijzen en focus. Klassen, id's en attributen tellen niet mee. Elementen van één soort delen dus de stijlregels en de code die bij aanwijzen of focus iets laten verschijnen. Van elke soort zijn er hooguit `perKind` met de muis aangewezen en met het toetsenbord gefocust; `sameKindNotPointedAt` telt de elementen die niet zelf zijn aangewezen omdat andere van hun soort dat wel zijn, en dat is geen gat in de meting. `kindsNotExamined` hoort 0 te zijn: alleen dan is elke soort onderzocht. Een knop met alleen een pictogram en elk element met een title, een beschrijving of een uitklapper (aria-describedby, aria-haspopup) is een soort op zich en dus altijd zelf aangewezen; `iconOnlyAndDescribed` noemt ze allemaal met wat er verscheen, ook als dat niets was. Ook aangewezen zijn onderdelen zonder bediening die meer content aankondigen: een afkorting, een term of een pictogram met een title of een beschrijving (`nonControlsPointedAt`; in de lijst met `nonControl`). Een title waarbij niets in de pagina verscheen, is de tooltip die de browser zelf tekent. De proef is herhaald op één pagina per paginatype in een venster van 360 pixels breed (`narrowPages`) en in elke toestand uit het sitemodel (`states`), telkens voor de elementen die daar nieuw waren. Verscheen er nieuwe content, dan staat ze onder `appearances`, met of Escape haar sluit; `state` en `viewport` zeggen waar.";
+  "De bedieningselementen van alle pagina's zijn ingedeeld in soorten naar uiterlijk en gedrag (WCAG-EM 2.0, §4.1): dezelfde rol, in hetzelfde paginagebied en hetzelfde onderdeel, met dezelfde grootte binnen een marge, dezelfde kleuren, letter en rand in rust, dezelfde stijlregels bij aanwijzen, focus en indrukken, en dezelfde code van de listeners voor aanwijzen en focus. Klassen, id's en attributen tellen niet mee. Elementen van één soort delen dus de stijlregels en de code die bij aanwijzen of focus iets laten verschijnen. Van elke soort zijn er hooguit `perKind` met de muis aangewezen en met het toetsenbord gefocust; `sameKindNotPointedAt` telt de elementen die niet zelf zijn aangewezen omdat andere van hun soort dat wel zijn, en dat is geen gat in de meting. `kindsNotExamined` hoort 0 te zijn: alleen dan is elke soort onderzocht. Een knop met alleen een pictogram en elk element met een title, een beschrijving of een uitklapper (aria-describedby, aria-haspopup) is een soort op zich en dus altijd zelf aangewezen; `iconOnlyAndDescribed` noemt ze allemaal met wat er verscheen, ook als dat niets was. Ook aangewezen zijn onderdelen zonder bediening die meer content aankondigen: een afkorting, een term of een pictogram met een title of een beschrijving (`nonControlsPointedAt`; in de lijst met `nonControl`). Een title waarbij niets in de pagina verscheen, is de tooltip die de browser zelf tekent. De proef is herhaald op één pagina per paginatype in een venster van 360 pixels breed (`narrowPages`) en in elke toestand uit het sitemodel (`states`), telkens voor de elementen die daar nieuw waren. Verscheen er nieuwe content, dan staat ze onder `appearances`, met of Escape haar sluit en, bij aanwijzen, of ze blijft staan als de muis van het element naar de content beweegt (`staysWhenPointerMovesOntoIt`; de muis blijft op het element of de content waar die twee elkaar raken en steekt alleen een tussenruimte over, gelezen na 300 milliseconden en na anderhalve seconde voor de tekst waar de muis naartoe ging, met vervaagde content als verdwenen, alleen voor tekst die met het aanwijzen komt en gaat en niet van het element zelf is; verdween de content ook met de muis op het element, dan is het `null`; bij `null` zegt `staysUnknownNl` waarom, als dat bekend is); `state` en `viewport` zeggen waar.";
 
 /** Content that appears on hover or focus, such as tooltips. */
 export const hover: Extractor = (run) => {
   if (!run.states) return NOT_EXAMINED;
-  const coverage = run.states.hoverCoverage;
-  if (!coverage) return { examined: true, method: HOVER_METHOD_ALL, targetsExamined: run.states.examined.hoverTargets, appearances: run.states.hover };
-  if (coverage.kinds === undefined) return { examined: true, method: HOVER_METHOD_ALL, targetsExamined: run.states.examined.hoverTargets, targetsFound: coverage.found, targetsNotExamined: coverage.notExamined, notExaminedExamples: coverage.notExaminedExamples, limit: coverage.limit, appearances: run.states.hover };
+  return { ...hoverTable(run.states), ...blockedStepsField(run, ["pointer"]) };
+};
+
+function hoverTable(states: NonNullable<RunData["states"]>): Record<string, unknown> {
+  const coverage = states.hoverCoverage;
+  if (!coverage) return { examined: true, method: HOVER_METHOD_ALL, targetsExamined: states.examined.hoverTargets, appearances: states.hover };
+  if (coverage.kinds === undefined) return { examined: true, method: HOVER_METHOD_ALL, targetsExamined: states.examined.hoverTargets, targetsFound: coverage.found, targetsNotExamined: coverage.notExamined, notExaminedExamples: coverage.notExaminedExamples, limit: coverage.limit, appearances: states.hover };
   return {
     examined: true,
     method: HOVER_METHOD_KINDS,
@@ -1831,9 +3378,9 @@ export const hover: Extractor = (run) => {
     iconOnlyAndDescribed: (coverage.iconOnly ?? []).map((entry) => ({ ...entry, contentAppeared: entry.contentAppeared.length > 0 ? entry.contentAppeared : "niets, bij aanwijzen noch bij focus" })),
     narrowPages: coverage.narrowPages ?? { examined: false, note: "In deze run is de proef niet herhaald in het smalle venster." },
     states: coverage.states ?? { examined: false, note: "In deze run is de proef niet gedaan in de toestanden van het sitemodel." },
-    appearances: run.states.hover,
+    appearances: states.hover,
   };
-};
+}
 
 const UNEVEN_BACKGROUND = {
   failed: "de achtergrond is niet egaal (foto of verloop); ook tegen de gunstigste achtergrondkleur onder de tekst haalt deze tekstkleur de eis niet (ratio is hier het beste geval)",
@@ -2041,33 +3588,91 @@ function pointedAtNonText(run: RunData): Record<string, unknown> {
 export const uiContrast: Extractor = (run) => {
   if (!run.contrast) return { examined: false, note: "Het contrast van bedieningselementen en pictogrammen is in deze run niet gemeten." };
   const label = new Map(run.pages.map((page) => [page.item.slug, page.label]));
-  const collect = <T extends { outcome: string }>(pick: (page: NonNullable<RunData["contrast"]>[number]) => T[], key: (item: T) => string, show: (item: T) => Record<string, unknown>) => {
-    const groups = new Map<string, { item: T; scheme: string; count: number; pages: Set<string> }>();
-    // The default window only: rows here carry no window size.
-    for (const page of run.contrast!.filter((entry) => entry.width === undefined)) {
-      for (const item of pick(page) ?? []) {
-        // A slider that is not measured is its own row, on every page.
-        const own = item as { reason?: string; where?: string };
-        const id = `${page.scheme}|${key(item)}${own.reason ? `|${page.slug}|${own.where}` : ""}`;
-        const group = groups.get(id) ?? { item, scheme: page.scheme, count: 0, pages: new Set<string>() };
-        groups.set(id, group);
-        group.count++;
-        group.pages.add(label.get(page.slug) ?? page.slug);
-      }
+  // What was measured: every page in the default window and at 320 wide, and every opened state, each in light and dark.
+  type Measured = { scheme: string; seenAt: string; page: string | null; own: string; controls: ControlContrast[]; graphics: GraphicContrast[] };
+  const onPages: Measured[] = run.contrast.map((page) => ({ scheme: page.scheme, seenAt: page.width === undefined ? STANDARD_SEEN : `${page.width} breed`, page: label.get(page.slug) ?? page.slug, own: page.slug, controls: page.controls ?? [], graphics: page.graphics ?? [] }));
+  // In a state, left out: what lay behind a dialog or another layer (marked when measured), and what the page of the
+  // state already had in the same window, by kind, text, region and colours, counted: a page with four such buttons
+  // leaves out four in the state, a fifth is new. A place is no identity: a window added to the page shifts paths.
+  type Part = { tag: string; text?: string; region: string | null; inControl?: string | null; edge?: string | null; fill?: string | null; outside?: string | null; foreground?: string | null; background?: string | null; box?: { width: number; height: number } };
+  const look = (scheme: string, item: Part): string => [scheme, item.tag, (item.text ?? "").slice(0, 30), item.region, item.inControl ?? "", item.edge, item.fill, item.outside, item.foreground, item.background, item.foreground !== undefined && item.box ? `${item.box.width}x${item.box.height}` : ""].join("|");
+  const slugOf = new Map(run.pages.map((page) => [page.item.url, page.item.slug]));
+  // How often each look is on the page of the state; for a state opened outside the sample, the most any page has it.
+  const looksOn = (slug: string | undefined, width: number | undefined): Map<string, number> => {
+    const most = new Map<string, number>();
+    for (const page of run.contrast!.filter((entry) => entry.width === width && (slug === undefined || entry.slug === slug))) {
+      const counts = new Map<string, number>();
+      for (const item of [...(page.controls ?? []), ...(page.graphics ?? [])]) counts.set(look(page.scheme, item), (counts.get(look(page.scheme, item)) ?? 0) + 1);
+      for (const [key, count] of counts) most.set(key, Math.max(most.get(key) ?? 0, count));
     }
-    return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, group]) => ({ ...show(group.item), outcome: group.item.outcome, scheme: group.scheme, occurrences: group.count, pages: pagesText([...group.pages].sort(), run.pages.length), firstPage: [...group.pages].sort()[0] }));
+    return most;
   };
-  const controls = collect((page) => page.controls, (control) => [control.tag, control.text.slice(0, 30), control.region, control.outside, control.edge, control.fill].join("|"), (control) => ({ tag: control.tag, text: control.text, region: control.region, outside: control.outside, edge: control.edge, fill: control.fill, edgeRatio: control.edgeRatio, fillRatio: control.fillRatio, ...(control.reason ? { reason: control.reason } : {}), box: control.box, where: control.where }));
-  const graphics = collect((page) => page.graphics, (graphic) => [graphic.tag, graphic.inControl, graphic.region, graphic.background, graphic.foreground, `${graphic.box.width}x${graphic.box.height}`].join("|"), (graphic) => ({ tag: graphic.tag, size: `${graphic.box.width}x${graphic.box.height}`, region: graphic.region, inControl: graphic.inControl, controlHasText: graphic.controlHasText, background: graphic.background, foreground: graphic.foreground, ratio: graphic.ratio, box: graphic.box, where: graphic.where }));
-  const withScheme = (page: PageData) => [...page.tabwalk.stops.map((stop) => ({ ...stop, scheme: "light" })), ...(page.tabwalkDark?.stops ?? []).map((stop) => ({ ...stop, scheme: "dark" }))];
-  const stops = group(run, (page) => withScheme(page).filter((stop) => stop.indicatorRatio !== undefined && stop.indicatorRatio !== null), (stop) => `${stop.scheme}|${stop.tag}|${stop.region}|${stop.indicatorColour}|${stop.indicatorOver}`).map((entry) => ({ scheme: entry.example.scheme, tag: entry.example.tag, name: axName(entry.example) || entry.example.text.slice(0, 50), region: entry.example.region, indicatorColour: entry.example.indicatorColour, drawnOver: entry.example.indicatorOver, ratio: entry.example.indicatorRatio, pixelShare: entry.example.focusPixelShare, occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), screenshot: entry.example.focusScreenshot ? `${run.pages.find((page) => page.label === entry.pages[0])!.dir}/${entry.example.focusScreenshot}` : null }));
-  const tally = (rows: { outcome: string; occurrences: number }[]) => Object.fromEntries(["duidelijk", "kandidaat", "tekstlink", "cantTell"].map((outcome) => [outcome, rows.filter((row) => row.outcome === outcome).reduce((sum, row) => sum + row.occurrences, 0)]));
+  const inStates: Measured[] = reachedStates(run).flatMap((state) => {
+    const evidence = run.stateEvidence?.[state.id];
+    // A state opened in a narrow window is compared with the page at 320 wide, when that was measured.
+    const narrow = state.viewport !== null && state.viewport !== undefined && state.viewport.width <= NARROW_STATE_WIDTH && run.contrast!.some((entry) => entry.width === SMALLEST_WIDTH);
+    const onPage = looksOn(state.url ? slugOf.get(state.url) : undefined, narrow ? SMALLEST_WIDTH : undefined);
+    const placesOnPage = new Set(run.contrast!.filter((entry) => entry.width === (narrow ? SMALLEST_WIDTH : undefined) && (!state.url || !slugOf.get(state.url) || entry.slug === slugOf.get(state.url))).flatMap((entry) => [...(entry.controls ?? []), ...(entry.graphics ?? [])].map((item) => item.where)));
+    const measured = [
+      { scheme: "light", contrast: evidence?.contrast },
+      { scheme: "dark", contrast: evidence?.contrastDark },
+    ];
+    return measured.flatMap(({ scheme, contrast }) => {
+      if (!contrast) return [];
+      const left = new Map(onPage);
+      // Of the state items that look like the page's, those at a place the page has go first: what is left is at a new place.
+      const own = <T extends Part & { where: string }>(items: T[] | undefined): T[] => {
+        const inFront = (items ?? []).filter((item) => !(item as { behindOverlay?: string }).behindOverlay);
+        const matched = new Set<T>();
+        for (const pass of [true, false])
+          for (const item of inFront.filter((entry) => placesOnPage.has(entry.where) === pass)) {
+            const remaining = left.get(look(scheme, item)) ?? 0;
+            if (remaining === 0) continue;
+            left.set(look(scheme, item), remaining - 1);
+            matched.add(item);
+          }
+        return inFront.filter((item) => !matched.has(item));
+      };
+      return [{ scheme, seenAt: state.id, page: null, own: state.id, controls: own(contrast.controls), graphics: own(contrast.graphics) }];
+    });
+  });
+  // The first state a row was seen in, with the command to open it: a blocker has no recipe of its own.
+  const openFirstState = (windows: string[]): Record<string, string | null> => {
+    const state = windows.find((seenAt) => seenAt !== STANDARD_SEEN && !seenAt.endsWith(" breed"));
+    return state ? { open: openOfState(run, state) } : {};
+  };
+  const collect = <T extends { outcome: string }>(pick: (entry: Measured) => T[], key: (item: T) => string, show: (item: T) => Record<string, unknown>) => {
+    const items = [...onPages, ...inStates].flatMap((entry) =>
+      pick(entry).map((item) => {
+        // A slider that is not measured is its own row, on every page and in every state.
+        const own = item as { reason?: string; where?: string };
+        return { item, scheme: entry.scheme, seenAt: entry.seenAt, page: entry.page, id: `${entry.scheme}|${key(item)}${own.reason ? `|${entry.own}|${own.where}` : ""}` };
+      }),
+    );
+    // How often in the default window: the totals of older runs counted only that.
+    const standard = new Map<string, number>();
+    for (const entry of items) if (entry.seenAt === STANDARD_SEEN) standard.set(entry.id, (standard.get(entry.id) ?? 0) + 1);
+    return groupPlaced(items, (entry) => entry.id).map((group) => ({ ...show(group.example.item), outcome: group.example.item.outcome, scheme: group.example.scheme, windows: group.seenAt, ...openFirstState(group.seenAt), occurrences: group.count, standardOccurrences: standard.get(group.example.id) ?? 0, pages: pagesText([...group.pages].sort(), run.pages.length), firstPage: [...group.pages].sort()[0] ?? null }));
+  };
+  const controls = collect((entry) => entry.controls, (control) => [control.tag, control.text.slice(0, 30), control.region, control.outside, control.edge, control.fill].join("|"), (control) => ({ tag: control.tag, text: control.text, region: control.region, outside: control.outside, edge: control.edge, fill: control.fill, edgeRatio: control.edgeRatio, fillRatio: control.fillRatio, ...(control.reason ? { reason: control.reason } : {}), box: control.box, where: control.where }));
+  const graphics = collect((entry) => entry.graphics, (graphic) => [graphic.tag, graphic.inControl, graphic.region, graphic.background, graphic.foreground, `${graphic.box.width}x${graphic.box.height}`].join("|"), (graphic) => ({ tag: graphic.tag, size: `${graphic.box.width}x${graphic.box.height}`, region: graphic.region, inControl: graphic.inControl, controlHasText: graphic.controlHasText, background: graphic.background, foreground: graphic.foreground, ratio: graphic.ratio, box: graphic.box, where: graphic.where }));
+  // Focus indicators in light and dark on the pages, and in light in the narrow window and in each opened state.
+  const stops = groupPlaced(
+    placedStops(run).filter((item) => item.stop.indicatorRatio !== undefined && item.stop.indicatorRatio !== null),
+    (item) => `${item.scheme}|${item.stop.tag}|${item.stop.region}|${item.stop.indicatorColour}|${item.stop.indicatorOver}`,
+  ).map((entry) => {
+    const stop = entry.example.stop;
+    return { scheme: entry.example.scheme, tag: stop.tag, name: axName(stop) || stop.text.slice(0, 50), region: stop.region, indicatorColour: stop.indicatorColour, drawnOver: stop.indicatorOver, ratio: stop.indicatorRatio, pixelShare: stop.focusPixelShare, occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), seenAt: entry.seenAt, screenshot: entry.example.screenshot, ...(entry.example.page === null ? { open: openOfState(run, entry.example.seenAt) } : {}), ...(entry.firstAt.length > 1 ? { elsewhere: entry.firstAt.slice(1, 1 + ELSEWHERE).map((item) => ({ seenAt: item.seenAt, screenshot: item.screenshot, ...(item.page === null ? { open: openOfState(run, item.seenAt) } : {}) })), ...(entry.firstAt.length - 1 > ELSEWHERE ? { elsewhereCount: entry.firstAt.length - 1 } : {}) } : {}) };
+  });
+  const tally = (rows: { outcome: string; occurrences: number; standardOccurrences: number }[], count: "occurrences" | "standardOccurrences") => Object.fromEntries(["duidelijk", "kandidaat", "tekstlink", "cantTell"].map((outcome) => [outcome, rows.filter((row) => row.outcome === outcome).reduce((sum, row) => sum + row[count], 0)]));
+  const shown = <T extends { standardOccurrences: number }>(rows: T[]) => rows.map(({ standardOccurrences: _standard, ...row }) => row);
   return {
     examined: true,
-    method: "Van elk zichtbaar bedieningselement is op de schermafbeelding de kleur van de rand, van de vulling en van de omgeving afgelezen. Haalt de rand of de vulling 3:1 tegen de omgeving, dan is de begrenzing 'duidelijk'; anders is het een 'kandidaat' die bekeken moet worden. Een link zonder eigen rand of vlak telt als 'tekstlink': die herken je aan de tekst. Een schuifregelaar van de browser is niet gemeten (`reason`): meet zijn knop zelf met `contrast <ref> --between`. Een begrenzing is niet verplicht: het criterium vraagt 3:1 alleen voor wat nodig is om het element te herkennen. Van kleine afbeeldingen en pictogrammen is de kleur die het meest afsteekt vergeleken met de achtergrond. Van de focusaanduiding is de kleur van wat er bij focus bij kwam vergeleken met wat eronder zat. Alle verhoudingen zijn naar beneden afgerond. Gemeten in licht en donker.",
+    method: "Van elk zichtbaar bedieningselement is op de schermafbeelding de kleur van de rand, van de vulling en van de omgeving afgelezen. Haalt de rand of de vulling 3:1 tegen de omgeving, dan is de begrenzing 'duidelijk'; anders is het een 'kandidaat' die bekeken moet worden. Een link zonder eigen rand of vlak telt als 'tekstlink': die herken je aan de tekst. Een schuifregelaar van de browser is niet gemeten (`reason`): meet zijn knop zelf met `contrast <ref> --between`. Een begrenzing is niet verplicht: het criterium vraagt 3:1 alleen voor wat nodig is om het element te herkennen. Van kleine afbeeldingen en pictogrammen is de kleur die het meest afsteekt vergeleken met de achtergrond. Van de focusaanduiding is de kleur van wat er bij focus bij kwam vergeleken met wat eronder zat. Alle verhoudingen zijn naar beneden afgerond. Gemeten in licht en donker, in het standaardvenster, op 320 pixels breed en in elke geopende toestand uit het sitemodel; `windows` zegt per rij waar dezelfde kleuren voorkwamen (`standaard`, `320 breed` of de naam van een toestand). In een toestand staat niet wat achter een venster of andere laag lag, en niet wat de pagina van de toestand in hetzelfde venster al had, geteld naar soort, tekst, gebied en kleuren. `totals` telt het standaardvenster, zoals voorheen; `totalsAllWindows` telt alle vensters en toestanden samen. Een rij die in een toestand is gezien, heeft `open` voor de eerste toestand: wat je achter `loep open` zet om er te komen. De focusaanduiding is ook gemeten in het venster van 360 pixels breed en in elke toestand, alleen in licht (`seenAt` per rij, `elsewhere` met de uitsnede van de andere plekken).",
     pagesExamined: run.pages.length,
-    controls: { totals: tally(controls), candidates: controls.filter((row) => row.outcome === "kandidaat" || row.outcome === "cantTell"), clearExamples: controls.filter((row) => row.outcome === "duidelijk").slice(0, 6) },
-    graphics: { totals: tally(graphics), candidates: graphics.filter((row) => row.outcome !== "duidelijk"), clearExamples: graphics.filter((row) => row.outcome === "duidelijk").slice(0, 6) },
+    statesMeasured: { light: inStates.filter((entry) => entry.scheme === "light").length, dark: inStates.filter((entry) => entry.scheme === "dark").length },
+    controls: { totals: tally(controls, "standardOccurrences"), totalsAllWindows: tally(controls, "occurrences"), candidates: shown(controls.filter((row) => row.outcome === "kandidaat" || row.outcome === "cantTell")), clearExamples: shown(controls.filter((row) => row.outcome === "duidelijk").slice(0, 6)) },
+    graphics: { totals: tally(graphics, "standardOccurrences"), totalsAllWindows: tally(graphics, "occurrences"), candidates: shown(graphics.filter((row) => row.outcome !== "duidelijk")), clearExamples: shown(graphics.filter((row) => row.outcome === "duidelijk").slice(0, 6)) },
     pointedAt: pointedAtNonText(run),
     focusIndicators: { examined: stops.length > 0, darkSchemeExamined: run.pages.every((page) => page.tabwalkDark !== null), below3to1: stops.filter((stop) => (stop.ratio ?? 0) < 3), lowestPassing: stops.filter((stop) => (stop.ratio ?? 0) >= 3).sort((a, b) => (a.ratio ?? 0) - (b.ratio ?? 0)).slice(0, 8), combinations: stops.length },
     forcedColours: forcedColours(run, label),
@@ -2078,9 +3683,26 @@ export const uiContrast: Extractor = (run) => {
 export const focusChanges: Extractor = (run) => ({
   pagesExamined: run.pages.length,
   tabWalk: {
-    method: "Na elke Tab-stop is gecontroleerd of het adres van de pagina gelijk bleef. De wandeling stopt met 'navigated-on-focus' als dat niet zo is.",
+    method: "Na elke Tab-stop is gecontroleerd of het adres van de pagina gelijk bleef. De wandeling stopt met 'navigated-on-focus' als dat niet zo is. Zo is gelopen in het standaardvenster, in het venster van 360 pixels breed en in elke geopende toestand uit het sitemodel; `seenAt` zegt per rij in welke (`standaard`, `360 breed` of de naam van een toestand). Een element dat de focus weghaalt zodra het die krijgt, staat in `keyboard.focusThrownAwayBy`.",
     stopsExamined: run.pages.reduce((sum, page) => sum + page.tabwalk.stopCount, 0),
-    pagesWhereFocusNavigated: run.pages.filter((page) => page.tabwalk.outcome === "navigated-on-focus").map((page) => ({ page: page.label, at: where(page.tabwalk.stops.at(-1)!) })),
+    stopsExaminedElsewhere: { narrowWindow: run.pages.reduce((sum, page) => sum + (page.tabwalkNarrow?.stopCount ?? 0), 0), states: reachedStates(run).reduce((sum, state) => sum + (run.stateEvidence?.[state.id]?.tabwalk?.stopCount ?? 0), 0) },
+    pagesWhereFocusNavigated: [
+      ...run.pages.flatMap((page) =>
+        [
+          { walk: page.tabwalk, seenAt: STANDARD_SEEN },
+          { walk: page.tabwalkNarrow, seenAt: NARROW_SEEN },
+        ].flatMap(({ walk, seenAt }) => (walk?.outcome === "navigated-on-focus" && walk.stops.length > 0 ? [{ page: page.label, seenAt, at: where(walk.stops.at(-1)!) }] : [])),
+      ),
+      // A walk that navigated left the state, so the state is not asked to be open still. A stop the default walk of the same page had is a row of that page.
+      ...reachedStates(run).flatMap((state) => {
+        const walk = run.stateEvidence?.[state.id]?.tabwalk;
+        if (walk?.outcome !== "navigated-on-focus" || walk.stops.length === 0) return [];
+        const page = pageOfState(run, state);
+        const last = walk.stops.at(-1)!;
+        if (withoutPageStops([last], pageWalksOfState(run, state).flatMap((own) => own.stops)).length === 0) return [];
+        return [{ page: page?.label ?? state.url, seenAt: state.id, open: openCommand(state, run), at: where(last) }];
+      }),
+    ],
   },
   arrowKeys: run.states?.arrowFocus
     ? {
@@ -2089,6 +3711,9 @@ export const focusChanges: Extractor = (run) => ({
         listsExamined: run.states.arrowFocus.length,
         elementsFocused: run.states.arrowFocus.reduce((sum, entry) => sum + entry.steps, 0),
         contextChanges: run.states.arrowFocus.filter((entry) => entry.contextChange !== null),
+        // Lists and menus that only exist in a state of the site model, such as an opened menu; a row with `state` was walked there.
+        inStates: inStatesSummary(run, run.states.arrowFocusInStates, (row) => row.walks > 0),
+        ...blockedStepsField(run, ["arrows"]),
       }
     : { examined: false, note: "Niet gemeten of focus via de pijltjestoetsen de context verandert." },
 });
@@ -2098,11 +3723,13 @@ export const settings: Extractor = (run) =>
   run.states?.settings
     ? {
         examined: true,
-        method: "Elk soort selectievakje, schakelaar, keuzerondje en keuzelijst is één keer gewijzigd: met de spatiebalk, of door een andere optie te kiezen. Vastgelegd is wat de toegankelijkheidsboom vóór en na meldt, en of het adres of het aantal open vensters veranderde. Dat is gedaan op de pagina zelf en in elke dialoog die de proef kon openen (openedVia).",
+        method: "Elk soort selectievakje, schakelaar, keuzerondje en keuzelijst is één keer gewijzigd: met de spatiebalk, of door een andere optie te kiezen. Vastgelegd is wat de toegankelijkheidsboom vóór en na meldt, en of het adres of het aantal open vensters veranderde. Dat is gedaan op de pagina zelf, in elke dialoog die de proef kon openen (openedVia), ook in een dialoog die alleen op een smal scherm opent (viewport: smal), en in elke toestand van het sitemodel voor wat daar nieuw was (state).",
         controlsExamined: run.states.settings.length,
+        inStates: inStatesSummary(run, run.states.formsInStates, (row) => row.settings > 0),
         stateNotReported: run.states.settings.filter((entry) => !entry.stateChanged),
         contextChanged: run.states.settings.filter((entry) => entry.contextChange !== null),
         examples: run.states.settings.filter((entry) => entry.stateChanged && entry.contextChange === null).slice(0, 12),
+        ...blockedStepsField(run, ["forms"]),
       }
     : { examined: false, note: "Niet gemeten wat er gebeurt als de waarde van een selectievakje, schakelaar of keuzelijst verandert." };
 
@@ -2142,7 +3769,7 @@ export const labelInName: Extractor = (run) => {
   for (const page of run.pages) if (page.smallest) take("320 breed", page.label, page.smallest.links, page.smallest.controls);
   for (const state of reachedStates(run)) {
     const evidence = run.stateEvidence?.[state.id];
-    if (evidence?.links || evidence?.controls) take(state.id, labelOf(state.url), evidence.links, evidence.controls);
+    if (evidence?.facts) take(state.id, labelOf(state.url), evidence.facts.links, evidence.facts.controls);
   }
   const listed = [...rows.values()].map((row) => ({ ...row, views: [...row.views], pages: pagesText([...row.pages].sort(), run.pages.length) }));
   const of = (kind: string) => listed.filter((row) => row.relation === kind).sort((a, b) => a.accessibleName.localeCompare(b.accessibleName));
@@ -2212,7 +3839,275 @@ export const readingOrder: Extractor = (run) => {
   };
 };
 
+/**
+ * The criteria whose procedure reads each state section. Another criterion does not get the section: it pays
+ * for the tokens without a step that reads them.
+ */
+const STATE_SECTION_READERS: Record<string, Set<string>> = {
+  controls: new Set(["1.1.1", "1.3.1", "1.3.5", "1.4.1", "2.1.4", "2.4.6", "2.5.7", "3.3.2", "4.1.2"]),
+  links: new Set(["1.4.1", "2.1.4", "2.4.4", "4.1.2"]),
+  forms: new Set(["1.3.1", "1.3.5", "2.4.6", "3.3.2"]),
+  headings: new Set(["1.3.1", "2.4.6"]),
+  landmarks: new Set(["1.3.1"]),
+  tables: new Set(["1.3.1"]),
+  language: new Set(["3.1.2"]),
+  keyShortcuts: new Set(["2.1.4"]),
+  pointer: new Set(["2.5.1", "2.5.2", "2.5.4", "2.5.7"]),
+  keyboard: new Set(["2.1.1"]),
+};
+
+/** Whether the dossier of a criterion gets the state section of an extractor. Without a criterion (a direct call), it does. */
+const readsStates = (section: string, criterion: string | undefined): boolean => criterion === undefined || STATE_SECTION_READERS[section]!.has(criterion);
+/** Whether the dossier of a criterion has a state section among these extractors: then it says once how states are compared. */
+export const readsAnyStateSection = (criterion: string, evidence: string[]): boolean => evidence.some((name) => STATE_SECTION_READERS[name]?.has(criterion) ?? false);
+
+/** A state section: the rows, or why there are none to give; undefined for a criterion whose procedure does not read it. */
+function inStatesSection(run: RunData, criterion: string | undefined, section: string, rows: () => Record<string, unknown>): Record<string, unknown> | undefined {
+  if (!readsStates(section, criterion)) return undefined;
+  const notExamined = statesNotExaminedNl(run);
+  return notExamined ? { examined: false, note: notExamined } : { examined: true, statesExamined: statesWithFacts(run).length, ...rows() };
+}
+
+/** Rows of one structure candidate in the states, at most. */
+const MAX_STRUCTURE_ROWS = 30;
+
+type HeadingFact = Facts["headings"][number];
+const visibleHeadings = (facts: Facts): HeadingFact[] => facts.headings.filter((heading) => heading.visible && !heading.ax?.ignored);
+const headingShown = (heading: { level: number | null; text: string }): string => `h${heading.level ?? "?"} ${heading.text.slice(0, 70)}`;
+
+type StructureItem = { tag: string; text: string; region: string | null; path: string[] } & Record<string, unknown>;
+/** Each kind of structure candidate as the page section shows it, so that the rows read the same. */
+const STRUCTURE_ROWS: Record<string, (item: StructureItem) => Record<string, unknown>> = {
+  beforeHeading: (item) => ({ heading: headingShown(item as never), before: item.before, block: (item.block as string[]).join(" >>> "), region: item.region }),
+  headingsWithoutContent: (item) => ({ heading: headingShown(item as never), nextHeading: item.nextHeading, linksOrButtonsAfter: item.controlsAfter, textBeforeInSameBlock: item.before, region: item.region }),
+  cardTitlesAtSectionLevel: (item) => ({ sectionHeading: `h${item.level ?? "?"} ${String(item.sectionHeading).slice(0, 70)}`, cardTitle: headingShown(item as never), region: item.region }),
+  boldLeads: (item) => ({ tag: item.tag, boldText: item.text, kind: item.kind === "whole-paragraph" ? "hele alinea is vet" : "vette tekst, dan een regeleinde, dan gewone tekst", followedBy: item.followedBy, region: item.region }),
+  dashLines: (item) => ({ tag: item.tag, firstLine: item.text, linesStartingWithDash: item.lineCount, lines: item.lines, region: item.region }),
+};
+
+/**
+ * Headings and structure candidates that only an opened state showed: the heading of a dialog, a step of a
+ * process, bold lines in an opened disclosure. Each heading with the one before it in that state, so a
+ * skipped level can be seen without the whole outline.
+ */
+function headingsInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {
+  return inStatesSection(run, criterion, "headings", () => {
+    const withPrevious = (facts: Facts) => visibleHeadings(facts).map((heading, index, all) => ({ heading, previous: all[index - 1] ?? null }));
+    const headingRows = newInStates(run, { pick: withPrevious, all: (facts) => facts.headings.map((heading) => ({ heading, previous: null })), element: (entry) => entry.heading }).map((row) => {
+      const { heading, previous } = row.item;
+      const skipped = previous !== null && heading.level !== null && previous.level !== null && heading.level > previous.level + 1;
+      return { heading: headingShown(heading), previousHeadingInState: previous ? headingShown(previous) : null, ...(skipped ? { skippedLevel: `h${previous.level} -> h${heading.level}` } : {}), ...(!norm(axName(heading) || heading.text) ? { emptyHeading: true } : {}), region: heading.region, occurrences: row.count, ...seenWhere(row), where: where(heading) };
+    });
+    const candidates = Object.fromEntries(
+      Object.entries(STRUCTURE_ROWS).flatMap(([kind, show]) => {
+        const rows = newInStates(run, { pick: (facts: Facts) => (facts.structure?.[kind as keyof StructureCandidates] ?? []) as StructureItem[] }).map((row) => ({ ...show(row.item), occurrences: row.count, ...seenWhere(row), where: where(row.item) }));
+        return [[kind, rows.slice(0, MAX_STRUCTURE_ROWS)], ...(rows.length > MAX_STRUCTURE_ROWS ? [[`${kind}LeftOut`, rows.length - MAX_STRUCTURE_ROWS]] : [])];
+      }),
+    );
+    return {
+      method: `${STATES_SEE_NL} \`previousHeadingInState\` is de zichtbare kop die er in die toestand vóór stond; \`skippedLevel\` staat er als daartussen een niveau ontbreekt. Onder \`candidates\` staan dezelfde soorten kandidaten als bij de pagina's (\`contentBeforeHeading\` en \`candidates\` daar), met dezelfde velden, alleen die de pagina niet had, hooguit ${MAX_STRUCTURE_ROWS} per soort.`,
+      headings: headingRows,
+      candidates: { ...candidates, structureRecorded: statesWithFacts(run).every((state) => run.stateEvidence![state.id]!.facts!.structure !== undefined) },
+    };
+  });
+}
+
+/** The landmarks that assistive technology gets: those the tree hides behind an open dialog do not count. */
+const landmarksShown = (facts: Facts): string => landmarkSignature({ ...facts, landmarks: facts.landmarks.filter((landmark) => !landmark.ax?.ignored) });
+const landmarkSignature = (facts: Facts): string => facts.landmarks.map((landmark) => `${landmark.ax?.role ?? landmark.tag}${axName(landmark) ? ` "${axName(landmark)}"` : ""}`).join(" | ");
+
+/** The sets of landmarks of the opened states that differ from the page each was opened on. */
+function landmarksInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {
+  return inStatesSection(run, criterion, "landmarks", () => {
+    const rows = newValuesInStates(run, (facts) => [landmarksShown(facts)], (signature) => signature);
+    const narrow = new Set(statesWithFacts(run).filter((state) => state.viewport && state.viewport.width <= NARROW_STATE_WIDTH).map((state) => state.id));
+    return {
+      method: `Vergeleken is de hele reeks oriëntatiepunten die hulpsoftware in de toestand krijgt met die van de pagina in het standaardvenster; wat de boom achter een open dialoog verbergt, telt niet mee. Alleen een andere reeks staat in \`variants\`. Een toestand in een smal venster (\`narrowWindow\`) is vergeleken met het brede venster, want van het smalle venster van een pagina zijn geen oriëntatiepunten vastgelegd: een navigatie die daar achter een menuknop zit, ontbreekt dus ook zonder fout. Een toestand waarin hulpsoftware geen enkel oriëntatiepunt kreeg, zoals een modale dialoog of een ingesloten venster, staat alleen in \`statesWithoutLandmarks\`: dat is te verwachten en geen bevinding. ${STATES_SEE_NL}`,
+      variants: rows.filter((row) => row.item !== "").map((row) => ({ landmarks: row.item.split(" | "), ...(row.states.every((id) => narrow.has(id)) ? { narrowWindow: true } : {}), ...seenWhere(row) })),
+      statesWithoutLandmarks: rows.filter((row) => row.item === "").flatMap((row) => row.states),
+    };
+  });
+}
+
+/** Tables that only an opened state showed, such as the table in an opened tooltip or step. */
+function tablesInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {
+  return inStatesSection(run, criterion, "tables", () => ({
+    method: STATES_SEE_NL,
+    tables: newInStates(run, { pick: (facts) => facts.tables.filter((table) => table.visible), all: (facts) => facts.tables }).map((row) => ({ caption: row.item.caption, headerCells: row.item.headerCells, rows: row.item.rows, text: row.item.text.slice(0, 80), ...seenWhere(row), where: where(row.item) })),
+  }));
+}
+
+/** Parts with a language of their own that only an opened state showed. */
+function langPartsInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {
+  return inStatesSection(run, criterion, "language", () => ({
+    method: `${STATES_SEE_NL} Een deel met een eigen taal is hetzelfde als lang-attribuut en het begin van de tekst gelijk zijn.`,
+    elementsWithOwnLanguage: newValuesInStates(run, (facts) => facts.langParts, (part) => `${part.langValue}|${norm(part.text).slice(0, 60)}`).map((row) => ({ lang: row.item.langValue, text: row.item.text.slice(0, 120), ...seenWhere(row), where: where(row.item) })),
+  }));
+}
+
+/** The address of a frame without its query: the same player with another session parameter is the same frame. */
+const frameAddress = (src: string | null): string => {
+  try {
+    const url = new URL(src ?? "", "https://example.invalid/");
+    return `${url.origin}${url.pathname}`;
+  } catch {
+    return src ?? "";
+  }
+};
+
+/** Frames that only an opened state showed, such as a video player in a dialog, with what their address says. */
+function framesInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {
+  return inStatesSection(run, criterion, "keyShortcuts", () => {
+    const rows = newValuesInStates(run, (facts) => facts.iframes, (frame) => frameAddress(frame.src));
+    return {
+      method: `${STATES_SEE_NL} Een venster is hetzelfde als herkomst en pad van het adres gelijk zijn. Het volledige adres is vergeleken met dezelfde lijst van spelers als bij de pagina's.`,
+      rows: rows.filter((row) => knownPlayer(row.item.src) !== null).map((row) => ({ src: row.item.src, ...knownPlayer(row.item.src)!, ...seenWhere(row) })),
+      unrecognisedFrames: rows.filter((row) => knownPlayer(row.item.src) === null).map((row) => ({ src: row.item.src, title: row.item.title, ...seenWhere(row) })),
+    };
+  });
+}
+
+/** Pairs of event and kind of element that a state listens for and its page did not: what opening it registered. */
+function listenersInStates(run: RunData, events: string[]): Record<string, unknown>[] {
+  const fromBrowser = browserOwn(run);
+  const pick = (facts: Facts): string[] => events.flatMap((event) => Object.entries(facts.listeners[event] ?? {}).filter(([target, count]) => !fromBrowser(event, target, count)).map(([target]) => `${event}|${target}`));
+  return newValuesInStates(run, pick, (pair) => pair).map((row) => ({ event: row.item.split("|")[0]!, target: row.item.split("|")[1]!, ...seenWhere(row) }));
+}
+
+const LISTENERS_IN_STATES_NL = "Ook in elke toestand uit het sitemodel zijn de listeners geteld, vanaf het laden van de pagina tot de toestand open was. Hieronder staat per soort event en soort element alleen wat de pagina waarop de toestand is geopend niet had: wat het openen erbij registreerde. `states`, `capturedOn` en `seenAt` zeggen waar.";
+
+/** Key listeners that opening a state added. */
+const keyListenersInStates = (run: RunData, criterion: string | undefined): Record<string, unknown> | undefined => inStatesSection(run, criterion, "keyShortcuts", () => ({ method: LISTENERS_IN_STATES_NL, rows: listenersInStates(run, KEY_EVENTS) }));
+
+/** Pointer, motion and frame listeners that opening a state added. */
+function pointerInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {
+  return inStatesSection(run, criterion, "pointer", () => {
+    const fromBrowser = browserOwn(run);
+    const frameEvents = (frame: NonNullable<Facts["frameListeners"]>[number]): string[] =>
+      GESTURE_EVENTS.flatMap((event) => Object.entries(frame.listeners[event] ?? {}).filter(([target, count]) => !fromBrowser(event, target, count)).map(([target]) => `${event} op ${target}`));
+    const frames = newValuesInStates(run, (facts) => (facts.frameListeners ?? []).filter((frame) => frameEvents(frame).length > 0), (frame) => `${frameAddress(frame.address)}|${frameEvents(frame).join(",")}`);
+    return {
+      method: LISTENERS_IN_STATES_NL,
+      gestureListeners: listenersInStates(run, GESTURE_EVENTS),
+      moveListeners: listenersInStates(run, ["touchmove", "pointermove", "mousemove", "drag", "dragstart", "dragover", "gesturestart", "gesturechange"]),
+      motionListeners: listenersInStates(run, MOTION_EVENTS),
+      framesWithGestureOrMotionListeners: frames.map((row) => ({ address: row.item.address, title: row.item.title, listeners: frameEvents(row.item), ...seenWhere(row) })),
+    };
+  });
+}
+
+type FieldFact = Facts["controls"][number];
+const formFields = (facts: Facts): FieldFact[] => facts.controls.filter((control) => control.inForm || ["input", "select", "textarea"].includes(control.tag));
+
+/** Form fields that are on screen in an opened state and not on its page: a step of a process, a dialog with a form. */
+function fieldsInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {
+  return inStatesSection(run, criterion, "forms", () => ({
+    method: `${STATES_SEE_NL} Alleen zichtbare velden tellen hier, ook aan de kant van de pagina: een veld dat op de pagina verborgen in de code stond en in de toestand te zien is, staat hieronder met \`hiddenOnPage\`.`,
+    fields: newInStates(run, { pick: (facts) => formFields(facts).filter((control) => control.visible), all: formFields }).map((row) => ({ tag: row.item.tag, type: row.item.type, role: row.item.ax?.role, accessibleName: axName(row.item) || null, label: row.item.labelText || null, placeholder: row.item.placeholder, required: row.item.required, autocomplete: row.item.autocomplete, region: row.item.region, ...seenWhere(row), where: where(row.item) })),
+  }));
+}
+
+/** Groups listed in the dossier at most, colours and places named per group; the rest is counted. */
+const MAX_COLOUR_ONLY_ROWS = 40;
+const MAX_SEEN_IN = 5;
+const MAX_ROW_COLOURS = 8;
+
+/** A colour read from pixels, rounded so that the edge of a drawing on another page does not count as another colour. */
+const roundedColour = (colour: string): string => [1, 3, 5].map((at) => Math.round(parseInt(colour.slice(at, at + 2), 16) / 16)).join(",");
+
+type ColourOnlyRow = {
+  selector: string;
+  kind: string;
+  by: string;
+  members: { colour: string; text: string; where: string; place: string }[];
+  closest: { texts: [string, string]; place: string };
+  ratio: number;
+  lowest: ColourOnlyGroup["lowest"] | null;
+  below: boolean;
+  coloursMore?: number;
+  screenshot: string | null;
+  seenIn: string[];
+  seenInMore?: number;
+};
+
+/**
+ * Repeated items and icons that differ only in colour (1.4.1), on every page as it loaded and in every
+ * reached state: one row per group, with its colours, the closest pair and where it was seen.
+ */
+export const colourOnly: Extractor = (run) => {
+  const places: { where: string; screenshot: string | null; report: ColourOnlyReport }[] = [
+    ...run.pages.filter((page) => page.colourOnly).map((page) => ({ where: page.label, screenshot: `${page.dir}/screenshot-light.png`, report: page.colourOnly! })),
+    ...reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.colourOnly).map((state) => ({ where: state.id, screenshot: state.files.screenshotFullPage ?? state.files.screenshot ?? null, report: run.stateEvidence![state.id]!.colourOnly! })),
+  ];
+  const pagesMeasured = run.pages.filter((page) => page.colourOnly).length;
+  if (places.length === 0) return { examined: false, note: "In deze run zijn herhaalde onderdelen niet met elkaar vergeleken op kleur: de run is van voor deze meting." };
+  const rows = new Map<string, ColourOnlyRow>();
+  for (const { where: place, screenshot, report } of places) {
+    for (const group of report.groups ?? []) {
+      // The colour that differs (text, background or edge) is part of what the row is: the same list can differ in its icons on one page and in its background on another.
+      const key = `${group.selector}|${group.by}`;
+      const known = rows.get(key);
+      if (!known) {
+        rows.set(key, {
+          selector: group.selector,
+          kind: group.kind === "part" ? "onderdeel in elk item" : "heel item",
+          by: group.by === "ink" ? "tekst of tekening" : group.by === "background" ? "achtergrond" : "rand",
+          members: group.members.slice(0, MAX_ROW_COLOURS).map(({ colour, text, where }) => ({ colour, text, where, place })),
+          closest: { texts: group.closest, place },
+          ratio: group.ratio,
+          lowest: group.lowest.vision === "normal" ? null : group.lowest,
+          below: group.below,
+          ...(group.members.length > MAX_ROW_COLOURS ? { coloursMore: group.members.length - MAX_ROW_COLOURS } : {}),
+          screenshot,
+          seenIn: [place],
+        });
+        continue;
+      }
+      // The same group on another page or in another state: its new colours, a closer pair, and the place.
+      for (const member of group.members) {
+        if (known.members.some((other) => roundedColour(other.colour) === roundedColour(member.colour))) continue;
+        if (known.members.length < MAX_ROW_COLOURS) known.members.push({ colour: member.colour, text: member.text, where: member.where, place });
+        else known.coloursMore = (known.coloursMore ?? 0) + 1;
+      }
+      if (group.ratio < known.ratio) Object.assign(known, { ratio: group.ratio, closest: { texts: group.closest, place } });
+      if (group.lowest.vision !== "normal" && (known.lowest === null || group.lowest.ratio < known.lowest.ratio)) known.lowest = group.lowest;
+      known.below ||= group.below;
+      if (known.seenIn.includes(place)) continue;
+      if (known.seenIn.length < MAX_SEEN_IN) known.seenIn.push(place);
+      else known.seenInMore = (known.seenInMore ?? 0) + 1;
+    }
+  }
+  const all = [...rows.values()].sort((a, b) => Number(b.below) - Number(a.below) || a.ratio - b.ratio);
+  // The groups whose shape could not be compared, with where they are: at most a few places each.
+  const listed = (pick: (report: ColourOnlyReport) => string[] | undefined): { selector: string; seenIn: string[] }[] => {
+    const found = new Map<string, string[]>();
+    for (const { where: place, report } of places) for (const selector of pick(report) ?? []) found.set(selector, [...new Set([...(found.get(selector) ?? []), place])]);
+    return [...found].slice(0, MAX_COLOUR_ONLY_ROWS).map(([selector, seenIn]) => ({ selector, seenIn: seenIn.slice(0, MAX_SEEN_IN) }));
+  };
+  const unshapedGroups = listed((report) => report.unshapedGroups);
+  const photoGroups = listed((report) => report.photoGroups);
+  const failed = places.filter((place) => place.report.failedNl).map((place) => ({ where: place.where, reasonNl: place.report.failedNl }));
+  const sum = (pick: (report: ColourOnlyReport) => number): number => places.reduce((total, place) => total + pick(place.report), 0);
+  return {
+    examined: true,
+    method:
+      "Broers met dezelfde tag en dezelfde eerste klasse vormen een groep: de items van een lijst, de rijen van een tabel, de kaarten van een rooster. Twee items, en de pictogrammen op dezelfde plek in twee items, zijn vergeleken op tekst, naam, aria-attributen en rol, de toestand van het item (aria-current, aria-expanded, aria-selected, een klasse als active), de vorm van een afbeelding (de geometrie van een SVG, ook als achtergrond of masker van het element of van ::before en ::after; een rasterafbeelding of een SVG van een andere origin: hetzelfde bestand is dezelfde vorm, een ander bestand alleen als het een pictogram tot 64 pixels is met hetzelfde silhouet in de schermafbeelding), een teken uit CSS en de maat. Waar dat allemaal gelijk is en de kleur verschilt, is de contrastverhouding tussen de kleuren uit de pixels gelezen, gewoon en bij nagebootste protanopie, deuteranopie, tritanopie en achromatopsie, zoals `loep distinct` doet. Elke groep is een rij, met haar kleuren in `members`, het paar dat het dichtst bij elkaar ligt in `closest` en `ratio`, en de laagste verhouding in een soort zien in `lowest`; ook bij 3:1 of meer. Bewust weggelaten: items die in tekst of naam verschillen, een pictogram dat de pagina als decoratief markeert (alt=\"\", aria-hidden) naast tekst die per item verschilt, en kleuren die strikt om en om wisselen (zebrastrepen). Niet gemeten, en dus een gat: groepen die niet samen in beeld kwamen of onder iets vasts of plakkends lagen (`skipped.notInView`), groepen boven de grens van 8 per pagina of toestand, waarbij groepen in main voorgaan (`skipped.overLimit`), groepen pictogrammen in verschillende bestanden waarvan de vorm niet te vergelijken was en die geen rij gaven (`skipped.unshaped`, met de groepen in `unshapedGroups`), en rijen boven de grens van het dossier (`moreGroups`). Alleen ter informatie: groepen verschillende afbeeldingen groter dan een pictogram of die hun vlak vullen, zoals foto's en avatars, die geen rij gaven (`skipped.photos`, `photoGroups`). Twee effen vlakken van dezelfde maat tot 64 pixels zijn wel vergeleken: hun kleur is alles wat ze tonen. Gemeten in het lichte kleurenschema op 1280 breed, op elke pagina na het laden en in elke bereikte toestand uit siteStates. Een groep bekijk je op `screenshot`, of op de plek (`place`) van een kleur in `members` of van `closest`: open die pagina (`loep open <place>`) of die toestand (zoals `open` bij die toestand in `siteStates` zegt) en maak een uitsnede met `loep crop 'css:<where>'`.",
+    pagesMeasured,
+    statesMeasured: places.length - pagesMeasured,
+    groupsCompared: sum((report) => report.groupsCompared),
+    groupsMeasured: sum((report) => report.groupsMeasured),
+    skipped: { decorative: sum((report) => report.skipped.decorative), alternating: sum((report) => report.skipped.alternating), notInView: sum((report) => report.skipped.notInView), overLimit: sum((report) => report.skipped.overLimit), unshaped: sum((report) => report.skipped.unshaped ?? 0), photos: sum((report) => report.skipped.photos ?? 0) },
+    ...(unshapedGroups.length > 0 ? { unshapedGroups } : {}),
+    ...(photoGroups.length > 0 ? { photoGroups } : {}),
+    ...(failed.length > 0 ? { failed } : {}),
+    groupsBelow: all.filter((row) => row.below).length,
+    groups: all.slice(0, MAX_COLOUR_ONLY_ROWS),
+    ...(all.length > MAX_COLOUR_ONLY_ROWS ? { moreGroups: all.length - MAX_COLOUR_ONLY_ROWS } : {}),
+  };
+};
+
 export const EXTRACTORS: Record<string, Extractor> = {
+  colourOnly,
   readingOrder,
   documents,
   labelInName,
@@ -2222,11 +4117,13 @@ export const EXTRACTORS: Record<string, Extractor> = {
   uiContrast,
   contrast,
   dialogs,
+  revealedContent,
   formErrors,
   singleKeys,
   hover,
   bypass,
   motion,
+  listening,
   timing,
   pointer,
   keyShortcuts,
@@ -2248,6 +4145,7 @@ export const EXTRACTORS: Record<string, Extractor> = {
   targetSize,
   consistency,
   forms,
+  paste,
   tables,
   screenshots,
   viewport,

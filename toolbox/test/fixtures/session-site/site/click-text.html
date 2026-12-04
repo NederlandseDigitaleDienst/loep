@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Knoppen met tekst - Testsite sessie</title><link rel="stylesheet" href="/site.css"></head>
+<body>
+<main><h1>Knoppen die tekst laten zien</h1>
+<p>Het is nu <span id="clock">0</span> tienden van een seconde.</p>
+
+<section><h2>Uitleg</h2>
+<button id="tip" type="button">Uitleg</button>
+<p id="tip-text" hidden>Deze uitleg verschijnt alleen onder de muis.</p>
+</section>
+
+<section><h2>Opslaan</h2>
+<button id="save" type="button">Bewaar</button>
+<p id="save-result"></p>
+</section>
+
+<section><h2>Tips</h2>
+<button id="next" type="button">Andere tip</button>
+<p id="tip-line">Tip 1: kijk eerst op de pagina met vragen.</p>
+</section>
+
+<section><h2>Kopieren</h2>
+<button id="toast" type="button">Kopieer de code</button>
+<p id="toast-line"></p>
+</section>
+
+<section><h2>Resultaten</h2>
+<button id="more" type="button">Meer laden</button>
+<p id="more-line"></p>
+</section>
+
+<section><h2>Niets</h2>
+<button id="nothing" type="button">Doet niets</button>
+</section>
+
+<section><h2>Kaart</h2>
+<div id="map" role="button" tabindex="0">Toon de kaart</div>
+<p id="map-line"></p>
+<p id="up-line"></p>
+</section>
+
+<section><h2>Telling</h2>
+<button id="counted" type="button">Toon de route</button>
+<p id="counted-line" hidden>De route loopt via de markt.</p>
+</section>
+
+<section><h2>Doorsturen</h2>
+<button id="forward" type="button">Stuur door</button>
+<p id="forward-line"></p>
+</section>
+
+<section><h2>Langzaam</h2>
+<button id="slow" type="button" aria-expanded="false">Toon de tijden</button>
+<p id="slow-line" hidden>Open van negen tot vijf.</p>
+</section>
+
+<div class="wrap">
+<nav aria-label="Snel"><a href="/index.html">Begin</a></nav>
+<button id="wide" type="button">Wijd</button>
+<p>Een regel.</p>
+<p>Nog een regel.</p>
+<p id="wide-line"></p>
+</div>
+
+<section><h2>Melding</h2>
+<button id="announce" type="button">Controleer</button>
+<p id="announce-line" role="status" hidden></p>
+</section>
+<div style="height: 3000px"></div>
+</main>
+<footer><p id="late"></p><p id="late2" hidden>Nieuw: het stadhuis is zaterdag open.</p></footer>
+<script>
+let ticks = 0;
+setInterval(() => { document.getElementById("clock").textContent = String(++ticks); }, 100);
+const tip = document.getElementById("tip-text");
+document.getElementById("tip").addEventListener("mouseenter", () => { tip.hidden = false; });
+document.getElementById("save").addEventListener("click", () => {
+  fetch("/save", { method: "POST", body: "x" }).then(() => { document.getElementById("save-result").textContent = "Bewaard."; }, () => { document.getElementById("save-result").textContent = "Bewaren is mislukt."; });
+});
+let tipNumber = 1;
+document.getElementById("next").addEventListener("click", () => { tipNumber++; document.getElementById("tip-line").textContent = `Tip ${["", "een", "twee", "drie", "vier", "vijf", "zes"][tipNumber] ?? "meer"}: nog een tip.`; });
+document.getElementById("toast").addEventListener("click", () => {
+  const line = document.getElementById("toast-line");
+  line.textContent = "Gekopieerd.";
+  setTimeout(() => { line.textContent = ""; }, 700);
+});
+document.getElementById("more").addEventListener("click", () => {
+  const line = document.getElementById("more-line");
+  line.textContent = "Laden...";
+  setTimeout(() => { line.textContent = "Er zijn nog vier resultaten."; }, 900);
+});
+document.getElementById("announce").addEventListener("click", () => {
+  const line = document.getElementById("announce-line");
+  line.textContent = "Alles is in orde.";
+  line.hidden = false;
+});
+// A toggle that also tells a counter of visits: no write of the site. The test refuses it before it leaves the browser.
+document.getElementById("counted").addEventListener("click", () => {
+  const line = document.getElementById("counted-line");
+  line.hidden = !line.hidden;
+  fetch("https://region1.google-analytics.com/g/collect?v=2", { method: "POST", body: "event=click", mode: "no-cors" }).catch(() => undefined);
+});
+// A button that sends to another domain of the same owner ("localhost" next to 127.0.0.1): refused, it still tried to send.
+document.getElementById("forward").addEventListener("click", () => {
+  fetch(`http://localhost:${location.port}/api/doorsturen`, { method: "POST", body: "x", mode: "no-cors" }).then(() => { document.getElementById("forward-line").textContent = "Doorgestuurd."; }, () => { document.getElementById("forward-line").textContent = "Doorsturen is mislukt."; });
+});
+// An animated accordion: the answer shows at once, aria-expanded follows when the animation ends.
+document.getElementById("slow").addEventListener("click", () => {
+  const button = document.getElementById("slow");
+  const line = document.getElementById("slow-line");
+  line.hidden = !line.hidden;
+  setTimeout(() => button.setAttribute("aria-expanded", String(!line.hidden)), 700);
+});
+// Text far from the button inside a wrapper that also holds a nav: the wrapper is not the button's block.
+document.getElementById("wide").addEventListener("click", () => { document.getElementById("wide-line").textContent = "Dit staat verderop."; });
+// A div that only reacts to a click: Space scrolls the page instead, and scrolling shows a line next to it.
+document.getElementById("map").addEventListener("click", () => { document.getElementById("map-line").textContent = "De kaart is geladen."; });
+window.addEventListener("scroll", () => { document.getElementById("up-line").textContent = window.scrollY > 0 ? "Terug naar boven" : ""; });
+// Content that arrives late, once, far from every button: a banner at the foot of the page.
+document.addEventListener("keydown", () => setTimeout(() => { document.getElementById("late").textContent = "Nieuw: de gemeente heeft een app."; }, 100), { once: true });
+// Content that stood in the page hidden, with its text, and that a timer shows: it looks like a revealed part, but no button showed it.
+document.addEventListener("keydown", () => setTimeout(() => { document.getElementById("late2").hidden = false; }, 150), { once: true });
+</script>
+</body>
+</html>

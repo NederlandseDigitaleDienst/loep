@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Afspraak annuleren</title>
+<style>
+  #venster { position: fixed; top: 60px; left: 60px; width: 420px; padding: 16px; background: #ffffff; border: 1px solid #333333; }
+</style>
+</head>
+<body>
+<main>
+<h1>Uw afspraak</h1>
+<button id="open" type="button">Afspraak annuleren</button>
+<div id="venster" role="dialog" aria-label="Afspraak annuleren" hidden>
+  <p>Wilt u uw afspraak annuleren?</p>
+  <button id="terug" type="button">Terug</button>
+  <button id="annuleren" type="button">Annuleren</button>
+</div>
+</main>
+<script>
+  const venster = document.getElementById("venster");
+  const open = document.getElementById("open");
+  open.addEventListener("click", () => {
+    venster.hidden = false;
+    document.getElementById("annuleren").focus();
+  });
+  document.getElementById("terug").addEventListener("click", () => {
+    venster.hidden = true;
+    open.focus();
+  });
+  // Here Annuleren is the action: it cancels the appointment.
+  document.getElementById("annuleren").addEventListener("click", () => {
+    document.body.dataset.sent = "annuleren";
+    fetch("/afspraak-geannuleerd", { method: "POST", body: "ja" });
+  });
+</script>
+</body>
+</html>

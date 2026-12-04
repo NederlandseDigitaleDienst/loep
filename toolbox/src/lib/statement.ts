@@ -1,6 +1,6 @@
 import { measureDate, remeasuredNl, type Decision, type FindingRecheck } from "./decisions.ts";
 import { complianceStatus, evaluationHash, madeWith, type ComplianceStatus, type CriterionResult, type Evaluation } from "./evaluation.ts";
-import { siteOrigins } from "./origins.ts";
+import { furtherOrigins, siteAddressOf } from "./origins.ts";
 import { recordedNl } from "./recorded.ts";
 import type { WcagVersion } from "./wcag.ts";
 
@@ -130,7 +130,7 @@ function provisionalStatusNl(evaluation: Evaluation): string {
  * evaluation covered (`inventory --also-origin`), then what the input names, each once.
  */
 export function otherDomains(evaluation: Pick<Evaluation, "site">, input: Pick<StatementInput, "subdomains">): string[] {
-  return [...new Set([...siteOrigins(evaluation.site).slice(1), ...(input.subdomains ?? [])])];
+  return [...new Set([...furtherOrigins(evaluation.site), ...(input.subdomains ?? [])])];
 }
 
 /** A decision as one phrase of the statement, with how it was recorded; "opgelost" also says what the rechecks of the findings show. */
@@ -197,7 +197,7 @@ export function buildStatement(evaluation: Evaluation, input: StatementInput, op
   paragraph(`${organisation} streeft ernaar om de eigen online informatie en dienstverlening toegankelijk te maken, overeenkomstig het Tijdelijk besluit digitale toegankelijkheid overheid.`);
   paragraph(`Deze toegankelijkheidsverklaring is van toepassing op de website ${site}:`);
   list(
-    `hoofddomein: <${evaluation.site.baseUrl}>`,
+    `hoofddomein: <${siteAddressOf(evaluation.site)}>`,
     `subdomeinen en andere domeinen die behoren tot de website: ${otherDomains(evaluation, input).length ? otherDomains(evaluation, input).map((domain) => `<${domain}>`).join(", ") : "(niet van toepassing)"}`,
   );
   paragraph(
@@ -369,7 +369,8 @@ export interface StatementDocument {
   title: string;
   /** The kind of document, shown above the site name. */
   kindLabel: string;
-  site: { name: string; baseUrl: string };
+  /** The site, with the address the statement names for it (`siteAddressOf`). */
+  site: { name: string; address: string };
   organisation: StatementSpan[];
   concept: boolean;
   /** Absent on the answer sheet, which is a working document without a status of its own. */
@@ -387,7 +388,7 @@ function documentFor(evaluation: Evaluation, input: StatementInput, kindLabel: s
   return {
     title: `${kindLabel} ${evaluation.site.name}`,
     kindLabel,
-    site: { name: evaluation.site.name, baseUrl: evaluation.site.baseUrl },
+    site: { name: evaluation.site.name, address: siteAddressOf(evaluation.site) },
     organisation: statementSpans(input.organisation),
     standard: `WCAG ${LEGAL_VERSION} niveau A en AA`,
     evaluatedNl: nlDate(evaluation.evaluatedAt, "datum van het onderzoek"),
@@ -495,7 +496,7 @@ export function renderAnswerSheet(evaluation: Evaluation, input: StatementInput,
     "",
     "## 2. Locatie",
     "",
-    `- Hoofddomein: ${evaluation.site.baseUrl}`,
+    `- Hoofddomein: ${siteAddressOf(evaluation.site)}`,
     `- Subdomeinen en andere domeinen: ${otherDomains(evaluation, input).join(", ") || "geen"}`,
     "",
     "## 3. Status bepalen",

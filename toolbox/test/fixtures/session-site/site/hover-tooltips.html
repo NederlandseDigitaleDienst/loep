@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Uitleg bij aanwijzen - Testsite sessie</title><link rel="stylesheet" href="/site.css">
+<style>
+.tip { position: relative; display: inline-block; margin: 0 0 160px 0; }
+.tip .note { display: none; position: absolute; left: 0; width: 14rem; background: #1a1a1a; color: #ffffff; padding: 8px; }
+/* Stays: the note hangs right under the button and is part of what is pointed at. */
+#stays .note { top: 100%; }
+#stays:hover .note { display: block; }
+/* Gap: the note is 20 pixels below the button; moving there leaves the button. */
+#gap .note { top: calc(100% + 20px); }
+#gap button:hover + .note { display: block; }
+/* Far: the note sits below the window. */
+#far .note { top: 2000px; }
+#far button:hover + .note { display: block; }
+/* Delay: beyond a gap, but it hides only a second after the pointer left. */
+#delay .note { display: block; visibility: hidden; top: calc(100% + 20px); transition: visibility 0s 1s; }
+#delay button:hover + .note { visibility: visible; transition-delay: 0s; }
+/* Fade: beyond a gap, it fades out at once and is hidden only seconds later; its text stays in the page meanwhile. */
+#fade .note { display: block; visibility: hidden; opacity: 0; top: calc(100% + 20px); transition: opacity 0.1s, visibility 0s 3s; }
+#fade button:hover + .note { visibility: visible; opacity: 1; transition: opacity 0.1s, visibility 0s 0s; }
+/* Label: the button's own text grows on hover, and a note hangs under it. */
+#label .more { display: none; }
+#label:hover .more { display: inline; }
+#label .note { top: 100%; }
+#label:hover .note { display: block; }
+/* Own: only the button's own text grows. */
+#own .more { display: none; }
+#own button:hover .more { display: inline; }
+/* Wrapped: a link over two lines, with the note right above the first line. */
+#wrapped { position: relative; width: 200px; margin: 120px 0 160px 0; font: 16px/20px monospace; }
+#wrapped a { padding: 4px 0; }
+#wrapped .note { display: none; position: absolute; bottom: 100%; left: 0; width: 200px; background: #1a1a1a; color: #ffffff; }
+#wrapped a:hover + .note, #wrapped .note:hover { display: block; }
+/* Portal: a note elsewhere in the tree, drawn over a wide button. */
+#portal-button { width: 400px; height: 100px; text-align: left; vertical-align: top; }
+#portal .note { top: 40px; left: 150px; width: 200px; z-index: 2; }
+#portal:hover .note { display: block; }
+/* Menu: moving onto the panel swaps its lower part. */
+#menu .note { top: 100%; }
+#menu:hover .note { display: block; }
+#menu .other, #menu .note:hover .first { display: none; }
+#menu .note:hover .other { display: block; }
+/* Timed and kept: shown by a script, see below. */
+#timed .note { top: 100%; }
+#kept .note { top: 100%; }
+</style></head>
+<body>
+<main><h1>Uitleg bij aanwijzen</h1>
+<p>Het is nu <span id="clock">0</span>.</p>
+<div class="tip" id="stays"><button type="button" id="stays-button">Blijft</button><span class="note">Deze uitleg blijft staan als de muis erop komt.</span></div>
+<div class="tip" id="gap"><button type="button" id="gap-button">Gat</button><span class="note">Deze uitleg verdwijnt over het gat.</span></div>
+<div class="tip" id="far"><button type="button" id="far-button">Ver</button><span class="note">Deze uitleg staat buiten het venster.</span></div>
+<div class="tip" id="delay"><button type="button" id="delay-button">Later</button><span class="note">Deze uitleg verdwijnt na een seconde.</span></div>
+<div class="tip" id="fade"><button type="button" id="fade-button">Vervaagt</button><span class="note">Deze uitleg vervaagt.</span></div>
+<div class="tip" id="label"><button type="button" id="label-button">Label<span class="more"> (meer)</span></button><span class="note">Deze uitleg hangt onder het label.</span></div>
+<div class="tip" id="own"><button type="button" id="own-button">Eigen<span class="more"> (opent in nieuw venster)</span></button></div>
+<div class="tip" id="portal"><button type="button" id="portal-button">Breed</button><span class="note">Deze uitleg ligt over de knop.</span></div>
+<div class="tip" id="menu"><button type="button" id="menu-button">Menu</button><div class="note"><a href="#top">Categorie A</a><p class="first">Inhoud van het begin</p><p class="other">Inhoud van A</p></div></div>
+<div class="tip" id="timed"><button type="button" id="timed-button">Kort</button><span class="note">Deze uitleg verdwijnt na een seconde vanzelf.</span></div>
+<div class="tip" id="kept"><button type="button" id="kept-button">Blijvend</button><span class="note">Deze uitleg blijft ook zonder muis.</span></div>
+<p id="wrapped">xxxxxxxxxxxxx <a id="wrapped-link" href="#top">ab cdefghijklmnop</a><span class="note">Boven de eerste regel.</span></p>
+</main>
+<script>
+let tick = 0;
+setInterval(() => { document.getElementById("clock").textContent = String(++tick); }, 200);
+// Timed: shown on pointing, hidden a second later or when the pointer leaves.
+const timed = document.getElementById("timed");
+const timedNote = timed.querySelector(".note");
+let timer = 0;
+timed.addEventListener("mouseenter", () => { clearTimeout(timer); timedNote.style.display = "block"; timer = setTimeout(() => { timedNote.style.display = "none"; }, 1000); });
+timed.addEventListener("mouseleave", () => { clearTimeout(timer); timedNote.style.display = "none"; });
+// Kept: shown on pointing, and never hidden again.
+document.getElementById("kept-button").addEventListener("mouseenter", () => { document.querySelector("#kept .note").style.display = "block"; });
+</script>
+</body>
+</html>

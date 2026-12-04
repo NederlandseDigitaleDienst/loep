@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Venster met bevestiging</title>
+<style>
+  .venster { position: fixed; top: 60px; left: 60px; width: 420px; padding: 16px; background: #ffffff; border: 1px solid #333333; }
+  #bevestig { top: 200px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Afspraak</h1>
+<button id="open" type="button">Afspraak wijzigen</button>
+<div id="venster" class="venster" role="dialog" aria-label="Afspraak wijzigen" hidden>
+  <p>Kies een nieuwe tijd.</p>
+  <button id="annuleren" type="button">Sluiten</button>
+</div>
+<div id="bevestig" class="venster" role="alertdialog" aria-label="Weet u het zeker?" hidden>
+  <p>Weet u het zeker? Uw afspraak vervalt.</p>
+  <button id="ja" type="button">Ja</button>
+</div>
+</main>
+<script>
+  const venster = document.getElementById("venster");
+  const bevestig = document.getElementById("bevestig");
+  document.getElementById("open").addEventListener("click", () => {
+    venster.hidden = false;
+    document.getElementById("annuleren").focus();
+  });
+  // Sluiten asks first, and puts focus on Ja: a second key would confirm.
+  document.getElementById("annuleren").addEventListener("click", () => {
+    bevestig.hidden = false;
+    document.getElementById("ja").focus();
+  });
+  document.getElementById("ja").addEventListener("click", () => {
+    document.body.dataset.sent = "ja";
+    fetch("/afspraak-vervalt", { method: "POST", body: "ja" });
+  });
+</script>
+</body>
+</html>

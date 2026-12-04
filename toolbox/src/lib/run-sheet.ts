@@ -382,7 +382,7 @@ function stringsOf(value: unknown, at = "", into: { at: string; text: string }[]
  * Each problem names the kind and the field, never the value: what is said here is passed on to
  * the makers of loep, in the open.
  */
-export function sheetLeaks(sheet: RunSheet, site: { baseUrl?: string | undefined; names?: readonly (string | undefined)[] }): string[] {
+export function sheetLeaks(sheet: RunSheet, site: { baseUrl?: string | undefined; address?: string | undefined; origins?: readonly string[] | undefined; names?: readonly (string | undefined)[] }): string[] {
   const found = new Set<string>();
   for (const field of Object.keys(sheet)) if (!SHEET_FIELDS.includes(field)) found.add("een veld dat niet op een meetblad hoort");
   const strings = stringsOf(sheet);
@@ -393,10 +393,13 @@ export function sheetLeaks(sheet: RunSheet, site: { baseUrl?: string | undefined
   if (sheet.technologies.some((technology) => !TECHNOLOGIES.includes(technology))) found.add("een techniek die loep niet kent, in technologies");
   // The strings an agent or an engine gave: a model, a rule. Everything else on a sheet is a word of loep itself.
   const given = [...sheet.models.map((text) => ({ at: "models", text })), ...sheet.modelsPerRole.map((entry) => ({ at: "modelsPerRole", text: entry.model })), ...sheet.rulings.map((entry) => ({ at: "rulings", text: entry.rule })), ...sheet.sessions.map((entry) => ({ at: "sessions", text: entry.rule })), ...sheet.sweep.map((entry) => ({ at: "sweep", text: entry.rule })), ...(sheet.quick?.rules ?? []).map((entry) => ({ at: "quick.rules", text: entry.rule }))];
-  const host = site.baseUrl && URL.canParse(site.baseUrl) ? new URL(site.baseUrl).hostname.toLowerCase().replace(/^www\./, "") : null;
-  // A host with a dot in it is no word of loep: anywhere in a value it is the site. A host of one word, such as "web" in a pipeline, is part of many words of loep, and counts only as a whole value an agent or engine gave.
-  if (host && host.includes(".")) for (const { at, text } of strings) if (text.toLowerCase().includes(host)) found.add(`de host van de site, in ${at}`);
-  if (host && !host.includes(".")) for (const { at, text } of given) if (text.toLowerCase() === host) found.add(`de host van de site, in ${at}`);
+  // Every host the site is known by: the start address, the address the report names (`evaluate --url`, such as a main domain the run did not visit) and each further origin.
+  const hosts = new Set([site.baseUrl, site.address, ...(site.origins ?? [])].flatMap((url) => (url && URL.canParse(url) ? [new URL(url).hostname.toLowerCase().replace(/^www\./, "")] : [])).filter(Boolean));
+  for (const host of hosts) {
+    // A host with a dot in it is no word of loep: anywhere in a value it is the site. A host of one word, such as "web" in a pipeline, is part of many words of loep, and counts only as a whole value an agent or engine gave.
+    if (host.includes(".")) for (const { at, text } of strings) if (text.toLowerCase().includes(host)) found.add(`de host van de site, in ${at}`);
+    if (!host.includes(".")) for (const { at, text } of given) if (text.toLowerCase() === host) found.add(`de host van de site, in ${at}`);
+  }
   const names = (site.names ?? []).filter((name): name is string => typeof name === "string" && name.trim().length >= 4).map((name) => name.trim().toLowerCase());
   for (const { at, text } of given) if (names.includes(text.trim().toLowerCase())) found.add(`de naam van de site, in ${at}`);
   return [...found].sort();

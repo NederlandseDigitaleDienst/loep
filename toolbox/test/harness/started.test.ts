@@ -65,7 +65,15 @@ setInterval(() => {}, 1000);
   const read = (): string[][] => (existsSync(join(dir, "pids")) ? readFileSync(join(dir, "pids"), "utf8").trim().split("\n").map((line) => line.split(" ")) : []);
   const pids = (name: string): number[] => read().filter(([found]) => found === name).map(([, pid]) => Number(pid));
   const clean = (): void => {
-    for (const [, pid] of read()) if (isAlive(Number(pid))) process.kill(Number(pid), "SIGKILL");
+    for (const [, pid] of read()) {
+      if (!isAlive(Number(pid))) continue;
+      // A zombie is reaped when its parent goes: between the check and the kill it can be gone (ESRCH).
+      try {
+        process.kill(Number(pid), "SIGKILL");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+    }
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   };
   return { dir, env, call, pids, clean };

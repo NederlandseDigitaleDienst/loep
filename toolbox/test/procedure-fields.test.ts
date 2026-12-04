@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { documents } from "../src/lib/document-evidence.ts";
 import { KIND_NAME_NL } from "../src/lib/documents.ts";
-import { uiContrast } from "../src/lib/extractors.ts";
+import { controls, focusChanges, keyboard, links, uiContrast } from "../src/lib/extractors.ts";
 import { loadAllProcedures, loadProcedure } from "../src/lib/procedures.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 
@@ -85,7 +85,38 @@ test("every procedure with documents names the limitation document-limit of the 
 test("1.4.1 opens each opened component and process on the screenshot of the whole page, which the sweep writes for every state (#815)", () => {
   const steps = loadProcedure("1.4.1").body.split("## Werkwijze")[1]!.split("\n## ")[0]!;
   // The screenshot of the window stops at its lower edge: results after typing can stand below it.
-  assert.match(steps, /van elk onderdeel en elk proces in `siteStates` \(`components` en `processes`\) dat is bereikt \(`reached`\) de schermafbeelding van de hele pagina, `files\.screenshotFullPage`/);
-  assert.match(steps, /geen `files\.screenshotFullPage`, open haar dan zelf met `loep open <label>` gevolgd door wat onder `open` staat/);
+  // Since #852 a state names its folder in `files`, and how each file in it is called stands once in `siteStates.filesInEachState`.
+  assert.match(steps, /van elk onderdeel en elk proces in `siteStates` \(`components` en `processes`\) dat is bereikt \(`reached`\) de schermafbeelding van de hele pagina: `screenshot-full\.png` in de map die `files` van de toestand noemt \(`screenshotFullPage` in `siteStates\.filesInEachState`\)/);
+  assert.match(steps, /Staat `screenshotFullPage` bij een bereikte toestand onder `filesNotThere`, of staat het bestand niet in de map, open haar dan zelf met `loep open <label>` gevolgd door wat onder `open` staat/);
   assert.match(readFileSync(new URL("../src/commands/modelsweep.ts", import.meta.url), "utf8"), /file\("screenshotFullPage", /, "the sweep keeps that screenshot under this name in the files of each state");
+});
+
+test("the focus, name and contrast procedures name where a row was seen, and the dossier has it (#829)", () => {
+  const box = { x: 0, y: 0, width: 100, height: 20 };
+  const stop = (path: string, extra: Record<string, unknown> = {}) => ({ tag: "a", path: [path], box, visible: true, text: path, region: "main", ax: { role: "link", name: "", ignored: false, properties: {} }, index: 0, inViewport: true, focusPixelShare: 0, clipVerified: true, coveredBy: ["header"], outline: "none", href: "/", indicatorRatio: 1.2, focusScreenshot: "probes/focus/001.png", ...extra });
+  const walk = { outcome: "navigated-on-focus", stopCount: 1, stops: [stop("#a")] };
+  const unnamed = { tag: "button", path: ["#menu"], box, visible: true, text: "", region: "header", ax: { role: "button", name: "", ignored: false, properties: {} } };
+  const page = { label: "P1", dir: "pages/P1", item: { url: "https://site.nl/", slug: "p1" }, facts: { links: [], controls: [], clickables: [] }, scrollRegions: [], tabwalk: walk, tabwalkDark: null, tabwalkNarrow: walk, narrow: { links: [{ ...unnamed, tag: "a", href: "/m" }], controls: [unnamed] }, reflow: {}, zoom200: {}, portrait: {} };
+  const control = { tag: "button", text: "", region: "header", where: "#menu", box, outside: "#ffffff", edge: "#eeeeee", fill: "#ffffff", edgeRatio: 1.1, fillRatio: 1, outcome: "kandidaat" };
+  const run = { pages: [page], states: null, contrast: [{ url: "https://site.nl/", slug: "p1", scheme: "light", width: 320, measurements: [], controls: [control], graphics: [] }], inventory: { pages: [] }, sample: {} } as unknown as RunData;
+  namedAndThere("2.4.7", keyboard(run, "2.4.7"), ["seenAt", "elsewhere", "keyboard.tabStopsExaminedElsewhere"]);
+  namedAndThere("2.4.11", keyboard(run, "2.4.11"), ["seenAt", "elsewhere"]);
+  namedAndThere("1.4.11", uiContrast(run, "1.4.11"), ["windows", "uiContrast.statesMeasured", "totalsAllWindows", "seenAt", "elsewhere"]);
+  namedAndThere("3.2.1", focusChanges(run, "3.2.1"), ["focusChanges.tabWalk.pagesWhereFocusNavigated", "seenAt", "at"]);
+  namedAndThere("4.1.2", controls(run, "4.1.2"), ["controls.flagged", "seenAt"]);
+  namedAndThere("2.4.4", links(run, "2.4.4"), ["links.flagged", "seenAt"]);
+});
+
+test("the procedures on audio and video name what the sweep heard in each file, as the dossier gives it (#841)", async () => {
+  const { listening } = await import("../src/lib/listening-evidence.ts");
+  const seen = { page: "P02", state: null, url: "https://voorbeeld.example/raad.html", viewport: null, where: "main > video", frame: null, autoplay: true, loop: true, muted: false, controls: true };
+  const heard = { src: "https://voorbeeld.example/raad.webm", seenOn: [seen], status: "listened", key: "k", durationSeconds: 12, soundTrack: true, speech: { words: 30, language: "nl", start: "Welkom" }, speechPresent: true, sound: { soundSeconds: 12, silentSeconds: 0, withoutSpeechSeconds: 0, loudestDb: -3 }, tracks: [], captionTracks: 0, descriptionTracks: 0, subtitlesInFile: 0, captions: { track: "captions nl", coverage: 1, heard: 1, offsetSeconds: 0 }, pageText: { coverage: 0.2, words: 4 }, linksNearby: [], shownNotSpoken: [{ atSeconds: 1, image: "media/01/frames/01.png", text: "Agenda", words: ["agenda"], alsoNotInPageText: ["agenda"] }], transcript: "media/01/transcript.vtt", result: "media/01/listen.json" };
+  const listened = { version: 1, method: "", limits: {}, files: [{ ...heard, tag: "video", picture: true }, { ...heard, src: "https://voorbeeld.example/gesprek.ogg", tag: "audio", picture: false }] };
+  const read = { listened } as unknown as RunData;
+  const common = ["listening.files", "seenOn", "status", "durationSeconds", "signalsNl", "result", "transcript"];
+  namedAndThere("1.2.1", listening(read, "1.2.1"), [...common, "speech", "sound", "pageText", "linksNearby"]);
+  namedAndThere("1.2.2", listening(read, "1.2.2"), [...common, "speech", "tracks", "captionTracks", "subtitlesInFile", "captions"]);
+  namedAndThere("1.2.3", listening(read, "1.2.3"), [...common, "speech", "descriptionTracks", "pageText", "linksNearby", "shownNotSpoken", "alsoNotInPageText"]);
+  namedAndThere("1.2.5", listening(read, "1.2.5"), [...common, "speech", "descriptionTracks", "shownNotSpoken"]);
+  namedAndThere("1.4.2", listening(read, "1.4.2"), ["listening.files", "seenOn", "loop", "sound", "signalsNl"]);
 });

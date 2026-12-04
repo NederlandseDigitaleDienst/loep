@@ -4,12 +4,15 @@ import type { MediaReport } from "../instruments/media.ts";
 import type { ContentInventory, SpacingControls } from "../instruments/overflow.ts";
 import type { CoverWalk } from "../instruments/keyboard.ts";
 import type { LanguagesFound } from "../instruments/languages.ts";
+import type { ColourOnlyReport } from "../instruments/colouronly.ts";
 import type { OrderReport } from "../instruments/order.ts";
 import type { PictureReport } from "../instruments/pictures.ts";
 import type { BetweenWidths } from "../instruments/widths.ts";
+import type { TextScaling } from "../instruments/textsize.ts";
 import type { SpokenByItself } from "../instruments/methods/speech.ts";
 import type { Change } from "../instruments/change.ts";
 import type { AfterSubmit, TimeLimitProbe, WatchState } from "./timelimits.ts";
+import type { PasteProbe } from "../instruments/paste.ts";
 import type { ClipboardWrite } from "../browser/clipboard.ts";
 import type { Placement } from "../browser/session.ts";
 import type { Missed } from "./sweepstamp.ts";
@@ -49,32 +52,54 @@ export interface StateEvidence {
   targets?: PageData["targets"];
   /** The wider text spacing, in force before the state was opened. Absent in older runs, where it was applied afterwards. */
   textSpacing?: Partial<PageData["textspacing"]> & { appliedBeforeOpening?: boolean; reachedWithSpacing?: boolean; reasonNl?: string | null; stateStillReachedAfterwards?: boolean | null };
-  /** Links and controls as they were in this state, for the comparison of visible text and name. */
-  links?: Facts["links"];
-  controls?: Facts["controls"];
-  /** Timers counted from the load of the page until the state was open and measured: what a step of the recipe started is among them. Absent in older runs. */
-  timers?: Facts["timers"];
+  /** Only the text larger (the default font size doubled) in the window of this state, against the state at the default size (1.4.4). Absent in older runs. */
+  textScaling?: (TextScaling & { viewport?: { width: number; height: number }; stateStillReachedAfterwards?: boolean | null }) | { viewport?: { width: number; height: number }; failedNl: string };
+  /**
+   * Everything the in-page library recorded in this state, as on a page: headings, structure, landmarks,
+   * links, controls, clickables, images, tables, language parts, frames, listeners and the timers counted
+   * from the load of the page until the state was open (what a step of the recipe started is among them).
+   * Absent in older runs and for a state without facts.
+   */
+  facts?: Facts;
   /** Every timer with what it did, the meta refreshes, cookies and stored values in this state (2.2.1). Absent in older runs. */
   timeLimits?: TimeLimitProbe;
   /** For a state whose recipe fills in a form and does not send it: the form sent, and the timers that started then (2.2.1). Absent otherwise and in older runs. */
   timeLimitsAfterSubmit?: AfterSubmit;
-  /** Images and background images as they were in this state. */
-  images?: Facts["images"];
-  backgroundImages?: Facts["backgroundImages"];
+  /** The test value pasted into every password field and field for a one-time code in this state (3.3.8). Absent in older runs. */
+  paste?: PasteProbe;
   /** The order of the code against the order on screen in this state. */
   order?: OrderReport;
   /** Every picture in this state with what text recognition read in it. Absent in older runs. */
   pictures?: PictureReport;
   /** The language of the text alternatives, names and visible text in this state. Absent in older runs. */
   languages?: LanguagesFound;
-  /** The Tab walk forward from where focus was after opening. */
-  tabwalk?: { outcome: string; stopCount: number; stops: TabStop[] };
+  /** Repeated items and icons in this state that differ only in colour (1.4.1). Absent in older runs. */
+  colourOnly?: ColourOnlyReport;
+  /**
+   * The Tab walk forward from where focus was after opening. `completedBy` and whether the state held before and after
+   * the walk are absent in older runs.
+   */
+  tabwalk?: StateTabWalk & Pick<PageData["tabwalk"], "stopCount" | "stops" | "initialFocus" | "focusThrownAwayBy">;
+  /** Whether the state still held after the measurement at half the window size, which ran just before the Tab walk. For older runs, whose walk does not say so itself. */
+  heldAfterZoom200?: boolean | null;
   /** Walks back with Shift+Tab and along with the arrow keys, with what lay over each stop. Absent in older runs. */
   focusCovered?: { walks: CoverWalk[]; stateStillReachedAfterwards?: boolean | null };
+  /** What the facts counted in this state (forms, video, password fields...), for applicability. Absent in older runs. */
+  counts?: Facts["counts"];
+  /** The embedded windows in this state, to name what an iframe in `counts` is. Absent in older runs. */
+  iframes?: Facts["iframes"];
+  /** The state at 320 by 256 pixels, as the pages are (1.4.10). Absent in older runs. */
+  reflow?: OverflowProbe & { stateStillReachedAfterwards?: boolean | null; /** Whether the state still held at the small size itself; absent in older runs. */ stateStillReachedAtSize?: boolean | null };
+  /** The state in a window of half the width and height, as at 200% zoom (1.4.4). Absent in older runs. */
+  zoom200?: OverflowProbe & { stateStillReachedAfterwards?: boolean | null; /** Whether the state still held at the small size itself; absent in older runs. */ stateStillReachedAtSize?: boolean | null };
+  /** Fixed and sticky elements in this state, with what of the page lies under them. */
+  overlays?: Overlay[];
 }
 import type { SiteStates } from "../commands/modelsweep.ts";
+import type { Listened } from "../commands/listen-media.ts";
 import type { Overlay } from "../session/recipe.ts";
 import { readBlockades, type BlockadeEntry } from "../session/blockade.ts";
+import type { StateTabWalk } from "./element-identity.ts";
 import type { EngineRun } from "./engines.ts";
 import { readSiteModel, type SiteModel } from "./sitemodel.ts";
 
@@ -103,6 +128,8 @@ export interface Element {
   region: string | null;
   roleAttr: string | null;
   ariaLabel: string | null;
+  /** What names an element without text of its own in the DOM: aria-labelledby, title, the alt or label of an icon inside it. Absent when it has none, and in older runs. */
+  domLabel?: string;
   ariaHidden: boolean;
   lang: string | null;
   ax?: AxInfo | null;
@@ -251,11 +278,13 @@ export interface PageData {
   /** The same walk on the dark colour scheme, for the focus indicator; absent in older runs. */
   tabwalkDark: { outcome: string; stopCount: number; stops: TabStop[] } | null;
   /** The same walk in a window of 360 pixels wide; only in a run with a site model. */
-  tabwalkNarrow?: { outcome: string; stopCount: number; stops: TabStop[] } | null;
+  tabwalkNarrow?: { outcome: string; stopCount: number; stops: TabStop[]; focusThrownAwayBy?: PageData["tabwalk"]["focusThrownAwayBy"] } | null;
   reflow: OverflowProbe;
   zoom200: OverflowProbe;
   portrait: OverflowProbe;
   textspacing: { shadowRootsStyled: number; clippedBefore: number; newlyClipped: Element[]; horizontalScrollAfter: boolean; textWithoutSpacing?: Element[]; textWithoutSpacingCount?: number; /** Controls that came and went with the wider spacing, and what a button that came showed. Absent in older runs. */ controls?: SpacingControls };
+  /** Only the text larger: the default font size doubled in the default window, against the page at the default size and next to 200% zoom (1.4.4). Absent in older runs. */
+  textScaling?: TextScaling | { failedNl: string };
   /** Headings, images and blocks of text in the default window. Absent in older runs. */
   content?: ContentInventory;
   targets: (Element & { width: number; height: number; inlineInText: boolean })[];
@@ -264,6 +293,8 @@ export interface PageData {
   scrollRegions: (Element & { selfFocusable: boolean; focusableInside: boolean; scrollsX: boolean; scrollsY: boolean })[];
   /** Only in a run with a site model: what stays in place while the page scrolls, and how much of the window it covers. */
   overlays?: Overlay[] | null;
+  /** The same in the narrow window of 360 by 740 pixels. Absent in older runs. */
+  overlaysNarrow?: Overlay[] | null;
   /** The page at 320 pixels wide: target sizes, links and controls with their names, and the wider text spacing. Absent in older runs. */
   smallest?: { viewport: { width: number; height: number }; targets: PageData["targets"]; links: Facts["links"]; controls: Facts["controls"]; textspacing: PageData["textspacing"] };
   /** Links and controls as they are in the narrow window of 360 pixels wide, where the narrow Tab walk was done. Absent in older runs. */
@@ -281,10 +312,73 @@ export interface PageData {
   languages?: LanguagesFound;
   /** Every timer with what it did, the meta refreshes, cookies and stored values (2.2.1). Absent in older runs. */
   timeLimits?: TimeLimitProbe;
+  /** Repeated items and icons that differ only in colour, on the page as it loaded (1.4.1). Absent in older runs. */
+  colourOnly?: ColourOnlyReport;
   /** Every picture on the page with what text recognition read in it. Absent in older runs. */
   pictures?: PictureReport;
+  /** The test value pasted into every password field and field for a one-time code (3.3.8). Absent in older runs. */
+  paste?: PasteProbe;
   /** Controls that show at none of the measured widths, and the page at a width where they do. Absent in older runs. */
   widths?: BetweenWidths & { failedNl?: string };
+}
+
+/** A piece of text that an activation made appear near the trigger or in a status region, and where. */
+export interface AppearedText {
+  text: string;
+  /** Selector chain of the element that holds the text, or of the status region it is in. */
+  where: string;
+  /** The landmark around it, as `describe` names it. */
+  region: string | null;
+  /** The status region around the text (`role=status`, `aria-live=polite`, `aria-live=off` and the like); null when there is none. */
+  statusRegion: string | null;
+  /**
+   * Whether assistive technology is told by itself. True in a status region whose aria-live is not
+   * off, false outside one or with aria-live off, null when the region was hidden or not in the page
+   * before and is not an alert: screen readers differ in that case.
+   */
+  announced: boolean | null;
+  /** How that status region was before the activation: `leeg`, `verborgen`, `andere tekst` or `niet in de pagina`. Absent outside a status region. */
+  regionBefore?: string;
+  /**
+   * `revealed`: the text stands away from the trigger, in a part of the page that was hidden with this text in it and
+   * became visible, and pressing the trigger again hid it and once more showed it. Absent for text near the trigger or in a status region.
+   */
+  via?: "revealed";
+}
+
+/** What an activation changed in the text of the page, apart from a dialog, a state or the address. */
+export interface Appeared {
+  /**
+   * New visible text near the trigger (in what its aria-controls names, its neighbours or the block
+   * around it) or in a status region anywhere, at most a few pieces, each shortened.
+   */
+  texts: AppearedText[];
+  /** How many more such pieces appeared than are listed. */
+  moreTexts: number;
+  /** Pieces of new text elsewhere on the page, outside a status region: not counted as what the trigger did. */
+  elsewhere: number;
+  /** How many pieces of visible text went away. */
+  disappeared: number;
+  /** Where focus stands after the activation, as a selector chain; null when it is on the page itself. */
+  focusAfter: string | null;
+  /** The text went away again by itself within a second, without anything pressed: a short message. */
+  transient: boolean;
+  /**
+   * Activating once more in the same way brought the page text back to how it was before, and a third
+   * time brought the new text back: the trigger shows and hides something. False when it did not, or
+   * when the text went away by itself. Null when not tried: the trigger also changed a state, a dialog or
+   * the address, sent or tried to send something, or focus was no longer on it.
+   */
+  closesAgain: boolean | null;
+  /** The request or socket message (method and address without the query) after which the trigger was not activated again. Absent when nothing stopped it. */
+  stoppedBy?: string;
+  /**
+   * Only with text that has `via: "revealed"`: why it counts as the trigger's. `wisselt`: pressing again hid it and once more
+   * showed it. `focus erin`: focus went into the part that became visible. `knop veranderde`: the trigger went away or changed
+   * its text or name. `niet opnieuw bediend`: none of these, and the trigger was not pressed again because something was sent or
+   * refused or focus left it; the text may also have come by itself.
+   */
+  revealedCheck?: "wisselt" | "focus erin" | "knop veranderde" | "niet opnieuw bediend";
 }
 
 /** One dialog, sheet or expander that the states probe opened by activating a trigger. */
@@ -310,7 +404,13 @@ export interface DialogState {
   escapeCloses: boolean | null;
   focusReturnsToTrigger: boolean | null;
   controlsInside: { role: string | null; name: string | null }[];
-  engineFailures: { engine: string; rule: string; outcome: string; criteria: string[]; nodes: number; message: string }[];
+  /**
+   * What the engines found inside what opened: `nodes` counts the elements inside it, `targets` names up to three.
+   * `notLocated` counts elements of the rule that could not be found back in the page (kept: they may be inside).
+   * One row of engine "loep" says that what opened could not be asked at all, for every criterion at once.
+   * In a run from before `targets`, `nodes` of a dialog counted the whole page with the dialog open.
+   */
+  engineFailures: { engine: string; rule: string; outcome: string; criteria: string[]; nodes: number; message: string; targets?: string[]; notLocated?: number }[];
   screenshot: string | null;
   /**
    * Only for a trigger whose name says it copies: what the page wrote to the clipboard while the
@@ -318,10 +418,107 @@ export interface DialogState {
    * than once). `written` false with `refusedByBrowser` false means the button wrote nothing. Absent in older runs.
    */
   clipboard?: { written: boolean; refusedByBrowser: boolean; writes: ClipboardWrite[]; nl: string };
+  /**
+   * Whether what the trigger did showed in a dialog, in its own aria-expanded or aria-selected, in
+   * the details around it, or in the address. False when only text appeared or went. Absent in older runs.
+   */
+  stateChanged?: boolean;
+  /** While the trigger was activated, the run refused a request or message that would have changed something. What appeared may be how the page reacts to that refusal. Absent when nothing was refused, and in older runs. */
+  requestBlocked?: boolean;
+  /** The request or socket message after which the trigger was not pressed in another way, when nothing showed before it. Absent otherwise. */
+  stoppedBy?: string;
+  /** The text that appeared or went on activating, with its place and whether a status region tells it. Absent when there was none, and in older runs. */
+  appeared?: Appeared;
+  /**
+   * The state the trigger shows assistive technology through its attributes, before and after it was activated:
+   * `aria-expanded` (or the open state of the <details> around a summary), `aria-selected` and `aria-pressed`.
+   * Null where the attribute is not set. Absent in older runs.
+   */
+  triggerState?: { before: TriggerAttributes | null; after: TriggerAttributes | null };
+  /** Role and name of the trigger in the accessibility tree after it was activated, also for a trigger that only exists on a narrow screen. Absent in older runs. */
+  triggerRole?: string | null;
+  triggerName?: string | null;
+  /** The state of the site model whose postcondition the activation made true; null when it matches none. Absent without a site model and in older runs. */
+  modelState?: string | null;
+  /** What became visible when the trigger opened something that is no dialog. Absent for a dialog and in older runs. */
+  revealed?: RevealedRegion | null;
+  /**
+   * Where focus goes after opening (#824): whether it moved into what opened, and otherwise how many Tab stops from
+   * the trigger come before it gets there. `reached` false means it did not within `stopsWalked` presses. Absent
+   * when nothing that takes focus opened, and in older runs.
+   */
+  focusToOpened?: {
+    movedOnOpen: boolean;
+    /** Tab stops on the page between the trigger and the first one inside; leaving the page for the browser is no stop. */
+    stopsBefore: number | null;
+    reached: boolean;
+    stopsWalked: number;
+    between: string[];
+    /** Only when Tab did not get there: whether Shift+Tab from the trigger did, and after how many stops. */
+    backward?: { reached: boolean; stopsBefore: number | null };
+    /** Why nothing was walked, such as focus that could not be put on the trigger. */
+    reasonNl?: string;
+  };
+  /**
+   * How the dialog or panel closed: with Escape, with its own close control operated with Enter or Space, or not
+   * (null). `closeControl` is the control whose name says it closes, also when the keyboard cannot reach it.
+   * Absent in older runs.
+   */
+  closedBy?: "Escape" | "sluitknop" | null;
+  closeControl?: {
+    control: string;
+    keyboard: boolean;
+    closes: boolean | null;
+    focusReturnsToTrigger: boolean | null;
+    /** Why `closes` is null for a control the keyboard reaches: the probe stopped rather than press a key it could not answer for. */
+    reasonNl?: string;
+  } | null;
+  /** Measured only in a dialog that matches no state of the site model, where no other probe looks (1.4.3, 2.5.8, 2.4.7). Absent otherwise. */
+  unknownDialog?: UnknownDialogMeasurements;
+}
+
+export interface TriggerAttributes {
+  expanded: string | null;
+  selected: string | null;
+  pressed: string | null;
+}
+
+export interface RevealedRegion {
+  /** How the region was found: the element `aria-controls` names, or the outermost element that became visible. */
+  foundBy: "aria-controls" | "nieuw zichtbaar";
+  where: string;
+  /** How many separate parts became visible; the region is the largest. */
+  parts: number;
+  controls: { role: string | null; name: string | null }[];
+  headings: { level: number | null; text: string; tag: string }[];
+  /** Paragraphs whose whole text is bold: they look like a heading and are none. */
+  boldOnly: string[];
+  lists: number;
+  tables: number;
+  images: { tag: string; src: string | null; alt: string | null; accessibleName: string | null; role: string | null; ignored: boolean | null; size: string; inControl: string | null }[];
+  /** Set when the rule engines were not run on what opened, with why. */
+  enginesNotRunNl?: string;
+}
+
+export interface UnknownDialogMeasurements {
+  /** Text in the dialog below its contrast requirement, or that could not be decided. */
+  contrast: { measured: number; rows: { text: string; ratio: number | null; required: number; foreground: string; background: string | null; outcome: string; reason: string | null }[] } | { error: string };
+  /** Targets in the dialog smaller than 24 by 24 pixels, with the nearest target that is too close. */
+  targets: { measured: number; small: { control: string; width: number; height: number; inlineInText: boolean; tooCloseTo: string | null }[] } | { error: string };
+  /** A short Tab walk from where focus stood after opening, with what focus looks like at each stop. */
+  focus: { outcome: string; stops: { control: string; inDialog: boolean; focusVisible: boolean | null; outline: string | null; styleChanges: boolean | null; focusPixelShare: number | null; indicatorRatio: number | null; focusScreenshot: string | null; focusNotMeasured: string | null }[] } | { error: string };
 }
 
 /** The attempt on a form that a visitor makes: only what the form asks for, the rest left empty. */
 export const REGULAR_PATH = "verplichte velden gevuld, optionele leeg";
+
+/**
+ * Whether a form asks the user to check or confirm before it sends (WCAG 3.3.4): no step (`none`), a
+ * window of the browser itself (`nativeConfirm`), a dialog of the page (`dialog`), a step or page that
+ * shows the input with a way to change it (`reviewPage`), a checkbox with which the user confirms
+ * (`checkbox`), or not to tell from what could be seen without sending (`cannotTell`).
+ */
+export type ConfirmationStep = "none" | "nativeConfirm" | "dialog" | "reviewPage" | "checkbox" | "cannotTell";
 
 export interface FormErrorState {
   page: string;
@@ -329,13 +526,34 @@ export interface FormErrorState {
   /** Where the form sends to: its method and the path of its action without the query. Null when it names no action; absent in an older run. */
   action?: string | null;
   openedVia: string | null;
+  /** The state of the site model the form was found in, when it was on no page of the sample. Absent for a form on a page. */
+  state?: string;
+  /** Set for a form in a dialog that only opens in the narrow window. */
+  viewport?: "smal";
   fields: { role: string | null; name: string | null; required: boolean; type: string | null; invalidBeforeInput: boolean }[];
   submitControl: string | null;
   /** Whether filling in a field and leaving it changed the address or opened a window. */
   changeOnInput?: string;
+  /** The step before sending, from what the attempts showed and else from the markup of the form. Absent in older runs. */
+  confirmationStep?: ConfirmationStep;
+  confirmation?: {
+    /** `proef` when an attempt showed it, `opmaak` when the markup of the form says it, null with `cannotTell`. */
+    seenBy: "proef" | "opmaak" | null;
+    /** Whether the first attempt that submitted already sent the form on (held back or sent): to its action, as a new page or by a script of the site; a count for another party and socket messages are left out. Null when no attempt submitted. */
+    firstSubmitWrote: boolean | null;
+    /** Whether the write that decided `none` was held back by the guard (true) or reached a test environment (false); null when no write decided it. */
+    writeHeldBack: boolean | null;
+    /** Words in the name of a submit control, a heading of the form or the text before it that point at a transaction with a legal or financial consequence, or one that cannot be undone. */
+    transactionWords: string[];
+    nl: string;
+  };
+  /** Why the form got no (more) attempts: a form without fields is never submitted, and a form that was gone or changed at a later attempt is not looked for elsewhere. Absent when every attempt was made. */
+  notAttemptedNl?: string;
   attempts: {
     input: string;
     submitted: boolean;
+    /** Whether the input was complete and valid: the required fields filled in, nothing the probe had no value for, nothing marked invalid. Absent in older runs. */
+    completeInput?: boolean;
     requestBlocked: boolean;
     /** Only on a test environment where the run may write: what the server answered to the submission. */
     sent?: { method: string; path: string; status: number }[];
@@ -346,8 +564,35 @@ export interface FormErrorState {
     /** Set when the attempt could not be completed; nothing else in it was examined. */
     failed?: string;
     invalidFields: { name: string | null; describedBy: string | null; browserValidation: string | null }[];
+    /**
+     * Fields whose border, outline, shadow, background, text colour, height or label colour differ after
+     * an empty or invalid submission from how they looked before the first attempt, read without focus
+     * and with the pointer away, with no aria-invalid, no invalid state of the browser and no new text in
+     * their group, label or description: an error shown by colour alone (WCAG 3.3.1, 1.4.1). Each change
+     * as "property: before -> after". Empty when the fields were compared and none changed only in look;
+     * absent in older runs, after valid values and when the submission replaced the page.
+     */
+    styleChangedOnly?: { name: string | null; changes: string[] }[];
     newVisibleMessages: string[];
     liveRegionMessages: string[];
+    /**
+     * What came between the click and sending: a window of the browser (dismissed, so nothing was sent by it), a dialog
+     * of the page, a step that shows the input with a control to change it, or a request that can change something
+     * (`write`). `control` is the control that was clicked. Absent in older runs and when nothing of this was seen.
+     */
+    confirmation?: {
+      seen: "nativeConfirm" | "dialog" | "reviewPage" | "write";
+      control: string;
+      detail?: string;
+      /** Whether the input of the attempt was complete and valid, and whether the clicked control submits the form to where the form goes (not formtarget or another window); a script of its own listening to it is noted. */
+      complete?: boolean;
+      submitControl?: boolean;
+      listens?: boolean;
+      /** With `write`: whether it went to another origin (a payment provider), whether the guard held it back, and whether the checkbox to confirm was checked. */
+      elsewhere?: boolean;
+      heldBack?: boolean;
+      boxChecked?: boolean;
+    };
     /** What a simulated screen reader said by itself after the submission. Absent in older runs and when the submission replaced the page. */
     spokenByItself?: SpokenByItself;
     focusAfterSubmit: string | null;
@@ -373,6 +618,8 @@ export interface FormErrorState {
 export interface States {
   dialogs: DialogState[];
   formErrors: FormErrorState[];
+  /** Set when the form probe recorded the step before sending (`confirmationStep`, WCAG 3.3.4); absent in older runs. */
+  confirmationProbe?: number;
   singleKeys: {
     pagesExamined: number;
     keysPressed: string[];
@@ -381,7 +628,7 @@ export interface States {
     states?: { state: string; examined: boolean; reasonNl: string | null; /** Where focus was after opening; in a text field it was taken out first. */ focusAfterOpening: string | null; focusTakenOutOfTextField: boolean; keysPressed: number; reactions: { key: string; change: string }[]; /** Keys left when the probe stopped after many reactions. */ keysNotPressed?: string[] }[];
   };
   /** `state` is set for what was found in a state of the site model, `viewport` for what was found in the narrow window. */
-  hover: { page: string; control: string; newContent: string; trigger: "hover" | "focus"; dismissedByEscape: boolean | null; staysWhenPointerMovesOntoIt: boolean | null; screenshot: string | null; state?: string; viewport?: "smal" }[];
+  hover: { page: string; control: string; newContent: string; trigger: "hover" | "focus"; dismissedByEscape: boolean | null; staysWhenPointerMovesOntoIt: boolean | null; staysUnknownNl?: string; screenshot: string | null; state?: string; viewport?: "smal" }[];
   examined: { triggers: number; forms: number; hoverTargets: number; downEventTargets?: number };
   /**
    * What the hover probe pointed at and what it left out: nothing is cut off silently. Absent in older runs.
@@ -436,7 +683,15 @@ export interface States {
     states?: { state: string; viewport: string | null; examined: boolean; reasonNl: string | null; kindsFound: number; pressed: number }[];
   };
   /** What happens when a checkbox, switch, radio button or select list is changed: does the state reach assistive technology, and does the context stay put. */
-  settings?: { page: string; openedVia: string | null; control: string; kind: string; stateBefore: string; stateAfter: string; stateChanged: boolean; contextChange: string | null }[];
+  settings?: { page: string; openedVia: string | null; /** The state of the site model the control was found in; absent for a control on a page. */ state?: string; control: string; kind: string; stateBefore: string; stateAfter: string; stateChanged: boolean; contextChange: string | null; /** Only with a contextChange: whether the text near the control names that change, or that no warning was found there (a candidate, not a decision). */ warningNl?: string; /** Set for a setting in a dialog that only opens in the narrow window. */ viewport?: "smal" }[];
+  /**
+   * Only in a run with a site model: per state, whether the form and settings probes reached it and how many forms and
+   * settings were new there (not on a page of the sample). A form that was tried on a page is never tried again in a state.
+   * Absent in older runs.
+   */
+  formsInStates?: { state: string; viewport: string | null; examined: boolean; reasonNl: string | null; forms: number; settings: number; /** Requests that could change something and were held back while settings were changed: only the form probe sends. */ writesHeldBack?: number }[];
+  /** Only in a run with a site model: per state, whether the arrow-key probe reached it and how many lists, menus and tab sets it walked there. Absent in older runs. */
+  arrowFocusInStates?: { state: string; viewport: string | null; examined: boolean; reasonNl: string | null; walks: number; /** Lists, menus and tab sets left unwalked past the limit of 5 per state. */ notWalked?: number }[];
   /** Probe steps that did not finish; what they would have examined is unexamined. */
   skipped?: { page: string; step: string }[];
   /**
@@ -446,9 +701,13 @@ export interface States {
    */
   embedded?: { page: string; url: string; inPlaceOn: string | null; apartNl: string | null; failedNl: string[] }[];
   /** Whether moving focus with the arrow keys inside a list or menu changed the address or opened a window (WCAG 3.2.1). */
-  arrowFocus?: { page: string; fromTabStop: string; key: string; steps: number; contextChange: string | null }[];
+  arrowFocus?: { page: string; /** The state of the site model the walk was made in; absent for a walk on a page. */ state?: string; fromTabStop: string; key: string; steps: number; contextChange: string | null }[];
   /** Only in a run with a site model: blockers that came up during the probe although they were closed before, and whether they were closed again. */
-  blockers?: { closedOnPage: number; notClosed: { url: string; blocker: string; reasonNl: string | null }[] };
+  blockers?: {
+    closedOnPage: number;
+    /** `where` names the group of probes that loaded the page, such as "states:forms"; absent in older runs, where it was not kept. */
+    notClosed: { url: string; blocker: string; reasonNl: string | null; where?: string }[];
+  };
   /** Listeners the test browser registers on an empty page; these are not the site's. */
   browserListeners?: Record<string, Record<string, number>>;
   /** What happens when the pointer goes down on a control and is released somewhere else (WCAG 2.5.2). */
@@ -520,6 +779,8 @@ export interface RunData {
   collectFailed?: { label: string; item: SampleItem; error: string }[];
   /** Origins that refused the evaluation (`blockades.json`): the sweep and the sessions asked them nothing after that. Absent in data built by hand. */
   blockades?: BlockadeEntry[];
+  /** Every audio and video file the sweep listened to (`media/listened.json`); null in a run from before that. Absent in data built by hand. */
+  listened?: Listened | null;
 }
 
 export async function loadRun(dir: string): Promise<RunData> {
@@ -562,8 +823,10 @@ export async function loadRun(dir: string): Promise<RunData> {
       ...(existsSync(join(pageDir, "probes", "placement.json")) ? { placement: await probe<Placement>("placement") } : {}),
       ...(existsSync(join(pageDir, "probes", "named-narrow.json")) ? { narrow: await probe<NonNullable<PageData["narrow"]>>("named-narrow") } : {}),
       ...(existsSync(join(pageDir, "probes", "content.json")) ? { content: await probe<ContentInventory>("content") } : {}),
+      ...(existsSync(join(pageDir, "probes", "textscaling.json")) ? { textScaling: await probe<NonNullable<PageData["textScaling"]>>("textscaling") } : {}),
       ...(existsSync(join(pageDir, "probes", "media.json")) ? { media: await probe<MediaReport>("media") } : {}),
       ...(existsSync(join(pageDir, "probes", "overlays.json")) ? { overlays: await probe<Overlay[]>("overlays") } : {}),
+      ...(existsSync(join(pageDir, "probes", "overlays-narrow.json")) ? { overlaysNarrow: await probe<Overlay[]>("overlays-narrow") } : {}),
       ...(existsSync(join(pageDir, "probes", "tabwalk-narrow.json")) ? { tabwalkNarrow: await probe("tabwalk-narrow") } : {}),
       ...(existsSync(join(pageDir, "probes", "smallest.json")) ? { smallest: await probe<NonNullable<PageData["smallest"]>>("smallest") } : {}),
       ...(existsSync(join(pageDir, "probes", "order.json")) ? { order: await probe<OrderReport>("order") } : {}),
@@ -571,7 +834,9 @@ export async function loadRun(dir: string): Promise<RunData> {
       ...(existsSync(join(pageDir, "probes", "spacedtext.json")) ? { spacedText: await probe<NonNullable<PageData["spacedText"]>>("spacedtext") } : {}),
       ...(existsSync(join(pageDir, "probes", "languages.json")) ? { languages: await probe<LanguagesFound>("languages") } : {}),
       ...(existsSync(join(pageDir, "probes", "timelimits.json")) ? { timeLimits: await probe<TimeLimitProbe>("timelimits") } : {}),
+      ...(existsSync(join(pageDir, "probes", "colouronly.json")) ? { colourOnly: await probe<ColourOnlyReport>("colouronly") } : {}),
       ...(existsSync(join(pageDir, "probes", "pictures.json")) ? { pictures: await probe<PictureReport>("pictures") } : {}),
+      ...(existsSync(join(pageDir, "probes", "paste.json")) ? { paste: await probe<PasteProbe>("paste") } : {}),
       ...(existsSync(join(pageDir, "probes", "widths.json")) ? { widths: await probe<NonNullable<PageData["widths"]>>("widths") } : {}),
       ...(existsSync(join(pageDir, "probes", "hosts.json")) ? { requestedHosts: (await probe<{ hosts: string[] }>("hosts")).hosts } : {}),
       ...(existsSync(join(pageDir, "probes", "operables.json")) ? { operables: mergeWidths(await probe<OperableGroup[]>("operables"), existsSync(join(pageDir, "probes", "operables-narrow.json")) ? await probe<OperableGroup[]>("operables-narrow") : []) } : {}),
@@ -592,17 +857,26 @@ export async function loadRun(dir: string): Promise<RunData> {
         engines: await readJson(join(dir, state.files.engines)),
         contrast: await readJson(join(dir, state.files.contrast)),
         ...(facts?.media ? { media: facts.media } : {}),
-        ...(facts ? { links: facts.links, controls: facts.controls, timers: facts.timers, images: facts.images, backgroundImages: facts.backgroundImages } : {}),
+        ...(facts ? { facts } : {}),
         ...(await optional("contrastDark", "contrastDark")),
         ...(await optional("targets", "targets")),
         ...(await optional("textSpacing", "textSpacing")),
+        ...(await optional("textScaling", "textScaling")),
         ...(await optional("order", "order")),
         ...(await optional("pictures", "pictures")),
         ...(await optional("languages", "languages")),
+        ...(await optional("colourOnly", "colourOnly")),
         ...(await optional("tabwalk", "tabwalk")),
+        ...(state.files.zoom200 && existsSync(join(dir, state.files.zoom200)) ? { heldAfterZoom200: (await readJson<{ stateStillReachedAfterwards?: boolean | null }>(join(dir, state.files.zoom200))).stateStillReachedAfterwards ?? null } : {}),
         ...(await optional("focusCovered", "focusCovered")),
         ...(await optional("timeLimits", "timeLimits")),
         ...(await optional("timeLimitsAfterSubmit", "timeLimitsAfterSubmit")),
+        ...(facts?.counts ? { counts: facts.counts } : {}),
+        ...(facts?.iframes ? { iframes: facts.iframes } : {}),
+        ...(await optional("reflow", "reflow")),
+        ...(await optional("zoom200", "zoom200")),
+        ...(await optional("overlays", "overlays")),
+        ...(await optional("paste", "paste")),
       };
     }
   }
@@ -616,5 +890,7 @@ export async function loadRun(dir: string): Promise<RunData> {
   // refusals came before its right: the observations are read for nothing otherwise.
   const namesBlocked = Array.isArray(siteModel?.components) && siteModel.components.some((component) => Array.isArray(component.blockedRequests) && component.blockedRequests.length > 0);
   const evidence = namesBlocked ? { sendRefusals: await sendRefusalsForRun(dir, writes), writesSent: writesSentForRun(dir) } : {};
-  return { states, contrast, dir, inventory, sample, pages, sessionWatch, writes, ...evidence, reads: readsForRun(dir), login: loginForRun(dir), siteModel, siteStates, stateEvidence, documents: loadDocuments(dir, sample.documents), recipes, collectFailed, blockades: readBlockades(dir) };
+  const listenedPath = join(dir, "media", "listened.json");
+  const listened = existsSync(listenedPath) ? await readJson<Listened>(listenedPath).catch(() => null) : null;
+  return { states, contrast, dir, inventory, sample, pages, sessionWatch, writes, ...evidence, reads: readsForRun(dir), login: loginForRun(dir), siteModel, siteStates, stateEvidence, documents: loadDocuments(dir, sample.documents), recipes, collectFailed, blockades: readBlockades(dir), listened };
 }

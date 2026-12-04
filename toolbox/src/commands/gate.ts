@@ -454,6 +454,28 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
   }
   add("components-opened", componentGaps, componentNote || "niets te openen");
 
+  // 6a. A blocker that came up during the interaction probe and stayed: the probes on that page ran with it in the way.
+  const probeBlockerGaps: Gap[] = [];
+  const seenProbeBlockers = new Set<string>();
+  for (const entry of (run.states?.blockers?.notClosed ?? []).filter((item) => !REFUSED_FOR_RUN.test(item.reasonNl ?? ""))) {
+    if (seenProbeBlockers.has(`${entry.url}|${entry.blocker}`)) continue;
+    seenProbeBlockers.add(`${entry.url}|${entry.blocker}`);
+    const page = run.pages.find((candidate) => candidate.item.url === entry.url);
+    const reason = (entry.reasonNl ?? "onbekende reden").replace(/[.\s]+$/, "");
+    // A blocker that comes up at random, such as a survey, may stay away in a new probe (`states` does not take over a probe a blocker stood in the way of);
+    // one that keeps coming is a property of the site the explorer cannot change.
+    probeBlockerGaps.push({
+      check: "blocker-closed-during-probes",
+      page: page?.label ?? null,
+      url: entry.url,
+      state: "default",
+      missingNl: `De blokkade "${entry.blocker}" kwam tijdens de interactieproef op deze pagina op en is niet gesloten: ${reason}. Wat de proeven hier zagen of niet zagen, is gemeten met de blokkade ervoor. Draai states opnieuw; komt de blokkade dan weer, dan wordt het een beperking.`,
+      fixedBy: "sweep",
+      limitationNl: `De blokkade "${entry.blocker}" kwam tijdens de interactieproef op deze pagina op en ging ook bij een nieuwe meting niet dicht (${reason}). De proeven op deze pagina zijn met de blokkade ervoor gedaan; wat ze daar zagen of niet zagen, zegt niets over de pagina zelf en staat in het dossier als niet onderzochte stap.`,
+    });
+  }
+  add("blocker-closed-during-probes", probeBlockerGaps, "geen blokkade bleef tijdens de interactieproef open staan");
+
   // 6b. What cannot be examined without a request an evaluation does not send.
   if (model) {
     for (const component of model.components) {

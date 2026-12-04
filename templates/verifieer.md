@@ -55,7 +55,9 @@ Waar je op let:
 
 `replay` speelt alleen de stappen van de beoordelaar opnieuw af. Dat is geen namaken. Gebruik het hooguit om te begrijpen waarom jouw uitkomst anders is.
 
-**Je mag zelf een bevinding toevoegen** (sleutel `V1`, `V2`) als je onderweg een aanwijsbaar gebrek voor dit criterium ziet. Voor haar gelden dezelfde eisen als voor de beoordelaar: een plek, en een waarneming van een kijk- of meetcommando uit je eigen sessie. Zoek er niet naar om een criterium afgekeurd te houden.
+**Je mag zelf een bevinding toevoegen** (sleutel `V1`, `V2`) als je onderweg een aanwijsbaar gebrek voor dit criterium ziet. Voor haar gelden dezelfde eisen als voor de beoordelaar: een plek, en een waarneming van een kijk- of meetcommando uit je eigen sessie op een pagina van die plek, die het gebrek laat zien. Een kandidaat uit het dossier of uit je aanval is daar geen vervanging voor. Spreekt een meting van code haar tegen (van jou of van de beoordelaar, bijvoorbeeld `distinct` met 3:1 of meer tussen een gekozen tab en de andere onder 1.4.1), dan blijft ze alleen staan met eigen tegenbewijs in `resolved`; anders laat je haar weg. Zoek er niet naar om een criterium afgekeurd te houden.
+
+**Hield de beoordelaar een bevinding staan met `resolved`** tegen een meting van code, dan neem je zijn tegenbewijs niet over. Maak de bevinding zelf na en zet in `resolved` je eigen waarneming die de meting weerlegt in `by`. Lukt dat niet, dan vervalt de bevinding.
 
 ## Wat je met een goedkeuring of "niet van toepassing" doet
 

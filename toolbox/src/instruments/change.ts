@@ -86,7 +86,7 @@ export interface Change {
 }
 
 /** A piece of text with its digits taken out: a clock or a counter is the same text a second later. */
-const pattern = (chunk: string): string => chunk.replace(/\d+/g, "#");
+export const pattern = (chunk: string): string => chunk.replace(/\d+/g, "#");
 
 /**
  * What differs between two readings. `volatile` holds the patterns of text that changes by
