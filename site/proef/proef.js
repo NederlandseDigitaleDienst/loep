@@ -78,6 +78,8 @@
         // decodeAudioData takes the buffer over: a copy, so the fragment can be played again.
         return new Promise(function (ok, fail) { voice.ctx.decodeAudioData(raw.slice(0), ok, fail); });
       }).then(function (buffer) {
+        // The fetched bytes are let go once decoded: a jump back asks the browser's cache again.
+        delete voice.data[file];
         if (seq !== voice.seq) return;
         // Late after a retry: the fragment starts where the picture is, or not at all.
         var late = (performance.now() - asked) / 1000;
@@ -2931,6 +2933,12 @@
     cancelAnimationFrame(frameId);
     frameId = requestAnimationFrame(tick);
   }
+  // In a tab in the background the picture stops, so the voice holds as well and goes on together with it.
+  document.addEventListener("visibilitychange", function () {
+    if (player.mode !== "playing") return;
+    if (document.hidden) voice.pause();
+    else { voice.resume(); last = performance.now(); }
+  });
   function pause() {
     player.mode = "paused";
     voice.pause();
@@ -3103,7 +3111,7 @@
   };
   D.voiceState = function () {
     var c = voice.ctx, speaking = !!(voice.node && c && c.state === "running");
-    return { on: voice.active(), src: voice.node ? voice.current.replace(/^.*\//, "") : "", paused: !speaking, time: speaking ? Math.round((c.currentTime - voice.started) * 10) / 10 : 0, mode: player.mode, clock: clock(run.time()) };
+    return { ctx: c ? c.state : "none", on: voice.active(), src: voice.node ? voice.current.replace(/^.*\//, "") : "", paused: !speaking, time: speaking ? Math.round((c.currentTime - voice.started) * 10) / 10 : 0, mode: player.mode, clock: clock(run.time()) };
   };
   D.voice = function (on) { setVoice(on); return voice.active(); };
   D.playTo = function (to) {
