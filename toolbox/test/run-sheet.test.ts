@@ -330,7 +330,8 @@ test("every finished run under a folder gives a sheet, and the same run in two f
   assert.deepEqual(found.runs.map((run) => run.slice(root.length + 1)), ["anderestad.nl/pad/2026-11-03", "kopie/2026-11-14-weging", "stuk/2026-11-04", "voorbeeldstad.nl/2026-11-02"]);
   assert.equal(found.unreadable, process.getuid?.() === 0 ? 0 : 1);
 
-  const out = join(root, "..", `${root.split("/").at(-1)}-meetbladen`);
+  // Outside the folder that is searched, so the sheets are not taken for runs.
+  const out = join(tempDir("loep-runs-out-"), "meetbladen");
   const many = contributeAll(root, { outDir: out, key: "een-sleutel" });
   chmodSync(join(root, "dicht"), 0o700);
   assert.deepEqual([many.runs, many.sheets.length, many.written, many.refused], [4, 2, 2, []]);

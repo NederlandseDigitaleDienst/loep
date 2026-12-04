@@ -37,7 +37,8 @@ throw new Error("a failing test");`;
 });
 
 test("no test makes a folder in the temporary folder of the system without tempDir", () => {
-  const own = /\bmkdtemp(?:Sync)?\([^\n]*tmpdir\(\)/;
+  // A folder of its own, or a file straight in the temporary folder through TMPDIR.
+  const own = /\bmkdtemp(?:Sync)?\([^\n]*tmpdir\(\)|process\.env\.TMPDIR|process\.env\["TMPDIR"\]/;
   const offenders = sources(TEST).filter((path) => own.test(readFileSync(path, "utf8"))).map((path) => relative(TEST, path));
   assert.deepEqual(offenders, [], "use tempDir from test/temp-dir.ts: it removes the folder when the test file ends");
 });
