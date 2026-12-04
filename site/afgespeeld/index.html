@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>loep aan het werk: het onderzoek van 29 oktober, afgespeeld (proef)</title>
+  <link rel="icon" type="image/svg+xml" href="https://cdn.jsdelivr.net/npm/@nldd/design-system@0.29.3/dist/favicon.svg">
+  <link rel="apple-touch-icon" href="https://cdn.jsdelivr.net/npm/@nldd/design-system@0.29.3/dist/touch-icon.png">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@nldd/design-system@0.29.3/dist/css/global.css">
+  <link rel="stylesheet" href="proef.css?v=7818b48b90">
+  <script type="module" src="https://cdn.jsdelivr.net/npm/@nldd/design-system@0.29.3/dist/cdn/autoloader.js"></script>
+  <script src="data.js?v=bf0c20567c" defer></script>
+  <script src="stem/draaiboek.js?v=258fbd441e" defer></script>
+  <script src="proef.js?v=d3bb88c20a" defer></script>
+  <noscript><style>
+    /* Without JavaScript nothing plays: the page is what the run did, in text. */
+    .pf { height: auto; overflow: visible; display: block; max-width: 60rem; padding: var(--primitives-space-24); font: 1rem/1.5 var(--primitives-font-family-sans-serif); }
+    .pf-margin, .pf-world, .pf-links, .pf-controls, .pf-steps, .pf-criteria, .pf-subs, .pf > p.pf-hidden { display: none; }
+    .pf-stage, .pf-view { display: block; height: auto; overflow: visible; }
+    .pf-desk { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
+    .pf-bench, .pf-doc-cards { list-style: none; padding: 0; display: grid; gap: var(--primitives-space-16); }
+    .pf-card { overflow: visible; }
+    .pf-hidden { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
+    .pf-panel { border: 0; padding: 0; }
+    .pf-about-text { position: static; width: auto; }
+    .pf-intro, .pf-slide { position: static; visibility: visible; opacity: 1; transform: none; padding: 0; }
+    .pf-slide h2 { font-size: 1.25rem; }
+    .pf-outro-again { display: none; }
+  </style></noscript>
+</head>
+<body>
+<main class="pf" id="proef">
+  <h1 class="pf-hidden">Het onderzoek van 29 oktober, afgespeeld op een kopie van de site zoals die toen was</h1>
+  <p class="pf-hidden">In het midden staan alle 29 onderzochte pagina's onder elkaar, zoals loep ze tijdens het onderzoek fotografeerde; dichtbij is het een kopie van NeRDS 0.3.11, de versie die toen online stond. Links verschijnen de metingen van de scripts, rechts de commando's van de agents, elk op hun plek en tijd uit de run. Onderin staan de klok, de stappen en de 55 criteria. De ingebedde pagina's worden door het afspelen bediend, niet door jou. De regel boven de klok zegt wat er te zien is.</p>
+  <noscript><p>Zonder JavaScript speelt dit onderzoek niet af. Hieronder staat wat loep die dag deed, en het oordeel per criterium.</p></noscript>
+  <section class="pf-intro" data-pf="intro" aria-label="Inleiding">
+    <div class="pf-slide" data-slide="intro1">
+      <h2>Een toegankelijkheidsonderzoek dat je vaker kunt doen</h2>
+      <p>Scripts en agents toetsen een site op WCAG. Een mens leest het rapport en tekent.</p>
+    </div>
+    <div class="pf-slide" data-slide="intro2">
+      <h2>Nu gebeurt zo'n onderzoek meestal eens in de drie jaar</h2>
+      <p>Op een pagina of vijftien. Intussen gaat er elke week iets nieuws live.</p>
+    </div>
+    <div class="pf-slide" data-slide="intro3">
+      <h2>Elke bevinding noemt haar metingen</h2>
+      <p>Een oordeel zonder vastgelegde waarneming laat een script niet door.</p>
+    </div>
+    <div class="pf-slide" data-slide="intro4">
+      <h2>29 oktober 2026: drie uur in een paar minuten</h2>
+      <p>Het echte onderzoek van nerds.digitaledienst.overheid.nl, alle 29 pagina's, op een kopie van de site van die dag.</p>
+    </div>
+    <div class="pf-slide" data-slide="intro5">
+      <h2>Niets is verzonnen</h2>
+      <p>Elke klik, Tab en meting komt uit de run, in de volgorde waarin ze gebeurde. De klok loopt sneller, en binnen een stap zijn de tijden verdeeld.</p>
+    </div>
+    <nldd-button class="pf-skip" appearance="secondary" text="Sla de inleiding over" data-pf="skip" hidden></nldd-button>
+  </section>
+  <section class="pf-hidden" data-pf="still" aria-label="De run in getallen"><!-- still:start -->
+<table>
+<caption>Wat loep deed op 29 oktober</caption>
+<tr><th scope="col">Wie</th><th scope="col">Wat</th><th scope="col">Aantal</th></tr>
+<tr><td>Script</td><td>pagina&#x27;s gevonden</td><td>29</td></tr>
+<tr><td>Script</td><td>Tab-stops, licht, donker en smal</td><td>3.670</td></tr>
+<tr><td>Script</td><td>regels van de twee engines die van toepassing waren</td><td>4.450</td></tr>
+<tr><td>Script</td><td>contrastmetingen</td><td>21.584</td></tr>
+<tr><td>Script</td><td>toestanden nagelopen</td><td>393</td></tr>
+<tr><td>Script</td><td>recepten nagespeeld in de laatste ronde</td><td>13</td></tr>
+<tr><td>Agents</td><td>commando find</td><td>1.556</td></tr>
+<tr><td>Agents</td><td>commando open</td><td>1.198</td></tr>
+<tr><td>Agents</td><td>commando look</td><td>871</td></tr>
+<tr><td>Agents</td><td>commando key</td><td>475</td></tr>
+<tr><td>Agents</td><td>commando html</td><td>381</td></tr>
+<tr><td>Agents</td><td>commando ax</td><td>350</td></tr>
+<tr><td>Agents</td><td>commando crop</td><td>266</td></tr>
+<tr><td>Agents</td><td>commando tab</td><td>223</td></tr>
+<tr><td>Agents</td><td>commando click</td><td>198</td></tr>
+<tr><td>Agents</td><td>commando focus</td><td>180</td></tr>
+<tr><td>Agents</td><td>commando name</td><td>154</td></tr>
+<tr><td>Agents</td><td>commando style</td><td>130</td></tr>
+<tr><td>Agents</td><td>commando scroll</td><td>121</td></tr>
+<tr><td>Agents</td><td>commando contrast</td><td>117</td></tr>
+<tr><td>Agents</td><td>commando taborder</td><td>103</td></tr>
+<tr><td>Agents</td><td>commando type</td><td>97</td></tr>
+<tr><td>Agents</td><td>commando speak</td><td>89</td></tr>
+<tr><td>Agents</td><td>commando state</td><td>84</td></tr>
+<tr><td>Agents</td><td>commando target</td><td>84</td></tr>
+<tr><td>Agents</td><td>commando lang</td><td>59</td></tr>
+<tr><td>Agents</td><td>commando distinct</td><td>56</td></tr>
+<tr><td>Agents</td><td>commando motion</td><td>56</td></tr>
+<tr><td>Agents</td><td>commando hover</td><td>54</td></tr>
+<tr><td>Agents</td><td>commando rules</td><td>47</td></tr>
+<tr><td>Agents</td><td>commando status</td><td>41</td></tr>
+<tr><td>Agents</td><td>commando media</td><td>38</td></tr>
+<tr><td>Agents</td><td>commando wait</td><td>27</td></tr>
+<tr><td>Agents</td><td>commando press</td><td>23</td></tr>
+<tr><td>Agents</td><td>commando voiceover</td><td>19</td></tr>
+<tr><td>Agents</td><td>commando zoom</td><td>18</td></tr>
+<tr><td>Agents</td><td>commando select</td><td>17</td></tr>
+<tr><td>Agents</td><td>commando reflow</td><td>17</td></tr>
+<tr><td>Agents</td><td>commando spacing</td><td>17</td></tr>
+<tr><td>Agents</td><td>commando swipe</td><td>17</td></tr>
+<tr><td>Agents</td><td>commando order</td><td>15</td></tr>
+<tr><td>Agents</td><td>commando timers</td><td>12</td></tr>
+<tr><td>Agents</td><td>commando ocr</td><td>11</td></tr>
+<tr><td>Agents</td><td>commando parse</td><td>10</td></tr>
+<tr><td>Agents</td><td>commando drag</td><td>8</td></tr>
+<tr><td>Agents</td><td>commando forced</td><td>2</td></tr>
+</table>
+<h2>Het oordeel per criterium</h2>
+<p><a href="../voorbeeld/nerds/2026-10-29/">Lees het rapport</a>.</p>
+<ul class="pf-still-criteria">
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.1.1">1.1.1 Niet-tekstuele content</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.2.1">1.2.1 Louter-geluid en louter-videobeeld (vooraf opgenomen)</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.2.2">1.2.2 Ondertitels voor doven en slechthorenden (vooraf opgenomen)</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.2.3">1.2.3 Audiodescriptie of media-alternatief (vooraf opgenomen)</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.2.4">1.2.4 Ondertitels voor doven en slechthorenden (live)</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.2.5">1.2.5 Audiodescriptie (vooraf opgenomen)</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.3.1">1.3.1 Info en relaties</a>: voldoet niet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.3.2">1.3.2 Betekenisvolle volgorde</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.3.3">1.3.3 Zintuiglijke eigenschappen</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.3.4">1.3.4 Weergavestand</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.3.5">1.3.5 Identificeer het doel van de input</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.1">1.4.1 Gebruik van kleur</a>: voldoet niet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.2">1.4.2 Geluidsbediening</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.3">1.4.3 Contrast (minimum)</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.4">1.4.4 Herschalen van tekst</a>: voldoet niet, opgelost bij de nameting</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.5">1.4.5 Afbeeldingen van tekst</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.10">1.4.10 Reflow</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.11">1.4.11 Contrast van niet-tekstuele content</a>: voldoet niet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.12">1.4.12 Tekstafstand</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-1.4.13">1.4.13 Content bij hover of focus</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.1.1">2.1.1 Toetsenbord</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.1.2">2.1.2 Geen toetsenbordval</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.1.4">2.1.4 Enkel teken sneltoetsen</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.2.1">2.2.1 Timing aanpasbaar</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.2.2">2.2.2 Pauzeren, stoppen, verbergen</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.3.1">2.3.1 Drie flitsen of beneden drempelwaarde</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.4.1">2.4.1 Blokken omzeilen</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.4.2">2.4.2 Paginatitel</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.4.3">2.4.3 Focus volgorde</a>: voldoet niet, opgelost bij de nameting</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.4.4">2.4.4 Linkdoel (in context)</a>: voldoet niet, opgelost bij de nameting</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.4.5">2.4.5 Meerdere manieren</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.4.6">2.4.6 Koppen en labels</a>: voldoet niet, opgelost bij de nameting</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.4.7">2.4.7 Focus zichtbaar</a>: voldoet niet, opgelost bij de nameting</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.4.11">2.4.11 Focus niet bedekt (minimum)</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.5.1">2.5.1 Aanwijzergebaren</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.5.2">2.5.2 Aanwijzerannulering</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.5.3">2.5.3 Label in naam</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.5.4">2.5.4 Bewegingsactivering</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.5.7">2.5.7 Sleepbewegingen</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-2.5.8">2.5.8 Grootte van het aanwijsgebied (minimum)</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.1.1">3.1.1 Taal van de pagina</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.1.2">3.1.2 Taal van onderdelen</a>: voldoet niet, opgelost bij de nameting</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.2.1">3.2.1 Bij focus</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.2.2">3.2.2 Bij input</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.2.3">3.2.3 Consistente navigatie</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.2.4">3.2.4 Consistente identificatie</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.2.6">3.2.6 Consistente hulp</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.3.1">3.3.1 Foutidentificatie</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.3.2">3.3.2 Labels of instructies</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.3.3">3.3.3 Foutsuggestie</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.3.4">3.3.4 Foutpreventie (wettelijk, financieel, gegevens)</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.3.7">3.3.7 Overbodige invoer</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-3.3.8">3.3.8 Toegankelijke authenticatie (minimum)</a>: niet van toepassing</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-4.1.1">4.1.1 Parsen</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-4.1.2">4.1.2 Naam, rol, waarde</a>: voldoet</li>
+<li><a href="../voorbeeld/nerds/2026-10-29/#sc-4.1.3">4.1.3 Statusberichten</a>: voldoet</li>
+</ul>
+<h2>Wat VoiceOver zei</h2>
+<ul>
+<li>13:59:16, /richtlijnen/: <span lang="en">“Feedback geven web dialog with 5 items”</span>, <span lang="en">“In Feedback geven web dialog with 5 items heading level 2 Feedback geven”</span>, <span lang="en">“Sluit button”</span>.</li>
+<li>14:00:18, /Over-NeRDS/copyright/, 320 breed: <span lang="en">“Feedback geven web dialog with 5 items”</span>, <span lang="en">“In Feedback geven web dialog with 5 items heading level 2 Feedback geven”</span>, <span lang="en">“Sluit button”</span>.</li>
+<li>14:06:43, /deze-pagina-bestaat-niet-toegankelijkheidsonderzoek: <span lang="en">“Feedback geven web dialog with 5 items”</span>, <span lang="en">“In Feedback geven web dialog with 5 items heading level 2 Feedback geven”</span>, <span lang="en">“Sluit button”</span>.</li>
+<li>14:07:30, /Over-NeRDS/cookies/: niets, de toestand was in Safari niet na te spelen.</li>
+<li>14:07:37, /Over-NeRDS/cookies/: <span lang="en">“Feedback geven web dialog with 5 items”</span>, <span lang="en">“In Feedback geven web dialog with 5 items heading level 2 Feedback geven”</span>, <span lang="en">“Sluit button”</span>.</li>
+<li>14:08:18, /Over-NeRDS/cookies/: <span lang="en">“Feedback geven web dialog with 5 items”</span>, <span lang="en">“In Feedback geven web dialog with 5 items heading level 2 Feedback geven”</span>, <span lang="en">“Sluit button”</span>.</li>
+<li>14:15:35, /richtlijnen/algoritmen/: <span lang="en">“Feedback geven web dialog with 5 items”</span>, <span lang="en">“In Feedback geven web dialog with 5 items heading level 2 Feedback geven”</span>, <span lang="en">“Sluit button”</span>. Bewijs bij 3.3.1.</li>
+<li>14:24:51, /: <span lang="en">“Feedback geven web dialog with 5 items”</span>, <span lang="en">“In Feedback geven web dialog with 5 items heading level 2 Feedback geven”</span>, <span lang="en">“Sluit button”</span>.</li>
+<li>14:25:32, /: <span lang="en">“Feedback geven web dialog with 5 items”</span>, <span lang="en">“In Feedback geven web dialog with 5 items heading level 2 Feedback geven”</span>, <span lang="en">“Sluit button”</span>. Bewijs bij 4.1.3.</li>
+<li>14:26:35, /: <span lang="en">“Feedback geven web dialog with 5 items”</span>, <span lang="en">“In Feedback geven web dialog with 5 items heading level 2 Feedback geven”</span>, <span lang="en">“Sluit button”</span>. Bewijs bij 4.1.3.</li>
+<li>14:27:35, /: <span lang="en">“Feedback geven web dialog with 5 items”</span>, <span lang="en">“In Feedback geven web dialog with 5 items heading level 2 Feedback geven”</span>, <span lang="en">“Sluit button”</span>. Bewijs bij 4.1.3.</li>
+<li>15:02:41, /: <span lang="en">“Feedback geven web dialog with 5 items”</span>, <span lang="en">“In Feedback geven web dialog with 5 items heading level 2 Feedback geven”</span>, <span lang="en">“Sluit button”</span>.</li>
+<li>15:03:25, /: <span lang="en">“Feedback geven web dialog with 5 items”</span>, <span lang="en">“In Feedback geven web dialog with 5 items heading level 2 Feedback geven”</span>, <span lang="en">“Sluit button”</span>. Bewijs bij 3.3.7.</li>
+<li>15:04:53, /: <span lang="en">“Feedback geven web dialog with 5 items”</span>, <span lang="en">“In Feedback geven web dialog with 5 items heading level 2 Feedback geven”</span>, <span lang="en">“Sluit button”</span>. Bewijs bij 3.3.7.</li>
+<li>15:11:35, /Over-NeRDS/versies/, 800 breed: <span lang="en">“banner”</span>, <span lang="en">“link Ga direct naar de inhoud”</span>, <span lang="en">“Rijkswapen - Rijksoverheid image”</span>. Bewijs bij 4.1.2.</li>
+<li>15:14:41, /: <span lang="en">“Zoeken web dialog with 11 items”</span>, <span lang="en">“In Zoeken web dialog with 11 items heading level 2 Zoeken”</span>, <span lang="en">“Sluit button”</span>. Bewijs bij 4.1.2.</li>
+<li>15:17:56, /: <span lang="en">“Feedback geven web dialog with 5 items”</span>, <span lang="en">“In Feedback geven web dialog with 5 items heading level 2 Feedback geven”</span>, <span lang="en">“Sluit button”</span>.</li>
+<li>15:18:39, /: <span lang="en">“Feedback geven web dialog with 5 items”</span>, <span lang="en">“In Feedback geven web dialog with 5 items heading level 2 Feedback geven”</span>, <span lang="en">“Sluit button”</span>. Bewijs bij 4.1.3.</li>
+<li>15:19:38, /: <span lang="en">“Feedback geven web dialog with 5 items”</span>, <span lang="en">“In Feedback geven web dialog with 5 items heading level 2 Feedback geven”</span>, <span lang="en">“Sluit button”</span>. Bewijs bij 4.1.3.</li>
+</ul>
+<!-- still:end --></section>
+  <div class="pf-stage" data-pf="stage">
+    <div class="pf-margin pf-left">
+      <h2 class="pf-mtitle">Script meet</h2>
+      <p class="pf-count" data-pf="countL"></p>
+      <p class="pf-rest" data-pf="restL"></p>
+      <ol class="pf-wall" data-pf="left" aria-hidden="true"></ol>
+      <p class="pf-nowline" data-pf="nowL" aria-hidden="true"></p>
+    </div>
+    <div class="pf-view" data-pf="view">
+      <div class="pf-world" data-pf="world" aria-hidden="true"></div>
+      <section class="pf-desk" data-pf="desk" aria-labelledby="pf-desk-title"><!-- desk:start -->
+<h2 class="pf-desk-title" id="pf-desk-title">Het rapport, het aftekenen en het herstel</h2>
+<div class="pf-act pf-act-doc" data-pf="doc">
+<div class="pf-sheets" data-pf="sheets"></div>
+<ol class="pf-doc-cards">
+<li class="pf-card pf-c-finding" data-card="report"><p class="pf-c-kind">Rapport, 19:24</p><h3>2.4.3 Focusvolgorde: voldoet niet</h3><p class="pf-c-quote">“Tab vanuit het menu Meer opties slaat de rest van de pagina over”</p><p><a href="../voorbeeld/nerds/2026-10-29/">Lees het rapport</a></p></li>
+<li class="pf-card pf-c-sign" data-card="sign"><p class="pf-c-kind">Afgetekend, 19:41</p><p class="pf-sign-role">Staff Engineer, Nederlandse Digitale Dienst</p><blockquote class="pf-sign-text">Ik heb dit rapport gelezen en sta in voor de inhoud. Het onderzoek is automatisch uitgevoerd: scripts hebben het bewijs verzameld en een taalmodel heeft elk criterium beoordeeld. Ik heb de uitkomsten niet zelf opnieuw getoetst, tenzij hieronder anders staat.</blockquote><p class="pf-seal"><span>Zegel, sha256 over het getekende rapport</span> <code data-pf="seal">4638bc58e155ff325153d5f3b9f56ef3ae74bef4fefda22c7e96d83c47d6deba</code></p></li>
+<li class="pf-card pf-c-decision" data-card="decision"><p class="pf-c-kind">Besluit, 20:48</p><p>De eigenaar van de site plant het herstel van 2.4.3.</p></li>
+</ol></div>
+<div class="pf-act pf-act-bench" data-pf="bench"><ol class="pf-bench">
+<li class="pf-card pf-c-finding" data-card="finding"><p class="pf-c-kind">De bevinding</p><h3>2.4.3 Focusvolgorde</h3><p class="pf-c-quote">“Tab vanuit het menu Meer opties slaat de rest van de pagina over”</p><p>Een eerder onderzoek met loep vond dezelfde bevinding op 16 oktober 2026.</p><p><a href="../voorbeeld/nerds/2026-10-29/#NERD-G-2eaa">De bevinding in het rapport</a></p></li>
+<li class="pf-card pf-pr" data-card="ds"><p class="pf-c-kind">In het designsysteem</p><p class="pf-pr-repo">NederlandseDigitaleDienst/design-system</p><h3 class="pf-pr-pick">Uit deze pull request: het menu, src/components/actions/menu/menu.ts, +37</h3><p class="pf-pr-title pf-pr-title-small"><span lang="en">feat: task board, slider, file field as a surface, buttons that share the row, Inter for open sites, 2 new icons, and accessibility fixes</span> <span class="pf-pr-num">#318</span></p><p class="pf-pr-meta"><span class="pf-merged">Gemerged</span> <span>29 oktober 2026, 15:02</span> <span>113 bestanden, +6.468 −343</span></p><div class="pf-pr-body" role="region" tabindex="0" aria-label="De wijzigingen in pull request 318"><figure class="pf-file"><figcaption><span>src/components/actions/menu/menu.ts</span> <span class="pf-d-count">+37 −0</span></figcaption><div class="pf-d-scroll"><table class="pf-difftab"><thead class="pf-sr"><tr><th scope="col">Oud</th><th scope="col">Nieuw</th><th scope="col">Wijziging</th><th scope="col">Code</th></tr></thead><tbody lang="en"><tr class="pf-d-hunk"><td colspan="3"></td><td><code>import { SubmenuLevel } from &#x27;./menu.chain.js&#x27;;</code></td></tr><tr class=""><td>21</td><td>21</td><td></td><td><code>import { SafeTriangleController, rectContainsPoint, type Point } from &#x27;./menu.safe-triangle.js&#x27;;</code></td></tr><tr class=""><td>22</td><td>22</td><td></td><td><code>import { NLDDMenuGroup } from &#x27;./menu-group.js&#x27;;</code></td></tr><tr class=""><td>23</td><td>23</td><td></td><td><code>import { NLDDMenuDivider } from &#x27;./menu-divider.js&#x27;;</code></td></tr><tr class="pf-d-add"><td></td><td>24</td><td>+</td><td><code>import { nextTabbableAfter } from &#x27;../../../utilities/tab-order.js&#x27;;</code></td></tr><tr class=""><td>24</td><td>25</td><td></td><td><code></code></td></tr><tr class=""><td>25</td><td>26</td><td></td><td><code>export { NLDDMenuItem } from &#x27;./menu-item.js&#x27;;</code></td></tr><tr class=""><td>26</td><td>27</td><td></td><td><code>export { NLDDMenuGroup } from &#x27;./menu-group.js&#x27;;</code></td></tr><tr class="pf-d-hunk"><td colspan="3"></td><td><code>export class NLDDMenu extends LitElement {</code></td></tr><tr class=""><td>597</td><td>598</td><td></td><td><code>		if (item) this._activateItem(item);</code></td></tr><tr class=""><td>598</td><td>599</td><td></td><td><code>	}</code></td></tr><tr class=""><td>599</td><td>600</td><td></td><td><code></code></td></tr><tr class="pf-d-add"><td></td><td>601</td><td>+</td><td><code>	/** Padding, dividers, header and footer are still inside the menu, so</code></td></tr><tr class="pf-d-add"><td></td><td>602</td><td>+</td><td><code>	 * mouseleave doesn&#x27;t fire there: drop the highlight once the pointer is over</code></td></tr><tr class="pf-d-add"><td></td><td>603</td><td>+</td><td><code>	 * none of the items. */</code></td></tr><tr class="pf-d-add"><td></td><td>604</td><td>+</td><td><code>	private _handleMouseover = (event: MouseEvent): void =&gt; {</code></td></tr><tr class="pf-d-add"><td></td><td>605</td><td>+</td><td><code>		if (isTouchMode() || this.variant === &#x27;listbox&#x27;) return;</code></td></tr><tr class="pf-d-add"><td></td><td>606</td><td>+</td><td><code>		if (this._activeSubmenu || this._safeTriangle.movingToward) return;</code></td></tr><tr class="pf-d-add"><td></td><td>607</td><td>+</td><td><code>		if (event.composedPath().some((node) =&gt; node instanceof Element &amp;&amp; node.localName === &#x27;nldd-menu-item&#x27;)) return;</code></td></tr><tr class="pf-d-add"><td></td><td>608</td><td>+</td><td><code>		this._clearHighlight();</code></td></tr><tr class="pf-d-add"><td></td><td>609</td><td>+</td><td><code>	};</code></td></tr><tr class="pf-d-add"><td></td><td>610</td><td>+</td><td><code></code></td></tr><tr class=""><td>600</td><td>611</td><td></td><td><code>	private _handleMouseleave = (): void =&gt; {</code></td></tr><tr class=""><td>601</td><td>612</td><td></td><td><code>		if (this.variant !== &#x27;listbox&#x27;) this._clearHighlight();</code></td></tr><tr class=""><td>602</td><td>613</td><td></td><td><code>		this._cancelHoverOpen();</code></td></tr><tr class="pf-d-hunk"><td colspan="3"></td><td><code>export class NLDDMenu extends LitElement {</code></td></tr><tr class=""><td>842</td><td>853</td><td></td><td><code>		this.addEventListener(&#x27;keydown&#x27;, this._handleKeydown);</code></td></tr><tr class=""><td>843</td><td>854</td><td></td><td><code>		this.addEventListener(&#x27;focusout&#x27;, this._handleFocusOut);</code></td></tr><tr class=""><td>844</td><td>855</td><td></td><td><code>		this.addEventListener(&#x27;mouseenter&#x27;, this._handleMenuItemMouseenter, true);</code></td></tr><tr class="pf-d-add"><td></td><td>856</td><td>+</td><td><code>		this.addEventListener(&#x27;mouseover&#x27;, this._handleMouseover);</code></td></tr><tr class=""><td>845</td><td>857</td><td></td><td><code>		this.addEventListener(&#x27;mouseleave&#x27;, this._handleMouseleave);</code></td></tr><tr class=""><td>846</td><td>858</td><td></td><td><code>		this.addEventListener(&#x27;menu-item-focused&#x27;, this._handleMenuItemFocused);</code></td></tr><tr class=""><td>847</td><td>859</td><td></td><td><code>		this.addEventListener(&#x27;submenu-open&#x27;, this._handleSubmenuOpen);</code></td></tr><tr class="pf-d-hunk"><td colspan="3"></td><td><code>export class NLDDMenu extends LitElement {</code></td></tr><tr class=""><td>890</td><td>902</td><td></td><td><code>		clearTimeout(this._tabbingTimer);</code></td></tr><tr class=""><td>891</td><td>903</td><td></td><td><code>		this._tabbing = false;</code></td></tr><tr class=""><td>892</td><td>904</td><td></td><td><code>		this.removeEventListener(&#x27;mouseenter&#x27;, this._handleMenuItemMouseenter, true);</code></td></tr><tr class="pf-d-add"><td></td><td>905</td><td>+</td><td><code>		this.removeEventListener(&#x27;mouseover&#x27;, this._handleMouseover);</code></td></tr><tr class=""><td>893</td><td>906</td><td></td><td><code>		this.removeEventListener(&#x27;mouseleave&#x27;, this._handleMouseleave);</code></td></tr><tr class=""><td>894</td><td>907</td><td></td><td><code>		this.removeEventListener(&#x27;menu-item-focused&#x27;, this._handleMenuItemFocused);</code></td></tr><tr class=""><td>895</td><td>908</td><td></td><td><code>		this.removeEventListener(&#x27;submenu-open&#x27;, this._handleSubmenuOpen);</code></td></tr><tr class="pf-d-hunk"><td colspan="3"></td><td><code>export class NLDDMenu extends LitElement {</code></td></tr><tr class=""><td>1202</td><td>1215</td><td></td><td><code>	// — Private handlers ——————————————————————————————————————————————————————</code></td></tr><tr class=""><td>1203</td><td>1216</td><td></td><td><code></code></td></tr><tr class=""><td>1204</td><td>1217</td><td></td><td><code>	private _handleKeydown = (event: KeyboardEvent): void =&gt; {</code></td></tr><tr class="pf-d-add"><td></td><td>1218</td><td>+</td><td><code>		if (event.key === &#x27;Tab&#x27; &amp;&amp; this._tabOut(event)) return;</code></td></tr><tr class=""><td>1205</td><td>1219</td><td></td><td><code>		// Only a navigation menu closes on a Tab out; see _handleFocusOut.</code></td></tr><tr class=""><td>1206</td><td>1220</td><td></td><td><code>		if (event.key === &#x27;Tab&#x27; &amp;&amp; this.variant === &#x27;navigation&#x27;) {</code></td></tr><tr class=""><td>1207</td><td>1221</td><td></td><td><code>			this._tabbing = true;</code></td></tr><tr class="pf-d-hunk"><td colspan="3"></td><td><code>export class NLDDMenu extends LitElement {</code></td></tr><tr class=""><td>1301</td><td>1315</td><td></td><td><code>		}</code></td></tr><tr class=""><td>1302</td><td>1316</td><td></td><td><code>	};</code></td></tr><tr class=""><td>1303</td><td>1317</td><td></td><td><code></code></td></tr><tr class="pf-d-add"><td></td><td>1318</td><td>+</td><td><code>	/**</code></td></tr><tr class="pf-d-add"><td></td><td>1319</td><td>+</td><td><code>	 * Tab past the last item, or Shift+Tab before the first, of a menu that</code></td></tr><tr class="pf-d-add"><td></td><td>1320</td><td>+</td><td><code>	 * hangs off a control. The menu lives in the top layer, often in `&lt;body&gt;`,</code></td></tr><tr class="pf-d-add"><td></td><td>1321</td><td>+</td><td><code>	 * so left to the browser that Tab goes on from the end of the document and</code></td></tr><tr class="pf-d-add"><td></td><td>1322</td><td>+</td><td><code>	 * skips everything after the control. It closes the menu and goes on from</code></td></tr><tr class="pf-d-add"><td></td><td>1323</td><td>+</td><td><code>	 * the control instead: to what follows it, or back to it. A submenu leaves</code></td></tr><tr class="pf-d-add"><td></td><td>1324</td><td>+</td><td><code>	 * Tab to its root menu, which sees no focused item of its own and lets the</code></td></tr><tr class="pf-d-add"><td></td><td>1325</td><td>+</td><td><code>	 * browser move between the items.</code></td></tr><tr class="pf-d-add"><td></td><td>1326</td><td>+</td><td><code>	 */</code></td></tr><tr class="pf-d-add"><td></td><td>1327</td><td>+</td><td><code>	private _tabOut(event: KeyboardEvent): boolean {</code></td></tr><tr class="pf-d-add"><td></td><td>1328</td><td>+</td><td><code>		const anchor = this._getAnchorEl() as HTMLElement | null;</code></td></tr><tr class="pf-d-add"><td></td><td>1329</td><td>+</td><td><code>		if (!anchor || this._isSubmenu || !(this as HTMLElement).matches(&#x27;:popover-open&#x27;)) return false;</code></td></tr><tr class="pf-d-add"><td></td><td>1330</td><td>+</td><td><code>		const items = this._getVisibleItems();</code></td></tr><tr class="pf-d-add"><td></td><td>1331</td><td>+</td><td><code>		const index = items.findIndex((item) =&gt; item.matches(&#x27;:focus-within&#x27;));</code></td></tr><tr class="pf-d-add"><td></td><td>1332</td><td>+</td><td><code>		if (index === -1 || index !== (event.shiftKey ? 0 : items.length - 1)) return false;</code></td></tr><tr class="pf-d-add"><td></td><td>1333</td><td>+</td><td><code>		event.preventDefault();</code></td></tr><tr class="pf-d-add"><td></td><td>1334</td><td>+</td><td><code>		event.stopPropagation();</code></td></tr><tr class="pf-d-add"><td></td><td>1335</td><td>+</td><td><code>		const next = event.shiftKey ? anchor : nextTabbableAfter(anchor, this);</code></td></tr><tr class="pf-d-add"><td></td><td>1336</td><td>+</td><td><code>		(this as HTMLElement).hidePopover();</code></td></tr><tr class="pf-d-add"><td></td><td>1337</td><td>+</td><td><code>		(next ?? anchor).focus();</code></td></tr><tr class="pf-d-add"><td></td><td>1338</td><td>+</td><td><code>		return true;</code></td></tr><tr class="pf-d-add"><td></td><td>1339</td><td>+</td><td><code>	}</code></td></tr><tr class="pf-d-add"><td></td><td>1340</td><td>+</td><td><code></code></td></tr><tr class=""><td>1304</td><td>1341</td><td></td><td><code>	/**</code></td></tr><tr class=""><td>1305</td><td>1342</td><td></td><td><code>	 * A navigation menu closes when focus leaves it, the way a disclosure in a</code></td></tr><tr class=""><td>1306</td><td>1343</td><td></td><td><code>	 * site navigation does: Tab past the last link and the menu is gone, with</code></td></tr></tbody></table></div></figure><figure class="pf-file"><figcaption><span>src/utilities/tab-order.ts</span> <span class="pf-d-count">+53 −0</span></figcaption><div class="pf-d-scroll"><table class="pf-difftab"><thead class="pf-sr"><tr><th scope="col">Regel</th><th scope="col">Wijziging</th><th scope="col">Code</th></tr></thead><tbody lang="en"><tr class="pf-d-hunk"><td colspan="2"></td><td><code></code></td></tr><tr class="pf-d-add"><td>1</td><td>+</td><td><code>const TABBABLE = [</code></td></tr><tr class="pf-d-add"><td>2</td><td>+</td><td><code>	&#x27;a[href]&#x27;,</code></td></tr><tr class="pf-d-add"><td>3</td><td>+</td><td><code>	&#x27;button:not([disabled])&#x27;,</code></td></tr><tr class="pf-d-add"><td>4</td><td>+</td><td><code>	&#x27;input:not([disabled]):not([type=&quot;hidden&quot;])&#x27;,</code></td></tr><tr class="pf-d-add"><td>5</td><td>+</td><td><code>	&#x27;select:not([disabled])&#x27;,</code></td></tr><tr class="pf-d-add"><td>6</td><td>+</td><td><code>	&#x27;textarea:not([disabled])&#x27;,</code></td></tr><tr class="pf-d-add"><td>7</td><td>+</td><td><code>	&#x27;[tabindex]:not([tabindex=&quot;-1&quot;])&#x27;,</code></td></tr><tr class="pf-d-add"><td>8</td><td>+</td><td><code>	&#x27;[contenteditable=&quot;&quot;]&#x27;,</code></td></tr><tr class="pf-d-add"><td>9</td><td>+</td><td><code>	&#x27;[contenteditable=&quot;true&quot;]&#x27;,</code></td></tr><tr class="pf-d-add"><td>10</td><td>+</td><td><code>	&#x27;details &gt; summary:first-of-type&#x27;,</code></td></tr><tr class="pf-d-add"><td>11</td><td>+</td><td><code>].join(&#x27;,&#x27;);</code></td></tr><tr class="pf-d-add"><td>12</td><td>+</td><td><code></code></td></tr><tr class="pf-d-add"><td>13</td><td>+</td><td><code>function isTabbable(el: Element): el is HTMLElement {</code></td></tr><tr class="pf-d-add"><td>14</td><td>+</td><td><code>	return el instanceof HTMLElement</code></td></tr><tr class="pf-d-add"><td>15</td><td>+</td><td><code>		&amp;&amp; el.matches(TABBABLE)</code></td></tr><tr class="pf-d-add"><td>16</td><td>+</td><td><code>		&amp;&amp; el.tabIndex &gt;= 0</code></td></tr><tr class="pf-d-add"><td>17</td><td>+</td><td><code>		&amp;&amp; !el.closest(&#x27;[inert]&#x27;)</code></td></tr><tr class="pf-d-add"><td>18</td><td>+</td><td><code>		&amp;&amp; el.getClientRects().length &gt; 0;</code></td></tr><tr class="pf-d-add"><td>19</td><td>+</td><td><code>}</code></td></tr><tr class="pf-d-add"><td>20</td><td>+</td><td><code></code></td></tr><tr class="pf-d-add"><td>21</td><td>+</td><td><code>/** The children of an element as the flat tree has them: a shadow host its</code></td></tr><tr class="pf-d-add"><td>22</td><td>+</td><td><code> *  shadow root&#x27;s, a slot what is assigned to it, or its fallback without. */</code></td></tr><tr class="pf-d-add"><td>23</td><td>+</td><td><code>function flatChildren(el: Element): Element[] {</code></td></tr><tr class="pf-d-add"><td>24</td><td>+</td><td><code>	if (el instanceof HTMLSlotElement) {</code></td></tr><tr class="pf-d-add"><td>25</td><td>+</td><td><code>		const assigned = el.assignedElements({ flatten: true });</code></td></tr><tr class="pf-d-add"><td>26</td><td>+</td><td><code>		return assigned.length ? assigned : Array.from(el.children);</code></td></tr><tr class="pf-d-add"><td>27</td><td>+</td><td><code>	}</code></td></tr><tr class="pf-d-add"><td>28</td><td>+</td><td><code>	return Array.from((el.shadowRoot ?? el).children);</code></td></tr><tr class="pf-d-add"><td>29</td><td>+</td><td><code>}</code></td></tr><tr class="pf-d-add"><td>30</td><td>+</td><td><code></code></td></tr><tr class="pf-d-add"><td>31</td><td>+</td><td><code>/**</code></td></tr><tr class="pf-d-add"><td>32</td><td>+</td><td><code> * The element Tab would reach after `anchor` in the page, walking the flat</code></td></tr><tr class="pf-d-add"><td>33</td><td>+</td><td><code> * tree the way the browser builds the tab order, with `skip` and everything in</code></td></tr><tr class="pf-d-add"><td>34</td><td>+</td><td><code> * it left out. For a control in the top layer, such as a menu that lives in</code></td></tr><tr class="pf-d-add"><td>35</td><td>+</td><td><code> * `&lt;body&gt;` while it shows: Tab past its last item should go on from the</code></td></tr><tr class="pf-d-add"><td>36</td><td>+</td><td><code> * control that opened it, not from the end of the document.</code></td></tr><tr class="pf-d-add"><td>37</td><td>+</td><td><code> *</code></td></tr><tr class="pf-d-add"><td>38</td><td>+</td><td><code> * Positive tabindex values are not ordered first; the components use none.</code></td></tr><tr class="pf-d-add"><td>39</td><td>+</td><td><code> */</code></td></tr><tr class="pf-d-add"><td>40</td><td>+</td><td><code>export function nextTabbableAfter(anchor: Element, skip?: Element): HTMLElement | null {</code></td></tr><tr class="pf-d-add"><td>41</td><td>+</td><td><code>	let passed = false;</code></td></tr><tr class="pf-d-add"><td>42</td><td>+</td><td><code>	const visit = (el: Element): HTMLElement | null =&gt; {</code></td></tr><tr class="pf-d-add"><td>43</td><td>+</td><td><code>		if (el === skip) return null;</code></td></tr><tr class="pf-d-add"><td>44</td><td>+</td><td><code>		if (passed &amp;&amp; isTabbable(el)) return el;</code></td></tr><tr class="pf-d-add"><td>45</td><td>+</td><td><code>		for (const child of flatChildren(el)) {</code></td></tr><tr class="pf-d-add"><td>46</td><td>+</td><td><code>			const found = visit(child);</code></td></tr><tr class="pf-d-add"><td>47</td><td>+</td><td><code>			if (found) return found;</code></td></tr><tr class="pf-d-add"><td>48</td><td>+</td><td><code>		}</code></td></tr><tr class="pf-d-add"><td>49</td><td>+</td><td><code>		if (el === anchor) passed = true;</code></td></tr><tr class="pf-d-add"><td>50</td><td>+</td><td><code>		return null;</code></td></tr><tr class="pf-d-add"><td>51</td><td>+</td><td><code>	};</code></td></tr><tr class="pf-d-add"><td>52</td><td>+</td><td><code>	return visit(document.body);</code></td></tr><tr class="pf-d-add"><td>53</td><td>+</td><td><code>}</code></td></tr></tbody></table></div></figure><ul class="pf-pr-more"><li><span>src/components/actions/menu/menu.stories.ts</span> <span class="pf-d-count">+6 −5</span></li><li><span>src/components/actions/menu/menu.test.ts</span> <span class="pf-d-count">+43 −1</span></li><li><span>src/components/navigation/menu-bar/menu-bar.test.ts</span> <span class="pf-d-count">+51 −0</span></li><li>en 108 andere bestanden</li></ul><p><a href="https://github.com/NederlandseDigitaleDienst/design-system/pull/318">Pull request 318 op GitHub</a></p></div></li>
+<li class="pf-card pf-c-release" data-card="release"><p class="pf-c-kind">Release</p><h3>@nldd/design-system 0.13.2</h3><p class="pf-pr-meta">29 oktober 2026, 15:03</p><p>Uit de changelog:</p><blockquote lang="en">Tab out of a menu goes on after the button that opened it. A menu lives in the top layer, at the end of the page, so Tab from its last item, such as in the &quot;Meer opties&quot; menu of nldd-menu-bar, left the page and the next Tab landed on the skip link: everything after the button was skipped. Tab past the last item now closes the menu and goes on to what follows the button, and Shift+Tab before the first goes back to the button.</blockquote><p><a href="https://github.com/NederlandseDigitaleDienst/design-system/compare/v0.13.1...v0.13.2">Wat er veranderde in 0.13.2</a></p></li>
+<li class="pf-card pf-pr" data-card="site-460"><p class="pf-c-kind">In de site</p><p class="pf-pr-repo">NederlandseDigitaleDienst/NeRDS</p><h3 class="pf-pr-title"><span>fix: NLDD Designsysteem 0.13.2</span> <span class="pf-pr-num">#460</span></h3><p class="pf-pr-meta"><span class="pf-merged">Gemerged</span> <span>29 oktober 2026, 20:52</span> <span>1 bestand, +2 −2</span></p><div class="pf-pr-body" role="region" tabindex="0" aria-label="De wijzigingen in pull request 460"><figure class="pf-file"><figcaption><span>nldd-design-system.json</span> <span class="pf-d-count">+2 −2</span></figcaption><div class="pf-d-scroll"><table class="pf-difftab"><thead class="pf-sr"><tr><th scope="col">Oud</th><th scope="col">Nieuw</th><th scope="col">Wijziging</th><th scope="col">Code</th></tr></thead><tbody lang="en"><tr class="pf-d-hunk"><td colspan="3"></td><td><code></code></td></tr><tr class=""><td>1</td><td>1</td><td></td><td><code>{</code></td></tr><tr class=""><td>2</td><td>2</td><td></td><td><code>  &quot;package&quot;: &quot;@nldd/design-system&quot;,</code></td></tr><tr class="pf-d-del"><td>3</td><td></td><td>−</td><td><code>  &quot;version&quot;: &quot;0.13.1&quot;,</code></td></tr><tr class="pf-d-del"><td>4</td><td></td><td>−</td><td><code>  &quot;integrity&quot;: &quot;sha512-R5MoTkOaULuSVAUZmJ9u+lm9eOrACHbOp5Lq7al4aBNtFMvvaEq42avRpnrkgxE/1Xw+1XguAoiJwvZNnfxhqw==&quot;</code></td></tr><tr class="pf-d-add"><td></td><td>3</td><td>+</td><td><code>  &quot;version&quot;: &quot;0.13.2&quot;,</code></td></tr><tr class="pf-d-add"><td></td><td>4</td><td>+</td><td><code>  &quot;integrity&quot;: &quot;sha512-PUv3NMPPr87suqQru/rTOLhy383N+VSLx5wJ9iplcUlgn7lpN18h27TOc40/GHcqGeg4I0hTd5HBy9ekV7FppQ==&quot;</code></td></tr><tr class=""><td>5</td><td>5</td><td></td><td><code>}</code></td></tr></tbody></table></div></figure><p><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/pull/460">Pull request 460 op GitHub</a></p></div></li>
+<li class="pf-card pf-pr" data-card="site-462"><p class="pf-c-kind">In de site</p><p class="pf-pr-repo">NederlandseDigitaleDienst/NeRDS</p><h3 class="pf-pr-title"><span>fix: bevindingen uit het toegankelijkheidsonderzoek van 29 oktober</span> <span class="pf-pr-num">#462</span></h3><p class="pf-pr-meta"><span class="pf-merged">Gemerged</span> <span>29 oktober 2026, 21:02</span> <span>12 bestanden, +64 −38</span></p><div class="pf-pr-body" role="region" tabindex="0" aria-label="De wijzigingen in pull request 462"><ul class="pf-pr-more"><li><span>CONTRIBUTING.md</span> <span class="pf-d-count">+1 −1</span></li><li><span>docs/richtlijnen/cloud/index.md</span> <span class="pf-d-count">+2 −4</span></li><li><span>docs/richtlijnen/duurzaamheid/index.md</span> <span class="pf-d-count">+1 −1</span></li><li><span>docs/richtlijnen/open-source/index.md</span> <span class="pf-d-count">+2 −4</span></li><li><span>docs/richtlijnen/toegankelijkheid/index.md</span> <span class="pf-d-count">+2 −4</span></li><li><span>scripts/generate_plugin.py</span> <span class="pf-d-count">+3 −1</span></li><li><span>skills/nerds-cloud/richtlijn.md</span> <span class="pf-d-count">+2 −6</span></li><li><span>skills/nerds-opensource/richtlijn.md</span> <span class="pf-d-count">+2 −6</span></li><li><span>skills/nerds-toegankelijkheid/richtlijn.md</span> <span class="pf-d-count">+2 −6</span></li><li><span>src/hooks/nldd_content.py</span> <span class="pf-d-count">+30 −0</span></li><li><span>src/theme/assets/feedback.js</span> <span class="pf-d-count">+5 −1</span></li><li><span>src/theme/partials/sidenav.html</span> <span class="pf-d-count">+12 −4</span></li></ul><p><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/pull/462">Pull request 462 op GitHub</a></p></div></li>
+<li class="pf-card pf-c-release" data-card="version"><p class="pf-c-kind">Release van de site, 21:10</p><h3>NeRDS 0.3.14</h3><ul class="pf-notes"><li><span>0.3.14</span> huidige pagina in het zijmenu weer zoals het designsysteem hem toont</li><li><span>0.3.13</span> bevindingen uit het toegankelijkheidsonderzoek van 29 oktober</li><li><span>0.3.12</span> NLDD Designsysteem 0.13.2</li></ul><p><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/releases/tag/v0.3.14">NeRDS 0.3.14 op GitHub</a></p></li>
+</ol></div>
+<!-- desk:end --></section>
+    </div>
+    <div class="pf-margin pf-right">
+      <h2 class="pf-mtitle">Agents kijken</h2>
+      <p class="pf-count" data-pf="countR"></p>
+      <p class="pf-rest" data-pf="restR"></p>
+      <ol class="pf-wall" data-pf="right" aria-hidden="true"></ol>
+      <p class="pf-nowline" data-pf="nowR" aria-hidden="true"></p>
+    </div>
+    <canvas class="pf-links" data-pf="links" aria-hidden="true"></canvas>
+  </div>
+  <div class="pf-subs" data-pf="subs"><p class="pf-caption pf-on" data-pf="say">Zo onderzocht loep op 29 oktober 2026 een site, van het eerste adres tot het herstel. Speel af om te kijken.</p></div>
+  <div class="pf-panel">
+    <div class="pf-controls" data-pf="controls">
+      <div class="pf-transport">
+        <nldd-icon-button appearance="secondary" size="md" hide-lg-text icon="media-backward-end" text="Vorige stap" data-pf="back" disabled></nldd-icon-button>
+        <nldd-button appearance="primary" size="md" width="8.5rem" single-line start-icon="play" text="Speel af" data-pf="toggle" disabled></nldd-button>
+        <nldd-toggle-button appearance="neutral-tinted" size="md" icon="speaker-volume-high" text="Stem" data-pf="voice" hidden></nldd-toggle-button>
+        <nldd-toggle-button appearance="neutral-tinted" size="md" icon="message-rectangle-text" text="Ondertitel" data-pf="subToggle" selected></nldd-toggle-button>
+        <nldd-icon-button appearance="secondary" size="md" hide-lg-text icon="media-forward-end" text="Volgende stap" data-pf="next" disabled></nldd-icon-button>
+        <nldd-icon-button class="pf-again" appearance="neutral-transparent" size="md" hide-lg-text icon="arrow-clockwise" text="Opnieuw vanaf het begin" data-pf="again" disabled></nldd-icon-button>
+      </div>
+      <p class="pf-clock"><span class="pf-time" data-pf="clock">12:58:44</span><span class="pf-tempo"><span class="pf-rate" data-pf="rate">stil</span><span class="pf-meter" data-pf="meter" aria-hidden="true"></span></span></p>
+      <div class="pf-aside-controls">
+        <a class="pf-read" data-pf="read" href="../voorbeeld/nerds/2026-10-29/" hidden>Lees het rapport</a>
+        <p class="pf-site" data-pf="site">nerds.digitaledienst.overheid.nl</p>
+      </div>
+    </div>
+    <p class="pf-sr" data-pf="announce" aria-live="polite"></p>
+    <ol class="pf-steps" data-pf="steps" aria-label="Spring naar een stap"></ol>
+    <ol class="pf-criteria" data-pf="criteria" aria-label="De 55 criteria"></ol>
+    <div class="pf-notes">
+    <details class="pf-about">
+      <summary>Over deze weergave</summary>
+      <div class="pf-about-text">
+        <p>Alles wat je ziet komt uit de run van 29 oktober: de tijden, de metingen, de commando's van de agents en de oordelen.</p>
+        <p>Veraf zijn de pagina's de schermafbeeldingen die loep toen maakte. Dichtbij is het een kopie van NeRDS 0.3.11, gebouwd uit <a href="https://github.com/NederlandseDigitaleDienst/NeRDS">de broncode</a> (EUPL 1.2), en voor het herstel 0.3.14.</p>
+        <p>Bij contrast staat elke pagina vier keer naast elkaar. De smalle versies op 320 breed zijn opnames van diezelfde kopie, want op die breedte bewaarde de run geen schermafbeelding. Ze staan even hoog als de brede, dus kleiner dan op ware grootte.</p>
+        <p>Tekst in een schermafbeelding, en in een tegel die de gemeten kleuren van de site toont, hoort bij de meting. Die tekst houdt het contrast dat de site had, ook als dat te laag is.</p>
+        <p>Eerst komen vijf dia's als inleiding, die je kunt overslaan, en aan het eind zes dia's als slot. Het tempo kiest de weergave zelf. Tussen twee momenten gaat hij snel, bij een moment wacht hij. Met Vorige en Volgende, of met de stappen onder de klok, spring je naar het begin van een stap of moment.</p>
+        <p>De Tabs van 2.4.3 spelen we na door de focus te zetten in de volgorde die de run vond, niet met echte toetsaanslagen.</p>
+        <p>Binnen het meten bewaart de run geen tijd per pagina of per meting. Die verdelen we gelijk over de tijd van de stap.</p>
+        <p>Van de rondes waarin een script de recepten naspeelt, bewaart de run per ronde het aantal recepten en problemen, niet de tijd van elke naspeling. Welk onderdeel in ronde 1 geen recept had, is afgeleid uit de sporen in de run, omdat de laatste ronde het bestand met de details overschreef. De dertien naspelingen van de laatste ronde spelen we aan het eind van die ronde achter elkaar na, elk in een eigen kopie.</p>
+        <p>De stem is gemaakt met een stemkloon, en wat ze vertelt staat ook als ondertitel in beeld.</p>
+        <p>Om 15:59 had elk criterium een oordeel; daar eindigt het onderzoek zelf, na drie uur. Om 19:24 liep de evaluatie nog eens, en die versie is om 19:41 getekend.</p>
+        <p>Het rapport, het aftekenen en het herstel horen niet bij de site en liggen daarom op een eigen werkblad. De kaarten van de pull requests zijn opgebouwd uit de openbare repositories: titel, tijd, omvang en de echte wijziging, zonder de namen van wie eraan werkten. De klok loopt alleen over dit onderzoek en de site; de wijziging in het designsysteem draagt haar eigen datum op haar kaart.</p>
+        <p>Het rapport in beeld is de versie die later die avond is gepubliceerd. Daarin staan al de handtekening, de besluiten en de nametingen, die er om 19:24 nog niet in stonden.</p>
+      </div>
+    </details>
+    <details class="pf-about">
+      <summary>Wat de stem zegt</summary>
+      <div class="pf-about-text pf-said" role="region" aria-label="Wat de stem zegt" tabindex="0"><!-- transcript:start -->
+<ol>
+<li>Dit is loep, een experiment van de Nederlandse Digitale Dienst. Scripts en AI-agents doen het onderzoek, en een mens staat ervoor in.</li>
+<li>Nu wordt een site zo eens in de drie jaar onderzocht, terwijl er elke week iets verandert. Met loep kan het vaker.</li>
+<li>Wat loep beweert, moet het kunnen aanwijzen. Elke bevinding in het rapport noemt de metingen waarop ze steunt.</li>
+<li>Dit is het onderzoek van 29 oktober, op een kopie van de site van die dag. Hier duurt het een paar minuten.</li>
+<li>Niets is verzonnen. Elke stap komt uit het onderzoek zelf, alleen loopt de klok sneller.</li>
+<li>Het begint met niet meer dan één adres. Vanaf daar zoekt loep zelf uit welke pagina&#x27;s er bij de site horen.</li>
+<li>Het zijn er 29, en die gaan allemaal mee in het onderzoek. Ook de foutpagina, want ook daar komt een bezoeker terecht.</li>
+<li>Een pagina is meer dan wat je ziet als hij laadt, er zitten menu&#x27;s en vensters achter. Dus verkent eerst een agent de site, en zoekt uit wat er allemaal open kan.</li>
+<li>Wat de agent opent, schrijft die op als recept, de stappen om er weer te komen. Dit recept opent het venster Feedback, kiest Vraag en typt een testbericht, zonder het te versturen.</li>
+<li>Maar een recept telt pas als het werkt. Dus speelt een script elk recept na, op een verse pagina.</li>
+<li>Na de eerste ronde zit één knop nog in geen enkel recept: Kopieer. De agent klikt erop, het label Gekopieerd verschijnt, en dat wordt een recept.</li>
+<li>Er komt er nog een bij: Meer opties, een knop die pas bij 1008 pixels breed verschijnt.</li>
+<li>Tweede ronde: dertien recepten, en geen enkel probleem meer.</li>
+<li>En zo hoort het. Wat de agent opnam, speelt het script precies zo na: het venster gaat open, en de tekst staat erin.</li>
+<li>In de laatste ronde gaan ze alle dertien nog een keer langs, elk op een verse pagina. Een vakje wordt pas groen als het recept de pagina weer precies zo krijgt als de agent haar zag. Pas dan telt de meting die erachter komt. Alle dertien worden groen.</li>
+<li>Nu weet loep wat er op de site open kan, en dan begint het echte meten. Zes pagina&#x27;s tegelijk, elk in licht en donker en op een smal scherm.</li>
+<li>Een script drukt Tab langs alles wat focus kan krijgen. Hier staat de focus op Home, met een duidelijke rand.</li>
+<li>Daarna de kleuren. Voor iemand die slecht ziet, moet elke tekst goed afsteken tegen zijn achtergrond. Ruim 21.000 keer meet loep dat contrast, in licht en in donker.</li>
+<li>Deze van dichtbij: wit op groen, 4,5 op 1. De eis is precies 4,5, dus dit haalt het net.</li>
+<li>Wat achter een gesloten menu zit, ziet een script niet. Dus gaan menu&#x27;s en vensters open, drukt loep op pijltjestoetsen en wijst het aan met de muis, en dan meet het opnieuw.</li>
+<li>Ook als de muis Feedback aanwijst, blijft de tekst goed te lezen: 8,3 op 1.</li>
+<li>Dan de poort. Pas als alle metingen er zijn en bruikbaar zijn, mogen de agents kijken.</li>
+<li>Tot hier waren het vooral metingen. Nu gaan agents zelf kijken: vijftien stuks, elk langs een soort pagina, en ze schrijven op wat hun opvalt.</li>
+<li>Kijken alleen is niet genoeg. Hier luistert loep met VoiceOver in Safari, zoals iemand die niet ziet.</li>
+<li>Wat VoiceOver zegt, gaat mee als bewijs bij vier criteria. Geen bevinding steunt erop.</li>
+<li>Alle metingen liggen er nu. Getoetst wordt op 55 criteria, de eisen voor toegankelijkheid. Per criterium krijgt een agent een dossier met alles wat erover gemeten is, en die geeft een oordeel.</li>
+<li>Een eerste afkeuring. In de navigatie staan de links los, niet in een lijst, dus een schermlezer zegt niet hoeveel links er komen.</li>
+<li>Twee uitklappers onder één kop heten allebei Praktische tips, dus wie alleen de naam hoort, weet niet welke welke is.</li>
+<li>Een criterium dat voldoet: op een smal scherm hoef je nergens opzij te scrollen.</li>
+<li>Nu 2.4.3, de volgorde van de focus. De agent opent op pagina 21 het menu Meer opties en drukt één keer op Tab. De focus gaat naar GitHub, dat ziet er goed uit, en de agent keurt het goed.</li>
+<li>Op de pagina Versies heten links alleen een nummer of een code. Laat je ze voorlezen, dan weet je niet waar ze heen gaan.</li>
+<li>Vijf Engelse woorden, die een schermlezer als Nederlands uitspreekt, en dan versta je ze niet.</li>
+<li>Maar één oordeel is nog geen uitkomst. Elk oordeel krijgt een controleur, een tweede agent die het opnieuw nagaat, op een verse pagina.</li>
+<li>Een automatische test meldt 38 stukken die scrollen, maar niet met het toetsenbord te bereiken zijn.</li>
+<li>De controleur meet na. De titel scrolt helemaal niet, dus er valt niets te bereiken, en 2.1.1 voldoet gewoon.</li>
+<li>De controleur gaat niet af op dat oordeel, maar probeert het zelf, en drukt drie keer op Tab. Na GitHub verlaat de focus de pagina. Wie met het toetsenbord werkt, slaat zo de rest van de pagina over en raakt de weg kwijt.</li>
+<li>Bij de Engelse woorden komt de controleur tot hetzelfde oordeel. Bij het menu niet.</li>
+<li>Daarmee is het oordeel omgedraaid. 2.4.3 voldoet niet.</li>
+<li>En dat is geen toeval: op pagina 3, bij 1008 breed, verlaat de focus de pagina ook.</li>
+<li>De controleur bevestigt ook dit. Wie de tekst twee keer zo groot zet, krijgt hem in een citaatblok maar 1,78 keer zo groot.</li>
+<li>Dit voldoet wel. Met ruimere tekst past Over NeRDS niet meer in de balk, maar het schuift netjes in een menu en blijft bereikbaar.</li>
+<li>Soms blijft er iets liggen, en daarvoor is er een laatste ronde. Zoals bij 2.4.7: zie je waar de focus staat, als je met het toetsenbord werkt?</li>
+<li>De beoordelaar en de controleur keurden het allebei goed. Maar de controleur van een ander criterium zag iets vreemds, en gaf het door.</li>
+<li>Dus meet een agent het na, op een smal scherm. Wie in het feedbackvenster op Enter drukt bij Link toevoegen, ziet niet meer waar de focus is: de knop met de focus schuift onder de rand.</li>
+<li>Dus voldoet ook 2.4.7 niet. Om vier uur heeft elk criterium een oordeel, en het onderzoek zelf duurde zo&#x27;n drie uur.</li>
+<li>&#x27;s Avonds wordt dat een rapport. loep schrijft het zelf, van het voorblad tot de laatste bijlage.</li>
+<li>En hier staat de bevinding over 2.4.3, in gewone woorden.</li>
+<li>Een rapport is pas af als een mens ervoor instaat. Die leest het en tekent.</li>
+<li>Daarna gaat er een zegel over het getekende rapport. Verandert er ook maar één teken, dan klopt het zegel niet meer.</li>
+<li>Een eerder onderzoek vond dit al, op 16 oktober.</li>
+<li>Het menu komt uit het designsysteem, en daar werd het hersteld op de middag van dit onderzoek zelf, terwijl loep nog oordeelde. Tab na het laatste item sluit nu het menu, en de focus gaat verder op de pagina.</li>
+<li>Dat herstel zit in versie 0.13.2. Alleen draaide de site nog op een oudere versie.</li>
+<li>Dan is de eigenaar van de site aan zet: voor 2.4.3 wordt herstel gepland.</li>
+<li>Nu de site zelf. Om acht voor negen neemt die de nieuwe versie over, en daar zijn maar twee regels voor nodig.</li>
+<li>Tien minuten later volgen de andere bevindingen, die in de site zelf zaten.</li>
+<li>Om tien over negen komt NeRDS 0.3.14 uit, met allebei erin.</li>
+<li>En de twee uitklappers? Die hebben nu elk een eigen naam.</li>
+<li>Of het herstel werkt, zegt pas een nieuwe meting. Dus dezelfde drie keer Tab, nu op de nieuwe versie. En de focus gaat na het menu gewoon verder op de pagina.</li>
+<li>Het menu sluit, en de focus blijft waar die hoort. 2.4.3 is opgelost.</li>
+<li>Ook de andere vijf bevindingen meet loep opnieuw, en die zijn allemaal opgelost.</li>
+<li>De eigenaar zet er zes op opgelost.</li>
+<li>Voor de laatste twee wordt herstel gepland.</li>
+<li>Dat was het hele onderzoek, van één adres tot de nameting.</li>
+<li>Ruim zevenduizend handelingen van agents, en negen criteria die niet voldoen.</li>
+<li>Wat een automatische test meldt, telt pas als een meting het bevestigt.</li>
+<li>En een tweede blik kan een oordeel omdraaien.</li>
+<li>Elke bevinding in het rapport leidt terug naar de metingen eronder, en elke meting naar de agent die haar deed.</li>
+<li>Dezelfde avond kwam er een nieuwe versie van de site. De negen criteria kwamen neer op acht gebreken. Zes zijn nagemeten en opgelost, voor de andere twee is herstel gepland.</li>
+<li>loep legt bewijs vast, het oordeel blijft bij een mens. Met een deskundige is het nog niet vergeleken.</li>
+<li>Probeer het zelf. Vraag je assistent om een site op toegankelijkheid te toetsen.</li>
+</ol>
+<!-- transcript:end --></div>
+    </details>
+    </div>
+  </div>
+  <section class="pf-intro pf-outro" data-pf="outro" aria-labelledby="pf-outro-title">
+    <h2 class="pf-hidden" id="pf-outro-title">Tot slot</h2>
+    <p class="pf-outro-note" data-pf="outroNote" hidden></p>
+    <div class="pf-slide" data-slide="outro1">
+      <h2>In drie uur: 7.241 handelingen van agents en 55 oordelen</h2>
+      <p>131 sessies van agents, 21.584 contrastmetingen, 3.670 Tab-stops. 9 criteria voldoen niet.</p>
+    </div>
+    <div class="pf-slide" data-slide="outro2">
+      <h2>Meten is nog geen oordelen</h2>
+      <p>Een regel-engine meldde 38 scrollgebieden op de startpagina zonder toetsenbord. De controleur mat dat ze niet scrollen, en 2.1.1 voldoet.</p>
+      <p>Twee oordelen draaiden om bij een tweede blik: 2.4.3 bij de controleur, 2.4.7 in de laatste ronde.</p>
+    </div>
+    <div class="pf-slide" data-slide="outro3">
+      <h2>Elke bevinding is terug te volgen</h2>
+      <p>Van de bevinding in het rapport naar de metingen eronder, en van elke meting naar de agent die haar deed.</p>
+    </div>
+    <div class="pf-slide" data-slide="outro4">
+      <h2>Het bleef niet bij een rapport</h2>
+      <p>Dezelfde avond kwam NeRDS 0.3.14 uit. Zes van de acht gebreken waren daarna opgelost, nagemeten door loep. Voor de andere twee is herstel gepland.</p>
+    </div>
+    <div class="pf-slide" data-slide="outro5">
+      <h2>loep is een experiment</h2>
+      <p>“Het instrument meet en legt bewijs vast; het oordeel is van de mens die het rapport aftekent.” <cite>(<a href="https://github.com/NederlandseDigitaleDienst/loep#readme">README van loep</a>)</cite></p>
+      <p>“Gemeten is steeds tegen de sleutel van de eigen testsite. Met het oordeel van een deskundige is deze keten nog niet vergeleken.” <cite>(<a href="../#status">Status op de beginpagina</a>)</cite></p>
+      <p><a href="https://github.com/NederlandseDigitaleDienst/loep/blob/main/docs/methode.md">Lees de methode</a> voordat je een rapport ergens voor gebruikt.</p>
+    </div>
+    <div class="pf-slide" data-slide="outro6">
+      <h2>Zelf proberen</h2>
+      <p>Vraag je assistent: “Toets https://voorbeeld.nl op toegankelijkheid.”</p>
+      <ul class="pf-outro-links">
+        <li><a href="../#assistent">Begin met je assistent</a></li>
+        <li><a href="../voorbeeld/nerds/2026-10-29/">Lees het rapport van dit onderzoek</a></li>
+        <li><a href="https://github.com/NederlandseDigitaleDienst/loep">Bekijk de code</a></li>
+      </ul>
+      <nldd-button class="pf-outro-again" appearance="secondary" text="Speel opnieuw af" data-pf="outroAgain" hidden></nldd-button>
+    </div>
+  </section>
+</main>
+</body>
+</html>

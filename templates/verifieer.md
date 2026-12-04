@@ -106,6 +106,7 @@ De uitkomst kan `failed` zijn (er staat een bevinding), `passed` (alleen als nu 
 - Kandidaten voor dit criterium: `{{candidates}}`. Dat zijn de kandidaten uit de rondgang en de veegronde (nummer met `S`), plus wat beoordelaars van andere criteria zagen dat hier hoort (hun nummer begint met `X`). Die laatste heeft de beoordelaar niet gezien: daarover beslis jij zelf.
 - Schrijf het eindoordeel naar: `{{output}}`
 - Controleer het met: `{{check}}` en herstel tot de controle slaagt.
+- Krijg je een afbeelding niet te zien, stop dan. Lees haar niet met tekstherkenning of een analyse van de pixels, want dat telt niet als kijken. Schrijf in `{{output}}` alleen `{"imagesNotSeenNl": "<welke afbeelding, en wat je kreeg>"}`, draai de controle één keer, stop je sessie en stop. Haal dat veld er niet weer uit om de controle te laten slagen.
 
 ## Je gereedschap
 

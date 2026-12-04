@@ -19,6 +19,7 @@ import { whyCandidateNl } from "./statusmessages.ts";
 import { atNewPlace, contentKey, contentKeyAt, domName, elementPath, indexOnLoad, mergeOnLoad, newInState, stateWalkValidity, withoutPageStops, type IdentifiableElement, type OnLoadIndex } from "./element-identity.ts";
 import { ZOOM200_MIN_WIDTH } from "../instruments/overflow.ts";
 import { coversContent, type Overlay } from "../session/recipe.ts";
+import { darkScreenshot, DARK_SAME_AS_LIGHT_NL } from "./dark-screenshot.ts";
 
 /**
  * Extractors turn the raw evidence of a run into compact, deduplicated tables for
@@ -2686,12 +2687,14 @@ export const tables: Extractor = (run, criterion) => ({
 /** Files a reviewer can open to look at the page itself, one page per template. */
 export const screenshots: Extractor = (run) => {
   const perType = pagePerType(run);
+  const chosen = perType ? perType.map(({ page }) => page) : representativePages(run);
   return {
     note: perType
       ? "Volledige pagina op 1280 pixels breed, licht en donker, en op 360 pixels breed. Eén pagina per paginatype uit het sitemodel, elk paginatype zonder grens; `pageType` zegt welk. Van elke andere pagina staan dezelfde bestanden in haar map (`files` in de legenda)."
       : "Volledige pagina op 1280 pixels breed, licht en donker. Eén pagina per sjabloon, hooguit twaalf; van elke andere pagina staan dezelfde bestanden in haar map (`files` in de legenda).",
+    ...(chosen.some((page) => darkScreenshot(run, page).darkSameAsLight) ? { darkNote: DARK_SAME_AS_LIGHT_NL } : {}),
     ...(run.pages.some((page) => page.facts.screenshotClippedAt) ? { clippedNote: "Een pagina met `screenshotClippedAt` is hoger dan een schermafbeelding mag zijn: haar afbeeldingen stoppen bij `limit` pixels, de pagina is `pageHeight` pixels hoog. Wat daaronder staat, zie je op geen afbeelding." } : {}),
-    pages: (perType ?? representativePages(run).map((page) => ({ page, type: null }))).map(({ page, type }) => ({ page: page.label, ...(type ? { pageType: type } : {}), url: page.item.url, light: `${page.dir}/screenshot-light.png`, dark: `${page.dir}/screenshot-dark.png`, ...(type ? { narrow: `${page.dir}/screenshot-narrow.png` } : {}), accessibilityTree: `${page.dir}/aria.yaml`, ...(page.facts.screenshotClippedAt ? { screenshotClippedAt: page.facts.screenshotClippedAt } : {}) })),
+    pages: (perType ?? chosen.map((page) => ({ page, type: null }))).map(({ page, type }) => ({ page: page.label, ...(type ? { pageType: type } : {}), url: page.item.url, light: `${page.dir}/screenshot-light.png`, ...darkScreenshot(run, page), ...(type ? { narrow: `${page.dir}/screenshot-narrow.png` } : {}), accessibilityTree: `${page.dir}/aria.yaml`, ...(page.facts.screenshotClippedAt ? { screenshotClippedAt: page.facts.screenshotClippedAt } : {}) })),
   };
 };
 
@@ -3474,6 +3477,7 @@ export const contrast: Extractor = (run) => {
     }
   }
   const cantTellPages = new Set([...combos.values()].filter((combo) => combo.outcome === "cantTell").flatMap((combo) => [...combo.pages]));
+  const forCantTell = run.pages.filter((page) => cantTellPages.has(page.label)).slice(0, 12).map((page) => ({ page: page.label, light: `${page.dir}/screenshot-light.png`, ...darkScreenshot(run, page) }));
   const rows = [...combos.values()].map((combo) => ({ ...combo, windows: [...combo.windows].sort().reverse(), pages: pagesText([...combo.pages].sort(), run.pages.length) }));
   const measuredIn = (scheme: string, width: number | null): number => run.contrast!.filter((page) => page.scheme === scheme && (page.width ?? null) === width).length;
   const failuresIn = (measured: { measurements: PageContrastRow[] } | undefined) =>
@@ -3507,7 +3511,8 @@ export const contrast: Extractor = (run) => {
     lowestPassing: of("passed").slice(0, 8),
     passedCombinations: of("passed").length,
     // The pages the rows under cantTell are about, not one page per page type: those are the pictures a judge needs for them.
-    screenshotsForCantTell: run.pages.filter((page) => cantTellPages.has(page.label)).slice(0, 12).map((page) => ({ page: page.label, light: `${page.dir}/screenshot-light.png`, dark: `${page.dir}/screenshot-dark.png` })),
+    screenshotsForCantTell: forCantTell,
+    ...(forCantTell.some((entry) => entry.darkSameAsLight) ? { darkNote: DARK_SAME_AS_LIGHT_NL } : {}),
   };
 };
 
@@ -3570,7 +3575,7 @@ function pointedAtNonText(run: RunData): Record<string, unknown> {
   for (const row of rows) {
     // The boundary stands out when its edge or its fill does: the better of the two is the one shown.
     const edgeWins = (row.boundary?.edgeRatio ?? 0) >= (row.boundary?.fillRatio ?? 0);
-    if (row.boundary) add(row, { part: row.boundary.reason ? "schuifregelaar" : edgeWins ? "rand" : "vlak van de knop", foreground: edgeWins ? row.boundary.edge : row.boundary.fill, background: row.boundary.outside, ratio: edgeWins ? row.boundary.edgeRatio : row.boundary.fillRatio, outcome: row.boundary.outcome, ...(row.boundary.reason ? { reason: row.boundary.reason } : {}) });
+    if (row.boundary) add(row, { part: row.boundary.reason ? "schuifregelaar" : row.boundary.thumb ? "knop van de schuif" : edgeWins ? "rand" : "vlak van de knop", foreground: edgeWins ? row.boundary.edge : row.boundary.fill, background: row.boundary.outside, ratio: edgeWins ? row.boundary.edgeRatio : row.boundary.fillRatio, outcome: row.boundary.outcome, ...(row.boundary.reason ? { reason: row.boundary.reason } : {}) });
     if (row.graphic) add(row, { part: "pictogram", foreground: row.graphic.foreground, background: row.graphic.background, ratio: row.graphic.ratio, outcome: row.graphic.outcome });
     for (const shape of row.shapes) add(row, { part: `${shape.part} van de tekening`, foreground: shape.foreground, background: shape.background, ratio: shape.ratio, outcome: shape.outcome, reason: shape.reason });
   }
@@ -3654,7 +3659,7 @@ export const uiContrast: Extractor = (run) => {
     for (const entry of items) if (entry.seenAt === STANDARD_SEEN) standard.set(entry.id, (standard.get(entry.id) ?? 0) + 1);
     return groupPlaced(items, (entry) => entry.id).map((group) => ({ ...show(group.example.item), outcome: group.example.item.outcome, scheme: group.example.scheme, windows: group.seenAt, ...openFirstState(group.seenAt), occurrences: group.count, standardOccurrences: standard.get(group.example.id) ?? 0, pages: pagesText([...group.pages].sort(), run.pages.length), firstPage: [...group.pages].sort()[0] ?? null }));
   };
-  const controls = collect((entry) => entry.controls, (control) => [control.tag, control.text.slice(0, 30), control.region, control.outside, control.edge, control.fill].join("|"), (control) => ({ tag: control.tag, text: control.text, region: control.region, outside: control.outside, edge: control.edge, fill: control.fill, edgeRatio: control.edgeRatio, fillRatio: control.fillRatio, ...(control.reason ? { reason: control.reason } : {}), box: control.box, where: control.where }));
+  const controls = collect((entry) => entry.controls, (control) => [control.tag, control.text.slice(0, 30), control.region, control.outside, control.edge, control.fill].join("|"), (control) => ({ tag: control.tag, text: control.text, region: control.region, outside: control.outside, edge: control.edge, fill: control.fill, edgeRatio: control.edgeRatio, fillRatio: control.fillRatio, ...(control.reason ? { reason: control.reason } : {}), ...(control.thumb ? { thumb: control.thumb } : {}), box: control.box, where: control.where }));
   const graphics = collect((entry) => entry.graphics, (graphic) => [graphic.tag, graphic.inControl, graphic.region, graphic.background, graphic.foreground, `${graphic.box.width}x${graphic.box.height}`].join("|"), (graphic) => ({ tag: graphic.tag, size: `${graphic.box.width}x${graphic.box.height}`, region: graphic.region, inControl: graphic.inControl, controlHasText: graphic.controlHasText, background: graphic.background, foreground: graphic.foreground, ratio: graphic.ratio, box: graphic.box, where: graphic.where }));
   // Focus indicators in light and dark on the pages, and in light in the narrow window and in each opened state.
   const stops = groupPlaced(
@@ -3668,7 +3673,7 @@ export const uiContrast: Extractor = (run) => {
   const shown = <T extends { standardOccurrences: number }>(rows: T[]) => rows.map(({ standardOccurrences: _standard, ...row }) => row);
   return {
     examined: true,
-    method: "Van elk zichtbaar bedieningselement is op de schermafbeelding de kleur van de rand, van de vulling en van de omgeving afgelezen. Haalt de rand of de vulling 3:1 tegen de omgeving, dan is de begrenzing 'duidelijk'; anders is het een 'kandidaat' die bekeken moet worden. Een link zonder eigen rand of vlak telt als 'tekstlink': die herken je aan de tekst. Een schuifregelaar van de browser is niet gemeten (`reason`): meet zijn knop zelf met `contrast <ref> --between`. Een begrenzing is niet verplicht: het criterium vraagt 3:1 alleen voor wat nodig is om het element te herkennen. Van kleine afbeeldingen en pictogrammen is de kleur die het meest afsteekt vergeleken met de achtergrond. Van de focusaanduiding is de kleur van wat er bij focus bij kwam vergeleken met wat eronder zat. Alle verhoudingen zijn naar beneden afgerond. Gemeten in licht en donker, in het standaardvenster, op 320 pixels breed en in elke geopende toestand uit het sitemodel; `windows` zegt per rij waar dezelfde kleuren voorkwamen (`standaard`, `320 breed` of de naam van een toestand). In een toestand staat niet wat achter een venster of andere laag lag, en niet wat de pagina van de toestand in hetzelfde venster al had, geteld naar soort, tekst, gebied en kleuren. `totals` telt het standaardvenster, zoals voorheen; `totalsAllWindows` telt alle vensters en toestanden samen. Een rij die in een toestand is gezien, heeft `open` voor de eerste toestand: wat je achter `loep open` zet om er te komen. De focusaanduiding is ook gemeten in het venster van 360 pixels breed en in elke toestand, alleen in licht (`seenAt` per rij, `elsewhere` met de uitsnede van de andere plekken).",
+    method: "Van elk zichtbaar bedieningselement is op de schermafbeelding de kleur van de rand, van de vulling en van de omgeving afgelezen. Haalt de rand of de vulling 3:1 tegen de omgeving, dan is de begrenzing 'duidelijk'; anders is het een 'kandidaat' die bekeken moet worden. Een link zonder eigen rand of vlak telt als 'tekstlink': die herken je aan de tekst. Een schuifregelaar van de browser is niet gemeten (`reason`): meet zijn knop zelf met `contrast <ref> --between`. Van een schuifregelaar die de pagina zelf tekent, is de knop gemeten en niet het vak: loep verschuift de waarde een stap met een pijltjestoets en terug, en het onderdeel dat meeschuift is de knop (`thumb`). De knop is getekend met en zonder dat onderdeel; de pixels die verschillen zijn de knop, wat er net buiten ligt zijn de kleuren die hij raakt (`thumb.adjacent`). `outside` is daarvan de kleur waartegen de knop het minst afsteekt. Blijkt niet welk onderdeel de knop is, of tekent het niets, dan is de uitkomst `cantTell` met de reden in `reason`, en zijn de kleuren die van het vak. Een begrenzing is niet verplicht: het criterium vraagt 3:1 alleen voor wat nodig is om het element te herkennen. Van kleine afbeeldingen en pictogrammen is de kleur die het meest afsteekt vergeleken met de achtergrond. Van de focusaanduiding is de kleur van wat er bij focus bij kwam vergeleken met wat eronder zat. Alle verhoudingen zijn naar beneden afgerond. Gemeten in licht en donker, in het standaardvenster, op 320 pixels breed en in elke geopende toestand uit het sitemodel; `windows` zegt per rij waar dezelfde kleuren voorkwamen (`standaard`, `320 breed` of de naam van een toestand). In een toestand staat niet wat achter een venster of andere laag lag, en niet wat de pagina van de toestand in hetzelfde venster al had, geteld naar soort, tekst, gebied en kleuren. `totals` telt het standaardvenster, zoals voorheen; `totalsAllWindows` telt alle vensters en toestanden samen. Een rij die in een toestand is gezien, heeft `open` voor de eerste toestand: wat je achter `loep open` zet om er te komen. De focusaanduiding is ook gemeten in het venster van 360 pixels breed en in elke toestand, alleen in licht (`seenAt` per rij, `elsewhere` met de uitsnede van de andere plekken).",
     pagesExamined: run.pages.length,
     statesMeasured: { light: inStates.filter((entry) => entry.scheme === "light").length, dark: inStates.filter((entry) => entry.scheme === "dark").length },
     controls: { totals: tally(controls, "standardOccurrences"), totalsAllWindows: tally(controls, "occurrences"), candidates: shown(controls.filter((row) => row.outcome === "kandidaat" || row.outcome === "cantTell")), clearExamples: shown(controls.filter((row) => row.outcome === "duidelijk").slice(0, 6)) },

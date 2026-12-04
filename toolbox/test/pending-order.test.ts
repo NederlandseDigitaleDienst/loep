@@ -273,6 +273,36 @@ test("a task whose sessions did work and stopped without a result is given up on
   assert.deepEqual([back.attempts, back.stalled, back.stalledNl], [0, undefined, undefined], "the sessions from before the unskip count nothing");
 });
 
+test("sessions of agents that could not see the images count as no attempt, also once a person took their answers away (#800, #751)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "loep-blind-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  const home = "https://www.example.nl/";
+  const run = coveredRun([coveredPage("P1", home)], {
+    dir,
+    inventory: { baseUrl: home } as unknown as RunData["inventory"],
+    writes: null,
+    siteModel: { version: 1, baseUrl: home, pageTypes: [{ id: "start", descriptionNl: "De startpagina.", representative: home, pages: [home] }], blockers: [], components: [], processes: [], frames: [], notesNl: [] },
+  });
+  const options = { run, only: ["1.4.11"], buildDossier: () => ({ legend: { P1: {} }, evidence: { contrast: {} } }) };
+  await instrumentTasks(dir, options);
+  await skip(dir, { pageType: "start" }, "Voor deze test is geen rondgang nodig.");
+  await instrumentTasks(dir, options);
+  const output = (await loadInstrumentIndex(dir)).tasks.find((task) => task.criterion === "1.4.11")!.judge.output;
+  // Three models in a row did not get to see the screenshots: each session measured, wrote so, came back, and a person removed the answer.
+  for (const name of ["b-1411", "b-1411-2", "b-1411-3"]) {
+    mkdirSync(join(dir, "observations", name), { recursive: true });
+    writeFileSync(join(dir, "observations", name, "session.json"), JSON.stringify({ session: name, startedAt: new Date(Date.now() - 1000).toISOString(), commands: 9, limits: { maxCommands: 120, maxMinutes: 80 } }));
+    writeFileSync(join(dir, "observations", name, "0001.json"), JSON.stringify({ id: `${name}-0001`, command: "look", error: null, state: { id: "s1", start: { url: home }, steps: [] }, target: null, page: { url: home }, result: {} }));
+    mkdirSync(join(dir, "verdicts", "1.4.11"), { recursive: true });
+    writeFileSync(join(dir, output), JSON.stringify({ imagesNotSeenNl: "De schermafbeelding kwam als tekst binnen." }));
+    await recordAttempts(dir, ["judges:1.4.11"]);
+    rmSync(join(dir, output));
+    await instrumentTasks(dir, options);
+  }
+  const judge = (await instrumentPending(dir)).judges.find((entry) => entry.criterion === "1.4.11")!;
+  assert.deepEqual([judge.session, judge.attempts, judge.stalled, judge.stalledNl], ["b-1411-4", 0, undefined, undefined], "a model that could not see did not get to try");
+});
+
 test("a session that stopped at a blockade of the site counts no attempt, and neither does one that only asked where things stand (#751, review)", async () => {
   const dir = tempDir("loep-blocked-");
   after(() => rmSync(dir, { recursive: true, force: true }));

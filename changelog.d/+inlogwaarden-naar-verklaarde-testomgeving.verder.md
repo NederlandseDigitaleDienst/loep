@@ -1,1 +1,0 @@
-Een waarde uit de inlog die de app zelf bewaart, zoals het nummer van een organisatie, mag nu ook naar een origin die als testomgeving is verklaard, zoals een API op een eigen host. loep stuurde daar eerst een vervangende waarde heen, waarop de API een foutmelding gaf.

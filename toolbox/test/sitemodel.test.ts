@@ -10,6 +10,7 @@ import { PNG } from "pngjs";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import { collect } from "../src/commands/collect.ts";
 import { checkSite, explore, exploreContext } from "../src/commands/explore.ts";
+import { IMAGES_NOT_SEEN_PROBLEM_NL } from "../src/lib/images-not-seen.ts";
 import { afterEveryReturn, buildSheets, checkGate, commonBlock, contactSheet, fixedByReason, gate, gateChecks, hostsRefusedInStates, keysOn, MAX_RESWEEPS, MAX_RETURNS_TO_EXPLORER, MIN_TAB_REACH, nothingToOperate, reviewedAs, openedBetweenWidths, reviewGaps, reviewParts, route, SHEETS_PER_TASK, sheetGaps, sheetText, tile, validateAnswers, type Answers, type Gap, type Sheet } from "../src/commands/gate.ts";
 import { inventory, type Inventory, type InventoryPage } from "../src/commands/inventory.ts";
 import { ModelSweep, type SiteStates } from "../src/commands/modelsweep.ts";
@@ -899,6 +900,9 @@ test("answers of the reviewing agent are validated against the sheets and turned
   // An answer for another version of the sheet, or without the mark of the sheet, is refused.
   assert.deepEqual(validateAnswers(good, [{ ...sheets[0]!, sha256: "y" }]), [`start: het blad is veranderd sinds dit antwoord (reviewedAs ${reviewedAs(sheets[0]!)}, het blad heeft nu ${reviewedAs({ ...sheets[0]!, sha256: "y" })}); bekijk het blad opnieuw en beantwoord alle vragen opnieuw`]);
   assert.match(validateAnswers({ sheets: [{ ...good.sheets[0]!, reviewedAs: undefined }] }, sheets)[0]!, /^start: reviewedAs ontbreekt/);
+  // An agent that could not see the sheets says so in a fixed field: its answers do not count, however good their form (#800).
+  assert.deepEqual(validateAnswers({ ...good, imagesNotSeenNl: "Het blad kwam niet als beeld binnen; ik las de tekst met tekstherkenning." }, sheets), [IMAGES_NOT_SEEN_PROBLEM_NL]);
+  assert.deepEqual(validateAnswers({ ...good, imagesNotSeenNl: "" }, sheets), [], "an empty field is no claim");
 });
 
 test("a page without anything to operate gets no gap for its empty Tab order", () => {
@@ -1443,6 +1447,15 @@ test("explore, check-site, the sweep and the gate work together on a site with a
   // An agent that writes the old answers back gets told the sheet changed.
   writeFileSync(third.review.answers, JSON.stringify(answers));
   assert.ok((await checkGate(run)).some((problem) => /het blad is veranderd sinds dit antwoord/.test(problem)));
+  // An agent that could not see the sheets: its answer is not moved away, does not count, and the gate says what a person does (#800).
+  writeFileSync(third.review.answers, JSON.stringify({ imagesNotSeenNl: "Het blad kwam als tekst binnen." }));
+  assert.deepEqual(await checkGate(run), [IMAGES_NOT_SEEN_PROBLEM_NL]);
+  const blind = await gate(run);
+  assert.equal(blind.review.answered, false);
+  assert.match(blind.review.imagesNotSeen!, /^een agent kon de afbeeldingen niet zien: de poort \(gate\/poort\.md\) \("Het blad kwam als tekst binnen\."\)\. Zet een model in dat afbeeldingen ziet, verwijder dat antwoord \(.*answers\.json\) en draai gate opnieuw$/);
+  assert.ok(existsSync(blind.review.answers), "the answer stays until a person takes it away");
+  rmSync(blind.review.answers);
+  assert.equal((await gate(run)).review.imagesNotSeen, undefined);
   writeFileSync(modelPath, modelBefore);
 
   // A search question a judge met that no read request covers.

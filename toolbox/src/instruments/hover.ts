@@ -3,7 +3,7 @@ import type { Page } from "playwright";
 import { call } from "../browser/call.ts";
 import type { States } from "../lib/rundata.ts";
 import type { Described } from "./activate.ts";
-import { COLOURED_ON_HOVER, elementContrast } from "./contrast.ts";
+import { COLOURED_ON_HOVER, elementContrast, STATE_NOT_MOVED } from "./contrast.ts";
 
 export interface HoverProbeOptions {
   /** Label of the page in dossiers and reports. */
@@ -16,6 +16,8 @@ export interface HoverProbeOptions {
   contrast?: NonNullable<States["hoverContrast"]>;
   /** When given: the boundary, icon and drawing of the control while it is pointed at are added here (WCAG 1.4.11). */
   nonText?: NonNullable<States["hoverNonText"]>;
+  /** The page is in an opened state: a slider the page draws is not moved to find its thumb, as focus on it can close the state. */
+  inState?: boolean;
 }
 
 export interface Box {
@@ -182,7 +184,10 @@ export async function probeHoverTarget(page: Page, target: Described, options: H
     const nonText = options.nonText !== undefined && trigger === "hover";
     if (text || nonText) {
       // Measured on the window as it is, with the pointer or focus still on the control, and after the new content was read: measuring may scroll.
-      const measured = await elementContrast(page, target.path).catch(() => null);
+      // A slider the page draws is found by moving its value; not while new content is up, whose closing on Escape is tested below.
+      // In an opened state it is not moved either, as in the sweep of the states; for the text alone nothing else is measured.
+      const notMoved = options.inState ? STATE_NOT_MOVED : appeared.length > 0 || dialogsAfter !== dialogsBefore ? "Bij aanwijzen verscheen er nieuwe inhoud, en of die met Escape verdwijnt, test loep daarna; daarom verschuift loep de schuif hier niet" : undefined;
+      const measured = await elementContrast(page, target.path, nonText ? (notMoved ? { notMoved } : {}) : { textOnly: true }).catch(() => null);
       const control = `${target.tag} "${target.text.slice(0, 40)}" [${target.region ?? "-"}]`;
       const where = target.path.join(" >>> ");
       if (text && measured && measured.text.length > 0) options.contrast!.push({ page: options.label, control, where, trigger, texts: measured.text.map((entry) => ({ text: entry.text.slice(0, 60), foreground: entry.foreground, background: entry.background, ratio: entry.ratio, required: entry.required, outcome: entry.outcome, reason: entry.reason })) });

@@ -13,6 +13,7 @@ import { FINISH_FACTOR, LOOK_COMMANDS, MEASURE_COMMANDS, NOT_SENT, openPoint, SE
 import { voiceoverWarningNl } from "../src/lib/voiceover.ts";
 import { sweepIncompleteNl } from "../src/lib/sweep-coverage.ts";
 import { writeBudgetsNl } from "../src/lib/writes.ts";
+import { IMAGES_NOT_SEEN_PREFIX_NL } from "../src/lib/images-not-seen.ts";
 import { SESSION_MANAGEMENT } from "../src/session/client.ts";
 import { DEFAULT_DAEMON_LIMITS } from "../src/session/safety.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
@@ -367,6 +368,8 @@ interface WorkflowState {
   voiceover?: string;
   /** What pending says while the sweep of the round is not complete (#765). */
   sweepIncomplete?: string;
+  /** What pending says when an agent of an open task wrote that it could not see the images (#800). */
+  imagesNotSeen?: string;
   /** What a stand reports when a command failed and it fills `error`, or what it says in its answer. */
   note?: string;
   /** Per task (`judges:1.4.3`) the sessions that did work and stopped without a result and now count as an attempt (#751). */
@@ -404,7 +407,7 @@ interface WorkflowResult {
  * `seen` is what `pending --site-said` answers for such an agent: whether its session ran into a blockade, or
  * else a field of pending that says the site is down or refuses; by default its session saw it (#912).
  */
-async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], seconds: (task: string) => number = () => 0.002, models?: unknown, extra: { toolbox?: FakeToolbox; standError?: string; trouble?: (what: string, call: number) => "throw" | "null" | "site" | "refused" | "fine" | undefined; seen?: (key: string) => boolean | Partial<WorkflowState> } = {}) {
+async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], seconds: (task: string) => number = () => 0.002, models?: unknown, extra: { toolbox?: FakeToolbox; standError?: string; trouble?: (what: string, call: number) => "throw" | "null" | "site" | "refused" | "fine" | "blind" | undefined; seen?: (key: string) => boolean | Partial<WorkflowState> } = {}) {
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<WorkflowResult>;
   const script = new AsyncFunction("args", "agent", "parallel", "log", read("skills/nldd-a11y-audit/onderzoek.workflow.js").replace(/^export const meta/m, "const meta"));
   const toolbox = extra.toolbox ?? { attempts: {}, skips: [] };
@@ -449,7 +452,7 @@ async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], 
         (state[phase] ?? [])
           .filter((id) => !toolbox.skips.includes(`${phase}:${id}`))
           .map((id) => ({ id, attempts: toolbox.attempts[`${phase}:${id}`] ?? 0, ...(state.stalled?.[`${phase}:${id}`] ? { stalled: state.stalled[`${phase}:${id}`] } : {}) }));
-      return { phase: state.phase, walks: open("walks"), judges: open("judges"), verifiers: open("verifiers"), finishers: open("finishers"), ...(state.siteOutage ? { siteOutage: state.siteOutage } : {}), ...(state.siteRefusal ? { siteRefusal: state.siteRefusal } : {}), ...(state.siteGivenUp ? { siteGivenUp: state.siteGivenUp } : {}), ...(state.sitePause ? { sitePause: state.sitePause } : {}), ...(state.again ? { again: state.again } : {}), ...(state.sendingLow ? { sendingLow: state.sendingLow } : {}), ...(state.voiceover ? { voiceover: state.voiceover } : {}), ...(state.sweepIncomplete ? { sweepIncomplete: state.sweepIncomplete } : {}), ...(state.note ? { note: state.note } : {}) };
+      return { phase: state.phase, walks: open("walks"), judges: open("judges"), verifiers: open("verifiers"), finishers: open("finishers"), ...(state.siteOutage ? { siteOutage: state.siteOutage } : {}), ...(state.siteRefusal ? { siteRefusal: state.siteRefusal } : {}), ...(state.siteGivenUp ? { siteGivenUp: state.siteGivenUp } : {}), ...(state.sitePause ? { sitePause: state.sitePause } : {}), ...(state.again ? { again: state.again } : {}), ...(state.sendingLow ? { sendingLow: state.sendingLow } : {}), ...(state.voiceover ? { voiceover: state.voiceover } : {}), ...(state.sweepIncomplete ? { sweepIncomplete: state.sweepIncomplete } : {}), ...(state.imagesNotSeen ? { imagesNotSeen: state.imagesNotSeen } : {}), ...(state.note ? { note: state.note } : {}) };
     }
     const task = /Lees het bestand (\S+)/.exec(prompt)![1]!;
     events.push({ task, what: "start" });
@@ -462,6 +465,7 @@ async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], 
     if (trouble === "null") return null;
     if (trouble === "site") return "Storing van de site.";
     if (trouble === "refused") return "De site weigert deze run.";
+    if (trouble === "blind") return "Kan geen afbeeldingen zien.";
     if (trouble === "fine") return "Oordeel opgeschreven, de controle is geslaagd.\nEr werd geen commando geweigerd en er was geen storing van de site.";
     return "klaar";
   };
@@ -960,4 +964,32 @@ test("no fixed text and no task calls a reader, visitor, user or owner hij, hem 
   assert.equal(genderedPersons("x.md", "de bezoeker verliest wat hij deed").length, 1);
   assert.equal(genderedPersons("x.md", "wie zijn handen moeilijk gebruikt").length, 1);
   assert.equal(genderedPersons("x.md", "Een knop die hij niet kan bereiken.").length, 0);
+});
+
+test("an agent that could not see the images pauses the workflow: no next agent starts on the same model (#800)", async () => {
+  const said = 'een agent kon de afbeeldingen niet zien: beoordeling 1.4.1 ("geen beeld"). Zet een model in dat afbeeldingen ziet, verwijder dat antwoord (RUN/verdicts/1.4.1/oordeel.json) en start de werkstroom opnieuw';
+  // The workflow counts only the words `pending` itself uses: a test holds the two together.
+  const fromPending = new RegExp(/^  imagesNotSeen: \/(.+)\/i,$/m.exec(read("skills/nldd-a11y-audit/onderzoek.workflow.js"))![1]!, "i");
+  assert.ok(fromPending.test(`${IMAGES_NOT_SEEN_PREFIX_NL}beoordeling 1.4.1`));
+  assert.ok(said.startsWith(IMAGES_NOT_SEEN_PREFIX_NL));
+  const paused = await runWorkflow(3, [{ phase: "judges", judges: ["1.4.1", "1.4.3"], imagesNotSeen: said }, { phase: "done" }]);
+  assert.equal(paused.events.length, 0, "no agent starts");
+  assert.match(paused.result.paused!, /^een agent kon de afbeeldingen niet zien, run gepauzeerd; zet een model in dat afbeeldingen ziet en start de werkstroom opnieuw/);
+  assert.equal(paused.result.last, "afbeeldingen");
+  assert.deepEqual(paused.result.history.map((entry) => entry.phase), ["afbeeldingen niet gezien"]);
+  assert.match(paused.stands[0]!, /sweepIncomplete, imagesNotSeen of again/);
+  // A stand that fills the field with words of its own pauses nothing.
+  const filled = await runWorkflow(3, [{ phase: "judges", judges: ["1.4.1"], imagesNotSeen: "geen" }, { phase: "done" }]);
+  assert.equal(filled.result.paused, null);
+
+  // An agent answers that it could not see halfway through a round: no new agent starts after it, and the round pauses.
+  const judges = Array.from({ length: 6 }, (_, index) => `1.1.${index}`);
+  const halfway = await runWorkflow(1, [{ phase: "judges", judges }, { phase: "judges", judges }], undefined, undefined, { trouble: (what) => (what === taskOf("judges", "1.1.1") ? "blind" : undefined) });
+  assert.deepEqual(halfway.events.filter((event) => event.what === "start").map((event) => event.task), [taskOf("judges", "1.1.0"), taskOf("judges", "1.1.1")]);
+  assert.match(halfway.result.paused!, /^een agent kon de afbeeldingen niet zien, run gepauzeerd; .* \(1 van 6 agents van ronde 1 konden de afbeeldingen niet zien\)$/);
+  assert.equal(halfway.result.last, "afbeeldingen");
+  // Both came back and are passed to tasks --attempted; the toolbox leaves out the one whose answer says it could not see.
+  assert.match(halfway.stands[1]!, /audit tasks --run RUN --attempted judges:1\.1\.0,judges:1\.1\.1/);
+  // The agent is told what to answer.
+  assert.match(read("skills/nldd-a11y-audit/onderzoek.workflow.js"), /antwoord alleen met: kan geen afbeeldingen zien\./);
 });

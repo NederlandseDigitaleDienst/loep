@@ -4,7 +4,7 @@ import { readDossierInFull } from "./fixtures/dossier-reads.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { checkInstrumentVerdict, checkWalk, instrumentPending, instrumentTasks, loadInstrumentIndex, PROCEDURE_HEADING, skip, walkWidthFor } from "../src/commands/instrument-tasks.ts";
+import { briefPending, checkInstrumentVerdict, checkWalk, instrumentPending, instrumentTasks, loadInstrumentIndex, PROCEDURE_HEADING, recordAttempts, skip, walkWidthFor } from "../src/commands/instrument-tasks.ts";
 import { useFactor } from "../src/lib/budget.ts";
 import { sha256 } from "../src/lib/canonical.ts";
 import { resolveCriterion } from "../src/lib/evaluation.ts";
@@ -450,4 +450,39 @@ test("a task that has to be done again gets a session of its own", async () => {
   // Asking again before anyone started changes nothing.
   await instrumentTasks(dir, { ...options, buildDossier: () => ({ legend: { P1: {}, P2: {} }, evidence: { contrast: { remeasured: true } } }) });
   assert.equal((await loadInstrumentIndex(dir)).tasks.find((entry) => entry.criterion === "1.4.3")!.judge.session, "b-143-2");
+});
+
+test("an agent that could not see the images writes so in a fixed field: the check refuses it, the task stays open and pending says why (#800)", async () => {
+  const notSeen = { imagesNotSeenNl: "De schermafbeelding pages/P1/screenshot-light.png kwam binnen als tekst, niet als beeld." };
+  const index = await loadInstrumentIndex(dir);
+  const judge = index.tasks.find((entry) => entry.criterion === "1.4.3")!.judge;
+  // A failure counts no more than a pass: the agent did not look.
+  const look = observe(judge.session, "look");
+  write(judge.output, { criterion: "1.4.3", outcome: "failed", rule: "R1", summaryNl: "Te licht.", observations: [seen([look])], findings: [finding("F1", [look])], ...notSeen });
+  const problems = await checkInstrumentVerdict(dir, "1.4.3", "judge");
+  assert.equal(problems.length, 1);
+  assert.match(problems[0]!, /^je schreef in imagesNotSeenNl dat je een afbeelding niet kon zien\. Dit antwoord telt daarom niet/);
+  // An empty field is no claim.
+  write(judge.output, { criterion: "1.4.3", outcome: "failed", rule: "R1", summaryNl: "Te licht.", observations: [seen([look])], findings: [finding("F1", [look])], imagesNotSeenNl: "" });
+  assert.ok(!(await checkInstrumentVerdict(dir, "1.4.3", "judge")).some((problem) => /imagesNotSeenNl/.test(problem)));
+  write(judge.output, notSeen);
+  const pending = await instrumentPending(dir);
+  assert.ok(pending.judges.some((entry) => entry.criterion === "1.4.3"), "the task stays open");
+  assert.match(pending.imagesNotSeen!, /^een agent kon de afbeeldingen niet zien: beoordeling 1\.4\.3 \("De schermafbeelding pages\/P1\/screenshot-light\.png kwam binnen als tekst, niet als beeld\."\)\. Zet een model in dat afbeeldingen ziet, verwijder dat antwoord \(.*verdicts\/1\.4\.3\/oordeel\.json\) en start de werkstroom opnieuw$/);
+  assert.equal(briefPending(pending).imagesNotSeen, pending.imagesNotSeen, "the workflow gets it from the brief form");
+  assert.ok(pending.noteNl.startsWith(pending.imagesNotSeen!));
+  // The agent came back, but it did not get to try: no attempt.
+  const before = (await loadInstrumentIndex(dir)).attempts?.["judges:1.4.3"] ?? 0;
+  await recordAttempts(dir, ["judges:1.4.3"]);
+  assert.equal((await loadInstrumentIndex(dir)).attempts?.["judges:1.4.3"] ?? 0, before);
+  rmSync(join(dir, judge.output));
+  assert.equal((await instrumentPending(dir)).imagesNotSeen, undefined, "gone once a person took the answer away");
+  await recordAttempts(dir, ["judges:1.4.3"]);
+  assert.equal((await loadInstrumentIndex(dir)).attempts?.["judges:1.4.3"], before + 1, "an agent that came back without the field is an attempt as before");
+
+  // A walk the same way.
+  const walk = index.walks.find((entry) => entry.pageType === "start")!;
+  write(walk.output, { pageType: "start", page: "P1", states: [], candidates: [], notWalkedNl: [], ...notSeen });
+  assert.match((await checkWalk(dir, "start")).join(), /^je schreef in imagesNotSeenNl/);
+  assert.match((await instrumentPending(dir)).imagesNotSeen!, /^een agent kon de afbeeldingen niet zien: rondgang start /);
 });

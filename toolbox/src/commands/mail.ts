@@ -435,8 +435,9 @@ async function removeAtSite(browser: Browser, runDir: string, state: MailboxStat
         // What the page sends by itself, such as a beacon, says nothing about this work.
         const refused = held.find((entry) => entry.writeBudget && ours(entry));
         if (!refused) {
-          // A redirect out of the scope is held back too: the page that stays then says nothing about the site.
-          const away = held.find((entry) => entry.redirect || (entry.resourceType === "document" && entry.kind !== "scope"));
+          // A redirect out of the scope is held back too: the page that stays then says nothing about the site. Only one of a page:
+          // a held-back redirect of a fetch of the page itself (#891) says nothing about this work, as a beacon does not.
+          const away = held.find((entry) => entry.resourceType === "document" && (entry.redirect || entry.kind !== "scope"));
           if (failure && !away) throw failure;
           return { value, refusedNl: away ? `een doorverwijzing is tegengehouden (${away.kind})` : null, budget: false };
         }

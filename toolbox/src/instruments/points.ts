@@ -5,6 +5,7 @@ import { tabPoint } from "../browser/frame.ts";
 import { ownWorld } from "../browser/world.ts";
 import { contrastRatio, floorRatio, luminance, type Rgb } from "../lib/contrast.ts";
 import { drawMarks } from "../session/marks.ts";
+import { changed, PAINTED, thumbPartOf, thumbPictures } from "./thumb.ts";
 
 /**
  * The contrast between two points that a person or an agent chose, such as the two sides of the
@@ -54,7 +55,7 @@ export interface PointReading {
 
 export type PointsAnswer =
   /** `foreground` and `background`: the least contrasting pair, of the colours at the points and of those that meet at the boundary between them. */
-  | { points: [PointReading, PointReading]; ratio: number; foreground: string; background: string; gradient: boolean }
+  | { points: [PointReading, PointReading]; ratio: number; foreground: string; background: string; gradient: boolean; softEdge?: true }
   | { points: PointReading[]; ratio: null; refused: string };
 
 /** The two points of `--between x1,y1,x2,y2`. */
@@ -104,6 +105,12 @@ function lineBetween(image: PNG, from: [number, number], to: [number, number]): 
   return Array.from({ length: steps + 1 }, (_value, index) => pixel(image, Math.round(from[0] + ((to[0] - from[0]) * index) / steps), Math.round(from[1] + ((to[1] - from[1]) * index) / steps)));
 }
 
+/** The refusal of a line without a step whose colours are not those of the points: there is no boundary between them, or a soft one. */
+export const NO_BOUNDARY = "tussen de twee punten ligt geen grens: de kleur verloopt geleidelijk naar kleuren die bij geen van beide punten liggen. Leg de punten aan weerszijden van de grens die je ziet, dicht bij elkaar";
+
+/** The refusal of a line with steps further apart than a CSS pixel: more than one boundary, or one wider than a pixel. */
+export const WIDE = "tussen de twee punten ligt nog iets anders: de lijn ertussen gaat over meer dan één grens, of over een overgang breder dan een pixel. Leg de punten aan weerszijden van één grens, dicht bij elkaar";
+
 /**
  * The two colours that meet at the boundary between the points, when the line between them crosses
  * one. Every step on the line must lie within one stretch of at most `transition` pixels. Inside
@@ -120,17 +127,19 @@ export function boundaryPair(line: Rgb[], transition: number, run: number, atPoi
   const steps = line.slice(1).flatMap((colour, index) => (step(colour, line[index]!) > STEP ? [index] : []));
   if (steps.length === 0) {
     if (line.every((colour) => atPoints.some((known) => same(known, colour)))) return null;
-    return "tussen de twee punten ligt geen grens: de kleur verloopt geleidelijk naar kleuren die bij geen van beide punten liggen. Leg de punten aan weerszijden van de grens die je ziet, dicht bij elkaar";
+    return NO_BOUNDARY;
   }
   const [first, last] = [steps[0]!, steps.at(-1)!];
-  if (last - first + 1 > transition) return "tussen de twee punten ligt nog iets anders: de lijn ertussen gaat over meer dan één grens, of over een overgang breder dan een pixel. Leg de punten aan weerszijden van één grens, dicht bij elkaar";
+  if (last - first + 1 > transition) return WIDE;
   // The colours in order: the side of the first point, each line of its own, the side of the second point.
   const lines = steps.slice(1).flatMap((end, index) => (end - steps[index]! >= run ? [line[Math.round((steps[index]! + 1 + end) / 2)]!] : []));
   const [near, far] = [line[first]!, line[last + 1]!];
-  // Each line joins the side closest in luminance; the boundary is between the last colour of the one side and the first of the other.
-  const toNear = lines.filter((colour) => Math.abs(luminance(colour) - luminance(near)) <= Math.abs(luminance(colour) - luminance(far)));
-  const toFar = lines.slice(toNear.length);
-  return { pair: [toNear.at(-1) ?? near, toFar[0] ?? far], near: line.slice(0, first + 1), far: line.slice(last + 1) };
+  // Each line joins the side closest in luminance, in the order the lines lie on the line between the points. A boundary is where
+  // a colour of the one side meets one of the other; lines that do not keep to their sides give more than one, and the least contrasting counts.
+  const sides = [near, ...lines, far].map((colour, index, all) => ({ colour, far: index === all.length - 1 || (index > 0 && Math.abs(luminance(colour) - luminance(far)) < Math.abs(luminance(colour) - luminance(near))) }));
+  const meetings = sides.slice(1).flatMap((side, index) => (side.far !== sides[index]!.far ? [[sides[index]!.colour, side.colour] as [Rgb, Rgb]] : []));
+  const pair = meetings.sort((a, b) => contrastRatio(...a) - contrastRatio(...b))[0]!;
+  return { pair, near: line.slice(0, first + 1), far: line.slice(last + 1) };
 }
 
 interface Placed {
@@ -240,6 +249,95 @@ async function enlarged(cdp: CDPSession, tab: Page, clip: { x: number; y: number
 }
 
 /**
+ * Whether the colours on a line change one way only: each of red, green and blue only rises or only
+ * falls, give or take `CHANGE`. One soft edge does; a ring or a border between a thumb and what is
+ * outside it does not, and is a hard edge of its own, measured as such.
+ */
+export function oneWay(colours: Rgb[]): boolean {
+  return [0, 1, 2].every((channel) => colours.slice(1).every((colour, index) => colour[channel]! >= colours[index]![channel]! - CHANGE) || colours.slice(1).every((colour, index) => colour[channel]! <= colours[index]![channel]! + CHANGE));
+}
+
+/**
+ * Whether a run of one colour of at least `run` pixels lies between the first and the last step on
+ * a line: a ring or a border of its own between two boundaries, not one soft edge that fades.
+ */
+export function plateau(line: Rgb[], run: number): boolean {
+  const steps = line.slice(1).flatMap((colour, index) => (step(colour, line[index]!) > STEP ? [index] : []));
+  if (steps.length < 2) return false;
+  let start = steps[0]! + 1;
+  for (let index = start + 1; index <= steps.at(-1)!; index++) {
+    if (step(line[index]!, line[start]!) > CHANGE) start = index;
+    else if (index - start + 1 >= run) return true;
+  }
+  return false;
+}
+
+/** How far outside the thumb a change of colour may still be its soft edge, in CSS pixels. */
+const SOFT_MARGIN = 1;
+/** Neighbouring pixels that differ by more than this, summed over red, green and blue, are a change of colour, however gradual. */
+const CHANGE = 2;
+
+/**
+ * Two points across the edge of a thumb that has no hard edge, such as one that fades into the page
+ * (#819). In the pixels that looks like a thumb that is not there on a track that changes colour
+ * further on, so it is only measured with the box of the thumb: the browser's own thumb of a range
+ * input, or the part of a slider the page draws that moves with its value. The thumb is drawn once
+ * without itself: what changes is where it draws. One point must lie in it and the other outside
+ * it, and every change of colour on the line between them must lie within it, give or take a CSS
+ * pixel: a change that starts outside the thumb belongs to something else. Then the colour at the
+ * centre of the thumb ("take the central color of that area", WCAG Understanding 1.4.11) is set
+ * against the colour outside it. Null when the element is no slider; a reason when it is refused.
+ */
+async function softEdge(page: Page, path: string[], points: [[number, number], [number, number]], refused: string): Promise<{ centre: Rgb; outside: Rgb } | string | null> {
+  const part = await thumbPartOf(page, path);
+  if (part === null) return null;
+  if (typeof part === "string") return `${refused}. Een knop zonder harde rand meet loep alleen als vaststaat welk onderdeel de knop is, en dat is hier niet zo: ${part}`;
+  const box = await ownWorld(page).evaluate((chain: string[]) => {
+    const element = (window as unknown as { __loep: { resolve: (chain: string[]) => Element | null } }).__loep.resolve(chain);
+    const rect = element?.getBoundingClientRect();
+    return rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height, viewport: [innerWidth, innerHeight] as [number, number] } : null;
+  }, part.path);
+  if (!box) return refused;
+  const xs = [...points.map(([x]) => x), box.x, box.x + box.width];
+  const ys = [...points.map(([, y]) => y), box.y, box.y + box.height];
+  const x = Math.max(0, Math.floor(Math.min(...xs) - PICTURE_MARGIN));
+  const y = Math.max(0, Math.floor(Math.min(...ys) - PICTURE_MARGIN));
+  const area = { x, y, width: Math.min(box.viewport[0], Math.ceil(Math.max(...xs) + PICTURE_MARGIN)) - x, height: Math.min(box.viewport[1], Math.ceil(Math.max(...ys) + PICTURE_MARGIN)) - y };
+  const pictures = await thumbPictures(page, part, area);
+  if (typeof pictures === "string") return pictures;
+  const { shown, hidden, scale } = pictures;
+  const painted = changed(shown, hidden, PAINTED);
+  if (!painted.includes(1)) return `${refused}. De knop tekent hier niets: verborgen of niet verborgen, de schuif ziet er hetzelfde uit`;
+  // Where the thumb draws anything at all, also the faint end of its edge.
+  const drawn = changed(shown, hidden, CHANGE);
+  let [left, top, right, bottom] = [shown.width, shown.height, -1, -1];
+  for (let index = 0; index < drawn.length; index++) {
+    if (!drawn[index]) continue;
+    const [column, row] = [index % shown.width, Math.floor(index / shown.width)];
+    [left, top, right, bottom] = [Math.min(left, column), Math.min(top, row), Math.max(right, column), Math.max(bottom, row)];
+  }
+  const room = Math.ceil(SOFT_MARGIN * scale);
+  const inThumb = ([column, row]: [number, number], margin: number): boolean => column >= left - margin && column <= right + margin && row >= top - margin && row <= bottom + margin;
+  const placed = points.map(([px, py]): [number, number] => [Math.round((px - area.x) * scale), Math.round((py - area.y) * scale)]);
+  const inside = placed.findIndex((point) => inThumb(point, 0));
+  const outside = placed.findIndex((point) => !inThumb(point, room));
+  if (inside === -1 || outside === -1 || inside === outside) return `${refused}. Bij een knop zonder harde rand leg je het ene punt in de knop en het andere buiten de knop`;
+  const [from, to] = [placed[inside]!, placed[outside]!];
+  const length = Math.max(Math.abs(to[0] - from[0]), Math.abs(to[1] - from[1]));
+  const along = Array.from({ length: length + 1 }, (_value, index): [number, number] => [Math.round(from[0] + ((to[0] - from[0]) * index) / length), Math.round(from[1] + ((to[1] - from[1]) * index) / length)]);
+  const colours = along.map((point) => pixel(shown, ...point));
+  if (!oneWay(colours)) return refused;
+  // Outside the thumb every pixel up to the point has the colour of the point: also a change too slow to see between neighbours counts.
+  const outsideColour = colours.at(-1)!;
+  const outsideThumb = along.some((point, index) => !inThumb(point, room) && step(colours[index]!, outsideColour) > CHANGE);
+  if (outsideThumb) return `${refused}. De kleur verandert ook buiten de knop, zoals op een baan die geleidelijk van kleur verandert: dat is geen rand van de knop`;
+  const [middleX, middleY] = [Math.round((left + right) / 2), Math.round((top + bottom) / 2)];
+  // The middle of a ring is not the thumb.
+  if (!painted[middleY * shown.width + middleX]) return `${refused}. In het midden van de knop tekent hij niets, zoals bij een ring: meet de rand van de ring`;
+  return { centre: pixel(shown, middleX, middleY), outside: outsideColour };
+}
+
+/**
  * The contrast between two points of an element, as it is drawn now. `tab` is the page in the tab;
  * `page` the document of the element, which is the same page or an embedded frame seen as a page.
  * Refuses, with the reason, when a point lies outside the window, on another element or under
@@ -298,7 +396,10 @@ export async function pointsContrast(tab: Page, page: Page, path: string[], give
     }
     // One CSS pixel of the tab, and one more for rounding; a run of half a CSS pixel is a colour of its own.
     const met = refused ? null : boundaryPair(lineBetween(first, centres[0]!, centres[1]!), Math.ceil(scale) + 1, Math.ceil(scale / 2), sides.flat());
-    if (typeof met === "string") refused = met;
+    // Without a hard step the points can still lie on the two sides of the soft edge of a thumb (#819); only in the tab itself.
+    const line = lineBetween(first, centres[0]!, centres[1]!);
+    const soft = (met === NO_BOUNDARY || (met === WIDE && !plateau(line, Math.ceil(scale / 2)))) && !frame.parentFrame() && oneWay(line) ? await softEdge(page, path, inTab as [[number, number], [number, number]], met) : null;
+    if (typeof met === "string") refused = typeof soft === "string" ? soft : soft ? null : met;
     const marked = PNG.sync.read(PNG.sync.write(first));
     drawMarks(
       marked,
@@ -306,6 +407,7 @@ export async function pointsContrast(tab: Page, page: Page, path: string[], give
     );
     await writeFile(picture, PNG.sync.write(marked));
     if (refused) return { points: readings, ratio: null, refused };
+    if (soft && typeof soft !== "string") return { points: [readings[0]!, readings[1]!], ratio: floorRatio(contrastRatio(soft.centre, soft.outside)), foreground: hex(soft.centre), background: hex(soft.outside), gradient: true, softEdge: true };
     // The adjacent colours are the two that meet at the boundary: what lies further from it, such as the fill behind a border, is not adjacent.
     // A side that changes, such as a gradient or the fading edge of a shadow, has no one colour at the boundary. Then the colours at the
     // points count too, where the judge put them in the middle of the area ("take the central color of that area"), and the least

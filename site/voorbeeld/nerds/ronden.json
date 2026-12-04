@@ -1,0 +1,14 @@
+{
+  "rounds": [
+    {
+      "dir": "2026-10-29",
+      "evaluationSha256": "2230fdb6fdae4331e9f8d7e2cee217365fde40f20e51fb6f8f45a83fd6ce4e68",
+      "files": [
+        "index.html",
+        "rapport.pdf",
+        "rapport-kort.pdf"
+      ]
+    }
+  ],
+  "schema": "loep/rounds/1"
+}

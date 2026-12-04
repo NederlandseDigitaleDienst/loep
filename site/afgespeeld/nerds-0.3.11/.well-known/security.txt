@@ -1,0 +1,9 @@
+# This is a fallback security.txt file.
+        # It was generated because the NCSC security.txt could not be fetched during the build.
+        # For the most current version, visit: https://www.ncsc.nl/.well-known/security.txt
+
+        Contact: https://www.ncsc.nl/dienstverlening/kwetsbaarheid-melden-cvd
+        Expires: 2027-12-04T09:37:50Z
+        Preferred-Languages: nl, en
+        Canonical: https://nerds.digitaledienst.overheid.nl/.well-known/security.txt
+        

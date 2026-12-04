@@ -660,7 +660,8 @@ export class ModelSweep {
 
   /** Contrast of the page as it is now, with the counts of text in front. */
   private async contrastOf(page: Page): Promise<{ contrast: Awaited<ReturnType<typeof pageContrast>>; counts: NonNullable<CapturedState["contrast"]> }> {
-    const contrast = await pageContrast(page);
+    // A slider is not moved in a state: focus on it can close what was opened. The sweep of the pages moves it.
+    const contrast = await pageContrast(page, { moveSliders: false });
     // Text that something else is painted over, such as the page behind an open dialog and its dimming layer, was not measured as a visitor sees it.
     const behind = await textBehindSomething(page, contrast.measurements.map((entry) => entry.where));
     contrast.measurements.forEach((entry, index) => {

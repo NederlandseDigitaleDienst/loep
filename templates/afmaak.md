@@ -68,6 +68,7 @@ Verder gelden voor een bevinding dezelfde eisen als voor elke andere: een plek i
 - Kandidaten waarover jij beslist: `{{candidates}}`.
 - Schrijf je oordeel naar: `{{output}}`
 - Controleer het met: `{{check}}` en herstel tot de controle slaagt.
+- Krijg je een afbeelding niet te zien, stop dan. Lees haar niet met tekstherkenning of een analyse van de pixels, want dat telt niet als kijken. Schrijf in `{{output}}` alleen `{"imagesNotSeenNl": "<welke afbeelding, en wat je kreeg>"}`, draai de controle één keer, stop je sessie en stop. Haal dat veld er niet weer uit om de controle te laten slagen.
 
 ## Je gereedschap
 

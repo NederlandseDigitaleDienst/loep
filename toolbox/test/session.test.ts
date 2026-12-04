@@ -490,6 +490,63 @@ test("a slider the browser draws is not measured by itself, and contrast --betwe
   assert.equal(((await loep("contrast", [await ref("css:#field")])).control as { outcome: string }).outcome, "duidelijk");
 });
 
+test("a thumb without a hard edge is measured from its centre to just outside it, only when every change of colour lies within the thumb (#819)", async () => {
+  await loep("open", ["/sliders.html"]);
+  // Each slider is brought into the window first: measuring does not scroll.
+  const at = async (selector: string): Promise<number> => {
+    const target = await ref(`css:${selector}`);
+    await loep("scroll", [target]);
+    return target;
+  };
+  const between = (x1: number, y1: number, x2: number, y2: number): Record<string, string> => ({ between: [x1, y1, x2, y2].join(",") });
+  // A thumb of 24 pixels at the middle of a slider of 200: its centre lies 16 + 12 + 88 pixels across in the picture of crop, and 16 + 12 down.
+  const [centre, middle] = [16 + 12 + 88, 16 + 12];
+  // A fill whose rim fades into the page over about two pixels: the fill against the page, and the answer says how.
+  const soft = await loep("contrast", [await at("#soft")], between(centre, middle, centre, 10));
+  assert.deepEqual([soft.colours, soft.ratio], ["#1f4e79 en #ffffff", 8.6], JSON.stringify(soft));
+  assert.match(soft.gradient as string, /midden van de knop/);
+  assert.equal((observation(soft.id).result as { softEdge?: boolean }).softEdge, true);
+  // The same from the side, and from below.
+  assert.equal((await loep("contrast", [await at("#soft")], between(centre, middle, centre + 20, middle))).ratio, 8.6);
+  // A thumb that fades from its middle to its rim: the colour at its centre against the page.
+  const fade = await loep("contrast", [await at("#fade")], between(centre, middle, centre, 10));
+  assert.equal(typeof fade.ratio, "number", JSON.stringify(fade));
+  assert.ok((fade.ratio as number) > 15, JSON.stringify(fade));
+  // A thumb that is not there, on a track that turns dark within its place: nothing of the change is the thumb.
+  const hidden = await loep("contrast", [await at("#hidden-on-ramp")], between(16 + 8 + 92, 24, 16 + 8 + 92 + 12, 24));
+  assert.equal(hidden.ratio, undefined, JSON.stringify(hidden));
+  assert.match(hidden.notMeasured as string, /tekent hier niets/);
+  // The thumb of the colour of its track, which turns dark further on: the change starts outside the thumb, and the thumb draws nothing against the track.
+  const ramp = await loep("contrast", [await at("#ramp")], between(16 + 8 + 92, 24, 16 + 8 + 92 + 40, 24));
+  assert.equal(ramp.ratio, undefined);
+  assert.match(ramp.notMeasured as string, /geen grens/);
+  // A light thumb with a white ring on a dark track is no soft edge: the ring is a boundary of its own, and the line over two boundaries stays refused.
+  assert.match((await loep("contrast", [await at("#ringed")], between(16 + 8 + 92, 28, 16 + 8 + 92 + 30, 28))).notMeasured as string, /nog iets anders/);
+  // A dark thumb with a lighter ring on a grey page goes one way in brightness, but the ring is a boundary of its own: refused.
+  assert.match((await loep("contrast", [await at("#ring-on-grey")], between(centre, middle, centre, 6))).notMeasured as string, /nog iets anders/);
+  await loep("open", ["/own-sliders.html"]);
+  // A slider the page draws with a soft thumb: the part that moves with the value is the thumb.
+  const own = await at("#soft-own");
+  const ownSoft = await loep("contrast", [own], between(16 + 12 + 88, 16 + 12, 16 + 12 + 88, 10));
+  assert.deepEqual([ownSoft.colours, ownSoft.ratio], ["#1f4e79 en #ffffff", 8.6], JSON.stringify(ownSoft));
+});
+
+test("a slider the page draws is measured by its thumb, the part that moves with its value (#806)", async () => {
+  await loep("open", ["/own-sliders.html"]);
+  const control = async (selector: string): Promise<Record<string, unknown>> => (await loep("contrast", [await ref(`css:${selector}`)])).control as Record<string, unknown>;
+  const bar = await control("#bar");
+  assert.equal(bar.outcome, "duidelijk");
+  assert.match(bar.thumb as string, /^#bar: verschuift mee/);
+  const unseen = await control("#unseen");
+  assert.equal(unseen.outcome, "cantTell");
+  assert.match(unseen.reason as string, /tekent niets/);
+  const pseudo = await control("#pseudo");
+  assert.equal(pseudo.outcome, "kandidaat");
+  assert.match(pseudo.thumb as string, /^#pseudo::after: /);
+  // Against the page and against the track: the colours the thumb meets, with both ratios.
+  assert.deepEqual(pseudo.adjacent, ["#ffffff (73% van de rand): rand 1.2, midden 1.2", "#cccccc (27% van de rand): rand 1.3, midden 1.3"]);
+});
+
 test("an element inside a shadow root can be pointed at and measured", async () => {
   await loep("open", ["/widgets.html"]);
   const inner = await ref("Knop in de kaart");

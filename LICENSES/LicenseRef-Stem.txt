@@ -1,0 +1,7 @@
+Voorbehoud voor de geluidsfragmenten van de stem
+
+De geluidsfragmenten (mp3) in de mappen stem/ van de afgespeelde run zijn gemaakt met een gekloonde stem van een bestaand persoon. Ze horen alleen bij de weergave van de run op de site van loep.
+
+Zonder schriftelijke toestemming van de rechthebbende mag niemand deze fragmenten los hergebruiken, verspreiden of bewerken. Ook mogen ze niet worden gebruikt om een stem na te maken of een stemmodel te trainen.
+
+Dit voorbehoud geldt alleen voor deze geluidsfragmenten. De teksten waaruit ze zijn gemaakt en de rest van de repository vallen onder hun eigen licentie, zoals vastgelegd in REUSE.toml.

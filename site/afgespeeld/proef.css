@@ -1,0 +1,2003 @@
+/* The trial replay: the page in the middle, the margins left and right, the panel below. Nothing else. */
+
+html,
+body {
+  margin: 0;
+  background: var(--semantics-surfaces-base-background-color);
+  color: var(--context-content-color);
+  /* The fonts for the whole replay in one place: the text face of the design system everywhere, the
+     monospace for code and values. Nothing falls back to the serif default of the browser. */
+  font-family: var(--primitives-font-family-sans-serif);
+}
+
+code,
+kbd,
+samp,
+pre {
+  font-family: var(--primitives-font-family-monospace);
+}
+
+.pf {
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.pf-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.pf-stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: clamp(17rem, 19vw, 32rem) minmax(0, 1fr) clamp(17rem, 19vw, 32rem);
+  min-height: 0;
+}
+
+/* The line from the margin to the place on the page of what just landed. */
+/* The lines from the walls to the pages, drawn on one canvas: the colour says who measures, the script on
+   the left in the accent colour, the agents on the right in the purple of their marks (read as color and caret-color). */
+.pf-links {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  color: var(--semantics-content-accent-color);
+  caret-color: var(--semantics-categories-paars-filled-background-color);
+}
+
+/* The camera: one layer, moved with a transform only. */
+.pf-view {
+  position: relative;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.pf-world {
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform-origin: 0 0;
+  --pf-px: 1px;
+}
+
+.pf-entry {
+  position: absolute;
+  opacity: 0;
+  outline: calc(var(--pf-px) * 2) solid transparent;
+}
+
+.pf-entry.pf-found {
+  opacity: 0.5;
+}
+
+.pf-entry.pf-out {
+  visibility: hidden;
+}
+
+.pf-entry.pf-chosen {
+  opacity: 1;
+}
+
+/* A page an agent is working on right now. */
+.pf-entry.pf-busy {
+  outline-color: var(--semantics-categories-paars-filled-background-color);
+  outline-width: calc(var(--pf-px) * 4);
+}
+
+.pf-face,
+.pf-face img {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+.pf-face img {
+  width: 100%;
+  height: 100%;
+}
+
+.pf-img-donker,
+.pf-dark .pf-img-licht,
+.pf-is-narrow .pf-face,
+.pf-special .pf-face,
+.pf-special .pf-narrow {
+  visibility: hidden;
+}
+
+.pf-dark .pf-img-donker,
+.pf-both .pf-img-donker {
+  visibility: visible;
+}
+
+/* Four variants at once: the same page four times, whole, on the place of the one page. */
+.pf-quad {
+  position: absolute;
+  top: 0;
+  display: none;
+  background: var(--semantics-surfaces-base-background-color);
+  outline: calc(var(--pf-px) * 24) solid var(--semantics-surfaces-base-background-color);
+}
+
+.pf-entry.pf-both {
+  z-index: 4;
+}
+
+.pf-both .pf-quad {
+  display: block;
+}
+
+.pf-both .pf-face,
+.pf-both .pf-narrow,
+.pf-both > .pf-marks,
+.pf-both .pf-entry-label {
+  visibility: hidden;
+}
+
+.pf-sub {
+  position: absolute;
+  top: 0;
+  transform-origin: 0 0;
+  outline: calc(var(--pf-px) * 2) solid var(--semantics-dividers-color);
+  background: var(--semantics-surfaces-base-background-color);
+}
+
+.pf-sub img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* The two pages of the recheck stand 640 apart: far away a label stays within its own page. */
+.pf-chip.pf-chip-pair {
+  box-sizing: border-box;
+  max-width: 630px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pf-chip.pf-chip-up {
+  margin-bottom: calc(var(--pf-px) * 44);
+}
+
+.pf-chip {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  margin: 0 0 calc(var(--pf-px) * 4);
+  padding: calc(var(--pf-px) * 2) calc(var(--pf-px) * 6);
+  font: calc(var(--pf-px) * 13) / 1.25 var(--primitives-font-family-sans-serif);
+  white-space: pre;
+  color: var(--context-background-color);
+  background: var(--context-content-color);
+}
+
+/* The variant on show, at a fixed size on screen, on the top edge of the page. */
+.pf-tag {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  margin: 0;
+  padding: calc(var(--pf-px) * 2) calc(var(--pf-px) * 6);
+  font: calc(var(--pf-px) * 15) / 1.3 var(--primitives-font-family-sans-serif);
+  white-space: nowrap;
+  color: var(--context-background-color);
+  background: var(--context-content-color);
+  visibility: hidden;
+}
+
+.pf-tagged .pf-tag {
+  visibility: visible;
+}
+
+.pf-tag:empty {
+  display: none;
+}
+
+.pf-entry.pf-tagged {
+  outline-color: var(--semantics-content-accent-color);
+}
+
+/* A copy at another width has its own frame, as wide as the copy: not the frame of the 1280 slot it sits in. */
+.pf-entry.pf-special.pf-tagged {
+  outline-color: transparent;
+}
+
+.pf-special .pf-tag,
+.pf-special .pf-entry-label {
+  left: var(--pf-copy-x, 0);
+}
+
+.pf-special .pf-live {
+  outline: calc(var(--pf-px) * 2) solid var(--semantics-content-accent-color);
+}
+
+.pf-narrow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  visibility: hidden;
+}
+
+.pf-narrow img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pf-is-narrow .pf-narrow {
+  visibility: visible;
+}
+
+.pf-both .pf-live,
+.pf-is-narrow:not(.pf-special) .pf-live {
+  visibility: hidden;
+}
+
+/* A live copy waits under the screenshot until it has drawn itself, so nothing flashes. */
+.pf-live {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 0;
+  transform-origin: 0 0;
+  background: Canvas;
+  opacity: 0;
+}
+
+.pf-live.pf-ready {
+  opacity: 1;
+}
+
+.pf-entry-label {
+  position: absolute;
+  inset: auto 0 100% 0;
+  margin: 0 0 calc(var(--pf-px) * 6);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* Small and quiet, at a fixed size on screen: the narrator speaks, the label only says which page. */
+  font: 600 calc(var(--pf-px) * 13) / 1.3 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-secondary-color);
+  white-space: nowrap;
+}
+
+.pf-marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.pf-m {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.pf-m-tab {
+  border: calc(var(--pf-px) * 2) solid var(--semantics-content-accent-color);
+}
+
+.pf-m-passed {
+  border: var(--pf-px) solid var(--semantics-categories-neutral-filled-background-color);
+}
+
+.pf-m-cantTell {
+  border: calc(var(--pf-px) * 3) solid var(--semantics-content-warning-color);
+}
+
+.pf-m-failed {
+  border: calc(var(--pf-px) * 3) solid var(--semantics-content-critical-color);
+}
+
+.pf-m-exempt,
+.pf-m-tekstlink {
+  border: var(--pf-px) dotted var(--semantics-categories-neutral-filled-background-color);
+}
+
+.pf-m-duidelijk,
+.pf-m-kandidaat {
+  border: var(--pf-px) dashed var(--semantics-categories-hemelblauw-filled-background-color);
+}
+
+.pf-m-now {
+  border: calc(var(--pf-px) * 4) solid var(--semantics-content-accent-color);
+  outline: calc(var(--pf-px) * 3) solid var(--semantics-surfaces-base-background-color);
+}
+
+.pf-m-agent {
+  border: calc(var(--pf-px) * 4) solid var(--semantics-categories-paars-filled-background-color);
+}
+
+.pf-m-outside {
+  display: grid;
+  background: var(--semantics-surfaces-base-background-color);
+  place-items: center;
+  border: 6px solid var(--semantics-content-critical-color);
+  font: 600 32px/1 var(--primitives-font-family-monospace);
+  color: var(--semantics-content-critical-color);
+}
+
+/* The margins: small, uniform lines that run full. */
+.pf-margin {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--primitives-space-8) var(--primitives-space-12) 0;
+}
+
+.pf-mtitle {
+  margin: 0;
+  font: 600 15px/1.3 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-color);
+}
+
+.pf-count {
+  margin: 2px 0 var(--primitives-space-8);
+  min-height: 2.6em;
+  font: 12px/1.3 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-secondary-color);
+}
+
+/* The wall: fixed squares, filling from the bottom; whole rows leave at the top. */
+.pf-wall {
+  flex: 1;
+  min-height: 0;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 60px);
+  grid-auto-rows: 60px;
+  gap: 4px;
+  align-content: end;
+  overflow: hidden;
+}
+
+.pf-tile {
+  position: relative;
+  box-sizing: border-box;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--semantics-dividers-color);
+  background: var(--semantics-surfaces-tinted-background-color);
+  color: var(--context-content-color);
+  font: 10px/1.15 var(--primitives-font-family-sans-serif);
+  text-align: center;
+}
+
+.pf-tile.pf-grown {
+  z-index: 2;
+  transform: scale(1.5);
+  outline: 2px solid var(--semantics-content-accent-color);
+  outline-offset: -2px;
+}
+
+.pf-tile.pf-bad {
+  border: 2px solid var(--semantics-content-critical-color);
+}
+
+.pf-tile.pf-doubt {
+  border: 2px dashed var(--semantics-content-warning-color);
+}
+
+.pf-tile.pf-hi {
+  border: 2px solid var(--semantics-content-accent-color);
+}
+
+.pf-tile .pf-p {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  font: 8px/1 var(--primitives-font-family-monospace);
+  color: var(--context-content-secondary-color);
+}
+
+.pf-tile .pf-sign {
+  font: 700 18px/1 var(--primitives-font-family-sans-serif);
+}
+
+.pf-tile .pf-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+/* A page that was found: its own screenshot. */
+.pf-t-page {
+  background-size: 100% auto;
+  background-position: top center;
+  background-color: #fff;
+}
+
+/* A Tab stop: the ring, narrower on the narrow page, on a dark tile for the dark page. */
+.pf-t-stop .pf-ring {
+  box-sizing: border-box;
+  width: 90%;
+  padding: 2px;
+  border: 2px solid var(--semantics-content-accent-color);
+  border-radius: 3px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pf-t-stop .pf-ring-narrow {
+  width: 45%;
+}
+
+.pf-t-stop .pf-seq {
+  font: 700 13px/1 var(--primitives-font-family-monospace);
+}
+
+.pf-t-stop.pf-on-dark {
+  background: #1b1f27;
+  color: #e8ecf2;
+}
+
+/* A contrast: the real two colours, a word in them, and the ratio on a plain label. */
+.pf-t-swatch {
+  border-color: transparent;
+}
+
+.pf-t-swatch .pf-word {
+  font: 600 13px/1.1 var(--primitives-font-family-sans-serif);
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.pf-t-swatch .pf-ratio {
+  padding: 0 3px;
+  font: 10px/1.3 var(--primitives-font-family-monospace);
+  background: var(--semantics-surfaces-base-background-color);
+  color: var(--context-content-color);
+}
+
+.pf-t-swatch .pf-p {
+  background: var(--semantics-surfaces-base-background-color);
+}
+
+/* Just reaches the requirement: 4,5 against 4,5. */
+.pf-tile.pf-edge {
+  border: 2px solid var(--semantics-content-warning-color);
+  outline: 2px solid var(--semantics-content-warning-color);
+  outline-offset: -6px;
+}
+
+/* A rule of an engine: outcome, rule, and a bar for how many elements. */
+.pf-t-rule {
+  align-items: stretch;
+}
+
+.pf-t-rule .pf-sign {
+  font-size: 14px;
+}
+
+.pf-t-rule .pf-rule {
+  font: 10px/1.2 var(--primitives-font-family-monospace);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.pf-t-rule .pf-bar {
+  height: 4px;
+  background: var(--context-content-secondary-color);
+}
+
+.pf-t-rule.pf-bad .pf-bar {
+  background: var(--semantics-content-critical-color);
+}
+
+/* A picture an agent took, from the sprite sheet. */
+.pf-t-pic {
+  background-size: 1000% 1000%;
+  background-color: #808080;
+}
+
+/* A key on a keycap. */
+.pf-t-key .pf-text {
+  padding: 4px 6px;
+  border: 1px solid var(--context-content-secondary-color);
+  border-bottom-width: 3px;
+  border-radius: 4px;
+  font: 600 12px/1 var(--primitives-font-family-monospace);
+}
+
+.pf-t-find .pf-text {
+  font-style: italic;
+}
+
+/* Speech: a bubble. */
+.pf-t-say .pf-text {
+  padding: 3px 4px;
+  border-radius: 8px 8px 8px 0;
+  background: var(--semantics-surfaces-base-background-color);
+  border: 1px solid var(--context-content-secondary-color);
+}
+
+/* VoiceOver: a wave and the words it spoke, on black like its caption panel. */
+.pf-t-vo {
+  background: #000;
+  color: #fff;
+}
+
+.pf-wave {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+}
+
+.pf-wave i {
+  display: block;
+  width: 3px;
+  background: currentColor;
+}
+
+.pf-wave i:nth-child(1), .pf-wave i:nth-child(7) { height: 4px; }
+.pf-wave i:nth-child(2), .pf-wave i:nth-child(6) { height: 9px; }
+.pf-wave i:nth-child(3), .pf-wave i:nth-child(5) { height: 14px; }
+.pf-wave i:nth-child(4) { height: 16px; }
+
+.pf-t-vo .pf-p {
+  color: #ccc;
+}
+
+/* The one line in words: what the newest tile measured. */
+.pf-nowline {
+  margin: 0;
+  height: 3.9em;
+  padding: var(--primitives-space-4) 0 var(--primitives-space-8);
+  overflow: hidden;
+  font: 13px/1.3 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-color);
+  border-top: 1px solid var(--semantics-dividers-color);
+}
+
+.pf-nowline.pf-bad {
+  color: var(--semantics-content-critical-color);
+}
+
+/* The panel: the narrator, the controls, the steps and the criteria. Fixed heights, nothing pushes. */
+.pf-panel {
+  /* One scale for the panel: its air, the clock and the rows. Buttons keep their size, text stays 12px or more. */
+  --pf-ui: 0.9;
+  display: grid;
+  gap: calc(var(--primitives-space-12) * var(--pf-ui));
+  padding: calc(var(--primitives-space-16) * var(--pf-ui)) calc(var(--primitives-space-24) * var(--pf-ui));
+  border-top: 2px solid var(--context-content-color);
+}
+
+/* The subtitle floats over the stage, as in a film: bottom centre, just above the panel, in a layer
+   of its own, so it changes the height of nothing. Dark
+   ground under light text over every picture: at least 11 : 1 on white, more on anything darker.
+   It always stays at the bottom; the camera keeps the element of a moment above it. */
+.pf-subs {
+  grid-row: 1;
+  grid-column: 1;
+  z-index: 9;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: var(--primitives-space-16);
+  pointer-events: none;
+}
+
+.pf-caption {
+  margin: 0;
+  max-width: min(62ch, 100%);
+  box-sizing: border-box;
+  padding: 0.3em 0.8em 0.35em;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 0.8);
+  color: #fff;
+  font: 500 1.25rem / 1.4 var(--primitives-font-family-sans-serif);
+  text-align: center;
+  text-wrap: balance;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.25s, visibility 0s 0.25s;
+}
+
+.pf-caption.pf-on {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 0.15s;
+}
+
+/* Over a slide that shows its own text: what the voice says, smaller. */
+.pf-caption.pf-caption-small {
+  font-size: 1rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-caption,
+  .pf-caption.pf-on {
+    transition: none;
+  }
+}
+
+/* The bar of a media player: the transport together, then the clock with its tempo, then what is not a control. */
+.pf-controls {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--primitives-space-32) * var(--pf-ui));
+}
+
+.pf-transport {
+  display: flex;
+  align-items: center;
+  gap: var(--primitives-space-8);
+}
+
+.pf-transport > * {
+  flex: none;
+}
+
+.pf-again {
+  margin-inline-start: var(--primitives-space-12);
+}
+
+.pf-aside-controls {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--primitives-space-16);
+}
+
+.pf-clock {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--primitives-space-8);
+  font-family: var(--primitives-font-family-monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-clock > .pf-time {
+  min-width: 8ch;
+  font-size: calc(2.25rem * var(--pf-ui));
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* The tempo on a place of its own next to the clock: the word or factor, and under it the meter. */
+.pf-tempo {
+  display: grid;
+  gap: 4px;
+  width: calc(7rem * var(--pf-ui));
+}
+
+.pf-rate {
+  font-size: 0.875rem;
+  line-height: 1;
+  color: var(--context-content-secondary-color);
+}
+
+/* The tempo, as the director sets it: a meter that cannot be operated, on a scale of powers of ten. */
+.pf-meter {
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(var(--semantics-content-accent-color), var(--semantics-content-accent-color)) 0 0 / calc(var(--pf-tempo, 0) * 100%) 100% no-repeat,
+    var(--semantics-dividers-color);
+}
+
+/* One row of steps, every step its own fixed cell: a name may take two lines, nothing moves. On a
+   screen too narrow for all of them the row scrolls on its own, and the current step stays in view. */
+.pf-steps {
+  --pf-step-font: clamp(12px, 0.5vw, 13px);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  /* Each step at least as wide as its longest word and at most as its whole name, bold or not, so the
+     row does not shift while it plays. */
+  grid-template-columns: repeat(var(--pf-n, 20), auto);
+  gap: 4px;
+  font: var(--pf-step-font)/1.3 var(--primitives-font-family-monospace);
+  color: var(--context-content-secondary-color);
+}
+
+@media (max-width: 1299px) {
+  .pf-steps {
+    grid-template-columns: repeat(var(--pf-n, 20), minmax(6rem, min-content));
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding-block-end: 4px;
+  }
+}
+
+/* Every step and moment is a button that jumps to its start; the bar under them fills as the clock goes. */
+.pf-steps li {
+  position: relative;
+  display: grid;
+  border-block-end: 3px solid var(--semantics-dividers-color);
+}
+
+.pf-steps li[hidden] {
+  display: none;
+}
+
+.pf-steps li::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: -3px;
+  width: calc(var(--pf-fill, 0) * 100%);
+  height: 3px;
+  background: var(--semantics-content-accent-color);
+}
+
+.pf-point {
+  display: grid;
+  align-content: start;
+  margin: 0;
+  padding: 2px 2px 3px;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.pf-point:hover .pf-point-name {
+  text-decoration: underline;
+}
+
+.pf-point:focus-visible {
+  outline: var(--semantics-focus-ring-outline);
+  outline-offset: 1px;
+}
+
+.pf-point-name {
+  height: 2.6em;
+  /* Clipped below the two lines, but not a scroll container: the step stays as wide as its longest word. */
+  overflow: clip;
+  font: var(--pf-step-font)/1.3 var(--primitives-font-family-sans-serif);
+  hyphens: manual;
+}
+
+/* The name once more in bold, without height: the width the step needs when it is the current one. */
+.pf-point-name::after {
+  content: attr(data-name);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: 700;
+}
+
+/* A moment between the steps: the clock holds for it. */
+.pf-steps li.pf-moment .pf-point-time::before {
+  content: "◆ ";
+}
+
+.pf-point-time {
+  white-space: nowrap;
+}
+
+.pf-steps li.pf-human .pf-point {
+  font-style: italic;
+}
+
+.pf-steps li.pf-done {
+  color: var(--context-content-color);
+}
+
+.pf-point[aria-current] {
+  color: var(--context-content-color);
+  font-weight: 700;
+}
+
+.pf-criteria {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(19, minmax(0, 1fr));
+  gap: 3px;
+  font: 12px/1 var(--primitives-font-family-monospace);
+}
+
+.pf-criteria li {
+  box-sizing: border-box;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  /* With the gap of 3 the cells are 24 apart: a link in a cell keeps a target of 24 (WCAG 2.5.8). */
+  height: max(21px, calc(22px * var(--pf-ui)));
+  padding: 0 4px;
+  border: 2px solid var(--semantics-dividers-color);
+  color: var(--context-content-secondary-color);
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-criteria li.pf-passed {
+  border-color: var(--semantics-content-success-color);
+  color: var(--context-content-color);
+}
+
+.pf-criteria li.pf-failed {
+  border-color: var(--semantics-content-critical-color);
+  color: var(--context-content-color);
+}
+
+.pf-criteria li.pf-inapplicable {
+  color: var(--context-content-color);
+}
+
+.pf-criteria li.pf-first {
+  border-style: dashed;
+}
+
+.pf-criteria li.pf-flip {
+  border-width: 4px;
+}
+
+.pf-site {
+  margin: 0;
+  padding: 2px 6px;
+  font-family: var(--primitives-font-family-monospace);
+  font-size: 0.875rem;
+  color: var(--context-content-secondary-color);
+  border: 1px solid transparent;
+}
+
+.pf-site.pf-now {
+  color: var(--context-content-color);
+  border-color: var(--semantics-content-accent-color);
+}
+
+.pf-gone {
+  display: none;
+}
+
+/* Opening the note does not push the panel: it floats above it. */
+.pf-about {
+  position: relative;
+  font: 12px/1.4 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-secondary-color);
+}
+
+.pf-about summary {
+  cursor: pointer;
+  width: max-content;
+}
+
+.pf-about summary:focus-visible {
+  outline: var(--semantics-focus-ring-outline);
+  outline-offset: var(--semantics-focus-ring-outline-offset);
+}
+
+.pf-about-text {
+  position: absolute;
+  inset: auto auto calc(100% + 8px) 0;
+  z-index: 2;
+  width: min(44rem, 90vw);
+  padding: var(--primitives-space-12) var(--primitives-space-16);
+  background: var(--semantics-surfaces-base-background-color);
+  border: 1px solid var(--semantics-dividers-color);
+  color: var(--context-content-color);
+  font-size: 14px;
+}
+
+.pf-about-text p {
+  margin: 0 0 var(--primitives-space-8);
+}
+
+.pf-about-text a {
+  color: var(--context-link-color);
+}
+
+@media (min-width: 1660px) {
+  .pf-criteria {
+    grid-template-columns: repeat(28, minmax(0, 1fr));
+  }
+}
+
+/* On a wide screen every name fits on one line: the steps give up the second. */
+@media (min-width: 2200px) {
+  .pf-point-name {
+    height: 1.3em;
+  }
+}
+
+/* On a low window the panel gives up air, not content. */
+@media (max-height: 850px) {
+  .pf-panel {
+    gap: var(--primitives-space-8);
+    padding-block: var(--primitives-space-8);
+  }
+
+  .pf-caption {
+    font-size: 1.0625rem;
+  }
+}
+
+/* VoiceOver: its cursor, a thick dark frame, and its caption panel with the sentences it spoke. */
+.pf-m-vo {
+  outline: calc(var(--pf-px) * 4) solid #1a1a1a;
+  outline-offset: calc(var(--pf-px) * 1);
+  border-radius: calc(var(--pf-px) * 6);
+  box-shadow: 0 0 0 calc(var(--pf-px) * 7) rgb(255 255 255 / 0.7);
+}
+
+/* What VoiceOver said: a panel on the page it reads, in the colours of the instruments, with the
+   dark of its cursor in its head. The previous utterance stays above the current one, small. */
+.pf-vo {
+  position: absolute;
+  box-sizing: border-box;
+  width: 376px;
+  height: 104px;
+  overflow: hidden;
+  border: 2px solid #1a1a1a;
+  border-radius: 6px;
+  background: var(--semantics-surfaces-tinted-background-color);
+  color: var(--context-content-color);
+  pointer-events: none;
+}
+
+.pf-vo-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 10px;
+  background: #1a1a1a;
+  color: #fff;
+  --context-content-color: #fff;
+  font: 600 14px/1.3 var(--primitives-font-family-sans-serif);
+}
+
+.pf-vo-prev,
+.pf-vo-now {
+  margin: 0;
+  padding: 0 10px;
+  font-family: var(--primitives-font-family-monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pf-vo-prev {
+  padding-top: 6px;
+  min-height: 1.4em;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--context-content-secondary-color);
+}
+
+.pf-vo-now {
+  padding-top: 2px;
+  font-size: 16px;
+  line-height: 1.35;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* A resting wall goes grey, not faint: its text keeps its contrast. */
+.pf-wall.pf-idle {
+  filter: saturate(0.25);
+}
+
+/* The report in the middle lane, over the pages, which step back. */
+/* The report, the signature and the repair do not belong to the site: they lie on a desk of their own,
+   next to the stack, which steps aside small and grey. Until then the desk is text for a screen reader only. */
+.pf-desk {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.pf-desk.pf-on {
+  inset: 0 0 0 24%;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  white-space: normal;
+  z-index: 6;
+  padding: var(--primitives-space-16) var(--primitives-space-24);
+  background: var(--primitives-color-coolgray-800);
+  color: var(--primitives-color-coolgray-50);
+  box-shadow: -1px 0 0 var(--primitives-color-coolgray-600);
+}
+
+.pf-view.pf-aside .pf-world {
+  opacity: 0.55;
+  filter: saturate(0.3);
+}
+
+.pf-desk-title {
+  margin: 0 0 var(--primitives-space-12);
+  font: 600 14px/1.3 var(--primitives-font-family-sans-serif);
+}
+
+/* On the desk only the act of the moment shows; off the desk all of it stays text for a screen reader. */
+.pf-desk.pf-on .pf-act {
+  display: none;
+}
+
+.pf-desk.pf-on[data-act="doc"] .pf-act-doc {
+  display: grid;
+}
+
+.pf-desk.pf-on[data-act="bench"] .pf-act-bench {
+  display: block;
+}
+
+/* The document: the report as a sheet on the desk, the signature and the decision next to it. */
+.pf-act-doc {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr) minmax(16rem, 34%);
+  gap: var(--primitives-space-24);
+  height: calc(100% - 2rem);
+}
+
+.pf-sheets {
+  position: relative;
+  min-height: 0;
+}
+
+.pf-sheets::before,
+.pf-sheets::after {
+  content: "";
+  position: absolute;
+  inset: 10px -10px -10px 10px;
+  background: #fff;
+  box-shadow: 0 1px 0 1px rgb(0 0 0 / 0.15);
+}
+
+.pf-sheets::after {
+  inset: 5px -5px -5px 5px;
+}
+
+.pf-report {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+}
+
+.pf-doc-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  align-content: start;
+  gap: var(--primitives-space-16);
+}
+
+.pf-desk.pf-on .pf-doc-cards .pf-card {
+  display: none;
+}
+
+.pf-desk.pf-on .pf-doc-cards .pf-card.pf-shown {
+  display: block;
+}
+
+/* Signing is the moment of a person: still and large, over the sheet. */
+.pf-act-doc.pf-signing .pf-c-sign {
+  position: absolute;
+  z-index: 2;
+  top: 8%;
+  left: 50%;
+  width: min(44rem, 86%);
+  transform: translateX(-50%);
+  padding: var(--primitives-space-32);
+  font-size: 1.25rem;
+}
+
+.pf-card {
+  box-sizing: border-box;
+  padding: var(--primitives-space-16) var(--primitives-space-20, 20px);
+  background: var(--semantics-surfaces-base-background-color);
+  color: var(--context-content-color);
+  border: 1px solid var(--semantics-dividers-color);
+  font: 14px/1.45 var(--primitives-font-family-sans-serif);
+  overflow: hidden;
+}
+
+/* The card in focus: the same frame all round, in the accent colour and three pixels wide. */
+.pf-card.pf-current {
+  border-color: var(--semantics-content-accent-color);
+  box-shadow: 0 0 0 2px var(--semantics-content-accent-color);
+}
+
+.pf-card h3 {
+  margin: 0 0 var(--primitives-space-8);
+  font: 600 1.125em/1.3 var(--primitives-font-family-sans-serif);
+}
+
+.pf-card p,
+.pf-card blockquote {
+  margin: 0 0 var(--primitives-space-8);
+}
+
+.pf-card a {
+  color: var(--context-link-color);
+}
+
+.pf-c-kind {
+  font-size: 0.875em;
+  color: var(--context-content-secondary-color);
+}
+
+.pf-c-quote {
+  font-size: 1.125em;
+}
+
+.pf-sign-role {
+  font-weight: 600;
+}
+
+.pf-sign-text {
+  padding-left: var(--primitives-space-12);
+  border-left: 3px solid var(--semantics-dividers-color);
+}
+
+.pf-seal code {
+  display: block;
+  margin-top: 4px;
+  font: 600 0.95em/1.4 var(--primitives-font-family-monospace);
+  overflow-wrap: anywhere;
+}
+
+/* The repair: cards in the order of the work, the current one in the middle. */
+.pf-act-bench {
+  height: calc(100% - 2rem);
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+/* The cards beside the current one are the previous and the next: they step back and fade out at
+   the edge of the desk, so no readable line is cut off there. */
+.pf-bench > .pf-card:not(.pf-current) {
+  opacity: 0.45;
+  -webkit-mask-image: linear-gradient(to bottom, #000 6rem, transparent 9rem);
+  mask-image: linear-gradient(to bottom, #000 6rem, transparent 9rem);
+}
+
+.pf-act-bench {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 4rem, #000 calc(100% - 4rem), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 4rem, #000 calc(100% - 4rem), transparent);
+}
+
+.pf-bench {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  display: flex;
+  align-items: stretch;
+  gap: var(--primitives-space-32);
+  height: 100%;
+  box-sizing: border-box;
+  will-change: transform;
+}
+
+.pf-bench > .pf-card {
+  flex: none;
+  width: min(24rem, 70cqw);
+  max-height: 100%;
+}
+
+.pf-bench > .pf-pr {
+  width: min(60rem, 94cqw);
+}
+
+/* A pull request card: its head stays, its diff scrolls below it. */
+.pf-bench > .pf-pr {
+  display: flex;
+  flex-direction: column;
+}
+
+.pf-pr-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* What we take out of a large pull request is the heading; its own title is smaller below it. */
+.pf-card .pf-pr-pick {
+  margin: 0 0 var(--primitives-space-4, 4px);
+  font: 600 1.25em/1.3 var(--primitives-font-family-sans-serif);
+  overflow-wrap: anywhere;
+}
+
+.pf-pr-title-small {
+  font-size: 13px;
+  color: var(--context-content-secondary-color);
+}
+
+.pf-pr-repo {
+  font: 13px/1.3 var(--primitives-font-family-monospace);
+  color: var(--context-content-secondary-color);
+}
+
+.pf-pr-num {
+  font-weight: 400;
+  color: var(--context-content-secondary-color);
+}
+
+.pf-pr-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
+
+.pf-merged {
+  padding: 1px 10px;
+  border-radius: 999px;
+  font-weight: 600;
+  color: var(--primitives-color-paars-0);
+  background: var(--primitives-color-paars-750);
+}
+
+.pf-file {
+  margin: var(--primitives-space-12) 0;
+  border: 1px solid var(--semantics-dividers-color);
+}
+
+.pf-file figcaption {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font: 600 13px/1.3 var(--primitives-font-family-monospace);
+  background: var(--semantics-surfaces-tinted-background-color);
+}
+
+.pf-d-count {
+  font-weight: 400;
+  color: var(--context-content-secondary-color);
+}
+
+/* Code does not wrap: a line that runs on is read as a new one. The card is wide enough for the
+   lines we show; a longer one scrolls sideways inside the card. */
+.pf-difftab {
+  min-width: 100%;
+  tab-size: 2;
+  border-collapse: collapse;
+  font: 12px/1.5 var(--primitives-font-family-monospace);
+}
+
+.pf-difftab td {
+  padding: 0 4px;
+  vertical-align: top;
+  white-space: pre;
+}
+
+.pf-difftab td:last-child {
+  padding-inline: 6px 12px;
+}
+
+.pf-difftab td:not(:last-child) {
+  width: 1%;
+  text-align: end;
+  white-space: nowrap;
+  color: var(--context-content-secondary-color);
+  user-select: none;
+}
+
+.pf-difftab code {
+  font: inherit;
+}
+
+.pf-difftab .pf-d-add {
+  background: var(--semantics-surfaces-success-tinted-background-color);
+}
+
+.pf-difftab .pf-d-del {
+  background: var(--semantics-surfaces-critical-tinted-background-color);
+}
+
+.pf-difftab .pf-d-hunk td {
+  color: var(--context-content-secondary-color);
+  background: var(--semantics-surfaces-tinted-background-color);
+}
+
+/* The lines the replay points at, marked as one row: one bar at its start, one tint across. */
+.pf-difftab tr.pf-d-hi td {
+  background: color-mix(in srgb, var(--semantics-content-accent-color) 16%, transparent);
+}
+
+.pf-difftab tr.pf-d-hi td:first-child {
+  box-shadow: inset 3px 0 0 var(--semantics-content-accent-color);
+}
+
+.pf-pr-more,
+.pf-notes {
+  margin: 0 0 var(--primitives-space-8);
+  padding-left: 1.2em;
+  font-size: 13px;
+}
+
+.pf-pr-more span:first-child {
+  font-family: var(--primitives-font-family-monospace);
+}
+
+.pf-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.pf-read {
+  font: 600 1rem/1.3 var(--primitives-font-family-sans-serif);
+  color: var(--context-link-color);
+}
+
+.pf-criteria li a {
+  color: inherit;
+}
+
+.pf-criteria li.pf-solved {
+  border-style: solid;
+  border-color: var(--semantics-content-success-color);
+  background: var(--semantics-surfaces-tinted-background-color);
+}
+
+.pf-rest {
+  margin: 0;
+  min-height: 1.3em;
+  font: italic 12px/1.3 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-secondary-color);
+}
+
+/* A measurement without a value: only a small dot in its colours, no frame, no words. */
+.pf-t-quiet {
+  background: transparent;
+  border-color: transparent;
+}
+
+.pf-t-quiet .pf-dot {
+  width: 14px;
+  height: 14px;
+  border: 3px solid transparent;
+  box-sizing: border-box;
+  opacity: 0.7;
+}
+
+.pf-wall.pf-summary,
+.pf-wall.pf-summary.pf-idle {
+  filter: saturate(0.25);
+}
+
+/* A narrow or low window (a phone, or a laptop at 200% zoom): the page scrolls, the camera keeps a
+   stage of its own, the margins step aside, and the panel wraps instead of cutting off. */
+/* While the report and the repair are on the desk, the walls have nothing to do: they shrink to a
+   line with their title and counts above the stage, and the desk gets the width. */
+@media (min-width: 1001px) and (min-height: 561px) {
+  .pf-stage.pf-on-desk {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: "left right" "view view";
+  }
+
+  .pf-on-desk .pf-view {
+    grid-area: view;
+  }
+
+  .pf-on-desk .pf-left {
+    grid-area: left;
+  }
+
+  .pf-on-desk .pf-right {
+    grid-area: right;
+  }
+
+  .pf-on-desk .pf-margin {
+    flex-direction: row;
+    align-items: baseline;
+    gap: var(--primitives-space-12);
+    padding-block-end: var(--primitives-space-8);
+  }
+
+  .pf-on-desk .pf-wall,
+  .pf-on-desk .pf-rest,
+  .pf-on-desk .pf-nowline {
+    display: none;
+  }
+
+  .pf-on-desk .pf-mtitle {
+    flex: none;
+  }
+
+  .pf-on-desk .pf-count {
+    min-height: 0;
+    margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-width: 1000px), (max-height: 560px) {
+  .pf {
+    height: auto;
+    overflow: visible;
+    grid-template-rows: auto auto;
+  }
+
+  /* The pages on top; below them a strip with, per side, the newest tile and the counts. */
+  .pf-stage {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: max(16rem, 55svh) auto;
+    grid-template-areas: "view view" "left right";
+  }
+
+  .pf-view {
+    grid-area: view;
+  }
+
+  .pf-left {
+    grid-area: left;
+  }
+
+  .pf-right {
+    grid-area: right;
+  }
+
+  .pf-links {
+    display: none;
+  }
+
+  .pf-margin {
+    display: grid;
+    grid-template-columns: 60px minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    column-gap: var(--primitives-space-8);
+    align-content: start;
+    padding: var(--primitives-space-8) var(--primitives-space-16) 0;
+    border-top: 1px solid var(--semantics-dividers-color);
+  }
+
+  .pf-margin .pf-wall {
+    grid-column: 1;
+    grid-row: 1 / span 3;
+    width: 60px;
+    height: 60px;
+    grid-template-columns: 60px;
+    align-content: start;
+  }
+
+  .pf-margin .pf-wall > li:not(:last-child) {
+    display: none;
+  }
+
+  .pf-margin .pf-tile.pf-grown {
+    transform: none;
+  }
+
+  .pf-margin .pf-mtitle,
+  .pf-margin .pf-count,
+  .pf-margin .pf-rest,
+  .pf-margin .pf-nowline {
+    grid-column: 2;
+  }
+
+  .pf-margin .pf-rest {
+    display: none;
+  }
+
+  .pf-margin .pf-nowline {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    height: auto;
+    border: 0;
+    padding: 0 0 var(--primitives-space-8);
+  }
+
+  .pf-panel {
+    padding-inline: var(--primitives-space-16);
+  }
+
+  @media (max-width: 600px) {
+    .pf-stage {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "view" "left" "right";
+    }
+  }
+
+  .pf-caption {
+    font-size: 1rem;
+  }
+
+  .pf-controls {
+    flex-wrap: wrap;
+    row-gap: var(--primitives-space-8);
+  }
+
+  .pf-aside-controls {
+    margin-inline-start: 0;
+    flex-basis: 100%;
+  }
+
+  .pf-transport {
+    flex-wrap: wrap;
+  }
+
+  .pf-again {
+    margin-inline-start: 0;
+  }
+
+  .pf-clock {
+    flex-wrap: wrap;
+  }
+
+  .pf-clock > .pf-time {
+    font-size: 1.75rem;
+  }
+
+  .pf-site {
+    margin-inline-start: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .pf-criteria,
+  .pf-criteria:is(*) {
+    grid-template-columns: repeat(auto-fill, minmax(3.6rem, 1fr));
+  }
+
+  .pf-about-text {
+    position: static;
+    width: auto;
+    margin-top: var(--primitives-space-8);
+  }
+  .pf-desk.pf-on {
+    inset: 0;
+    padding: var(--primitives-space-8);
+  }
+
+  .pf-act-doc {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+}
+
+/* The run as text: shown without JavaScript, read by a screen reader always. */
+.pf-hidden table {
+  border-collapse: collapse;
+  margin-block: var(--primitives-space-16);
+}
+
+.pf-hidden th,
+.pf-hidden td {
+  padding: 4px 12px 4px 0;
+  text-align: start;
+  border-block-end: 1px solid var(--semantics-dividers-color);
+}
+
+.pf-hidden td:last-child {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-hidden a {
+  color: var(--context-link-color);
+}
+
+/* The page number on a tile that shows a picture sits on its own background. */
+.pf-t-pic .pf-p {
+  padding: 1px 2px;
+  background: var(--semantics-surfaces-base-background-color);
+}
+
+.pf-view.pf-aside .pf-tag,
+.pf-view.pf-aside .pf-chip {
+  visibility: hidden;
+}
+
+/* The gate: its checks on a card in the middle of the stage, while the moment lasts. */
+.pf-gate {
+  position: absolute;
+  z-index: 6;
+  inset: 50% auto auto 50%;
+  width: min(36rem, 90%);
+  box-sizing: border-box;
+  padding: var(--primitives-space-16) var(--primitives-space-20, 20px);
+  transform: translate(-50%, -50%);
+  background: var(--semantics-surfaces-base-background-color);
+  color: var(--context-content-color);
+  border: 1px solid var(--semantics-content-accent-color);
+  box-shadow: 0 0 0 2px var(--semantics-content-accent-color);
+  font: 14px/1.45 var(--primitives-font-family-sans-serif);
+  visibility: hidden;
+}
+
+.pf-gate.pf-on {
+  visibility: visible;
+}
+
+.pf-gate-title {
+  margin: 0 0 var(--primitives-space-8);
+  font-weight: 600;
+}
+
+.pf-gate ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pf-gate .pf-no {
+  color: var(--semantics-content-critical-color);
+}
+
+/* The criterion of the moment, in the panel. */
+.pf-criteria li.pf-spot {
+  outline: 3px solid var(--semantics-content-accent-color);
+  outline-offset: 1px;
+}
+
+/* The introduction: a few slides over the whole stage before the run begins. The stage and the
+   introduction share the first row of the page; the panel stays below. */
+.pf-stage,
+.pf-intro {
+  grid-row: 1;
+  grid-column: 1;
+}
+
+.pf-panel {
+  grid-row: 2;
+  grid-column: 1;
+}
+
+.pf-intro {
+  position: relative;
+  z-index: 8;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  min-width: 0;
+  background: var(--semantics-surfaces-base-background-color);
+  color: var(--context-content-color);
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.6s, visibility 0s 0.6s;
+}
+
+.pf-intro.pf-on {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 0.6s;
+}
+
+.pf-slide {
+  grid-area: 1 / 1;
+  align-self: center;
+  justify-self: center;
+  box-sizing: border-box;
+  width: min(60rem, 100%);
+  padding: var(--primitives-space-32);
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(0.75rem);
+  transition: opacity 0.5s, transform 0.5s, visibility 0s 0.5s;
+}
+
+.pf-slide.pf-on {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition: opacity 0.5s, transform 0.5s;
+}
+
+.pf-slide h2 {
+  margin: 0 0 var(--primitives-space-16);
+  font: 600 clamp(2rem, 4.2vw, 4.5rem) / 1.1 var(--primitives-font-family-sans-serif);
+  text-wrap: balance;
+  /* A long Dutch word on a narrow screen breaks, instead of pushing the page sideways. */
+  overflow-wrap: break-word;
+}
+
+@media (max-width: 40rem) {
+  .pf-slide h2 {
+    hyphens: auto;
+  }
+}
+
+.pf-slide p {
+  margin: 0;
+  max-width: 44rem;
+  font: clamp(1.125rem, 1.6vw, 1.75rem) / 1.45 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-secondary-color);
+}
+
+.pf-skip[hidden] {
+  display: none;
+}
+
+.pf-skip {
+  position: absolute;
+  inset: auto auto var(--primitives-space-24) var(--primitives-space-24);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-intro,
+  .pf-intro.pf-on,
+  .pf-slide,
+  .pf-slide.pf-on {
+    transition: none;
+    transform: none;
+  }
+}
+
+/* Behind the desk the stack is dimmed: its labels step back with it, they are not to be read there. */
+.pf-view.pf-aside .pf-entry-label {
+  visibility: hidden;
+}
+
+/* A mark whose element is covered in the copy, by a sheet or a menu that opened over it. */
+.pf-m.pf-m-off {
+  visibility: hidden;
+}
+
+/* Recorded and played back, side by side. */
+.pf-compare {
+  width: min(52rem, 92%);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--primitives-space-8) var(--primitives-space-24);
+  inset: auto auto var(--primitives-space-16) 50%;
+  transform: translateX(-50%);
+}
+
+.pf-compare ol {
+  margin: 0;
+  padding-left: 1.4em;
+}
+
+.pf-compare-out {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-weight: 600;
+}
+
+/* The rounds of check-site, at the top of the margin of the script: a row of boxes per round, one per
+   recipe. The boxes wrap rather than leave the margin. */
+.pf-rounds {
+  display: none;
+  flex: none;
+  margin: 0 0 var(--primitives-space-8);
+  padding: var(--primitives-space-8);
+  border: 1px solid var(--semantics-dividers-color);
+  background: var(--semantics-surfaces-base-background-color);
+  color: var(--context-content-color);
+  font: 12px/1.35 var(--primitives-font-family-sans-serif);
+}
+
+.pf-rounds.pf-on {
+  display: block;
+}
+
+:where(.pf-rounds p) {
+  margin: 0;
+}
+
+.pf-rounds-title {
+  font-weight: 600;
+}
+
+.pf-rounds-key {
+  margin-bottom: 4px;
+  color: var(--context-content-secondary-color);
+}
+
+.pf-round {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-top: 3px;
+  visibility: hidden;
+}
+
+.pf-round.pf-on {
+  visibility: visible;
+}
+
+.pf-round:not(.pf-now) .pf-round-name {
+  color: var(--context-content-secondary-color);
+}
+
+.pf-round.pf-now .pf-round-name {
+  font-weight: 600;
+}
+
+.pf-round-name {
+  flex: 0 0 4.2em;
+}
+
+.pf-box {
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--context-content-secondary-color);
+}
+
+.pf-box.pf-box-ok {
+  border-color: var(--semantics-content-success-color);
+  background: var(--semantics-content-success-color);
+}
+
+/* A recipe the agent records after round 1: it arrives in the row of round 2. */
+.pf-box.pf-box-new {
+  width: 0;
+  border-width: 0;
+  margin-inline: -1px;
+  transition: width 0.4s, margin 0.4s;
+}
+
+.pf-box.pf-box-new.pf-box-in {
+  width: 10px;
+  border-width: 1px;
+  margin-inline: 0;
+}
+
+.pf-box.pf-box-new.pf-box-in:not(.pf-box-ok) {
+  border-color: var(--semantics-content-accent-color);
+  border-width: 2px;
+}
+
+/* A part of the site that had no recipe yet: missing, not failed. */
+.pf-box.pf-box-missing {
+  border: 1px dashed var(--context-content-secondary-color);
+  visibility: hidden;
+}
+
+.pf-box.pf-box-missing.pf-box-on {
+  visibility: visible;
+}
+
+.pf-box.pf-box-lit {
+  outline: 2px solid var(--semantics-content-accent-color);
+  outline-offset: 1px;
+}
+
+.pf-rounds-note {
+  display: none;
+  margin-top: 4px;
+}
+
+.pf-rounds-note.pf-on {
+  display: block;
+}
+
+.pf-rounds-now {
+  margin-top: 4px;
+  min-height: 1.35em;
+  overflow-wrap: anywhere;
+}
+
+.pf-rounds-now code {
+  font-size: 11px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-box.pf-box-new {
+    transition: none;
+  }
+}
+
+/* A state measured with its own colours: the text as it was, on the background it had. */
+.pf-swatch {
+  inset: auto auto var(--primitives-space-16) 50%;
+  transform: translateX(-50%);
+  width: auto;
+}
+
+.pf-chip {
+  display: inline-block;
+  padding: 2px 10px;
+  font-weight: 600;
+}
+
+/* The close, without motion: every slide in one section that scrolls. */
+.pf-outro.pf-all {
+  overflow-y: auto;
+  align-content: start;
+}
+
+.pf-outro.pf-all .pf-slide {
+  grid-area: auto;
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  padding-block: var(--primitives-space-16);
+}
+
+.pf-outro-note[hidden] {
+  display: none;
+}
+
+.pf-outro.pf-all .pf-outro-note {
+  justify-self: center;
+  box-sizing: border-box;
+  width: min(60rem, 100%);
+  margin: 0;
+  padding: var(--primitives-space-32) var(--primitives-space-32) 0;
+  font: 1.125rem / 1.5 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-secondary-color);
+}
+
+.pf-outro.pf-all .pf-slide h2 {
+  font-size: clamp(1.5rem, 2.4vw, 2.25rem);
+}
+
+.pf-outro-links {
+  margin: var(--primitives-space-16) 0;
+  padding-left: 1.25em;
+  font: clamp(1.125rem, 1.6vw, 1.5rem) / 1.5 var(--primitives-font-family-sans-serif);
+}
+
+.pf-outro-again[hidden] {
+  display: none;
+}
+
+.pf-slide a {
+  color: var(--context-link-color);
+}
+
+.pf-slide a:hover {
+  color: var(--context-link-is-hovered-color);
+}
+
+/* The notes under the panel next to each other. What the voice says is long: it scrolls in its box. */
+.pf-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--primitives-space-8) var(--primitives-space-24);
+}
+
+.pf-about-text.pf-said {
+  max-height: min(60vh, 32rem);
+  overflow-y: auto;
+}
+
+.pf-said ol {
+  margin: 0;
+  padding-left: 1.5em;
+}
+
+.pf-said li {
+  margin: 0 0 var(--primitives-space-8);
+}

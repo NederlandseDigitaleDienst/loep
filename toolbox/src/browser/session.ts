@@ -8,7 +8,7 @@ import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestE
 import { addressOf, fixedReadFor, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, type ReadRequest } from "../lib/reads.ts";
 import { claimInTurn, claimLink, isThisMachine, isWriteOrigin, runWrites, SocketFrames, type PassedWrite, type SendDeadline, type WriteAccess } from "../lib/writes.ts";
 import { LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, OriginBlocked, REFUSAL_STATUSES, runBlockade } from "../session/blockade.ts";
-import { excludedPageNl, loginScopeOf, siteHostsOfRun, MESSAGE_VALUES, noteRefusedByBlockade, onSite, runScope, secretLeavesRunNl } from "../session/safety.ts";
+import { excludedPageNl, guardSecretRedirects, loginScopeOf, siteHostsOfRun, MESSAGE_VALUES, noteRefusedByBlockade, onSite, runScope, secretLeavesRunNl, secretRedirectsWatched } from "../session/safety.ts";
 import { answerRefusalNl, httpRecordings, httpReplayNl, httpSendOf, keptHeaders, playRecording, socketRecordings, type HttpRecordings, type PassedReplay, type Recorder } from "../lib/recordings.ts";
 import { shieldForRun, type Shield } from "../lib/secrets.ts";
 import { readableFrame } from "./call.ts";
@@ -652,7 +652,10 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     if (spaced && loadsTab(route)) return spaced.before(route.request().url()).then(() => proceed(route, context, follow).catch(() => undefined));
     return proceed(route, context, follow);
   };
+  // A redirect that Chromium follows past the route is asked on a protocol session whether its next step carries a secret of the run off the site (#891).
+  if (boundary.proxy) guardSecretRedirects(context, fixedScope);
   await context.route("**/*", timelineBound(async (route: Route) => {
+    await secretRedirectsWatched(route.request());
     const method = route.request().method();
     const refuse = (): Promise<void> => {
       // Also a GET: its "no content" is no answer of the site (see `wasRefused`).
