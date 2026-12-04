@@ -926,8 +926,15 @@ test("the index marks an observation in which the site did not answer: a failed 
     record("j1-0005", "look", { blockades: [{ origin: "https://www.example.nl", reason: "outage" }] } as Partial<ObservationRecordLike>),
     record("j1-0006", "open", { result: { status: 200 } }),
     record("j1-0007", "look", { error: "geen element met nummer 12" }),
-    record("j1-0008", "open", { blocked: [{ ...blockade, kind: "scope" }] } as Partial<ObservationRecordLike>),
+    record("j1-0008", "open", { error: "https://chat.example.org/ ligt buiten de scope van deze run (www.example.nl); er is niets opgevraagd", result: null, blocked: [{ ...blockade, kind: "scope" }] } as Partial<ObservationRecordLike>),
+    record("j1-0009", "open", { error: "page.goto: net::ERR_BLOCKED_BY_CLIENT at https://www.example.nl/uit (geweigerd: GET https://elders.example.org/)", result: null, blocked: [{ ...blockade, kind: "scope" }] } as Partial<ObservationRecordLike>),
+    record("j1-0010", "open", { error: "page.goto: Download is starting", result: null }),
+    record("j1-0011", "open", { error: 'toestand "component-chat" is niet te bereiken: stap 1 (click) vond het element niet', result: null }),
+    record("j1-0012", "open", { error: "de steekproef heeft geen pagina P99", result: null }),
+    record("j1-0013", "open", { error: "page.goto: net::ERR_TOO_MANY_REDIRECTS at https://www.example.nl/inloggen", result: null }),
+    record("j1-0014", "open", { error: "geen antwoord binnen 90 seconden; de pagina is gesloten, begin opnieuw met open", result: null }),
+    record("j1-0015", "open", { error: "page.goto: net::ERR_TIMED_OUT at https://www.example.nl/ (geweigerd: GET https://elders.example.org/)", result: null, blocked: [{ ...blockade, kind: "left-scope" }] } as Partial<ObservationRecordLike>),
   ]);
   const unanswered = [...index].filter(([, entry]) => entry.unanswered).map(([id]) => id);
-  assert.deepEqual(unanswered, ["j1-0001", "j1-0002", "j1-0003", "j1-0004", "j1-0005"], "a page that loaded, a command on a missing element and a request outside the scope are no site that did not answer");
+  assert.deepEqual(unanswered, ["j1-0001", "j1-0002", "j1-0003", "j1-0004", "j1-0005", "j1-0013", "j1-0014"], "a page that loaded, a command on a missing element, a navigation loep refused by its own rules, a download, a recipe that did not play and a wrong label are no site that did not answer");
 });

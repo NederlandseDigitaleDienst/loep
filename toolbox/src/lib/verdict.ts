@@ -520,15 +520,25 @@ export interface ObservationRecordLike {
 
 /** The kinds of refusal that held back a request that could change something (see `Blocked`): a method other than GET and HEAD, and a message over a socket. */
 const WRITE_REFUSALS = new Set(["method", "socket"]);
-/** Commands that load a page: when one fails, the page did not load. */
+/** Commands that load a page: when one fails to load, the page did not load. */
 const NAVIGATIONS = new Set(["open", "replay", "goto", "back"]);
+/**
+ * The errors of a navigation in which the site gave no page: a connection or answer that failed, a redirect loop, a
+ * time-out, a refusal of the site the run noted. Not the browser stopping a load by itself (`ERR_ABORTED`, a file that
+ * downloads instead) nor loep refusing it (`ERR_BLOCKED_BY_CLIENT`), and not a wrong command or a recipe that did not play.
+ */
+const LOAD_FAILED = /net::ERR_(?!ABORTED\b|BLOCKED_BY_CLIENT\b)[A-Z_]+|NS_ERROR_(?!ABORT\b)[A-Z_]+|NS_BINDING_FAILED|\bTimeout \d+ms exceeded|^te laat geladen|^geen antwoord binnen|\bis niet opgevraagd: |antwoordde ook na de pauze met 429|^de navigatie is niet gelukt/;
+/** The refusals of loep's own rules: what they held back says nothing about whether the site answers. */
+const OWN_REFUSALS = new Set(["scope", "left-scope", "logout", "boundary"]);
 
 /** Whether the session recorded that the site did not answer this command: see `ObservationRef.unanswered`. */
 function siteDidNotAnswer(record: ObservationRecordLike): boolean {
   const { blocked, blockades } = record as { blocked?: unknown; blockades?: unknown };
+  const kinds = (Array.isArray(blocked) ? blocked : []).map((entry) => (entry as { kind?: unknown } | null)?.kind);
   if (Array.isArray(blockades) && blockades.length > 0) return true;
-  if (Array.isArray(blocked) && blocked.some((entry) => (entry as { kind?: unknown } | null)?.kind === "blockade")) return true;
-  if (record.error !== null && NAVIGATIONS.has(canonicalCommand(record.command))) return true;
+  if (kinds.includes("blockade")) return true;
+  // A navigation loep stopped by its own rules, out of the scope or to a logout, failed because of loep, not of the site.
+  if (record.error !== null && NAVIGATIONS.has(canonicalCommand(record.command)) && LOAD_FAILED.test(record.error) && !kinds.some((kind) => OWN_REFUSALS.has(String(kind)))) return true;
   const status = (record.result as { status?: unknown } | null)?.status;
   return typeof status === "number" && status >= 400;
 }
@@ -1366,7 +1376,7 @@ function attemptProblems(missing: string[], attempts: NonNullable<Verdict["attem
     // A point "niet bereikbaar" lays the blame on the site: it stands only on a try the session saw fail (#916). One is
     // enough: a window that stays empty on a page that loads shows only when its own address is opened apart.
     else if (prefix === UNREACHABLE && !evidence.some((ref) => own(ref) && index.get(ref)!.unanswered))
-      problems.push(`${at}: "${UNREACHABLE}:" stands only when the session saw the site not answer: cite among the attempts an observation of session "${session}" in which loading failed: an open (or replay, goto, back) that ended in an error, a status of 400 or more, or a request the run held back because the site was down or refused it ("blocked" lists it as "blockade"). A page that loaded shows no part that did not load: for a window that stays empty, open its own address apart. When it loads, measure it; when loep held back a request of the page itself, the point is "proef werkte niet:" or "${OUTSIDE_SCOPE}:"`);
+      problems.push(`${at}: "${UNREACHABLE}:" stands only when the session saw the site not answer: cite among the attempts an observation of session "${session}" in which loading failed: an open (or replay, goto, back) that gave no page (a time-out, a connection that failed, a redirect loop), a status of 400 or more, or a request the run held back because the site was down or refused it ("blocked" lists it as "blockade"). An open that loep refused by its own rules (outside the scope, a logout), a file that downloads, a wrong command or a state that did not play is no try the site failed. A page that loaded shows no part that did not load: for a window that stays empty, open its own address apart. When it loads, measure it; when loep held back a request of the page itself, the point is "proef werkte niet:" or "${OUTSIDE_SCOPE}:"`);
     for (const ref of evidence) {
       const problem = typeof ref === "string" ? refProblem(ref, context) : "evidence reference is not text";
       if (problem) problems.push(`${at}: ${problem}`);
