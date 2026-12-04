@@ -28,9 +28,11 @@
 #   jobs naast elkaar: Lindewaard (de gebreken) en Berkenveen (de tweeling), en dezelfde twee
 #   nog eens met storingen (een 429, een ontbrekende stylesheet, een 503-pagina). In de merge queue
 #   draaien die twee --only-disruptions: alleen de pagina's van de gevallen en die met de
-#   vragenlijst, met alle stappen, en ze toetsen de gevallen en de sleutel op die pagina's. Zo
-#   duren ze minuten; de volledige --disruptions duurde langer dan de 45 minuten van een job. 's
-#   Nachts en met de hand draait de volledige --disruptions, met 75 minuten, omdat een fout
+#   vragenlijst, met alle stappen, en ze toetsen de gevallen en de sleutel op die pagina's. Met
+#   de 5 seconden per navigatie na de 429 duurde dat toch 22 tot 25 minuten, langer dan zonder
+#   storingen; de toets gaat daarom na de 429 met 2 seconden verder (#927). De tijd per pagina en
+#   per geval staat in sweep-check.json. De volledige --disruptions duurde langer dan de 45
+#   minuten van een job. 's Nachts en met de hand draait de volledige --disruptions, met 75 minuten, omdat een fout
 #   door de scope van een run met storingen ook op een pagina buiten de gevallen kan zitten. Met
 #   de hand kiest `storingen: snel` de korte. De tabel komt als artefact mee. Raakt het voorstel niets daarvan, dan slaagt de job meteen.
 # - ijkmeting: raakt het voorstel de contrastmeting, toolbox/src/lib/, de pakketten of deze
@@ -46,8 +48,9 @@
 # .github/actions/). Een cache die de queue maakt, ziet alleen die ene run; de nachtelijke run op
 # main maakt de cache die de queue leest, en maakt een nieuwe zodra Ubuntu pakketten heeft bijgewerkt.
 #
-# De veegronde van Lindewaard bepaalt de duur: ongeveer 14 minuten. Zonder de veegronde duurt
-# alles samen ongeveer 11 minuten.
+# De veegronde van Lindewaard bepaalt de duur: in de merge queue ongeveer 18 minuten zonder
+# storingen (mediaan van begin december 2026), en de ronde met storingen hoort daaronder te blijven.
+# De testshards duren ongeveer 13 minuten.
 #
 # Een voorstel dat de veegronde raakt, kan de volledige controle vóór de queue krijgen zonder
 # eigen machine: `gh workflow run Controle --ref <branch>`. Met de hand meet ze altijd alles.

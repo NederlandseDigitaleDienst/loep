@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { sweepAtOnce } from "../src/lib/atonce.ts";
 import { writeManifest } from "../src/lib/manifest.ts";
-import { parseNavigationDelay, recordNavigationDelay, runNavigationDelayMs, runPace, runSlowedBy429, SLOW_AFTER_429_MS, SLOWED_FILE, slowRunAfter429, slowedAfter429Nl } from "../src/lib/pace.ts";
+import { parseNavigationDelay, recordNavigationDelay, runNavigationDelayMs, runPace, runSlowedBy429, setSlowAfter429MsForFixture, SLOW_AFTER_429_MS, SLOWED_FILE, slowRunAfter429, slowedAfter429Nl } from "../src/lib/pace.ts";
 import { DEFAULT_DAEMON_LIMITS } from "../src/session/safety.ts";
 
 const newRun = (): string => mkdtempSync(join(tmpdir(), "loep-pace-"));
@@ -73,6 +73,19 @@ describe("a 429 makes the run go slower for the rest of it (#749)", () => {
     assert.equal(slowRunAfter429(run, "https://www.example.nl"), 6000);
     assert.equal(slowRunAfter429(run, "https://www.example.nl"), null, "the first 429 decides the pace of the run");
     assert.equal(runNavigationDelayMs(run), 6000);
+  });
+
+  test("only the regression check lowers the least pace, for its fixture, and it can put it back (#927)", async () => {
+    try {
+      setSlowAfter429MsForFixture(2000);
+      assert.equal(slowRunAfter429(newRun(), "http://127.0.0.1:4710"), 2000);
+      const paced = newRun();
+      await recordNavigationDelay(paced, 3000);
+      assert.equal(slowRunAfter429(paced, "http://127.0.0.1:4710"), 6000, "the pace still doubles");
+    } finally {
+      setSlowAfter429MsForFixture(null);
+    }
+    assert.equal(slowRunAfter429(newRun(), "https://www.example.nl"), SLOW_AFTER_429_MS);
   });
 
   test("the mark is a file of its own, so a run without a manifest takes it too", () => {

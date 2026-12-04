@@ -41,6 +41,7 @@ import { DISRUPTED_PAGES, DISRUPTIONS, GATE_CHECKS } from "../fixtures/disruptio
 import { readBlockades, setRunBlockade } from "../src/session/blockade.ts";
 import { setRunScope } from "../src/session/safety.ts";
 import { launchBrowser } from "../src/browser/session.ts";
+import { observeStepTimes } from "../src/instruments/limit.ts";
 import { collect } from "../src/commands/collect.ts";
 import { contrast } from "../src/commands/contrast.ts";
 import { documents } from "../src/commands/documents.ts";
@@ -50,6 +51,7 @@ import { sample } from "../src/commands/sample.ts";
 import { states } from "../src/commands/states.ts";
 import { canonicalJson, pageLabels, sha256 } from "../src/lib/canonical.ts";
 import { setRunLogin } from "../src/lib/login.ts";
+import { runSlowedBy429, setSlowAfter429MsForFixture } from "../src/lib/pace.ts";
 import { EXTRA_FIXED_READS_ENV, EXTRA_FIXED_READS_FILE, setFixedReads } from "../src/lib/reads.ts";
 import { decideWrites, recordWrites, setRunWrites, WRITES_LOG, writeAccess, writeOriginsOf, type PassedWrite, type WritePermission } from "../src/lib/writes.ts";
 
@@ -165,6 +167,14 @@ export const fixturePorts = (fixed: boolean): Record<SiteKey, number> => (fixed 
 export const CHECK_SESSION_SECONDS = 6 * 3600;
 
 /**
+ * The pace after the 429 of the disruptions, in milliseconds between two navigations: twice the default pace of the
+ * sweep, so the run still goes slower and the check sees that it does. With the five seconds of a real site every page,
+ * pass and probe after the 429 waited that long, and the check with disruptions took longer than the one without on
+ * twice the pages (#927). The five seconds themselves are tested in test/blockade.test.ts.
+ */
+export const CHECK_SLOW_AFTER_429_MS = 2000;
+
+/**
  * The fixed read rules of the test server (fixtures/fixed-reads.json) with the address of the third party as it runs
  * now, written to `dir` and given to this process with LOEP_EXTRA_FIXED_READS. Each run gets a copy as well
  * (EXTRA_FIXED_READS_FILE), so a measurement on it uses them without the variable.
@@ -180,6 +190,45 @@ export function useFixtureReads(dir: string, thirdParty: string): string {
 export type SweepTimes = Record<string, number>;
 
 /**
+ * Per page, per step: the seconds the outermost steps of that page took (#927). With --at-once pages run side by
+ * side, so the seconds of all pages of a step add up to more than the step took. "toestanden" holds the states
+ * of the site model, and a page of Kijkpunt starts with "Kijkpunt ".
+ */
+export type PageTimes = Record<string, Record<string, number>>;
+
+/** Where the time of one variant went, page by page. */
+export interface VariantTimes {
+  pages: PageTimes;
+  /** Per case of fixtures/disruptions.ts: the seconds of its page over all steps. Only with disruptions. */
+  cases?: Record<string, number>;
+  /** The pace a 429 left the run with, in milliseconds between two navigations to one host: every navigation after it waits that long. */
+  slowedAfter429Ms?: number;
+}
+
+/** The page a line of progress is about: its address, or its label (P01) in the sample; else the states of the site model. */
+export function pageOfStep(what: string, origins: { site: string; thirdParty: string }, labels: Map<string, string>): string {
+  const address = /https?:\/\/\S+/.exec(what)?.[0] ?? labels.get(/\bP\d+\b/.exec(what)?.[0] ?? "");
+  if (address === undefined) return STATES_KEY;
+  try {
+    const url = new URL(address);
+    const path = `${url.pathname}${url.search}`;
+    return url.origin === new URL(origins.thirdParty).origin ? `Kijkpunt ${path}` : path;
+  } catch {
+    return STATES_KEY;
+  }
+}
+
+const STATES_KEY = "toestanden";
+
+/** The page of each case as pageOfStep names it. */
+export const casePage = (disruption: (typeof DISRUPTIONS)[number]): string => (disruption.on === "thirdParty" ? `Kijkpunt ${disruption.page}` : disruption.page);
+
+/** The seconds per case: all steps on its page together. */
+export function caseTimes(pages: PageTimes): Record<string, number> {
+  return Object.fromEntries(DISRUPTIONS.map((disruption) => [disruption.id, Math.round(Object.values(pages[casePage(disruption)] ?? {}).reduce((sum, value) => sum + value, 0) * 10) / 10]));
+}
+
+/**
  * The permission of a run of the sweep made for a measurement (--allow-writes): the site of the variant and
  * Kijkpunt, both on this machine, each with the local rules and a budget of its own, as
  * `inventory <site> --allow-writes --test-environment <kijkpunt> [--max-writes <n>]` gives it.
@@ -190,18 +239,31 @@ export const sweepWrites = (origins: { site: string; thirdParty: string }, maxWr
  * The steps of the plan on one variant: a login with the account of the fixture, inventory, the fixed model, check-site, sample, the steps of the sweep and documents.
  * With `writes` each step may send as the command line lets it in a run with that permission, and the manifest holds it.
  */
-export async function sweepVariant(run: string, variant: Variant, origins: { site: string; thirdParty: string }, atOnce: number, plan: SweepPlan, disruptions?: { arm: (variant: Variant) => void }, writes: WritePermission | null = null): Promise<{ seconds: SweepTimes; checkProblems: string[] }> {
+export async function sweepVariant(run: string, variant: Variant, origins: { site: string; thirdParty: string }, atOnce: number, plan: SweepPlan, disruptions?: { arm: (variant: Variant) => void }, writes: WritePermission | null = null): Promise<{ seconds: SweepTimes; times: VariantTimes; checkProblems: string[] }> {
   const seconds: SweepTimes = {};
+  const pages: PageTimes = {};
   const timed = async (name: SweepStep, step: () => Promise<unknown>): Promise<void> => {
     if (!plan.steps.includes(name)) return;
     // As the command line does per command: the writes of a step are logged under its name.
     if (writes) setRunWrites(writeAccess(run, writes, name));
     const started = Date.now();
+    // The pages of the sample by their label, as states names them.
+    const items = (readJsonOrNull(join(run, "sample.json"))?.items ?? []) as { url: string }[];
+    const labels = new Map(pageLabels(items.length).map((label, index) => [label, items[index]!.url]));
+    observeStepTimes((what, ms) => {
+      const page = (pages[pageOfStep(what, origins, labels)] ??= {});
+      page[name] = Math.round(((page[name] ?? 0) + ms / 1000) * 10) / 10;
+    });
     try {
       await step();
     } finally {
+      observeStepTimes(null);
       seconds[name] = Math.round((Date.now() - started) / 1000);
     }
+  };
+  const times = (): VariantTimes => {
+    const slowed = runSlowedBy429(run);
+    return { pages, ...(disruptions ? { cases: caseTimes(pages) } : {}), ...(slowed ? { slowedAfter429Ms: slowed.delayMs } : {}) };
   };
   await timed("login", () => logInOn(origins.site, { run }, typeAccountKeepNotice));
   setRunLogin(run, writes ? { writes } : undefined);
@@ -219,7 +281,7 @@ export async function sweepVariant(run: string, variant: Variant, origins: { sit
       const check = await checkSite(run, { navigationDelayMs: 50 });
       if (!check.ok) checkProblems = check.problems;
     });
-    if (checkProblems.length > 0) return { seconds, checkProblems };
+    if (checkProblems.length > 0) return { seconds, times: times(), checkProblems };
     await timed("sample", () => sample(run, "toegankelijk"));
     disruptions?.arm(variant);
     await timed("collect", () => collect({ run, atOnce }));
@@ -228,7 +290,7 @@ export async function sweepVariant(run: string, variant: Variant, origins: { sit
     await timed("contrast", () => contrast(run, { atOnce }));
     await timed("states", () => states(run, { atOnce }));
     await timed("documents", () => documents(run));
-    return { seconds, checkProblems: [] };
+    return { seconds, times: times(), checkProblems: [] };
   } finally {
     setRunLogin(null);
     setRunWrites(null);
@@ -453,11 +515,13 @@ async function main(): Promise<void> {
   const measured = values.variant ? [values.variant as Variant] : VARIANTS;
   const runs: Partial<Record<Variant, string>> = Object.fromEntries(measured.map((variant) => [variant, join(runsDir, variant)]));
   const seconds: Record<Variant, SweepTimes> = { defect: {}, clean: {} };
+  const times: Partial<Record<Variant, VariantTimes>> = {};
   const problems: string[] = [];
   const reports = values["from-report"] ?? [];
   if (!values.runs && reports.length === 0) {
     rmSync(runsDir, { recursive: true, force: true });
     mkdirSync(runsDir, { recursive: true });
+    if (plan.disruptions) setSlowAfter429MsForFixture(CHECK_SLOW_AFTER_429_MS);
     const fixture = await startFixture({ ports: fixturePorts(values["fixed-ports"]), logFile: join(out, "fixture-server.log"), sessionSeconds: CHECK_SESSION_SECONDS, ...(plan.disruptions ? { disruptions: { armed: false } } : {}) }).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "EADDRINUSE") throw new Error(`--fixed-ports: een van de poorten ${Object.values(DEFAULT_PORTS).join(", ")} is al in gebruik, bijvoorbeeld door just testsite; stop die eerst`);
       throw error;
@@ -471,6 +535,7 @@ async function main(): Promise<void> {
           const result = await sweepVariant(runs[variant]!, variant, origins, atOnce, plan, fixture.disruptions ?? undefined, values["allow-writes"] ? sweepWrites(origins, values["max-writes"]) : null);
           copyFileSync(extraReads, join(runs[variant]!, EXTRA_FIXED_READS_FILE));
           seconds[variant] = result.seconds;
+          times[variant] = result.times;
           problems.push(...result.checkProblems.map((problem) => `${VARIANT_NL[variant]}: check-site: ${problem}`));
         } catch (error) {
           problems.push(`${VARIANT_NL[variant]}: ${(error as Error).message.split("\n")[0]}`);
@@ -495,7 +560,7 @@ async function main(): Promise<void> {
   if (reports.length === 0 && problems.length === 0) for (const variant of measured) problems.push(...(await dossierSizeProblemsOf(runs[variant]!)).map((problem) => `${VARIANT_NL[variant]}: ${problem}`));
   const baseline = readJsonOrNull(BASELINE) as Baseline | null;
   const outcome = compareWithBaseline(rows, baseline);
-  const report: Report = { ok: problems.length === 0 && outcome.regressions.length === 0, problems, ...outcome, seconds, rows, ...(plan.partial ? { onlyDisruptions: true } : {}) };
+  const report: Report = { ok: problems.length === 0 && outcome.regressions.length === 0, problems, ...outcome, seconds, ...(Object.keys(times).length > 0 ? { times } : {}), rows, ...(plan.partial ? { onlyDisruptions: true } : {}) };
   writeFileSync(join(out, "sweep-check.json"), `${JSON.stringify(report, null, 2)}\n`);
   writeFileSync(join(out, "sweep-check.md"), reportMarkdown(report));
   if (values["update-baseline"] && problems.length === 0) {
@@ -547,6 +612,9 @@ export async function disruptionProblems(run: string): Promise<string[]> {
     const own = blockades.filter((entry) => pathOf(entry.url) === disruption.page);
     const blockade = own.length === 0 ? "none" : own.length === 1 && own[0]!.reason === "429" && own[0]!.until !== null ? "429-paused" : JSON.stringify(own);
     if (blockade !== disruption.expected.blockade) say(`blockades.json geeft "${blockade}", verwacht "${disruption.expected.blockade}"`);
+    // After the pause the run goes slower (#749), at the pace the check gives the fixture.
+    const slowed = runSlowedBy429(run)?.delayMs ?? null;
+    if (disruption.expected.blockade === "429-paused" && slowed !== CHECK_SLOW_AFTER_429_MS) say(`na de 429 ging de run verder met ${slowed === null ? "het gewone tempo" : `${slowed} ms`} tussen twee navigaties, verwacht ${CHECK_SLOW_AFTER_429_MS} ms`);
     // Past the robot check the window shows what it shows without it.
     if (thirdParty) {
       const tree = readDossierFile(join(run, "pages", item.slug, "aria.yaml")) as string | null;
@@ -608,6 +676,8 @@ export interface Report {
   /** The other way round: found now, or gone from the twin. The baseline can be brought up to date. */
   improvements: string[];
   seconds: Record<Variant, SweepTimes>;
+  /** Where the time went, per page and per case of the disruptions (#927); absent in a report from earlier runs. */
+  times?: Partial<Record<Variant, VariantTimes>>;
   rows: Row[];
   /** Measured with --only-disruptions: the cases were checked, and the key on their pages only. */
   onlyDisruptions?: true;
@@ -679,6 +749,13 @@ export function reportMarkdown(report: Report): string {
   if (report.improvements.length > 0) lines.push("### Beter dan de basislijn", "", "Werk de basislijn bij met de uitkomst van de CI: `just sweep-check --from-report <lindewaard>/sweep-check.json --from-report <berkenveen>/sweep-check.json --update-baseline` (zie toolbox/fixtures/README.md).", "", ...report.improvements.map((line) => `- ${cell(line)}`), "");
   const times = VARIANTS.filter((variant) => Object.keys(report.seconds[variant]).length > 0).map((variant) => `${VARIANT_NL[variant]}: ${Object.entries(report.seconds[variant]).map(([step, value]) => `${step} ${value} s`).join(", ")}`);
   if (times.length > 0) lines.push(`Duur per stap. ${times.join(". ")}.`, "");
+  for (const variant of VARIANTS) {
+    const own = report.times?.[variant];
+    if (!own) continue;
+    const cases = own.cases ? ` Per storing, alle stappen op haar pagina samen: ${Object.entries(own.cases).map(([id, value]) => `${id} ${value} s`).join(", ")}.` : "";
+    const slowed = own.slowedAfter429Ms !== undefined ? ` Na de 429 ging de run verder met ${own.slowedAfter429Ms} ms tussen twee navigaties naar dezelfde site.` : "";
+    if (cases || slowed) lines.push(`${VARIANT_NL[variant]}:${cases}${slowed} De tijd per pagina staat in sweep-check.json.`, "");
+  }
   if (report.rows.length > 0) {
     lines.push("| Gebrek | Criterium | Lindewaard | Berkenveen | Waar in het dossier |", "|---|---|---|---|---|");
     for (const row of report.rows) {

@@ -16,6 +16,18 @@ import { maskText } from "./secrets.ts";
 export const SLOW_AFTER_429_MS = 5000;
 
 /**
+ * The least pace after a 429 in this process. Only the regression check of the sweep lowers it, for the fixture on this
+ * machine: its 429 is a case of its own, and five seconds per navigation for the rest of the check made it the
+ * slowest job of the CI (#927). No command and no flag reaches it; a measurement of a site always uses SLOW_AFTER_429_MS.
+ */
+let slowAfter429Ms = SLOW_AFTER_429_MS;
+
+/** Lower the least pace after a 429 for the fixture of the regression check; null puts SLOW_AFTER_429_MS back. */
+export function setSlowAfter429MsForFixture(delayMs: number | null): void {
+  slowAfter429Ms = delayMs ?? SLOW_AFTER_429_MS;
+}
+
+/**
  * In the run: the 429 that made it go slower, with the moment, the origin and the pace from then on. A file of its
  * own and not a field of `manifest.json`: every step rewrites the manifest from a copy it read before, and a 429
  * that lands in that window would be erased again (#749, review).
@@ -100,7 +112,7 @@ export function runNavigationDelayMs(runDir: string): number | null {
 export function slowRunAfter429(runDir: string, origin: string, now: number = Date.now()): number | null {
   if (runSlowedBy429(runDir) !== null) return null;
   const previous = runNavigationDelayMs(runDir) ?? 0;
-  const delayMs = Math.max(previous * 2, SLOW_AFTER_429_MS);
+  const delayMs = Math.max(previous * 2, slowAfter429Ms);
   const path = slowedPath(runDir);
   // A sealed run is evidence and stays as it was sealed.
   if (underSeal(path) === null) {
