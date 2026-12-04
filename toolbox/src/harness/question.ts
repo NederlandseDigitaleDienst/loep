@@ -20,20 +20,40 @@ export type CommandVerdict =
 /** The steps outside `audit` and `dev` that a regie may propose; `session` drives a browser and is no step for a person. */
 const OWN_NAME = new Set(["quick", "statement", "contribute"]);
 
-/** Options that let a run send to a site, or raise what it may send. */
-const SENDING_OPTIONS = new Set(["allow-writes", "test-environment", "max-writes", "add-origin"]);
+/** Options that let a run send to a site, raise what it may send, or say a person accepted that. */
+const SENDING_OPTIONS = new Set(["allow-writes", "test-environment", "max-writes", "add-origin", "declared-by", "sending-accepted"]);
+
+/** Options that choose the program loep starts for an agent, or hand it variables of this machine. */
+const PROGRAM_OPTIONS = new Set(["command", "pass-env"]);
 
 /** Options and steps that put something on another machine. */
 const LEAVING_OPTIONS = new Set(["toon", "toon-host", "toon-url", "live"]);
 
 /** Options whose value is an origin, also when it is written without a scheme. */
-const ORIGIN_OPTIONS = new Set(["test-environment", "add-origin", "origin", "mail-link-origin", "url", "mailbox"]);
+const ORIGIN_OPTIONS = new Set(["test-environment", "add-origin", "origin", "also-origin", "mail-link-origin", "url", "mailbox"]);
+
+/**
+ * Characters a terminal acts on instead of showing: a carriage return or an escape can paint other text over
+ * the command, so a person reads something else than loep checked. Tab is the one that stays.
+ */
+const HIDDEN = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/;
+
+/** The text of the regie without the characters a terminal acts on, for loep to print. */
+export function visibleText(text: string): string {
+  return text.replace(/\r\n/g, "\n").split("\n").map((line) => line.replace(new RegExp(HIDDEN.source, "g"), "")).join("\n");
+}
+
+/** The question of the regie as loep prints it: every line marked, so no line of it reads as a line of loep. */
+export function quotedNl(text: string, indent = ""): string[] {
+  return visibleText(text).split("\n").map((line) => `${indent}> ${line}`.trimEnd());
+}
 
 /**
  * The words of one command line as a shell would split them, or null when the line does more than call
  * a program: a pipe, a second command, a redirection or an expansion lets it run something else.
  */
 export function shellWords(line: string): string[] | null {
+  if (HIDDEN.test(line)) return null;
   const words: string[] = [];
   let word = "";
   let inWord = false;
@@ -47,7 +67,8 @@ export function shellWords(line: string): string[] | null {
     }
     if (quote === '"') {
       if (char === '"') quote = null;
-      else if (char === "$" || char === "`") return null;
+      // `!` expands the history of an interactive shell, also between double quotes.
+      else if (char === "$" || char === "`" || char === "!") return null;
       else if (char === "\\" && index + 1 < line.length) word += line[++index];
       else word += char;
       continue;
@@ -58,7 +79,7 @@ export function shellWords(line: string): string[] | null {
     } else if (char === "\\" && index + 1 < line.length) {
       word += line[++index];
       inWord = true;
-    } else if (/\s/.test(char)) {
+    } else if (char === " " || char === "\t") {
       if (inWord) words.push(word);
       word = "";
       inWord = false;
@@ -76,14 +97,16 @@ export function shellWords(line: string): string[] | null {
 
 /** The origin of an address or of a bare host, lower case; null for a word that is neither. */
 function originOf(value: string, bare: boolean): string | null {
-  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : bare && /^[a-z0-9.-]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(value) ? `https://${value}` : null;
-  if (withScheme === null) return null;
-  try {
-    const url = new URL(withScheme);
-    return url.host === "" ? null : `${url.protocol}//${url.host}`.toLowerCase();
-  } catch {
-    return null;
-  }
+  // Parsed as the toolbox parses it: `new URL` also reads `https:elders.example`, `https:\\elders.example` and an address with spaces around it.
+  const parsed = (address: string): string | null => {
+    try {
+      const url = new URL(address);
+      return url.host === "" ? null : `${url.protocol}//${url.host}`.toLowerCase();
+    } catch {
+      return null;
+    }
+  };
+  return parsed(value) ?? (bare && /^[^\s/:@]+\.[^\s/:@.]{2,}\.?(:\d+)?(\/.*)?$/u.test(value.trim()) ? parsed(`https://${value.trim()}`) : null);
 }
 
 /** The origins that belong to the run: the site, the origins the backlog adds, the login page and the mailbox. */
@@ -129,6 +152,7 @@ function readLine(words: string[]): Line {
       const match = /^--([a-z][a-z0-9-]*)(?:=(.*))?$/.exec(word);
       const name = match?.[1];
       if (name === undefined || !(name in CLI_OPTIONS)) return refuse("het noemt een optie die loep niet kent");
+      if (PROGRAM_OPTIONS.has(name)) return refuse("het kiest welk programma loep voor een agent start, of welke variabelen dat programma krijgt");
       if (SENDING_OPTIONS.has(name)) result.sends = true;
       if (LEAVING_OPTIONS.has(name)) result.leaves = true;
       const spec = CLI_OPTIONS[name as keyof typeof CLI_OPTIONS] as { type: string };
