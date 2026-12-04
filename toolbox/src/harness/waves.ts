@@ -207,8 +207,9 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
       live.delete(child);
       if (stopping || put === null || put === undefined) return;
       // An agent that exited by itself is done. One that a signal ended may be the first sign of a stop: the
-      // start script heard it before the waves did. The timer keeps the waves that long, so the stop still comes.
-      if (child.signalCode === null) return put.leave();
+      // start script heard it before the waves did. That is also one that exits with 128 plus the signal, as a
+      // shell does and an agent that handles the signal. The timer keeps the waves that long, so the stop still comes.
+      if (child.signalCode === null && (child.exitCode ?? 0) <= 128) return put.leave();
       ending.add(put);
       setTimeout(() => {
         if (!ending.delete(put) || stopping) return;
