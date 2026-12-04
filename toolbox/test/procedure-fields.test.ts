@@ -88,7 +88,7 @@ test("1.4.1 opens each opened component and process on the screenshot of the who
   // Since #852 a state names its folder in `files`, and how each file in it is called stands once in `siteStates.filesInEachState`.
   assert.match(steps, /van elk onderdeel en elk proces in `siteStates` \(`components` en `processes`\) dat is bereikt \(`reached`\) de schermafbeelding van de hele pagina: `screenshot-full\.png` in de map die `files` van de toestand noemt \(`screenshotFullPage` in `siteStates\.filesInEachState`\)/);
   assert.match(steps, /Staat `screenshotFullPage` bij een bereikte toestand onder `filesNotThere`, of staat het bestand niet in de map, open haar dan zelf met `loep open <label>` gevolgd door wat onder `open` staat/);
-  assert.match(readFileSync(new URL("../src/commands/modelsweep.ts", import.meta.url), "utf8"), /file\("screenshotFullPage", /, "the sweep keeps that screenshot under this name in the files of each state");
+  assert.match(readFileSync(new URL("../src/commands/modelsweep.ts", import.meta.url), "utf8"), /file\("screenshotFullPage"[,)]/, "the sweep keeps that screenshot under this name in the files of each state");
 });
 
 test("the focus, name and contrast procedures name where a row was seen, and the dossier has it (#829)", () => {

@@ -1,22 +1,6 @@
 {
-  "contrast.json:[].controls{scheme=\"dark\",width=320}": {
-    "issue": 829,
-    "why": "NON_TEXT_CONTRAST"
-  },
-  "contrast.json:[].controls{scheme=\"light\",width=320}": {
-    "issue": 829,
-    "why": "NON_TEXT_CONTRAST"
-  },
   "contrast.json:[].forced.ms": {
     "why": "PROBE"
-  },
-  "contrast.json:[].graphics{scheme=\"dark\",width=320}": {
-    "issue": 829,
-    "why": "NON_TEXT_CONTRAST"
-  },
-  "contrast.json:[].graphics{scheme=\"light\",width=320}": {
-    "issue": 829,
-    "why": "NON_TEXT_CONTRAST"
   },
   "contrast.json:[].hoverFocus": {
     "children": [
@@ -35,12 +19,7 @@
     "issue": 854,
     "why": "DETAIL"
   },
-  "contrast.json:[].measurements[].range": {
-    "children": [
-      "darkest",
-      "lightest",
-      "worstRatio"
-    ],
+  "contrast.json:[].measurements[].range.worstRatio": {
     "why": "SOMETIMES"
   },
   "contrast.json:[].url": {
@@ -89,7 +68,11 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
-  "documents/*/facts.json:pdf.pdfUa.reasonNl": {
+  "documents/*/facts.json:pdf.pdfUa": {
+    "children": [
+      "compliant",
+      "failedRules"
+    ],
     "issue": 854,
     "why": "NOT_JUDGED"
   },
@@ -98,16 +81,48 @@
     "note": "requests the documents step held back",
     "why": "NOT_JUDGED"
   },
+  "media/*/listen.json": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "media/listened.json:": {
+    "children": [
+      "limits",
+      "version"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "media/listened.json:files": {
+    "children": [
+      "[].elementLanguage",
+      "[].flashesPerSecond",
+      "[].key",
+      "[].methods"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "media/listened.json:files[].seenOn": {
+    "children": [
+      "[].controls",
+      "[].loop",
+      "[].muted",
+      "[].state",
+      "[].url"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
   "pages/*/engines-dark.json:results": {
     "children": [
       "[].description",
       "[].impact",
-      "[].nodeCount",
       "[].ruleUrl"
     ],
     "why": "ENGINE_META"
   },
-  "pages/*/engines-dark.json:results[].nodes[].html": {
+  "pages/*/engines-dark.json:results[].nodes[].deep": {
     "why": "ENGINE_META"
   },
   "pages/*/engines-dark.json:results[].nodes[].target": {
@@ -129,6 +144,9 @@
   "pages/*/engines-light.json:results[].impact": {
     "why": "ENGINE_META"
   },
+  "pages/*/engines-light.json:results[].nodes[].deep": {
+    "why": "ENGINE_META"
+  },
   "pages/*/engines-light.json:results[].nodes[].target": {
     "why": "SOMETIMES"
   },
@@ -144,14 +162,6 @@
   },
   "pages/*/engines-light.json:summary": {
     "why": "ENGINE_META"
-  },
-  "pages/*/facts.json:": {
-    "children": [
-      "dir",
-      "media"
-    ],
-    "issue": 854,
-    "why": "NOT_JUDGED"
   },
   "pages/*/facts.json:backgroundImages": {
     "children": [
@@ -182,7 +192,6 @@
   "pages/*/facts.json:controls": {
     "children": [
       "[].ariaHidden",
-      "[].ariaLabel",
       "[].box",
       "[].fontSizePx",
       "[].labelBox",
@@ -217,15 +226,11 @@
   "pages/*/facts.json:headings": {
     "children": [
       "[].ariaHidden",
-      "[].ariaLabel",
       "[].box",
       "[].fontSizePx",
       "[].lang",
-      "[].path",
       "[].ref",
-      "[].region",
-      "[].roleAttr",
-      "[].tag"
+      "[].roleAttr"
     ],
     "issue": 854,
     "why": "DETAIL"
@@ -265,6 +270,10 @@
     ],
     "issue": 854,
     "why": "DETAIL"
+  },
+  "pages/*/facts.json:iframes[].domLabel": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
   },
   "pages/*/facts.json:iframes[].text": {
     "issue": 854,
@@ -321,11 +330,14 @@
   "pages/*/facts.json:landmarks[].ax": {
     "children": [
       "description",
-      "ignored",
       "properties"
     ],
     "issue": 854,
     "why": "DETAIL"
+  },
+  "pages/*/facts.json:landmarks[].domLabel": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
   },
   "pages/*/facts.json:landmarks[].text": {
     "issue": 854,
@@ -386,41 +398,28 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
+  "pages/*/facts.json:media": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
   "pages/*/facts.json:notLoaded": {
     "issue": 854,
     "note": "a stylesheet or script that did not arrive while measuring",
     "why": "GATE"
   },
-  "pages/*/facts.json:notLoadedAgain": {
-    "issue": 854,
-    "note": "a stylesheet or script that did not arrive while measuring",
-    "why": "GATE"
-  },
-  "pages/*/facts.json:structure.beforeHeading[].tag": {
-    "issue": 854,
-    "why": "DETAIL"
-  },
   "pages/*/facts.json:structure.boldLeads[].kind": {
     "issue": 854,
     "why": "DERIVED"
   },
-  "pages/*/facts.json:structure.headingsWithoutContent[].tag": {
-    "issue": 854,
-    "why": "DETAIL"
-  },
   "pages/*/facts.json:tables": {
     "children": [
       "[].ariaHidden",
-      "[].ariaLabel",
       "[].ax",
       "[].box",
       "[].fontSizePx",
       "[].lang",
       "[].ref",
-      "[].region",
-      "[].roleAttr",
-      "[].tag",
-      "[].visible"
+      "[].roleAttr"
     ],
     "issue": 854,
     "why": "DETAIL"
@@ -428,13 +427,6 @@
   "pages/*/facts.json:tables[].layoutRole": {
     "issue": 854,
     "why": "NOT_JUDGED"
-  },
-  "pages/*/facts.json:tables[].text": {
-    "issue": 854,
-    "why": "NOT_JUDGED"
-  },
-  "pages/*/facts.json:url": {
-    "why": "IDENTITY"
   },
   "pages/*/probes/content.json:images": {
     "issue": 854,
@@ -452,6 +444,27 @@
       "[].region",
       "[].tag"
     ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/languages.json:textBlocks": {
+    "children": [
+      "[].kind",
+      "[].reason",
+      "[].verdict"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/languages.json:textBlocks[].path": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/languages.json:textBlocks[].region": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/languages.json:textBlocks[].tag": {
     "issue": 854,
     "why": "DETAIL"
   },
@@ -481,40 +494,14 @@
   },
   "pages/*/probes/named-narrow.json:controls": {
     "children": [
-      "[].ariaHidden",
-      "[].ariaLabel",
-      "[].autocomplete",
       "[].box",
+      "[].domLabel",
       "[].drawnBox",
-      "[].fontSizePx",
-      "[].hiddenBy",
-      "[].inForm",
       "[].labelBackground",
       "[].labelBox",
-      "[].labelPath",
-      "[].labelText",
-      "[].labelVisible",
-      "[].lang",
-      "[].name",
-      "[].placeholder",
-      "[].ref",
-      "[].required",
-      "[].roleAttr",
-      "[].text",
-      "[].type"
+      "[].labelPath"
     ],
-    "issue": 829,
-    "why": "NARROW_NAMES"
-  },
-  "pages/*/probes/named-narrow.json:controls[].ax": {
-    "children": [
-      "name",
-      "role"
-    ],
-    "why": "SOMETIMES"
-  },
-  "pages/*/probes/named-narrow.json:controls[].ax.description": {
-    "issue": 829,
+    "issue": 854,
     "why": "NARROW_NAMES"
   },
   "pages/*/probes/named-narrow.json:controls[].ax.properties": {
@@ -525,7 +512,6 @@
       "editable",
       "expanded",
       "hasPopup",
-      "invalid",
       "multiline",
       "orientation",
       "pressed",
@@ -537,36 +523,29 @@
       "valuemin",
       "valuetext"
     ],
-    "issue": 829,
+    "issue": 854,
     "why": "NARROW_NAMES"
   },
-  "pages/*/probes/named-narrow.json:controls[].region": {
+  "pages/*/probes/named-narrow.json:controls[].ax.properties.invalid": {
     "why": "SOMETIMES"
   },
-  "pages/*/probes/named-narrow.json:controls[].tag": {
+  "pages/*/probes/named-narrow.json:controls[].hiddenBy": {
     "why": "SOMETIMES"
   },
   "pages/*/probes/named-narrow.json:links": {
     "children": [
       "[].ariaHidden",
-      "[].ariaLabel",
-      "[].box",
       "[].context",
-      "[].contextFrom",
       "[].coveredText",
       "[].fontSizePx",
-      "[].href",
       "[].lang",
       "[].parentTag",
       "[].ref",
       "[].roleAttr",
       "[].sentence",
-      "[].sentenceFrom",
-      "[].target",
-      "[].text"
+      "[].sentenceFrom"
     ],
-    "issue": 829,
-    "why": "NARROW_NAMES"
+    "why": "SOMETIMES"
   },
   "pages/*/probes/named-narrow.json:links[].ax": {
     "children": [
@@ -576,18 +555,24 @@
     "why": "SOMETIMES"
   },
   "pages/*/probes/named-narrow.json:links[].ax.description": {
-    "issue": 829,
+    "issue": 854,
     "why": "NARROW_NAMES"
   },
   "pages/*/probes/named-narrow.json:links[].ax.properties.url": {
-    "issue": 829,
+    "issue": 854,
     "why": "NARROW_NAMES"
   },
-  "pages/*/probes/named-narrow.json:links[].region": {
-    "why": "SOMETIMES"
+  "pages/*/probes/named-narrow.json:links[].box": {
+    "issue": 854,
+    "why": "NARROW_NAMES"
   },
-  "pages/*/probes/named-narrow.json:links[].tag": {
-    "why": "SOMETIMES"
+  "pages/*/probes/named-narrow.json:links[].contextFrom": {
+    "issue": 854,
+    "why": "NARROW_NAMES"
+  },
+  "pages/*/probes/named-narrow.json:links[].target": {
+    "issue": 854,
+    "why": "NARROW_NAMES"
   },
   "pages/*/probes/named-narrow.json:screenshotClippedAt": {
     "issue": 854,
@@ -656,13 +641,32 @@
     "issue": 854,
     "why": "DETAIL"
   },
-  "pages/*/probes/overlays-narrow.json": {
-    "issue": 828,
+  "pages/*/probes/overlays-narrow.json:[].modal": {
+    "issue": 854,
     "why": "OVERLAYS"
   },
-  "pages/*/probes/overlays.json": {
-    "issue": 828,
+  "pages/*/probes/overlays.json:[].modal": {
+    "issue": 854,
     "why": "OVERLAYS"
+  },
+  "pages/*/probes/paste.json:": {
+    "children": [
+      "pasted",
+      "skippedNl"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/paste.json:fields[].visible": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/paste.json:heldBack.examples": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/paste.json:note": {
+    "why": "PROBE"
   },
   "pages/*/probes/pictures.json:pictures": {
     "children": [
@@ -848,17 +852,21 @@
   "pages/*/probes/reflow.json:offenders": {
     "children": [
       "[].ariaHidden",
-      "[].ariaLabel",
       "[].box",
       "[].fontSizePx",
       "[].lang",
       "[].ref",
-      "[].region",
       "[].roleAttr",
       "[].visible"
     ],
     "issue": 854,
     "why": "DETAIL"
+  },
+  "pages/*/probes/reflow.json:offenders[].ariaLabel": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/reflow.json:offenders[].region": {
+    "why": "SOMETIMES"
   },
   "pages/*/probes/reflow.json:visibleControls": {
     "why": "SOMETIMES"
@@ -1003,6 +1011,10 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
+  "pages/*/probes/skiplink.json:nextTabStop.domLabel": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
   "pages/*/probes/skiplink.json:nextTabStop.focusVisible": {
     "issue": 854,
     "why": "NOT_JUDGED"
@@ -1030,66 +1042,69 @@
   "pages/*/probes/smallest.json:controls": {
     "children": [
       "[].ariaHidden",
-      "[].ariaLabel",
-      "[].autocomplete",
       "[].box",
       "[].disabled",
+      "[].domLabel",
       "[].drawnBox",
       "[].fontSizePx",
-      "[].hiddenBy",
       "[].inForm",
       "[].labelBackground",
       "[].labelBox",
       "[].labelPath",
-      "[].labelVisible",
       "[].lang",
-      "[].name",
+      "[].path",
       "[].placeholder",
       "[].ref",
       "[].required",
       "[].roleAttr",
       "[].tabindex"
     ],
-    "issue": 829,
+    "issue": 854,
     "why": "NARROW_NAMES"
   },
   "pages/*/probes/smallest.json:controls[].ax": {
     "children": [
       "description",
-      "properties"
+      "properties",
+      "role"
     ],
-    "issue": 829,
+    "issue": 854,
     "why": "NARROW_NAMES"
+  },
+  "pages/*/probes/smallest.json:controls[].hiddenBy": {
+    "why": "SOMETIMES"
   },
   "pages/*/probes/smallest.json:links": {
     "children": [
       "[].ariaHidden",
-      "[].ariaLabel",
       "[].box",
       "[].context",
       "[].contextFrom",
       "[].fontSizePx",
-      "[].href",
       "[].lang",
       "[].parentTag",
-      "[].path",
       "[].ref",
       "[].roleAttr",
       "[].sentence",
       "[].sentenceFrom",
       "[].target"
     ],
-    "issue": 829,
+    "issue": 854,
     "why": "NARROW_NAMES"
   },
   "pages/*/probes/smallest.json:links[].ax": {
     "children": [
       "description",
-      "properties",
-      "role"
+      "properties"
     ],
-    "issue": 829,
+    "issue": 854,
     "why": "NARROW_NAMES"
+  },
+  "pages/*/probes/smallest.json:links[].ax.role": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/smallest.json:links[].path": {
+    "why": "SOMETIMES"
   },
   "pages/*/probes/smallest.json:targets": {
     "children": [
@@ -1098,6 +1113,10 @@
     ],
     "issue": 854,
     "why": "DERIVED"
+  },
+  "pages/*/probes/smallest.json:targets[].domLabel": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
   },
   "pages/*/probes/smallest.json:textspacing": {
     "children": [
@@ -1131,6 +1150,7 @@
   },
   "pages/*/probes/tabwalk-dark.json:": {
     "children": [
+      "completedBy",
       "focusThrownAwayBy",
       "initialFocus",
       "outcome",
@@ -1141,74 +1161,129 @@
   },
   "pages/*/probes/tabwalk-dark.json:stops": {
     "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
       "[].box",
-      "[].viewportBox"
+      "[].fontSizePx",
+      "[].index",
+      "[].lang",
+      "[].path",
+      "[].ref",
+      "[].roleAttr",
+      "[].scroll",
+      "[].viewportBox",
+      "[].visible"
     ],
     "issue": 854,
     "why": "DETAIL"
   },
+  "pages/*/probes/tabwalk-dark.json:stops[].boxShadow": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].clipVerified": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].coveredBy": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].domLabel": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].focusNotMeasured": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
   "pages/*/probes/tabwalk-dark.json:stops[].focusScreenshot": {
     "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].focusVisible": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
   },
   "pages/*/probes/tabwalk-dark.json:stops[].frameStops": {
     "issue": 854,
     "why": "DERIVED"
   },
-  "pages/*/probes/tabwalk-narrow.json:": {
+  "pages/*/probes/tabwalk-dark.json:stops[].href": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].inViewport": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].inputType": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].internalStops": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].outline": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].outlineOffset": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].reachedAfterFocusLoss": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].styleChanges": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].unfocusedBoxShadow": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].unfocusedOutline": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk-narrow.json:focusThrownAwayBy": {
     "children": [
-      "focusThrownAwayBy",
-      "initialFocus"
+      "[].afterStop",
+      "[].where"
     ],
-    "issue": 829,
+    "issue": 854,
     "why": "NARROW_FOCUS"
   },
   "pages/*/probes/tabwalk-narrow.json:stops": {
     "children": [
-      "[].ariaHidden",
-      "[].ariaLabel",
       "[].box",
-      "[].boxShadow",
-      "[].clipVerified",
-      "[].coveredBy",
-      "[].focusNotMeasured",
-      "[].focusPixelShare",
-      "[].focusScreenshot",
-      "[].focusVisible",
-      "[].fontSizePx",
       "[].frameStops",
-      "[].href",
-      "[].inViewport",
-      "[].index",
-      "[].indicatorColour",
-      "[].indicatorOver",
-      "[].indicatorRatio",
-      "[].inputType",
       "[].internalStops",
-      "[].lang",
-      "[].onlyWithFocus",
-      "[].outline",
-      "[].outlineOffset",
       "[].reachedAfterFocusLoss",
-      "[].ref",
-      "[].region",
-      "[].roleAttr",
-      "[].scroll",
-      "[].styleChanges",
-      "[].tag",
-      "[].text",
-      "[].unfocusedBoxShadow",
-      "[].unfocusedOutline",
-      "[].viewportBox",
-      "[].visible"
+      "[].viewportBox"
     ],
-    "issue": 829,
+    "issue": 854,
     "why": "NARROW_FOCUS"
   },
   "pages/*/probes/tabwalk.json:arrowReach[].reached[].region": {
     "issue": 854,
     "why": "DETAIL"
   },
+  "pages/*/probes/tabwalk.json:completedBy": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
   "pages/*/probes/tabwalk.json:focusThrownAwayBy[].afterStop": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk.json:stops": {
+    "children": [
+      "[].internalStops",
+      "[].reachedAfterFocusLoss"
+    ],
     "issue": 854,
     "why": "NOT_JUDGED"
   },
@@ -1235,6 +1310,13 @@
     ],
     "issue": 854,
     "why": "DERIVED"
+  },
+  "pages/*/probes/targetsize.json:[].domLabel": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/textscaling.json:note": {
+    "why": "PROBE"
   },
   "pages/*/probes/textspacing.json:clippedBefore": {
     "issue": 854,
@@ -1361,7 +1443,6 @@
   "pages/*/probes/zoom200.json:clipped": {
     "children": [
       "[].ariaHidden",
-      "[].ariaLabel",
       "[].box",
       "[].client",
       "[].fontSizePx",
@@ -1373,6 +1454,9 @@
     ],
     "issue": 854,
     "why": "DETAIL"
+  },
+  "pages/*/probes/zoom200.json:clipped[].ariaLabel": {
+    "why": "SOMETIMES"
   },
   "pages/*/probes/zoom200.json:clipped[].textCut": {
     "issue": 854,
@@ -1396,12 +1480,10 @@
   "pages/*/probes/zoom200.json:offenders": {
     "children": [
       "[].ariaHidden",
-      "[].ariaLabel",
       "[].box",
       "[].fontSizePx",
       "[].lang",
       "[].ref",
-      "[].region",
       "[].roleAttr",
       "[].visible"
     ],
@@ -1428,6 +1510,20 @@
   "site-states.json:siteSha256": {
     "why": "IDENTITY"
   },
+  "site-states.json:states[].engineSummary": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states.json:states[].files": {
+    "children": [
+      "contrastDark",
+      "screenshotDark",
+      "zoom200",
+      "zoom200Screenshot"
+    ],
+    "issue": 854,
+    "why": "DERIVED"
+  },
   "site-states.json:states[].frame.reasonNl": {
     "issue": 854,
     "why": "NOT_JUDGED"
@@ -1441,12 +1537,29 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
-  "site-states/*/contrast-dark.json:": {
+  "site-states/*/colouronly.json:stateStillReachedAfterwards": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/contrast-dark.json:controls[].reason": {
+    "issue": 854,
+    "why": "NON_TEXT_CONTRAST"
+  },
+  "site-states/*/contrast-dark.json:graphics": {
     "children": [
-      "controls",
-      "graphics"
+      "[].controlHasText",
+      "[].outcome",
+      "[].ratio"
     ],
-    "issue": 829,
+    "issue": 854,
+    "why": "NON_TEXT_CONTRAST"
+  },
+  "site-states/*/contrast-dark.json:graphics[].box": {
+    "children": [
+      "x",
+      "y"
+    ],
+    "issue": 854,
     "why": "NON_TEXT_CONTRAST"
   },
   "site-states/*/contrast-dark.json:measurements": {
@@ -1488,35 +1601,8 @@
     "issue": 854,
     "why": "DETAIL"
   },
-  "site-states/*/contrast.json:controls": {
-    "children": [
-      "[].box",
-      "[].edge",
-      "[].edgeRatio",
-      "[].fill",
-      "[].fillRatio",
-      "[].outside",
-      "[].region",
-      "[].tag",
-      "[].text",
-      "[].where"
-    ],
-    "issue": 829,
-    "why": "NON_TEXT_CONTRAST"
-  },
-  "site-states/*/contrast.json:graphics": {
-    "children": [
-      "[].background",
-      "[].box",
-      "[].controlHasText",
-      "[].foreground",
-      "[].inControl",
-      "[].ratio",
-      "[].region",
-      "[].tag",
-      "[].where"
-    ],
-    "issue": 829,
+  "site-states/*/contrast.json:controls[].reason": {
+    "issue": 854,
     "why": "NON_TEXT_CONTRAST"
   },
   "site-states/*/contrast.json:measurements": {
@@ -1573,7 +1659,7 @@
     ],
     "why": "ENGINE_META"
   },
-  "site-states/*/engines.json:results[].nodes[].html": {
+  "site-states/*/engines.json:results[].nodes[].deep": {
     "why": "ENGINE_META"
   },
   "site-states/*/engines.json:results[].nodes[].target": {
@@ -1582,26 +1668,6 @@
   "site-states/*/engines.json:retriedAfterTimeout": {
     "note": "written only after a rule engine ran out of time",
     "why": "ENGINE_META"
-  },
-  "site-states/*/facts.json:": {
-    "children": [
-      "dir",
-      "frameListeners",
-      "framesNotInspected",
-      "headings",
-      "iframes",
-      "landmarks",
-      "lang",
-      "langParts",
-      "listeners",
-      "mainText",
-      "structure",
-      "tables",
-      "title",
-      "viewportMeta"
-    ],
-    "issue": 827,
-    "why": "STATE_FACTS"
   },
   "site-states/*/facts.json:backgroundImages": {
     "children": [
@@ -1621,48 +1687,127 @@
     "why": "DETAIL"
   },
   "site-states/*/facts.json:clickables": {
-    "issue": 822,
+    "children": [
+      "[].ariaHidden",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].roleAttr",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "STATE_CLICKABLES"
+  },
+  "site-states/*/facts.json:clickables[].ax.description": {
+    "issue": 854,
     "why": "STATE_CLICKABLES"
   },
   "site-states/*/facts.json:controls": {
     "children": [
       "[].ariaHidden",
-      "[].ariaLabel",
-      "[].autocomplete",
       "[].box",
-      "[].disabled",
+      "[].domLabel",
       "[].drawnBox",
       "[].fontSizePx",
-      "[].hiddenBy",
-      "[].inForm",
       "[].labelBackground",
       "[].labelBox",
       "[].labelPath",
-      "[].labelVisible",
       "[].lang",
-      "[].placeholder",
       "[].ref",
-      "[].required",
-      "[].roleAttr",
-      "[].tabindex"
+      "[].roleAttr"
     ],
-    "issue": 827,
+    "issue": 854,
     "why": "STATE_FACTS"
   },
-  "site-states/*/facts.json:controls[].ax": {
+  "site-states/*/facts.json:controls[].ax.properties": {
     "children": [
-      "description",
-      "properties"
+      "checked",
+      "controls",
+      "disabled",
+      "expanded",
+      "orientation",
+      "valuemax",
+      "valuemin",
+      "valuetext"
     ],
-    "issue": 827,
+    "issue": 854,
     "why": "STATE_FACTS"
   },
-  "site-states/*/facts.json:controls[].name": {
-    "why": "PROBE"
+  "site-states/*/facts.json:controls[].hiddenBy": {
+    "why": "SOMETIMES"
   },
   "site-states/*/facts.json:counts": {
-    "issue": 828,
+    "children": [
+      "accesskeys",
+      "customElements",
+      "details",
+      "dialogs",
+      "duplicateIds",
+      "elements",
+      "fileInputs",
+      "headings",
+      "images",
+      "lists",
+      "liveRegions",
+      "metaRefresh",
+      "positiveTabindex",
+      "runningAnimations",
+      "shadowRoots",
+      "tables",
+      "track"
+    ],
+    "issue": 854,
     "why": "STATE_COUNTS"
+  },
+  "site-states/*/facts.json:frameListeners": {
+    "children": [
+      "[].address",
+      "[].depth",
+      "[].title"
+    ],
+    "issue": 854,
+    "why": "STATE_FACTS"
+  },
+  "site-states/*/facts.json:headings": {
+    "children": [
+      "[].ariaHidden",
+      "[].box",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].roleAttr"
+    ],
+    "issue": 854,
+    "why": "STATE_FACTS"
+  },
+  "site-states/*/facts.json:headings[].ax": {
+    "children": [
+      "description",
+      "properties",
+      "role"
+    ],
+    "issue": 854,
+    "why": "STATE_FACTS"
+  },
+  "site-states/*/facts.json:iframes": {
+    "children": [
+      "[].ariaHidden",
+      "[].ariaLabel",
+      "[].ax",
+      "[].box",
+      "[].domLabel",
+      "[].fontSizePx",
+      "[].lang",
+      "[].path",
+      "[].ref",
+      "[].region",
+      "[].roleAttr",
+      "[].tag",
+      "[].text",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "STATE_FACTS"
   },
   "site-states/*/facts.json:images": {
     "children": [
@@ -1697,33 +1842,75 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
-  "site-states/*/facts.json:links": {
+  "site-states/*/facts.json:landmarks": {
     "children": [
       "[].ariaHidden",
       "[].ariaLabel",
       "[].box",
-      "[].context",
-      "[].contextFrom",
+      "[].domLabel",
       "[].fontSizePx",
-      "[].href",
+      "[].inMain",
       "[].lang",
-      "[].parentTag",
+      "[].path",
       "[].ref",
+      "[].region",
       "[].roleAttr",
-      "[].sentence",
-      "[].sentenceFrom",
-      "[].target"
+      "[].tag",
+      "[].text",
+      "[].visible"
     ],
-    "issue": 827,
+    "issue": 854,
     "why": "STATE_FACTS"
   },
-  "site-states/*/facts.json:links[].ax": {
+  "site-states/*/facts.json:landmarks[].ax": {
     "children": [
       "description",
       "properties"
     ],
-    "issue": 827,
+    "issue": 854,
     "why": "STATE_FACTS"
+  },
+  "site-states/*/facts.json:links": {
+    "children": [
+      "[].ariaHidden",
+      "[].box",
+      "[].contextFrom",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].roleAttr"
+    ],
+    "issue": 854,
+    "why": "STATE_FACTS"
+  },
+  "site-states/*/facts.json:links[].ax.description": {
+    "issue": 854,
+    "why": "STATE_FACTS"
+  },
+  "site-states/*/facts.json:links[].ax.properties": {
+    "children": [
+      "focused",
+      "url"
+    ],
+    "issue": 854,
+    "why": "STATE_FACTS"
+  },
+  "site-states/*/facts.json:listeners": {
+    "children": [
+      "click",
+      "input",
+      "submit"
+    ],
+    "issue": 854,
+    "why": "STATE_FACTS"
+  },
+  "site-states/*/facts.json:media.elements": {
+    "children": [
+      "[].currentTime",
+      "[].listen"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
   },
   "site-states/*/facts.json:media.elements[].attributes": {
     "children": [
@@ -1734,10 +1921,6 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
-  "site-states/*/facts.json:media.elements[].currentTime": {
-    "issue": 854,
-    "why": "NOT_JUDGED"
-  },
   "site-states/*/facts.json:media.framesNotInspected": {
     "issue": 854,
     "why": "NOT_JUDGED"
@@ -1745,8 +1928,29 @@
   "site-states/*/facts.json:media.note": {
     "why": "PROBE"
   },
-  "site-states/*/facts.json:url": {
-    "why": "IDENTITY"
+  "site-states/*/facts.json:structure.headingsWithoutContent": {
+    "children": [
+      "[].before",
+      "[].controlsAfter",
+      "[].level",
+      "[].nextHeading"
+    ],
+    "issue": 854,
+    "why": "STATE_FACTS"
+  },
+  "site-states/*/facts.json:tables": {
+    "children": [
+      "[].ariaHidden",
+      "[].ax",
+      "[].box",
+      "[].fontSizePx",
+      "[].lang",
+      "[].layoutRole",
+      "[].ref",
+      "[].roleAttr"
+    ],
+    "issue": 854,
+    "why": "STATE_FACTS"
   },
   "site-states/*/focus-covered.json:walks[].stops": {
     "children": [
@@ -1760,15 +1964,6 @@
   "site-states/*/focus-covered.json:walks[].stops[].inViewport": {
     "issue": 854,
     "why": "NOT_JUDGED"
-  },
-  "site-states/*/focus-covered.json:walks[].stops[].tag": {
-    "why": "SOMETIMES"
-  },
-  "site-states/*/focus-covered.json:walks[].stops[].text": {
-    "why": "SOMETIMES"
-  },
-  "site-states/*/focus-covered.json:walks[].stops[].where": {
-    "why": "SOMETIMES"
   },
   "site-states/*/languages.json:minWords": {
     "why": "PROBE"
@@ -1806,9 +2001,6 @@
     "issue": 854,
     "why": "DETAIL"
   },
-  "site-states/*/order.json:positiveTabindex": {
-    "why": "SOMETIMES"
-  },
   "site-states/*/order.json:sequence": {
     "children": [
       "[].box",
@@ -1822,9 +2014,47 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
-  "site-states/*/overlays.json": {
-    "issue": 828,
+  "site-states/*/overlays.json:": {
+    "children": [
+      "[].position",
+      "[].share",
+      "[].tag"
+    ],
+    "issue": 854,
     "why": "OVERLAYS"
+  },
+  "site-states/*/overlays.json:[].covers.scrolled": {
+    "children": [
+      "example",
+      "ofControls",
+      "ofText"
+    ],
+    "issue": 854,
+    "why": "OVERLAYS"
+  },
+  "site-states/*/overlays.json:[].covers.top": {
+    "children": [
+      "example",
+      "ofControls",
+      "ofText"
+    ],
+    "issue": 854,
+    "why": "OVERLAYS"
+  },
+  "site-states/*/paste.json:": {
+    "children": [
+      "pasted",
+      "stateStillReachedAfterwards"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/paste.json:heldBack.examples": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/paste.json:note": {
+    "why": "PROBE"
   },
   "site-states/*/pictures.json:": {
     "children": [
@@ -1854,66 +2084,113 @@
     "issue": 854,
     "why": "DERIVED"
   },
-  "site-states/*/reflow.json": {
-    "issue": 828,
+  "site-states/*/reflow.json:": {
+    "children": [
+      "scrollWidth",
+      "viewport",
+      "viewportWidth",
+      "visibleControls"
+    ],
+    "issue": 854,
     "why": "STATE_RESIZE"
   },
-  "site-states/*/tabwalk.json:": {
+  "site-states/*/reflow.json:clipped": {
     "children": [
-      "focusThrownAwayBy",
-      "initialFocus"
+      "[].ariaHidden",
+      "[].box",
+      "[].client",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].roleAttr",
+      "[].scroll",
+      "[].textCut",
+      "[].visible"
     ],
-    "issue": 829,
+    "issue": 854,
+    "why": "STATE_RESIZE"
+  },
+  "site-states/*/reflow.json:offenders": {
+    "children": [
+      "[].ariaHidden",
+      "[].box",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].roleAttr",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "STATE_RESIZE"
+  },
+  "site-states/*/tabwalk.json:focusThrownAwayBy[].afterStop": {
+    "issue": 854,
+    "why": "STATE_FOCUS"
+  },
+  "site-states/*/tabwalk.json:initialFocus": {
+    "children": [
+      "ariaHidden",
+      "ariaLabel",
+      "box",
+      "boxShadow",
+      "coveredBy",
+      "focusVisible",
+      "fontSizePx",
+      "href",
+      "inViewport",
+      "inputType",
+      "lang",
+      "outline",
+      "outlineOffset",
+      "ref",
+      "region",
+      "roleAttr",
+      "scroll",
+      "viewportBox",
+      "visible"
+    ],
+    "issue": 854,
     "why": "STATE_FOCUS"
   },
   "site-states/*/tabwalk.json:stops": {
     "children": [
       "[].ariaHidden",
-      "[].ariaLabel",
-      "[].box",
       "[].boxShadow",
-      "[].clipVerified",
-      "[].focusNotMeasured",
-      "[].focusPixelShare",
       "[].focusVisible",
       "[].fontSizePx",
-      "[].frameStops",
-      "[].href",
-      "[].inViewport",
       "[].index",
-      "[].indicatorColour",
-      "[].indicatorOver",
-      "[].indicatorRatio",
       "[].inputType",
-      "[].internalStops",
       "[].lang",
       "[].outline",
       "[].outlineOffset",
-      "[].reachedAfterFocusLoss",
       "[].ref",
-      "[].region",
       "[].roleAttr",
       "[].scroll",
       "[].styleChanges",
       "[].unfocusedBoxShadow",
-      "[].unfocusedOutline",
-      "[].viewportBox",
-      "[].visible"
+      "[].unfocusedOutline"
     ],
-    "issue": 829,
+    "why": "SOMETIMES"
+  },
+  "site-states/*/tabwalk.json:stops[].box": {
+    "issue": 854,
     "why": "STATE_FOCUS"
   },
-  "site-states/*/tabwalk.json:stops[].focusScreenshot": {
-    "why": "SOMETIMES"
+  "site-states/*/tabwalk.json:stops[].frameStops": {
+    "issue": 854,
+    "why": "STATE_FOCUS"
   },
-  "site-states/*/tabwalk.json:stops[].path": {
-    "why": "SOMETIMES"
+  "site-states/*/tabwalk.json:stops[].internalStops": {
+    "issue": 854,
+    "why": "STATE_FOCUS"
   },
-  "site-states/*/tabwalk.json:stops[].tag": {
-    "why": "SOMETIMES"
+  "site-states/*/tabwalk.json:stops[].reachedAfterFocusLoss": {
+    "issue": 854,
+    "why": "STATE_FOCUS"
   },
-  "site-states/*/tabwalk.json:stops[].text": {
-    "why": "SOMETIMES"
+  "site-states/*/tabwalk.json:stops[].viewportBox": {
+    "issue": 854,
+    "why": "STATE_FOCUS"
   },
   "site-states/*/targets.json:": {
     "children": [
@@ -1922,6 +2199,42 @@
     ],
     "issue": 854,
     "why": "DERIVED"
+  },
+  "site-states/*/targets.json:[].domLabel": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/textscaling.json:": {
+    "children": [
+      "doubledByTextOnly",
+      "doubledByZoom",
+      "onlyByTextOnly"
+    ],
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/textscaling.json:note": {
+    "why": "PROBE"
+  },
+  "site-states/*/textscaling.json:textOnly.newlyClipped": {
+    "children": [
+      "[].region",
+      "[].tag"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/textscaling.json:textOnly.newlyClipped[].text": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/textscaling.json:textOnly.newlyClipped[].textCut": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/textscaling.json:textOnly.newlyClipped[].textOverflow": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
   },
   "site-states/*/textspacing.json:": {
     "children": [
@@ -1951,7 +2264,18 @@
   "site-states/*/textspacing.json:note": {
     "why": "PROBE"
   },
-  "site-states/*/timelimits-after-submit.json:action": {
+  "site-states/*/timelimits-after-submit.json:": {
+    "children": [
+      "action",
+      "messages",
+      "navigated",
+      "probe",
+      "startedAfterSubmit",
+      "submitControl",
+      "urlAfter",
+      "writesRefused",
+      "writesSent"
+    ],
     "issue": 854,
     "why": "NOT_JUDGED"
   },
@@ -1982,17 +2306,13 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
-  "site-states/*/timelimits.json:cookies": {
-    "children": [
-      "[].expires",
-      "[].setBy"
-    ],
-    "issue": 854,
-    "why": "DERIVED"
-  },
   "site-states/*/timelimits.json:cookies[].httpOnly": {
     "issue": 854,
     "why": "NOT_JUDGED"
+  },
+  "site-states/*/timelimits.json:cookies[].setBy": {
+    "issue": 854,
+    "why": "DERIVED"
   },
   "site-states/*/timelimits.json:elapsedMs": {
     "why": "PROBE"
@@ -2019,13 +2339,63 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
+  "site-states/*/timelimits.json:timers[].removedText": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "site-states/*/timelimits.json:timers[].shownText": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
   "site-states/*/timelimits.json:timers[].startedAtMs": {
     "issue": 854,
     "why": "NOT_JUDGED"
   },
-  "site-states/*/zoom200.json": {
-    "issue": 828,
+  "site-states/*/zoom200.json:": {
+    "children": [
+      "scrollWidth",
+      "viewport",
+      "viewportWidth",
+      "visibleControls"
+    ],
+    "issue": 854,
     "why": "STATE_RESIZE"
+  },
+  "site-states/*/zoom200.json:clipped": {
+    "children": [
+      "[].ariaHidden",
+      "[].box",
+      "[].client",
+      "[].fontSizePx",
+      "[].lang",
+      "[].ref",
+      "[].roleAttr",
+      "[].scroll",
+      "[].textCut",
+      "[].textOverflow",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "STATE_RESIZE"
+  },
+  "site-states/*/zoom200.json:offenders": {
+    "children": [
+      "[].ariaHidden",
+      "[].box",
+      "[].fontSizePx",
+      "[].lang",
+      "[].overflowContainer",
+      "[].ref",
+      "[].right",
+      "[].roleAttr",
+      "[].visible"
+    ],
+    "issue": 854,
+    "why": "STATE_RESIZE"
+  },
+  "slowed-after-429.json": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
   },
   "states.json:arrowFocus": {
     "children": [
@@ -2036,9 +2406,17 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
-  "states.json:blockers": {
-    "issue": 830,
+  "states.json:blockers.closedOnPage": {
+    "issue": 854,
     "why": "BLOCKERS"
+  },
+  "states.json:dialogs[].revealed": {
+    "children": [
+      "headings",
+      "images"
+    ],
+    "issue": 854,
+    "why": "DERIVED"
   },
   "states.json:downEvents": {
     "children": [
