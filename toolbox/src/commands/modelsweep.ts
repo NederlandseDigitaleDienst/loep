@@ -305,6 +305,7 @@ const STATE_TIMEOUT_MS = 180_000;
 const STATE_TAB_STOPS = 60;
 /** Why a Tab walk in a state did not start where the opening left focus. */
 const START_AT_TOP_NL = "het element dat na het openen de focus had, nam de focus voor de Tab-loop niet meer terug; de loop begon bovenaan het document";
+const START_ELSEWHERE_NL = "het element dat na het openen de focus had, nam de focus voor de Tab-loop niet meer terug, en de pagina zette de focus ergens anders; de loop begon daar";
 export const BLOCKER_VARIANTS = [
   { suffix: "", width: 1280, height: 800, scheme: "light" },
   { suffix: "-dark", width: 1280, height: 800, scheme: "dark" },
@@ -777,10 +778,11 @@ export class ModelSweep {
     }
     // The Tab walk comes last: it moves focus, which can close what was opened. It starts where the opening left focus, so inside an opened dialog it stays there.
     // Whether the state held before and after the walk: what resized the window before it can have closed it, and so can the walk itself.
-    const heldBefore = await stillThere();
     // Focus back where the opening left it; with none, or when that element takes focus no more, the walk starts at the top.
     const back = await focusBack(page, openedFocus?.path ?? null);
-    const start = back ? {} : { startedAtTop: true, ...(openedFocus ? { startNl: START_AT_TOP_NL } : {}) };
+    const start = back === "element" ? {} : { ...(back === "top" ? { startedAtTop: true } : {}), ...(openedFocus ? { startNl: back === "top" ? START_AT_TOP_NL : START_ELSEWHERE_NL } : {}) };
+    // Asked after focus went back: moving focus can close what was opened.
+    const heldBefore = await stillThere();
     // Whether it held after is asked right after the last Tab, before the walk takes focus away to compare.
     const walked = await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS, stillOpen: stillThere });
     await writeJson(file("tabwalk", "tabwalk.json"), { ...walked, ...start, stateStillReachedBefore: heldBefore });

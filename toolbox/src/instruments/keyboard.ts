@@ -187,22 +187,24 @@ export async function withoutSmoothScrolling<T>(page: Page, walk: () => Promise<
 /**
  * Put focus back on the element at `path`, as a walk that has to start where an opening left focus needs it
  * after other measurements moved focus (#929). Without a path, or when the element no longer takes focus,
- * focus goes to nothing at the top of the document, so the next Tab starts at the first stop. Returns
- * whether focus is on the element again.
+ * focus goes to nothing at the top of the document, so the next Tab starts at the first stop. Says where
+ * focus is now: on the element, at the top, or elsewhere, when the page moved it on (a focus trap that
+ * pulls focus into a dialog): then the walk did not start at the top either.
  */
-export function focusBack(page: Page, path: string[] | null): Promise<boolean> {
+export function focusBack(page: Page, path: string[] | null): Promise<"element" | "top" | "elsewhere"> {
   return page.evaluate((chain) => {
     const library = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null; deepActiveElement: () => Element | null } }).__loep;
     const element = chain ? library.resolve(chain) : null;
     element?.focus({ preventScroll: true });
-    if (element && library.deepActiveElement() === element) return true;
+    if (element && library.deepActiveElement() === element) return "element" as const;
     // A browser continues from where focus last was, also after a blur, so focus is put on the body for a moment.
     const previous = document.body.getAttribute("tabindex");
     document.body.setAttribute("tabindex", "-1");
     document.body.focus({ preventScroll: true });
     if (previous === null) document.body.removeAttribute("tabindex");
     else document.body.setAttribute("tabindex", previous);
-    return false;
+    const active = library.deepActiveElement();
+    return active === null || active === document.body || active === document.documentElement ? ("top" as const) : ("elsewhere" as const);
   }, path);
 }
 
@@ -230,6 +232,9 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
       else document.body.setAttribute("tabindex", previous);
     }, options.fromTop === true);
   }
+  // Where the walk starts, as a place for a focus loss before the first stop: without it the next element
+  // is looked for from the top, and an element right after the start that throws focus away reads as leaving the document.
+  const startPath = (await call<{ path: string[] } | null>(page, "focusState"))?.path ?? null;
   const startUrl = page.url();
   const stops: Record<string, unknown>[] = [];
   const focused: (Buffer | null)[] = [];
@@ -257,7 +262,7 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
     if (state === null) {
       // Nothing has focus. Either it left the document for the browser, and the walk is complete,
       // or the next element threw focus away when it got it: then there is more page behind it.
-      const lost = options.continueAfterFocusLoss && thrownAway.length < MAX_FOCUS_LOSSES ? await focusThrownAway(page, stops as { path: string[] }[]) : null;
+      const lost = options.continueAfterFocusLoss && thrownAway.length < MAX_FOCUS_LOSSES ? await focusThrownAway(page, [...(startPath ? [{ path: startPath }] : []), ...(stops as { path: string[] }[])]) : null;
       if (!lost) {
         outcome = thrownAway.length > 0 ? "focus-lost-continued" : "completed";
         completedBy = "left-document";

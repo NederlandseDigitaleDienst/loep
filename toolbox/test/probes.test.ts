@@ -47,6 +47,17 @@ async function open(path: string): Promise<Page> {
   return page;
 }
 
+test("a walk that starts on an element and meets one that throws focus away right after it goes on, and does not read it as leaving the document", async () => {
+  const page = await open("/throw-after-start.html");
+  // As in a state: the walk starts where the opening left focus, here the field, and the very next element blurs itself.
+  await page.focus("#filter");
+  const dir = await mkdtemp(join(tmpdir(), "loep-throw-after-start-"));
+  const walk = (await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(dir, "focus"), focusPath: "focus" })) as { outcome: string; stops: { text: string }[] };
+  assert.deepEqual(walk.stops.map((stop) => stop.text), ["Daarna", "Laatste"]);
+  assert.equal(walk.outcome, "focus-lost-continued");
+  await page.context().close();
+});
+
 test("the key probe sees a key that shows a panel or flips a state without moving focus, and not a clock", async () => {
   const page = await open("/keys.html");
   // Up to the c: nothing, although the clock on the page keeps changing its text.
