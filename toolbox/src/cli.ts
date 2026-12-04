@@ -853,9 +853,13 @@ async function main(): Promise<void> {
         stop: `bewijs onvoldoende: ${counted(result.gaps.length)}${result.stage === "deterministic" ? " in de vaste controles" : ""}; ${result.exploreTime?.spent ? "de tijd voor de verkenning is op" : `de run is ${MAX_RETURNS_TO_EXPLORER} keer terug geweest naar de verkenner`}, en er valt niets te beoordelen: de site weigert de run, of meer dan de helft van de steekproef laadde niet. Er komt geen beoordeling`,
       }[result.next!];
       // After every return the gaps left are limitations, and the run goes on (#318).
-      const afterNl = result.exploreTime?.spent ? `open toen de tijd voor de verkenning op was (${Math.round(result.exploreTime.usedMinutes)} van ${result.exploreTime.totalMinutes} minuten)` : `na ${MAX_RETURNS_TO_EXPLORER} keer terug naar de verkenner open`;
+      const afterNl = result.exploreTime?.spent ? "open toen de tijd voor de verkenning op was" : `na ${MAX_RETURNS_TO_EXPLORER} keer terug naar de verkenner open`;
       const degradedNl = result.degraded ? ` ${result.degraded === 1 ? "Eén gat bleef" : `${result.degraded} gaten bleven`} ${afterNl} en ${result.degraded === 1 ? "is een beperking" : "zijn beperkingen"} geworden: de beoordelaars bekijken die plekken zelf, en het rapport noemt ze.` : "";
-      process.stdout.write(`${result.degraded ? "bewijs niet volledig, verder met beperkingen." : verdict}${degradedNl}\n${result.warnings.length} waarschuwingen\n`);
+      // What the rounds used of the time for the exploration, and what did not count (#903).
+      const { exploreTimeNl } = await import("./lib/explore-budget.ts");
+      const time = result.exploreTime;
+      const timeNl = time ? `tijd voor de verkenning: ${exploreTimeNl(time.totalMinutes, { used: time.usedMinutes, explorer: time.explorerMinutes, outage: time.outageMinutes, other: time.otherMinutes })}\n` : "";
+      process.stdout.write(`${result.degraded ? "bewijs niet volledig, verder met beperkingen." : verdict}${degradedNl}\n${timeNl}${result.warnings.length} waarschuwingen\n`);
       process.exitCode = { proceed: 0, review: 2, sweep: 3, explore: 1, stop: 4 }[result.next!];
       return;
     }

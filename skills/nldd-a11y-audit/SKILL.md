@@ -101,7 +101,7 @@ Een agent starten betekent steeds: een aparte agent die alleen dit krijgt: "Lees
    ```
    LOEP audit explore --run RUN
    ```
-   Start één agent met `RUN/explore/verken.md`. Alle rondes samen, ook de vervolgrondes van stap 5, krijgen standaard 240 minuten, gerekend van `explore` tot de uitspraak van de poort; een nieuwe ronde begint alleen als er daarvan nog een veegronde over is. Vraagt de gebruiker om meer of minder tijd voor de verkenning, geef dan `--explore-minutes <minuten>` mee aan `explore`. Daarna:
+   Start één agent met `RUN/explore/verken.md`. Alle rondes samen, ook de vervolgrondes van stap 5, krijgen standaard 240 minuten, gerekend van `explore` tot de uitspraak van de poort. Een storing van de site, een stap die crashte en opnieuw moest, en een nieuwe inlog tellen niet mee; de poort zegt in de regel `tijd voor de verkenning` hoeveel minuten telden en hoeveel daarvan naar de verkenner zelf gingen. Een nieuwe ronde begint alleen als er daarvan nog een veegronde over is. Vraagt de gebruiker om meer of minder tijd voor de verkenning, geef dan `--explore-minutes <minuten>` mee aan `explore`. Daarna:
    ```
    LOEP audit check-site --run RUN
    ```

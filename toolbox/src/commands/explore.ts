@@ -5,7 +5,7 @@ import { confirmLogin, launchBrowser } from "../browser/session.ts";
 import { readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { type Manifest, stepStart, writeManifest } from "../lib/manifest.ts";
 import { readTemplate } from "../lib/templates.ts";
-import { EXPLORE_TOTAL_MINUTES, exploreMinutesUsed, exploreRoundBudget, exploreTimeSpentNl, exploreTotalMinutes, sweepMinutes } from "../lib/explore-budget.ts";
+import { EXPLORE_TOTAL_MINUTES, exploreRoundBudget, exploreTime, exploreTimeSpentNl, exploreTotalMinutes, sweepMinutes } from "../lib/explore-budget.ts";
 import { agentLoginNl, loginForRun } from "../lib/login.ts";
 import { heldBackSearches, heldBackSearchNl, recordReads, type HeldBackSearch } from "../lib/reads.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
@@ -17,7 +17,7 @@ import { acceptedGapFor, approvedReads, frameAddress, literalSearchTermNl, NOT_O
 import { cliCall } from "../lib/commands.ts";
 import { LOOK_COMMANDS } from "../lib/verdict.ts";
 import { readObservation } from "../session/observations.ts";
-import { endOf, isLasting, readBlockades, refusalNl, refusedRunNl, sitePauseNl } from "../session/blockade.ts";
+import { endOf, isLasting, readBlockades, refusalNl, refusedRunNl, siteOutages, sitePauseNl } from "../session/blockade.ts";
 import { holds, loadRecipes, MAX_RECIPE_STEPS, replayEnv, replayFromClean, replaySteps } from "../session/recipe.ts";
 import { openSurface, type Env } from "../session/surface.ts";
 import { pageLooksOperable, pageOperables } from "../instruments/operables.ts";
@@ -88,10 +88,11 @@ export async function explore(runDir: string, options: ExploreOptions = {}): Pro
   const round = steps.filter((step) => step.command === "explore").length + 1;
   // A run whose first round had no total keeps going without one, unless somebody gives one now.
   const totalMinutes = options.totalMinutes ?? (round === 1 ? EXPLORE_TOTAL_MINUTES : exploreTotalMinutes(steps));
-  const usedMinutes = exploreMinutesUsed(steps);
+  const spent = exploreTime(steps, undefined, siteOutages(runDir));
+  const usedMinutes = spent.used;
   const sweep = sweepMinutes(steps);
   const budget = round === 1 ? exploreRoundBudget(null, 0, 0) : exploreRoundBudget(totalMinutes, usedMinutes, sweep);
-  if (!budget) throw new Error(`geen nieuwe ronde voor de verkenner: ${exploreTimeSpentNl(totalMinutes!, usedMinutes, sweep)}. Draai gate: wat nog open is, wordt een beperking. Moet er toch nog verkend worden, geef dan meer tijd met explore --explore-minutes <minuten voor alle rondes samen>`);
+  if (!budget) throw new Error(`geen nieuwe ronde voor de verkenner: ${exploreTimeSpentNl(totalMinutes!, spent, sweep)}. Draai gate: wat nog open is, wordt een beperking. Moet er toch nog verkend worden, geef dan meer tijd met explore --explore-minutes <minuten voor alle rondes samen>`);
   const inventory = await readJson<Inventory>(join(runDir, "inventory.json"));
   const context = exploreContext(inventory);
   const absoluteRun = resolve(runDir);
