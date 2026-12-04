@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { sayingItRuns, withinTime } from "../src/instruments/limit.ts";
 import { SEAL_INDEX } from "../src/lib/seal.ts";
-import { noteTimelineWait, openTimelineFrame, recordTimeline, TIMELINE_LOG, timelineSpan, type TimelineEntry } from "../src/lib/timeline.ts";
+import { noteTimelineWait, openTimelineFrame, recordTimeline, TIMELINE_LOG, timelineBound, timelineSpan, type TimelineEntry } from "../src/lib/timeline.ts";
 import { durationNl, lanesOf, readTimeline, renderTimeline } from "../src/lib/timeline-html.ts";
 import { stepTargetNl } from "../src/session/daemon.ts";
 import { Politeness } from "../src/session/safety.ts";
@@ -104,6 +105,37 @@ test("waiting for the pace counts toward the step and every frame around it, and
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a handler bound while a step loads the first page counts its wait toward the replay, and keeps the rest of its async context", async () => {
+  const dir = run();
+  const other = new AsyncLocalStorage<string>();
+  let seen: string | undefined;
+  await recordTimeline(dir, "check-site", async () => {
+    const replay = openTimelineFrame("replay", "recept component-menu")!;
+    await replay.run(async () => {
+      const step = openTimelineFrame("step", "beginpagina")!;
+      let handler: (() => Promise<void>) | null = null;
+      await step.run(async () => {
+        handler = other.run("bij het binden", () =>
+          timelineBound(async () => {
+            seen = other.getStore();
+            noteTimelineWait("pace", 500);
+          }),
+        );
+      });
+      // Playwright calls a route handler later, from its own context, while the next steps run.
+      await other.run("bij het aanroepen", () => handler!());
+      step.end("ok");
+    });
+    replay.end("ok");
+  });
+  const byWhat = new Map(lines(dir).map((entry) => [entry.what, entry]));
+  assert.equal(seen, "bij het aanroepen");
+  assert.equal(byWhat.get("beginpagina")!.paceMs, 0);
+  assert.equal(byWhat.get("recept component-menu")!.paceMs, 500);
+  assert.equal(byWhat.get("check-site")!.paceMs, 500);
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test("a failing command is written as failed and still throws, and a sealed run gets no timeline", async () => {
@@ -242,7 +274,7 @@ test("a run without a timeline still gets a page that says when it gets one", ()
   try {
     writeFileSync(join(dir, "manifest.json"), JSON.stringify({ steps: [] }));
     const html = renderTimeline(dir);
-    assert.ok(html.includes("Deze run heeft nog geen tijden per pagina, toestand en stap van een recept."));
+    assert.ok(html.includes("Deze run heeft nog geen tijden per pagina en per stap van een recept."));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

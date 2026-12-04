@@ -38,7 +38,10 @@ export interface TimelineEntry {
   blockadeMs: number;
   outcome: "ok" | "failed" | "skipped";
   reason?: string;
-  /** A time limit of this many milliseconds ran out while this was open: what came after it was not measured. */
+  /**
+   * A time limit of this many milliseconds ran out while this was open. For a step or a replay: it was cut off there.
+   * For a span: a limit inside it ran out, which may have cut off only a part, such as the media of a page.
+   */
   limitMs?: number;
   /** A step that stopped on its own time-out, such as a click that never got an answer. */
   timedOut?: true;
@@ -94,7 +97,8 @@ export async function recordTimeline<T>(runDir: string, command: string, work: (
   // Imported here: the instruments import this module, and the seal brings much of the toolbox with it.
   const { underSeal } = await import("./seal.ts");
   if (underSeal(path) !== null) return work();
-  const recording: Recording = { path, session: `${command}-${Date.now().toString(36)}`, command, next: 1, writing: true };
+  // Unique per process and call: two processes of the same command append to the same file, and their ids must not mix.
+  const recording: Recording = { path, session: `${command}-${Date.now().toString(36)}-${process.pid.toString(36)}${Math.random().toString(36).slice(2, 6)}`, command, next: 1, writing: true };
   const started = Date.now();
   const top: Frame = { id: recording.next++, parent: null, kind: "command", paceMs: 0, blockadeMs: 0, limitMs: null, open: new Set() };
   let failed: string | null = null;
@@ -207,9 +211,16 @@ export function noteTimelineLimit(limitMs: number): void {
 
 /**
  * A callback that Playwright calls later, such as the handler of a route, bound to the frame that is open now: a wait it
- * makes counts toward the page or state that set it up, not toward whatever opened the browser. Outside a recording it is
- * the callback itself.
+ * makes counts toward the page or state that set it up, not toward whatever opened the browser. A step of a recipe (such
+ * as loading the first page) ends long before the handler stops being called, so it binds to the frame around the step.
+ * Only the timeline is bound: whatever else the handler reads from its async context stays as it was. Outside a
+ * recording it is the callback itself.
  */
 export function timelineBound<F extends (...args: never[]) => unknown>(callback: F): F {
-  return store.getStore() ? AsyncLocalStorage.bind(callback) : callback;
+  const context = store.getStore();
+  if (!context) return callback;
+  let frame = context.frame;
+  while (frame?.kind === "step") frame = frame.parent;
+  const bound: Context = { recording: context.recording, frame };
+  return ((...args: Parameters<F>) => store.run(bound, () => callback(...args))) as F;
 }

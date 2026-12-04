@@ -1220,7 +1220,7 @@ async function main(): Promise<void> {
       const { timeline } = await import("./commands/timeline.ts");
       const result = timeline(values.run);
       process.stdout.write(`${result.path}\n`);
-      if (result.commands === 0) process.stdout.write("De run heeft nog geen tijden per pagina, toestand en stap van een recept; die komen er bij de volgende check-site of veegronde.\n");
+      if (result.commands === 0) process.stdout.write(`${result.noTimesNl} Die komen er bij de volgende check-site of veegronde.\n`);
       return;
     }
     case "handout": {

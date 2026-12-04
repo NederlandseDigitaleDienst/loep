@@ -176,7 +176,8 @@ const link = (href: string, label: string): string => el({ tag: "nldd-link", att
 
 type Tone = "ok" | "failed" | "limit";
 const TONE_NL: Record<Tone, string> = { ok: "klaar", failed: "mislukt", limit: "tijdgrens" };
-const TONE_COLOR: Record<Tone, string> = { ok: "neutral", failed: "warning", limit: "critical" };
+// The colours of the bars: the legend shows the same.
+const TONE_COLOR: Record<Tone, string> = { ok: "accent", failed: "warning", limit: "critical" };
 
 const toneOf = (entry: Pick<TimelineEntry, "outcome" | "limitMs" | "timedOut">): Tone => (entry.limitMs !== undefined || entry.timedOut ? "limit" : entry.outcome === "failed" ? "failed" : "ok");
 
@@ -392,7 +393,7 @@ function spanDetail(session: TimelineSession, entry: TimelineEntry, replays: Tim
   const parts = [title(entry.what, 3, 4, { id: detailId(session, entry) }), spacer(8)];
   if (entry.limitMs !== undefined) parts.push(stack(tag(`Tijdgrens van ${durationNl(entry.limitMs)} bereikt`, "critical"), { layout: "wrap", gap: 8 }), spacer(8));
   parts.push(text(attr(lines)));
-  if (entry.limitMs !== undefined) parts.push(spacer(4), text("Wat voor de tijdgrens klaar was, staat hieronder. De stap die toen nog liep, staat in het rood."));
+  if (entry.limitMs !== undefined && replays.length > 0) parts.push(spacer(4), text("Wat voor de tijdgrens klaar was, staat hieronder. De stap die toen nog liep, staat in het rood."));
   const pictures = picturesOf(entry, replays, facts);
   if (pictures) parts.push(spacer(16), pictures);
   for (const replay of replays) parts.push(spacer(16), replayDetail(session, replay, children.get(replay.id) ?? []));
@@ -526,10 +527,10 @@ export function renderTimeline(runDir: string, options: TimelineOptions = {}): s
     [
       title("Tijdlijn van de run", 1, 2),
       spacer(12),
-      text(`Run ${attr(facts.name)}. Kies een stap, een pagina of een toestand om te zien waar de tijd heen ging. Met Inzoomen wordt een tijdlijn breder; schuif hem dan opzij.`),
+      text(`Run ${attr(facts.name)}. Een balk of een link in een tabel leidt naar waar de tijd heen ging. Met Inzoomen wordt een tijdlijn breder; schuif hem dan opzij.`),
       spacer(12),
       legend,
-      ...(recorded ? [] : [spacer(12), text("Deze run heeft nog geen tijden per pagina, toestand en stap van een recept. Die legt loep vast bij de volgende check-site of veegronde.")]),
+      ...(recorded ? [] : [spacer(12), text(`${NO_TIMES_NL} Die legt loep vast bij de volgende check-site of veegronde.`)]),
     ].join(""),
   );
   const body = [head, overview(facts), ...facts.sessions.map((session) => commandSection(session, facts)), sampleSection(facts), exploreSection(facts)].join("\n");
@@ -559,6 +560,9 @@ export function renderTimeline(runDir: string, options: TimelineOptions = {}): s
   ].join("\n");
 }
 
+/** What the page and the command say about a run without times of its own. */
+export const NO_TIMES_NL = "Deze run heeft nog geen tijden per pagina en per stap van een recept.";
+
 const WHY = "het designsysteem heeft geen tijdlijn met banen";
 const OWN_CSS = [
   `/* nldd-lint-disable-next-line stylesheet-no-own -- ${WHY} */`,
@@ -581,6 +585,8 @@ const OWN_CSS = [
   ".tl-failed { background: var(--semantics-categories-warning-tinted-background-color); border: 2px dotted var(--semantics-categories-warning-tinted-content-color); color: var(--semantics-categories-warning-tinted-content-color); }",
   `/* nldd-lint-disable-next-line stylesheet-no-own -- ${WHY}; een tijdgrens is gestreept, zodat de kleur niet het enige verschil is */`,
   ".tl-limit { background: repeating-linear-gradient(135deg, var(--semantics-categories-critical-filled-background-color) 0 4px, var(--semantics-categories-critical-tinted-background-color) 4px 8px); border: 2px solid var(--semantics-categories-critical-filled-background-color); color: var(--semantics-categories-critical-tinted-content-color); }",
+  `/* nldd-lint-disable-next-line stylesheet-no-own -- ${WHY}; de naam op een gestreepte balk staat op een eigen vlak, anders is hij niet te lezen */`,
+  ".tl-limit > span { background: var(--semantics-categories-critical-tinted-background-color); padding-inline: 2px; }",
   `/* nldd-lint-disable-next-line stylesheet-no-own -- ${WHY} */`,
   ".tl-zoom-state { font-size: 0.875rem; }",
 ].join("\n");
