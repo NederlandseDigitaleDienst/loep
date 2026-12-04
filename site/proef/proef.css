@@ -78,6 +78,10 @@ pre {
   opacity: 0.5;
 }
 
+.pf-entry.pf-out {
+  visibility: hidden;
+}
+
 .pf-entry.pf-chosen {
   opacity: 1;
 }
@@ -194,6 +198,20 @@ pre {
   outline-color: var(--semantics-content-accent-color);
 }
 
+/* A copy at another width has its own frame, as wide as the copy: not the frame of the 1280 slot it sits in. */
+.pf-entry.pf-special.pf-tagged {
+  outline-color: transparent;
+}
+
+.pf-special .pf-tag,
+.pf-special .pf-entry-label {
+  left: var(--pf-copy-x, 0);
+}
+
+.pf-special .pf-live {
+  outline: calc(var(--pf-px) * 2) solid var(--semantics-content-accent-color);
+}
+
 .pf-narrow {
   position: absolute;
   top: 0;
@@ -235,10 +253,11 @@ pre {
 .pf-entry-label {
   position: absolute;
   inset: auto 0 100% 0;
-  margin: 0 0 12px;
+  margin: 0 0 calc(var(--pf-px) * 6);
   overflow: hidden;
   text-overflow: ellipsis;
-  font: 600 32px/1.2 var(--primitives-font-family-monospace);
+  /* Small and quiet, at a fixed size on screen: the narrator speaks, the label only says which page. */
+  font: 600 calc(var(--pf-px) * 13) / 1.3 var(--primitives-font-family-sans-serif);
   color: var(--context-content-secondary-color);
   white-space: nowrap;
 }
@@ -1008,14 +1027,15 @@ pre {
   padding: var(--primitives-space-16) var(--primitives-space-20, 20px);
   background: var(--semantics-surfaces-base-background-color);
   color: var(--context-content-color);
-  border-top: 4px solid var(--semantics-dividers-color);
+  border: 1px solid var(--semantics-dividers-color);
   font: 14px/1.45 var(--primitives-font-family-sans-serif);
   overflow: hidden;
 }
 
+/* The card in focus: the same frame all round, in the accent colour and three pixels wide. */
 .pf-card.pf-current {
-  border-top-color: var(--semantics-content-accent-color);
-  box-shadow: 0 0 0 3px var(--semantics-content-accent-color);
+  border-color: var(--semantics-content-accent-color);
+  box-shadow: 0 0 0 2px var(--semantics-content-accent-color);
 }
 
 .pf-card h3 {

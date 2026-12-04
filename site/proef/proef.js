@@ -440,7 +440,9 @@
   var played = 0; // seconds of playing, the clock of everything that comes and goes
   function blink(e, box, seconds) {
     var m = box ? mark(e, box, "pf-m-agent", "R") : null;
-    if (!box) lastMark.R = { m: null, seq: ++markSeq, world: { x: e.x + W / 2, y: e.y + 200 } };
+    // Without a box the action belongs to the page as a whole: its line is only drawn from afar, where it
+    // points at a page; close up it would end on a spot where nothing happened.
+    if (!box) lastMark.R = { m: null, seq: ++markSeq, page: true, world: { x: e.x + W / 2, y: e.y + 200 } };
     e.box.classList.add("pf-busy");
     e.flash = played + (seconds || 0.6);
     if (m) transient.push([m, played + (seconds || 0.6)]);
@@ -554,7 +556,7 @@
       var lm = lastMark[side];
       if (lm && lm.seq !== lineFor[side]) {
         lineFor[side] = lm.seq;
-        lines[side].push({ world: lm.world, tile: list.lastChild, born: played });
+        lines[side].push({ world: lm.world, page: !!lm.page, tile: list.lastChild, born: played });
         if (lines[side].length > 4) lines[side].shift();
       }
       countsText();
@@ -596,6 +598,16 @@
     canvas.width = Math.round(geo.w * dpr);
     canvas.height = Math.round(geo.h * dpr);
   }
+  // Close up in a moment only the page of the moment is in view: a neighbour would be its screenshot,
+  // blown up and blurred. It steps back until the moment is over.
+  function solo() {
+    var close = holding !== null && cam.s >= 0.5;
+    pages.forEach(function (e) {
+      var mine = cam.x >= e.x && cam.x <= e.x + W && cam.y >= e.y - LABEL && cam.y <= e.y + Math.max(e.h, 1000);
+      var out = close && !mine;
+      if (e.out !== out) { e.out = out; e.box.classList.toggle("pf-out", out); }
+    });
+  }
   var drawn = 0;
   function drawLines() {
     drawn = 0;
@@ -617,7 +629,7 @@
         var rank = list.length - 1 - k, ln = list[k];
         // In a hold only the line of the moment, for as long as it lasts.
         var a = h ? (rank === 0 ? 0.9 : 0) : WEIGHT[rank] * Math.max(0, 1 - (played - ln.born) / LIFE);
-        if (a < 0.02) continue;
+        if (a < 0.02 || (ln.page && cam.s >= 0.3)) continue;
         var p = toScreen(ln.world.x, ln.world.y);
         if (p.x < 0 || p.y < 0 || p.x > geo.vw || p.y > geo.vh) continue;
         var px = p.x + geo.vx, py = p.y + geo.vy;
@@ -720,7 +732,8 @@
       L("Verderop dient wat VoiceOver zei als bewijs bij de oordelen over 3.3.1, 4.1.2, 4.1.3 en 3.3.7. Geen bevinding steunt erop.", 8.5)] },
     judge: { hold: 9, lines: [L("De beoordelaar van 2.4.3 opent het menu Meer opties op " + pn(M.page) + ", 700 breed, en drukt één keer op Tab. De focus gaat naar GitHub.", 0.1)] },
     check: { hold: 13, lines: [L("De controleur drukt drie keer op Tab. Na GitHub verlaat de focus de pagina.", 0.1)] },
-    finding: { hold: null, lines: [L("2.4.3 voldoet niet: " + M.finding.title + ".", 0.1)] },
+    finding: { hold: null, lines: [L("2.4.3 voldoet niet: " + M.finding.title + ".", 0.1),
+      L("De controleur vond hetzelfde op een andere pagina, op een andere breedte: P03, 1008 breed. Ook daar verlaat de focus de pagina na het menu.", 4.7)] },
     report: { hold: 16, lines: [L("Het rapport is klaar. loep schrijft het zelf, van voorblad tot bijlagen.", 0.1), L("2.4.3 voldoet niet: “" + SENTENCE + "”.", 7)] },
     sign: { hold: 12, lines: [L("Een mens leest het rapport en tekent het: " + signer.role + ", " + signer.organisation + ".", 0.1),
       L("Daarna is het verzegeld: een sha256 over het getekende rapport. Wie een teken verandert, krijgt een ander zegel.", 6)] },
@@ -1078,6 +1091,8 @@
   // 8. 2.4.3, on its own page at 700 wide: the judge presses Tab once, the checker three times, in the copy of 0.3.11.
   function stopElement(d, name) {
     if (name === "Feedback") return deep(d, ["#nldd-menu-item-0", "button"]);
+    if (name === "Over NeRDS") return deep(d, ["#nldd-menu-item-0", "a"]);
+    if (name === "Home") return deep(d, ["nldd-top-navigation-bar", "nldd-menu-bar", "nldd-menu-bar-item", "a"]) || byText(d, "a", "Home");
     if (name === "GitHub") return deep(d, ["#nldd-menu-item-1", "a"]);
     if (name === "Ga direct naar de inhoud") return deep(d, ["nldd-skip-link", "a"]);
     if (name === "Richtlijnen") return deep(d, ["#sidebar-open", "button"]);
@@ -1092,7 +1107,7 @@
     var e = fr.e;
     if (name === null) {
       if (d.activeElement && d.activeElement.blur) d.activeElement.blur();
-      ring = mark(e, [fr.x + 40, 520, 620, 80], "pf-m-outside", "R");
+      ring = mark(e, [fr.x + 40, 520, fr.width * fr.scale - 80, 80], "pf-m-outside", "R");
       if (ring) ring.textContent = "focus buiten de pagina";
       return;
     }
@@ -1158,19 +1173,27 @@
     var e = byN[c[4]];
     if (e === finding || !c[5] || c[5] === W || narrowed[e.n]) return;
     narrowed[e.n] = c[5];
-    at(M.finding.at - 1200, function () { live(e, "ev", { width: c[5], scheme: c[10] ? "dark" : "light" }); });
+    at(M.finding.at - 1200, function () { live(e, "ev", { width: c[5], x: (W - c[5]) / 2, scheme: c[10] ? "dark" : "light" }); });
     at(M.finding.at, function () {
       e.box.classList.add("pf-special");
+      e.box.style.setProperty("--pf-copy-x", (W - c[5]) / 2 + "px");
       // Marks measured at 1280 would sit wrong on the narrower copy.
       [e.wide, e.narrowMarks].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); });
       setMode(e, c[10] ? "donker" : "licht", (c[10] ? "donker, " : "licht, ") + c[5] + " breed, zoals de agent");
       tagged(e, true);
     });
-    at(M.finding.at + 60, function () { drop(e, "ev"); e.box.classList.remove("pf-special"); tagged(e, false); setMode(e, "licht"); });
+    at(M.finding.at + 60, function () {
+      drop(e, "ev");
+      e.box.classList.remove("pf-special");
+      e.box.style.removeProperty("--pf-copy-x");
+      [e.wide, e.narrowMarks].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); });
+      tagged(e, false);
+      setMode(e, "licht");
+    });
   });
   evidence.forEach(function (c, i) {
     var e = byN[c[4]];
-    var s = e === finding ? menuShot : narrowed[e.n] ? function () { return on(e, [0, 0, narrowed[e.n], 700]); } : function () { return c[9] && c[5] === W ? on(e, c[9]) : ride(e, 0); };
+    var s = e === finding ? menuShot : narrowed[e.n] ? function () { return on(e, [(W - narrowed[e.n]) / 2, 0, narrowed[e.n], 640]); } : function () { return c[9] && c[5] === W ? on(e, c[9]) : ride(e, 0); };
     jumps.push([0.8 + i * 1.3, s]);
     jumps.push([0.8 + i * 1.3 + 0.9, s]);
   });
@@ -1182,7 +1205,14 @@
       spec.say = "Draagt de bevinding: " + spec.say;
       tile("R", spec);
       var e = byN[c[4]];
-      if (e) blink(e, c[9] && c[5] === W ? c[9] : null, 1.2);
+      if (!e) return;
+      var fr = narrowed[e.n] && e.frames.ev;
+      // On the other page the checker's keys are pressed again in the copy at that width: the menu opens,
+      // the focus is on its first item, one Tab leaves the page, three more land on Home at the top.
+      if (fr && c[2] === "key") { menu(fr); focusOn(fr, "Over NeRDS"); line("finding", 1); return; }
+      if (fr && c[2] === "tab") { focusOn(fr, c[3] === "1" ? null : "Home"); return; }
+      if (fr) return;
+      blink(e, c[9] && c[5] === W ? c[9] : null, 1.2);
     }];
   })));
 
@@ -1441,7 +1471,7 @@
   keys.sort(function (a, b) { return a[0] - b[0]; });
   // Lines only in the holds where the line is the moment: the close-up of a contrast, the Tabs of 2.4.3,
   // the measurements that carry the finding, and the Tabs after the report.
-  var lineMoments = [zoomAt, M.judge.at, M.check.at, M.finding.at];
+  var lineMoments = [zoomAt, M.judge.at, M.check.at, M.finding.at, M.recheck.at];
   holds.forEach(function (h) { h.lines = lineMoments.some(function (x) { return Math.abs(h.t - x) < 0.01; }); });
   holds.sort(function (a, b) { return a.t - b.t; });
 
@@ -1628,6 +1658,7 @@
     showTempo();
     cam = frameCam();
     apply(cam);
+    solo();
     drawLines();
   }
   // At the end the report can be read: a link in the panel, and every criterion links to its place in it.
@@ -1690,7 +1721,7 @@
         t: t, clock: clock(t), say: el.say.textContent, marks: el.world.querySelectorAll(".pf-m:not(.pf-m-agent)").length, counts: [el.countL.textContent, el.countR.textContent],
         criteria: cells.map(function (x) { return x.li.className + x.mark.textContent; }).join("|"),
         // pf-busy is the flash of under a second on a page an agent touches: it goes on the clock of the screen, not of the run.
-        modes: pages.map(function (e) { return e.mode + "/" + e.tag.textContent + "/" + e.box.className.replace(" pf-busy", ""); }).join("|"),
+        modes: pages.map(function (e) { return e.mode + "/" + e.tag.textContent + "/" + e.box.className.replace(" pf-busy", "").replace(" pf-out", ""); }).join("|"),
         frames: pages.map(function (e) { return Object.keys(e.frames).sort().join(","); }).join("|"),
         cam: { x: +cam.x.toFixed(2), y: +cam.y.toFixed(2), s: +cam.s.toFixed(5) },
         left: wall(el.left), right: wall(el.right), desk: desk.className + "/" + (desk.getAttribute("data-act") || "") + "/" +
