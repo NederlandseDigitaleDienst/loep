@@ -10,3 +10,5 @@ validatie/*/bestaand-rapport.*
 # De sessie van een inlog is een geheim, waar een run ook staat en hoe het bestand ook heet
 *login-session.json
 *idle-session.json
+# De cache en de sleutel van de stem van de afgespeelde run
+.voice/
