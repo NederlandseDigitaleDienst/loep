@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Choice } from "../../src/harness/backend.ts";
@@ -12,18 +11,20 @@ import { FONT, numberOf, pictureOf } from "../../src/harness/picture.ts";
 import { numberIn, SEE } from "./see.ts";
 import { readBacklog } from "../../src/harness/backlog.ts";
 import { readSettings, writeSettings } from "../../src/harness/settings.ts";
+import { openStarted, STARTED_ENV, startedRuns, stopStarted } from "../../src/harness/started.ts";
+import { tempDir } from "../temp-dir.ts";
 
 /*
  * The question before a run (#787). It has to notice everything that would leave a run waiting: a program
  * that is not there, a model that does not exist, and a model that never answers.
  */
 
-const dir = mkdtempSync(join(tmpdir(), "probe-"));
+const dir = tempDir("probe-");
 process.env["LOEP_HOME"] = dir;
 
 /** An agent that runs this script, with the agent itself on the path as well. */
 function agent(name: "opencode" | "claude", script: string): Choice {
-  const bin = mkdtempSync(join(tmpdir(), "probe-bin-"));
+  const bin = tempDir("probe-bin-");
   writeFileSync(join(bin, name), "#!/bin/sh\nexit 9\n", { mode: 0o755 });
   const command = join(bin, "start-agent");
   writeFileSync(command, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
@@ -51,7 +52,7 @@ test("een model dat nooit antwoordt stopt na de grens, en een programma dat er n
 });
 
 test("instellingen die niet kloppen zijn een fout, en de inhoud komt niet in de melding", () => {
-  const path = join(mkdtempSync(join(tmpdir(), "settings-")), "instellingen.yaml");
+  const path = join(tempDir("settings-"), "instellingen.yaml");
   assert.equal(readSettings(path), null);
   const choice: Choice = { agent: "opencode", model: "provider/een-model", command: "start-agent", passEnv: ["EEN_SLEUTEL"], images: true };
   writeSettings(choice, path);
@@ -77,7 +78,7 @@ async function gone(pid: number): Promise<boolean> {
 
 /** A start script that leaves its agent running as a child, and writes down the pid of that child. */
 function leaving(after: string): { choice: Choice; pid: () => number } {
-  const file = join(mkdtempSync(join(tmpdir(), "probe-pid-")), "pid");
+  const file = join(tempDir("probe-pid-"), "pid");
   const choice = agent("claude", `sleep 60 &\necho $! > '${file}.tmp' && mv '${file}.tmp' '${file}'\n${after}`);
   return { choice, pid: () => (existsSync(file) ? Number(readFileSync(file, "utf8")) : 0) };
 }
@@ -115,13 +116,13 @@ test("een sleutel in de uitvoer van de agent komt niet in de melding", async () 
 });
 
 test("een backlog die geen yaml is noemt de plek, en niet de regel zelf", () => {
-  const path = join(mkdtempSync(join(tmpdir(), "backlog-yaml-")), "backlog.yaml");
+  const path = join(tempDir("backlog-yaml-"), "backlog.yaml");
   writeFileSync(path, "- url: https://www.voorbeeld.nl/\n  pass-env: [geheim-123\n");
   assert.throws(() => readBacklog(path), (error: Error) => /regel \d+, kolom \d+/.test(error.message) && !error.message.includes("geheim"));
 });
 
 test("een proces dat uit de groep stapt houdt de vraag niet tegen", { timeout: 60_000 }, async () => {
-  const file = join(mkdtempSync(join(tmpdir(), "probe-escape-")), "pid");
+  const file = join(tempDir("probe-escape-"), "pid");
   // Dit proces krijgt een eigen groep en houdt de uitvoer van het startscript open.
   const escape = `'${process.execPath}' -e 'const c = require("node:child_process").spawn("sleep", ["60"], { detached: true, stdio: "inherit" }); require("node:fs").writeFileSync(process.argv[1], String(c.pid)); c.unref()' '${file}'`;
   const cleanUp = (): void => {
@@ -177,7 +178,7 @@ test("een stop voor een agent van de golven bereikt ook wat zijn startscript sta
 
 test("zonder bruikbare ps telt een groep als levend, en een zombie telt niet (#787)", async () => {
   const child = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
-  const bin = mkdtempSync(join(tmpdir(), "probe-ps-"));
+  const bin = tempDir("probe-ps-");
   const before = process.env["PATH"];
   process.env["PATH"] = `${bin}:/usr/bin:/bin`;
   const ps = (line: string): void => writeFileSync(join(bin, "ps"), `#!/bin/sh\n${line}\n`, { mode: 0o755 });
@@ -225,7 +226,7 @@ test("een model dat antwoordt zonder de afbeelding te zien, is niet goed (#799)"
 
 test("een map die niet te schrijven is geeft een melding, en laat niets achter (#799)", { skip: process.getuid?.() === 0 ? "root mag overal schrijven" : false }, async () => {
   const before = process.env["LOEP_HOME"];
-  const home = mkdtempSync(join(tmpdir(), "probe-dicht-"));
+  const home = tempDir("probe-dicht-");
   process.env["LOEP_HOME"] = home;
   try {
     const choice = agent("opencode", opencodeSays(SEE));
@@ -245,7 +246,7 @@ test("een map die niet te schrijven is geeft een melding, en laat niets achter (
 });
 
 test("een verkeerd gelezen getal krijgt één nieuwe afbeelding, en geen beeld niet (#799)", async () => {
-  const tries = join(mkdtempSync(join(tmpdir(), "probe-keer-")), "keren");
+  const tries = join(tempDir("probe-keer-"), "keren");
   const counted = (first: string, then: string): Choice => {
     rmSync(tries, { force: true });
     return agent("opencode", `echo x >> '${tries}'; if [ "$(wc -l < '${tries}')" -eq 1 ]; then ${opencodeSays(first)}; else ${opencodeSays(then)}; fi`);
@@ -291,4 +292,72 @@ test("geen antwoord is iets anders dan geen beeld of een controle die niet start
   const asked = askModel(agent("opencode", "exec sleep 30"), { timeoutMs: 10_000, signal: stop.signal });
   stop.abort();
   assert.equal((await asked).noAnswer === true, false);
+});
+
+/**
+ * Ask in a process of its own, as `loep doctor --probe`, `loep setup` and the waves do: without a signal of
+ * their own, so a signal to the process stops the question and then the process. It says what came back,
+ * and then lives on for a while, as the waves would with their agents.
+ */
+function askingProcess(choice: Choice, ps: string | null = null): { child: ReturnType<typeof spawn>; out: () => string; ended: Promise<NodeJS.Signals | number | null> } {
+  const bin = choice.command!.replace(/\/[^/]+$/, "");
+  if (ps !== null) writeFileSync(join(bin, "ps"), `#!/bin/sh\n${ps}\nexec /bin/ps "$@"\n`, { mode: 0o755 });
+  const probe = new URL("../../src/harness/probe.ts", import.meta.url).href;
+  const script = `const { askModel } = await import(${JSON.stringify(probe)});
+const answer = await askModel(JSON.parse(process.argv[1]), { timeoutMs: 20000 });
+process.stdout.write("klaar: " + JSON.stringify(answer));
+setTimeout(() => {}, 5000);`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", script, JSON.stringify(choice)], { env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` }, stdio: ["ignore", "pipe", "ignore"] });
+  let out = "";
+  child.stdout!.setEncoding("utf8").on("data", (text: string) => (out += text));
+  const ended = new Promise<NodeJS.Signals | number | null>((resolve) => child.on("exit", (code, signal) => resolve(signal ?? code)));
+  return { child, out: () => out, ended };
+}
+
+const pictures = (): string[] => (existsSync(join(dir, ".loep")) ? readdirSync(join(dir, ".loep")).filter((name) => name.startsWith("proef-")) : []);
+
+async function until(done: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 400 && !done(); turn += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.ok(done(), "it came");
+}
+
+test("een stop terwijl loep aan het einde van de controle kijkt wat er nog draait, gaat niet verloren (#807)", { timeout: 60_000 }, async () => {
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    // A tunnel of the start script stays in the group, so the end of the question looks with ps, which here is slow.
+    // It does not hold the output open, so the question ends as soon as the start script does.
+    const folder = tempDir("probe-ps-");
+    const choice = agent("claude", `sleep 60 >/dev/null 2>&1 &\necho $! > '${folder}/pid'\necho "{\\"type\\":\\"result\\",\\"result\\":\\"${SEE}\\"}"`);
+    const asking = askingProcess(choice, `touch '${folder}/ps'; sleep 1.5`);
+    await until(() => existsSync(join(folder, "ps")));
+    asking.child.kill(signal);
+    assert.equal(await asking.ended, signal, asking.out());
+    assert.equal(asking.out(), "");
+    assert.ok(await gone(Number(readFileSync(join(folder, "pid"), "utf8"))));
+  }
+});
+
+test("na een stop tijdens de controle blijft er geen afbeelding staan (#807)", { timeout: 60_000 }, async () => {
+  const before = pictures().length;
+  const started = join(tempDir("probe-started-"), "started");
+  const asking = askingProcess(agent("claude", `touch '${started}'\nexec sleep 30`));
+  await until(() => existsSync(started));
+  assert.equal(pictures().length, before + 1);
+  asking.child.kill("SIGINT");
+  assert.equal(await asking.ended, "SIGINT");
+  assert.equal(pictures().length, before);
+});
+
+test("loep stop vindt de agent van de controle, en zijn einde is dan geen storing van het model (#807)", { timeout: 60_000 }, async () => {
+  process.env[STARTED_ENV] = openStarted("voorbeeld.nl");
+  try {
+    const started = join(tempDir("probe-started-"), "started");
+    const asked = askModel(agent("claude", `touch '${started}'\nexec sleep 30`), { timeoutMs: 20_000, run: tempDir("probe-run-") });
+    await until(() => existsSync(started));
+    assert.deepEqual(startedRuns("voorbeeld.nl").map(({ name }) => name), ["agent"]);
+    assert.deepEqual(stopStarted("voorbeeld.nl"), []);
+    assert.deepEqual(await asked, { problemNl: "onderbroken", blind: false });
+    assert.deepEqual(startedRuns("voorbeeld.nl"), []);
+  } finally {
+    delete process.env[STARTED_ENV];
+  }
 });
