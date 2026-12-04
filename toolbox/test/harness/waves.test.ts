@@ -10,7 +10,7 @@ import type { Answer } from "../../src/harness/probe.ts";
 import { familyOf, signalGroup } from "../../src/harness/process.ts";
 import { putAgent, takeRun, wavesFolder } from "../../src/harness/started.ts";
 import { updateSite } from "../../src/harness/state.ts";
-import { choiceOfRun, jsonIn, runAgent, runWaves, workDirFor, workflowFunction } from "../../src/harness/waves.ts";
+import { choiceOfRun, jsonIn, pacing, runAgent, runWaves, workDirFor, workflowFunction } from "../../src/harness/waves.ts";
 
 /*
  * The waves run the workflow file that the audit already had, with the three globals the Workflow tool
@@ -111,6 +111,93 @@ test("een fout van het model telt als geen antwoord, ook met code 0", async () =
 test("een agent die met een foutcode stopt telt als geen antwoord", async () => {
   const dir = fakeClaude(`printf '%s\\n' '{"type":"result","result":"klaar"}'\nexit 1`);
   await assert.rejects(withPath(dir, async () => runAgent(CLAUDE, "vraag", {}, dir, "/x/run")), /geen antwoord \(code 1\)/);
+});
+
+/*
+ * Eight opencode agents at once write into one SQLite database, and one can stop with "database is locked"
+ * before it did anything (#900). That agent starts again after a pause, a few times, and the workflow never
+ * hears of it; agents that run at the same time start a little after each other.
+ */
+const OPENCODE: Choice = { agent: "opencode", model: "proef/model", command: null, passEnv: [] };
+
+/** A fake opencode that fails with `error` on its first `fails` starts, and counts its starts in a file. */
+function fakeOpencode(fails: number, error: string): { dir: string; starts: () => number } {
+  const dir = mkdtempSync(join(tmpdir(), "waves-opencode-"));
+  const count = join(dir, "starts");
+  writeFileSync(
+    join(dir, "opencode"),
+    `#!/bin/sh\necho x >> '${count}'\nn=$(wc -l < '${count}')\nif [ "$n" -le ${fails} ]; then echo '${error}' >&2; exit 1; fi\nprintf '%s\\n' '{"type":"text","part":{"text":"klaar"}}'\n`,
+    { mode: 0o755 },
+  );
+  return { dir, starts: () => (existsSync(count) ? readFileSync(count, "utf8").trim().split("\n").length : 0) };
+}
+
+async function withPacing<T>(values: Partial<typeof pacing>, body: () => Promise<T>): Promise<T> {
+  const before = { ...pacing };
+  Object.assign(pacing, values);
+  try {
+    return await body();
+  } finally {
+    Object.assign(pacing, before);
+  }
+}
+
+test("een bezette database van opencode telt niet als poging: de agent start opnieuw (#900)", async () => {
+  const fake = fakeOpencode(2, "Error: database is locked");
+  const lines: string[] = [];
+  const answer = await withPacing({ busyPauseMs: 10 }, () => withPath(fake.dir, async () => runAgent(OPENCODE, "vraag", { label: "oordeel 1.1.1" }, fake.dir, "/x/run", (line) => lines.push(line))));
+  assert.equal(answer, "klaar");
+  assert.equal(fake.starts(), 3);
+  assert.equal(lines.length, 2);
+  assert.match(lines[0]!, /^oordeel 1\.1\.1: opencode vond zijn database bezet, .*\(1 van 3\); dit telt niet als poging$/);
+});
+
+test("ook SQLITE_BUSY in de stroom van opencode is een bezette database (#900)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "waves-opencode-"));
+  const count = join(dir, "starts");
+  writeFileSync(
+    join(dir, "opencode"),
+    `#!/bin/sh\necho x >> '${count}'\nif [ "$(wc -l < '${count}')" -le 1 ]; then printf '%s\\n' '{"type":"error","error":{"message":"SQLITE_BUSY: database is busy"}}'; exit 0; fi\nprintf '%s\\n' '{"type":"text","part":{"text":"klaar"}}'\n`,
+    { mode: 0o755 },
+  );
+  assert.equal(await withPacing({ busyPauseMs: 10 }, () => withPath(dir, async () => runAgent(OPENCODE, "vraag", {}, dir, "/x/run"))), "klaar");
+  assert.equal(readFileSync(count, "utf8").trim().split("\n").length, 2);
+});
+
+test("blijft de database bezet, dan stopt de agent na een paar nieuwe starts met de fout (#900)", async () => {
+  const fake = fakeOpencode(99, "Error: database is locked");
+  await assert.rejects(
+    withPacing({ busyPauseMs: 10 }, () => withPath(fake.dir, async () => runAgent(OPENCODE, "vraag", {}, fake.dir, "/x/run"))),
+    /opencode gaf geen antwoord \(code 1\): Error: database is locked/,
+  );
+  assert.equal(fake.starts(), pacing.busyRestarts + 1);
+});
+
+test("een andere fout start de agent niet opnieuw (#900)", async () => {
+  const fake = fakeOpencode(99, "Error: rate limit");
+  await assert.rejects(withPacing({ busyPauseMs: 10 }, () => withPath(fake.dir, async () => runAgent(OPENCODE, "vraag", {}, fake.dir, "/x/run"))), /code 1\): Error: rate limit/);
+  assert.equal(fake.starts(), 1);
+});
+
+test("agents die tegelijk draaien starten een paar seconden na elkaar, een agent alleen start meteen (#900)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "waves-opencode-"));
+  const times = join(dir, "times");
+  writeFileSync(join(dir, "opencode"), `#!/bin/sh\n'${process.execPath}' -e 'console.log(Date.now())' >> '${times}'\nsleep 1\nprintf '%s\\n' '{"type":"text","part":{"text":"klaar"}}'\n`, { mode: 0o755 });
+  await withPacing({ staggerMs: 400 }, () =>
+    withPath(dir, async () => {
+      const alone = Date.now();
+      await runAgent(OPENCODE, "vraag", {}, dir, "/x/run");
+      // Een agent die niemand naast zich heeft, wacht niet op de vorige start.
+      await runAgent(OPENCODE, "vraag", {}, dir, "/x/run");
+      assert.ok(Date.now() - alone < 2 * 1000 + 1500, "twee agents na elkaar wachten niet op elkaar");
+      writeFileSync(times, "");
+      await Promise.all([1, 2, 3].map(() => runAgent(OPENCODE, "vraag", {}, dir, "/x/run")));
+    }),
+  );
+  const started = readFileSync(times, "utf8").trim().split("\n").map(Number).sort((a, b) => a - b);
+  assert.equal(started.length, 3);
+  assert.ok(started[1]! - started[0]! >= 350, `tweede start na ${started[1]! - started[0]!} ms`);
+  assert.ok(started[2]! - started[1]! >= 350, `derde start na ${started[2]! - started[1]!} ms`);
 });
 
 test("een agent draait op het model van de run, of op dat van zijn rol (#787)", async () => {
