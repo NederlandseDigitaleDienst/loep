@@ -240,12 +240,12 @@ def table(data: dict) -> str:
     ]
     rows.sort(key=lambda r: r[0])
     body = "\n".join(
-        f'<nldd-table-row><nldd-text-cell size="sm" text="{clock(data, at)}"></nldd-text-cell><nldd-text-cell size="sm" text="{who}"></nldd-text-cell><nldd-cell row-header><nldd-text size="sm"><p>{what}</p></nldd-text></nldd-cell></nldd-table-row>'
+        f'<nldd-table-row><nldd-cell><nldd-text size="sm"><p><time datetime="{data["date"]}T{clock(data, at)}+01:00">{clock(data, at)}</time></p></nldd-text></nldd-cell><nldd-cell><nldd-text size="sm"><p>{who}</p></nldd-text></nldd-cell><nldd-cell row-header><nldd-text size="sm"><p>{what}</p></nldd-text></nldd-cell></nldd-table-row>'
         for at, who, what in rows
     )
     return (
         '<nldd-table accessible-label="Het onderzoek van 29 oktober, stap voor stap" columns="4.5rem 5rem 1fr" sm-columns="3.5rem 4rem minmax(0, 1fr)" background="base">\n'
-        '<nldd-table-row slot="header"><nldd-text-cell size="sm" text="Tijd"></nldd-text-cell><nldd-text-cell size="sm" text="Wie"></nldd-text-cell><nldd-text-cell size="sm" text="Wat"></nldd-text-cell></nldd-table-row>\n'
+        '<nldd-table-row slot="header"><nldd-cell><nldd-text size="sm"><p>Tijd</p></nldd-text></nldd-cell><nldd-cell><nldd-text size="sm"><p>Wie</p></nldd-text></nldd-cell><nldd-cell><nldd-text size="sm"><p>Wat</p></nldd-text></nldd-cell></nldd-table-row>\n'
         f"{body}\n</nldd-table>"
     )
 

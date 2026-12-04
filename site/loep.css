@@ -799,3 +799,16 @@
   font: var(--primitives-font-body-sm-regular-snug);
   color: var(--context-content-secondary-color);
 }
+
+/* Without the design system's script the timeline still reads as rows: time, who, what. */
+.lp-replay-table nldd-table-row:not(:defined) {
+  display: grid;
+  grid-template-columns: 4rem 4.5rem minmax(0, 1fr);
+  gap: var(--primitives-space-8);
+  padding-block: var(--primitives-space-4);
+  border-block-end: 1px solid var(--semantics-dividers-color);
+}
+
+.lp-replay-table nldd-table-row:not(:defined) p {
+  margin: 0;
+}
