@@ -52,3 +52,5 @@ Schrijf je antwoord als JSON naar: `{{output}}`
 Controleer je antwoord daarna met: `{{check}}`
 
 Meldt die controle problemen, herstel ze en controleer opnieuw. Je bent pas klaar als de controle slaagt.
+
+Krijg je een afbeelding niet te zien, stop dan. Lees haar niet met tekstherkenning of een analyse van de pixels, want dat telt niet als kijken. Schrijf in `{{output}}` alleen `{"imagesNotSeenNl": "<welke afbeelding, en wat je kreeg>"}`, draai de controle één keer en stop. Haal dat veld er niet weer uit om de controle te laten slagen.

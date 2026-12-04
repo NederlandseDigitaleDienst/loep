@@ -37,10 +37,14 @@ const TRAFFIC_PAUSED_NL = 'de site vroeg om minder verkeer, run gepauzeerd; star
 const SWEEP_PAUSED_NL = 'de veegronde van deze ronde is nog niet af, run gepauzeerd; draai sweep af en start de werkstroom opnieuw'
 // The budget for sending is about to run out: only a person can raise it, and what is sent after it is gone stays open.
 const SENDING_PAUSED_NL = 'budget voor versturen bijna op, run gepauzeerd; vraag de gebruiker of het omhoog mag, leg dat vast met writes --max-writes en start de werkstroom opnieuw, of start opnieuw met sendingAccepted: true'
+// An agent that could not see a screenshot wrote so in its answer (`pending` says imagesNotSeen), or answered so: every agent
+// that starts now on the same model would fail the same way, and only a person can choose another model (#800).
+const IMAGES_PAUSED_NL = 'een agent kon de afbeeldingen niet zien, run gepauzeerd; zet een model in dat afbeeldingen ziet en start de werkstroom opnieuw (pending zegt wat er nog moet)'
 // Only the answer the prompt asks for counts, or the message of loep that starts with it: a report that says there was
 // "geen storing van de site" is a report, and no outage. A refusal is recognised by its own words, also mid-round.
 const SITE_DOWN = /^\W*storing van de site(?::|\W*$)/i
 const SITE_REFUSED = /^\W*de site weigert deze run(?::|\W*$)/i
+const IMAGES_UNSEEN = /^\W*kan geen afbeeldingen zien\W*$/i
 // The stand is an agent, and it may fill a field that `pending` left out, with "niet van toepassing" or "geen" (#710).
 // A field counts only in the words `pending` itself uses for it; a test holds these to the toolbox.
 // A quote or a capital the stand puts around those words still counts: a warning missed is worse than a pause too many.
@@ -52,6 +56,7 @@ const FROM_PENDING = {
   sendingLow: /^\W*nog \d+ van \d+ verzendingen naar /i,
   voiceover: /^\W*LET OP: de virtuele Mac met VoiceOver /i,
   sweepIncomplete: /^\W*de veegronde van deze ronde is nog niet af: /i,
+  imagesNotSeen: /^\W*een agent kon de afbeeldingen niet zien: /i,
 }
 /** The message `tasks` and `pending` use while the sweep of the round is not complete (#765). */
 const SWEEP_SAID = /de veegronde van deze ronde is nog niet af: /i
@@ -107,6 +112,7 @@ const PENDING = {
     sendingLow: { type: 'string', description: 'alleen als het budget voor versturen bijna op is' },
     voiceover: { type: 'string', description: 'alleen als de virtuele Mac met VoiceOver is ingericht maar niet voorleest' },
     sweepIncomplete: { type: 'string', description: 'alleen als de veegronde van deze ronde nog niet af is' },
+    imagesNotSeen: { type: 'string', description: 'alleen als een agent schreef dat hij de afbeeldingen niet kon zien' },
     again: { type: 'array', items: { type: 'string' }, description: 'alleen bij done: criteria die een nieuwe afmaakronde kunnen krijgen, na een storing van de site of omdat een andere afmaakronde er iets aan doorgaf' },
     note: { type: 'string' },
   },
@@ -116,7 +122,7 @@ const PENDING = {
 function shell(commands, round) {
   const numbered = commands.map((command, index) => `${index + 1}. ${command}`).join('\n')
   return tryAgent(
-    `Voer in een shell precies deze commando's uit, elk één keer, na elkaar, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\n${numbered}\nHet laatste commando drukt één JSON-object af met de sleutels phase, walks, judges, verifiers en finishers, en soms siteOutage, siteRefusal, siteGivenUp, sitePause, sendingLow, sweepIncomplete of again. Geef dat object ongewijzigd terug als je antwoord. Mislukt een commando, geef dan phase "error" terug met lege lijsten en in note de foutmelding.`,
+    `Voer in een shell precies deze commando's uit, elk één keer, na elkaar, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\n${numbered}\nHet laatste commando drukt één JSON-object af met de sleutels phase, walks, judges, verifiers en finishers, en soms siteOutage, siteRefusal, siteGivenUp, sitePause, sendingLow, sweepIncomplete, imagesNotSeen of again. Geef dat object ongewijzigd terug als je antwoord. Mislukt een commando, geef dan phase "error" terug met lege lijsten en in note de foutmelding.`,
     withModel('stand', { schema: PENDING, label: `stand ${round}`, phase: 'Stand', effort: 'low' }),
   )
 }
@@ -161,7 +167,7 @@ async function siteConfirmed(key, round) {
 }
 
 function work(task) {
-  return `Lees het bestand ${task} en voer de opdracht die daarin staat volledig en precies uit. Het bestand bevat alles wat je nodig hebt. Lees niets onder de map fixtures van de toolbox. Wijzig geen andere bestanden dan de bestanden die je opdracht noemt. Start of stop geen andere processen dan je eigen sessie. ${NEVER_OPEN} Zegt loep dat de site een storing heeft ("storing van de site"), stop dan meteen: schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: storing van de site. Zegt loep dat de site de run weigert ("de site weigert deze run"), stop dan meteen: schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: de site weigert deze run. Meld anders na afloop in hooguit drie regels de uitkomst die je hebt opgeschreven en of de controle is geslaagd, zonder de woorden storing van de site of de site weigert deze run.`
+  return `Lees het bestand ${task} en voer de opdracht die daarin staat volledig en precies uit. Het bestand bevat alles wat je nodig hebt. Lees niets onder de map fixtures van de toolbox. Wijzig geen andere bestanden dan de bestanden die je opdracht noemt. Start of stop geen andere processen dan je eigen sessie. ${NEVER_OPEN} Zegt loep dat de site een storing heeft ("storing van de site"), stop dan meteen: schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: storing van de site. Zegt loep dat de site de run weigert ("de site weigert deze run"), stop dan meteen: schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: de site weigert deze run. Krijg je een afbeelding niet te zien, doe dan wat je opdracht daarvoor zegt en antwoord alleen met: kan geen afbeeldingen zien. Meld anders na afloop in hooguit drie regels de uitkomst die je hebt opgeschreven en of de controle is geslaagd, zonder de woorden storing van de site of de site weigert deze run.`
 }
 
 // The task file of each phase follows from its id, as TASK_FILES in toolbox/src/commands/instrument-tasks.ts says; a test holds the two together.
@@ -199,16 +205,26 @@ async function pool(items, limit, start, confirm) {
   let stopped = false
   let siteDown = 0
   let siteRefused = 0
+  let blind = 0
   const done = []
   const errors = []
   const worker = async () => {
-    while (next < items.length && !stopped && siteDown === 0 && siteRefused === 0) {
+    while (next < items.length && !stopped && siteDown === 0 && siteRefused === 0 && blind === 0) {
       const item = items[next++]
       const outcome = await start(item)
       if (outcome.error) {
         errors.push(outcome.error)
         log(`agent gestopt met een fout: ${outcome.error}`)
         if (++inARow >= FAILS_IN_A_ROW) stopped = true
+        continue
+      }
+      // An agent that could not see the images: no next agent starts on the same model. It came back all the same; `tasks
+      // --attempted` counts no attempt for a task whose answer says it could not see (#800).
+      if (typeof outcome.result === 'string' && IMAGES_UNSEEN.test(outcome.result)) {
+        blind++
+        inARow = 0
+        done.push(item)
+        log(`agent kon de afbeeldingen niet zien: ${item.id}`)
         continue
       }
       const refused = typeof outcome.result === 'string' && SITE_REFUSED.test(outcome.result)
@@ -232,7 +248,7 @@ async function pool(items, limit, start, confirm) {
     }
   }
   await parallel(Array.from({ length: Math.min(limit, items.length) }, () => worker))
-  return { done, errors, siteDown, siteRefused, outage: stopped || (items.length > 0 && done.length === 0 && siteDown === 0 && siteRefused === 0) }
+  return { done, errors, siteDown, siteRefused, blind, outage: stopped || (items.length > 0 && done.length === 0 && siteDown === 0 && siteRefused === 0) }
 }
 
 const skipped = []
@@ -245,6 +261,7 @@ let paused = null
 let trafficPaused = false
 let sweepPaused = false
 let refusedPaused = false
+let imagesPaused = false
 // The site refused the run so often that loep gave up on it: nothing is waited for, because waiting can no longer help.
 let givenUp = null
 let rounds = 0
@@ -285,6 +302,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   const sendingLow = fromPending(state, 'sendingLow')
   const voiceoverNow = fromPending(state, 'voiceover')
   const sweepNow = fromPending(state, 'sweepIncomplete')
+  const imagesNow = fromPending(state, 'imagesNotSeen')
   const againNow = Array.isArray(state.again) ? state.again.filter((id) => typeof id === 'string' && CRITERION.test(id)) : []
   last = state.phase
   if (state.phase === 'error') {
@@ -332,6 +350,12 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
     paused = `${SWEEP_PAUSED_NL} (stand ${round}: ${sweepNow})`
     sweepPaused = true
     history.push({ round, phase: 'veegronde', note: sweepNow })
+    break
+  }
+  if (imagesNow) {
+    paused = `${IMAGES_PAUSED_NL} (stand ${round}: ${imagesNow})`
+    imagesPaused = true
+    history.push({ round, phase: 'afbeeldingen niet gezien', note: imagesNow })
     break
   }
   if (state.phase === 'done' && againNow.length > 0 && !askedAgain) {
@@ -393,6 +417,13 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
     history.push({ round, phase: 'de site weigert de run', note: `${ran.siteRefused} agents` })
     break
   }
+  if (ran.blind > 0) {
+    await recordWhatCameBack(ran.done, state.phase, round)
+    imagesPaused = true
+    paused = `${IMAGES_PAUSED_NL} (${ran.blind} van ${todo.length} agents van ronde ${round} konden de afbeeldingen niet zien)`
+    history.push({ round, phase: 'afbeeldingen niet gezien', note: `${ran.blind} agents` })
+    break
+  }
   if (ran.siteDown > 0) {
     await recordWhatCameBack(ran.done, state.phase, round)
     paused = `${SITE_PAUSED_NL} (${ran.siteDown} van ${todo.length} agents van ronde ${round} stopten door een storing van de site)`
@@ -409,7 +440,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
 
 if (paused) {
   log(paused)
-  last = refusedPaused ? 'geweigerd' : sweepPaused ? 'veegronde' : trafficPaused ? 'pauze' : 'storing'
+  last = refusedPaused ? 'geweigerd' : imagesPaused ? 'afbeeldingen' : sweepPaused ? 'veegronde' : trafficPaused ? 'pauze' : 'storing'
 }
 // Twenty rounds without the toolbox saying it is done: the run is not finished, and that is said, not left to be guessed (#318).
 // A site loep gave up on ends the run as well: waiting for it again can no longer help, and the gate says what was not measured.
