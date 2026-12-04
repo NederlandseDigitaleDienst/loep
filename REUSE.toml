@@ -73,18 +73,29 @@ SPDX-License-Identifier = "EUPL-1.2"
 
 # De afgespeelde run op de site (de map heet proef/ tot ze afgespeeld/ heet):
 # schermafbeeldingen die loep maakte tijdens hetzelfde onderzoek, kleine beelden
-# daarvan, en de stem van de verteller.
+# daarvan.
 [[annotations]]
 path = [
   "site/proef/beelden/**.webp",
   "site/proef/duimen/**.webp",
-  "site/proef/stem/**.mp3",
   "site/afgespeeld/beelden/**.webp",
   "site/afgespeeld/duimen/**.webp",
-  "site/afgespeeld/stem/**.mp3",
 ]
 SPDX-FileCopyrightText = "Staat der Nederlanden (Ministerie van Economische Zaken en Klimaat)"
 SPDX-License-Identifier = "EUPL-1.2"
+
+# De stem van de verteller is gemaakt met een gekloonde stem van een bestaand
+# persoon. Daarom geldt voor deze fragmenten geen open licentie maar een eigen
+# voorbehoud: niet los hergebruiken, bewerken of gebruiken om een stem na te
+# maken. De teksten waaruit ze zijn gemaakt (tekst.json, draaiboek) vallen onder
+# de gewone licentie.
+[[annotations]]
+path = [
+  "site/proef/stem/**.mp3",
+  "site/afgespeeld/stem/**.mp3",
+]
+SPDX-FileCopyrightText = "Staat der Nederlanden (Ministerie van Economische Zaken en Klimaat)"
+SPDX-License-Identifier = "LicenseRef-Stem"
 
 # Het gepubliceerde rapport van dat onderzoek.
 [[annotations]]
