@@ -631,7 +631,11 @@ export async function boundaryPortsForTest(runDir: string): Promise<{ gate: numb
   return { gate: boundary.port, inner: boundary.innerPort, proxy: boundary.proxyFor("test") };
 }
 
-const inside = new WeakSet<BrowserContext>();
+/** The contexts with the boundary around them, each with its run. */
+const inside = new WeakMap<BrowserContext, string>();
+
+/** The run of a context with the boundary around it, or null for one without. */
+export const runInsideBoundary = (context: BrowserContext): string | null => inside.get(context) ?? null;
 
 /**
  * Note that a context was made with the boundary around it, and let it give the password of the proxy
@@ -639,7 +643,7 @@ const inside = new WeakSet<BrowserContext>();
  * as `guardRedirects` does, would get the 407 of the gate for an answer of the site.
  */
 export async function markInsideBoundary(context: BrowserContext, runDir: string, proxy: NonNullable<BrowserContextOptions["proxy"]>): Promise<void> {
-  inside.add(context);
+  inside.set(context, runDir);
   context.once("close", () => endContextSecrets(runDir, proxy.username!.slice(PROXY_USER_PREFIX.length)));
   if (context.browser()?.browserType().name() !== "chromium") return;
   try {

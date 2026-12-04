@@ -7,7 +7,7 @@ import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestE
 import { addressOf, fixedReadFor, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, type ReadRequest } from "../lib/reads.ts";
 import { claimInTurn, claimLink, isThisMachine, isWriteOrigin, runWrites, SocketFrames, type PassedWrite, type SendDeadline, type WriteAccess } from "../lib/writes.ts";
 import { LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, OriginBlocked, REFUSAL_STATUSES, runBlockade } from "../session/blockade.ts";
-import { excludedPageNl, loginScopeOf, siteHostsOfRun, MESSAGE_VALUES, noteRefusedByBlockade, onSite, runScope, secretLeavesRunNl } from "../session/safety.ts";
+import { excludedPageNl, JWT, loginScopeOf, siteHostsOfRun, MESSAGE_VALUES, noteRefusedByBlockade, onSite, runScope, secretLeavesRunNl, TOKEN_NAME } from "../session/safety.ts";
 import { answerRefusalNl, httpRecordings, httpReplayNl, httpSendOf, keptHeaders, playRecording, socketRecordings, type HttpRecordings, type PassedReplay, type Recorder } from "../lib/recordings.ts";
 import { shieldForRun, type Shield } from "../lib/secrets.ts";
 import { readableFrame } from "./call.ts";
@@ -15,7 +15,7 @@ import { refusedByBrowser, type ClipboardWrite } from "./clipboard.ts";
 import { frameAsPage } from "./frame.ts";
 import { holdsConnection, holdsFrame } from "./hold.ts";
 import { gotoEnd, ONWARD_HEADER, onwardPage, passOnwardPage, REFUSED_ANSWER } from "./onward.ts";
-import { boundaryForContext, markInsideBoundary, shieldedFetch, shieldOf } from "./boundary.ts";
+import { boundaryForContext, markInsideBoundary, runInsideBoundary, shieldedFetch, shieldOf } from "./boundary.ts";
 import { scriptsInFlight, trackRequests, waitForQuietNetwork, type SettleNote } from "./settle.ts";
 
 /** The read-only helper library that is injected into every page under test. */
@@ -115,7 +115,7 @@ async function inTurn(context: BrowserContext, origin: string, work: () => Promi
 /** Let a request go on: to the network, or in a context that opens no connection, through the proxy from here. The one way a request of a browser leaves, other than what a page holds already. */
 export async function proceed(route: Route, context: BrowserContext, mayFollow: MayGo = () => true): Promise<void> {
   const url = route.request().url();
-  if (!withoutConnections.has(context) || !/^https?:/i.test(url)) return route.continue();
+  if (!/^https?:/i.test(url) || (!withoutConnections.has(context) && !(await followedHere(route.request(), context)))) return route.continue();
   await inTurn(context, new URL(url).origin, async () => {
     try {
       const response = await route.fetch({ maxRedirects: 0, timeout: RENDERING.navigationTimeoutMs });
@@ -126,6 +126,39 @@ export async function proceed(route: Route, context: BrowserContext, mayFollow: 
       await route.abort("failed").catch(() => undefined);
     }
   });
+}
+
+/** Per request: whether its redirects are followed here (see `followedHere`), asked once. */
+const followed = new WeakMap<Request, Promise<boolean>>();
+
+/**
+ * Whether Chromium is kept from following the redirects of this request itself: then it is fetched here, step by step,
+ * and every step is asked again where it may go (`mayFollow`), as in WebKit and Firefox. Chromium follows the redirect of a
+ * fetch or a picture past the route, with the same headers and body, and the protocol session watches only a document
+ * (`guardRedirects`). So that holds for a request in a run with secrets that carries a value of the run, as alias or as
+ * itself, in its address, a header or its body, or a token as `secretLeavesRunNl` counts one, or for which the browser holds
+ * a cookie with such a value that is set for a whole domain: a cookie of one host does not go along to another. A navigation
+ * is watched by the protocol session, and every other request goes on as before (#891).
+ */
+function followedHere(request: Request, context: BrowserContext): Promise<boolean> {
+  if (context.browser()?.browserType().name() !== "chromium" || request.isNavigationRequest()) return Promise.resolve(false);
+  const known = followed.get(request);
+  if (known) return known;
+  const asked = (async (): Promise<boolean> => {
+    const runDir = runInsideBoundary(context);
+    const shield = runDir === null ? null : shieldForRun(runDir);
+    if (!shield) return false;
+    const url = request.url();
+    const headers = request.headers();
+    const body = bodyOf(request);
+    const cookies = (await context.cookies(url).catch(() => [])).filter((cookie) => cookie.domain.startsWith("."));
+    const parts = [url, ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`), ...(body ? [body] : []), ...cookies.map((cookie) => `${cookie.name}=${cookie.value}`)];
+    if (Object.keys(headers).some((name) => name.toLowerCase() === "authorization" || TOKEN_NAME.test(name)) || parts.some((part) => JWT.test(part))) return true;
+    // Every value counts, also one that may go to this address: what matters is where the next step goes.
+    return shield.carriedTo(url, parts, [url]).length > 0;
+  })();
+  followed.set(request, asked);
+  return asked;
 }
 
 /** How many pages that send the browser on came after each other, per context. */
@@ -143,8 +176,9 @@ const noAnswer = (route: Route, whyNl: string): Promise<void> => route.fulfill({
  * keeps its method is repeated here too, once.
  */
 export async function fulfillAnswer(route: Route, response: APIResponse, context: BrowserContext, mayFollow: MayGo = () => true): Promise<void> {
-  if (context.browser()?.browserType().name() === "chromium") return route.fulfill({ response });
   const request = route.request();
+  const chromium = context.browser()?.browserType().name() === "chromium";
+  if (chromium && !(await followedHere(request, context))) return route.fulfill({ response });
   const status = response.status();
   if (status < 300 || status >= 400) {
     if (request.isNavigationRequest()) onwardPages.delete(context);
@@ -156,7 +190,7 @@ export async function fulfillAnswer(route: Route, response: APIResponse, context
     return route.fulfill({ response: await route.fetch({ headers, maxRedirects: 0, timeout: RENDERING.navigationTimeoutMs }) });
   }
   const location = response.headers()["location"];
-  if (location === undefined || !REDIRECTS.has(status)) return noAnswer(route, `de site antwoordde met ${status}, en dat kan de browser via de route niet krijgen`);
+  if (location === undefined || !REDIRECTS.has(status)) return chromium ? route.fulfill({ response }) : noAnswer(route, `de site antwoordde met ${status}, en dat kan de browser via de route niet krijgen`);
   const target = new URL(location, request.url());
   if (!/^https?:$/.test(target.protocol)) return noAnswer(route, "de site stuurde door naar een adres dat geen webadres is");
   target.hash ||= new URL(request.url()).hash;
@@ -178,7 +212,7 @@ export async function fulfillAnswer(route: Route, response: APIResponse, context
     if (!(await mayFollow(next))) return route.abort("blockedbyclient");
     const answer = await route.fetch({ url: next, maxRedirects: 0, timeout: RENDERING.navigationTimeoutMs, ...(repeats && hop === 0 ? {} : { method: request.method() === "HEAD" ? "HEAD" : "GET", postData: "" }) });
     const onward = answer.headers()["location"];
-    if (!REDIRECTS.has(answer.status()) || onward === undefined) return answer.status() >= 300 && answer.status() < 400 ? noAnswer(route, `de site antwoordde met ${answer.status()}, en dat kan WebKit via de route niet krijgen`) : route.fulfill({ response: answer });
+    if (!REDIRECTS.has(answer.status()) || onward === undefined) return answer.status() >= 300 && answer.status() < 400 && !chromium ? noAnswer(route, `de site antwoordde met ${answer.status()}, en dat kan WebKit via de route niet krijgen`) : route.fulfill({ response: answer });
     // A second repeat of a write is one nobody counted.
     if (repeats && (answer.status() === 307 || answer.status() === 308)) return noAnswer(route, "deze verzending zou een tweede keer worden herhaald");
     next = new URL(onward, next).href;

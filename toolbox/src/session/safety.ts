@@ -480,7 +480,11 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
     };
     // The next step of a redirect that is fetched or repeated here carries the headers of this request, and a repeat its body: off the hosts of the site, it is asked again whether a secret of the run goes with it.
     const keepsSecrets = (allowed: (target: string) => boolean) => async (target: string): Promise<boolean> => {
-      if (!allowed(target)) return false;
+      if (!allowed(target)) {
+        // A step out of the scope is noted as `guardRedirects` notes one of a document: a fetch of a script is followed here when it carries a secret (#891).
+        guard.blocked.push({ at: new Date().toISOString(), kind: "scope", method, url: `${target.slice(0, MAX_URL)} (doorverwijzing vanaf ${url.slice(0, 120)})`, resourceType: type, redirect: true });
+        return false;
+      }
       if (onSite(scope, target)) return true;
       const leaves = await secretLeavesRunNl(context, { hosts: scope.hosts, runDir }, request, target);
       if (leaves) guard.blocked.push({ at: new Date().toISOString(), kind: "scope", method, url: target.slice(0, MAX_URL), resourceType: type, reasonNl: leaves });

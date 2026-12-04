@@ -1381,7 +1381,7 @@ test("a stored token goes to every origin of the run, as a script sends it to it
 });
 
 /** A request the page sends to the API with a stored value in a header: `prefix` goes in front of the value. */
-type Ask = { path: string; method: string; header: string; prefix?: string };
+type Ask = { path: string; method: string; header: string; prefix?: string; onSite?: boolean; noValue?: boolean };
 
 const DECLARED = { local: false, declaredBy: { name: "T", role: "beheerder" }, declaredAt: "2026-12-03T10:00:00.000Z", spacingSeconds: 0 };
 
@@ -1397,7 +1397,10 @@ async function storedValueTo(writes: (site: string, api: string) => unknown, ask
     if (request.url === "/weg" && request.method !== "OPTIONS") return void response.writeHead(302, { ...cors, location: `${other.origin}/ik` }).end();
     response.writeHead(200, { ...cors, "content-type": "text/plain" }).end("api");
   });
-  const site = await siteWith((_request, response) => html(response, "<h1>App</h1>"));
+  const site = await siteWith((request, response) => {
+    if (request.url === "/weg") return void response.writeHead(302, { location: `${other.origin}/ik` }).end();
+    html(response, "<h1>App</h1>");
+  });
   const run = runOn(site.origin);
   const login = { ...loginSession(site.origin), storageState: { cookies: [], origins: [{ origin: site.origin, localStorage: [{ name: "org", value: STORED }] }] } };
   writeFileSync(join(run, "manifest.json"), JSON.stringify({ login: { origin: site.origin, loginUrl: login.loginUrl, landingUrl: login.landingUrl }, writes: writes(site.origin, api.origin) }));
@@ -1412,7 +1415,7 @@ async function storedValueTo(writes: (site: string, api: string) => unknown, ask
     if (session) await loadPage(page, `${site.origin}/`);
     else await page.goto(`${site.origin}/`);
     for (const ask of asks) {
-      await page.evaluate(([url, ask]) => fetch(url!, { method: ask.method, headers: { [ask.header]: `${ask.prefix ?? ""}${localStorage.getItem("org")}` } }).catch(() => undefined), [`${api.origin}${ask.path}`, ask] as const);
+      await page.evaluate(([url, ask]) => fetch(url!, { method: ask.method, headers: { [ask.header]: ask.noValue ? "gewoon" : `${ask.prefix ?? ""}${localStorage.getItem("org")}` } }).catch(() => undefined), [`${ask.onSite ? site.origin : api.origin}${ask.path}`, ask] as const);
     }
     assert.deepEqual(filesHolding(run, STORED), []);
     const heard = api.heard.filter((request) => request.method !== "OPTIONS").map((request) => {
@@ -1455,9 +1458,22 @@ test("a redirect from a declared API to a host nobody declared does not take the
   for (const where of ["session", "sweep"] as const) {
     const { heard, elsewhere } = await storedValueTo(withSite, [{ path: "/weg", method: "GET", header: "x-organisatie" }], where);
     assert.deepEqual(heard, [{ method: "GET", path: "/weg", value: STORED }], where);
-    // Chromium follows the redirect of a fetch itself, past the route, as it does from the site: at most the alias arrives, which the boundary does not swap for a host outside the reach of the value.
-    assert.ok(elsewhere.every((value) => value !== STORED && !value?.includes(STORED)), `${where}: ${JSON.stringify(elsewhere)}`);
+    // Each step of a request with a value of the run is fetched by loep and asked again: the host outside the run hears nothing, not even the alias (#891).
+    assert.deepEqual(elsewhere, [], where);
   }
+});
+
+test("a fetch with a stored value that the site sends on to a host outside the run does not reach that host, in a session and in the sweep", async () => {
+  for (const where of ["session", "sweep"] as const) {
+    const { elsewhere, blocked } = await storedValueTo(withSite, [{ path: "/weg", method: "GET", header: "x-organisatie", onSite: true }], where);
+    assert.deepEqual(elsewhere, [], where);
+    if (where === "session") assert.ok(blocked.some((entry) => entry.kind === "scope" && entry.url.includes("/ik")), JSON.stringify(blocked));
+  }
+});
+
+test("a fetch without a value of the run still follows the redirect of the site as the browser does, in a run with secrets", async () => {
+  const { elsewhere } = await storedValueTo(withSite, [{ path: "/weg", method: "GET", header: "x-organisatie", onSite: true, noValue: true }], "sweep");
+  assert.deepEqual(elsewhere, ["gewoon"]);
 });
 
 test("a stored value stays off an API declared in a grant of its own, without the site of the login, in a session and in the sweep", async () => {
