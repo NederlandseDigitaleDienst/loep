@@ -116,7 +116,9 @@
   }
 
   // A picture the server refused or lost (a limit on requests, a dropped connection) is asked for again,
-  // a few times, a little later each time.
+  // a few times, a little later each time: a server that counts per minute gets room, and not all
+  // pictures come back at once.
+  var RETRY = [2, 5, 15, 30];
   root.addEventListener("error", function (ev) {
     var img = ev.target;
     if (!img || img.tagName !== "IMG" || !img.getAttribute("src")) return;
@@ -127,7 +129,7 @@
       if (!img.isConnected) return;
       var src = img.getAttribute("src").replace(/[?&]r=\d+$/, "");
       img.setAttribute("src", src + (src.indexOf("?") < 0 ? "?" : "&") + "r=" + (n + 1));
-    }, 500 * Math.pow(2, n));
+    }, (RETRY[n] + Math.random()) * 1000);
   }, true);
 
   var W = 1280;          // the width the run measured at, and the width of a page in the band
