@@ -2581,6 +2581,8 @@
       d.documentElement.setAttribute("data-scheme", "light");
       d.addEventListener("click", function (ev) { ev.preventDefault(); }, true);
       report.ready = true;
+      // The report loads after a jump: it is put where the moments before now left it, once its parts have laid out.
+      [0, 200, 600].forEach(function (ms) { setTimeout(settleReport, ms); });
     };
     part("sheets").appendChild(frame);
     copyInto(frame, REPORT + "index.html");
@@ -2705,6 +2707,20 @@
     // Its top just under the edge, so the subtitle leaves the numbers under Bewijs free.
     spots.observation = topOf(d, li) + 140 - 16;
   }
+  // Where the report stands at the current time, when it was not there yet as its moments passed.
+  function settleReport() {
+    if (t <= M.report + 0.001 || (holding && holding.id === "report")) return;
+    spots = spots || measureReport();
+    if (!spots) return;
+    highlight(spots.sentenceNode);
+    if (t < M.signed) { openAnnex(); highlight(spots.obsLi); scrollReport(spots.observation); }
+    else { closeAnnex(); scrollReport(spots.signature); highlight(spots.signatureNode); }
+  }
+  // From the signature on, the report is a report again: the annexes go back behind their tab.
+  function closeAnnex() {
+    var li = spots && spots.obsLi, panel = li && li.closest("[role=tabpanel]");
+    if (panel && !panel.hidden) panel.hidden = true;
+  }
   // The worksheet over the item is a copy of that item, so its text falls on the same lines. Only the
   // first line differs: the line from final.json, and the numbers under Bewijs are drawn as on the worksheet.
   function buildOverlay(d, li) {
@@ -2778,6 +2794,9 @@
     else if (h < W5.scroll[0]) scrollReport(spots.sentence);
     else { openAnnex(); scrollReport(spots.sentence + (spots.observation - spots.sentence) * ease((h - W5.scroll[0]) / (W5.scroll[1] - W5.scroll[0]))); }
     if (h < W5.dissolve[1]) placeOverlay(h);
+    // Also when the report came in only during the moment.
+    if (h >= 7) highlight(spots.sentenceNode);
+    if (h >= W5.dissolve[0]) highlight(spots.obsLi);
   }).busyUntil = W5.dissolve[1] + 0.5;
   key(M.report + 1, aside);
   // The signature: a person, by function, and the seal that is set on the signed report.
@@ -2785,7 +2804,7 @@
   cue("sign", M.signed, 12, [[0, null], [12, aside]], [
     [0.1, function () {
       act("doc"); show("sign"); current("sign"); deskDoc.classList.add("pf-signing"); set(seal, "");
-      spots = spots || measureReport(); if (spots) { scrollReport(spots.signature); highlight(spots.signatureNode); }
+      spots = spots || measureReport(); closeAnnex(); if (spots) { scrollReport(spots.signature); highlight(spots.signatureNode); }
     }],
     [BOOK.sign.lines[0].after, function () { line("sign"); }],
     [BOOK.sign.lines[1].after, function () { line("sign", 1); }],
