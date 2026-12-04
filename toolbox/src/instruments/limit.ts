@@ -1,3 +1,5 @@
+import { noteTimelineLimit, timelineSpan } from "../lib/timeline.ts";
+
 export type Limited<T> = { ok: true; value: T } | { ok: false; reason: string };
 
 /** How long a stopped step waits for what it opened to close: a browser that no longer answers holds nothing beyond this. */
@@ -61,6 +63,7 @@ export async function withinTime<T>(limitMs: number, work: () => Promise<T>, sto
   try {
     const outcome = await Promise.race([work().then((value) => ({ value }), (error: Error) => ({ failed: (error.message ?? String(error)).split("\n")[0]! })), limit]);
     if (outcome === "timeout") {
+      noteTimelineLimit(limitMs);
       await stop?.stop();
       return { ok: false, reason: `geen antwoord binnen ${limitMs / 1000} seconden` };
     }
@@ -88,7 +91,8 @@ export async function sayingItRuns<T>(what: string, work: () => Promise<T>, ever
   const timer = setInterval(() => write(`${what} loopt nog (${Math.round((Date.now() - started) / 1000)}s)\n`), everyMs);
   timer.unref();
   try {
-    return await work();
+    // In a command that records its timeline (#933), each step is a span of it.
+    return await timelineSpan(what, work);
   } finally {
     clearInterval(timer);
   }

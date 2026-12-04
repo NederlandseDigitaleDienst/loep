@@ -1,4 +1,5 @@
 import { createWriteStream, existsSync, readFileSync } from "node:fs";
+import { noteTimelineWait } from "../lib/timeline.ts";
 import { join } from "node:path";
 import type { BrowserContext, CDPSession, Frame, Page, Request } from "playwright";
 import { answeredByCloudflare, bodyOf, environmentFollow, environmentReadOf, fulfillAnswer, opensNoConnection, markRefused, PAUSE_IN_PAGE_SECONDS, passOn, proceed, sendOrReplay, setTestEnvironment } from "../browser/session.ts";
@@ -1001,7 +1002,10 @@ export class Politeness {
     }
     const wait = (this.last.get(host) ?? 0) + this.delayMs - Date.now();
     this.last.set(host, Date.now() + Math.max(0, wait));
-    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    if (wait > 0) {
+      noteTimelineWait("pace", wait);
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
   }
 
   /** A navigation happened that nobody announced, such as a click on a link. */

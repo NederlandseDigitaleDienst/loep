@@ -5,7 +5,8 @@ import { join } from "node:path";
 import type { Browser, BrowserContext, Frame, Page } from "playwright";
 import { canonicalJson, readJson } from "../lib/canonical.ts";
 import { frameAddress, POSTCONDITION_NOT_HELD_NL, type Postcondition } from "../lib/sitemodel.ts";
-import { blockerSteps, runSteps, STEP_APPEAR_MS, type LastStepSpeech, type Recipe } from "./daemon.ts";
+import { blockerSteps, recipeNames, runSteps, STEP_APPEAR_MS, type LastStepSpeech, type Recipe } from "./daemon.ts";
+import { currentTimelineKind, openTimelineFrame, type TimelineFrame } from "../lib/timeline.ts";
 import { Images, type StartState, type Step } from "./observations.ts";
 import { DEFAULT_DAEMON_LIMITS, Politeness, scopeForRun, type DaemonLimits } from "./safety.ts";
 import { openSurface, SESSION_INPAGE_PATH, topSurface, type Env, type Surface } from "./surface.ts";
@@ -28,6 +29,7 @@ export async function loadRecipes(runDir: string): Promise<Record<string, Recipe
   const recipes: Record<string, Recipe> = {};
   if (!existsSync(dir)) return recipes;
   for (const file of (await readdir(dir)).filter((name) => name.endsWith(".json")).sort()) recipes[file.slice(0, -5)] = await readJson<Recipe>(join(dir, file));
+  for (const [name, recipe] of Object.entries(recipes)) recipeNames.set(recipe.steps, name);
   await markBlockerSteps(runDir, recipes);
   return recipes;
 }
@@ -182,12 +184,51 @@ export interface Replayed {
 
 /** Run recorded steps on a page that is already loaded, and check what they were meant to achieve. */
 export async function replaySteps(env: Env, surface: Surface, steps: Step[], post: Postcondition | null, speech?: LastStepSpeech): Promise<Replayed> {
+  // A replay from a clean page is a frame of the timeline already; steps played on a page of the sweep get one here.
+  if (currentTimelineKind() === "replay") return replayStepsUntimed(env, surface, steps, post, speech);
+  return timedReplay(openTimelineFrame("replay", `recept ${recipeNames.get(steps) ?? "(deel)"}`, recipeOf(steps)), () => replayStepsUntimed(env, surface, steps, post, speech));
+}
+
+const recipeOf = (steps: Step[]): { recipe?: string } => {
+  const name = recipeNames.get(steps);
+  return name ? { recipe: name } : {};
+};
+
+/** Run a replay in its frame of the timeline, if there is one, and close the frame with how it went. */
+async function timedReplay<T extends Replayed>(frame: TimelineFrame | null, work: () => Promise<T>): Promise<T> {
+  if (!frame) return work();
+  try {
+    const replayed = await frame.run(work);
+    frame.end(replayed.ok ? "ok" : "failed", replayed.reasonNl, replayed.timedOut === true);
+    return replayed;
+  } catch (error) {
+    frame.end("failed", (error as Error).message);
+    throw error;
+  }
+}
+
+/** A part of a replay that is no step of the recipe, such as loading the first page or waiting for the postcondition, as a step of the timeline. */
+async function timedPart<T>(what: string, recipe: string | undefined, work: () => Promise<T>, outcome: (value: T) => { ok: boolean; reason?: string | null } = () => ({ ok: true })): Promise<T> {
+  const frame = openTimelineFrame("step", what, { ...(recipe ? { recipe } : {}), action: what });
+  if (!frame) return work();
+  try {
+    const value = await frame.run(work);
+    const { ok, reason } = outcome(value);
+    frame.end(ok ? "ok" : "failed", reason);
+    return value;
+  } catch (error) {
+    frame.end("failed", (error as Error).message);
+    throw error;
+  }
+}
+
+async function replayStepsUntimed(env: Env, surface: Surface, steps: Step[], post: Postcondition | null, speech?: LastStepSpeech): Promise<Replayed> {
   const scratch = await mkdtemp(join(tmpdir(), "loep-sweep-"));
   try {
     const failed = await runSteps(env, surface, steps, new Images(scratch, "step"), undefined, speech);
     if (failed) return { ok: false, reasonNl: `stap ${failed.index + 1} (${failed.command}) ${failed.reason}`, after: null, ...(failed.timedOut ? { timedOut: true } : {}) };
     if (!post) return { ok: true, reasonNl: null, after: null };
-    const after = await holds(surface.page, post, POSTCONDITION_WAIT_MS);
+    const after = await timedPart("voorwaarde", recipeNames.get(steps), () => holds(surface.page, post, POSTCONDITION_WAIT_MS), (held) => ({ ok: held.holds, reason: held.holds ? null : held.detail }));
     return { ok: after.holds, reasonNl: after.holds ? null : `${POSTCONDITION_NOT_HELD_NL}: ${after.detail}`, after };
   } catch (error) {
     return { ok: false, reasonNl: (error as Error).message.split("\n")[0]!, after: null };
@@ -208,25 +249,36 @@ export interface CleanReplay extends Replayed {
  * the page gets a moment first, for a notice that a script adds or shows just after the load. The caller closes the surface's context.
  */
 export async function replayFromClean(env: Env, recipe: Recipe, post: Postcondition | null, start: Partial<StartState> = {}, onContext?: (context: BrowserContext) => void, speech?: LastStepSpeech): Promise<CleanReplay> {
+  const name = recipeNames.get(recipe.steps) ?? recipe.name;
+  return timedReplay(openTimelineFrame("replay", `recept ${name ?? "(zonder naam)"}`, name ? { recipe: name } : {}), () => replayFromCleanUntimed(env, recipe, post, start, onContext, speech));
+}
+
+async function replayFromCleanUntimed(env: Env, recipe: Recipe, post: Postcondition | null, start: Partial<StartState>, onContext: ((context: BrowserContext) => void) | undefined, speech: LastStepSpeech | undefined): Promise<CleanReplay> {
   if (!recipe.start) return { ok: false, reasonNl: "de toestand heeft geen beginpagina", before: null, after: null, surface: null };
+  const name = recipeNames.get(recipe.steps) ?? recipe.name;
   let surface: Surface;
   try {
-    ({ surface } = await openSurface(env, { ...recipe.start, ...start }, onContext));
+    ({ surface } = await timedPart("beginpagina", name, () => openSurface(env, { ...recipe.start!, ...start }, onContext)));
   } catch (error) {
     return { ok: false, reasonNl: `de beginpagina laadt niet: ${(error as Error).message.split("\n")[0]}`, before: null, after: null, surface: null };
   }
-  let before = post ? await holds(surface.page, post) : null;
-  // A notice that a script adds or shows just after the load is not in view yet: look again for a moment until the postcondition no longer holds.
-  if (before?.holds && recipe.steps[0]?.target) {
-    const until = Date.now() + STEP_APPEAR_MS;
-    while (before.holds && Date.now() < until) {
-      await surface.page.waitForTimeout(250);
-      before = await holds(surface.page, post!);
-    }
-  }
+  const before = post ? await timedPart("voorwaarde vooraf", name, () => notYetHeld(surface, recipe, post), (held) => ({ ok: !held.holds, reason: held.holds ? held.detail : null })) : null;
   if (before?.holds) return { ok: false, reasonNl: `de postconditie geldt al op de verse pagina, voor de eerste stap (${before.detail}); ze bewijst dus niets`, before, after: null, surface };
   const replayed = await replaySteps(env, surface, recipe.steps, post, speech);
   return { ...replayed, before, surface };
+}
+
+/** The postcondition on the fresh page. A notice that a script adds or shows just after the load is not in view yet: look again for a moment until the postcondition no longer holds. */
+async function notYetHeld(surface: Surface, recipe: Recipe, post: Postcondition): Promise<Held> {
+  let before = await holds(surface.page, post);
+  if (before.holds && recipe.steps[0]?.target) {
+    const until = Date.now() + STEP_APPEAR_MS;
+    while (before.holds && Date.now() < until) {
+      await surface.page.waitForTimeout(250);
+      before = await holds(surface.page, post);
+    }
+  }
+  return before;
 }
 
 /**
