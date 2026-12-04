@@ -404,11 +404,31 @@ test("a run that might send and ran out of its budget waits for more sends, not 
   evaluation.criteria.find((entry) => entry.id === only)!.missingNl = [spent];
   evaluation.criteria.find((entry) => entry.id === mixed)!.missingNl = [spent];
   const { todo, statusLine } = deriveReport(evaluation);
-  assert.ok(statusLine.openNl.includes("alleen op meer verzendingen, want het budget voor versturen van dit onderzoek was op"), statusLine.openNl);
+  assert.ok(statusLine.openNl.includes("alleen op meer verzendingen: dit onderzoek mocht versturen, maar het budget voor versturen was op"), statusLine.openNl);
   assert.ok(!statusLine.openNl.includes("toestemming om te versturen"), statusLine.openNl);
-  assert.ok(statusLine.openNl.endsWith("Een instrument meet het in een nieuw onderzoek met een groter budget, zie \"Nog uitzoeken\"."), statusLine.openNl);
-  assert.equal(todo.investigate.notSent!.flags, '--test-environment https://chat.voorbeeld.nl --declared-by "<naam>, <functie>" --max-writes <aantal>');
-  assert.match(todo.investigate.notSent!.declarationNl, /^Dit onderzoek mocht versturen, maar het budget voor versturen was op/);
+  // This evaluation could send: a higher budget and a new finishing round measure it, no new evaluation (#899).
+  assert.ok(statusLine.openNl.endsWith("Gaat het budget omhoog, dan meet een nieuwe afmaakronde ze in dit onderzoek, zie \"Nog uitzoeken\"."), statusLine.openNl);
+  assert.ok(!statusLine.openNl.includes("nieuw onderzoek"), statusLine.openNl);
+  const notSent = todo.investigate.notSent!;
+  assert.equal(notSent.flags, "writes --run <run> --max-writes <aantal>");
+  assert.match(notSent.declarationNl, /^Dit onderzoek mocht versturen, maar het budget voor versturen was op/);
+  assert.ok(notSent.originNl.includes(`tasks --run <run> --again ${[only, mixed].join(",")}`), notSent.originNl);
+  assert.equal(notSent.headingNl, "Pas te meten met een hoger budget voor versturen");
+  const worklist = renderMarkdown(evaluation).split("### Nog uitzoeken")[1]!.split("\n## ")[0]!;
+  assert.ok(worklist.includes("**Pas te meten met een hoger budget voor versturen**"), worklist);
+  assert.ok(!worklist.includes("dit onderzoek mocht daar niets versturen"), worklist);
+
+  // Next to a criterion that needs a person, the sentence does not send the reader to a new evaluation either.
+  evaluation.criteria.find((entry) => entry.id === mixed)!.missingNl = [spent, "mens nodig: wat NVDA voorleest bij het menu op P01."];
+  const next = deriveReport(evaluation).statusLine.openNl;
+  assert.ok(next.endsWith("Die meet een nieuwe afmaakronde in dit onderzoek zodra het budget voor versturen omhoog gaat, zie \"Nog uitzoeken\". Bij de andere kan geen instrument verder: een persoon legt het antwoord vast, en daarna telt het mee in de uitkomst."), next);
+
+  // One criterion held back by the budget, one that may not send at all: each is named for what it waits for.
+  evaluation.criteria.find((entry) => entry.id === mixed)!.missingNl = ["versturen niet toegestaan: het formulier naar https://formulier.voorbeeld.nl/aanvraag."];
+  const both = deriveReport(evaluation);
+  assert.ok(both.statusLine.openNl.includes(`wacht er 1 alleen op toestemming om te versturen (${mixed}).`), both.statusLine.openNl);
+  assert.ok(both.statusLine.openNl.includes(`wacht er 1 alleen op meer verzendingen: dit onderzoek mocht versturen, maar het budget voor versturen was op (${only}).`), both.statusLine.openNl);
+  assert.match(both.todo.investigate.notSent!.originNl, new RegExp(`Bij criterium ${only.replaceAll(".", "\\.")} mocht dit onderzoek wel versturen, maar was het budget voor versturen op\\. Daarvoor is geen nieuw onderzoek nodig`));
 });
 
 /** The example evaluation with one recommendation under a criterion that passed. */

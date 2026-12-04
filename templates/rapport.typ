@@ -697,7 +697,7 @@
   (t.investigate.owner, (t.investigate.ownerIntro,), open-points.owner),
   // Places passed on to a failed criterion that nobody ruled on: work for whoever repairs it.
   (t.investigate.toCheck, (t.investigate.toCheckIntro,), open-points.at("toCheck", default: ())),
-  ..if not-sent != none { ((t.investigate.notSent, (t.investigate.notSentIntro, [#not-sent.declarationNl #mono(not-sent.flags)], not-sent.originNl), not-sent.items),) },
+  ..if not-sent != none { ((not-sent.at("headingNl", default: t.investigate.notSent), (not-sent.at("introNl", default: t.investigate.notSentIntro), [#not-sent.declarationNl #mono(not-sent.flags)], not-sent.originNl), not-sent.items),) },
   // A part of the site that did not load: in full, because each point says what and when.
   (t.investigate.unreachable, (t.investigate.unreachableIntro,), open-points.at("unreachable", default: ())),
   (t.investigate.unsorted, (t.investigate.unsortedIntro,), open-points.unsorted),

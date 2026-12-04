@@ -558,7 +558,7 @@ async function main(): Promise<void> {
     }
   }
   // A run that was given a test environment at inventory may write there; every other run holds all writes back.
-  const { DECLARATION_FILE, declareForRun, decideWrites, forgetDeclaration, DEFAULT_WRITE_SPACING_SECONDS, extendDeclaration, grantOriginsOf, grantsOf, LOCAL_TEST_ENVIRONMENT_NL, recordWrites, setRunWrites, raiseWrites, spacingNl, writeAccess, writesForRun } = await import("./lib/writes.ts");
+  const { DECLARATION_FILE, declareForRun, decideWrites, forgetDeclaration, DEFAULT_WRITE_SPACING_SECONDS, extendDeclaration, grantMaxWrites, grantOriginsOf, grantsOf, LOCAL_TEST_ENVIRONMENT_NL, recordWrites, setRunWrites, raiseWrites, scaleUpNl, spacingNl, writeAccess, writesForRun } = await import("./lib/writes.ts");
   // `writes --add-origin` extends a declaration, so it takes --declared-by too.
   const extending = command === "writes" && values["add-origin"] !== undefined;
   if (command !== "inventory" && (values["allow-writes"] || values["test-environment"] !== undefined || (values["declared-by"] !== undefined && !extending) || (values["max-writes"] !== undefined && command !== "writes"))) {
@@ -738,7 +738,7 @@ async function main(): Promise<void> {
       for (const grant of permission ? grantsOf(permission) : []) {
         const origins = grantOriginsOf(grant);
         process.stdout.write(`versturen toegestaan naar ${origins.join(" en ")}${grant.declaredBy ? `, verklaard door ${grant.declaredBy.name} (${grant.declaredBy.role})` : ""}\n`);
-        process.stdout.write(`budget voor versturen: ten hoogste ${grant.maxWrites} verzendingen naar ${origins.length > 1 ? "die origins samen" : "die origin"} voor de hele run, alle agents en de veegronde samen${spacingNl(grant.spacingSeconds ?? DEFAULT_WRITE_SPACING_SECONDS)}. Zoveel berichten of formulieren krijgt de ontvanger ten hoogste.\n`);
+        process.stdout.write(`budget voor versturen: ten hoogste ${grant.maxWrites} verzendingen naar ${origins.length > 1 ? "die origins samen" : "die origin"} voor de hele run${scaleUpNl(grant)}, alle agents en de veegronde samen${spacingNl(grant.spacingSeconds ?? DEFAULT_WRITE_SPACING_SECONDS)}. Zoveel berichten of formulieren krijgt de ontvanger ten hoogste.\n`);
         // Say where the declaration ends up, so nobody finds their name somewhere they did not expect.
         if (grant.declaredBy) process.stdout.write(`let op: de naam staat in manifest.json van deze run; het rapport en de verklaring noemen alleen de functie (${grant.declaredBy.role}). Wie de map van de run deelt of publiceert, deelt ook de naam.\n`);
       }
@@ -951,7 +951,7 @@ async function main(): Promise<void> {
       refuseUnderSeal(`${values.run}/manifest.json`);
       const raised = await raiseWrites(values.run, values["max-writes"], recording, undefined, values.origin);
       const grant = grantsOf(raised).find((candidate) => values.origin === undefined || grantOriginsOf(candidate).includes(new URL(values.origin).origin))!;
-      process.stdout.write(`budget voor versturen${raised.alsoGrants ? ` naar ${grantOriginsOf(grant).join(" en ")}` : ""}: ten hoogste ${grant.maxWrites} verzendingen voor de hele run. Open punten over een budget dat op was, meet een nieuwe afmaakronde: tasks --again <criteria>\n`);
+      process.stdout.write(`budget voor versturen${raised.alsoGrants ? ` naar ${grantOriginsOf(grant).join(" en ")}` : ""}: ten hoogste ${grantMaxWrites(grant, values.run)} verzendingen voor de hele run. Open punten over een budget dat op was, meet een nieuwe afmaakronde: tasks --again <criteria>\n`);
       return;
     }
     case "mail": {

@@ -136,6 +136,16 @@ function section(text: string, heading: string): string {
 
 const TASKS = justTasks(read("justfile"));
 
+
+test("a criterion the budget for sending held back gets a finishing round while the run has budget left (#899)", () => {
+  const held = "versturen niet toegestaan: het budget voor versturen van deze run is op voor dit criterium (6 van 10 verstuurd; de rest is voor criteria die nog niets verstuurden, en daarna voor de afmaakronde): de foutmelding van de server bij een ongeldige alias.";
+  const elsewhere = "versturen niet toegestaan: wat de chat van https://chat.voorbeeld.nl antwoordt.";
+  const standing = (missingNl: string[]) => ({ round: "final" as const, verdict: { criterion: "3.3.3", outcome: "cantTell", rule: "R1", summaryNl: "", observations: [], findings: [], missingNl } as unknown as Parameters<typeof pointsToFinish>[0]["verdict"] });
+  assert.deepEqual(pointsToFinish(standing([held]), null, true), [held]);
+  assert.equal(pointsToFinish(standing([held]), null, false), null, "with nothing left there is nothing for the round to send");
+  assert.equal(pointsToFinish(standing([elsewhere]), null, true), null, "a point that may not send at all waits for a declaration, not for a round");
+});
+
 test("the code that calls the toolbox itself carries the layer, like the task files do", () => {
   // The descriptions were the visible half. The backlog, the workflow of a run and the recipes write their own command lines, and those went stale unseen.
   const callers = ["skills/nldd-a11y-audit/onderzoek.workflow.js", ...readdirSync(join(ROOT, "toolbox/src/harness")).filter((file) => file.endsWith(".ts")).map((file) => `toolbox/src/harness/${file}`), "justfile"];

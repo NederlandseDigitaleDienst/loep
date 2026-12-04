@@ -64,7 +64,7 @@ import { CRITERIA, criterionById } from "../lib/wcag.ts";
 import { agentLoginNl } from "../lib/login.ts";
 import { agentMailboxNl } from "../lib/mailbox.ts";
 import { readsAllowedNl } from "../lib/reads.ts";
-import { budgetEmptyNl, criterionSender, DEFAULT_MAX_WRITES, DEFAULT_WRITE_SPACING_SECONDS, grantOriginsOf, grantsOf, reservedNl, reservedWrites, spacingNl, WRITES_BLOCKED_NL, writeBudget, writeBudgets, writeBudgetsNl, writesAfterExtensions, writesAfterRaises, writesAllowedNl, writesForRun, writesLow, type WriteBudget, type WriteGrant, type WritePermission } from "../lib/writes.ts";
+import { budgetEmptyNl, criterionSender, DEFAULT_WRITE_SPACING_SECONDS, grantMaxWrites, grantOriginsOf, grantsOf, reservedNl, reservedWrites, spacingNl, WRITES_BLOCKED_NL, writeBudget, writeBudgets, writeBudgetsNl, writesAfterExtensions, writesAfterRaises, writesAllowedNl, writesForRun, writesLow, type WriteBudget, type WriteGrant, type WritePermission } from "../lib/writes.ts";
 import { sweepCandidates } from "../lib/statusmessages.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
@@ -580,8 +580,10 @@ export const NO_VERDICT_OUTAGE_NL = "De beoordeling is door een storing van het 
  * needs one when the evaluation itself left the question open: the final verdict is "cantTell"
  * with a point about coverage, budget or a probe, or no final verdict came at all. Every open
  * point is listed, also one for the owner of the site: the agent may settle it or leave it.
+ * `budgetLeft`: the run may send and its budget is not used up. A point that the budget for sending
+ * held back is then for this round too, which may use what was kept for criteria that sent nothing (#899).
  */
-export function pointsToFinish(standing: Standing, missedBy: SkipKind | null = null): string[] | null {
+export function pointsToFinish(standing: Standing, missedBy: SkipKind | null = null, budgetLeft = false): string[] | null {
   if (standing.round !== "final") {
     const outage = missedBy === "storing";
     const missed = standing.round === "judge" ? (outage ? NO_FINAL_OUTAGE_NL : NO_FINAL_NL) : outage ? NO_VERDICT_OUTAGE_NL : NO_VERDICT_NL;
@@ -590,7 +592,14 @@ export function pointsToFinish(standing: Standing, missedBy: SkipKind | null = n
   const verdict = standing.verdict!;
   const points = verdict.missingNl ?? [];
   // A point without a kind is from before the kinds existed: nobody can say it is the owner's, so it is the evaluation's.
-  return verdict.outcome === "cantTell" && points.some((point) => openPoint(point).kind?.reader !== "owner") ? points : null;
+  const heldBack = (point: string): boolean => budgetLeft && openPoint(point).kind?.prefix === NOT_SENT && SENDING_BUDGET_OUT.test(point);
+  return verdict.outcome === "cantTell" && points.some((point) => openPoint(point).kind?.reader !== "owner" || heldBack(point)) ? points : null;
+}
+
+/** Whether a run may send and has something left of a budget: what `pointsToFinish` takes as `budgetLeft`. */
+export function sendingBudgetLeft(runDir: string): boolean {
+  const permission = writesForRun(runDir);
+  return permission !== null && writeBudgets(runDir, permission).some((budget) => budget.left > 0);
 }
 
 /** The verdict that counts for a criterion, as `evaluate` takes it: that of the finishing round when it is current, otherwise that of the verifier. */
@@ -936,7 +945,12 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
   const base = { run: absoluteRun, cli, siteModel: join(absoluteRun, "site.json"), login: `${agentLoginNl(run.login)}${agentMailboxNl(runDir, cliCall(cli, "mail"), absoluteRun)}` };
   const readsNl = readsAllowedNl(run.reads ?? []);
   // The budget as it was set, not what is left of it: the task stays the same while agents send, and its hash with it.
-  const grantBudgetNl = (grant: WriteGrant): string => `${grant.maxWrites ?? DEFAULT_MAX_WRITES} verzendingen voor de hele run${spacingNl(grant.spacingSeconds ?? DEFAULT_WRITE_SPACING_SECONDS)}, gedeeld door alle agents en de veegronde${reservedWrites(grant) > 0 ? `; ${reservedNl(reservedWrites(grant))}. De sessies van één criterium (beoordelaar, verifieerder, afmaker) tellen samen als één` : ""}`;
+  // A budget that grows with the site model is what the model gives it now: the model is fixed before the tasks are written.
+  const grantBudgetNl = (grant: WriteGrant): string => {
+    const max = grantMaxWrites(grant, runDir);
+    const reserved = reservedWrites(grant, max);
+    return `${max} verzendingen voor de hele run${spacingNl(grant.spacingSeconds ?? DEFAULT_WRITE_SPACING_SECONDS)}, gedeeld door alle agents en de veegronde${reserved > 0 ? `; ${reservedNl(reserved)}. De sessies van één criterium (beoordelaar, verifieerder, afmaker) tellen samen als één. De afmaakronde mag ook dat laatste deel gebruiken` : ""}`;
+  };
   // A run with more than one grant names the budget of each, with its origins.
   const budgetNlOf = (writes: WritePermission): string => {
     const grants = grantsOf(writes);
@@ -1124,6 +1138,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
   }
   let finishers = 0;
   if (finishDecided) {
+    const budgetLeft = sendingBudgetLeft(runDir);
     // What every round passed on to another criterion. The finishing round comes after every verifier, so it gets what they passed on;
     // what another finishing round passed on reaches only a round that runs again (`--again`), since they run side by side.
     const passing = await passingOf(runDir, tasks.map((task) => ({ ...task, ...(again.has(task.criterion) ? {} : { finish: earlierVerify.get(task.criterion)?.finish }) })), observations);
@@ -1134,7 +1149,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
       let earlierRounds = was?.finish?.earlier ?? [];
       let ranAgain = Boolean(was?.finish && (was.finish.again || earlierRounds.length > 0));
       const missed = missedBy(runDir, task, standing);
-      let points = ranAgain ? was!.finish!.points : pointsToFinish(standing, missed);
+      let points = ranAgain ? was!.finish!.points : pointsToFinish(standing, missed, budgetLeft);
       const unruled = passedOnPoints(passing, task.criterion, standing, observations.records);
       if (!ranAgain && unruled.length > 0) points = [...(points ?? standing.verdict?.missingNl ?? []), ...unruled];
       if (again.has(task.criterion)) {
@@ -1438,10 +1453,12 @@ export async function instrumentPending(runDir: string, options: { run?: RunData
   let finisherTasksMissing = false;
   if (walks.length + judges.length + verifiers.length === 0 && !verifierTasksMissing) {
     const passing = await passingOf(runDir, index.tasks.map((task) => ({ ...task, finish: null })), observations);
+    // A finisher written while there was budget stays open once the budget runs out: it then writes that down itself.
+    const budgetLeft = sendingBudgetLeft(runDir);
     for (const task of index.tasks) {
       // A round that was asked for again is open until its verdict comes, whatever the verdicts before it say.
       const standing = await standingVerdict(runDir, task, observations);
-      if (!task.finish?.earlier?.length && !task.finish?.again && !pointsToFinish(standing) && passedOnPoints(passing, task.criterion, standing, observations.records).length === 0) continue;
+      if (!task.finish?.earlier?.length && !task.finish?.again && !pointsToFinish(standing, null, budgetLeft || Boolean(task.finish)) && passedOnPoints(passing, task.criterion, standing, observations.records).length === 0) continue;
       if (!task.finish) finisherTasksMissing = true;
       else if (!(await instrumentVerdictIsCurrent(runDir, task, "finish", observations))) {
         if (skipped(runDir, task.finish.output)) given.push(`afmaakronde ${task.criterion}`);
@@ -1604,7 +1621,9 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
   // The budget of the origin the point names; a point that names none is held against the budget with the least left.
   const budgetOf = (origins: string[]): WriteBudget | null => {
     if (!permission) return null;
-    const budgets = origins.length > 0 ? [writeBudget(runDir, permission, Date.now(), criterionSender(task.criterion), origins[0])] : writeBudgets(runDir, permission, Date.now(), criterionSender(task.criterion));
+    // A finisher is asked by its own session: the finishing round may use what was kept for criteria that sent nothing (#899).
+    const sender = round === "finish" ? part.session : criterionSender(task.criterion);
+    const budgets = origins.length > 0 ? [writeBudget(runDir, permission, Date.now(), sender, origins[0])] : writeBudgets(runDir, permission, Date.now(), sender);
     return budgets.reduce((least, budget) => (budget.left < least.left ? budget : least));
   };
   problems.push(...notSentPointProblems(verdict.missingNl, permission, budgetOf));
