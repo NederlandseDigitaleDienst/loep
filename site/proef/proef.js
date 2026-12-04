@@ -472,7 +472,10 @@
       var lm = lastMark[side];
       var list = side === "L" ? el.left : el.right;
       // In the overview no lines, only the flash on the page: a line is for close up, over a short distance.
-      if (!lm || !list.lastChild || cam.s < 0.3 || mode !== "playing" && mode !== "paused") { path.setAttribute("d", ""); return; }
+      // Never over a caption, the report or the chain; in a hold only the line of that moment.
+      var covered = caption.classList.contains("pf-on") || chainBox.classList.contains("pf-on") || (report && report.frame.classList.contains("pf-on"));
+      var quiet = holding !== null && !holds[holding].lines;
+      if (!lm || !list.lastChild || cam.s < 0.3 || covered || quiet || mode !== "playing" && mode !== "paused") { path.setAttribute("d", ""); return; }
       if (!lineEnd[side]) {
         var r = (grown[side] || list.lastChild).getBoundingClientRect();
         lineEnd[side] = { x: (side === "L" ? r.right : r.left) - stage.left, y: r.top + r.height / 2 - stage.top };
@@ -493,7 +496,8 @@
   var keys = [];
   function key(t, s) { keys.push([t, s]); }
   var holds = [];
-  function hold(t, seconds, path, actions, tick) { holds.push({ t: t, d: seconds, path: path, actions: actions || [], tick: tick }); }
+  // A hold may say that its own line, from the tile to its place, belongs to the moment.
+  function hold(t, seconds, path, actions, tick) { var h = { t: t, d: seconds, path: path, actions: actions || [], tick: tick }; holds.push(h); return h; }
 
   function step(command) { return D.steps.filter(function (s) { return s.command === command; }); }
   var inventory = step("inventory")[0], sample = step("sample")[0], explore = step("explore")[0];
@@ -734,7 +738,7 @@
   // The run measured contrast in four passes at the same time (light and dark, 1280 and 320 wide),
   // each pass walking the pages in the order of the sample. So all four stand on the same page:
   // the page shows light on the left and dark on the right, every pass lands in the margin.
-  var perPage = (contrast.to - contrast.from) / pages.length;
+  var perPage = (contrast.to - contrast.from) / pages.length, zoomAt = 0;
   function swatch(e, m, outcome) {
     var edge = m[7] != null && m[8] != null && ratio(m[7]) === ratio(m[8]);
     return { k: "swatch", fg: m[10], bg: m[11], word: (m[9] || "").split(/\s+/)[0].slice(0, 9) || D.kinds[m[1]],
@@ -773,6 +777,7 @@
     // to load, so the blurry 640-px picture showed close up. Now the copy loads when contrast begins.
     at(contrast.from - 5, function () { live(zoomPage, "zoom", { scheme: "light" }); });
     at(contrast.to, function () { drop(zoomPage, "zoom"); });
+    zoomAt = t;
     hold(t + 0.0001, 8, [
       [0, null],
       [1.5, function () { return on(zoomPage, box); }],
@@ -1154,6 +1159,10 @@
 
   events.sort(function (a, b) { return a[0] - b[0]; });
   keys.sort(function (a, b) { return a[0] - b[0]; });
+  // Lines only in the holds where the line is the moment: the close-up of a contrast, the Tabs of 2.4.3,
+  // the measurements that carry the finding, and the Tabs after the report.
+  var lineMoments = [zoomAt, M.judge.at, M.check.at, M.finding.at, M.report];
+  holds.forEach(function (h) { h.lines = lineMoments.some(function (x) { return Math.abs(h.t - x) < 0.01; }); });
   holds.sort(function (a, b) { return a.t - b.t; });
 
   // ---------- the panel ----------
