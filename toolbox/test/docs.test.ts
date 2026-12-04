@@ -711,6 +711,10 @@ test("an agent that says the site is down or refuses the run is believed only wh
   const lost = await runWorkflow(1, [{ phase: "judges", judges: ["1.1.0"] }], undefined, undefined, { trouble: (what, call) => (what === "stand" ? (call > 2 ? "throw" : undefined) : "site") });
   assert.deepEqual(lost.toolbox.attempts, {});
   assert.match(lost.result.paused!, /^storing van het model, run gepauzeerd; /);
+  // A check that comes back without siteSeen (loep's own runner does not hold it to the schema) failed as well: no attempt.
+  const without = await runWorkflow(1, [{ phase: "judges", judges: ["1.1.0"] }, { phase: "done" }], undefined, undefined, { trouble: (what) => (what === "stand" ? undefined : "site"), seen: () => ({ siteSeen: undefined }) as Partial<WorkflowState> });
+  assert.deepEqual(without.toolbox.attempts, {});
+  assert.ok(without.logs.some((line) => line.startsWith("de melding van 1.1.0 over de site is niet nagegaan: de controle gaf geen siteSeen terug")));
 });
 
 test("a pause after a 429 pauses the workflow as well: no agent starts while the site is not asked anything", async () => {

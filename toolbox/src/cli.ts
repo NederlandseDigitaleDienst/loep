@@ -116,7 +116,8 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          The phase the run is in and the tasks that are still open, as JSON, each with
                                          its attempts. --brief gives only the ids and attempts, for the workflow.
                                          --site-said names tasks whose agent said the site has an outage or refuses
-                                         the run; siteSeen lists those whose session ran into a blockade of the run
+                                         the run; siteSeen lists those whose session ran into an outage or refusal
+                                         of the site at its last measuring command
   waves --run <run> [--agent opencode|claude --model <model> [--command <program>] [--pass-env <name>]... [--images]]
        [--at-once <n>] [--never-open <host>]... [--models <role>=<model>,...] [--sending-accepted]
                                          The rounds of the workflow, started by loep itself: one agent per task, the

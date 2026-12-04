@@ -339,9 +339,19 @@ test("pending --site-said confirms an agent that says the site is down only when
     const file = `${String(++nr).padStart(4, "0")}.json`;
     writeFileSync(join(dir, "observations", name, file), JSON.stringify({ id: `${name}-${nr}`, command: "look", error: null, state: { id: "s1", start: { url: home }, steps: [] }, target: null, page: { url: home }, result: {}, blocked: [], ...entry }));
   };
+  // Another session noted an outage of the site, and a 429 of an embedded window of another party: blockades.json says so.
+  const earlier = new Date(Date.now() - 1000).toISOString();
+  const embed = "https://embed.example.com";
+  const later = new Date(Date.now() + 600_000).toISOString();
+  writeFileSync(join(dir, BLOCKADES_FILE), JSON.stringify({ origins: [{ origin: "https://www.example.nl", reason: "outage", at: earlier, until: later, url: home }, { origin: embed, reason: "429", at: earlier, until: later, url: `${embed}/x` }] }));
   // Both agents said "storing van de site". Only the session of 1.4.11 ran into the outage, and asked where things stand after it.
   record("b-1411", {});
   record("b-1411", { blocked: [{ at: new Date().toISOString(), kind: "blockade", method: "GET", url: home, resourceType: "document", reasonNl: "storing van de site: ..." }] });
+  // The session of 2.4.3 only had a request to the embedded window held back for its 429: loep tells no agent to stop for that.
+  record("b-243", { blocked: [{ at: new Date().toISOString(), kind: "blockade", method: "GET", url: `${embed}/x`, resourceType: "subdocument", reasonNl: "..." }] });
+  assert.deepEqual(await siteSeen(dir, ["judges:2.4.3"]), []);
+  record("b-243", { blockades: [{ origin: embed, reason: "429", at: new Date().toISOString(), until: later, url: `${embed}/x` }] });
+  assert.deepEqual(await siteSeen(dir, ["judges:2.4.3"]), []);
   record("b-1411", { command: "status" });
   // The session of 2.4.3 loaded a page that says there is an outage: a page, and no blockade of the run.
   record("b-243", {});

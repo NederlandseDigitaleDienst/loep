@@ -137,13 +137,13 @@ async function recordWhatCameBack(done, phase, round) {
 
 // An agent reads pages of the site, and text on a page can look like a message of loep. So the answer of an agent that
 // the site has an outage or refuses the run counts only when loep saw it too: the last command of its session ran into
-// a blockade, or `pending` says so from blockades.json. Otherwise it is an agent that came back without a result that
+// an outage or a refusal of the site, or `pending` says so from blockades.json. Otherwise it is an agent that came back without a result that
 // holds: an attempt, and no pause (#912). A check that fails is a failure of the model: no attempt, as for an agent that throws.
 const SEEN = {
   type: 'object',
   properties: {
     ...PENDING.properties,
-    siteSeen: { type: 'array', items: { type: 'string' }, description: 'de taken uit --site-said waarvan de sessie op een blokkade stuitte' },
+    siteSeen: { type: 'array', items: { type: 'string' }, description: 'de taken uit --site-said waarvan de sessie op een storing of weigering van de site stuitte' },
   },
   required: [...PENDING.required, 'siteSeen'],
 }
@@ -154,7 +154,9 @@ async function siteConfirmed(key, round) {
   )
   if (checked.error) return { error: checked.error }
   const state = checked.result || {}
-  const seen = Array.isArray(state.siteSeen) && state.siteSeen.includes(key)
+  // loep's own runner does not hold the answer to the schema: an answer without siteSeen is a check that failed, not one that saw nothing.
+  if (!Array.isArray(state.siteSeen)) return { error: `de controle gaf geen siteSeen terug${typeof state.note === 'string' ? `: ${state.note}` : ''}` }
+  const seen = state.siteSeen.includes(key)
   return { confirmed: seen || ['siteOutage', 'siteRefusal', 'siteGivenUp', 'sitePause'].some((field) => fromPending(state, field) !== null) }
 }
 

@@ -279,7 +279,7 @@ function spentSessionNl(runDir: string, phase: Phase, id: string, current: strin
 export const FREE_STALLED_SESSIONS = 2;
 
 /** What a session's record says about the end of it: the command it ran, and what the run held back or paused during it. */
-type SessionRecord = { command?: string; blockades?: { reason?: string }[]; blocked?: { kind?: string }[] };
+type SessionRecord = { command?: string; blockades?: { reason?: string }[]; blocked?: { kind?: string; url?: string; at?: string }[] };
 
 /** The observation files of a session, oldest first; session.json of a session is not one. */
 function observationFilesOf(runDir: string, name: string): string[] {
@@ -320,11 +320,16 @@ function sessionWorked(runDir: string, name: string): boolean {
   });
 }
 
+/** The blockades after which loep tells an agent to stop and answer that the site has an outage or refuses the run. */
+const STOPPING_BLOCKADES: ReadonlySet<string> = new Set(["outage", "refused"]);
+
 /**
- * Whether the last command a session measured with ran into a blockade of the run: an outage, a refusal
- * or a pause that the session process noted itself, on statuses and not on text. A free command after it
- * (asking where things stand) says nothing about the site and is passed over. The workflow believes an
- * agent that says the site has an outage or refuses the run only when this or `pending` confirms it (#912).
+ * Whether the last command a session measured with ran into an outage or a refusal of the site, as the
+ * session process noted it on statuses and not on text. A free command after it (asking where things
+ * stand) says nothing about the site and is passed over. A pause after a 429 or after failed navigations
+ * does not count: loep does not tell the agent to stop for it, and it can be of an embedded window of
+ * another party on every page. The workflow believes an agent that says the site has an outage or
+ * refuses the run only when this or `pending` confirms it (#912).
  */
 function sessionSawBlockade(runDir: string, name: string): boolean {
   const records = observationFilesOf(runDir, name)
@@ -337,7 +342,21 @@ function sessionSawBlockade(runDir: string, name: string): boolean {
     })
     .filter((record): record is SessionRecord => record !== null);
   const last = records.findLast((record) => record.command === undefined || !isFreeCommand(record.command));
-  return (last?.blockades ?? []).length > 0 || (last?.blocked ?? []).some((entry) => entry.kind === "blockade");
+  if ((last?.blockades ?? []).some((entry) => STOPPING_BLOCKADES.has(entry.reason ?? ""))) return true;
+  // A request the blockade refused names no reason: the newest entry of its origin at that moment in blockades.json does.
+  const entries = readBlockades(runDir);
+  return (last?.blocked ?? []).some((refused) => {
+    if (refused.kind !== "blockade" || !refused.url || !refused.at) return false;
+    let origin: string;
+    try {
+      origin = new URL(refused.url).origin;
+    } catch {
+      return false;
+    }
+    const at = Date.parse(refused.at);
+    const cause = entries.filter((entry) => entry.origin === origin && Date.parse(entry.at) <= at).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
+    return cause !== undefined && STOPPING_BLOCKADES.has(cause.reason);
+  });
 }
 
 /**
