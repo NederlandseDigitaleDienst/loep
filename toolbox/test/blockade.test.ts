@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { launchBrowser, loadPage, newContext, spaceNavigations } from "../src/browser/session.ts";
-import { Blockade, BLOCKADES_FILE, blockadesNl, endOf, FAILURE_PAUSE_SECONDS, isLasting, LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, MAX_FAILED_NAVIGATIONS, MAX_REFUSAL_PAUSES, MAX_REFUSED_NAVIGATIONS, OriginBlocked, readBlockades, REFUSAL_PAGE_BYTES, refusedRunNl, retryAfterSeconds, runBlockade, setRunBlockade, SHORT_RETRY_AFTER_SECONDS, siteGivenUpNl, siteRefusalNl, TOO_MANY_BUDGET_SECONDS, TOO_MANY_PAUSE_SECONDS, type BlockadeEntry } from "../src/session/blockade.ts";
+import { Blockade, BLOCKADES_FILE, blockadesNl, endOf, FAILURE_PAUSE_SECONDS, isLasting, LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, MAX_FAILED_NAVIGATIONS, MAX_REFUSAL_PAUSES, MAX_REFUSED_NAVIGATIONS, OriginBlocked, readBlockades, REFUSAL_PAGE_BYTES, refusedRunNl, RELAPSE_SECONDS, retryAfterSeconds, runBlockade, setRunBlockade, SHORT_RETRY_AFTER_SECONDS, siteGivenUpNl, siteRefusalNl, TOO_MANY_BUDGET_SECONDS, TOO_MANY_PAUSE_SECONDS, type BlockadeEntry } from "../src/session/blockade.ts";
 import { writeManifest } from "../src/lib/manifest.ts";
 import { runSlowedBy429, SLOW_AFTER_429_MS, SLOWED_FILE, slowedAfter429Nl } from "../src/lib/pace.ts";
 import { Daemon } from "../src/session/daemon.ts";
@@ -665,7 +665,7 @@ test("short pauses the site asked for do not count toward the doubling, and Retr
   assert.equal(answer(new Date(clock - 5_000).toUTCString()), 1);
 });
 
-test("an outage pauses longer each time the one request after a pause gets no answer, ends with an answer or a page that loads, and starts short again", async () => {
+test("an outage pauses longer each time the one request after a pause gets no answer, ends with an answer or a page that loads, and keeps growing when the site falls over again at once", async () => {
   const run = newRun();
   let clock = Date.parse("2026-10-23T07:41:00Z");
   let answers = false;
@@ -708,9 +708,10 @@ test("an outage pauses longer each time the one request after a pause gets no an
   assert.equal(blockade.refuses("https://www.example.nl/"), null);
   assert.ok(readBlockades(run).at(-1)!.back);
   assert.deepEqual(await new Blockade(run, () => clock, async () => false).outages(), []);
-  // A new outage is a new one: its first pause is short again. A page of the origin that loads ends it too.
+  // The site answers and falls over again at once: that is the same outage, so the pause keeps the length the chain
+  // had reached instead of starting short again. A page of the origin that loads ends it too.
   failThrice();
-  assert.equal(endOf(blockade.refuses("https://www.example.nl/")!)! - clock, FAILURE_PAUSE_SECONDS * 1000);
+  assert.equal(endOf(blockade.refuses("https://www.example.nl/")!)! - clock, LONGEST_FAILURE_PAUSE_SECONDS * 1000);
   blockade.loaded("https://www.example.nl/");
   assert.equal(blockade.refuses("https://www.example.nl/"), null);
   assert.match(blockadesNl(run)[0]!, /^https:\/\/www\.example\.nl had een storing: de site antwoordde niet vanaf 2026-10-23 om \d\d:\d\d, en het onderzoek wachtte 7 keer een pauze af; de site antwoordde weer om \d\d:\d\d\./);
@@ -718,6 +719,114 @@ test("an outage pauses longer each time the one request after a pause gets no an
   failThrice();
   assert.match(new OriginBlocked("https://www.example.nl/", blockade.refuses("https://www.example.nl/")!).message, /^https:\/\/www\.example\.nl\/ is niet opgevraagd: storing van de site: /);
   assert.equal(isLasting(blockade.refuses("https://www.example.nl/")!), false);
+});
+
+test("a chain of outages that finally stays down keeps the longest pause instead of falling back to a shorter one", async () => {
+  const run = newRun();
+  let clock = Date.parse("2026-10-23T07:41:00Z");
+  let answers = true;
+  const blockade = new Blockade(run, () => clock, async () => answers);
+  const settled = async (done: (entries: BlockadeEntry[]) => boolean): Promise<BlockadeEntry[]> => {
+    for (let tries = 0; tries < 100 && !done(readBlockades(run)); tries++) await new Promise((resolve) => setTimeout(resolve, 20));
+    return readBlockades(run);
+  };
+  const failThrice = (): void => {
+    for (let attempt = 0; attempt < MAX_FAILED_NAVIGATIONS; attempt++) blockade.failed(`https://www.example.nl/${attempt}`);
+  };
+  blockade.loaded("https://other.example.nl/");
+  // Four rounds in which the site answers after the pause and falls over again at once: the pause reaches its maximum.
+  for (let round = 0; round < 4; round++) {
+    clock += 1000;
+    failThrice();
+    const outage = blockade.refuses("https://www.example.nl/")!;
+    clock = endOf(outage)! + 1;
+    assert.equal(await blockade.pause("https://www.example.nl/", LONGEST_FAILURE_PAUSE_SECONDS), null);
+  }
+  clock += 1000;
+  failThrice();
+  const before = blockade.refuses("https://www.example.nl/")!;
+  assert.equal(endOf(before)! - clock, LONGEST_FAILURE_PAUSE_SECONDS * 1000);
+  // The site stops answering at all: the pause after that failed probe is not shorter than the one it had.
+  answers = false;
+  clock = endOf(before)! + 1;
+  const noted = readBlockades(run).length;
+  blockade.refuses("https://www.example.nl/");
+  const entries = await settled((now) => now.length > noted);
+  assert.ok(entries.length > noted, "the failed probe noted the outage");
+  const last = entries.at(-1)!;
+  assert.ok(Date.parse(last.at) > Date.parse(before.at), "the new entry is a new one");
+  assert.equal(Date.parse(last.until!) - Date.parse(last.at), LONGEST_FAILURE_PAUSE_SECONDS * 1000);
+});
+
+test("a failed request long after the pause still doubles the pause: the site never answered in between", async () => {
+  const run = newRun();
+  let clock = Date.parse("2026-10-23T07:41:00Z");
+  const blockade = new Blockade(run, () => clock, async () => false);
+  blockade.loaded("https://other.example.nl/");
+  clock += 1000;
+  for (let attempt = 0; attempt < MAX_FAILED_NAVIGATIONS; attempt++) blockade.failed(`https://www.example.nl/${attempt}`);
+  const first = blockade.refuses("https://www.example.nl/")!;
+  assert.equal(endOf(first)! - clock, FAILURE_PAUSE_SECONDS * 1000);
+  // Nothing asks the site until `pending` runs, well past a relapse after the end of the pause.
+  clock = endOf(first)! + (RELAPSE_SECONDS + 600) * 1000;
+  const [second] = await blockade.outages();
+  assert.notEqual(second, first, "the failed request noted a new pause");
+  assert.equal(endOf(second!)! - clock, 2 * FAILURE_PAUSE_SECONDS * 1000);
+});
+
+test("a note that comes after the navigations timed out still counts from when the site began to fail", async () => {
+  const run = newRun();
+  let clock = Date.parse("2026-10-23T07:41:00Z");
+  const blockade = new Blockade(run, () => clock, async () => true);
+  const url = "https://www.example.nl/";
+  const fail = (): void => {
+    for (let attempt = 0; attempt < MAX_FAILED_NAVIGATIONS; attempt++) {
+      clock += 40_000;
+      blockade.failed(`${url}${attempt}`);
+    }
+  };
+  blockade.loaded("https://other.example.nl/");
+  // A first outage, answered at once.
+  clock += 1000;
+  fail();
+  clock = endOf(blockade.refuses(url)!)! + 1;
+  assert.equal(await blockade.pause(url, LONGEST_FAILURE_PAUSE_SECONDS), null);
+  // The site begins to refuse 500 s later. Three navigations of 40 s each mean the note only comes at 620 s, which
+  // is outside the relapse window if it is measured from the note.
+  clock += 500_000;
+  const began = clock;
+  fail();
+  const second = blockade.refuses(url)!;
+  assert.equal(Date.parse(second.at) - began, 3 * 40_000, "the note comes after the three navigations timed out");
+  assert.equal(endOf(second)! - Date.parse(second.at), 2 * FAILURE_PAUSE_SECONDS * 1000, "500 s after the answer is a relapse");
+  clock = endOf(second)! + 1;
+  assert.equal(await blockade.pause(url, LONGEST_FAILURE_PAUSE_SECONDS), null);
+  // A third outage 100 s after the answer: the chain has two links, and the late note of the second does not break it.
+  clock += 100_000;
+  fail();
+  const third = blockade.refuses(url)!;
+  assert.equal(endOf(third)! - Date.parse(third.at), 4 * FAILURE_PAUSE_SECONDS * 1000);
+});
+
+test("a site that was back for longer than a relapse stays a new outage, with the short pause", async () => {
+  const run = newRun();
+  let clock = Date.parse("2026-10-23T07:41:00Z");
+  const blockade = new Blockade(run, () => clock, async () => true);
+  const failThrice = (): void => {
+    for (let attempt = 0; attempt < MAX_FAILED_NAVIGATIONS; attempt++) blockade.failed(`https://www.example.nl/${attempt}`);
+  };
+  blockade.loaded("https://other.example.nl/");
+  clock += 1000;
+  failThrice();
+  const first = blockade.refuses("https://www.example.nl/")!;
+  clock = endOf(first)! + 1;
+  // The one request answers, so the site is back.
+  assert.equal(blockade.refuses("https://www.example.nl/"), first);
+  assert.equal(await blockade.pause("https://www.example.nl/", LONGEST_FAILURE_PAUSE_SECONDS), null);
+  // It stays up longer than a relapse counts for, and falls over again.
+  clock += (RELAPSE_SECONDS + 60) * 1000;
+  failThrice();
+  assert.equal(endOf(blockade.refuses("https://www.example.nl/")!)! - clock, FAILURE_PAUSE_SECONDS * 1000);
 });
 
 test("the sweep asks a blocked origin nothing, notes a 429 it gets itself, and sees what another process noted", async () => {

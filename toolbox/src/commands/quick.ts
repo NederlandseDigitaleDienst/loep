@@ -90,8 +90,8 @@ export async function quick(options: QuickOptions): Promise<{ summary: QuickSumm
   if (options.url) {
     if (existsSync(join(run, "inventory.json"))) throw new Error(`${run} heeft al een inventaris; geef een nieuwe map op, of meet deze run met: quick --run ${run}`);
     say(`pagina's zoeken op ${options.url}, hooguit ${options.maxPages}`);
-    // With a fixed list the pages are the same every time, which a comparison in a pipeline needs.
-    await step(["inventory", options.url, "--out", run, "--max-pages", String(options.maxPages), ...(options.urlsFile ? ["--urls", options.urlsFile] : [])], "inventory");
+    // With a fixed list the pages are the same every time, which a comparison in a pipeline needs: the list is the population and every page of it is chosen, so nothing is drawn.
+    await step(["inventory", options.url, "--out", run, "--max-pages", String(options.maxPages), ...(options.urlsFile ? ["--urls", options.urlsFile, "--chosen", options.urlsFile] : [])], "inventory");
     await step(["sample", "--run", run], "sample");
   } else {
     if (!existsSync(join(run, "sample.json"))) throw new Error(`${run} heeft geen steekproef; geef een adres op: quick <url> --out <run>`);

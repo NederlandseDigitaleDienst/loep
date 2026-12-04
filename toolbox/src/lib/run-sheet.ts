@@ -8,7 +8,10 @@
  * a field added later that carries text of the site should fail here, not in a repository.
  */
 import { createHash, createHmac } from "node:crypto";
-import { ESTABLISHED_BY_NL } from "./evaluation.ts";
+import { ESTABLISHED_BY_NL, TRIAL_NAME } from "./evaluation.ts";
+
+export { TRIAL_NAME };
+import { fixtureAt } from "./fixtures.ts";
 import { lossSeen, type QuickComparison, type QuickSummary } from "./quick.ts";
 import { RULINGS, type FieldRun, type Ruling } from "./rule-register.ts";
 import { openPoint } from "./verdict.ts";
@@ -18,6 +21,16 @@ export const SHEET_SCHEMA = 1;
 
 const ENGINE_PACKAGES: Record<string, string> = { "axe-core": "axe-core", alfa: "@siteimprove/alfa-rules", ibm: "accessibility-checker-engine", qualweb: "@qualweb/act-rules" };
 const OUTCOMES = ["failed", "passed", "cantTell", "inapplicable", "untested"];
+/**
+ * What kind of run a sheet comes from (#925). `audit`: a site of an owner. `testsite`: one of loep's own test sites,
+ * whose answers are fixed in the repository. `trial`: a run that is no plain audit of the code it names, because its
+ * evidence was gathered in another run and judged again, or because it was marked a trial with `evaluate --trial`.
+ * A trial on a test site is a trial: its verdicts count neither for real sites nor as a measurement of a release.
+ * A sheet without the field, from before it, counts as an audit.
+ */
+export const RUN_KINDS = ["audit", "testsite", "trial"] as const;
+export type RunKind = (typeof RUN_KINDS)[number];
+
 /** The technologies `evaluate` can name. A label that is not one of these is not copied: a test holds this list to evaluate.ts. */
 export const TECHNOLOGIES = ["CSS", "HTML", "JavaScript", "SVG", "WAI-ARIA", "Web Components (shadow DOM)"];
 
@@ -42,6 +55,12 @@ export interface RunSheet {
   siteKey: string;
   /** Year and month, not the day: the day with the version narrows down which run it was. */
   month: string;
+  /** What kind of run this is; see RUN_KINDS. */
+  runKind: RunKind;
+  /** The id of the sheet whose evidence this run judged again, when its evidence was not gathered in this run; else null. */
+  evidenceOf: string | null;
+  /** The name of the trial, as `evaluate --trial` or `contribute --trial` gave it; null when the run was not marked one. */
+  trialName: string | null;
   toolbox: { version: string | null };
   browser: string | null;
   engines: Record<string, string>;
@@ -112,6 +131,10 @@ export interface SheetSource {
     defects?: { severity?: string; owner?: string }[];
     aiGenerated?: { humanReview?: { criteriaByPerson?: unknown[] } } | null;
     signature?: unknown;
+    /** Laid against the key of a test site by `evaluate`: the run was on one. */
+    keyCheck?: unknown;
+    /** The name `evaluate --trial` recorded. */
+    trial?: unknown;
   };
   /**
    * `result.grouped.elements` of every `rules` observation of a session, with the page it was
@@ -122,7 +145,7 @@ export interface SheetSource {
   /** The results of the engines of the sweep, one list per page and colour scheme. */
   sweepPages: { page: string; results: { engine?: string; rule?: string; outcome?: string; nodeCount?: number }[] }[];
   /** The steps of the manifest. */
-  steps: { command?: string; seconds?: number }[];
+  steps: { command?: string; seconds?: number; at?: string }[];
   /** The start address of the run, from its inventory. */
   baseUrl?: string | undefined;
   /** What tells this run from another run of the same site: the seed of its manifest, or the hash of its inventory. */
@@ -143,6 +166,8 @@ export interface SheetSource {
   statementStatus?: string | undefined;
   /** quick/summary.json and quick/verschil.json of a quick measurement. */
   quick?: { summary: QuickSummary; comparison: QuickComparison | null } | undefined;
+  /** The name of a trial given at `contribute --trial`, for a run evaluated before `evaluate --trial` was there. Wins over the one on the evaluation. */
+  trial?: string | undefined;
 }
 
 /** A word loep itself made: letters, digits and the few marks its ids and labels use. Anything else is not copied. */
@@ -271,6 +296,9 @@ export function buildSheet(source: SheetSource, key: string): RunSheet {
   // The start address of the run, as the inventory has it: the same for an evaluation and a quick measurement of one site.
   const address = siteAddress(source.baseUrl ?? evaluation.site?.baseUrl ?? source.quick?.summary.site);
   const byRule = <T extends { rule: string }>(a: T, b: T): number => a.rule.localeCompare(b.rule, "en", { numeric: true });
+  const trialName = safeWord(source.trial ?? evaluation.trial, TRIAL_NAME);
+  // A test site is known by its address, or by the key `evaluate` laid next to the run. Never by the name of a folder.
+  const testsite = evaluation.keyCheck != null || fixtureAt(source.baseUrl ?? evaluation.site?.baseUrl ?? source.quick?.summary.site) !== null;
 
   return {
     schema: SHEET_SCHEMA,
@@ -278,6 +306,10 @@ export function buildSheet(source: SheetSource, key: string): RunSheet {
     id: createHash("sha256").update(runIdentity(source)).digest("hex").slice(0, 16),
     siteKey: createHmac("sha256", key).update(address ?? source.evaluationText).digest("hex").slice(0, 16),
     month: /^\d{4}-\d{2}/.exec(evaluation.evaluatedAt ?? source.quick?.summary.finishedAt ?? "")?.[0] ?? "onbekend",
+    // Whether the evidence came from another run is only known next to that run: contributeAll sets evidenceOf, and with it the kind.
+    runKind: trialName !== null ? "trial" : testsite ? "testsite" : "audit",
+    evidenceOf: null,
+    trialName,
     toolbox: { version: safeWord(evaluation.toolchain?.toolbox?.version ?? source.toolboxVersion, /^[\w.+-]{1,40}$/) },
     browser: safeWord(evaluation.toolchain?.browser?.version, /^[\w.+ -]{1,40}$/),
     engines: {
@@ -357,7 +389,7 @@ function runIdentity(source: SheetSource): string {
   return `evaluation\n${source.runMark ?? ""}\n${verdicts.sort().join("\n")}`;
 }
 
-const SHEET_FIELDS = ["schema", "kind", "id", "siteKey", "month", "toolbox", "browser", "engines", "models", "modelsPerRole", "followsUp", "purpose", "technologies", "size", "criteria", "rulings", "sessions", "sweep", "probes", "gate", "defects", "human", "seconds", "sessionsPerRole", "quick"];
+const SHEET_FIELDS = ["schema", "kind", "id", "siteKey", "month", "runKind", "evidenceOf", "trialName", "toolbox", "browser", "engines", "models", "modelsPerRole", "followsUp", "purpose", "technologies", "size", "criteria", "rulings", "sessions", "sweep", "probes", "gate", "defects", "human", "seconds", "sessionsPerRole", "quick"];
 
 /** Every string in a value with where it stands, also the names of its fields. */
 function stringsOf(value: unknown, at = "", into: { at: string; text: string }[] = []): { at: string; text: string }[] {
@@ -382,7 +414,7 @@ function stringsOf(value: unknown, at = "", into: { at: string; text: string }[]
  * Each problem names the kind and the field, never the value: what is said here is passed on to
  * the makers of loep, in the open.
  */
-export function sheetLeaks(sheet: RunSheet, site: { baseUrl?: string | undefined; names?: readonly (string | undefined)[] }): string[] {
+export function sheetLeaks(sheet: RunSheet, site: { baseUrl?: string | undefined; address?: string | undefined; origins?: readonly string[] | undefined; names?: readonly (string | undefined)[] }): string[] {
   const found = new Set<string>();
   for (const field of Object.keys(sheet)) if (!SHEET_FIELDS.includes(field)) found.add("een veld dat niet op een meetblad hoort");
   const strings = stringsOf(sheet);
@@ -391,16 +423,32 @@ export function sheetLeaks(sheet: RunSheet, site: { baseUrl?: string | undefined
     else if (/https?:|\/\//i.test(text) || /[a-z0-9-]+\.(nl|com|org|net|eu|app|io|dev|be|de|info|frl|amsterdam)\b/i.test(text)) found.add(`een adres, in ${at}`);
   }
   if (sheet.technologies.some((technology) => !TECHNOLOGIES.includes(technology))) found.add("een techniek die loep niet kent, in technologies");
-  // The strings an agent or an engine gave: a model, a rule. Everything else on a sheet is a word of loep itself.
-  const given = [...sheet.models.map((text) => ({ at: "models", text })), ...sheet.modelsPerRole.map((entry) => ({ at: "modelsPerRole", text: entry.model })), ...sheet.rulings.map((entry) => ({ at: "rulings", text: entry.rule })), ...sheet.sessions.map((entry) => ({ at: "sessions", text: entry.rule })), ...sheet.sweep.map((entry) => ({ at: "sweep", text: entry.rule })), ...(sheet.quick?.rules ?? []).map((entry) => ({ at: "quick.rules", text: entry.rule }))];
-  const host = site.baseUrl && URL.canParse(site.baseUrl) ? new URL(site.baseUrl).hostname.toLowerCase().replace(/^www\./, "") : null;
-  // A host with a dot in it is no word of loep: anywhere in a value it is the site. A host of one word, such as "web" in a pipeline, is part of many words of loep, and counts only as a whole value an agent or engine gave.
-  if (host && host.includes(".")) for (const { at, text } of strings) if (text.toLowerCase().includes(host)) found.add(`de host van de site, in ${at}`);
-  if (host && !host.includes(".")) for (const { at, text } of given) if (text.toLowerCase() === host) found.add(`de host van de site, in ${at}`);
+  if (sheet.runKind !== undefined && !RUN_KINDS.includes(sheet.runKind)) found.add("een soort run die loep niet kent, in runKind");
+  // A pointer to another sheet is its id and nothing else.
+  if (sheet.evidenceOf != null && !/^[0-9a-f]{16}$/.test(sheet.evidenceOf)) found.add("een verwijzing die geen nummer van een meetblad is, in evidenceOf");
+  if (sheet.trialName != null && !TRIAL_NAME.test(sheet.trialName)) found.add("een naam van een proef die geen woord van loep is, in trialName");
+  // The strings an agent or an engine gave, or a person: a model, a rule, the name of a trial. Everything else on a sheet is a word of loep itself.
+  const given = [...sheet.models.map((text) => ({ at: "models", text })), ...sheet.modelsPerRole.map((entry) => ({ at: "modelsPerRole", text: entry.model })), ...sheet.rulings.map((entry) => ({ at: "rulings", text: entry.rule })), ...sheet.sessions.map((entry) => ({ at: "sessions", text: entry.rule })), ...sheet.sweep.map((entry) => ({ at: "sweep", text: entry.rule })), ...(sheet.quick?.rules ?? []).map((entry) => ({ at: "quick.rules", text: entry.rule })), ...(sheet.trialName ? [{ at: "trialName", text: sheet.trialName }] : [])];
+  // Every host the site is known by: the start address, the address the report names (`evaluate --url`, such as a main domain the run did not visit) and each further origin.
+  const hosts = new Set([site.baseUrl, site.address, ...(site.origins ?? [])].flatMap((url) => (url && URL.canParse(url) ? [new URL(url).hostname.toLowerCase().replace(/^www\./, "")] : [])).filter(Boolean));
+  for (const host of hosts) {
+    // A host with a dot in it is no word of loep: anywhere in a value it is the site. A host of one word, such as "web" in a pipeline, is part of many words of loep, and counts only as a whole value an agent or engine gave.
+    if (host.includes(".")) for (const { at, text } of strings) if (text.toLowerCase().includes(host)) found.add(`de host van de site, in ${at}`);
+    if (!host.includes(".")) for (const { at, text } of given) if (text.toLowerCase() === host) found.add(`de host van de site, in ${at}`);
+  }
+  // The name of a trial is a person's own word, without dots: each part of a host is as telling there as the whole host,
+  // the first (voorbeeldstad.nl) and a later one (loket.voorbeeldstad.nl) alike. The last part is the domain of all sites.
+  for (const host of hosts) for (const part of host.split(".").slice(0, -1)) if (sheet.trialName && part.length >= 4 && sheet.trialName.includes(part)) found.add("de host van de site, in trialName");
   const names = (site.names ?? []).filter((name): name is string => typeof name === "string" && name.trim().length >= 4).map((name) => name.trim().toLowerCase());
   for (const { at, text } of given) if (names.includes(text.trim().toLowerCase())) found.add(`de naam van de site, in ${at}`);
+  // And each longer word of the name of the site or its organisation: "Gemeente Voorbeeldstad" in proef-voorbeeldstad.
+  const nameWords = names.flatMap((name) => name.split(/[^\p{L}\p{N}]+/u)).filter((word) => word.length >= 5);
+  if (sheet.trialName && nameWords.some((word) => sheet.trialName!.includes(word))) found.add("de naam van de site, in trialName");
   return [...found].sort();
 }
+
+/** Whether a sheet is of a run on the site of an owner, what the register counts. A sheet from before the field was there is one (#925). */
+export const isAudit = (sheet: Partial<RunSheet>): boolean => (sheet.runKind ?? "audit") === "audit";
 
 /** A sheet as the rule register reads a run: the same counts, with the site as its key. */
 export function fieldRunOfSheet(sheet: RunSheet): FieldRun {

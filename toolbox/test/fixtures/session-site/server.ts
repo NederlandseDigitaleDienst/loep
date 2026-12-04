@@ -231,8 +231,10 @@ export async function startServer(port = 0): Promise<FixtureServer> {
       if (extname(file) === ".html") {
         body = body.toString("utf8").replaceAll("__OTHER_ORIGIN__", otherOrigin).replaceAll("__VARIANT_TEXT__", VARIANTS[variant]!.text).replaceAll("__VARIANT_COLOUR__", VARIANTS[variant]!.colour);
       }
-      // A page asked for with ?cloudflare comes back as Cloudflare serves a page, with the header it adds to each response.
-      const viaCloudflare = new URL(request.url ?? "/", "http://fixture").searchParams.has("cloudflare") ? { "cf-ray": "8f0000000000abcd-AMS" } : {};
+      // A page asked for with ?cloudflare comes back as Cloudflare serves a page, with the headers it adds to each response.
+      // With ?cf-ray the page has only the ray id, as a server that passes on a header of another host (#914).
+      const asked = new URL(request.url ?? "/", "http://fixture").searchParams;
+      const viaCloudflare = asked.has("cloudflare") ? { "cf-ray": "8f0000000000abcd-AMS", server: "cloudflare" } : asked.has("cf-ray") ? { "cf-ray": "8f0000000000abcd-AMS" } : {};
       response.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream", "cache-control": "no-store", ...viaCloudflare }).end(body);
     } catch {
       response.writeHead(404, { "content-type": "text/html; charset=utf-8" }).end('<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>Niet gevonden - Testsite sessie</title></head><body><main><h1>Pagina niet gevonden</h1><p><a href="/">Naar de startpagina</a></p></main></body></html>');

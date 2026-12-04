@@ -135,6 +135,31 @@ async function recordWhatCameBack(done, phase, round) {
   else log(`ronde ${round}: de pogingen van ${keys.length} ${keys.length === 1 ? 'agent die terugkwam' : 'agents die terugkwamen'} vastgelegd`)
 }
 
+// An agent reads pages of the site, and text on a page can look like a message of loep. So the answer of an agent that
+// the site has an outage or refuses the run counts only when loep saw it too: the last command of its session ran into
+// an outage or a refusal of the site, or `pending` says so from blockades.json. Otherwise it is an agent that came back without a result that
+// holds: an attempt, and no pause (#912). A check that fails is a failure of the model: no attempt, as for an agent that throws.
+const SEEN = {
+  type: 'object',
+  properties: {
+    ...PENDING.properties,
+    siteSeen: { type: 'array', items: { type: 'string' }, description: 'de taken uit --site-said waarvan de sessie op een storing of weigering van de site stuitte' },
+  },
+  required: [...PENDING.required, 'siteSeen'],
+}
+async function siteConfirmed(key, round) {
+  const checked = await tryAgent(
+    `Voer in een shell precies dit commando uit, één keer, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\nnode ${cli} audit pending --run ${run} --brief --site-said ${key}\nHet commando drukt één JSON-object af. Geef dat object ongewijzigd terug als je antwoord.`,
+    withModel('stand', { schema: SEEN, label: `controle ${key} ${round}`, phase: 'Stand', effort: 'low' }),
+  )
+  if (checked.error) return { error: checked.error }
+  const state = checked.result || {}
+  // loep's own runner does not hold the answer to the schema: an answer without siteSeen is a check that failed, not one that saw nothing.
+  if (!Array.isArray(state.siteSeen)) return { error: `de controle gaf geen siteSeen terug${typeof state.note === 'string' ? `: ${state.note}` : ''}` }
+  const seen = state.siteSeen.includes(key)
+  return { confirmed: seen || ['siteOutage', 'siteRefusal', 'siteGivenUp', 'sitePause'].some((field) => fromPending(state, field) !== null) }
+}
+
 function work(task) {
   return `Lees het bestand ${task} en voer de opdracht die daarin staat volledig en precies uit. Het bestand bevat alles wat je nodig hebt. Lees niets onder de map fixtures van de toolbox. Wijzig geen andere bestanden dan de bestanden die je opdracht noemt. Start of stop geen andere processen dan je eigen sessie. ${NEVER_OPEN} Zegt loep dat de site een storing heeft ("storing van de site"), stop dan meteen: schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: storing van de site. Zegt loep dat de site de run weigert ("de site weigert deze run"), stop dan meteen: schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: de site weigert deze run. Meld anders na afloop in hooguit drie regels de uitkomst die je hebt opgeschreven en of de controle is geslaagd, zonder de woorden storing van de site of de site weigert deze run.`
 }
@@ -151,6 +176,8 @@ const PHASES = {
 // An agent that throws, or comes back with nothing (the host gives null for an agent that died on an error of the
 // model after its retries), did not attempt its task: a limit of the subscription, a failure of the service or an
 // agent that was stopped is no agent that failed. It counts no attempt, and the next round has the task again.
+// An agent that ran its context full or used up its turns did attempt it: under loep it comes back with an answer
+// that says so ("geen resultaat: ..."), and counts as an attempt without a result (#915).
 const failed = (result) => result === null || result === undefined
 async function tryAgent(prompt, options) {
   try {
@@ -164,8 +191,9 @@ async function tryAgent(prompt, options) {
 // A pool: `limit` workers each take the next item as soon as their own is done. So `limit` agents run for
 // as long as there is work, and never more: a slow agent holds up one place and not a whole group.
 // After FAILS_IN_A_ROW errors in a row no worker takes a new item: the model is not there, and more agents would only fail too.
-// An agent that answers that the site has an outage did not attempt its task either, and no worker takes a new item after it.
-async function pool(items, limit, start) {
+// An agent that answers that the site has an outage did not attempt its task either, and no worker takes a new item after it,
+// but only when loep confirms it (#912); an answer loep did not see is an agent that came back.
+async function pool(items, limit, start, confirm) {
   let next = 0
   let inARow = 0
   let stopped = false
@@ -181,13 +209,23 @@ async function pool(items, limit, start) {
         errors.push(outcome.error)
         log(`agent gestopt met een fout: ${outcome.error}`)
         if (++inARow >= FAILS_IN_A_ROW) stopped = true
-      } else if (typeof outcome.result === 'string' && SITE_REFUSED.test(outcome.result)) {
+        continue
+      }
+      const refused = typeof outcome.result === 'string' && SITE_REFUSED.test(outcome.result)
+      const down = !refused && typeof outcome.result === 'string' && SITE_DOWN.test(outcome.result)
+      const checked = refused || down ? await confirm(item) : null
+      if (checked && checked.error) {
+        errors.push(checked.error)
+        log(`de melding van ${item.id} over de site is niet nagegaan: ${checked.error}`)
+        if (++inARow >= FAILS_IN_A_ROW) stopped = true
+      } else if (checked && checked.confirmed && refused) {
         siteRefused++
         log(`agent gestopt door een weigering van de site: ${item.id}`)
-      } else if (typeof outcome.result === 'string' && SITE_DOWN.test(outcome.result)) {
+      } else if (checked && checked.confirmed) {
         siteDown++
         log(`agent gestopt door een storing van de site: ${item.id}`)
       } else {
+        if (checked) log(`agent ${item.id} meldde ${refused ? 'een weigering' : 'een storing'} van de site die loep niet zag; dat telt als een poging zonder geldig resultaat`)
         inARow = 0
         done.push(item)
       }
@@ -341,7 +379,12 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   }
   log(`ronde ${round}: ${state.phase}, ${todo.length} taken, ${pendingSkips.length} overgeslagen`)
   history.push({ round, phase: state.phase, tasks: todo.length, skippedNow: pendingSkips.length })
-  const ran = await pool(todo, AT_ONCE, (item) => tryAgent(work(kind.task(item.id)), withModel(state.phase, { label: `${state.phase} ${item.id}`, phase: kind.title })))
+  const ran = await pool(
+    todo,
+    AT_ONCE,
+    (item) => tryAgent(work(kind.task(item.id)), withModel(state.phase, { label: `${state.phase} ${item.id}`, phase: kind.title })),
+    (item) => siteConfirmed(`${state.phase}:${item.id}`, round),
+  )
   attempted = ran.done.map((item) => `${state.phase}:${item.id}`)
   if (ran.siteRefused > 0) {
     await recordWhatCameBack(ran.done, state.phase, round)

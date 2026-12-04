@@ -39,7 +39,7 @@ export function renderDifference(difference: Difference): string {
     "",
     "> **Werkdocument, geen onderdeel van het rapport.** Dit overzicht is voor wie aan de site werkt. Het legt twee evaluaties naast elkaar en is zelf niet afgetekend. Of de site voldoet, staat in het rapport van het nieuwe onderzoek, niet hier.",
     "",
-    `Website: <${difference.site.baseUrl}>`,
+    `Website: <${difference.site.address}>`,
     "",
     "| | Vorige evaluatie | Nieuwe evaluatie |",
     "| --- | --- | --- |",

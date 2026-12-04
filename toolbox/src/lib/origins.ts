@@ -30,6 +30,46 @@ export function siteOrigins(source: OriginSource): string[] {
   return [];
 }
 
+/**
+ * The address a report names for the site: the one in `address` when the evaluation has one
+ * (`evaluate --url`, or the origin of a run with a login), else the start address of the run.
+ * The scope of the site stays that of the inventory; this is only what the reader is told.
+ */
+export function siteAddressOf(site: { baseUrl: string; address?: string | undefined }): string {
+  return site.address ?? site.baseUrl;
+}
+
+/**
+ * The origins of the site besides the one of the address the report names, for "Ook onderdeel van
+ * de site". Every origin when that address lies on none of them, such as a main domain that the run
+ * itself did not visit.
+ */
+export function furtherOrigins(site: OriginSource & { address?: string | undefined }): string[] {
+  const origins = siteOrigins(site);
+  if (site.address === undefined) return origins.slice(1);
+  const own = new URL(site.address).origin;
+  return origins.filter((origin) => origin !== own);
+}
+
+/**
+ * The address an evaluation stores apart from the start address, or undefined when the start address
+ * is the one to name. Given (`evaluate --url`) it must be an http or https address. Without one, a run
+ * with a login names the origin of the site: its start address is the page a person pointed at after
+ * logging in, which is a page somewhere in the application, not the site.
+ */
+export function siteAddressFor(baseUrl: string, options: { url?: string | undefined; loggedIn: boolean }): string | undefined {
+  if (options.url !== undefined) {
+    const url = URL.canParse(options.url) ? new URL(options.url) : null;
+    if (url === null || (url.protocol !== "http:" && url.protocol !== "https:")) throw new Error(`--url "${options.url}" is geen http- of https-adres`);
+    // The address goes into the evaluation, the report and the statement: never a name or password in it.
+    if (url.username !== "" || url.password !== "") throw new Error("--url bevat een gebruikersnaam of wachtwoord; geef het adres zonder");
+    return url.href;
+  }
+  if (!options.loggedIn) return undefined;
+  const origin = `${new URL(baseUrl).origin}/`;
+  return origin === baseUrl ? undefined : origin;
+}
+
 /** The hosts of the site, with the port where the address has one ("127.0.0.1:4710"), as `URL.host` gives them. */
 export function siteHosts(source: OriginSource): string[] {
   return [...new Set(siteOrigins(source).map((origin) => new URL(origin).host))];

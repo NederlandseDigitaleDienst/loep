@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 export type Limited<T> = { ok: true; value: T } | { ok: false; reason: string };
 
 /** How long a stopped step waits for what it opened to close: a browser that no longer answers holds nothing beyond this. */
@@ -87,9 +89,21 @@ export async function sayingItRuns<T>(what: string, work: () => Promise<T>, ever
   const started = Date.now();
   const timer = setInterval(() => write(`${what} loopt nog (${Math.round((Date.now() - started) / 1000)}s)\n`), everyMs);
   timer.unref();
+  // Only the outermost step is told: a step within a step is part of its time already.
+  const observer = insideStep.getStore() === undefined ? stepObserver : null;
   try {
-    return await work();
+    return await (observer ? insideStep.run(true, work) : work());
   } finally {
     clearInterval(timer);
+    observer?.(what, Date.now() - started);
   }
+}
+
+/** Who is told how long each step took: the regression check of the sweep, for its time per page (#927). Nobody else. */
+let stepObserver: ((what: string, ms: number) => void) | null = null;
+const insideStep = new AsyncLocalStorage<true>();
+
+/** Be told, per outermost step of `sayingItRuns`, what it was about and how many milliseconds it took; null stops it. */
+export function observeStepTimes(observer: ((what: string, ms: number) => void) | null): void {
+  stepObserver = observer;
 }

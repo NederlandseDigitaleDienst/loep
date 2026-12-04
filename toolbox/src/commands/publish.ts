@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readJson, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { evaluationHash, type Evaluation } from "../lib/evaluation.ts";
+import { siteAddressOf } from "../lib/origins.ts";
 import { deriveReport, REPORT_TEXT } from "../lib/report-markdown.ts";
 import { renderOutside } from "./render.ts";
 import { readEvaluation, signatureIsCurrent } from "./sign.ts";
@@ -73,7 +74,7 @@ export async function publish(runDir: string, out: string, options: { site?: str
   const evaluation = await readEvaluation(resolve(runDir, "evaluation.json"));
   const signed = signatureIsCurrent(evaluation);
   const hash = evaluationHash(evaluation);
-  const site = options.site ?? siteSlug(evaluation.site.baseUrl);
+  const site = options.site ?? siteSlug(siteAddressOf(evaluation.site));
   if (!/^[a-z0-9][a-z0-9-]*$/.test(site)) throw new Error(`--site "${site}" mag alleen kleine letters, cijfers en streepjes bevatten`);
   const siteDir = resolve(out, site);
   const dir = await roundDir(siteDir, evaluation.evaluatedAt.slice(0, 10), hash);
@@ -171,7 +172,7 @@ thead th { font-weight: 600; }
 <body>
 <main>
 <h1>Toegankelijkheidsrapporten van ${name}</h1>
-<p>Onderzoek van <a href="${escape(evaluation.site.baseUrl)}">${escape(evaluation.site.baseUrl)}</a> volgens WCAG 2.2 en 2.1, niveau A en AA. Het nieuwste onderzoek staat bovenaan.</p>
+<p>Onderzoek van <a href="${escape(siteAddressOf(evaluation.site))}">${escape(siteAddressOf(evaluation.site))}</a> volgens WCAG 2.2 en 2.1, niveau A en AA. Het nieuwste onderzoek staat bovenaan.</p>
 <div class="rounds" role="region" aria-label="Onderzoeken" tabindex="0">
 <table>
 <thead><tr><th scope="col">Onderzocht op</th><th scope="col">Uitkomst</th><th scope="col">Aftekening</th><th scope="col">Kenmerk</th><th scope="col">Bestanden</th></tr></thead>

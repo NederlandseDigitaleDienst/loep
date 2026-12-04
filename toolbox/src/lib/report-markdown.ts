@@ -8,7 +8,7 @@ import { extensionsNl } from "./budget.ts";
 import { keyCheckLinesNl } from "./keycheck.ts";
 import { modelsNl } from "./models.ts";
 import { NOT_SENT, notSentOrigins, OPEN_POINT_KINDS, openPoint, OUTSIDE_SCOPE, passedOnPlace, SEVERITIES, UNREACHABLE, waitsOnlyOnSending, type CrossLoop, type Outcome } from "./verdict.ts";
-import { siteOrigins } from "./origins.ts";
+import { furtherOrigins, siteAddressOf } from "./origins.ts";
 import { readsAllowedNl } from "./reads.ts";
 import { compareCriterionIds, type WcagVersion } from "./wcag.ts";
 import { EVERYONE, GROUPS, groupLabelNl, groupsFor, type AffectedGroup } from "./groups.ts";
@@ -143,7 +143,9 @@ export const REPORT_TEXT = {
   unfinished: "Zolang er een criterium open is, is status A of B niet mogelijk. Wat dit onderzoek niet heeft vastgesteld, sluit een nieuwe meting of een persoon die het vaststelt.",
   ownerOpen: "Daar kan geen instrument verder mee: een persoon legt het antwoord vast, en daarna telt het mee in de uitkomst.",
   ownerOpenNotSent: "Daar is geen persoon voor nodig: een instrument meet het in een nieuw onderzoek dat mag versturen, zie \"Nog uitzoeken\".",
-  ownerOpenBudget: "Daar is geen persoon voor nodig: dit onderzoek mocht versturen, maar het budget was op. Een instrument meet het in een nieuw onderzoek met een groter budget, zie \"Nog uitzoeken\".",
+  ownerOpenBudget: "Daar is geen oordeel van een persoon voor nodig: dit onderzoek mocht versturen, maar het budget voor versturen was op. Gaat het budget omhoog, dan meet een nieuwe afmaakronde ze in dit onderzoek, zie \"Nog uitzoeken\".",
+  ownerOpenMixedBudget: "Die meet een nieuwe afmaakronde in dit onderzoek zodra het budget voor versturen omhoog gaat, zie \"Nog uitzoeken\". Bij de andere kan geen instrument verder: een persoon legt het antwoord vast, en daarna telt het mee in de uitkomst.",
+  ownerOpenSendingBoth: "Daar is geen oordeel van een persoon voor nodig. Waar het budget op was, meet een nieuwe afmaakronde ze zodra het budget omhoog gaat; de andere meet een instrument in een nieuw onderzoek dat mag versturen. Zie \"Nog uitzoeken\".",
   ownerOpenMixed: "Die meet een instrument in een nieuw onderzoek dat mag versturen, zie \"Nog uitzoeken\". Bij de andere kan geen instrument verder: een persoon legt het antwoord vast, en daarna telt het mee in de uitkomst.",
   personFailed: "Door een persoon vastgesteld",
   personFailedIntro: "Bij deze criteria heeft een persoon vastgesteld dat de site niet voldoet. Er staat geen bevinding van een instrument achter: wat er mis is, staat in het antwoord van die persoon.",
@@ -162,6 +164,9 @@ export const REPORT_TEXT = {
     toCheckIntro:
       "De beoordelaar van een ander criterium zag op deze plekken iets dat bij het criterium hoort. Daarna heeft niemand het beoordeeld, omdat het criterium al niet voldeed en de uitkomst er niet door verandert. Kijk deze plekken na bij het herstel van het criterium, want er kan een gebrek zitten dat nog niet in de werklijst staat.",
     notSent: "Pas te meten als het onderzoek mag versturen",
+    notSentBudget: "Pas te meten met een hoger budget voor versturen",
+    notSentBudgetIntro:
+      "Wat pas verschijnt nadat een bericht of formulier is verstuurd, is hier niet gemeten: dit onderzoek mocht versturen, maar het budget voor versturen was op. Dat budget beschermt wie de berichten ontvangt. Het kan in dit onderzoek omhoog, en een instrument meet het daarna. Achter elk criterium staat de uitkomst die het nu heeft.",
     notSentIntro:
       "Wat pas verschijnt nadat een bericht of formulier is verstuurd, zoals het antwoord van een chat, is hier niet gemeten: dit onderzoek mocht daar niets versturen. Een persoon is er niet voor nodig. Een instrument meet het zodra versturen mag, en dat is een keuze van de eigenaar van de site. Achter elk criterium staat de uitkomst die het nu heeft.",
     unreachable: "Niet bereikbaar tijdens het onderzoek",
@@ -186,7 +191,7 @@ export const REPORT_TEXT = {
   modelNote: "opgegeven door wie het onderzoek uitvoerde; de toolbox legt niet zelf vast welk model draaide",
   modelNoteOperator: "opgegeven door wie het onderzoek uitvoerde",
   agentModels: "Model per rol, zoals elke agent het zelf opgaf",
-  agentModelsNote: "Elke agent heeft bij de start van zijn sessie zelf opgegeven op welk model hij draaide, of dat hij het niet wist (onbekend). De toolbox legt dat vast en kan het niet controleren.",
+  agentModelsNote: "Elke agent gaf bij de start van de sessie zelf het model op waarop die draaide, of onbekend als de agent het niet wist. De toolbox legt dat vast en kan het niet controleren.",
   extensions: "Verlengd budget",
   extensionsNote: "Een agent kan het budget van zijn sessie hooguit twee keer zelf verlengen, elke keer met de helft van waarmee hij begon. De reden die hij opgaf, staat in het sessiebestand van de run.",
   trace: { judge: "Oordeel beoordelaar", final: "Eindoordeel (verificatie)", finish: "Afmaakronde" },
@@ -313,6 +318,9 @@ export interface NotSent {
   flags: string;
   /** Which origin to declare, and that it can be the origin of an embedded frame alone. */
   originNl: string;
+  /** Only when every point waits for a higher budget, not for permission: the heading and the introduction for that. Absent: those of `REPORT_TEXT.investigate.notSent`. */
+  headingNl?: string;
+  introNl?: string;
 }
 
 /** One recommendation as the report lists it. */
@@ -345,6 +353,10 @@ export interface ReportDerived {
   hash: string;
   hashShort: string;
   dateNl: string;
+  /** The address the report names for the site, from `siteAddressOf`. */
+  siteAddress: string;
+  /** The origins of the site besides the one of that address, for "Ook onderdeel van de site". */
+  furtherOrigins: string[];
   /** Where the report came from: with the commit for the cover, without for the foot of every page. */
   madeWithNl: string;
   madeWithShortNl: string;
@@ -739,13 +751,26 @@ function openCount(evaluation: Evaluation): { openNl: string; unfinished: boolea
         : `${total}. ${open.owner.length} ${open.owner.length === 1 ? "vraagt" : "vragen"} ${ownerReason}; ${open.evaluation.length} ${isAre(open.evaluation.length)} ${evaluationReason}.`;
   // A criterion that waits only for permission to send needs no person: it is counted apart, so the reader is not sent to one.
   const notSent = open.owner.filter((id) => waitsOnlyOnSending(evaluation.criteria.find((criterion) => criterion.id === id)?.missingNl ?? []));
-  // A run that might send and ran out of its budget waits for more sends, not for permission.
-  const spent = notSent.length > 0 && notSent.every((id) => budgetSpent(evaluation, evaluation.criteria.find((criterion) => criterion.id === id)?.missingNl ?? []));
-  const notSentNl = notSent.length > 0 ? ` Van de criteria voor de eigenaar ${notSent.length === 1 ? "wacht" : "wachten"} er ${notSent.length} alleen op ${spent ? "meer verzendingen, want het budget voor versturen van dit onderzoek was op" : "toestemming om te versturen"}${list(notSent)}.` : "";
+  // A run that might send and ran out of its budget waits for more sends, not for permission: the two are counted apart (#899).
+  const spentIds = notSent.filter((id) => budgetSpent(evaluation, evaluation.criteria.find((criterion) => criterion.id === id)?.missingNl ?? []));
+  const notAllowed = notSent.filter((id) => !spentIds.includes(id));
+  const waitNl = (ids: string[], forNl: string): string => (ids.length > 0 ? ` Van de criteria voor de eigenaar ${ids.length === 1 ? "wacht" : "wachten"} er ${ids.length} alleen op ${forNl}${list(ids)}.` : "");
+  const notSentNl = `${waitNl(notAllowed, "toestemming om te versturen")}${waitNl(spentIds, "meer verzendingen: dit onderzoek mocht versturen, maar het budget voor versturen was op")}`;
   // Content of an address outside the run is a choice of the scope, no fault of loep: counted apart, with what would measure it.
   const outside = open.owner.filter((id) => (evaluation.criteria.find((criterion) => criterion.id === id)?.missingNl ?? []).some((point) => openPoint(point).kind?.prefix === OUTSIDE_SCOPE));
   const outsideNl = outside.length > 0 ? ` Van de criteria voor de eigenaar ${outside.length === 1 ? "bleef" : "bleven"} er ${outside.length} open door inhoud van een adres buiten de afbakening${list(outside)}; een nieuw onderzoek met dat adres erbij meet ze, zie "Nog uitzoeken".` : "";
-  const ownerNl = notSent.length === 0 ? REPORT_TEXT.ownerOpen : notSent.length === open.owner.length ? (spent ? REPORT_TEXT.ownerOpenBudget : REPORT_TEXT.ownerOpenNotSent) : REPORT_TEXT.ownerOpenMixed;
+  const ownerNl =
+    notSent.length === 0
+      ? REPORT_TEXT.ownerOpen
+      : notSent.length === open.owner.length
+        ? notAllowed.length === 0
+          ? REPORT_TEXT.ownerOpenBudget
+          : spentIds.length === 0
+            ? REPORT_TEXT.ownerOpenNotSent
+            : REPORT_TEXT.ownerOpenSendingBoth
+        : notAllowed.length === 0
+          ? REPORT_TEXT.ownerOpenMixedBudget
+          : REPORT_TEXT.ownerOpenMixed;
   // A part of the site that did not load is counted apart too: the evaluation is not finished, and no fault of the site is established.
   const unreachable = open.evaluation.filter((id) => (evaluation.criteria.find((criterion) => criterion.id === id)?.missingNl ?? []).some((point) => openPoint(point).kind?.prefix === UNREACHABLE));
   const unreachableNl = unreachable.length > 0 ? ` Van de criteria die dit onderzoek niet vaststelde, ${unreachable.length === 1 ? "bleef" : "bleven"} er ${unreachable.length} open doordat een deel van de site tijdens het onderzoek niet bereikbaar was${list(unreachable)}, zie "Nog uitzoeken".` : "";
@@ -1014,15 +1039,22 @@ function notSentDeclaration(evaluation: Evaluation, items: OpenGroup[]): NotSent
       : origins.length > 1
         ? `In de open punten staan ${origins.length} adressen: ${origins.join(", ")}. `
         : "";
-  const spent = items.every((item) => budgetSpent(evaluation, evaluation.criteria.find((criterion) => criterion.id === item.criterion)?.missingNl ?? []));
-  if (spent)
+  const spentIds = items.map((item) => item.criterion).filter((id) => budgetSpent(evaluation, evaluation.criteria.find((criterion) => criterion.id === id)?.missingNl ?? []));
+  // The budget is raised in this evaluation, and a new finishing round measures what it held back: no new evaluation is needed (#899).
+  // On this machine nobody declared anything: whoever runs the evaluation raises it.
+  const raiser = evaluation.chain?.writes.local ? "Wie het onderzoek uitvoert" : "Wie de testomgeving verklaarde";
+  const raiseNl = (ids: string[]): string => `Daarna meet een nieuwe afmaakronde ze (tasks --run <run> --again ${ids.join(",")}), en wordt het rapport opnieuw gemaakt.`;
+  if (spentIds.length === items.length)
     return {
       items,
       onlyCriteria: items.map((item) => item.criterion).filter((id) => waitsOnlyOnSending(evaluation.criteria.find((criterion) => criterion.id === id)?.missingNl ?? [])),
-      declarationNl: "Dit onderzoek mocht versturen, maar het budget voor versturen was op voordat deze punten aan de beurt kwamen. Een nieuw onderzoek met dezelfde verklaring en een groter budget meet ze:",
-      flags: `${testEnvironmentFlags(evaluation, origins)} --declared-by "<naam>, <functie>" --max-writes <aantal>`,
-      originNl: `${named}Elk bericht komt echt aan bij wie de chat of het formulier ontvangt. Kies daarom een budget dat de ontvanger verwacht.`,
+      declarationNl: `Dit onderzoek mocht versturen, maar het budget voor versturen was op voordat deze punten aan de beurt kwamen. ${raiser} verhoogt het budget in dit onderzoek met`,
+      flags: "writes --run <run> --max-writes <aantal>",
+      originNl: `${raiseNl(spentIds)} ${named}Elk bericht komt echt aan bij wie de chat of het formulier ontvangt. Kies daarom een budget dat de ontvanger verwacht.`,
+      headingNl: REPORT_TEXT.investigate.notSentBudget,
+      introNl: REPORT_TEXT.investigate.notSentBudgetIntro,
     };
+  const spentNl = spentIds.length > 0 ? ` Bij ${spentIds.length === 1 ? "criterium" : "de criteria"} ${spentIds.join(", ")} mocht dit onderzoek wel versturen, maar was het budget voor versturen op. Daarvoor is geen nieuw onderzoek nodig: ${raiser.charAt(0).toLowerCase()}${raiser.slice(1)} verhoogt het budget met writes --run <run> --max-writes <aantal>. ${raiseNl(spentIds)}` : "";
   const already = evaluation.chain?.writes.allowed ? "Dit onderzoek mocht alleen versturen naar de testomgeving die bij de onderzoeksgegevens staat; deze punten gaan over een ander adres. " : "";
   return {
     items,
@@ -1031,7 +1063,8 @@ function notSentDeclaration(evaluation: Evaluation, items: OpenGroup[]): NotSent
     flags: `${testEnvironmentFlags(evaluation, origins)} --declared-by "<naam>, <functie>"`,
     originNl:
       `${already}${named}Dat mag de origin van alleen een ingesloten venster zijn, zoals een chat of een formulier van een andere partij: dan gaat alleen daarheen iets weg en wordt naar de rest van de site niets verstuurd. Gaan berichten naar meer adressen, geef dan elke origin met een eigen --test-environment. ` +
-      "Neem de origin waar het bericht naartoe gaat; meestal is dat die van het venster zelf. Verklaar het alleen als versturen daar geen gevolgen heeft. Het rapport noemt dan de functie van wie het verklaarde; de naam staat in het dossier van het onderzoek.",
+      "Neem de origin waar het bericht naartoe gaat; meestal is dat die van het venster zelf. Verklaar het alleen als versturen daar geen gevolgen heeft. Het rapport noemt dan de functie van wie het verklaarde; de naam staat in het dossier van het onderzoek." +
+      spentNl,
   };
 }
 
@@ -1466,6 +1499,8 @@ export function deriveReport(input: Evaluation, decisions: DecisionLayer = { dec
     hash,
     hashShort: hash.slice(0, 12),
     dateNl: dateNl(evaluation.evaluatedAt),
+    siteAddress: siteAddressOf(evaluation.site),
+    furtherOrigins: furtherOrigins(evaluation.site),
     madeWithNl: sweep ? `${REPORT_TEXT.madeWith} ${madeWith(evaluation, true)} voor de fasen van de agents; de veegronde is gemaakt met ${sweep}` : `${REPORT_TEXT.madeWith} ${madeWith(evaluation, true)}`,
     sweepNl: sweep ? `${sweep}, ${evaluation.sweepToolchain!.browser ? `browser ${evaluation.sweepToolchain!.browser.name} ${evaluation.sweepToolchain!.browser.version ?? "onbekend"}` : "browser onbekend (niet vastgelegd in variant.json)"}; de pakketten hieronder zijn die van de fasen van de agents` : null,
     madeWithShortNl: `${REPORT_TEXT.madeWith} ${madeWith(evaluation)}`,
@@ -1549,7 +1584,7 @@ const bullets = (items: string[]): string[] => items.map((item) => `- ${item}`);
 
 /** The line under the address for a site on more than one origin: the further origins it covers. Nothing for a site on one. */
 export const alsoOnNl = (evaluation: Evaluation): string[] => {
-  const further = siteOrigins(evaluation.site).slice(1);
+  const further = furtherOrigins(evaluation.site);
   return further.length > 0 ? [`Ook onderdeel van de site: ${further.map((origin) => `<${origin}>`).join(", ")}`] : [];
 };
 
@@ -1845,7 +1880,7 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
   lines.push(
     ...bullets([
       `Website: ${esc(evaluation.site.name)}`,
-      `URL: <${evaluation.site.baseUrl}>`,
+      `URL: <${siteAddressOf(evaluation.site)}>`,
       ...alsoOnNl(evaluation),
       `Organisatie: ${evaluation.site.organisation ? esc(evaluation.site.organisation) : "niet opgegeven"}`,
       `Datum van het onderzoek: ${derived.dateNl}`,
@@ -1963,7 +1998,7 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
     const groups: [string, string[], OpenGroup[]][] = [
       [REPORT_TEXT.investigate.owner, [REPORT_TEXT.investigate.ownerIntro], open.owner],
       [REPORT_TEXT.investigate.toCheck, [REPORT_TEXT.investigate.toCheckIntro], open.toCheck],
-      ...(open.notSent ? [[REPORT_TEXT.investigate.notSent, [REPORT_TEXT.investigate.notSentIntro, `${open.notSent.declarationNl} ${code(open.notSent.flags)}`, esc(open.notSent.originNl)], open.notSent.items] as [string, string[], OpenGroup[]]] : []),
+      ...(open.notSent ? [[open.notSent.headingNl ?? REPORT_TEXT.investigate.notSent, [open.notSent.introNl ?? REPORT_TEXT.investigate.notSentIntro, `${open.notSent.declarationNl} ${code(open.notSent.flags)}`, esc(open.notSent.originNl)], open.notSent.items] as [string, string[], OpenGroup[]]] : []),
       [REPORT_TEXT.investigate.unreachable, [REPORT_TEXT.investigate.unreachableIntro], open.unreachable],
       [REPORT_TEXT.investigate.unsorted, [REPORT_TEXT.investigate.unsortedIntro], open.unsorted],
     ];
@@ -2010,7 +2045,7 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
   lines.push(
     ...bullets([
       `Site: ${esc(evaluation.site.name)}`,
-      `URL: <${evaluation.site.baseUrl}>`,
+      `URL: <${siteAddressOf(evaluation.site)}>`,
       ...alsoOnNl(evaluation),
       `Organisatie: ${evaluation.site.organisation ? esc(evaluation.site.organisation) : "niet opgegeven"}`,
       `Datum: ${derived.dateNl}`,

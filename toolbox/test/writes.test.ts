@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -13,7 +13,7 @@ import { FormClaims } from "../src/commands/states.ts";
 import { probeForms } from "../src/instruments/forms.ts";
 import { formErrors } from "../src/lib/extractors.ts";
 import { REGULAR_PATH, type FormErrorState, type RunData } from "../src/lib/rundata.ts";
-import { budgetOutPointNl, claimInTurn, claimLinkInTurn, confirmDeclaration, sendDeadlineOf, setSendDeadline, raiseWrites, writesLow, criterionSender, decideWrites, isOurMessage, isWriteOrigin, isProtocolFrame, reservedWrites, senderOf, SocketFrames, DEFAULT_MAX_WRITES, DEFAULT_WRITE_SPACING_SECONDS, recordWrites, WRITES_BLOCKED_NL, writeAccess, writeBudget, writeBudgetNl, writeOriginsOf, writesAllowedNl, writesForRun, type PassedWrite, type WritePermission } from "../src/lib/writes.ts";
+import { budgetOutPointNl, claimInTurn, claimLinkInTurn, confirmDeclaration, sendDeadlineOf, setSendDeadline, raiseWrites, writesLow, criterionSender, decideWrites, isOurMessage, isWriteOrigin, isProtocolFrame, reservedWrites, senderOf, SocketFrames, DEFAULT_MAX_WRITES, DEFAULT_WRITE_SPACING_SECONDS, recordWrites, MAX_SCALED_WRITES, WRITES_PER_SENDING_PART, WRITES_BLOCKED_NL, writeAccess, writeBudget, writeBudgetNl, writeOriginsOf, writesAllowedNl, writesForRun, type PassedWrite, type WritePermission } from "../src/lib/writes.ts";
 import { answerRefusalNl, DECLARED_ORIGIN, httpSendOf, RECORD_QUIET_MS, readHttpRecordings, readRecordings, readReplays, recordingKey, replayNl, replaysNl, socketRecordings, type HttpRecording } from "../src/lib/recordings.ts";
 import { notSentPointProblems } from "../src/lib/verdict.ts";
 import type { ReadRequest } from "../src/lib/reads.ts";
@@ -80,7 +80,9 @@ test("writing needs an explicit flag on a local address and a declaration by a p
   assert.throws(() => decideWrites("https://www.example.nl/", { testEnvironment: "test.example.nl", declaredBy: "Een Beheerder, beheer" }), /http:\/\/ of https:\/\//);
   assert.throws(() => decideWrites("http://127.0.0.1:4710/", { testEnvironment: "http://127.0.0.1:4710" }), /alleen toegestaan met --allow-writes/);
   const declared = decideWrites("https://test.example.nl/start", { testEnvironment: "https://test.example.nl/pad", declaredBy: " Een Beheerder , functioneel beheerder, team web " }, now)!;
-  assert.deepEqual(declared, { origin: "https://test.example.nl", local: false, declaredBy: { name: "Een Beheerder", role: "functioneel beheerder, team web" }, declaredAt: "2026-01-02T03:04:05.000Z", maxWrites: 5, spacingSeconds: 120 });
+  assert.deepEqual(declared, { origin: "https://test.example.nl", local: false, declaredBy: { name: "Een Beheerder", role: "functioneel beheerder, team web" }, declaredAt: "2026-01-02T03:04:05.000Z", maxWrites: 5, scaleUpTo: 20, spacingSeconds: 120 });
+  // A number a person chose stays that number: it does not grow with the site model (#899).
+  assert.equal(decideWrites("https://test.example.nl/", { testEnvironment: "https://test.example.nl", declaredBy: "Een Beheerder, beheer", maxWrites: "8" })!.scaleUpTo, undefined);
   assert.equal(writesAllowedNl(declared), "onderzocht op een testomgeving waar versturen is toegestaan: https://test.example.nl, verklaard door iemand met de functie functioneel beheerder, team web (de naam staat in het dossier van het onderzoek, niet in dit rapport)");
   assert.ok(!writesAllowedNl(declared).includes("Een Beheerder"), "the name of the person stays out of what is published");
   assert.match(WRITES_BLOCKED_NL, /^verzoeken die iets kunnen wijzigen zijn tegengehouden/);
@@ -548,10 +550,15 @@ test("on a declared test environment the last half of the budget is kept for sen
     // One access serves every session of the process; each sends as itself. The verifier and the finisher of 3.3.1 share with its judge.
     const sessions = writeAccess(dir, five, "session");
     assert.equal(sessions.claim("POST", `${site.origin}/callback`, { sender: "b-331" }).ok, true);
-    for (const later of ["v-331", "a-331-2"]) {
-      const refused = sessions.claim("POST", `${site.origin}/callback`, { sender: later });
-      assert.deepEqual(refused.ok ? null : [refused.budget, refused.reasonNl.split(",")[0]], ["share", "dit criterium heeft al verstuurd"], later);
-    }
+    const refused = sessions.claim("POST", `${site.origin}/callback`, { sender: "v-331" });
+    assert.deepEqual(refused.ok ? null : [refused.budget, refused.reasonNl.split(",")[0]], ["share", "dit criterium heeft al verstuurd"]);
+    // An agent names its own session: before `tasks` wrote a finishing round, a-331 shares like b-331.
+    assert.equal(writeBudget(dir, five, Date.now(), "a-331-2").left, 0);
+    // The finishing round comes last: it may take what was kept, for the criterion still open (#899).
+    mkdirSync(join(dir, "tasks"), { recursive: true });
+    writeFileSync(join(dir, "tasks", "index.json"), JSON.stringify({ tasks: [{ criterion: "3.3.1", finish: { session: "a-331" } }, { criterion: "4.1.2" }] }));
+    assert.equal(writeBudget(dir, five, Date.now(), "a-331-2").left, 1);
+    assert.equal(writeBudget(dir, five, Date.now(), "a-412").reserved, 2, "a criterion without a finishing round keeps the share");
     assert.equal(writeBudget(dir, five, Date.now(), criterionSender("3.3.1")).left, 0);
     assert.equal(writeBudgetNl(writeBudget(dir, five)), `nog 1 van 5 verzendingen naar ${site.origin} over voor de hele run (4 verstuurd), zonder wachttijd ertussen; de laatste 2 verzendingen zijn voor een criterium of een opdracht van de veegronde die nog niets verstuurde`);
     // Another criterion takes the last one; after that the budget is out for everyone.
@@ -559,7 +566,7 @@ test("on a declared test environment the last half of the budget is kept for sen
     const out = sessions.claim("POST", `${site.origin}/callback`, { sender: "b-131" });
     assert.equal(out.ok ? null : out.budget, "out");
     assert.deepEqual(logged(dir).map((line) => line.source), ["states", "states", "states", "b-331", "b-412"]);
-    assert.equal(budgetOutPointNl({ sent: 4, max: 5 }), "versturen niet toegestaan: het budget voor versturen van deze run is op voor dit criterium (4 van 5 verstuurd; de rest is voor criteria die nog niets verstuurden)");
+    assert.equal(budgetOutPointNl({ sent: 4, max: 5 }), "versturen niet toegestaan: het budget voor versturen van deze run is op voor dit criterium (4 van 5 verstuurd; de rest is voor criteria die nog niets verstuurden, en daarna voor de afmaakronde)");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -581,7 +588,7 @@ test("in the session process each session sends from the share of its criterion,
     // The verifier of the same criterion cites what the judge saw; the last write is for another criterion.
     const verifier = await loep("v-331", "click", await ref("v-331", "css:#call"));
     assert.equal(verifier.written, undefined);
-    assert.match(verifier.sending as string, /^dit criterium heeft al verstuurd, .*Er is niets verstuurd: haal de waarneming aan .*"versturen niet toegestaan: het budget voor versturen van deze run is op voor dit criterium \(1 van 2 verstuurd; de rest is voor criteria die nog niets verstuurden\): <wat er pas na versturen te zien was>"$/);
+    assert.match(verifier.sending as string, /^dit criterium heeft al verstuurd, .*Er is niets verstuurd: haal de waarneming aan .*"versturen niet toegestaan: het budget voor versturen van deze run is op voor dit criterium \(1 van 2 verstuurd; de rest is voor criteria die nog niets verstuurden, en daarna voor de afmaakronde\): <wat er pas na versturen te zien was>"$/);
     const record = JSON.parse(readFileSync(join(dir, "observations", "v-331", `${(verifier.id as string).slice(-4)}.json`), "utf8")) as Observation;
     assert.deepEqual(record.blocked.map((entry) => entry.writeBudget), ["share"]);
     assert.deepEqual((await loep("b-412", "click", await ref("b-412", "css:#call"))).written, ["POST /callback"]);
@@ -789,6 +796,53 @@ test("a search to an origin that may be written to goes the way of a read reques
     assert.deepEqual(surface.guard.blocked.filter((entry) => entry.kind === "method"), []);
     assert.deepEqual(writesReceived(), [`POST ${new URL(site.origin).hostname}/cookies`]);
     assert.equal(logged(dir).length, 1, "the form took one from the budget");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a declared budget without --max-writes grows with the forms and processes of the site model, up to the ceiling the person confirmed (#899)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "loep-writes-scale-"));
+  try {
+    const grown: WritePermission = { ...decideWrites("https://site.example.nl/", { testEnvironment: "https://site.example.nl", declaredBy: "Een Beheerder, beheer" })!, spacingSeconds: 0 };
+    await recordWrites(dir, grown);
+    assert.equal(grown.scaleUpTo, MAX_SCALED_WRITES);
+    // What the person sees and types over names the ceiling, not only the start.
+    const shown: string[] = [];
+    await confirmDeclaration(grown, { interactive: true, ask: async (question: string) => (shown.push(question), "https://site.example.nl") });
+    assert.match(shown.join("\n"), /ten hoogste 5 keer iets versturen, of 2 per formulier of proces dat volgens het goedgekeurde sitemodel iets verstuurt als dat meer is, tot ten hoogste 20\./);
+    // Before the site model, and with few parts that send, the budget is what was declared.
+    assert.equal(writeBudget(dir, grown).max, DEFAULT_MAX_WRITES);
+    // A model counts once check-site passed it, and as long as it is the model it passed.
+    const model = (forms: number, extra: Record<string, unknown>[] = []) => {
+      const text = JSON.stringify({ components: [...Array.from({ length: forms }, (_, index) => ({ id: `f${index}`, type: "form" })), { id: "menu", type: "menu" }, ...extra], processes: [{ id: "aanvraag", sendsTo: "https://site.example.nl/api/aanvraag/*" }, { id: "zoeken" }] });
+      writeFileSync(join(dir, "site.json"), text);
+      writeFileSync(join(dir, "site-check.json"), JSON.stringify({ ok: true, siteSha256: createHash("sha256").update(text).digest("hex") }));
+    };
+    model(1);
+    assert.equal(writeBudget(dir, grown).max, DEFAULT_MAX_WRITES, "a form and a process that sends: 4, below what was declared");
+    model(2);
+    assert.equal(writeBudget(dir, grown).max, 6, "a menu and a process that sends nothing do not count");
+    model(5, [{ id: "chat", type: "other", sendsTo: "wss://site.example.nl/ws/*" }]);
+    assert.equal(writeBudget(dir, grown).max, WRITES_PER_SENDING_PART * 7);
+    model(30);
+    assert.equal(writeBudget(dir, grown).max, MAX_SCALED_WRITES, "never past the ceiling");
+    assert.equal(writeBudget(dir, grown).reserved, MAX_SCALED_WRITES / 2);
+    // An agent that adds forms to the model after check-site does not raise the budget.
+    writeFileSync(join(dir, "site.json"), JSON.stringify({ components: Array.from({ length: 40 }, (_, index) => ({ id: `x${index}`, type: "form" })), processes: [] }));
+    assert.equal(writeBudget(dir, grown).max, DEFAULT_MAX_WRITES);
+    model(30);
+    // A budget a person chose does not grow; a model that cannot be read leaves the declared budget.
+    const fixed: WritePermission = { ...grown, maxWrites: 6 };
+    delete fixed.scaleUpTo;
+    assert.equal(writeBudget(dir, fixed).max, 6);
+    writeFileSync(join(dir, "site.json"), "{");
+    assert.equal(writeBudget(dir, grown).max, DEFAULT_MAX_WRITES);
+    // A raise goes above what the budget grew to.
+    model(30);
+    await assert.rejects(raiseWrites(dir, "12", {}, { interactive: true, ask: async () => "ja" }), /hoger zijn dan het huidige budget \(20\)/);
+    const raised = await raiseWrites(dir, "25", {}, { interactive: true, ask: async () => "ja" });
+    assert.equal(writeBudget(dir, raised).max, 25);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
