@@ -92,7 +92,6 @@ SPDX-License-Identifier = "EUPL-1.2"
 [[annotations]]
 path = [
   "site/afgespeeld/stem/**.mp3",
-  "site/afgespeeld/stem/**.mp3",
 ]
 SPDX-FileCopyrightText = "Staat der Nederlanden (Ministerie van Economische Zaken en Klimaat)"
 SPDX-License-Identifier = "LicenseRef-Stem"
