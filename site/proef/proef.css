@@ -344,15 +344,8 @@ body {
 .pf-tile.pf-grown {
   z-index: 2;
   transform: scale(1.5);
-  box-shadow: 0 0 0 2px var(--semantics-content-accent-color);
-}
-
-.pf-left .pf-tile.pf-grown {
-  transform-origin: 100% 100%;
-}
-
-.pf-right .pf-tile.pf-grown {
-  transform-origin: 0 100%;
+  outline: 2px solid var(--semantics-content-accent-color);
+  outline-offset: -2px;
 }
 
 .pf-tile.pf-bad {
@@ -380,10 +373,11 @@ body {
 }
 
 .pf-tile .pf-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   max-width: 100%;
-  max-height: 2.3em;
   overflow: hidden;
-  word-break: break-word;
 }
 
 /* A page that was found: its own screenshot. */

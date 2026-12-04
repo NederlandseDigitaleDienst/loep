@@ -487,14 +487,18 @@
       var wave = node("span", "pf-wave");
       for (var i = 0; i < 7; i++) wave.appendChild(node("i"));
       li.appendChild(wave);
-      li.appendChild(node("span", "pf-text", s.text));
+      li.appendChild(node("span", "pf-text", fitWords(s.text)));
     } else {
       // key, say, act: a sign and a few words
       if (s.sign) li.appendChild(node("span", "pf-sign", s.sign));
-      if (s.text) li.appendChild(node("span", "pf-text", s.text));
+      if (s.text) li.appendChild(node("span", "pf-text", fitWords(s.text)));
     }
     if (s.p) li.appendChild(node("span", "pf-p", s.p));
     return li;
+  }
+  // A tile has room for about ten letters a line: a longer word ends in an ellipsis, it never breaks in two.
+  function fitWords(text) {
+    return String(text).split(/\s+/).map(function (w) { return w.length > 10 ? w.slice(0, 9) + "…" : w; }).join(" ");
   }
   var lineEnd = { L: null, R: null };
   var lastTile = { L: 0, R: 0 };
@@ -514,6 +518,9 @@
       var over = list.children.length - room;
       if (over > 0) for (var k = Math.ceil(over / cols) * cols; k > 0 && list.firstChild; k--) list.removeChild(list.firstChild);
       if (grown[side]) grown[side].classList.remove("pf-grown");
+      // It grows into the wall from its own corner, so its frame stays inside the wall on every side.
+      var col = (list.children.length - 1) % cols;
+      last.style.transformOrigin = (col === 0 ? "0" : col === cols - 1 ? "100%" : "50%") + " 100%";
       last.classList.add("pf-grown");
       grown[side] = last;
       set(side === "L" ? el.nowL : el.nowR, last.spec.say || "");
@@ -549,7 +556,8 @@
       // In the overview no lines, only the flash on the page: a line is for close up, over a short distance.
       // Never over a caption, the report or the chain; in a hold only the line of that moment.
       var covered = caption.classList.contains("pf-on") || chainBox.classList.contains("pf-on") || (report && report.frame.classList.contains("pf-on"));
-      var quiet = holding !== null && !holds[holding].lines;
+      // Between the report and the signature the camera rides from one to the other: no line on the way.
+      var quiet = holding !== null ? !holds[holding].lines : t > M.report && t < M.signed + 1;
       if (!lm || !list.lastChild || cam.s < 0.3 || covered || quiet || mode !== "playing" && mode !== "paused") { path.setAttribute("d", ""); return; }
       if (!lineEnd[side]) {
         var r = (grown[side] || list.lastChild).getBoundingClientRect();
