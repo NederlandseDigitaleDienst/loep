@@ -320,6 +320,50 @@ function sessionWorked(runDir: string, name: string): boolean {
   });
 }
 
+/**
+ * Whether the last command a session measured with ran into a blockade of the run: an outage, a refusal
+ * or a pause that the session process noted itself, on statuses and not on text. A free command after it
+ * (asking where things stand) says nothing about the site and is passed over. The workflow believes an
+ * agent that says the site has an outage or refuses the run only when this or `pending` confirms it (#912).
+ */
+function sessionSawBlockade(runDir: string, name: string): boolean {
+  const records = observationFilesOf(runDir, name)
+    .map((path) => {
+      try {
+        return JSON.parse(readFileSync(path, "utf8")) as SessionRecord;
+      } catch {
+        return null;
+      }
+    })
+    .filter((record): record is SessionRecord => record !== null);
+  const last = records.findLast((record) => record.command === undefined || !isFreeCommand(record.command));
+  return (last?.blockades ?? []).length > 0 || (last?.blocked ?? []).some((entry) => entry.kind === "blockade");
+}
+
+/**
+ * Of the tasks named as `<phase>:<id>` whose agent said the site has an outage or refuses the run, the
+ * ones whose current session ran into a blockade at its last measuring command. The workflow asks it
+ * with `pending --site-said`; a name that is no task of the run is not confirmed (#912).
+ */
+export async function siteSeen(runDir: string, keys: string[]): Promise<string[]> {
+  const index = await loadInstrumentIndex(runDir);
+  const sessionOf = (key: string): string | undefined => {
+    const at = key.indexOf(":");
+    const phase = key.slice(0, at);
+    const id = key.slice(at + 1);
+    if (phase === "walks") return index.walks.find((walk) => walk.pageType === id)?.session;
+    const task = index.tasks.find((entry) => entry.criterion === id);
+    if (phase === "judges") return task?.judge.session;
+    if (phase === "verifiers") return task?.verify?.session;
+    if (phase === "finishers") return task?.finish?.session;
+    return undefined;
+  };
+  return keys.filter((key) => {
+    const session = sessionOf(key);
+    return session !== undefined && sessionSawBlockade(runDir, session);
+  });
+}
+
 /** The session file of a task as `session list` leaves it: its clock and how much it measured. */
 function sessionFileOf(runDir: string, name: string): { startedAt?: string; commands?: number } | null {
   try {

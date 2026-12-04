@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { briefPending, checkInstrumentVerdict, instrumentPending, instrumentTasks, loadInstrumentIndex, longestFirst, recordAttempts, skip, unskip } from "../src/commands/instrument-tasks.ts";
+import { briefPending, checkInstrumentVerdict, instrumentPending, instrumentTasks, loadInstrumentIndex, longestFirst, recordAttempts, siteSeen, skip, unskip } from "../src/commands/instrument-tasks.ts";
 import { BLOCKADES_FILE } from "../src/session/blockade.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
@@ -317,4 +317,39 @@ test("a session that stopped at a blockade of the site counts no attempt, and ne
   assert.deepEqual([pending.session, pending.attempts, pending.stalled], ["b-1411-4", 0, undefined]);
   assert.equal(pending.stalledNl, "deze opdracht kreeg 1 verse sessie die werk deed maar zonder resultaat stopte; 2 van zulke sessies zijn gratis");
   assert.deepEqual(briefPending(await instrumentPending(dir)).judges, [{ id: "1.4.11", attempts: 0 }]);
+});
+
+test("pending --site-said confirms an agent that says the site is down only when its session ran into a blockade (#912)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "loep-seen-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  const home = "https://www.example.nl/";
+  const run = coveredRun([coveredPage("P1", home)], {
+    dir,
+    inventory: { baseUrl: home } as unknown as RunData["inventory"],
+    writes: null,
+    siteModel: { version: 1, baseUrl: home, pageTypes: [{ id: "start", descriptionNl: "De startpagina.", representative: home, pages: [home] }], blockers: [], components: [], processes: [], frames: [], notesNl: [] },
+  });
+  const options = { run, only: ["1.4.11", "2.4.3"], buildDossier: () => ({ legend: { P1: {} }, evidence: { contrast: {} } }) };
+  await instrumentTasks(dir, options);
+  await skip(dir, { pageType: "start" }, "Voor deze test is geen rondgang nodig.");
+  await instrumentTasks(dir, options);
+  let nr = 0;
+  const record = (name: string, entry: Record<string, unknown>): void => {
+    mkdirSync(join(dir, "observations", name), { recursive: true });
+    const file = `${String(++nr).padStart(4, "0")}.json`;
+    writeFileSync(join(dir, "observations", name, file), JSON.stringify({ id: `${name}-${nr}`, command: "look", error: null, state: { id: "s1", start: { url: home }, steps: [] }, target: null, page: { url: home }, result: {}, blocked: [], ...entry }));
+  };
+  // Both agents said "storing van de site". Only the session of 1.4.11 ran into the outage, and asked where things stand after it.
+  record("b-1411", {});
+  record("b-1411", { blocked: [{ at: new Date().toISOString(), kind: "blockade", method: "GET", url: home, resourceType: "document", reasonNl: "storing van de site: ..." }] });
+  record("b-1411", { command: "status" });
+  // The session of 2.4.3 loaded a page that says there is an outage: a page, and no blockade of the run.
+  record("b-243", {});
+  assert.deepEqual(await siteSeen(dir, ["judges:1.4.11", "judges:2.4.3", "judges:9.9.9", "walks:start", "nonsense"]), ["judges:1.4.11"]);
+  // A blockade the session process noted on the record counts the same.
+  record("b-243", { blockades: [{ origin: "https://www.example.nl", reason: "refused", at: new Date().toISOString(), until: null, url: home, status: 403 }] });
+  assert.deepEqual(await siteSeen(dir, ["judges:2.4.3"]), ["judges:2.4.3"]);
+  // A command that measured after the blockade went through: the site answers, and the earlier blockade says nothing about the end of it.
+  record("b-1411", {});
+  assert.deepEqual(await siteSeen(dir, ["judges:1.4.11"]), []);
 });

@@ -112,8 +112,11 @@ const AUDIT_USAGE = `loep audit <stap> [options]
   check-verdict --run <run> --criterion <id> --round judge|final|finish
                                          Validate the verdict of the judge, the final verdict of the verifier, or the verdict
                                          of the finishing round; non-zero exit on problems
-  pending --run <run> [--brief]          The phase the run is in and the tasks that are still open, as JSON, each with
-                                         its attempts. --brief gives only the ids and attempts, for the workflow
+  pending --run <run> [--brief] [--site-said <phase>:<id>,...]
+                                         The phase the run is in and the tasks that are still open, as JSON, each with
+                                         its attempts. --brief gives only the ids and attempts, for the workflow.
+                                         --site-said names tasks whose agent said the site has an outage or refuses
+                                         the run; siteSeen lists those whose session ran into a blockade of the run
   waves --run <run> [--agent opencode|claude --model <model> [--command <program>] [--pass-env <name>]... [--images]]
        [--at-once <n>] [--never-open <host>]... [--models <role>=<model>,...] [--sending-accepted]
                                          The rounds of the workflow, started by loep itself: one agent per task, the
@@ -397,6 +400,7 @@ const OPTIONS = {
   summary: { type: "string" },
   kind: { type: "string" },
   attempted: { type: "string" },
+  "site-said": { type: "string" },
   brief: { type: "boolean", default: false },
   concept: { type: "boolean", default: false },
   fresh: { type: "boolean", default: false },
@@ -985,7 +989,7 @@ async function main(): Promise<void> {
     }
     case "pending": {
       if (!values.run) throw new Error("pending needs --run <run>");
-      const { isInstrumentRun, instrumentPending, briefPending, NO_TASKS_NL } = await import("./commands/instrument-tasks.ts");
+      const { isInstrumentRun, instrumentPending, briefPending, siteSeen, NO_TASKS_NL } = await import("./commands/instrument-tasks.ts");
       if (!isInstrumentRun(values.run)) throw new Error(NO_TASKS_NL);
       const pending = await instrumentPending(values.run);
       // A run that comes back after a long pause, as on a weekly limit, counts again as a user of the virtual Mac (#665).
@@ -997,7 +1001,10 @@ async function main(): Promise<void> {
       const warming = status !== null && warmUpDue(status);
       if (warming) (await import("./commands/voiceover.ts")).startInBackground(values.run);
       const voiceover = status === null ? null : voiceoverWarningNl(status, warming);
-      process.stdout.write(`${JSON.stringify({ ...(values.brief ? briefPending(pending) : pending), ...(voiceover ? { voiceover } : {}) })}\n`);
+      // An agent said the site has an outage or refuses the run: which of those its own session saw (#912).
+      const said = values["site-said"]?.split(",").map((part) => part.trim()).filter(Boolean);
+      const seen = said ? { siteSeen: await siteSeen(values.run, said) } : {};
+      process.stdout.write(`${JSON.stringify({ ...(values.brief ? briefPending(pending) : pending), ...(voiceover ? { voiceover } : {}), ...seen })}\n`);
       return;
     }
     case "waves": {
