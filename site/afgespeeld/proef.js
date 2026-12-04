@@ -48,6 +48,8 @@
     started: 0,
     seq: 0,
     data: {},
+    // For checks: per fragment its start and end on the clock of the AudioContext, and how it ended.
+    log: [],
     active: function () { return !!(voice.lines && voice.on); },
     // Within the click that starts playing: the browser lets the voice speak from here on.
     unlock: function () {
@@ -71,7 +73,7 @@
     },
     speak: function (file, next) {
       if (!voice.active() || player.mode !== "playing" || !voice.ctx) return;
-      voice.halt();
+      voice.halt("next");
       var seq = ++voice.seq, asked = performance.now();
       voice.current = file;
       voice.load(file).then(function (raw) {
@@ -87,18 +89,32 @@
         var node = voice.ctx.createBufferSource();
         node.buffer = buffer;
         node.connect(voice.ctx.destination);
-        node.onended = function () { if (voice.node === node) voice.node = null; };
+        var entry = { file: file, start: voice.ctx.currentTime, offset: late > 0.25 ? late : 0, seconds: buffer.duration, end: null, how: null };
+        voice.log.push(entry);
+        if (voice.log.length > 200) voice.log.shift();
+        node.onended = function () {
+          if (!entry.how) { entry.how = "end"; entry.end = voice.ctx.currentTime; }
+          if (voice.node === node) voice.node = null;
+        };
+        node.entry = entry;
         node.start(0, late > 0.25 ? late : 0);
+        if (run) run.heard(buffer.duration - (late > 0.25 ? late : 0));
         voice.node = node;
         voice.started = voice.ctx.currentTime - (late > 0.25 ? late : 0);
       }).catch(function () { if (seq === voice.seq && run) run.voiceFailed(); });
       voice.preload(next);
     },
     preload: function (files) { (files || []).forEach(function (f) { voice.load(f).catch(function () { /* asked again when it is said */ }); }); },
-    halt: function () { if (voice.node) { try { voice.node.stop(); } catch (e) { /* already ended */ } voice.node = null; } },
+    halt: function (why) {
+      if (!voice.node) return;
+      var e = voice.node.entry;
+      if (e && !e.how) { e.how = why || "stop"; e.end = voice.ctx.currentTime; }
+      try { voice.node.stop(); } catch (x) { /* already ended */ }
+      voice.node = null;
+    },
     pause: function () { if (voice.ctx && voice.ctx.state === "running") voice.ctx.suspend().catch(function () {}); },
     resume: function () { if (voice.ctx && voice.ctx.state !== "running") voice.ctx.resume().catch(function () {}); },
-    stop: function () { voice.seq++; voice.halt(); voice.current = ""; }
+    stop: function () { voice.seq++; voice.halt("stop"); voice.current = ""; }
   };
   // A request that fails, or that the server refuses for now (429, 503), is made again after a pause.
   function fetchRetry(url, tries) {
@@ -2656,6 +2672,9 @@
     if (holding !== null) {
       var h = holds[holding], was = held;
       held = Math.min(h.d, held + dt * squeeze(h, dt));
+      // A line is never cut off by the next: while the voice speaks, and a breath after, the moment
+      // stops just before its next spoken line.
+      if (busy()) { var cap = nextVoiced(h, was); if (cap <= held) held = Math.max(was, cap - 1e-6); }
       if (h.tick) h.tick(held);
       h.actions.concat(scheduled).forEach(function (a) { if (a[0] > was && a[0] <= held) a[1](); });
       if (held >= h.d) { done[holding] = true; holding = null; scheduled = []; }
@@ -2677,6 +2696,7 @@
       g.s += dt; g.to = next; gating = g;
       if (played >= speakUntil) g.silent += dt;
     }
+    if (busy() && wait !== null) next = Math.max(t, Math.min(next, wait - 1e-6));
     if (stop != null) next = Math.min(next, stop);
     var k = nextHold();
     if (k >= 0 && holds[k].t <= next) { enter(k); return; }
@@ -2692,6 +2712,15 @@
       gating = null;
     }
     t = next;
+  }
+  // The voice still speaks, or the breath after it has not passed: on the end the sound itself reports.
+  function busy() { return voice.active() && played < voiceEnd + BREATH; }
+  // The first point in a moment after held where a line is spoken.
+  function nextVoiced(h, from) {
+    var b = h.id ? BOOK[h.id] : null, x = Infinity;
+    if (b) b.lines.forEach(function (l) { if (l.file && l.after > from + 1e-6) x = Math.min(x, l.after); });
+    (h.voiceAt || []).forEach(function (v) { if (v > from + 1e-6) x = Math.min(x, v); });
+    return x;
   }
   // How much faster than the clock of playing a moment runs now: 1 while the voice speaks, more where it
   // is silent, so the next line or the end of the moment comes soon. Never faster than one step per BEAT.
@@ -2834,7 +2863,9 @@
     holding: function () { return holding; },
     // The line of the point a jump landed on is said when playing starts.
     startVoice: function () { if (cued) { speak(cued); cued = null; } },
-    voiceFailed: function () { speakUntil = 0; },
+    voiceFailed: function () { speakUntil = 0; voiceEnd = 0; },
+    // The sound started: it ends this many seconds from now, which may be later than the script says.
+    heard: function (left) { voiceEnd = Math.max(voiceEnd, played + left); speakUntil = Math.max(speakUntil, voiceEnd + GAP); },
     upcoming: upcoming,
     destroy: function () { observer.disconnect(); walls.disconnect(); clearTimeout(resized); },
     // For checks: what is on screen now, as data.
@@ -3116,6 +3147,8 @@
     var c = voice.ctx, speaking = !!(voice.node && c && c.state === "running");
     return { ctx: c ? c.state : "none", on: voice.active(), src: voice.node ? voice.current.replace(/^.*\//, "") : "", paused: !speaking, time: speaking ? Math.round((c.currentTime - voice.started) * 10) / 10 : 0, mode: player.mode, clock: clock(run.time()) };
   };
+  // Fragments the next line cut off before their end: must stay empty.
+  D.voiceLog = function () { return voice.log.slice(); };
   D.voice = function (on) { setVoice(on); return voice.active(); };
   D.playTo = function (to) {
     cancelAnimationFrame(frameId);
