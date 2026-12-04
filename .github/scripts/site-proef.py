@@ -150,6 +150,137 @@ def repair_cards(ds_repo: Path, nerds_repo: Path) -> dict:
             "version": {"name": "NeRDS " + SITE_VERSION[1:], "time": version_time, "notes": notes, "url": f"{NERDS}/releases/tag/{SITE_VERSION}"}}
 
 
+# Observation 3 of 2.4.3 in appendix A, and the commands it grew from. The run says which measurements
+# carry the observation, but not which sentence each one supports. That link is made here, by page and
+# width, by kind of command or by an outcome field, and "by" says which of these it was.
+OBSERVATION = {"criterion": "2.4.3", "session": "v-243", "from": 30, "to": 48}
+HOW_PARTS = [
+    ("knop gefocust", ["v-243-0033", "v-243-0041"], "soort meting"),
+    ("Enter", ["v-243-0034", "v-243-0042"], "soort meting"),
+    ("daarna Tab", ["v-243-0036", "v-243-0037", "v-243-0043"], "soort meting"),
+    ("volgorde in de code bekeken", ["v-243-0047", "v-243-0048"], "soort meting"),
+]
+OBSERVED_LINKS = [
+    ("Op P21 ", ["v-243-0042", "v-243-0043", "v-243-0044"], "zelfde pagina en breedte"),
+    ("Op P03 ", ["v-243-0034", "v-243-0036", "v-243-0037", "v-243-0038"], "zelfde pagina en breedte"),
+    ("Het menu staat in de code ", ["v-243-0048", "v-243-0047"], "soort meting"),
+    ("Het blijft open ", ["v-243-0036", "v-243-0043"], "menu nog open"),
+]
+OBSERVATION_PICTURES = ("0033", "0038", "0041", "0044", "0048")
+SENTENCE_ABBREVIATIONS = re.compile(r"(?:^|\s)(?:bijv|bv|bijvoorbeeld|o\.a|e\.d|enz|nl|ca|zgn|resp|d\.w\.z|i\.p\.v|m\.b\.v|m\.n|t\.o\.v|incl|excl|max|min|vgl|z\.o\.z)\.$", re.I)
+
+
+def sentences(value: str) -> list[str]:
+    """Split as firstSentence() in toolbox/src/lib/report-html.ts does, one sentence after the other."""
+    rest, out = re.sub(r"\s+", " ", value).strip(), []
+    while rest:
+        head, in_code = rest, False
+        for i, ch in enumerate(rest):
+            if ch == "`":
+                in_code = not in_code
+            if in_code or ch not in ".!?" or (i + 1 < len(rest) and rest[i + 1] != " "):
+                continue
+            if SENTENCE_ABBREVIATIONS.search(rest[: i + 1]) or re.search(r"\d\.$", rest[: i + 1]):
+                continue
+            head = rest[: i + 1]
+            break
+        out.append(head)
+        rest = rest[len(head):].strip()
+    return out
+
+
+def observation(run, sec, number, by_url, final: dict, written: float, pictures: Path) -> dict:
+    """Observation 3 of 2.4.3 as the report prints it, each part with the measurements it came from."""
+    from PIL import Image
+
+    spec = OBSERVATION
+    index = next(i for i, o in enumerate(final["observations"]) if o.get("ruling") == "finding")
+    obs = final["observations"][index]
+    finding = next(f for f in final["findings"] if f["key"] == obs["finding"])
+    # The report prints the observation literally; its label and the id of the finding come from there.
+    report = run.root / "report" / "rapport.md"
+    text = report.read_text() if report.exists() else run.read("report/rapport.md").decode()
+    head = re.search(rf"^{index + 1}\. Uitkomst: (.+?), zie bevinding \[(NERD-[\w.-]+)\]\(#\2\)\n   - Onderzocht: {re.escape(obs['checkedNl'])}\n"
+                     rf"   - Hoe: {re.escape(obs['howNl'])}\n   - Waargenomen: {re.escape(obs['observedNl'])}\n   - Bewijs: (.+)$", text, re.M)
+    if not head:
+        sys.exit("observation: the report does not print observation %d of %s as final.json has it" % (index + 1, spec["criterion"]))
+    if re.findall(r"`([^`]+)`", head.group(3)) != obs["evidence"]:
+        sys.exit("observation: the evidence in the report differs from final.json")
+
+    how = [{"text": t, "ids": ids, "by": by} for t, ids, by in HOW_PARTS]
+    for part in how:
+        if part["text"] not in obs["howNl"]:
+            sys.exit(f"observation: '{part['text']}' is no longer in the how")
+    said = sentences(obs["observedNl"])
+    if len(said) != len(OBSERVED_LINKS) or any(not s.startswith(p) for s, (p, _, _) in zip(said, OBSERVED_LINKS)):
+        sys.exit(f"observation: the sentences changed: {said}")
+    observed = [{"text": s, "ids": ids, "by": by} for s, (_, ids, by) in zip(said, OBSERVED_LINKS)]
+
+    steps = []
+    for k in range(spec["from"], spec["to"] + 1):
+        o = run.json(f"observations/{spec['session']}/{k:04d}.json")
+        r = o.get("result") if isinstance(o.get("result"), dict) else {}
+        page = o.get("page") or {}
+        url = page.get("url", "").split("#")[0]
+        stops = [None if s.get("outside") else s.get("text") for s in r.get("stops") or []]
+        focus = (r.get("focus") or {}).get("text")
+        cmd = o["command"]
+        if cmd == "open":
+            said_nl = "pagina geladen"
+        elif cmd == "find":
+            said_nl = f"gevonden: {(r.get('items') or [{}])[0].get('text')}"
+        elif cmd == "html":
+            said_nl = "html van <" + re.match(r"<([\w-]+)", r.get("html", "<?")).group(1) + ">"
+        elif cmd == "focus":
+            said_nl = f"focus op {(o.get('target') or {}).get('text')}"
+        elif cmd == "key":
+            said_nl = (" en ".join(r["appeared"]) + " verschijnen, " if r.get("appeared") else "") + (f"focus op {focus}" if focus else "focus nergens")
+        elif cmd == "tab":
+            said_nl = "focus verlaat de pagina" if stops and stops[-1] is None else ", ".join(s or "buiten de pagina" for s in stops)
+        elif cmd == "look":
+            seen = next((i.get("text") for i in r.get("items") or [] if i.get("ref") == r.get("focusRef")), None)
+            said_nl = f"schermafbeelding, focus op {seen}"
+        elif cmd == "crop":
+            said_nl = "uitsnede"
+        elif cmd == "order":
+            said_nl = f"{len(r['methods'][0]['result']['sequence'])} stops in de volgorde van de code"
+        else:
+            said_nl = cmd
+        step = {"id": o["id"], "at": sec(o["time"]), "n": number.get(by_url.get(url), 0), "width": page.get("viewport", {}).get("width"), "cmd": cmd,
+                "arg": " ".join(str(a) for a in o.get("args") or []), "saidNl": said_nl, "inEvidence": o["id"] in obs["evidence"]}
+        if cmd in ("key", "tab"):
+            step["open"] = bool(r.get("expandedAfter"))
+        if stops:
+            step["stops"] = stops
+        if f"{k:04d}" in OBSERVATION_PICTURES:
+            image = Image.open(run.root / f"observations/{spec['session']}/{k:04d}.png").convert("RGB")
+            name = f"{spec['session']}-{k:04d}.webp"
+            image.save(pictures / name, "WEBP", quality=62, method=6)
+            step["picture"], step["size"] = f"beelden/{name}", list(image.size)
+        steps.append(step)
+
+    known = {s["id"] for s in steps}
+    linked = {i for part in observed for i in part["ids"]}
+    if set(obs["evidence"]) - linked:
+        sys.exit(f"observation: no sentence for {sorted(set(obs['evidence']) - linked)}")
+    if (linked | {i for p in how for i in p["ids"]}) - known:
+        sys.exit("observation: a sentence names a measurement outside the steps")
+
+    order_obs = run.json(f"observations/{spec['session']}/{spec['to']:04d}.json")
+    result = order_obs["result"]["methods"][0]["result"]
+    tail = result["sequence"][-10:]
+    first = tail[0]["index"]
+    order = {"id": order_obs["id"], "count": len(result["sequence"]),
+             "stops": [{"i": s["index"], "x": s["box"]["x"], "y": s["box"]["y"], "w": s["box"]["width"], "h": s["box"]["height"],
+                        "where": "menu" if s["path"][0].startswith("#nldd-menu") else "voet" if (s.get("region") or "").startswith(("contentinfo", "nav:Juridische")) else s.get("region"),
+                        "text": s["text"].split(" , ")[0]} for s in tail],
+             "jumps": [j for j in result["jumps"] if j["from"] >= first]}
+    return {"criterion": spec["criterion"], "index": index, "session": spec["session"], "written": written, "ruling": obs["ruling"],
+            "findingKey": obs["finding"], "findingId": head.group(2), "findingTitle": finding["titleNl"], "labelNl": head.group(1),
+            "anchor": f"bijlage-{spec['criterion']}", "checked": obs["checkedNl"], "how": {"text": obs["howNl"], "parts": how},
+            "observed": observed, "evidence": obs["evidence"], "steps": steps, "order": order}
+
+
 def check_replays(run):
     return run.json("site-check.json")["replays"]
 
@@ -371,6 +502,7 @@ def main(run_dir: Path, site: Path, ds_repo: Path, nerds_repo: Path) -> None:
         # The signer by function and organisation; the name stays in the run.
         "signer": {"role": signature["role"], "organisation": signature["organisation"], "statement": signature["statementNl"]},
     }
+    moments["observation"] = observation(run, sec, number, by_url, final, moments["finding"]["at"], site / "afgespeeld" / "beelden")
     # The decisions of the site owner: only what was decided, on which criterion and when. Never the name.
     decisions = []
     for path in sorted((run.root / "besluiten").glob("NERD-*.json")):
