@@ -818,8 +818,15 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
   const under = excludedBy(start, excludedPaths);
   if (under !== null) throw new Error(`het startadres ${start} ligt onder --exclude-path ${under}; kies een startadres dat bij het onderzoek hoort`);
   const chosen = options.chosenUrls?.map(normaliseUrl);
+  // A page chosen on purpose that the evaluation cannot open is a mistake in the file, not a page to leave out in silence.
+  for (const url of chosen ?? []) {
+    if (!isInScope(url, origins, prefix)) throw new Error(`--chosen: ${url} hoort niet bij de site van dit onderzoek (${origins.join(", ")}${prefix !== `${origin}/` ? `, onder ${prefix}` : ""})`);
+    const below = excludedBy(url, excludedPaths);
+    if (below !== null) throw new Error(`--chosen: ${url} ligt onder --exclude-path ${below}`);
+  }
+  const listed = options.fixedUrls?.map(normaliseUrl);
   // A chosen page with a list is part of the list: nothing outside the list is visited then.
-  const fixed = options.fixedUrls ? [...new Set([...options.fixedUrls.map(normaliseUrl), ...(chosen ?? [])])] : undefined;
+  const fixed = listed ? [...new Set([...listed, ...(chosen ?? [])])] : undefined;
   // A run with a login: the session a person left behind, and the page that person pointed at.
   const login = runLoginMark();
   if (login && login.origin !== origin) throw new Error(`de inlogsessie van deze run is voor ${login.origin}, niet voor ${origin}`);
@@ -832,7 +839,7 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
     baseUrl: start,
     origins: [...origins],
     maxPages: options.maxPages,
-    fixedUrls: fixed ?? null,
+    fixedUrls: listed ?? null,
     chosenUrls: chosen ?? null,
     excludePaths: [...excludedPaths],
     navigationDelayMs: options.navigationDelayMs ?? null,

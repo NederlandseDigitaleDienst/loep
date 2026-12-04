@@ -31,7 +31,7 @@ De verslagen noemen de commit waarmee is gemeten. Tot en met 11 oktober 2026 is 
 | Bestand | Inhoud |
 |---|---|
 | `bron.json` | Waar het bestaande rapport vandaan komt, met de hash van het bestand |
-| `steekproef.txt` | De pagina's uit de steekproef van het onderzoek, één URL per regel. Invoer voor `inventory --urls` |
+| `steekproef.txt` | De pagina's uit de steekproef van het onderzoek, één URL per regel. Invoer voor `inventory --urls steekproef.txt --chosen steekproef.txt`: met alleen `--urls` trekt `sample` er een steekproef uit |
 | `bestaand.json` | De referentie: wat het onderzoek concludeerde, in de vorm hieronder |
 | `bestaand-rapport.*` | Het rapport zelf. Staat niet in de repository, omdat rapporten namen bevatten |
 | `<datum>-<ronde>/` | De uitkomst van een vergelijking: `vergelijking.md` en `.json` per criterium, `bevindingen.md` en `.json` per bevinding |

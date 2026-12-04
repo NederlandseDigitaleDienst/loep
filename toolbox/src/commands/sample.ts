@@ -302,9 +302,10 @@ export function buildSample(inventory: Inventory, seed: string, model: SiteModel
     const note = copies > 0 ? ` ${copies} ingesloten ${copies === 1 ? "venster telt" : "vensters tellen"} volgens het sitemodel niet mee als pagina (${framed.excluded.map((frame) => `${frame.descriptionNl}: ${frame.kindNl}`).join("; ")}).` : "";
     // A census and a fixed list look at what they look at; only a drawn sample says per type what it took.
     const perType = sample.method === "structured-plus-random" ? { pageTypes: pageTypeSummary(model, framed.pages, sample.items) } : {};
-    // Pages given as the sample are taken as given: say when they crowd a type. A drawn sample keeps to its own limit per type.
-    const given = sample.method === "fixed-list" || sample.items.some((item) => item.reason === CHOSEN_REASON);
-    const crowded = given ? crowdedTypesNote(pageTypeSummary(model, framed.pages, sample.items)) : "";
+    // Pages given as the sample are taken as given: say when they crowd a type. A drawn sample keeps to its own limit per type,
+    // so there only the pages chosen on purpose count; a list that is examined whole counts with all its pages.
+    const given = sample.method === "fixed-list" || (sample.method === "census" && sample.populationSource === "list") ? sample.items : sample.items.filter((item) => item.reason === CHOSEN_REASON);
+    const crowded = given.length > 0 ? crowdedTypesNote(pageTypeSummary(model, framed.pages, given)) : "";
     return { ...sample, note: `${sample.note}${note}${crowded}`, excludedFrames: framed.excluded, ...perType };
   }
   const unique = deduplicate(inventory.pages);
@@ -350,7 +351,7 @@ export function buildSample(inventory: Inventory, seed: string, model: SiteModel
       seed,
       populationSize: unique.length,
       note: `De ${unique.length} pagina's zijn vooraf opgegeven. Er is geen pagina willekeurig getrokken. De rest van de site is niet bekeken, dus tellingen gelden alleen voor deze pagina's.`,
-      items: unique.map((entry) => toItem(entry, "structured", "vooraf opgegeven pagina")),
+      items: unique.map((entry) => toItem(entry, "structured", legacyList ? "vooraf opgegeven pagina" : CHOSEN_REASON)),
       ...(legacyList ? {} : source),
     };
   }

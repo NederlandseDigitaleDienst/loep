@@ -406,6 +406,7 @@ test("a list given with --urls is the population a sample is drawn from, and onl
   assert.equal(all.method, "fixed-list");
   assert.equal(all.items.length, 104);
   assert.match(all.note, /Er is geen pagina willekeurig getrokken/);
+  assert.ok(all.items.every((item) => item.reason === CHOSEN_REASON));
   assert.match(all.note, /In de lijst staan 77 van het type documentatie/);
 
   // A short list is all examined, and the report does not call it the whole site.
@@ -415,6 +416,13 @@ test("a list given with --urls is the population a sample is drawn from, and onl
   assert.ok(short.items.every((item) => item.reason === "alle pagina's van de opgegeven lijst onderzocht"));
   // A walk over the site is no list.
   assert.equal(buildSample(inventory(docs.slice(0, 10)), "seed").populationSource, undefined);
+  // A short list examined whole warns when one type fills it; a drawn sample does not blame the list for what it drew.
+  const crowdedList = listed.slice(0, 50);
+  const shortModel = modelOf([pageType("documentatie", crowdedList.slice(0, 45).map((entry) => entry.url)), pageType("rest", crowdedList.slice(45).map((entry) => entry.url))]);
+  assert.match(buildSample(inventory(crowdedList), "seed", shortModel).note, /In de lijst staan 45 van het type documentatie/);
+  assert.doesNotMatch(both.note, /In de lijst staan/, "two chosen pages crowd no type, whatever the draw took");
+  const walked = docs.map((entry, index) => ({ ...entry, foundVia: index === 3 ? ["sitemap", "chosen"] : ["sitemap"] }));
+  assert.doesNotMatch(buildSample(inventory(walked.slice(0, 40)), "seed", modelOf([pageType("documentatie", walked.slice(0, 40).map((entry) => entry.url))])).note, /In de lijst staan/, "a census of a walk with one chosen page has no list to shorten");
 });
 
 test("a kind of content counts where a page has more of it than the usual page of its type", () => {

@@ -244,4 +244,6 @@ test("a list is the population and a chosen page is visited first and marked as 
   assert.deepEqual(listed.pages.map((page) => page.url).sort(), [`${origin}/a`, `${origin}/b`, `${origin}/c`]);
   assert.ok(listed.pages.every((page) => page.foundVia.includes("url-list") && !page.foundVia.includes("fixed-list")));
   assert.deepEqual(listed.pages.filter((page) => page.foundVia.includes("chosen")).map((page) => page.url), [`${origin}/c`]);
+  // A chosen page outside the site is a mistake in the file.
+  await assert.rejects(inventory({ baseUrl: `${origin}/`, out: join(scratch, "chosen-outside"), maxPages: 2, chosenUrls: ["https://elders.example.test/x"] }), /--chosen: https:\/\/elders\.example\.test\/x hoort niet bij de site/);
 });
