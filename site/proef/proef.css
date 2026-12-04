@@ -21,6 +21,7 @@ pre {
   height: 100dvh;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
 }
 
@@ -575,14 +576,55 @@ pre {
   border-top: 2px solid var(--context-content-color);
 }
 
-/* Two lines are always reserved, so a long sentence never pushes the panel. */
-.pf-say {
+/* The subtitle floats over the stage, as in a film: bottom centre, just above the panel, in a layer
+   of its own, so it changes the height of nothing. Dark
+   ground under light text over every picture: at least 11 : 1 on white, more on anything darker.
+   It always stays at the bottom; the camera keeps the element of a moment above it. */
+.pf-subs {
+  grid-row: 1;
+  grid-column: 1;
+  z-index: 9;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: var(--primitives-space-16);
+  pointer-events: none;
+}
+
+.pf-caption {
   margin: 0;
-  font: var(--primitives-font-display-5-md);
-  line-height: 1.3;
-  height: 2.6em;
-  overflow: hidden;
-  max-width: 90ch;
+  max-width: min(62ch, 100%);
+  box-sizing: border-box;
+  padding: 0.3em 0.8em 0.35em;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 0.8);
+  color: #fff;
+  font: 500 1.25rem / 1.4 var(--primitives-font-family-sans-serif);
+  text-align: center;
+  text-wrap: balance;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.25s, visibility 0s 0.25s;
+}
+
+.pf-caption.pf-on {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 0.15s;
+}
+
+/* Over a slide that shows its own text: what the voice says, smaller. */
+.pf-caption.pf-caption-small {
+  font-size: 1rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-caption,
+  .pf-caption.pf-on {
+    transition: none;
+  }
 }
 
 /* The bar of a media player: the transport together, then the clock with its tempo, then what is not a control. */
@@ -866,8 +908,8 @@ pre {
     padding-block: var(--primitives-space-8);
   }
 
-  .pf-say {
-    font-size: 1rem;
+  .pf-caption {
+    font-size: 1.0625rem;
   }
 }
 
@@ -1442,9 +1484,7 @@ pre {
     }
   }
 
-  .pf-say {
-    height: auto;
-    min-height: 2.6em;
+  .pf-caption {
     font-size: 1rem;
   }
 
@@ -1614,7 +1654,9 @@ pre {
   position: relative;
   z-index: 8;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 0;
+  min-width: 0;
   background: var(--semantics-surfaces-base-background-color);
   color: var(--context-content-color);
   visibility: hidden;
@@ -1862,6 +1904,20 @@ pre {
   opacity: 1;
   transform: none;
   padding-block: var(--primitives-space-16);
+}
+
+.pf-outro-note[hidden] {
+  display: none;
+}
+
+.pf-outro.pf-all .pf-outro-note {
+  justify-self: center;
+  box-sizing: border-box;
+  width: min(60rem, 100%);
+  margin: 0;
+  padding: var(--primitives-space-32) var(--primitives-space-32) 0;
+  font: 1.125rem / 1.5 var(--primitives-font-family-sans-serif);
+  color: var(--context-content-secondary-color);
 }
 
 .pf-outro.pf-all .pf-slide h2 {

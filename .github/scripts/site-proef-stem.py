@@ -9,7 +9,8 @@ more lines: the caption that is shown, the moment it comes (`at`, and `after` wi
 room for a recorded voice (`spoken`, `seconds`). What the voice says is written in
 site/proef/stem/tekst.json, per point a list with one entry per line of that point:
 
-    "judge": [{"text": "clean transcript", "say": "how the voice says it (optional)"}],
+    "judge": [{"text": "clean transcript", "say": "how the voice says it (optional)",
+               "subs": ["first caption", {"text": "next caption", "from": "words in say where it starts"}]}],
     "sample": [null]                      # a deliberate silence
 
 This script reads BOOK from the page itself when it runs (in a headless Chrome on a local copy of
@@ -142,6 +143,9 @@ def load_text(book: list[dict]) -> tuple[list[dict], list[str]]:
                 "id": b["id"], "line": i, "at": b["at"], "hold": b["hold"], "after": line["after"],
                 "subtitle": line["text"], "spoken": text or None,
                 "say": ((entry or {}).get("say") or text).strip() or None,
+                # The captions on screen for a spoken line: the same words, shortened, in the same order.
+                "subs_source": (entry or {}).get("subs") or [],
+                "subs": None,
                 "file": None, "seconds": None,
             })
     return lines, problems
@@ -257,6 +261,49 @@ def level(wav: Path, mp3: Path):
         "-ar", "44100", "-ac", "1", "-c:a", "libmp3lame", "-b:a", BITRATE, mp3)
 
 
+def pauses(mp3: Path) -> list[float]:
+    """Where the voice starts again after a short pause, in seconds into the fragment."""
+    out = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-i", str(mp3), "-af",
+                          "silencedetect=n=-40dB:d=0.12", "-f", "null", "-"],
+                         capture_output=True, text=True, check=True).stderr
+    return [float(x) for x in re.findall(r"silence_end: ([\d.]+)", out)]
+
+
+def timed_captions(line: dict, mp3: Path) -> list[dict] | None:
+    """The captions of a line with the moment each one comes, estimated from the fragment.
+
+    A caption after the first names the words of the spoken form where it starts ("from"). Its time
+    is that place as a share of the spoken form, times the length of the fragment, moved to the
+    nearest pause in the voice if one lies within 0.6 s: a new caption then comes with a new phrase.
+    """
+    source = line["subs_source"]
+    if not source:
+        return None
+    say, total = line["say"].lower(), line["seconds"]
+    breaks = pauses(mp3)
+    captions, last = [], -1.0
+    for i, entry in enumerate(source):
+        text = entry if isinstance(entry, str) else entry["text"]
+        at = 0.0
+        if i:
+            anchor = entry.get("from", "") if isinstance(entry, dict) else ""
+            place = say.find(anchor.lower()) if anchor else -1
+            if place < 0:
+                print(f"let op: {line['id']}.{line['line'] + 1}: ondertitel zonder plek in de zin: {text}")
+                place = int(len(say) * i / len(source))
+            at = total * place / len(say)
+            near = [b for b in breaks if abs(b - at) <= 0.6]
+            if near:
+                at = min(near, key=lambda b: abs(b - at))
+        if at <= last:
+            print(f"let op: {line['id']}.{line['line'] + 1}: ondertitels niet op volgorde bij: {text}")
+        if len(text) > 64:
+            print(f"let op: {line['id']}.{line['line'] + 1}: ondertitel van {len(text)} tekens: {text}")
+        captions.append({"at": round(at, 2), "text": text})
+        last = at
+    return captions
+
+
 # --- the run --------------------------------------------------------------------------------------
 
 def main():
@@ -352,6 +399,7 @@ def main():
         level(wavs[id(l)], out / name)
         l["file"] = name
         l["seconds"] = round(duration(out / name), 3)
+        l["subs"] = timed_captions(l, out / name)
         made.add(name)
     for old in out.glob("*.mp3"):
         if old.name not in made:
@@ -362,7 +410,7 @@ def main():
     if not args.only:
         (out / "draaiboek.json").write_text(json.dumps({
             "voice": args.voice, "seconds": total, "fragments": len(spoken),
-            "lines": [{k: l[k] for k in ("id", "line", "at", "hold", "after", "subtitle", "spoken", "file", "seconds")} for l in lines],
+            "lines": [{k: l[k] for k in ("id", "line", "at", "hold", "after", "subtitle", "subs", "spoken", "file", "seconds")} for l in lines],
         }, ensure_ascii=False, indent=1) + "\n")
 
     for l in lines:

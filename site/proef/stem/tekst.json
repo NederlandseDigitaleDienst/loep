@@ -1,191 +1,144 @@
 {
- "find": [
-  {
-   "text": "Het begint met één adres. Daarachter zoekt loep de pagina's van de site: het zijn er 29, en ze gaan allemaal mee."
-  }
- ],
- "sample": [
-  null
- ],
- "explore": [
-  null
- ],
- "recipe": [
-  {
-   "text": "Een agent verkent de site en schrijft recepten. Dit recept opent het venster Feedback, kiest Vraag en typt een tekst."
-  }
- ],
- "checks": [
-  {
-   "text": "Een script speelt elk recept na."
-  }
- ],
- "replayed": [
-  {
-   "text": "Opgenomen door de agent, nagespeeld door het script, met dezelfde uitkomst."
-  }
- ],
- "collect": [
-  {
-   "text": "Dan begint het meten, zes pagina's tegelijk."
-  }
- ],
- "contrast": [
-  {
-   "text": "Elke pagina in licht en donker, breed en smal. Samen ruim 21.000 contrasten.",
-   "say": "Elke pagina in licht en donker, breed en smal. Samen ruim eenentwintigduizend contrasten."
-  }
- ],
- "zoom": [
-  {
-   "text": "Wit op groen haalt 4,5 op 1. Dat is precies de grens.",
-   "say": "Wit op groen haalt vier komma vijf op één. Dat is precies de grens."
-  }
- ],
- "states": [
-  null
- ],
- "gate": [
-  null
- ],
- "walk": [
-  {
-   "text": "Nu lopen vijftien agents de site rond."
-  }
- ],
- "voiceover": [
-  {
-   "text": "Hier luistert loep met een echte schermlezer: VoiceOver, in Safari."
-  },
-  {
-   "text": "Wat VoiceOver zegt, gaat mee als bewijs bij vier criteria. Er hangt geen bevinding aan."
-  }
- ],
- "judges": [
-  null
- ],
- "judge": [
-  {
-   "text": "Neem 2.4.3, de volgorde van de focus. De agent opent op pagina 21 het menu Meer opties en drukt één keer op Tab. De focus gaat naar GitHub, en het oordeel is: voldoet.",
-   "say": "Neem twee vier drie, de volgorde van de focus. De agent opent op pagina eenentwintig het menu Meer opties en drukt één keer op Tab. De focus gaat naar GitHub, en het oordeel is: voldoet."
-  }
- ],
- "checkers": [
-  {
-   "text": "Dan de controleurs."
-  }
- ],
- "check": [
-  {
-   "text": "De controleur doet hetzelfde, maar drukt drie keer op Tab. Na GitHub verlaat de focus de pagina. Wie met het toetsenbord werkt, slaat zo de rest van de pagina over."
-  }
- ],
- "finding": [
-  {
-   "text": "Het oordeel draait om: 2.4.3 voldoet niet.",
-   "say": "Het oordeel draait om: twee vier drie voldoet niet."
-  },
-  {
-   "text": "Op pagina 3, bij 1008 breed, verlaat de focus de pagina ook.",
-   "say": "Op pagina drie, bij duizend acht breed, verlaat de focus de pagina ook."
-  }
- ],
- "lastRound": [
-  null
- ],
- "report": [
-  {
-   "text": "Om vier uur heeft elk criterium een oordeel. 's Avonds schrijft loep het rapport."
-  },
-  {
-   "text": "Bij 2.4.3 staat de bevinding die net in beeld kwam.",
-   "say": "Bij twee vier drie staat de bevinding die net in beeld kwam."
-  }
- ],
- "sign": [
-  {
-   "text": "Nu leest een mens het rapport en tekent het."
-  },
-  {
-   "text": "Daarna gaat er een zegel over. Verandert er één teken, dan klopt het zegel niet meer."
-  }
- ],
- "decision1": [
-  {
-   "text": "De eigenaar besluit: 2.4.3 wordt hersteld.",
-   "say": "De eigenaar besluit: twee vier drie wordt hersteld."
-  }
- ],
- "repair": [
-  {
-   "text": "Een eerder onderzoek vond dit al, op 16 oktober.",
-   "say": "Een eerder onderzoek vond dit al, op zestien oktober."
-  },
-  {
-   "text": "In het designsysteem was het menu toen al hersteld. Tab na het laatste item sluit het menu en gaat verder na de knop die het opende."
-  },
-  {
-   "text": "Dat herstel zit in versie 0.13.2. De site stond nog op een oudere versie.",
-   "say": "Dat herstel zit in versie nul punt dertien punt twee. De site stond nog op een oudere versie."
-  }
- ],
- "site460": [
-  {
-   "text": "Om acht voor negen 's avonds neemt de site die versie over, in twee regels."
-  }
- ],
- "site462": [
-  {
-   "text": "Tien minuten later volgen de andere bevindingen, in de site zelf."
-  }
- ],
- "version": [
-  {
-   "text": "Om tien over negen komt NeRDS 0.3.14 uit, met allebei erin.",
-   "say": "Om tien over negen komt Nerds nul punt drie punt veertien uit, met allebei erin."
-  }
- ],
- "recheck": [
-  {
-   "text": "Dan de nameting, op de nieuwe versie. Dezelfde drie keer Tab, en nu gaat de focus na het menu verder op de pagina."
-  },
-  {
-   "text": "Het menu sluit, en de focus blijft op de pagina. 2.4.3 is opgelost.",
-   "say": "Het menu sluit, en de focus blijft op de pagina. Twee vier drie is opgelost."
-  }
- ],
- "others": [
-  null
- ],
- "decision2": [
-  {
-   "text": "Zes gebreken zijn opgelost."
-  }
- ],
- "decision3": [
-  {
-   "text": "Voor de andere twee wordt herstel gepland."
-  }
- ],
  "intro1": [
   {
-   "text": "Dit is loep, een experiment van de Nederlandse Digitale Dienst. Scripts en agents doen het onderzoek, en een mens staat ervoor in."
+   "text": "Dit is loep, een experiment van de Nederlandse Digitale Dienst. Scripts en agents doen het onderzoek, en een mens staat ervoor in.",
+   "subs": [
+    "Dit is loep, een experiment van de Nederlandse Digitale Dienst",
+    {
+     "text": "Scripts en agents doen het onderzoek, een mens staat ervoor in",
+     "from": "Scripts"
+    }
+   ]
   }
  ],
  "intro2": [
   {
-   "text": "Nu wordt een site zo eens in de drie jaar onderzocht, terwijl er elke week iets verandert. Met loep kan het vaker."
+   "text": "Nu wordt een site zo eens in de drie jaar onderzocht, terwijl er elke week iets verandert. Met loep kan het vaker.",
+   "subs": [
+    "Nu wordt een site zo eens in de drie jaar onderzocht",
+    {
+     "text": "terwijl er elke week iets verandert",
+     "from": "terwijl"
+    },
+    {
+     "text": "Met loep kan het vaker",
+     "from": "Met loep"
+    }
+   ]
   }
  ],
  "intro3": [
   {
-   "text": "Wat loep beweert, moet het kunnen aanwijzen. Elke zin in het rapport gaat terug op een meting."
+   "text": "Wat loep beweert, moet het kunnen aanwijzen. Elke zin in het rapport gaat terug op een meting.",
+   "subs": [
+    "Wat loep beweert, moet het kunnen aanwijzen",
+    {
+     "text": "Elke zin in het rapport gaat terug op een meting",
+     "from": "Elke zin"
+    }
+   ]
   }
  ],
  "intro4": [
   {
    "text": "Dit is het onderzoek van 29 oktober, op een kopie van de site van die dag. Hier duurt het een paar minuten.",
-   "say": "Dit is het onderzoek van negenentwintig oktober, op een kopie van de site van die dag. Hier duurt het een paar minuten."
+   "say": "Dit is het onderzoek van negenentwintig oktober, op een kopie van de site van die dag. Hier duurt het een paar minuten.",
+   "subs": [
+    "Het onderzoek van 29 oktober, op een kopie van die dag",
+    {
+     "text": "Hier duurt het een paar minuten",
+     "from": "Hier duurt"
+    }
+   ]
+  }
+ ],
+ "intro5": [
+  {
+   "text": "Niets is in scène gezet. Elke stap komt uit het onderzoek zelf, alleen gaat de klok sneller.",
+   "subs": [
+    "Niets is in scène gezet",
+    {
+     "text": "Elke stap komt uit het onderzoek zelf",
+     "from": "Elke stap"
+    },
+    {
+     "text": "alleen gaat de klok sneller",
+     "from": "alleen gaat"
+    }
+   ]
+  }
+ ],
+ "find": [
+  {
+   "text": "Het begint met niet meer dan één adres. Vanaf daar zoekt loep zelf uit welke pagina's er bij de site horen.",
+   "subs": [
+    "Het begint met één adres",
+    {
+     "text": "Vanaf daar zoekt loep welke pagina's erbij horen",
+     "from": "Vanaf daar"
+    }
+   ]
+  }
+ ],
+ "sample": [
+  {
+   "text": "Het zijn er 29, en die gaan allemaal mee in het onderzoek. Ook de foutpagina, want ook daar komt een bezoeker terecht.",
+   "say": "Het zijn er negenentwintig, en die gaan allemaal mee in het onderzoek. Ook de foutpagina, want ook daar komt een bezoeker terecht.",
+   "subs": [
+    "Het zijn er 29, en ze gaan allemaal mee",
+    {
+     "text": "Ook de foutpagina, want ook daar komt een bezoeker",
+     "from": "Ook de foutpagina"
+    }
+   ]
+  }
+ ],
+ "explore": [
+  {
+   "text": "Een pagina is meer dan wat je ziet als hij laadt, er zitten menu's en vensters achter. Dus verkent eerst een agent de site, en zoekt uit wat er allemaal open kan.",
+   "subs": [
+    "Achter een pagina zitten menu's en vensters",
+    {
+     "text": "Dus verkent eerst een agent de site",
+     "from": "Dus verkent"
+    },
+    {
+     "text": "en zoekt uit wat er allemaal open kan",
+     "from": "en zoekt uit"
+    }
+   ]
+  }
+ ],
+ "recipe": [
+  {
+   "text": "Wat de agent opent, schrijft die op als recept. Dit recept opent het venster Feedback, kiest Vraag en typt een testbericht, zonder het te versturen.",
+   "subs": [
+    "Wat de agent opent, wordt een recept",
+    {
+     "text": "Dit recept opent het venster Feedback",
+     "from": "Dit recept"
+    },
+    {
+     "text": "kiest Vraag en typt een testbericht",
+     "from": "kiest Vraag"
+    },
+    {
+     "text": "zonder het te versturen",
+     "from": "zonder"
+    }
+   ]
+  }
+ ],
+ "checks": [
+  {
+   "text": "Maar een recept telt pas als het werkt. Dus speelt een script elk recept na, op een verse pagina.",
+   "subs": [
+    "Een recept telt pas als het werkt",
+    {
+     "text": "Dus speelt een script elk recept na",
+     "from": "Dus speelt"
+    }
+   ]
   }
  ],
  "round1": [
@@ -193,150 +146,748 @@
  ],
  "recorded": [
   {
-   "text": "Na de eerste ronde heeft één knop nog geen recept: Kopieer, bij een codevoorbeeld. De agent neemt hem alsnog op."
+   "text": "Na de eerste ronde zit één knop nog in geen enkel recept: Kopieer. De agent klikt erop, het label Gekopieerd verschijnt, en dat wordt een recept.",
+   "subs": [
+    "Na de eerste ronde zit Kopieer nog in geen recept",
+    {
+     "text": "De agent klikt erop",
+     "from": "De agent"
+    },
+    {
+     "text": "het label Gekopieerd verschijnt",
+     "from": "het label"
+    },
+    {
+     "text": "en dat wordt een recept",
+     "from": "en dat wordt"
+    }
+   ]
   }
  ],
  "recorded2": [
   {
-   "text": "Daarna nog een knop, die pas bij 1008 pixels breed verschijnt.",
-   "say": "Daarna nog een knop, die pas bij duizend acht pixels breed verschijnt."
+   "text": "Er komt er nog een bij: Meer opties, een knop die pas bij 1008 pixels breed verschijnt.",
+   "subs": [
+    "Er komt er nog een bij, Meer opties",
+    {
+     "text": "een knop die pas bij 1008 pixels breed verschijnt",
+     "from": "een knop"
+    }
+   ],
+   "say": "Er komt er nog een bij: Meer opties, een knop die pas bij duizend acht pixels breed verschijnt."
   }
  ],
  "round2": [
   {
-   "text": "De tweede ronde klopt: dertien recepten, geen probleem."
+   "text": "Tweede ronde: dertien recepten, en geen enkel probleem meer.",
+   "subs": [
+    "Tweede ronde, dertien recepten, geen probleem meer"
+   ]
+  }
+ ],
+ "replayed": [
+  {
+   "text": "En zo hoort het. Wat de agent opnam, speelt het script precies zo na: het venster gaat open, en de tekst staat erin.",
+   "subs": [
+    "En zo hoort het",
+    {
+     "text": "Wat de agent opnam, speelt het script precies zo na",
+     "from": "Wat de agent"
+    },
+    {
+     "text": "Het venster gaat open, en de tekst staat erin",
+     "from": "het venster"
+    }
+   ]
   }
  ],
  "replays": [
   {
-   "text": "In de laatste ronde doen alle dertien recepten wat ze beloven."
+   "text": "In de laatste ronde gaan ze alle dertien nog een keer langs, elk op een verse pagina. Zo weet loep zeker dat het straks ook achter elke klik kan meten.",
+   "subs": [
+    "In de laatste ronde gaan alle dertien nog eens langs",
+    {
+     "text": "Zo weet loep dat het achter elke klik kan meten",
+     "from": "Zo weet"
+    }
+   ]
+  }
+ ],
+ "collect": [
+  {
+   "text": "Nu weet loep wat er op de site open kan, en dan begint het echte meten. Zes pagina's tegelijk, elk in licht en donker en op een smal scherm.",
+   "subs": [
+    "Nu weet loep wat er open kan, en begint het meten",
+    {
+     "text": "Zes pagina's tegelijk, in licht en donker en smal",
+     "from": "Zes pagina"
+    }
+   ]
   }
  ],
  "tabstop": [
   {
-   "text": "Een script drukt Tab langs de hele pagina. Hier staat de focus op Home."
+   "text": "Een script drukt Tab langs alles wat focus kan krijgen. Hier staat de focus op Home, met een duidelijke rand.",
+   "subs": [
+    "Een script drukt Tab langs alles wat focus krijgt",
+    {
+     "text": "Hier staat de focus op Home",
+     "from": "Hier staat"
+    },
+    {
+     "text": "met een duidelijke rand",
+     "from": "met een"
+    }
+   ]
   }
+ ],
+ "contrast": [
+  {
+   "text": "Daarna de kleuren. Voor iemand die slecht ziet, moet elke tekst goed afsteken tegen zijn achtergrond. Ruim 21.000 keer meet loep dat contrast, in licht en in donker.",
+   "say": "Daarna de kleuren. Voor iemand die slecht ziet, moet elke tekst goed afsteken tegen zijn achtergrond. Ruim eenentwintigduizend keer meet loep dat contrast, in licht en in donker.",
+   "subs": [
+    "Daarna de kleuren",
+    {
+     "text": "Voor wie slecht ziet, moet tekst goed afsteken",
+     "from": "Voor iemand"
+    },
+    {
+     "text": "Ruim 21.000 keer meet loep dat contrast",
+     "from": "Ruim"
+    }
+   ]
+  }
+ ],
+ "zoom": [
+  {
+   "text": "Deze van dichtbij: wit op groen, 4,5 op 1. De eis is precies 4,5, dus dit haalt het net.",
+   "say": "Deze van dichtbij: wit op groen, vier komma vijf op één. De eis is precies vier komma vijf, dus dit haalt het net.",
+   "subs": [
+    "Deze van dichtbij, wit op groen, 4,5 op 1",
+    {
+     "text": "De eis is precies 4,5, dus dit haalt het net",
+     "from": "De eis"
+    }
+   ]
+  }
+ ],
+ "states": [
+  {
+   "text": "Wat achter een gesloten menu zit, ziet een script niet. Dus gaan menu's en vensters open, drukt loep op pijltjestoetsen en wijst het aan met de muis, en dan meet het opnieuw.",
+   "subs": [
+    "Wat achter een gesloten menu zit, ziet een script niet",
+    {
+     "text": "Dus gaan menu's en vensters open",
+     "from": "Dus gaan"
+    },
+    {
+     "text": "loep drukt op pijltjes en wijst aan met de muis",
+     "from": "drukt loep"
+    },
+    {
+     "text": "en dan meet het opnieuw",
+     "from": "en dan meet"
+    }
+   ]
+  }
+ ],
+ "hover": [
+  {
+   "text": "Ook als de muis Feedback aanwijst, blijft de tekst goed te lezen: 8,3 op 1.",
+   "subs": [
+    "Ook als de muis Feedback aanwijst",
+    {
+     "text": "blijft de tekst goed te lezen, 8,3 op 1",
+     "from": "blijft de"
+    }
+   ],
+   "say": "Ook als de muis Feedback aanwijst, blijft de tekst goed te lezen: acht komma drie op één."
+  }
+ ],
+ "gate": [
+  null
  ],
  "gateCheck": [
   {
-   "text": "Dan de poort. Pas als alle metingen er zijn, mogen de agents beginnen."
+   "text": "Dan de poort. Pas als alle metingen er zijn en bruikbaar zijn, mogen de agents kijken.",
+   "subs": [
+    "Dan de poort",
+    {
+     "text": "Pas als alle metingen er zijn en bruikbaar zijn",
+     "from": "Pas als"
+    },
+    {
+     "text": "mogen de agents kijken",
+     "from": "mogen de"
+    }
+   ]
+  }
+ ],
+ "walk": [
+  {
+   "text": "Tot hier waren het vooral metingen. Nu gaan agents zelf kijken: vijftien stuks, elk langs een soort pagina, en ze schrijven op wat hun opvalt.",
+   "subs": [
+    "Tot hier waren het vooral metingen",
+    {
+     "text": "Nu gaan agents zelf kijken",
+     "from": "Nu gaan"
+    },
+    {
+     "text": "Vijftien stuks, elk langs een soort pagina",
+     "from": "vijftien stuks"
+    },
+    {
+     "text": "en ze schrijven op wat hun opvalt",
+     "from": "en ze schrijven"
+    }
+   ]
+  }
+ ],
+ "voiceover": [
+  {
+   "text": "Kijken alleen is niet genoeg. Hier luistert loep met VoiceOver in Safari, zoals iemand die niet ziet.",
+   "subs": [
+    "Kijken alleen is niet genoeg",
+    {
+     "text": "loep luistert met VoiceOver, zoals iemand die niet ziet",
+     "from": "Hier luistert"
+    }
+   ]
+  },
+  {
+   "text": "Wat VoiceOver zegt, gaat mee als bewijs bij vier criteria. Geen bevinding steunt erop.",
+   "subs": [
+    "Wat VoiceOver zegt, gaat mee als bewijs",
+    {
+     "text": "Geen bevinding steunt erop",
+     "from": "Geen"
+    }
+   ]
+  }
+ ],
+ "judges": [
+  {
+   "text": "Alle metingen liggen er nu. Per criterium krijgt een agent een dossier met alles wat erover gemeten is, en die moet een oordeel geven.",
+   "subs": [
+    "Alle metingen liggen er nu",
+    {
+     "text": "Per criterium krijgt een agent een dossier",
+     "from": "Per criterium"
+    },
+    {
+     "text": "en die moet een oordeel geven",
+     "from": "en die moet"
+    }
+   ]
   }
  ],
  "f131": [
   {
-   "text": "Nu oordeelt per criterium een agent. In de navigatie staan de links niet in een lijst."
+   "text": "Een eerste afkeuring. In de navigatie staan de links los, niet in een lijst, dus een schermlezer zegt niet hoeveel links er komen.",
+   "subs": [
+    "Een eerste afkeuring",
+    {
+     "text": "In de navigatie staan de links los, niet in een lijst",
+     "from": "In de navigatie"
+    },
+    {
+     "text": "Een schermlezer zegt niet hoeveel links er komen",
+     "from": "dus een schermlezer"
+    }
+   ]
+  }
+ ],
+ "f246": [
+  {
+   "text": "Twee uitklappers onder één kop heten allebei Praktische tips. Op naam zijn ze niet uit elkaar te houden.",
+   "subs": [
+    "Twee uitklappers onder één kop heten Praktische tips",
+    {
+     "text": "Op naam zijn ze niet uit elkaar te houden",
+     "from": "Op naam"
+    }
+   ]
   }
  ],
  "f1410": [
   {
-   "text": "Op een smal scherm schuift niets opzij."
+   "text": "Een criterium dat voldoet: op een smal scherm schuift niets opzij.",
+   "subs": [
+    "Een criterium dat voldoet",
+    {
+     "text": "Op een smal scherm schuift niets opzij",
+     "from": "op een smal"
+    }
+   ]
+  }
+ ],
+ "judge": [
+  {
+   "text": "Nu 2.4.3, de volgorde van de focus. De agent opent op pagina 21 het menu Meer opties en drukt één keer op Tab. De focus gaat naar GitHub, dat ziet er goed uit, en de agent keurt het goed.",
+   "say": "Nu twee vier drie, de volgorde van de focus. De agent opent op pagina eenentwintig het menu Meer opties en drukt één keer op Tab. De focus gaat naar GitHub, dat ziet er goed uit, en de agent keurt het goed.",
+   "subs": [
+    "Nu 2.4.3, de volgorde van de focus",
+    {
+     "text": "De agent opent op pagina 21 het menu Meer opties",
+     "from": "De agent opent"
+    },
+    {
+     "text": "en drukt één keer op Tab",
+     "from": "en drukt"
+    },
+    {
+     "text": "De focus gaat naar GitHub",
+     "from": "De focus gaat"
+    },
+    {
+     "text": "en de agent keurt het goed",
+     "from": "en de agent keurt"
+    }
+   ]
   }
  ],
  "f244": [
   {
-   "text": "Op de pagina Versies heten links alleen een nummer of een code."
+   "text": "Op de pagina Versies heten links alleen een nummer of een code. Daar heeft een schermlezer niets aan.",
+   "subs": [
+    "Op de pagina Versies heten links een nummer of code",
+    {
+     "text": "Daar heeft een schermlezer niets aan",
+     "from": "Daar heeft"
+    }
+   ]
   }
  ],
  "f312": [
   {
-   "text": "Hier vijf Engelse woorden, die als Nederlands worden voorgelezen."
+   "text": "En hier vijf Engelse woorden, die een schermlezer als Nederlands uitspreekt.",
+   "subs": [
+    "Vijf Engelse woorden",
+    {
+     "text": "die een schermlezer als Nederlands uitspreekt",
+     "from": "die een"
+    }
+   ]
+  }
+ ],
+ "checkers": [
+  {
+   "text": "Maar één oordeel is nog geen uitkomst. Elk oordeel krijgt een controleur, een tweede agent die het opnieuw nagaat, op een verse pagina.",
+   "subs": [
+    "Eén oordeel is nog geen uitkomst",
+    {
+     "text": "Elk oordeel krijgt een controleur",
+     "from": "Elk oordeel"
+    },
+    {
+     "text": "een tweede agent die het opnieuw nagaat",
+     "from": "een tweede agent"
+    }
+   ]
+  }
+ ],
+ "f211": [
+  {
+   "text": "Een regel-engine meldt 38 scrollgebieden.",
+   "say": "Een regel-engine meldt achtendertig scrollgebieden.",
+   "subs": [
+    "Een regel-engine meldt 38 scrollgebieden"
+   ]
+  },
+  {
+   "text": "De controleur kijkt het na en meet: de titel scrolt helemaal niet. Dus 2.1.1 voldoet gewoon.",
+   "say": "De controleur kijkt het na en meet: de titel scrolt helemaal niet. Dus twee één één voldoet gewoon.",
+   "subs": [
+    "De controleur meet dat de titel niet scrolt",
+    {
+     "text": "Dus 2.1.1 voldoet gewoon",
+     "from": "Dus twee"
+    }
+   ]
+  }
+ ],
+ "check": [
+  {
+   "text": "De controleur doet hetzelfde, maar drukt drie keer op Tab. Na GitHub verlaat de focus de pagina. Wie met het toetsenbord werkt, slaat zo de rest van de pagina over en raakt de weg kwijt.",
+   "subs": [
+    "De controleur drukt drie keer op Tab",
+    {
+     "text": "Na GitHub verlaat de focus de pagina",
+     "from": "Na GitHub"
+    },
+    {
+     "text": "Wie met het toetsenbord werkt, slaat de rest over",
+     "from": "Wie met"
+    },
+    {
+     "text": "en raakt de weg kwijt",
+     "from": "en raakt"
+    }
+   ]
   }
  ],
  "c312": [
   null
  ],
+ "finding": [
+  {
+   "text": "Daarmee is het oordeel omgedraaid. 2.4.3 voldoet niet.",
+   "say": "Daarmee is het oordeel omgedraaid. Twee vier drie voldoet niet.",
+   "subs": [
+    "Daarmee is het oordeel omgedraaid",
+    {
+     "text": "2.4.3 voldoet niet",
+     "from": "Twee vier drie"
+    }
+   ]
+  },
+  {
+   "text": "En dat is geen toeval: op pagina 3, bij 1008 breed, verlaat de focus de pagina ook.",
+   "say": "En dat is geen toeval: op pagina drie, bij duizend acht breed, verlaat de focus de pagina ook.",
+   "subs": [
+    "En dat is geen toeval",
+    {
+     "text": "Op pagina 3, bij 1008 breed, verlaat de focus ook de pagina",
+     "from": "op pagina drie"
+    }
+   ]
+  }
+ ],
  "f144": [
   {
-   "text": "Op 200 procent wordt de tekst in een citaatblok maar 1,78 keer zo groot.",
-   "say": "Op tweehonderd procent wordt de tekst in een citaatblok maar één komma achtenzeventig keer zo groot."
-  }
- ],
- "f247": [
-  {
-   "text": "Ook 2.4.7 draait om.",
-   "say": "Ook twee vier zeven draait om."
-  },
-  {
-   "text": "Na Enter op Link toevoegen schuift de focus onder de rand van het scherm."
-  }
- ],
- "f246": [
-  {
-   "text": "Twee uitklappers onder één kop heten allebei Praktische tips."
-  }
- ],
- "f246b": [
-  {
-   "text": "Na het herstel heeft elk een eigen naam."
-  }
- ],
- "f211": [
-  {
-   "text": "Alfa meldt 38 scrollgebieden.",
-   "say": "Alfa meldt achtendertig scrollgebieden."
-  },
-  {
-   "text": "De controleur meet dat de titel niet scrolt. 2.1.1 voldoet.",
-   "say": "De controleur meet dat de titel niet scrolt. Twee één één voldoet."
+   "text": "De controleur bevestigt ook dit. Op 200 procent groeit de tekst in een citaatblok maar 1,78 keer.",
+   "subs": [
+    "De controleur bevestigt ook dit",
+    {
+     "text": "Op 200 procent groeit citaattekst maar 1,78 keer",
+     "from": "Op tweehonderd"
+    }
+   ],
+   "say": "De controleur bevestigt ook dit. Op tweehonderd procent groeit de tekst in een citaatblok maar één komma achtenzeventig keer."
   }
  ],
  "f1412": [
   {
-   "text": "Met ruimere tekst schuift Over NeRDS in een menu, en blijft bereikbaar.",
-   "say": "Met ruimere tekst schuift Over Nerds in een menu, en blijft bereikbaar."
+   "text": "Dit voldoet wel. Met ruimere tekst past Over NeRDS niet meer in de balk, maar het schuift netjes in een menu en blijft bereikbaar.",
+   "say": "Dit voldoet wel. Met ruimere tekst past Over Nerds niet meer in de balk, maar het schuift netjes in een menu en blijft bereikbaar.",
+   "subs": [
+    "Dit voldoet wel",
+    {
+     "text": "Met ruimere tekst past Over NeRDS niet meer in de balk",
+     "from": "Met ruimere"
+    },
+    {
+     "text": "maar het schuift in een menu en blijft bereikbaar",
+     "from": "maar het schuift"
+    }
+   ]
   }
  ],
- "hover": [
+ "lastRound": [
   {
-   "text": "Ook wat de muis aanwijst, wordt gemeten."
+   "text": "Waar nog iets open was, volgt een laatste ronde, voor drie criteria.",
+   "subs": [
+    "Waar nog iets open was, volgt een laatste ronde"
+   ]
   }
  ],
- "intro5": [
+ "f247": [
   {
-   "text": "Niets is in scène gezet. Elke stap komt uit het onderzoek zelf, alleen gaat de klok sneller."
+   "text": "Ook bij 2.4.7 kantelt het oordeel.",
+   "say": "Ook bij twee vier zeven kantelt het oordeel.",
+   "subs": [
+    "Ook bij 2.4.7 kantelt het oordeel"
+   ]
+  },
+  {
+   "text": "Na Enter op Link toevoegen schuift de focus onder de rand van het scherm. Wie het toetsenbord gebruikt, ziet dan niet meer waar de focus is.",
+   "subs": [
+    "Na Enter op Link toevoegen schuift de focus onder de rand",
+    {
+     "text": "Wie het toetsenbord gebruikt, ziet niet waar de focus is",
+     "from": "Wie het"
+    }
+   ]
   }
  ],
  "evaluated": [
-  null
+  {
+   "text": "Om vier uur heeft elk criterium een oordeel. Het onderzoek zelf duurde zo'n drie uur.",
+   "subs": [
+    "Om vier uur heeft elk criterium een oordeel",
+    {
+     "text": "Het onderzoek zelf duurde zo'n drie uur",
+     "from": "Het onderzoek"
+    }
+   ]
+  }
+ ],
+ "report": [
+  {
+   "text": "'s Avonds wordt dat een rapport. loep schrijft het zelf, van het voorblad tot de laatste bijlage.",
+   "subs": [
+    "'s Avonds wordt dat een rapport",
+    {
+     "text": "loep schrijft het zelf, van voorblad tot bijlage",
+     "from": "loep schrijft"
+    }
+   ]
+  },
+  {
+   "text": "En hier staat de bevinding over 2.4.3, in gewone woorden.",
+   "say": "En hier staat de bevinding over twee vier drie, in gewone woorden.",
+   "subs": [
+    "Hier staat de bevinding over 2.4.3, in gewone woorden"
+   ]
+  }
+ ],
+ "sign": [
+  {
+   "text": "Een rapport is pas af als een mens ervoor instaat. Die leest het en tekent.",
+   "subs": [
+    "Een rapport is pas af als een mens ervoor instaat",
+    {
+     "text": "Die leest het en tekent",
+     "from": "Die leest"
+    }
+   ]
+  },
+  {
+   "text": "Daarna gaat er een zegel over het getekende rapport. Verandert er ook maar één teken, dan klopt het zegel niet meer.",
+   "subs": [
+    "Daarna gaat er een zegel over het rapport",
+    {
+     "text": "Verandert er één teken, dan klopt het zegel niet meer",
+     "from": "Verandert"
+    }
+   ]
+  }
+ ],
+ "decision1": [
+  {
+   "text": "Dan is de eigenaar aan zet: voor 2.4.3 wordt herstel gepland.",
+   "say": "Dan is de eigenaar aan zet: voor twee vier drie wordt herstel gepland.",
+   "subs": [
+    "De eigenaar is aan zet",
+    {
+     "text": "Voor 2.4.3 wordt herstel gepland",
+     "from": "voor twee"
+    }
+   ]
+  }
+ ],
+ "repair": [
+  {
+   "text": "Een eerder onderzoek vond dit al, op 16 oktober.",
+   "say": "Een eerder onderzoek vond dit al, op zestien oktober.",
+   "subs": [
+    "Een eerder onderzoek vond dit al, op 16 oktober"
+   ]
+  },
+  {
+   "text": "In het designsysteem, waar het menu vandaan komt, was het toen al hersteld. Tab na het laatste item sluit het menu, en de focus gaat verder na de knop die het opende.",
+   "subs": [
+    "In het designsysteem was het menu al hersteld",
+    {
+     "text": "Tab na het laatste item sluit het menu",
+     "from": "Tab na"
+    },
+    {
+     "text": "en de focus gaat verder na de knop die het opende",
+     "from": "en de focus"
+    }
+   ]
+  },
+  {
+   "text": "Dat herstel zit in versie 0.13.2. Alleen draaide de site nog op een oudere versie.",
+   "say": "Dat herstel zit in versie nul punt dertien punt twee. Alleen draaide de site nog op een oudere versie.",
+   "subs": [
+    "Dat herstel zit in versie 0.13.2",
+    {
+     "text": "Alleen draaide de site nog op een oudere versie",
+     "from": "Alleen"
+    }
+   ]
+  }
+ ],
+ "site460": [
+  {
+   "text": "Nu de site zelf. Om acht voor negen neemt die de nieuwe versie over, en daar zijn maar twee regels voor nodig.",
+   "subs": [
+    "Nu de site zelf",
+    {
+     "text": "Om acht voor negen neemt die de nieuwe versie over",
+     "from": "Om acht"
+    },
+    {
+     "text": "en daar zijn maar twee regels voor nodig",
+     "from": "en daar"
+    }
+   ]
+  }
+ ],
+ "site462": [
+  {
+   "text": "Tien minuten later volgen de andere bevindingen, die in de site zelf zaten.",
+   "subs": [
+    "Tien minuten later volgen de andere bevindingen"
+   ]
+  }
+ ],
+ "version": [
+  {
+   "text": "Om tien over negen komt NeRDS 0.3.14 uit, met allebei erin.",
+   "say": "Om tien over negen komt Nerds nul punt drie punt veertien uit, met allebei erin.",
+   "subs": [
+    "Om tien over negen komt NeRDS 0.3.14 uit, met allebei erin"
+   ]
+  }
+ ],
+ "f246b": [
+  {
+   "text": "En de twee uitklappers? Die hebben nu elk een eigen naam.",
+   "subs": [
+    "De twee uitklappers hebben nu elk een eigen naam"
+   ]
+  }
+ ],
+ "recheck": [
+  {
+   "text": "Of het herstel werkt, zegt pas een nieuwe meting. Dus dezelfde drie keer Tab, nu op de nieuwe versie. En de focus gaat na het menu gewoon verder op de pagina.",
+   "subs": [
+    "Of het herstel werkt, zegt pas een nieuwe meting",
+    {
+     "text": "Dezelfde drie keer Tab, nu op de nieuwe versie",
+     "from": "Dus dezelfde"
+    },
+    {
+     "text": "En de focus gaat na het menu verder op de pagina",
+     "from": "En de focus"
+    }
+   ]
+  },
+  {
+   "text": "Het menu sluit, en de focus blijft waar die hoort. 2.4.3 is opgelost.",
+   "say": "Het menu sluit, en de focus blijft waar die hoort. Twee vier drie is opgelost.",
+   "subs": [
+    "Het menu sluit, en de focus blijft waar die hoort",
+    {
+     "text": "2.4.3 is opgelost",
+     "from": "Twee vier drie"
+    }
+   ]
+  }
+ ],
+ "others": [
+  {
+   "text": "Ook de andere vijf bevindingen meet loep opnieuw, en die zijn allemaal opgelost.",
+   "subs": [
+    "De andere vijf meet loep opnieuw, en die zijn opgelost"
+   ]
+  }
+ ],
+ "decision2": [
+  {
+   "text": "De eigenaar zet er zes op opgelost.",
+   "subs": [
+    "De eigenaar zet er zes op opgelost"
+   ]
+  }
+ ],
+ "decision3": [
+  {
+   "text": "Voor de laatste twee wordt herstel gepland.",
+   "subs": [
+    "Voor de laatste twee wordt herstel gepland"
+   ]
+  }
  ],
  "closing": [
   {
-   "text": "Dit was het hele onderzoek."
+   "text": "Dat was het hele onderzoek, van één adres tot de nameting.",
+   "subs": [
+    "Dat was het hele onderzoek, van één adres tot de nameting"
+   ]
   }
  ],
  "outro1": [
   {
-   "text": "Ruim zevenduizend waarnemingen, en negen criteria die niet voldoen."
+   "text": "Ruim zevenduizend waarnemingen, en negen criteria die niet voldoen.",
+   "subs": [
+    "Ruim zevenduizend waarnemingen",
+    {
+     "text": "en negen criteria die niet voldoen",
+     "from": "en negen"
+    }
+   ]
   }
  ],
  "outro2": [
   {
-   "text": "Een melding van een regel-engine telt pas als een meting haar bevestigt."
+   "text": "Een melding van een regel-engine telt pas als een meting haar bevestigt.",
+   "subs": [
+    "Een melding telt pas als een meting haar bevestigt"
+   ]
   },
   {
-   "text": "En een tweede blik kan een oordeel omdraaien."
+   "text": "En een tweede blik kan een oordeel omdraaien.",
+   "subs": [
+    "En een tweede blik kan een oordeel omdraaien"
+   ]
   }
  ],
  "outro3": [
   {
-   "text": "Elke zin in het rapport leidt terug naar de meting eronder, met tijd en sessie."
+   "text": "Elke zin in het rapport leidt terug naar de meting eronder, met tijd en sessie.",
+   "subs": [
+    "Elke zin in het rapport leidt terug naar de meting",
+    {
+     "text": "met tijd en sessie",
+     "from": "met tijd"
+    }
+   ]
   }
  ],
  "outro4": [
   {
-   "text": "Dezelfde avond kwam er een nieuwe versie van de site. Zes van de acht gebreken zijn nagemeten en opgelost, voor de andere twee is herstel gepland."
+   "text": "Dezelfde avond kwam er een nieuwe versie van de site. Zes van de acht gebreken zijn nagemeten en opgelost, voor de andere twee is herstel gepland.",
+   "subs": [
+    "Dezelfde avond kwam er een nieuwe versie van de site",
+    {
+     "text": "Zes van de acht gebreken zijn opgelost",
+     "from": "Zes van"
+    },
+    {
+     "text": "voor de andere twee is herstel gepland",
+     "from": "voor de andere"
+    }
+   ]
   }
  ],
  "outro5": [
   {
-   "text": "loep legt bewijs vast, het oordeel blijft bij een mens. Met een deskundige is het nog niet vergeleken."
+   "text": "loep legt bewijs vast, het oordeel blijft bij een mens. Met een deskundige is het nog niet vergeleken.",
+   "subs": [
+    "loep legt bewijs vast, het oordeel blijft bij een mens",
+    {
+     "text": "Met een deskundige is het nog niet vergeleken",
+     "from": "Met een"
+    }
+   ]
   },
   null,
   null
  ],
  "outro6": [
   {
-   "text": "Probeer het zelf. Vraag je assistent om een site op toegankelijkheid te toetsen."
+   "text": "Probeer het zelf. Vraag je assistent om een site op toegankelijkheid te toetsen.",
+   "subs": [
+    "Probeer het zelf",
+    {
+     "text": "Vraag je assistent een site te toetsen op toegankelijkheid",
+     "from": "Vraag je"
+    }
+   ]
   }
  ]
 }

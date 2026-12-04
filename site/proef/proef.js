@@ -22,7 +22,7 @@
   function part(name) { return root.querySelector("[data-pf='" + name + "']"); }
   // The panel stays; the stage is built anew for every jump in time, from a copy of how it was at the start.
   var ui = {
-    say: part("say"), toggle: part("toggle"), voiceButton: part("voice"), back: part("back"), next: part("next"), again: part("again"), clock: part("clock"), rate: part("rate"),
+    say: part("say"), subs: part("subs"), subToggle: part("subToggle"), toggle: part("toggle"), voiceButton: part("voice"), back: part("back"), next: part("next"), again: part("again"), clock: part("clock"), rate: part("rate"),
     meter: part("meter"), steps: part("steps"), criteria: part("criteria"), site: part("site"), read: part("read"), announce: part("announce"),
     intro: part("intro"), skip: part("skip"), outro: part("outro"), outroAgain: part("outroAgain"), points: []
   };
@@ -91,7 +91,28 @@
   function ratio(r) { return r == null ? "" : String(r).replace(".", ","); }
   function pn(n) { return n ? "P" + two(n) : ""; }
   function set(node, text) { if (node.textContent !== text) node.textContent = text; }
-  function say(text) { set(ui.say, text); }
+  // The subtitle. A line of the narrator shows until its time is over (on the clock of playing, so a
+  // pause keeps it); a message of the page itself stays until the next line.
+  var sub = { on: sessionStorage.getItem("loep-proef-ondertitel") !== "uit", until: Infinity, text: "" };
+  function say(text, opts) {
+    opts = opts || {};
+    set(ui.say, text);
+    ui.say.classList.toggle("pf-caption-small", !!opts.small);
+    sub.text = text;
+    sub.until = opts.until == null ? Infinity : opts.until;
+    sub.queue = opts.queue || [];
+    ui.say.classList.toggle("pf-on", sub.on && !!text);
+  }
+  // A spoken line comes in parts, each on its own time within the fragment.
+  function subTick(now) {
+    while (sub.queue && sub.queue.length && now >= sub.queue[0].at) {
+      var part = sub.queue.shift();
+      set(ui.say, part.text);
+      sub.text = part.text;
+      ui.say.classList.toggle("pf-on", sub.on);
+    }
+    if (sub.text && now > sub.until) { sub.text = ""; ui.say.classList.remove("pf-on"); }
+  }
   function deep(doc, path) {
     var node = doc;
     for (var i = 0; i < path.length; i++) {
@@ -434,7 +455,11 @@
     var b = narrow ? [e.x + e.nx + box[0] * e.f, e.y + box[1] * e.f, box[2] * e.f, box[3] * e.f] : [e.x + box[0], e.y + box[1], box[2], box[3]];
     var cx = b[0] + b[2] / 2, cy = b[1] + b[3] / 2;
     var w = Math.max(b[2], cap > CAP ? 0 : 640), h = Math.max(b[3], cap > CAP ? 0 : 420);
-    return fit(cx - w / 2, cy - h / 2, w, h, cap || CAP, cap > CAP ? 0.3 : 0.1);
+    var pad = cap > CAP ? 0.3 : 0.1, f = fit(cx - w / 2, cy - h / 2, w, h, cap || CAP, pad);
+    // The element of the moment stays above the band where the subtitle floats.
+    var v = viewSize(), band = Math.min(100, v.h * 0.18);
+    var sc = Math.min(f.s, Math.max(v.h * (1 - 2 * pad) - band, v.h * 0.35) / h);
+    return { x: f.x, y: f.y + band / 2 / sc, s: sc };
   }
   function mix(a, b, f) {
     if (f <= 0) return a;
@@ -817,6 +842,8 @@
     { from: contrast.from, to: contrast.to, factor: 0.3 },
     { from: states.from, to: states.to, factor: 8 },
     { from: gates[0].from, to: firstOf.beoordelaar, factor: 10 },
+    // After the moment of 2.4.3 the voice says the agent approves it: its cell turns soon after, not twelve seconds later.
+    { from: M.judge.at, to: (D.criteria.filter(function (c) { return c.id === "2.4.3"; })[0] || { judge: [M.judge.at] }).judge[0] + 2, factor: 1 },
     { from: firstOf.beoordelaar, to: 10790, factor: 8 },
     { from: 10850, to: 23120, factor: 400 },
     { from: 23140, to: M.recheck.at - 5, factor: 400 }
@@ -953,13 +980,19 @@
   // The recorded voice, when it is on: each line gets its fragment and its length from the script of the voice.
   if (voice.active()) Object.keys(BOOK).forEach(function (id) {
     var v = voice.lines[id];
-    if (v) BOOK[id].lines.forEach(function (l, i) { if (v[i] && v[i].file) { l.file = v[i].file; l.seconds = v[i].seconds; } });
+    if (v) BOOK[id].lines.forEach(function (l, i) { if (v[i] && v[i].file) { l.file = v[i].file; l.seconds = v[i].seconds; l.spoken = v[i].spoken || ""; l.subs = v[i].subs || null; } });
   });
   // A spoken line keeps the next one waiting: its length and half a second, on the clock of playing.
-  var speakUntil = 0, cued = null;
+  var speakUntil = 0, cued = null, gateLog = {}, saidLast = "", gating = null;
   function line(id, i) {
-    var l = BOOK[id].lines[i || 0];
-    say(l.text);
+    var l = BOOK[id].lines[i || 0], spoken = !!(l.file && l.spoken);
+    saidLast = id + "." + ((i || 0) + 1);
+    var h = holding !== null ? holds[holding] : null, slide = !!(h && h.slide != null);
+    // A slide shows its own text, the same as the line: the subtitle only gives what the voice says, smaller.
+    if (slide && !spoken) say("");
+    else if (spoken && l.subs && l.subs.length) say(l.subs[0].text, { small: slide, until: played + l.seconds + 0.6,
+      queue: l.subs.slice(1).map(function (x) { return { at: played + x.at, text: x.text }; }) });
+    else say(spoken ? l.spoken : l.text, { small: slide, until: played + (l.file ? l.seconds + 0.6 : reading(l.text) + 1) });
     if (!l.file) return;
     // Landing on a point: a line on that very time (not one of a moment, which plays when entered) is said once playing starts.
     if (landingTo !== null) { cued = holding === null && Math.abs(landingTo - BOOK[id].at) < 1e-6 ? l : null; return; }
@@ -1036,6 +1069,14 @@
 
   // 1. One address; loep finds the pages, and takes all of them in the sample. The stack grows.
   key(0, overview);
+  // While the sample is named, the camera goes to the error page that is in it too, and back while the explorer starts.
+  var errorPage = pages.filter(function (e) { return /^\/deze-pagina-bestaat-niet/.test(e.p.path); })[0];
+  if (errorPage) {
+    key(sample.from, overview);
+    key(explore.from - 1.5, function () { return on(errorPage, [0, 0, W, 500]); });
+    key(explore.from - 0.5, function () { return on(errorPage, [0, 0, W, 500]); });
+    key(Math.min(explore.from + 60, rFrom - 13), overview);
+  }
   // One address goes in: it lights up in the panel while loep looks for the pages behind it.
   var site = part("site");
   at(0, function () { site.classList.add("pf-now"); });
@@ -1806,10 +1847,17 @@
       mark(e, [ox + r.left - 4, r.top - 4, r.width + 8, r.height + 8], "pf-m-now", "R");
     }
     var h = spot("f247", f[0], { page: e, width: 320, height: 800, view: [ox - 160, 0, 640, 1000],
-      steps: [[0.3, function (fr) { var d = doc(fr), b = d && byText(d, "button", "Feedback"); if (b) b.click(); }],
+      steps: [[0.3, function (fr) {
+          var d = doc(fr), b = d && byText(d, "button", "Feedback"); if (b) b.click();
+          // What the subtitle said alone before: the trigger and, below, the severity, now on the wall.
+          tile("R", { k: "act", c: "act", sign: "↻", text: "2.4.11", p: "15:13", say: "Aanleiding: de controleur van 2.4.11, om 15:13.", cls: "pf-hi" });
+        }],
         [1.4, function (fr) { ringAt(fr); }],
         [2.4, function (fr) { if (btn) { btn.click(); } }],
-        [2.9, function (fr) { [e.wide].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); }); ringAt(fr); }]] });
+        [2.9, function (fr) {
+          [e.wide].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); }); ringAt(fr);
+          tile("R", { k: "act", c: "act", sign: "↓", text: "725 → 857", p: pn(1) + " 320", say: "2.4.7 voldoet niet: de knop met de focus schuift van 725 naar 857 pixels, onder de rand van 800. Ernst: midden.", cls: "pf-bad" });
+        }]] });
     verdictCell("2.4.7", h);
     more("f247", "2.4.7 draait om", f[0]);
   })();
@@ -2294,12 +2342,26 @@
       var wait = null;
       for (var i = 0; i < voiced.length; i++) if (voiced[i][0] > t) { wait = voiced[i][0]; break; }
       // It slows down just enough to get there as the sentence ends, so the picture keeps moving.
-      if (wait !== null) next = Math.max(t, Math.min(next, wait - 1e-6, t + ((wait - t) * dt) / Math.max(dt, speakUntil - played)));
+      if (wait !== null) {
+        var free = next;
+        next = Math.max(t, Math.min(next, wait - 1e-6, t + ((wait - t) * dt) / Math.max(dt, speakUntil - played)));
+        // For checks: how long the clock was held back after each spoken line, in seconds on screen.
+        if (next < free - 1e-9) { var g = gateLog[saidLast] || (gateLog[saidLast] = { s: 0, still: 0, run: 0, longest: 0, from: t, to: t }); g.s += dt; g.to = next; gating = g; }
+      }
     }
     var k = nextHold();
     if (k >= 0 && holds[k].t <= next) { enter(k); return; }
     if (next >= end) next = end;
+    var before = fired;
     fire(next);
+    if (gating) {
+      // Still: nothing happened and the camera did not move a pixel.
+      var a0 = along(keys, t), a1 = along(keys, next);
+      var moved = fired > before || Math.abs(a1.s / a0.s - 1) > 1e-3 || Math.hypot(a1.x - a0.x, a1.y - a0.y) * a1.s > 0.5;
+      if (moved) gating.run = 0;
+      else { gating.still += dt; gating.run += dt; gating.longest = Math.max(gating.longest, gating.run); }
+      gating = null;
+    }
     t = next;
   }
   // A whole hold at once, its actions in their order, as playing would run them.
@@ -2359,6 +2421,7 @@
     uncover();
     introPaint();
     drawLines();
+    subTick(played);
   }
   // At the end the report can be read: a link in the panel, and every criterion links to its place in it.
   var finished = false;
@@ -2436,6 +2499,7 @@
     state: function () { return { t: t, clock: clock(t), holding: holding, lines: drawn, rate: Math.pow(10, lr), live: liveCount, cam: cam, view: viewSize() }; },
     holdTimes: function () { return holds.map(function (h) { return h.t; }); },
     // For checks: per moment its length, what the lines need, until when the picture moves, and the dead time after.
+    gateLog: function () { return gateLog; },
     holdInfo: function () {
       return holds.map(function (h) {
         var b = h.id && BOOK[h.id], need = 0, moving = 0, end = h.d - 0.05;
@@ -2464,7 +2528,7 @@
 
   // On a small screen the transport is one size smaller, so the three buttons fit on one line at 320 wide.
   if (window.matchMedia && window.matchMedia("(max-width: 600px)").matches) {
-    [ui.back, ui.toggle, ui.next, ui.again, ui.voiceButton].forEach(function (b) { b.setAttribute("size", "md"); });
+    [ui.back, ui.toggle, ui.next, ui.again, ui.voiceButton, ui.subToggle].forEach(function (b) { b.setAttribute("size", "md"); });
     ui.toggle.setAttribute("width", "8.5rem");
   }
   var run = Replay();
@@ -2536,6 +2600,7 @@
     ui.criteria.textContent = "";
     ui.read.hidden = true;
     ui.site.classList.remove("pf-now");
+    say("");
     var b0 = performance.now();
     run = Replay();
     D.lastBuild = performance.now() - b0;
@@ -2609,6 +2674,12 @@
     if (voice.lines) rebuildHere();
   }
   ui.voiceButton.selected = voice.on;
+  ui.subToggle.selected = sub.on;
+  ui.subToggle.addEventListener("change", function () {
+    sub.on = !!ui.subToggle.selected;
+    try { sessionStorage.setItem("loep-proef-ondertitel", sub.on ? "aan" : "uit"); } catch (e) { /* kept for this page only */ }
+    ui.say.classList.toggle("pf-on", sub.on && !!sub.text);
+  });
   ui.voiceButton.addEventListener("change", function () { setVoice(!!ui.voiceButton.selected); });
   // The script of the voice: which fragment goes with which line, and how long it is. Without it, or
   // with less motion asked for, there is no voice and no button for it.
@@ -2616,7 +2687,7 @@
     fetch("stem/draaiboek.json").then(function (r) { return r.ok ? r.json() : null; }).then(function (book) {
       if (!book || !book.lines) return;
       var lines = {};
-      book.lines.forEach(function (l) { if (l.file) (lines[l.id] = lines[l.id] || [])[l.line] = { file: l.file, seconds: l.seconds }; });
+      book.lines.forEach(function (l) { if (l.file) (lines[l.id] = lines[l.id] || [])[l.line] = { file: l.file, seconds: l.seconds, spoken: l.spoken, subs: l.subs }; });
       voice.lines = lines;
       ui.voiceButton.hidden = false;
       if (voice.on) rebuildHere();
@@ -2631,7 +2702,9 @@
       // Still: no playing. The steps and moments show their own still; it starts at the end.
       ui.toggle.classList.add("pf-gone");
       jump(points.length - 1);
-      say("Je systeem vraagt om minder beweging, dus dit speelt niet af. Kies een stap voor een stilstaand beeld; je ziet nu het slot.");
+      // Said at the top of the close, which scrolls: a subtitle over it would cover its text.
+      part("outroNote").textContent = "Je systeem vraagt om minder beweging, dus dit speelt niet af. Kies een stap voor een stilstaand beeld; je ziet nu het slot.";
+      part("outroNote").hidden = false;
     } else {
       ui.toggle.removeAttribute("disabled");
       ui.toggle.addEventListener("click", function () { if (player.mode === "playing") pause(); else play(); });
@@ -2683,6 +2756,7 @@
   D.fits = function () { return run.fits(); };
   D.holdTimes = function () { return run.holdTimes(); };
   D.holdInfo = function () { return run.holdInfo(); };
+  D.gateLog = function () { return run.gateLog(); };
   D.lineDebug = function () { return run.lineDebug(); };
   D.play = function () { if (player.mode !== "playing") play(); };
   D.pause = function () { if (player.mode === "playing") pause(); };

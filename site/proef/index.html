@@ -13,7 +13,7 @@
   <noscript><style>
     /* Without JavaScript nothing plays: the page is what the run did, in text. */
     .pf { height: auto; overflow: visible; display: block; max-width: 60rem; padding: var(--primitives-space-24); font: var(--primitives-font-body-md-regular-flow, 1rem/1.5 var(--primitives-font-family-sans-serif)); font-family: var(--primitives-font-family-sans-serif); }
-    .pf-margin, .pf-world, .pf-links, .pf-controls, .pf-steps, .pf-criteria, .pf-say, .pf > p.pf-hidden { display: none; }
+    .pf-margin, .pf-world, .pf-links, .pf-controls, .pf-steps, .pf-criteria, .pf-subs, .pf > p.pf-hidden { display: none; }
     .pf-stage, .pf-view { display: block; height: auto; overflow: visible; }
     .pf-desk { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
     .pf-bench, .pf-doc-cards { list-style: none; padding: 0; display: grid; gap: var(--primitives-space-16); }
@@ -294,13 +294,14 @@
     </div>
     <canvas class="pf-links" data-pf="links" aria-hidden="true"></canvas>
   </div>
+  <div class="pf-subs" data-pf="subs"><p class="pf-caption pf-on" data-pf="say">Zo onderzocht loep op 29 oktober 2026 een site, van het eerste adres tot het herstel. Speel af om te kijken.</p></div>
   <div class="pf-panel">
-    <p class="pf-say" data-pf="say">Zo onderzocht loep op 29 oktober 2026 een site, van het eerste adres tot het herstel. Speel af om te kijken.</p>
     <div class="pf-controls" data-pf="controls">
       <div class="pf-transport">
         <nldd-icon-button appearance="secondary" size="lg" hide-lg-text icon="media-backward-end" text="Vorige stap" data-pf="back" disabled></nldd-icon-button>
         <nldd-button appearance="primary" size="lg" width="10rem" single-line start-icon="play" text="Speel af" data-pf="toggle" disabled></nldd-button>
         <nldd-toggle-button appearance="neutral-tinted" size="lg" icon="speaker-volume-high" text="Stem" data-pf="voice" hidden></nldd-toggle-button>
+        <nldd-toggle-button appearance="neutral-tinted" size="lg" icon="message-rectangle-text" text="Ondertitel" data-pf="subToggle" selected></nldd-toggle-button>
         <nldd-icon-button appearance="secondary" size="lg" hide-lg-text icon="media-forward-end" text="Volgende stap" data-pf="next" disabled></nldd-icon-button>
         <nldd-icon-button class="pf-again" appearance="neutral-transparent" size="lg" hide-lg-text icon="arrow-clockwise" text="Opnieuw vanaf het begin" data-pf="again" disabled></nldd-icon-button>
       </div>
@@ -333,6 +334,7 @@
   </div>
   <section class="pf-intro pf-outro" data-pf="outro" aria-labelledby="pf-outro-title">
     <h2 class="pf-hidden" id="pf-outro-title">Tot slot</h2>
+    <p class="pf-outro-note" data-pf="outroNote" hidden></p>
     <div class="pf-slide" data-slide="outro1">
       <h2>In drie uur: 7.241 waarnemingen en 56 oordelen</h2>
       <p>131 sessies van agents, 21.584 contrastmetingen, 3.670 Tab-stops. 9 criteria voldoen niet.</p>
