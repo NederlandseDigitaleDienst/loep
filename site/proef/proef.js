@@ -884,7 +884,6 @@
   // for a recorded voice later. A moment that holds the clock lasts as long as its entry says: the
   // hold, or longer if a spoken fragment needs it. So a voice can set the pace without touching the director.
   function L(text, after) { return { after: after || 0, text: text, spoken: "", seconds: null }; }
-  var recipeAt = made.filter(function (c) { return c[1] === "state" && /process-feedback/.test(c[2]); })[0];
   var DECIDED = { gepland: "herstel gepland", opgelost: "opgelost", zienswijze: "een zienswijze", onbesloten: "nog niet besloten" };
   var decisionGroups = [];
   M.decisions.forEach(function (d) {
@@ -904,7 +903,7 @@
     find: { at: inventory.from + 1, lines: [L("loep krijgt één adres en zoekt de pagina's van de site.")] },
     sample: { at: sample.from, lines: [L("Alle " + pages.length + " pagina's gaan in de steekproef, ook de foutpagina.")] },
     explore: { at: explore.from, lines: [L("Een agent verkent de site en schrijft recepten om menu's en vensters te openen.")] },
-    recipe: { at: recipeAt ? recipeAt[0] : null, lines: [L("Het recept process-feedback is opgenomen: Feedback openen, Vraag kiezen, een tekst typen.")] },
+    recipe: { hold: 12, lines: [L("De agent neemt het recept process-feedback op: Feedback openen, Vraag kiezen, een tekst typen.")] },
     checks: { at: checks[0].from, lines: [L("Een recept is hoe loep een menu of venster opnieuw opent, zodat ook wat achter een klik zit gemeten wordt. Een script speelt elk recept na op een verse pagina.")] },
     round1: { at: checks[0].to, lines: [L("Ronde 1: elf recepten geven dezelfde uitkomst als bij het opnemen. Eén onderdeel had nog geen recept: de knop Kopieer bij een codevoorbeeld op " + pn(4) + ".")] },
     recorded: { hold: 7.5, lines: [L("De agent zoekt de knop op, klikt, en het label Gekopieerd verschijnt. Dat wordt het recept code-kopieren.", 0.1)] },
@@ -1204,19 +1203,21 @@
   at(rFrom - 25, function () { live(home, "rec", { scheme: "light" }); });
   key(rFrom - 12, overview);
   key(rFrom - 2, function () { return on(home, buttonBox()); });
-  key(made[2][0] + 0.6, function () { return on(home, buttonBox()); });
-  key(made[2][0] + 3, function () { return on(home, sheetBox); });
+  // What the agent did is shown while the voice names it: open on "opent", Vraag on "kiest Vraag", the text on "typt".
+  // The run time stops just before the click; after the moment the copy is as the agent left it.
+  var clickAt = made.filter(function (c) { return c[1] === "click"; })[0][0];
+  var typed = "Testbericht van loep (toegankelijkheidso"; // as far as the run kept it
+  var opensAt = word("recipe", 0, 2, 0.3, 5.5), picksAt = word("recipe", 0, 3, 0.05, 8), typesAt = word("recipe", 0, 3, 0.5, 8.8);
+  var recipeHold = cue("recipe", clickAt - 0.5, 12, [[0, null], [0.8, function () { return on(home, buttonBox()); }],
+    [opensAt + 0.6, function () { return on(home, buttonBox()); }], [opensAt + 2.4, function () { return on(home, sheetBox); }], [12, function () { return on(home, sheetBox); }]],
+    [[0.1, function () { line("recipe"); }],
+     [opensAt, function () { recipeStep(0, clock(clickAt)); }],
+     [picksAt, function () { recipeStep(1, clock(clickAt)); }],
+     [typesAt, function () { recipeStep(2, clock(clickAt)); }]],
+    function (held) { var area = textarea(); if (area && held >= typesAt) { var v = typed.slice(0, Math.floor((held - typesAt) * 40)); if (area.value !== v) area.value = v; } });
+  key(clickAt - 0.4, function () { return on(home, sheetBox); });
   key(rTo + 3, function () { return on(home, sheetBox); });
   key(rTo + 22, overview);
-  made.forEach(function (c) {
-    at(c[0], function () {
-      if (c[1] === "click") recipeStep(0, clock(c[0]));
-      if (c[1] === "select") recipeStep(1, clock(c[0]));
-      if (c[1] === "type") recipeStep(2, clock(c[0]));
-    });
-  });
-  var typed = "Testbericht van loep (toegankelijkheidso"; // as far as the run kept it
-  var typedAt = made.filter(function (c) { return c[1] === "type"; })[0][0];
 
   // 4. check-site replays every recipe on fresh pages, four rounds, until all of them work.
   // The run keeps the replays of the last round only: the earlier rounds are one tile each.
@@ -2526,7 +2527,7 @@
     var area = textarea();
     if (area) {
       var n = 0;
-      if (t >= typedAt && t < lastCheck.from) n = Math.min(typed.length, Math.floor((t - typedAt) * 40));
+      if (t > recipeHold.t && t < lastCheck.from) n = typed.length;
       if (t >= replayAt + 6) n = Math.min(typed.length, Math.floor((t - replayAt - 6) * 12));
       if (n && area.value !== typed.slice(0, n)) area.value = typed.slice(0, n);
     }
