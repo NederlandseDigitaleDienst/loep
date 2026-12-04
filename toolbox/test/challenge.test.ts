@@ -23,7 +23,7 @@ before(async () => {
     { url: `${site.origin}/form.html`, foundVia: [`iframe:${site.origin}/choose.html`] },
   ];
   writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${site.origin}/`, origin: site.origin, pages }));
-  daemon = await Daemon.create(run, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { navigationDelayMs: 50, maxSessions: 7, secondBrowsers: false });
+  daemon = await Daemon.create(run, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { navigationDelayMs: 50, maxSessions: 9, secondBrowsers: false });
   browser = await launchBrowser();
 });
 
@@ -45,20 +45,36 @@ async function open(session: string, address: string): Promise<{ print: Record<s
 
 const posted = (path: string): number => site.requests.filter((request) => request.method === "POST" && request.path === path).length;
 const CHECK = "/cdn-cgi/challenge-platform/h/b/flow/test";
+const OTHER = "/cdn-cgi/challenge-platform/opdracht";
+const FORM = "/cdn-cgi/challenge-platform/h/b/flow/form";
 
 test("Cloudflare's check passes in a session only on a host that answers through Cloudflare, and a form next to it stays held back", async () => {
   site.requests.length = 0;
   const plain = await open("plain", "/challenge.html");
-  assert.deepEqual(plain.record.blocked.map((entry) => `${entry.method} ${new URL(entry.url).pathname}`).sort(), [`POST ${CHECK}`, "POST /submit"]);
+  assert.deepEqual(plain.record.blocked.map((entry) => `${entry.method} ${new URL(entry.url).pathname}`).sort(), [`POST ${CHECK}`, `POST ${OTHER}`, "POST /submit"]);
   assert.equal(plain.record.challenges, undefined);
   assert.equal(posted(CHECK), 0, "a host that does not answer through Cloudflare gets nothing");
 
   const behind = await open("cloudflare", "/challenge.html?cloudflare");
-  assert.deepEqual(behind.record.blocked.map((entry) => `${entry.method} ${new URL(entry.url).pathname}`), ["POST /submit"]);
+  assert.deepEqual(behind.record.blocked.map((entry) => `${entry.method} ${new URL(entry.url).pathname}`).sort(), [`POST ${OTHER}`, "POST /submit"]);
   assert.deepEqual(behind.record.challenges?.map((entry) => `${entry.method} ${new URL(entry.url).pathname}`), [`POST ${CHECK}`]);
   assert.match(String(behind.print.challenge), /^1 verzoek van de controle van Cloudflare tegen robots doorgelaten \(127\.0\.0\.1\)/);
   assert.equal(posted(CHECK), 1);
   assert.equal(posted("/submit"), 0, "the form of the site is not sent");
+  assert.equal(posted(OTHER), 0, "a path under the platform that is no part of the check is not sent");
+});
+
+test("a ray id alone, or a form to the path of the check, opens nothing past the guard for sending (#914)", async () => {
+  site.requests.length = 0;
+  // A server that passes on cf-ray without being Cloudflare: the check is held back as on any host.
+  const rayOnly = await open("cf-ray-alone", "/challenge.html?cf-ray");
+  assert.ok(rayOnly.record.blocked.some((entry) => entry.method === "POST" && new URL(entry.url).pathname === CHECK), JSON.stringify(rayOnly.record.blocked));
+  assert.equal(rayOnly.record.challenges, undefined);
+  assert.equal(posted(CHECK), 0);
+  // Behind Cloudflare, a form that posts to the path of the check is still a form of the page.
+  await open("challenge-form", "/challenge-form.html?cloudflare");
+  assert.equal(await until(() => posted(FORM) > 0), false, "the form is not sent");
+  assert.ok(site.requests.some((request) => request.path === "/challenge-form.html"), "the page itself loaded");
 });
 
 test("the sweep lets Cloudflare's check through on the same terms", async () => {
@@ -71,12 +87,14 @@ test("the sweep lets Cloudflare's check through on the same terms", async () => 
       await page.waitForFunction(() => !document.body.textContent!.includes("bezig"));
       assert.equal(await page.textContent("#check"), check, address);
       assert.equal(await page.textContent("#form"), "Formulier: tegengehouden.", address);
+      assert.equal(await page.textContent("#other"), "Ander pad: tegengehouden.", address);
     } finally {
       await context.close();
     }
   }
   assert.equal(posted(CHECK), 1);
   assert.equal(posted("/submit"), 0);
+  assert.equal(posted(OTHER), 0);
 });
 
 const SOCKET_CHECK = "/cdn-cgi/challenge-platform/h/b/w";

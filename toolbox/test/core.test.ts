@@ -9,7 +9,7 @@ import { buildSample, CENSUS_LIMIT, chooseOnVariation, contentKindsOfType, extra
 import { contentReadOutside, formPagesNl, landingAddress, parseSitemap, passwordPagesNl, readsOutsideRunNl, sitemapEntries, type Inventory, type InventoryPage } from "../src/commands/inventory.ts";
 import { progressLine, sayingItRuns } from "../src/instruments/limit.ts";
 import { canonicalJson, sha256, slugForUrl, stableId } from "../src/lib/canonical.ts";
-import { isChallenge } from "../src/lib/challenge.ts";
+import { challengesNl, isChallenge, servedByCloudflare } from "../src/lib/challenge.ts";
 import { changedSinceCommit, complianceStatus, evaluationHash, knownCommit, resolveCriterion } from "../src/lib/evaluation.ts";
 import { type Manifest, toolboxSource, writeManifest } from "../src/lib/manifest.ts";
 import { loadAllProcedures, loadProcedure, parseProcedure, runLimitsNl } from "../src/lib/procedures.ts";
@@ -715,6 +715,33 @@ test("only Cloudflare's own check counts as its check, on its own host and subdo
   assert.equal(isChallenge("wss://www.voorbeeld.nl/cdn-cgi/challenge-platform/h/b/w", behind), false);
   assert.equal(isChallenge("wss://player.vimeo.com/chat", behind), false);
   assert.equal(isChallenge("ftp://challenges.cloudflare.com/x", () => false), false);
+  // On a host of the site only the paths of the check, only a fetch, a POST or a socket, and never a form (#914).
+  assert.equal(isChallenge("https://player.vimeo.com/cdn-cgi/challenge-platform/opdracht", behind, { method: "POST", navigation: false }), false);
+  assert.equal(isChallenge("https://player.vimeo.com/cdn-cgi/challenge-platform/h/b/jsd/r/1", behind, { method: "POST", navigation: false }), true);
+  assert.equal(isChallenge("https://player.vimeo.com/cdn-cgi/challenge-platform/h/b/jsd/r/1", behind, { method: "POST", navigation: true }), false);
+  assert.equal(isChallenge("https://player.vimeo.com/cdn-cgi/challenge-platform/h/b/jsd/r/1", behind, { method: "PUT", navigation: false }), false);
+  assert.equal(isChallenge("https://player.vimeo.com/cdn-cgi/challenge-platform/scripts/jsd/main.js", behind), true);
+  // Cloudflare's own host is no site: there everything of the check passes, a form of the check too.
+  assert.equal(isChallenge("https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/x", () => false, { method: "POST", navigation: true }), true);
+});
+
+test("a host counts as behind Cloudflare only with a ray id in its form and the server Cloudflare sets (#914)", () => {
+  assert.equal(servedByCloudflare({ "cf-ray": "8f0000000000abcd-AMS", server: "cloudflare" }), true);
+  assert.equal(servedByCloudflare({ "cf-ray": "8f0000000000abcd-AMS" }), false);
+  assert.equal(servedByCloudflare({ "cf-ray": "8f0000000000abcd-AMS", server: "nginx" }), false);
+  assert.equal(servedByCloudflare({ "cf-ray": "ja", server: "cloudflare" }), false);
+  assert.equal(servedByCloudflare({ server: "cloudflare" }), false);
+});
+
+test("the report names every request of Cloudflare's check that went past the budget, and no load with GET (#914)", () => {
+  assert.equal(challengesNl([]), null);
+  assert.equal(challengesNl([{ method: "GET", url: "https://challenges.cloudflare.com/turnstile/v0/api.js" }]), null);
+  const said = challengesNl([
+    { method: "POST", url: "https://player.vimeo.com/cdn-cgi/challenge-platform/h/b/jsd/r/1" },
+    { method: "GET", url: "wss://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/w" },
+    { method: "WEBSOCKET", url: "wss://player.vimeo.com" },
+  ]);
+  assert.match(said ?? "", /^Controle van Cloudflare tegen robots: 3 verzoeken van die controle gingen door zonder van het budget voor versturen af te gaan, naar challenges\.cloudflare\.com, player\.vimeo\.com\./);
 });
 test("a limit of a procedure about a screen reader or a login follows the run", () => {
   const limits = loadProcedure("1.3.1").limitsNl!;

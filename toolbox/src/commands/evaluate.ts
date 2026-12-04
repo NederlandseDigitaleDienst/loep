@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { challengesNl } from "../lib/challenge.ts";
 import { purposeForRun } from "../lib/purpose.ts";
 import { BASIS_NL, criterionBasis, placeBasis, type Basis } from "../lib/basis.ts";
 import { replaysNl } from "../lib/recordings.ts";
@@ -24,7 +25,7 @@ import { openPoint, sessionOfObservation, UNREACHABLE, waitsOnlyOnSending, type 
 import { loginNl, NOT_LOGGED_IN_NL } from "../lib/login.ts";
 import { mailboxLimitationsNl } from "../lib/mailbox.ts";
 import { secretLimitationsNl } from "../lib/secrets.ts";
-import { fixedReadsOfSweep, fixedReadsUsed, heldBackSearches, heldBackSearchNl, readsAllowedNl, refusedCoveredReads } from "../lib/reads.ts";
+import { challengesOfSweep, fixedReadsOfSweep, fixedReadsUsed, heldBackSearches, heldBackSearchNl, readsAllowedNl, refusedCoveredReads } from "../lib/reads.ts";
 import { LOCAL_TEST_ENVIRONMENT_NL, WRITES_BLOCKED_NL, writesAllowedNl } from "../lib/writes.ts";
 import { blockadesNl } from "../session/blockade.ts";
 import { slowedAfter429Nl } from "../lib/pace.ts";
@@ -253,6 +254,11 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     ...(run.reads ?? []).map((rule) => ({ method: rule.method, origin: rule.origin, path: rule.path, service: rule.service, reasonNl: rule.reasonNl })),
     ...fixedReadsUsed([...(observations.records.values() as Iterable<{ reads?: { rule: string; fixed?: true }[] }>), fixedReadsOfSweep(options.run)]).map((rule) => ({ method: rule.method, origin: rule.origin, path: rule.path, ...("query" in rule && rule.query ? { query: rule.query } : {}), reasonNl: rule.reasonNl, fixed: true as const, ...("extra" in rule && rule.extra ? { extra: true as const } : {}), ...("testEnvironment" in rule ? { testEnvironment: true as const } : {}) })),
   ];
+  // Cloudflare's check went past the guard for sending, in a session and in the sweep: the report names every request of it (#914).
+  const challengesPassedNl = challengesNl([
+    ...[...(observations.records.values() as Iterable<{ challenges?: { method: string; url: string }[] }>)].flatMap((record) => record.challenges ?? []),
+    ...challengesOfSweep(options.run),
+  ]);
   // A 429 that made the run go slower: the site asked for less traffic, and the run gave it (#749).
   const slowedNl = slowedAfter429Nl(options.run);
   const limitations = [
@@ -260,6 +266,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     screenReader.limitationNl,
     `Versturen van formulieren: ${run.writes ? writesAllowedNl(run.writes) : WRITES_BLOCKED_NL}.`,
     ...(readsAllowedNl(readsOfRun) ? [`Leesverzoeken: ${readsAllowedNl(readsOfRun)}.`] : []),
+    ...(challengesPassedNl ? [`${challengesPassedNl}.`] : []),
     // A site that blocked the run: what the sessions could not ask any more is missing.
     ...blockadesNl(options.run),
     ...(slowedNl ? [slowedNl] : []),
