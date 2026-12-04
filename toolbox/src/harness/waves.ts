@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, isAbsolute } from "node:path";
 import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
-import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, toChoice, type Choice, type RawChoice } from "./backend.ts";
+import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, streamErrorsOf, toChoice, toolsUsed, type Choice, type RawChoice } from "./backend.ts";
 import { askModel, type Answer } from "./probe.ts";
 import { signalTree } from "./process.ts";
 import { putAgent, startedNl, takeRun } from "./started.ts";
@@ -152,8 +152,17 @@ export const pacing = { staggerMs: 3_000, busyPauseMs: 5_000, busyRestarts: 3 };
 /** What a busy or locked SQLite database says, in the words of SQLite and of the drivers above it. */
 const DATABASE_BUSY = /database is locked|database table is locked|database is busy|SQLITE_BUSY|SQLITE_LOCKED/i;
 
-/** Whether an agent stopped because the database of its own program was busy, and not because of its task or the model. */
-export const databaseBusy = (output: string): boolean => DATABASE_BUSY.test(output);
+/**
+ * Whether an opencode agent stopped on its own busy database before it did anything. Only its errors are read:
+ * stderr and the error events of its stream, not the output of its tools, where a page or a log can say the same
+ * words. And only an agent that used no tool: one that walked the site may have sent a form or opened a session,
+ * and starting it again would do that twice. Such an agent fails as before, and the workflow decides.
+ */
+export function stoppedOnBusyDatabase(choice: Choice, stdout: string, stderr: string): boolean {
+  if (isClaude(choice.agent)) return false;
+  if (toolsUsed(stdout).length > 0) return false;
+  return DATABASE_BUSY.test(`${stderr}\n${streamErrorsOf(stdout)}`);
+}
 
 /**
  * When the last agent started, and how many have their turn but no process yet: those count as running, so
@@ -274,8 +283,7 @@ function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: 
       if (unplaced !== null) return reject(unplaced);
       const answer = finalTextOf(choice.agent, out);
       const last = redact(err.trim().split("\n").at(-1) ?? "", secretValues(choice));
-      // opencode can also put the error in an event of its stream, so both are read.
-      resolve({ answer, code, last, busy: (answer === null || code !== 0) && databaseBusy(`${err}\n${out}`) });
+      resolve({ answer, code, last, busy: (answer === null || code !== 0) && stoppedOnBusyDatabase(choice, out, err) });
     });
   });
 }

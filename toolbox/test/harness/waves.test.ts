@@ -173,6 +173,42 @@ test("blijft de database bezet, dan stopt de agent na een paar nieuwe starts met
   assert.equal(fake.starts(), pacing.busyRestarts + 1);
 });
 
+/** A fake opencode that writes `lines` as its stream, exits with `code`, and counts its starts. */
+function fakeOpencodeStream(lines: unknown[], code: number): { dir: string; starts: () => number } {
+  const dir = mkdtempSync(join(tmpdir(), "waves-opencode-"));
+  const count = join(dir, "starts");
+  const stream = join(dir, "stream");
+  writeFileSync(stream, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+  writeFileSync(join(dir, "opencode"), `#!/bin/sh\necho x >> '${count}'\ncat '${stream}'\nexit ${code}\n`, { mode: 0o755 });
+  return { dir, starts: () => (existsSync(count) ? readFileSync(count, "utf8").trim().split("\n").length : 0) };
+}
+
+test("een pagina die 'database is locked' zegt, start een agent niet opnieuw (#900)", async () => {
+  // The agent read a page with those words and then stopped on its model: that is no busy database of opencode.
+  const fake = fakeOpencodeStream(
+    [
+      { type: "tool_use", part: { tool: "bash", state: { input: { command: "loep audit read" }, output: "Fout 500: database is locked. Probeer het later." } } },
+      { type: "error", error: { message: "rate limit" } },
+    ],
+    1,
+  );
+  await assert.rejects(withPacing({ busyPauseMs: 10 }, () => withPath(fake.dir, async () => runAgent(OPENCODE, "vraag", {}, fake.dir, "/x/run"))), /geen antwoord/);
+  assert.equal(fake.starts(), 1);
+});
+
+test("een agent die al iets deed, start bij een bezette database niet opnieuw (#900)", async () => {
+  // It may have sent a form or opened a session; a new start would do that a second time.
+  const fake = fakeOpencodeStream(
+    [
+      { type: "tool_use", part: { tool: "bash", state: { input: { command: "loep audit send" }, output: "verstuurd" } } },
+      { type: "error", error: { message: "SQLITE_BUSY: database is locked" } },
+    ],
+    1,
+  );
+  await assert.rejects(withPacing({ busyPauseMs: 10 }, () => withPath(fake.dir, async () => runAgent(OPENCODE, "vraag", {}, fake.dir, "/x/run"))), /geen antwoord/);
+  assert.equal(fake.starts(), 1);
+});
+
 test("een andere fout start de agent niet opnieuw (#900)", async () => {
   const fake = fakeOpencode(99, "Error: rate limit");
   await assert.rejects(withPacing({ busyPauseMs: 10 }, () => withPath(fake.dir, async () => runAgent(OPENCODE, "vraag", {}, fake.dir, "/x/run"))), /code 1\): Error: rate limit/);
