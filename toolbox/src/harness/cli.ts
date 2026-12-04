@@ -11,6 +11,7 @@ import { addSite, readBacklog, siteChoice, type Site } from "./backlog.ts";
 import { choiceCheck, doctor, doctorTextNl, freeFloorGb, freeGb, runChecks } from "./doctor.ts";
 import { FIXTURES, keyVerdictNl, metingHome, prepareBacklog, silent } from "./meting.ts";
 import { backlogPath, cliArgs, homeDir, reportsDir, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
+import { commandNl, commandStatusNl, quotedNl, vetCommand } from "./question.ts";
 import { lastWords, readTranscript } from "./run.ts";
 import { readSchedule, windowAt } from "./breedte.ts";
 import { handOutMissing, lockPath, lockPaths, NotStartedError, pauseSite, runSite, spaceForRunNl, StoppedError, transcriptPath } from "./runner.ts";
@@ -193,8 +194,9 @@ function statusTextNl(site: Site, site_: SiteState, words: string[] = []): strin
   if (site.sending.allow) field("versturen", site.sending.max === null ? "ja, met het budget van loep" : `ja, hooguit ${site.sending.max}`);
   for (const file of site_.handouts) field("rapport", file);
   if (site_.question) {
-    lines.push("", `  Vraag: ${site_.question.textNl}`);
-    if (site_.question.command) lines.push(`  Daarna: ${site_.question.command}`);
+    // Every line of the question is marked as the words of the regie, so none of them passes for a line of loep (#913).
+    lines.push("", "  Vraag van de regie:", ...quotedNl(site_.question.textNl, "  "));
+    if (site_.question.command) lines.push(...commandStatusNl(vetCommand(site_.question.command, site), join(siteDir(site.slug), "vraag.md")));
   }
   if (isGone(site_)) {
     lines.push(
@@ -264,8 +266,9 @@ function report(site: Site, state: SiteState): void {
   if (process.stdout.isTTY) process.stdout.write(`\r${" ".repeat(28)}\r`);
   switch (state.phase) {
     case "vraagt":
-      process.stdout.write(`${site.slug} stopt en wacht op jou.\n\n${state.question?.textNl ?? ""}\n`);
-      if (state.question?.command) process.stdout.write(`\nCommando:\n${state.question.command}\n`);
+      process.stdout.write(`${site.slug} stopt en wacht op jou. De regie vraagt:\n\n${quotedNl(state.question?.textNl ?? "").join("\n")}\n`);
+      // The regie wrote this command after reading the site, so loep checks it before it shows it as its own (#913).
+      if (state.question?.command) process.stdout.write(commandNl(vetCommand(state.question.command, site), join(siteDir(site.slug), "vraag.md")));
       process.stdout.write(`\nDaarna: loep resume ${site.slug}\n`);
       return;
     case "klaar":
@@ -642,7 +645,13 @@ async function resumeSite(site: Site, what: string | undefined): Promise<void> {
     const known = siteState(readStateOrThrow(statePath()), site.slug);
     if (known.run === null) throw new Error(`${site.slug} is nog niet begonnen; start hem met: loep run --only ${site.slug}`);
     const resumeNl = (now: SiteState): string => {
-      const asked = now.question !== null ? `De mens voerde het commando uit dat in vraag.md stond${now.question.command ? ` (${now.question.command})` : ""}.` : null;
+      const verdict = now.question?.command ? vetCommand(now.question.command, site) : null;
+      const asked =
+        now.question === null
+          ? null
+          : verdict?.kind === "withheld"
+            ? "De mens las de vraag in vraag.md. Het commando erin toonde loep niet, omdat het geen gewone stap van loep was."
+            : `De mens voerde het commando uit dat in vraag.md stond${verdict ? ` (${verdict.command})` : ""}.`;
       return [what ?? null, now.humanNl, what === undefined ? asked : null].filter((part) => part !== null).join(" ") || "De vorige regie stopte zonder een vraag achter te laten.";
     };
     let begun = false;

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import type { Site } from "./backlog.ts";
 import { statePath } from "./paths.ts";
+import { visibleText } from "./question.ts";
 import { brokenStateNl, readStateStrict, siteState, standNl, type SiteState, type State } from "./state.ts";
 
 /*
@@ -55,7 +56,7 @@ const needsPerson = (seen: Seen): boolean => NEEDS_PERSON.has(seen.stand);
 
 /** The question as one line, which is all the watch writes. */
 function askedNl(site: SiteState): string {
-  const asked = site.question?.textNl.replace(/\s+/g, " ").trim() ?? "";
+  const asked = visibleText(site.question?.textNl ?? "").replace(/\s+/g, " ").trim();
   return asked === "" ? `${site.slug} vraagt; zie loep status ${site.slug}` : `${site.slug} vraagt: ${asked}`;
 }
 

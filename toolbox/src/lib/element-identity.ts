@@ -228,6 +228,8 @@ export interface StateTabWalk {
   initialFocus?: { path: string[] } | null;
   /** Absent in older runs. */
   completedBy?: "back-at-first-stop" | "left-document";
+  /** The walk began at the top of the document: the opening left focus nowhere, or on an element that took it no more (#929). */
+  startedAtTop?: boolean;
   /** Whether the state still held just before and just after the walk; null without a postcondition, absent in older runs. */
   stateStillReachedBefore?: boolean | null;
   stateStillReachedAfterwards?: boolean | null;
@@ -255,7 +257,8 @@ const COMPLETED = new Set(["completed", "focus-lost-continued"]);
 /**
  * What the Tab walks in a state are worth. The walk forward starts where focus was after opening,
  * not at the top, so one that left the document saw only what came after its start. It saw all of
- * the state when it came back to its first stop, or when the walk back with Shift+Tab began at the
+ * the state when it came back to its first stop, when it started at the top (`startedAtTop`) and
+ * left the document, or when the walk back with Shift+Tab began at the
  * same place and also left the document: a walk back that ended on a stop it had seen, or did not
  * move, says nothing about what lies before. A walk after which the state was gone, or that started
  * when it was gone already, may have walked the page. `heldBeforeFallback` is for older runs whose
@@ -270,6 +273,8 @@ export function stateWalkValidity(forward: StateTabWalk | undefined, back: State
   if (!forwardValid) return result(false, "de toestand was voor of na de Tab-loop niet meer open");
   if (!COMPLETED.has(forward.outcome)) return result(false, `de Tab-loop eindigde met ${forward.outcome}`);
   if (forward.completedBy === "back-at-first-stop") return result(true, null);
+  // From the top of the document out of it at the end: every stop of the state lay on the way.
+  if (forward.startedAtTop === true && forward.completedBy === "left-document") return result(true, null);
   if (forward.completedBy === undefined) return result(false, "de Tab-loop zegt niet hoe hij rond ging (oudere run)");
   const shiftTab = back?.walks.find((walk) => walk.key === "Shift+Tab");
   // Both sides as `elementPath`, so a generated id in the second opening does not make them differ.

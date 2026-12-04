@@ -54,6 +54,7 @@ import { sample } from "../src/commands/sample.ts";
 import { states } from "../src/commands/states.ts";
 import { canonicalJson, pageLabels, sha256 } from "../src/lib/canonical.ts";
 import { evidenceUse, evidenceUseNl, readEverywhere, type EvidenceUse } from "../src/lib/evidence-use.ts";
+import { stateWalkValidity } from "../src/lib/element-identity.ts";
 import { setRunLogin } from "../src/lib/login.ts";
 import { runSlowedBy429, setSlowAfter429MsForFixture } from "../src/lib/pace.ts";
 import { EXTRA_FIXED_READS_ENV, EXTRA_FIXED_READS_FILE, setFixedReads } from "../src/lib/reads.ts";
@@ -320,6 +321,8 @@ export interface Row {
   /** On Berkenveen: true when the same test found evidence on one of the pages; null for a defect only an agent can see, or when Berkenveen was not measured. */
   twin: boolean | null;
   twinOn: string[];
+  /** Why the evidence of a state is missing on Lindewaard, as the run says it; absent when it gives no reason. */
+  noteNl?: string;
 }
 
 interface PageMarks {
@@ -348,6 +351,35 @@ const readDossierFile = (path: string): any => {
     return null;
   }
 };
+
+/**
+ * Why evidence that fixtures/evidence.ts places in a file of a state is not in the dossier, as the run says it (#929):
+ * the state did not open or ran out of time, the file was not written, or the Tab walk did not see the whole state.
+ * Null for evidence outside a state, and when the run gives no reason: then the measurement itself lost it.
+ */
+export function stateEvidenceNoteNl(run: string, whereNl: string): string | null {
+  const match = /^site-states\/([^/\s]+)\/([^\s:,]+)/.exec(whereNl);
+  if (!match) return null;
+  const [, id, name] = match as unknown as [string, string, string];
+  const states = readDossierFile(join(run, "site-states.json"))?.states;
+  const state = Array.isArray(states) ? states.find((entry: { id?: string }) => entry?.id === id) : undefined;
+  if (!state) return `de toestand ${id} staat niet in site-states.json`;
+  if (!state.reached) return `de toestand ${id} ging niet open: ${state.reasonNl ?? "zonder reden"}`;
+  const files = (state.files ?? {}) as Record<string, string>;
+  const key = Object.keys(files).find((entry) => files[entry] === `site-states/${id}/${name}`);
+  if (key === undefined) {
+    const why = [...(state.measurementsFailed ?? []), ...(state.variantsNotReached ?? [])].map((entry: { variant: string; reasonNl: string }) => `${entry.variant}: ${entry.reasonNl}`);
+    return `${name} is in de toestand ${id} niet geschreven${why.length > 0 ? ` (${why.join("; ")})` : ""}`;
+  }
+  if (name !== "tabwalk.json") return null;
+  const walk = readDossierFile(join(run, files[key]!));
+  if (!walk) return `${name} van de toestand ${id} is niet te lezen`;
+  const back = files.focusCovered ? readDossierFile(join(run, files.focusCovered)) : null;
+  const validity = stateWalkValidity(walk, back ?? undefined);
+  const stops = Array.isArray(walk.stops) ? walk.stops.length : 0;
+  const start = walk.initialFocus?.path ? `vanaf ${walk.initialFocus.path.join(" >>> ")}` : walk.startedAtTop ? "vanaf het begin van het document" : "vanaf geen element";
+  return `de Tab-loop in de toestand ${id} liep ${start} en eindigde na ${stops} stops met ${walk.outcome}${walk.completedBy ? ` (${walk.completedBy})` : ""}${validity.reasonNl && !validity.reasonNl.startsWith("de Tab-loop eindigde met") ? `; ${validity.reasonNl}` : ""}${walk.startNl ? `; ${walk.startNl}` : ""}`;
+}
 
 /**
  * For one page of a run: which elements of the saved page are the defect elements, and which
@@ -484,6 +516,10 @@ export async function evaluate(runs: Partial<Record<Variant, string>>, measuredP
   } finally {
     await browser?.close();
   }
+  const noteFor = (run: string, whereNl: string): { noteNl?: string } => {
+    const noteNl = stateEvidenceNoteNl(run, whereNl);
+    return noteNl === null ? {} : { noteNl };
+  };
   return DEFECTS.map((defect) => {
     const entry = byId.get(defect.id)!;
     if (isAgentOnly(entry)) return { defect: defect.id, criterion: defect.criterion, kind: "agent", whereNl: entry.agentNl, found: null, missingOn: [], twin: null, twinOn: [] };
@@ -500,6 +536,7 @@ export async function evaluate(runs: Partial<Record<Variant, string>>, measuredP
       missingOn: measured ? pages.filter((page) => !onDefect.includes(page)) : [],
       twin: runs.clean !== undefined && pages.length > 0 ? onTwin.length > 0 : null,
       twinOn: onTwin,
+      ...(measured && pages.some((page) => !onDefect.includes(page)) ? noteFor(runs.defect!, entry.whereNl) : {}),
     };
   });
 }
@@ -717,7 +754,11 @@ export function mergeRows(reports: Row[][]): Row[] {
     const known = merged.get(row.defect);
     if (!known) merged.set(row.defect, { ...row });
     else {
-      if (row.found !== null) Object.assign(known, { found: row.found, missingOn: row.missingOn });
+      if (row.found !== null) {
+        Object.assign(known, { found: row.found, missingOn: row.missingOn });
+        if (row.noteNl) known.noteNl = row.noteNl;
+        else delete known.noteNl;
+      }
       if (row.twin !== null) Object.assign(known, { twin: row.twin, twinOn: row.twinOn });
     }
   }
@@ -744,7 +785,7 @@ export function compareWithBaseline(rows: Row[], baseline: Baseline | null): Pic
   for (const row of rows) {
     const before = baseline?.defects[row.defect];
     if (row.kind === "agent") continue;
-    if (before?.found === true && row.found === false) regressions.push(`${row.defect}: het bewijs stond in de basislijn in het dossier en ontbreekt nu (${row.missingOn.join(", ")})`);
+    if (before?.found === true && row.found === false) regressions.push(`${row.defect}: het bewijs stond in de basislijn in het dossier en ontbreekt nu (${row.missingOn.join(", ")})${row.noteNl ? `; ${row.noteNl}` : ""}`);
     if (row.twin === true && before?.twin !== true) regressions.push(`${row.defect}: op de tweeling staat nu bewijs dat de basislijn niet had (${row.twinOn.join(", ")})`);
     if (row.found === true && before?.found !== true) improvements.push(`${row.defect}: nu gevonden, in de basislijn niet`);
     if (row.twin === false && before?.twin === true) improvements.push(`${row.defect}: op de tweeling geen bewijs meer, in de basislijn wel`);
@@ -791,7 +832,7 @@ export function reportMarkdown(report: Report): string {
   if (report.rows.length > 0) {
     lines.push("| Gebrek | Criterium | Lindewaard | Berkenveen | Waar in het dossier |", "|---|---|---|---|---|");
     for (const row of report.rows) {
-      const defect = row.kind === "agent" ? "niet door een script te zien" : row.found === null ? "niet gemeten" : row.found ? "gevonden" : `ontbreekt${row.missingOn.length > 0 ? ` (${row.missingOn.join(", ")})` : ""}`;
+      const defect = row.kind === "agent" ? "niet door een script te zien" : row.found === null ? "niet gemeten" : row.found ? "gevonden" : `ontbreekt${row.missingOn.length > 0 ? ` (${row.missingOn.join(", ")})` : ""}${row.noteNl ? `: ${cell(row.noteNl)}` : ""}`;
       const twin = row.kind === "agent" ? "" : row.twin === null ? "niet gemeten" : row.twin ? `bewijs op ${row.twinOn.join(", ")}` : "geen bewijs";
       lines.push(`| ${row.defect} | ${row.criterion} | ${defect} | ${twin} | ${cell(row.whereNl)} |`);
     }

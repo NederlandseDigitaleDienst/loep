@@ -10,7 +10,7 @@ import { collectFacts } from "../instruments/facts.ts";
 import { passwordFieldsIn, pasteProbe } from "../instruments/paste.ts";
 import { timeLimits, timeLimitsAfterSubmit } from "../instruments/timelimits.ts";
 import { pageContrast } from "../instruments/contrast.ts";
-import { focusCoveredInState, tabWalk } from "../instruments/keyboard.ts";
+import { focusBack, focusCoveredInState, tabWalk } from "../instruments/keyboard.ts";
 import { languagesOf } from "../instruments/languages.ts";
 import { colourOnly } from "../instruments/colouronly.ts";
 import { picturesWithText, recountRecognised, type PictureCache, type PictureReport } from "../instruments/pictures.ts";
@@ -304,6 +304,9 @@ export interface SiteStates {
 export const SITE_STATES_FILE = RUN_FILES.siteStates.file;
 const STATE_TIMEOUT_MS = 180_000;
 const STATE_TAB_STOPS = 60;
+/** Why a Tab walk in a state did not start where the opening left focus. */
+const START_AT_TOP_NL = "het element dat na het openen de focus had, nam de focus voor de Tab-loop niet meer terug; de loop begon bovenaan het document";
+const START_ELSEWHERE_NL = "het element dat na het openen de focus had, nam de focus voor de Tab-loop niet meer terug, en de pagina zette de focus ergens anders; de loop begon daar";
 export const BLOCKER_VARIANTS = [
   { suffix: "", width: 1280, height: 800, scheme: "light" },
   { suffix: "-dark", width: 1280, height: 800, scheme: "dark" },
@@ -706,6 +709,9 @@ export class ModelSweep {
     const absolute = join(this.runDir, dir);
     const file = this.fileIn(id, files);
     const write = this.writeIn(id, files);
+    // Where the opening left focus: the Tab walk starts there. What is measured before the walk moves focus, the
+    // contrast of text that shows only with focus presses Tab, so the place is read now and given back to the walk (#929).
+    const openedFocus = await call<{ path: string[] } | null>(page, "focusState");
     await showPostcondition(outer, post);
     await page.screenshot({ path: file("screenshot"), animations: "disabled" });
     await wholePageScreenshot(page, { path: file("screenshotFullPage") });
@@ -782,12 +788,16 @@ export class ModelSweep {
       delete files.textScalingScreenshot;
       await write("textScaling", { viewport: size, failedNl: scaled.reasonNl });
     }
-    // The Tab walk comes last: it moves focus, which can close what was opened. It starts where focus is, so inside an opened dialog it stays there.
+    // The Tab walk comes last: it moves focus, which can close what was opened. It starts where the opening left focus, so inside an opened dialog it stays there.
     // Whether the state held before and after the walk: what resized the window before it can have closed it, and so can the walk itself.
+    // Focus back where the opening left it; with none, or when that element takes focus no more, the walk starts at the top.
+    const back = await focusBack(page, openedFocus?.path ?? null);
+    const start = back === "element" ? {} : { ...(back === "top" ? { startedAtTop: true } : {}), ...(openedFocus ? { startNl: back === "top" ? START_AT_TOP_NL : START_ELSEWHERE_NL } : {}) };
+    // Asked after focus went back: moving focus can close what was opened.
     const heldBefore = await stillThere();
     // Whether it held after is asked right after the last Tab, before the walk takes focus away to compare.
     const walked = await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS, stillOpen: stillThere });
-    await write("tabwalk", { ...walked, stateStillReachedBefore: heldBefore });
+    await write("tabwalk", { ...walked, ...start, stateStillReachedBefore: heldBefore });
     // What can be a time limit in this state (2.2.1). Waiting timers are set off, which changes the page: after everything else but the paste.
     await extra("timeLimits", async () => ({ ...(await timeLimits(page, this.seededCookies)) }));
     // Pasting into every password field and field for a one-time code in this state (3.3.8). The probe closes the context of this

@@ -2152,6 +2152,10 @@
     "issue": 854,
     "why": "STATE_FOCUS"
   },
+  "site-states/*/tabwalk.json:startNl": {
+    "issue": 854,
+    "why": "STATE_FOCUS"
+  },
   "site-states/*/tabwalk.json:stops": {
     "children": [
       "[].ariaHidden",

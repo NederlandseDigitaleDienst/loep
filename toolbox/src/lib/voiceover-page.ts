@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Step } from "../session/observations.ts";
 import { TEST_VALUES } from "../session/safety.ts";
+import { textDecoder } from "./text-decoder.ts";
 
 /**
  * A test page for VoiceOver: a page of the site, fetched once with GET, with a script at the top
@@ -185,7 +186,7 @@ export function testPage(input: TestPageInput): string {
 export function decodePage(bytes: Uint8Array, contentType: string | null): string {
   const named = /charset=["']?([\w-]+)/i.exec(contentType ?? "")?.[1] ?? /<meta[^>]+charset=["']?([\w-]+)/i.exec(new TextDecoder("latin1").decode(bytes.subarray(0, 2048)))?.[1] ?? "utf-8";
   try {
-    return new TextDecoder(named).decode(bytes);
+    return textDecoder(named).decode(bytes);
   } catch {
     return new TextDecoder("utf-8").decode(bytes);
   }

@@ -383,6 +383,20 @@ export function sitePauseNl(runDir: string, now = Date.now()): string | null {
 }
 
 /**
+ * The stretches in which the site did not answer: each outage of an origin of the site, from when loep
+ * noticed it until the site answered again, or else until the end of its pause, which it lasted at least.
+ * The time for the exploration leaves them out (#903).
+ */
+export function siteOutages(runDir: string): { from: string; to: string }[] {
+  if (!existsSync(join(runDir, BLOCKADES_FILE))) return [];
+  const own = originsOfSite(runDir);
+  return readBlockades(runDir).flatMap((entry) => {
+    const to = entry.back ?? entry.until;
+    return entry.reason === "outage" && to !== null && (own === null || own.has(entry.origin)) ? [{ from: entry.at, to }] : [];
+  });
+}
+
+/**
  * The origins of the site that the session process stops asking anything: after a 429 (for a pause,
  * or for the rest of the run when the pauses are spent), for a pause after navigations to one origin
  * failed again and again while another origin loaded, during an outage: navigations failed again

@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { AUDIT_COMMANDS, HARNESS_COMMANDS, DEV_COMMANDS, HANDED_OVER_COMMANDS, NAMESPACES, STANDALONE_COMMANDS, STEPS_WITHOUT_A_SITE } from "./lib/commands.ts";
+import { CLI_OPTIONS as OPTIONS } from "./lib/options.ts";
 import { positionalsOf } from "./lib/site-args.ts";
 
 const USAGE = `loep <command> [options]
@@ -372,106 +373,6 @@ const NOT_EXPLORED_NL ="deze run heeft geen sitemodel (site.json): verken de sit
 const NEEDS_SITE_MODEL = ["sweep", "collect", "contrast", "states", "gate", "tasks"];
 /** The commands of the sweep that load pages of the site in a browser. */
 const SWEEP_COMMANDS = ["sweep", "collect", "contrast", "states"];
-
-/** Every option of the steps of `audit`, `dev` and the standalone commands; `parseArgs` reads them in `main`. */
-const OPTIONS = {
-  out: { type: "string" },
-  run: { type: "string" },
-  force: { type: "boolean" },
-  baseline: { type: "string" },
-  key: { type: "string" },
-  under: { type: "string" },
-  trial: { type: "string" },
-  dismiss: { type: "string", multiple: true },
-  strict: { type: "boolean", default: false },
-  "max-pages": { type: "string", default: "200" },
-  idle: { type: "boolean", default: false },
-  gaps: { type: "string" },
-  "max-hours": { type: "string" },
-  "vendor-tags": { type: "string" },
-  "vendor-name": { type: "string" },
-  only: { type: "string" },
-  urls: { type: "string" },
-  chosen: { type: "string" },
-  "also-origin": { type: "string", multiple: true },
-  "exclude-path": { type: "string", multiple: true },
-  "navigation-delay": { type: "string" },
-  seed: { type: "string" },
-  criterion: { type: "string" },
-  name: { type: "string" },
-  organisation: { type: "string" },
-  model: { type: "string" },
-  role: { type: "string" },
-  reference: { type: "string" },
-  previous: { type: "string" },
-  current: { type: "string" },
-  checked: { type: "string" },
-  round: { type: "string" },
-  "page-type": { type: "string" },
-  "page-types": { type: "string" },
-  again: { type: "string" },
-  reopen: { type: "boolean", default: false },
-  point: { type: "string" },
-  did: { type: "string" },
-  outcome: { type: "string" },
-  reason: { type: "string" },
-  defect: { type: "string" },
-  decision: { type: "string" },
-  what: { type: "string" },
-  date: { type: "string" },
-  alternative: { type: "string" },
-  "recorded-via": { type: "string" },
-  confirmation: { type: "string" },
-  summary: { type: "string" },
-  kind: { type: "string" },
-  attempted: { type: "string" },
-  "site-said": { type: "string" },
-  brief: { type: "boolean", default: false },
-  concept: { type: "boolean", default: false },
-  fresh: { type: "boolean", default: false },
-  open: { type: "boolean", default: false },
-  "other-toolbox": { type: "boolean", default: false },
-  "allow-writes": { type: "boolean", default: false },
-  "test-environment": { type: "string", multiple: true },
-  "declared-by": { type: "string" },
-  "max-writes": { type: "string" },
-  "add-origin": { type: "string", multiple: true },
-  origin: { type: "string" },
-  mailbox: { type: "string" },
-  "mail-link-origin": { type: "string", multiple: true },
-  session: { type: "string" },
-  timeout: { type: "string" },
-  url: { type: "string" },
-  from: { type: "string" },
-  steps: { type: "string" },
-  press: { type: "string" },
-  "at-once": { type: "string" },
-  agent: { type: "string" },
-  command: { type: "string" },
-  "pass-env": { type: "string", multiple: true },
-  images: { type: "boolean" },
-  "never-open": { type: "string", multiple: true },
-  task: { type: "string" },
-  models: { type: "string" },
-  "sending-accepted": { type: "boolean", default: false },
-  "explore-minutes": { type: "string" },
-  groups: { type: "boolean", default: false },
-  json: { type: "boolean", default: false },
-  details: { type: "boolean", default: false },
-  finding: { type: "string" },
-  at: { type: "string" },
-  rechecks: { type: "boolean", default: false },
-  embedded: { type: "boolean" },
-  site: { type: "string" },
-  toon: { type: "string" },
-  "toon-host": { type: "string" },
-  "toon-url": { type: "string" },
-  live: { type: "boolean", default: false },
-  preview: { type: "string" },
-  "replace-unseen": { type: "boolean", default: false },
-  format: { type: "string" },
-  help: { type: "boolean", short: "h" },
-} as const;
 
 /** The options that take a value: the word after one is a value, not a site of the backlog. */
 const VALUE_FLAGS = new Set(Object.entries(OPTIONS).filter(([, spec]) => spec.type === "string").map(([name]) => name));
@@ -885,9 +786,13 @@ async function main(): Promise<void> {
         stop: `bewijs onvoldoende: ${counted(result.gaps.length)}${result.stage === "deterministic" ? " in de vaste controles" : ""}; ${result.exploreTime?.spent ? "de tijd voor de verkenning is op" : `de run is ${MAX_RETURNS_TO_EXPLORER} keer terug geweest naar de verkenner`}, en er valt niets te beoordelen: de site weigert de run, of meer dan de helft van de steekproef laadde niet. Er komt geen beoordeling`,
       }[result.next!];
       // After every return the gaps left are limitations, and the run goes on (#318).
-      const afterNl = result.exploreTime?.spent ? `open toen de tijd voor de verkenning op was (${Math.round(result.exploreTime.usedMinutes)} van ${result.exploreTime.totalMinutes} minuten)` : `na ${MAX_RETURNS_TO_EXPLORER} keer terug naar de verkenner open`;
+      const afterNl = result.exploreTime?.spent ? "open toen de tijd voor de verkenning op was" : `na ${MAX_RETURNS_TO_EXPLORER} keer terug naar de verkenner open`;
       const degradedNl = result.degraded ? ` ${result.degraded === 1 ? "Eén gat bleef" : `${result.degraded} gaten bleven`} ${afterNl} en ${result.degraded === 1 ? "is een beperking" : "zijn beperkingen"} geworden: de beoordelaars bekijken die plekken zelf, en het rapport noemt ze.` : "";
-      process.stdout.write(`${result.degraded ? "bewijs niet volledig, verder met beperkingen." : verdict}${degradedNl}\n${result.warnings.length} waarschuwingen\n`);
+      // What the rounds used of the time for the exploration, and what did not count (#903).
+      const { exploreTimeNl } = await import("./lib/explore-budget.ts");
+      const time = result.exploreTime;
+      const timeNl = time ? `tijd voor de verkenning: ${exploreTimeNl(time.totalMinutes, { used: time.usedMinutes, explorer: time.explorerMinutes, outage: time.outageMinutes, other: time.otherMinutes })}\n` : "";
+      process.stdout.write(`${result.degraded ? "bewijs niet volledig, verder met beperkingen." : verdict}${degradedNl}\n${timeNl}${result.warnings.length} waarschuwingen\n`);
       process.exitCode = { proceed: 0, review: 2, sweep: 3, explore: 1, stop: 4 }[result.next!];
       return;
     }

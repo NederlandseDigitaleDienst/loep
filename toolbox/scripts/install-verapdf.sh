@@ -2,19 +2,35 @@
 # Install veraPDF, a fixed version, without questions: for the checks on GitHub, where no package
 # source has it. The installer is checked against its sha256 before it runs.
 #
-#   sh toolbox/scripts/install-verapdf.sh [<directory>]   (default /opt/verapdf)
+#   sh toolbox/scripts/install-verapdf.sh [<directory>] [<downloads>]   (default /opt/verapdf)
+#
+# With <downloads>, the installer is kept there and taken from there next time, so a cache (the
+# checks keep that directory with actions/cache) means no download at all. A kept installer whose
+# sha256 does not match is fetched again. curl retries on any error, a 502 from the server too.
 #
 # Puts a link to the command in /usr/local/bin when that directory is writable, and says where it is.
 set -eu
 VERSION=1.30.3
 SHA256=b512bf24945503a33fc10738ecffc1f2dccaaf8593a448e94ee9ac86a9559a59
+URL="https://software.verapdf.org/releases/${VERSION%.*}/verapdf-greenfield-$VERSION-installer.zip"
 TARGET="${1:-/opt/verapdf}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+DOWNLOADS="${2:-$WORK}"
+mkdir -p "$DOWNLOADS"
+ZIP="$DOWNLOADS/verapdf-greenfield-$VERSION-installer.zip"
 
-curl -sSfL -o "$WORK/installer.zip" "https://software.verapdf.org/releases/${VERSION%.*}/verapdf-greenfield-$VERSION-installer.zip"
-echo "$SHA256  $WORK/installer.zip" | sha256sum -c -
-unzip -q "$WORK/installer.zip" -d "$WORK"
+matches() { echo "$SHA256  $ZIP" | sha256sum -c --status - 2>/dev/null; }
+
+if [ -f "$ZIP" ] && matches; then
+  echo "veraPDF $VERSION: installer from $DOWNLOADS"
+else
+  rm -f "$ZIP"
+  # Without --retry-delay curl waits 1, 2, 4 ... seconds between attempts: about 2 minutes for 7.
+  curl -sSfL --retry 7 --retry-all-errors --connect-timeout 30 -o "$ZIP" "$URL"
+fi
+echo "$SHA256  $ZIP" | sha256sum -c -
+unzip -q "$ZIP" -d "$WORK"
 
 # The answers the installer would ask for: where to install, and only the command line and the GUI it starts from.
 cat > "$WORK/auto-install.xml" <<EOF

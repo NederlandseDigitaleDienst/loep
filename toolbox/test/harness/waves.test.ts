@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -228,7 +228,7 @@ test("een andere fout start de agent niet opnieuw (#900)", async () => {
 test("agents die tegelijk draaien starten een paar seconden na elkaar, een agent alleen start meteen (#900)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "waves-opencode-"));
   const times = join(dir, "times");
-  writeFileSync(join(dir, "opencode"), `#!/bin/sh\n'${process.execPath}' -e 'console.log(Date.now())' >> '${times}'\nsleep 1\nprintf '%s\\n' '{"type":"text","part":{"text":"klaar"}}'\n`, { mode: 0o755 });
+  writeFileSync(join(dir, "opencode"), `#!/bin/sh\n'${process.execPath}' -e 'console.log(Math.round(performance.timeOrigin))' >> '${times}'\nsleep 1\nprintf '%s\\n' '{"type":"text","part":{"text":"klaar"}}'\n`, { mode: 0o755 });
   await withPacing({ staggerMs: 400 }, () =>
     withPath(dir, async () => {
       const alone = Date.now();
@@ -242,8 +242,12 @@ test("agents die tegelijk draaien starten een paar seconden na elkaar, een agent
   );
   const started = readFileSync(times, "utf8").trim().split("\n").map(Number).sort((a, b) => a - b);
   assert.equal(started.length, 3);
-  assert.ok(started[1]! - started[0]! >= 350, `tweede start na ${started[1]! - started[0]!} ms`);
-  assert.ok(started[2]! - started[1]! >= 350, `derde start na ${started[2]! - started[1]!} ms`);
+  // The fake records when its node process began (performance.timeOrigin), not when node finished booting, but
+  // the start of sh and node still varies on a busy runner, so one gap can come out short by that much. Without
+  // staggering the gaps are close to 0, and a stagger that is too short stays below the sum of two 400 ms gaps.
+  assert.ok(started[1]! - started[0]! >= 200, `tweede start na ${started[1]! - started[0]!} ms`);
+  assert.ok(started[2]! - started[1]! >= 200, `derde start na ${started[2]! - started[1]!} ms`);
+  assert.ok(started[2]! - started[0]! >= 650, `derde start ${started[2]! - started[0]!} ms na de eerste`);
 });
 
 test("een agent draait op het model van de run, of op dat van zijn rol (#787)", async () => {
@@ -812,3 +816,54 @@ test("antwoordt het model nu niet, dan pauzeren de golven zoals bij elke storing
   });
   rmSync(dir, { recursive: true, force: true });
 });
+
+// Het startscript gaat aan het signaal dood, of het geeft door met exec en de agent sluit zelf af met 128 plus
+// het signaal, zoals een agent die het signaal afhandelt.
+for (const [how, agent] of [
+  ["het script gaat aan het signaal dood", "sleep 60"],
+  ["de agent sluit af met code 129", `exec '${process.execPath}' -e 'process.on("SIGHUP", () => process.exit(129)); setTimeout(() => {}, 60000)'`],
+] as const) {
+  test(`een tunnel stopt ook mee als de golven het einde van de agent eerder horen dan het signaal: ${how} (#901)`, { timeout: 60_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "waves-tunnel-eerst-"));
+    const waves = wavesIn(dir);
+    try {
+      writeFileSync(join(dir, "claude"), `#!/bin/sh\nnohup sleep 60 </dev/null >/dev/null 2>&1 &\necho $! >> '${dir}/agents'\necho $$ > '${dir}/script'\n${agent}\n`, { mode: 0o755 });
+      const run = join(dir, "run");
+      mkdirSync(run);
+      const first = waves.start(run);
+      const ended = new Promise((resolve) => first.on("close", resolve));
+      await untilTrue("de tunnel start", () => waves.agents().length === 1);
+      const tunnel = waves.agents()[0]!;
+      const files = (): string[] => readdirSync(join(dir, "thuis", ".loep", "waves"), { recursive: true }).map(String);
+      await untilTrue("de tunnel is vastgelegd", () => files().some((file) => file.includes(`/${String(tunnel)}_`)));
+      // Het sluiten van de terminal bereikt het script en zijn sleep net eerder dan de golven: de uitvoer sluit, en
+      // pas daarna hoort het proces van de golven het signaal.
+      const script = Number(readFileSync(join(dir, "script"), "utf8"));
+      const below = execFileSync("pgrep", ["-P", String(script)], { encoding: "utf8" }).trim();
+      for (const pid of below === "" ? [] : below.split("\n").map(Number)) if (pid !== tunnel) process.kill(pid, "SIGHUP");
+      process.kill(script, "SIGHUP");
+      await untilTrue("het script is weg", () => {
+        try {
+          process.kill(script, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      process.kill(-first.pid!, "SIGHUP");
+      await ended;
+      await untilTrue("de tunnel is weg", () => {
+        try {
+          process.kill(tunnel, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      });
+      assert.equal(first.signalCode, "SIGHUP", "de golven hoorden het signaal nog");
+    } finally {
+      await waves.clean();
+    }
+  });
+}
