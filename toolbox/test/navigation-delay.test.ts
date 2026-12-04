@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
 import { sweepAtOnce } from "../src/lib/atonce.ts";
 import { writeManifest } from "../src/lib/manifest.ts";
@@ -86,6 +87,22 @@ describe("a 429 makes the run go slower for the rest of it (#749)", () => {
       setSlowAfter429MsForFixture(null);
     }
     assert.equal(slowRunAfter429(newRun(), "https://www.example.nl"), SLOW_AFTER_429_MS);
+  });
+
+  test("no command, session or daemon lowers the least pace: only the regression check calls the setter (#927)", () => {
+    // The setter lives in this process only, with no flag or environment variable behind it. A measurement of a site
+    // runs src/ (the commands, the sessions and their daemon, the harness); none of it may call it or load the check.
+    const toolbox = join(dirname(fileURLToPath(import.meta.url)), "..");
+    const sources = ["src", "scripts"].flatMap((dir) =>
+      readdirSync(join(toolbox, dir), { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile() && entry.name.endsWith(".ts"))
+        .map((entry) => relative(toolbox, join(entry.parentPath, entry.name))),
+    );
+    const calling = sources.filter((file) => file !== join("src", "lib", "pace.ts") && readFileSync(join(toolbox, file), "utf8").includes("setSlowAfter429MsForFixture"));
+    assert.deepEqual(calling, [join("scripts", "sweep-check.ts")]);
+    const loadingTheCheck = sources.filter((file) => file.startsWith("src") && /scripts\/sweep-check/.test(readFileSync(join(toolbox, file), "utf8")));
+    assert.deepEqual(loadingTheCheck, []);
+    assert.doesNotMatch(readFileSync(join(toolbox, "src", "lib", "pace.ts"), "utf8"), /process\.env/, "no environment variable sets the pace after a 429");
   });
 
   test("the mark is a file of its own, so a run without a manifest takes it too", () => {

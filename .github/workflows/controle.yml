@@ -32,8 +32,9 @@
 #   de 5 seconden per navigatie na de 429 duurde dat toch 22 tot 25 minuten, langer dan zonder
 #   storingen; de toets gaat daarom na de 429 met 2 seconden verder (#927). De tijd per pagina en
 #   per geval staat in sweep-check.json. De volledige --disruptions duurde langer dan de 45
-#   minuten van een job. 's Nachts en met de hand draait de volledige --disruptions, met 75 minuten, omdat een fout
-#   door de scope van een run met storingen ook op een pagina buiten de gevallen kan zitten. Met
+#   minuten van een job. 's Nachts en met de hand draait de volledige --disruptions, met 75
+#   minuten, omdat een fout door de scope van een run met storingen ook op een pagina buiten de
+#   gevallen kan zitten. Met
 #   de hand kiest `storingen: snel` de korte. De tabel komt als artefact mee. Raakt het voorstel niets daarvan, dan slaagt de job meteen.
 # - ijkmeting: raakt het voorstel de contrastmeting, toolbox/src/lib/, de pakketten of deze
 #   workflow, dan draait `just calibrate` en komt de uitkomst naast de vorige uit
