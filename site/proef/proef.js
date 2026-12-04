@@ -377,7 +377,17 @@
   function copyInto(frame, path) {
     var url = copyUrl(path);
     copyHtml(path).then(function (html) {
-      var base = '<base href="' + url.replace(/[^/]*$/, "") + '">';
+      var folder = url.replace(/[^/]*$/, ""), base = '<base href="' + folder + '">';
+      // Addresses of the copy itself absolute as well: Firefox fetches ahead before it has seen the <base>.
+      var absolute = function (v) { return /^(#|[a-z][a-z0-9+.-]*:|\/\/)/i.test(v) ? v : new URL(v, folder).href; };
+      // Only in the markup: the text of an inline script stays as it is.
+      html = html.split(/(<script\b[^>]*>[\s\S]*?<\/script>)/i).map(function (piece, i) {
+        if (i % 2) return piece.replace(/^<script\b[^>]*>/i, function (tag) { return tag.replace(/(\ssrc=")([^"]*)"/i, function (m, a, v) { return a + absolute(v) + '"'; }); });
+        return rewrite(piece);
+      }).join("");
+      function rewrite(html) { return html.replace(/(\s(?:src|href|poster)=")([^"]*)"/gi, function (m, a, v) { return a + absolute(v) + '"'; })
+        .replace(/(\ssrcset=")([^"]*)"/gi, function (m, a, v) { return a + v.split(",").map(function (part) { var bits = part.trim().split(/\s+/); bits[0] = absolute(bits[0]); return bits.join(" "); }).join(", ") + '"'; })
+        .replace(/url\((['"]?)(?!data:|#|[a-z]+:|\/\/)([^'")]+)\1\)/gi, function (m, q, v) { return "url(" + q + absolute(v) + q + ")"; }); }
       html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, function (h) { return h + base; }) : base + html;
       if (frame.isConnected) frame.srcdoc = html;
     }, function () { delete copies[url]; });
@@ -393,7 +403,6 @@
     var fr = { e: e, key: key, width: opts.width || W, x: opts.x || 0, scale: opts.scale || 1, scheme: opts.scheme || null, ready: false };
     var frame = document.createElement("iframe");
     frame.title = pn(e.n);
-    frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
     frame.setAttribute("tabindex", "-1");
     frame.setAttribute("aria-hidden", "true");
     frame.className = "pf-live";
@@ -402,9 +411,14 @@
     frame.style.transform = "translate(" + fr.x + "px,0) scale(" + fr.scale + ")";
     frame.onload = function () {
       var doc = frame.contentDocument;
-      if (!doc || !frame.hasAttribute("srcdoc")) return;
-      // Nothing in the copy leaves it: no links, no forms, no new windows.
-      doc.addEventListener("click", function (ev) { if (ev.isTrusted) ev.preventDefault(); }, true);
+      if (!frame.hasAttribute("srcdoc")) return;
+      // A copy that went to a real address anyway (a script setting location) is put back.
+      if (!doc || doc.URL !== "about:srcdoc") { frame.setAttribute("srcdoc", frame.getAttribute("srcdoc")); return; }
+      // Nothing in the copy leaves it: no links, also not where the director clicks, no forms, no new windows.
+      doc.addEventListener("click", function (ev) {
+        var path = ev.composedPath ? ev.composedPath() : [ev.target];
+        if (ev.isTrusted || path.some(function (n) { return n.tagName === "A" && n.hasAttribute("href"); })) ev.preventDefault();
+      }, true);
       doc.addEventListener("submit", function (ev) { ev.preventDefault(); }, true);
       frame.contentWindow.open = function () { return null; };
       // The copy may not write to the clipboard of the visitor; a copy button still does what it did in the run.
