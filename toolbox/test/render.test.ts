@@ -631,6 +631,30 @@ test("a site on two origins names the second under the address, in the Markdown 
   assert.ok(flat.includes("https://docs.example.nl"));
 });
 
+test("an address given with evaluate --url is the URL of the report, and every origin of the run is part of the site, in the Markdown, the HTML and the PDF", async (context) => {
+  const evaluation = exampleEvaluation();
+  const start = evaluation.site.baseUrl;
+  evaluation.site.origins = [new URL(start).origin, "https://docs.example.nl"];
+  evaluation.site.address = "https://www.example.nl/";
+  const markdown = renderMarkdown(evaluation);
+  assert.match(markdown, /\n- URL: <https:\/\/www\.example\.nl\/>\n- Ook onderdeel van de site: <https:\/\/voorbeeld\.overheid\.example>, <https:\/\/docs\.example\.nl>\n/);
+  const html = renderHtml(evaluation);
+  assert.match(html, /<a [^>]*href="https:\/\/www\.example\.nl\/"[^>]*>https:\/\/www\.example\.nl\/<\/a>/);
+  assert.match(html, /Ook onderdeel van de site/);
+  const derived = deriveReport(evaluation);
+  assert.equal(derived.siteAddress, "https://www.example.nl/");
+  assert.deepEqual(derived.furtherOrigins, ["https://voorbeeld.overheid.example", "https://docs.example.nl"]);
+  const dir = mkdtempSync(join(tmpdir(), "render-address-"));
+  writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
+  const result = await render(dir);
+  if (result.pdf === null) return context.skip("Typst is not installed");
+  const text = await tool("pdftotext", [result.pdf, "-"]);
+  if (!text.found) return context.skip("pdftotext is not installed");
+  const flat = text.stdout.replace(/\s+/g, " ");
+  assert.ok(flat.includes("https://www.example.nl/"), "the cover and the facts name the address given");
+  assert.ok(flat.includes("https://docs.example.nl") && flat.includes("https://voorbeeld.overheid.example"), "every origin of the run is part of the site");
+});
+
 test("Typst's report of text it cannot show becomes the texts and a pattern that matches them", () => {
   const output = 'error: PDF/UA-1 error: the text `"中"` could not be displayed with font `"Atkinson Hyperlegible Next"`\n'
     + 'error: PDF/UA-1 error: the text `"a\\u{301}\\"\\\\"` could not be displayed with font `"Atkinson Hyperlegible Next"`\n'

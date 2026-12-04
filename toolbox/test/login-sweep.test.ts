@@ -182,6 +182,10 @@ test("the session is in no seal, no report, no dossier and no task; they name th
   assert.ok(!evaluation.limitationsNl.includes(NOT_LOGGED_IN_NL));
   writeFileSync(join(run, "evaluation.json"), canonicalJson(evaluation));
   const report = await render(run);
+  // The run started from the page behind the login; the report names the origin as the site (#897).
+  assert.equal(evaluation.site.baseUrl, `${origin}/mijn/`);
+  assert.equal(evaluation.site.address, `${origin}/`);
+  assert.match(readFileSync(report.markdown, "utf8"), new RegExp(`\\n- URL: <${origin.replace(/[.]/g, "\\.")}/>\\n`));
   assert.match(readFileSync(report.markdown, "utf8"), /Er is ingelogd met een testaccount \(rol: aanvrager met lopende zaken\)/);
 
   // The seal: the session file is not in it, and a run that still holds the file verifies.

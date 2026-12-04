@@ -138,9 +138,12 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          because of loep itself, without the address or name of the site. Criteria open
                                          because the run could not send, or because a part of the site did not load, get no
                                          draft and are named apart. Sends nothing
-  evaluate --run <run> --name <site> [--organisation <name>] [--model <id>] [--previous <evaluation.json>]
+  evaluate --run <run> --name <site> [--organisation <name>] [--model <id>] [--previous <evaluation.json>] [--url <address>]
                                          Combine the verdicts into evaluation.json; --model is the model the operator names,
-                                         next to what each agent gave itself with session start --model
+                                         next to what each agent gave itself with session start --model. --url is the address
+                                         the report names for the site (http or https), such as the main domain; the scope stays
+                                         that of the inventory. Without it a run with a login names its origin, not the page
+                                         pointed at after logging in
   merge --run <run> [--previous <evaluation.json>]
                                          Group findings about the same place into defects, and write the task for
                                          the optional step that proposes what else belongs together
@@ -1066,7 +1069,7 @@ async function main(): Promise<void> {
     case "evaluate": {
       if (!values.run || !values.name) throw new Error("evaluate needs --run <run> and --name <site>");
       const { evaluate } = await import("./commands/evaluate.ts");
-      const result = await evaluate({ run: values.run, name: values.name, organisation: values.organisation ?? null, model: values.model ?? "niet opgegeven", previous: values.previous });
+      const result = await evaluate({ run: values.run, name: values.name, organisation: values.organisation ?? null, model: values.model ?? "niet opgegeven", previous: values.previous, url: values.url });
       process.stdout.write(`${JSON.stringify(result.summary["2.2"])}\n`);
       return;
     }

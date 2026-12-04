@@ -192,6 +192,8 @@ Een agent starten betekent steeds: een aparte agent die alleen dit krijgt: "Lees
    LOEP audit render --run RUN
    LOEP audit seal --run RUN
    ```
+   Het rapport noemt de site met het startadres van de inventaris. In een run met een inlog is dat de pagina die iemand na het inloggen aanwees; zonder meer noemt het rapport dan de origin. Gebruikt de eigenaar zelf een ander adres, zoals het hoofddomein, geef dat dan mee aan evaluate met `--url <adres>` (http of https). Dat adres komt op het voorblad, in de verklaring en in de naam van de kopie van `handout`. Wat er onderzocht is, verandert niet. Ligt het adres op geen van de origins van de run, dan staan alle origins onder "Ook onderdeel van de site".
+
    Geef je de gebruiker het rapport als bestand, of zet je het ergens buiten de run neer, kopieer het dan met `LOEP audit handout --run RUN --out <map buiten de run>`. In de run heet het voor elke site `rapport.pdf`; de kopie heet naar de site en de dag, zoals `rapport-example.nl-2026-11-15-concept.pdf`, en na het tekenen zonder `-concept`.
 
    De naam en de organisatie zijn wat de gebruiker vooraf opgaf. Geef bij `--model` het model op waarmee de agents volgens jou draaiden. Elke agent geeft daarnaast zelf zijn model op als hij zijn sessie start (`session start --model`, zoals zijn opdracht zegt; de agent van de poort in zijn antwoord). Het rapport toont per rol wat de agents opgaven en zegt het als dat verschilt van wat jij opgaf. De toolbox kan geen van beide controleren.
