@@ -463,6 +463,7 @@ def main(run_dir: Path, site: Path, ds_repo: Path, nerds_repo: Path) -> None:
     (site / "proef" / "data.js").write_text("window.loepProef = " + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";\n")
     write_still(site / "proef" / "index.html", data)
     write_desk(site / "proef" / "index.html", data)
+    write_transcript(site / "proef" / "index.html")
     print(f"proef/data.js: {len(json.dumps(data)) // 1024} kB, {len(track)} pages, {sum(len(p['stops']) for p in track)} Tab stops, {sum(len(p['contrast']) for p in track)} contrast measurements, {len(commands)} commands, {len(criteria)} criteria")
 
 
@@ -605,6 +606,28 @@ def write_desk(index: Path, data: dict) -> None:
     out.append("</ol></div>")
     page = index.read_text()
     start, end = page.index(DESK_START) + len(DESK_START), page.index(DESK_END)
+    index.write_text(page[:start] + "\n" + "\n".join(out) + "\n" + page[end:])
+
+
+
+TRANSCRIPT_START, TRANSCRIPT_END = "<!-- transcript:start -->", "<!-- transcript:end -->"
+
+
+def write_transcript(index: Path) -> None:
+    """What the voice says, in order, as text in the page: for a visitor without JavaScript.
+
+    The voice is made by site-proef-stem.py into proef/stem/draaiboek.json. Without that file the
+    section stays empty."""
+    from html import escape
+    script = index.parent / "stem" / "draaiboek.json"
+    out = []
+    if script.exists():
+        lines = [l for l in json.loads(script.read_text())["lines"] if l.get("spoken")]
+        out.append("<h2>Wat de stem zegt</h2>\n<ol>")
+        out += [f"<li>{escape(l['spoken'])}</li>" for l in lines]
+        out.append("</ol>")
+    page = index.read_text()
+    start, end = page.index(TRANSCRIPT_START) + len(TRANSCRIPT_START), page.index(TRANSCRIPT_END)
     index.write_text(page[:start] + "\n" + "\n".join(out) + "\n" + page[end:])
 
 

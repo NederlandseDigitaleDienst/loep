@@ -1885,3 +1885,8 @@ pre {
 .pf-slide a:hover {
   color: var(--context-link-is-hovered-color);
 }
+
+/* What the voice says, as text: only for a page without JavaScript, where nothing plays. */
+.pf-transcript {
+  display: none;
+}

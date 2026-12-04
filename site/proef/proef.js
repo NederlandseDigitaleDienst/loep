@@ -22,13 +22,54 @@
   function part(name) { return root.querySelector("[data-pf='" + name + "']"); }
   // The panel stays; the stage is built anew for every jump in time, from a copy of how it was at the start.
   var ui = {
-    say: part("say"), toggle: part("toggle"), back: part("back"), next: part("next"), again: part("again"), clock: part("clock"), rate: part("rate"),
+    say: part("say"), toggle: part("toggle"), voiceButton: part("voice"), back: part("back"), next: part("next"), again: part("again"), clock: part("clock"), rate: part("rate"),
     meter: part("meter"), steps: part("steps"), criteria: part("criteria"), site: part("site"), read: part("read"), announce: part("announce"),
     intro: part("intro"), skip: part("skip"), outro: part("outro"), outroAgain: part("outroAgain"), points: []
   };
   var pristine = part("stage").cloneNode(true);
   var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var player = { mode: "idle" };
+
+  // The recorded voice. One audio element, unlocked by the click that starts playing, so a browser lets
+  // it speak later too. Off for a visitor who asks for less motion, and off when the visitor says so,
+  // for the rest of the visit. Without it everything runs on reading time, the captions stay.
+  var SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+  var voice = {
+    lines: null,
+    on: !reduced && sessionStorage.getItem("loep-proef-stem") !== "uit",
+    el: new Audio(),
+    unlocked: false,
+    active: function () { return !!(voice.lines && voice.on); },
+    unlock: function () {
+      if (voice.unlocked) return;
+      voice.unlocked = true;
+      voice.el.src = SILENT;
+      voice.el.play().catch(function () {});
+    },
+    speak: function (file, next) {
+      if (!voice.active() || player.mode !== "playing") return;
+      voice.el.src = "stem/" + file;
+      voice.el.play().catch(function (err) {
+        if (err && err.name === "NotAllowedError") setVoice(false);
+        else if (run) run.voiceFailed();
+      });
+      voice.preload(next);
+    },
+    loaded: {},
+    preload: function (files) {
+      (files || []).forEach(function (f) {
+        if (voice.loaded[f]) return;
+        var a = new Audio();
+        a.preload = "auto";
+        a.src = "stem/" + f;
+        voice.loaded[f] = a;
+      });
+    },
+    pause: function () { if (voice.el.src && !voice.el.ended) voice.el.pause(); },
+    resume: function () { if (voice.el.src && voice.el.currentTime > 0 && !voice.el.ended && voice.el.src.indexOf("stem/") >= 0) voice.el.play().catch(function () {}); },
+    stop: function () { voice.el.pause(); voice.el.removeAttribute("src"); voice.el.load(); }
+  };
+  voice.el.addEventListener("error", function () { if (voice.el.getAttribute("src") && run) run.voiceFailed(); });
 
   var W = 1280;          // the width the run measured at, and the width of a page in the band
   var LABEL = 64;        // room above a page for its label
@@ -769,11 +810,12 @@
   var zones = [
     { from: rFrom - 3, to: rTo + 2, factor: 1.5 / 40 },
     { from: lastCheck.from, to: lastCheck.from + 13, factor: 2 / 40 },
-    { from: collect.from, to: collect.to, factor: 1 },
-    { from: contrast.from, to: contrast.to, factor: 0.2 },
-    { from: states.from, to: states.to, factor: 6 },
-    { from: gates[0].from, to: firstOf.beoordelaar, factor: 8 },
-    { from: firstOf.beoordelaar, to: 10790, factor: 6 },
+    { from: checks[1].from, to: lastCheck.from, factor: 2 },
+    { from: collect.from, to: collect.to, factor: 1.5 },
+    { from: contrast.from, to: contrast.to, factor: 0.3 },
+    { from: states.from, to: states.to, factor: 8 },
+    { from: gates[0].from, to: firstOf.beoordelaar, factor: 10 },
+    { from: firstOf.beoordelaar, to: 10790, factor: 8 },
     { from: 10850, to: 23120, factor: 400 },
     { from: 23140, to: M.recheck.at - 5, factor: 400 }
   ];
@@ -818,7 +860,7 @@
     collect: { at: collect.from, lines: [L("Nu meet loep, " + D.atOnce.collect + " pagina's tegelijk: twee regel-engines, en een Tab-loop over alles wat focus krijgt, licht, donker en smal.")] },
     contrast: { at: contrast.from, lines: [L("Dezelfde pagina wordt tegelijk in licht en donker gemeten, op 1280 en op 320 breed: " +
       num(pages.reduce(function (n, e) { return n + e.p.contrast.length; }, 0)) + " contrastmetingen over " + pages.length + " pagina's.")] },
-    zoom: { hold: 8, lines: [L("Wit op groen: " + ratio(4.5) + " : 1, en de eis is " + ratio(4.5) + " : 1. Precies genoeg.", 0.1)] },
+    zoom: { hold: 7, lines: [L("Wit op groen: " + ratio(4.5) + " : 1, en de eis is " + ratio(4.5) + " : 1. Precies genoeg.", 0.1)] },
     states: { at: states.from, lines: [L("Menu's en vensters gaan open en dicht; loep drukt op pijltjestoetsen en wijst aan met de muis.")] },
     gate: { at: gates[0].from, lines: [L("Een agent bekijkt de beelden van de metingen: alleen bruikbaar bewijs gaat door.")] },
     walk: { at: firstOf.rondgang, lines: [L("Vijftien agents lopen elk een soort pagina rond en schrijven op wat ze zien.")] },
@@ -831,14 +873,14 @@
     check: { hold: 13, lines: [L("De controleur drukt drie keer op Tab. Na GitHub verlaat de focus de pagina.", 0.1)] },
     finding: { hold: null, lines: [L("2.4.3 voldoet niet: " + M.finding.title + ".", 0.1),
       L("De controleur vond hetzelfde op een andere pagina, op een andere breedte: P03, 1008 breed. Ook daar verlaat de focus de pagina na het menu.", 4.7)] },
-    report: { hold: 16, lines: [L("Om 19:24 loopt de evaluatie nog eens, en het rapport is klaar. loep schrijft het zelf, van voorblad tot bijlagen.", 0.1), L("2.4.3 voldoet niet: “" + SENTENCE + "”.", 7)] },
+    report: { hold: 11.5, lines: [L("Om 19:24 loopt de evaluatie nog eens, en het rapport is klaar. loep schrijft het zelf, van voorblad tot bijlagen.", 0.1), L("2.4.3 voldoet niet: “" + SENTENCE + "”.", 7)] },
     sign: { hold: 12, lines: [L("Een mens leest het rapport en tekent het: " + signer.role + ", " + signer.organisation + ".", 0.1),
       L("Daarna is het verzegeld: een sha256 over het getekende rapport. Wie een teken verandert, krijgt een ander zegel.", 6)] },
     repair: { hold: 26, lines: [L("De bevinding was niet nieuw: een eerder onderzoek met loep vond haar al op " + R.earlier.date + ".", 4),
       L("In het designsysteem was het menu al hersteld, in pull request " + R.ds.number + ": Tab na het laatste item sluit het menu en gaat verder na de knop die het opende.", 8),
       L("Die wijziging zit in versie 0.13.2 van het designsysteem.", 20)] },
-    site460: { hold: 8, lines: [L("Om " + clock(R.site[0].t).slice(0, 5) + " neemt de site versie 0.13.2 van het designsysteem over, in pull request 460: twee regels.", 0.1)] },
-    site462: { hold: 6, lines: [L("Om " + clock(R.site[1].t).slice(0, 5) + " volgen in pull request 462 de andere bevindingen, in de site zelf.", 0.1)] },
+    site460: { hold: 7, lines: [L("Om " + clock(R.site[0].t).slice(0, 5) + " neemt de site versie 0.13.2 van het designsysteem over, in pull request 460: twee regels.", 0.1)] },
+    site462: { hold: 5, lines: [L("Om " + clock(R.site[1].t).slice(0, 5) + " volgen in pull request 462 de andere bevindingen, in de site zelf.", 0.1)] },
     version: { hold: 6, lines: [L("Om " + clock(R.version.t).slice(0, 5) + " komt " + R.version.name + " uit, met beide erin.", 0.1)] },
     recheck: { hold: 19, lines: [L("Het designsysteem is hersteld. In NeRDS " + M.recheck.version + " gaat de focus na het menu verder op de pagina.", 0.1),
       L(M.recheck.observed.split(". ")[0] + ".", 13)] },
@@ -867,7 +909,7 @@
   // Between two decisions nothing happens: the clock races to the next.
   decisionGroups.forEach(function (g, i) {
     var next = decisionGroups[i + 1];
-    if (next && next.t - g.t > 60 && g.t > M.recheck.at) zones.push({ from: g.t + 8, to: next.t - 2, factor: 400 });
+    if (next && next.t - g.t > 60 && g.t > M.recheck.at) zones.push({ from: g.t + 8, to: next.t - 2, factor: 4000 });
   });
   function cap(text) { return text.charAt(0).toUpperCase() + text.slice(1); }
   var COUNT = ["geen", "één", "twee", "drie", "vier", "vijf", "zes", "zeven", "acht", "negen"];
@@ -901,25 +943,56 @@
     var lines = [], after = 0.1;
     parts.forEach(function (text) {
       lines.push(L(text, after));
-      after += Math.max(2.5, text.split(/\s+/).length / 3 + 0.5);
+      after += Math.max(2.5, text.split(/\s+/).length / 3.6 + 0.5);
     });
     BOOK[sl.getAttribute("data-slide")] = { hold: Math.max(4, Math.round(after + 1)), lines: lines };
   });
   D.book = BOOK;
-  function line(id, i) { say(BOOK[id].lines[i || 0].text); }
-  // How long a moment holds the clock: its own length, or to the end of its longest spoken fragment.
+  // The recorded voice, when it is on: each line gets its fragment and its length from the script of the voice.
+  if (voice.active()) Object.keys(BOOK).forEach(function (id) {
+    var v = voice.lines[id];
+    if (v) BOOK[id].lines.forEach(function (l, i) { if (v[i] && v[i].file) { l.file = v[i].file; l.seconds = v[i].seconds; } });
+  });
+  // A spoken line keeps the next one waiting: its length and half a second, on the clock of playing.
+  var speakUntil = 0, cued = null;
+  function line(id, i) {
+    var l = BOOK[id].lines[i || 0];
+    say(l.text);
+    if (!l.file) return;
+    // Landing on a point: a line on that very time (not one of a moment, which plays when entered) is said once playing starts.
+    if (landingTo !== null) { cued = holding === null && Math.abs(landingTo - BOOK[id].at) < 1e-6 ? l : null; return; }
+    speak(l);
+  }
+  function speak(l) {
+    speakUntil = played + l.seconds + 0.5;
+    voice.speak(l.file, upcoming());
+  }
+  // The next fragments after now, to load ahead.
+  function upcoming() {
+    return voiced.filter(function (v) { return v[0] > t; }).slice(0, 2).map(function (v) { return v[1]; });
+  }
+  // How long a moment holds the clock: its own length, or to the end of its longest spoken fragment and the pause after it.
   function holdLength(id, fallback) {
     var b = BOOK[id], d = b.hold || fallback || 0;
-    b.lines.forEach(function (l) { if (l.seconds) d = Math.max(d, l.after + l.seconds); });
+    b.lines.forEach(function (l) { if (l.seconds) d = Math.max(d, l.after + l.seconds + 0.5); });
     return d;
   }
   // A moment of the script: the hold starts just after its run time, so a jump to that time lands at its start.
   function cue(id, x, fallback, path, actions, tick) {
     BOOK[id].at = x;
-    return hold(x + 0.0001, holdLength(id, fallback), path, actions, tick);
+    var h = hold(x + 0.0001, holdLength(id, fallback), path, actions, tick);
+    h.id = id;
+    BOOK[id].lines.forEach(function (l) { if (l.file) voiced.push([h.t, l.file, true]); });
+    return h;
   }
+  // Run times where a spoken line begins, in order: the clock does not pass one while the voice still speaks.
+  var voiced = [];
   // The lines outside the holds come on their own run time.
-  Object.keys(BOOK).forEach(function (id) { if (BOOK[id].at != null && BOOK[id].hold === undefined) at(BOOK[id].at, function () { line(id); }); });
+  Object.keys(BOOK).forEach(function (id) {
+    if (BOOK[id].at == null || BOOK[id].hold !== undefined) return;
+    at(BOOK[id].at, function () { line(id); });
+    if (BOOK[id].lines[0].file) voiced.push([BOOK[id].at, BOOK[id].lines[0].file]);
+  });
 
   // 0. The introduction, before anything is found: one slide after the other.
   var slideHolds = slides.map(function (sl, i) {
@@ -2147,7 +2220,7 @@
   function showTempo() {
     var still = player.mode !== "playing";
     set(el.rate, still ? "stil" : holding !== null ? "vertraagd" : "×" + num(Math.round(Math.pow(10, lr))));
-    var w = still ? 0 : Math.max(0.04, lr / MAXLR);
+    var w = still ? 0 : Math.min(1, Math.max(0.04, lr / MAXLR));
     var f = (Math.round(w * 50) / 50).toFixed(2);
     if (ui.meter.dataset.f !== f) { ui.meter.dataset.f = f; ui.meter.style.setProperty("--pf-tempo", f); }
   }
@@ -2192,6 +2265,12 @@
     }
     var next = t + dt * Math.pow(10, lr);
     if (stop != null) next = Math.min(next, stop);
+    // The voice is still speaking: the clock goes no further than the next spoken line.
+    if (played < speakUntil) {
+      var wait = null;
+      for (var i = 0; i < voiced.length; i++) if (voiced[i][0] > t) { wait = voiced[i][0]; break; }
+      if (wait !== null && wait <= next) next = Math.max(t, wait - 1e-6);
+    }
     var k = nextHold();
     if (k >= 0 && holds[k].t <= next) { enter(k); return; }
     if (next >= end) next = end;
@@ -2281,6 +2360,7 @@
     paint();
   }
 
+  voiced.sort(function (a, b) { return a[0] - b[0]; });
   layout();
   capacity(el.left);
   capacity(el.right);
@@ -2308,6 +2388,10 @@
     step: function (dt, stop) { advance(dt, stop); slideBench(dt); paint(); return t >= end && holding === null; },
     time: function () { return t; },
     holding: function () { return holding; },
+    // The line of the point a jump landed on is said when playing starts.
+    startVoice: function () { if (cued) { speak(cued); cued = null; } },
+    voiceFailed: function () { speakUntil = 0; },
+    upcoming: upcoming,
     destroy: function () { observer.disconnect(); clearTimeout(resized); },
     // For checks: what is on screen now, as data.
     snapshot: function () {
@@ -2325,6 +2409,8 @@
     },
     state: function () { return { t: t, clock: clock(t), holding: holding, lines: drawn, rate: Math.pow(10, lr), live: liveCount, cam: cam, view: viewSize() }; },
     holdTimes: function () { return holds.map(function (h) { return h.t; }); },
+    holdInfo: function () { return holds.map(function (h) { var b = BOOK[h.id]; return [h.t, h.d, h.id || "", b ? b.hold || 0 : 0, b ? Math.max.apply(null, b.lines.map(function (l) { return l.seconds ? l.after + l.seconds : 0; })) : 0,
+      Math.max.apply(null, [0].concat(h.actions.map(function (x) { return x[0]; }))), Math.max.apply(null, [0].concat(h.path.slice(0, -1).map(function (x) { return x[0]; })))]; }); },
     lineDebug: lineDebug,
     fits: function () {
       var targets = { "recept knop": [home, buttonBox()], "recept venster": [home, sheetBox], "inzoomen": [zoomPage, M.contrast.box, DETAIL], "menu 2.4.3": [finding, [0, 0, 700, 620]], "voor en na": [finding, [0, 0, W, 1000]] };
@@ -2343,7 +2429,7 @@
 
   // On a small screen the transport is one size smaller, so the three buttons fit on one line at 320 wide.
   if (window.matchMedia && window.matchMedia("(max-width: 600px)").matches) {
-    [ui.back, ui.toggle, ui.next, ui.again].forEach(function (b) { b.setAttribute("size", "md"); });
+    [ui.back, ui.toggle, ui.next, ui.again, ui.voiceButton].forEach(function (b) { b.setAttribute("size", "md"); });
     ui.toggle.setAttribute("width", "8.5rem");
   }
   var run = Replay();
@@ -2388,6 +2474,10 @@
   function play() {
     if (player.mode === "ended") { jump(0, true); return; }
     player.mode = "playing";
+    // Within the click: the browser lets the voice speak from here on.
+    voice.unlock();
+    voice.resume();
+    run.startVoice();
     button("Pauzeer", "pause");
     last = performance.now();
     cancelAnimationFrame(frameId);
@@ -2395,16 +2485,17 @@
   }
   function pause() {
     player.mode = "paused";
+    voice.pause();
     cancelAnimationFrame(frameId);
     button("Verder", "play");
     run.paint();
   }
   // A jump builds the stage anew and runs forward to the point, without animation. It lands on the
   // start of a step or a moment, never halfway through a movement: there a sentence of the voice will begin.
-  function jump(i, autoplay) {
-    i = Math.max(0, Math.min(points.length - 1, i));
-    var playing = autoplay || player.mode === "playing";
+  // The stage built anew, run forward to a time without animation. The voice stops: the line of the new time comes when playing starts.
+  function build(to) {
     cancelAnimationFrame(frameId);
+    voice.stop();
     run.destroy();
     part("stage").replaceWith(pristine.cloneNode(true));
     ui.criteria.textContent = "";
@@ -2413,8 +2504,14 @@
     var b0 = performance.now();
     run = Replay();
     D.lastBuild = performance.now() - b0;
-    if (reduced) { run.land(points[i].t); run.still(run.points[i]); }
-    else run.land(points[i].t);
+    run.land(to);
+    voice.preload(run.upcoming());
+  }
+  function jump(i, autoplay) {
+    i = Math.max(0, Math.min(points.length - 1, i));
+    var playing = autoplay || player.mode === "playing";
+    build(points[i].t);
+    if (reduced) run.still(run.points[i]);
     // The live region says the name of the step, and nothing else.
     set(ui.announce, "");
     setTimeout(function () { set(ui.announce, points[i].name); }, 60);
@@ -2462,6 +2559,35 @@
   ui.steps.addEventListener("keydown", arrows);
   part("controls").addEventListener("keydown", function (ev) { if (ev.target !== ui.read) arrows(ev); });
 
+  // The stage built anew where it is now, for a voice that comes or goes: a moment that was holding
+  // starts again from its beginning, with or without the voice.
+  function rebuildHere() {
+    var k = run.holding(), to = k !== null ? run.holdTimes()[k] - 0.0002 : run.time();
+    var playing = player.mode === "playing";
+    build(to);
+    if (playing) play(); else run.paint();
+  }
+  function setVoice(on) {
+    voice.on = on;
+    try { sessionStorage.setItem("loep-proef-stem", on ? "aan" : "uit"); } catch (e) { /* a visit without storage keeps it for this page */ }
+    if (ui.voiceButton.selected !== on) ui.voiceButton.selected = on;
+    if (voice.lines) rebuildHere();
+  }
+  ui.voiceButton.selected = voice.on;
+  ui.voiceButton.addEventListener("change", function () { setVoice(!!ui.voiceButton.selected); });
+  // The script of the voice: which fragment goes with which line, and how long it is. Without it, or
+  // with less motion asked for, there is no voice and no button for it.
+  if (!reduced && window.fetch) {
+    fetch("stem/draaiboek.json").then(function (r) { return r.ok ? r.json() : null; }).then(function (book) {
+      if (!book || !book.lines) return;
+      var lines = {};
+      book.lines.forEach(function (l) { if (l.file) (lines[l.id] = lines[l.id] || [])[l.line] = { file: l.file, seconds: l.seconds }; });
+      voice.lines = lines;
+      ui.voiceButton.hidden = false;
+      if (voice.on) rebuildHere();
+    }).catch(function () {});
+  }
+
   // Play waits until every screenshot is decoded, so the stack never shows holes.
   run.paint();
   Promise.all(run.images().map(function (img) { return img.decode ? img.decode().catch(function () {}) : Promise.resolve(); })).then(function () {
@@ -2493,13 +2619,22 @@
   D.points = function () { return points.map(function (pt) { return { name: pt.name, t: pt.t }; }); };
   // Play to a run time in frames of 1/60 s, holds included, and stop there: for the check that playing and jumping agree.
   // For checks: how long the whole replay takes on screen, played from the start without a voice, in seconds.
-  D.duration = function () {
+  // The length on screen, played from the start; with marks (run times) it also says when each was passed.
+  D.duration = function (marks) {
     jump(0);
     cancelAnimationFrame(frameId);
-    var n = 0, end = run.end;
-    while ((run.time() < end || run.holding() !== null) && n < 2e6) { run.advance(1 / 60); n++; }
-    return n / 60;
+    var n = 0, end = run.end, passed = (marks || []).map(function () { return null; });
+    player.mode = "measuring";
+    while ((run.time() < end || run.holding() !== null) && n < 2e6) {
+      run.advance(1 / 60);
+      n++;
+      (marks || []).forEach(function (m, i) { if (passed[i] === null && run.time() >= m) passed[i] = n / 60; });
+    }
+    player.mode = "paused";
+    return marks ? { total: n / 60, passed: passed } : n / 60;
   };
+  D.voiceState = function () { var a = voice.el; return { on: voice.active(), src: (a.getAttribute("src") || "").replace(/^.*\//, ""), paused: a.paused, time: Math.round(a.currentTime * 10) / 10, mode: player.mode, clock: clock(run.time()) }; };
+  D.voice = function (on) { setVoice(on); return voice.active(); };
   D.playTo = function (to) {
     cancelAnimationFrame(frameId);
     player.mode = "playing";
@@ -2512,6 +2647,7 @@
   D.snapshot = function () { return run.snapshot(); };
   D.fits = function () { return run.fits(); };
   D.holdTimes = function () { return run.holdTimes(); };
+  D.holdInfo = function () { return run.holdInfo(); };
   D.lineDebug = function () { return run.lineDebug(); };
   D.play = function () { if (player.mode !== "playing") play(); };
   D.pause = function () { if (player.mode === "playing") pause(); };
