@@ -307,6 +307,14 @@ export function toolsUsed(output: string): string[] {
   return [...new Set(events.flatMap((event) => (event?.type === "tool_use" && typeof event.part?.tool === "string" ? [event.part.tool] : [])))];
 }
 
+/** The error events in the stream of opencode, as text: not its tool output, which holds what pages and files say. */
+export function streamErrorsOf(output: string): string {
+  return output
+    .split("\n")
+    .filter((line) => line.trim() !== "" && parseLine(line)?.type === "error")
+    .join("\n");
+}
+
 /** The command line of the question before a run. claude may only read, and so may the agent of opencode, which `probeEnvOf` describes. */
 export function probeArgs({ agent, model }: Choice, prompt: string): string[] {
   if (isClaude(agent)) return ["-p", prompt, "--no-session-persistence", "--tools", "Read", "--allowedTools", "Read", "--model", model, "--output-format", "json"];

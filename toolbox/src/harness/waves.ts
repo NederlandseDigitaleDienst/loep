@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, isAbsolute } from "node:path";
 import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
-import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, toChoice, type Choice, type RawChoice } from "./backend.ts";
+import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, streamErrorsOf, toChoice, toolsUsed, type Choice, type RawChoice } from "./backend.ts";
 import { ownFailureAnswerNl, ownFailureOf } from "./agent-errors.ts";
 import { askModel, type Answer } from "./probe.ts";
 import { signalTree } from "./process.ts";
@@ -143,14 +143,98 @@ const unread = (): void => {};
 const STOP_MS = 60_000;
 
 /**
+ * How agents are paced. Eight opencode processes that start at once all write into the same SQLite database of
+ * opencode, and one of them can stop with "database is locked" before it did anything (#900). So an agent that
+ * starts while others run waits a few seconds after the last start, and an agent that stopped on a busy database
+ * starts again after a pause, without that counting as anything. Tests set shorter times.
+ */
+export const pacing = { staggerMs: 3_000, busyPauseMs: 5_000, busyRestarts: 3 };
+
+/** What a busy or locked SQLite database says, in the words of SQLite and of the drivers above it. */
+const DATABASE_BUSY = /database is locked|database table is locked|database is busy|SQLITE_BUSY|SQLITE_LOCKED/i;
+
+/**
+ * Whether an opencode agent stopped on its own busy database before it did anything. Only its errors are read:
+ * stderr and the error events of its stream, not the output of its tools, where a page or a log can say the same
+ * words. And only an agent that used no tool: one that walked the site may have sent a form or opened a session,
+ * and starting it again would do that twice. Such an agent fails as before, and the workflow decides.
+ */
+export function stoppedOnBusyDatabase(choice: Choice, stdout: string, stderr: string): boolean {
+  if (isClaude(choice.agent)) return false;
+  if (toolsUsed(stdout).length > 0) return false;
+  return DATABASE_BUSY.test(`${stderr}\n${streamErrorsOf(stdout)}`);
+}
+
+/**
+ * When the last agent started, and how many have their turn but no process yet: those count as running, so
+ * agents that ask in the same moment do not all start at once.
+ */
+let lastStart = Number.NEGATIVE_INFINITY;
+let starting = 0;
+
+/**
+ * Wait until this agent may start: at once when no other runs, else a few seconds after the last start. The
+ * caller has a place in `starting` from here until its process is in `live`, and gives it back with `started`.
+ */
+async function turnToStart(): Promise<void> {
+  const now = Date.now();
+  const at = live.size > 0 || starting > 0 ? Math.max(now, lastStart + pacing.staggerMs) : now;
+  lastStart = at;
+  starting++;
+  if (at > now) await new Promise((resolve) => setTimeout(resolve, at - now));
+}
+const started = (): void => {
+  starting--;
+};
+
+/** How one start of an agent ended: its answer, or null, with the exit code and the last line of its errors. */
+interface Ended {
+  answer: string | null;
+  code: number | null;
+  last: string;
+  busy: boolean;
+  /** Why the agent stopped through a fault of its own, such as a context that ran full, or null (#915). */
+  own: string | null;
+}
+
+/**
  * One agent: one question, one answer, nothing kept. An agent that exited with a non-zero code, or whose
  * stream holds an error of the model, has no answer: the promise rejects, and the workflow counts it as
- * no attempt instead of a failed one, so its task comes back in the next round.
+ * no attempt instead of a failed one, so its task comes back in the next round. An agent that stopped on
+ * a busy database starts again first, a few times, and the workflow never hears of it (#900). An agent that
+ * stopped through a fault of its own, such as a context that ran full, gets an answer that says so, and the
+ * workflow counts it as an attempt without a result (#915).
  */
-export function runAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: string, run: string): Promise<string> {
+export async function runAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: string, run: string, log: (line: string) => void = unread): Promise<string> {
   const program = programOf(choice);
-  // Never settled: the process ends as soon as the agents that run are gone.
-  if (stopping) return new Promise(() => {});
+  for (let restarts = 0; ; restarts++) {
+    await turnToStart();
+    let starts: Promise<Ended>;
+    try {
+      // Never settled: the process ends as soon as the agents that run are gone.
+      if (stopping) return new Promise(() => {});
+      // The process is in `live` as soon as this returns.
+      starts = startAgent(choice, prompt, options, cwd, run);
+    } finally {
+      started();
+    }
+    const ended = await starts;
+    // A context that ran full or a limit of turns is the agent, not the model: an attempt without a result (#915).
+    if (ended.own !== null) return ownFailureAnswerNl(ended.own);
+    if (ended.answer !== null && ended.code === 0) return ended.answer;
+    if (ended.busy && restarts < pacing.busyRestarts && !stopping) {
+      log(`${options.label ?? "agent"}: ${program} vond zijn database bezet, opnieuw over ${Math.round(pacing.busyPauseMs / 1000)}s (${restarts + 1} van ${pacing.busyRestarts}); dit telt niet als poging`);
+      await new Promise((resolve) => setTimeout(resolve, pacing.busyPauseMs));
+      continue;
+    }
+    const why = ended.last === "" ? "" : `: ${ended.last}`;
+    throw new Error(`${program} gaf geen antwoord (code ${String(ended.code)})${why}`);
+  }
+}
+
+/** One start of the program of an agent, until its output closes. */
+function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: string, run: string): Promise<Ended> {
+  const program = programOf(choice);
   return new Promise((resolve, reject) => {
     // The model of the run, unless a person gave this role another one with --models. Only the command line
     // gets that one: a start command can pick its key by the model, and that stays the model of the run.
@@ -204,17 +288,9 @@ export function runAgent(choice: Choice, prompt: string, options: AgentOptions, 
     child.on("close", (code) => {
       gone();
       if (unplaced !== null) return reject(unplaced);
-      // A context that ran full or a limit of turns is the agent, not the model: an attempt without a result (#915).
-      const own = ownFailureOf(choice.agent, out);
-      if (own !== null) return resolve(ownFailureAnswerNl(own));
       const answer = finalTextOf(choice.agent, out);
       const last = redact(err.trim().split("\n").at(-1) ?? "", secretValues(choice));
-      if (answer === null || code !== 0) {
-        const why = last === "" ? "" : `: ${last}`;
-        reject(new Error(`${program} gaf geen antwoord (code ${String(code)})${why}`));
-        return;
-      }
-      resolve(answer);
+      resolve({ answer, code, last, busy: (answer === null || code !== 0) && stoppedOnBusyDatabase(choice, out, err), own: ownFailureOf(choice.agent, out) });
     });
   });
 }
@@ -249,12 +325,12 @@ function agentFactory(choice: Choice, cwd: string, run: string, log: (line: stri
       }
     }
     log(`${label} begint`);
-    let answer = await runAgent(choice, asked, options, cwd, run);
+    let answer = await runAgent(choice, asked, options, cwd, run, log);
     if (options.schema !== undefined) {
       let parsed = jsonIn(answer);
       if (parsed === null) {
         log(`${label}: geen JSON in het antwoord, één nieuwe poging`);
-        answer = await runAgent(choice, `${asked}\n\nJe vorige antwoord was geen JSON-object. Antwoord nu met alleen het JSON-object.`, options, cwd, run);
+        answer = await runAgent(choice, `${asked}\n\nJe vorige antwoord was geen JSON-object. Antwoord nu met alleen het JSON-object.`, options, cwd, run, log);
         parsed = jsonIn(answer);
       }
       if (parsed === null) {
