@@ -290,7 +290,7 @@ function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: 
       if (unplaced !== null) return reject(unplaced);
       const answer = finalTextOf(choice.agent, out);
       const last = redact(err.trim().split("\n").at(-1) ?? "", secretValues(choice));
-      resolve({ answer, code, last, busy: (answer === null || code !== 0) && stoppedOnBusyDatabase(choice, out, err), own: ownFailureOf(choice.agent, out) });
+      resolve({ answer, code, last, busy: (answer === null || code !== 0) && stoppedOnBusyDatabase(choice, out, err), own: ownFailureOf(choice.agent, out, code) });
     });
   });
 }

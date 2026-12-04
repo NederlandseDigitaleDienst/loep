@@ -42,7 +42,7 @@ interface Event {
   result?: unknown;
   api_error_status?: unknown;
   message?: { content?: unknown };
-  part?: { text?: unknown };
+  part?: { text?: unknown; reason?: unknown };
   error?: unknown;
 }
 
@@ -96,14 +96,16 @@ function worked(backend: Backend, event: Event): boolean {
 /**
  * Why an agent ended without an answer through a fault of its own, or null when it gave an answer or the
  * service failed. With a reason the agent counts as an attempt without a result; with null, what holds
- * now holds: an answer is an answer, and no answer is an outage of the model.
+ * now holds: an answer is an answer, and no answer is an outage of the model. `code` is the exit code of
+ * the process: an empty answer counts only from a process that ended by itself.
  */
-export function ownFailureOf(backend: Backend, output: string): string | null {
+export function ownFailureOf(backend: Backend, output: string, code: number | null = 0): string | null {
   let ownNl: string | null = null;
   let service = false;
   let didWork = false;
   let answer = "";
   let ended = false;
+  let finish: unknown = null;
   for (const line of output.split("\n")) {
     if (line.trim() === "") continue;
     const event = parse(line);
@@ -117,13 +119,17 @@ export function ownFailureOf(backend: Backend, output: string): string | null {
       if (typeof event.result === "string") answer = event.result;
     }
     if (!isClaude(backend) && event.type === "text" && typeof event.part?.text === "string") answer = event.part.text;
+    if (!isClaude(backend) && event.type === "step_finish") finish = event.part?.reason;
   }
   // One sign of the service is enough: the service then failed, whatever else the agent ran into.
   if (service) return null;
   if (ownNl !== null) return ownNl;
   // An empty answer after work: the agent stopped by itself, the model answered all the time. claude closes with a
-  // result; without one the process broke off, and that can be anything.
-  if (didWork && answer.trim() === "" && (ended || !isClaude(backend))) return EMPTY_NL;
+  // result; without one the process broke off, and that can be anything. opencode closes the last step of a model
+  // that finished with "stop" or "length"; a stream that broke off mid-answer ends on another reason, or on none.
+  // A process that was killed, or ended on an error code, can be anything too.
+  const closed = isClaude(backend) ? ended : finish === "stop" || finish === "length";
+  if (didWork && answer.trim() === "" && closed && code === 0) return EMPTY_NL;
   return null;
 }
 

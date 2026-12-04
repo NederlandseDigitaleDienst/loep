@@ -80,7 +80,20 @@ test("opencode: een volle context of een te lang antwoord is een poging zonder r
 });
 
 test("opencode: een leeg antwoord na werk is een poging, zonder werk niet", () => {
-  assert.equal(ownFailureOf("opencode", lines(step, ocTool, { type: "step_finish", part: {} })), "de agent gaf een leeg antwoord nadat hij werk deed");
-  assert.equal(ownFailureOf("opencode", lines(step, { type: "step_finish", part: {} })), null);
+  assert.equal(ownFailureOf("opencode", lines(step, ocTool, { type: "step_finish", part: { reason: "stop" } })), "de agent gaf een leeg antwoord nadat hij werk deed");
+  assert.equal(ownFailureOf("opencode", lines(step, ocTool, { type: "step_finish", part: { reason: "length" } })), "de agent gaf een leeg antwoord nadat hij werk deed");
+  assert.equal(ownFailureOf("opencode", lines(step, { type: "step_finish", part: { reason: "stop" } })), null);
+});
+
+test("een leeg antwoord van een stroom die afbrak of een proces dat niet zelf stopte, blijft een storing", () => {
+  const stopped = { type: "step_finish", part: { reason: "stop" } };
+  // The model dropped mid-answer: the last step closed on tool calls, on an error, or not at all.
+  assert.equal(ownFailureOf("opencode", lines(step, ocTool, { type: "step_finish", part: { reason: "tool-calls" } })), null);
+  assert.equal(ownFailureOf("opencode", lines(step, ocTool, { type: "step_finish", part: { reason: "unknown" } })), null);
+  assert.equal(ownFailureOf("opencode", lines(step, ocTool)), null);
+  // A process that was killed or ended on an error code.
+  assert.equal(ownFailureOf("opencode", lines(step, ocTool, stopped), null), null);
+  assert.equal(ownFailureOf("opencode", lines(step, ocTool, stopped), 1), null);
+  assert.equal(ownFailureOf("claude", lines(init, toolUse, result({ subtype: "success", is_error: false, result: "" })), 1), null);
   assert.equal(ownFailureOf("opencode", lines(step, ocTool, { type: "text", part: { text: "Oordeel geschreven." } })), null);
 });
