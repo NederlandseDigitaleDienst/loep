@@ -2067,8 +2067,9 @@ pre {
 }
 
 .pf-obs-chip.pf-lit {
-  color: #fff;
-  background: var(--semantics-content-accent-color);
+  color: var(--semantics-content-on-accent-filled-color);
+  border-color: var(--semantics-surfaces-accent-filled-background-color);
+  background: var(--semantics-surfaces-accent-filled-background-color);
 }
 
 .pf-obs-chip.pf-obs-aside.pf-lit {
@@ -2160,7 +2161,7 @@ pre {
   padding: calc(var(--pf-px) * 2) calc(var(--pf-px) * 6);
   font: calc(var(--pf-px) * 14) / 1.3 var(--primitives-font-family-sans-serif);
   white-space: nowrap;
-  color: #fff;
+  color: var(--semantics-categories-paars-filled-content-color);
   background: var(--semantics-categories-paars-filled-background-color);
 }
 
@@ -2176,13 +2177,16 @@ pre {
   }
 }
 
-/* The order in the code, from the checker's measurement of it, over its screenshot of the whole page. */
+/* The order in the code, from the checker's measurement of it, over its screenshot of the whole page.
+   The screenshot is of the light page, so the strip stays light in a dark scheme too. */
 .pf-obs-strip {
+  color-scheme: light;
+  color: var(--context-content-color);
   position: absolute;
   z-index: 3;
   top: 0;
   outline: calc(var(--pf-px) * 2) solid var(--semantics-categories-paars-filled-background-color);
-  background: #fff;
+  background: var(--semantics-surfaces-base-background-color);
 }
 
 .pf-obs-strip::before {
@@ -2223,7 +2227,7 @@ pre {
 .pf-obs-numtext {
   font: 700 calc(var(--pf-px) * 17 / 0.8) / 1 var(--primitives-font-family-monospace);
   text-anchor: middle;
-  fill: #fff;
+  fill: var(--semantics-content-on-accent-filled-color);
   stroke: var(--semantics-content-accent-color);
   stroke-width: calc(var(--pf-px) * 9 / 0.8);
   stroke-linejoin: round;
@@ -2243,7 +2247,7 @@ pre {
   font: 600 calc(var(--pf-px) * 22 / 0.8) / 1 var(--primitives-font-family-sans-serif);
   text-anchor: middle;
   fill: var(--context-content-color);
-  stroke: #fff;
+  stroke: var(--semantics-surfaces-base-background-color);
   stroke-width: calc(var(--pf-px) * 6 / 0.8);
   stroke-linejoin: round;
   paint-order: stroke;
