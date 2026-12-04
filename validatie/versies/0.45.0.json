@@ -1,0 +1,9 @@
+{
+  "version": "0.45.0",
+  "measuredAt": "2026-12-04",
+  "agent": "opencode",
+  "model": "vlam/vlam-code-vast",
+  "images": true,
+  "againstNl": "De sleutel van de eigen testsite, met 93 ingebouwde gebreken, en de schone tweeling zonder gebreken, niet het oordeel van een menselijke deskundige. Gemeten is de kandidaat voor deze versie (commit cf15172), op alle 56 criteria, ingelogd met het testaccount van de testsite, op VLAM via OpenCode met een tokengrens van 240.000 in de configuratie van OpenCode. Twee vergelijkers deelden elke bevinding onafhankelijk in, met dezelfde vaste opdracht als bij 0.43.0.",
+  "resultNl": "Op de testsite vond loep 85 van de 92 gebreken die meetellen volgens beide vergelijkers (92 procent), tegen 90 bij 0.43.0. Alle 51 criteria die volgens de sleutel falen, keurde loep af, en geen enkel criterium keurde loep ten onrechte goed. Geen eigen bevinding op die site was volgens een van beide vergelijkers onterecht. De daling komt niet uit de code: bij elk van de zes gebreken die bij 0.43.0 wel gevonden werden, lag hetzelfde bewijs klaar of week alleen het sitemodel af dat het model bij het verkennen maakte. Dat sitemodel was grover dan bij 0.43.0, met 11 soorten pagina's in plaats van 18, en zette 13 pagina's die gewoon antwoorden bij de soort voor een niet gevonden pagina. Daardoor ontbraken onder meer de schuifknop en het productvenster als onderdeel, en vielen de schuifknop (2.5.7) en het venster (4.1.2) weg. De andere vier missers zijn oordelen die anders uitvielen op hetzelfde bewijs. De link Naar boven zonder Tab-stop, bij 0.43.0 gemist, is nu gevonden; het document van 262 MB boven de grens van loep blijft gemist. Op de schone tweeling keurde loep 6 criteria af met 6 bevindingen, tegen 9 criteria met 11 bevindingen bij 0.43.0. Beide vergelijkers noemden er 2 onterecht (contrast bij 1.4.3 en 4.1.2) en 4 discutabel, en geen enkele terecht."
+}
