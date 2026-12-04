@@ -11,7 +11,10 @@ Everything in data.js comes from it: the steps and their times, the Tab stops an
 contrast measurements with their boxes, every command of an agent with its time,
 the recipe the explorer recorded, the verdicts, and the recheck.
 
-Usage: uv run .github/scripts/site-proef.py <run-dir> <site-dir>
+Usage: uv run .github/scripts/site-proef.py <run-dir> <site-dir> <design-system clone> <NeRDS clone>
+
+The repair (the pull requests, their diffs and the releases) comes from local clones of the
+two public repositories, without names of authors or reviewers.
 """
 
 import importlib.util
@@ -33,17 +36,17 @@ VARIANTS = ("licht 1280", "donker 1280", "licht 320", "donker 320")
 OUTCOMES = ("passed", "failed", "cantTell", "exempt", "tekstlink", "duidelijk", "kandidaat", "inapplicable")
 KINDS = ("tekst", "bediening", "beeld")
 IMAGE_WIDTH = 640
-# The repair chain, from git and the GitHub API of both public repositories (times in CET on the day of the run).
 # [time, kind, label, url]
 DS = "https://github.com/NederlandseDigitaleDienst/design-system"
 NERDS = "https://github.com/NederlandseDigitaleDienst/NeRDS"
-CHAIN = [
-    ["15:02:34", "pr", "Designsysteem PR 318, met de fix voor Tab uit een menu", DS + "/pull/318"],
-    ["15:03:00", "release", "Designsysteem 0.13.2", DS + "/compare/v0.13.1...v0.13.2"],
-    ["20:52:15", "pr", "NeRDS PR 460: designsysteem 0.13.2", NERDS + "/pull/460"],
-    ["21:02:37", "pr", "NeRDS PR 462: vijf andere bevindingen", NERDS + "/pull/462"],
-    ["21:10:55", "release", "NeRDS 0.3.14", NERDS + "/tree/v0.3.14"],
-]
+# The repair, read from local clones of both public repositories. Only what the commits and the
+# changelogs say; no author, reviewer or co-author, in a card or anywhere else.
+DS_FIX = {"commit": "edd6a0c0", "pr": 318, "tag": "v0.13.2", "files": ["src/components/actions/menu/menu.ts", "src/utilities/tab-order.ts"],
+          "related": "src/components/(actions/menu|navigation/menu-bar)/", "changelog": "Tab out of a menu goes on after the button that opened it."}
+SITE_FIX = [{"pr": 460, "full": True}, {"pr": 462, "full": False}]
+SITE_VERSION = "v0.3.14"
+# The same finding in an earlier audit with loep of the same site: its date and the finding's id.
+EARLIER = {"date": "16 oktober 2026", "id": "NERD-2.4.3-43f9"}
 THUMB, THUMBS_ACROSS = 96, 10
 THUMBS_PER_SHEET = THUMBS_ACROSS * THUMBS_ACROSS  # the stand-ins; close up, the camera shows the live copy
 STEP_NAMES = {
@@ -65,11 +68,92 @@ def narrow_320(site: Path, n: int):
     return round(h * 320 / w)
 
 
+def git(repo: Path, *args: str) -> str:
+    import subprocess
+
+    import os
+
+    # Times as on the day of the run, in the Netherlands, whatever the zone of a commit.
+    env = {**os.environ, "TZ": "Europe/Amsterdam"}
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, env=env).stdout
+
+
+def parse_diff(text: str) -> list[dict]:
+    """A unified diff as files with numbered lines: [sign, old number, new number, text]."""
+    files, cur, old, new = [], None, 0, 0
+    for line in text.splitlines():
+        if line.startswith("diff --git"):
+            cur = {"path": line.split(" b/", 1)[1], "added": 0, "removed": 0, "lines": []}
+            files.append(cur)
+        elif cur is None or line.startswith(("index ", "--- ", "+++ ", "new file", "deleted file")):
+            continue
+        elif line.startswith("@@"):
+            m = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)", line)
+            old, new = int(m.group(1)), int(m.group(2))
+            cur["lines"].append(["@", None, None, line.split("@@")[2].strip() if line.count("@@") > 1 else ""])
+        elif line.startswith("+"):
+            cur["lines"].append(["+", None, new, line[1:]]); new += 1; cur["added"] += 1
+        elif line.startswith("-"):
+            cur["lines"].append(["-", old, None, line[1:]]); old += 1; cur["removed"] += 1
+        elif line.startswith(" "):
+            cur["lines"].append([" ", old, new, line[1:]]); old += 1; new += 1
+    return files
+
+
+def numstat(repo: Path, commit: str) -> list[list]:
+    rows = []
+    for line in git(repo, "show", "--numstat", "--format=", commit).splitlines():
+        a, d, path = line.split("\t")
+        rows.append([path, int(a) if a != "-" else 0, int(d) if d != "-" else 0])
+    return rows
+
+
+def commit_card(repo: Path, url: str, commit: str, number: int, full: list[str] | None) -> dict:
+    """A pull request as it was merged (squashed): subject without its number, time, size and the diff."""
+    stamp, subject = git(repo, "show", "-s", "--format=%ad%n%s", "--date=format-local:%Y-%m-%d %H:%M", commit).splitlines()[:2]
+    stats = numstat(repo, commit)
+    files = parse_diff(git(repo, "show", "--format=", commit, "--", *full)) if full else []
+    return {"repo": url.split("github.com/")[1], "number": number, "title": re.sub(r"\s*\(#\d+\)$", "", subject), "merged": stamp,
+            "files": len(stats), "added": sum(r[1] for r in stats), "removed": sum(r[2] for r in stats), "diff": files,
+            "others": [r for r in stats if not full or r[0] not in full], "url": f"{url}/pull/{number}"}
+
+
+def repair_cards(ds_repo: Path, nerds_repo: Path) -> dict:
+    ds = commit_card(ds_repo, DS, DS_FIX["commit"], DS_FIX["pr"], DS_FIX["files"])
+    related = [r for r in ds["others"] if re.match(DS_FIX["related"], r[0])]
+    ds["others"], ds["rest"] = related, ds["files"] - len(DS_FIX["files"]) - len(related)
+    changelog = git(ds_repo, "show", f"{DS_FIX['tag']}:CHANGELOG.md")
+    bullet = next(line for line in changelog.splitlines() if DS_FIX["changelog"] in line)
+    tagged = git(ds_repo, "log", "-1", "--format=%ad", "--date=format-local:%Y-%m-%d %H:%M", DS_FIX["tag"]).strip()
+    release = {"name": "@nldd/design-system " + DS_FIX["tag"][1:], "date": tagged, "line": re.sub(r"[*`]", "", bullet.lstrip("- ")).strip(),
+               "url": f"{DS}/compare/v0.13.1...{DS_FIX['tag']}"}
+    site = []
+    for fix in SITE_FIX:
+        commit = git(nerds_repo, "log", "--all", "-1", "--format=%H", f"--grep=(#{fix['pr']})").strip()
+        card = commit_card(nerds_repo, NERDS, commit, fix["pr"], None)
+        if fix["full"]:
+            card["diff"] = parse_diff(git(nerds_repo, "show", "--format=", commit))
+            card["others"] = []
+        card["at"] = card["merged"]
+        card["time"] = git(nerds_repo, "show", "-s", "--format=%ad", "--date=format-local:%H:%M:%S", commit).strip()
+        site.append(card)
+    version_time = git(nerds_repo, "log", "-1", "--format=%ad", "--date=format-local:%H:%M:%S", SITE_VERSION).strip()
+    notes, keep = [], False
+    for line in git(nerds_repo, "show", f"{SITE_VERSION}:CHANGELOG.md").splitlines():
+        if line.startswith("## "):
+            keep = any(v in line for v in ("[0.3.12]", "[0.3.13]", "[0.3.14]"))
+            version = re.match(r"## \[([\d.]+)\]", line)
+        elif keep and line.startswith("* "):
+            notes.append([version.group(1), re.sub(r"\s*\(\[[#\w]+\]\([^)]*\)\)", "", line[2:]).strip()])
+    return {"ds": ds, "release": release, "site": site,
+            "version": {"name": "NeRDS " + SITE_VERSION[1:], "time": version_time, "notes": notes, "url": f"{NERDS}/releases/tag/{SITE_VERSION}"}}
+
+
 def check_replays(run):
     return run.json("site-check.json")["replays"]
 
 
-def main(run_dir: Path, site: Path) -> None:
+def main(run_dir: Path, site: Path, ds_repo: Path, nerds_repo: Path) -> None:
     run = Run(run_dir)
     steps = run.json("manifest.json")["steps"]
     t0 = local(steps[0]["startedAt"])
@@ -244,6 +328,8 @@ def main(run_dir: Path, site: Path) -> None:
         "report": next(s for s in reversed(out_steps) if s["command"] == "evaluate" and s["from"] < sec(signature["signedAt"]))["to"],
         "signed": sec(signature["signedAt"]),
         "seal": signature["sealSha256"],
+        # The signer by function and organisation; the name stays in the run.
+        "signer": {"role": signature["role"], "organisation": signature["organisation"], "statement": signature["statementNl"]},
     }
     # The decisions of the site owner: only what was decided, on which criterion and when. Never the name.
     decisions = []
@@ -310,7 +396,12 @@ def main(run_dir: Path, site: Path) -> None:
         repairs.append({"criterion": criterion, "title": title, "from": min(times), "to": max(times), "outcome": outcome["outcome"]})
     moments["repairs"] = repairs
     # The repair outside the run, from the public repositories of the design system and of NeRDS.
-    moments["chain"] = [[sec_cet(c[0]), *c[1:]] for c in CHAIN]
+    repair = repair_cards(ds_repo, nerds_repo)
+    for card in repair["site"]:
+        card["t"] = sec_cet(card["time"])
+    repair["version"]["t"] = sec_cet(repair["version"]["time"])
+    repair["earlier"] = EARLIER
+    moments["repair"] = repair
     moments["decisions"] = decisions
     moments["decided"] = decisions[0][0]
 
@@ -330,6 +421,7 @@ def main(run_dir: Path, site: Path) -> None:
     data = scrub(data)
     (site / "proef" / "data.js").write_text("window.loepProef = " + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";\n")
     write_still(site / "proef" / "index.html", data)
+    write_desk(site / "proef" / "index.html", data)
     print(f"proef/data.js: {len(json.dumps(data)) // 1024} kB, {len(track)} pages, {sum(len(p['stops']) for p in track)} Tab stops, {sum(len(p['contrast']) for p in track)} contrast measurements, {len(commands)} commands, {len(criteria)} criteria")
 
 
@@ -380,5 +472,94 @@ def write_still(index: Path, data: dict) -> None:
     index.write_text(page[:start] + "\n" + "\n".join(out) + "\n" + page[end:])
 
 
+DESK_START, DESK_END = "<!-- desk:start -->", "<!-- desk:end -->"
+MONTHS = ("januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december")
+
+
+def write_desk(index: Path, data: dict) -> None:
+    """The document and the repair as real text: the cards the replay shows on its own surface."""
+    from html import escape
+
+    m, rep = data["moments"], data["moments"]["repair"]
+    report = f"../voorbeeld/nerds/{data['date']}/"
+    h0, m0, s0 = (int(x) for x in data["t0"].split(":"))
+
+    def clock(t: float) -> str:
+        total = h0 * 3600 + m0 * 60 + s0 + int(t)
+        return f"{total // 3600 % 24:02d}:{total % 3600 // 60:02d}"
+
+    def day(stamp: str) -> str:
+        y, mo, d = stamp[:10].split("-")
+        return f"{int(d)} {MONTHS[int(mo) - 1]} {y}, {stamp[11:16]}"
+
+    def num(n: int) -> str:
+        return f"{n:,}".replace(",", ".")
+
+    def diff_table(f: dict) -> str:
+        rows = []
+        for sign, old, new, text in f["lines"]:
+            if sign == "@":
+                rows.append(f'<tr class="pf-d-hunk"><td colspan="3"></td><td><code>{escape(text)}</code></td></tr>')
+                continue
+            cls = {"+": "pf-d-add", "-": "pf-d-del", " ": ""}[sign]
+            mark = {"+": "+", "-": "−", " ": ""}[sign]
+            rows.append(f'<tr class="{cls}"><td>{old or ""}</td><td>{new or ""}</td><td>{mark}</td><td><code>{escape(text)}</code></td></tr>')
+        head = '<thead class="pf-sr"><tr><th scope="col">Oud</th><th scope="col">Nieuw</th><th scope="col">Wijziging</th><th scope="col">Regel</th></tr></thead>'
+        return (f'<figure class="pf-file"><figcaption><span>{escape(f["path"])}</span> <span class="pf-d-count">+{f["added"]} −{f["removed"]}</span></figcaption>'
+                f'<div class="pf-d-scroll"><table class="pf-difftab">{head}<tbody>{"".join(rows)}</tbody></table></div></figure>')
+
+    def pr_card(c: dict, key: str, kind: str) -> str:
+        files = "".join(diff_table(f) for f in c["diff"])
+        others = "".join(f'<li><span>{escape(r[0])}</span> <span class="pf-d-count">+{r[1]} −{r[2]}</span></li>' for r in c["others"])
+        rest = f'<li>en {c["rest"]} andere bestanden</li>' if c.get("rest") else ""
+        more = f'<ul class="pf-pr-more">{others}{rest}</ul>' if others or rest else ""
+        return (f'<li class="pf-card pf-pr" data-card="{key}"><p class="pf-c-kind">{kind}</p>'
+                f'<p class="pf-pr-repo">{escape(c["repo"])}</p>'
+                f'<h3 class="pf-pr-title">{escape(c["title"])} <span class="pf-pr-num">#{c["number"]}</span></h3>'
+                f'<p class="pf-pr-meta"><span class="pf-merged">Gemerged</span> <span>{day(c["merged"])}</span> '
+                f'<span>{c["files"]} {"bestand" if c["files"] == 1 else "bestanden"}, +{num(c["added"])} −{num(c["removed"])}</span></p>'
+                f'{files}{more}<p><a href="{c["url"]}">Pull request {c["number"]} op GitHub</a></p></li>')
+
+    s = m["signer"]
+    decided = next(d for d in m["decisions"] if d[0] == m["decided"])
+    sentence = m["finding"]["title"]
+    out = [
+        '<h2 class="pf-desk-title" id="pf-desk-title">Het rapport, het aftekenen en het herstel</h2>',
+        '<div class="pf-act pf-act-doc" data-pf="doc">',
+        '<div class="pf-sheets" data-pf="sheets"></div>',
+        '<ol class="pf-doc-cards">',
+        f'<li class="pf-card pf-c-finding" data-card="report"><p class="pf-c-kind">Rapport, {clock(m["report"])}</p>'
+        f'<h3>2.4.3 Focusvolgorde: voldoet niet</h3><p class="pf-c-quote">“{escape(sentence)}”</p>'
+        f'<p><a href="{report}">Lees het rapport</a></p></li>',
+        f'<li class="pf-card pf-c-sign" data-card="sign"><p class="pf-c-kind">Afgetekend, {clock(m["signed"])}</p>'
+        f'<p class="pf-sign-role">{escape(s["role"])}, {escape(s["organisation"])}</p>'
+        f'<blockquote class="pf-sign-text">{escape(s["statement"])}</blockquote>'
+        f'<p class="pf-seal"><span>Zegel, sha256 over het getekende rapport</span> <code data-pf="seal">{m["seal"]}</code></p></li>',
+        f'<li class="pf-card pf-c-decision" data-card="decision"><p class="pf-c-kind">Besluit, {clock(decided[0])}</p>'
+        f'<p>De eigenaar van de site plant het herstel van {decided[2]}.</p></li>',
+        '</ol></div>',
+        '<div class="pf-act pf-act-bench" data-pf="bench"><ol class="pf-bench">',
+        f'<li class="pf-card pf-c-finding" data-card="finding"><p class="pf-c-kind">De bevinding</p>'
+        f'<h3>2.4.3 Focusvolgorde</h3><p class="pf-c-quote">“{escape(sentence)}”</p>'
+        f'<p>Een eerder onderzoek met loep vond dezelfde bevinding op {rep["earlier"]["date"]}.</p>'
+        f'<p><a href="{report}#NERD-G-2eaa">De bevinding in het rapport</a></p></li>',
+        pr_card(rep["ds"], "ds", "In het designsysteem"),
+        f'<li class="pf-card pf-c-release" data-card="release"><p class="pf-c-kind">Release</p><h3>{escape(rep["release"]["name"])}</h3>'
+        f'<p class="pf-pr-meta">{day(rep["release"]["date"])}</p><p>Uit de changelog:</p><blockquote lang="en">{escape(rep["release"]["line"])}</blockquote>'
+        f'<p><a href="{rep["release"]["url"]}">Wat er veranderde in 0.13.2</a></p></li>',
+    ]
+    out += [pr_card(c, f"site-{c['number']}", "In de site") for c in rep["site"]]
+    v = rep["version"]
+    notes = "".join(f"<li><span>{escape(n[0])}</span> {escape(n[1])}</li>" for n in v["notes"])
+    out.append(f'<li class="pf-card pf-c-release" data-card="version"><p class="pf-c-kind">Release van de site, {v["time"][:5]}</p><h3>{escape(v["name"])}</h3>'
+               f'<ul class="pf-notes">{notes}</ul><p><a href="{v["url"]}">NeRDS {escape(v["name"][6:])} op GitHub</a></p></li>')
+    out.append("</ol></div>")
+    page = index.read_text()
+    start, end = page.index(DESK_START) + len(DESK_START), page.index(DESK_END)
+    index.write_text(page[:start] + "\n" + "\n".join(out) + "\n" + page[end:])
+
+
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).expanduser(), Path(sys.argv[2]))
+    if len(sys.argv) != 5:
+        sys.exit("usage: site-proef.py <run-dir> <site-dir> <design-system clone> <NeRDS clone>")
+    main(*(Path(a).expanduser() for a in sys.argv[1:5]))

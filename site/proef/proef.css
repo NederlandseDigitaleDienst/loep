@@ -808,27 +808,307 @@ body {
 }
 
 /* The report in the middle lane, over the pages, which step back. */
-.pf-report {
+/* The report, the signature and the repair do not belong to the site: they lie on a desk of their own,
+   next to the stack, which steps aside small and grey. Until then the desk is text for a screen reader only. */
+.pf-desk {
   position: absolute;
-  z-index: 3;
-  top: 0;
-  left: 50%;
-  width: min(1100px, calc(100% - 32px));
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.pf-desk.pf-on {
+  inset: 0 0 0 24%;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  white-space: normal;
+  z-index: 6;
+  padding: var(--primitives-space-16) var(--primitives-space-24);
+  background: var(--primitives-color-coolgray-800);
+  color: var(--primitives-color-coolgray-50);
+  box-shadow: -1px 0 0 var(--primitives-color-coolgray-600);
+}
+
+.pf-view.pf-aside .pf-world {
+  opacity: 0.55;
+  filter: saturate(0.3);
+}
+
+.pf-desk-title {
+  margin: 0 0 var(--primitives-space-12);
+  font: 600 14px/1.3 var(--primitives-font-family-sans-serif);
+}
+
+/* On the desk only the act of the moment shows; off the desk all of it stays text for a screen reader. */
+.pf-desk.pf-on .pf-act {
+  display: none;
+}
+
+.pf-desk.pf-on[data-act="doc"] .pf-act-doc {
+  display: grid;
+}
+
+.pf-desk.pf-on[data-act="bench"] .pf-act-bench {
+  display: block;
+}
+
+/* The document: the report as a sheet on the desk, the signature and the decision next to it. */
+.pf-act-doc {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr) minmax(16rem, 34%);
+  gap: var(--primitives-space-24);
+  height: calc(100% - 2rem);
+}
+
+.pf-sheets {
+  position: relative;
+  min-height: 0;
+}
+
+.pf-sheets::before,
+.pf-sheets::after {
+  content: "";
+  position: absolute;
+  inset: 10px -10px -10px 10px;
+  background: #fff;
+  box-shadow: 0 1px 0 1px rgb(0 0 0 / 0.15);
+}
+
+.pf-sheets::after {
+  inset: 5px -5px -5px 5px;
+}
+
+.pf-report {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
   height: 100%;
-  transform: translateX(-50%);
   border: 0;
   background: #fff;
-  box-shadow: 0 0 0 1px var(--semantics-dividers-color), 0 8px 40px rgb(0 0 0 / 0.35);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.35);
   pointer-events: none;
-  visibility: hidden;
 }
 
-.pf-report.pf-on {
-  visibility: visible;
+.pf-doc-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  align-content: start;
+  gap: var(--primitives-space-16);
 }
 
-.pf-world.pf-behind {
-  opacity: 0.25;
+.pf-desk.pf-on .pf-doc-cards .pf-card {
+  display: none;
+}
+
+.pf-desk.pf-on .pf-doc-cards .pf-card.pf-shown {
+  display: block;
+}
+
+/* Signing is the moment of a person: still and large, over the sheet. */
+.pf-act-doc.pf-signing .pf-c-sign {
+  position: absolute;
+  z-index: 2;
+  top: 8%;
+  left: 50%;
+  width: min(44rem, 86%);
+  transform: translateX(-50%);
+  padding: var(--primitives-space-32);
+  font-size: 1.25rem;
+}
+
+.pf-card {
+  box-sizing: border-box;
+  padding: var(--primitives-space-16) var(--primitives-space-20, 20px);
+  background: var(--semantics-surfaces-base-background-color);
+  color: var(--context-content-color);
+  border-top: 4px solid var(--semantics-dividers-color);
+  font: 14px/1.45 var(--primitives-font-family-sans-serif);
+  overflow: hidden;
+}
+
+.pf-card.pf-current {
+  border-top-color: var(--semantics-content-accent-color);
+  box-shadow: 0 0 0 3px var(--semantics-content-accent-color);
+}
+
+.pf-card h3 {
+  margin: 0 0 var(--primitives-space-8);
+  font: 600 1.125em/1.3 var(--primitives-font-family-sans-serif);
+}
+
+.pf-card p,
+.pf-card blockquote {
+  margin: 0 0 var(--primitives-space-8);
+}
+
+.pf-card a {
+  color: var(--context-link-color);
+}
+
+.pf-c-kind {
+  font-size: 0.875em;
+  color: var(--context-content-secondary-color);
+}
+
+.pf-c-quote {
+  font-size: 1.125em;
+}
+
+.pf-sign-role {
+  font-weight: 600;
+}
+
+.pf-sign-text {
+  padding-left: var(--primitives-space-12);
+  border-left: 3px solid var(--semantics-dividers-color);
+}
+
+.pf-seal code {
+  display: block;
+  margin-top: 4px;
+  font: 600 0.95em/1.4 var(--primitives-font-family-monospace);
+  overflow-wrap: anywhere;
+}
+
+/* The repair: cards in the order of the work, the current one in the middle. */
+.pf-act-bench {
+  height: calc(100% - 2rem);
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+.pf-bench {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  display: flex;
+  align-items: stretch;
+  gap: var(--primitives-space-32);
+  height: 100%;
+  box-sizing: border-box;
+  will-change: transform;
+}
+
+.pf-bench > .pf-card {
+  flex: none;
+  width: min(24rem, 70cqw);
+  max-height: 100%;
+}
+
+.pf-bench > .pf-pr {
+  width: min(46rem, 94cqw);
+}
+
+.pf-pr-repo {
+  font: 13px/1.3 var(--primitives-font-family-monospace);
+  color: var(--context-content-secondary-color);
+}
+
+.pf-pr-num {
+  font-weight: 400;
+  color: var(--context-content-secondary-color);
+}
+
+.pf-pr-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
+
+.pf-merged {
+  padding: 1px 10px;
+  border-radius: 999px;
+  font-weight: 600;
+  color: var(--primitives-color-paars-0);
+  background: var(--primitives-color-paars-750);
+}
+
+.pf-file {
+  margin: var(--primitives-space-12) 0;
+  border: 1px solid var(--semantics-dividers-color);
+}
+
+.pf-file figcaption {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font: 600 13px/1.3 var(--primitives-font-family-monospace);
+  background: var(--semantics-surfaces-tinted-background-color);
+}
+
+.pf-d-count {
+  font-weight: 400;
+  color: var(--context-content-secondary-color);
+}
+
+.pf-difftab {
+  width: 100%;
+  tab-size: 2;
+  border-collapse: collapse;
+  font: 12.5px/1.5 var(--primitives-font-family-monospace);
+}
+
+.pf-difftab td {
+  padding: 0 6px;
+  vertical-align: top;
+  white-space: pre-wrap;
+}
+
+.pf-difftab td:nth-child(-n+3) {
+  width: 1%;
+  text-align: end;
+  white-space: nowrap;
+  color: var(--context-content-secondary-color);
+  user-select: none;
+}
+
+.pf-difftab code {
+  font: inherit;
+}
+
+.pf-difftab .pf-d-add {
+  background: var(--semantics-surfaces-success-tinted-background-color);
+}
+
+.pf-difftab .pf-d-del {
+  background: var(--semantics-surfaces-critical-tinted-background-color);
+}
+
+.pf-difftab .pf-d-hunk td {
+  color: var(--context-content-secondary-color);
+  background: var(--semantics-surfaces-tinted-background-color);
+}
+
+.pf-difftab tr.pf-d-hi td {
+  box-shadow: inset 3px 0 0 var(--semantics-content-accent-color);
+}
+
+.pf-pr-more,
+.pf-notes {
+  margin: 0 0 var(--primitives-space-8);
+  padding-left: 1.2em;
+  font-size: 13px;
+}
+
+.pf-pr-more span:first-child {
+  font-family: var(--primitives-font-family-monospace);
+}
+
+.pf-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .pf-read {
@@ -838,86 +1118,6 @@ body {
 
 .pf-criteria li a {
   color: inherit;
-}
-
-/* The repair chain, over the top of the middle lane: links light up on their time. */
-.pf-chain {
-  position: absolute;
-  left: calc(clamp(17rem, 19vw, 32rem) + var(--primitives-space-12));
-  right: calc(clamp(17rem, 19vw, 32rem) + var(--primitives-space-12));
-  bottom: var(--primitives-space-8);
-  z-index: 5;
-  list-style: none;
-  margin: 0;
-  padding: var(--primitives-space-8);
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 6px;
-  background: var(--semantics-surfaces-base-background-color);
-  border: 1px solid var(--semantics-dividers-color);
-  visibility: hidden;
-}
-
-.pf-chain.pf-on {
-  visibility: visible;
-}
-
-.pf-link {
-  position: relative;
-  display: grid;
-  align-content: start;
-  gap: 2px;
-  padding: 4px 6px;
-  border-top: 4px solid var(--semantics-dividers-color);
-  font: 12px/1.3 var(--primitives-font-family-sans-serif);
-  color: var(--context-content-secondary-color);
-  border-top-style: dashed;
-}
-
-/* A link that has not happened yet: grey and dashed, still readable. */
-.pf-link:not(.pf-lit) a {
-  color: var(--context-content-secondary-color);
-}
-
-.pf-link.pf-lit {
-  border-top-style: solid;
-  color: var(--context-content-color);
-  border-top-color: var(--semantics-content-accent-color);
-}
-
-.pf-link.pf-current {
-  background: var(--semantics-surfaces-tinted-background-color);
-  border-top-color: var(--semantics-content-warning-color);
-}
-
-.pf-link-time {
-  font: 600 12px/1.2 var(--primitives-font-family-monospace);
-}
-
-.pf-link a {
-  color: var(--context-link-color);
-}
-
-.pf-diff {
-  display: none;
-  position: absolute;
-  bottom: 100%;
-  left: 0;
-  z-index: 6;
-  margin: 0 0 6px;
-  padding: 8px 10px;
-  width: max-content;
-  max-width: 44rem;
-  font: 12px/1.45 var(--primitives-font-family-monospace);
-  white-space: pre;
-  background: var(--semantics-surfaces-base-background-color);
-  border: 1px solid var(--semantics-dividers-color);
-  color: var(--semantics-content-success-color);
-}
-
-.pf-link.pf-current .pf-diff {
-  display: block;
 }
 
 .pf-criteria li.pf-solved {
@@ -1031,14 +1231,6 @@ body {
     padding: 0 0 var(--primitives-space-8);
   }
 
-  .pf-chain {
-    left: var(--primitives-space-8);
-    right: var(--primitives-space-8);
-    top: var(--primitives-space-8);
-    bottom: auto;
-    grid-auto-flow: row;
-  }
-
   .pf-panel {
     padding-inline: var(--primitives-space-16);
   }
@@ -1111,6 +1303,16 @@ body {
     width: auto;
     margin-top: var(--primitives-space-8);
   }
+  .pf-desk.pf-on {
+    inset: 0;
+    padding: var(--primitives-space-8);
+  }
+
+  .pf-act-doc {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
 }
 
 /* The run as text: shown without JavaScript, read by a screen reader always. */
@@ -1139,4 +1341,9 @@ body {
 .pf-t-pic .pf-p {
   padding: 1px 2px;
   background: var(--semantics-surfaces-base-background-color);
+}
+
+.pf-view.pf-aside .pf-tag,
+.pf-view.pf-aside .pf-chip {
+  visibility: hidden;
 }

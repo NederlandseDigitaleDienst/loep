@@ -556,7 +556,7 @@
       var list = side === "L" ? el.left : el.right;
       // In the overview no lines, only the flash on the page: a line is for close up, over a short distance.
       // Never over a caption, the report or the chain; in a hold only the line of that moment.
-      var covered = caption.classList.contains("pf-on") || chainBox.classList.contains("pf-on") || (report && report.frame.classList.contains("pf-on"));
+      var covered = caption.classList.contains("pf-on") || desk.classList.contains("pf-on");
       // Between the report and the signature the camera rides from one to the other: no line on the way.
       var quiet = holding !== null ? !holds[holding].lines : t > M.report && t < M.signed + 1;
       if (!lm || !list.lastChild || cam.s < 0.3 || covered || quiet || mode !== "playing" && mode !== "paused") { path.setAttribute("d", ""); return; }
@@ -1141,12 +1141,7 @@
       d.addEventListener("click", function (ev) { ev.preventDefault(); }, true);
       report.ready = true;
     };
-    el.view.appendChild(frame);
-  }
-  function showReport(on) {
-    if (!report) return;
-    report.frame.classList.toggle("pf-on", on);
-    el.world.classList.toggle("pf-behind", on);
+    part("sheets").appendChild(frame);
   }
   // The first element with this text that comes after a given element in the document.
   function textIn(d, after, text) {
@@ -1180,10 +1175,63 @@
     return { end: d.documentElement.scrollHeight - d.defaultView.innerHeight, sentence: topOf(d, sentence), sentenceNode: sentence, signature: topOf(d, signature), signatureNode: signature };
   }
   at(M.report - 3000, openReport);
-  hold(M.report + 0.0001, 24, [[0, null], [1, overview], [14, overview], [15.5, menuShot], [21, menuShot], [24, overview]], [
-    [0.1, function () { showReport(true); spots = measureReport(); say("Het rapport is klaar. loep schrijft het zelf, van voorblad tot bijlagen."); }],
-    [7, function () { if (spots) highlight(spots.sentenceNode); say("2.4.3 voldoet niet: “" + SENTENCE + "”."); }],
-    [14, function () { showReport(false); say("Het bewijs eronder: de drie Tabs van de controleur op " + pn(finding.n) + ", 700 breed."); tabsFor("before", M.check.stops, 15.5, 1.6, "v-243"); }]
+
+  // ---------- the desk: the document and the repair, apart from the site ----------
+
+  var desk = part("desk"), deskDoc = part("doc"), bench = part("bench"), benchList = bench.firstElementChild;
+  var cardsBy = {};
+  Array.prototype.forEach.call(desk.querySelectorAll("[data-card]"), function (c) { cardsBy[c.getAttribute("data-card")] = c; });
+  var R = M.repair, signer = M.signer;
+  // The text behind the replay (the run in numbers, the desk) is for reading, not for Tab: its links stay
+  // out of the tab order, where they would be invisible stops before the controls. Without JavaScript they count.
+  Array.prototype.forEach.call(document.querySelectorAll("[data-pf=still] a, [data-pf=desk] a"), function (a) { a.setAttribute("tabindex", "-1"); });
+  // The stack steps aside: small and grey on the left, still recognisable, while the desk has the middle.
+  function aside() {
+    var v = viewSize();
+    if (v.w < 700) return overview();
+    var s = Math.min((v.w * 0.2) / sheet.w, (v.h * 0.9) / sheet.h);
+    return { x: (v.w / 2 - v.w * 0.12) / s + sheet.w / 2, y: sheet.h / 2 - LABEL / 2, s: s };
+  }
+  function act(name) {
+    if (name) desk.setAttribute("data-act", name); else desk.removeAttribute("data-act");
+    desk.classList.toggle("pf-on", !!name);
+    el.view.classList.toggle("pf-aside", !!name);
+  }
+  function show(key) { cardsBy[key].classList.add("pf-shown"); }
+  var benchX = 0, benchTarget = 0;
+  function current(key) {
+    Object.keys(cardsBy).forEach(function (k) { cardsBy[k].classList.toggle("pf-current", k === key); });
+    var c = cardsBy[key];
+    if (c.parentElement === benchList) benchTarget = bench.clientWidth / 2 - (c.offsetLeft + c.offsetWidth / 2);
+  }
+  // The bench slides to its card at the pace of the replay, so a pause stops it too.
+  function slideBench(dt) {
+    if (Math.abs(benchTarget - benchX) < 0.5) benchX = benchTarget; else benchX += (benchTarget - benchX) * Math.min(1, dt * 5);
+    benchList.style.transform = "translateX(" + benchX.toFixed(1) + "px)";
+  }
+  // Scroll a card so that a line of its diff stands a third from the top.
+  function toLine(card, text) {
+    var rows = card.querySelectorAll(".pf-difftab tr");
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].textContent.indexOf(text) < 0) continue;
+      card.scrollTop += rows[i].getBoundingClientRect().top - card.getBoundingClientRect().top - card.clientHeight / 3;
+      return rows[i];
+    }
+    return null;
+  }
+  function markRows(card, from, to) {
+    var rows = card.querySelectorAll(".pf-difftab tr"), on = false;
+    Array.prototype.forEach.call(rows, function (r) {
+      if (r.textContent.indexOf(from) >= 0) on = true;
+      r.classList.toggle("pf-d-hi", on);
+      if (on && r.textContent.indexOf(to) >= 0) on = false;
+    });
+  }
+
+  // Act two, the document. The report is written: a sheet on the desk, read to the sentence of 2.4.3.
+  hold(M.report + 0.0001, 16, [[0, null], [1.5, aside], [16, aside]], [
+    [0.1, function () { act("doc"); show("report"); current("report"); spots = measureReport(); say("Het rapport is klaar. loep schrijft het zelf, van voorblad tot bijlagen."); }],
+    [7, function () { if (spots) highlight(spots.sentenceNode); say("2.4.3 voldoet niet: “" + SENTENCE + "”."); }]
   ], function (h) {
     if (!spots) spots = measureReport();
     if (!spots) return;
@@ -1191,11 +1239,41 @@
     else if (h < 7) scrollReport(spots.end + (spots.sentence - spots.end) * ease((h - 5) / 2));
     else scrollReport(spots.sentence);
   });
-  hold(M.signed + 0.0001, 10, [[0, null], [1, overview], [10, overview]], [
-    [0.1, function () { showReport(true); spots = spots || measureReport(); if (spots) { scrollReport(spots.signature); highlight(spots.signatureNode); } say("Een mens leest het rapport en tekent het, met de functie erbij."); }],
-    [4.5, function () { say("Daarna is het verzegeld als " + M.seal.slice(0, 12) + ", de eerste tekens van een sha256 over het getekende rapport."); }],
-    [9.5, function () { showReport(false); }]
+  key(M.report + 1, aside);
+  // The signature: a person, by function, and the seal that is set on the signed report.
+  var seal = desk.querySelector("[data-pf=seal]");
+  hold(M.signed + 0.0001, 12, [[0, null], [12, aside]], [
+    [0.1, function () {
+      act("doc"); show("sign"); current("sign"); deskDoc.classList.add("pf-signing"); set(seal, "");
+      spots = spots || measureReport(); if (spots) { scrollReport(spots.signature); highlight(spots.signatureNode); }
+      say("Een mens leest het rapport en tekent het: " + signer.role + ", " + signer.organisation + ".");
+    }],
+    [6, function () { say("Daarna is het verzegeld: een sha256 over het getekende rapport. Wie een teken verandert, krijgt een ander zegel."); }],
+    [11.5, function () { deskDoc.classList.remove("pf-signing"); set(seal, M.seal); }]
+  ], function (h) { if (h > 6) set(seal, M.seal.slice(0, Math.min(64, Math.floor((h - 6) * 24)))); });
+  at(M.signed + 1, function () { show("sign"); set(seal, M.seal); });
+  // Act three, the repair. The decision of the owner, then the cause: the fix in the design system,
+  // shown without a time on our clock, with its own date on its card.
+  hold(M.decided + 0.0001, 26, [[0, null], [26, aside]], [
+    [0.1, function () { act("doc"); show("decision"); current("decision"); }],
+    [4, function () { act("bench"); benchX = benchTarget = 0; current("finding"); say("De bevinding was niet nieuw: een eerder onderzoek met loep vond haar al op " + R.earlier.date + "."); }],
+    [8, function () { current("ds"); toLine(cardsBy.ds, "this._tabOut(event)) return"); markRows(cardsBy.ds, "this._tabOut(event)) return", "this._tabOut(event)) return"); say("In het designsysteem was het menu al hersteld, in pull request " + R.ds.number + ": Tab na het laatste item sluit het menu en gaat verder na de knop die het opende."); }],
+    [12.5, function () { toLine(cardsBy.ds, "private _tabOut"); markRows(cardsBy.ds, "private _tabOut", "return true;"); }],
+    [20, function () { current("release"); say("Die wijziging zit in versie 0.13.2 van het designsysteem."); }]
   ]);
+  // The site takes the fix over, each step on its own time.
+  var SITE_SAY = {
+    460: "Om " + clock(R.site[0].t).slice(0, 5) + " neemt de site versie 0.13.2 van het designsysteem over, in pull request 460: twee regels.",
+    462: "Om " + clock(R.site[1].t).slice(0, 5) + " volgen in pull request 462 de andere bevindingen, in de site zelf."
+  };
+  R.site.forEach(function (c) {
+    hold(c.t + 0.0001, c.number === 460 ? 8 : 6, [[0, null], [8, aside]], [[0.1, function () { act("bench"); current("site-" + c.number); say(SITE_SAY[c.number]); }]]);
+  });
+  hold(R.version.t + 0.0001, 6, [[0, null], [6, aside]], [[0.1, function () { act("bench"); current("version"); say("Om " + clock(R.version.t).slice(0, 5) + " komt " + R.version.name + " uit, met beide erin."); }]]);
+  key(M.recheck.at - 120, aside);
+  // Then the site comes back for the recheck: the closing piece is on the stage again.
+  at(M.recheck.at - 100, function () { act(null); });
+
   // The decisions of the site owner, in the panel: the third party, next to the script and the agents.
   var DECIDED = { gepland: "herstel gepland", opgelost: "opgelost", zienswijze: "een zienswijze", onbesloten: "nog niet besloten" };
   (function () {
@@ -1236,46 +1314,6 @@
       [13, function () { say(M.recheck.observed.split(". ")[0] + "."); }]]);
   key(end, pairShot);
 
-  // 10. The repair as a chain, each link on its real time and each a link to where it happened.
-  // The fix in the design system came first, at 15:02, from outside loep; NeRDS took it over that evening.
-  var chainBox = part("chain");
-  var links2 = [[M.report, "report", "Rapport: 2.4.3 voldoet niet", REPORT + "#NERD-G-2eaa"]].concat(M.chain);
-  var repair243 = M.repairs.filter(function (r) { return r.criterion === "2.4.3"; })[0];
-  links2.push([repair243.to, "recheck", "Nameting: opgelost", REPORT + "#nameting-NERD-2.4.3-43f9"]);
-  var chainItems = links2.map(function (c) {
-    var li = node("li", "pf-link pf-link-" + c[1]);
-    li.appendChild(node("span", "pf-link-time", clock(c[0]).slice(0, 5)));
-    var a = node("a", null, c[2]);
-    a.href = c[3];
-    if (/^https:/.test(c[3])) { a.target = "_blank"; a.rel = "noopener"; }
-    li.appendChild(a);
-    if (/design-system\/pull\/318/.test(c[3])) {
-      li.appendChild(node("pre", "pf-diff", "menu.ts\n+ if (event.key === 'Tab' && this._tabOut(event)) return;\n+ const next = event.shiftKey ? anchor : nextTabbableAfter(anchor, this);\n+ (this as HTMLElement).hidePopover();\n+ (next ?? anchor).focus();"));
-    }
-    chainBox.appendChild(li);
-    return { t: c[0], li: li, c: c };
-  });
-  function paintChain(t) {
-    chainBox.classList.toggle("pf-on", t >= M.decided || finished);
-    chainItems.forEach(function (x) { x.li.classList.toggle("pf-lit", t >= x.t); });
-  }
-  at(M.chain[0][0], function () { say("Intussen, buiten loep: in het designsysteem gaat PR 318 erin, met een fix voor Tab uit een menu."); });
-  at(M.chain[1][0], function () { say("Om 15:03 komt versie 0.13.2 van het designsysteem uit, met die fix."); });
-  var CHAIN_SAY = [
-    "Het rapport noemt de fout: Tab vanuit het menu Meer opties slaat de rest van de pagina over.",
-    "De fix stond om 15:02 al in het designsysteem, in PR 318: Tab vanuit het laatste item gaat verder na de knop die het menu opende.",
-    "Om 15:03 kwam die uit in versie 0.13.2 van het designsysteem.",
-    "Om 20:52 neemt NeRDS versie 0.13.2 over, in PR 460.",
-    "Om 21:02 lost PR 462 vijf andere bevindingen op in NeRDS zelf.",
-    "Om 21:10 staat NeRDS 0.3.14 klaar, met alles erin."
-  ];
-  var lastLink = M.chain[M.chain.length - 1][0];
-  hold(lastLink + 0.0001, 3 * CHAIN_SAY.length + 1, [[0, null], [1, overview], [3 * CHAIN_SAY.length + 1, overview]], CHAIN_SAY.map(function (text, i) {
-    return [0.1 + 3 * i, function () {
-      say(text);
-      chainItems.forEach(function (x, k) { x.li.classList.toggle("pf-current", k === i); });
-    }];
-  }).concat([[3 * CHAIN_SAY.length + 0.9, function () { chainItems.forEach(function (x) { x.li.classList.remove("pf-current"); }); }]]));
   // The other five fixes are measured again too: their cells turn as their rechecks end.
   var others = M.repairs.filter(function (r) { return r.criterion !== "2.4.3"; });
   at(Math.max.apply(null, others.map(function (r) { return r.to; })) + 1, function () {
@@ -1286,7 +1324,7 @@
   keys.sort(function (a, b) { return a[0] - b[0]; });
   // Lines only in the holds where the line is the moment: the close-up of a contrast, the Tabs of 2.4.3,
   // the measurements that carry the finding, and the Tabs after the report.
-  var lineMoments = [zoomAt, M.judge.at, M.check.at, M.finding.at, M.report];
+  var lineMoments = [zoomAt, M.judge.at, M.check.at, M.finding.at];
   holds.forEach(function (h) { h.lines = lineMoments.some(function (x) { return Math.abs(h.t - x) < 0.01; }); });
   holds.sort(function (a, b) { return a.t - b.t; });
 
@@ -1296,7 +1334,7 @@
     ["Pagina's vinden", inventory.from], ["Steekproef", sample.from], ["Verkennen", explore.from], ["Recepten naspelen", checks[0].from], ["Meten", collect.from],
     ["Contrast", contrast.from], ["Toestanden", states.from], ["Poort", gates[0].from], ["Rondgang", firstOf.rondgang],
     ["Beoordelen", firstOf.beoordelaar], ["Controleren", firstOf.controleur], ["Laatste ronde", firstOf["laatste ronde"]],
-    ["Rapport", M.report], ["Mens tekent", M.signed, "human"], ["Mens besluit", M.decided, "human"], ["Nameting", M.recheck.at]
+    ["Rapport", M.report], ["Mens tekent", M.signed, "human"], ["Mens besluit", M.decided, "human"], ["Herstel", M.repair.site[0].t], ["Nameting", M.recheck.at]
   ];
   chapters.forEach(function (c) {
     var li = document.createElement("li");
@@ -1321,7 +1359,6 @@
   var WORD = { passed: "voldoet", failed: "voldoet niet", inapplicable: "niet van toepassing" };
   function paintPanel(t) {
     set(el.clock, clock(t));
-    paintChain(t);
     chapters.forEach(function (c, i) {
       var active = t >= c[1] && (i === chapters.length - 1 || t < chapters[i + 1][1]);
       c[2].classList.toggle("pf-done", t >= c[1]);
@@ -1440,6 +1477,7 @@
     fps.frames++;
     if (now - fps.since > 1000) { fps.last = Math.round((fps.frames * 1000) / (now - fps.since)); fps.frames = 0; fps.since = now; }
     advance(dt);
+    slideBench(dt);
     paint();
     if (t >= end && holding === null) { mode = "ended"; button("Speel opnieuw af", "arrow-clockwise"); finish(); return; }
     frameId = requestAnimationFrame(tick);
@@ -1512,6 +1550,8 @@
       t = to;
     }
     played += 60;
+    benchX = benchTarget;
+    slideBench(0);
     expire();
     lr = Math.log10(target(t));
     paint();
