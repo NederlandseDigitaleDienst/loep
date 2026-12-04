@@ -1,4 +1,6 @@
+import type { Page } from "playwright";
 import { progressLine, sayingItRuns } from "../instruments/limit.ts";
+import { recordTimeline } from "../lib/timeline.ts";
 import { ProgressFile } from "../lib/progress.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -42,6 +44,10 @@ const PAGE_LIMIT_MS = 15 * 60_000;
  * passes run at the same time, at most four; what is written is the same as with one after the other.
  */
 export async function contrast(runDir: string, options: { fresh?: boolean; atOnce?: number } = {}): Promise<PageContrast[]> {
+  return recordTimeline(runDir, "contrast", () => contrastRecorded(runDir, options));
+}
+
+async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOnce?: number }): Promise<PageContrast[]> {
   const startedAt = stepStart();
   const sample = await readJson<Sample>(join(runDir, "sample.json"));
   const settings = sweepAtOnce(runDir, options.atOnce ?? 1);
@@ -114,8 +120,13 @@ export async function contrast(runDir: string, options: { fresh?: boolean; atOnc
               return await withinPageTime(
                 PAGE_LIMIT_MS,
                 async () => {
-                  const { page } = await loadSampled(tab, item, (loaded) => scope.dismiss(context, loaded, `contrast:${scheme}${viewport ? `:${viewport.width}` : ""}`, scheme));
+                  const settle = (loaded: Page): Promise<void> => scope.dismiss(context, loaded, `contrast:${scheme}${viewport ? `:${viewport.width}` : ""}`, scheme);
+                  let { page } = await loadSampled(tab, item, settle);
+                  const began = (): Promise<number | null> => page.evaluate(() => performance.timeOrigin).catch(() => null);
+                  const loadedDocument = await began();
                   const measured = await pageContrast(page);
+                  // A slider whose step loaded another document (#806): what follows is measured on the sampled page, loaded again.
+                  if ((await began()) !== loadedDocument) ({ page } = await loadSampled(tab, item, settle));
                   // Forced colours take the colour scheme and the window as they are: once per page is enough to see what a page builds from shadows and backgrounds.
                   const forced = scheme === "light" && !viewport ? { forced: await forcedColoursProbe(page) } : {};
                   // The colours of links and buttons under the pointer and with focus, in both schemes, in the default window.

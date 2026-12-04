@@ -83,6 +83,8 @@ Loop ze in deze volgorde door. Is het budget ook na twee verlengingen krap, sla 
 
 Schrijf naar `{{output}}` en controleer met `{{check}}`. Herstel tot de controle slaagt.
 
+Krijg je een afbeelding niet te zien, stop dan. Lees haar niet met tekstherkenning of een analyse van de pixels, want dat telt niet als kijken. Schrijf in `{{output}}` alleen `{"imagesNotSeenNl": "<welke afbeelding, en wat je kreeg>"}`, draai de controle één keer, stop je sessie en stop. Haal dat veld er niet weer uit om de controle te laten slagen.
+
 ```json
 {
   "pageType": "{{pageType}}",

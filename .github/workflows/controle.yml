@@ -1,5 +1,7 @@
 # Twee controles. De snelle draait bij elke push naar main en op elk voorstel, en kost een paar
-# minuten: licenties, types, procedures en de tests die geen browser nodig hebben.
+# minuten: licenties, types, procedures en alle tests behalve die in toolbox/test/heavy-tests.txt
+# (die een browser, de testsite of veraPDF nodig hebben). Een nieuw testbestand draait hier dus
+# vanzelf mee; heeft het toch een browser nodig, dan faalt het hier en hoort het op die lijst.
 #
 # De volledige doet wat een nieuwe gebruiker doet: installeren op een schone machine, zeggen
 # wat er staat, alle tests. Ze draait in de merge queue, één keer per nacht als er die dag iets
@@ -19,7 +21,8 @@
 #   delen: pas `shard` en `total` aan. In deze jobs staat veraPDF (een vaste versie,
 #   toolbox/scripts/install-verapdf.sh): de tests die het nodig hebben, falen met CI=true als
 #   het ontbreekt, in plaats van stil terug te vallen.
-# - tests zonder browser (Node 22.18): de types en `just test-quick` op de laagste versie van
+# - tests zonder browser (Node 22.18): de types en `just test-quick` (alle tests behalve die in
+#   toolbox/test/heavy-tests.txt) op de laagste versie van
 #   Node die toolbox/package.json belooft. De volledige tests draaien op Node 24.
 # - veegronde op de testsite: als een voorstel toolbox/src/ raakt, of de pakketten, de testsite
 #   (toolbox/fixtures/) of de toets zelf (en elke nacht en met de hand),

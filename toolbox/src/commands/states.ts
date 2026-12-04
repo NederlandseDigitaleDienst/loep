@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { recordTimeline } from "../lib/timeline.ts";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { call } from "../browser/call.ts";
@@ -513,7 +514,7 @@ export class HoverRun implements HoverRows {
   private async point(page: Page, place: Place, target: HoverTarget, number: number, named: { page: string; control: string }, into: HoverRows): Promise<void> {
     const measured: NonNullable<States["hoverContrast"]> = [];
     const nonText: NonNullable<States["hoverNonText"]> = [];
-    const rows = await probeHoverTarget(page, target, { label: place.label, outDir: this.runDir, contrast: measured, nonText, screenshot: (trigger) => join("states", `${place.shot}-${trigger}-${number}.png`) });
+    const rows = await probeHoverTarget(page, target, { label: place.label, outDir: this.runDir, contrast: measured, nonText, ...(place.state ? { inState: true } : {}), screenshot: (trigger) => join("states", `${place.shot}-${trigger}-${number}.png`) });
     const where = { ...(place.state ? { state: place.state } : {}), ...(place.narrow ? { viewport: "smal" as const } : {}) };
     for (const row of rows) into.hover.push({ ...row, ...where });
     for (const row of measured) into.contrast.push({ ...row, ...where });
@@ -1304,6 +1305,10 @@ export const statesStampStands = (stamp: StatesStamp | null, pagesNow: string | 
  * than 400 and 600, for a test that has to reach them on a small site.
  */
 export async function states(runDir: string, options: { fresh?: boolean; atOnce?: number; limits?: { hover?: number; down?: number } } = {}): Promise<States> {
+  return recordTimeline(runDir, "states", () => statesRecorded(runDir, options));
+}
+
+async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce?: number; limits?: { hover?: number; down?: number } }): Promise<States> {
   const startedAt = stepStart();
   const run = await loadRun(runDir);
   const settings = sweepAtOnce(runDir, options.atOnce ?? 1);

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { consistency, contrast, controls, hover, images, keyboard, language, orientation, pageCoverage, pointer, readingOrder, reflow, screenshots, stateCoverage, textSpacing, timing, zoom } from "../src/lib/extractors.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
@@ -279,6 +282,39 @@ test("1.4.5 and 1.3.2: with a site model there is a full screenshot of one page 
   assert.equal(shots.pages.length, 14, "more than twelve page types: each has its screenshot");
   assert.deepEqual([shots.pages[13]!.page, shots.pages[13]!.pageType, shots.pages[13]!.narrow], ["P14", "type-14", "pages/P14/screenshot-narrow.png"]);
   assert.equal((screenshots(runOf(pages), "1.4.5") as { pages: unknown[] }).pages.length, 12, "without a model: one per template, up to twelve");
+});
+
+test("a dark screenshot that is the light one byte for byte is listed once, with what that says (#818)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "loep-dark-"));
+  try {
+    const shot = (label: string, scheme: string, bytes: string): void => {
+      mkdirSync(join(dir, "pages", label), { recursive: true });
+      writeFileSync(join(dir, "pages", label, `screenshot-${scheme}.png`), bytes);
+    };
+    shot("P1", "light", "dezelfde pixels");
+    shot("P1", "dark", "dezelfde pixels");
+    shot("P2", "light", "lichte pixels");
+    shot("P2", "dark", "donkere pixels");
+    const run = runOf([page("P1"), page("P2"), page("P3")], { dir });
+    const shots = screenshots(run, "1.4.1") as { darkNote?: string; pages: { page: string; light: string; dark?: string; darkSameAsLight?: true }[] };
+    assert.deepEqual(
+      shots.pages.map((entry) => [entry.page, entry.light, entry.dark ?? null, entry.darkSameAsLight ?? null]),
+      [
+        ["P1", "pages/P1/screenshot-light.png", null, true],
+        ["P2", "pages/P2/screenshot-light.png", "pages/P2/screenshot-dark.png", null],
+        // Without the files nothing is known, and nothing is left out.
+        ["P3", "pages/P3/screenshot-light.png", "pages/P3/screenshot-dark.png", null],
+      ],
+    );
+    assert.match(shots.darkNote!, /`darkSameAsLight` is de donkere schermafbeelding byte voor byte gelijk aan de lichte\. De pagina heeft dan geen eigen donker kleurenschema/);
+    rmSync(join(dir, "pages", "P1", "screenshot-dark.png"));
+    shot("P1", "dark", "dezelfde pixelz");
+    const after = screenshots(run, "1.4.1") as { darkNote?: string; pages: { dark?: string }[] };
+    assert.equal(after.pages[0]!.dark, "pages/P1/screenshot-dark.png", "a new picture is compared again");
+    assert.equal(after.darkNote, undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("2.4.11: an other address of a page that leads to an anchor, with what the inventory found there; the other criteria do not get it", () => {

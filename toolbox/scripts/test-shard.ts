@@ -7,6 +7,11 @@
  *   node scripts/test-shard.ts <i> <n>
  *
  * The longest file goes first to the part with the least time so far (longest processing time first).
+ *
+ * With --light it prints every test file that is not in test/heavy-tests.txt: the files that need
+ * no browser, test site or veraPDF, for `just test-quick`. A new test file is light by default.
+ *
+ *   node scripts/test-shard.ts --light
  */
 import { globSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -24,7 +29,24 @@ export function shard(files: string[], durations: Record<string, number>, total:
   return parts.map((part) => part.files.sort());
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+/** The files of test/heavy-tests.txt: one path per line, relative to toolbox/; `#` starts a comment. */
+export function parseHeavy(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line) => line.replace(/#.*/, "").trim())
+    .filter(Boolean);
+}
+
+/** Every test file that is not on the heavy list, sorted. */
+export function light(files: string[], heavy: string[]): string[] {
+  const skip = new Set(heavy);
+  return files.filter((file) => !skip.has(file)).sort();
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--light") {
+  const files = globSync("test/**/*.test.ts");
+  console.log(light(files, parseHeavy(readFileSync("test/heavy-tests.txt", "utf8"))).join("\n"));
+} else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [index, total] = process.argv.slice(2).map(Number);
   if (!Number.isInteger(index) || !Number.isInteger(total) || index! < 1 || index! > total!) {
     console.error("gebruik: node scripts/test-shard.ts <i> <n>, met 1 <= i <= n");

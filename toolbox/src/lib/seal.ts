@@ -31,11 +31,12 @@ export const DAEMON_POINTER = "session-daemon.json";
  * statement and the answer sheet from the evaluation and the decisions, and the rechecks measure
  * the site as it is later. Making any of them again changes nothing that was evaluated, so none of
  * them is sealed: `render`, `statement`, `decide`, `sign` and `recheck` may run on a sealed run.
+ * The timeline of the run (`tijdlijn.html`, from `timeline`) is drawn from the run in the same way.
  * Everything else in the run is evidence and is sealed. That includes the work folder of each
  * session (`werk/<session>/`): a helper script there shows how an agent called the toolbox, and so
  * how its observations came about. Nothing writes there after the agents are done.
  */
-export const OUTSIDE_SEAL = { files: ["verklaring-invoer.json"], dirs: [SIGNED_DIR, DECISIONS_DIR, "verklaring", RECHECKS_DIR, REPORT_DIR] };
+export const OUTSIDE_SEAL = { files: ["verklaring-invoer.json", "tijdlijn.html"], dirs: [SIGNED_DIR, DECISIONS_DIR, "verklaring", RECHECKS_DIR, REPORT_DIR] };
 export const outsideSeal = (name: string): boolean => OUTSIDE_SEAL.files.includes(name) || OUTSIDE_SEAL.dirs.some((dir) => name.startsWith(`${dir}/`));
 
 /**

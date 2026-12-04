@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { noteTimelineWait } from "../lib/timeline.ts";
 import { join } from "node:path";
 import { canonicalJson } from "../lib/canonical.ts";
 import { loginCookieHeader, loginForRun } from "../lib/login.ts";
@@ -729,10 +730,13 @@ export class Blockade {
       if (probe) {
         // The pause of an outage is over and its one question is on its way. Wait for that answer instead of asking
         // again every millisecond; the deadline still bounds how long the caller waits.
+        const waited = Date.now();
         await (Number.isFinite(left) ? Promise.race([probe, new Promise<void>((resolve) => setTimeout(resolve, left))]) : probe);
+        noteTimelineWait("blockade", Date.now() - waited);
         continue;
       }
       const wait = Math.min(Math.max(0, end - this.now()), left);
+      noteTimelineWait("blockade", Math.max(1, wait));
       await new Promise<void>((resolve) => setTimeout(resolve, Math.max(1, wait)));
     }
     return null;

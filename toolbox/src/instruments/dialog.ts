@@ -339,7 +339,7 @@ async function measureUnknownDialog(page: Page, ref: number, startAt: string[] |
 
   // Last: the contrast probe presses Tab once to measure text that only shows with focus.
   const contrast: UnknownDialogMeasurements["contrast"] = await (async () => {
-    const measured = await pageContrast(page);
+    const measured = await pageContrast(page, { moveSliders: false });
     const within = await inside(measured.measurements.map((row) => row.where.split(" >>> ")));
     const own = measured.measurements.filter((_row, index) => within[index]);
     const rows = own

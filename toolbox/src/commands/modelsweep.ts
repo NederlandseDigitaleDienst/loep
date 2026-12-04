@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { timelineSpan } from "../lib/timeline.ts";
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
@@ -659,7 +660,8 @@ export class ModelSweep {
 
   /** Contrast of the page as it is now, with the counts of text in front. */
   private async contrastOf(page: Page): Promise<{ contrast: Awaited<ReturnType<typeof pageContrast>>; counts: NonNullable<CapturedState["contrast"]> }> {
-    const contrast = await pageContrast(page);
+    // A slider is not moved in a state: focus on it can close what was opened. The sweep of the pages moves it.
+    const contrast = await pageContrast(page, { moveSliders: false });
     // Text that something else is painted over, such as the page behind an open dialog and its dimming layer, was not measured as a visitor sees it.
     const behind = await textBehindSomething(page, contrast.measurements.map((entry) => entry.where));
     contrast.measurements.forEach((entry, index) => {
@@ -1048,7 +1050,7 @@ export class ModelSweep {
     if (options.fresh) await rm(root, { recursive: true, force: true });
     else for (const name of existsSync(root) ? await readdir(root) : []) if (!openers.some((opener) => opener.base.id === name)) await rm(join(root, name), { recursive: true, force: true });
     const rejected = await rejectedPictures(this.runDir);
-    const captured = await inOrder(openers.length, options.atOnce ?? 1, (index) => this.captureOne(openers[index]!, root, rejected), (_, entry) => void (entry.reused && this.reusedStates.push(entry.state.id)));
+    const captured = await inOrder(openers.length, options.atOnce ?? 1, (index) => timelineSpan(`toestand ${openers[index]!.base.id}`, () => this.captureOne(openers[index]!, root, rejected)), (_, entry) => void (entry.reused && this.reusedStates.push(entry.state.id)));
     // A picture that two states read at the same time counts where it would have with one state after the other.
     const seen = options.seenPictures ?? new Set<string>();
     for (const { state, reused } of captured) {

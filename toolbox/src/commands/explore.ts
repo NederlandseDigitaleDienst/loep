@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { recordTimeline, timelineSpan } from "../lib/timeline.ts";
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { confirmLogin, launchBrowser } from "../browser/session.ts";
@@ -453,6 +454,10 @@ async function searchTermProblem(env: Env, chosen: { term: string; page: string 
  * outcome is written next to the model; the sweep only accepts a model that passed.
  */
 export async function checkSite(runDir: string, options: { navigationDelayMs?: number; progress?: (line: string) => void } = {}): Promise<SiteCheck> {
+  return recordTimeline(runDir, "check-site", () => checkSiteRecorded(runDir, options));
+}
+
+async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: number; progress?: (line: string) => void }): Promise<SiteCheck> {
   const startedAt = stepStart();
   const began = Date.now();
   // While it runs, a line per recipe: a check that a time limit cuts off still shows how far it came (#460).
@@ -500,7 +505,7 @@ export async function checkSite(runDir: string, options: { navigationDelayMs?: n
       const env: Env = { ...(await replayEnv(browser, runDir, options.navigationDelayMs === undefined ? {} : { navigationDelayMs: options.navigationDelayMs })), reads: withRunTerms(runDir, model.readRequests ?? []) };
       const term = searchTermForRun(runDir);
       say(`${entries.length} ${entries.length === 1 ? "recept" : "recepten"} afspelen`);
-      for (const [index, entry] of entries.entries()) {
+      for (const [index, entry] of entries.entries()) await timelineSpan(`check-site ${entry.kind} ${entry.id}`, async () => {
         const entryStart = Date.now();
         const recipe = recipes[entry.recipe]!;
         let reasonNl: string | null = null;
@@ -544,7 +549,7 @@ export async function checkSite(runDir: string, options: { navigationDelayMs?: n
           if (row.reached || row.accepted) continue;
           problems.push(`component "${entry.id}" (recept ${entry.recipe}): gaat op paginatype "${row.pageType}" (${row.url}) niet open in een staand venster van ${row.viewport.width} bij ${row.viewport.height}: ${row.reasonNl ?? "geen reden vastgelegd"}. ${notOpenedAdviceNl(row.reasonNl)}${model.components.find((component) => component.id === entry.id)?.siteWide ? ' Het onderdeel heeft "pageTypes": "all"; staat het niet op elke pagina, geef dan de lijst van paginatypen waar het wel staat.' : ""}`);
         }
-      }
+      });
       // Another search term has to stand in the text of the page the explorer named.
       if (model.searchTerm) {
         const searchStart = Date.now();
