@@ -10,7 +10,14 @@ import { join } from "node:path";
 const made: string[] = [];
 
 process.on("exit", () => {
-  for (const dir of made) rmSync(dir, { recursive: true, force: true });
+  for (const dir of made) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // A folder a test left closed, or one a process it started still writes in. A throw here would fail the
+      // whole file after its tests passed; a folder that stays behind is the lesser harm.
+    }
+  }
 });
 
 /** A new empty folder in the temporary folder of the system, removed when the test file ends. */
