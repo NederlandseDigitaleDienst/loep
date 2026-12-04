@@ -276,20 +276,14 @@ body {
   border-top: 2px solid var(--context-content-color);
 }
 
+/* Two lines are always reserved, so a long sentence never pushes the panel. */
 .pf-say {
   margin: 0;
-  height: 1.4em;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
   font: var(--primitives-font-display-5-md);
-}
-
-.pf-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--primitives-space-24);
-  align-items: center;
+  line-height: 1.3;
+  height: 2.6em;
+  overflow: hidden;
+  max-width: 90ch;
 }
 
 .pf-controls nldd-button[data-pf="toggle"] {
@@ -342,25 +336,40 @@ body {
   outline-offset: var(--semantics-focus-ring-outline-offset);
 }
 
+/* One row of steps, every step its own fixed cell: nothing wraps, nothing moves. */
 .pf-steps {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 20px;
-  font: 13px/1.3 var(--primitives-font-family-monospace);
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+  font: 12px/1.3 var(--primitives-font-family-monospace);
   color: var(--context-content-secondary-color);
 }
 
 .pf-steps li {
-  white-space: nowrap;
-  padding-block-end: 2px;
-  border-block-end: 3px solid transparent;
+  display: grid;
+  min-width: 0;
+  padding-block-end: 3px;
+  border-block-end: 3px solid var(--semantics-dividers-color);
+}
+
+.pf-steps li span:last-child {
+  height: 2.6em;
+  overflow: hidden;
+  font: 12px/1.3 var(--primitives-font-family-sans-serif);
+  hyphens: auto;
+}
+
+.pf-steps li.pf-human {
+  font-style: italic;
 }
 
 .pf-steps li.pf-done {
   color: var(--context-content-color);
+  border-block-end-color: var(--context-content-secondary-color);
 }
 
 .pf-steps li[aria-current] {
@@ -374,7 +383,7 @@ body {
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(3.25rem, 1fr));
+  grid-template-columns: repeat(19, minmax(0, 1fr));
   gap: 3px;
   font: 11px/1 var(--primitives-font-family-monospace);
 }
@@ -412,12 +421,63 @@ body {
   border-width: 4px;
 }
 
-.pf-source {
-  margin: 0;
-  font: 12px/1.3 var(--primitives-font-family-sans-serif);
+.pf-site {
+  align-self: center;
+  margin-inline-start: var(--primitives-space-8);
+  padding: 2px 6px;
+  font-size: 0.875rem;
+  color: var(--context-content-secondary-color);
+  border: 1px solid transparent;
+}
+
+.pf-site.pf-now {
+  color: var(--context-content-color);
+  border-color: var(--semantics-content-accent-color);
+}
+
+.pf-gone {
+  display: none;
+}
+
+/* Opening the note does not push the panel: it floats above it. */
+.pf-about {
+  position: relative;
+  font: 12px/1.4 var(--primitives-font-family-sans-serif);
   color: var(--context-content-secondary-color);
 }
 
-.pf-source a {
-  color: inherit;
+.pf-about summary {
+  cursor: pointer;
+  width: max-content;
+}
+
+.pf-about summary:focus-visible {
+  outline: var(--semantics-focus-ring-outline);
+  outline-offset: var(--semantics-focus-ring-outline-offset);
+}
+
+.pf-about-text {
+  position: absolute;
+  inset: auto auto calc(100% + 8px) 0;
+  z-index: 2;
+  width: min(44rem, 90vw);
+  padding: var(--primitives-space-12) var(--primitives-space-16);
+  background: var(--semantics-surfaces-base-background-color);
+  border: 1px solid var(--semantics-dividers-color);
+  color: var(--context-content-color);
+  font-size: 14px;
+}
+
+.pf-about-text p {
+  margin: 0 0 var(--primitives-space-8);
+}
+
+.pf-about-text a {
+  color: var(--context-link-color);
+}
+
+@media (min-width: 1500px) {
+  .pf-criteria {
+    grid-template-columns: repeat(28, minmax(0, 1fr));
+  }
 }

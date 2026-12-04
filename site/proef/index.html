@@ -24,18 +24,24 @@
     <svg class="pf-links" data-pf="links" aria-hidden="true"><path d=""/><path d=""/></svg>
   </div>
   <div class="pf-panel">
-    <p class="pf-say" data-pf="say" aria-live="polite">Het onderzoek van nerds.digitaledienst.overheid.nl op 29 oktober 2026, van 12:58 tot de nameting om 21:18.</p>
-    <div class="pf-row">
-      <div class="pf-controls">
+    <p class="pf-say" data-pf="say">Zo onderzocht loep op 29 oktober 2026 een site, van het eerste adres tot het herstel. Speel af om te kijken.</p>
+    <div class="pf-controls">
         <nldd-button appearance="primary" start-icon="play" text="Speel af" data-pf="toggle" disabled></nldd-button>
-        <p class="pf-clock"><span data-pf="clock">12:58:44</span><span class="pf-rate" data-pf="rate">×40</span></p>
+        <p class="pf-clock"><span data-pf="clock">12:58:44</span><span class="pf-rate" data-pf="rate">×40</span><span class="pf-site" data-pf="site">nerds.digitaledienst.overheid.nl</span></p>
         <label class="pf-tempo"><span>Tempo</span><input type="range" min="0" max="100" step="1" value="40" data-pf="tempo" aria-valuetext="40 keer zo snel"></label>
         <nldd-button appearance="secondary" text="Automatisch" data-pf="auto" disabled></nldd-button>
-      </div>
-      <ol class="pf-steps" data-pf="steps"></ol>
     </div>
+    <ol class="pf-steps" data-pf="steps" aria-label="Stappen"></ol>
     <ol class="pf-criteria" data-pf="criteria" aria-label="De 56 criteria"></ol>
-    <p class="pf-source">Pagina's uit NeRDS 0.3.11 en 0.3.14, gebouwd uit <a href="https://github.com/NederlandseDigitaleDienst/NeRDS">de broncode</a> (EUPL 1.2).</p>
+    <details class="pf-about">
+      <summary>Over deze weergave</summary>
+      <div class="pf-about-text">
+        <p>Alles wat je ziet komt uit de run van 29 oktober: de tijden, de metingen, de commando's van de agents en de oordelen.</p>
+        <p>Veraf zijn de pagina's de schermafbeeldingen die loep toen maakte. Dichtbij is het een kopie van NeRDS 0.3.11, gebouwd uit <a href="https://github.com/NederlandseDigitaleDienst/NeRDS">de broncode</a> (EUPL 1.2), en voor het herstel 0.3.14.</p>
+        <p>De Tabs van 2.4.3 spelen we na door de focus te zetten in de volgorde die de run vond, niet met echte toetsaanslagen.</p>
+        <p>Binnen het meten bewaart de run geen tijd per pagina of per meting. Die verdelen we gelijk over de tijd van de stap.</p>
+      </div>
+    </details>
   </div>
 </main>
 </body>

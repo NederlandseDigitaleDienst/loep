@@ -417,7 +417,10 @@
 
   // 1. One address; loep finds the pages, and takes all of them in the sample. The stack grows.
   key(0, overview);
-  at(0, function () { say("loep krijgt één adres: https://nerds.digitaledienst.overheid.nl/"); });
+  // One address goes in: it lights up in the panel while loep looks for the pages behind it.
+  var site = part("site");
+  at(0, function () { site.classList.add("pf-now"); });
+  at(sample.from, function () { site.classList.remove("pf-now"); });
   pages.forEach(function (e, i) {
     at(inventory.from + ((i + 0.5) * (inventory.to - inventory.from)) / pages.length, function () {
       e.box.classList.add("pf-found");
@@ -428,7 +431,7 @@
       line("L", [clock(sample.from), "steekproef", pn(e.n), e.p.title]);
     });
   });
-  at(inventory.from + 1, function () { say("loep zoekt de pagina's van de site."); });
+  at(inventory.from + 1, function () { say("loep krijgt één adres en zoekt de pagina's van de site."); });
   at(sample.from, function () { say("Alle " + pages.length + " pagina's gaan in de steekproef, ook de foutpagina."); });
 
   // 2. Every command of an agent, on its own time, on its place on the page where the run has one.
@@ -752,13 +755,17 @@
     ["Pagina's vinden", inventory.from], ["Steekproef", sample.from], ["Verkennen", explore.from], ["Recepten naspelen", checks[0].from], ["Meten", collect.from],
     ["Contrast", contrast.from], ["Toestanden", states.from], ["Poort", gates[0].from], ["Rondgang", firstOf.rondgang],
     ["Beoordelen", firstOf.beoordelaar], ["Controleren", firstOf.controleur], ["Laatste ronde", firstOf["laatste ronde"]],
-    ["Rapport", M.report], ["Getekend", M.signed], ["Nameting", M.recheck.at]
+    ["Rapport", M.report], ["Mens tekent", M.signed, "human"], ["Mens besluit", M.decided, "human"], ["Nameting", M.recheck.at]
   ];
   chapters.forEach(function (c) {
     var li = document.createElement("li");
-    li.textContent = clock(c[1]).slice(0, 5) + " " + c[0];
+    li.innerHTML = "<span></span><span></span>";
+    li.firstChild.textContent = clock(c[1]).slice(0, 5);
+    li.lastChild.textContent = c[0];
+    li.title = c[0];
+    if (c[2]) li.className = "pf-human";
     el.steps.appendChild(li);
-    c.push(li);
+    c[2] = li;
   });
   var cells = D.criteria.map(function (c) {
     var li = document.createElement("li");
@@ -914,8 +921,8 @@
     paintPanel(end);
     dropAll();
     apply(overview());
-    el.toggle.hidden = true;
-    say("Beweging staat uit: alle pagina's staan stil in beeld, de stappen en criteria in de eindstand.");
+    el.toggle.classList.add("pf-gone");
+    say("Je systeem vraagt om minder beweging, dus dit speelt niet af: je ziet de eindstand, met alle pagina's stil.");
   } else {
     el.toggle.removeAttribute("disabled");
     el.toggle.addEventListener("click", function () { if (mode === "playing") pause(); else play(); });

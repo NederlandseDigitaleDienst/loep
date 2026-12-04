@@ -186,6 +186,15 @@ def main(run_dir: Path, site: Path) -> None:
         "signed": sec(signature["signedAt"]),
         "seal": signature["sealSha256"],
     }
+    # The decisions of the site owner: only what was decided, on which criterion and when. Never the name.
+    decisions = []
+    for path in sorted((run.root / "besluiten").glob("NERD-*.json")):
+        made = json.loads(path.read_text())
+        for step in [*made.get("previous", []), made]:
+            decisions.append([sec(step["decidedAt"]), step["decision"], made["defect"]["mainCriterion"]])
+    decisions.sort()
+    moments["decisions"] = decisions
+    moments["decided"] = decisions[0][0]
 
     # The pages show their own sender in the frame; our lines do not repeat the name of a ministry.
     def scrub(value):
