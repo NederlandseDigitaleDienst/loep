@@ -502,7 +502,7 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
       return refuse();
     }
     // Cloudflare's own host lies outside every scope: a strict scope keeps it out.
-    if (isChallenge(url, (host) => answeredByCloudflare(context, host)) && (inScope(scope, url) || !scope.strict)) {
+    if (isChallenge(url, (host) => answeredByCloudflare(context, host), { method, navigation: request.isNavigationRequest() }) && (inScope(scope, url) || !scope.strict)) {
       if ((method !== "GET" && method !== "HEAD") || !inScope(scope, url)) (guard.challenges ??= []).push({ at: new Date().toISOString(), method, url: url.slice(0, MAX_URL) });
       return proceed(route, context, (target) => inScope(scope, target));
     }

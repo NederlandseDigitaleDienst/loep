@@ -22,6 +22,7 @@ export const AUDIT_COMMANDS = [
   "check-verdict",
   "pending",
   "waves",
+  "agent",
   "estimate",
   "timeline",
   "gaps",

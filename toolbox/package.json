@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@guidepup/virtual-screen-reader": "0.33.0",
-    "@nldd/design-system": "0.28.0",
+    "@nldd/design-system": "0.29.3",
     "@qualweb/act-rules": "0.8.6",
     "@qualweb/locale": "0.2.3",
     "@qualweb/qw-page": "0.3.8",
@@ -35,13 +35,13 @@
     "dom-accessibility-api": "0.7.1",
     "eld": "2.1.1",
     "esbuild": "0.28.2",
-    "html-validate": "11.21.1",
+    "html-validate": "11.23.0",
     "jpeg-js": "0.4.4",
-    "mockttp": "4.6.5",
+    "mockttp": "4.7.0",
     "playwright": "1.65.1",
     "pngjs": "7.0.0",
     "tabbable": "6.5.2",
-    "vnu-jar": "26.11.20",
+    "vnu-jar": "26.11.28",
     "yaml": "2.9.1"
   },
   "devDependencies": {

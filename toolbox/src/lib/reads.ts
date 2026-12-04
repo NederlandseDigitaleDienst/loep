@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appendRunLine, readJson, writeJson } from "./canonical.ts";
+import { CHALLENGE_RULE } from "./challenge.ts";
 import { ENVIRONMENT_READS, type EnvironmentRead } from "./environment-reads.ts";
 import { recogniseSearch, SEARCH_SERVICE_IDS, SEARCH_SERVICES, type SearchServiceId } from "./searchbody.ts";
 
@@ -420,6 +421,14 @@ export function fixedReadsOfSweep(runDir: string): { reads: { rule: string; fixe
   if (!existsSync(path)) return { reads: [] };
   const lines = readFileSync(path, "utf8").split("\n").filter((line) => line.trim() !== "");
   return { reads: lines.map((line) => ({ rule: (JSON.parse(line) as FixedReadPassed).rule, fixed: true as const })) };
+}
+
+/** The requests of Cloudflare's check that the sweep of this run let past the budget, from the same log (#914). */
+export function challengesOfSweep(runDir: string): { method: string; url: string }[] {
+  const path = join(runDir, READS_FIXED_LOG);
+  if (!existsSync(path)) return [];
+  const entries = readFileSync(path, "utf8").split("\n").filter((line) => line.trim() !== "").map((line) => JSON.parse(line) as FixedReadPassed);
+  return entries.filter((entry) => entry.rule === CHALLENGE_RULE).map((entry) => ({ method: entry.method, url: entry.address }));
 }
 
 /** Origin and path of an address, for a record that must not carry what was typed. */

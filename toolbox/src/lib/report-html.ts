@@ -44,7 +44,7 @@ import {
  */
 
 /** The version of the design system this rendering is written against; package.json pins the same. */
-export const DESIGN_SYSTEM_VERSION = "0.28.0";
+export const DESIGN_SYSTEM_VERSION = "0.29.3";
 
 /** The version of the toolbox doing the rendering, from its package.json. A fragment says when it differs from the version that measured. */
 export const RENDERER_VERSION = (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version;
@@ -1003,7 +1003,7 @@ function whatNext(context: Context): string {
       openGroups(context, [
         [REPORT_TEXT.investigate.owner, [attr(REPORT_TEXT.investigate.ownerIntro)], open.owner],
         [REPORT_TEXT.investigate.toCheck, [attr(REPORT_TEXT.investigate.toCheckIntro)], open.toCheck],
-        ...(open.notSent ? [[REPORT_TEXT.investigate.notSent, [attr(REPORT_TEXT.investigate.notSentIntro), `${attr(open.notSent.declarationNl)} <code>${attr(open.notSent.flags)}</code>`, inline(open.notSent.originNl)], open.notSent.items] as [string, string[], OpenGroup[]]] : []),
+        ...(open.notSent ? [[open.notSent.headingNl ?? REPORT_TEXT.investigate.notSent, [attr(open.notSent.introNl ?? REPORT_TEXT.investigate.notSentIntro), `${attr(open.notSent.declarationNl)} <code>${attr(open.notSent.flags)}</code>`, inline(open.notSent.originNl)], open.notSent.items] as [string, string[], OpenGroup[]]] : []),
         [REPORT_TEXT.investigate.unreachable, [attr(REPORT_TEXT.investigate.unreachableIntro)], open.unreachable],
         [REPORT_TEXT.investigate.unsorted, [attr(REPORT_TEXT.investigate.unsortedIntro)], open.unsorted],
       ]),
