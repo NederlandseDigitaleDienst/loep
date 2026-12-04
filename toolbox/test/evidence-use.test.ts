@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { canonicalJson } from "../src/lib/canonical.ts";
 import { bookkeeping, DOCUMENT_FILES, PAGE_FILES, PAGE_PROBES, PAGE_PROBES_LOADED, RUN_FILES, STATE_FILES, STATE_FILES_LOADED } from "../src/lib/evidence-files.ts";
 import { DELIBERATE, loadIgnored, WHY, type NotInDossier } from "../src/lib/evidence-ignored.ts";
-import { addFields, addOutput, arrival, compareUse, delivered, distinctive, emptyWritten, entryPaths, evidenceFile, evidenceFilesIn, evidenceUse, evidenceUseNl, keyName, parentOf, PATH_DEPTH, readEverywhere, ReadRecorder, type Reading } from "../src/lib/evidence-use.ts";
+import { addFields, addOutput, arrival, compareUse, delivered, distinctive, emptyWritten, entryPaths, evidenceFile, evidenceFilesIn, evidenceUse, evidenceUseNl, keyName, parentOf, PATH_DEPTH, readEverywhere, ReadRecorder, unreadFails, type Reading } from "../src/lib/evidence-use.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import { rebuild } from "../scripts/evidence-list.ts";
 
@@ -145,6 +145,22 @@ test("the list covers a path exactly or through its named children; a child it d
   assert.deepEqual(readEverywhere([fixed, fixed]), ["s.json:stops[].outline"]);
   assert.deepEqual(readEverywhere([fixed, use]), []);
   assert.deepEqual(readEverywhere([fixed]), [], "one variant alone cannot tell");
+});
+
+test("a run of a few pages names what does not arrive but never fails on it, and does not count for a line that arrives everywhere", () => {
+  const missingOne = { path: "s.json:stops[].indicatorRatio", kind: "unread" as const, gate: false };
+  // Only the full runs fail: a field that is only written when it says something comes and goes on a few pages.
+  assert.equal(unreadFails([{ unread: [] }, { unread: [missingOne], partial: true }]), false);
+  assert.equal(unreadFails([{ unread: [missingOne] }, { unread: [], partial: true }]), true);
+  const arrives = { read: [{ path: "s.json:stops[].outline", entry: { why: "SOMETIMES" as const } }], notWritten: [] };
+  const absent = { read: [], notWritten: ["s.json:stops[].outline"] };
+  const writtenNotArriving = { read: [], notWritten: [] };
+  // Two full runs that deliver it: the line has to go, whatever a partial run did with it.
+  assert.deepEqual(readEverywhere([arrives, arrives, { ...writtenNotArriving, partial: true }]), ["s.json:stops[].outline"]);
+  assert.deepEqual(readEverywhere([arrives, arrives, { ...absent, partial: true }]), ["s.json:stops[].outline"]);
+  // A full run that writes it without delivering keeps the line; a partial run that delivers it cannot make up for one full run.
+  assert.deepEqual(readEverywhere([arrives, writtenNotArriving, { ...arrives, partial: true }]), []);
+  assert.deepEqual(readEverywhere([arrives, { ...arrives, partial: true }]), [], "one full run alone cannot tell");
 });
 
 test("the list is rebuilt from what runs miss: kept reasons, guesses for new paths, groups with children", () => {

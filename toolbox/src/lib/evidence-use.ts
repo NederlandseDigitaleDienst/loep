@@ -409,8 +409,21 @@ export function evidenceUseNl(use: Pick<EvidenceUse, "unread" | "read">): string
   return lines;
 }
 
-/** Entries that arrive on every variant that wrote them: with two variants or more, the line has to go. */
-export function readEverywhere(uses: Pick<EvidenceUse, "read" | "notWritten">[]): string[] {
+/**
+ * The outcome of a run that measured only part of the pages (--only-disruptions): a field that is
+ * only written when it has something to say comes and goes there from run to run, so such a run
+ * names what does not arrive and never fails on it, and it does not count for readEverywhere.
+ */
+export type RunUse<T extends keyof EvidenceUse> = Pick<EvidenceUse, T> & { partial?: boolean };
+
+/** Whether the outcomes fail: a full run with a field that arrives nowhere and is not on the list. A partial run only reports. */
+export function unreadFails(uses: RunUse<"unread">[]): boolean {
+  return uses.some((use) => !use.partial && use.unread.length > 0);
+}
+
+/** Entries that arrive on every full run that wrote them: with two full runs or more, the line has to go. Partial runs do not count, either way. */
+export function readEverywhere(all: RunUse<"read" | "notWritten">[]): string[] {
+  const uses = all.filter((use) => !use.partial);
   if (uses.length < 2) return [];
   const paths = new Set(uses.flatMap((use) => use.read.map((entry) => entry.path)));
   return [...paths].filter((path) => uses.every((use) => use.read.some((entry) => entry.path === path) || use.notWritten.includes(path))).sort();

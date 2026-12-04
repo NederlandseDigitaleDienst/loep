@@ -27,8 +27,10 @@
  * now missing, when the twin shows evidence the baseline did not have, when the sweep sent
  * anything to the fixture site (a write request or a chat message) that the permission of the run does not account for
  * (without --allow-writes: anything at all), when it logged out, or when a field the sweep wrote reaches no dossier
- * and src/lib/evidence-ignored.json does not say why (src/lib/evidence-use.ts). With the reports of two variants or more
- * (--from-report, or both variants measured here) it also fails on a line of that list that arrives on every one of them.
+ * and src/lib/evidence-ignored.json does not say why (src/lib/evidence-use.ts). A run with --only-disruptions names such
+ * fields but does not fail on them: on a few pages a field that is only written when it says something comes and goes.
+ * With the reports of two full runs or more (--from-report, or both variants measured here) it also fails on a line of
+ * that list that arrives on every one of them; a partial run does not count for that.
  */
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,7 +55,7 @@ import { inventory } from "../src/commands/inventory.ts";
 import { sample } from "../src/commands/sample.ts";
 import { states } from "../src/commands/states.ts";
 import { canonicalJson, pageLabels, sha256 } from "../src/lib/canonical.ts";
-import { evidenceUse, evidenceUseNl, readEverywhere, type EvidenceUse } from "../src/lib/evidence-use.ts";
+import { evidenceUse, evidenceUseNl, readEverywhere, unreadFails, type EvidenceUse } from "../src/lib/evidence-use.ts";
 import { stateWalkValidity } from "../src/lib/element-identity.ts";
 import { setRunLogin } from "../src/lib/login.ts";
 import { runSlowedBy429, setSlowAfter429MsForFixture } from "../src/lib/pace.ts";
@@ -605,15 +607,15 @@ async function main(): Promise<void> {
   const evidence: EvidenceOfRun[] = [];
   // --evidence-report adds the evidence of a report without its rows: the runs with disruptions measure other pages.
   const evidenceReports = [...reports, ...(values["evidence-report"] ?? [])];
-  if (evidenceReports.length > 0) for (const file of evidenceReports) evidence.push(...((readJsonOrNull(resolve(file)) as Report | null)?.evidence ?? []));
+  if (evidenceReports.length > 0) for (const file of evidenceReports) evidence.push(...evidenceOfReport(readJsonOrNull(resolve(file)) as Report | null));
   else if (problems.length === 0) {
     for (const variant of measured) {
       const { unread, read, notWritten, written } = await evidenceUse(runs[variant]!);
-      evidence.push({ label: `${VARIANT_NL[variant]}${plan.disruptions ? ", met storingen" : ""}`, written, unread, read, notWritten });
+      evidence.push({ label: `${VARIANT_NL[variant]}${plan.disruptions ? ", met storingen" : ""}`, written, unread, read, notWritten, ...(plan.partial ? { partial: true as const } : {}) });
     }
   }
   const everywhere = readEverywhere(evidence);
-  const unread = evidence.some((use) => use.unread.length > 0) || everywhere.length > 0;
+  const unread = unreadFails(evidence) || everywhere.length > 0;
   const report: Report = { ok: problems.length === 0 && outcome.regressions.length === 0 && !unread, problems, ...outcome, seconds, ...(Object.keys(times).length > 0 ? { times } : {}), rows, ...(evidence.length > 0 ? { evidence, readEverywhere: everywhere } : {}), ...(plan.partial ? { onlyDisruptions: true } : {}) };
   writeFileSync(join(out, "sweep-check.json"), `${JSON.stringify(report, null, 2)}\n`);
   writeFileSync(join(out, "sweep-check.md"), reportMarkdown(report));
@@ -721,8 +723,13 @@ export interface Baseline {
   defects: Record<string, { found: boolean | null; twin: boolean | null }>;
 }
 
-/** The outcome of src/lib/evidence-use.ts on one run, as the report keeps it. */
-export type EvidenceOfRun = { label: string } & Pick<EvidenceUse, "written" | "unread" | "read" | "notWritten">;
+/** The outcome of src/lib/evidence-use.ts on one run, as the report keeps it; partial for a run with --only-disruptions, which reports and does not fail. */
+export type EvidenceOfRun = { label: string; partial?: true } & Pick<EvidenceUse, "written" | "unread" | "read" | "notWritten">;
+
+/** The evidence of a report, each run marked partial when the report measured only the pages of the disruptions (also in a report written before the mark). */
+export function evidenceOfReport(report: Report | null): EvidenceOfRun[] {
+  return (report?.evidence ?? []).map((use) => (report?.onlyDisruptions ? { ...use, partial: true as const } : use));
+}
 
 export interface Report {
   ok: boolean;
@@ -802,9 +809,12 @@ export function summaryLine(report: Report): string {
   const twin = scripted.filter((row) => row.twin).length;
   const defect = scripted.some((row) => row.found !== null) ? `Lindewaard: ${found} van de ${scripted.length} gebreken die een script kan zien${report.onlyDisruptions ? " op die pagina's" : ""} staan in het dossier; ${report.rows.filter((row) => row.kind === "agent").length} kan alleen een agent zien.` : "Lindewaard is niet gemeten.";
   const clean = scripted.some((row) => row.twin !== null) ? `Berkenveen: ${twin === 0 ? "geen bewijs op de plekken van de gebreken" : `bewijs bij ${twin} gebreken`}.` : "Berkenveen is niet gemeten.";
-  const unread = (report.evidence ?? []).reduce((sum, use) => sum + use.unread.length, 0) + (report.readEverywhere ?? []).length;
-  const evidence = report.evidence ? (unread === 0 ? " Elk veld dat de veegronde schreef, bereikt een dossier of staat met een reden op de lijst." : ` ${unread} ${unread === 1 ? "veld bereikt" : "velden bereiken"} geen dossier zonder dat de lijst het verklaart, of ${unread === 1 ? "staat" : "staan"} op de lijst terwijl ${unread === 1 ? "het" : "ze"} overal aankomen.`) : "";
-  return `${only}${defect} ${clean} ${report.regressions.length === 0 ? "Geen achteruitgang tegenover de basislijn." : `${report.regressions.length} keer achteruit tegenover de basislijn.`}${evidence}`;
+  const full = (report.evidence ?? []).filter((use) => !use.partial);
+  const unread = full.reduce((sum, use) => sum + use.unread.length, 0) + (report.readEverywhere ?? []).length;
+  const fullNl = full.length === 0 ? "" : unread === 0 ? " Elk veld dat de veegronde schreef, bereikt een dossier of staat met een reden op de lijst." : ` ${unread} ${unread === 1 ? "veld bereikt" : "velden bereiken"} geen dossier zonder dat de lijst het verklaart, of ${unread === 1 ? "staat" : "staan"} op de lijst terwijl ${unread === 1 ? "het" : "ze"} overal aankomen.`;
+  const partial = (report.evidence ?? []).filter((use) => use.partial).reduce((sum, use) => sum + use.unread.length, 0);
+  const partialNl = partial === 0 ? "" : ` Op de pagina's van de storingen ${partial === 1 ? "bereikt 1 veld" : `bereiken ${partial} velden`} geen dossier zonder dat de lijst het verklaart. Dat laat de toets niet falen: op een paar pagina's ontbreekt een veld dat alleen iets zegt als er iets te melden is. Alleen de volledige veegronde telt.`;
+  return `${only}${defect} ${clean} ${report.regressions.length === 0 ? "Geen achteruitgang tegenover de basislijn." : `${report.regressions.length} keer achteruit tegenover de basislijn.`}${fullNl}${partialNl}`;
 }
 
 const cell = (text: string): string => text.replaceAll("|", "\\|").replaceAll("\n", " ");
@@ -824,7 +834,7 @@ export function reportMarkdown(report: Report): string {
     if (cases || slowed) lines.push(`${VARIANT_NL[variant]}:${cases}${slowed} De tijd per pagina staat in sweep-check.json.`, "");
   }
   for (const use of report.evidence ?? []) {
-    if (use.unread.length > 0) lines.push(`### ${use.label}: verzameld bewijs dat geen dossier bereikt`, "", ...evidenceUseNl({ unread: use.unread, read: [] }).map((line) => `- ${cell(line)}`), "");
+    if (use.unread.length > 0) lines.push(`### ${use.label}: verzameld bewijs dat geen dossier bereikt${use.partial ? " (alleen ter informatie)" : ""}`, "", ...(use.partial ? ["Deze run mat alleen de pagina's van de storingen. Wat hier staat, laat de toets niet falen; voeg het pas aan de lijst toe als de volledige veegronde het ook mist.", ""] : []), ...evidenceUseNl({ unread: use.unread, read: [] }).map((line) => `- ${cell(line)}`), "");
     if (use.read.length > 0) lines.push(`### ${use.label}: op de lijst, maar nu aangekomen`, "", "Een regel kan weg als het veld op elke variant aankomt.", "", ...evidenceUseNl({ unread: [], read: use.read }).map((line) => `- ${cell(line)}`), "");
     if (use.notWritten.length > 0) lines.push(`<details><summary>${use.label}: ${use.notWritten.length} regels van de lijst niet geschreven in deze run</summary>`, "", ...use.notWritten.map((path) => `- ${cell(path)}`), "", "</details>", "");
   }

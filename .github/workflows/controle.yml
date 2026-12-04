@@ -31,7 +31,10 @@
 #   jobs naast elkaar: Lindewaard (de gebreken) en Berkenveen (de tweeling), en dezelfde twee
 #   nog eens met storingen (een 429, een ontbrekende stylesheet, een 503-pagina). In de merge queue
 #   draaien die twee --only-disruptions: alleen de pagina's van de gevallen en die met de
-#   vragenlijst, met alle stappen, en ze toetsen de gevallen en de sleutel op die pagina's. Met
+#   vragenlijst, met alle stappen, en ze toetsen de gevallen en de sleutel op die pagina's. Een
+#   veld dat geen dossier bereikt en niet op toolbox/src/lib/evidence-ignored.json staat, noemen
+#   ze in de tabel zonder te falen: op een paar pagina's wisselt een veld dat alleen iets zegt
+#   als er iets te melden is van run tot run. Alleen een volledige veegronde faalt daarop. Met
 #   de 5 seconden per navigatie na de 429 duurde dat toch 22 tot 25 minuten, langer dan zonder
 #   storingen; de toets gaat daarom na de 429 met 2 seconden verder (#927). De tijd per pagina en
 #   per geval staat in sweep-check.json. De volledige --disruptions duurde langer dan de 45
@@ -358,7 +361,9 @@ jobs:
           retention-days: 7
 
   # The four runs of the sweep together: a line of toolbox/src/lib/evidence-ignored.json that arrives in a dossier on
-  # every run has to go. Each job alone cannot tell, because a field can arrive on one variant and not on the other.
+  # every full run has to go. Each job alone cannot tell, because a field can arrive on one variant and not on the other.
+  # The runs of the merge queue with disruptions measure only a few pages: they do not count for this, and a field
+  # that does not arrive there does not fail this job either (only the full runs do).
   veegronde-samen:
     needs: [wijziging, veegronde]
     if: needs.wijziging.outputs.ja == 'true' && needs.wijziging.outputs.src == 'true'
