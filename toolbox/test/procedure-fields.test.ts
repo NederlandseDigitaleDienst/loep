@@ -128,6 +128,11 @@ test("3.3.8 looks behind the login for a memory question or a code, and says whi
   // A field for a code from a text message is one the sweep pastes into: the procedure finds it in `paste`.
   assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Sms-code" }]), true);
   assert.match(procedure.body, /Een veld voor een code staat in `paste`/);
+  // A code field whose name the sweep does not know is not in `paste` either: the judge pastes the digits there.
+  assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Code uit de app" }]), false);
+  assert.match(procedure.body, /staat het codeveld niet in `paste`, plak er dan zelf de cijfers in \(`loep paste <ref> number`/);
+  // With split boxes the second box decides: `number` pastes two digits, and a page that spreads them stops the paste itself.
+  assert.match(procedure.body, /Bij losse vakjes beslist het tweede vakje/);
   // The answer to a memory question is not: the procedure has the judge paste there, and the sweep section says it is new.
   assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Antwoord op uw beveiligingsvraag" }]), false);
   assert.match(procedure.body, /geheugenvraag staat er niet in, want de veegronde plakt daar niet: plak er zelf in \(`loep paste <ref> text`/);
