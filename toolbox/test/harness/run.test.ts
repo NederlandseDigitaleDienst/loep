@@ -585,7 +585,11 @@ test("met een stand die niet te lezen is start er niets, en het bestand blijft z
 });
 
 test("gaat de stand stuk terwijl de regie loopt, dan komt haar vraag toch bij de mens (#787)", async () => {
+  // loep writes the pid of the regie right after starting it. Breaking the file before that write has landed
+  // lets loep put its read-and-replace back over the broken file, and then nothing is broken any more. On a
+  // busy runner the shell can get there within that window, so the fake regie first waits for the pid.
   const home = fakeHome(`echo start >> starts
+for i in $(seq 1 1000); do grep -q '"regiePid": [0-9]' ../state.json && break; sleep 0.01; done
 cp ../state.json ../goed.json
 printf '{kapot' > ../state.json
 echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Workflow","input":{}}]}}'
