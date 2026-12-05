@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -12,6 +11,7 @@ import { useFixtureReads } from "../scripts/sweep-check.ts";
 import { launchBrowser, loadPage, newContext, settlePage } from "../src/browser/session.ts";
 import { EXTRA_FIXED_READS_ENV, EXTRA_FIXED_READS_FILE, extraFixedReadProblems, fixedReadFor, fixedReads, fixedReadsUsed, loadFixedReads, readsAllowedNl, setFixedReads, useRunFixedReads } from "../src/lib/reads.ts";
 import { setRunScope } from "../src/session/safety.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // The fixture site reads three things that are no plain page: a block of the third party with a GET, a survey of the
 // third party that starts with a POST, and a search of the site with a POST in JSON. The sweep loads the block, starts the
@@ -22,7 +22,7 @@ let dir: string;
 let browser: Browser;
 
 before(async () => {
-  dir = mkdtempSync(join(tmpdir(), "loep-fixture-reads-"));
+  dir = tempDir("loep-fixture-reads-");
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(dir, "server.log") });
   browser = await launchBrowser();
 });

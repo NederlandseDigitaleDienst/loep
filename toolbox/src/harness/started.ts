@@ -142,6 +142,17 @@ export function stopStarted(slug: string): string[] {
 const inBackground = (command: string | undefined, sub: string | undefined): boolean =>
   command === "watch-session" || (command === "session" && sub === "serve") || (command === "voiceover" && sub === "start");
 
+/** Whether the regie this process runs under is being stopped: its folder is closed, or gone with a new start. */
+export function startedClosed(): boolean {
+  const dir = process.env[STARTED_ENV];
+  if (dir === undefined || dir === "") return false;
+  try {
+    return readdirSync(dir).includes(CLOSED);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
 /** A command of the toolbox puts itself down, when a regie started it. Throws when that regie was stopped. */
 export function enterStarted(command: string | undefined, sub: string | undefined): void {
   const dir = process.env[STARTED_ENV];

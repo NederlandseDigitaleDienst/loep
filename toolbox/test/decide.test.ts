@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -24,6 +23,7 @@ import { renderAnswerSheet, renderStatement } from "../src/lib/statement.ts";
 import { confirmDeclaration, decideWrites, writesAllowedNl } from "../src/lib/writes.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { noTerminal, playedTerminal, saysYes, typesSeal } from "./fixtures/terminal.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const cli = (...args: string[]): Promise<{ stdout: string; stderr: string; code: number }> =>
@@ -45,7 +45,7 @@ function withDefects(): Evaluation {
 
 /** A run as it stands after evaluate, render and seal: what the signer reads. */
 async function sealedRun(evaluation: Evaluation = withDefects()): Promise<string> {
-  const run = mkdtempSync(join(tmpdir(), "decide-"));
+  const run = tempDir("decide-");
   mkdirSync(join(run, "pages", "start"), { recursive: true });
   writeFileSync(join(run, "pages", "start", "facts.json"), canonicalJson({ title: "Start" }));
   await writeEvaluation(join(run, "evaluation.json"), evaluation);
@@ -415,7 +415,7 @@ test("an answer or a decision says how it came about: in the conversation with t
   assert.match((await cli("render", "--run", run, "--confirmation", "Ja.")).stderr, /--recorded-via, --confirmation en --summary horen bij answer en decide/);
 
   // An answer keeps how it was recorded into the evaluation; the confirmation stays in the file of the run.
-  const answers = mkdtempSync(join(tmpdir(), "recorded-"));
+  const answers = tempDir("recorded-");
   mkdirSync(join(answers, "antwoorden"));
   const answer = { pointNl: "mens nodig: luister met een schermlezer.", didNl: "Geluisterd met NVDA op de startpagina.", outcome: "passed", role: "Tester", name: "T", answeredAt: "2026-10-20T10:00:00.000Z", recordedVia: "gesprek", confirmationNl: "Ja.", summaryNl: "NVDA leest de melding voor.", verdict: { round: "final", sha256: "ab" } };
   writeFileSync(join(answers, "antwoorden", "1.1.1.json"), canonicalJson({ criterion: "1.1.1", answers: [answer] }));
@@ -468,7 +468,7 @@ test("only a person at an interactive terminal declares a test environment: the 
   assert.deepEqual(await confirmDeclaration(local, noTerminal), local);
 
   // From the command line: refused before anything is fetched, and no manifest is written.
-  const dir = mkdtempSync(join(tmpdir(), "declare-"));
+  const dir = tempDir("declare-");
   const args = ["inventory", "https://www.example.invalid/", "--out", dir, "--test-environment", "https://www.example.invalid", "--declared-by", "Een beheerder, Beheerder"];
   const noTty = await cli(...args);
   assert.equal(noTty.code, 1);

@@ -1,17 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { readBacklog } from "../../src/harness/backlog.ts";
 import { answering, FIXTURES, metingHome, prepareBacklog, silent } from "../../src/harness/meting.ts";
+import { tempDir } from "../temp-dir.ts";
 
 const CHOICE = { agent: "opencode", model: "provider/een-model", command: null, passEnv: [] };
 
 test("een meting heeft een eigen home, los van de sites van echte eigenaren", () => {
-  const home = mkdtempSync(join(tmpdir(), "backlog-meting-"));
+  const home = tempDir("backlog-meting-");
   const before = process.env["LOEP_HOME"];
   try {
     process.env["LOEP_HOME"] = home;
@@ -25,7 +24,7 @@ test("een meting heeft een eigen home, los van de sites van echte eigenaren", ()
 });
 
 test("beide testwebsites komen één keer in de backlog van de meting, met hun eigen slug", () => {
-  const path = join(mkdtempSync(join(tmpdir(), "backlog-meting-")), "backlog.yaml");
+  const path = join(tempDir("backlog-meting-"), "backlog.yaml");
   const first = prepareBacklog(path, () => CHOICE);
   assert.deepEqual(first.added.map((fixture) => fixture.slug), ["lindewaard", "berkenveen"]);
   const backlog = readBacklog(path);
@@ -72,7 +71,7 @@ test("een meting zegt of de uitkomst van een testsite van de sleutel afwijkt (#7
   const { keyVerdictNl } = await import("../../src/harness/meting.ts");
   const { writeFileSync, mkdirSync, rmSync } = await import("node:fs");
   const { exampleEvaluation } = await import("../fixtures/example-evaluation.ts");
-  const run = mkdtempSync(join(tmpdir(), "meting-sleutel-"));
+  const run = tempDir("meting-sleutel-");
   try {
     // Een run die nog geen oordeel heeft zegt niets over de sleutel.
     assert.equal(await keyVerdictNl(run), null);
@@ -95,7 +94,7 @@ test("een meting zegt of de uitkomst van een testsite van de sleutel afwijkt (#7
 });
 
 test("de meting kiest zelf geen model, en laat staan wat er al staat (#787)", () => {
-  const path = join(mkdtempSync(join(tmpdir(), "backlog-meting-")), "backlog.yaml");
+  const path = join(tempDir("backlog-meting-"), "backlog.yaml");
   assert.throws(() => prepareBacklog(path, () => null), /loep setup/);
   prepareBacklog(path, () => CHOICE);
   assert.deepEqual(readBacklog(path).sites.map((site) => site.choice), [CHOICE, CHOICE]);

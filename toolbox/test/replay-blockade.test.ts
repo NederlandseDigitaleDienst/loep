@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
@@ -13,6 +12,7 @@ import { replayEnv } from "../src/session/recipe.ts";
 import { SITE_CHECK_FILE, SITE_MODEL_FILE } from "../src/lib/sitemodel.ts";
 import { openSurface } from "../src/session/surface.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // The replay environment of the site model runs a recipe the same way a session does, with the safety
 // of a session around the page. A 429 the site answers must slow it down as it slows the rest of the
@@ -33,7 +33,7 @@ after(async () => {
 });
 
 function newRun(): string {
-  const dir = mkdtempSync(join(tmpdir(), "loep-replay-blockade-"));
+  const dir = tempDir("loep-replay-blockade-");
   runs.push(dir);
   writeFileSync(join(dir, "inventory.json"), JSON.stringify({ baseUrl: `${site.origin}/`, origin: site.origin, pages: [] }));
   return dir;
@@ -41,7 +41,7 @@ function newRun(): string {
 
 /** A run whose inventory holds the one page a site model needs, for check-site. */
 function pageRun(): string {
-  const dir = mkdtempSync(join(tmpdir(), "loep-replay-blockade-"));
+  const dir = tempDir("loep-replay-blockade-");
   runs.push(dir);
   writeFileSync(join(dir, "inventory.json"), JSON.stringify({
     baseUrl: `${site.origin}/`,

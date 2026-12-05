@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
@@ -12,13 +11,14 @@ import { Daemon } from "../src/session/daemon.ts";
 import { SPEECH_MARGIN } from "../src/session/media-command.ts";
 import type { Observation } from "../src/session/observations.ts";
 import { guardedDownload, type Blocked, type Guard, type Scope } from "../src/session/safety.ts";
+import { tempDir } from "./temp-dir.ts";
 
 let fixture: FixtureServer;
 let run: string;
 let daemon: Daemon;
 
 before(async () => {
-  run = mkdtempSync(join(tmpdir(), "loep-listen-"));
+  run = tempDir("loep-listen-");
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(run, "server.log") });
   daemon = await Daemon.create(run, { hosts: [new URL(fixture.origins.clean).host, new URL(fixture.origins.defect).host], baseUrl: `${fixture.origins.clean}/`, strict: false }, { navigationDelayMs: 0, secondBrowsers: false });
   assert.equal((await daemon.handle({ op: "start", session: "main" })).ok, true);
@@ -168,7 +168,7 @@ test("a file is fetched under the rules of the session, or not at all", async ()
 
 test("ffmpeg reads the tracks, the silence and the flashes of a file it made itself", async (context) => {
   if (!(await binary("ffmpeg")).available) return context.skip("geen ffmpeg op deze machine");
-  const dir = mkdtempSync(join(tmpdir(), "loep-listen-made-"));
+  const dir = tempDir("loep-listen-made-");
   try {
     const make = (name: string, picture: string): string => {
       const path = join(dir, name);
@@ -228,7 +228,7 @@ test("media --listen without speech recognition still reads the tracks and the f
 });
 
 test("the sha256 of a model file is that of the file as it is now, and is read back from the version of a measurement", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-model-"));
+  const dir = tempDir("loep-model-");
   try {
     const path = join(dir, "ggml-test.bin");
     writeFileSync(path, "abc");

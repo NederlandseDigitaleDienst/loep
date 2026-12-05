@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { extname, join, relative } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -19,6 +18,7 @@ import { decideWrites, recordWrites, writeBudget, type WritePermission } from ".
 import { DEFAULT_DAEMON_LIMITS, Politeness, scopeForRun, TEST_VALUES } from "../src/session/safety.ts";
 import { openSurface } from "../src/session/surface.ts";
 import { pasteProbe } from "../src/instruments/paste.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const FIXTURES = fileURLToPath(new URL("../fixtures/", import.meta.url));
 const SERVED = join(FIXTURES, "sites");
@@ -166,7 +166,7 @@ describe("fixture server", () => {
   let browser: Browser | null = null;
 
   before(async () => {
-    fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(mkdtempSync(join(tmpdir(), "fixture-")), "server.log") });
+    fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(tempDir("fixture-"), "server.log") });
     browser = await chromium.launch().catch(() => null);
   });
   after(async () => {
@@ -346,7 +346,7 @@ describe("fixture server", () => {
   });
 
   test("the part behind the login is there only with a session, which a link ends and time ends", async () => {
-    const own = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(mkdtempSync(join(tmpdir(), "fixture-")), "server.log"), sessionSeconds: 1 });
+    const own = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(tempDir("fixture-"), "server.log"), sessionSeconds: 1 });
     try {
       const origin = own.origins.clean;
       const logIn = async (password: string): Promise<Response> => fetch(`${origin}/inloggen`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ gebruikersnaam: ACCOUNT.username, wachtwoord: password }).toString() });
@@ -418,7 +418,7 @@ describe("fixture server", () => {
 
   test("the chat opens its socket with a token of letters per connection, and a message sent before is played on the next connection", async (context) => {
     if (!browser) return context.skip("no browser available");
-    const dir = mkdtempSync(join(tmpdir(), "fixture-chat-replay-"));
+    const dir = tempDir("fixture-chat-replay-");
     const origin = fixture.origins.clean;
     const permission: WritePermission = { ...decideWrites(`${origin}/`, { allowWrites: true })!, maxWrites: 5, spacingSeconds: 0 };
     await recordWrites(dir, permission);
@@ -455,7 +455,7 @@ describe("fixture server", () => {
 
   test("the contact form is sent over HTTP and sends the browser on to the thank-you page; sent again the same way, it is answered from the recording", async (context) => {
     if (!browser) return context.skip("no browser available");
-    const dir = mkdtempSync(join(tmpdir(), "fixture-form-replay-"));
+    const dir = tempDir("fixture-form-replay-");
     const origin = fixture.origins.clean;
     const permission: WritePermission = { ...decideWrites(`${origin}/`, { allowWrites: true })!, maxWrites: 5, spacingSeconds: 0 };
     await recordWrites(dir, permission);

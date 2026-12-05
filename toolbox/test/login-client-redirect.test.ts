@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium, type Page } from "playwright";
 import { login } from "../src/commands/login.ts";
 import { addressAfterLateRedirect, landingFellBack, loggedOutReasonNl, LOGIN_SESSION_FILE, type LoginSession } from "../src/lib/login.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // Apps that know only in the page whether there is a session: without one they show the page and,
 // a moment later, send the browser elsewhere. The password field is on /idp, the party that logs in.
@@ -36,7 +36,7 @@ const PAGES: Record<string, string> = {
 };
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-login-app-"));
+  scratch = tempDir("loep-login-app-");
   server = createServer((request, response) => {
     const body = PAGES[new URL(request.url ?? "/", "http://x").pathname];
     response.statusCode = body === undefined ? 404 : 200;

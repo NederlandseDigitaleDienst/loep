@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -33,6 +32,7 @@ import { indexObservations } from "../src/lib/verdict.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { documentOutcome, sectionsOf, tagsOfPage } from "../src/session/document-command.ts";
 import { Images } from "../src/session/observations.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const FIXTURES = fileURLToPath(new URL("./fixtures/documents/", import.meta.url));
 
@@ -159,7 +159,7 @@ const write = (dir: string, name: string, bytes: Buffer): string => {
 
 let scratch: string;
 before(() => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-documents-"));
+  scratch = tempDir("loep-documents-");
 });
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -1037,7 +1037,7 @@ test("the report lists the documents with their kind and whether they were read,
   assert.ok(markdown.includes("D01 Jaarverslag 2025: "), "the place of the finding names the document by its title");
   assert.match(markdown, /\| D01 Jaarverslag 2025 \| \[/);
   assert.match(markdown, /\| D02 brief 2017\.doc \| Niet ingelezen/);
-  const dir = mkdtempSync(join(tmpdir(), "loep-documents-report-"));
+  const dir = tempDir("loep-documents-report-");
   try {
     writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
     const result = await render(dir);

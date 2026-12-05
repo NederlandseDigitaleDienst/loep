@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -18,6 +17,7 @@ import { underSeal } from "../src/lib/seal.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { scopeForRun } from "../src/session/safety.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // A finding of the test site, measured again after the evaluation. Lindewaard still has the
 // defect; its clean twin Berkenveen stands for the site after the repair. The logo under "Wij
@@ -29,7 +29,7 @@ const LOGO = "css:.partners img";
 let fixture: FixtureServer;
 
 before(async () => {
-  fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(mkdtempSync(join(tmpdir(), "recheck-fixture-")), "server.log") });
+  fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(tempDir("recheck-fixture-"), "server.log") });
 });
 
 after(async () => {
@@ -38,7 +38,7 @@ after(async () => {
 
 /** A finished, sealed run on one origin, whose one finding under 1.1.1 rests on an observation of the verifier at the start page. */
 async function sealedRun(origin: string, sealIt = true): Promise<string> {
-  const run = mkdtempSync(join(tmpdir(), "recheck-"));
+  const run = tempDir("recheck-");
   const start = `${origin}/`;
   writeFileSync(join(run, "inventory.json"), canonicalJson({ baseUrl: start, origin, pages: [{ url: start }, { url: `${origin}/contact.html` }] }));
   writeFileSync(join(run, "sample.json"), canonicalJson({ items: [{ url: start }, { url: `${origin}/contact.html` }] }));
@@ -178,7 +178,7 @@ test("niet na te gaan needs a reason, and a recheck asks for a finding the evalu
 });
 
 test("recheck passes the version check: it measures the site as it is now, not the sweep of the run", () => {
-  const run = mkdtempSync(join(tmpdir(), "recheck-version-"));
+  const run = tempDir("recheck-version-");
   writeFileSync(join(run, "manifest.json"), JSON.stringify({ toolbox: { version: "0.0.1" }, steps: [] }));
   assert.equal(otherToolboxNl(run, "recheck", false), null);
   assert.equal(otherToolboxNl(run, "check-recheck", false), null);

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readDossierInFull } from "./fixtures/dossier-reads.ts";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { gatherVerdicts } from "../src/commands/evaluate.ts";
@@ -14,6 +13,7 @@ import type { Verdict } from "../src/lib/verdict.ts";
 import { criterionById } from "../src/lib/wcag.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // A part of the site that did not load during the evaluation, and a new finishing round once it loads again.
 const HOME = "https://www.example.nl/";
@@ -22,7 +22,7 @@ const UNREACHABLE = "niet bereikbaar: het chatvenster op P2 (https://chat.exampl
 const PERSON = "mens nodig: of de melding na het versturen door een schermlezer wordt voorgelezen, is met een schermlezer na te gaan op de contactpagina.";
 const CRITERIA = { unreachable: "2.4.3", person: "1.4.5", passed: "1.4.11" };
 
-const dir = mkdtempSync(join(tmpdir(), "loep-again-"));
+const dir = tempDir("loep-again-");
 after(() => rmSync(dir, { recursive: true, force: true }));
 const run = coveredRun([coveredPage("P1", HOME), coveredPage("P2", CONTACT)], {
   dir,

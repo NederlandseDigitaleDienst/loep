@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { createServer, request as forward, type Server } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
@@ -9,6 +8,7 @@ import { launchBrowser, newContext } from "../src/browser/session.ts";
 import { inventory, type Inventory } from "../src/commands/inventory.ts";
 import { excludedBy, excludedPathNl, excludedPathsOfRun, parseExcludedPath } from "../src/lib/origins.ts";
 import { excludedPageNl, guardContext, guardRedirects, guardRedirectsByRoute, scopeForRun, setRunScope, watchRedirectsOn, type Guard } from "../src/session/safety.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const site = "https://platform.example";
 
@@ -52,7 +52,7 @@ let scratch: string;
 const asked: { method: string; path: string }[] = [];
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-exclude-path-"));
+  scratch = tempDir("loep-exclude-path-");
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log") });
   // The test site logs only what is sent; this proxy in front of it notes every request, also a GET or a HEAD.
   const target = new URL(fixture.origins.defect);

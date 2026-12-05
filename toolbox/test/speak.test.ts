@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium, type Browser } from "playwright";
@@ -10,6 +9,7 @@ import { Daemon, type Response } from "../src/session/daemon.ts";
 import type { Observation } from "../src/session/observations.ts";
 import type { SpeakAnswer } from "../src/session/speak.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 let site: FixtureServer;
 let run: string;
@@ -18,7 +18,7 @@ let browser: Browser;
 
 before(async () => {
   site = await startServer();
-  run = mkdtempSync(join(tmpdir(), "loep-speak-"));
+  run = tempDir("loep-speak-");
   daemon = await Daemon.create(run, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { navigationDelayMs: 0, secondBrowsers: false });
   assert.equal((await daemon.handle({ op: "start", session: "main" })).ok, true);
   browser = await chromium.launch();

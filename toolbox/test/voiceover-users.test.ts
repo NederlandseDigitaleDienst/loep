@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { tempDir } from "./temp-dir.ts";
 
 // These tests run without a virtual Mac and without lume. The word `start` and `stop` leave on
 // this machine goes to a home directory of the test's own.
-const home = mkdtempSync(join(tmpdir(), "loep-voiceover-users-"));
+const home = tempDir("loep-voiceover-users-");
 process.env.HOME = home;
 process.env.LOEP_VOICEOVER_VM = "loep-voiceover-test";
 after(() => rmSync(home, { recursive: true, force: true }));

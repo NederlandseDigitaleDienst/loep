@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { consistency, contrast, controls, hover, images, keyboard, language, orientation, pageCoverage, pointer, readingOrder, reflow, screenshots, stateCoverage, textSpacing, timing, zoom } from "../src/lib/extractors.ts";
@@ -9,6 +8,7 @@ import { buildDossier, statesWith } from "../src/lib/dossier.ts";
 import type { Procedure } from "../src/lib/procedures.ts";
 import { sweepCoverageGaps } from "../src/lib/sweep-coverage.ts";
 import { resizeOwedNl } from "../src/commands/modelsweep.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /** What the dossier shows of the measurements that close what a full audit left open, on run data built by hand. */
 
@@ -285,7 +285,7 @@ test("1.4.5 and 1.3.2: with a site model there is a full screenshot of one page 
 });
 
 test("a dark screenshot that is the light one byte for byte is listed once, with what that says (#818)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-dark-"));
+  const dir = tempDir("loep-dark-");
   try {
     const shot = (label: string, scheme: string, bytes: string): void => {
       mkdirSync(join(dir, "pages", label), { recursive: true });

@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DEFECTS } from "../fixtures/defects.ts";
 import { EVIDENCE, isAgentOnly } from "../fixtures/evidence.ts";
 import { baselineOf, compareWithBaseline, evaluate, SWEEP_PAGES, sweepPlan } from "../scripts/sweep-check.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // Apart from sweep-check.test.ts: evaluate opens a browser, and that file runs in the quick tests without one.
 test("with fewer pages measured the key is checked on those pages only, and a defect on none of them is not measured", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-sweep-check-"));
+  const dir = tempDir("loep-sweep-check-");
   try {
     // Two empty runs: every defect on a measured page is missing, every other one is not measured.
     const only = sweepPlan("only-disruptions");

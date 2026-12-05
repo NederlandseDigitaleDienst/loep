@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
@@ -16,6 +15,7 @@ import { holds } from "../src/session/recipe.ts";
 import { DEFAULT_DAEMON_LIMITS, Politeness, scopeForRun, type Scope } from "../src/session/safety.ts";
 import { openSurface, type Surface } from "../src/session/surface.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /**
  * The form, settings and arrow-key probes in a state of the site model (#832): a later step of an
@@ -30,7 +30,7 @@ let out: string;
 before(async () => {
   site = await startServer();
   browser = await launchBrowser();
-  out = await mkdtemp(join(tmpdir(), "loep-forms-in-states-"));
+  out = tempDir("loep-forms-in-states-");
   await mkdir(join(out, "states"), { recursive: true });
 });
 
@@ -198,7 +198,7 @@ test("the arrow-key probe walks a menu that only exists in a state, also one whe
 
 /** A run that may send to the fixture site, with the budget given; the windows are those a session opens, with the guard of the run. */
 async function runThatMaySend(maxWrites: number): Promise<{ dir: string; permission: WritePermission; scope: Scope; surfaceAt: (path: string) => Promise<{ page: Page; surface: Surface }> }> {
-  const dir = await mkdtemp(join(tmpdir(), "loep-forms-in-states-writes-"));
+  const dir = tempDir("loep-forms-in-states-writes-");
   await mkdir(join(dir, "states"), { recursive: true });
   const permission: WritePermission = { ...decideWrites(`${site.origin}/`, { allowWrites: true })!, maxWrites, spacingSeconds: 0 };
   await recordWrites(dir, permission);

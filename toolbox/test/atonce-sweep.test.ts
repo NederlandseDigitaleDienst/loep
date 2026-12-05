@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
@@ -13,6 +12,7 @@ import { states } from "../src/commands/states.ts";
 import { readJson, sha256File, writeJson } from "../src/lib/canonical.ts";
 import type { Manifest } from "../src/lib/manifest.ts";
 import { Daemon } from "../src/session/daemon.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /**
  * The sweep on the test site, once with one page at a time and once with four. Both runs start
@@ -29,7 +29,7 @@ describe("the sweep with four at once writes what it writes with one at a time",
   const seconds: Record<string, Record<string, number>> = {};
 
   before(async () => {
-    scratch = mkdtempSync(join(tmpdir(), "loep-atonce-sweep-"));
+    scratch = tempDir("loep-atonce-sweep-");
     fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log") });
     origin = fixture.origins.defect;
   });

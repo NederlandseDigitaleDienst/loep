@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, BrowserContext, Page } from "playwright";
@@ -13,6 +12,7 @@ import { closeControlOf, probeTrigger, type ModelPart } from "../src/instruments
 import { dialogs, revealedContent } from "../src/lib/extractors.ts";
 import { decideWrites, writeAccess, type WritePermission } from "../src/lib/writes.ts";
 import type { DialogState, RunData } from "../src/lib/rundata.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // The cases of the Lindewaard key (fixtures/reference-lindewaard.json) that live in what a button opens:
 // 4.1.2-menuknop, 2.4.3-mobiel-menu, 2.1.2-chat and 1.3.1-tussenkop-uitklapper.
@@ -27,7 +27,7 @@ const site = JSON.parse(readFileSync(new URL("../fixtures/sweep/site.json", impo
 const modelParts: ModelPart[] = site.components.flatMap((component) => (component.recipe && component.postcondition && !component.frame ? [{ id: component.id, postcondition: component.postcondition }] : []));
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-trigger-probe-"));
+  scratch = tempDir("loep-trigger-probe-");
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log") });
   session = await startServer();
   browser = await launchBrowser();

@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { collect } from "../src/commands/collect.ts";
@@ -11,6 +10,7 @@ import { readJson, sha256File, writeJson } from "../src/lib/canonical.ts";
 import { loadRun, type Facts } from "../src/lib/rundata.ts";
 import { CONTENT_VERSION, pageStampPath, readStamp, remeasureReason, SWEEP_STAMP_VERSION, type PageStamp } from "../src/lib/sweepstamp.ts";
 import { setRunScope } from "../src/session/safety.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // A page with one stylesheet of its own. While the page was loaded no more than `brokenUpTo` times, the stylesheet does not
 // arrive: the connection is cut before an answer. The page also asks for a script the site does not have, which fails for
@@ -37,7 +37,7 @@ before(async () => {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  run = mkdtempSync(join(tmpdir(), "loep-page-not-loaded-"));
+  run = tempDir("loep-page-not-loaded-");
   const url = `${origin}/`;
   await writeJson(join(run, "inventory.json"), { baseUrl: url, origin, sitemapUrls: 0, notFoundProbe: `${origin}/404`, pages: [{ url }], skipped: [], totals: {} });
   writeFileSync(join(run, "site.json"), JSON.stringify({ version: 1, baseUrl: url, descriptionNl: "Een proefsite.", pageTypes: [{ id: "start", descriptionNl: "Startpagina", representative: url, pages: [url] }], blockers: [], components: [], processes: [], frames: [], notesNl: [] }, null, 2));

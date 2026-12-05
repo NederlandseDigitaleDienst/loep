@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { RawChoice } from "../../src/harness/backend.ts";
 import { addSite, readBacklog, slugFor, siteChoice } from "../../src/harness/backlog.ts";
 import { regiePrompt } from "../../src/harness/regie.ts";
+import { tempDir } from "../temp-dir.ts";
 
 const CHOICE: RawChoice = { agent: "opencode", model: "provider/een-model", command: null, passEnv: [] };
-const backlogFile = (): string => join(mkdtempSync(join(tmpdir(), "backlog-home-")), "backlog.yaml");
+const backlogFile = (): string => join(tempDir("backlog-home-"), "backlog.yaml");
 
 test("de slug is de host zonder www, zodat de runs van een site bij elkaar staan", () => {
   assert.equal(slugFor("https://www.voorbeeld.nl/"), "voorbeeld.nl");
@@ -110,7 +110,7 @@ test("een inlog zonder rol is een waarschuwing: de rol komt in het rapport, een 
 });
 
 test("een tempo voor de site komt uit de backlog en gaat mee in de opdracht", () => {
-  const home = mkdtempSync(join(tmpdir(), "backlog-tempo-"));
+  const home = tempDir("backlog-tempo-");
   try {
     const path = join(home, "backlog.yaml");
     addSite(path, { choice: CHOICE, url: "https://www.voorbeeld.nl/", organisation: "A", navigationDelay: 1 });

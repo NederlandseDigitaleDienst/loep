@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
@@ -16,6 +15,7 @@ import { setFixedReads, setRunReads, type FixedRead } from "../src/lib/reads.ts"
 import { registerGuarded } from "../src/lib/secrets.ts";
 import { decideWrites, extendDeclaration, setRunWrites, writeAccess, writeOriginsOf, WRITES_LOG, type WritePermission } from "../src/lib/writes.ts";
 import { originsOfRun } from "../src/lib/origins.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // A single-page app behind a login on test hosts of this machine. The app reads its data with a Connect call to an API on a
 // host of its own, with the token it keeps in localStorage, and renews its session with a POST to /auth/refresh. Each test
@@ -58,7 +58,7 @@ const appScript = (): string => `<script>
 </script>`;
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-check-login-"));
+  scratch = tempDir("loep-check-login-");
   server = createServer((request, response) => {
     const host = (request.headers.host ?? "").split(".")[0]!;
     const path = new URL(request.url ?? "/", "http://x").pathname;
@@ -385,7 +385,7 @@ test("every hint to declare a host is a command that works as given", async () =
   // A local origin next to a site elsewhere cannot be declared at all.
   assert.doesNotMatch(declareNl(remote, "http://localhost:3000", login), /loep audit/);
   // A run with a declaration adds to it; with more than one, --origin says to which.
-  const run = mkdtempSync(join(tmpdir(), "loep-check-login-hint-"));
+  const run = tempDir("loep-check-login-hint-");
   try {
     const declared = (origin: string) => ({ origin, local: false, declaredBy: { name: "Iemand", role: "beheerder" }, declaredAt: new Date().toISOString(), maxWrites: 5 });
     for (const permission of [declared("https://app.voorbeeld.nl"), { ...declared("https://app.voorbeeld.nl"), alsoGrants: [declared("https://chat.anders.nl")] }] as WritePermission[]) {
@@ -577,7 +577,7 @@ test("before an inventory, a site in the backlog on another origin than the logi
 });
 
 test("an announcement adds to the others and takes back only its own", () => {
-  const run = mkdtempSync(join(tmpdir(), "loep-announce-"));
+  const run = tempDir("loep-announce-");
   try {
     const first = announceSiteOrigins(run, ["https://a.nl", "https://b.nl"]);
     const second = announceSiteOrigins(run, ["https://b.nl", "https://c.nl"]);

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import * as playwright from "playwright";
@@ -16,6 +15,7 @@ import { readSecretEvents, readSecretsFile, scanRun } from "../src/lib/secrets.t
 import { decideWrites, DEFAULT_MAX_WRITES, recordWrites, reservedWrites, writeAccess, writeBudget, writesForRun } from "../src/lib/writes.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { guardContext, guardRedirects, guardRedirectsByRoute, scopeForRun, TEST_VALUES, testValuesForRun, type Guard } from "../src/session/safety.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /*
  * The hard mail route of the fixture (see `fixtures/mailroute.ts`): what the route does on a site
@@ -31,7 +31,7 @@ let logDir: string;
 
 before(async () => {
   browser = await launchBrowser();
-  logDir = mkdtempSync(join(tmpdir(), "loep-mailroute-log-"));
+  logDir = tempDir("loep-mailroute-log-");
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(logDir, "fixture.log") });
   origin = fixture.origins.clean;
 });
@@ -53,7 +53,7 @@ beforeEach(() => {
 
 /** A run with a mailbox on the fixture, as `inventory` leaves it. */
 async function mailRun(linkOrigins: string[] = []): Promise<string> {
-  const run = mkdtempSync(join(tmpdir(), "loep-mailroute-"));
+  const run = tempDir("loep-mailroute-");
   const granted = { ...decideWrites(`${origin}/`, { allowWrites: true })!, maxWrites: 50, spacingSeconds: 0 };
   writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${origin}/`, origin, pages: [] }));
   await recordWrites(run, granted);

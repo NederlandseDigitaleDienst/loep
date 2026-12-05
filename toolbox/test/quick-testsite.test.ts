@@ -4,15 +4,15 @@
  * changes what it records and a probe of `quick` no longer reads it.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { quick } from "../src/commands/quick.ts";
 import { pagePath, type QuickProbe, type QuickSummary } from "../src/lib/quick.ts";
+import { tempDir } from "./temp-dir.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "loep-quick-site-"));
+const dir = tempDir("loep-quick-site-");
 const PATHS = ["/", "/contact.html", "/nieuws/"];
 let fixture: FixtureServer;
 

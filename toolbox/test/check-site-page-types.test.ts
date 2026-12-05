@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
@@ -9,6 +8,7 @@ import { inventory } from "../src/commands/inventory.ts";
 import { readJson } from "../src/lib/canonical.ts";
 import { ALL_PAGE_TYPES, NOT_OPENED_ON_PAGE_TYPE, notOpenedAdviceNl, searchTermForRun, type SiteModel } from "../src/lib/sitemodel.ts";
 import { Daemon } from "../src/session/daemon.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /**
  * `check-site` tries every component on the representative page of each page type it says it
@@ -30,7 +30,7 @@ const OPENINGSTIJDEN = "/openingstijden.html";
 const NOT_OPENED = "De knop staat op dit paginatype niet; het is daar niet geprobeerd.";
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-check-site-page-types-"));
+  scratch = tempDir("loep-check-site-page-types-");
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log") });
   origin = fixture.origins.clean;
   run = join(scratch, "run");

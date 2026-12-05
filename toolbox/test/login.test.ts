@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { firefox, type Browser, type Page } from "playwright";
@@ -16,6 +15,7 @@ import type { Manifest } from "../src/lib/manifest.ts";
 import type { WritePermission } from "../src/lib/writes.ts";
 import { SecondBrowsers } from "../src/session/second.ts";
 import { filesHolding, logInOn, ROLE, tokenOf, typeAccount } from "./fixtures/account-login.ts";
+import { tempDir } from "./temp-dir.ts";
 
 let fixture: FixtureServer;
 let origin: string;
@@ -26,7 +26,7 @@ const quiet = (): void => undefined;
 const logIn = (target: { run?: string; out?: string }, act?: (page: Page) => Promise<void>) => logInOn(origin, target, act);
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-login-"));
+  scratch = tempDir("loep-login-");
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log") });
   origin = fixture.origins.clean;
   run = join(scratch, "run");
@@ -48,7 +48,7 @@ test("the rule for a control that logs out: by its address or by a short name", 
 });
 
 test("the .gitignore of a run names the session files, adds what is missing and leaves the rest alone", () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-ignore-"));
+  const dir = tempDir("loep-ignore-");
   try {
     const path = join(dir, ".gitignore");
     writeFileSync(path, "notities.txt\n/login-session.json");

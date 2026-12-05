@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { canonicalJson } from "../src/lib/canonical.ts";
@@ -9,11 +8,12 @@ import { DELIBERATE, loadIgnored, WHY, type NotInDossier } from "../src/lib/evid
 import { addFields, addOutput, arrival, compareUse, delivered, distinctive, emptyWritten, entryPaths, evidenceFile, evidenceFilesIn, evidenceUse, evidenceUseNl, keyName, parentOf, PATH_DEPTH, readEverywhere, ReadRecorder, unreadFails, type Reading } from "../src/lib/evidence-use.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import { rebuild } from "../scripts/evidence-list.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const reading = (): Reading => ({ touched: new Set(), serialized: new Set(), touchedRows: new WeakSet(), rows: new WeakSet(), strings: new Set(), text: "", numbers: new Set() });
 
 test("every JSON file of a run is evidence unless the bookkeeping list names it, so a new file is followed", () => {
-  const run = mkdtempSync(join(tmpdir(), "loep-evidence-files-"));
+  const run = tempDir("loep-evidence-files-");
   try {
     const files = {
       "pages/home-1/facts.json": "pages/*/facts.json",
@@ -189,7 +189,7 @@ test("the list is rebuilt from what runs miss: kept reasons, guesses for new pat
 
 /** A run as collect and the sweep of the site model leave it, as small as loadRun takes it. */
 function smallRun(): string {
-  const run = mkdtempSync(join(tmpdir(), "loep-evidence-use-"));
+  const run = tempDir("loep-evidence-use-");
   const write = (path: string, value: unknown): void => {
     mkdirSync(dirname(join(run, path)), { recursive: true });
     writeFileSync(join(run, path), canonicalJson(value));

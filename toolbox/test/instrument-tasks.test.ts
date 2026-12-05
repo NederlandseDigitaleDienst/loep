@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { readDossierInFull } from "./fixtures/dossier-reads.ts";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { briefPending, checkInstrumentVerdict, checkWalk, instrumentPending, instrumentTasks, loadInstrumentIndex, PROCEDURE_HEADING, recordAttempts, skip, walkWidthFor } from "../src/commands/instrument-tasks.ts";
@@ -12,8 +11,9 @@ import { resolveCriterion } from "../src/lib/evaluation.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import type { Verdict } from "../src/lib/verdict.ts";
 import { criterionById } from "../src/lib/wcag.ts";
+import { tempDir } from "./temp-dir.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "loep-tasks-"));
+const dir = tempDir("loep-tasks-");
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 const HOME = "https://site.test/";
@@ -98,7 +98,7 @@ test("a run with a site model starts with a walk per page type and a judge task 
 });
 
 test("654: a walk opens a component at the width its recipe was recorded at, and says so when the recipe starts on another page type", async () => {
-  const narrowRun = mkdtempSync(join(tmpdir(), "loep-tasks-narrow-"));
+  const narrowRun = tempDir("loep-tasks-narrow-");
   try {
     writeFileSync(join(narrowRun, "sample.json"), JSON.stringify({ items: [{ url: HOME }, { url: CONTACT }] }));
     mkdirSync(join(narrowRun, "recipes"));
@@ -121,7 +121,7 @@ test("654: a walk opens a component at the width its recipe was recorded at, and
 });
 
 test("tasks refuses to write judgments while the sweep of the round is not complete (#765)", async () => {
-  const sweepDir = mkdtempSync(join(tmpdir(), "loep-tasks-sweep-"));
+  const sweepDir = tempDir("loep-tasks-sweep-");
   try {
     const siteModel = { ...run.siteModel!, pageTypes: run.siteModel!.pageTypes.filter((type) => type.id === "start") };
     const covered = (extra: Record<string, unknown> = {}): RunData => coveredRun([coveredPage("P1", HOME, extra)], { dir: sweepDir, inventory: { baseUrl: HOME } as unknown as RunData["inventory"], writes: null, siteModel });
@@ -144,7 +144,7 @@ test("tasks refuses to write judgments while the sweep of the round is not compl
 });
 
 test("tasks writes when the gate turned the missing measurement into a limitation (#765)", async () => {
-  const gateDir = mkdtempSync(join(tmpdir(), "loep-tasks-gate-"));
+  const gateDir = tempDir("loep-tasks-gate-");
   try {
     const siteModel = { ...run.siteModel!, pageTypes: run.siteModel!.pageTypes.filter((type) => type.id === "start") };
     const covered = (extra: Record<string, unknown> = {}): RunData => coveredRun([coveredPage("P1", HOME, extra)], { dir: gateDir, inventory: { baseUrl: HOME } as unknown as RunData["inventory"], writes: null, siteModel });
@@ -162,7 +162,7 @@ test("tasks writes when the gate turned the missing measurement into a limitatio
 });
 
 test("a gate limitation covers only the measurement it gave up on (#765)", async () => {
-  const limitDir = mkdtempSync(join(tmpdir(), "loep-tasks-limit-"));
+  const limitDir = tempDir("loep-tasks-limit-");
   try {
     const siteModel = { ...run.siteModel!, pageTypes: run.siteModel!.pageTypes.filter((type) => type.id === "start") };
     const covered = (pageExtra: Record<string, unknown> = {}, runExtra: Partial<RunData> = {}): RunData => coveredRun([coveredPage("P1", HOME, pageExtra)], { dir: limitDir, inventory: { baseUrl: HOME } as unknown as RunData["inventory"], writes: null, siteModel, ...runExtra });
@@ -194,7 +194,7 @@ test("a gate limitation covers only the measurement it gave up on (#765)", async
 });
 
 test("an accepted gap matches the address of the page, as the gate matches it (#765)", async () => {
-  const acceptedDir = mkdtempSync(join(tmpdir(), "loep-tasks-accepted-"));
+  const acceptedDir = tempDir("loep-tasks-accepted-");
   try {
     const siteModel = {
       ...run.siteModel!,
@@ -211,7 +211,7 @@ test("an accepted gap matches the address of the page, as the gate matches it (#
 });
 
 test("tasks refuses when a stage of the sweep did not run or a page was not measured (#765)", async () => {
-  const stageDir = mkdtempSync(join(tmpdir(), "loep-tasks-stage-"));
+  const stageDir = tempDir("loep-tasks-stage-");
   try {
     const siteModel = { ...run.siteModel!, pageTypes: run.siteModel!.pageTypes.filter((type) => type.id === "start") };
     const covered = (extra: Partial<RunData> = {}): RunData => coveredRun([coveredPage("P1", HOME)], { dir: stageDir, inventory: { baseUrl: HOME } as unknown as RunData["inventory"], writes: null, siteModel, ...extra });
@@ -233,7 +233,7 @@ test("tasks refuses when a stage of the sweep did not run or a page was not meas
 });
 
 test("pending names an unfinished sweep on a run that collect left half-written (#765)", async () => {
-  const halfDir = mkdtempSync(join(tmpdir(), "loep-tasks-half-"));
+  const halfDir = tempDir("loep-tasks-half-");
   try {
     mkdirSync(join(halfDir, "pages", "home"), { recursive: true });
     mkdirSync(join(halfDir, "tasks"), { recursive: true });
@@ -251,7 +251,7 @@ test("pending names an unfinished sweep on a run that collect left half-written 
 });
 
 test("a corrupt inventory is not reported as an unfinished sweep (#765)", async () => {
-  const corruptDir = mkdtempSync(join(tmpdir(), "loep-tasks-corrupt-"));
+  const corruptDir = tempDir("loep-tasks-corrupt-");
   try {
     mkdirSync(join(corruptDir, "pages", "home"), { recursive: true });
     mkdirSync(join(corruptDir, "tasks"), { recursive: true });
@@ -267,7 +267,7 @@ test("a corrupt inventory is not reported as an unfinished sweep (#765)", async 
 });
 
 test("10: a mail that comes in changes no task, so a verdict on that task stays valid, and the links are not in it", async () => {
-  const mailRun = mkdtempSync(join(tmpdir(), "loep-tasks-mail-"));
+  const mailRun = tempDir("loep-tasks-mail-");
   const prompts = ["rondgang/start.md", "rondgang/contact.md", "tasks/1.4.3/beoordeel.md", "tasks/1.4.11/beoordeel.md"];
   const link = (id: string): { id: string; url: string; kind: string } => ({ id, url: `https://site.test/voorkeuren/?token=loepsecret${id}`, kind: "voorkeuren" });
   const state = (links: unknown[]): string => JSON.stringify({ kind: "mailpit", local: true, since: "2026-10-30T09:00:00.000Z", messages: [], links, refusedOrigins: [] });
