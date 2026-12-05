@@ -120,3 +120,65 @@ test("the procedures on audio and video name what the sweep heard in each file, 
   namedAndThere("1.2.5", listening(read, "1.2.5"), [...common, "speech", "descriptionTracks", "shownNotSpoken"]);
   namedAndThere("1.4.2", listening(read, "1.4.2"), ["listening.files", "seenOn", "loop", "sound", "signalsNl"]);
 });
+
+test("the procedures read the evidence the dossier already has, and no longer call it new or unknown (#835)", async () => {
+  const { motion, hover, readingOrder } = await import("../src/lib/extractors.ts");
+  const box = { x: 0, y: 0, width: 100, height: 20 };
+  const stop = { tag: "a", path: ["#a"], box, visible: true, text: "a", region: "main", ax: { role: "link", name: "a", ignored: false, properties: {} }, index: 0, inViewport: true, focusPixelShare: 0.5, clipVerified: true, coveredBy: null, outline: "auto", href: "/", indicatorRatio: 3, focusScreenshot: "probes/focus/001.png" };
+  const thrown = { where: "#zoek", tag: "input", text: "Zoek", afterStop: 0 };
+  const walk = { outcome: "completed", stopCount: 1, stops: [stop], focusThrownAwayBy: [thrown] };
+  const element = { frame: null, tag: "video", path: ["main > video"], src: "/film.mp4", visible: true, attributes: { autoplay: true, loop: true, controls: false, muted: false, preload: null }, playingAfterLoad: false, timeAdvances: false, playingAfterSeconds: false, secondsBetweenReadings: 3, currentTime: [0, 0], muted: false, volume: 1, durationSeconds: 20, loop: true, audioTrack: true, textTracks: [{ kind: "descriptions", language: "nl", label: "Beschrijving" }], ownControls: false, pageControls: [{ tag: "button", text: "Pauze", relation: "naam", effect: "pauzeert", path: ["#pauze"] }], canBePausedOrMuted: true, error: null };
+  const order = { sequence: [], jumps: [], cssOrder: [], reversed: [], positioned: [], positiveTabindex: [] };
+  const page = { label: "P1", dir: "pages/P1", item: { url: "https://site.nl/", slug: "p1" }, facts: { links: [], controls: [], clickables: [] }, scrollRegions: [], tabwalk: walk, tabwalkDark: null, tabwalkNarrow: walk, reflow: {}, zoom200: {}, portrait: {}, motion: { runningAnimations: 0, gifImages: 0, autoplayMedia: 1, marqueeBlink: 0, longOrInfinite: [] }, media: { note: "", elements: [element], framesNotInspected: [] }, order, order320: order };
+  const pointed = { found: 2, kinds: 2, perKind: 3, examined: 2, notExamined: 0, nonControlsExamined: 1, iconOnly: [{ tag: "abbr", text: "WOZ", nonControl: true, contentAppeared: [] }], narrowPages: [{ page: "P1", examined: 1 }], states: [{ state: "menu", examined: true }] };
+  const run = { pages: [page], states: { hoverCoverage: pointed, hover: [], examined: { hoverTargets: 2 } }, contrast: [], inventory: { pages: [] }, sample: {} } as unknown as RunData;
+
+  // 3.2.1: an element that throws focus away is a finding on the row in the dossier (F55), not a gap.
+  namedAndThere("3.2.1", keyboard(run, "3.2.1"), ["keyboard.focusThrownAwayBy", "note", "where", "seenAt"]);
+  assert.match(loadProcedure("3.2.1").body, /- R2\. `keyboard\.focusThrownAwayBy` heeft een rij: `failed`/);
+  // 2.4.3: the order of the code against the screen is in its dossier, also at 320 and in the states, and the narrow walk has its own picture.
+  assert.ok(loadProcedure("2.4.3").evidence.includes("readingOrder"));
+  namedAndThere("2.4.3", readingOrder(run, "2.4.3"), ["readingOrder.wide", "readingOrder.at320", "readingOrder.states", "jumps", "cssOrder", "reversed", "positioned", "perPlace", "positiveTabindex"]);
+  const menu = { id: "menu", kind: "component", modelId: "menu", reached: true, url: "https://site.nl/", dir: "states/menu", files: {} };
+  const withStates = { ...run, siteModel: { pageTypes: [], blockers: [], components: [], processes: [] }, siteStates: { states: [menu] }, stateEvidence: { menu: { tabwalk: { ...walk, focusThrownAwayBy: [] }, focusCovered: { walks: [{ key: "Shift+Tab", from: null, outcome: "completed", stops: [] }] } } } } as unknown as RunData;
+  namedAndThere("2.4.3", keyboard(withStates, "2.4.3"), ["keyboard.narrow", "keyboard.narrow.pages", "keyboard.states.rows", "backAndArrows", "orderScreenshot"]);
+  namedAndThere("2.1.2", keyboard(withStates, "2.1.2"), ["keyboard.narrow", "keyboard.narrow.trapped", "keyboard.states.rows", "forward.outcome", "backAndArrows"]);
+  // Audio and video: the attributes and the controls of every element stand in motion.media.
+  const media = motion(run, "1.4.2");
+  namedAndThere("1.4.2", media, ["motion.media", "autoplay", "muted", "controlsAttribute", "loop", "timeAdvances", "ownControlsShown", "pageControls", "effect", "canBePausedOrMuted", "controlsTried"]);
+  namedAndThere("1.2.1", media, ["motion.media", "controlsAttribute", "audioTrack", "textTracks", "pageControls"]);
+  for (const id of ["1.2.3", "1.2.5"]) namedAndThere(id, media, ["motion.media", "textTracks", "kind"]);
+  namedAndThere("2.2.2", media, ["motion.media", "controlsAttribute", "ownControlsShown", "pageControls", "effect", "durationSeconds"]);
+  // 1.4.13: what is no control, the narrow window and the states were pointed at.
+  namedAndThere("1.4.13", hover(run, "1.4.13"), ["hover.iconOnlyAndDescribed", "nonControl", "nonControlsPointedAt", "hover.narrowPages", "hover.states"]);
+
+  const stale: [string, RegExp][] = [
+    ["1.4.2", /`muted` staat niet in het dossier/],
+    ["1.4.2", /De attributen horen in het dossier te staan/],
+    ["1.4.2", /`muted`, `controls` en `loop`, en of het element na het laden werkelijk speelt: alle pagina's\. Nieuw/],
+    ["1.4.2", /onbekend of het dossier dit nu heeft/],
+    ["1.2.1", /Geen instrument hoort of een video geluid heeft/],
+    ["1.2.3", /het soort spoor lees je zelf af/],
+    ["1.2.5", /het soort spoor lees je zelf af/],
+    ["2.2.2", /Of de speler bedieningsknoppen toont, staat niet in het dossier/],
+    ["2.2.2", /`controls`, `muted` en `loop`: nieuw/],
+    ["1.4.3", /De meting in het dossier kijkt naar de begintoestand/],
+    ["1.4.3", /tekst die de meting niet ziet: tekst in een afbeelding of banner en tijdelijke aanduidingen/],
+    ["1.4.3", /onder de donkere laag: nieuw/],
+    ["1.4.5", /een uitsnede en wat het toont\. Nieuw/],
+    ["1.4.13", /Een tooltip op een afkorting, een pictogram of een stuk tekst dat geen bedieningselement is, vindt het niet/],
+    ["1.4.13", /het sitemodel \(geopend menu, dialoog\): nieuw/],
+    ["1.4.13", /alleen daar bestaan: nieuw/],
+    ["1.3.4", /staand tegen liggend\): alle pagina's\. Nieuw/],
+    ["2.4.3", /smalle breedte: één pagina per paginatype\. Nieuw/],
+    ["2.1.2", /uit `siteStates`: één pagina per paginatype\. Nieuw/],
+    ["2.4.11", /skiplink bij focus bedekt is door een vastgezette kop: alle pagina's met een skiplink\. Onbekend/],
+    ...["1.1.1", "1.3.1", "1.4.1", "2.5.3"].map((id): [string, RegExp] => [id, /`engine`[^\n]*onbekend of het dossier dit nu heeft/]),
+  ];
+  for (const [id, wrong] of stale) assert.doesNotMatch(loadProcedure(id).body, wrong, `${id} still says the dossier lacks what it has`);
+  // The engines in a state are in siteStates for every criterion with a site model; the procedures that said unknown name them.
+  for (const id of ["1.1.1", "1.3.1", "1.4.1", "2.5.3"]) assert.ok(loadProcedure(id).body.includes("`engineIssuesForThisCriterion`"), `${id} does not name engineIssuesForThisCriterion`);
+  // 1.4.3: the sweep measures the placeholder of an empty field, marked so in the text of a row.
+  assert.match(readFileSync(new URL("../src/browser/inpage.js", import.meta.url), "utf8"), /text: `\(voorbeeldtekst\) \$\{/);
+  assert.ok(loadProcedure("1.4.3").body.includes("`(voorbeeldtekst)`"));
+});
