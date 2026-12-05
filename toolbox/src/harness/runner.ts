@@ -152,7 +152,6 @@ export function spaceStep(free: number | null, floor: number, warned: number | n
   return { logNl: `de schijf is weer boven de vloer: ${free} GB vrij`, lowSpace: null, warned: null };
 }
 
-/** The run folder of today, or the next one when today already has one: a second run is not the first. */
 /**
  * The choice with the provider that a run on opencode keeps: that of the run when it has one, else the one in the
  * configuration of the person now. A run from before loep kept it takes it at this start (#802).
@@ -163,6 +162,7 @@ function withProvider(choice: Choice, begun: Choice | null): Choice {
   return { ...choice, opencodeProvider: kept !== undefined ? kept : providerOf(choice) };
 }
 
+/** The run folder of today, or the next one when today already has one: a second run is not the first. */
 function freeRunDir(slug: string): string {
   const base = runDirFor(slug);
   if (!existsSync(base)) return base;

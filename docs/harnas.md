@@ -88,7 +88,7 @@ loep start OpenCode met een eigen configuratiemap, `~/onderzoeken/.loep/opencode
 - een `opencode.json`, `AGENTS.md` of `CLAUDE.md` in een map boven de run;
 - `~/.claude/CLAUDE.md` en de skills in `~/.claude/skills` en `~/.agents/skills`.
 
-De commando's die een agent draait, zoals `git`, krijgen je eigen `XDG_CONFIG_HOME` terug. Dat regelt een plugin van loep in die map. Bij de eerste start installeert OpenCode daarvoor één pakket met npm. Dat duurt meestal een paar seconden, en na een nieuwe versie van OpenCode nog een keer.
+De commando's die een agent draait, zoals `git`, krijgen je eigen `XDG_CONFIG_HOME` terug. Dat regelt een plugin van loep in die map. Bij de eerste start installeert OpenCode daarvoor één pakket met npm, en na een nieuwe versie van OpenCode nog een keer. Dat duurt een paar seconden tot een halve minuut. Lukt de installatie niet, bijvoorbeeld zonder netwerk naar npm, dan werkt de plugin toch, maar probeert OpenCode het bij elke start opnieuw. Elke agent start dan ongeveer een minuut later.
 
 Wat wel van jou komt:
 
