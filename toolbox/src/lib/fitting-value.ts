@@ -138,7 +138,9 @@ export function readConstraints(handle: ElementHandle<Element>): Promise<FieldCo
 
 /** What a field says about itself: its type and autocomplete, and the words of its name, id, label and placeholder. */
 export interface FieldIdentity {
+  /** The type the browser reads (`textarea` for a textarea, `contenteditable` for an editable element). */
   type: string | null;
+  role?: string | null;
   autocomplete: string | null;
   /** Name, id, label text and placeholder, in one string. */
   words: string;
@@ -153,13 +155,16 @@ const KIND_BY_AUTOCOMPLETE: [RegExp, string][] = [
   [/\burl\b/, "url"],
   [/\bbday\b/, "date"],
 ];
+const FREE_FIELD_TYPES = new Set(["search", "textarea", "contenteditable", "password", "hidden", "checkbox", "radio", "file", "range", "color"]);
+/** Autocomplete tokens that do not name a field: on, off, a section, and the address and contact modifiers. */
+const AUTOCOMPLETE_MODIFIERS = /^(?:on|off|section-.*|shipping|billing|home|work|mobile|fax|pager|webauthn)$/;
 /** Words in a name, id, label or placeholder, Dutch and English, that ask for a kind of value. */
 const KIND_BY_WORDS: [RegExp, string][] = [
   [/post[\s_-]?code|postal[\s_-]?code|zip[\s_-]?code|\bzip\b/i, "postcode"],
   [/telefoon|\btel(?:nr)?\b|mobiel|phone/i, "phone"],
   [/e-?mail/i, "email"],
   [/geboortedatum|\bdatum\b|\bdate\b|birth[\s_-]?date/i, "date"],
-  [/huisnummer|house[\s_-]?number|\baantal\b/i, "number"],
+  [/^(?!.*(?:straat|street))(?=.*(?:huisnummer|house[\s_-]?number|\baantal\b))/is, "number"],
   [/\bwebsite\b|\burl\b/i, "url"],
 ];
 
@@ -169,10 +174,15 @@ const KIND_BY_WORDS: [RegExp, string][] = [
  * without `autocomplete="postal-code"`, and the state it saved was a form with an invalid postcode (#584).
  */
 export function kindForField(field: FieldIdentity): string | null {
-  const byType = KIND_BY_TYPE[(field.type ?? "").toLowerCase()];
+  const type = (field.type ?? "").toLowerCase();
+  const byType = KIND_BY_TYPE[type];
   if (byType) return byType;
+  // A textarea, an editable element and a search box take any text: "Zoek op postcode of plaats" is a search.
+  if (FREE_FIELD_TYPES.has(type) || (field.role ?? "").toLowerCase() === "searchbox") return null;
   const autocomplete = (field.autocomplete ?? "").toLowerCase();
   for (const [pattern, kind] of KIND_BY_AUTOCOMPLETE) if (pattern.test(autocomplete)) return kind;
+  // An autocomplete that names another field, such as street-address or name, says what the field is.
+  if (autocomplete.split(/\s+/).some((token) => token && !AUTOCOMPLETE_MODIFIERS.test(token))) return null;
   for (const [pattern, kind] of KIND_BY_WORDS) if (pattern.test(field.words)) return kind;
   return null;
 }
@@ -188,5 +198,5 @@ const KIND_NL: Record<string, string> = { postcode: "een postcode", phone: "een 
 export function kindHintNl(typed: string, field: FieldIdentity): string | null {
   if (!FREE_TEXT_KINDS.has(typed)) return null;
   const wanted = kindForField(field);
-  return wanted ? `dit veld lijkt om ${KIND_NL[wanted]} te vragen; daarvoor is \`type <ref> ${wanted}\`` : null;
+  return wanted ? `Dit veld lijkt om ${KIND_NL[wanted]} te vragen. Typ daarvoor de testwaarde ${wanted}: \`type <ref> ${wanted}\`.` : null;
 }

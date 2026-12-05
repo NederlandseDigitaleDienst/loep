@@ -243,7 +243,7 @@ const type: Handler = async (context, args) => {
       const labelledBy = (input.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id ? document.getElementById(id)?.textContent ?? "" : ""));
       const labels = [...(input.labels ?? [])].map((label) => label.textContent ?? "");
       const words = [input.getAttribute("name"), input.id, input.getAttribute("aria-label"), input.getAttribute("placeholder"), ...labelledBy, ...labels].filter(Boolean).join(" ");
-      return { value: input.value ?? null, ariaInvalid: input.getAttribute("aria-invalid"), nativeInvalid: typeof input.checkValidity === "function" ? !input.checkValidity() : false, validationMessage: input.validationMessage || null, identity: { type: input.getAttribute("type"), autocomplete: input.getAttribute("autocomplete"), words } };
+      return { value: input.value ?? null, ariaInvalid: input.getAttribute("aria-invalid"), nativeInvalid: typeof input.checkValidity === "function" ? !input.checkValidity() : false, validationMessage: input.validationMessage || null, identity: { type: typeof input.type === "string" ? input.type : input.isContentEditable ? "contenteditable" : null, role: input.getAttribute("role"), autocomplete: input.getAttribute("autocomplete"), words } };
     })
     .catch(() => null);
   const hint = field ? kindHintNl(kind, field.identity) : null;

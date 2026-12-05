@@ -89,6 +89,16 @@ test("a field labelled Postcode asks for a postcode, also without autocomplete (
   for (const words of ["Uw naam", "Titel van uw vraag", "Toelichting", "Straat"]) assert.equal(kindForField({ type: "text", autocomplete: null, words }), null, words);
 });
 
+test("a search box, a textarea, an address line and a field with another autocomplete get no kind, whatever their words say", () => {
+  assert.equal(kindForField({ type: "search", autocomplete: null, words: "q Zoek op postcode of plaats" }), null);
+  assert.equal(kindForField({ type: "text", role: "searchbox", autocomplete: null, words: "q postcode of plaats" }), null);
+  assert.equal(kindForField({ type: "textarea", autocomplete: null, words: "Uw vraag over uw e-mail of telefoonnummer" }), null);
+  assert.equal(kindForField({ type: "text", autocomplete: null, words: "Straat en huisnummer" }), null);
+  assert.equal(kindForField({ type: "text", autocomplete: "street-address", words: "adres postcode" }), null);
+  assert.equal(kindForField({ type: "text", autocomplete: "shipping postal-code", words: "" }), "postcode");
+  assert.equal(kindForField({ type: "text", autocomplete: "off", words: "Postcode" }), "postcode");
+});
+
 test("typing free text into a postcode field gives a hint for the postcode, and only then", () => {
   const postcode = { type: "text", autocomplete: null, words: "Postcode" };
   assert.match(kindHintNl("text", postcode) ?? "", /een postcode.*`type <ref> postcode`/);
