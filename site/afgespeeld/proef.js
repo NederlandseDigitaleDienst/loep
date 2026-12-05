@@ -1040,8 +1040,9 @@
   var otherRepairs = M.repairs.filter(function (r) { return r.criterion !== "2.4.3"; });
   var VO = M.voiceover, R = M.repair, signer = M.signer;
   // When the fields of the observation are written in its moment, in seconds: typing starts and ends.
-  // The numbers go under Bewijs with the sentence that first names them, while the voice says so.
-  var FORM = { checked: [1, 2.4], how: [2.6, 5.4], observed: [5.6, 14.6], machine: 15, end: 16.4 };
+  // On the second line of the moment: typing starts as the voice says the checker writes it down
+  // (about 1.3 s into the line), and no number goes under Bewijs before the voice says Bewijs (4.2 s in).
+  var FORM = { checked: [6.2, 7], how: [7.1, 8.6], observed: [8.7, 14.7], bewijs: 9.4, machine: 14.9, end: 16.3 };
   var SENT = (FORM.observed[1] - FORM.observed[0]) / M.observation.observed.length;
   var OBS_P03 = M.observation.steps.filter(function (s) { return s.id === "v-243-0034"; })[0];
   var SENTENCE = "Tab vanuit het menu Meer opties slaat de rest van de pagina over";
@@ -1930,7 +1931,7 @@
   var evidenceAt = {};
   OB.evidence.forEach(function (id) {
     var i = OB.observed.map(function (o) { return o.ids.indexOf(id) >= 0; }).indexOf(true);
-    evidenceAt[id] = i >= 0 ? sentAt[i].t0 + 0.6 : FORM.observed[1];
+    evidenceAt[id] = Math.max(FORM.bewijs, i >= 0 ? sentAt[i].t0 + 0.6 : FORM.observed[1]);
   });
   var howParts = OB.how.parts.map(function (part) { var k = OB.how.text.indexOf(part.text); return { from: k, to: k + part.text.length, ids: part.ids, by: part.by }; });
   var obNote = node("p", "pf-obs-note");
