@@ -1,0 +1,1 @@
+In afgespeeld/ is nu te zien waar een waarneming in het rapport vandaan komt. Bij 2.4.3 verschijnen de nummers van de metingen van de controleur zodra ze gemeten zijn, en om 15:23:56 schrijft de controleur er de waarneming mee op. In het rapport valt die tekst daarna precies over de derde waarneming in bijlage A, met dezelfde negen nummers onder Bewijs.
