@@ -190,7 +190,8 @@ export class Daemon {
   private constructor(runDir: string, browser: Browser, scope: Scope, limits: DaemonLimits) {
     this.runDir = runDir;
     this.limits = limits;
-    const blockade = new Blockade(runDir);
+    // The visit after a pause asks with the browser and the scope of the sessions, as an agent's next page would.
+    const blockade = new Blockade(runDir, Date.now, undefined, undefined, { browser, scope });
     this.env = { browser, runDir, scope, limits, politeness: new Politeness(limits.navigationDelayMs), blockade };
     // A 429 the run gets makes every session go slower from then on, also the ones already open (#749).
     blockade.watchPace({

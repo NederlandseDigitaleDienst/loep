@@ -52,7 +52,7 @@ test("pending lists the judges by the size of their candidates file, a missing f
   const at = new Date(Date.now() - 60_000).toISOString();
   writeFileSync(join(dir, BLOCKADES_FILE), JSON.stringify({ origins: [{ origin: "https://www.example.nl", reason: "outage", at, until: new Date(Date.now() + 240_000).toISOString(), url: home }] }));
   const down = await instrumentPending(dir);
-  assert.match(down.siteOutage!, /^storing van de site: https:\/\/www\.example\.nl antwoordt sinds \d{4}-\d\d-\d\d \d\d:\d\d niet \(geen antwoord of geen verbinding\)\. loep vraagt de site niets tot \d\d:\d\d:\d\d en kijkt dan met één verzoek of ze terug is\. Start geen agents en draai pending na die tijd opnieuw$/);
+  assert.match(down.siteOutage!, /^storing van de site: https:\/\/www\.example\.nl antwoordt sinds \d{4}-\d\d-\d\d \d\d:\d\d niet \(geen antwoord of geen verbinding\)\. loep vraagt de site niets tot \d\d:\d\d:\d\d en kijkt dan met één bezoek in de browser of ze terug is\. Start geen agents en draai pending na die tijd opnieuw$/);
   assert.ok(down.noteNl.startsWith(`${down.siteOutage}. `));
   assert.equal(briefPending(down).siteOutage, down.siteOutage);
   assert.equal(down.phase, "judges", "the work that is open stays open");
@@ -79,7 +79,7 @@ test("pending lists the judges by the size of their candidates file, a missing f
   const refusedAt = new Date(Date.now() - 60_000).toISOString();
   writeFileSync(join(dir, BLOCKADES_FILE), JSON.stringify({ origins: [{ origin: "https://www.example.nl", reason: "refused", at: refusedAt, until: new Date(Date.now() + 240_000).toISOString(), url: `${home}verboden`, status: 403 }] }));
   const refusing = await instrumentPending(dir);
-  assert.match(refusing.siteRefusal!, /^de site weigert deze run: https:\/\/www\.example\.nl weigert sinds \d{4}-\d\d-\d\d \d\d:\d\d de verzoeken van het onderzoek met 403 \(een firewall of botfilter\)\. loep vraagt de site niets tot \d\d:\d\d:\d\d en kijkt dan met één verzoek of ze terug is\. Start geen agents en draai pending na die tijd opnieuw$/);
+  assert.match(refusing.siteRefusal!, /^de site weigert deze run: https:\/\/www\.example\.nl weigert sinds \d{4}-\d\d-\d\d \d\d:\d\d de verzoeken van het onderzoek met 403 \(een firewall of botfilter\)\. loep vraagt de site niets tot \d\d:\d\d:\d\d en kijkt dan met één bezoek in de browser of ze terug is\. Start geen agents en draai pending na die tijd opnieuw$/);
   assert.equal(refusing.siteOutage, undefined, "a refusal is no outage");
   assert.equal(refusing.sitePause, undefined, "a refusal is no 429 pause");
   assert.ok(refusing.noteNl.startsWith(`${refusing.siteRefusal}. `));

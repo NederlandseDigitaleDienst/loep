@@ -61,6 +61,11 @@ export interface ContextOptions {
   storageState?: Awaited<ReturnType<BrowserContext["storageState"]>>;
   /** The run this context belongs to, when the process does not know it otherwise: a session process. A run with secrets has its boundary around every context. */
   runDir?: string;
+  /**
+   * Leave the blockade of the run out of this context: for the one visit that asks after a pause whether the site is
+   * back. The blockade refuses everything during the pause, that visit too, and would ask the site again itself.
+   */
+  withoutBlockade?: boolean;
 }
 
 /**
@@ -607,7 +612,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   const viaCloudflare = new Set<string>();
   cloudflareHosts.set(context, viaCloudflare);
   // The blockade of the run, in a command of the sweep: a site that refused the evaluation is asked nothing, and a 429 it gives ends the asking.
-  const blockade = runBlockade();
+  const blockade = options.withoutBlockade ? null : runBlockade();
   context.on("response", (response) => {
     if (blockade && blockade.ofSite(response.url())) {
       const status = response.status();

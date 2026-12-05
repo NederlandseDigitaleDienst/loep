@@ -48,6 +48,7 @@ test/page-language.test.ts
 test/page-not-loaded.test.ts
 test/page-replaces-helpers.test.ts
 test/paste.test.ts
+test/probe.test.ts
 test/probes.test.ts
 test/quick-testsite.test.ts
 test/reads.test.ts
