@@ -350,9 +350,80 @@ export interface ModelContext {
    * observations of the round that made the model are not in this run any more. Absent when not checked.
    */
   writesSent?: readonly SentWrite[];
+  /**
+   * Per page address: the HTTP status the inventory got (null when the page did not answer), the
+   * fingerprint of what it showed and its title. Absent when not checked.
+   */
+  answers?: Record<string, { status: number | null; contentHash?: string; title?: string }>;
+  /** The addresses the inventory asked for to see the page for a missing address. Absent when not checked. */
+  notFoundProbes?: readonly string[];
 }
 
 const ID = /^[a-z0-9][a-z0-9-]{0,40}$/;
+
+/**
+ * Statuses that say the site was busy at that moment, not what the page is: such a page is
+ * neither an error page nor an ordinary one when page types are checked.
+ */
+const MOMENTARY_STATUSES = new Set([429, 503]);
+
+/**
+ * Whether a status is that of an error page (4xx or 5xx). Null when it says nothing about the
+ * page: no answer, or a site that was busy. A site that answers a missing address with 200 shows
+ * its error page with an ordinary status; only the explorer can tell, so that is not judged here.
+ */
+export function isErrorStatus(status: number | null | undefined): boolean | null {
+  if (status === null || status === undefined || MOMENTARY_STATUSES.has(status)) return null;
+  return status >= 400;
+}
+
+// A description or id that says the page type is the page for an address that does not exist.
+const SAYS_ERROR_PAGE = /\b(404|410|niet[- ]gevonden|foutpagina|not[- ]found|error[- ]page)\b|\b(adres|pagina)\b[^.]{0,40}\b(niet bestaat|bestaat niet)\b/i;
+
+const PAGES_NAMED = 20;
+const andNl = (items: string[]): string => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} en ${items.at(-1)}`);
+const pagesNl = (pages: string[]): string => (pages.length <= PAGES_NAMED ? andNl(pages) : `${pages.slice(0, PAGES_NAMED).join(", ")} en nog ${pages.length - PAGES_NAMED} andere (zie inventory.json)`);
+
+/**
+ * Error pages and ordinary pages in one page type: the sweep measures a few pages of a type, so
+ * the components on the others would silently not be measured (#947). A page with an ordinary
+ * status that shows what an error page of the type shows, by its content or its title (a
+ * `/404.html` that answers 200), is that error page at another address. Also refused: a type
+ * that calls itself the error page while it holds neither a page with an error status nor the
+ * page for a missing address. Returns the problems in Dutch, for the explorer.
+ */
+export function errorPageProblems(pageTypes: readonly { id: string; descriptionNl: string; pages: readonly string[] }[], context: Pick<ModelContext, "answers" | "notFoundProbes">): string[] {
+  if (context.answers === undefined) return [];
+  const answers = context.answers;
+  const probes = context.notFoundProbes ?? [];
+  const statusOf = (page: string): number | null => answers[page]?.status ?? null;
+  const problems: string[] = [];
+  for (const type of pageTypes) {
+    const errors = type.pages.filter((page) => isErrorStatus(statusOf(page)) === true);
+    const errorContent = new Set(errors.flatMap((page) => answers[page]?.contentHash || []));
+    const errorTitles = new Set(errors.flatMap((page) => answers[page]?.title?.trim() || []));
+    const sameAsError = (page: string): boolean => Boolean((answers[page]?.contentHash && errorContent.has(answers[page].contentHash)) || (answers[page]?.title?.trim() && errorTitles.has(answers[page].title.trim())));
+    const ordinary = type.pages.filter((page) => isErrorStatus(statusOf(page)) === false && !sameAsError(page));
+    if (ordinary.length === 0) continue;
+    const ordinaryStatuses = [...new Set(ordinary.map(statusOf))];
+    const ordinaryNl =
+      ordinaryStatuses.length === 1
+        ? `${ordinary.length === 1 ? `De pagina ${ordinary[0]} gaf` : `Deze ${ordinary.length} pagina's gaven`} status ${ordinaryStatuses[0]}${ordinary.length === 1 ? "" : `: ${pagesNl(ordinary)}`}.`
+        : `${ordinary.length === 1 ? "Deze pagina gaf" : `Deze ${ordinary.length} pagina's gaven`} geen foutstatus: ${pagesNl(ordinary.map((page) => `${page} (status ${statusOf(page)})`))}.`;
+    if (errors.length > 0) {
+      const errorNl = andNl(errors.map((page) => `${page}${probes.includes(page) ? ", de pagina die de site toont voor een adres dat niet bestaat," : ""} met status ${statusOf(page)}`));
+      problems.push(
+        `Paginatype "${type.id}" zet foutpagina's en gewone pagina's bij elkaar. ${errors.length === 1 ? "De foutpagina is" : "De foutpagina's zijn"} ${errorNl}. ${ordinaryNl} Een foutpagina krijgt een eigen paginatype, want de veegronde meet van elk type maar een paar pagina's en de onderdelen op de andere pagina's worden dan niet gemeten. Deel de gewone pagina's in naar wat er op staat, en open er een paar voordat je ze indeelt: pagina's met dezelfde bouwstenen kunnen heel andere onderdelen hebben.`,
+      );
+    } else if (!type.pages.some((page) => probes.includes(page)) && (SAYS_ERROR_PAGE.test(type.descriptionNl) || SAYS_ERROR_PAGE.test(type.id))) {
+      const probeNl = probes.length > 0 ? ` (in deze run ${andNl([...probes])})` : "";
+      problems.push(
+        `Paginatype "${type.id}" is volgens zijn naam of beschrijving een foutpagina, maar het heeft geen pagina met een foutstatus en niet de pagina voor een adres dat niet bestaat${probeNl}. ${ordinaryNl} Deel deze pagina's in naar wat er op staat, of beschrijf het type zoals de pagina's werkelijk zijn. Toont een van deze pagina's echt de foutpagina van de site, zet haar dan in het paginatype van de pagina voor een adres dat niet bestaat.`,
+      );
+    }
+  }
+  return problems;
+}
 
 /** What `pageTypes` of a component says in site.json when the component is on every page. */
 export const ALL_PAGE_TYPES = "all";
@@ -522,6 +593,8 @@ export function validateSiteModel(value: unknown, context: ModelContext): string
   }
   const unassigned = context.pages.filter((page) => !assigned.has(page));
   if (unassigned.length > 0) problems.push(`${unassigned.length} pagina's staan in geen enkel paginatype: ${unassigned.slice(0, 5).join(", ")}${unassigned.length > 5 ? " ..." : ""}`);
+  // Error pages and ordinary pages apart, so the components on the ordinary ones are measured (#947).
+  problems.push(...errorPageProblems((model.pageTypes as unknown[]).filter((type): type is PageType => isRecord(type) && typeof type.id === "string" && Array.isArray(type.pages) && type.pages.every((page) => typeof page === "string")).map((type) => ({ ...type, descriptionNl: typeof type.descriptionNl === "string" ? type.descriptionNl : "" })), context));
 
   for (const [index, blocker] of model.blockers!.entries()) {
     const where = `blockers[${index}]`;

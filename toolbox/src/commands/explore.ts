@@ -10,11 +10,11 @@ import { EXPLORE_TOTAL_MINUTES, exploreRoundBudget, exploreTime, exploreTimeSpen
 import { agentLoginNl, loginForRun } from "../lib/login.ts";
 import { heldBackSearches, heldBackSearchNl, recordReads, type HeldBackSearch } from "../lib/reads.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
-import { siteLabel } from "../lib/origins.ts";
+import { notFoundProbes, siteLabel } from "../lib/origins.ts";
 import { textHasTerm } from "../lib/searchterm.ts";
 import { sendRefusalsForRun } from "../lib/sendrefusals.ts";
 import { writesForRun, writesSentForRun } from "../lib/writes.ts";
-import { acceptedGapFor, approvedReads, frameAddress, literalSearchTermNl, NOT_OPENED_ON_PAGE_TYPE, POSTCONDITION_NOT_HELD_NL, SEARCH_TERM_PLACEHOLDER, notOpenedAdviceNl, pageTypesToCheck, readSiteModel, REVIEW_MISSING, searchTermForRun, sendsToCandidates, sendsToReplayProblem, SITE_CHECK_FILE, SITE_MODEL_FILE, validateSiteModel, withRunTerms, type ModelContext, type PageType, type Postcondition, type SiteCheck, type SiteModel } from "../lib/sitemodel.ts";
+import { acceptedGapFor, approvedReads, frameAddress, isErrorStatus, literalSearchTermNl, NOT_OPENED_ON_PAGE_TYPE, POSTCONDITION_NOT_HELD_NL, SEARCH_TERM_PLACEHOLDER, notOpenedAdviceNl, pageTypesToCheck, readSiteModel, REVIEW_MISSING, searchTermForRun, sendsToCandidates, sendsToReplayProblem, SITE_CHECK_FILE, SITE_MODEL_FILE, validateSiteModel, withRunTerms, type ModelContext, type PageType, type Postcondition, type SiteCheck, type SiteModel } from "../lib/sitemodel.ts";
 import { cliCall } from "../lib/commands.ts";
 import { LOOK_COMMANDS } from "../lib/verdict.ts";
 import { readObservation } from "../session/observations.ts";
@@ -47,6 +47,8 @@ function fill(template: string, values: Record<string, string>): string {
 export interface ExploreContext {
   baseUrl: string;
   proposedPageTypes: PageType[];
+  /** The pages of the inventory with an error status (4xx or 5xx), and whether it is the page for an address that does not exist. The proposal keeps them apart from ordinary pages. */
+  errorPages?: { url: string; status: number | null; notFoundProbe: boolean }[];
   /** Per proposed page type the widths the stylesheets of its first page name. Absent for an inventory from before they were read. */
   breakpoints?: { pageType: string; widths: number[] }[];
   frames: { address: string; copies: number; embeddedOn: string[]; title: string }[];
@@ -55,11 +57,18 @@ export interface ExploreContext {
 /** What the inventory knows that an explorer should not have to find out again: pages grouped by template, and the frames. */
 export function exploreContext(inventory: Inventory): ExploreContext {
   const own = inventory.pages.filter((page) => !isFrame(page));
+  const probes = new Set(notFoundProbes(inventory));
+  // The template hash only knows which tags a page uses: the error page of a site often uses the same
+  // ones as its ordinary pages. A page with an error status is never proposed with ordinary pages (#947).
   const byTemplate = new Map<string, InventoryPage[]>();
-  for (const page of own) byTemplate.set(page.templateHash, [...(byTemplate.get(page.templateHash) ?? []), page]);
+  for (const page of own) {
+    const key = isErrorStatus(page.status) ? `${page.templateHash} error` : page.templateHash;
+    byTemplate.set(key, [...(byTemplate.get(key) ?? []), page]);
+  }
   const groups = [...byTemplate.values()].sort((a, b) => a[0]!.url.localeCompare(b[0]!.url));
   const mainOf = mainAddresses(inventory.pages);
   const proposedPageTypes = groups.map((pages, index) => ({ id: `type-${index + 1}`, descriptionNl: "", representative: (pages.find((page) => mainOf.get(page.url) === page.url) ?? pages[0]!).url, pages: pages.map((page) => page.url) }));
+  const errorPages = own.filter((page) => isErrorStatus(page.status)).map((page) => ({ url: page.url, status: page.status, notFoundProbe: probes.has(page.url) }));
   const frames = new Map<string, ExploreContext["frames"][number]>();
   for (const page of inventory.pages.filter(isFrame)) {
     const address = frameAddress(page.url);
@@ -69,7 +78,7 @@ export function exploreContext(inventory: Inventory): ExploreContext {
     frames.set(address, entry);
   }
   const breakpoints = groups.flatMap((pages, index) => (pages[0]!.breakpoints ? [{ pageType: `type-${index + 1}`, widths: pages[0]!.breakpoints }] : []));
-  return { baseUrl: inventory.baseUrl, proposedPageTypes, ...(breakpoints.length > 0 ? { breakpoints } : {}), frames: [...frames.values()].map((frame) => ({ ...frame, embeddedOn: frame.embeddedOn.sort() })).sort((a, b) => a.address.localeCompare(b.address)) };
+  return { baseUrl: inventory.baseUrl, proposedPageTypes, errorPages, ...(breakpoints.length > 0 ? { breakpoints } : {}), frames: [...frames.values()].map((frame) => ({ ...frame, embeddedOn: frame.embeddedOn.sort() })).sort((a, b) => a.address.localeCompare(b.address)) };
 }
 
 export interface ExploreOptions {
@@ -102,13 +111,14 @@ export async function explore(runDir: string, options: ExploreOptions = {}): Pro
   const contextPath = join("explore", "context.json");
   await writeJson(join(runDir, contextPath), context);
 
+  const errorUrls = new Set((context.errorPages ?? []).map((page) => page.url));
   const pageCount = context.proposedPageTypes.reduce((sum, type) => sum + type.pages.length, 0);
   const pageTypesSummary = [
     "Het voorstel in het kort:",
     "",
     "| Voorstel | Pagina's | Eerste pagina |",
     "|---|---|---|",
-    ...context.proposedPageTypes.map((type) => `| ${type.id} | ${type.pages.length} | ${type.representative} |`),
+    ...context.proposedPageTypes.map((type) => `| ${type.id}${type.pages.some((page) => errorUrls.has(page)) ? " (foutpagina)" : ""} | ${type.pages.length} | ${type.representative} |`),
   ].join("\n");
   const framesSummary =
     context.frames.length === 0
@@ -202,6 +212,9 @@ async function modelContext(runDir: string, inventory: Inventory): Promise<Model
     requestsSeen: await requestsSeen(runDir),
     looksSeen: await looksSeen(runDir),
     media: Object.fromEntries(inventory.pages.filter((page) => !isFrame(page)).map((page) => [page.url, { audio: Number(page.counts.audio ?? 0), video: Number(page.counts.video ?? 0) }])),
+    // What each page answered: an error page and an ordinary page do not share a page type (#947).
+    answers: Object.fromEntries(inventory.pages.filter((page) => !isFrame(page)).map((page) => [page.url, { status: page.status, contentHash: page.contentHash, title: page.title }])),
+    notFoundProbes: notFoundProbes(inventory),
     // A blocked request to an origin the run may send to is no rule of the model, unless its refusal
     // was about the budget or the boundary rather than permission (#724).
     writes,
@@ -405,6 +418,41 @@ export function aliasRepresentatives(model: SiteModel, inventory: Inventory): st
   });
 }
 
+/** Kinds of things to operate the inventory counts per page, with how a hint names one. */
+const OPERABLE_KINDS: [string, string][] = [
+  ["forms", "een formulier"],
+  ["passwordFields", "een wachtwoordveld"],
+  ["fileInputs", "een veld om een bestand te kiezen"],
+  ["dialogs", "een dialoogvenster"],
+  ["details", "een uitklapper"],
+  ["draggable", "iets om te verslepen"],
+];
+
+/**
+ * Pages of a page type that have something to operate which its representative page lacks, by
+ * the counts of the inventory. The check counts what there is to operate on the representative
+ * only, so such a part is easily lost when the type lumps different pages together (#947). A
+ * hint, not a refusal: many pages of one type can differ in a form without needing a type of their own.
+ */
+export function partsBesideRepresentative(model: SiteModel, inventory: Inventory): string[] {
+  const byUrl = new Map(inventory.pages.map((page) => [page.url, page]));
+  const count = (page: InventoryPage | undefined, kind: string): number => Number(page?.counts[kind] ?? 0) || 0;
+  const hints: string[] = [];
+  for (const type of model.pageTypes) {
+    const representative = byUrl.get(type.representative);
+    if (!representative || type.pages.length < 2) continue;
+    const found = OPERABLE_KINDS.flatMap(([kind, nameNl]) => {
+      if (count(representative, kind) > 0) return [];
+      const pages = type.pages.filter((url) => url !== type.representative && count(byUrl.get(url), kind) > 0);
+      if (pages.length === 0) return [];
+      return [`${nameNl} op ${pages.slice(0, 3).join(", ")}${pages.length > 3 ? ` en nog ${pages.length - 3} andere` : ""}`];
+    });
+    if (found.length === 0) continue;
+    hints.push(`Op pagina's van paginatype "${type.id}" telde de inventaris wat de representatieve pagina ${type.representative} niet heeft: ${found.length === 1 ? found[0] : `${found.slice(0, -1).join("; ")} en ${found.at(-1)}`}. De controle telt alleen op de representatieve pagina. Kijk of daar een onderdeel staat dat het model mist, en geef zo'n pagina een eigen paginatype als ze anders is.`);
+  }
+  return hints;
+}
+
 /**
  * A component's recipe on the representative page of every page type it stands on (of a few, for
  * one on every page: the sweep opens it on all of them), in the window the sweep opens it in there. What the gate would refuse after the sweep is told now, unless the
@@ -480,7 +528,7 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
   const problems = parsed === null ? [`${SITE_MODEL_FILE} is geen geldige JSON`] : validateSiteModel(parsed, context);
   if (problems.length === 0) problems.push(...aliasRepresentatives(parsed as SiteModel, inventory));
   const replays: SiteCheck["replays"] = [];
-  const hintsNl: string[] = [];
+  const hintsNl: string[] = problems.length === 0 ? partsBesideRepresentative(parsed as SiteModel, inventory) : [];
   let operables: SiteCheck["operables"];
   /** A blockade noted since `since` stops the check: such a refusal is no problem of the model, and nothing is written as rejected. */
   const stopAfter = (since: number): void => {
