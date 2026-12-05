@@ -1040,7 +1040,8 @@
   var otherRepairs = M.repairs.filter(function (r) { return r.criterion !== "2.4.3"; });
   var VO = M.voiceover, R = M.repair, signer = M.signer;
   // When the fields of the observation are written in its moment, in seconds: typing starts and ends.
-  var FORM = { checked: [1, 3], how: [3.2, 8.2], observed: [8.6, 20.6], evidence: [20.8, 23.8], machine: 24.2, end: 25.6 };
+  // The numbers go under Bewijs with the sentence that first names them, while the voice says so.
+  var FORM = { checked: [1, 2.4], how: [2.6, 5.4], observed: [5.6, 14.6], machine: 15, end: 16.4 };
   var SENT = (FORM.observed[1] - FORM.observed[0]) / M.observation.observed.length;
   var OBS_P03 = M.observation.steps.filter(function (s) { return s.id === "v-243-0034"; })[0];
   var SENTENCE = "Tab vanuit het menu Meer opties slaat de rest van de pagina over";
@@ -1924,6 +1925,13 @@
   // Where each sentence starts in the text of the field, and when it is typed.
   var sentAt = [], pos = 0;
   OB.observed.forEach(function (o, i) { sentAt.push({ from: pos, to: pos + o.text.length, t0: FORM.observed[0] + i * SENT, t1: FORM.observed[0] + i * SENT + SENT * 0.7 }); pos += o.text.length + 1; });
+  // When a number goes under Bewijs: as the first sentence that names it is written. In this observation
+  // that keeps the order of final.json; a number no sentence names goes at the end.
+  var evidenceAt = {};
+  OB.evidence.forEach(function (id) {
+    var i = OB.observed.map(function (o) { return o.ids.indexOf(id) >= 0; }).indexOf(true);
+    evidenceAt[id] = i >= 0 ? sentAt[i].t0 + 0.6 : FORM.observed[1];
+  });
   var howParts = OB.how.parts.map(function (part) { var k = OB.how.text.indexOf(part.text); return { from: k, to: k + part.text.length, ids: part.ids, by: part.by }; });
   var obNote = node("p", "pf-obs-note");
   obSheet.insertBefore(obNote, obTray);
@@ -1961,7 +1969,7 @@
     if (formShown.observed !== nObs) { formShown.observed = nObs; obField.observed.textContent = obsText.slice(0, nObs); }
     var now = sentence(h);
     if (now >= 0) { OB.observed[now].ids.forEach(function (id) { lit[id] = "pf-lit"; }); note = OB.observed[now].by; }
-    OB.evidence.forEach(function (id, k) { if (h >= FORM.evidence[0] + k * (FORM.evidence[1] - FORM.evidence[0]) / OB.evidence.length) toEvidence(id); });
+    OB.evidence.forEach(function (id) { if (h >= evidenceAt[id]) toEvidence(id); });
     Object.keys(obChips).forEach(function (id) {
       var c = obChips[id];
       c.classList.toggle("pf-lit", lit[id] === "pf-lit");
