@@ -550,12 +550,13 @@
  ],
  "check": [
   {
-   "text": "De controleur gaat niet af op dat oordeel, maar probeert het zelf, en drukt drie keer op Tab. Na GitHub verlaat de focus de pagina. Wie met het toetsenbord werkt, slaat zo de rest van de pagina over en raakt de weg kwijt.",
+   "text": "Dan pagina 21, op 700 breed. Drie keer Tab: na GitHub verlaat de focus de pagina. Wie met het toetsenbord werkt, slaat zo de rest van de pagina over en raakt de weg kwijt.",
+   "say": "Dan pagina eenentwintig, op zevenhonderd breed. Drie keer Tab: na GitHub verlaat de focus de pagina. Wie met het toetsenbord werkt, slaat zo de rest van de pagina over en raakt de weg kwijt.",
    "subs": [
-    "De controleur probeert het zelf, drie keer Tab",
+    "Dan P21, op 700 breed",
     {
-     "text": "Na GitHub verlaat de focus de pagina",
-     "from": "Na GitHub"
+     "text": "Drie keer Tab, na GitHub verlaat de focus de pagina",
+     "from": "Drie keer"
     },
     {
      "text": "Wie met het toetsenbord werkt, slaat de rest over",
@@ -593,13 +594,16 @@
    ]
   },
   {
-   "text": "En dat is geen toeval: op pagina 3, bij 1008 breed, verlaat de focus de pagina ook.",
-   "say": "En dat is geen toeval: op pagina drie, bij duizend acht breed, verlaat de focus de pagina ook.",
+   "text": "Ruim twee minuten later schrijft de controleur op wat er te zien was. Onder Bewijs komen negen meetnummers, en elk nummer is een meting die je net zag.",
    "subs": [
-    "En dat is geen toeval",
+    "Ruim twee minuten later schrijft de controleur het op",
     {
-     "text": "Op pagina 3, bij 1008 breed, verlaat de focus ook de pagina",
-     "from": "op pagina drie"
+     "text": "Onder Bewijs komen negen meetnummers",
+     "from": "Onder Bewijs"
+    },
+    {
+     "text": "elk nummer is een meting die je net zag",
+     "from": "en elk"
     }
    ]
   }
@@ -722,6 +726,16 @@
    "say": "En hier staat de bevinding over twee vier drie, in gewone woorden.",
    "subs": [
     "Hier staat de bevinding over 2.4.3, in gewone woorden"
+   ]
+  },
+  {
+   "text": "In bijlage A staat die waarneming woord voor woord, met dezelfde negen nummers.",
+   "subs": [
+    "In bijlage A staat die waarneming woord voor woord",
+    {
+     "text": "met dezelfde negen nummers",
+     "from": "met dezelfde"
+    }
    ]
   }
  ],
@@ -986,6 +1000,39 @@
     {
      "text": "Vraag je assistent een site te toetsen op toegankelijkheid",
      "from": "Vraag je"
+    }
+   ]
+  }
+ ],
+ "w1": [
+  {
+   "text": "De controleur gaat niet af op dat oordeel en probeert het zelf. Eerst pagina drie, op 1008 breed. Menu open, één keer Tab, en de focus is van de pagina af.",
+   "say": "De controleur gaat niet af op dat oordeel en probeert het zelf. Eerst pagina drie, op duizend acht breed. Menu open, één keer Tab, en de focus is van de pagina af.",
+   "subs": [
+    "De controleur probeert het zelf",
+    {
+     "text": "Eerst P03, op 1008 breed",
+     "from": "Eerst pagina"
+    },
+    {
+     "text": "Menu open, één keer Tab",
+     "from": "Menu open"
+    },
+    {
+     "text": "en de focus is van de pagina af",
+     "from": "en de focus"
+    }
+   ]
+  }
+ ],
+ "w3": [
+  {
+   "text": "Dan kijkt de controleur in de code. Het menu staat helemaal achteraan, na de voet.",
+   "subs": [
+    "Dan kijkt de controleur in de code",
+    {
+     "text": "Het menu staat helemaal achteraan, na de voet",
+     "from": "Het menu"
     }
    ]
   }

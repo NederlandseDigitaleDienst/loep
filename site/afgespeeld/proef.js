@@ -1073,7 +1073,7 @@
     voiceover: { hold: 13, lines: [L("Nu luistert loep met een echte schermlezer: VoiceOver in Safari, op " + pn(VO[0].n) + ".", 0.1),
       L("Verderop dient wat VoiceOver zei als bewijs bij de oordelen over 3.3.1, 4.1.2, 4.1.3 en 3.3.7. Geen bevinding steunt erop.", 8.5)] },
     judge: { hold: 13, lines: [L("De beoordelaar van 2.4.3 opent het menu Meer opties op " + pn(M.page) + ", 700 breed, en drukt één keer op Tab. De focus gaat naar GitHub.", 0.1)] },
-    w1: { hold: 10, lines: [L("De controleur gaat niet af op dat oordeel en probeert het zelf. Eerst " + pn(OBS_P03.n) + ", op " + OBS_P03.width + " breed. Menu open, één keer Tab, en de focus is van de pagina af.", 0.1)] },
+    w1: { hold: 11.5, lines: [L("De controleur gaat niet af op dat oordeel en probeert het zelf. Eerst " + pn(OBS_P03.n) + ", op " + OBS_P03.width + " breed. Menu open, één keer Tab, en de focus is van de pagina af.", 0.1)] },
     w3: { hold: 7, lines: [L("Dan kijkt de controleur in de code. Het menu staat helemaal achteraan, na de voet.", 0.1)] },
     check: { hold: 14, lines: [L("Dan " + pn(M.page) + ", op 700 breed. Drie keer Tab: na GitHub verlaat de focus de pagina.", 0.1)] },
     finding: { hold: null, lines: [L("2.4.3 voldoet niet: " + M.finding.title + ".", 0.1),

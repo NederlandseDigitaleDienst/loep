@@ -1,7 +1,7 @@
 {
  "voice": "elevenlabs",
- "seconds": 485.816,
- "fragments": 70,
+ "seconds": 508.556,
+ "fragments": 73,
  "lines": [
   {
    "id": "intro1",
@@ -57,9 +57,9 @@
    "id": "intro3",
    "line": 0,
    "at": 0.002,
-   "hold": 7,
+   "hold": 6,
    "after": 0.1,
-   "subtitle": "Elke zin in het rapport wijst naar een meting. Een oordeel zonder vastgelegde waarneming laat een script niet door.",
+   "subtitle": "Elke bevinding noemt haar metingen. Een oordeel zonder vastgelegde waarneming laat een script niet door.",
    "subs": [
     {
      "at": 0.0,
@@ -99,9 +99,9 @@
    "id": "intro5",
    "line": 0,
    "at": 0.004,
-   "hold": 9,
+   "hold": 10,
    "after": 0.1,
-   "subtitle": "Wat je ziet, gebeurde echt. Elke klik, elke Tab en elke meting komt uit de run, op het tijdstip waarop ze gebeurde. Alleen de klok loopt sneller.",
+   "subtitle": "Niets is verzonnen. Elke klik, Tab en meting komt uit de run, in de volgorde waarin ze gebeurde. De klok loopt sneller, en binnen een stap zijn de tijden verdeeld.",
    "subs": [
     {
      "at": 0.0,
@@ -879,33 +879,83 @@
    "seconds": 7.909
   },
   {
-   "id": "check",
+   "id": "w1",
    "line": 0,
-   "at": 8541.517,
-   "hold": 13,
+   "at": 8514.384,
+   "hold": 10,
    "after": 0.1,
-   "subtitle": "De controleur drukt drie keer op Tab. Na GitHub verlaat de focus de pagina.",
+   "subtitle": "De controleur gaat niet af op dat oordeel en probeert het zelf. Eerst P03, op 1008 breed. Menu open, één keer Tab, en de focus is van de pagina af.",
    "subs": [
     {
      "at": 0.0,
-     "text": "De controleur probeert het zelf, drie keer Tab"
+     "text": "De controleur probeert het zelf"
     },
     {
-     "at": 5.96,
-     "text": "Na GitHub verlaat de focus de pagina"
+     "at": 3.95,
+     "text": "Eerst P03, op 1008 breed"
     },
     {
-     "at": 7.88,
+     "at": 7.17,
+     "text": "Menu open, één keer Tab"
+    },
+    {
+     "at": 9.06,
+     "text": "en de focus is van de pagina af"
+    }
+   ],
+   "spoken": "De controleur gaat niet af op dat oordeel en probeert het zelf. Eerst pagina drie, op 1008 breed. Menu open, één keer Tab, en de focus is van de pagina af.",
+   "file": "w1.mp3",
+   "seconds": 10.905
+  },
+  {
+   "id": "check",
+   "line": 0,
+   "at": 8541.517,
+   "hold": 14,
+   "after": 0.1,
+   "subtitle": "Dan P21, op 700 breed. Drie keer Tab: na GitHub verlaat de focus de pagina.",
+   "subs": [
+    {
+     "at": 0.0,
+     "text": "Dan P21, op 700 breed"
+    },
+    {
+     "at": 3.11,
+     "text": "Drie keer Tab, na GitHub verlaat de focus de pagina"
+    },
+    {
+     "at": 6.55,
      "text": "Wie met het toetsenbord werkt, slaat de rest over"
     },
     {
-     "at": 11.89,
+     "at": 10.89,
      "text": "en raakt de weg kwijt"
     }
    ],
-   "spoken": "De controleur gaat niet af op dat oordeel, maar probeert het zelf, en drukt drie keer op Tab. Na GitHub verlaat de focus de pagina. Wie met het toetsenbord werkt, slaat zo de rest van de pagina over en raakt de weg kwijt.",
+   "spoken": "Dan pagina 21, op 700 breed. Drie keer Tab: na GitHub verlaat de focus de pagina. Wie met het toetsenbord werkt, slaat zo de rest van de pagina over en raakt de weg kwijt.",
    "file": "check.mp3",
-   "seconds": 13.201
+   "seconds": 12.316
+  },
+  {
+   "id": "w3",
+   "line": 0,
+   "at": 8555.234999999999,
+   "hold": 7,
+   "after": 0.1,
+   "subtitle": "Dan kijkt de controleur in de code. Het menu staat helemaal achteraan, na de voet.",
+   "subs": [
+    {
+     "at": 0.0,
+     "text": "Dan kijkt de controleur in de code"
+    },
+    {
+     "at": 2.23,
+     "text": "Het menu staat helemaal achteraan, na de voet"
+    }
+   ],
+   "spoken": "Dan kijkt de controleur in de code. Het menu staat helemaal achteraan, na de voet.",
+   "file": "w3.mp3",
+   "seconds": 4.944
   },
   {
    "id": "c312",
@@ -955,20 +1005,24 @@
    "at": 8712.352,
    "hold": null,
    "after": 4.889,
-   "subtitle": "De controleur vond hetzelfde op een andere pagina, op een andere breedte: P03, 1008 breed. Ook daar verlaat de focus de pagina na het menu.",
+   "subtitle": "Ruim twee minuten later schrijft de controleur op wat er te zien was. Onder Bewijs komen negen meetnummers, en elk nummer is een meting die je net zag.",
    "subs": [
     {
      "at": 0.0,
-     "text": "En dat is geen toeval"
+     "text": "Ruim twee minuten later schrijft de controleur het op"
     },
     {
-     "at": 1.61,
-     "text": "Op pagina 3, bij 1008 breed, verlaat de focus ook de pagina"
+     "at": 4.21,
+     "text": "Onder Bewijs komen negen meetnummers"
+    },
+    {
+     "at": 6.84,
+     "text": "elk nummer is een meting die je net zag"
     }
    ],
-   "spoken": "En dat is geen toeval: op pagina 3, bij 1008 breed, verlaat de focus de pagina ook.",
+   "spoken": "Ruim twee minuten later schrijft de controleur op wat er te zien was. Onder Bewijs komen negen meetnummers, en elk nummer is een meting die je net zag.",
    "file": "finding-2.mp3",
-   "seconds": 6.147
+   "seconds": 9.346
   },
   {
    "id": "f144",
@@ -1128,7 +1182,7 @@
    "id": "report",
    "line": 0,
    "at": 23133.013,
-   "hold": 11.5,
+   "hold": 18,
    "after": 0.1,
    "subtitle": "Om 19:24 loopt de evaluatie nog eens, en het rapport is klaar. loep schrijft het zelf, van voorblad tot bijlagen.",
    "subs": [
@@ -1149,7 +1203,7 @@
    "id": "report",
    "line": 1,
    "at": 23133.013,
-   "hold": 11.5,
+   "hold": 18,
    "after": 7,
    "subtitle": "2.4.3 voldoet niet: “Tab vanuit het menu Meer opties slaat de rest van de pagina over”.",
    "subs": [
@@ -1161,6 +1215,27 @@
    "spoken": "En hier staat de bevinding over 2.4.3, in gewone woorden.",
    "file": "report-2.mp3",
    "seconds": 3.801
+  },
+  {
+   "id": "report",
+   "line": 2,
+   "at": 23133.013,
+   "hold": 18,
+   "after": 12.2,
+   "subtitle": "In bijlage A staat die waarneming woord voor woord, met dezelfde negen nummers.",
+   "subs": [
+    {
+     "at": 0.0,
+     "text": "In bijlage A staat die waarneming woord voor woord"
+    },
+    {
+     "at": 3.21,
+     "text": "met dezelfde negen nummers"
+    }
+   ],
+   "spoken": "In bijlage A staat die waarneming woord voor woord, met dezelfde negen nummers.",
+   "file": "report-3.mp3",
+   "seconds": 4.577
   },
   {
    "id": "sign",
@@ -1475,7 +1550,7 @@
    "at": 34858.984,
    "hold": 4,
    "after": 0.1,
-   "subtitle": "Dit was het hele onderzoek: 29 pagina's, de metingen links, de agents rechts, en 56 oordelen.",
+   "subtitle": "Dit was het hele onderzoek: 29 pagina's, de metingen links, de agents rechts, en 55 oordelen.",
    "subs": [
     {
      "at": 0.0,
@@ -1490,9 +1565,9 @@
    "id": "outro1",
    "line": 0,
    "at": 34858.98499999999,
-   "hold": 7,
+   "hold": 8,
    "after": 0.1,
-   "subtitle": "In drie uur: 7.241 waarnemingen en 56 oordelen. 131 sessies van agents, 21.584 contrastmetingen, 3.670 Tab-stops. 9 criteria voldoen niet.",
+   "subtitle": "In drie uur: 7.241 handelingen van agents en 55 oordelen. 131 sessies van agents, 21.584 contrastmetingen, 3.670 Tab-stops. 9 criteria voldoen niet.",
    "subs": [
     {
      "at": 0.0,
@@ -1551,7 +1626,7 @@
    "at": 34858.986999999994,
    "hold": 9,
    "after": 0.1,
-   "subtitle": "Elke zin is terug te volgen. Van de bevinding in het rapport naar de uitsnede, en van daar naar het commando dat haar maakte, met tijd en sessie.",
+   "subtitle": "Elke bevinding is terug te volgen. Van de bevinding in het rapport naar de metingen eronder, en van elke meting naar de agent die haar deed.",
    "subs": [
     {
      "at": 0.0,
