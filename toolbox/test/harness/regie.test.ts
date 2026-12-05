@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Site } from "../../src/harness/backlog.ts";
 import { regieArgs, regieEnvOf } from "../../src/harness/backend.ts";
 import { isLocalHost, regiePrompt } from "../../src/harness/regie.ts";
+import { tempDir } from "../temp-dir.ts";
 
 const site = (overrides: Partial<Site> = {}): Site => ({
   url: "https://www.voorbeeld.nl/",
@@ -112,7 +111,7 @@ test("de commandoregel heeft de plugin, de tools en de weigeringen die een run n
 });
 
 test("een eigen configuratiemap houdt de instellingen van de gebruiker buiten de run", () => {
-  const home = mkdtempSync(join(tmpdir(), "backlog-regie-"));
+  const home = tempDir("backlog-regie-");
   process.env["LOEP_HOME"] = home;
   assert.equal(regieEnvOf({ agent: "claude", model: "een-model", command: null, passEnv: [] })["CLAUDE_CONFIG_DIR"], join(home, ".loep", "claude-home"));
   // Zonder dit stopt claude -p een subagent die nog loopt na tien minuten, en is de run half af.

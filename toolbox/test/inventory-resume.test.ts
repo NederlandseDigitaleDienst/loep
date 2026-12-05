@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { delineationDifferenceNl, inventory, nextAddress, noteVisited, PROGRESS_FILE, type Inventory, type InventoryDelineation } from "../src/commands/inventory.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const delineation = (over: Partial<InventoryDelineation> = {}): InventoryDelineation => ({ baseUrl: "https://example.test/", origins: ["https://example.test"], maxPages: 40, fixedUrls: null, excludePaths: [], navigationDelayMs: null, loggedIn: false, ...over });
 
@@ -41,7 +41,6 @@ const NUMBERED: Record<string, string[]> = {
 /** Where the walk of the numbered site skips an address, as a document or a failed load does: it is a candidate and marks nothing as visited. */
 const NUMBERED_SKIPPED = new Set(["/groep/1630"]);
 
-
 let server: Server;
 let origin: string;
 /** A site with a part under an excluded path, for the call that must ask nothing the second time. */
@@ -76,7 +75,7 @@ const serve = async (pages: Record<string, string>): Promise<{ server: Server; o
   return { server: started, origin: at };
 };
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-inventory-resume-"));
+  scratch = tempDir("loep-inventory-resume-");
   asked.length = 0;
   ({ server, origin } = await serve(PAGES));
   ({ server: privateServer, origin: privateOrigin } = await serve(PRIVATE_PAGES));

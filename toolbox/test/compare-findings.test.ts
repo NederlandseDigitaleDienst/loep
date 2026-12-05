@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkClassification, classificationIsCurrent, compareTasks, documentOutOfReach, mergeRun, validateClassification, type Classification, type CompareInput, type PreviousComparison } from "../src/commands/compare-findings.ts";
@@ -10,6 +9,7 @@ import type { ReferenceAudit } from "../src/commands/compare.ts";
 import { readJson, sha256File } from "../src/lib/canonical.ts";
 import type { Evaluation } from "../src/lib/evaluation.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const REFERENCE: ReferenceAudit = {
   wcagVersion: "2.2",
@@ -35,7 +35,7 @@ interface Run {
 
 /** A run directory with an evaluation and one page of evidence: enough for the comparison, no browser involved. */
 async function makeRun(reference: ReferenceAudit = REFERENCE, taskCriteria?: string[], change?: (evaluation: Evaluation) => void, previous?: string): Promise<Run> {
-  const dir = mkdtempSync(join(tmpdir(), "compare-findings-"));
+  const dir = tempDir("compare-findings-");
   const evaluation = exampleEvaluation();
   change?.(evaluation);
   await writeFile(join(dir, "evaluation.json"), JSON.stringify(evaluation));

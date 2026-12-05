@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readDossierInFull } from "./fixtures/dossier-reads.ts";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { AGENTS_LOG } from "../src/lib/judged-on.ts";
@@ -20,6 +19,7 @@ import { readJson, sha256File, writeJson } from "../src/lib/canonical.ts";
 import type { Evaluation } from "../src/lib/evaluation.ts";
 import type { Manifest } from "../src/lib/manifest.ts";
 import type { Verdict } from "../src/lib/verdict.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // The whole command `evaluate` on a run that went through all four phases: the sweep on the
 // local test site, and then the verdicts of a judge, a verifier and a finishing round as agents
@@ -35,7 +35,7 @@ let run: string;
 let home: string;
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-evaluate-"));
+  scratch = tempDir("loep-evaluate-");
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log") });
   run = join(scratch, "run");
 });

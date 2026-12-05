@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
@@ -14,6 +12,7 @@ import { downEventTargets, downKind } from "../src/instruments/pointer.ts";
 import { holds } from "../src/session/recipe.ts";
 import type { Surface } from "../src/session/surface.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /**
  * The measurements that close what a full audit of a real site left open: the pointer probes by
@@ -28,7 +27,7 @@ let out: string;
 before(async () => {
   site = await startServer();
   browser = await launchBrowser();
-  out = await mkdtemp(join(tmpdir(), "loep-coverage-"));
+  out = tempDir("loep-coverage-");
 });
 
 after(async () => {

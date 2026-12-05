@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { DISRUPTED_PAGES, DISRUPTIONS, RETRY_AFTER_SECONDS } from "../fixtures/disruptions.ts";
@@ -9,13 +8,14 @@ import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { launchBrowser, newContext } from "../src/browser/session.ts";
 import { isChallenge, servedByCloudflare } from "../src/lib/challenge.ts";
 import { SHORT_RETRY_AFTER_SECONDS } from "../src/session/blockade.ts";
+import { tempDir } from "./temp-dir.ts";
 
 let scratch: string;
 let plain: FixtureServer;
 let disrupted: FixtureServer;
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-disruptions-"));
+  scratch = tempDir("loep-disruptions-");
   plain = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "plain.log") });
   disrupted = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "disrupted.log"), disruptions: { armed: false } });
 });

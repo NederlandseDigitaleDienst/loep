@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readDossierInFull } from "./fixtures/dossier-reads.ts";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { answer } from "../src/commands/answer.ts";
@@ -19,6 +18,7 @@ import { criterionById } from "../src/lib/wcag.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { noTerminal, saysYes } from "./fixtures/terminal.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // The finishing round and the answers of a person, on a run as small as task generation allows.
 // Every criterion here ends "cantTell" after the verifier, each for another reason.
@@ -34,7 +34,7 @@ const PERSON = "mens nodig: of de melding na het versturen door een schermlezer 
 const CHOICE = "keuze nodig: of de afbeelding in de kop een logo is, bepaalt de eigenaar van de site.";
 
 function makeRun(only: string[]) {
-  const dir = mkdtempSync(join(tmpdir(), "loep-finish-"));
+  const dir = tempDir("loep-finish-");
   dirs.push(dir);
   const run = coveredRun([coveredPage("P1", HOME), coveredPage("P2", CONTACT)], {
     dir,

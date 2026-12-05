@@ -1,7 +1,6 @@
 import { briefPending, BUDGETS, instrumentPending } from "../src/commands/instrument-tasks.ts";
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -14,6 +13,7 @@ import { MAX_DOWN_TARGETS, MAX_HOVER_TARGETS, STATES_GROUPS } from "../src/comma
 import { FINISH_FACTOR } from "../src/lib/verdict.ts";
 import { PRICES } from "../src/lib/prices.ts";
 import { recordWrites, type WritePermission } from "../src/lib/writes.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const REMOTE: EstimateBasis = { pages: 29, pagesSource: "sample", pageTypes: 18, pageTypesSource: "tasks", criteria: 56, criteriaSource: "tasks", atOnce: 8, atOnceSource: "option", local: false, scheduling: "pool" };
 const near = (actual: number | null, expected: number, what: string): void => assert.ok(actual !== null && Math.abs(actual - expected) <= 1, `${what}: ${actual}, verwacht ${expected}`);
@@ -35,7 +35,7 @@ const inventoryPage = (templateHash: string, index: number, page: { loadMs?: num
 
 /** A run directory with what the commands leave behind, as far as the estimate reads it. */
 function makeRun(files: { baseUrl: string; templates: string[]; sample?: number; documents?: number; pageTypes?: number; tasks?: { walks: number; criteria: number }; steps?: ManifestStep[]; totals?: Record<string, number>; pages?: Record<string, unknown>[] }): string {
-  const run = mkdtempSync(join(tmpdir(), "estimate-"));
+  const run = tempDir("estimate-");
   const write = (name: string, value: unknown): void => {
     mkdirSync(join(run, name, ".."), { recursive: true });
     writeFileSync(join(run, name), JSON.stringify(value));
@@ -162,7 +162,7 @@ test("right after the inventory the estimate works from the inventory alone and 
   const sharper = estimateRun(makeRun({ baseUrl: "https://voorbeeld.example/", templates: ["a", "a", "b", "c", "c", "c"], sample: 4, documents: 2, pageTypes: 5 }), { atOnce: 6, groups: true });
   assert.deepEqual([sharper.basis.pages, sharper.basis.pagesSource, sharper.basis.pageTypes, sharper.basis.pageTypesSource, sharper.basis.atOnce, sharper.basis.atOnceSource, sharper.basis.scheduling], [4, "sample", 5, "site", 6, "option", "groups"]);
   assert.deepEqual(sharper.notesNl, ["de steekproef heeft 2 documenten; het inlezen daarvan is niet meegeteld"]);
-  assert.throws(() => estimateRun(mkdtempSync(join(tmpdir(), "estimate-"))), /draai eerst inventory/);
+  assert.throws(() => estimateRun(tempDir("estimate-")), /draai eerst inventory/);
 });
 
 test("a budget for sending that is used up stops the next phase: pending and estimate say so, also on this machine", async () => {
@@ -411,7 +411,6 @@ test("the estimate names no path and no person, and keeps its numbers in one pla
   assert.ok(!/\d\.\d/.test(source("commands/estimate.ts")), "commands/estimate.ts bevat een coëfficiënt; die hoort in lib/estimate.ts");
 });
 
-
 /** Synthetic work for the sweep: `pages` pages with these links and controls and this load, on a site elsewhere. */
 function work(pages: number, page: Partial<PageWork> = {}, rest: Partial<SweepWork> = {}): SweepWork {
   return {
@@ -624,7 +623,7 @@ test("the plan names its lanes and parts as the commands name them in their prog
 });
 
 test("a step writes how far it is while it runs, and on finishing gives the seconds of each lane and removes the file", () => {
-  const run = mkdtempSync(join(tmpdir(), "estimate-"));
+  const run = tempDir("estimate-");
   let clock = Date.parse("2026-10-16T08:00:00.000Z");
   const now = (): Date => new Date(clock);
   const file = new ProgressFile(run, "states", ["forms", "pointer"], 5, now);

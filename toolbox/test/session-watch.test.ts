@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
@@ -8,6 +7,7 @@ import { login } from "../src/commands/login.ts";
 import { readSessionWatch, SESSION_WATCH_STOP, startSessionWatch, stopSessionWatch, watchSession } from "../src/commands/watch-session.ts";
 import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, setRunLogin } from "../src/lib/login.ts";
 import { logInOn, ROLE, typeAccount } from "./fixtures/account-login.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /**
  * The watch on the session (2.2.1), on the part of the test site behind the login with a session
@@ -20,7 +20,7 @@ let scratch: string;
 const SESSION_SECONDS = 8;
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-watch-"));
+  scratch = tempDir("loep-watch-");
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log"), sessionSeconds: SESSION_SECONDS });
   origin = fixture.origins.clean;
 });

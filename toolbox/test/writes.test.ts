@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -23,6 +22,7 @@ import type { Observation } from "../src/session/observations.ts";
 import { DEFAULT_DAEMON_LIMITS, GREETING_MS, MESSAGE_VALUES, Politeness, scopeForRun, TEST_VALUES, type Guard } from "../src/session/safety.ts";
 import { openSurface } from "../src/session/surface.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 let site: FixtureServer;
@@ -33,7 +33,7 @@ let permission: WritePermission;
 before(async () => {
   site = await startServer();
   browser = await launchBrowser();
-  run = mkdtempSync(join(tmpdir(), "loep-writes-"));
+  run = tempDir("loep-writes-");
   // Room enough for the tests that are not about the budget for sending; those set their own.
   permission = { ...decideWrites(`${site.origin}/`, { allowWrites: true })!, maxWrites: 100, spacingSeconds: 0 };
 });
@@ -129,7 +129,7 @@ test("a person can declare more than one origin, confirms each of them, and they
   assert.equal(asked.length, 2, "each origin is typed over");
   await assert.rejects(confirmDeclaration(declared, { interactive: true, ask: async () => "https://site.example.nl" }), /niet bevestigd/);
 
-  const dir = mkdtempSync(join(tmpdir(), "writes-two-"));
+  const dir = tempDir("writes-two-");
   try {
     const access = writeAccess(dir, { ...declared, maxWrites: 2, spacingSeconds: 0 }, "test");
     assert.equal(isWriteOrigin(access, "https://site.example.nl/e-mailupdates/"), true);
@@ -439,7 +439,7 @@ test("a form without a required field has no path of its own: its empty submissi
 
 test("a session writes to the test environment of its run only, and says so in the record", async () => {
   reset();
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-session-"));
+  const dir = tempDir("loep-writes-session-");
   await recordWrites(dir, permission);
   assert.deepEqual(writesForRun(dir), permission);
   const scope = await scopeForRun(dir, { scopeUrl: `${site.origin}/` });
@@ -477,7 +477,7 @@ test("a session writes to the test environment of its run only, and says so in t
 });
 
 test("on a local address writes follow each other without a pause, until the budget is used up", () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-local-"));
+  const dir = tempDir("loep-writes-local-");
   try {
     const local = decideWrites(`${site.origin}/`, { allowWrites: true, maxWrites: "3" })!;
     const clock = Date.parse("2026-01-02T10:00:00Z");
@@ -492,7 +492,7 @@ test("on a local address writes follow each other without a pause, until the bud
 });
 
 test("the budget for sending counts for the whole run, keeps the time between two writes and refuses past the maximum", () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-budget-"));
+  const dir = tempDir("loep-writes-budget-");
   try {
     const limited: WritePermission = { ...permission, maxWrites: 3, spacingSeconds: 60 };
     let clock = Date.parse("2026-01-02T10:00:00Z");
@@ -534,7 +534,7 @@ test("the budget for sending counts for the whole run, keeps the time between tw
 const declared = (maxWrites: number): WritePermission => ({ ...permission, local: false, declaredBy: { name: "Iemand", role: "beheerder" }, maxWrites, spacingSeconds: 0 });
 
 test("on a declared test environment the last half of the budget is kept for senders that sent nothing yet; the sessions of one criterion are one sender", () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-share-"));
+  const dir = tempDir("loep-writes-share-");
   try {
     const five = declared(5);
     assert.equal(reservedWrites(five), 2);
@@ -574,7 +574,7 @@ test("on a declared test environment the last half of the budget is kept for sen
 
 test("in the session process each session sends from the share of its criterion, and hears what to do when that is used", async () => {
   reset();
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-share-session-"));
+  const dir = tempDir("loep-writes-share-session-");
   await recordWrites(dir, declared(2));
   const daemon = await Daemon.create(dir, await scopeForRun(dir, { scopeUrl: `${site.origin}/` }), { navigationDelayMs: 0, secondBrowsers: false });
   const loep = async (session: string, command: string, ...args: string[]): Promise<Record<string, unknown>> => (await daemon.handle({ op: "command", session, command, args, options: {} })).print;
@@ -603,7 +603,7 @@ test("in the session process each session sends from the share of its criterion,
 
 test("a session past the budget for sending is held back as without permission, says so, and session list shows what is left", async () => {
   reset();
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-budget-session-"));
+  const dir = tempDir("loep-writes-budget-session-");
   await recordWrites(dir, { ...permission, maxWrites: 1, spacingSeconds: 0 });
   const daemon = await Daemon.create(dir, await scopeForRun(dir, { scopeUrl: `${site.origin}/` }), { navigationDelayMs: 0, secondBrowsers: false });
   const loep = async (session: string, command: string, ...args: string[]): Promise<Record<string, unknown>> => (await daemon.handle({ op: "command", session, command, args, options: {} })).print;
@@ -666,7 +666,7 @@ test("every frame over a socket counts, except one shown to be a heartbeat or a 
 
 test("the answer to a chat message is recorded once, and the same message is played from the recording after that: nothing more goes to the server", async () => {
   reset();
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-replay-"));
+  const dir = tempDir("loep-writes-replay-");
   const limited: WritePermission = { ...permission, maxWrites: 1, spacingSeconds: 0 };
   await recordWrites(dir, limited);
   try {
@@ -722,7 +722,7 @@ test("the answer to a chat message is recorded once, and the same message is pla
 
 test("a frame without a test value goes to the server every time and is never recorded", async () => {
   reset();
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-replay-open-"));
+  const dir = tempDir("loep-writes-replay-open-");
   const limited: WritePermission = { ...permission, maxWrites: 10, spacingSeconds: 0 };
   await recordWrites(dir, limited);
   try {
@@ -744,7 +744,7 @@ test("a frame without a test value goes to the server every time and is never re
 
 test("a frame without a test value is played from a recording after the greeting of the page, so pressing send on an empty field costs one send", async () => {
   reset();
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-replay-empty-"));
+  const dir = tempDir("loep-writes-replay-empty-");
   const limited: WritePermission = { ...permission, maxWrites: 10, spacingSeconds: 0 };
   await recordWrites(dir, limited);
   try {
@@ -766,7 +766,7 @@ test("a frame without a test value is played from a recording after the greeting
 
 test("a search to an origin that may be written to goes the way of a read request: held back as a search without a rule, let through as a read with one, and never sent", async () => {
   reset();
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-search-"));
+  const dir = tempDir("loep-writes-search-");
   await recordWrites(dir, { ...permission, maxWrites: 10, spacingSeconds: 0 });
   const at = `${site.origin}/1/indexes/*/queries`;
   const question = JSON.stringify({ requests: [{ indexName: "gemeente", params: "query=afval" }] });
@@ -802,7 +802,7 @@ test("a search to an origin that may be written to goes the way of a read reques
 });
 
 test("a declared budget without --max-writes grows with the forms and processes of the site model, up to the ceiling the person confirmed (#899)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-scale-"));
+  const dir = tempDir("loep-writes-scale-");
   try {
     const grown: WritePermission = { ...decideWrites("https://site.example.nl/", { testEnvironment: "https://site.example.nl", declaredBy: "Een Beheerder, beheer" })!, spacingSeconds: 0 };
     await recordWrites(dir, grown);
@@ -849,7 +849,7 @@ test("a declared budget without --max-writes grows with the forms and processes 
 });
 
 test("a person raises the budget at a terminal or in the conversation, a running access sees it, and only upward", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-raise-"));
+  const dir = tempDir("loep-writes-raise-");
   const declared: WritePermission = { ...decideWrites("https://site.example.nl/", { testEnvironment: "https://site.example.nl", declaredBy: "Een Beheerder, beheer", maxWrites: "2" })!, spacingSeconds: 0 };
   await recordWrites(dir, declared);
   const yes = (answer: string) => ({ interactive: true, ask: async () => answer });
@@ -878,7 +878,7 @@ test("a person raises the budget at a terminal or in the conversation, a running
 
 test("a socket closed before the server answered leaves no recording, and the next send of the message is real", async () => {
   reset();
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-replay-early-"));
+  const dir = tempDir("loep-writes-replay-early-");
   const limited: WritePermission = { ...permission, maxWrites: 10, spacingSeconds: 0 };
   await recordWrites(dir, limited);
   try {
@@ -912,7 +912,7 @@ test("a socket closed before the server answered leaves no recording, and the ne
 });
 
 test("a recording cut off while the server was still answering is kept as incomplete and never played; without a pattern the path does not count", () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-recordings-"));
+  const dir = tempDir("loep-writes-recordings-");
   try {
     let clock = 0;
     const recordings = socketRecordings(dir, "states", MESSAGE_VALUES, { now: () => clock, sendsTo: [] });
@@ -949,7 +949,7 @@ test("a recording cut off while the server was still answering is kept as incomp
 
 test("the sweep records and plays a chat message the same way, and a session plays what the sweep recorded", async () => {
   reset();
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-replay-sweep-"));
+  const dir = tempDir("loep-writes-replay-sweep-");
   const limited: WritePermission = { ...permission, maxWrites: 1, spacingSeconds: 0 };
   await recordWrites(dir, limited);
   const message = JSON.stringify({ type: "chat", text: TEST_VALUES.text });
@@ -1026,7 +1026,7 @@ const FORM = { naam: TEST_VALUES.name!, email: TEST_VALUES.email!, bericht: TEST
 
 test("a form sent over HTTP is recorded with its redirect, and the same form sent again is answered from the recording: no second claim, and the browser lands on the same page", async () => {
   reset();
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-http-replay-"));
+  const dir = tempDir("loep-writes-http-replay-");
   const limited: WritePermission = { ...permission, maxWrites: 10, spacingSeconds: 0 };
   await recordWrites(dir, limited);
   try {
@@ -1076,7 +1076,7 @@ test("a form sent over HTTP is recorded with its redirect, and the same form sen
 
 test("an answer with a token in it, or a page after the redirect that needs the session, is kept but never played: the next send is real", async () => {
   reset();
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-http-refused-"));
+  const dir = tempDir("loep-writes-http-refused-");
   const limited: WritePermission = { ...permission, maxWrites: 10, spacingSeconds: 0 };
   await recordWrites(dir, limited);
   try {
@@ -1104,7 +1104,7 @@ test("an answer with a token in it, or a page after the redirect that needs the 
 
 test("the sweep answers the same form from a recording too", async () => {
   reset();
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-http-sweep-"));
+  const dir = tempDir("loep-writes-http-sweep-");
   const limited: WritePermission = { ...permission, maxWrites: 10, spacingSeconds: 0 };
   await recordWrites(dir, limited);
   try {
@@ -1169,7 +1169,7 @@ async function sendFrames(page: Page, frames: string[], waitMs = 0): Promise<voi
 
 test("in a session a binary or unknown frame takes one from the budget; the same frame the page sent between two commands passes", async () => {
   reset();
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-frames-"));
+  const dir = tempDir("loep-writes-frames-");
   const limited: WritePermission = { ...permission, maxWrites: 2, spacingSeconds: 0 };
   await recordWrites(dir, limited);
   try {
@@ -1204,7 +1204,7 @@ test("in a session a binary or unknown frame takes one from the budget; the same
     rmSync(dir, { recursive: true, force: true });
   }
   // The session process says when nobody acts: after a command, until the next one.
-  const other = mkdtempSync(join(tmpdir(), "loep-writes-idle-"));
+  const other = tempDir("loep-writes-idle-");
   await recordWrites(other, permission);
   const daemon = await Daemon.create(other, await scopeForRun(other, { scopeUrl: `${site.origin}/` }), { navigationDelayMs: 0, secondBrowsers: false });
   try {
@@ -1223,7 +1223,7 @@ test("a message over a socket counts against the budget for sending and is held 
   const message = (n: number): string => JSON.stringify({ type: "message", n, text: TEST_VALUES.text });
   // A session: the guard of the session process.
   reset();
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-socket-"));
+  const dir = tempDir("loep-writes-socket-");
   await recordWrites(dir, limited);
   try {
     const env = { browser, runDir: dir, scope: await scopeForRun(dir, { scopeUrl: `${site.origin}/` }), limits: DEFAULT_DAEMON_LIMITS, politeness: new Politeness(0) };
@@ -1254,7 +1254,7 @@ test("a message over a socket counts against the budget for sending and is held 
 for (const [name, type] of [["webkit", webkit], ["firefox", firefox]] as const) {
   test(`the setting holds in ${name}: writes reach the test environment and no other origin`, { skip: !existsSync(type.executablePath()) && `${name} is not installed` }, async () => {
     reset();
-    const dir = mkdtempSync(join(tmpdir(), "loep-writes-second-"));
+    const dir = tempDir("loep-writes-second-");
     await recordWrites(dir, permission);
     const other = await type.launch();
     try {
@@ -1283,7 +1283,7 @@ for (const [name, type] of [["webkit", webkit], ["firefox", firefox]] as const) 
 }
 
 test("inventory refuses to start for a site that is not local without a declaration, and stores the setting in the manifest", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-cli-"));
+  const dir = tempDir("loep-writes-cli-");
   const cli = (...args: string[]): Promise<{ stdout: string; stderr: string; code: number }> =>
     promisify(execFile)(process.execPath, [CLI, ...args]).then((output) => ({ ...output, code: 0 }), (error: { stdout: string; stderr: string; code: number }) => error);
   try {
@@ -1321,7 +1321,7 @@ test("inventory refuses to start for a site that is not local without a declarat
 });
 
 test("the evaluation says how many messages were recorded and how often a recording was played", () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-replays-nl-"));
+  const dir = tempDir("loep-writes-replays-nl-");
   try {
     assert.equal(replaysNl(dir), null);
     writeFileSync(join(dir, "opnames.jsonl"), `${JSON.stringify({ id: "a", at: "2026-10-21T09:00:00Z", source: "states", origin: "https://chat.example.nl", path: "/ws", key: "x", frames: [] })}\n`);
@@ -1333,7 +1333,7 @@ test("the evaluation says how many messages were recorded and how often a record
 });
 
 test("a silence of the server is an answer when it lasted, and a token in the address of the socket does not make a message another one", () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-silence-"));
+  const dir = tempDir("loep-writes-silence-");
   try {
     let clock = Date.parse("2026-10-21T17:00:00Z");
     const recordings = socketRecordings(dir, "states", MESSAGE_VALUES, { now: () => clock, sendsTo: [] });
@@ -1359,7 +1359,7 @@ test("a silence of the server is an answer when it lasted, and a token in the ad
 });
 
 test("with a sendsTo pattern a recording is played on an address under the same pattern only", () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-sendsto-"));
+  const dir = tempDir("loep-writes-sendsto-");
   try {
     let clock = Date.parse("2026-10-21T17:00:00Z");
     const sendsTo = ["wss://chat.example.nl/ws/kanaal/*", "wss://chat.example.nl/ws/meldingen/*"];
@@ -1403,7 +1403,7 @@ test("a sendsTo pattern is narrow, falls under the same kind of connection, and 
   assert.match(sendsToReplayProblem('process "aanvraag"', http, [["https://test.example.nl/api/aanvraag/81723"], ["https://test.example.nl/api/anders/1"]])!, /bij de tweede keer .*ging geen verzoek naar een adres onder dit patroon/);
   assert.match(sendsToReplayProblem('process "aanvraag"', http, [[], []])!, /bij de eerste keer .*er ging geen verzoek naar https:\/\/test\.example\.nl/);
   // Only a model that passed check-site and did not change since gives its patterns.
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-approved-"));
+  const dir = tempDir("loep-writes-approved-");
   try {
     const model = JSON.stringify({ components: [{ id: "chat", sendsTo: pattern }, { id: "breed", sendsTo: "wss://chat.example.nl/*" }], processes: [{ id: "aanvraag", sendsTo: http }] });
     writeFileSync(join(dir, "site.json"), model);
@@ -1419,7 +1419,7 @@ test("a sendsTo pattern is narrow, falls under the same kind of connection, and 
 
 test("in the session process a write held back only for the spacing waits for its turn and is sent, instead of being lost", async () => {
   reset();
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-turn-session-"));
+  const dir = tempDir("loep-writes-turn-session-");
   await recordWrites(dir, { ...declared(10), spacingSeconds: 2 });
   const daemon = await Daemon.create(dir, await scopeForRun(dir, { scopeUrl: `${site.origin}/` }), { navigationDelayMs: 0, secondBrowsers: false });
   const loep = async (session: string, command: string, ...args: string[]): Promise<Record<string, unknown>> => (await daemon.handle({ op: "command", session, command, args, options: {} })).print;
@@ -1449,7 +1449,7 @@ test("in the session process a write held back only for the spacing waits for it
 });
 
 test("senders that wait for their turn go in the order they came; one that cannot wait in time keeps its turn and hears when it is", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-turn-"));
+  const dir = tempDir("loep-writes-turn-");
   try {
     const spaced: WritePermission = { ...declared(10), spacingSeconds: 1 };
     const access = writeAccess(dir, spaced, "test");
@@ -1481,7 +1481,7 @@ test("senders that wait for their turn go in the order they came; one that canno
 });
 
 test("a kept turn holds until the time its sender was told, also when the sender before it never comes", () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-turn-kept-"));
+  const dir = tempDir("loep-writes-turn-kept-");
   try {
     let clock = 0;
     const access = writeAccess(dir, { ...declared(10), spacingSeconds: 1 }, "test", () => Date.parse("2026-11-20T12:00:00Z") + clock);
@@ -1501,7 +1501,7 @@ test("a kept turn holds until the time its sender was told, also when the sender
 });
 
 test("a write that waits for its turn stops waiting when its command ends, and is not sent after it", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-writes-turn-ended-"));
+  const dir = tempDir("loep-writes-turn-ended-");
   try {
     const access = writeAccess(dir, { ...declared(10), spacingSeconds: 3 }, "test");
     const url = `${site.origin}/callback`;

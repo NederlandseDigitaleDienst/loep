@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { BrowserContext } from "playwright";
@@ -14,6 +13,7 @@ import { readJson, sha256File, writeJson } from "../src/lib/canonical.ts";
 import type { Manifest } from "../src/lib/manifest.ts";
 import type { Facts } from "../src/lib/rundata.ts";
 import { pageStampPath } from "../src/lib/sweepstamp.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /** A page whose script keeps the browser busy once it has loaded: nothing in it answers any more (#142). */
 
@@ -25,7 +25,7 @@ const PAGE = (title: string, body: string, head = ""): string => `<!doctype html
 const BUSY = `<script>addEventListener("load", () => setTimeout(() => { for (;;) {} }, 0));</script>`;
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-busy-page-"));
+  scratch = tempDir("loep-busy-page-");
   server = createServer((request, response) => {
     const path = new URL(request.url ?? "/", "http://localhost").pathname;
     const html = (status: number, text: string): void => void response.writeHead(status, { "content-type": "text/html; charset=utf-8" }).end(text);

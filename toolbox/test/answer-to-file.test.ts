@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { closeSync, openSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ANSWER_IN_FILE_NL, answerGoesToFile } from "../src/session/client.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
-const dir = mkdtempSync(join(tmpdir(), "loep-answer-"));
+const dir = tempDir("loep-answer-");
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 // Without a session process the client still answers, with an error: enough to see where the answer goes.

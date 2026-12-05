@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { Daemon, type Response } from "../src/session/daemon.ts";
 import type { Observation } from "../src/session/observations.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /**
  * Drag and swipe in a session (#240), on the variant of the test site with the faults: a photo
@@ -18,7 +18,7 @@ let run: string;
 let daemon: Daemon;
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-gestures-"));
+  scratch = tempDir("loep-gestures-");
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log") });
   run = join(scratch, "run");
   const origin = fixture.origins.defect;

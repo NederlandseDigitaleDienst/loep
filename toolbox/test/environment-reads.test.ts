@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
@@ -12,6 +11,7 @@ import { LOGIN_SESSION_FILE } from "../src/lib/login.ts";
 import { fixedReadsLog, fixedReadsOfSweep, fixedReadsUsed, READS_FIXED_LOG, readsAllowedNl, setRunReads, type FixedReadPassed } from "../src/lib/reads.ts";
 import { guardContext, type Guard, type Scope } from "../src/session/safety.ts";
 import { decideWrites, setRunWrites, writeAccess, writeOriginsOf, WRITES_LOG, type WritePermission } from "../src/lib/writes.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // A single-page app on a test environment reads all its data with Connect calls (POST) to an API on a host of its own, and
 // renews its short login with a POST to /refresh. Each of those origins is declared; a host that was not declared gets nothing,
@@ -117,7 +117,7 @@ before(async () => {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   port = (server.address() as AddressInfo).port;
-  run = mkdtempSync(join(tmpdir(), "loep-environment-reads-"));
+  run = tempDir("loep-environment-reads-");
   browser = await launchBrowser();
 });
 
@@ -150,7 +150,7 @@ const connect = (page: Page, url: string): Promise<boolean> =>
   page.evaluate((to) => fetch(to, { method: "POST", credentials: "include", headers: { "content-type": "application/json", "connect-protocol-version": "1" }, body: "{}" }).then((answer) => answer.ok, () => false), url);
 const refresh = (page: Page, url: string): Promise<boolean> =>
   page.evaluate((to) => fetch(to, { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: "{}" }).then((answer) => answer.ok, () => false), url);
-const fresh = (): string => mkdtempSync(join(tmpdir(), "loep-environment-reads-"));
+const fresh = (): string => tempDir("loep-environment-reads-");
 
 /** A context of the sweep on its own run, noting what the rules let through. */
 async function sweep(dir: string, loggedIn: boolean): Promise<{ page: Page; close: () => Promise<void> }> {

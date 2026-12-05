@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { stopRefusedNl, voiceoverStop } from "../src/commands/voiceover.ts";
 import { sha256 } from "../src/lib/canonical.ts";
 import type { Guest, GuestState } from "../src/lib/voiceover.ts";
 import { otherSessionProcesses, type SessionProcess } from "../src/session/client.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // The word a stop leaves on this machine (see markStopping) goes to a home directory of the test's own.
-const home = mkdtempSync(join(tmpdir(), "loep-voiceover-stop-"));
+const home = tempDir("loep-voiceover-stop-");
 process.env.HOME = home;
 after(() => rmSync(home, { recursive: true, force: true }));
 
@@ -93,7 +93,7 @@ test("the refusal counts the runs and names the ones that said who they are", ()
 
 test("the session processes of other runs are found by the sockets that answer", async () => {
   // Short, because the path of a Unix socket is limited to about a hundred bytes.
-  const dir = mkdtempSync(join(tmpdir(), "lp-"));
+  const dir = tempDir("lp-");
   const servers: Server[] = [];
   try {
     const ownRun = join(dir, "own");

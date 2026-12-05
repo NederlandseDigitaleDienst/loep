@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { retryOnce } from "../src/browser/session.ts";
 import { recountRecognised, type PictureReport } from "../src/instruments/pictures.ts";
 import { Crowd, inOrder, Slots, sweepAtOnce, Turns } from "../src/lib/atonce.ts";
 import { DEFAULT_DAEMON_LIMITS } from "../src/session/safety.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -214,7 +214,7 @@ describe("a second try alone", () => {
 
 describe("how many at once a run allows", () => {
   const runWith = (limits: Record<string, number> | null): string => {
-    const run = mkdtempSync(join(tmpdir(), "loep-atonce-"));
+    const run = tempDir("loep-atonce-");
     if (limits) {
       mkdirSync(join(run, "observations", "verken"), { recursive: true });
       writeFileSync(join(run, "observations", "verken", "session.json"), JSON.stringify({ session: "verken", startedAt: "2026-10-16T10:00:00.000Z", limits }));

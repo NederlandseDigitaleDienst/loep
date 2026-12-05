@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { startFixture } from "../fixtures/serve.ts";
 import { addressLevels, inventory, linksToFollow, nextAddress, noteVisited, pageLimitNl, pageLimitReason, readsOutsideRunNl, readsOutsideRunOfRunNl, type Inventory } from "../src/commands/inventory.ts";
 import { buildSample } from "../src/commands/sample.ts";
 import { omittedByPageLimit } from "../src/lib/documents.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /** Visit every candidate in the order `inventory` would, when all are known from the start. */
 function visitOrder(urls: string[], limit: number): string[] {
@@ -144,7 +144,7 @@ let server: Server;
 let origin: string;
 let scratch: string;
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-inventory-"));
+  scratch = tempDir("loep-inventory-");
   server = createServer((request, response) => {
     const path = new URL(request.url!, "http://x").pathname;
     if (path === "/sitemap.xml") {
@@ -357,7 +357,6 @@ test("a page with a link whose address Chromium accepts and Node does not is sti
   assert.ok(found.pages.some((page) => page.url === `${at}/verklaring`), "the page with the broken link is in the inventory");
   assert.ok(found.pages.some((page) => page.url === `${at}/contact`), "a link after the broken one is followed");
 });
-
 
 test("a page with a frame whose address Chromium accepts and Node does not is still a page, and its links are followed (#342)", async (context) => {
   const statement = html("Verklaring", ["/"]).replace("</main>", '<iframe src="https://www.example.nl&nbsp; via" title="kaart"></iframe><a href="/contact">Contact</a></main>');
