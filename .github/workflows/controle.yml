@@ -31,7 +31,10 @@
 #   jobs naast elkaar: Lindewaard (de gebreken) en Berkenveen (de tweeling), en dezelfde twee
 #   nog eens met storingen (een 429, een ontbrekende stylesheet, een 503-pagina). In de merge queue
 #   draaien die twee --only-disruptions: alleen de pagina's van de gevallen en die met de
-#   vragenlijst, met alle stappen, en ze toetsen de gevallen en de sleutel op die pagina's. Met
+#   vragenlijst, met alle stappen, en ze toetsen de gevallen en de sleutel op die pagina's. Een
+#   veld dat geen dossier bereikt en niet op toolbox/src/lib/evidence-ignored.json staat, noemen
+#   ze in de tabel zonder te falen: op een paar pagina's wisselt een veld dat alleen iets zegt
+#   als er iets te melden is van run tot run. Alleen een volledige veegronde faalt daarop. Met
 #   de 5 seconden per navigatie na de 429 duurde dat toch 22 tot 25 minuten, langer dan zonder
 #   storingen; de toets gaat daarom na de 429 met 2 seconden verder (#927). De tijd per pagina en
 #   per geval staat in sweep-check.json. De volledige --disruptions duurde langer dan de 45
@@ -357,6 +360,38 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # The four runs of the sweep together: a line of toolbox/src/lib/evidence-ignored.json that arrives in a dossier on
+  # every full run has to go. Each job alone cannot tell, because a field can arrive on one variant and not on the other.
+  # The runs of the merge queue with disruptions measure only a few pages: they do not count for this, and a field
+  # that does not arrive there does not fail this job either (only the full runs do).
+  veegronde-samen:
+    needs: [wijziging, veegronde]
+    if: needs.wijziging.outputs.ja == 'true' && needs.wijziging.outputs.src == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            toolbox/package-lock.json
+      - uses: ./.github/actions/just-and-typst
+      - name: Pakketten, zonder browsers
+        run: cd toolbox && npm ci
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: veegronde-*
+          path: ${{ runner.temp }}/rapporten
+      - name: Bewijs van de vier runs samen
+        run: |
+          r="$RUNNER_TEMP/rapporten"
+          just sweep-check --out "$RUNNER_TEMP/samen" --from-report "$r/veegronde-Lindewaard/sweep-check.json" --from-report "$r/veegronde-Berkenveen/sweep-check.json" --evidence-report "$r/veegronde-Lindewaard-storingen/sweep-check.json" --evidence-report "$r/veegronde-Berkenveen-storingen/sweep-check.json"
+      - name: Tabel in de samenvatting
+        if: always()
+        run: if [ -f "$RUNNER_TEMP/samen/sweep-check.md" ]; then cat "$RUNNER_TEMP/samen/sweep-check.md" >> "$GITHUB_STEP_SUMMARY"; fi
+
   ijkmeting:
     needs: wijziging
     if: needs.wijziging.outputs.ja == 'true'
@@ -413,7 +448,7 @@ jobs:
           if-no-files-found: warn
 
   volledig:
-    needs: [wijziging, installatie, tests, node-22, veegronde, ijkmeting]
+    needs: [wijziging, installatie, tests, node-22, veegronde, veegronde-samen, ijkmeting]
     if: always() && github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -426,10 +461,11 @@ jobs:
           TESTS: ${{ needs.tests.result }}
           NODE22: ${{ needs.node-22.result }}
           VEEGRONDE: ${{ needs.veegronde.result }}
+          SAMEN: ${{ needs.veegronde-samen.result }}
           IJKMETING: ${{ needs.ijkmeting.result }}
           EVENT: ${{ github.event_name }}
         run: |
-          echo "wijziging: $WIJZIGING, installatie: $INSTALLATIE, tests: $TESTS, node 22: $NODE22, veegronde: $VEEGRONDE, ijkmeting: $IJKMETING"
+          echo "wijziging: $WIJZIGING, installatie: $INSTALLATIE, tests: $TESTS, node 22: $NODE22, veegronde: $VEEGRONDE, samen: $SAMEN, ijkmeting: $IJKMETING"
           if [ "$WIJZIGING" = success ] && [ "$NIEUW" != true ] && [ "$EVENT" = pull_request ]; then
             echo "Op een voorstel draait alleen de snelle controle; de volledige draait in de merge queue."
             exit 0
@@ -438,7 +474,7 @@ jobs:
             echo "Vandaag is er niets veranderd; er is niets gecontroleerd."
             exit 0
           fi
-          if [ "$WIJZIGING" = success ] && [ "$INSTALLATIE" = success ] && [ "$TESTS" = success ] && [ "$NODE22" = success ] && [ "$VEEGRONDE" = success ] && [ "$IJKMETING" = success ]; then
+          if [ "$WIJZIGING" = success ] && [ "$INSTALLATIE" = success ] && [ "$TESTS" = success ] && [ "$NODE22" = success ] && [ "$VEEGRONDE" = success ] && { [ "$SAMEN" = success ] || [ "$SAMEN" = skipped ]; } && [ "$IJKMETING" = success ]; then
             exit 0
           fi
           echo "::error::Een deel van de volledige controle is mislukt, afgebroken of overgeslagen."

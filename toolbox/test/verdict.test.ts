@@ -342,8 +342,8 @@ test("an observation belongs to the page it was given, the page it was made on, 
 test("a finding does not move to a criterion where it would be a finding nowhere (#811)", () => {
   const cross = { criterion: "2.1.1", page: "P01", where: "menu in de kop", evidence: ["v143-0003"], noteNl: "De menulinks komen na de voettekst en zijn niet met Tab te bereiken." };
   const moved: Verdict = { ...passed, outcome: "cantTell", rule: "R3", missingNl: ["mens nodig: wat een schermlezer voorleest bij de datum op P01."], observations: [{ ...seen, evidence: ["v143-0002"], ruling: "open" }], crossCandidates: [cross], verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: false, evidence: ["v143-0002"], dropped: "wrongCriterion", belongsTo: "2.1.1", reasonNl: "De menulinks zijn niet te bereiken; dat is een fout bij 2.1.1." }] } };
-  const failedThere: VerificationContext = { ...verifierContext, cannotReceive: (criterion) => (criterion === "2.1.1" ? "the judge of 2.1.1 failed it" : null) };
-  assert.match(validateVerification(moved, failedThere).join(), /the judge of 2\.1\.1 failed it; passed on there it is a finding nowhere\. Keep the finding under this criterion/);
+  const failedThere: VerificationContext = { ...verifierContext, cannotReceive: (criterion) => (criterion === "2.1.1" ? "criterion 2.1.1 is not in this run" : null) };
+  assert.match(validateVerification(moved, failedThere).join(), /criterion 2\.1\.1 is not in this run; passed on there it is a finding nowhere\. Keep the finding under this criterion/);
   assert.deepEqual(validateVerification(moved, { ...failedThere, cannotReceive: () => null }), []);
 });
 

@@ -9,6 +9,7 @@ import { wholePageScreenshot, type ScreenshotClip } from "../browser/screenshot.
 import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadSampled, measureLoaded, newContext, PageContexts, RENDERING, retryOnce, withinPageTime, type ColorScheme, type ContextOptions } from "../browser/session.ts";
 import { LoginExpired } from "../lib/login.ts";
 import { readJson, sha256, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { evidencePath, PAGE_FILES, PAGE_PROBES, writeEvidence } from "../lib/evidence-files.ts";
 import { enginesToRetry, runEngines, type EngineRun } from "../lib/engines.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { ProgressFile } from "../lib/progress.ts";
@@ -111,9 +112,9 @@ async function contentNow(browser: Browser, entry: SampleItem, sweep: ModelSweep
  * stamp of an earlier sweep: the next collect measures the page again. The gate names the page as a gap.
  */
 async function noteFailed(runDir: string, entry: SampleItem, error: string): Promise<void> {
-  const path = join(runDir, "pages", entry.slug, "facts.json");
+  const path = evidencePath(join(runDir, "pages", entry.slug), PAGE_FILES, "facts");
   const facts = existsSync(path) ? await readJson<Record<string, unknown>>(path).catch(() => ({})) : {};
-  await writeJson(path, { ...facts, url: entry.url, collectError: error });
+  await writeEvidence(join(runDir, "pages", entry.slug), PAGE_FILES, "facts", { ...facts, url: entry.url, collectError: error });
   await rm(pageStampPath(runDir, entry.slug), { force: true });
 }
 
@@ -183,15 +184,15 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
         if (scheme === "light") noted.content = await contentOf(page);
         // Where an embedded window was measured: on the page it stands on, or on its own and why.
         if (scheme === "light" && placement) {
-          await writeJson(join(dir, "probes", "placement.json"), placement);
+          await writeEvidence(dir, PAGE_PROBES, "placement", placement);
           summary.placement = placement;
         }
-        if (scheme === "light") await writeJson(join(dir, "probes", "overlays.json"), await sweep.overlays(page));
+        if (scheme === "light") await writeEvidence(dir, PAGE_PROBES, "overlays", await sweep.overlays(page));
         // A very tall page is pictured down to a limit; the facts say where the picture stops.
         const shot = await wholePageScreenshot(page, { path: join(dir, `screenshot-${scheme}.png`) });
         if (scheme === "light") clippedAt = shot.clippedAt;
         const engines = await runEngines(page);
-        await writeJson(join(dir, `engines-${scheme}.json`), retriedAfterTimeout ? { ...engines, retriedAfterTimeout: true } : engines);
+        await writeEvidence(dir, PAGE_FILES, scheme === "light" ? "enginesLight" : "enginesDark", retriedAfterTimeout ? { ...engines, retriedAfterTimeout: true } : engines);
         summary[`engines-${scheme}`] = engines.summary;
         if (scheme === "light") {
           const facts = await collectFacts(page);
@@ -199,43 +200,43 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
             facts.screenshotClippedAt = clippedAt;
             summary.screenshotClippedAt = clippedAt;
           }
-          await writeJson(join(dir, "facts.json"), facts);
-          await writeFileAtomic(join(dir, "aria.yaml"), `${await page.locator("body").ariaSnapshot()}\n`);
-          await writeJson(join(dir, "probes", "targetsize.json"), await call(page, "targetSizes"));
+          await writeEvidence(dir, PAGE_FILES, "facts", facts);
+          await writeFileAtomic(evidencePath(dir, PAGE_FILES, "accessibilityTree"), `${await page.locator("body").ariaSnapshot()}\n`);
+          await writeEvidence(dir, PAGE_PROBES, "targetsize", await call(page, "targetSizes"));
           // What there is to operate, for the gate to lay next to the site model.
-          await writeJson(join(dir, "probes", "operables.json"), await pageOperables(page));
-          await writeJson(join(dir, "probes", "scrollregions.json"), await call(page, "scrollRegions"));
-          await writeFileAtomic(join(dir, "text.txt"), `${await call<string>(page, "bodyText")}\n`);
+          await writeEvidence(dir, PAGE_PROBES, "operables", await pageOperables(page));
+          await writeEvidence(dir, PAGE_PROBES, "scrollregions", await call(page, "scrollRegions"));
+          await writeFileAtomic(evidencePath(dir, PAGE_FILES, "text"), `${await call<string>(page, "bodyText")}\n`);
           // Headings, images and blocks of text in the default window: what each other size is compared with.
-          await writeJson(join(dir, "probes", "content.json"), await call(page, "contentInventory"));
+          await writeEvidence(dir, PAGE_PROBES, "content", await call(page, "contentInventory"));
           // The order of the code against the order on screen, and text laid out with spaces or line breaks (1.3.2).
-          await writeJson(join(dir, "probes", "order.json"), await visualOrder(page));
-          await writeJson(join(dir, "probes", "spacedtext.json"), { candidates: await call(page, "spacedText") });
+          await writeEvidence(dir, PAGE_PROBES, "order", await visualOrder(page));
+          await writeEvidence(dir, PAGE_PROBES, "spacedtext", { candidates: await call(page, "spacedText") });
           // The language of text alternatives and names, which the text of the page does not hold, and of its longer blocks of text (3.1.2).
-          await writeJson(join(dir, "probes", "languages.json"), await languagesOf(page, { blocks: "page" }));
+          await writeEvidence(dir, PAGE_PROBES, "languages", await languagesOf(page, { blocks: "page" }));
           // Repeated items and icons that differ only in colour, with the ratio between the colours (1.4.1). It scrolls and scrolls back.
-          await writeJson(join(dir, "probes", "colouronly.json"), await colourOnlyOrReason(page));
+          await writeEvidence(dir, PAGE_PROBES, "colouronly", await colourOnlyOrReason(page));
           // The walk draws its numbered picture itself, before any other key is pressed.
           const walk = await tabWalk(page, { continueAfterFocusLoss: true, fromTop: true, focusDir: join(dir, "probes", "focus"), focusPath: "probes/focus", orderPicture: join(dir, "probes", "tabwalk.png") });
           summary.tabwalk = { outcome: walk.outcome, stops: walk.stopCount };
           // Every picture cut out and read with text recognition (1.4.5); this scrolls, so it comes after what is measured in place.
           const pictures = await picturesWithText(page, join(dir, "probes", "pictures"), "probes/pictures", sweep.pictureCache);
-          await writeJson(join(dir, "probes", "pictures.json"), pictures);
+          await writeEvidence(dir, PAGE_PROBES, "pictures", pictures);
           noted.pictures = pictures;
           summary.pictures = { found: pictures.pictures.length, recognised: pictures.recognised };
           // Taken before the arrow keys and the timers change the page: what the page asked for as it loaded, was scrolled and walked.
-          await writeJson(join(dir, "probes", "hosts.json"), { hosts: [...requested].sort() });
+          await writeEvidence(dir, PAGE_PROBES, "hosts", { hosts: [...requested].sort() });
           // The arrow keys can change the page itself: a slide deck turns to the next slide on every
           // stop. So they come after everything that shows the page as it loaded.
           walk.arrowReach = await arrowReach(page, walk.stops as { path: string[]; tag: string; inputType?: string | null }[]);
-          await writeJson(join(dir, "probes", "tabwalk.json"), walk);
+          await writeEvidence(dir, PAGE_PROBES, "tabwalk", walk);
           // What can be a time limit (2.2.1): every timer with what it did, waiting timers set off now. This changes the page, so it is last.
           const limits = await timeLimits(page, sweep.seededCookies);
-          await writeJson(join(dir, "probes", "timelimits.json"), limits);
+          await writeEvidence(dir, PAGE_PROBES, "timelimits", limits);
           summary.timeLimits = { timers: limits.timers.length, forced: limits.timers.filter((timer) => timer.forced).length };
         } else {
           // The focus indicator is measured again on the dark scheme: its colours differ.
-          await writeJson(join(dir, "probes", "tabwalk-dark.json"), await tabWalk(page, { continueAfterFocusLoss: true, fromTop: true, focusDir: join(dir, "probes", "focus-dark"), focusPath: "probes/focus-dark" }));
+          await writeEvidence(dir, PAGE_PROBES, "tabwalk-dark", await tabWalk(page, { continueAfterFocusLoss: true, fromTop: true, focusDir: join(dir, "probes", "focus-dark"), focusPath: "probes/focus-dark" }));
         }
       });
     } finally {
@@ -252,7 +253,7 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
         // Optional: a page that does not answer this keeps its zoom measurement, and only the text larger is then not laid next to zoom.
         if (probe.name === "zoom200") zoomSizes = await textSizes(page).catch(() => []);
         const { report, visibleControls, clickables, content } = await overflowProbe(page, join(dir, "probes", `${probe.name}.png`));
-        await writeJson(join(dir, "probes", `${probe.name}.json`), { ...probe, ...report, visibleControls, clickables, content });
+        await writeEvidence(dir, PAGE_PROBES, probe.name, { ...probe, ...report, visibleControls, clickables, content });
         summary[probe.name] = { horizontalScroll: report.horizontalScroll, offenders: (report.offenders as unknown[]).length, clipped: (report.clipped as unknown[]).length };
       });
     } finally {
@@ -268,12 +269,12 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
         const targets = await call(page, "targetSizes");
         const named = await collectNamed(page);
         // The order of the code against the order on screen at this width, where blocks can change places (1.3.2).
-        await writeJson(join(dir, "probes", "order-320.json"), await visualOrder(page));
+        await writeEvidence(dir, PAGE_PROBES, "order-320", await visualOrder(page));
         const before = await visibleControlKeys(page);
         const spacing = await textSpacing(page, join(dir, "probes", "smallest-textspacing.png"));
         // A button that only exists with the wider spacing is opened while the spacing is in force.
         const controls = await controlsOnlyWithSpacing(page, before, (index) => ({ path: join(dir, "probes", `smallest-textspacing-opened-${index}.png`), relative: `probes/smallest-textspacing-opened-${index}.png` }));
-        await writeJson(join(dir, "probes", "smallest.json"), { viewport: SMALLEST, targets, ...named, textspacing: { ...spacing, controls } });
+        await writeEvidence(dir, PAGE_PROBES, "smallest", { viewport: SMALLEST, targets, ...named, textspacing: { ...spacing, controls } });
         summary.smallest = { targets: (targets as unknown[]).length, newlyClipped: spacing.newlyClipped.length };
       });
     } finally {
@@ -287,12 +288,12 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
     try {
       await measureLoaded(entry.url, sampledIn(context, "collect:narrow"), async ({ page }) => {
         const narrowShot = await wholePageScreenshot(page, { path: join(dir, "screenshot-narrow.png") });
-        await writeJson(join(dir, "probes", "overlays-narrow.json"), await sweep.overlays(page));
-        await writeJson(join(dir, "probes", "operables-narrow.json"), await pageOperables(page));
+        await writeEvidence(dir, PAGE_PROBES, "overlays-narrow", await sweep.overlays(page));
+        await writeEvidence(dir, PAGE_PROBES, "operables-narrow", await pageOperables(page));
         // What there is to reach with Tab in this window: the walk below is laid next to it.
-        await writeJson(join(dir, "probes", "named-narrow.json"), { ...(await collectNamed(page)), ...(narrowShot.clippedAt ? { screenshotClippedAt: narrowShot.clippedAt } : {}) });
+        await writeEvidence(dir, PAGE_PROBES, "named-narrow", { ...(await collectNamed(page)), ...(narrowShot.clippedAt ? { screenshotClippedAt: narrowShot.clippedAt } : {}) });
         const walk = await tabWalk(page, { continueAfterFocusLoss: true, fromTop: true, focusDir: join(dir, "probes", "focus-narrow"), focusPath: "probes/focus-narrow", orderPicture: join(dir, "probes", "tabwalk-narrow.png") });
-        await writeJson(join(dir, "probes", "tabwalk-narrow.json"), walk);
+        await writeEvidence(dir, PAGE_PROBES, "tabwalk-narrow", walk);
         summary["tabwalk-narrow"] = { outcome: walk.outcome, stops: walk.stopCount };
       });
     } finally {
@@ -307,7 +308,7 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
       await measureLoaded(entry.url, sampledIn(context, "collect:widths"), async ({ page }) => {
         // A page that cannot be laid out again, such as an embedded window measured in its place, says why.
         const found = await betweenWidths(page, join(dir, "probes"), "probes").catch((error: Error) => ({ widthsTried: [], breakpoints: [], controls: [], measuredAt: [], failedNl: error.message.split("\n")[0]! }));
-        await writeJson(join(dir, "probes", "widths.json"), found);
+        await writeEvidence(dir, PAGE_PROBES, "widths", found);
         summary.widths = { tried: found.widthsTried.length, onlyBetween: found.controls.length, measuredAt: found.measuredAt.map((entry) => entry.width) };
       });
     } finally {
@@ -320,13 +321,13 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
     const context = await open({ reducedMotion });
     try {
       await measureLoaded(entry.url, sampledIn(context, `collect:${name}`), async ({ page }) => {
-        if (name === "skiplink") await writeJson(join(dir, "probes", "skiplink.json"), await skipLinkProbe(page));
+        if (name === "skiplink") await writeEvidence(dir, PAGE_PROBES, "skiplink", await skipLinkProbe(page));
         else {
           await page.waitForTimeout(1500);
-          await writeJson(join(dir, "probes", "motion.json"), await call(page, "motionReport"));
+          await writeEvidence(dir, PAGE_PROBES, "motion", await call(page, "motionReport"));
           // This page is thrown away, so the controls that may stop a sound can be tried here.
           const media = await withinTime(MEDIA_LIMIT_MS, () => mediaReport(page, { tryControls: true }));
-          await writeJson(join(dir, "probes", "media.json"), media.ok ? media.value : { note: "Niet gemeten: de meting van audio en video kwam niet terug.", elements: [], framesNotInspected: [{ address: page.url(), reason: media.reason }] });
+          await writeEvidence(dir, PAGE_PROBES, "media", media.ok ? media.value : { note: "Niet gemeten: de meting van audio en video kwam niet terug.", elements: [], framesNotInspected: [{ address: page.url(), reason: media.reason }] });
         }
       });
     } finally {
@@ -339,7 +340,7 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
   {
     const facts = await readJson<{ controls?: Parameters<typeof mayHoldPasteField>[0] }>(join(dir, "facts.json")).catch(() => null);
     if (facts && !mayHoldPasteField(facts.controls ?? [])) {
-      await writeJson(join(dir, "probes", "paste.json"), { note: PASTE_NOTE, pasted: PASTE_KIND, fields: [], skippedNl: "De feiten van de pagina tonen geen wachtwoordveld en geen veld voor een eenmalige code." } satisfies PasteProbe);
+      await writeEvidence(dir, PAGE_PROBES, "paste", { note: PASTE_NOTE, pasted: PASTE_KIND, fields: [], skippedNl: "De feiten van de pagina tonen geen wachtwoordveld en geen veld voor een eenmalige code." } satisfies PasteProbe);
     } else {
       // The probe closes the context it pasted in, so every attempt gets a context of its own. A paste that fails leaves
       // no file: the page is then one the dossier names as not examined, and the rest of the page stands.
@@ -352,7 +353,7 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
         };
         await measureLoaded(entry.url, fresh, async ({ page }) => {
           const probe = await pasteProbe(page, sweep.guard, { passwordFieldsInFacts: passwordFieldsIn(facts?.controls ?? []) });
-          await writeJson(join(dir, "probes", "paste.json"), probe);
+          await writeEvidence(dir, PAGE_PROBES, "paste", probe);
           summary.paste = { fields: probe.fields.length, arrived: probe.fields.filter((field) => field.arrived === true).length, refused: probe.fields.filter((field) => field.arrived === false).length };
         });
       } catch (error) {
@@ -375,7 +376,7 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
       await measureLoaded(entry.url, sampledIn(context, "collect:textscaling"), async ({ page }) => {
         // A page that does not let its font size be set (an embedded window measured in its place can refuse) keeps the rest of its measurements and says why.
         const scaling = await (async () => textScaling(page, await textSizes(page), zoomSizes, join(dir, "probes", "textscaling.png")))().catch((error: Error) => ({ failedNl: `alleen de tekst vergroten lukte niet: ${firstLineOf(error)}` }));
-        await writeJson(join(dir, "probes", "textscaling.json"), scaling);
+        await writeEvidence(dir, PAGE_PROBES, "textscaling", scaling);
         summary.textScaling = "failedNl" in scaling ? { failed: true } : { newlyClipped: scaling.textOnly.newlyClipped.length, textGone: scaling.textOnly.textGone.length, byNeither: scaling.byNeither.length };
       });
     } finally {
@@ -390,7 +391,7 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
       const before = await visibleControlKeys(page);
       const spacing = await textSpacing(page, join(dir, "probes", "textspacing.png"));
       const controls = await controlsOnlyWithSpacing(page, before, (index) => ({ path: join(dir, "probes", `textspacing-opened-${index}.png`), relative: `probes/textspacing-opened-${index}.png` }));
-      await writeJson(join(dir, "probes", "textspacing.json"), { ...spacing, controls });
+      await writeEvidence(dir, PAGE_PROBES, "textspacing", { ...spacing, controls });
       summary.textspacing = { newlyClipped: spacing.newlyClipped.length };
     });
   } finally {
@@ -402,8 +403,8 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
     process.stderr.write(`collect: ${entry.url}: bij het meten ${missedNl(notLoaded)}\n`);
     // Missed again on the one more try: the gate makes it a limitation, and the next collect keeps this measurement.
     const again = retriedAfterMiss ? { notLoadedAgain: true } : {};
-    const facts = await readJson<Record<string, unknown>>(join(dir, "facts.json"));
-    await writeJson(join(dir, "facts.json"), { ...facts, notLoaded, ...again });
+    const facts = await readJson<Record<string, unknown>>(evidencePath(dir, PAGE_FILES, "facts"));
+    await writeEvidence(dir, PAGE_FILES, "facts", { ...facts, notLoaded, ...again });
     Object.assign(summary, { notLoaded, ...again });
   }
   return summary;
@@ -457,7 +458,7 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
           const key = pageKey(sweep.blockersKey, entry);
           const stamp = options.fresh ? null : await readStamp<PageStamp>(pageStampPath(options.run, entry.slug));
           // A rule engine that ran out of time on this page before gets one more try; the measurement taken now is that try, whatever else made it.
-          const timedOut = stamp ? enginesToRetry(await Promise.all(["light", "dark"].map((scheme) => readStamp<EngineRun>(join(options.run, "pages", entry.slug, `engines-${scheme}.json`))))) : [];
+          const timedOut = stamp ? enginesToRetry(await Promise.all((["enginesLight", "enginesDark"] as const).map((key) => readStamp<EngineRun>(evidencePath(join(options.run, "pages", entry.slug), PAGE_FILES, key))))) : [];
           let part: string | undefined;
           const reason = options.fresh
             ? "met --fresh wordt alles opnieuw gemeten"
@@ -512,7 +513,7 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
           process.stderr.write(`collect ${index + 1}/${pages.length} ${entry.url} opnieuw gemeten: ${measured.reason}\n`);
           const pictures = measured.noted.pictures;
           if (pictures && recountRecognised([pictures], seenPictures).length > 0) {
-            await writeJson(join(options.run, "pages", entry.slug, "probes", "pictures.json"), pictures);
+            await writeEvidence(join(options.run, "pages", entry.slug), PAGE_PROBES, "pictures", pictures);
             measured.summary.pictures = { found: pictures.pictures.length, recognised: pictures.recognised };
           }
           const content = measured.noted.content;

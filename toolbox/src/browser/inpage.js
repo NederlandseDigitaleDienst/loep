@@ -1492,6 +1492,31 @@
     return { lost: linesCut > 0, linesCut, linesHidden, pixels };
   }
 
+  /**
+   * A short fingerprint of where everything on the page stands: the box of every element in the
+   * document and its shadow roots, rounded to whole pixels, and the width the page scrolls to.
+   * Two equal fingerprints a while apart mean the layout has come to rest. Reading it forces a
+   * layout but needs no frame, so it also answers in a tab that does not paint.
+   */
+  function layoutSignature() {
+    let hash = 0;
+    let count = 0;
+    const add = (value) => {
+      hash = (Math.imul(hash, 31) + Math.round(value)) | 0;
+    };
+    for (const element of deepElements(document.body)) {
+      const rect = element.getBoundingClientRect();
+      add(rect.left);
+      add(rect.top);
+      add(rect.width);
+      add(rect.height);
+      count++;
+    }
+    add(document.documentElement.scrollWidth);
+    add(document.documentElement.scrollHeight);
+    return `${count}:${hash}`;
+  }
+
   function overflowReport() {
     const viewportWidth = document.documentElement.clientWidth;
     const scrollWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
@@ -3741,6 +3766,7 @@
     sameOriginLinks,
     deepActiveElement,
     overflowReport,
+    layoutSignature,
     applyTextSpacing,
     removeTextSpacing,
     focusState,

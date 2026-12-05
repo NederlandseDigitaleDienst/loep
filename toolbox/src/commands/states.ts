@@ -6,6 +6,7 @@ import { call } from "../browser/call.ts";
 import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadPage, loadSampled, markRefused, newContext, refusedSoFar, retryOnce, settlePage, type WriteGuard } from "../browser/session.ts";
 import { isLogout, LoginExpired, runLoginMark, throwIfLoginExpired } from "../lib/login.ts";
 import { canonicalJson, sha256, slugForUrl, writeJson } from "../lib/canonical.ts";
+import { RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { measuredPages, pageKey, readStamp, STATES_STAMP } from "../lib/sweepstamp.ts";
 import { REFUSED_FOR_RUN } from "../lib/sweep-coverage.ts";
 import { inOrder, Slots, sweepAtOnce, Turns, withSpacing } from "../lib/atonce.ts";
@@ -1363,7 +1364,7 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
       }
       await formsAndArrowsInStatesAgain(sweep, { ...run, states: run.states }, runDir, (opener, rows) => stamp.states[opener.base.id] === opener.key && (rows ?? []).some((row) => row.state === opener.base.id && (row.examined || !opener.open)));
       process.stderr.write(`states: geen pagina is veranderd; overgenomen wat op de pagina's is gevonden, en in ${pressedAgain} toestanden de toetsen opnieuw ingedrukt\n`);
-      await writeJson(join(runDir, "states.json"), run.states);
+      await writeEvidence(runDir, RUN_FILES, "states", run.states);
       await writeJson(join(runDir, STATES_STAMP), { pages: pagesNow, states: stateKeys, writes: writesNow } satisfies StatesStamp);
       await writeManifest(runDir, { command: "states", startedAt, ...run.states.examined, reused: true, statesProbedAgain: pressedAgain }, browser.version());
       return run.states;
@@ -1559,7 +1560,7 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
     // What a probe did not reach because the session ran out is not written down as not there.
     await confirmLogin(browser);
     result.blockers = { closedOnPage: sweep.dismissals.filter((entry) => entry.dismissed).length, notClosed: sweep.dismissals.filter((entry) => !entry.dismissed).map((entry) => ({ url: entry.url, blocker: entry.blocker, reasonNl: entry.reasonNl, where: entry.where })) };
-    await writeJson(join(runDir, "states.json"), result);
+    await writeEvidence(runDir, RUN_FILES, "states", result);
     await writeJson(join(runDir, STATES_STAMP), { pages: pagesNow, states: stateKeys, writes: writesNow } satisfies StatesStamp);
     await writeManifest(runDir, { command: "states", startedAt, ...result.examined, ...(atOnce > 1 ? { atOnce } : {}), laneSeconds: tracked.finish() }, browser.version());
   } finally {

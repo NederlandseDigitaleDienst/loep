@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { maskBytes, maskText } from "./secrets.ts";
 
@@ -67,8 +67,25 @@ export async function writeJson(path: string, value: unknown): Promise<string> {
 }
 
 export async function readJson<T>(path: string): Promise<T> {
-  return JSON.parse(await readFile(path, "utf8")) as T;
+  return observed(path, JSON.parse(await readFile(path, "utf8"))) as T;
 }
+
+export function readJsonSync<T>(path: string): T {
+  return observed(path, JSON.parse(readFileSync(path, "utf8"))) as T;
+}
+
+/**
+ * Sees every JSON file read through here and may stand in for what was read: the check of
+ * lib/evidence-use.ts tags each value with its file, to see which fields reach a dossier.
+ * Null outside that check.
+ */
+let jsonReadObserver: ((path: string, value: unknown) => unknown) | null = null;
+
+export function observeJsonReads(observer: ((path: string, value: unknown) => unknown) | null): void {
+  jsonReadObserver = observer;
+}
+
+const observed = (path: string, value: unknown): unknown => (jsonReadObserver ? jsonReadObserver(path, value) : value);
 
 /**
  * The labels pages go by everywhere, by position in the sample: "P1", or "P01" when the

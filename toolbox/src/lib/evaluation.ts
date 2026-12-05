@@ -13,7 +13,7 @@ import type { RoleExtensions } from "./budget.ts";
 import type { KeyCheck } from "./keycheck.ts";
 import { MODEL_UNKNOWN, type RoleModels } from "./models.ts";
 import type { RecordedVia } from "./recorded.ts";
-import { openPoint, OUTSIDE_SCOPE, shadowPartOf, vendorElementsIn, WITHIN_REACH, type CrossLoop, type Recommendation, type Finding, type Observation, type Outcome, type Verdict } from "./verdict.ts";
+import { openPoint, OUTSIDE_SCOPE, shadowPartOf, vendorElementsIn, WITHIN_REACH, type CrossLoop, type FindingMove, type Recommendation, type Finding, type Observation, type Outcome, type Verdict } from "./verdict.ts";
 import { compareCriterionIds, CRITERIA, en301549Clause, GUIDELINES, PRINCIPLES, understandingUrl, type Criterion, type WcagVersion } from "./wcag.ts";
 
 /** "untested" means no verdict was reached at all; it is never rounded up to anything else. */
@@ -125,6 +125,11 @@ export interface ReportFinding extends Omit<Finding, "owner"> {
    * "unverified": seen once. Absent when no verification was done.
    */
   verification?: { status: "reproduced" | "unverified" | "repeated"; evidence: string[] };
+  /**
+   * A finding a verifier moved to another criterion on which no round there decided (#817): it stands
+   * here so it does not vanish. Absent for every other finding, and in an evaluation from before this was kept.
+   */
+  moved?: FindingMove;
 }
 
 /** The outcomes a person can record for an open point: there is nothing left to leave open. */
@@ -458,6 +463,8 @@ export interface CriterionInput {
   loops?: CrossLoop[];
   /** A round of this criterion was given up on for a storing of the model, and no round after it gave a verdict. */
   outage?: boolean;
+  /** Moved findings that stand at this criterion because no round of the criterion they were moved to decided on them (`strandedFindings`, #817). */
+  stranded?: { finding: Finding; move: FindingMove }[];
 }
 
 const normalise = (text: string): string => text.toLowerCase().replace(/\s+/g, " ").trim();
@@ -510,8 +517,11 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
   // Every other outcome keeps it among its points: an open criterion so it does not read as one that only waits for a person,
   // a failed one or one outside the run so the defect another round saw does not vanish from the report.
   const unruled = input.unruledNl ?? [];
-  const undone = unruled.length > 0 && (reached === "passed" || reached === "inapplicable");
-  const outcome: CriterionOutcome = undone ? "cantTell" : reached;
+  // A moved finding nobody took over is a finding like any other: it fails the criterion it stands at (#817).
+  const stranded = input.stranded ?? [];
+  const kept = stranded.length > 0 && reached !== "failed";
+  const undone = !kept && unruled.length > 0 && (reached === "passed" || reached === "inapplicable");
+  const outcome: CriterionOutcome = kept ? "failed" : undone ? "cantTell" : reached;
   const beforeFinish = verified ?? verdicts.a;
   const byWatch = byPerson && answered.counted.every((answer) => answer.instrument === true);
   const established: Established | null = !final
@@ -548,7 +558,9 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
         : { by: "verification", noteNl: "Vastgesteld bij de controle: een tweede beoordelaar heeft het oordeel van de eerste beoordeling nagegaan." };
   const [principleKey, guidelineKey] = [criterion.id.split(".")[0]!, criterion.id.split(".").slice(0, 2).join(".")];
   const used = new Set<string>();
-  const failedFindings = final?.outcome === "failed" ? final.findings : [];
+  // The moved findings come after those of the verdict, so a finding keeps its place next to the verdict it came from.
+  const failedFindings = [...(final?.outcome === "failed" ? final.findings : []), ...stranded.map((entry) => entry.finding)];
+  const ownCount = failedFindings.length - stranded.length;
   const byPlace = failedFindings.map((finding) => findingId(sitePrefix, criterion.id, finding));
   const findings: ReportFinding[] = failedFindings.map((finding, index) => {
     // Two findings in the same place are different defects: the title tells them apart, so neither reads as
@@ -559,7 +571,10 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
     for (let suffix = 2; used.has(id); suffix++) id = `${base}-${suffix}`;
     used.add(id);
     // A judge may leave out an optional field; the report relies on every field being there.
-    return { ...finding, component: finding.component ?? null, id, criterion: criterion.id };
+    if (index < ownCount) return { ...finding, component: finding.component ?? null, id, criterion: criterion.id };
+    // A moved finding keeps the key it had where it was found, with that criterion before it, so it cannot pass for a finding of this verdict.
+    const { move } = stranded[index - ownCount]!;
+    return { ...finding, key: `${move.from}/${move.key}`, component: finding.component ?? null, id, criterion: criterion.id, moved: move };
   });
   // A recommendation is kept whatever the outcome: it is never part of it.
   const recommendations: ReportRecommendation[] = (final?.recommendations ?? []).map((entry) => {
@@ -570,6 +585,9 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
     used.add(id);
     return { ...entry, component: entry.component ?? null, id, criterion: criterion.id };
   });
+  // A finding that stays here because the criterion it was moved to passed it back is no dropped finding.
+  const keptHere = new Set(stranded.filter((entry) => entry.move.from === criterion.id).map((entry) => entry.move.key));
+  const dropped = droppedFindings(verdicts.a, verified).filter((entry) => !keptHere.has(entry.key));
   // In a failed criterion a point about this investigation does not change the outcome: it is a limit (#318).
   const points = splitPoints([...(answered ? answered.remainingNl : (final?.missingNl ?? [])), ...unruled], outcome);
   return {
@@ -584,7 +602,9 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
     outcome,
     rule: final?.rule ?? null,
     // What a person established is said first: the summary of the agent was written while the question was open.
-    summaryNl: undone
+    summaryNl: kept
+      ? `${strandedSummaryNl(stranded.map((entry) => entry.move))} Het oordeel zonder ${stranded.length === 1 ? "die bevinding" : "die bevindingen"} was ${OUTCOME_LABEL[reached].toLowerCase()}: ${final!.summaryNl}`
+      : undone
       ? `Niet vastgesteld: ${unruled.length === 1 ? "een waarneming die een andere beoordelaar doorgaf, is" : `${unruled.length} waarnemingen die een andere beoordelaar doorgaf, zijn`} door niemand beoordeeld. Het oordeel zonder die ${unruled.length === 1 ? "waarneming" : "waarnemingen"} was ${OUTCOME_LABEL[reached].toLowerCase()}: ${final!.summaryNl}`
       : byPerson
         ? `Een persoon heeft vastgesteld: ${OUTCOME_LABEL[outcome].toLowerCase()}. Dit is vastgesteld door een persoon, niet door een instrument. Het onderzoek zelf kwam niet verder dan: ${final!.summaryNl}`
@@ -600,13 +620,20 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
     ...(answered && answered.counted.length > 0 ? { answers: answered.counted } : {}),
     agreement: "onvolledig",
     challengeNl: verified?.verification?.attackNl ?? null,
-    droppedNl: droppedFindings(verdicts.a, verified).map(droppedLine),
-    ...(verified?.verification ? { dropped: droppedFindings(verdicts.a, verified) } : {}),
+    droppedNl: dropped.map(droppedLine),
+    ...(verified?.verification ? { dropped } : {}),
     procedure: input.procedure,
     provenance: input.provenance,
     ...(input.outage && !byPerson ? { outage: true as const } : {}),
     ...(input.loops && input.loops.length > 0 ? { crossLoops: input.loops } : {}),
   };
+}
+
+/** Why a criterion fails on moved findings alone (#817): a round of the criterion they were moved to passed them back. What its own verdict said comes after this. */
+function strandedSummaryNl(moves: FindingMove[]): string {
+  const one = moves.length === 1;
+  const to = [...new Set(moves.map((move) => move.to))].join(" en ");
+  return `Voldoet niet: de controle plaatste ${one ? "een bevinding" : `${moves.length} bevindingen`} bij ${to}, en een ronde van ${to} gaf ${one ? "die" : "ze"} terug. ${one ? "Ze blijft" : "Ze blijven"} daarom een bevinding bij dit criterium.`;
 }
 
 /** A measurement of one version of loep as a whole, as `validatie/versies/<version>.json` has it. */

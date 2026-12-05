@@ -559,17 +559,28 @@
    * it. Null when nothing does. Only what is in the window can be tested for being covered.
    */
   function blockedPlaces(places) {
-    const modal = [...deepAll()].find((element) => element.ownerDocument === document && ((element.localName === "dialog" && element.matches(":modal")) || (element.getAttribute("aria-modal") === "true" && element.checkVisibility?.()))) ?? null;
+    const modal = openModal(true);
     return places.map((place) => {
       const element = resolveWhere(place.split(" | ")[0]);
       if (!element) return "niet op de pagina";
-      for (let current = element; current; current = composedParent(current)) if (current.inert) return "inert";
-      let inModal = false;
-      for (let current = element; current; current = composedParent(current)) if (current === modal) inModal = true;
-      if (modal && !inModal) return `achter ${where(modal)}`;
+      const layer = blockedByLayer(element, modal);
+      if (layer) return layer;
       const cover = coveredAt(element);
       return cover ? `bedekt door ${cover}` : null;
     });
+  }
+
+  /** The open modal dialog: a native one, and with `ariaToo` also a visible element with aria-modal="true". */
+  function openModal(ariaToo) {
+    return [...deepAll()].find((element) => element.ownerDocument === document && ((element.localName === "dialog" && element.matches(":modal")) || (ariaToo && element.getAttribute("aria-modal") === "true" && element.checkVisibility?.()))) ?? null;
+  }
+
+  /** "inert" or "achter <modal>" when an inert ancestor or an open modal dialog that does not hold the element keeps it from a user; else null. */
+  function blockedByLayer(element, modal) {
+    for (let current = element; current; current = composedParent(current)) if (current.inert) return "inert";
+    if (!modal) return null;
+    for (let current = element; current; current = composedParent(current)) if (current === modal) return null;
+    return `achter ${where(modal)}`;
   }
 
   /** The element painted over one of five points of an element (centre and near the corners), when the element is in the window. */
@@ -648,6 +659,9 @@
   function keepsFocus(place) {
     const element = resolveWhere(place);
     if (!element) return null;
+    // Inert, or behind a native modal dialog: the browser refuses focus, no script takes it away. Unknown, not "does not keep".
+    // An aria-modal dialog leaves the page behind it focusable, so it does not count here.
+    if (blockedByLayer(element, openModal(false))) return null;
     const before = document.activeElement;
     element.focus({ preventScroll: true });
     let active = document.activeElement;

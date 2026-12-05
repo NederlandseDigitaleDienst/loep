@@ -17,6 +17,7 @@ import { readSchedule, windowAt } from "./breedte.ts";
 import { handOutMissing, lockPath, lockPaths, NotStartedError, pauseSite, runSite, spaceForRunNl, StoppedError, transcriptPath } from "./runner.ts";
 import { acquireLock, brokenStateNl, changeSite, isGone, PHASES_NL, readLock, readState, readStateOrThrow, readStateStrict, regieRuns, releaseLock, siteState, standNl, stillRuns, updateSite, type RunnerLock, type SiteState } from "./state.ts";
 import { momentNl } from "./time.ts";
+import { takeoverNl } from "./opencode-config.ts";
 import { askModel, probeProblemNl } from "./probe.ts";
 import { letSignalsIn, signalGroup } from "./process.ts";
 import { startedNl, startedRuns, stopStarted, type Started } from "./started.ts";
@@ -461,6 +462,14 @@ async function setUp(flags: ChoiceFlags): Promise<Choice> {
     raw = await askChoice(before);
   }
   let choice = toChoice(raw);
+  if (choice.agent === "opencode") {
+    // What goes along into an audit, and what does not, before the model is asked with it (#802).
+    try {
+      process.stdout.write(takeoverNl(choice.model));
+    } catch (error) {
+      throw new Error(`deze keuze werkt niet: ${(error as Error).message}. Er is niets bewaard`);
+    }
+  }
   process.stdout.write("loep laat het model een getal in een afbeelding lezen.\n");
   let answer = await askModel(choice);
   let alsoNl = "";

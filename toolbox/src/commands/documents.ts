@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { measurePdf, PREVIEW_PAGES, renderPage } from "../instruments/documents/pdf.ts";
 import { readJson, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { DOCUMENT_FILES, RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { BINARY_REASON_NL, charsetOf, documentDir, documentKind, emptyFacts, kindOfContent, NOT_READ_REASON_NL, originalPath, READ_KINDS, type DocumentFacts, type SampleDocument } from "../lib/documents.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
@@ -133,11 +134,11 @@ export async function documents(runDir: string, options: { fresh?: boolean | und
     for (const [index, document] of chosen.entries()) {
       if (index > 0) await new Promise((resolve) => setTimeout(resolve, POLITE_MS));
       const facts = await fetchAndMeasure(runDir, document, scope, guard);
-      await writeJson(join(runDir, documentDir(document), "facts.json"), facts);
+      await writeEvidence(join(runDir, documentDir(document)), DOCUMENT_FILES, "facts", facts);
       result[facts.status === "read" ? "read" : facts.status === "notRead" ? "notRead" : "failed"]++;
       process.stderr.write(`documents ${document.label} ${facts.status}${facts.reasonNl ? ` (${facts.reasonNl})` : ""} ${document.url}\n`);
     }
-    if (guard.blocked.length > 0) await writeJson(join(runDir, "documents", "blocked.json"), guard.blocked);
+    if (guard.blocked.length > 0) await writeEvidence(runDir, RUN_FILES, "documentsBlocked", guard.blocked);
   }
   const listened = await listenToRunMedia(runDir, { fresh: options.fresh === true, say: (line) => process.stderr.write(`${line}\n`) });
   if (listened.files.length > 0) result.media = { files: listened.files.length, listened: listened.files.filter((row) => row.status === "listened").length, notRead: listened.files.filter((row) => row.status === "notRead").length, notExamined: listened.files.filter((row) => row.status === "notExamined").length };

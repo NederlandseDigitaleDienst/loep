@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadSampled, newContext, retryOnce, withinPageTime, type ColorScheme } from "../browser/session.ts";
 import { readJson, writeJson } from "../lib/canonical.ts";
+import { RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { LoginExpired } from "../lib/login.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { hoverFocusContrast, hoverFocusKey, pageContrast, type PageContrast } from "../instruments/contrast.ts";
@@ -161,7 +162,7 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
     } catch (error) {
       // A session that ran out: what was measured until then is kept, and the next run measures the rest.
       if (error instanceof LoginExpired) {
-        await writeJson(join(runDir, "contrast.json"), results());
+        await writeEvidence(runDir, RUN_FILES, "contrast", results());
         await writeJson(join(runDir, CONTRAST_STAMP), { pages: now });
       }
       throw error;
@@ -169,7 +170,7 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
     const all = results();
     const reused = measuredIn.reduce((sum, entry) => sum + entry.reused, 0);
     const notMeasured = measuredIn.flatMap((entry) => entry.notMeasured);
-    await writeJson(join(runDir, "contrast.json"), all);
+    await writeEvidence(runDir, RUN_FILES, "contrast", all);
     await writeJson(join(runDir, CONTRAST_STAMP), { pages: now });
     if (reused > 0) process.stderr.write(`contrast: ${reused} van ${all.length} metingen overgenomen van pagina's die niet zijn veranderd\n`);
     if (notMeasured.length > 0) process.stderr.write(`contrast: ${notMeasured.length} van ${total} metingen niet gedaan, ook niet bij de tweede poging (${[...new Set(notMeasured.map((entry) => entry.url))].join(", ")}). De bewijspoort telt ze als gat. Draai contrast opnieuw: wat wel is gemeten, wordt overgenomen.\n`);

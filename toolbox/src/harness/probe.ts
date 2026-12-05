@@ -131,7 +131,10 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal, run }: ProbeOpt
   } catch (error) {
     // A full disk, say. It is a reason not to start, as every other one, and not an error of loep.
     cleanUp();
-    return Promise.resolve({ problemNl: `de controle is niet klaar te zetten in ${stateDir()} (${(error as NodeJS.ErrnoException).code ?? "onbekende fout"})`, blind: false });
+    const code = (error as NodeJS.ErrnoException).code;
+    // Without a code it is loep that refuses, such as a key written in the provider of the person: that says why itself.
+    if (code === undefined && error instanceof Error) return Promise.resolve({ problemNl: error.message, blind: false });
+    return Promise.resolve({ problemNl: `de controle is niet klaar te zetten in ${stateDir()} (${code ?? "onbekende fout"})`, blind: false });
   }
   const folder = cwd;
   return new Promise((resolve) => {
@@ -224,7 +227,7 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal, run }: ProbeOpt
       // opencode goes on with another agent when it does not know this one, and only says so. That one may
       // have tools that get the number out of the file without seeing it.
       const other = choice.agent === "opencode" && (FELL_BACK.test(stderr) || toolsUsed(stdout).some((tool) => !ALLOWED.includes(tool)));
-      if (other) return finish("de controle draaide niet met alleen Read. Kijk of je configuratie van OpenCode of je startscript de laag van loep (OPENCODE_CONFIG) vervangt of de agent van de controle uitzet");
+      if (other) return finish("de controle draaide niet met alleen Read. Kijk of je startscript de configuratie van loep vervangt (OPENCODE_CONFIG of XDG_CONFIG_HOME), of iets in ~/.opencode de agent van de controle uitzet");
       const answer = code === 0 ? finalTextOf(choice.agent, stdout) : null;
       if (answer !== null) {
         // One number, perhaps more than once, and the right one: "12 345" counts, and a number inside a longer one or between guesses

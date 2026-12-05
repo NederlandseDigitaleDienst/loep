@@ -148,7 +148,7 @@ test(`after ${MAX_FAILED_NAVIGATIONS} failed navigations while nothing else of t
   try {
     for (let attempt = 1; attempt < MAX_FAILED_NAVIGATIONS; attempt++) assert.equal((await loep("open", "/drop")).print.blockade, undefined);
     const failed = await loep("open", "/drop");
-    assert.match(failed.print.blockade as string, new RegExp(`^storing van de site: ${site.origin.replace(/[.]/g, "\\.")} antwoordt niet, ${MAX_FAILED_NAVIGATIONS} navigaties op rij kregen geen antwoord of geen verbinding \\(de laatste om \\d\\d:\\d\\d\\) en in die tijd laadde niets anders van de site\\. Loep vraagt de site niets tot \\d\\d:\\d\\d:\\d\\d en kijkt dan met één verzoek of ze terug is\\. Dit is geen "niet bereikbaar"`));
+    assert.match(failed.print.blockade as string, new RegExp(`^storing van de site: ${site.origin.replace(/[.]/g, "\\.")} antwoordt niet, ${MAX_FAILED_NAVIGATIONS} navigaties op rij kregen geen antwoord of geen verbinding \\(de laatste om \\d\\d:\\d\\d\\) en in die tijd laadde niets anders van de site\\. Loep vraagt de site niets tot \\d\\d:\\d\\d:\\d\\d en kijkt dan met één bezoek in de browser of ze terug is\\. Dit is geen "niet bereikbaar"`));
     assert.match(failed.print.blockade as string, /stop je sessie en antwoord alleen met "storing van de site"/);
     const [entry] = readBlockades(run);
     assert.deepEqual([entry!.reason, Date.parse(entry!.until!) - Date.parse(entry!.at)], ["outage", FAILURE_PAUSE_SECONDS * 1000]);
@@ -179,11 +179,11 @@ test("after the pause of an outage one request asks whether the site is back: no
     const drops = reached("/drop");
     const index = reached("/");
     const asked = await first.loep("open", "/");
-    assert.match(asked.print.error as string, /De pauze is om: loep kijkt nu met één verzoek of de site terug is\. Wacht een halve minuut en doe dit dan opnieuw$/);
+    assert.match(asked.print.error as string, /De pauze is om: loep kijkt nu met één bezoek in de browser of de site terug is\. Wacht een minuut en doe dit dan opnieuw$/);
     const entries = await settled(down, (now) => now.length === 2);
     // No answer: the next pause is twice as long, and the agent that asks again hears it.
     assert.deepEqual([entries[1]!.reason, Date.parse(entries[1]!.until!) - Date.parse(entries[1]!.at)], ["outage", 2 * FAILURE_PAUSE_SECONDS * 1000]);
-    assert.match((await first.loep("open", "/")).print.error as string, /vraagt de site niets tot \d\d:\d\d:\d\d en kijkt dan met één verzoek/);
+    assert.match((await first.loep("open", "/")).print.error as string, /vraagt de site niets tot \d\d:\d\d:\d\d en kijkt dan met één bezoek in de browser/);
     assert.equal(reached("/drop") - drops, 1, "one request asked whether the site is back");
     assert.equal(reached("/"), index, "no session asked the site");
   } finally {
@@ -200,7 +200,7 @@ test("after the pause of an outage one request asks whether the site is back: no
   } finally {
     await second.daemon.close();
   }
-  assert.match(blockadesNl(up)[0]!, /; de site antwoordde weer om \d\d:\d\d\. In die tijd is daar niets gevraagd\.$/);
+  assert.match(blockadesNl(up)[0]!, /; de site antwoordde weer om \d\d:\d\d, bij een bezoek in de browser\. In die tijd is daar niets gevraagd\.$/);
 });
 
 test("a navigation that loads resets the count, and Retry-After is read as seconds or as a date", () => {
@@ -516,7 +516,7 @@ test("a firewall that refuses two navigations mid-run is a blockade: the refused
     assert.equal(next.ok, false);
     assert.match(next.print.error as string, /\/form\.html is niet opgevraagd: .*De site weigert deze run: /);
     assert.equal(site.requests.length, count, "nothing more reached the site");
-    assert.match((await siteRefusalNl(run))!, new RegExp(`^de site weigert deze run: ${site.origin.replace(/[.]/g, "\\.")} weigert sinds \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d de verzoeken van het onderzoek met 403 \\(een firewall of botfilter\\)\\. loep vraagt de site niets tot \\d\\d:\\d\\d:\\d\\d en kijkt dan met één verzoek of ze terug is\\. Start geen agents en draai pending na die tijd opnieuw$`));
+    assert.match((await siteRefusalNl(run))!, new RegExp(`^de site weigert deze run: ${site.origin.replace(/[.]/g, "\\.")} weigert sinds \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d de verzoeken van het onderzoek met 403 \\(een firewall of botfilter\\)\\. loep vraagt de site niets tot \\d\\d:\\d\\d:\\d\\d en kijkt dan met één bezoek in de browser of ze terug is\\. Start geen agents en draai pending na die tijd opnieuw$`));
   } finally {
     await daemon.close();
   }
@@ -714,7 +714,7 @@ test("an outage pauses longer each time the one request after a pause gets no an
   assert.equal(endOf(blockade.refuses("https://www.example.nl/")!)! - clock, LONGEST_FAILURE_PAUSE_SECONDS * 1000);
   blockade.loaded("https://www.example.nl/");
   assert.equal(blockade.refuses("https://www.example.nl/"), null);
-  assert.match(blockadesNl(run)[0]!, /^https:\/\/www\.example\.nl had een storing: de site antwoordde niet vanaf 2026-10-23 om \d\d:\d\d, en het onderzoek wachtte 7 keer een pauze af; de site antwoordde weer om \d\d:\d\d\./);
+  assert.match(blockadesNl(run)[0]!, /^https:\/\/www\.example\.nl had een storing: de site antwoordde niet vanaf 2026-10-23 om \d\d:\d\d, en het onderzoek wachtte 7 keer een pauze af; de site antwoordde weer om \d\d:\d\d, bij een bezoek in de browser\./, "a page that loads is a visit in the browser");
   // A sweep that may wait no longer than the pause hears why, as an agent does.
   failThrice();
   assert.match(new OriginBlocked("https://www.example.nl/", blockade.refuses("https://www.example.nl/")!).message, /^https:\/\/www\.example\.nl\/ is niet opgevraagd: storing van de site: /);

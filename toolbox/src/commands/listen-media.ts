@@ -14,7 +14,8 @@ import type { MediaElement, MediaReport } from "../instruments/media.ts";
 import { agreementLine } from "../instruments/methods.ts";
 import { MAX_MEDIA_SECONDS, notSpoken, words } from "../instruments/methods/listen.ts";
 import { idOf, type Ran } from "../instruments/methods/registry.ts";
-import { canonicalJson, pageLabels, readJson, sha256, writeJson } from "../lib/canonical.ts";
+import { canonicalJson, pageLabels, readJson, sha256 } from "../lib/canonical.ts";
+import { evidencePath, MEDIA_FILES, RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { LISTEN_LIMITS } from "../lib/listen-limits.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
 import { LONGEST_FAILURE_PAUSE_SECONDS, runBlockade } from "../session/blockade.ts";
@@ -24,7 +25,7 @@ import type { Sample } from "./sample.ts";
 
 /** Raise when what a row holds or how it is measured changes: a row of another version is listened to again. */
 export const LISTEN_VERSION = 1;
-export const LISTENED_FILE = join("media", "listened.json");
+export const LISTENED_FILE = RUN_FILES.mediaListened.file;
 
 export { LISTEN_LIMITS };
 
@@ -290,8 +291,8 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: boolea
         answers.push(...(await Promise.all([decodeMedia(file, work, places, {}, Math.min(FFMPEG_LIMIT_MS, rest)), ...(hearing ? [hearMedia(file, work, languageOf(facts), places, {}, Math.min(WHISPER_LIMIT_MS, rest))] : [])])));
       }
       const listening = weighListening({ facts, tracks, answers, pending: [], notRead: fetched.notRead, streams: fetched.streams, fileRecord: fetched.fileRecord });
-      const resultFile = join(dir, "listen.json");
-      await writeJson(resultFile, listening.result);
+      const resultFile = evidencePath(dir, MEDIA_FILES, "listen");
+      await writeEvidence(dir, MEDIA_FILES, "listen", listening.result);
       const row = listenedRow(base, facts, listening, { transcript: existsSync(places.transcriptPath) ? relative(runDir, places.transcriptPath) : null, result: relative(runDir, resultFile) });
       // A file that was cut off by the time of this sweep says so, as a cut.
       const timedOut = listening.measured.failed.filter((failure) => failure.kind === "timeout").map((failure) => `${idOf(failure)} kreeg niet meer dan ${Math.round(Math.min(limits.fileMs, left) / 60_000)} minuten voor dit bestand`);
@@ -304,8 +305,8 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: boolea
   const listened: Listened = { version: LISTEN_VERSION, method: METHOD_NL, limits: { ...limits, maxSeconds: MAX_MEDIA_SECONDS, maxBytes: MAX_MEDIA_BYTES, downloadMs: MEDIA_DOWNLOAD_MS }, files: rows };
   if (found.length > 0 || existsSync(path)) {
     refuseUnderSeal(join(runDir, "media"));
-    await writeJson(path, listened);
-    if (guard.blocked.length > 0) await writeJson(join(runDir, "media", "blocked.json"), guard.blocked);
+    await writeEvidence(runDir, RUN_FILES, "mediaListened", listened);
+    if (guard.blocked.length > 0) await writeEvidence(runDir, RUN_FILES, "mediaBlocked", guard.blocked);
   }
   return listened;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fittingNumber, fittingTestValue, satisfiesText, type FieldConstraints } from "../src/lib/fitting-value.ts";
+import { fittingNumber, fittingTestValue, kindForField, kindHintNl, satisfiesText, type FieldConstraints } from "../src/lib/fitting-value.ts";
 import { TEST_VALUES } from "../src/session/safety.ts";
 
 const field = (constraints: Partial<FieldConstraints>): FieldConstraints => ({ type: "text", min: null, max: null, step: null, minLength: null, maxLength: null, pattern: null, ...constraints });
@@ -76,4 +76,39 @@ test("length counts characters, and an empty text is left to required", () => {
   assert.equal(satisfiesText("één", field({ maxLength: 3 })), true);
   assert.equal(satisfiesText("ab", field({ minLength: 3 })), false);
   assert.equal(satisfiesText("", field({ minLength: 3, pattern: "x" })), true);
+});
+
+test("a field labelled Postcode asks for a postcode, also without autocomplete (#584)", () => {
+  assert.equal(kindForField({ type: "text", autocomplete: null, words: "postcode Postcode" }), "postcode");
+  assert.equal(kindForField({ type: "text", autocomplete: null, words: "zip" }), "postcode");
+  assert.equal(kindForField({ type: "text", autocomplete: "postal-code", words: "" }), "postcode");
+  assert.equal(kindForField({ type: "tel", autocomplete: null, words: "" }), "phone");
+  assert.equal(kindForField({ type: "text", autocomplete: null, words: "Telefoonnummer" }), "phone");
+  assert.equal(kindForField({ type: "text", autocomplete: null, words: "Geboortedatum (dd-mm-jjjj)" }), "date");
+  assert.equal(kindForField({ type: "text", autocomplete: null, words: "huisnummer" }), "number");
+  for (const words of ["Uw naam", "Titel van uw vraag", "Toelichting", "Straat"]) assert.equal(kindForField({ type: "text", autocomplete: null, words }), null, words);
+});
+
+test("a search box, a textarea, an address line and a field with another autocomplete get no kind, whatever their words say", () => {
+  assert.equal(kindForField({ type: "search", autocomplete: null, words: "q Zoek op postcode of plaats" }), null);
+  assert.equal(kindForField({ type: "text", role: "searchbox", autocomplete: null, words: "q postcode of plaats" }), null);
+  assert.equal(kindForField({ type: "textarea", autocomplete: null, words: "Uw vraag over uw e-mail of telefoonnummer" }), null);
+  assert.equal(kindForField({ type: "text", autocomplete: null, words: "Straat en huisnummer" }), null);
+  assert.equal(kindForField({ type: "text", autocomplete: "street-address", words: "adres postcode" }), null);
+  assert.equal(kindForField({ type: "text", autocomplete: "shipping postal-code", words: "" }), "postcode");
+  assert.equal(kindForField({ type: "text", autocomplete: "off", words: "Postcode" }), "postcode");
+});
+
+test("typing free text into a postcode field gives a hint for the postcode, and only then", () => {
+  const postcode = { type: "text", autocomplete: null, words: "Postcode" };
+  assert.match(kindHintNl("text", postcode) ?? "", /een postcode.*`type <ref> postcode`/);
+  assert.equal(kindHintNl("postcode", postcode), null);
+  // A wrong value on purpose gets no hint.
+  assert.equal(kindHintNl("invalid-email", { type: "email", autocomplete: null, words: "" }), null);
+  assert.equal(kindHintNl("text", { type: "text", autocomplete: null, words: "Uw vraag" }), null);
+  // Every kind the hint can name is a fixed test value.
+  for (const words of ["postcode", "telefoon", "e-mail", "datum", "huisnummer", "website"]) {
+    const kind = kindForField({ type: "text", autocomplete: null, words });
+    assert.ok(kind && kind in TEST_VALUES, words);
+  }
 });

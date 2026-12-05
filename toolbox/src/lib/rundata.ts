@@ -27,6 +27,7 @@ import { mergeWidths, type OperableGroup, type RecipeSteps } from "./operables.t
 import type { Inventory } from "../commands/inventory.ts";
 import type { Sample, SampleItem } from "../commands/sample.ts";
 import { pageLabels, readJson } from "./canonical.ts";
+import { evidencePath, PAGE_FILES, PAGE_PROBES, PAGE_PROBES_LOADED, RUN_FILES, STATE_FILES_LOADED, type PageProbe } from "./evidence-files.ts";
 import { loadDocuments, type DocumentData } from "./documents.ts";
 import type { PageContrast } from "../commands/contrast.ts";
 import type { ControlContrast, GraphicContrast, ShapeContrast } from "../instruments/contrast.ts";
@@ -800,46 +801,27 @@ export async function loadRun(dir: string): Promise<RunData> {
     if (!existsSync(join(pageDir, "probes", "textspacing.json"))) {
       throw new Error(`no collected evidence for ${item.url}; run "collect" first`);
     }
-    const probe = <T>(name: string): Promise<T> => readJson<T>(join(pageDir, "probes", `${name}.json`));
+    const probe = <T>(name: PageProbe): Promise<T> => readJson<T>(evidencePath(pageDir, PAGE_PROBES, name));
+    const has = (name: PageProbe): boolean => existsSync(evidencePath(pageDir, PAGE_PROBES, name));
+    // Every probe the table says is loaded whole, under its name in PageData.
+    const probes: Record<string, unknown> = {};
+    for (const { probe: name, as, required, orNull } of PAGE_PROBES_LOADED) {
+      if (has(name)) probes[as] = await probe(name);
+      else if (orNull) probes[as] = null;
+      else if (required) throw new Error(`no ${PAGE_PROBES[name].file} for ${item.url}; run "collect" again`);
+    }
     pages.push({
       label: labels[index]!,
       item,
       dir: join("pages", item.slug),
-      facts: await readJson<Facts>(join(pageDir, "facts.json")),
+      facts: await readJson<Facts>(evidencePath(pageDir, PAGE_FILES, "facts")),
       engines: {
-        light: await readJson<EngineRun>(join(pageDir, "engines-light.json")),
-        dark: await readJson<EngineRun>(join(pageDir, "engines-dark.json")),
+        light: await readJson<EngineRun>(evidencePath(pageDir, PAGE_FILES, "enginesLight")),
+        dark: await readJson<EngineRun>(evidencePath(pageDir, PAGE_FILES, "enginesDark")),
       },
-      tabwalk: await probe("tabwalk"),
-      tabwalkDark: existsSync(join(pageDir, "probes", "tabwalk-dark.json")) ? await probe("tabwalk-dark") : null,
-      reflow: await probe("reflow"),
-      zoom200: await probe("zoom200"),
-      portrait: await probe("portrait"),
-      textspacing: await probe("textspacing"),
-      targets: await probe("targetsize"),
-      skiplink: await probe("skiplink"),
-      motion: await probe("motion"),
-      scrollRegions: await probe("scrollregions"),
-      ...(existsSync(join(pageDir, "probes", "placement.json")) ? { placement: await probe<Placement>("placement") } : {}),
-      ...(existsSync(join(pageDir, "probes", "named-narrow.json")) ? { narrow: await probe<NonNullable<PageData["narrow"]>>("named-narrow") } : {}),
-      ...(existsSync(join(pageDir, "probes", "content.json")) ? { content: await probe<ContentInventory>("content") } : {}),
-      ...(existsSync(join(pageDir, "probes", "textscaling.json")) ? { textScaling: await probe<NonNullable<PageData["textScaling"]>>("textscaling") } : {}),
-      ...(existsSync(join(pageDir, "probes", "media.json")) ? { media: await probe<MediaReport>("media") } : {}),
-      ...(existsSync(join(pageDir, "probes", "overlays.json")) ? { overlays: await probe<Overlay[]>("overlays") } : {}),
-      ...(existsSync(join(pageDir, "probes", "overlays-narrow.json")) ? { overlaysNarrow: await probe<Overlay[]>("overlays-narrow") } : {}),
-      ...(existsSync(join(pageDir, "probes", "tabwalk-narrow.json")) ? { tabwalkNarrow: await probe("tabwalk-narrow") } : {}),
-      ...(existsSync(join(pageDir, "probes", "smallest.json")) ? { smallest: await probe<NonNullable<PageData["smallest"]>>("smallest") } : {}),
-      ...(existsSync(join(pageDir, "probes", "order.json")) ? { order: await probe<OrderReport>("order") } : {}),
-      ...(existsSync(join(pageDir, "probes", "order-320.json")) ? { order320: await probe<OrderReport>("order-320") } : {}),
-      ...(existsSync(join(pageDir, "probes", "spacedtext.json")) ? { spacedText: await probe<NonNullable<PageData["spacedText"]>>("spacedtext") } : {}),
-      ...(existsSync(join(pageDir, "probes", "languages.json")) ? { languages: await probe<LanguagesFound>("languages") } : {}),
-      ...(existsSync(join(pageDir, "probes", "timelimits.json")) ? { timeLimits: await probe<TimeLimitProbe>("timelimits") } : {}),
-      ...(existsSync(join(pageDir, "probes", "colouronly.json")) ? { colourOnly: await probe<ColourOnlyReport>("colouronly") } : {}),
-      ...(existsSync(join(pageDir, "probes", "pictures.json")) ? { pictures: await probe<PictureReport>("pictures") } : {}),
-      ...(existsSync(join(pageDir, "probes", "paste.json")) ? { paste: await probe<PasteProbe>("paste") } : {}),
-      ...(existsSync(join(pageDir, "probes", "widths.json")) ? { widths: await probe<NonNullable<PageData["widths"]>>("widths") } : {}),
-      ...(existsSync(join(pageDir, "probes", "hosts.json")) ? { requestedHosts: (await probe<{ hosts: string[] }>("hosts")).hosts } : {}),
-      ...(existsSync(join(pageDir, "probes", "operables.json")) ? { operables: mergeWidths(await probe<OperableGroup[]>("operables"), existsSync(join(pageDir, "probes", "operables-narrow.json")) ? await probe<OperableGroup[]>("operables-narrow") : []) } : {}),
+      ...(probes as Pick<PageData, "tabwalk" | "tabwalkDark" | "reflow" | "zoom200" | "portrait" | "textspacing" | "targets" | "skiplink" | "motion" | "scrollRegions">),
+      ...(has("hosts") ? { requestedHosts: (await probe<{ hosts: string[] }>("hosts")).hosts } : {}),
+      ...(has("operables") ? { operables: mergeWidths(await probe<OperableGroup[]>("operables"), has("operables-narrow") ? await probe<OperableGroup[]>("operables-narrow") : []) } : {}),
     });
   }
   const statesPath = join(dir, "states.json");
@@ -858,25 +840,10 @@ export async function loadRun(dir: string): Promise<RunData> {
         contrast: await readJson(join(dir, state.files.contrast)),
         ...(facts?.media ? { media: facts.media } : {}),
         ...(facts ? { facts } : {}),
-        ...(await optional("contrastDark", "contrastDark")),
-        ...(await optional("targets", "targets")),
-        ...(await optional("textSpacing", "textSpacing")),
-        ...(await optional("textScaling", "textScaling")),
-        ...(await optional("order", "order")),
-        ...(await optional("pictures", "pictures")),
-        ...(await optional("languages", "languages")),
-        ...(await optional("colourOnly", "colourOnly")),
-        ...(await optional("tabwalk", "tabwalk")),
+        ...Object.assign({}, ...(await Promise.all(STATE_FILES_LOADED.map(([file, key]) => optional(key, file))))),
         ...(state.files.zoom200 && existsSync(join(dir, state.files.zoom200)) ? { heldAfterZoom200: (await readJson<{ stateStillReachedAfterwards?: boolean | null }>(join(dir, state.files.zoom200))).stateStillReachedAfterwards ?? null } : {}),
-        ...(await optional("focusCovered", "focusCovered")),
-        ...(await optional("timeLimits", "timeLimits")),
-        ...(await optional("timeLimitsAfterSubmit", "timeLimitsAfterSubmit")),
         ...(facts?.counts ? { counts: facts.counts } : {}),
         ...(facts?.iframes ? { iframes: facts.iframes } : {}),
-        ...(await optional("reflow", "reflow")),
-        ...(await optional("zoom200", "zoom200")),
-        ...(await optional("overlays", "overlays")),
-        ...(await optional("paste", "paste")),
       };
     }
   }
@@ -890,7 +857,7 @@ export async function loadRun(dir: string): Promise<RunData> {
   // refusals came before its right: the observations are read for nothing otherwise.
   const namesBlocked = Array.isArray(siteModel?.components) && siteModel.components.some((component) => Array.isArray(component.blockedRequests) && component.blockedRequests.length > 0);
   const evidence = namesBlocked ? { sendRefusals: await sendRefusalsForRun(dir, writes), writesSent: writesSentForRun(dir) } : {};
-  const listenedPath = join(dir, "media", "listened.json");
+  const listenedPath = evidencePath(dir, RUN_FILES, "mediaListened");
   const listened = existsSync(listenedPath) ? await readJson<Listened>(listenedPath).catch(() => null) : null;
   return { states, contrast, dir, inventory, sample, pages, sessionWatch, writes, ...evidence, reads: readsForRun(dir), login: loginForRun(dir), siteModel, siteStates, stateEvidence, documents: loadDocuments(dir, sample.documents), recipes, collectFailed, blockades: readBlockades(dir), listened };
 }

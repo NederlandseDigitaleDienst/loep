@@ -29,6 +29,7 @@ import {
   type ShownOutcome,
   type FindingWeighingDerived,
   type WeighingDerived,
+  movedNl,
 } from "./report-markdown.ts";
 
 /**
@@ -836,6 +837,7 @@ function whoHtml(weighed: FindingWeighingDerived): string {
 function findingText(finding: ReportFinding, titles: Map<string, string>, level: number, weighed?: FindingWeighingDerived): string {
   return rich(
     [
+      ...(finding.moved ? [`<p>${inline(movedNl(finding.moved))}</p>`] : []),
       `${subhead("Wat is er mis", level)}<p>${inline(finding.observedNl)}</p>`,
       `${subhead("Wie heeft er last van", level)}${weighed ? whoHtml(weighed) : `<p>${inline(finding.impactNl)}</p>`}`,
       `${subhead("Oplossing", level)}<p>${inline(finding.fixNl)}</p>`,

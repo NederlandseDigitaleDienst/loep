@@ -6,7 +6,7 @@ import { DEFECTS } from "../fixtures/defects.ts";
 import { EVIDENCE, isAgentOnly } from "../fixtures/evidence.ts";
 import { DISRUPTED_PAGES, DISRUPTIONS, GATE_CHECKS } from "../fixtures/disruptions.ts";
 import { DEFAULT_PORTS } from "../fixtures/serve.ts";
-import { baselineOf, caseTimes, compareWithBaseline, pageOfStep, evaluate, stateEvidenceNoteNl, fixturePorts, installModel, sweepWrites, writesOutsidePermission, KEY_PAGES_WITH_DISRUPTIONS, mergeRows, placeOf, reportMarkdown, summaryLine, SWEEP_PAGES, sweepPlan, type Report, type Row } from "../scripts/sweep-check.ts";
+import { baselineOf, caseTimes, compareWithBaseline, evidenceOfReport, pageOfStep, evaluate, stateEvidenceNoteNl, fixturePorts, installModel, sweepWrites, writesOutsidePermission, KEY_PAGES_WITH_DISRUPTIONS, mergeRows, placeOf, reportMarkdown, summaryLine, SWEEP_PAGES, sweepPlan, type Report, type Row } from "../scripts/sweep-check.ts";
 import { tempDir } from "./temp-dir.ts";
 
 const row = (defect: string, found: boolean | null, twin: boolean | null): Row => ({ defect, criterion: defect.split("-")[0]!, kind: found === null ? "agent" : "script", whereNl: "probes/x.json", found, missingOn: found === false ? ["/"] : [], twin, twinOn: twin ? ["/"] : [] });
@@ -51,6 +51,23 @@ test("the table says per defect found, missing or not for a script, and names th
   assert.match(markdown, /\| 1\.2\.1-d \| 1\.2\.1 \| niet door een script te zien \|  \|/);
   assert.match(markdown, /### Achteruit tegenover de basislijn\n\n- 1\.4\.12-b: weg/);
   assert.match(markdown, /Lindewaard: collect 10 s/);
+});
+
+test("a run of the pages of the disruptions reports fields that reach no dossier without counting them, and its report stays partial when read again", () => {
+  const unread = [{ path: "pages/*/probes/reflow.json:scrollWidth", kind: "unread" as const, gate: false }];
+  const report: Report = { ok: true, problems: [], regressions: [], improvements: [], seconds: { defect: {}, clean: {} }, rows: [row("1.1.1-a", true, null)], onlyDisruptions: true, evidence: [{ label: "Lindewaard, met storingen", partial: true, written: 10, unread, read: [], notWritten: [] }], readEverywhere: [] };
+  assert.match(summaryLine(report), /Op de pagina's van de storingen bereikt 1 veld geen dossier zonder dat de lijst het verklaart\. Dat laat de toets niet falen/);
+  assert.doesNotMatch(summaryLine(report), /Elk veld dat de veegronde schreef/, "a partial run says nothing about every field");
+  assert.match(reportMarkdown(report), /### Lindewaard, met storingen: verzameld bewijs dat geen dossier bereikt \(alleen ter informatie\)\n\nDeze run mat alleen de pagina's van de storingen/);
+  // A report of an earlier version has no mark on its runs; onlyDisruptions makes them partial.
+  const { partial: _partial, ...unmarked } = report.evidence![0]!;
+  assert.deepEqual(evidenceOfReport({ ...report, evidence: [unmarked] }).map((use) => use.partial), [true]);
+  assert.deepEqual(evidenceOfReport({ ...report, onlyDisruptions: undefined, evidence: [unmarked] }).map((use) => use.partial), [undefined]);
+  assert.deepEqual(evidenceOfReport(null), []);
+  // A full run with the same field counts it.
+  const full: Report = { ...report, ok: false, onlyDisruptions: undefined, evidence: [{ ...unmarked, label: "Lindewaard" }] };
+  assert.match(summaryLine(full), /1 veld bereikt geen dossier zonder dat de lijst het verklaart/);
+  assert.doesNotMatch(reportMarkdown(full), /alleen ter informatie/);
 });
 
 test("the fixed site model is filled in per variant: addresses, the entries of one variant and the element of a step", () => {
