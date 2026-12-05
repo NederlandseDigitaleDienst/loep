@@ -596,7 +596,15 @@ test("type fits the fixed value to min, max, step, length and pattern, and the f
     const typed = await loep("type", [await ref(query), kind]);
     assert.equal(typed.entered, expected, query);
     assert.equal(typed.invalid, undefined, `${query} is valid after typing`);
+    assert.equal(typed.hint, undefined, `${query} gets no hint`);
   }
+  // A field labelled Postcode without autocomplete: the value is typed as asked, and the answer names the kind that fits (#584).
+  const zip = await ref("css:#zip");
+  const asText = await loep("type", [zip, "text"]);
+  assert.match(asText.hint as string, /een postcode.*`type <ref> postcode`/);
+  const asPostcode = await loep("type", [zip, "postcode"]);
+  assert.equal(asPostcode.entered, "1234 AB");
+  assert.equal(asPostcode.hint, undefined);
 });
 
 test("a press on a form that sends nothing to a server holds nothing back, so what the page shows is an ordinary observation (#371)", async () => {

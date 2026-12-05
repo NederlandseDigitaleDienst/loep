@@ -135,3 +135,58 @@ export function readConstraints(handle: ElementHandle<Element>): Promise<FieldCo
     })
     .catch(() => null);
 }
+
+/** What a field says about itself: its type and autocomplete, and the words of its name, id, label and placeholder. */
+export interface FieldIdentity {
+  type: string | null;
+  autocomplete: string | null;
+  /** Name, id, label text and placeholder, in one string. */
+  words: string;
+}
+
+/** The input types and autocomplete tokens that name a kind of fixed test value outright. */
+const KIND_BY_TYPE: Record<string, string> = { email: "email", tel: "phone", url: "url", number: "number", date: "date" };
+const KIND_BY_AUTOCOMPLETE: [RegExp, string][] = [
+  [/\bpostal-code\b/, "postcode"],
+  [/\btel(?:-national)?\b/, "phone"],
+  [/\bemail\b/, "email"],
+  [/\burl\b/, "url"],
+  [/\bbday\b/, "date"],
+];
+/** Words in a name, id, label or placeholder, Dutch and English, that ask for a kind of value. */
+const KIND_BY_WORDS: [RegExp, string][] = [
+  [/post[\s_-]?code|postal[\s_-]?code|zip[\s_-]?code|\bzip\b/i, "postcode"],
+  [/telefoon|\btel(?:nr)?\b|mobiel|phone/i, "phone"],
+  [/e-?mail/i, "email"],
+  [/geboortedatum|\bdatum\b|\bdate\b|birth[\s_-]?date/i, "date"],
+  [/huisnummer|house[\s_-]?number|\baantal\b/i, "number"],
+  [/\bwebsite\b|\burl\b/i, "url"],
+];
+
+/**
+ * The kind of fixed test value a field asks for, by its type, autocomplete, or the words around it;
+ * null for a field that asks for plain text. The explorer once typed `text` into a field labelled Postcode
+ * without `autocomplete="postal-code"`, and the state it saved was a form with an invalid postcode (#584).
+ */
+export function kindForField(field: FieldIdentity): string | null {
+  const byType = KIND_BY_TYPE[(field.type ?? "").toLowerCase()];
+  if (byType) return byType;
+  const autocomplete = (field.autocomplete ?? "").toLowerCase();
+  for (const [pattern, kind] of KIND_BY_AUTOCOMPLETE) if (pattern.test(autocomplete)) return kind;
+  for (const [pattern, kind] of KIND_BY_WORDS) if (pattern.test(field.words)) return kind;
+  return null;
+}
+
+/** Kinds of free text: typed into a field that asks for something else, the form holds a value it rejects. */
+const FREE_TEXT_KINDS = new Set(["text", "name", "long"]);
+const KIND_NL: Record<string, string> = { postcode: "een postcode", phone: "een telefoonnummer", email: "een e-mailadres", date: "een datum", number: "een getal", url: "een webadres" };
+
+/**
+ * A hint for the answer of `type` when a free-text value went into a field that asks for a postcode, phone
+ * number, e-mail address, date, number or url. It only advises: the value is typed as asked, and a wrong value on purpose stays possible.
+ */
+export function kindHintNl(typed: string, field: FieldIdentity): string | null {
+  if (!FREE_TEXT_KINDS.has(typed)) return null;
+  const wanted = kindForField(field);
+  return wanted ? `dit veld lijkt om ${KIND_NL[wanted]} te vragen; daarvoor is \`type <ref> ${wanted}\`` : null;
+}

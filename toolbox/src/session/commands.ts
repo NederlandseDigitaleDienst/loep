@@ -30,7 +30,7 @@ import { paste, press } from "./inputs.ts";
 import type { Images } from "./observations.ts";
 import { media } from "./media-command.ts";
 import { actWith, axWith, contrastWith, focusWith, lang, layoutWith, motion, name, ocrCommand, rules, source, targetWith, taborderWith, type Services } from "./opinions.ts";
-import { fittingTestValue, readConstraints } from "../lib/fitting-value.ts";
+import { fittingTestValue, kindHintNl, readConstraints } from "../lib/fitting-value.ts";
 import { KEY_PATTERN, TEST_VALUES, testValuesForRun } from "./safety.ts";
 import { speakActs, speakWith } from "./speak.ts";
 import { changeState, enter, find as findOnPage, handleForRef, homeOf, locate, pageFacts, remember, resolveRef, sayFrame, settleAfter, syncRefs, tgs, type Env, type Surface, type TargetInfo } from "./surface.ts";
@@ -240,10 +240,15 @@ const type: Handler = async (context, args) => {
   const field = await handle
     .evaluate((element) => {
       const input = element as HTMLInputElement;
-      return { value: input.value ?? null, ariaInvalid: input.getAttribute("aria-invalid"), nativeInvalid: typeof input.checkValidity === "function" ? !input.checkValidity() : false, validationMessage: input.validationMessage || null };
+      const labelledBy = (input.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id ? document.getElementById(id)?.textContent ?? "" : ""));
+      const labels = [...(input.labels ?? [])].map((label) => label.textContent ?? "");
+      const words = [input.getAttribute("name"), input.id, input.getAttribute("aria-label"), input.getAttribute("placeholder"), ...labelledBy, ...labels].filter(Boolean).join(" ");
+      return { value: input.value ?? null, ariaInvalid: input.getAttribute("aria-invalid"), nativeInvalid: typeof input.checkValidity === "function" ? !input.checkValidity() : false, validationMessage: input.validationMessage || null, identity: { type: input.getAttribute("type"), autocomplete: input.getAttribute("autocomplete"), words } };
     })
     .catch(() => null);
-  return { result: { ...acted.result, kind, entered: value, field }, print: { entered: value.slice(0, 40), ...(field?.ariaInvalid === "true" || field?.nativeInvalid ? { invalid: field.validationMessage ?? "aria-invalid" } : {}), ...acted.print } };
+  const hint = field ? kindHintNl(kind, field.identity) : null;
+  const { identity: _identity, ...state } = field ?? { identity: null };
+  return { result: { ...acted.result, kind, entered: value, field: field ? state : null, ...(hint ? { hint } : {}) }, print: { entered: value.slice(0, 40), ...(field?.ariaInvalid === "true" || field?.nativeInvalid ? { invalid: field.validationMessage ?? "aria-invalid" } : {}), ...(hint ? { hint } : {}), ...acted.print } };
 };
 
 /**

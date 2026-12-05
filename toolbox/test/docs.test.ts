@@ -16,7 +16,7 @@ import { sweepIncompleteNl } from "../src/lib/sweep-coverage.ts";
 import { writeBudgetsNl } from "../src/lib/writes.ts";
 import { IMAGES_NOT_SEEN_PREFIX_NL } from "../src/lib/images-not-seen.ts";
 import { SESSION_MANAGEMENT } from "../src/session/client.ts";
-import { DEFAULT_DAEMON_LIMITS } from "../src/session/safety.ts";
+import { DEFAULT_DAEMON_LIMITS, TEST_VALUES } from "../src/session/safety.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 
 // The descriptions drifted away from the code once. This test guards the part a script can
@@ -205,6 +205,15 @@ test("the tasks and the procedures an agent works from call the toolbox by comma
   // Every agent is told the command in full, and that `loep <command>` in a procedure is short for it (#652).
   for (const file of ["templates/gereedschap.md", "templates/verken.md"]) assert.match(read(file), /`node \{\{cli\}\} session <commando> /, file);
   assert.match(read("templates/gereedschap.md"), /`loep <commando>` schrijft, is dat de korte schrijfwijze van dat volledige commando/);
+});
+
+test("the explorer and the tool list name every fixed test value, so a postcode field gets a postcode (#584)", () => {
+  for (const file of ["templates/verken.md", "templates/gereedschap.md"]) {
+    const named = new Set(codeOf(read(file)));
+    const missing = Object.keys(TEST_VALUES).filter((kind) => !named.has(kind));
+    assert.deepEqual(missing, [], `${file} noemt deze testwaarden van \`type\` niet`);
+    assert.match(read(file), /`postcode` in een veld voor een postcode/, file);
+  }
 });
 
 test("the task of the explorer ends a recipe while the part is there, and makes what removes it a part of its own (#395)", () => {
