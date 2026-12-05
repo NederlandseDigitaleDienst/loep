@@ -3147,10 +3147,55 @@
       .filter((element) => shownAs(element) !== null && !member(element, "disabled"))
       .map((element) => {
         const drawn = drawnBy(element) ?? shownAs(element);
-        if (drawn !== element) return { ...describe(element), box: box(drawn), drawnBy: path(drawn) };
+        if (drawn !== element) return { ...describe(element), box: box(drawn), drawnBy: path(drawn), ...(element.matches("input[type=range]") ? { customSlider: true } : {}) };
         // A slider the browser draws is recognised by its thumb, which a line across its box does not find (#804). Clipped away, the page draws it.
-        return element.matches("input[type=range]") && !visuallyHidden(element) ? { ...describe(element), slider: true } : describe(element);
+        if (element.matches("input[type=range]")) return visuallyHidden(element) ? { ...describe(element), customSlider: true } : { ...describe(element), slider: true };
+        // A slider the page draws: its box can hold the track as well as the thumb, so the thumb is looked for (#806).
+        return element.matches("[role=slider]") ? { ...describe(element), customSlider: true } : describe(element);
       });
+  }
+
+  const MAX_SLIDER_PARTS = 300;
+  const SLIDER_LEVELS = 2;
+
+  /**
+   * What a slider the page draws is made of, and where each part stands now: what draws it and
+   * every element in it, with their ::before and ::after. Laid next to the same list after one step
+   * of the value, it says which part moves with the value (#806). Positions in the window. Read only.
+   */
+  function sliderParts(chain) {
+    const element = resolve(chain);
+    if (!element) return null;
+    // A range input clipped away stands somewhere inside what the page draws: a few levels around it are looked through.
+    let widget = drawnBy(element) ?? element;
+    if (widget === element && element.matches("input[type=range]")) for (let level = 0; level < SLIDER_LEVELS && composedParent(widget) && composedParent(widget) !== document.body; level++) widget = composedParent(widget);
+    const parts = [];
+    const visit = (node, ancestors) => {
+      if (parts.length >= MAX_SLIDER_PARTS) return;
+      const rect = node.getBoundingClientRect();
+      const where = path(node).join(" >>> ");
+      const pseudos = [];
+      for (const pseudo of ["::before", "::after"]) {
+        const style = getComputedStyle(node, pseudo);
+        if (style.content === "none" || style.content === "normal" || style.display === "none") continue;
+        pseudos.push({
+          pseudo,
+          place: [style.left, style.top, style.right, style.bottom, style.transform, style.translate, style.marginLeft, style.marginTop].join(" "),
+          size: `${style.width} ${style.height}`,
+          // Generated text, such as a value shown next to the thumb, is no thumb.
+          text: style.content !== '""' && !style.content.startsWith("url("),
+        });
+      }
+      parts.push({ path: path(node), where, rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, ancestors, text: isVisible(node) && text(node, 20) !== "", pseudos });
+      for (const child of [...node.children, ...(node.shadowRoot ? node.shadowRoot.children : [])]) visit(child, [...ancestors, where]);
+    };
+    visit(widget, []);
+    const value = element.getAttribute("aria-valuenow") ?? (element.localName === "input" ? element.value : null);
+    // How far the window and everything around the slider is scrolled: an arrow key a slider does not take scrolls the page, and then everything moves.
+    const scrolled = [window.scrollX, window.scrollY];
+    for (let node = composedParent(widget); node && node !== document.documentElement; node = composedParent(node)) scrolled.push(node.scrollLeft, node.scrollTop);
+    // When the control itself is what is looked through, it can be the thumb; else the whole of what was looked through moving says nothing.
+    return { value, scrolled: scrolled.join(" "), widget: path(widget), selfMayMove: widget === element, native: element.matches("input[type=range]") && !visuallyHidden(element) && drawnBy(element) === null, slider: element.matches("input[type=range],[role=slider]"), parts };
   }
 
   const HINTED = "abbr,dfn,[title],[aria-describedby],[aria-details],[data-tooltip],[data-tip],[data-title]";
@@ -3641,6 +3686,7 @@
     triggers,
     hoverTargets,
     boundaryTargets,
+    sliderParts,
     hoverHints,
     hearsDown,
     downSignature,

@@ -26,7 +26,8 @@ import type { ReceivedMail } from "../src/lib/mailbox.ts";
 import { notHashed } from "../src/lib/seal.ts";
 import { cookieFitsHost } from "../src/lib/timelimits.ts";
 import { decideWrites, isThisMachine, recordWrites, trialFetch } from "../src/lib/writes.ts";
-import { guardContext, guardedDownload, guardRedirects, guardRedirectsByRoute, scopeForRun, setRunScope, type Guard } from "../src/session/safety.ts";
+import { guardContext, guardedDownload, guardRedirects, guardRedirectsByRoute, scopeForRun, setRunScope, TEST_VALUES, type Guard } from "../src/session/safety.ts";
+import { readHttpRecordings } from "../src/lib/recordings.ts";
 import { SecondBrowsers } from "../src/session/second.ts";
 
 /*
@@ -1381,7 +1382,7 @@ test("a stored token goes to every origin of the run, as a script sends it to it
 });
 
 /** A request the page sends to the API with a stored value in a header: `prefix` goes in front of the value. */
-type Ask = { path: string; method: string; header: string; prefix?: string };
+type Ask = { path: string; method: string; header: string; prefix?: string; onSite?: boolean; noValue?: boolean };
 
 const DECLARED = { local: false, declaredBy: { name: "T", role: "beheerder" }, declaredAt: "2026-12-03T10:00:00.000Z", spacingSeconds: 0 };
 
@@ -1397,7 +1398,10 @@ async function storedValueTo(writes: (site: string, api: string) => unknown, ask
     if (request.url === "/weg" && request.method !== "OPTIONS") return void response.writeHead(302, { ...cors, location: `${other.origin}/ik` }).end();
     response.writeHead(200, { ...cors, "content-type": "text/plain" }).end("api");
   });
-  const site = await siteWith((_request, response) => html(response, "<h1>App</h1>"));
+  const site = await siteWith((request, response) => {
+    if (request.url === "/weg") return void response.writeHead(302, { location: `${other.origin}/ik` }).end();
+    html(response, "<h1>App</h1>");
+  });
   const run = runOn(site.origin);
   const login = { ...loginSession(site.origin), storageState: { cookies: [], origins: [{ origin: site.origin, localStorage: [{ name: "org", value: STORED }] }] } };
   writeFileSync(join(run, "manifest.json"), JSON.stringify({ login: { origin: site.origin, loginUrl: login.loginUrl, landingUrl: login.landingUrl }, writes: writes(site.origin, api.origin) }));
@@ -1412,7 +1416,7 @@ async function storedValueTo(writes: (site: string, api: string) => unknown, ask
     if (session) await loadPage(page, `${site.origin}/`);
     else await page.goto(`${site.origin}/`);
     for (const ask of asks) {
-      await page.evaluate(([url, ask]) => fetch(url!, { method: ask.method, headers: { [ask.header]: `${ask.prefix ?? ""}${localStorage.getItem("org")}` } }).catch(() => undefined), [`${api.origin}${ask.path}`, ask] as const);
+      await page.evaluate(([url, ask]) => fetch(url!, { method: ask.method, headers: { [ask.header]: ask.noValue ? "gewoon" : `${ask.prefix ?? ""}${localStorage.getItem("org")}` } }).catch(() => undefined), [`${ask.onSite ? site.origin : api.origin}${ask.path}`, ask] as const);
     }
     assert.deepEqual(filesHolding(run, STORED), []);
     const heard = api.heard.filter((request) => request.method !== "OPTIONS").map((request) => {
@@ -1455,8 +1459,202 @@ test("a redirect from a declared API to a host nobody declared does not take the
   for (const where of ["session", "sweep"] as const) {
     const { heard, elsewhere } = await storedValueTo(withSite, [{ path: "/weg", method: "GET", header: "x-organisatie" }], where);
     assert.deepEqual(heard, [{ method: "GET", path: "/weg", value: STORED }], where);
-    // Chromium follows the redirect of a fetch itself, past the route, as it does from the site: at most the alias arrives, which the boundary does not swap for a host outside the reach of the value.
-    assert.ok(elsewhere.every((value) => value !== STORED && !value?.includes(STORED)), `${where}: ${JSON.stringify(elsewhere)}`);
+    // Each step of a request with a value of the run is fetched by loep and asked again: the host outside the run hears nothing, not even the alias (#891).
+    assert.deepEqual(elsewhere, [], where);
+  }
+});
+
+test("a fetch with a stored value that the site sends on to a host outside the run does not reach that host, in a session and in the sweep", async () => {
+  for (const where of ["session", "sweep"] as const) {
+    const { elsewhere, blocked } = await storedValueTo(withSite, [{ path: "/weg", method: "GET", header: "x-organisatie", onSite: true }], where);
+    assert.deepEqual(elsewhere, [], where);
+    if (where === "session") assert.ok(blocked.some((entry) => entry.kind === "scope" && entry.url.includes("/ik")), JSON.stringify(blocked));
+  }
+});
+
+test("a fetch without a value of the run still follows the redirect of the site as the browser does, in a run with secrets", async () => {
+  const { elsewhere } = await storedValueTo(withSite, [{ path: "/weg", method: "GET", header: "x-organisatie", onSite: true, noValue: true }], "sweep");
+  assert.deepEqual(elsewhere, ["gewoon"]);
+});
+
+/**
+ * A run with a login whose page holds a stored value, with the site declared a test environment, in a session or in the sweep:
+ * `work` gets the page, the site and the run. What the site does is `handler`.
+ */
+async function withStoredValue<T>(handler: Handler, where: "session" | "sweep", work: (page: Page, site: Site, run: string, blocked: Guard["blocked"]) => Promise<T>): Promise<T> {
+  const site = await siteWith(handler);
+  const run = runOn(site.origin);
+  const login = { ...loginSession(site.origin), storageState: { cookies: [], origins: [{ origin: site.origin, localStorage: [{ name: "org", value: STORED }] }] } };
+  writeFileSync(join(run, "manifest.json"), JSON.stringify({ login: { origin: site.origin, loginUrl: login.loginUrl, landingUrl: login.landingUrl }, writes: { origin: site.origin, ...DECLARED, maxWrites: 10 } }));
+  writeLoginFile(join(run, LOGIN_SESSION_FILE), login);
+  setRunLogin(run);
+  if (where === "sweep") setRunScope(run);
+  const browser = await launched("chromium");
+  const session = where === "session" ? await sessionOn(run, browser) : null;
+  const context = session ? session.page.context() : await newContext(browser, { runDir: run });
+  try {
+    const page = session ? session.page : await context.newPage();
+    if (session) await loadPage(page, `${site.origin}/`);
+    else await page.goto(`${site.origin}/`);
+    return await work(page, site, run, session?.guard.blocked ?? []);
+  } finally {
+    setRunLogin(null);
+    if (where === "sweep") setRunScope(null);
+    await context.close();
+    await site.close();
+    rmSync(run, { recursive: true, force: true });
+  }
+}
+
+test("a fetch with a stored value that the site sends on within the site keeps what the browser makes of a redirect, in a session and in the sweep", async () => {
+  for (const where of ["session", "sweep"] as const) {
+    const seen = await withStoredValue(
+      (request, response) => {
+        if (request.url === "/verder") return void response.writeHead(302, { location: "/binnen" }).end();
+        if (request.url === "/binnen") return void response.writeHead(200, { "content-type": "text/plain" }).end("binnen");
+        html(response, "<h1>App</h1>");
+      },
+      where,
+      (page) =>
+        page.evaluate(async () => {
+          const headers = { "x-organisatie": localStorage.getItem("org")! };
+          const followed = await fetch("/verder", { headers });
+          const manual = await fetch("/verder", { headers, redirect: "manual" });
+          const error = await fetch("/verder", { headers, redirect: "error" }).then(() => "antwoord", () => "fout");
+          return { redirected: followed.redirected, path: new URL(followed.url).pathname, text: await followed.text(), manual: manual.type, error };
+        }),
+    );
+    // The browser follows the redirect itself (#891): the page reads that it was redirected, and a manual redirect stays one.
+    assert.deepEqual(seen, { redirected: true, path: "/binnen", text: "binnen", manual: "opaqueredirect", error: "fout" }, where);
+  }
+});
+
+test("a form that a script sends with a token, as Turbo does, gets the redirect of the site, and its answer is recorded with the step after it", async () => {
+  const fields = { naam: TEST_VALUES.name!, email: TEST_VALUES.email!, bericht: TEST_VALUES.text! };
+  await withStoredValue(
+    (request, response) => {
+      if (request.url === "/stuur") return void response.writeHead(303, { location: "/klaar" }).end();
+      if (request.url === "/klaar") return void html(response, "<h1>Verstuurd</h1>");
+      html(response, "<h1>App</h1>");
+    },
+    "session",
+    async (page, site, run) => {
+      const send = (): Promise<{ redirected: boolean; path: string }> =>
+        page.evaluate(async (body) => {
+          const answer = await fetch("/stuur", { method: "POST", headers: { "x-csrf-token": "csrf-abc", "x-organisatie": localStorage.getItem("org")!, accept: "text/vnd.turbo-stream.html, text/html" }, body: new URLSearchParams(body) });
+          return { redirected: answer.redirected, path: new URL(answer.url).pathname };
+        }, fields);
+      // Turbo takes an answer to a form that is not redirected for an error ("Form responses must redirect").
+      assert.deepEqual(await send(), { redirected: true, path: "/klaar" });
+      let recordings = readHttpRecordings(run);
+      for (let tries = 0; tries < 100 && recordings.length === 0; tries++) recordings = await new Promise((resolve) => setTimeout(() => resolve(readHttpRecordings(run)), 50));
+      assert.equal(recordings.length, 1, "the answer is recorded once the browser landed");
+      assert.deepEqual(recordings[0]!.chain, [{ url: `${site.origin}/klaar`, status: 200 }]);
+      // The same form again is answered from the recording: it is not sent a second time.
+      assert.deepEqual(await send(), { redirected: true, path: "/klaar" });
+      assert.equal(site.heard.filter((request) => request.method === "POST").length, 1, JSON.stringify(site.heard.map((request) => `${request.method} ${request.url}`)));
+    },
+  );
+});
+
+test("a cookie of the site on its whole domain does not go along when the site sends a request without a secret on to another host of that domain outside the run, in a session and in the sweep", async () => {
+  const other = await siteWith((_request, response) => void response.writeHead(200, { "access-control-allow-origin": "*", "content-type": "text/plain" }).end("ander"));
+  const site = await siteWith((request, response) => {
+    if (request.url === "/weg") return void response.writeHead(302, { location: `${other.origin}/ik` }).end();
+    if (request.url === "/beeld") return void response.writeHead(302, { location: `${other.origin}/beeld.png` }).end();
+    html(response, "<h1>App</h1>");
+  });
+  const run = runOn(site.origin);
+  // Cookies do not look at the port: a cookie of the site on 127.0.0.1 is one the browser holds for the other host too, as a cookie on a whole domain reaches every host of it.
+  registerSecret(run, COOKIE, { source: SESSION_COOKIE_SOURCE, origins: [], domains: ["127.0.0.1"] });
+  const alias = shieldForRun(run)!.secrets[0]!.alias;
+  const visit = async (page: Page): Promise<void> => {
+    await page.context().addCookies([{ name: "sessie", value: alias, domain: "127.0.0.1", path: "/" }]);
+    await page.evaluate(async () => {
+      await fetch("/weg", { credentials: "include" }).catch(() => undefined);
+      await new Promise((resolve) => {
+        const image = new Image();
+        image.onload = image.onerror = resolve;
+        image.src = "/beeld";
+      });
+    });
+  };
+  try {
+    const session = await sessionOn(run, await launched("chromium"));
+    try {
+      await loadPage(session.page, `${site.origin}/`);
+      await visit(session.page);
+      assert.ok(session.guard.blocked.some((entry) => entry.kind === "scope" && entry.redirect && entry.url.startsWith(`${other.origin}/ik`) && /geheim/.test(entry.reasonNl ?? "")), JSON.stringify(session.guard.blocked));
+    } finally {
+      await session.close();
+    }
+    setRunScope(run);
+    const sweep = await newContext(await launched("chromium"), { runDir: run });
+    try {
+      const page = await sweep.newPage();
+      await page.goto(`${site.origin}/`);
+      await visit(page);
+    } finally {
+      await sweep.close();
+    }
+    // The boundary would have put the real value in for a host of the domain of the cookie: the other host hears nothing at all (#891).
+    assert.deepEqual(other.heard.map((request) => request.url), []);
+  } finally {
+    setRunScope(null);
+    await other.close();
+    await site.close();
+    rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("a cookie of the site on its own host and an authorization header do not hold back a redirect to another host, which the browser sends neither, in a session and in the sweep", async () => {
+  // Another host name: the browser holds the cookie of the site for 127.0.0.1 only.
+  const other = await siteWith((_request, response) => void response.writeHead(200, { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "content-type": "text/plain" }).end("ander"), undefined, "localhost");
+  const site = await siteWith((request, response) => {
+    if (request.url === "/weg") return void response.writeHead(302, { location: `${other.origin}/ik` }).end();
+    if (request.url === "/beeld") return void response.writeHead(302, { location: `${other.origin}/beeld.png` }).end();
+    html(response, "<h1>App</h1>");
+  });
+  const run = runOn(site.origin);
+  registerSecret(run, COOKIE, { source: SESSION_COOKIE_SOURCE, origins: [site.origin] });
+  const alias = shieldForRun(run)!.secrets[0]!.alias;
+  const visit = async (page: Page): Promise<void> => {
+    await page.context().addCookies([{ name: "sessie", value: alias, url: site.origin }]);
+    await page.evaluate(async () => {
+      await fetch("/weg", { credentials: "include", headers: { authorization: "Bearer gewoon" } }).catch(() => undefined);
+      await new Promise((resolve) => {
+        const image = new Image();
+        image.onload = image.onerror = resolve;
+        image.src = "/beeld";
+      });
+    });
+  };
+  try {
+    const session = await sessionOn(run, await launched("chromium"));
+    try {
+      await loadPage(session.page, `${site.origin}/`);
+      await visit(session.page);
+      assert.ok(!session.guard.blocked.some((entry) => entry.redirect), JSON.stringify(session.guard.blocked));
+    } finally {
+      await session.close();
+    }
+    setRunScope(run);
+    const sweep = await newContext(await launched("chromium"), { runDir: run });
+    try {
+      const page = await sweep.newPage();
+      await page.goto(`${site.origin}/`);
+      await visit(page);
+    } finally {
+      await sweep.close();
+    }
+    const heard = other.heard.filter((request) => request.method !== "OPTIONS");
+    assert.deepEqual(heard.map((request) => request.url), ["/ik", "/beeld.png", "/ik", "/beeld.png"]);
+    assert.ok(heard.every((request) => request.headers.cookie === undefined && request.headers.authorization === undefined), JSON.stringify(heard.map((request) => request.headers)));
+  } finally {
+    setRunScope(null);
+    await other.close();
+    await site.close();
+    rmSync(run, { recursive: true, force: true });
   }
 });
 

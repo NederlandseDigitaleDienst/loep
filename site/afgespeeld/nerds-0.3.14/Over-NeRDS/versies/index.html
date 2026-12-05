@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="nl" data-base-url="../..">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Versies - NeRDS: Nederlandse Richtlijn Digitale Systemen</title>
+  <meta name="description" content="De Nederlandse Richtlijn Digitale Systemen van de Nederlandse Digitale Dienst">
+  <link rel="canonical" href="https://nerds.digitaledienst.overheid.nl/Over-NeRDS/versies/">
+  <link rel="icon" type="image/svg+xml" href="../../assets/nldd/favicon.svg">
+  <link rel="apple-touch-icon" href="../../assets/nldd/touch-icon.png">
+  <link rel="stylesheet" href="../../assets/nldd/nldd.css">
+  <link rel="stylesheet" href="../../assets/site.css">
+  <script defer src="../../assets/nldd/nldd.min.js"></script>
+  <script defer src="../../assets/site.js"></script>
+  <script defer src="../../assets/search.js"></script>
+  <script defer src="../../assets/feedback.js"></script>
+</head>
+<body>
+<nldd-shell>
+  <nldd-page>
+    <nldd-skip-link slot="header" href="#content" text="Ga direct naar de inhoud"><nldd-top-navigation-bar
+    logo-title="Nederlandse Digitale Dienst"
+    logo-subtitle="Ministerie van Economische Zaken en Klimaat"
+    website-title="Nederlandse Richtlijn Digitale Systemen"
+    website-href="../.."
+  >
+    <nldd-menu-bar slot="global">
+      <nldd-menu-bar-item text="Home" href="../.."></nldd-menu-bar-item>
+      <nldd-menu-bar-item text="Richtlijnen" href="../../richtlijnen/"></nldd-menu-bar-item>
+      <nldd-menu-bar-item text="Over NeRDS" href="../" current></nldd-menu-bar-item>
+    </nldd-menu-bar>
+    <nldd-menu-bar slot="utility">
+      <nldd-menu-bar-item id="search-open" text="Zoeken" icon="search" content-priority="text" haspopup="dialog"></nldd-menu-bar-item>
+      <nldd-menu-bar-item id="feedback-open" text="Feedback" icon="message-rectangle-text" content-priority="text" haspopup="dialog"></nldd-menu-bar-item>
+      <nldd-menu-bar-item text="GitHub" icon="git-branch" content-priority="icon" href="https://github.com/NederlandseDigitaleDienst/NeRDS"></nldd-menu-bar-item>
+    </nldd-menu-bar>
+  </nldd-top-navigation-bar>
+</nldd-skip-link>
+    <noscript>
+      <nldd-rich-text>
+        <p>Deze website werkt het best met JavaScript. Zonder JavaScript navigeer je met deze links:</p>
+        <ul>
+          <li><a href="../..">Home</a></li>
+          <li><a href="../../richtlijnen/">Richtlijnen</a></li>
+          <li><a href="../">Over NeRDS</a></li>
+        </ul>
+      </nldd-rich-text>
+    </noscript>
+    <nldd-sidebar-section id="content-section" sidebar-label="Over NeRDS">
+      <nldd-container slot="sidebar" padding="16" gap="24">
+        <nldd-list type="navigation" aria-label="Over NeRDS">
+  <nldd-list-item href="../">
+    <nldd-text-cell text="Over de Nederlandse Richtlijn Digitale Systemen"></nldd-text-cell>
+  </nldd-list-item>
+  <nldd-list-item href="../CONTRIBUTING/">
+    <nldd-text-cell text="Contact en bijdragen"></nldd-text-cell>
+  </nldd-list-item>
+  <nldd-list-item href="./" current>
+    <nldd-text-cell text="Versies"></nldd-text-cell>
+  </nldd-list-item>
+  <nldd-list-item href="../toegankelijkheid/">
+    <nldd-text-cell text="Toegankelijkheid"></nldd-text-cell>
+  </nldd-list-item>
+  <nldd-list-item href="../privacy/">
+    <nldd-text-cell text="Privacy"></nldd-text-cell>
+  </nldd-list-item>
+  <nldd-list-item href="../copyright/">
+    <nldd-text-cell text="Copyright"></nldd-text-cell>
+  </nldd-list-item>
+  <nldd-list-item href="../cookies/">
+    <nldd-text-cell text="Cookies"></nldd-text-cell>
+  </nldd-list-item>
+  <nldd-list-item href="../kwetsbaarheid-melden/">
+    <nldd-text-cell text="Kwetsbaarheid melden"></nldd-text-cell>
+  </nldd-list-item>
+</nldd-list>
+<nldd-container gap="8">
+  <nldd-title size="6" text="Op deze pagina"></nldd-title>
+  <nldd-list type="navigation" aria-label="Op deze pagina">
+    <nldd-list-item href="#0314-2026-10-29">
+      <nldd-text-cell size="sm" text="0.3.14 (2026-10-29)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#verbeterd">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Verbeterd"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#0313-2026-10-29">
+      <nldd-text-cell size="sm" text="0.3.13 (2026-10-29)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#verbeterd_1">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Verbeterd"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#0312-2026-10-29">
+      <nldd-text-cell size="sm" text="0.3.12 (2026-10-29)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#verbeterd_2">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Verbeterd"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#0311-2026-10-29">
+      <nldd-text-cell size="sm" text="0.3.11 (2026-10-29)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#verbeterd_3">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Verbeterd"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#0310-2026-10-29">
+      <nldd-text-cell size="sm" text="0.3.10 (2026-10-29)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#verbeterd_4">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Verbeterd"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#039-2026-10-29">
+      <nldd-text-cell size="sm" text="0.3.9 (2026-10-29)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#verbeterd_5">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Verbeterd"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#038-2026-10-13">
+      <nldd-text-cell size="sm" text="0.3.8 (2026-10-13)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#verbeterd_6">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Verbeterd"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#037-2026-10-11">
+      <nldd-text-cell size="sm" text="0.3.7 (2026-10-11)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#verbeterd_7">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Verbeterd"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#036-2026-10-11">
+      <nldd-text-cell size="sm" text="0.3.6 (2026-10-11)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#verbeterd_8">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Verbeterd"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#035-2026-10-11">
+      <nldd-text-cell size="sm" text="0.3.5 (2026-10-11)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#verbeterd_9">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Verbeterd"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#034-2026-10-10">
+      <nldd-text-cell size="sm" text="0.3.4 (2026-10-10)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#verbeterd_10">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Verbeterd"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#033-2026-10-10">
+      <nldd-text-cell size="sm" text="0.3.3 (2026-10-10)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#verbeterd_11">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Verbeterd"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#032-2026-10-09">
+      <nldd-text-cell size="sm" text="0.3.2 (2026-10-09)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#verbeterd_12">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Verbeterd"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#031-2026-10-09">
+      <nldd-text-cell size="sm" text="0.3.1 (2026-10-09)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#nieuw">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Nieuw"></nldd-text-cell>
+      </nldd-list-item>
+      <nldd-list-item slot="children" href="#verbeterd_13">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Verbeterd"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#020-2026-10-06">
+      <nldd-text-cell size="sm" text="0.2.0 (2026-10-06)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#website">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Website"></nldd-text-cell>
+      </nldd-list-item>
+      <nldd-list-item slot="children" href="#inhoud">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Inhoud"></nldd-text-cell>
+      </nldd-list-item>
+      <nldd-list-item slot="children" href="#plugin-voor-ai-assistenten">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Plugin voor AI-assistenten"></nldd-text-cell>
+      </nldd-list-item>
+      <nldd-list-item slot="children" href="#onderhoud">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Onderhoud"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#011-2025-08-29">
+      <nldd-text-cell size="sm" text="0.1.1 (2025-08-29)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#inhoud_1">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Inhoud"></nldd-text-cell>
+      </nldd-list-item>
+      <nldd-list-item slot="children" href="#website_1">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Website"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#010-2025-06-24">
+      <nldd-text-cell size="sm" text="0.1.0 (2025-06-24)"></nldd-text-cell>
+      <nldd-list-item slot="children" href="#inhoud_2">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Inhoud"></nldd-text-cell>
+      </nldd-list-item>
+      <nldd-list-item slot="children" href="#website_2">
+        <nldd-spacer-cell size="16"></nldd-spacer-cell>
+        <nldd-text-cell size="sm" color="secondary" text="Website"></nldd-text-cell>
+      </nldd-list-item>
+    </nldd-list-item>
+    <nldd-list-item href="#01-2025-03-21">
+      <nldd-text-cell size="sm" text="0.1 (2025-03-21)"></nldd-text-cell>
+    </nldd-list-item>
+  </nldd-list>
+</nldd-container>
+      </nldd-container>
+      <div class="sidebar-trigger">
+        <nldd-button id="sidebar-open" appearance="secondary" size="sm" start-icon="sidebar-left" popup-type="dialog" text="Over NeRDS"></nldd-button>
+      </div>
+      <nldd-rich-text id="content">
+  <h1 id="versies">Versies</h1>
+<p>Hier staat per versie wat er aan de NeRDS is veranderd. De website en de plugin voor AI-assistenten dragen hetzelfde versienummer als de richtlijn.</p>
+<h2 id="0314-2026-10-29"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/compare/v0.3.13...v0.3.14">0.3.14</a> (2026-10-29)</h2>
+<h3 id="verbeterd">Verbeterd</h3>
+<ul>
+<li>huidige pagina in het zijmenu weer zoals het designsysteem hem toont (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/issues/464">PR #464</a>) (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/f5452e72a2b7061c4eabfce83198d5912cd06e3e">commit f5452e7</a>)</li>
+</ul>
+<h2 id="0313-2026-10-29"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/compare/v0.3.12...v0.3.13">0.3.13</a> (2026-10-29)</h2>
+<h3 id="verbeterd_1">Verbeterd</h3>
+<ul>
+<li>bevindingen uit het toegankelijkheidsonderzoek van 29 oktober (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/issues/462">PR #462</a>) (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/5e6ba11d65b2b90c6a98e941b95b1587125db5ad">commit 5e6ba11</a>)</li>
+</ul>
+<h2 id="0312-2026-10-29"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/compare/v0.3.11...v0.3.12">0.3.12</a> (2026-10-29)</h2>
+<h3 id="verbeterd_2">Verbeterd</h3>
+<ul>
+<li>NLDD Designsysteem 0.13.2 (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/issues/460">PR #460</a>) (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/cf95f582be0365d2f3ae38ba1ecf71b548784bfe">commit cf95f58</a>)</li>
+</ul>
+<h2 id="0311-2026-10-29"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/compare/v0.3.10...v0.3.11">0.3.11</a> (2026-10-29)</h2>
+<h3 id="verbeterd_3">Verbeterd</h3>
+<ul>
+<li>bevindingen uit het toegankelijkheidsonderzoek van 16 oktober (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/issues/458">PR #458</a>) (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/6cf3c2b0a0a66fe91c156c16411a90811c39bb00">commit 6cf3c2b</a>)</li>
+</ul>
+<h2 id="0310-2026-10-29"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/compare/v0.3.9...v0.3.10">0.3.10</a> (2026-10-29)</h2>
+<h3 id="verbeterd_4">Verbeterd</h3>
+<ul>
+<li>NLDD Designsysteem 0.13.1 (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/issues/456">PR #456</a>) (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/502b7d78213770ac7815bcb5ba6749ffa7daf579">commit 502b7d7</a>)</li>
+</ul>
+<h2 id="039-2026-10-29"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/compare/v0.3.8...v0.3.9">0.3.9</a> (2026-10-29)</h2>
+<h3 id="verbeterd_5">Verbeterd</h3>
+<ul>
+<li>demo voor het aanmaken van een Kubernetes-cluster verwijderd (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/issues/453">PR #453</a>) (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/f28eabfd8f7cde91b91dd9d1a949448001741558">commit f28eabf</a>)</li>
+</ul>
+<h2 id="038-2026-10-13"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/compare/v0.3.7...v0.3.8">0.3.8</a> (2026-10-13)</h2>
+<h3 id="verbeterd_6">Verbeterd</h3>
+<ul>
+<li>NLDD Designsysteem 0.8.98, met een genest zijmenu (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/issues/446">PR #446</a>) (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/a651b221e856c9e9fbf8a8e3560fd552d3778865">commit a651b22</a>)</li>
+</ul>
+<h2 id="037-2026-10-11"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/compare/v0.3.6...v0.3.7">0.3.7</a> (2026-10-11)</h2>
+<h3 id="verbeterd_7">Verbeterd</h3>
+<ul>
+<li>feedbackformulier accepteert een link met een spatie ervoor of erachter (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/issues/444">PR #444</a>) (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/a63e9e02e11a782de3ef2c1fc77fe872cf74aa03">commit a63e9e0</a>)</li>
+</ul>
+<h2 id="036-2026-10-11"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/compare/v0.3.5...v0.3.6">0.3.6</a> (2026-10-11)</h2>
+<h3 id="verbeterd_8">Verbeterd</h3>
+<ul>
+<li>voorbeeldvenster voor een cluster zegt wat verplicht is en wat er misgaat (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/issues/442">PR #442</a>) (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/bd1a15a099abbd0dd94436432b059d7a6a3b3df6">commit bd1a15a</a>)</li>
+<li>zoekresultaten worden voorgelezen en de inhoudsopgave noemt het hoofddeel (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/issues/441">PR #441</a>) (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/8b43e387d9885360568ebf17f7f91fda4a2df93b">commit 8b43e38</a>)</li>
+</ul>
+<h2 id="035-2026-10-11"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/compare/v0.3.4...v0.3.5">0.3.5</a> (2026-10-11)</h2>
+<h3 id="verbeterd_9">Verbeterd</h3>
+<ul>
+<li>feedbackformulier verstuurt weer met een leeg linkveld (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/issues/439">PR #439</a>) (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/bfd9780cd2d20b215c7660dde698be5df302b4ea">commit bfd9780</a>)</li>
+</ul>
+<h2 id="034-2026-10-10"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/compare/v0.3.3...v0.3.4">0.3.4</a> (2026-10-10)</h2>
+<h3 id="verbeterd_10">Verbeterd</h3>
+<ul>
+<li>fasepagina's hebben een korte naam in het menu en in de kop (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/issues/437">PR #437</a>) (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/fcc13bc470870bf18c0942c8583e5a6062bc5557">commit fcc13bc</a>)</li>
+</ul>
+<h2 id="033-2026-10-10"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/compare/v0.3.2...v0.3.3">0.3.3</a> (2026-10-10)</h2>
+<h3 id="verbeterd_11">Verbeterd</h3>
+<ul>
+<li>toegankelijkheid van de inhoud (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/issues/435">PR #435</a>) (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/30e4a4158bf3a9a6ef1b9a7d01ea6dac9cf9bcc1">commit 30e4a41</a>)</li>
+<li>toegankelijkheid van thema en sjablonen (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/issues/434">PR #434</a>) (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/a11cb132a7a33f76d90f8e64cdafd65c971a25b3">commit a11cb13</a>)</li>
+</ul>
+<h2 id="032-2026-10-09"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/compare/v0.3.1...v0.3.2">0.3.2</a> (2026-10-09)</h2>
+<h3 id="verbeterd_12">Verbeterd</h3>
+<ul>
+<li>de plugin bevat elke richtlijn als echt bestand, niet als symlink (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/issues/431">PR #431</a>) (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/15f2c431df7d5bc85162d43166f27bce15fc5294">commit 15f2c43</a>)</li>
+</ul>
+<h2 id="031-2026-10-09"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/compare/v0.2.0...v0.3.1">0.3.1</a> (2026-10-09)</h2>
+<h3 id="nieuw">Nieuw</h3>
+<ul>
+<li>de cloud-richtlijn volgt het cloudbeleid van 2026, is korter en heeft een nieuwe titel (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/463ca448c1b9c5a4b8fb1b1b205193670705cd62">commit 463ca44</a>)</li>
+<li>de website staat op nerds.digitaledienst.overheid.nl (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/463ca448c1b9c5a4b8fb1b1b205193670705cd62">commit 463ca44</a>)</li>
+<li>de website toont het versienummer en wat er per versie is veranderd (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/issues/429">PR #429</a>) (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/463ca448c1b9c5a4b8fb1b1b205193670705cd62">commit 463ca44</a>)</li>
+</ul>
+<h3 id="verbeterd_13">Verbeterd</h3>
+<ul>
+<li>de plugin verwijst naar het nieuwe adres van de website (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/463ca448c1b9c5a4b8fb1b1b205193670705cd62">commit 463ca44</a>)</li>
+<li>oude adressen van de website sturen door naar het nieuwe adres (<a href="https://github.com/NederlandseDigitaleDienst/NeRDS/commit/463ca448c1b9c5a4b8fb1b1b205193670705cd62">commit 463ca44</a>)</li>
+</ul>
+<h2 id="020-2026-10-06"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/compare/v0.1.1...v0.2.0">0.2.0</a> (2026-10-06)</h2>
+<h3 id="website">Website</h3>
+<ul>
+<li>De website gebruikt het NLDD Designsysteem in de Rijkshuisstijl.</li>
+<li>Afzender en links verwijzen naar de Nederlandse Digitale Dienst.</li>
+<li>Nieuwe pagina's over privacy, cookies, toegankelijkheid, copyright en het melden van kwetsbaarheden.</li>
+<li>De feedbackwidget staat in productie.</li>
+</ul>
+<h3 id="inhoud">Inhoud</h3>
+<ul>
+<li>De richtlijn toegankelijkheid noemt het NLDD Designsysteem en de bijbehorende skills.</li>
+<li>Handreiking IT-sourcing rijksbreed toegevoegd.</li>
+<li>Nieuwe hulpmiddelen en een bijgewerkte toegankelijkheidsverklaring.</li>
+<li>Extra licentie-opties, naar advies van het OSPO.</li>
+<li>Verwijzingen naar de service standards verwijderd.</li>
+<li>Dode links vervangen.</li>
+</ul>
+<h3 id="plugin-voor-ai-assistenten">Plugin voor AI-assistenten</h3>
+<ul>
+<li>De NeRDS is er als plugin met 14 skills: een per richtlijn en een overzicht. De plugin werkt in Claude Code en in Cursor.</li>
+<li>Kortere beschrijvingen per skill.</li>
+</ul>
+<h3 id="onderhoud">Onderhoud</h3>
+<ul>
+<li>Afhankelijkheden lopen via uv, zonder <code>requirements.txt</code>.</li>
+</ul>
+<h2 id="011-2025-08-29"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/compare/v0.1.0...v0.1.1">0.1.1</a> (2025-08-29)</h2>
+<h3 id="inhoud_1">Inhoud</h3>
+<ul>
+<li>De principes heten voortaan richtlijnen.</li>
+<li>Alle richtlijnen hebben dezelfde opbouw, en een controle bewaakt die.</li>
+<li>Gebruikersonderzoeken.nl toegevoegd als hulpmiddel.</li>
+<li>Bijgewerkte richtlijnen voor bijdragen.</li>
+</ul>
+<h3 id="website_1">Website</h3>
+<ul>
+<li>Een toegankelijkheidscontrole draait bij elke wijziging.</li>
+<li>Het menu werkt weer op een telefoon.</li>
+</ul>
+<h2 id="010-2025-06-24"><a href="https://github.com/NederlandseDigitaleDienst/NeRDS/releases/tag/v0.1.0">0.1.0</a> (2025-06-24)</h2>
+<h3 id="inhoud_2">Inhoud</h3>
+<ul>
+<li>Acties per richtlijn, met een register van acties.</li>
+<li>Hulpmiddelen toegevoegd bij toegankelijkheid, privacy en open standaarden.</li>
+</ul>
+<h3 id="website_2">Website</h3>
+<ul>
+<li>Een startpagina voor de NeRDS.</li>
+<li>Een controle op dode links.</li>
+</ul>
+<h2 id="01-2025-03-21">0.1 (2025-03-21)</h2>
+<p>De eerste versie van de Nederlandse Richtlijn Digitale Systemen. De nadruk lag op een raamwerk om op verder te bouwen.</p>
+</nldd-rich-text>
+<nldd-spacer size="32"></nldd-spacer>
+<nldd-container layout="wrap" gap="16" vertical-alignment="center">
+  <nldd-text size="sm" color="secondary">Laatst bijgewerkt: <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="29 oktober 2026 21:10:55 CET">29 oktober 2026</span></nldd-text>
+  <nldd-link size="sm" href="https://github.com/NederlandseDigitaleDienst/NeRDS/edit/main/docs/Over-NeRDS/versies.md" start-icon="pencil" text="Bewerk deze pagina op GitHub"></nldd-link>
+</nldd-container>
+<nldd-spacer size="24"></nldd-spacer>
+<nldd-divider></nldd-divider>
+<nldd-spacer size="24"></nldd-spacer>
+<nav class="page-navigation" aria-label="Vorige en volgende pagina">
+  <nldd-button appearance="secondary" start-icon="arrow-left" href="../CONTRIBUTING/" text="Contact en bijdragen" accessible-label="Vorige: Contact en bijdragen"></nldd-button>
+  <nldd-button appearance="secondary" end-icon="arrow-right" href="../toegankelijkheid/" text="Toegankelijkheid" accessible-label="Volgende: Toegankelijkheid"></nldd-button>
+</nav>
+    </nldd-sidebar-section>
+
+    <nldd-page-footer slot="footer">
+  <nldd-breadcrumbs slot="breadcrumbs">
+    <nldd-breadcrumbs-item href="../.." text="Home"></nldd-breadcrumbs-item>
+    <nldd-breadcrumbs-item href="../" text="Over NeRDS"></nldd-breadcrumbs-item>
+    <nldd-breadcrumbs-item current text="Versies"></nldd-breadcrumbs-item>
+  </nldd-breadcrumbs>
+  <nldd-container layout="grid" padding-block="24" gap="24">
+    <nldd-container gap="8">
+      <nldd-title size="5" heading-level="2" text="Over deze site"></nldd-title>
+      <ul class="footer-links">
+        <li><nldd-link size="sm" href="../" text="Over NeRDS"></nldd-link></li>
+        <li><nldd-link size="sm" href="../CONTRIBUTING/" text="Contact en bijdragen"></nldd-link></li>
+        <li><nldd-link size="sm" href="./" text="Versies"></nldd-link></li>
+      </ul>
+    </nldd-container>
+    <nldd-container gap="8">
+      <nldd-title size="5" heading-level="2" text="Service"></nldd-title>
+      <ul class="footer-links">
+        <li><nldd-link size="sm" href="../copyright/" text="Copyright"></nldd-link></li>
+        <li><nldd-link size="sm" href="../kwetsbaarheid-melden/" text="Kwetsbaarheid melden"></nldd-link></li>
+      </ul>
+    </nldd-container>
+    <nldd-container gap="8">
+      <nldd-title size="5" heading-level="2" text="Overheid"></nldd-title>
+      <ul class="footer-links">
+        <li><nldd-link size="sm" href="https://overheid.nl/" target="_blank" end-icon="external-link" text="Overheid.nl"></nldd-link></li>
+        <li><nldd-link size="sm" href="https://www.rijksoverheid.nl/" target="_blank" end-icon="external-link" text="Rijksoverheid.nl"></nldd-link></li>
+        <li><nldd-link size="sm" href="https://www.digitaleoverheid.nl/" target="_blank" end-icon="external-link" text="Digitale Overheid"></nldd-link></li>
+      </ul>
+    </nldd-container>
+  </nldd-container>
+  <nldd-page-footer-legal-bar slot="legal-bar">
+    <nldd-page-footer-legal-bar-item slot="start" href="https://digitaledienst.overheid.nl/" text="Nederlandse Digitale Dienst"></nldd-page-footer-legal-bar-item>
+    <nldd-page-footer-legal-bar-item slot="end" href="../privacy/" text="Privacy"></nldd-page-footer-legal-bar-item>
+    <nldd-page-footer-legal-bar-item slot="end" href="../cookies/" text="Cookies"></nldd-page-footer-legal-bar-item>
+    <nldd-page-footer-legal-bar-item slot="end" href="../toegankelijkheid/" text="Toegankelijkheid"></nldd-page-footer-legal-bar-item>
+  </nldd-page-footer-legal-bar>
+</nldd-page-footer>
+  </nldd-page>
+</nldd-shell>
+<nldd-sheet id="search-sheet" placement="right" width="480px">
+  <nldd-page>
+    <nldd-top-title-bar slot="header" text="Zoeken" heading-level="2" dismiss-text="Sluit"></nldd-top-title-bar>
+    <nldd-container padding="16" gap="16">
+      <nldd-search-field id="search-query" name="query" placeholder="Zoek in de NeRDS"></nldd-search-field>
+      <p id="search-status" class="visually-hidden" role="status"></p>
+      <nldd-list id="search-results" appearance="box-tinted" accessible-label="Zoekresultaten">
+        <nldd-inline-dialog slot="empty" icon="search" text="Typ om te zoeken" supporting-text="Je zoekt in alle richtlijnen en pagina's."></nldd-inline-dialog>
+      </nldd-list>
+    </nldd-container>
+  </nldd-page>
+</nldd-sheet>
+<nldd-sheet id="feedback-sheet" placement="right" width="480px">
+  <nldd-page>
+    <nldd-top-title-bar slot="header" text="Feedback geven" heading-level="2" dismiss-text="Sluit"></nldd-top-title-bar>
+    <nldd-container padding="16" gap="16">
+      <nldd-rich-text>
+        <p>Helpt u ons door uw feedback te delen? We gebruiken dit om NeRDS te verbeteren. U kunt feedback geven via e-mail of via GitHub Issues.</p>
+      </nldd-rich-text>
+      <p id="feedback-status" class="visually-hidden" role="status"></p>
+      <nldd-banner id="feedback-success" variant="success" text="Bedankt voor uw feedback!" hidden></nldd-banner>
+      <nldd-banner id="feedback-errors" variant="critical" role="alert" text="Uw feedback is nog niet verstuurd" hidden></nldd-banner>
+      <nldd-form id="feedback-form">
+        <nldd-form-field label="Welke richtlijn betreft dit?" optional>
+          <nldd-dropdown>
+            <select id="feedback-guideline" name="feedback_guideline">
+              <option value="">Alle richtlijnen</option>
+              <option value="0">Over de NeRDS in het algemeen</option>
+              <option value="1" data-slug="gebruikersbehoeften">1. Gebruikersbehoeften</option>
+              <option value="2" data-slug="toegankelijkheid">2. Toegankelijkheid</option>
+              <option value="3" data-slug="open-source">3. Open Source</option>
+              <option value="4" data-slug="open-standaarden">4. Open Standaarden</option>
+              <option value="5" data-slug="cloud">5. Cloud</option>
+              <option value="6" data-slug="veiligheid">6. Veiligheid</option>
+              <option value="7" data-slug="privacy">7. Privacy</option>
+              <option value="8" data-slug="samenwerking">8. Samenwerking</option>
+              <option value="9" data-slug="integratie">9. Integratie</option>
+              <option value="10" data-slug="data">10. Data</option>
+              <option value="11" data-slug="algoritmen">11. Algoritmen</option>
+              <option value="12" data-slug="inkoop">12. Inkoopstrategie</option>
+              <option value="13" data-slug="duurzaamheid">13. Duurzaamheid</option>
+            </select>
+          </nldd-dropdown>
+        </nldd-form-field>
+        <nldd-form-field label="Soort feedback">
+          <nldd-dropdown>
+            <select id="feedback-type" name="feedback_type" required>
+              <option value="">Selecteer</option>
+              <option value="bug_report">Fout</option>
+              <option value="feature_request">Voorstel</option>
+              <option value="general_feedback">Feedback</option>
+              <option value="question">Vraag</option>
+            </select>
+          </nldd-dropdown>
+          <nldd-validation-list>
+            <nldd-validation-item id="feedback-type-required" required>Een soort feedback is nodig.</nldd-validation-item>
+          </nldd-validation-list>
+        </nldd-form-field>
+        <nldd-form-field label="Uw feedback">
+          <nldd-multi-line-text-field id="feedback-text" name="feedback_text" rows="4" required minlength="10" maxlength="5000"></nldd-multi-line-text-field>
+          <nldd-validation-list>
+            <nldd-validation-item id="feedback-text-minlength" minlength="10" required hint>Minimaal 10 tekens.</nldd-validation-item>
+            <nldd-validation-item id="feedback-text-maxlength" maxlength="5000">Maximaal 5000 tekens.</nldd-validation-item>
+          </nldd-validation-list>
+        </nldd-form-field>
+        <div id="feedback-related-docs-container">
+          <nldd-form-field label="Link naar een relevant document" optional>
+            <nldd-text-field keyboard="url" name="related_docs[]" no-spellcheck></nldd-text-field>
+            <nldd-validation-list>
+              <nldd-validation-item match="^\s*(\S+\.\S+)?\s*$" hint>Een webadres zonder spaties, bijvoorbeeld https://www.rijksoverheid.nl/onderwerpen.</nldd-validation-item>
+            </nldd-validation-list>
+          </nldd-form-field>
+        </div>
+        <nldd-button id="feedback-add-link" appearance="neutral-tinted" size="sm" start-icon="plus" text="Link toevoegen"></nldd-button>
+        <nldd-form-actions>
+          <nldd-button-group>
+            <nldd-button id="feedback-submit" appearance="primary" type="submit" text="Via e-mail"></nldd-button>
+            <nldd-button id="feedback-github" appearance="secondary" text="Via GitHub Issues"></nldd-button>
+          </nldd-button-group>
+        </nldd-form-actions>
+      </nldd-form>
+    </nldd-container>
+  </nldd-page>
+</nldd-sheet>
+</body>
+</html>

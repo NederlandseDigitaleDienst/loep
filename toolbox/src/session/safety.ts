@@ -151,6 +151,9 @@ export const TOKEN_NAME = /token|session|jwt|csrf|xsrf|(?:^|[-_])auth(?:$|[-_])/
 /** A JSON Web Token: two parts in base64url that each start with `{"`, and a signature. */
 export const JWT = /eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]*/;
 
+/** What `secretLeavesRunNl` reads of a request: one of the browser, or the next step of a redirect that the protocol session sees coming (`guardSecretRedirects`). */
+export type SentRequest = Pick<Request, "url" | "method" | "headers" | "postData">;
+
 /** Whether a run has a login: then the page can hold a token the site gave it after the login, which is in no register. */
 const hasLogin = (runDir: string): boolean => existsSync(join(runDir, LOGIN_SESSION_FILE)) || existsSync(join(runDir, IDLE_SESSION_FILE));
 
@@ -166,7 +169,7 @@ const hasLogin = (runDir: string): boolean => existsSync(join(runDir, LOGIN_SESS
  * `url`: where the request goes when that is not its own address, as for the next step of a redirect that is fetched
  * or repeated with the headers, the body and the cookies the browser has for that address.
  */
-export async function secretLeavesRunNl(context: BrowserContext, scope: Pick<Scope, "hosts" | "siteHosts" | "runDir">, request: Request, url: string = request.url()): Promise<string | null> {
+export async function secretLeavesRunNl(context: BrowserContext, scope: Pick<Scope, "hosts" | "siteHosts" | "runDir">, request: SentRequest, url: string = request.url()): Promise<string | null> {
   if (scope.runDir !== undefined && declaredWithLogin(scope.runDir, url)) return null;
   const headers = request.headers();
   // A preflight asks whether the request with that header may follow: it is held back as that request would be.
@@ -469,8 +472,11 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
   }
   // A personal link from a mail can say `afmelden`, and then it is about the mail and not about the session.
   const loggingOut = (url: string): boolean => logsOut(url) && !(runDir !== undefined && shieldForRun(runDir)?.touchesGuarded(url));
+  // A redirect that would carry a secret of the run off the site is asked against the scope of the session, and noted with the rest (#891).
+  noteSecretRedirects(context, scope, guard);
   await context.route("**/*", timelineBound(async (route: Route) => {
     const request = route.request();
+    await secretRedirectsWatched(request);
     const method = request.method();
     const url = request.url();
     const type = request.resourceType();
@@ -802,6 +808,127 @@ async function linkRefused(scope: Scope, guard: Guard, request: Request): Promis
   return refused !== null;
 }
 
+/** An answer the protocol session paused, as far as the watches on redirects read it. */
+interface PausedAnswer {
+  requestId: string;
+  resourceType: string;
+  request: { url: string; method: string; headers: Record<string, string>; postData?: string };
+  responseStatusCode?: number;
+  responseHeaders?: { name: string; value: string }[];
+}
+
+/** Where a paused answer sends the browser on to, or null when it is no redirect. */
+const locationOf = (event: PausedAnswer): string | null => {
+  const status = event.responseStatusCode ?? 0;
+  if (status < 300 || status >= 400) return null;
+  return event.responseHeaders?.find((header) => header.name.toLowerCase() === "location")?.value ?? null;
+};
+
+/**
+ * Pause the answers of a page on a protocol session of Chromium, and those of every embedded frame that the browser runs in a
+ * process of its own, which answer on a session of their own. `holdBack` says per answer whether it fails instead of going on;
+ * a redirect that fails is not followed. Resolves once the page's session pauses. `onFrame` hears the installation for such a frame.
+ */
+async function pauseAnswers(page: Page, pattern: { urlPattern: string; resourceType?: "Document"; requestStage: "Response" }, holdBack: (event: PausedAnswer) => boolean | Promise<boolean>, onFrame?: (frame: Frame, installed: Promise<void>) => void): Promise<void> {
+  const enable = (cdp: CDPSession): Promise<unknown> => cdp.send("Fetch.enable", { patterns: [pattern] });
+  const watch = async (cdp: CDPSession): Promise<void> => {
+    cdp.on("Fetch.requestPaused", (event) => {
+      // A question that fails is held back: the answer is a redirect that may carry a secret, and nobody can say it does not.
+      void Promise.resolve()
+        .then(() => holdBack(event as PausedAnswer))
+        .catch(() => true)
+        .then((held) => (held ? cdp.send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" }) : cdp.send("Fetch.continueRequest", { requestId: event.requestId })))
+        .catch(() => undefined);
+    });
+    await enable(cdp);
+  };
+  await watch(await page.context().newCDPSession(page));
+  // An embedded frame that the browser runs in a process of its own answers on a session of its own; the session of the page does not see what such a frame asks for.
+  const own = new Map<Frame, CDPSession>();
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) return;
+    const installed = (async () => {
+      const seen = own.get(frame);
+      if (seen && (await enable(seen).then(() => true, () => false))) return;
+      own.delete(frame);
+      const cdp = await page.context().newCDPSession(frame).catch(() => null);
+      if (!cdp) return;
+      own.set(frame, cdp);
+      await watch(cdp).catch(() => undefined);
+    })();
+    onFrame?.(frame, installed);
+  });
+}
+
+/** Per context of Chromium with the boundary of a run around it: the scope a redirect is asked against, and where one that is held back is noted (see `guardSecretRedirects`). */
+const secretRedirects = new WeakMap<BrowserContext, { scope: Pick<Scope, "hosts" | "siteHosts" | "runDir" | "excludedPaths" | "notFoundProbes">; note?: (entry: Blocked) => void }>();
+/** Per page and per frame in a process of its own: the installation of that watch, which a request waits for (`secretRedirectsWatched`). */
+const secretWatches = new WeakMap<Page | Frame, Promise<void>>();
+
+/**
+ * Chromium follows a redirect itself, past the route, with the headers of the request and, for a 307 or 308, its body; the cookies
+ * for the next address it adds itself. For a fetch, a picture or anything else that is no navigation, nothing asked whether that next
+ * step carries a secret of the run to a host outside the run, and for a cookie of the site on its whole domain the boundary put the
+ * real value in (#891). So every answer of a page in such a context is paused on a protocol session, as `guardRedirects` does for a
+ * document, and a redirect whose next step would carry a secret of the run off the hosts of the site (`secretLeavesRunNl`), also one
+ * only by the cookies of the next address, fails there: the page gets a network error, as for a request the route refuses. Any other
+ * answer goes on as it came, so the browser follows the redirect itself, with its own caching, streaming and what a page reads of it.
+ * Only Chromium: WebKit and Firefox have no such session, and there the route fetches every step of a redirect it may see.
+ */
+export function guardSecretRedirects(context: BrowserContext, scope: Pick<Scope, "hosts" | "siteHosts" | "runDir">): void {
+  if (context.browser()?.browserType().name() !== "chromium") return;
+  secretRedirects.set(context, { scope });
+  context.on("page", (page) => {
+    const installed = pauseAnswers(page, { urlPattern: "*", requestStage: "Response" }, (event) => secretRedirectHeld(context, event), (frame, own) => secretWatches.set(frame, own)).catch(() => undefined);
+    secretWatches.set(page, installed);
+  });
+}
+
+/** For a session: ask a redirect against its scope and note what is held back with the rest of what it held back. */
+export function noteSecretRedirects(context: BrowserContext, scope: Scope, guard: Guard): void {
+  if (secretRedirects.has(context)) secretRedirects.set(context, { scope, note: (entry) => guard.blocked.push(entry) });
+}
+
+/** Wait until the answers of the page or frame of a request are paused, so no redirect of it passes unasked. Asked by a route, before the first step of the request goes. */
+export async function secretRedirectsWatched(request: Request): Promise<void> {
+  let frame: Frame;
+  try {
+    frame = request.frame();
+  } catch {
+    return;
+  }
+  await secretWatches.get(frame.page());
+  await secretWatches.get(frame);
+}
+
+/** Whether the next step of this redirect would carry a secret of the run off the hosts of the site: then it is noted and held back. */
+async function secretRedirectHeld(context: BrowserContext, event: PausedAnswer): Promise<boolean> {
+  const location = locationOf(event);
+  const watch = secretRedirects.get(context);
+  if (location === null || !watch) return false;
+  const target = new URL(location, event.request.url).href;
+  const { scope } = watch;
+  if (!/^https?:/i.test(target) || onSite(scope, target)) return false;
+  // The next step as the browser sends it: a 303, or a 301 or 302 of a POST, goes on as a GET without a body; any other keeps both.
+  const status = event.responseStatusCode!;
+  const method = event.request.method;
+  const keeps = !(((status === 301 || status === 302) && method === "POST") || (status === 303 && method !== "GET" && method !== "HEAD"));
+  // The protocol shows the request with the cookies of its own address: the browser sends the next step the cookies it holds for that
+  // address instead, which `secretLeavesRunNl` asks of the context. To another origin it drops `authorization` as well.
+  const crossOrigin = new URL(target).origin !== new URL(event.request.url).origin;
+  const headers = Object.fromEntries(
+    Object.entries(event.request.headers)
+      .map(([name, value]) => [name.toLowerCase(), value] as const)
+      .filter(([name]) => name !== "cookie" && !(crossOrigin && name === "authorization")),
+  );
+  const next: SentRequest = { url: () => target, method: () => (keeps ? method : "GET"), headers: () => headers, postData: () => (keeps ? (event.request.postData ?? null) : null) };
+  const leaves = await secretLeavesRunNl(context, scope, next, target);
+  if (!leaves) return false;
+  // A document that leaves the scope is noted by `guardRedirects` already.
+  if (event.resourceType !== "Document" || inScope(scope, target)) watch.note?.({ at: new Date().toISOString(), kind: "scope", method: next.method(), url: `${target.slice(0, MAX_URL)} (doorverwijzing vanaf ${event.request.url.slice(0, 120)})`, resourceType: event.resourceType.toLowerCase(), reasonNl: leaves, redirect: true });
+  return true;
+}
+
 /**
  * A redirect is followed inside the browser without passing the route handler again. Watch
  * the answers to document requests and stop a redirect that leads out of the scope before it is followed.
@@ -811,40 +938,15 @@ export async function guardRedirects(page: Page, scope: Scope, guard: Guard): Pr
   // The promise is kept so a second caller waits for the same installation, and it is dropped again when the installation fails.
   const known = watchedPages.get(page);
   if (known) return known;
-  const install = (async (): Promise<void> => {
-    const enable = (cdp: CDPSession): Promise<unknown> => cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Response" }] });
-    const watch = async (cdp: CDPSession): Promise<void> => {
-      cdp.on("Fetch.requestPaused", (event) => {
-        const location = event.responseHeaders?.find((header) => header.name.toLowerCase() === "location")?.value;
-        const status = event.responseStatusCode ?? 0;
-        let leaves = false;
-        if (status >= 300 && status < 400 && location) {
-          const target = new URL(location, event.request.url).href;
-          const excluded = excludedPageNl(scope, target);
-          leaves = !inScope(scope, target) || excluded !== null;
-          if (leaves) guard.blocked.push({ at: new Date().toISOString(), kind: "scope", method: "GET", url: `${target.slice(0, MAX_URL)} (doorverwijzing vanaf ${event.request.url.slice(0, 120)})`, resourceType: "document", redirect: true, ...(excluded ? { reasonNl: excluded } : {}) });
-        }
-        const done = leaves ? cdp.send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" }) : cdp.send("Fetch.continueRequest", { requestId: event.requestId });
-        done.catch(() => undefined);
-      });
-      await enable(cdp);
-    };
-    await watch(await page.context().newCDPSession(page));
-    // An embedded frame that the browser runs in a process of its own answers on a session of its own; the session of the page does not see what such a frame asks for.
-    const own = new Map<Frame, CDPSession>();
-    page.on("framenavigated", (frame) => {
-      if (frame === page.mainFrame()) return;
-      void (async () => {
-        const seen = own.get(frame);
-        if (seen && (await enable(seen).then(() => true, () => false))) return;
-        own.delete(frame);
-        const cdp = await page.context().newCDPSession(frame).catch(() => null);
-        if (!cdp) return;
-        own.set(frame, cdp);
-        await watch(cdp).catch(() => undefined);
-      })();
-    });
-  })();
+  const install = pauseAnswers(page, { urlPattern: "*", resourceType: "Document", requestStage: "Response" }, (event) => {
+    const location = locationOf(event);
+    if (location === null) return false;
+    const target = new URL(location, event.request.url).href;
+    const excluded = excludedPageNl(scope, target);
+    const leaves = !inScope(scope, target) || excluded !== null;
+    if (leaves) guard.blocked.push({ at: new Date().toISOString(), kind: "scope", method: "GET", url: `${target.slice(0, MAX_URL)} (doorverwijzing vanaf ${event.request.url.slice(0, 120)})`, resourceType: "document", redirect: true, ...(excluded ? { reasonNl: excluded } : {}) });
+    return leaves;
+  });
   watchedPages.set(page, install);
   try {
     await install;

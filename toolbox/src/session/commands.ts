@@ -769,7 +769,7 @@ const contrast: Handler = async (context) => {
     .sort((a, b) => (a.entry.ratio ?? 99) - (b.entry.ratio ?? 99))
     .slice(0, MAX_TEXT_PRINTED)
     .map(({ entry, count }) => ({ text: entry.text.slice(0, 30), fg: entry.foreground, bg: entry.background, ratio: entry.ratio, required: entry.required, outcome: entry.outcome, ...(entry.reason ? { reason: entry.reason } : {}), ...(count > 1 ? { pieces: count } : {}) }));
-  const control = measured.control ? { outside: measured.control.outside, edge: measured.control.edge, fill: measured.control.fill, edgeRatio: measured.control.edgeRatio, fillRatio: measured.control.fillRatio, outcome: measured.control.outcome, ...(measured.control.reason ? { reason: measured.control.reason } : {}) } : null;
+  const control = measured.control ? { outside: measured.control.outside, edge: measured.control.edge, fill: measured.control.fill, edgeRatio: measured.control.edgeRatio, fillRatio: measured.control.fillRatio, outcome: measured.control.outcome, ...(measured.control.reason ? { reason: measured.control.reason } : {}), ...(measured.control.thumb ? { thumb: `${measured.control.thumb.where}: ${measured.control.thumb.found}`, thumbBox: measured.control.thumb.box, adjacent: measured.control.thumb.adjacent.map((entry) => `${entry.colour} (${Math.round(entry.share * 100)}% van de rand): rand ${entry.edgeRatio}, midden ${entry.fillRatio}`) } : {}) } : null;
   const graphic = measured.graphic ? { fg: measured.graphic.foreground, bg: measured.graphic.background, ratio: measured.graphic.ratio, outcome: measured.graphic.outcome } : null;
   // Shapes with the same colours are one line: a diagram has many lines of one grey.
   const shapeGroups = new Map<string, { entry: (typeof measured.shapes)[number]; count: number }>();

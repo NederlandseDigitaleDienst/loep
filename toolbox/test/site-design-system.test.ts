@@ -10,7 +10,11 @@ import { DESIGN_SYSTEM_VERSION } from "../src/lib/report-html.ts";
 // moved to 0.28.0 (#758). Every page under site/ has to load every design system file at the
 // version the toolbox renders against, so that a bump in the toolbox cannot leave the site behind.
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const PAGES = globSync("site/**/*.html", { cwd: ROOT }).sort();
+// Not made by the site, so not loading its design system: a published example report carries its
+// own fonts and styles inside the page, and the copies of NeRDS in the replay are the pages as the
+// run saw them, with the design system they shipped.
+const NOT_OURS = /^site\/voorbeeld\/|\/nerds-[0-9.]+\//;
+const PAGES = globSync("site/**/*.html", { cwd: ROOT }).filter((page) => !NOT_OURS.test(page)).sort();
 /** The files of the design system that every page of the site loads. */
 const ASSETS = ["dist/favicon.svg", "dist/touch-icon.png", "dist/css/global.css", "dist/cdn/autoloader.js"];
 
