@@ -115,7 +115,7 @@ test("1.4.12: a menu that rearranges itself a moment after the text gets wider i
   for (let attempt = 0; attempt < 3; attempt++) {
     const page = await open("/spacing-priority.html");
     try {
-      const result = await textSpacing(page, `${process.env.TMPDIR ?? "/tmp"}/loep-spacing-priority.png`, true);
+      const result = await textSpacing(page, join(tempDir("loep-spacing-"), "priority.png"), true);
       assert.equal(result.clippedBefore, 0);
       assert.deepEqual(result.newlyClipped, [], `poging ${attempt + 1}: ${JSON.stringify(result.newlyClipped)}`);
       assert.equal(await page.getByRole("link", { name: "Belastingen" }).isHidden(), true, "the menu moved a link behind its button");
