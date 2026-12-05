@@ -58,6 +58,19 @@ test("a walk that starts on an element and meets one that throws focus away righ
   await page.context().close();
 });
 
+test("a walk in a modal dialog or over an inert page does not read the page behind it as throwing focus away", async () => {
+  // As in a state: the walk starts where opening left focus. Past the last button focus goes to the browser,
+  // and the footer link behind the layer cannot take focus at all; that is no script removing focus (F55).
+  for (const path of ["/modal-before-footer.html", "/modal-before-footer.html#melding"]) {
+    const page = await open(path);
+    const dir = await mkdtemp(join(tmpdir(), "loep-modal-before-footer-"));
+    const walk = (await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(dir, "focus"), focusPath: "focus" })) as { outcome: string; focusThrownAwayBy?: unknown[] };
+    assert.equal(walk.focusThrownAwayBy, undefined, path);
+    assert.equal(walk.outcome, "completed", path);
+    await page.context().close();
+  }
+});
+
 test("the key probe sees a key that shows a panel or flips a state without moving focus, and not a clock", async () => {
   const page = await open("/keys.html");
   // Up to the c: nothing, although the clock on the page keeps changing its text.

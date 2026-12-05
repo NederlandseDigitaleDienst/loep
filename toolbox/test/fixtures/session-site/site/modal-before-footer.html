@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Venster voor de voet</title></head>
+<body>
+<div class="pagina">
+<a href="#a">Eerste</a>
+<button type="button" id="open">Meer over dit product</button>
+</div>
+<dialog id="venster">
+<p>Uitleg over het product.</p>
+<button type="button" id="bewaar">Bewaren</button>
+<button type="button" id="sluit">Sluiten</button>
+</dialog>
+<div class="melding" hidden>
+<p>Deze site gebruikt cookies.</p>
+<button type="button" id="akkoord">Akkoord</button>
+</div>
+<footer><a href="#openingstijden">Openingstijden</a></footer>
+<script>
+  if (location.hash === "#melding") {
+    document.querySelector(".melding").hidden = false;
+    document.querySelector(".pagina").inert = true;
+    document.querySelector("footer").inert = true;
+    document.getElementById("akkoord").focus();
+  } else {
+    document.getElementById("venster").showModal();
+  }
+</script>
+</body>
+</html>
