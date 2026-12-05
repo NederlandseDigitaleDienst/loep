@@ -1,0 +1,484 @@
+{
+ "size": "1440x900",
+ "moments": {
+  "intro1": {
+   "marks": 0,
+   "rings": 0,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": []
+  },
+  "intro2": {
+   "marks": 0,
+   "rings": 0,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": []
+  },
+  "intro3": {
+   "marks": 0,
+   "rings": 0,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": []
+  },
+  "intro4": {
+   "marks": 0,
+   "rings": 0,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": []
+  },
+  "intro5": {
+   "marks": 0,
+   "rings": 0,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": []
+  },
+  "recipe": {
+   "marks": 3,
+   "rings": 1,
+   "red": 0,
+   "lost": 0,
+   "open": [
+    "menu Feedback",
+    "window"
+   ],
+   "focus": [
+    ""
+   ]
+  },
+  "recorded": {
+   "marks": 1,
+   "rings": 1,
+   "red": 0,
+   "lost": 1,
+   "open": [],
+   "focus": [
+    ""
+   ]
+  },
+  "recorded2": {
+   "marks": 1,
+   "rings": 1,
+   "red": 0,
+   "lost": 1,
+   "open": [
+    "menu Feedback",
+    "window",
+    "menu Meer opties"
+   ],
+   "focus": [
+    "",
+    "Meer opties"
+   ]
+  },
+  "replayed": {
+   "marks": 6,
+   "rings": 1,
+   "red": 0,
+   "lost": 0,
+   "open": [
+    "menu Feedback",
+    "window"
+   ],
+   "focus": [
+    ""
+   ]
+  },
+  "replays": {
+   "marks": 1,
+   "rings": 1,
+   "red": 0,
+   "lost": 1,
+   "open": [
+    "menu Zoeken",
+    "window",
+    "menu Feedback",
+    "menu Menu",
+    "menu Richtlijnen",
+    "menu Meer opties"
+   ],
+   "focus": [
+    "INPUT",
+    ""
+   ]
+  },
+  "tabstop": {
+   "marks": 19,
+   "rings": 1,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": [
+    "Home"
+   ]
+  },
+  "zoom": {
+   "marks": 40,
+   "rings": 0,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": []
+  },
+  "hover": {
+   "marks": 62,
+   "rings": 1,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": []
+  },
+  "gateCheck": {
+   "marks": 236,
+   "rings": 0,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": []
+  },
+  "voiceover": {
+   "marks": 204,
+   "rings": 1,
+   "red": 0,
+   "lost": 1,
+   "open": [
+    "menu Feedback",
+    "window"
+   ],
+   "focus": [
+    ""
+   ]
+  },
+  "f131": {
+   "marks": 94,
+   "rings": 1,
+   "red": 1,
+   "lost": 0,
+   "open": [],
+   "focus": []
+  },
+  "f246": {
+   "marks": 160,
+   "rings": 2,
+   "red": 2,
+   "lost": 16,
+   "open": [],
+   "focus": []
+  },
+  "f1410": {
+   "marks": 126,
+   "rings": 16,
+   "red": 0,
+   "lost": 18,
+   "open": [],
+   "focus": []
+  },
+  "judge": {
+   "marks": 233,
+   "rings": 7,
+   "red": 0,
+   "lost": 7,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": [
+    ""
+   ]
+  },
+  "f244": {
+   "marks": 51,
+   "rings": 2,
+   "red": 2,
+   "lost": 9,
+   "open": [],
+   "focus": []
+  },
+  "f312": {
+   "marks": 167,
+   "rings": 6,
+   "red": 1,
+   "lost": 8,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": [
+    ""
+   ]
+  },
+  "f211": {
+   "marks": 146,
+   "rings": 1,
+   "red": 1,
+   "lost": 2,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": [
+    ""
+   ]
+  },
+  "w1": {
+   "marks": 161,
+   "rings": 13,
+   "red": 1,
+   "lost": 14,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": [
+    "",
+    "Meer opties",
+    "Ga direct naar de inhoud",
+    "Nederlandse Richtlijn Digitale"
+   ]
+  },
+  "check": {
+   "marks": 120,
+   "rings": 1,
+   "red": 1,
+   "lost": 4,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": [
+    "",
+    "Ga direct naar de inhoud"
+   ]
+  },
+  "w3": {
+   "marks": 76,
+   "rings": 0,
+   "red": 0,
+   "lost": 1,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": [
+    "Ga direct naar de inhoud"
+   ]
+  },
+  "c312": {
+   "marks": 71,
+   "rings": 1,
+   "red": 1,
+   "lost": 10,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": [
+    "Ga direct naar de inhoud"
+   ]
+  },
+  "finding": {
+   "marks": 196,
+   "rings": 0,
+   "red": 0,
+   "lost": 5,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": [
+    "Ga direct naar de inhoud"
+   ]
+  },
+  "f144": {
+   "marks": 97,
+   "rings": 4,
+   "red": 1,
+   "lost": 37,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": [
+    "Ga direct naar de inhoud"
+   ]
+  },
+  "f1412": {
+   "marks": 222,
+   "rings": 7,
+   "red": 0,
+   "lost": 5,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": [
+    "Ga direct naar de inhoud",
+    ""
+   ]
+  },
+  "f247": {
+   "marks": 218,
+   "rings": 4,
+   "red": 0,
+   "lost": 1,
+   "open": [
+    "menu Meer opties",
+    "menu Feedback",
+    "window"
+   ],
+   "focus": [
+    ""
+   ]
+  },
+  "report": {
+   "marks": 214,
+   "rings": 0,
+   "red": 0,
+   "lost": 0,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": []
+  },
+  "sign": {
+   "marks": 214,
+   "rings": 0,
+   "red": 0,
+   "lost": 0,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": []
+  },
+  "repair": {
+   "marks": 214,
+   "rings": 0,
+   "red": 0,
+   "lost": 0,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": []
+  },
+  "site460": {
+   "marks": 214,
+   "rings": 0,
+   "red": 0,
+   "lost": 0,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": []
+  },
+  "site462": {
+   "marks": 214,
+   "rings": 0,
+   "red": 0,
+   "lost": 0,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": []
+  },
+  "version": {
+   "marks": 214,
+   "rings": 0,
+   "red": 0,
+   "lost": 0,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": []
+  },
+  "f246b": {
+   "marks": 4,
+   "rings": 1,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": []
+  },
+  "recheck": {
+   "marks": 1,
+   "rings": 1,
+   "red": 0,
+   "lost": 0,
+   "open": [
+    "menu Meer opties"
+   ],
+   "focus": [
+    "",
+    "Richtlijnen",
+    "Bekijken"
+   ]
+  },
+  "closing": {
+   "marks": 215,
+   "rings": 1,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": [
+    "Bekijken"
+   ]
+  },
+  "outro1": {
+   "marks": 215,
+   "rings": 1,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": [
+    "Bekijken"
+   ]
+  },
+  "outro2": {
+   "marks": 215,
+   "rings": 1,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": [
+    "Bekijken"
+   ]
+  },
+  "outro3": {
+   "marks": 215,
+   "rings": 1,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": [
+    "Bekijken"
+   ]
+  },
+  "outro4": {
+   "marks": 215,
+   "rings": 1,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": [
+    "Bekijken"
+   ]
+  },
+  "outro5": {
+   "marks": 215,
+   "rings": 1,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": [
+    "Bekijken"
+   ]
+  },
+  "outro6": {
+   "marks": 215,
+   "rings": 1,
+   "red": 0,
+   "lost": 0,
+   "open": [],
+   "focus": [
+    "Bekijken"
+   ]
+  }
+ }
+}

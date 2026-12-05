@@ -3,9 +3,10 @@
 // and in the live copies of the site every open menu or window and where the focus was. It also lists
 // every fragment of the voice that was cut off or never played.
 //
-// Compared with a stored record of an earlier version it names each moment that now shows less, so a
-// ring, frame or open menu that goes missing is found also where nobody looked.
-// A fragment that was cut off or never played always fails.
+// Compared with a stored record of an earlier version it names each moment that now shows less, as a
+// list to look at: the counts are the most seen over a moment while the camera moves, so two runs of the
+// same version differ by a few. Only a fragment that was cut off or never played fails. For a gate on
+// what each moment shows, use site-proef-beelden.mjs, which steps the replay frame by frame.
 //
 // Usage (with site/ served on a port, playwright from toolbox/node_modules; takes as long as the replay):
 //   node .github/scripts/site-proef-afspelen.mjs http://127.0.0.1:8771/afgespeeld/ --save afspelen.json
@@ -120,7 +121,6 @@ if (against) {
     if (out.length) { less++; console.log(`${id}: ${out.join("; ")}`); }
   }
   for (const id of Object.keys(moments)) if (!stored[id]) console.log(`${id}: new moment`);
-  console.log(less ? `${less} moments show less than ${against}` : `no moment shows less than ${against}`);
-  fail += less;
+  console.log(less ? `${less} moments show less than ${against}: look at them in the replay` : `no moment shows less than ${against}`);
 }
 process.exit(fail ? 1 : 0);
