@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { launchBrowser } from "../src/browser/session.ts";
 import { Blockade, BLOCKADES_FILE, blockadesNl, readBlockades, siteOutageNl, siteRefusalNl, type BlockadeEntry } from "../src/session/blockade.ts";
 import { isChallengePage, visitAllows } from "../src/session/probe.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /**
  * A site that answers a plain request and treats the browser differently, as a bot filter does: what it does with a
@@ -18,7 +18,6 @@ let mode: Mode = "fine";
 let server: Server;
 let origin: string;
 const seen: { method: string; path: string; browser: boolean }[] = [];
-const runs: string[] = [];
 
 const page = (title: string, body = ""): string => `<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>${title}</title></head><body><h1>${title}</h1>${body}</body></html>`;
 
@@ -50,13 +49,10 @@ before(async () => {
 
 after(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
-  for (const dir of runs) rmSync(dir, { recursive: true, force: true });
 });
 
 function newRun(): string {
-  const dir = mkdtempSync(join(tmpdir(), "loep-probe-"));
-  runs.push(dir);
-  return dir;
+  return tempDir("loep-probe-");
 }
 
 /** A run in which the session process noted an outage or a refusal whose pause is over. */
