@@ -234,6 +234,25 @@
   // click only while it is closed, look again a moment later, and click once more if the button or its
   // component was not ready yet, for at most two seconds from the first click. A copy that is still
   // loading after a jump gets up to ten seconds to show the button. Jumping and playing end alike.
+  // A click that was just given has not shown yet: the component updates a moment later. A second
+  // click in that moment would close it again, so it counts as open for a short while.
+  function opening(b) { return !!(b && b.pfClicked && performance.now() - b.pfClicked < 400); }
+  function press1(b) {
+    try { b.focus({ preventScroll: true }); } catch (err) { /* not focusable yet */ }
+    b.pfClicked = performance.now();
+    b.click();
+  }
+  // Do something with an element of a copy as soon as it is there: right away while playing, and after
+  // a jump into the middle of a moment once the copy has loaded, for at most ten seconds.
+  function when(getDoc, find, fn, alive) {
+    var until = performance.now() + 10000;
+    (function attempt() {
+      if (alive && !alive()) return;
+      var d = getDoc(), el = d && find(d);
+      if (el) fn(el, d);
+      else if (performance.now() < until) setTimeout(attempt, 100);
+    })();
+  }
   function openIn(getDoc, find, isOpen, missing) {
     var now = performance.now(), until = now + 10000, seen = false;
     (function attempt() {
@@ -242,8 +261,7 @@
       if (b) {
         if (!seen) until = Math.min(until, performance.now() + 2000);
         seen = true;
-        try { b.focus({ preventScroll: true }); } catch (err) { /* not focusable yet */ }
-        b.click();
+        if (!opening(b)) press1(b);
       }
       if (performance.now() < until) setTimeout(function () {
         var d2 = getDoc(), b2 = d2 && find(d2);
@@ -265,6 +283,9 @@
     nowL: part("nowL"), nowR: part("nowR"), countL: part("countL"), countR: part("countR"), restL: part("restL"), restR: part("restR"),
     clock: ui.clock, rate: ui.rate, criteria: ui.criteria
   };
+  // The camera moves the world, never the view. Focus that lands in a copy (a menu that opens, a window
+  // that takes focus) makes the browser scroll the view to show it, and then the stage is empty: undo it.
+  el.view.addEventListener("scroll", function () { if (el.view.scrollTop || el.view.scrollLeft) { el.view.scrollTop = 0; el.view.scrollLeft = 0; } });
 
   // ---------- the band: every page, in the order of the run ----------
 
@@ -1708,23 +1729,22 @@
     return byText(d, "a", name);
   }
   var ring = null;
+  var focusSeq = 0;
   function focusOn(fr, name) {
+    var seq = ++focusSeq;
     if (ring) { ring.remove(); ring = null; }
-    var d = doc(fr);
-    if (!d) return;
     var e = fr.e;
     if (name === null) {
-      if (d.activeElement && d.activeElement.blur) d.activeElement.blur();
+      var d = doc(fr);
+      if (d && d.activeElement && d.activeElement.blur) d.activeElement.blur();
       ring = mark(e, [fr.x + 40, 520, fr.width * fr.scale - 80, 80], "pf-m-outside", "R");
       if (ring) ring.textContent = "focus buiten de pagina";
       return;
     }
-    if (IN_MENU[name]) {
-      var mb = menuButton(d);
-      if (mb && !expanded(mb)) { try { mb.focus({ preventScroll: true }); } catch (err) { /* not ready */ } mb.click(); }
-    }
-    var target = stopElement(d, name);
-    if (!target) return;
+    if (IN_MENU[name]) when(function () { return doc(fr); }, menuButton, function (mb) { if (!expanded(mb) && !opening(mb)) press1(mb); }, function () { return seq === focusSeq; });
+    when(function () { return doc(fr); }, function (d) { return stopElement(d, name); }, function (target, d) { focusTarget(fr, e, d, target, seq); }, function () { return seq === focusSeq; });
+  }
+  function focusTarget(fr, e, d, target, seq) {
     // The key itself goes to the element that has focus, so a menu that closes on Tab closes; the focus then moves the way the run saw it.
     var active = d.activeElement;
     while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
@@ -1733,7 +1753,14 @@
     try { target.focus({ focusVisible: true, preventScroll: true }); } catch (err) { target.focus({ preventScroll: true }); }
     e.box.setAttribute("inert", "");
     function box(r) { return [fr.x + (r.left - 6) * fr.scale, (r.top - 6) * fr.scale, (r.width + 12) * fr.scale, (r.height + 12) * fr.scale]; }
-    ring = follow(e, mark(e, box(target.getBoundingClientRect()), "pf-m-now", "R"), target, box);
+    // An item in a menu that is still unfolding has no size yet: the ring comes as soon as it has one.
+    var tries = 0;
+    (function place() {
+      if (seq !== focusSeq || ring || !target.isConnected) return;
+      var r = target.getBoundingClientRect();
+      if (r.width) ring = follow(e, mark(e, box(r), "pf-m-now", "R"), target, box);
+      else if (++tries < 40) setTimeout(place, 50);
+    })();
   }
   function menuButton(d) { return byText(d, "button", "Meer opties"); }
   function menu(fr) {
@@ -2430,12 +2457,13 @@
     var f = crit("2.4.7").finish;
     if (!f) return;
     var btn = null, e = home, ox = (W - 320) / 2;
+    function linkButton(d) { var b = byText(d, "button", "Link toevoegen"); return b; }
     function ringAt(fr) {
-      var d = doc(fr), b = d && byText(d, "button", "Link toevoegen");
-      if (!b) return;
-      btn = b;
-      function box(r) { return [ox + r.left - 4, r.top - 4, r.width + 8, r.height + 8]; }
-      follow(e, mark(e, box(b.getBoundingClientRect()), "pf-m-now", "R"), b, box);
+      when(function () { return doc(fr); }, linkButton, function (b) {
+        btn = b;
+        function box(r) { return [ox + r.left - 4, r.top - 4, r.width + 8, r.height + 8]; }
+        follow(e, mark(e, box(b.getBoundingClientRect()), "pf-m-now", "R"), b, box);
+      });
     }
     var h = spot("f247", f[0], { page: e, width: 320, height: 800, view: [ox - 160, 0, 640, 1000],
       // The trigger on "zag iets"; the window on the narrow screen when the agent measures again; Enter
@@ -2445,7 +2473,7 @@
         }],
         [word("f247", 1, 0, 0.5, 0.6), function (fr) { openIn(function () { return doc(fr); }, function (d) { return byText(d, "button", "Feedback"); }, function (d, b) { return expanded(b) || !!openDialog(d); }); }],
         [word("f247", 1, 1, 0.05, 1.4), function (fr) { ringAt(fr); }],
-        [word("f247", 1, 1, 0.4, 2.4), function (fr) { if (btn) { btn.click(); } }],
+        [word("f247", 1, 1, 0.4, 2.4), function (fr) { when(function () { return doc(fr); }, linkButton, function (b) { if (!fr.entered) { fr.entered = true; b.click(); } }); }],
         [word("f247", 1, 1, 0.6, 2.9), function (fr) { [e.wide].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); }); ringAt(fr); }],
         [word("f247", 1, 3, 0.5, 3.4), function () {
           tile("R", { k: "act", c: "act", sign: "↓", text: "725 → 857", p: pn(1) + " 320", say: "2.4.7 voldoet niet: de knop met de focus schuift van 725 naar 857 pixels, onder de rand van 800. Ernst: midden.", cls: "pf-bad" });

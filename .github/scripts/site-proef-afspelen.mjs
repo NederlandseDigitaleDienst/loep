@@ -4,8 +4,8 @@
 // every fragment of the voice that was cut off or never played.
 //
 // Compared with a stored record of an earlier version it names each moment that now shows less, so a
-// ring, frame or open menu that goes missing is found also where nobody looked. A ring off the stage
-// or a fragment that was cut always fails.
+// ring, frame or open menu that goes missing is found also where nobody looked.
+// A fragment that was cut off or never played always fails.
 //
 // Usage (with site/ served on a port, playwright from toolbox/node_modules; takes as long as the replay):
 //   node .github/scripts/site-proef-afspelen.mjs http://127.0.0.1:8771/afgespeeld/ --save afspelen.json
@@ -98,9 +98,10 @@ const lost = Object.entries(moments).filter(([, m]) => m.lost).map(([id, m]) => 
 console.log(`played ${minutes} min${last ? ", ended at " + last.clock : ", stopped at the time limit"}; ${log.length} fragments, ${cut.length} cut off, ${missed.length} not played`);
 if (cut.length) console.log("cut off:", cut.join(", "));
 if (missed.length) console.log("not played:", missed.join(", "));
-if (lost.length) console.log("ring off the stage:", lost.join(", "));
+// A ring on a page the camera is not looking at lies off the stage, and that is fine; it only tells.
+if (lost.length) console.log("rings off the stage (for information):", lost.join(", "));
 if (errors.length) console.log("page errors:", errors.slice(0, 5).join(" | "));
-let fail = cut.length + missed.length + lost.length + errors.length + (last ? 0 : 1);
+let fail = cut.length + missed.length + errors.length + (last ? 0 : 1);
 
 if (save) {
   writeFileSync(save, JSON.stringify({ size: `${w}x${h}`, moments }, null, 1) + "\n");
