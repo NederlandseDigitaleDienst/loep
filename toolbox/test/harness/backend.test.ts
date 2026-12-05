@@ -270,16 +270,18 @@ test("loep zet afbeeldingen alleen aan voor het gekozen model, in zijn eigen laa
   const before = process.env["LOEP_HOME"];
   process.env["LOEP_HOME"] = home;
   try {
+    // A person without an OpenCode configuration of their own, whatever this machine has.
+    const source = { PATH: "/usr/bin:/bin", HOME: home, XDG_CONFIG_HOME: join(home, "xdg") };
     const read = (env: NodeJS.ProcessEnv): { provider?: unknown; permission: Record<string, unknown> } => JSON.parse(readFileSync(String(env["OPENCODE_CONFIG"]), "utf8")) as never;
     const choice: Choice = { ...OPENCODE, model: "vlam/groep/een-model", images: true };
     const models = { "groep/een-model": { attachment: true, modalities: { input: ["text", "image"], output: ["text"] } } };
-    assert.deepEqual(read(regieEnvOf(choice)).provider, { vlam: { models } });
-    assert.equal("provider" in read(regieEnvOf(OPENCODE)), false);
+    assert.deepEqual(read(regieEnvOf(choice, source)).provider, { vlam: { models } });
+    assert.equal("provider" in read(regieEnvOf(OPENCODE, source)), false);
     // Twee sites met een andere keuze kunnen tegelijk draaien en overschrijven elkaars laag niet.
-    assert.notEqual(regieEnvOf(choice)["OPENCODE_CONFIG"], regieEnvOf(OPENCODE)["OPENCODE_CONFIG"]);
-    assert.equal(regieEnvOf(choice)["OPENCODE_CONFIG"], regieEnvOf(choice)["OPENCODE_CONFIG"]);
+    assert.notEqual(regieEnvOf(choice, source)["OPENCODE_CONFIG"], regieEnvOf(OPENCODE, source)["OPENCODE_CONFIG"]);
+    assert.equal(regieEnvOf(choice, source)["OPENCODE_CONFIG"], regieEnvOf(choice, source)["OPENCODE_CONFIG"]);
     // De vraag vooraf ziet het model net zo, en mag alleen een bestand openen.
-    const asked = read(probeEnvOf(choice));
+    const asked = read(probeEnvOf(choice, source));
     assert.deepEqual(asked.provider, { vlam: { models } });
     // Als regels van een eigen agent: die komen na alle regels van de gebruiker, in welke volgorde die ook staan.
     const args = probeArgs(choice, "vraag");
@@ -287,12 +289,12 @@ test("loep zet afbeeldingen alleen aan voor het gekozen model, in zijn eigen laa
     const rules = (asked as { agent?: Record<string, { mode: string; permission: Record<string, string> }> }).agent?.[name];
     assert.equal(rules?.mode, "primary");
     assert.deepEqual(Object.entries(rules?.permission ?? {}), [["*", "deny"], ["read", "allow"], ["external_directory", "allow"]]);
-    assert.equal("agent" in read(regieEnvOf(choice)), false);
+    assert.equal("agent" in read(regieEnvOf(choice, source)), false);
     assert.equal(regieArgs(choice, "prompt", "/runs/voorbeeld").includes("--agent"), false);
     // Een laag die iemand weggooit, komt terug.
     rmSync(join(home, ".loep"), { recursive: true });
-    assert.deepEqual(read(regieEnvOf(choice)).provider, { vlam: { models } });
-    assert.equal(read(regieEnvOf(choice)).permission["edit"], "allow");
+    assert.deepEqual(read(regieEnvOf(choice, source)).provider, { vlam: { models } });
+    assert.equal(read(regieEnvOf(choice, source)).permission["edit"], "allow");
     const claude = probeArgs(CLAUDE, "vraag");
     assert.equal(claude[claude.indexOf("--tools") + 1], "Read");
   } finally {

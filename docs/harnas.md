@@ -40,7 +40,7 @@ OpenCode weet niet van elk model dat het afbeeldingen aankan. Vooral bij een mod
 | `model` | Bij OpenCode `provider/model`, zoals `opencode models` het noemt. Bij Claude Code de naam van het model, zoals `opus` |
 | `command` | Alleen nodig als je de agent met een eigen script start, bijvoorbeeld voor een sleutel of een tunnel. Het is de naam van een programma op je pad, of het volledige pad ernaartoe, zonder opties. Het script geeft alle opties door aan de agent en geeft diens uitvoer ongewijzigd terug. De agent zelf moet ook geïnstalleerd zijn. Start de agent het liefst met `exec`, zoals `exec opencode "$@"`. Zonder `exec` stopt loep de agent ook, via de procesgroep van het script, maar niet als het script de agent in een andere groep zet. Het script heeft geen terminal, dus het kan niet om een wachtwoord vragen. Wat het script in die groep op de achtergrond laat draaien, zoals een tunnel, stopt na de vraag. Start een tunnel daarom apart |
 | `pass-env` | Alleen nodig als de sleutel in een omgevingsvariabele staat die loep niet vanzelf doorgeeft. Het is een lijst met namen in hoofdletters, zoals `[MISTRAL_API_KEY]`. Elke variabele moet bestaan als je haar instelt en als de run start. Zet de sleutel zelf nooit in dit bestand |
-| `images` | Alleen voor OpenCode. Met `true` zet loep voor dit model afbeeldingen aan in zijn eigen laag over je configuratie. `loep setup` doet dat zelf als het nodig is. Bij `loep add` zet je het aan met `--images`. Heb je in OpenCode zelf al `modalities` ingesteld, zoals `pdf`, dan gelden met `true` alleen tekst en afbeeldingen. Laat de regel dan weg en zet `image` in je eigen lijst. Ook met deze regel moet het model het getal kunnen lezen voordat er iets start |
+| `images` | Alleen voor OpenCode. Met `true` zet loep voor dit model afbeeldingen aan in de configuratie van een onderzoek. `loep setup` doet dat zelf als het nodig is. Bij `loep add` zet je het aan met `--images`. Heb je in OpenCode zelf al `modalities` ingesteld, zoals `pdf`, dan gelden met `true` alleen tekst en afbeeldingen. Laat de regel dan weg en zet `image` in je eigen lijst. Ook met deze regel moet het model het getal kunnen lezen voordat er iets start |
 
 ### Claude Code gebruiken
 
@@ -77,7 +77,33 @@ Zet in OpenCode ook de grens van het model. VLAM weigert een vraag boven 240.000
 }
 ```
 
-`vlam-claude` zet die grens zelf voor Claude Code. loep kent de grens van een model niet en zet hem dus niet in de laag. Gebruik je een ander model, kijk dan welke grens daarvoor geldt.
+`vlam-claude` zet die grens zelf voor Claude Code. loep kent de grens van een model niet. Het neemt de provider met die grens over uit je configuratie, zie [Wat een onderzoek van je OpenCode gebruikt](#wat-een-onderzoek-van-je-opencode-gebruikt). Gebruik je een ander model, kijk dan welke grens daarvoor geldt.
+
+### Wat een onderzoek van je OpenCode gebruikt
+
+Een onderzoek op OpenCode draait niet op je eigen configuratie van OpenCode. Je plugins, MCP-servers, agents, commando's, instructies en rechten gaan niet mee. Zo krijgen twee mensen met hetzelfde model hetzelfde onderzoek. loep verandert je configuratie nooit.
+
+loep start OpenCode met een eigen configuratiemap, `~/onderzoeken/.loep/opencode/xdg`, via `XDG_CONFIG_HOME`. Ook dit leest OpenCode dan niet:
+
+- een `opencode.json`, `AGENTS.md` of `CLAUDE.md` in een map boven de run;
+- `~/.claude/CLAUDE.md` en de skills in `~/.claude/skills` en `~/.agents/skills`.
+
+De commando's die een agent draait, zoals `git`, krijgen je eigen `XDG_CONFIG_HOME` terug. Dat regelt een plugin van loep in die map. Bij de eerste start installeert OpenCode daarvoor één pakket met npm. Dat duurt meestal een paar seconden, en na een nieuwe versie van OpenCode nog een keer.
+
+Wat wel van jou komt:
+
+- **De inlog.** Wat je met `opencode auth login` instelde, staat in de gegevensmap van OpenCode, en die blijft van jou. Daar staat ook de database die alle agents van een run delen.
+- **De provider van het gekozen model.** Heb je die zelf ingesteld, zoals `vlam`, dan neemt loep dat ene deel over uit `~/.config/opencode/opencode.json` (of `opencode.jsonc` of `config.json`). De grens van het model, het adres en het pakket gaan dus mee. Een sleutel moet daar een verwijzing zijn, zoals `{env:VLAM_KEY}` of `{file:~/pad}`. Staat er een sleutel zelf, ook in een header of in het adres, dan start de site niet en zegt loep waar die staat. Geef de variabele mee met `pass-env` als loep haar niet vanzelf doorgeeft.
+
+`loep setup` zegt welke provider loep overneemt, met de grens van het model, voordat het model het getal moet lezen. Het zegt ook als je configuratie plugins laadt. Heeft je provider een plugin nodig, dan werkt hij niet in een onderzoek.
+
+Bij de eerste start van een run legt loep de provider vast in de stand, zonder sleutel. Een hervatting gebruikt die, ook als je je configuratie intussen verandert. Een run die begon voor deze versie, legt de provider vast bij de eerste hervatting. Een nieuwe run met `--new` neemt de provider zoals hij dan is.
+
+Drie dingen kan loep niet buiten houden:
+
+- `~/.opencode`. OpenCode leest die map altijd. De installatie van OpenCode zet er alleen `bin` neer, en dat is geen probleem. Staat er configuratie, een plugin of een agent, dan noemt `loep setup` die.
+- De configuratie die een organisatie centraal voor OpenCode beheert.
+- Een startscript dat zelf `OPENCODE_CONFIG` of `XDG_CONFIG_HOME` zet. Laat dat in een script voor loep weg.
 
 ### Wat loep niet voor je kiest
 
@@ -85,7 +111,7 @@ loep kiest nooit zelf een model en wisselt nooit van agent:
 
 - Ontbreken er regels, of kloppen ze niet, dan start die site niet. loep zegt welke regels erbij moeten. De andere sites gaan door.
 - Voor elke start en elke hervatting moet het model een getal in een nieuwe afbeelding lezen. Dat geldt ook als er een nieuwe run begint omdat de map van de oude weg is. De controle begint pas als niets anders de start tegenhoudt, en voordat loep iets in de run of de stand verandert. Sites met dezelfde keuze delen een goed antwoord binnen één `loep run`. `loep doctor --probe` doet dezelfde controle zonder een run te starten.
-- De agent mag bij de controle alleen een bestand openen, dus tekstherkenning met een ander programma kan niet. Op OpenCode heeft de controle een eigen agent, zodat rechten uit je eigen configuratie er niet doorheen lopen. Staat die agent uit, of vervangt je startscript de laag van loep, dan mislukt de controle.
+- De agent mag bij de controle alleen een bestand openen, dus tekstherkenning met een ander programma kan niet. Op OpenCode heeft de controle een eigen agent met alleen rechten om te lezen. Zet iets in `~/.opencode` die agent uit, of vervangt je startscript de configuratie van loep, dan mislukt de controle.
 - Een antwoord met cijfers dat niet klopt, krijgt één nieuwe afbeelding. Per afbeelding wacht loep twee minuten op antwoord. Komt dat niet, of klopt ook het tweede getal niet, dan start de site niet en zegt loep wat er misging. `loep setup` kan op OpenCode vier afbeeldingen gebruiken: twee zonder en twee met `images: true`.
 - De golven doen de controle bij elke start. Geeft het model van de run dan geen antwoord, dan pauzeren ze zoals bij elke storing van het model. Ziet het model geen beeld, dan starten ze niet.
 - De controle kijkt naar het model, niet naar alles in je eigen configuratie. Gebruikt een subagent daar een ander model, of mag de agent `build` daar geen bestanden lezen, dan merkt loep dat niet.
@@ -98,7 +124,7 @@ loep kiest nooit zelf een model en wisselt nooit van agent:
 
 Staat je backlog er al langer, zet dan bij elke site `agent` en `model`, en als je ze gebruikt ook `command`, `pass-env` en `images`. Doe dat ook in de backlog van de meting, `~/onderzoeken/meting/backlog.yaml`. De variabele `LOEP_REGIE` werkt niet meer.
 
-De regie en elke agent van de golven draaien op dezelfde agent en hetzelfde model. loep geeft het model zelf mee. Op Claude Code komt de skill uit deze checkout (`--plugin-dir`) en staan de instellingen en de pluginlijst van de gebruiker buiten de run, met een eigen configuratiemap. Op OpenCode komt de skill uit `skills/` van deze checkout. Daar legt loep een laag over de configuratie van de gebruiker, in `~/onderzoeken/.loep/opencode/`. De provider en de sleutel blijven die van de gebruiker. Met `images: true` staat in de laag ook dat het gekozen model afbeeldingen aankan. Elke combinatie van instellingen heeft een eigen bestand, zodat sites met een andere keuze tegelijk kunnen draaien. De laag zet de tools die een run niet mag gebruiken op deny (`webfetch`, `websearch`, `curl`, `wget`).
+De regie en elke agent van de golven draaien op dezelfde agent en hetzelfde model. loep geeft het model zelf mee. Op Claude Code komt de skill uit deze checkout (`--plugin-dir`) en staan de instellingen en de pluginlijst van de gebruiker buiten de run, met een eigen configuratiemap. Op OpenCode komt de skill uit `skills/` van deze checkout, en draait OpenCode op een configuratie van loep, in `~/onderzoeken/.loep/opencode/`. Daarin staan de provider van het gekozen model en, met `images: true`, dat dat model afbeeldingen aankan. Elke combinatie van instellingen heeft een eigen bestand, zodat sites met een andere keuze tegelijk kunnen draaien. De configuratie zet de tools die een run niet mag gebruiken op deny (`webfetch`, `websearch`, `curl`, `wget`).
 
 Twee verschillen die je merkt:
 

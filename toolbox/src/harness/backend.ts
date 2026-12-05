@@ -4,6 +4,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { writeAtomic } from "./atomic.ts";
 import { repoRoot, stateDir } from "./paths.ts";
+import { isolationEnv, readUserProvider } from "./opencode-config.ts";
 import { looksLikeKey } from "./redact.ts";
 
 /*
@@ -34,6 +35,12 @@ export interface Choice {
    * only, and then no agent sees a screenshot (#799). Absent when the person has that in order already.
    */
   images?: boolean;
+  /**
+   * Only for opencode, and only in the state of a run: the provider of the model as it was taken from the
+   * configuration of the person when the run began, without keys; null when OpenCode knows it itself. The run
+   * keeps it, so a change in that configuration does not change a run halfway (#802). Absent, it is read anew.
+   */
+  opencodeProvider?: Record<string, unknown> | null;
 }
 
 /** A choice as a person wrote it down, before anything checked it. */
@@ -126,28 +133,40 @@ export const programOf = (choice: Choice): string => choice.command ?? choice.ag
 const DENIED_HOSTS_NL = "een verzoek aan de site gaat altijd via loep";
 
 /**
- * The overlay of opencode: the skills of this checkout, and the tools a run must not reach. It sits on
- * top of the configuration of the person, so their provider and key stay in force. The model is not in it:
- * that goes along on the command line. Only what it takes is there, when the person chose that.
+ * The configuration of opencode in a run: the skills of this checkout, the tools a run must not reach, and the
+ * provider of the model as the person set it up. It is the only configuration opencode reads there, apart from
+ * what `opencode-config.ts` cannot keep out (#802). The key stays where the person keeps it: in a variable that
+ * the provider refers to, or in the login of opencode. The model is not in it: that goes along on the command
+ * line. Only what it takes is there, when the person chose that.
  */
 const overlays = new Set<string>();
 
 /**
  * The agent of opencode for the question before a run, which has to be answered by looking: it may open a
- * file, and nothing else. The rules are its own and not those of the overlay. opencode keeps the order in
- * which the person wrote their rules and lets the last one win, so a rule of theirs could hide `read`, or
- * leave a tool on that gets the number out of the file without seeing it. Rules of an agent come after all
- * of those, and nobody else has rules for an agent with this name (#799, review).
+ * file, and nothing else. The rules are its own and not those of the run. opencode keeps the order in which
+ * rules were written and lets the last one win, so a rule from a place loep cannot keep out (`~/.opencode`)
+ * could hide `read`, or leave a tool on that gets the number out of the file without seeing it. Rules of an
+ * agent come after all of those, and nobody else has rules for an agent with this name (#799, review).
  */
 export const PROBE_AGENT = "loep-beeldcontrole";
 const ONLY_READ = { "*": "deny", read: "allow", external_directory: "allow" };
 
-export function opencodeConfig({ model, images }: Pick<Choice, "model" | "images">, onlyRead = false): string {
+/** The provider of a model in a run: the one the run keeps, or else the one in the configuration of the person. */
+export const providerOf = (choice: Pick<Choice, "model" | "opencodeProvider">, source: NodeJS.ProcessEnv = process.env): Record<string, unknown> | null =>
+  choice.opencodeProvider !== undefined ? choice.opencodeProvider : readUserProvider(choice.model, source).definition;
+
+export function opencodeConfig(choice: Pick<Choice, "model" | "images" | "opencodeProvider">, onlyRead = false, source: NodeJS.ProcessEnv = process.env): string {
+  const { model, images } = choice;
   const slash = model.indexOf("/");
   const takesImages = { attachment: true, modalities: { input: ["text", "image"], output: ["text"] } };
+  const own = providerOf(choice, source);
+  const name = model.slice(slash + 1);
+  const models = (own?.["models"] ?? {}) as Record<string, Record<string, unknown>>;
+  // With images: true the model takes text and images, on top of what the person set for it, such as its limit.
+  const provider = images === true ? { ...own, models: { ...models, [name]: { ...models[name], ...takesImages } } } : own;
   const config = {
     $schema: "https://opencode.ai/config.json",
-    ...(images === true ? { provider: { [model.slice(0, slash)]: { models: { [model.slice(slash + 1)]: takesImages } } } } : {}),
+    ...(provider !== null ? { provider: { [model.slice(0, slash)]: provider } } : {}),
     skills: [join(repoRoot, "skills")],
     ...(onlyRead ? { agent: { [PROBE_AGENT]: { mode: "primary", description: "Leest een getal in een afbeelding", permission: ONLY_READ } } } : {}),
     permission: {
@@ -230,7 +249,7 @@ export function regieEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.Proces
 /**
  * The environment of the regie. For claude an empty config folder keeps the settings, the plugins and
  * the CLAUDE.md of the person out of a run; `--safe-mode` cannot do that, because it also switches off
- * the skill. opencode gets the overlay above, since its configuration holds the provider and the key.
+ * the skill. opencode gets a configuration folder of loep and the file above, with the provider of the person.
  * The variables that the person named go along in both cases. `vlam-claude` picks its key by the model and
  * puts every subagent on it, whatever the command line says, so that script has to know the model as well.
  */
@@ -246,11 +265,14 @@ export function regieEnvOf(choice: Choice, source: NodeJS.ProcessEnv = process.e
       CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: BG_WAIT_CEILING_MS,
     };
   }
-  return { ...env, OPENCODE_CONFIG: opencodeConfig(choice) };
+  return { ...env, ...isolationEnv(source), OPENCODE_CONFIG: opencodeConfig(choice, false, source) };
 }
 
 /** The environment of the question before a run: that of the run, with the agent of opencode that may only read. */
-export const probeEnvOf = (choice: Choice): NodeJS.ProcessEnv => ({ ...regieEnvOf(choice), ...(isClaude(choice.agent) ? {} : { OPENCODE_CONFIG: opencodeConfig(choice, true) }) });
+export const probeEnvOf = (choice: Choice, source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv => ({
+  ...regieEnvOf(choice, source),
+  ...(isClaude(choice.agent) ? {} : { OPENCODE_CONFIG: opencodeConfig(choice, true, source) }),
+});
 
 /**
  * Six hours: `claude -p` waits that long for a subagent that is still running when the turn ends, and

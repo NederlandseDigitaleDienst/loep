@@ -520,6 +520,59 @@ echo '{"type":"result","result":"klaar"}'`);
   assert.notEqual(fresh.run, first.run);
 });
 
+test("een run op OpenCode legt de provider van de gebruiker vast en houdt die bij hervatten (#802)", async () => {
+  const home = fakeHome(":");
+  writeFileSync(
+    join(home, "bin", "opencode"),
+    `#!/bin/sh
+echo "$XDG_CONFIG_HOME" > xdg.txt
+cp "$OPENCODE_CONFIG" laag.json
+echo "# Vraag
+
+Mag het?" > vraag.md
+echo '{"type":"text","part":{"text":"klaar"}}'
+`,
+    { mode: 0o755 },
+  );
+  const userXdg = join(home, "xdg-van-de-gebruiker");
+  mkdirSync(join(userXdg, "opencode"), { recursive: true });
+  const config = (baseURL: string): string => JSON.stringify({ provider: { eigen: { options: { baseURL, apiKey: "{env:EIGEN_KEY}" }, models: { "een-model": { limit: { context: 240000, output: 32000 } } } } }, mcp: { iets: { type: "local", command: ["x"] } } });
+  writeFileSync(join(userXdg, "opencode", "opencode.json"), config("https://eerst.voorbeeld/v1"));
+  const before = process.env["XDG_CONFIG_HOME"];
+  process.env["XDG_CONFIG_HOME"] = userXdg;
+  try {
+    const opencode = site({ choice: { agent: "opencode", model: "eigen/een-model", command: null, passEnv: [] } });
+    const first = await runSite({ site: opencode });
+    const dir = join(home, ".loep", "voorbeeld.nl");
+    // The regie runs on the configuration folder of loep, not on that of the person.
+    assert.equal(readFileSync(join(dir, "xdg.txt"), "utf8").trim(), join(home, ".loep", "opencode", "xdg"));
+    const layer = (): { provider: Record<string, { options: { baseURL: string } }>; mcp?: unknown } => JSON.parse(readFileSync(join(dir, "laag.json"), "utf8")) as never;
+    assert.equal(layer().provider["eigen"]?.options.baseURL, "https://eerst.voorbeeld/v1");
+    assert.equal(layer().mcp, undefined);
+    // The run keeps the provider, without a key.
+    const kept = siteState(readState(join(home, ".loep", "state.json")), "voorbeeld.nl").choice?.opencodeProvider as { options: Record<string, string> };
+    assert.deepEqual(kept.options, { baseURL: "https://eerst.voorbeeld/v1", apiKey: "{env:EIGEN_KEY}" });
+    assert.match(readFileSync(join(dir, "loep.log"), "utf8"), /OpenCode draait op de configuratie van loep, met provider eigen uit je eigen configuratie/);
+    // The person changes the configuration; the run goes on with what it had.
+    writeFileSync(join(userXdg, "opencode", "opencode.json"), config("https://later.voorbeeld/v1"));
+    const resumed = await runSite({ site: opencode, resumeNl: "Ga door.", byPerson: true });
+    assert.equal(resumed.run, first.run);
+    assert.equal(layer().provider["eigen"]?.options.baseURL, "https://eerst.voorbeeld/v1");
+    // A new run takes the provider as it is now.
+    await runSite({ site: opencode, newRun: true });
+    assert.equal(layer().provider["eigen"]?.options.baseURL, "https://later.voorbeeld/v1");
+    // A key written in the provider itself: the site does not start, and loep says why without the key.
+    writeFileSync(join(userXdg, "opencode", "opencode.json"), JSON.stringify({ provider: { eigen: { options: { apiKey: "een-echte-sleutel" } } } }));
+    await assert.rejects(
+      () => runSite({ site: opencode, newRun: true }),
+      (error: Error) => error instanceof NotStartedError && /voorbeeld\.nl start niet: in je configuratie van OpenCode staat bij provider eigen een sleutel zelf \(bij options\.apiKey\)/.test(error.message) && !error.message.includes("een-echte-sleutel"),
+    );
+  } finally {
+    if (before === undefined) delete process.env["XDG_CONFIG_HOME"];
+    else process.env["XDG_CONFIG_HOME"] = before;
+  }
+});
+
 test("een site zonder agent en model begint niet, en loep zegt welke regels erbij moeten (#787)", async () => {
   const home = fakeHome("touch gestart");
   await assert.rejects(() => runSite({ site: site({ choice: { agent: "", model: "", command: null, passEnv: [] } }) }), /agent en model ontbreken.*agent: opencode\n {2}model: <provider>\/<model>/s);

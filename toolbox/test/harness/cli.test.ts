@@ -31,7 +31,8 @@ echo "{}" > "$run/inventory.json"
 node ${toolbox} seal --run "$run" >/dev/null
 echo '{"type":"result","result":"klaar"}'
 `, { mode: 0o755 });
-  const env = { ...process.env, LOEP_HOME: dir, EEN_SLEUTEL: "x", LOEP_MIN_FREE_GB: "0", PATH: `${bin}:${process.env["PATH"]}` };
+  // An OpenCode configuration of its own, empty: a run takes the provider from there, whatever this machine has (#802).
+  const env = { ...process.env, LOEP_HOME: dir, EEN_SLEUTEL: "x", LOEP_MIN_FREE_GB: "0", PATH: `${bin}:${process.env["PATH"]}`, XDG_CONFIG_HOME: join(dir, "xdg") };
   const call = (...args: string[]) => spawnSync("node", [cli, ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   call("add", "https://www.voorbeeld.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", "Voorbeeld");
   return { home: dir, call };

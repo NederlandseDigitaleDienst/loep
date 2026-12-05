@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { siteChoice, type Site } from "./backlog.ts";
-import { choiceNl, notReadyNl, regieArgs, regieEnvOf, sameChoice, type Choice } from "./backend.ts";
+import { choiceNl, isClaude, notReadyNl, providerOf, regieArgs, regieEnvOf, sameChoice, type Choice } from "./backend.ts";
 import { probeProblemNl } from "./probe.ts";
 import { freeFloorGb, freeGb } from "./doctor.ts";
 import { isPacked } from "../lib/pack.ts";
@@ -153,6 +153,16 @@ export function spaceStep(free: number | null, floor: number, warned: number | n
 }
 
 /** The run folder of today, or the next one when today already has one: a second run is not the first. */
+/**
+ * The choice with the provider that a run on opencode keeps: that of the run when it has one, else the one in the
+ * configuration of the person now. A run from before loep kept it takes it at this start (#802).
+ */
+function withProvider(choice: Choice, begun: Choice | null): Choice {
+  if (isClaude(choice.agent)) return choice;
+  const kept = begun !== null && begun.model === choice.model ? begun.opencodeProvider : undefined;
+  return { ...choice, opencodeProvider: kept !== undefined ? kept : providerOf(choice) };
+}
+
 function freeRunDir(slug: string): string {
   const base = runDirFor(slug);
   if (!existsSync(base)) return base;
@@ -253,18 +263,26 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   if (!fresh && isPacked(run)) {
     throw new NotStartedError(`de run van ${site.slug} is ingepakt: ${run}. Pak hem eerst uit met: loep audit unpack --run ${run}. Een nieuwe run ernaast begint met: loep run --only ${site.slug} --new`);
   }
-  const choice = orNotStarted(() => siteChoice(site));
+  const listed = orNotStarted(() => siteChoice(site));
   const begun = known.choice ?? null;
   if (!fresh && begun === null) {
     throw new NotStartedError(`loep weet niet waarop de run van ${site.slug} is begonnen, en kan dus niet op hetzelfde verdergaan. Begin een nieuwe run: loep run --only ${site.slug} --new`);
   }
-  if (begun !== null && !sameChoice(begun, choice)) {
+  if (begun !== null && !sameChoice(begun, listed)) {
     throw new NotStartedError(
-      `${site.slug} is begonnen op ${choiceNl(begun)} en de backlog zegt nu ${choiceNl(choice)}. Zet de regels van de run terug om verder te gaan (agent: ${begun.agent}, model: ${begun.model}, command: ${begun.command ?? "geen"}${begun.agent === "opencode" ? `, images: ${String(begun.images === true)}` : ""}), of begin een nieuwe run: loep run --only ${site.slug} --new`,
+      `${site.slug} is begonnen op ${choiceNl(begun)} en de backlog zegt nu ${choiceNl(listed)}. Zet de regels van de run terug om verder te gaan (agent: ${begun.agent}, model: ${begun.model}, command: ${begun.command ?? "geen"}${begun.agent === "opencode" ? `, images: ${String(begun.images === true)}` : ""}), of begin een nieuwe run: loep run --only ${site.slug} --new`,
     );
   }
-  const notReady = notReadyNl(choice);
+  const notReady = notReadyNl(listed);
   if (notReady !== null) throw new NotStartedError(`${site.slug} start niet: ${notReady}. loep kiest geen andere agent`);
+  // What the run takes from the configuration of opencode of the person, before the model is asked with it.
+  const choice = orNotStarted(() => {
+    try {
+      return withProvider(listed, begun);
+    } catch (error) {
+      throw new Error(`${site.slug} start niet: ${(error as Error).message}`);
+    }
+  });
   const silent = await (options.probe ?? ((asked: Choice) => probeProblemNl(asked, { signal: options.signal })))(choice);
   if (stopped()) throw new StoppedError(`${site.slug} is niet gestart: loep is gestopt`);
   if (silent !== null) {
@@ -428,6 +446,10 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   try {
     // Said in the log, so a run of hours can be read back without guessing what answered.
     log(`regie: ${choiceNl(choice)}`);
+    if (!isClaude(choice.agent)) {
+      const own = choice.opencodeProvider ? `, met provider ${choice.model.split("/")[0]!} uit je eigen configuratie, vastgelegd bij de run` : "";
+      log(`regie: OpenCode draait op de configuratie van loep${own}`);
+    }
     log(`regie start${resumeNl ? " (hervat)" : ""}: ${run}`);
 
     let continues = options.byPerson === true ? 0 : known.continues;
