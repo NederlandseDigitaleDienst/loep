@@ -162,6 +162,22 @@ site-rapport run:
     rm -f "$fragment"
     echo "site/rapport/index.html bijgewerkt"
 
+# Controleer site/afgespeeld/ na een wijziging: per moment wat er over het podium staat, tegen de opgeslagen telling, en of springen hetzelfde beeld geeft als afspelen. Met --live speelt het daarna de hele weergave in echte tijd met de stem af (zo lang als de weergave duurt) en meldt het afgebroken of overgeslagen zinnen, ringen naast het podium en momenten die minder tonen dan .github/scripts/site-proef-afspelen.json
+afgespeeld-check *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd "{{justfile_directory()}}"
+    python3 -m http.server 8790 --bind 127.0.0.1 --directory site >/dev/null 2>&1 &
+    server=$!
+    trap 'kill $server' EXIT
+    sleep 1
+    url="http://127.0.0.1:8790/afgespeeld/"
+    status=0
+    node .github/scripts/site-proef-beelden.mjs "$url" --against .github/scripts/site-proef-beelden.json || status=1
+    node .github/scripts/site-proef-sprong.mjs "$url" || status=1
+    if [[ " {{args}} " == *" --live "* ]]; then node .github/scripts/site-proef-afspelen.mjs "$url" --against .github/scripts/site-proef-afspelen.json || status=1; fi
+    exit $status
+
 # Maak de evaluatie van een run waarvan alle opdrachten klaar zijn, en de opdracht voor de agent die de bevindingen weegt. Het rapport maakt daarna just render
 report run naam organisatie model:
     {{cli}} audit evaluate --run {{run}} --name "{{naam}}" --organisation "{{organisatie}}" --model "{{model}}"

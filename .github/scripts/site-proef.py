@@ -15,6 +15,10 @@ Usage: uv run .github/scripts/site-proef.py <run-dir> <site-dir> <design-system 
 
 The repair (the pull requests, their diffs and the releases) comes from local clones of the
 two public repositories, without names of authors or reviewers.
+
+After a change to the replay, run `just afgespeeld-check` (add --live before a release): it
+compares what each moment shows with the stored counts in site-proef-beelden.json and
+site-proef-afspelen.json, and checks that jumping gives the same picture as playing.
 """
 
 import hashlib
