@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { installModel } from "../scripts/sweep-check.ts";
 import { checkSite, exploreContext, partsBesideRepresentative } from "../src/commands/explore.ts";
 import type { Inventory, InventoryPage } from "../src/commands/inventory.ts";
+import { tempDir } from "./temp-dir.ts";
 import { errorPageProblems, isErrorStatus, type SiteModel } from "../src/lib/sitemodel.ts";
 
 // An error page and ordinary pages that share a template hash, as on the fixture site, where the
@@ -44,7 +44,7 @@ function lumped(model: SiteModel): SiteModel {
 }
 
 test("check-site refuses the fixture model with ordinary pages lumped under the error page, and names them", async () => {
-  const run = mkdtempSync(join(tmpdir(), "loep-947-"));
+  const run = tempDir("loep-947-");
   try {
     installModel(run, "defect", { site: SITE, thirdParty: "http://127.0.0.1:4712" });
     const fixed = JSON.parse(readFileSync(join(run, "site.json"), "utf8")) as SiteModel;
