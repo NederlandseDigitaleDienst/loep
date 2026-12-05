@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { SEE } from "./see.ts";
 import { alive, readState, updateSite } from "../../src/harness/state.ts";
+import { tempDir } from "../temp-dir.ts";
 
 const cli = fileURLToPath(new URL("../../src/harness/cli.ts", import.meta.url));
 
 /** A home of loep with one site and a fake regie that writes its arguments and seals. */
 function home(): { home: string; call: (...args: string[]) => ReturnType<typeof spawnSync> } {
-  const dir = mkdtempSync(join(tmpdir(), "backlog-cli-"));
+  const dir = tempDir("backlog-cli-");
   const bin = join(dir, "bin");
   mkdirSync(bin);
   const toolbox = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { quick } from "../src/commands/quick.ts";
 import { buildQuickSummary, compareQuick, confirmComparison, coveringLayers, elementMark, groupedChangesNl, mediaProbe, orderProbe, QUICK_BACKTEST, spacingProbe, tabProbe, QUICK_MARK_FILE, quickComparisonMarkdown, quickFindings, quickSignals, quickSummaryMarkdown, type GroupedElement, type QuickPage, type QuickSummary } from "../src/lib/quick.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const element = (criterion: string, where: string, verdicts: Record<string, string>): GroupedElement => ({
   criterion,
@@ -337,7 +337,7 @@ function fakeLoep(run: string, calls: string[][], options: { failOpen?: string; 
 }
 
 test("quick finds the pages, measures its own origin in light and dark, marks the run and writes the summary", async () => {
-  const run = join(mkdtempSync(join(tmpdir(), "loep-quick-")), "run");
+  const run = join(tempDir("loep-quick-"), "run");
   const calls: string[][] = [];
   const { summary, comparison } = await quick({ url: "https://voorbeeld.test/", run, maxPages: 2, dismiss: ["#weigeren"], loep: fakeLoep(run, calls), say: () => undefined });
   assert.equal(comparison, null);
@@ -366,7 +366,7 @@ test("quick finds the pages, measures its own origin in light and dark, marks th
 });
 
 test("quick holds the outcome against a baseline, stops the session when a page fails, and refuses a run of an evaluation", async () => {
-  const folder = mkdtempSync(join(tmpdir(), "loep-quick-"));
+  const folder = tempDir("loep-quick-");
   const first = join(folder, "eerste");
   await quick({ url: "https://voorbeeld.test/", run: first, maxPages: 2, loep: fakeLoep(first, []), say: () => undefined });
   const second = join(folder, "tweede");

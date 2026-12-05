@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkMerge, merge } from "../src/commands/merge.ts";
@@ -12,6 +11,7 @@ import { EVERYONE, GROUP_IDS, GROUPS, groupLabelNl, groupsFor } from "../src/lib
 import { applyWeighing, clearWeighing, criterionGroups, severityOf, validateWeighing, weighingInput, type Affected, type WeighingProposal } from "../src/lib/weighing.ts";
 import { CRITERIA } from "../src/lib/wcag.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
+import { tempDir } from "./temp-dir.ts";
 
 type Draft = Partial<ReportFinding> & { where: string };
 
@@ -297,7 +297,7 @@ test("a weighing sets the severity of each finding, a defect takes the heaviest,
 });
 
 test("the step writes its task, applies a weighing that was checked, and drops it when the findings change", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "weigh-"));
+  const dir = tempDir("weigh-");
   const path = join(dir, "evaluation.json");
   const evaluation = weighCase();
   writeFileSync(path, canonicalJson(evaluation));
@@ -360,7 +360,7 @@ test("the step writes its task, applies a weighing that was checked, and drops i
 });
 
 test("an evaluation from before the grouping is not weighed: the step reads the findings under their defect", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "weigh-old-"));
+  const dir = tempDir("weigh-old-");
   const evaluation = weighCase();
   delete evaluation.defects;
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
@@ -368,7 +368,7 @@ test("an evaluation from before the grouping is not weighed: the step reads the 
 });
 
 test("grouping again with other defects leaves the weighing behind, and the command says so", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "weigh-merge-"));
+  const dir = tempDir("weigh-merge-");
   const path = join(dir, "evaluation.json");
   writeFileSync(path, canonicalJson(weighCase()));
   await weigh(dir);
@@ -455,7 +455,7 @@ test("a defect stands with the core task of a finding that gives it its severity
 });
 
 test("a weighing that is not applied says why, and a run that was moved keeps its weighing", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "weigh-why-"));
+  const dir = tempDir("weigh-why-");
   const path = join(dir, "evaluation.json");
   writeFileSync(path, canonicalJson(weighCase()));
   await weigh(dir);
@@ -476,7 +476,7 @@ test("a weighing that is not applied says why, and a run that was moved keeps it
   writeFileSync(proposal, JSON.stringify(weighingFor()));
   assert.equal((await weigh(dir)).weighing, "applied");
   // The run copied to another place: the task names other paths, and is the same task.
-  const moved = mkdtempSync(join(tmpdir(), "weigh-moved-"));
+  const moved = tempDir("weigh-moved-");
   cpSync(dir, moved, { recursive: true });
   assert.notEqual(readFileSync(join(moved, "tasks", "weeg", "taak.md"), "utf8"), "");
   const there = await weigh(moved);
@@ -498,7 +498,7 @@ test("a weighing that is not applied says why, and a run that was moved keeps it
 });
 
 test("a weighing of fifty findings can be written in parts, which check-weigh puts together (#895)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "weigh-parts-"));
+  const dir = tempDir("weigh-parts-");
   const path = join(dir, "evaluation.json");
   const count = 50;
   writeFileSync(path, canonicalJson(evaluationWith({ "1.4.3": Array.from({ length: count }, (_, index) => ({ where: `#page > main > p:nth-child(${index + 1}) > a` })) })));
@@ -545,7 +545,7 @@ test("a weighing of fifty findings can be written in parts, which check-weigh pu
 });
 
 test("weighing again in fewer parts leaves no part of the earlier attempt behind, and new parts replace an older whole answer (#895)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "weigh-parts-again-"));
+  const dir = tempDir("weigh-parts-again-");
   const path = join(dir, "evaluation.json");
   const evaluationOf = (count: number): string => canonicalJson(evaluationWith({ "1.4.3": Array.from({ length: count }, (_, index) => ({ where: `#page > main > p:nth-child(${index + 1}) > a` })) }));
   const entriesOf = (count: number) => Array.from({ length: count }, (_, index) => ({ finding: `T-1.4.3-${index + 1}`, task: null, affected: [affected("low-vision", "effort")] }));

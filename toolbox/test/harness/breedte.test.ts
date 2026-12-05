@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parseSchedule, readSchedule, scheduleProblemNl, widthAt, windowAt, type WidthSchedule, type WidthWindow } from "../../src/harness/breedte.ts";
+import { tempDir } from "../temp-dir.ts";
 
 /*
  * The schedule says how many sites loep runs beside each other, per time of day (#757). The tests use
@@ -111,7 +111,7 @@ test("een waarde die geen tijd is geeft een melding in plaats van een crash (#75
 });
 
 test("een breedte.json dat een map is geeft een melding in plaats van EISDIR (#759)", () => {
-  const path = join(mkdtempSync(join(tmpdir(), "breedte-map-")), "breedte.json");
+  const path = join(tempDir("breedte-map-"), "breedte.json");
   mkdirSync(path);
   const { schedule, problemNl } = readSchedule(path);
   assert.equal(schedule, null);

@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { PNG } from "pngjs";
@@ -14,6 +13,7 @@ import { pageContrast } from "../src/instruments/contrast.ts";
 import { readJson, sha256File, writeJson } from "../src/lib/canonical.ts";
 import { loadRun, type Facts } from "../src/lib/rundata.ts";
 import { pageStampPath } from "../src/lib/sweepstamp.ts";
+import { tempDir } from "./temp-dir.ts";
 
 let server: Server;
 let origin: string;
@@ -26,7 +26,7 @@ const HUGE = `<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>
 const SHORT = `<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>a</title></head><body><main><h1>a</h1><p>Tekst op de pagina.</p></main></body></html>`;
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-long-page-"));
+  scratch = tempDir("loep-long-page-");
   server = createServer((request, response) => {
     const path = new URL(request.url ?? "/", "http://localhost").pathname;
     // `/gone` never answers with HTTP: every measurement of it fails, also the second time.

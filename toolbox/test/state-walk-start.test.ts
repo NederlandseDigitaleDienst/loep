@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
@@ -12,6 +11,7 @@ import { ModelSweep } from "../src/commands/modelsweep.ts";
 import { sha256File, writeJson } from "../src/lib/canonical.ts";
 import { stateWalkValidity, type StateBackWalks, type StateTabWalk } from "../src/lib/element-identity.ts";
 import { Daemon } from "../src/session/daemon.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // A narrow menu as on the test site: the button in the header, the links of the menu in the code after the footer.
 // Measuring the opened state presses Tab before the walk (the contrast of text that shows only with focus), so the
@@ -36,7 +36,7 @@ before(async () => {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  run = mkdtempSync(join(tmpdir(), "loep-state-walk-start-"));
+  run = tempDir("loep-state-walk-start-");
   await inventory({ baseUrl: `${origin}/`, out: run, maxPages: 1, fixedUrls: [`${origin}/`] });
   const daemon = await Daemon.create(run, { hosts: [new URL(origin).host], baseUrl: `${origin}/`, strict: false }, { navigationDelayMs: 0, secondBrowsers: false });
   const loep = async (command: string, args: string[] = []): Promise<Record<string, unknown>> => {

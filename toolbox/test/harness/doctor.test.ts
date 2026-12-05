@@ -1,20 +1,21 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { updateSite } from "../../src/harness/state.ts";
 import { checkoutVersion } from "../../src/harness/version.ts";
+import { tempDir } from "../temp-dir.ts";
 
 const cli = fileURLToPath(new URL("../../src/harness/cli.ts", import.meta.url));
 
 /** A home of loep with one site in the backlog, and the doctor of that home as a person types it. */
 function home(): { state: string; env: NodeJS.ProcessEnv; call: (...args: string[]) => ReturnType<typeof spawnSync> } {
-  const dir = mkdtempSync(join(tmpdir(), "doctor-run-"));
+  const dir = tempDir("doctor-run-");
   // De doctor kijkt of de agent er is; deze hangt niet af van wat er op de machine staat.
-  const bin = mkdtempSync(join(tmpdir(), "doctor-bin-"));
+  const bin = tempDir("doctor-bin-");
   writeFileSync(join(bin, "claude"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0", PATH: `${bin}:${process.env["PATH"]}` };
   const added = spawnSync("node", [cli, "add", "https://www.voorbeeld.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", "Voorbeeld"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -24,7 +25,7 @@ function home(): { state: string; env: NodeJS.ProcessEnv; call: (...args: string
 
 test("doctor --run zegt de schijfruimte, de checkout en de regie van een gestopte run (#768)", () => {
   const { state, call } = home();
-  const run = mkdtempSync(join(tmpdir(), "doctor-runmap-"));
+  const run = tempDir("doctor-runmap-");
   updateSite(state, "voorbeeld.nl", { phase: "klaar", run, version: checkoutVersion() });
   const result = call("doctor", "--run", "voorbeeld.nl");
   assert.equal(result.status, 0, String(result.stdout) + String(result.stderr));
@@ -37,7 +38,7 @@ test("doctor --run zegt de schijfruimte, de checkout en de regie van een gestopt
 
 test("doctor --run wijst een checkout aan die niet meer die van de run is (#768)", () => {
   const { state, call } = home();
-  const run = mkdtempSync(join(tmpdir(), "doctor-runmap-"));
+  const run = tempDir("doctor-runmap-");
   updateSite(state, "voorbeeld.nl", { phase: "gepauzeerd", run, version: { plugin: "0.1.0", describe: "v0.1.0", sha: "0000000" } });
   const result = call("doctor", "--run", "voorbeeld.nl");
   assert.equal(result.status, 1, String(result.stdout) + String(result.stderr));

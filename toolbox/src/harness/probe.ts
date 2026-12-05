@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { finalTextOf, notReadyNl, PROBE_AGENT, probeArgs, probeEnvOf, programOf, secretValues, toolsUsed, type Choice } from "./backend.ts";
 import { numberOf, pictureOf } from "./picture.ts";
 import { stateDir } from "./paths.ts";
-import { groupRuns, signalGroup } from "./process.ts";
+import { groupRuns, letSignalsIn, signalGroup } from "./process.ts";
 import { redact } from "./redact.ts";
+import { putAgent, startedClosed } from "./started.ts";
 
 /*
  * Whether the agent and the model of a choice answer, asked with one short question before a run starts.
@@ -58,6 +59,11 @@ export interface ProbeOptions {
   timeoutMs?: number | undefined;
   /** Stops the question. Without it, a signal to loep stops the question and then loep itself, as usual. */
   signal?: AbortSignal | undefined;
+  /**
+   * The run the question is for. The agent is then put down where a stop of the regie and the next waves on
+   * that run find it, as their own agents are: loep can be gone with a `kill -9` while it still runs (#807).
+   */
+  run?: string | undefined;
 }
 
 /** What came of the question. */
@@ -99,7 +105,7 @@ export async function askModel(choice: Choice, options: ProbeOptions = {}): Prom
  * ends. A start script often leaves the agent running as its child, and that one would keep a place at the
  * model taken. A group of its own gets no Ctrl-C from the terminal, so loep has to pass the stop on.
  */
-function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal }: ProbeOptions): Promise<Answer & { misread?: boolean }> {
+function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal, run }: ProbeOptions): Promise<Answer & { misread?: boolean }> {
   const notReady = notReadyNl(choice);
   if (notReady !== null) return Promise.resolve({ problemNl: notReady, blind: false });
   if (signal?.aborted === true) return Promise.resolve({ problemNl: "onderbroken", blind: false });
@@ -133,6 +139,7 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal }: ProbeOptions)
   const folder = cwd;
   return new Promise((resolve) => {
     const child = spawn(programOf(choice), probeArgs(choice, questionNl(picture)), { cwd: folder, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    let placed: ReturnType<typeof putAgent> | null = null;
     let stdout = "";
     let stderr = "";
     let ended: string | null = null;
@@ -156,25 +163,49 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal }: ProbeOptions)
       killGroup();
       closeSoon();
     };
-    const stop = (): void => end("onderbroken");
+    let stopped = false;
+    const stop = (): void => {
+      stopped = true;
+      end("onderbroken");
+    };
+    // The signal ends loep before the question can end, so the picture goes here.
     const stopAll = (name: NodeJS.Signals): void => {
       stop();
+      cleanUp();
       for (const each of SIGNALS) process.off(each, stopAll);
       process.kill(process.pid, name);
     };
     if (signal === undefined) for (const each of SIGNALS) process.on(each, stopAll);
     else signal.addEventListener("abort", stop, { once: true });
+    if (run !== undefined && child.pid !== undefined) {
+      try {
+        placed = putAgent(child.pid, run);
+      } catch (error) {
+        // An agent a stop cannot find must not run, as in the waves.
+        end(`de agent van de controle is niet vast te leggen: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     const timer = setTimeout(() => {
       late = ended === null;
       end(`geen antwoord binnen ${Math.round(timeoutMs / 1000)} seconden`);
     }, timeoutMs);
-    const finish = (problemNl: string | null, more: { blind?: boolean; misread?: boolean; noAnswer?: boolean } = {}): void => {
-      killGroup();
+    let finishing = false;
+    const finish = async (problemNl: string | null, more: { blind?: boolean; misread?: boolean; noAnswer?: boolean } = {}): Promise<void> => {
+      if (finishing) return;
+      finishing = true;
       clearTimeout(timer);
+      // With something left in the group this asks ps, which can take a while. A stop that comes in meanwhile
+      // waits for the event loop, so the listeners stay until it is in; otherwise it is lost and the waves
+      // start an agent after a Ctrl-C (#807).
+      killGroup();
+      await letSignalsIn();
       clearTimeout(closing);
       for (const each of SIGNALS) process.off(each, stopAll);
       signal?.removeEventListener("abort", stop);
+      placed?.leave();
       cleanUp();
+      // A stop of the regie also stops this agent, and the agent can go first: that is no answer of the model.
+      if (stopped || (problemNl !== "onderbroken" && startedClosed())) return resolve({ problemNl: "onderbroken", blind: false });
       resolve({ problemNl, blind: false, ...more });
     };
     const keep = (text: string): void => {

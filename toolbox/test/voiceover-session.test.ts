@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
@@ -10,6 +9,7 @@ import { Daemon, type Response } from "../src/session/daemon.ts";
 import type { Observation } from "../src/session/observations.ts";
 import { UNAVAILABLE_NL, VOICEOVER_FOR_TESTS } from "../src/session/voiceover-command.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // The session command `voiceover` from start to end, without a virtual Mac: the guest is played
 // by an object that takes the files and commands the real one takes, and plays the test page it
@@ -89,8 +89,8 @@ function fakeGuest(): Guest {
 
 before(async () => {
   site = await startServer();
-  run = mkdtempSync(join(tmpdir(), "loep-voiceover-session-"));
-  pages = mkdtempSync(join(tmpdir(), "loep-voiceover-pages-"));
+  run = tempDir("loep-voiceover-session-");
+  pages = tempDir("loep-voiceover-pages-");
   daemon = await Daemon.create(run, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { navigationDelayMs: 0, secondBrowsers: false });
   for (const session of ["main", "second"]) assert.equal((await daemon.handle({ op: "start", session })).ok, true);
   browser = await chromium.launch();

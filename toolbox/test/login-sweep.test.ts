@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
@@ -24,6 +23,7 @@ import { scopeForRun } from "../src/session/safety.ts";
 import { ACCOUNT } from "../fixtures/account.ts";
 import { filesHolding, logInOn, ROLE, tokenOf, walk } from "./fixtures/account-login.ts";
 import type { PasteProbe } from "../src/instruments/paste.ts";
+import { tempDir } from "./temp-dir.ts";
 
 let fixture: FixtureServer;
 let origin: string;
@@ -44,7 +44,7 @@ async function modelFor(dir: string): Promise<void> {
 }
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-login-"));
+  scratch = tempDir("loep-login-");
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log") });
   origin = fixture.origins.clean;
   run = join(scratch, "run");

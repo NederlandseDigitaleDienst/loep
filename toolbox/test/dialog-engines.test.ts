@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
@@ -12,13 +11,14 @@ import { DESKTOP, failuresWithin, NOT_PLACED_RULE, probeTrigger } from "../src/i
 import { runEngines } from "../src/lib/engines.ts";
 import { engine } from "../src/lib/extractors.ts";
 import type { DialogState, RunData } from "../src/lib/rundata.ts";
+import { tempDir } from "./temp-dir.ts";
 
 let fixture: FixtureServer;
 let browser: Browser;
 let scratch: string;
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-dialog-engines-"));
+  scratch = tempDir("loep-dialog-engines-");
   // Random ports: a live measurement may hold the default ones.
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log") });
   browser = await launchBrowser();

@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
@@ -12,6 +11,7 @@ import { ModelSweep, openComponentOn, type StateOpener } from "../src/commands/m
 import { sha256File, writeJson } from "../src/lib/canonical.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { loadRecipes, replayEnv } from "../src/session/recipe.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // A page with a menu behind a button. While `stalling` is above zero, each load serves the button
 // shaking without end: Playwright never finds it stable, and the click stops on its time-out, as a
@@ -46,7 +46,7 @@ before(async () => {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  run = mkdtempSync(join(tmpdir(), "loep-timeout-retry-"));
+  run = tempDir("loep-timeout-retry-");
   await inventory({ baseUrl: `${origin}/`, out: run, maxPages: 1, fixedUrls: [`${origin}/`] });
 
   // The recipe is recorded through a real session, on a page where the button stands still.

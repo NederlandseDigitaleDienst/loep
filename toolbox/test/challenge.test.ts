@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
@@ -10,6 +9,7 @@ import { challengesOfSweep, fixedReadsLog, setRunReads } from "../src/lib/reads.
 import { Daemon } from "../src/session/daemon.ts";
 import type { Observation } from "../src/session/observations.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 let site: FixtureServer;
 let run: string;
@@ -18,7 +18,7 @@ let browser: Browser;
 
 before(async () => {
   site = await startServer();
-  run = mkdtempSync(join(tmpdir(), "loep-challenge-"));
+  run = tempDir("loep-challenge-");
   // The inventory found /form.html only as a window embedded on /choose.html.
   const pages = [
     { url: `${site.origin}/`, foundVia: [] },
@@ -81,7 +81,7 @@ test("a ray id alone, or a form to the path of the check, opens nothing past the
 
 test("the sweep lets Cloudflare's check through on the same terms, and notes what passed for the report (#914)", async () => {
   site.requests.length = 0;
-  const sweep = mkdtempSync(join(tmpdir(), "loep-challenge-sweep-"));
+  const sweep = tempDir("loep-challenge-sweep-");
   // As the command line does for a command of the sweep: what passes past the budget is noted in the run.
   setRunReads([], null, fixedReadsLog(sweep, "collect"));
   try {
@@ -157,7 +157,7 @@ test("without --strict a read with GET to a host outside the scope passes from t
 });
 
 test("with --strict neither the page nor an embedded window reads from a host outside the scope, and both are noted as held back", async () => {
-  const strictRun = mkdtempSync(join(tmpdir(), "loep-challenge-strict-"));
+  const strictRun = tempDir("loep-challenge-strict-");
   writeFileSync(join(strictRun, "inventory.json"), JSON.stringify({ baseUrl: `${site.origin}/`, origin: site.origin, pages: [{ url: `${site.origin}/`, foundVia: [] }] }));
   const strict = await Daemon.create(strictRun, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: true }, { navigationDelayMs: 50, maxSessions: 2, secondBrowsers: false });
   try {

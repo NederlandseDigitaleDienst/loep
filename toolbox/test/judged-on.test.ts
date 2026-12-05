@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { instrumentTasks, skip } from "../src/commands/instrument-tasks.ts";
@@ -11,6 +10,7 @@ import type { RunData } from "../src/lib/rundata.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { AGENTS_LOG, NOT_WALKED_NAME, readJudgedOn, recordJudgedOn, SKIPPED_END } from "../src/lib/judged-on.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /*
  * What the walks and verdicts of a run were made with (#794). The report rests on it, so what is not known
@@ -22,7 +22,7 @@ const OPUS = { agent: "claude", model: "opus" };
 
 /** A run folder that is removed after the test. */
 function runFolder(context: TestContext): string {
-  const run = mkdtempSync(join(tmpdir(), "judged-on-"));
+  const run = tempDir("judged-on-");
   context.after(() => rmSync(run, { recursive: true, force: true }));
   return run;
 }

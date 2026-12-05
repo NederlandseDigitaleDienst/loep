@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { agentArgs, backendOfLine, choiceProblemNl, finalTextOf, notReadyNl, probeArgs, probeEnvOf, programOf, regieArgs, regieEnv, regieEnvOf, sameChoice, stepOf, toChoice, transcriptText, type Choice, type RawChoice } from "../../src/harness/backend.ts";
+import { tempDir } from "../temp-dir.ts";
 
 /*
  * A person writes the agent and the model down; loep checks them and passes them along, and never picks
@@ -16,7 +16,7 @@ const OPENCODE: Choice = { agent: "opencode", model: "provider/een-model", comma
 
 /** A PATH with only the programs named, so `which` finds what this test wants it to find. */
 function pathWith(...names: string[]): string {
-  const dir = mkdtempSync(join(tmpdir(), "backend-path-"));
+  const dir = tempDir("backend-path-");
   for (const name of names) {
     writeFileSync(join(dir, name), "#!/bin/sh\nexit 0\n");
     chmodSync(join(dir, name), 0o755);
@@ -108,7 +108,7 @@ test("de commandoregel van de regie verschilt per agent, en de weigeringen zijn 
 });
 
 test("de omgeving van opencode is een laag over de configuratie van de gebruiker", () => {
-  const home = mkdtempSync(join(tmpdir(), "backend-home-"));
+  const home = tempDir("backend-home-");
   const before = process.env["LOEP_HOME"];
   process.env["LOEP_HOME"] = home;
   try {
@@ -174,7 +174,7 @@ test("een agent van de golven krijgt dezelfde rechten als de regie", () => {
 });
 
 test("de overlay staat op een map die alleen de gebruiker leest", () => {
-  const home = mkdtempSync(join(tmpdir(), "backend-mode-"));
+  const home = tempDir("backend-mode-");
   const before = process.env["LOEP_HOME"];
   process.env["LOEP_HOME"] = home;
   try {
@@ -246,7 +246,7 @@ test("de regie krijgt wat ze nodig heeft en niet de rest van de omgeving (#741)"
 });
 
 test("regieEnvOf filtert de omgeving en zet daarna de eigen mappen (#741)", () => {
-  const home = mkdtempSync(join(tmpdir(), "backend-filter-"));
+  const home = tempDir("backend-filter-");
   const before = process.env["LOEP_HOME"];
   process.env["LOEP_HOME"] = home;
   try {
@@ -266,7 +266,7 @@ test("regieEnvOf filtert de omgeving en zet daarna de eigen mappen (#741)", () =
 });
 
 test("loep zet afbeeldingen alleen aan voor het gekozen model, in zijn eigen laag (#799)", () => {
-  const home = mkdtempSync(join(tmpdir(), "backend-images-"));
+  const home = tempDir("backend-images-");
   const before = process.env["LOEP_HOME"];
   process.env["LOEP_HOME"] = home;
   try {

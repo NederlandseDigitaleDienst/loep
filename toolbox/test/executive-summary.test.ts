@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkReading, checkSummary, summarize, summaryLineNl } from "../src/commands/summarize.ts";
@@ -16,6 +15,7 @@ import { readTemplate } from "../src/lib/templates.ts";
 import { deriveReport, renderMarkdown, summarySourceText } from "../src/lib/report-markdown.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { weighed } from "./fixtures/weighed.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /** The example with its defects and a weighing: two groups are stopped, five criteria failed, four are open, status C. */
 const example = (): Evaluation => {
@@ -158,7 +158,7 @@ test("what the writer reads is the report without its appendices and without wha
 });
 
 test("summarize writes the task and the report, and puts in only a summary that was checked for this report", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-summary-"));
+  const dir = tempDir("loep-summary-");
   try {
     const path = join(dir, "evaluation.json");
     writeFileSync(path, canonicalJson(example()));
@@ -321,7 +321,7 @@ test("a reading without reading in it is no reading: one line for every sentence
 });
 
 test("a run that an answer took out of its seal gets its summary stamped", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-summary-seal-"));
+  const dir = tempDir("loep-summary-seal-");
   const cli = (...args: string[]): { status: number | null; stdout: string; stderr: string } => {
     const result = spawnSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), ...args], { encoding: "utf8" });
     return { status: result.status, stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };

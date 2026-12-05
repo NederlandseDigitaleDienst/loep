@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { updateSite } from "../../src/harness/state.ts";
+import { tempDir } from "../temp-dir.ts";
 
 /*
  * `loep audit <stap> <site>` is the same line as `loep audit <stap> --run <run>`: the step itself knows no
@@ -19,7 +19,7 @@ const harness = fileURLToPath(new URL("../../src/harness/cli.ts", import.meta.ur
 
 /** A home with one site in the backlog, and a run for it unless `started` is false. */
 function home(started = true): { call: (...args: string[]) => ReturnType<typeof spawnSync> } {
-  const dir = mkdtempSync(join(tmpdir(), "dispatch-"));
+  const dir = tempDir("dispatch-");
   const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0" };
   const added = spawnSync("node", [harness, "add", "https://www.voorbeeld.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", "Voorbeeld"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(added.status, 0, String(added.stderr));
@@ -63,7 +63,7 @@ test("de verklaring staat op zichzelf, en met een site gaat ze naar het harnas",
 
 test("een kapotte backlog laat de stap zijn eigen werk doen", () => {
   // Een typefout in de backlog is een probleem van de backlog: `loep doctor` noemt het, de stap gaat door.
-  const dir = mkdtempSync(join(tmpdir(), "dispatch-"));
+  const dir = tempDir("dispatch-");
   writeFileSync(join(dir, "backlog.yaml"), "- url: https://voorbeeld.nl/\n- url: https://www.voorbeeld.nl/\n");
   const env = { ...process.env, LOEP_HOME: dir, LOEP_MIN_FREE_GB: "0" };
   const call = (...args: string[]) => spawnSync("node", [cli, ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });

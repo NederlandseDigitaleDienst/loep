@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
@@ -14,10 +13,11 @@ import { pageCoverage, stateCoverage, zoom } from "../src/lib/extractors.ts";
 import { loadProcedure } from "../src/lib/procedures.ts";
 import { placesToMeasure } from "../src/lib/verdict.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /** Only the text larger (1.4.4), as the sweep measures it: the default font size doubled, against the page at the default size and next to 200% zoom. */
 
-const dir = mkdtempSync(join(tmpdir(), "loep-textscaling-"));
+const dir = tempDir("loep-textscaling-");
 let fixture: FixtureServer;
 let browser: Browser;
 

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { chromium, type Browser } from "playwright";
@@ -9,6 +8,7 @@ import { inventory } from "../src/commands/inventory.ts";
 import { rankSearchTerms, SEARCH_ALTERNATIVES, SEARCH_FALLBACK, SEARCH_NONE, textHasTerm, type SearchTermPage } from "../src/lib/searchterm.ts";
 import { searchTermForRun } from "../src/lib/sitemodel.ts";
 import { TEST_VALUES, testValuesForRun } from "../src/session/safety.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const page = (text: string, status: number | null = 200): SearchTermPage => ({ text, status });
 
@@ -45,7 +45,7 @@ test("words from the host, stopwords, short words and numbers are no term; pages
 });
 
 test("on both test sites the inventory chooses a word the search page finds, not the name of the site", { timeout: 600_000 }, async (context) => {
-  const scratch = mkdtempSync(join(tmpdir(), "loep-searchterm-sites-"));
+  const scratch = tempDir("loep-searchterm-sites-");
   const fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log") });
   let browser: Browser | null = null;
   try {
@@ -78,7 +78,7 @@ test("a page text has the term as a whole word, whatever its case", () => {
 });
 
 test("a run searches with the explorer's term, else with the inventory's, else with test; search-none finds nothing", () => {
-  const run = mkdtempSync(join(tmpdir(), "loep-searchterm-"));
+  const run = tempDir("loep-searchterm-");
   try {
     // An old run without a term, or without any file: the fixed term from before.
     assert.equal(searchTermForRun(run), SEARCH_FALLBACK);

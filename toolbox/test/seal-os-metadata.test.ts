@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkSeal, seal } from "../src/commands/verify.ts";
 import { canonicalJson } from "../src/lib/canonical.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // The first bytes of a .DS_Store from a real run, and of an AppleDouble file that ditto wrote.
 const DS_STORE = Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x01]), Buffer.from("Bud1"), Buffer.alloc(24)]);
 const APPLE_DOUBLE = Buffer.concat([Buffer.from([0x00, 0x05, 0x16, 0x07, 0x00, 0x02, 0x00, 0x00]), Buffer.from("Mac OS X        "), Buffer.alloc(8)]);
 
 function run(): string {
-  const dir = mkdtempSync(join(tmpdir(), "seal-os-"));
+  const dir = tempDir("seal-os-");
   mkdirSync(join(dir, "pages", "start"), { recursive: true });
   mkdirSync(join(dir, "antwoorden"), { recursive: true });
   writeFileSync(join(dir, "pages", "start", "facts.json"), canonicalJson({ title: "Start" }));

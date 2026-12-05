@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { feedback, feedbackTextNl, redactor, TITLE_PREFIX, type Feedback } from "../src/commands/feedback.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
-const scratch = mkdtempSync(join(tmpdir(), "loep-feedback-"));
+const scratch = tempDir("loep-feedback-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 const SITE = { name: "Gemeente Voorbeeldstad", baseUrl: "https://www.voorbeeldstad.nl/", organisation: "Voorbeeldstad" };

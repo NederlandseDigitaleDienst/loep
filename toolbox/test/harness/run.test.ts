@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Site } from "../../src/harness/backlog.ts";
@@ -12,6 +11,7 @@ import { gbPerRun, handOutMissing, runSite as runSiteFor, spaceForRunNl, spacePr
 import { choiceOfRun } from "../../src/harness/waves.ts";
 import { signalGroup } from "../../src/harness/process.ts";
 import { readState, siteState, updateSite, regieRuns } from "../../src/harness/state.ts";
+import { tempDir } from "../temp-dir.ts";
 
 /** The fake regie seals the way the regie does: with loep, so that `verify` agrees. */
 const SEAL = `node ${toolboxCli} seal --run "$run" >/dev/null`;
@@ -42,7 +42,7 @@ const runSite = (options: Parameters<typeof runSiteFor>[0]): ReturnType<typeof r
 
 /** A home of loep in a temporary folder, with a `claude` on the path that does what the body says. */
 function fakeHome(body: string): string {
-  const home = mkdtempSync(join(tmpdir(), "backlog-home-"));
+  const home = tempDir("backlog-home-");
   const bin = join(home, "bin");
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, "claude"), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
@@ -464,7 +464,7 @@ echo '{"type":"result","result":"klaar"}'`);
 });
 
 test("de groei van een run is wat er in de run bij kwam, niet de wijzigingstijd en niet de stapelog (#741)", () => {
-  const run = mkdtempSync(join(tmpdir(), "loep-groei-"));
+  const run = tempDir("loep-groei-");
   try {
     assert.match(runSnapshot(run), /^inhoud /);
     assert.equal(runSnapshot(join(run, "bestaat-niet")), "leeg");

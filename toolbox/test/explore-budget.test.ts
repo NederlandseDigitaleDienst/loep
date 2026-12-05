@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { explore } from "../src/commands/explore.ts";
 import { afterEveryReturn, MAX_RETURNS_TO_EXPLORER, route, type Gap } from "../src/commands/gate.ts";
 import { EXPLORE_MAX_COMMANDS, EXPLORE_MAX_MINUTES, EXPLORE_TOTAL_MINUTES, exploreMinutesUsed, exploreRoundBudget, exploreTime, exploreTimeNl, exploreTotalMinutes, parseExploreMinutes, SWEEP_MINUTES, sweepMinutes } from "../src/lib/explore-budget.ts";
 import type { Manifest, ManifestStep } from "../src/lib/manifest.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // A run on a site with many kinds of pages went back to the explorer twice, and its three rounds took
 // 191, 60 and 63 minutes from the task of the explorer to the verdict of the gate: half of the run,
 // most of it in the sweep and the gate after each round (#730). The rounds share one total of wall time.
-const run = mkdtempSync(join(tmpdir(), "loep-explore-budget-"));
+const run = tempDir("loep-explore-budget-");
 after(() => rmSync(run, { recursive: true, force: true }));
 writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: "https://voorbeeld.test/", origin: "https://voorbeeld.test", sitemapUrls: 0, notFoundProbe: "", pages: [], skipped: [], totals: {} }));
 
@@ -199,7 +199,7 @@ test("an outage of the site, a sweep that crashed and ran again, and a new login
   assert.equal(routed.next, "explore", "a new round with a sweep still fits");
 
   // explore and the gate read the outages from the run.
-  const dir = mkdtempSync(join(tmpdir(), "loep-explore-outage-"));
+  const dir = tempDir("loep-explore-outage-");
   try {
     writeFileSync(join(dir, "inventory.json"), readFileSync(join(run, "inventory.json")));
     // The first round used 161 minutes, and a sweep of 81 no longer fits in the 79 that are left.
