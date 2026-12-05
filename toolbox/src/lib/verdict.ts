@@ -127,6 +127,25 @@ export interface CrossLoop {
   undecided?: string[];
 }
 
+/**
+ * A finding a verifier moved to another criterion ("wrongCriterion") on which no round of that
+ * criterion decided (#817). It stays a finding: where it was moved to when that criterion failed
+ * anyway ("notTaken"), and where it was found when a round there passed it back or on ("passedBack").
+ */
+export interface FindingMove {
+  /** The criterion whose judge found it. */
+  from: string;
+  /** The criterion its verifier moved it to. */
+  to: string;
+  /** Its key in the verdict of the judge that found it. */
+  key: string;
+  how: "notTaken" | "passedBack";
+  /** Why the verifier moved it, with the passage of the procedure. */
+  reasonNl: string;
+  /** The verifier's own observations that showed it. */
+  evidence: string[];
+}
+
 /** Measurements whose methods contradicted each other in the same way, and the closer look that settled it. */
 export interface Resolution {
   observations: string[];

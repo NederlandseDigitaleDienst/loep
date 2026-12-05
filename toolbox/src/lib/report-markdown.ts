@@ -7,7 +7,7 @@ import { signatureIsCurrent } from "../commands/sign.ts";
 import { extensionsNl } from "./budget.ts";
 import { keyCheckLinesNl } from "./keycheck.ts";
 import { modelsNl } from "./models.ts";
-import { NOT_SENT, notSentOrigins, OPEN_POINT_KINDS, openPoint, OUTSIDE_SCOPE, passedOnPlace, SEVERITIES, UNREACHABLE, waitsOnlyOnSending, type CrossLoop, type Outcome } from "./verdict.ts";
+import { NOT_SENT, notSentOrigins, OPEN_POINT_KINDS, openPoint, OUTSIDE_SCOPE, passedOnPlace, SEVERITIES, UNREACHABLE, waitsOnlyOnSending, type CrossLoop, type FindingMove, type Outcome } from "./verdict.ts";
 import { furtherOrigins, siteAddressOf } from "./origins.ts";
 import { readsAllowedNl } from "./reads.ts";
 import { compareCriterionIds, type WcagVersion } from "./wcag.ts";
@@ -1673,6 +1673,13 @@ function whoInline(weighed: FindingWeighingDerived): string {
   return [...(weighed.groups.length > 0 ? [] : [REPORT_TEXT.weighing.noGroup]), ...groups.map((group) => `${group.leadNl} ${esc(group.textNl)}`), esc(weighed.reasonNl), ...(weighed.unsureNl ? [esc(weighed.unsureNl)] : [])].join(" ");
 }
 
+/** Where a moved finding was found and why it stands at this criterion (#817), in whole sentences. */
+export function movedNl(move: FindingMove): string {
+  return move.how === "notTaken"
+    ? `Gevonden bij ${move.from}. De controle daar plaatste dit gebrek bij dit criterium, en geen ronde van dit criterium heeft erover beslist. Het staat hier daarom als bevinding.`
+    : `De controle plaatste dit gebrek bij ${move.to}, maar een ronde van ${move.to} gaf het terug. Het blijft daarom een bevinding bij dit criterium.`;
+}
+
 /** A finding whose defect is filed under another criterion: the same facts as a full card, set closer together. */
 function compactCard(finding: ReportFinding, defectText: string, titles: Map<string, string>, checkLabels: ChainText["verification"], pictures: CutoutPictures, weighed?: FindingWeighingDerived): string[] {
   const vendor = finding.vendorTags?.length ? ` Raakt een element van de leverancier: ${finding.vendorTags.map(code).join(", ")}.` : "";
@@ -1685,6 +1692,7 @@ function compactCard(finding: ReportFinding, defectText: string, titles: Map<str
       `Ernst: ${finding.severity}. Eigenaar: ${finding.owner}. Onderdeel: ${finding.component ? esc(finding.component) : "geen"}.${vendor}${weighed ? ` ${REPORT_TEXT.weighing.task}: ${esc(weighed.taskNl)}.` : ""} Pagina's: ${esc(finding.pagesAffected)}`,
       defectText,
       ...(finding.verification ? [`${REPORT_TEXT.defect.check}: ${checkLabels[finding.verification.status]}`] : []),
+      ...(finding.moved ? [movedNl(finding.moved)] : []),
       `Wat is er mis: ${esc(finding.observedNl)}`,
       `Wie heeft er last van: ${weighed ? whoInline(weighed) : esc(finding.impactNl)}`,
       `Oplossing: ${esc(finding.fixNl)}`,
@@ -1714,6 +1722,7 @@ function findingCard(finding: ReportFinding, titles: Map<string, string>, groupi
       ...(weighed ? [`${REPORT_TEXT.weighing.task}: ${esc(weighed.taskNl)}`] : []),
       ...(defect ? [defect] : []),
       ...(finding.verification ? [`${REPORT_TEXT.defect.check}: ${checkLabels[finding.verification.status]}`] : []),
+      ...(finding.moved ? [movedNl(finding.moved)] : []),
     ]),
     "",
     ...pictureLines(finding, pictures),

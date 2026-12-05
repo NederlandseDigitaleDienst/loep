@@ -53,6 +53,8 @@ import {
   type CandidateList,
   type CrossCandidate,
   type CrossLoop,
+  type Finding,
+  type FindingMove,
   type ObservationIndex,
   type ObservationRecordLike,
   type Verdict,
@@ -864,6 +866,68 @@ export function crossLoops(verdicts: Map<string, PassingVerdicts>, criterion: st
     loops.push({ cross, loop: { with: source, page: cross.page, where: cross.where, reasons: [{ criterion: source, noteNl: cross.noteNl }, { criterion, noteNl: returned[0]!.noteNl }], ...(undecided.length > 0 ? { undecided } : {}) } });
   }
   return { closed, loops: loops.map((entry) => entry.loop) };
+}
+
+/** A moved finding that stays a finding, and the criterion it stands at in the evaluation. */
+export interface StrandedFinding {
+  criterion: string;
+  finding: Finding;
+  move: FindingMove;
+  /** The candidates that carried it to the other criterion: where it stands as a finding, they are no open point there as well. */
+  carriers: string[];
+}
+
+/** The places of a finding as candidates, so `sameCandidate` can hold them against what was passed on or found elsewhere. */
+const placesAsCandidates = (finding: Pick<Finding, "locations" | "evidence">, criterion: string, extra: string[] = []): CrossCandidate[] =>
+  (Array.isArray(finding.locations) ? finding.locations : []).map((location) => ({ criterion, page: location.page, where: location.where, evidence: [...(finding.evidence ?? []), ...extra], noteNl: "" }));
+
+const sameFinding = (places: CrossCandidate[], findings: Finding[] | undefined, records: MeasuredRecords): boolean =>
+  (findings ?? []).some((other) => placesAsCandidates(other, places[0]?.criterion ?? "").some((place) => places.some((own) => sameCandidate(own, place, records))));
+
+/**
+ * The findings a verifier moved to another criterion with "wrongCriterion" that no round of that
+ * criterion decided on (#817). Passing it on in `crossCandidates` does not make it a finding there:
+ * a criterion that failed gets no finishing round for what is passed on, and a loop leaves the
+ * candidate open at neither. Such a finding stays one: at the criterion it was moved to when that one
+ * failed, because the finding then changes no outcome and stands where the procedure places it; at
+ * the criterion it was found at when a round of the other one passed it back or on. A round decided
+ * on it when it ruled "finding" or "noIssue" on a candidate that carried it, or when the verdict that
+ * counts there, or a later one here, has the same finding. Anything else is left to the open point
+ * `unruledCrossPoints` writes: a criterion that did not fail cannot pass with it.
+ * `failed` says which criteria fail in the evaluation, also by the answer of a person.
+ */
+export function strandedFindings(verdicts: Map<string, PassingVerdicts>, records: MeasuredRecords, failed: (criterion: string) => boolean): StrandedFinding[] {
+  const result: StrandedFinding[] = [];
+  for (const [from, rounds] of [...verdicts.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const judge = rounds.a;
+    const final = rounds.final;
+    if (!judge || !final?.verification) continue;
+    for (const check of Array.isArray(final.verification.findings) ? final.verification.findings : []) {
+      if (check?.dropped !== "wrongCriterion" || typeof check.belongsTo !== "string" || check.belongsTo === from) continue;
+      const to = check.belongsTo;
+      const finding = judge.findings.find((entry, position) => (entry.key ?? `F${position + 1}`) === check.key);
+      if (!finding) continue;
+      const evidence = Array.isArray(check.evidence) ? check.evidence : [];
+      const places = placesAsCandidates(finding, to, evidence);
+      // The verdict that counts here has it after all (a finishing round found it again): it is a finding here already.
+      if (sameFinding(places, (rounds.finish ?? final).findings, records)) continue;
+      const there = verdicts.get(to);
+      const counting = there?.finish ?? there?.final ?? null;
+      // Taken over there: the verdict that counts has the same finding.
+      if (counting && sameFinding(places, counting.findings, records)) continue;
+      const passed = passedOn(verdicts, to, ["a", "final", "finish"]).filter((entry) => entry.source === from);
+      const matching = passed.filter((entry) => places.some((place) => sameCandidate(entry.cross, place, records)));
+      const carriers = (matching.length > 0 ? matching : passed).map((entry) => entry.candidate.id);
+      const rulings = [there?.final, there?.finish].flatMap((verdict) => verdict?.candidates ?? []).filter((ruling) => carriers.includes(ruling.id));
+      if (rulings.some((ruling) => ruling.ruling === "finding" || ruling.ruling === "noIssue")) continue;
+      const { closed } = crossLoops(verdicts, to, records);
+      const declined = carriers.some((id) => closed.has(id)) || rulings.some((ruling) => ruling.ruling === "otherCriterion");
+      const move = (how: FindingMove["how"]): FindingMove => ({ from, to, key: check.key, how, reasonNl: check.reasonNl ?? "", evidence });
+      if (declined) result.push({ criterion: from, finding, move: move("passedBack"), carriers });
+      else if (failed(to)) result.push({ criterion: to, finding, move: move("notTaken"), carriers });
+    }
+  }
+  return result;
 }
 
 /** Who passed a candidate on: "XV1410-01" came from the verifier of 1.4.10. */
@@ -1691,7 +1755,7 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
   else if (round === "finish") problems = validateFinish(verdict, { ...context, session: part.session, openPoints: task.finish!.points });
   else if (!(await instrumentVerdictIsCurrent(runDir, task, "judge", observations))) problems = ["the verdict of the judge must be validated, and unchanged since, before the verification"];
   else {
-    const receiving = await receivingCriteria(runDir, index, verdict, observations);
+    const receiving = receivingCriteria(index, verdict);
     problems = validateVerification(verdict, {
       ...context,
       session: part.session,
@@ -1722,18 +1786,14 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
 
 /**
  * Why the criteria a final verdict moves a finding to with "wrongCriterion" cannot take it as a finding, by criterion.
- * A criterion its judge failed gets no finishing round for what is passed on (`passedOnPoints`), so there the finding
- * would only be a limit; a criterion outside the run has no round at all. A stopgap until a moved finding stays one (#811).
+ * A criterion outside the run has no round at all, so the finding stays where it was found. One its judge failed can:
+ * the evaluation keeps the finding there when no round of it decided on it (`strandedFindings`, #817).
  */
-async function receivingCriteria(runDir: string, index: InstrumentIndex, verdict: Verdict, observations: ReturnType<typeof loadObservations>): Promise<Map<string, string>> {
+function receivingCriteria(index: InstrumentIndex, verdict: Verdict): Map<string, string> {
   const targets = new Set((verdict.verification?.findings ?? []).filter((check) => check?.dropped === "wrongCriterion" && typeof check.belongsTo === "string").map((check) => check.belongsTo!));
   const reasons = new Map<string, string>();
   for (const criterion of targets) {
-    const target = index.tasks.find((entry) => entry.criterion === criterion);
-    if (!target) reasons.set(criterion, `criterion ${criterion} is not in this run, so no round rules on what is passed on to it`);
-    else if ((await instrumentVerdictIsCurrent(runDir, target, "judge", observations)) && (await readJson<Verdict>(join(runDir, target.judge.output))).outcome === "failed") {
-      reasons.set(criterion, `the judge of ${criterion} failed it, and a failed criterion gets no finishing round for what other criteria pass on`);
-    }
+    if (!index.tasks.some((entry) => entry.criterion === criterion)) reasons.set(criterion, `criterion ${criterion} is not in this run, so no round rules on what is passed on to it`);
   }
   return reasons;
 }

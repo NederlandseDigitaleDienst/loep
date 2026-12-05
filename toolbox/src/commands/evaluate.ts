@@ -7,7 +7,7 @@ import { findingCutout, type CutoutContext } from "../lib/cutout.ts";
 import { join } from "node:path";
 import { approvedReads, frameStanding, type AcceptedGapDecider } from "../lib/sitemodel.ts";
 import { readJson, sha256File } from "../lib/canonical.ts";
-import { aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL, evaluationHash, idsAcrossVersionsNl, knownCommit, measuredWithProblems, OUTCOME_LABEL, markVendor, openCriteria, resolveCriterion, summarise, TRIAL_NAME, versionAccuracyProblems, type BrowserUse, type CriterionResult, type Evaluation, type PointAnswer, type RoundVerdicts, type VersionAccuracy } from "../lib/evaluation.ts";
+import { aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL, evaluationHash, idsAcrossVersionsNl, knownCommit, measuredWithProblems, OUTCOME_LABEL, markVendor, openCriteria, resolveCriterion, summarise, TRIAL_NAME, versionAccuracyProblems, type BrowserUse, type CriterionInput, type CriterionResult, type Evaluation, type PointAnswer, type RoundVerdicts, type VersionAccuracy } from "../lib/evaluation.ts";
 import { matchFindings, sideOf } from "../lib/difference.ts";
 import { keyCheckDeviates, keyCheckFor, keyCheckLinesNl } from "../lib/keycheck.ts";
 import { documentScopeNl, evaluationDocuments, omittedByPageLimit, siteDocuments } from "../lib/documents.ts";
@@ -21,7 +21,7 @@ import { extensionUse } from "../lib/budget.ts";
 import { loadAllProcedures, REPO_ROOT, runLimitsNl } from "../lib/procedures.ts";
 import { reportedModels } from "../lib/models.ts";
 import { loadRun } from "../lib/rundata.ts";
-import { openPoint, sessionOfObservation, UNREACHABLE, waitsOnlyOnSending, type Verdict } from "../lib/verdict.ts";
+import { openPoint, passedOnPlace, sessionOfObservation, UNREACHABLE, waitsOnlyOnSending, type Verdict } from "../lib/verdict.ts";
 import { loginNl, NOT_LOGGED_IN_NL } from "../lib/login.ts";
 import { mailboxLimitationsNl } from "../lib/mailbox.ts";
 import { secretLimitationsNl } from "../lib/secrets.ts";
@@ -37,7 +37,7 @@ import { mergeInto } from "./merge.ts";
 import { summaryInto, summaryLineNl } from "./summarize.ts";
 import { weighInto, weighingLineNl } from "./weigh.ts";
 import { countingVerdict, loadAnswers } from "./answer.ts";
-import { instrumentVerdictIsCurrent, isInstrumentRun, loadInstrumentIndex, crossLoops, loadObservations, NO_TASKS_NL, skippedForOutage, unruledCrossPoints, type InstrumentTask } from "./instrument-tasks.ts";
+import { instrumentVerdictIsCurrent, isInstrumentRun, loadInstrumentIndex, crossLoops, loadObservations, NO_TASKS_NL, skippedForOutage, strandedFindings, unruledCrossPoints, type InstrumentTask, type MeasuredRecords } from "./instrument-tasks.ts";
 
 export interface EvaluateOptions {
   run: string;
@@ -145,6 +145,23 @@ function trialOfRun(runDir: string): string | undefined {
   }
 }
 
+/**
+ * The inputs of the criteria with the moved findings no round decided on (`strandedFindings`, #817).
+ * Where such a finding stands depends on whether the criterion it was moved to fails, so that is
+ * resolved first without them. The candidate that carried a finding to the criterion it now stands
+ * at is no open point there as well. In the same order as `inputs`.
+ */
+export function withStrandedFindings(inputs: CriterionInput[], passing: Map<string, RoundVerdicts>, records: MeasuredRecords, prefix: string): CriterionInput[] {
+  const failing = new Set(inputs.filter((input) => resolveCriterion(input, prefix).outcome === "failed").map((input) => input.criterion.id));
+  const stranded = strandedFindings(passing, records, (id) => failing.has(id));
+  return inputs.map((input) => {
+    const here = stranded.filter((entry) => entry.criterion === input.criterion.id);
+    if (here.length === 0) return input;
+    const carried = new Set(here.flatMap((entry) => entry.carriers));
+    return { ...input, unruledNl: (input.unruledNl ?? []).filter((point) => !carried.has(passedOnPlace(point)?.id ?? "")), stranded: here.map(({ finding, move }) => ({ finding, move })) };
+  });
+}
+
 export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   const startedAt = stepStart();
   const run = await loadRun(options.run);
@@ -172,30 +189,33 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   for (const task of instrumentTasks) gatheredAll.set(task.criterion, await gatherVerdicts(options.run, task, observations));
   // What each round saw that belongs to another criterion: the verdicts there have to have ruled on it.
   const passing = new Map([...gatheredAll].map(([id, gathered]) => [id, gathered.verdicts]));
-  for (const criterion of allCriteriaSorted()) {
+  // What each criterion is judged on, before the moved findings: whether a criterion fails decides where those stand (#817).
+  const inputs = allCriteriaSorted().map((criterion) => {
     const procedure = procedures.find((entry) => entry.id === criterion.id);
     const instrumentTask = instrumentTasks.find((entry) => entry.criterion === criterion.id);
     // The judge's verdict is slot "a". Only the verifier's verdict gives an outcome, or after it that of the finishing round.
     const gathered: GatheredVerdicts = gatheredAll.get(criterion.id) ?? { verdicts: { a: null, final: null }, hashes: { a: null, b: null, final: null }, answers: [], rejected: [] };
     const { verdicts, hashes } = gathered;
     rejected.push(...gathered.rejected);
-    const resolved = resolveCriterion(
-        {
-          criterion,
-          verdicts,
-          // The open point about the duration of the session is closed by the watch, when it finished without the session running out.
-          answers: criterion.id === "2.2.1" ? [...gathered.answers, ...sessionWatchAnswers(watch, (verdicts.finish ?? verdicts.final)?.missingNl ?? [])] : gathered.answers,
-          // A limit that says no screen reader was used, or nobody logged in, holds only when that is so for this criterion in this run.
-          procedure: procedure ? { version: procedure.version, sha256: procedure.sha256, class: procedure.class, limitsNl: procedure.limitsNl === null ? null : runLimitsNl(procedure.limitsNl, { screenReader: [instrumentTask?.judge.session, instrumentTask?.verify?.session, instrumentTask?.finish?.session].some((session) => session !== undefined && readAloud.has(session)), loggedIn: Boolean(run.login) }) } : null,
-          provenance: { dossierSha256: instrumentTask?.dossierSha256 ?? null, verdictSha256: hashes },
-          // Also for a criterion outside the run (`tasks --only`): what was passed on to it stays an open point.
-          unruledNl: unruledCrossPoints(passing, criterion.id, [verdicts.final, verdicts.finish], observations.records),
-          // What this criterion and another passed on to each other: looked at by both, and open at neither.
-          loops: crossLoops(passing, criterion.id, observations.records).loops,
-          outage: instrumentTask !== undefined && !verdicts.finish && skippedForOutage(options.run, instrumentTask),
-        },
-        prefix,
-    );
+    const input: CriterionInput = {
+      criterion,
+      verdicts,
+      // The open point about the duration of the session is closed by the watch, when it finished without the session running out.
+      answers: criterion.id === "2.2.1" ? [...gathered.answers, ...sessionWatchAnswers(watch, (verdicts.finish ?? verdicts.final)?.missingNl ?? [])] : gathered.answers,
+      // A limit that says no screen reader was used, or nobody logged in, holds only when that is so for this criterion in this run.
+      procedure: procedure ? { version: procedure.version, sha256: procedure.sha256, class: procedure.class, limitsNl: procedure.limitsNl === null ? null : runLimitsNl(procedure.limitsNl, { screenReader: [instrumentTask?.judge.session, instrumentTask?.verify?.session, instrumentTask?.finish?.session].some((session) => session !== undefined && readAloud.has(session)), loggedIn: Boolean(run.login) }) } : null,
+      provenance: { dossierSha256: instrumentTask?.dossierSha256 ?? null, verdictSha256: hashes },
+      // Also for a criterion outside the run (`tasks --only`): what was passed on to it stays an open point.
+      unruledNl: unruledCrossPoints(passing, criterion.id, [verdicts.final, verdicts.finish], observations.records),
+      // What this criterion and another passed on to each other: looked at by both, and open at neither.
+      loops: crossLoops(passing, criterion.id, observations.records).loops,
+      outage: instrumentTask !== undefined && !verdicts.finish && skippedForOutage(options.run, instrumentTask),
+    };
+    return { instrumentTask, verdicts, input };
+  });
+  const placed = withStrandedFindings(inputs.map(({ input }) => input), passing, observations.records, prefix);
+  for (const [at, { instrumentTask, verdicts }] of inputs.entries()) {
+    const resolved = resolveCriterion(placed[at]!, prefix);
     // The findings in the evaluation are those of the verdict that counts: the finishing round's when there is one.
     const counted = verdicts.finish ?? verdicts.final;
     if (instrumentTask && counted && (counted.verification || counted.finish)) {
@@ -215,6 +235,8 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
         // A piece of a screenshot of the run that shows the element, for the report; none when no picture has its box.
         const cutout = findingCutout(finding, cutoutContext);
         if (cutout) finding.cutout = cutout;
+        // A moved finding was not verified at this criterion: what happened to it, `moved` says (#817).
+        if (finding.moved) return;
         const check = checks.find((entry) => entry.key === key);
         const repeat = repeats.find((entry) => entry.key === key);
         // After the finishing round no verifier comes: its agent showed the finding twice itself, and the report says so.
