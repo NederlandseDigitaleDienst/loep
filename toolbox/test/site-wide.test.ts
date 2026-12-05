@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { PNG } from "pngjs";
@@ -8,6 +7,7 @@ import { buildSheets, QUESTIONS, reviewedAs, sheetText, type Sheet } from "../sr
 import type { CapturedState } from "../src/commands/modelsweep.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import { ALL_PAGE_TYPES, expandSiteWide, pageTypesToCheck, readSiteModel, validateSiteModel, type ModelContext, type SiteModel } from "../src/lib/sitemodel.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /**
  * A component on every page, such as a menu button on a narrow screen or a fixed chat button, is
@@ -65,7 +65,7 @@ test("reading the model gives a component on every page the list of every page t
   assert.equal(expandSiteWide(byHand), byHand);
   assert.ok(expandSiteWide(byHand).components.every((component) => component.siteWide === undefined));
   // What the commands read goes through the same step.
-  const dir = mkdtempSync(join(tmpdir(), "loep-site-wide-"));
+  const dir = tempDir("loep-site-wide-");
   try {
     writeFileSync(join(dir, "site.json"), JSON.stringify(model));
     assert.deepEqual((await readSiteModel(dir))!.components.find((entry) => entry.id === "chat")!.pageTypes, all);
@@ -86,7 +86,7 @@ test("check-site opens a component on every page on a few page types, spread ove
 
 test("the sheet of the gate names the components on every page apart, so the review does not take them for missing", async () => {
   const model = expandSiteWide(written());
-  const dir = mkdtempSync(join(tmpdir(), "loep-site-wide-sheets-"));
+  const dir = tempDir("loep-site-wide-sheets-");
   try {
     const png = new PNG({ width: 20, height: 20 });
     png.data.fill(200);

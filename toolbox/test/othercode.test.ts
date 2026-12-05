@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { otherCodeNl } from "../src/commands/evaluate.ts";
+import { tempDir } from "./temp-dir.ts";
 
 test("evaluate names a session that measured with other code than the run", () => {
-  const run = mkdtempSync(join(tmpdir(), "loep-othercode-"));
+  const run = tempDir("loep-othercode-");
   const session = (name: string, toolbox?: { commit: string; dirty: boolean }): void => {
     mkdirSync(join(run, "observations", name), { recursive: true });
     writeFileSync(join(run, "observations", name, "session.json"), JSON.stringify({ session: name, ...(toolbox ? { toolbox } : {}) }));
@@ -19,7 +19,7 @@ test("evaluate names a session that measured with other code than the run", () =
 });
 
 test("without a known commit nothing is said to differ: not for the run, and not for a session", () => {
-  const run = mkdtempSync(join(tmpdir(), "loep-othercode-"));
+  const run = tempDir("loep-othercode-");
   const session = (name: string, toolbox: { commit: string | null; dirty: boolean }): void => {
     mkdirSync(join(run, "observations", name), { recursive: true });
     writeFileSync(join(run, "observations", name, "session.json"), JSON.stringify({ session: name, toolbox }));

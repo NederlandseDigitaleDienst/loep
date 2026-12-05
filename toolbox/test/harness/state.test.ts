@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { lockPath, lockPaths } from "../../src/harness/runner.ts";
 import { acquireLock, isGone, readLock, readState, regieRuns, releaseLock, releaseStateLock, siteState, standNl, updateSite } from "../../src/harness/state.ts";
+import { tempDir } from "../temp-dir.ts";
 
-const stateFile = (): string => join(mkdtempSync(join(tmpdir(), "backlog-state-")), "state.json");
-const lockFile = (): string => join(mkdtempSync(join(tmpdir(), "backlog-lock-")), "run.lock");
+const stateFile = (): string => join(tempDir("backlog-state-"), "state.json");
+const lockFile = (): string => join(tempDir("backlog-lock-"), "run.lock");
 
 /** A second writer, as its own process, so the lock has to work between processes. */
 function runNode(code: string): Promise<{ code: number; stderr: string }> {
@@ -128,7 +129,7 @@ test("een slot dat niet leest, is van een proces dat halverwege het schrijven st
 
 test("elke site heeft zijn eigen slot, en een bezet slot geldt niet voor een andere site (#759)", () => {
   const before = process.env["LOEP_HOME"];
-  process.env["LOEP_HOME"] = mkdtempSync(join(tmpdir(), "backlog-slots-"));
+  process.env["LOEP_HOME"] = tempDir("backlog-slots-");
   try {
     mkdirSync(join(process.env["LOEP_HOME"]!, ".loep"), { recursive: true });
     assert.equal(basename(lockPath("een.nl")), "run-een.nl.lock");
@@ -151,7 +152,7 @@ test("elke site heeft zijn eigen slot, en een bezet slot geldt niet voor een and
 
 test("een slot van de vorige versie in de hoofdmap telt nog mee (#759)", () => {
   const before = process.env["LOEP_HOME"];
-  process.env["LOEP_HOME"] = mkdtempSync(join(tmpdir(), "backlog-slots-"));
+  process.env["LOEP_HOME"] = tempDir("backlog-slots-");
   try {
     mkdirSync(join(process.env["LOEP_HOME"]!, ".loep"), { recursive: true });
     assert.equal(acquireLock(lockPath("nieuw.nl"), "nieuw.nl").ok, true);

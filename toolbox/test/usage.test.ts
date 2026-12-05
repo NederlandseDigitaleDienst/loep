@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { transcriptUsage, usageFromTranscripts } from "../src/commands/usage.ts";
 import { compareVariants, type UsageFile } from "../src/commands/variants.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 /** Six made-up agents of one workflow: five with a transcript, one without. */
 const TRANSCRIPTS = fileURLToPath(new URL("./fixtures/transcripts", import.meta.url));
-const scratch = mkdtempSync(join(tmpdir(), "loep-usage-"));
+const scratch = tempDir("loep-usage-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 const write = (path: string, value: unknown): void => {

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Page } from "playwright";
@@ -9,6 +8,7 @@ import { fixedReadsLog, fixedReadsOfSweep, fixedReadsUsed, READS_FIXED_LOG, setF
 import { Daemon } from "../src/session/daemon.ts";
 import { guardContext, scopeForRun, setRunScope, type Guard } from "../src/session/safety.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // A feedback window of another party: its script fetches its settings with a GET from a host outside the run, and only then
 // shows the window. A session without --strict and the sweep both let that read through, so both measure the window; the
@@ -19,7 +19,7 @@ let run: string;
 
 before(async () => {
   site = await startServer();
-  run = mkdtempSync(join(tmpdir(), "loep-outside-reads-"));
+  run = tempDir("loep-outside-reads-");
   // The inventory of a run on the fixture site alone: the other name of the server was not given with --also-origin.
   writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${site.origin}/`, origin: site.origin, origins: [site.origin], notFoundProbe: `${site.origin}/nope`, pages: [{ url: `${site.origin}/survey-elsewhere.html` }] }));
 });

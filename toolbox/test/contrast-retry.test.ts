@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { retryOnce } from "../src/browser/session.ts";
@@ -12,6 +11,7 @@ import { pageCoverage } from "../src/lib/extractors.ts";
 import { LoginExpired } from "../src/lib/login.ts";
 import type { Manifest } from "../src/lib/manifest.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
+import { tempDir } from "./temp-dir.ts";
 
 let server: Server;
 let origin: string;
@@ -22,7 +22,7 @@ const asked = new Map<string, number>();
 const PAGE = (title: string): string => `<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>${title}</title></head><body><main><h1>${title}</h1><p>Tekst op de pagina.</p><a href="/a">Naar a</a></main></body></html>`;
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-contrast-retry-"));
+  scratch = tempDir("loep-contrast-retry-");
   server = createServer((request, response) => {
     const path = new URL(request.url ?? "/", "http://localhost").pathname;
     const count = (asked.get(path) ?? 0) + 1;

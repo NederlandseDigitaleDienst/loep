@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { BUDGETS, coverageOf } from "../src/commands/instrument-tasks.ts";
@@ -11,6 +10,7 @@ import { loadAllProcedures } from "../src/lib/procedures.ts";
 import { Daemon, type Response } from "../src/session/daemon.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // A site of the size the factors were measured on, and one twice as large.
 const USUAL = { pageTypes: 15, states: 15 };
@@ -92,7 +92,7 @@ const REASON = "De foutmeldingen van het formulier zijn nog niet op 320 pixels g
 
 before(async () => {
   site = await startServer();
-  run = mkdtempSync(join(tmpdir(), "loep-budget-"));
+  run = tempDir("loep-budget-");
   daemon = await Daemon.create(run, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { navigationDelayMs: 20, maxSessions: 3, secondBrowsers: false });
 });
 after(async () => {

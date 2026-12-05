@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { readState } from "../../src/harness/state.ts";
 import { closeStarted, openStarted, putAgent, startedRuns, STARTED_ENV, stopStarted } from "../../src/harness/started.ts";
 import { SEE } from "./see.ts";
+import { tempDir } from "../temp-dir.ts";
 
 /*
  * Commands a regie started outlive a stop when they left its group (#797). The processes here are real and
@@ -45,7 +45,7 @@ interface Home {
 
 /** A home with one site, and a script that puts itself down as a command and then works on. */
 function home(): Home {
-  const dir = mkdtempSync(join(tmpdir(), "loep-started-"));
+  const dir = tempDir("loep-started-");
   mkdirSync(join(dir, "bin"), { recursive: true });
   // `work.mjs <name> [stubborn]`: a command of the toolbox that takes long.
   writeFileSync(

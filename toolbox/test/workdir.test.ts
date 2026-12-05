@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { explore } from "../src/commands/explore.ts";
 import { checkSeal, seal } from "../src/commands/verify.ts";
 import { readTemplate } from "../src/lib/templates.ts";
 import { WORK_DIR } from "../src/lib/workdir.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // Agents run side by side in one run. Two of them once wrote a helper script with the same name in
 // a shared folder; one then measured under the other's session. Each session has a folder of its own.
-const run = mkdtempSync(join(tmpdir(), "loep-workdir-"));
+const run = tempDir("loep-workdir-");
 after(() => rmSync(run, { recursive: true, force: true }));
 writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: "https://voorbeeld.test/", origin: "https://voorbeeld.test", sitemapUrls: 0, notFoundProbe: "", pages: [], skipped: [], totals: {} }));
 

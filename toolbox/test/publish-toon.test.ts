@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { publishToToon, siteAddress, type ToonRunner } from "../src/commands/publish-toon.ts";
 import { publish, ROUNDS_FILE, type Rounds } from "../src/commands/publish.ts";
 import { canonicalJson } from "../src/lib/canonical.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const HOST = "https://beheer.toon.example.nl";
 const LIVE = "https://toon.example.nl/team/rapporten/";
@@ -14,9 +14,9 @@ const LIVE = "https://toon.example.nl/team/rapporten/";
 /** A directory of a site with one round, as publish leaves it. */
 async function siteDir(): Promise<{ dir: string; site: { name: string; baseUrl: string } }> {
   const evaluation = exampleEvaluation();
-  const run = mkdtempSync(join(tmpdir(), "toon-run-"));
+  const run = tempDir("toon-run-");
   writeFileSync(join(run, "evaluation.json"), canonicalJson(evaluation));
-  const result = await publish(run, mkdtempSync(join(tmpdir(), "toon-out-")));
+  const result = await publish(run, tempDir("toon-out-"));
   return { dir: dirname(result.index), site: evaluation.site };
 }
 

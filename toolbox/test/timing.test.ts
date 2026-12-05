@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { type Manifest, type ManifestStep, stepStart, writeManifest } from "../src/lib/manifest.ts";
 import { agentPhaseTimings, elapsedSeconds, sessionLimit, stageTimings } from "../src/lib/timing.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const COMMANDS_DIR = fileURLToPath(new URL("../src/commands/", import.meta.url));
 const readManifest = (run: string): Manifest => JSON.parse(readFileSync(join(run, "manifest.json"), "utf8")) as Manifest;
 
 test("a step keeps when its command began and how long it took, and a run without begin times stays readable", async () => {
-  const run = mkdtempSync(join(tmpdir(), "timing-"));
+  const run = tempDir("timing-");
   // A manifest from before the begin was recorded: steps with `at` only.
   writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [{ command: "inventory", at: "2026-10-10T08:52:25.870Z" }], browser: { name: "chromium", version: "1" } }));
   const startedAt = new Date(Date.now() - 90_000).toISOString();
@@ -52,7 +52,7 @@ function session(run: string, name: string, startedAt: string, stoppedAt: string
 }
 
 test("the phases with agents are timed from their session files: begin, end, agents, and sum and median per agent", () => {
-  const run = mkdtempSync(join(tmpdir(), "timing-"));
+  const run = tempDir("timing-");
   assert.deepEqual(agentPhaseTimings(run), [], "a run without sessions has no phases");
   assert.equal(sessionLimit(run), null);
   session(run, "regie", "2026-10-13T10:00:00.000Z", null, undefined, 4);

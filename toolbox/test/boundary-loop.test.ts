@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { chromium, type Browser } from "playwright";
@@ -11,6 +10,7 @@ import { isSocketLoop, PROXY_FAILED_STATUS, type SocketEnds } from "../src/brows
 import { newContext } from "../src/browser/session.ts";
 import { registerSecret } from "../src/lib/secrets.ts";
 import { scopeForRun, watchNotLoaded, type NotLoaded } from "../src/session/safety.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /*
  * mockttp takes a request for a loop when the port it came from is the port of a connection mockttp opened itself. On Linux two
@@ -51,7 +51,7 @@ function passThroughStep(): { prototype: { handle: Handle } } {
  */
 async function loadWith(sharing: (incoming: SocketEnds, siteOrigin: string) => SocketEnds): Promise<{ hidden: boolean; status: number | null; missed: NotLoaded[] }> {
   const { origin, server } = await site();
-  const run = mkdtempSync(join(tmpdir(), "loep-backlog-"));
+  const run = tempDir("loep-backlog-");
   writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${origin}/`, origin, pages: [] }));
   registerSecret(run, SECRET, { source: "test" });
   browser ??= await chromium.launch();

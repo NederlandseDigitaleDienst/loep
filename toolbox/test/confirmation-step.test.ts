@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
@@ -13,6 +12,7 @@ import { confirmationSeen, decideConfirmation, mayWrite, probeForms, transaction
 import { confirmationRows, confirmationWeight, formErrors } from "../src/lib/extractors.ts";
 import type { FormErrorState, RunData } from "../src/lib/rundata.ts";
 import { decideWrites, writeAccess } from "../src/lib/writes.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /**
  * Whether a form asks to check or confirm before it sends (WCAG 3.3.4, #826). On Lindewaard the
@@ -74,7 +74,7 @@ test("only a write of the form itself counts: its action, a new page, or a scrip
 });
 
 test("a form sends for real only when its page and the address it sends to are both on the test environment", () => {
-  const scratch = mkdtempSync(join(tmpdir(), "loep-maywrite-"));
+  const scratch = tempDir("loep-maywrite-");
   try {
     const access = writeAccess(scratch, { ...decideWrites("http://127.0.0.1:4799/", { allowWrites: true })!, maxWrites: 5, spacingSeconds: 0 }, "test");
     assert.equal(mayWrite(access, "http://127.0.0.1:4799/a.html", "http://127.0.0.1:4799/send"), true);
@@ -220,7 +220,7 @@ document.getElementById("contact").addEventListener("submit", function (event) {
 };
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-confirmation-"));
+  scratch = tempDir("loep-confirmation-");
   mkdirSync(join(scratch, "states"));
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log") });
   own = createServer((request, response) => {

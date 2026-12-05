@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
@@ -12,6 +11,7 @@ import { isMeaningfulWrite, isRefusedWrite, isTrackingHost, registrableDomain } 
 import { probeTrigger } from "../src/instruments/dialog.ts";
 import type { DialogState } from "../src/lib/rundata.ts";
 import { startServer, type FixtureServer as SessionServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /**
  * A button that only shows text, or puts a message on the page, did something: the trigger
@@ -27,7 +27,7 @@ const VRAGEN = "/veelgestelde-vragen.html";
 const QUESTION = "Hoe geef ik een verhuizing door?";
 
 before(async () => {
-  scratch = await mkdtemp(join(tmpdir(), "loep-activate-text-"));
+  scratch = tempDir("loep-activate-text-");
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log") });
   session = await startServer();
   browser = await launchBrowser();

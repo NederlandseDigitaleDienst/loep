@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -14,6 +13,7 @@ import { pageLabels } from "../src/lib/report-markdown.ts";
 import type { Evaluation } from "../src/lib/evaluation.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { weighed } from "./fixtures/weighed.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const run = promisify(execFile);
 /** A picture of the first page with a mark for every finding that points at a place on it. */
@@ -102,7 +102,7 @@ test("the HTML is one file: the system, its fonts and the cutouts are inside, an
 });
 
 test("nldd lint finds nothing, also with the rule that everything comes from the design system", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "report-html-"));
+  const dir = tempDir("report-html-");
   const file = join(dir, "rapport.html");
   // Linked, not embedded: inside the page the linter cannot tell the system's stylesheet from one of the report.
   for (const evaluation of [grouped(), weighed(grouped())]) {

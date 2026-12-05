@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -10,6 +9,7 @@ import { promisify } from "node:util";
 import { notHashed } from "../src/lib/seal.ts";
 import { declareForRun, DECLARATION_FILE, decideWrites, extendDeclaration, forgetDeclaration, grantOriginsOf, raiseWrites, recordWrites, writesAllowedNl, writesForRun, type WritePermission } from "../src/lib/writes.ts";
 import type { Terminal } from "../src/lib/recorded.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // An inventory on a declared test environment fails (an expired session, a missing API host, a bug):
 // the retry in the same directory should not make the person type every origin again.
@@ -24,7 +24,7 @@ after(() => {
 });
 
 function runDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "loep-declaration-"));
+  const dir = tempDir("loep-declaration-");
   dirs.push(dir);
   return dir;
 }

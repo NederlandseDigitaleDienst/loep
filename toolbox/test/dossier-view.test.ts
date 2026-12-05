@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { sha256 } from "../src/lib/canonical.ts";
 import { chunksOf, compactLines, dossierReads, readProgress, readsOfSession, requiredParts, resolvePart, unreadPartsProblems } from "../src/lib/dossier-view.ts";
 import { COVERAGE_NOTE_NL, dossierAnswer, recordDossierRead } from "../src/session/dossier-command.ts";
+import { tempDir } from "./temp-dir.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "loep-dossier-view-"));
+const dir = tempDir("loep-dossier-view-");
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 const rows = Array.from({ length: 600 }, (_, position) => ({ accessibleName: `Knop ${position}`, pages: position % 2 ? "P01,P02" : "alle 2", flags: position % 7 ? [] : ["geen naam"], box: { x: position, y: 2 * position }, note: null }));

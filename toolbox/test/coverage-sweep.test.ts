@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
@@ -18,6 +16,7 @@ import { breakpointsNl, widthHints } from "../src/commands/explore.ts";
 import type { SiteModel } from "../src/lib/sitemodel.ts";
 import type { Recipe } from "../src/session/daemon.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /**
  * The measurements of the sweep that close what the judges of a full audit still had to measure
@@ -34,7 +33,7 @@ let out: string;
 before(async () => {
   site = await startServer();
   browser = await launchBrowser();
-  out = await mkdtemp(join(tmpdir(), "loep-sweep-"));
+  out = tempDir("loep-sweep-");
 });
 
 after(async () => {

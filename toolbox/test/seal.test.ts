@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { render } from "../src/commands/render.ts";
@@ -13,11 +12,12 @@ import { writeManifest } from "../src/lib/manifest.ts";
 import { parsePurpose, purposeForRun, recordPurpose } from "../src/lib/purpose.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { typesSeal } from "./fixtures/terminal.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const SIGNER = { name: "Een ondertekenaar", role: "Directeur", organisation: "Gemeente Voorbeeld", checkedNl: null, terminal: typesSeal() };
 
 test("a report to improve is not signed, and the purpose can change at the end of a run (#318)", async () => {
-  const run = mkdtempSync(join(tmpdir(), "seal-doel-"));
+  const run = tempDir("seal-doel-");
   await writeManifest(run, { command: "inventory" });
   assert.equal(purposeForRun(run), "verbeteren", "without a choice a run is one to improve");
   await writeEvaluation(join(run, "evaluation.json"), exampleEvaluation());
@@ -33,7 +33,7 @@ test("a report to improve is not signed, and the purpose can change at the end o
 });
 
 test("evaluate, render, seal, verify, sign, verify: signing keeps the seal, and one changed byte is seen", async () => {
-  const run = mkdtempSync(join(tmpdir(), "seal-"));
+  const run = tempDir("seal-");
   const problems = async (): Promise<string[]> => (await checkSeal(run))!.problems;
   const flip = (name: string): (() => void) => {
     const original = readFileSync(join(run, name));

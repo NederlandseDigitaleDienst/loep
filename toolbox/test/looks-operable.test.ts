@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
@@ -8,13 +7,14 @@ import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { call } from "../src/browser/call.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import { pageLooksOperable, pageOperables } from "../src/instruments/operables.ts";
+import { tempDir } from "./temp-dir.ts";
 
 let fixture: FixtureServer;
 let scratch: string;
 let browser: Browser;
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-looks-operable-"));
+  scratch = tempDir("loep-looks-operable-");
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log") });
   browser = await launchBrowser();
 });

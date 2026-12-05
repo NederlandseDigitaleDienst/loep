@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
@@ -8,8 +7,9 @@ import { sweepAtOnce } from "../src/lib/atonce.ts";
 import { writeManifest } from "../src/lib/manifest.ts";
 import { parseNavigationDelay, recordNavigationDelay, runNavigationDelayMs, runPace, runSlowedBy429, setSlowAfter429MsForFixture, SLOW_AFTER_429_MS, SLOWED_FILE, slowRunAfter429, slowedAfter429Nl } from "../src/lib/pace.ts";
 import { DEFAULT_DAEMON_LIMITS } from "../src/session/safety.ts";
+import { tempDir } from "./temp-dir.ts";
 
-const newRun = (): string => mkdtempSync(join(tmpdir(), "loep-pace-"));
+const newRun = (): string => tempDir("loep-pace-");
 
 describe("a navigation delay for the whole run (#424)", () => {
   test("--navigation-delay is seconds, given back as milliseconds", () => {
