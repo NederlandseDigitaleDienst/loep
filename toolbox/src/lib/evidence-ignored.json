@@ -1052,7 +1052,6 @@
       "[].labelBox",
       "[].labelPath",
       "[].lang",
-      "[].path",
       "[].placeholder",
       "[].ref",
       "[].required",
@@ -1065,13 +1064,18 @@
   "pages/*/probes/smallest.json:controls[].ax": {
     "children": [
       "description",
-      "properties",
-      "role"
+      "properties"
     ],
     "issue": 854,
     "why": "NARROW_NAMES"
   },
+  "pages/*/probes/smallest.json:controls[].ax.role": {
+    "why": "SOMETIMES"
+  },
   "pages/*/probes/smallest.json:controls[].hiddenBy": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/smallest.json:controls[].path": {
     "why": "SOMETIMES"
   },
   "pages/*/probes/smallest.json:links": {

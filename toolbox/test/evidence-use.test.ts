@@ -152,7 +152,7 @@ test("a run of a few pages names what does not arrive but never fails on it, and
   // Only the full runs fail: a field that is only written when it says something comes and goes on a few pages.
   assert.equal(unreadFails([{ unread: [] }, { unread: [missingOne], partial: true }]), false);
   assert.equal(unreadFails([{ unread: [missingOne] }, { unread: [], partial: true }]), true);
-  const arrives = { read: [{ path: "s.json:stops[].outline", entry: { why: "SOMETIMES" as const } }], notWritten: [] };
+  const arrives = { read: [{ path: "s.json:stops[].outline", entry: { why: "NOT_JUDGED" as const, issue: 1 } }], notWritten: [] };
   const absent = { read: [], notWritten: ["s.json:stops[].outline"] };
   const writtenNotArriving = { read: [], notWritten: [] };
   // Two full runs that deliver it: the line has to go, whatever a partial run did with it.
@@ -161,6 +161,13 @@ test("a run of a few pages names what does not arrive but never fails on it, and
   // A full run that writes it without delivering keeps the line; a partial run that delivers it cannot make up for one full run.
   assert.deepEqual(readEverywhere([arrives, writtenNotArriving, { ...arrives, partial: true }]), []);
   assert.deepEqual(readEverywhere([arrives, { ...arrives, partial: true }]), [], "one full run alone cannot tell");
+});
+
+test("a SOMETIMES line never has to go for arriving on every full run: whether it arrives depends on what the run found", () => {
+  // Both variants of one queue run happened to deliver it; the next run of the same variant may not, so the queue would flip.
+  const sometimes = { read: [{ path: "p.json:controls[].path", entry: { why: "SOMETIMES" as const } }], notWritten: [] };
+  assert.deepEqual(readEverywhere([sometimes, sometimes]), []);
+  assert.match(evidenceUseNl({ ...sometimes, unread: [] }).join("\n"), /p\.json:controls\[\]\.path: staat op de lijst, maar bereikt nu een dossier/, "the report of one run still names it");
 });
 
 test("the list is rebuilt from what runs miss: kept reasons, guesses for new paths, groups with children", () => {
