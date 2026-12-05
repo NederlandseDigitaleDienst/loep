@@ -106,3 +106,19 @@ test("1.4.12: a tile with a fixed height that hides its overflow cuts off text h
     await page.context().close();
   }
 });
+
+test("1.4.12: a menu that rearranges itself a moment after the text gets wider is measured once it is done, every time (#586)", async () => {
+  // The menu waits 350 ms before it moves links behind its button. A fixed pause of 250 ms measured it half done:
+  // the button cut off by the bar. Measured after the layout has come to rest, the button is whole.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const page = await open("/spacing-priority.html");
+    try {
+      const result = await textSpacing(page, `${process.env.TMPDIR ?? "/tmp"}/loep-spacing-priority.png`, true);
+      assert.equal(result.clippedBefore, 0);
+      assert.deepEqual(result.newlyClipped, [], `poging ${attempt + 1}: ${JSON.stringify(result.newlyClipped)}`);
+      assert.equal(await page.getByRole("link", { name: "Belastingen" }).isHidden(), true, "the menu moved a link behind its button");
+    } finally {
+      await page.context().close();
+    }
+  }
+});

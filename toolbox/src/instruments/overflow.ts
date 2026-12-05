@@ -2,6 +2,7 @@ import type { BrowserContext, Page } from "playwright";
 import { call } from "../browser/call.ts";
 import { refuseResizeInFullscreen } from "../browser/fullscreen.ts";
 import { wholePageScreenshot } from "../browser/screenshot.ts";
+import { waitForStableLayout } from "../browser/settle.ts";
 import { collectClickables, type Described } from "./facts.ts";
 
 export interface ViewportProbe {
@@ -114,7 +115,7 @@ export async function textSpacing(page: Page, screenshotPath: string, restore = 
   const result = await spacingEffect(page, before.clipped, screenshotPath);
   if (restore) {
     await call(page, "removeTextSpacing");
-    await page.waitForTimeout(250);
+    await waitForStableLayout(page);
   }
   return result;
 }
@@ -126,7 +127,9 @@ export async function textSpacing(page: Page, screenshotPath: string, restore = 
  */
 export async function spacingEffect(page: Page, clippedBefore: { path: string[] }[], screenshotPath: string): Promise<TextSpacingResult> {
   const applied = await call<{ shadowRootsStyled: number; resistant: unknown[]; resistantCount: number }>(page, "applyTextSpacing");
-  await page.waitForTimeout(250);
+  // Not a fixed pause: a menu that rearranges itself when its text gets wider was finished in one
+  // measurement and not in the next (#586). The layout must have come to rest first.
+  await waitForStableLayout(page);
   const after = await call<{ clipped: { path: string[] }[]; horizontalScroll: boolean }>(page, "overflowReport");
   const already = new Set(clippedBefore.map((item) => item.path.join(" >>> ")));
   await wholePageScreenshot(page, { path: screenshotPath });

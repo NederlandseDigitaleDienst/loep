@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Een menu dat zichzelf opnieuw indeelt</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body { font: 16px/1.5 sans-serif; margin: 2rem; }
+  nav { width: 30rem; overflow: hidden; border: 1px solid #154273; }
+  ul { list-style: none; margin: 0; padding: 0; display: inline-flex; gap: 0.5rem; white-space: nowrap; }
+  li[hidden] { display: none; }
+  a, button { display: block; padding: 4px 0.5rem; font: inherit; }
+</style>
+</head>
+<body>
+<main>
+<h1>Een menu dat zichzelf opnieuw indeelt</h1>
+<nav aria-label="Hoofdmenu">
+<ul>
+  <li><a href="#a">Paspoort</a></li>
+  <li><a href="#b">Afval</a></li>
+  <li><a href="#c">Parkeren</a></li>
+  <li><a href="#d">Belastingen</a></li>
+  <li class="laatste"><button type="button">Meer opties</button></li>
+</ul>
+</nav>
+</main>
+<script>
+  // A menu as many sites have it: when its row grows wider than the bar, it waits a moment and then
+  // moves the last links behind "Meer opties". Until then the button is cut off by the bar.
+  const nav = document.querySelector("nav");
+  const list = nav.querySelector("ul");
+  let pending = null;
+  const fit = () => {
+    const links = [...list.querySelectorAll("li:not(.laatste)")];
+    for (const link of links.reverse()) {
+      if (list.scrollWidth <= nav.clientWidth) break;
+      link.hidden = true;
+    }
+  };
+  new ResizeObserver(() => {
+    clearTimeout(pending);
+    pending = setTimeout(fit, 350);
+  }).observe(list);
+</script>
+</body>
+</html>

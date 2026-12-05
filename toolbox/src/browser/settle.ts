@@ -1,4 +1,5 @@
 import type { Page, Request } from "playwright";
+import { call } from "./call.ts";
 
 /**
  * When the network of a page is quiet. Playwright's `networkidle` waits for 500 ms without any
@@ -167,5 +168,36 @@ export async function waitForQuietNetwork(page: Page, capMs: number): Promise<Se
       return { quietAfterMs: null, slowRequests: noteList([...dropped, ...counted, ...tracker.recentSince(now - QUIET_MS)], now) };
     }
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  }
+}
+
+/** How long the layout must stay the same before it counts as at rest. Longer than the pause a menu that rearranges itself usually takes before it does (#586). */
+export const LAYOUT_QUIET_MS = 400;
+/** How often the layout is read while waiting for it to rest. */
+const LAYOUT_POLL_MS = 50;
+/** At most this long: a carousel or a ticking clock never comes to rest. */
+export const LAYOUT_CAP_MS = 2000;
+
+/**
+ * Wait until the boxes on the page have not moved for `quietMs`, at most `capMs`. Returns after how
+ * many milliseconds the layout was at rest, or null when the cap came first. It reads the layout
+ * from here, every `LAYOUT_POLL_MS`: no timer and no animation frame of the page is used, so it also
+ * ends in a tab that does not paint, and touches no timer of the site (2.2.1).
+ */
+export async function waitForStableLayout(page: Page, { quietMs = LAYOUT_QUIET_MS, capMs = LAYOUT_CAP_MS }: { quietMs?: number; capMs?: number } = {}): Promise<number | null> {
+  const began = performance.now();
+  const read = (): Promise<string | null> => call<string>(page, "layoutSignature").catch(() => null);
+  let last = await read();
+  let since = performance.now();
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, LAYOUT_POLL_MS));
+    if (page.isClosed()) return null;
+    const now = await read();
+    const at = performance.now();
+    if (now !== last || now === null) {
+      last = now;
+      since = at;
+    } else if (at - since >= quietMs) return Math.round(since - began);
+    if (at - began >= capMs) return null;
   }
 }
