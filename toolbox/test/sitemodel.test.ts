@@ -1,10 +1,9 @@
 import type { Covered } from "../src/session/recipe.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { PNG } from "pngjs";
@@ -25,6 +24,7 @@ import type { SendRefusal, SentWrite } from "../src/lib/sendrefusals.ts";
 import { acceptedGapFor, frameStanding, literalSearchTermNl, loadSiteModel, NOT_OPENED_ON_PAGE_TYPE, notOpenedAdviceNl, readSiteModel, REVIEW_MISSING, searchTermForRun, siteDescription, validateSiteModel, type ModelContext, type SiteModel } from "../src/lib/sitemodel.ts";
 import type { WritePermission } from "../src/lib/writes.ts";
 import { Daemon } from "../src/session/daemon.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // A site with the traps a sweep walks into: a banner over the page, a menu behind a
 // button, a player frame with three controls in the Tab order, and the same captcha frame twice.
@@ -70,7 +70,7 @@ before(async () => {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  run = mkdtempSync(join(tmpdir(), "loep-model-"));
+  run = tempDir("loep-model-");
 });
 
 after(async () => {
@@ -204,7 +204,7 @@ test("a postcondition can name the search term of the run, and the model as it i
   other.processes[1]!.postcondition = { kind: "text-visible", text: "{{zoekterm}} gevonden" };
   assert.deepEqual(validateSiteModel(other, CONTEXT), ['processes[1]: postcondition.text noemt {{zoekterm}}; de enige verwijzing die de controle invult, is {{searchTerm}}']);
 
-  const dir = mkdtempSync(join(tmpdir(), "loep-search-term-model-"));
+  const dir = tempDir("loep-search-term-model-");
   try {
     writeFileSync(join(dir, "inventory.json"), JSON.stringify({ searchTerm: "café" }));
     const text = JSON.stringify(searching());
@@ -292,7 +292,7 @@ test("a read request for Algolia is shown by a search held back on any host of t
 const inventoryPage = (url: string, foundVia: string[], contentHash = url): InventoryPage => ({ url, slug: url.replace(/\W+/g, "-"), status: 200, title: url, lang: "nl", templateHash: "t", contentHash, foundVia, counts: {} });
 
 test("a site model from before the description was asked still loads, and gives no description", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-old-model-"));
+  const dir = tempDir("loep-old-model-");
   try {
     const { descriptionNl: _description, ...old } = validModel();
     const text = JSON.stringify(old);
@@ -972,7 +972,7 @@ test("the review is told which hosts outside the run were refused in a state, an
   const older = gateRun([gatePage("P1", "https://site.nl/")], { siteModel: model, siteStates: { siteSha256: "", seeded: { blockers: [], cookies: 0, storedValues: 0 }, dismissals: [], states: cdn } });
   assert.deepEqual([...hostsRefusedInStates(older)].map(([id]) => id), ["component-menu", "component-video"]);
 
-  const dir = mkdtempSync(join(tmpdir(), "loep-gate-sheets-"));
+  const dir = tempDir("loep-gate-sheets-");
   try {
     for (const file of ["pages/P1/screenshot-light.png", "pages/P1/probes/reflow.png", "pages/P1/probes/tabwalk.png", ...states.map((entry) => entry.files.screenshot!)]) {
       mkdirSync(join(dir, dirname(file)), { recursive: true });
@@ -1022,7 +1022,7 @@ test("the 2.5.8 extractor does not count a focusable region around a small targe
 
 test("the Tab walk goes through a frame with several controls and carries on behind it", async () => {
   const browser = await launchBrowser();
-  const dir = mkdtempSync(join(tmpdir(), "loep-walk-"));
+  const dir = tempDir("loep-walk-");
   try {
     const context = await newContext(browser);
     await context.addInitScript({ path: INPAGE_PATH });
@@ -1043,7 +1043,7 @@ test("the Tab walk goes through a frame with several controls and carries on beh
 
 test("the Tab walk does not take the controls inside a native player for a keyboard trap", async () => {
   const browser = await launchBrowser();
-  const dir = mkdtempSync(join(tmpdir(), "loep-walk-"));
+  const dir = tempDir("loep-walk-");
   try {
     const context = await newContext(browser);
     await context.addInitScript({ path: INPAGE_PATH });
@@ -1061,7 +1061,7 @@ test("the Tab walk does not take the controls inside a native player for a keybo
 
 test("the Tab walk names an element that throws focus away and goes on behind it", async () => {
   const browser = await launchBrowser();
-  const dir = mkdtempSync(join(tmpdir(), "loep-walk-"));
+  const dir = tempDir("loep-walk-");
   try {
     const context = await newContext(browser);
     await context.addInitScript({ path: INPAGE_PATH });

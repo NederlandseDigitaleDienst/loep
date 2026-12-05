@@ -4,7 +4,7 @@ import { basename, dirname, join, relative, isAbsolute } from "node:path";
 import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
 import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, streamErrorsOf, toChoice, toolsUsed, type Choice, type RawChoice } from "./backend.ts";
 import { ownFailureAnswerNl, ownFailureOf } from "./agent-errors.ts";
-import { askModel, type Answer } from "./probe.ts";
+import { askModel, type Answer, type ProbeOptions } from "./probe.ts";
 import { signalTree } from "./process.ts";
 import { putAgent, startedNl, takeRun } from "./started.ts";
 import { redact } from "./redact.ts";
@@ -31,7 +31,7 @@ export interface WavesOptions {
   /** A model per role (`walks=sonnet`), only on Claude Code; the workflow checks the roles and the names. */
   models?: Record<string, string> | null;
   /** What came of the question to a model; left out, the model is asked. */
-  probe?: ((choice: Choice) => Promise<Answer>) | undefined;
+  probe?: ((choice: Choice, options?: ProbeOptions) => Promise<Answer>) | undefined;
   /** Sites that no agent of this run may open. */
   neverOpen?: string[] | null;
   /** A person said to go on with what is left of the budget for sending. */
@@ -465,7 +465,7 @@ async function workWaves(options: WavesOptions): Promise<Record<string, unknown>
   // asked something else. What is recorded below says that every model here read a picture.
   let down: string | null = null;
   for (const model of new Set([choice.model, ...roleModels])) {
-    const { problemNl, noAnswer } = await (options.probe ?? askModel)({ ...choice, model });
+    const { problemNl, noAnswer } = await (options.probe ?? askModel)({ ...choice, model }, { run: options.run });
     if (problemNl === null) continue;
     const whyNl = `${choiceNl({ ...choice, model })} werkt niet: ${problemNl}`;
     // The model of the run can be busy or down. The workflow has a pause for that, and whoever runs the waves

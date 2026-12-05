@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { Daemon, type Response } from "../src/session/daemon.ts";
 import type { Observation } from "../src/session/observations.ts";
 import { TEST_FILE } from "../src/session/commands.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /** `upload` puts the test file of loep in a file field (#467), and sends nothing. */
 
@@ -16,7 +16,7 @@ let daemon: Daemon;
 
 before(async () => {
   site = await startServer();
-  run = mkdtempSync(join(tmpdir(), "loep-upload-"));
+  run = tempDir("loep-upload-");
   daemon = await Daemon.create(run, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { navigationDelayMs: 0, secondBrowsers: false });
   assert.equal((await daemon.handle({ op: "start", session: "main" })).ok, true);
 });

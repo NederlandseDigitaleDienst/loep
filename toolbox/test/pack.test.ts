@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { handout } from "../src/commands/handout.ts";
@@ -11,6 +10,7 @@ import type { Site } from "../src/harness/backlog.ts";
 import { statePath } from "../src/harness/paths.ts";
 import { runSite } from "../src/harness/runner.ts";
 import { updateSite } from "../src/harness/state.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const cli = join(import.meta.dirname, "..", "src", "cli.ts");
 /** The version of the toolbox in this checkout: a run made by another version is not continued. */
@@ -18,7 +18,7 @@ const toolboxVersion = (JSON.parse(readFileSync(join(import.meta.dirname, "..", 
 
 /** A small run with a report, evidence that compresses, and the same screenshot under two names. */
 function makeRun(): string {
-  const run = mkdtempSync(join(tmpdir(), "loep-pack-"));
+  const run = tempDir("loep-pack-");
   writeFileSync(join(run, "evaluation.json"), JSON.stringify({ site: { baseUrl: "https://www.example.nl/", name: "Voorbeeld" }, evaluatedAt: "2026-11-15T10:20:30.000Z", criteria: [{ id: "1.1.1", outcome: "passed" }] }));
   writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [], toolbox: { version: toolboxVersion } }));
   mkdirSync(join(run, "verdicts", "1.1.1"), { recursive: true });
@@ -126,7 +126,7 @@ test("packing refuses a run without a seal, and the toolbox refuses to open a se
 });
 
 test("a packed run is not resumed: the harness says to unpack first, and a new run goes next to it", async () => {
-  const home = mkdtempSync(join(tmpdir(), "loep-pack-home-"));
+  const home = tempDir("loep-pack-home-");
   const earlier = { home: process.env["LOEP_HOME"], free: process.env["LOEP_MIN_FREE_GB"] };
   process.env["LOEP_HOME"] = home;
   process.env["LOEP_MIN_FREE_GB"] = "0";

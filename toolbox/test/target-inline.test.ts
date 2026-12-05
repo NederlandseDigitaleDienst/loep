@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
@@ -8,6 +7,7 @@ import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { call } from "../src/browser/call.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext, settlePage } from "../src/browser/session.ts";
 import { MINIMUM_TARGET, tooClose } from "../src/instruments/target.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // WCAG 2.5.8 excepts a target in a sentence, or one whose size the line-height of other text constrains.
 // A link that is alone in its li or span is in no sentence: page numbers in a list are measured (#840).
@@ -27,7 +27,7 @@ let dir: string;
 let browser: Browser;
 
 before(async () => {
-  dir = mkdtempSync(join(tmpdir(), "loep-target-inline-"));
+  dir = tempDir("loep-target-inline-");
   // Random ports: a live measurement may hold the default ones.
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(dir, "server.log") });
   browser = await launchBrowser();

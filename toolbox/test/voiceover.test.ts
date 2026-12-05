@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer, type AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -14,6 +13,7 @@ import { MEASURE_COMMANDS } from "../src/lib/verdict.ts";
 import { addressFor, connectTo, COPIED_FILES, FIRST_NUMBER, framed, GuestQueue, hostRefuses, isReady, job, LIMITS, lumeGuest, read, readingOf, markStarting, recordedStart, shutdown, SILENT_NOTE, start, statusNl, VOICEOVER, VOICEOVER_NOTE, voiceoverStatus, warmUpDue, voiceoverWarningNl, type Clock, type Guest, type GuestAnswer, type GuestState, type Reach, type Versions } from "../src/lib/voiceover.ts";
 import { guardLines, loadedLine, planSteps, playedOf, policyOf, testPage } from "../src/lib/voiceover-page.ts";
 import type { Step } from "../src/session/observations.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // These tests run without a virtual Mac and without lume: the guest is played by a small
 // object that answers the shell commands the way the real one does.
@@ -342,7 +342,7 @@ const fakeTime = (): Clock & { hooks: (() => void)[] } => {
 };
 
 test("readings wait for each other in the order they came, and each hears how long and behind how many", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-vo-queue-"));
+  const dir = tempDir("loep-vo-queue-");
   try {
     const clock = fakeTime();
     const queue = new GuestQueue({ file: join(dir, "vm.lock"), clock });
@@ -375,7 +375,7 @@ test("readings wait for each other in the order they came, and each hears how lo
 });
 
 test("a reading of another process holds the virtual Mac until it is done; a lock left behind is taken over, and too long a wait gives up", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-vo-lock-"));
+  const dir = tempDir("loep-vo-lock-");
   const file = join(dir, "vm.lock");
   try {
     // Another process that lives (this one stands in for it) is reading.
@@ -479,7 +479,7 @@ test("what the page says about its own scripts becomes one line: all there, or w
 });
 
 test("status: VoiceOver reads only when the virtual Mac runs and was warmed up since this boot", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "voiceover-status-"));
+  const dir = tempDir("voiceover-status-");
   try {
     const ready = await voiceoverStatus(statusGuest("running", "1763193600 6AF54551-C4D8 6AF54551-C4D8"), "vm", dir);
     assert.deepEqual([isReady(ready), ready.warm, ready.bootedAt], [true, true, "2025-11-15T08:00:00.000Z"]);
@@ -508,7 +508,7 @@ test("status: VoiceOver reads only when the virtual Mac runs and was warmed up s
 });
 
 test("status: a start in the background leaves word while it runs, and a failed start is still seen afterwards", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "voiceover-status-"));
+  const dir = tempDir("voiceover-status-");
   try {
     let during: Awaited<ReturnType<typeof voiceoverStatus>> | null = null;
     const failed = await recordedStart(async () => {
@@ -534,7 +534,7 @@ test("status: a start in the background leaves word while it runs, and a failed 
 });
 
 test("a look at the state warms a running guest up by itself, once, and not right after a start that failed", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "voiceover-status-"));
+  const dir = tempDir("voiceover-status-");
   try {
     const cold = await voiceoverStatus(statusGuest("running", "1763193600 6AF54551-C4D8 11111111-AAAA"), "vm", dir);
     assert.equal(warmUpDue(cold), true);
@@ -683,7 +683,7 @@ test("a connection says open for a port that listens and gives the code of the e
 });
 
 test("status: a running guest the host keeps this process from is said to be out of reach, with the setting to look at", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-voiceover-"));
+  const dir = tempDir("loep-voiceover-");
   try {
     const status = await voiceoverStatus(silentGuest({ address: "192.0.2.7", port22: "EHOSTUNREACH" }).api, "vm", dir);
     assert.deepEqual(status.refused, { state: "running", address: "192.0.2.7", port22: "EHOSTUNREACH" });

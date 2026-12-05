@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
@@ -15,6 +14,7 @@ import type { Observation } from "../src/session/observations.ts";
 import { DEFAULT_DAEMON_LIMITS, Politeness, scopeForRun } from "../src/session/safety.ts";
 import { openSurface } from "../src/session/surface.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 let site: FixtureServer;
 let browser: Browser;
@@ -201,7 +201,7 @@ test("a search question no rule covers is listed per address, and drops out once
 });
 
 test("evaluate tells whoever leads the audit which search questions were held back and what to do", () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-reads-evaluate-"));
+  const dir = tempDir("loep-reads-evaluate-");
   try {
     const moved = "https://ab12cd34ef.algolia.net/1/indexes/handboek/query";
     const records = [
@@ -229,7 +229,7 @@ test("evaluate tells whoever leads the audit which search questions were held ba
 });
 
 test("only the read requests of a model that passed check-site and did not change since are let through", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-reads-approved-"));
+  const dir = tempDir("loep-reads-approved-");
   try {
     assert.deepEqual(approvedReads(dir), []);
     const model = JSON.stringify({ version: 1, readRequests: [rule(), rule({ id: "breed", path: "/*" }), { ...rule({ id: "zonder-dienst" }), service: undefined }] });
@@ -264,7 +264,7 @@ const SEARCHED = "localhost/1/indexes/*/queries";
 
 test("the network filter of the sweep lets exactly the question through, and notes what a rule covered but was no question", async () => {
   site.requests.length = 0;
-  const dir = mkdtempSync(join(tmpdir(), "loep-reads-sweep-"));
+  const dir = tempDir("loep-reads-sweep-");
   try {
     const closed = await searchPage(undefined);
     await closed.fill("#q", "afval");
@@ -303,7 +303,7 @@ test("the network filter of the sweep lets exactly the question through, and not
 
 test("the network filter of a session lets the question through to a host outside the scope, and records with a reason what it held back", async () => {
   site.requests.length = 0;
-  const dir = mkdtempSync(join(tmpdir(), "loep-reads-surface-"));
+  const dir = tempDir("loep-reads-surface-");
   try {
     const env = { browser, runDir: dir, scope: await scopeForRun(dir, { scopeUrl: `${site.origin}/` }), limits: DEFAULT_DAEMON_LIMITS, politeness: new Politeness(0), reads: [searchRule()] };
     const { surface } = await openSurface(env, { url: `${site.origin}/search-service.html`, width: 1280, height: 800, scheme: "light" });
@@ -328,7 +328,7 @@ test("the network filter of a session lets the question through to a host outsid
 
 test("a session says which held-back request is a search, and lets it through once check-site passed a model with the read request", async () => {
   site.requests.length = 0;
-  const dir = mkdtempSync(join(tmpdir(), "loep-reads-session-"));
+  const dir = tempDir("loep-reads-session-");
   const daemon = await Daemon.create(dir, await scopeForRun(dir, { scopeUrl: `${site.origin}/` }), { navigationDelayMs: 0, secondBrowsers: false });
   const loep = async (command: string, ...args: string[]): Promise<Record<string, unknown>> => (await daemon.handle({ op: "command", session: "verken", command, args, options: {} })).print;
   const ref = async (query: string): Promise<string> => ((await loep("find", query)).found as string[])[0]!.split(" ")[0]!;
@@ -375,7 +375,7 @@ test("a session says which held-back request is a search, and lets it through on
 });
 
 test("a rule of searchterm lets a body through only with a search term of the run, which loep adds and the explorer cannot", () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-searchterm-"));
+  const dir = tempDir("loep-searchterm-");
   try {
     writeFileSync(join(dir, "inventory.json"), JSON.stringify({ searchTerm: "afvalkalender" }));
     const own = rule({ id: "zoekterm", origin: "https://zoek.example.nl", path: "/api/v2/search", service: "searchterm" });

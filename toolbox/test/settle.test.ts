@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { firefox, webkit, type Browser } from "playwright";
@@ -12,6 +11,7 @@ import { inventory } from "../src/commands/inventory.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import type { Observation } from "../src/session/observations.ts";
 import { SecondBrowsers } from "../src/session/second.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /*
  * A page whose script keeps one request open (a long-poll, like a survey script or an analytics
@@ -49,7 +49,7 @@ const LATE_CODE = `document.body.insertAdjacentHTML("beforeend", "<app-root></ap
 const script = document.createElement("script"); script.src = "/late-code.js"; document.head.append(script);`;
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-settle-"));
+  scratch = tempDir("loep-settle-");
   server = createServer((request, response) => {
     const path = new URL(request.url ?? "/", "http://localhost").pathname;
     const html = (text: string): void => void response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(text);

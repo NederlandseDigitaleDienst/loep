@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DEFECTS } from "../fixtures/defects.ts";
@@ -8,6 +7,7 @@ import { EVIDENCE, isAgentOnly } from "../fixtures/evidence.ts";
 import { DISRUPTED_PAGES, DISRUPTIONS, GATE_CHECKS } from "../fixtures/disruptions.ts";
 import { DEFAULT_PORTS } from "../fixtures/serve.ts";
 import { baselineOf, caseTimes, compareWithBaseline, pageOfStep, evaluate, stateEvidenceNoteNl, fixturePorts, installModel, sweepWrites, writesOutsidePermission, KEY_PAGES_WITH_DISRUPTIONS, mergeRows, placeOf, reportMarkdown, summaryLine, SWEEP_PAGES, sweepPlan, type Report, type Row } from "../scripts/sweep-check.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const row = (defect: string, found: boolean | null, twin: boolean | null): Row => ({ defect, criterion: defect.split("-")[0]!, kind: found === null ? "agent" : "script", whereNl: "probes/x.json", found, missingOn: found === false ? ["/"] : [], twin, twinOn: twin ? ["/"] : [] });
 
@@ -54,7 +54,7 @@ test("the table says per defect found, missing or not for a script, and names th
 });
 
 test("the fixed site model is filled in per variant: addresses, the entries of one variant and the element of a step", () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-sweep-check-"));
+  const dir = tempDir("loep-sweep-check-");
   try {
     for (const variant of ["defect", "clean"] as const) {
       const run = join(dir, variant);
@@ -116,7 +116,7 @@ test("--only-disruptions measures the pages of every case and of the questionnai
     }
   }
   assert.deepEqual(only.pages.filter((page) => !DISRUPTED_PAGES.includes(page)).sort(), ["/", ...KEY_PAGES_WITH_DISRUPTIONS].sort(), "of the pages of the key the start page, for the window, and the questionnaire");
-  const dir = mkdtempSync(join(tmpdir(), "loep-sweep-check-"));
+  const dir = tempDir("loep-sweep-check-");
   try {
     for (const variant of ["defect", "clean"] as const) {
       const run = join(dir, variant);
@@ -134,9 +134,8 @@ test("--only-disruptions measures the pages of every case and of the questionnai
   assert.match(summaryLine(report), new RegExp(`elk van de ${DISRUPTIONS.length} gevallen.*Lindewaard: 1 van de 1 gebreken die een script kan zien op die pagina's staan in het dossier; 1 kan alleen een agent zien`));
 });
 
-
 test("what the fixture received counts against what the permission of each run let through, and without permission everything counts", () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-sweep-check-"));
+  const dir = tempDir("loep-sweep-check-");
   try {
     const origins = { defect: "http://127.0.0.1:1", clean: "http://127.0.0.1:2", thirdParty: "http://localhost:3" };
     const received = [
@@ -170,7 +169,7 @@ test("what the fixture received counts against what the permission of each run l
 });
 
 test("evidence of a state that is missing says why, as the run says it: not opened, not written, or a walk that did not see the whole state (#929)", () => {
-  const run = mkdtempSync(join(tmpdir(), "loep-sweep-check-note-"));
+  const run = tempDir("loep-sweep-check-note-");
   const where = "site-states/component-menu-smal/tabwalk.json: met het menu open komen de links ervan pas na de voet";
   const states = (state: Record<string, unknown>): void => writeFileSync(join(run, "site-states.json"), JSON.stringify({ states: [{ id: "component-menu-smal", ...state }] }));
   try {

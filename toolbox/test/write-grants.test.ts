@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { loginRefusalNl } from "../src/lib/login.ts";
@@ -23,6 +22,7 @@ import {
   type PassedWrite,
   type WritePermission,
 } from "../src/lib/writes.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const SITE = "http://127.0.0.1:4710";
 const CHAT = "https://chat.example.nl";
@@ -30,7 +30,7 @@ const now = new Date("2026-01-02T03:04:05Z");
 const both = (extra: { maxWrites?: string } = {}): WritePermission => decideWrites(`${SITE}/`, { allowWrites: true, testEnvironment: `${CHAT}/venster`, declaredBy: "Een Beheerder, beheer", ...extra }, now)!;
 
 const withRun = async (work: (dir: string) => Promise<void> | void): Promise<void> => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-write-grants-"));
+  const dir = tempDir("loep-write-grants-");
   try {
     await work(dir);
   } finally {

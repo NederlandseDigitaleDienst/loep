@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -13,9 +12,10 @@ import { noteTimelineWait, openTimelineFrame, recordTimeline, TIMELINE_LOG, time
 import { durationNl, lanesOf, readTimeline, renderTimeline } from "../src/lib/timeline-html.ts";
 import { stepTargetNl } from "../src/session/daemon.ts";
 import { Politeness } from "../src/session/safety.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const LINT = fileURLToPath(new URL("../node_modules/@nldd/design-system/lint/cli.js", import.meta.url));
-const run = (): string => mkdtempSync(join(tmpdir(), "loep-timeline-"));
+const run = (): string => tempDir("loep-timeline-");
 const lines = (dir: string): TimelineEntry[] => (existsSync(join(dir, TIMELINE_LOG)) ? readFileSync(join(dir, TIMELINE_LOG), "utf8").trim().split("\n").map((line) => JSON.parse(line) as TimelineEntry) : []);
 const quiet = (): void => undefined;
 
@@ -282,7 +282,7 @@ test("a run without a timeline still gets a page that says when it gets one", ()
 
 test("nldd lint finds nothing on the timeline, also with the rule that everything comes from the design system", async () => {
   const dir = exampleRun();
-  const out = mkdtempSync(join(tmpdir(), "loep-timeline-lint-"));
+  const out = tempDir("loep-timeline-lint-");
   try {
     writeFileSync(join(out, "tijdlijn.html"), renderTimeline(dir, { embed: false }));
     const result = await promisify(execFile)(process.execPath, [LINT, "lint", "--pure", "--format", "json", "tijdlijn.html"], { cwd: out }).catch((error: { stdout: string }) => error);

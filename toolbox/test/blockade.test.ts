@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { launchBrowser, loadPage, newContext, spaceNavigations } from "../src/browser/session.ts";
@@ -12,6 +11,7 @@ import { Politeness, watchNotLoaded, type NotLoaded } from "../src/session/safet
 import type { Observation } from "../src/session/observations.ts";
 import { VOICEOVER_FOR_TESTS } from "../src/session/voiceover-command.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 let site: FixtureServer;
 const runs: string[] = [];
@@ -26,7 +26,7 @@ after(async () => {
 });
 
 function newRun(): string {
-  const dir = mkdtempSync(join(tmpdir(), "loep-blockade-"));
+  const dir = tempDir("loep-blockade-");
   runs.push(dir);
   return dir;
 }

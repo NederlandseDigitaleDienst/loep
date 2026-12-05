@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { render } from "../src/commands/render.ts";
@@ -12,10 +11,11 @@ import { writeManifest } from "../src/lib/manifest.ts";
 import { Images, ObservationLog } from "../src/session/observations.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { typesSeal } from "./fixtures/terminal.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /** A run with a step in its manifest and one piece of evidence, as a measured run has when evaluate runs. */
 function run(): string {
-  const dir = mkdtempSync(join(tmpdir(), "seal-again-"));
+  const dir = tempDir("seal-again-");
   mkdirSync(join(dir, "pages", "start"), { recursive: true });
   writeFileSync(join(dir, "pages", "start", "facts.json"), canonicalJson({ title: "Start" }));
   return dir;

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -18,6 +17,7 @@ import { IMAGES_NOT_SEEN_PREFIX_NL } from "../src/lib/images-not-seen.ts";
 import { SESSION_MANAGEMENT } from "../src/session/client.ts";
 import { DEFAULT_DAEMON_LIMITS } from "../src/session/safety.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // The descriptions drifted away from the code once. This test guards the part a script can
 // see: the commands and tasks a description names exist, every command is described, every
@@ -136,7 +136,6 @@ function section(text: string, heading: string): string {
 }
 
 const TASKS = justTasks(read("justfile"));
-
 
 test("a criterion the budget for sending held back gets a finishing round while the run has budget left (#899)", () => {
   const held = "versturen niet toegestaan: het budget voor versturen van deze run is op voor dit criterium (6 van 10 verstuurd; de rest is voor criteria die nog niets verstuurden, en daarna voor de afmaakronde): de foutmelding van de server bij een ongeldige alias.";
@@ -855,7 +854,7 @@ test("a workflow started again after a pause goes on with the attempts the run h
 });
 
 test("skip records its kind, a storing is no budget that ran out, and unskip puts the task back with its attempts from zero", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-unskip-"));
+  const dir = tempDir("loep-unskip-");
   try {
     const part = (name: string) => ({ prompt: `${name}.md`, output: `${name}.json`, candidates: `${name}-kandidaten.json`, session: name, maxCommands: 1, maxMinutes: 1 });
     const index = { flow: INSTRUMENT_FLOW, templates: {}, withoutProcedure: [], only: [], walks: [{ pageType: "zoek", page: "P1", prompt: "rondgang/zoek.md", output: "rondgang/zoek.json", session: "r-zoek", maxCommands: 1, maxMinutes: 1 }], tasks: [{ criterion: "1.4.3", judge: part("verdicts/1.4.3/oordeel"), verify: part("verdicts/1.4.3/final"), finish: null }] };

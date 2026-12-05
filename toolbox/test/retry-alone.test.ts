@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { collect } from "../src/commands/collect.ts";
 import { readJson, sha256File, writeJson } from "../src/lib/canonical.ts";
 import type { Facts } from "../src/lib/rundata.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /**
  * With more pages at once, a page that failed is tried again alone: after the pages that were being
@@ -25,7 +25,7 @@ const PAGE = (title: string): string => `<!doctype html><html lang="nl"><head><m
 const PATHS = ["/een", "/twee", "/mislukt", "/later"];
 
 before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "loep-retry-alone-"));
+  scratch = tempDir("loep-retry-alone-");
   server = createServer((request, response) => {
     const path = new URL(request.url ?? "/", "http://localhost").pathname;
     if (!PATHS.includes(path)) return void response.writeHead(404).end();

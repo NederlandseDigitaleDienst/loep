@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { call } from "../src/browser/call.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import { spacingFromLoad, textSpacing } from "../src/instruments/overflow.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /** Text spacing (1.4.12) on parts that a page makes after the spacing was put in force. */
 
@@ -79,7 +81,7 @@ test("1.4.12: textSpacing with restore leaves the page as it was, also for parts
   const page = await open("/spacing-menu.html");
   try {
     await openMenu(page);
-    const result = await textSpacing(page, `${process.env.TMPDIR ?? "/tmp"}/loep-spacing-menu.png`, true);
+    const result = await textSpacing(page, join(tempDir("loep-spacing-"), "menu.png"), true);
     assert.equal(result.textWithoutSpacingCount, 0, JSON.stringify(result.textWithoutSpacing));
     await openMenu(page);
     await openMenu(page);
@@ -92,7 +94,7 @@ test("1.4.12: textSpacing with restore leaves the page as it was, also for parts
 test("1.4.12: a tile with a fixed height that hides its overflow cuts off text held in spans; a tile that grows does not", async () => {
   const page = await open("/spacing-tiles.html");
   try {
-    const result = await textSpacing(page, `${process.env.TMPDIR ?? "/tmp"}/loep-spacing-tiles.png`, true);
+    const result = await textSpacing(page, join(tempDir("loep-spacing-"), "tiles.png"), true);
     assert.equal(result.clippedBefore, 0, "a block that only cuts off a decoration does not count");
     // overflow:hidden and overflow:clip both cut off the second line; the tile with min-height grows along.
     const clipped = result.newlyClipped as unknown as { text: string; textCut: { lost: boolean; linesCut: number; linesHidden: number; pixels: number } }[];

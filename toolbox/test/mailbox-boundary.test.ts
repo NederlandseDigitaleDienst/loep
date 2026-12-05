@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo, Socket } from "node:net";
 import { createServer as createTcpServer, connect } from "node:net";
 import { createSocket } from "node:dgram";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, test, type TestContext } from "node:test";
 import { gzipSync } from "node:zlib";
@@ -25,6 +24,7 @@ import { decideWrites, recordWrites, runWrites, type WritePermission, isThisMach
 import { DEFAULT_DAEMON_LIMITS, guardContext, guardRedirects, guardRedirectsByRoute, Politeness, scopeForRun, TEST_VALUES, type Guard } from "../src/session/safety.ts";
 import { SecondBrowsers } from "../src/session/second.ts";
 import { openSurface, type Env } from "../src/session/surface.ts";
+import { tempDir } from "./temp-dir.ts";
 
 /*
  * The boundary of a run with a mailbox, seen from the side of the browser: whatever a site does with
@@ -186,7 +186,7 @@ const permissionFor = (origin: string, extra: Partial<WritePermission> = {}): Wr
 };
 
 async function mailboxRun(origin: string, extra: Partial<WritePermission> = {}): Promise<string> {
-  const run = mkdtempSync(join(tmpdir(), "loep-grens-"));
+  const run = tempDir("loep-grens-");
   const granted = permissionFor(origin, extra);
   writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${origin}/`, origin, pages: [] }));
   await recordWrites(run, granted);
@@ -840,7 +840,7 @@ test("10: a token in a fragment stays there as an alias, and two links do not be
 });
 
 test("11: a run without a mailbox is not read again for a seal", () => {
-  const run = mkdtempSync(join(tmpdir(), "loep-grens-"));
+  const run = tempDir("loep-grens-");
   try {
     writeFileSync(join(run, "groot.bin"), Buffer.alloc(1000));
     assert.deepEqual(scanRun(run), { files: 0, bytes: 0, hits: [], compressed: 0, unread: [] });

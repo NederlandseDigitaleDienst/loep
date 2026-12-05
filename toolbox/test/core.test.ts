@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { aliasRepresentatives, checkSite, exploreContext } from "../src/commands/explore.ts";
@@ -19,6 +18,7 @@ import { indexObservations, type Finding, type Verdict } from "../src/lib/verdic
 import { criterionBasis, placeBasis } from "../src/lib/basis.ts";
 import { compareCriterionIds, criteriaFor, criterionById, criterionIdFromAxeTag, en301549Clause } from "../src/lib/wcag.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
+import { tempDir } from "./temp-dir.ts";
 
 test("canonical JSON does not depend on key order", () => {
   assert.equal(canonicalJson({ b: 1, a: { d: [3, { z: 1, y: 2 }], c: 2 } }), canonicalJson({ a: { c: 2, d: [3, { y: 2, z: 1 }] }, b: 1 }));
@@ -191,7 +191,7 @@ test("a large site gets a structured sample plus a seeded random tenth", () => {
 test("without --seed the random part follows a seed that inventory made for the run, and an older run keeps toegankelijk", async () => {
   const pages = Array.from({ length: CENSUS_LIMIT + 40 }, (_, index) => page(index, `t${index % 7}`));
   const runWith = async (step: string): Promise<string> => {
-    const dir = mkdtempSync(join(tmpdir(), "loep-seed-"));
+    const dir = tempDir("loep-seed-");
     writeFileSync(join(dir, "inventory.json"), JSON.stringify(inventory(pages)));
     await writeManifest(dir, { command: step });
     return dir;
@@ -284,7 +284,7 @@ test("check-site refuses a representative that is another address of a page, and
   assert.deepEqual(aliasRepresentatives(modelOf([types[0]!, { ...types[1]!, representative: "https://a.nl/verklaring" }]), inventory(pages)), [], "an alias among the pages is no problem");
   assert.deepEqual(aliasRepresentatives(modelOf([types[0]!, { ...types[1]!, pages: ["https://a.nl/vragen"] }]), inventory(pages)), [`${problem} en in pages`]);
 
-  const run = mkdtempSync(join(tmpdir(), "loep-alias-"));
+  const run = tempDir("loep-alias-");
   writeFileSync(join(run, "inventory.json"), JSON.stringify(inventory(pages)));
   writeFileSync(join(run, "site.json"), JSON.stringify({ ...modelOf(types), descriptionNl: `${Array.from({ length: 45 }, (_, index) => `woord${index}`).join(" ")}.` }));
   const checked = await checkSite(run);
@@ -650,10 +650,9 @@ test("the report names an earlier evaluation only when that one was signed, and 
 
 test("a difference between evaluations of two sites is refused", async () => {
   const { diff } = await import("../src/commands/diff.ts");
-  const { mkdtempSync, writeFileSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
+  const { writeFileSync } = await import("node:fs");
   const { join } = await import("node:path");
-  const dir = mkdtempSync(join(tmpdir(), "loep-diff-"));
+  const dir = tempDir("loep-diff-");
   const other = exampleEvaluation();
   other.site.baseUrl = "https://een-andere-site.example/";
   writeFileSync(join(dir, "a.json"), JSON.stringify(exampleEvaluation()));
@@ -698,11 +697,11 @@ test("a step that takes long says that it still runs, and a short one says nothi
 });
 
 test("a toolbox outside a git repository has no commit and is never called dirty", () => {
-  const plain = mkdtempSync(join(tmpdir(), "loep-nogit-"));
+  const plain = tempDir("loep-nogit-");
   writeFileSync(join(plain, "package.json"), "{}");
   assert.deepEqual(toolboxSource(plain), { commit: null, dirty: false });
   // A repository without a first commit: git status lists files, but there is no commit to compare them with.
-  const empty = mkdtempSync(join(tmpdir(), "loep-nocommit-"));
+  const empty = tempDir("loep-nocommit-");
   execFileSync("git", ["init", "-q", empty]);
   writeFileSync(join(empty, "package.json"), "{}");
   execFileSync("git", ["-C", empty, "add", "package.json"]);
@@ -815,7 +814,6 @@ test("a limit of a procedure about a screen reader or a login follows the run", 
   const base = loadProcedure("1.1.1");
   assert.throws(() => parseProcedure(`---\nid: "1.1.1"\nversion: 1\nclass: oordeel\nevidence: [images]\nlimits: "{zonder-browser: Er is geen browser gebruikt.}"\n---\n${base.body}\n`, "1.1.1"), /limits: a part that depends on the run/);
 });
-
 
 test("the steps of sayingItRuns are timed for whoever observes them, the outermost only (#927)", async () => {
   const seen: { what: string; ms: number }[] = [];
