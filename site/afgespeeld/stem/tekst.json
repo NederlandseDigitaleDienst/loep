@@ -1006,10 +1006,10 @@
  ],
  "w1": [
   {
-   "text": "De controleur gaat niet af op dat oordeel en probeert het zelf. Eerst pagina drie, op 1008 breed. Menu open, één keer Tab, en de focus is van de pagina af.",
-   "say": "De controleur gaat niet af op dat oordeel en probeert het zelf. Eerst pagina drie, op duizend acht breed. Menu open, één keer Tab, en de focus is van de pagina af.",
+   "text": "De controleur gaat niet af op het oordeel over 2.4.3 en probeert het zelf. Eerst pagina drie, op 1008 breed. Menu open, één keer Tab, en de focus is van de pagina af.",
+   "say": "De controleur gaat niet af op het oordeel over twee vier drie en probeert het zelf. Eerst pagina drie, op duizend acht breed. Menu open, één keer Tab, en de focus is van de pagina af.",
    "subs": [
-    "De controleur probeert het zelf",
+    "De controleur probeert 2.4.3 zelf",
     {
      "text": "Eerst P03, op 1008 breed",
      "from": "Eerst pagina"

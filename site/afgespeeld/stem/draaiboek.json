@@ -1,6 +1,6 @@
 {
  "voice": "elevenlabs",
- "seconds": 508.556,
+ "seconds": 509.815,
  "fragments": 73,
  "lines": [
   {
@@ -882,30 +882,30 @@
    "id": "w1",
    "line": 0,
    "at": 8514.384,
-   "hold": 10,
+   "hold": 11.5,
    "after": 0.1,
    "subtitle": "De controleur gaat niet af op dat oordeel en probeert het zelf. Eerst P03, op 1008 breed. Menu open, één keer Tab, en de focus is van de pagina af.",
    "subs": [
     {
      "at": 0.0,
-     "text": "De controleur probeert het zelf"
+     "text": "De controleur probeert 2.4.3 zelf"
     },
     {
-     "at": 3.95,
+     "at": 5.07,
      "text": "Eerst P03, op 1008 breed"
     },
     {
-     "at": 7.17,
+     "at": 8.52,
      "text": "Menu open, één keer Tab"
     },
     {
-     "at": 9.06,
+     "at": 10.48,
      "text": "en de focus is van de pagina af"
     }
    ],
-   "spoken": "De controleur gaat niet af op dat oordeel en probeert het zelf. Eerst pagina drie, op 1008 breed. Menu open, één keer Tab, en de focus is van de pagina af.",
+   "spoken": "De controleur gaat niet af op het oordeel over 2.4.3 en probeert het zelf. Eerst pagina drie, op 1008 breed. Menu open, één keer Tab, en de focus is van de pagina af.",
    "file": "w1.mp3",
-   "seconds": 10.905
+   "seconds": 12.164
   },
   {
    "id": "check",

@@ -1075,7 +1075,7 @@
     voiceover: { hold: 13, lines: [L("Nu luistert loep met een echte schermlezer: VoiceOver in Safari, op " + pn(VO[0].n) + ".", 0.1),
       L("Verderop dient wat VoiceOver zei als bewijs bij de oordelen over 3.3.1, 4.1.2, 4.1.3 en 3.3.7. Geen bevinding steunt erop.", 8.5)] },
     judge: { hold: 13, lines: [L("De beoordelaar van 2.4.3 opent het menu Meer opties op " + pn(M.page) + ", 700 breed, en drukt één keer op Tab. De focus gaat naar GitHub.", 0.1)] },
-    w1: { hold: 11.5, lines: [L("De controleur gaat niet af op dat oordeel en probeert het zelf. Eerst " + pn(OBS_P03.n) + ", op " + OBS_P03.width + " breed. Menu open, één keer Tab, en de focus is van de pagina af.", 0.1)] },
+    w1: { hold: 12.8, lines: [L("De controleur gaat niet af op het oordeel over 2.4.3 en probeert het zelf. Eerst " + pn(OBS_P03.n) + ", op " + OBS_P03.width + " breed. Menu open, één keer Tab, en de focus is van de pagina af.", 0.1)] },
     w3: { hold: 7, lines: [L("Dan kijkt de controleur in de code. Het menu staat helemaal achteraan, na de voet.", 0.1)] },
     check: { hold: 14, lines: [L("Dan " + pn(M.page) + ", op 700 breed. Drie keer Tab: na GitHub verlaat de focus de pagina.", 0.1)] },
     finding: { hold: null, lines: [L("2.4.3 voldoet niet: " + M.finding.title + ".", 0.1),
@@ -1801,18 +1801,20 @@
   // W1: P03 at 1008 wide. The checker focuses Meer opties, opens it, presses arrow down, then Tab, and the
   // focus leaves the page; three more and it is on Home at the top. Then a screenshot.
   var p03Tabs = obStep["v-243-0037"].stops;
-  var w1Hold = cue("w1", W1, 10, [[0, null], [1.2, p03Shot], [8.8, p03Shot], [10, null]], [
+  // The steps fall on the words of the line: the camera is on P03 when the voice says it, the menu opens
+  // on "Menu open, één keer Tab", the focus leaves on "van de pagina af".
+  var w1Hold = cue("w1", W1, 12.8, [[0, null], [2.5, p03Shot], [11.6, p03Shot], [12.8, null]], [
     [0.1, function () { line("w1"); }],
-    [0.6, function () { obDo("v-243-0033"); focusOn(p03.frames.ev, "Meer opties"); }],
-    [1.6, function () { obDo("v-243-0034"); var fr = p03.frames.ev; menu(fr); focusOn(fr, "Over NeRDS"); }],
-    [2.6, function () { obDo("v-243-0035"); }],
-    [3.6, function () { obDo("v-243-0036"); focusOn(p03.frames.ev, null); }],
-    [4.8, function () { focusOn(p03.frames.ev, p03Tabs[0]); }],
-    [5.4, function () { focusOn(p03.frames.ev, p03Tabs[1]); }],
-    [6.0, function () { obDo("v-243-0037"); focusOn(p03.frames.ev, p03Tabs[2]); }],
-    [7.0, function () { obDo("v-243-0038"); obShot(p03, "v-243-0038", p03X); }]
+    [5.1, function () { obDo("v-243-0033"); focusOn(p03.frames.ev, "Meer opties"); }],
+    [8.5, function () { obDo("v-243-0034"); var fr = p03.frames.ev; menu(fr); focusOn(fr, "Over NeRDS"); }],
+    [9.3, function () { obDo("v-243-0035"); }],
+    [10.4, function () { obDo("v-243-0036"); focusOn(p03.frames.ev, null); }],
+    [10.9, function () { focusOn(p03.frames.ev, p03Tabs[0]); }],
+    [11.3, function () { focusOn(p03.frames.ev, p03Tabs[1]); }],
+    [11.7, function () { obDo("v-243-0037"); focusOn(p03.frames.ev, p03Tabs[2]); }],
+    [12.2, function () { obDo("v-243-0038"); obShot(p03, "v-243-0038", p03X); }]
   ]);
-  w1Hold.busyUntil = 8;
+  w1Hold.busyUntil = 12.6;
 
   // W3: the order in the code, from 0048, on its own screenshot of the whole page next to the copy: the
   // last stops are the footer at the bottom, the stops after them are the menu at the top.
