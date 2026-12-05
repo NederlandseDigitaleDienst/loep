@@ -362,10 +362,12 @@ export interface ModelContext {
 const ID = /^[a-z0-9][a-z0-9-]{0,40}$/;
 
 /**
- * Statuses that say the site was busy at that moment, not what the page is: such a page is
- * neither an error page nor an ordinary one when page types are checked.
+ * Statuses that say the site was busy at that moment, not what the page is, as the guard of a
+ * session takes them (`BUSY_STATUS` in session/safety.ts), and 599, the refusal of loep itself
+ * (a 502 can also be the proxy of loep that got no answer): such a page is neither an error page
+ * nor an ordinary one when page types are checked.
  */
-const MOMENTARY_STATUSES = new Set([429, 503]);
+const MOMENTARY_STATUSES = new Set([429, 502, 503, 504, 599]);
 
 /**
  * Whether a status is that of an error page (4xx or 5xx). Null when it says nothing about the
@@ -397,6 +399,11 @@ export function errorPageProblems(pageTypes: readonly { id: string; descriptionN
   const answers = context.answers;
   const probes = context.notFoundProbes ?? [];
   const statusOf = (page: string): number | null => answers[page]?.status ?? null;
+  const titleOf = (page: string): string => answers[page]?.title?.trim() ?? "";
+  // Titles the error pages of this site show, wherever they stand: a page with an ordinary status
+  // and such a title, or a title that says so, is a soft error page and may have a type of its own.
+  const siteErrorTitles = new Set(Object.keys(answers).filter((page) => isErrorStatus(statusOf(page)) === true || probes.includes(page)).map(titleOf).filter(Boolean));
+  const looksLikeErrorPage = (page: string): boolean => titleOf(page) !== "" && (siteErrorTitles.has(titleOf(page)) || SAYS_ERROR_PAGE.test(titleOf(page)));
   const problems: string[] = [];
   for (const type of pageTypes) {
     const errors = type.pages.filter((page) => isErrorStatus(statusOf(page)) === true);
@@ -405,20 +412,23 @@ export function errorPageProblems(pageTypes: readonly { id: string; descriptionN
     const sameAsError = (page: string): boolean => Boolean((answers[page]?.contentHash && errorContent.has(answers[page].contentHash)) || (answers[page]?.title?.trim() && errorTitles.has(answers[page].title.trim())));
     const ordinary = type.pages.filter((page) => isErrorStatus(statusOf(page)) === false && !sameAsError(page));
     if (ordinary.length === 0) continue;
-    const ordinaryStatuses = [...new Set(ordinary.map(statusOf))];
-    const ordinaryNl =
-      ordinaryStatuses.length === 1
-        ? `${ordinary.length === 1 ? `De pagina ${ordinary[0]} gaf` : `Deze ${ordinary.length} pagina's gaven`} status ${ordinaryStatuses[0]}${ordinary.length === 1 ? "" : `: ${pagesNl(ordinary)}`}.`
-        : `${ordinary.length === 1 ? "Deze pagina gaf" : `Deze ${ordinary.length} pagina's gaven`} geen foutstatus: ${pagesNl(ordinary.map((page) => `${page} (status ${statusOf(page)})`))}.`;
+    const ordinaryNl = (pages: string[]): string => {
+      const statuses = [...new Set(pages.map(statusOf))];
+      return statuses.length === 1
+        ? `${pages.length === 1 ? `De pagina ${pages[0]} gaf` : `Deze ${pages.length} pagina's gaven`} status ${statuses[0]}${pages.length === 1 ? "" : `: ${pagesNl(pages)}`}.`
+        : `${pages.length === 1 ? "Deze pagina gaf" : `Deze ${pages.length} pagina's gaven`} geen foutstatus: ${pagesNl(pages.map((page) => `${page} (status ${statusOf(page)})`))}.`;
+    };
+    // In a type that holds no error page, a page that looks like one by its title is not misnamed.
+    const misnamed = ordinary.filter((page) => !looksLikeErrorPage(page));
     if (errors.length > 0) {
       const errorNl = andNl(errors.map((page) => `${page}${probes.includes(page) ? ", de pagina die de site toont voor een adres dat niet bestaat," : ""} met status ${statusOf(page)}`));
       problems.push(
-        `Paginatype "${type.id}" zet foutpagina's en gewone pagina's bij elkaar. ${errors.length === 1 ? "De foutpagina is" : "De foutpagina's zijn"} ${errorNl}. ${ordinaryNl} Een foutpagina krijgt een eigen paginatype, want de veegronde meet van elk type maar een paar pagina's en de onderdelen op de andere pagina's worden dan niet gemeten. Deel de gewone pagina's in naar wat er op staat, en open er een paar voordat je ze indeelt: pagina's met dezelfde bouwstenen kunnen heel andere onderdelen hebben.`,
+        `Paginatype "${type.id}" zet foutpagina's en gewone pagina's bij elkaar. ${errors.length === 1 ? "De foutpagina is" : "De foutpagina's zijn"} ${errorNl}. ${ordinaryNl(ordinary)} Een foutpagina krijgt een eigen paginatype, want de veegronde meet van elk type maar een paar pagina's en de onderdelen op de andere pagina's worden dan niet gemeten. Deel de gewone pagina's in naar wat er op staat, en open er een paar voordat je ze indeelt: pagina's met dezelfde bouwstenen kunnen heel andere onderdelen hebben.`,
       );
-    } else if (!type.pages.some((page) => probes.includes(page)) && (SAYS_ERROR_PAGE.test(type.descriptionNl) || SAYS_ERROR_PAGE.test(type.id))) {
+    } else if (!type.pages.some((page) => probes.includes(page)) && misnamed.length > 0 && (SAYS_ERROR_PAGE.test(type.descriptionNl) || SAYS_ERROR_PAGE.test(type.id))) {
       const probeNl = probes.length > 0 ? ` (in deze run ${andNl([...probes])})` : "";
       problems.push(
-        `Paginatype "${type.id}" is volgens zijn naam of beschrijving een foutpagina, maar het heeft geen pagina met een foutstatus en niet de pagina voor een adres dat niet bestaat${probeNl}. ${ordinaryNl} Deel deze pagina's in naar wat er op staat, of beschrijf het type zoals de pagina's werkelijk zijn. Toont een van deze pagina's echt de foutpagina van de site, zet haar dan in het paginatype van de pagina voor een adres dat niet bestaat.`,
+        `Paginatype "${type.id}" is volgens zijn naam of beschrijving een foutpagina, maar het heeft geen pagina met een foutstatus en niet de pagina voor een adres dat niet bestaat${probeNl}. ${ordinaryNl(misnamed)} Deel deze pagina's in naar wat er op staat, of beschrijf het type zoals de pagina's werkelijk zijn. Toont een van deze pagina's echt de foutpagina van de site, zet haar dan in het paginatype van de pagina voor een adres dat niet bestaat.`,
       );
     }
   }

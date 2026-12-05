@@ -81,6 +81,9 @@ test("an error status is 4xx or 5xx; a busy site or no answer says nothing", () 
   assert.equal(isErrorStatus(500), true);
   assert.equal(isErrorStatus(429), null);
   assert.equal(isErrorStatus(503), null);
+  assert.equal(isErrorStatus(502), null, "also the answer of the proxy of loep when it got none");
+  assert.equal(isErrorStatus(504), null);
+  assert.equal(isErrorStatus(599), null, "a refusal of loep itself");
   assert.equal(isErrorStatus(null), null);
 });
 
@@ -101,6 +104,12 @@ test("the message names the pages on both sides, and only refuses what mixes or 
   assert.deepEqual(errorPageProblems([type("niet-gevonden", ["https://a.nl/a", "https://a.nl/"], "Wat je ziet als een pagina niet bestaat.")], context), [
     `Paginatype "niet-gevonden" is volgens zijn naam of beschrijving een foutpagina, maar het heeft geen pagina met een foutstatus en niet de pagina voor een adres dat niet bestaat (in deze run https://a.nl/x). Deze 2 pagina's gaven status 200: https://a.nl/a en https://a.nl/. Deel deze pagina's in naar wat er op staat, of beschrijf het type zoals de pagina's werkelijk zijn. Toont een van deze pagina's echt de foutpagina van de site, zet haar dan in het paginatype van de pagina voor een adres dat niet bestaat.`,
   ]);
+  // A soft error page elsewhere on the site, with a title of its own: in a type of its own it is not misnamed,
+  // and in the type of the probe its title differs, so it could otherwise go nowhere.
+  const elsewhere = { answers: { ...answers, "https://a.nl/x": { status: 404, title: "404" }, "https://a.nl/zacht": { status: 200, title: "Pagina niet gevonden | Site" }, "https://a.nl/zacht2": { status: 200, title: "404" } }, notFoundProbes: ["https://a.nl/x"] };
+  assert.deepEqual(errorPageProblems([type("zachte-foutpagina", ["https://a.nl/zacht", "https://a.nl/zacht2"], "Foutpagina die gewoon status 200 geeft.")], elsewhere), [], "pages that show an error page by their title");
+  assert.equal(errorPageProblems([type("zachte-foutpagina", ["https://a.nl/zacht", "https://a.nl/a"], "Foutpagina die gewoon status 200 geeft.")], elsewhere).length, 1, "an ordinary page beside it is still named");
+  assert.match(errorPageProblems([type("zachte-foutpagina", ["https://a.nl/zacht", "https://a.nl/a"], "Foutpagina die gewoon status 200 geeft.")], elsewhere)[0]!, /De pagina https:\/\/a\.nl\/a gaf status 200\. Deel/);
   for (const descriptionNl of ["Foutpagina 404.", "Page not found."]) assert.equal(errorPageProblems([type("x", ["https://a.nl/a"], descriptionNl)], context).length, 1, descriptionNl);
   for (const descriptionNl of ["Zoekresultaten; zonder treffers staat er niets gevonden.", "Formulier met een foutmelding bij een leeg veld."]) assert.deepEqual(errorPageProblems([type("x", ["https://a.nl/a"], descriptionNl)], context), [], descriptionNl);
   assert.deepEqual(errorPageProblems([type("gewoon", ["https://a.nl/", "https://a.nl/x"])], {}), [], "without answers nothing is checked");
