@@ -1,9 +1,9 @@
-import type { Browser, Page, Response } from "playwright";
+import type { Browser, BrowserContext, Page, Response } from "playwright";
 import { launchBrowser, newContext } from "../browser/session.ts";
 import { loginCookieHeader } from "../lib/login.ts";
 import { trialFetch } from "../lib/writes.ts";
 import { PROBE_SECONDS, REFUSAL_STATUSES, type ProbeAnswer } from "./blockade.ts";
-import { guardContext, guardRedirects, scopeForRun, type Guard, type Scope } from "./safety.ts";
+import { guardContext, guardRedirects, guardRedirectsByRoute, scopeForRun, type Guard, type Scope } from "./safety.ts";
 
 /**
  * How long the visit waits for a check against robots to let the browser through. Such a check answers first with a
@@ -20,6 +20,24 @@ const CHALLENGE_TITLES = [/^just a moment\b/i, /^attention required\b/i, /^check
 
 /** How long the visit gives an answer that came to be parsed, so its title can be read. */
 const PARSE_SECONDS = 10;
+
+/**
+ * The longest a whole visit may take: the navigation, the parsing and the wait for a check, and a little more. A page
+ * whose script keeps the browser busy can hold up reading its title for ever; the probe of a session process would
+ * then never end, and the pause of the site with it.
+ */
+const VISIT_SECONDS = PROBE_SECONDS + PARSE_SECONDS + CHALLENGE_WAIT_SECONDS + 5;
+
+/**
+ * The headers of the plain request: a fetch of node announces itself as such, and a firewall that looks at the
+ * visitor can drop it without an answer while it lets a browser through. Without an answer the probe would take the
+ * site for gone and never ask the browser. The header says a Chromium as the sessions use.
+ */
+const REQUEST_HEADERS: Record<string, string> = {
+  "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+  accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+  "accept-language": "nl-NL,nl;q=0.9,en;q=0.8",
+};
 
 /** What a visit got: the status of the document and its headers, and the title of the page; a status of null when nothing came. */
 export interface Visit {
@@ -55,7 +73,7 @@ export function visitAllows(visit: Visit): boolean {
 async function answersAtAll(url: string): Promise<boolean> {
   try {
     const cookie = loginCookieHeader(url);
-    const response = await trialFetch(url, { redirect: "manual", signal: AbortSignal.timeout(PROBE_SECONDS * 1000), ...(cookie ? { headers: { cookie } } : {}) });
+    const response = await trialFetch(url, { redirect: "manual", signal: AbortSignal.timeout(PROBE_SECONDS * 1000), headers: { ...REQUEST_HEADERS, ...(cookie ? { cookie } : {}) } });
     await response.body?.cancel();
     return true;
   } catch {
@@ -99,29 +117,41 @@ async function visitOf(page: Page, response: Response | null): Promise<Visit> {
  */
 export async function visitInBrowser(browser: Browser, runDir: string, url: string, scope?: Scope): Promise<Visit> {
   const context = await newContext(browser, { writes: null, reads: [], runDir, withoutBlockade: true });
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`het bezoek duurde langer dan ${VISIT_SECONDS} seconden`)), VISIT_SECONDS * 1000);
+  });
   try {
-    const guard: Guard = { blocked: [], outsideScopeLoaded: {} };
-    const readOnly = await readOnlyScope(runDir, url, scope);
-    await guardContext(context, readOnly, guard, []);
-    const page = await context.newPage();
-    if (browser.browserType().name() === "chromium") await guardRedirects(page, readOnly, guard);
-    const document = watchDocument(page);
-    // Committed is enough to know the answer; the document is then given a moment to be parsed, for its title. A page
-    // that sends a form by itself as it loads starts a navigation the guard holds back, and that should not cost the
-    // whole time of the probe.
-    const response = await page.goto(url, { waitUntil: "commit", timeout: PROBE_SECONDS * 1000 }).catch(() => null);
-    await page.waitForLoadState("domcontentloaded", { timeout: PARSE_SECONDS * 1000 }).catch(() => undefined);
-    let visit = await visitOf(page, document() ?? response);
-    // A check against robots lets a browser through after a few seconds, as it would a session: wait for that, a while.
-    const until = Date.now() + CHALLENGE_WAIT_SECONDS * 1000;
-    while (visit.status !== null && isChallengePage(visit) && Date.now() < until) {
-      await page.waitForTimeout(500).catch(() => undefined);
-      visit = await visitOf(page, document() ?? response);
-    }
-    return visit;
+    return await Promise.race([visitOn(browser, context, runDir, url, scope), deadline]);
   } finally {
+    clearTimeout(timer);
     await context.close().catch(() => undefined);
   }
+}
+
+/** The visit itself, on a context the caller closes. */
+async function visitOn(browser: Browser, context: BrowserContext, runDir: string, url: string, scope?: Scope): Promise<Visit> {
+  const guard: Guard = { blocked: [], outsideScopeLoaded: {} };
+  const readOnly = await readOnlyScope(runDir, url, scope);
+  await guardContext(context, readOnly, guard, []);
+  const page = await context.newPage();
+  // Pausing a response needs Chromium's protocol; another browser gets the same watch through its routes, as in a session.
+  if (browser.browserType().name() === "chromium") await guardRedirects(page, readOnly, guard);
+  else await guardRedirectsByRoute(context, readOnly, guard);
+  const document = watchDocument(page);
+  // Committed is enough to know the answer; the document is then given a moment to be parsed, for its title. A page
+  // that sends a form by itself as it loads starts a navigation the guard holds back, and that should not cost the
+  // whole time of the probe.
+  const response = await page.goto(url, { waitUntil: "commit", timeout: PROBE_SECONDS * 1000 }).catch(() => null);
+  await page.waitForLoadState("domcontentloaded", { timeout: PARSE_SECONDS * 1000 }).catch(() => undefined);
+  let visit = await visitOf(page, document() ?? response);
+  // A check against robots lets a browser through after a few seconds, as it would a session: wait for that, a while.
+  const until = Date.now() + CHALLENGE_WAIT_SECONDS * 1000;
+  while (visit.status !== null && isChallengePage(visit) && Date.now() < until) {
+    await page.waitForTimeout(500).catch(() => undefined);
+    visit = await visitOf(page, document() ?? response);
+  }
+  return visit;
 }
 
 /** Where a visit can be made: the browser of a session process, or one this probe starts and closes itself. */
