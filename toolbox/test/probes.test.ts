@@ -285,7 +285,7 @@ test("a slider the page draws is measured by the part that moves with its value,
   // Under the pointer the thumb is measured in that state.
   const targets = await call<Described[]>(page, "hoverTargets");
   const nonText: NonNullable<States["hoverNonText"]> = [];
-  const outDir = await mkdtemp(join(tmpdir(), "loep-own-slider-"));
+  const outDir = tempDir("loep-own-slider-");
   for (const id of ["#bar", "#unseen"]) await probeHoverTarget(page, targets.find((entry) => entry.path.join() === id)!, { label: "P1", outDir, screenshot: (trigger) => `${trigger}.png`, nonText });
   assert.deepEqual(nonText.map((row) => [row.where, row.boundary!.outcome, row.boundary!.thumb?.where ?? null]), [["#bar", "duidelijk", "#bar"], ["#unseen", "cantTell", null]]);
   // In an opened state the slider is not moved: focus on it could close the state.

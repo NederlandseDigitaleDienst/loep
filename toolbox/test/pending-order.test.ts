@@ -274,7 +274,7 @@ test("a task whose sessions did work and stopped without a result is given up on
 });
 
 test("sessions of agents that could not see the images count as no attempt, also once a person took their answers away (#800, #751)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-blind-"));
+  const dir = tempDir("loep-blind-");
   after(() => rmSync(dir, { recursive: true, force: true }));
   const home = "https://www.example.nl/";
   const run = coveredRun([coveredPage("P1", home)], {
