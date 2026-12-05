@@ -21,6 +21,7 @@ const records: MeasuredRecords = new Map([
   ["a-211-0001", { command: "taborder", target: { path: MENU }, page: { url: HOME } }],
   ["b-211-0001", { command: "look", target: null, page: { url: HOME } }],
   ["v-243-0002", { command: "look", target: null, page: { url: HOME } }],
+  ["b-243-0002", { command: "look", target: null, page: { url: HOME } }],
 ]);
 
 const menuFinding: Finding = { key: "F1", titleNl: "Hoofdmenu komt na de voettekst", observedNl: "Op een smal scherm komt het hoofdmenu in de tabvolgorde pas na de voettekst.", impactNl: "Wie met het toetsenbord werkt, moet eerst langs de hele pagina.", fixNl: "Zet het hoofdmenu in de code voor de inhoud.", severity: "hoog", owner: "techniek", component: "hoofdmenu", locations: [{ page: "P1", where: "hoofdmenu op een smal scherm" }], pagesAffected: "gemeten op P1", evidence: ["b-243-0001"] };
@@ -123,4 +124,35 @@ test("the same evaluation twice gives the same findings, and an evaluation witho
   kept.final = { ...kept.final!, outcome: "failed", findings: [{ ...menuFinding, key: "V1", evidence: ["v-243-0001"] }] };
   const twice = evaluateBoth(failedTo(), kept);
   assert.deepEqual([twice[FROM]!.findings.map((finding) => finding.key), twice[TO]!.findings.length], [["V1"], 1]);
+});
+
+test("a ruling on another candidate is no decision on the moved finding, also when the verifier described its place in other words", () => {
+  // The judge of 2.4.3 passed two other places on to 2.1.1, and the verifier of 2.1.1 ruled on both. The verifier of
+  // 2.4.3 passed the menu on in words of its own, on a look: only its observation ties that entry to the move.
+  const otherPlaces: CrossCandidate[] = [
+    { criterion: TO, page: "P2", where: "zoekveld in de kop", evidence: ["b-243-0002"], noteNl: "Het zoekveld krijgt geen focus." },
+    { criterion: TO, page: "P3", where: "tabel met datums", evidence: ["b-243-0002"], noteNl: "Een tabel zonder koppen." },
+  ];
+  const from = fromRounds();
+  from.a = { ...from.a!, crossCandidates: otherPlaces };
+  from.final = { ...from.final!, crossCandidates: [{ ...carrier, where: "hoofdmenu op een smal scherm, ook op P2", evidence: ["v-243-0002"] }], verification: { ...from.final!.verification!, findings: [{ ...from.final!.verification!.findings[0]!, evidence: ["v-243-0002"] }] } };
+  const ruled = failedTo();
+  ruled.final = { ...ruled.final!, candidates: [{ id: "X243-01", ruling: "noIssue", reasonNl: "Het zoekveld krijgt wel focus.", evidence: ["b-211-0001"] }, { id: "X243-02", ruling: "finding", finding: "F1", reasonNl: "Hoort bij de zoekknop.", evidence: ["b-211-0001"] }] };
+  const to = evaluateBoth(ruled, from)[TO]!;
+  assert.ok(to.findings.some((finding) => finding.moved?.how === "notTaken"), "the menu is still a finding at 2.1.1");
+  assert.deepEqual((to.limitsNl ?? []).map((point) => passedOnPlace(point)?.id).filter(Boolean), [], "and not also a place to check");
+});
+
+test("passed on to a third criterion, or ruled no issue where it was found, a moved finding does not fail the criterion it was found at", () => {
+  const passedTo = (finish: Verdict): RoundVerdicts => ({ a: verdict(TO, "passed", []), final: verdict(TO, "passed", []), finish });
+  // The finishing round of 2.1.1 placed it under 1.3.2: that is no passing back to 2.4.3.
+  const onward = verdict(TO, "passed", [], { candidates: [{ id: "XV243-01", ruling: "otherCriterion", criterion: "1.3.2", reasonNl: "Een kwestie van de betekenisvolle volgorde.", evidence: ["a-211-0001"] }], crossCandidates: [{ criterion: "1.3.2", page: "P1", where: "hoofdmenu", evidence: ["a-211-0001"], noteNl: "De volgorde in de code." }] });
+  assert.equal(evaluateBoth(passedTo(onward))[FROM]!.outcome, "passed");
+  // The judge of 2.1.1 handed the same menu back to 2.4.3, and the finishing round of 2.4.3 ruled no issue on it: 2.4.3 decided.
+  const back = verdict(TO, "passed", [], { candidates: [{ id: "XV243-01", ruling: "otherCriterion", criterion: FROM, reasonNl: "De volgorde hoort bij 2.4.3.", evidence: ["a-211-0001"] }] });
+  const to = passedTo(back);
+  to.a = { ...to.a!, crossCandidates: [{ criterion: FROM, page: "P1", where: "hoofdmenu", evidence: ["a-211-0001"], noteNl: "De volgorde hoort bij 2.4.3." }] };
+  const from = fromRounds();
+  from.finish = verdict(FROM, "passed", [], { candidates: [{ id: "X211-01", ruling: "noIssue", reasonNl: "De volgorde blijft begrijpelijk.", evidence: ["v-243-0001"] }] });
+  assert.equal(evaluateBoth(to, from)[FROM]!.outcome, "passed");
 });

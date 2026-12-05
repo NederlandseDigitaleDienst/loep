@@ -890,10 +890,12 @@ const sameFinding = (places: CrossCandidate[], findings: Finding[] | undefined, 
  * a criterion that failed gets no finishing round for what is passed on, and a loop leaves the
  * candidate open at neither. Such a finding stays one: at the criterion it was moved to when that one
  * failed, because the finding then changes no outcome and stands where the procedure places it; at
- * the criterion it was found at when a round of the other one passed it back or on. A round decided
+ * the criterion it was found at when a round of the other one passed it back. A round decided
  * on it when it ruled "finding" or "noIssue" on a candidate that carried it, or when the verdict that
- * counts there, or a later one here, has the same finding. Anything else is left to the open point
- * `unruledCrossPoints` writes: a criterion that did not fail cannot pass with it.
+ * counts there, or a later one here, has the same finding, or when a round here ruled "finding" or
+ * "noIssue" on the same defect handed back. A round there that passed it on to a third criterion
+ * leaves it to the open point there. Anything else is left to the open point `unruledCrossPoints`
+ * writes: a criterion that did not fail cannot pass with it.
  * `failed` says which criteria fail in the evaluation, also by the answer of a person.
  */
 export function strandedFindings(verdicts: Map<string, PassingVerdicts>, records: MeasuredRecords, failed: (criterion: string) => boolean): StrandedFinding[] {
@@ -915,13 +917,24 @@ export function strandedFindings(verdicts: Map<string, PassingVerdicts>, records
       const counting = there?.finish ?? there?.final ?? null;
       // Taken over there: the verdict that counts has the same finding.
       if (counting && sameFinding(places, counting.findings, records)) continue;
+      // The candidates that carried it: the same place, or an entry the verifier wrote on its own observations of the move.
+      // Only when nothing matches, and the verifier passed on one candidate to that criterion, is that one taken. Never
+      // the other candidates at once: a ruling on another defect on another page is no decision on this one.
       const passed = passedOn(verdicts, to, ["a", "final", "finish"]).filter((entry) => entry.source === from);
-      const matching = passed.filter((entry) => places.some((place) => sameCandidate(entry.cross, place, records)));
-      const carriers = (matching.length > 0 ? matching : passed).map((entry) => entry.candidate.id);
+      const matching = passed.filter((entry) => places.some((place) => sameCandidate(entry.cross, place, records)) || (Array.isArray(entry.cross.evidence) && entry.cross.evidence.some((ref) => evidence.includes(ref))));
+      const byVerifier = passed.filter((entry) => entry.candidate.id.startsWith("XV"));
+      const carriers = (matching.length > 0 ? matching : byVerifier.length === 1 ? byVerifier : []).map((entry) => entry.candidate.id);
       const rulings = [there?.final, there?.finish].flatMap((verdict) => verdict?.candidates ?? []).filter((ruling) => carriers.includes(ruling.id));
       if (rulings.some((ruling) => ruling.ruling === "finding" || ruling.ruling === "noIssue")) continue;
+      // A round of the criterion it was found at that ruled on the same defect handed back to it: that round decided.
+      const returned = passedOn(verdicts, from, ["a", "final", "finish"]).filter((entry) => entry.source === to && places.some((place) => sameCandidate(entry.cross, { ...place, criterion: from }, records)));
+      const ownRulings = [rounds.final, rounds.finish].flatMap((verdict) => verdict?.candidates ?? []).filter((ruling) => returned.some((entry) => entry.candidate.id === ruling.id));
+      if (ownRulings.some((ruling) => ruling.ruling === "finding" || ruling.ruling === "noIssue")) continue;
       const { closed } = crossLoops(verdicts, to, records);
-      const declined = carriers.some((id) => closed.has(id)) || rulings.some((ruling) => ruling.ruling === "otherCriterion");
+      // Passed on to a third criterion is no passing back: there it is an open point, and the finding does not stay here.
+      const onward = rulings.filter((ruling) => ruling.ruling === "otherCriterion");
+      if (onward.length > 0 && onward.every((ruling) => typeof ruling.criterion === "string" && ruling.criterion !== from) && !carriers.some((id) => closed.has(id))) continue;
+      const declined = carriers.some((id) => closed.has(id)) || onward.length > 0;
       const move = (how: FindingMove["how"]): FindingMove => ({ from, to, key: check.key, how, reasonNl: check.reasonNl ?? "", evidence });
       if (declined) result.push({ criterion: from, finding, move: move("passedBack"), carriers });
       else if (failed(to)) result.push({ criterion: to, finding, move: move("notTaken"), carriers });
