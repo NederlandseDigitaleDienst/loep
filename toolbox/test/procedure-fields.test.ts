@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { mayHoldPasteField } from "../src/instruments/paste.ts";
 import { documents } from "../src/lib/document-evidence.ts";
 import { KIND_NAME_NL } from "../src/lib/documents.ts";
 import { controls, focusChanges, keyboard, links, uiContrast } from "../src/lib/extractors.ts";
@@ -119,4 +120,26 @@ test("the procedures on audio and video name what the sweep heard in each file, 
   namedAndThere("1.2.3", listening(read, "1.2.3"), [...common, "speech", "descriptionTracks", "pageText", "linksNearby", "shownNotSpoken", "alsoNotInPageText"]);
   namedAndThere("1.2.5", listening(read, "1.2.5"), [...common, "speech", "descriptionTracks", "shownNotSpoken"]);
   namedAndThere("1.4.2", listening(read, "1.4.2"), ["listening.files", "seenOn", "loop", "sound", "signalsNl"]);
+});
+
+test("3.3.8 looks behind the login for a memory question or a code, and says which of them the sweep pasted into (#814)", () => {
+  const procedure = loadProcedure("3.3.8");
+  const rules = procedure.body.split("## Beslisregels")[1]!.split("## Bewijs bij goedkeuring")[0]!;
+  // A field for a code from a text message is one the sweep pastes into: the procedure finds it in `paste`.
+  assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Sms-code" }]), true);
+  assert.match(procedure.body, /Een veld voor een code staat in `paste`/);
+  // A code field whose name the sweep does not know is not in `paste` either: the judge pastes the digits there.
+  assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Code uit de app" }]), false);
+  assert.match(procedure.body, /staat het codeveld niet in `paste`, plak er dan zelf de cijfers in \(`loep paste <ref> number`/);
+  // With split boxes the second box decides: `number` pastes two digits, and a page that spreads them stops the paste itself.
+  assert.match(procedure.body, /Bij losse vakjes beslist het tweede vakje/);
+  // The answer to a memory question is not: the procedure has the judge paste there, and the sweep section says it is new.
+  assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Antwoord op uw beveiligingsvraag" }]), false);
+  assert.match(procedure.body, /geheugenvraag staat er niet in, want de veegronde plakt daar niet: plak er zelf in \(`loep paste <ref> text`/);
+  assert.match(procedure.body.split("## Wat de veegronde moet leveren")[1]!, /geheugenvraag[^\n]*Nieuw/);
+  // R1 holds a refused paste against the field whatever its autocomplete says, and decides on a link to recover the password.
+  assert.match(rules, /weigert plakken[^\n]*autocomplete="current-password"/s);
+  assert.match(rules, /\(stap 6 en 7\)/);
+  assert.doesNotMatch(rules, /legt het nog niet vast/);
+  assert.match(rules, /Wachtwoord vergeten\?"\) telt bij het inloggen en bij het huidige wachtwoord niet als andere manier/);
 });

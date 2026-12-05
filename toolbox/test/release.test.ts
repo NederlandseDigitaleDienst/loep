@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { FRAGMENTS, fragmentsIn, isNewer, KINDS, measurementGate, MEASUREMENTS, releaseChangelog, ROOT, sectionOf, START, takeUnreleased, TOWNCRIER, UNRELEASED, versionsIn } from "../scripts/release.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // The report says which version of loep made it, and the marketplace hands out the plugin by its version.
 // Both only mean something when every file says the same and the changelog says what that version is.
@@ -50,7 +50,7 @@ test("the lines under the unreleased heading are taken out as entries under thei
 
 /** A repository in a temporary directory with the towncrier.toml of loep, a changelog and fragments, all committed. */
 function repository(changelog: string, fragments: Record<string, string>): string {
-  const root = mkdtempSync(join(tmpdir(), "loep-release-"));
+  const root = tempDir("loep-release-");
   const git = (...args: string[]): string => execFileSync("git", ["-c", "user.name=loep", "-c", "user.email=loep@example.nl", ...args], { cwd: root, encoding: "utf8" });
   git("init", "--quiet");
   writeFileSync(join(root, "towncrier.toml"), readFileSync(join(ROOT, "towncrier.toml"), "utf8"));
@@ -112,7 +112,7 @@ test("a release puts the fragments and the lines under the unreleased heading un
 
 // Every minor version can change an outcome, so none goes out unmeasured without saying so.
 test("a release needs a measurement of the version that evaluate accepts, or a reason why there is none", () => {
-  const root = mkdtempSync(join(tmpdir(), "loep-release-gate-"));
+  const root = tempDir("loep-release-gate-");
   const file = join(root, MEASUREMENTS, "0.2.0.json");
   try {
     assert.throws(() => measurementGate(root, "0.2.0", undefined), /validatie\/versies\/0\.2\.0\.json ontbreekt\. Meet de versie eerst .* --unmeasured "<reden>"/);

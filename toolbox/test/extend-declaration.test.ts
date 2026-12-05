@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -12,6 +11,7 @@ import { loadAllProcedures } from "../src/lib/procedures.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { decideWrites, extendDeclaration, writesAfterExtensions, grantsOf, isWriteOrigin, recordWrites, writeAccess, writeOriginForAddress, writeOriginsOf, writesAllowedNl, writesForRun, type WritePermission } from "../src/lib/writes.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // Exploration finds that the app on a declared test environment also sends to an API host of its own:
 // a person adds that origin to the declaration of the run, instead of starting a new inventory.
@@ -24,7 +24,7 @@ after(() => {
 });
 
 async function runWith(permission: WritePermission | null): Promise<string> {
-  const dir = mkdtempSync(join(tmpdir(), "loep-extend-"));
+  const dir = tempDir("loep-extend-");
   dirs.push(dir);
   await recordWrites(dir, permission);
   return dir;

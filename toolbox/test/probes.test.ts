@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
@@ -25,6 +24,7 @@ import { downEventTargets, downKind, probeDownEvent } from "../src/instruments/p
 import { coversContent, overlays } from "../src/session/recipe.ts";
 import { textBehindSomething } from "../src/commands/modelsweep.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 let site: FixtureServer;
 let browser: Browser;
@@ -51,7 +51,7 @@ test("a walk that starts on an element and meets one that throws focus away righ
   const page = await open("/throw-after-start.html");
   // As in a state: the walk starts where the opening left focus, here the field, and the very next element blurs itself.
   await page.focus("#filter");
-  const dir = await mkdtemp(join(tmpdir(), "loep-throw-after-start-"));
+  const dir = tempDir("loep-throw-after-start-");
   const walk = (await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(dir, "focus"), focusPath: "focus" })) as { outcome: string; stops: { text: string }[] };
   assert.deepEqual(walk.stops.map((stop) => stop.text), ["Daarna", "Laatste"]);
   assert.equal(walk.outcome, "focus-lost-continued");
@@ -162,13 +162,13 @@ test("the hover probe measures the text of a link while it is pointed at and whi
   const page = await open("/toggles.html");
   const target = (await call<Described[]>(page, "hoverTargets")).find((entry) => entry.path.join() === "#pale")!;
   const contrast: NonNullable<States["hoverContrast"]> = [];
-  await probeHoverTarget(page, target, { label: "P1", outDir: await mkdtemp(join(tmpdir(), "loep-hover-")), screenshot: (trigger) => `${trigger}.png`, contrast });
+  await probeHoverTarget(page, target, { label: "P1", outDir: tempDir("loep-hover-"), screenshot: (trigger) => `${trigger}.png`, contrast });
   const of = (trigger: string) => contrast.find((entry) => entry.trigger === trigger)!.texts[0]!;
   assert.deepEqual([of("hover").foreground, of("hover").outcome], ["#c8c8c8", "failed"], "the colour under the pointer, which the measurement at rest never sees");
   assert.deepEqual([of("focus").foreground, of("focus").outcome], ["#1a1a1a", "passed"]);
   // A field is not a link or a button: its text does not change colour under the pointer as a rule, and it is left out.
   const field = (await call<Described[]>(page, "hoverTargets")).find((entry) => entry.path.join() === "#q")!;
-  await probeHoverTarget(page, field, { label: "P1", outDir: tmpdir(), screenshot: (trigger) => `${trigger}.png`, contrast });
+  await probeHoverTarget(page, field, { label: "P1", outDir: tempDir("loep-hover-"), screenshot: (trigger) => `${trigger}.png`, contrast });
   assert.equal(contrast.length, 2);
   await page.context().close();
 });
@@ -177,7 +177,7 @@ test("the hover probe measures the boundary and the drawing of a control while i
   const page = await open("/hover-boundary.html");
   const targets = await call<Described[]>(page, "hoverTargets");
   const nonText: NonNullable<States["hoverNonText"]> = [];
-  const outDir = await mkdtemp(join(tmpdir(), "loep-hover-"));
+  const outDir = tempDir("loep-hover-");
   for (const id of ["#faint", "#search", "#plain"]) await probeHoverTarget(page, targets.find((entry) => entry.path.join() === id)!, { label: "P1", outDir, screenshot: (trigger) => `${trigger}.png`, nonText });
   const of = (id: string) => nonText.find((row) => row.where === id);
   // The border is dark at rest and pale under the pointer: only this probe sees the pale one.
@@ -221,7 +221,7 @@ test("a slider the browser draws gets no ratio of its own in the sweep or under 
 
   const targets = await call<Described[]>(page, "hoverTargets");
   const nonText: NonNullable<States["hoverNonText"]> = [];
-  const outDir = await mkdtemp(join(tmpdir(), "loep-slider-"));
+  const outDir = tempDir("loep-slider-");
   for (const id of ["#volume", "#middle"]) await probeHoverTarget(page, targets.find((entry) => entry.path.join() === id)!, { label: "P1", outDir, screenshot: (trigger) => `${trigger}.png`, nonText });
   assert.deepEqual(nonText.map((row) => [row.where, row.boundary!.outcome, row.boundary!.fillRatio]), [["#volume", "cantTell", null], ["#middle", "cantTell", null]]);
 
@@ -285,7 +285,7 @@ test("a slider the page draws is measured by the part that moves with its value,
   // Under the pointer the thumb is measured in that state.
   const targets = await call<Described[]>(page, "hoverTargets");
   const nonText: NonNullable<States["hoverNonText"]> = [];
-  const outDir = await mkdtemp(join(tmpdir(), "loep-own-slider-"));
+  const outDir = tempDir("loep-own-slider-");
   for (const id of ["#bar", "#unseen"]) await probeHoverTarget(page, targets.find((entry) => entry.path.join() === id)!, { label: "P1", outDir, screenshot: (trigger) => `${trigger}.png`, nonText });
   assert.deepEqual(nonText.map((row) => [row.where, row.boundary!.outcome, row.boundary!.thumb?.where ?? null]), [["#bar", "duidelijk", "#bar"], ["#unseen", "cantTell", null]]);
   // In an opened state the slider is not moved: focus on it could close the state.
@@ -318,7 +318,7 @@ test("the wider text spacing can be in force from the moment a document loads, b
   // Another document in the same context gets it too, as a process that moves on to a next page does.
   await loadPage(page, `${site.origin}/press.html`);
   assert.notEqual(await spacing(), "normal");
-  const effect = await spacingEffect(page, [], join(await mkdtemp(join(tmpdir(), "loep-spacing-")), "spacing.png"));
+  const effect = await spacingEffect(page, [], join(tempDir("loep-spacing-"), "spacing.png"));
   assert.equal(effect.clippedBefore, 0);
   assert.deepEqual(effect.newlyClipped, []);
   await context.close();
@@ -396,11 +396,9 @@ test("listeners are counted per frame, also in a frame of another origin, and a 
 });
 
 test("loep media gives the same for the current state of a session, without using anything", async () => {
-  const { mkdtempSync, rmSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
+  const { rmSync } = await import("node:fs");
   const { Daemon } = await import("../src/session/daemon.ts");
-  const dir = mkdtempSync(join(tmpdir(), "loep-media-"));
+  const dir = tempDir("loep-media-");
   const daemon = await Daemon.create(dir, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { navigationDelayMs: 0, secondBrowsers: false });
   const loep = async (command: string, ...args: string[]): Promise<Record<string, unknown>> => (await daemon.handle({ op: "command", session: "main", command, args, options: {} })).print;
   try {
@@ -427,7 +425,7 @@ test("loep media gives the same for the current state of a session, without usin
 test("a dialog that opens with focus on its last field still counts the close button before it as reached", async () => {
   const page = await open("/search-dialog.html");
   const trigger = (await call<Described[]>(page, "triggers")).find((element) => element.text === "Zoeken")!;
-  const outDir = await mkdtemp(join(tmpdir(), "loep-dialog-"));
+  const outDir = tempDir("loep-dialog-");
   const { dialog } = await probeTrigger(page, trigger, { label: "P01", url: page.url(), outDir, viewport: "1280x800", socketMessagesBlocked: () => 0, seenSettings: new Set() });
   assert.equal(dialog.kind, "modale dialoog");
   assert.equal(dialog.focusMovedInto, true);
@@ -562,7 +560,7 @@ test("a boundary is read on and just outside the edge of a control, and its fate
 
 test("the numbered tab-order picture frames a sticky table of contents and a fixed bar where the picture shows them", async () => {
   const page = await open("/sticky-toc.html");
-  const dir = await mkdtemp(join(tmpdir(), "loep-taborder-"));
+  const dir = tempDir("loep-taborder-");
   const path = join(dir, "tabwalk.png");
   const walk = (await tabWalk(page, { focusDir: join(dir, "focus"), focusPath: "focus", orderPicture: path })) as { stops: { text: string; scroll: [number, number] }[] };
   const pinned = ["Een", "Twee", "Drie", "Naar boven"];
@@ -585,7 +583,7 @@ test("the numbered tab-order picture frames a sticky table of contents and a fix
 
 test("a tab stop that only shows with focus is marked on the numbered picture, and an ordinary one is not", async () => {
   const page = await open("/skip-hidden.html");
-  const dir = await mkdtemp(join(tmpdir(), "loep-onlyfocus-"));
+  const dir = tempDir("loep-onlyfocus-");
   const path = join(dir, "tabwalk.png");
   const walk = (await tabWalk(page, { continueAfterFocusLoss: true, fromTop: true, focusDir: join(dir, "focus"), focusPath: "focus", orderPicture: path })) as { stops: { text: string; onlyWithFocus?: boolean; focusScreenshot?: string; box: { x: number; y: number; width: number; height: number } }[] };
   assert.deepEqual(walk.stops.map((stop) => [stop.text, stop.onlyWithFocus ?? false]), [["Naar de inhoud", true], ["Naar het menu", true], ["Naar de voet", true], ["Start", false]]);
@@ -608,7 +606,7 @@ test("a tab stop that only shows with focus is marked on the numbered picture, a
 
 test("the tab walk measures every focus indicator on a page that scrolls smoothly, and gives the page its smooth scrolling back", async () => {
   const page = await open("/sticky-toc.html");
-  const dir = await mkdtemp(join(tmpdir(), "loep-smooth-"));
+  const dir = tempDir("loep-smooth-");
   const walk = (await tabWalk(page, { focusDir: join(dir, "focus"), focusPath: "focus" })) as { stops: { text: string; clipVerified?: boolean; focusNotMeasured?: string; focusPixelShare: number | null }[] };
   // Links far down the page: focus scrolls to them, and smoothly the picture would be taken on the way there.
   assert.ok(walk.stops.some((stop) => stop.text === "Link in het derde deel"));
@@ -623,7 +621,7 @@ test("the tab walk measures every focus indicator on a page that scrolls smoothl
 
 test("the tab walk of a page that puts focus in its search field on load starts at the top, so the header before the field is numbered too", async () => {
   const page = await open("/search-focus.html");
-  const dir = await mkdtemp(join(tmpdir(), "loep-search-focus-"));
+  const dir = tempDir("loep-search-focus-");
   const walk = (await tabWalk(page, { fromTop: true, focusDir: join(dir, "focus"), focusPath: "focus" })) as { outcome: string; initialFocus: { tag: string } | null; stops: { text: string; tag: string }[] };
   assert.equal(walk.initialFocus?.tag, "input");
   assert.equal(walk.outcome, "completed");
@@ -661,7 +659,7 @@ test("the tab walk of a page that puts focus in its search field on load starts 
 
 test("the numbered tab-order picture shows the slide the stops were counted on, also when the arrow keys turn the slide after the walk", async () => {
   const page = await open("/deck.html");
-  const dir = await mkdtemp(join(tmpdir(), "loep-deck-"));
+  const dir = tempDir("loep-deck-");
   const path = join(dir, "tabwalk.png");
   // As the sweep goes: the walk with its picture, then the arrow keys from every stop.
   const walk = (await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(dir, "focus"), focusPath: "focus", orderPicture: path })) as { stops: { path: string[]; tag: string; text: string }[] };
@@ -679,7 +677,7 @@ test("the numbered tab-order picture shows the slide the stops were counted on, 
 
 test("the arrow keys reach the other buttons of a radio group that is one Tab stop, and leave a text field alone", async () => {
   const page = await open("/radio-arrows.html");
-  const dir = await mkdtemp(join(tmpdir(), "loep-radio-arrows-"));
+  const dir = tempDir("loep-radio-arrows-");
   const walk = (await tabWalk(page, { focusDir: join(dir, "focus"), focusPath: "focus" })) as { stops: { path: string[]; tag: string; inputType?: string | null }[] };
   const stops = walk.stops.map((stop) => stop.path.join(" >>> "));
   assert.deepEqual(stops, ["#before", "#name", "#by-mail", "#after"], "the group is one Tab stop");

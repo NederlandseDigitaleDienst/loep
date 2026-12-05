@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gaps, gapsTextNl, type Gaps } from "../src/commands/gaps.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
-const scratch = mkdtempSync(join(tmpdir(), "loep-gaps-"));
+const scratch = tempDir("loep-gaps-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 const write = (path: string, value: unknown): void => {

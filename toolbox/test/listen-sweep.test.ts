@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
@@ -12,13 +11,14 @@ import { collectFacts } from "../src/instruments/facts.ts";
 import { binary, methodById } from "../src/instruments/methods/registry.ts";
 import { listening } from "../src/lib/listening-evidence.ts";
 import type { RunData } from "../src/lib/rundata.ts";
+import { tempDir } from "./temp-dir.ts";
 
 let fixture: FixtureServer;
 let browser: Browser;
 let root: string;
 
 before(async () => {
-  root = mkdtempSync(join(tmpdir(), "loep-listen-sweep-"));
+  root = tempDir("loep-listen-sweep-");
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(root, "server.log") });
   browser = await launchBrowser();
 });
@@ -120,7 +120,7 @@ test("the sweep listens to every media file once, and the dossiers of 1.2.1, 1.2
 });
 
 test("a run whose facts are older than listening, or that has no listening, says so in the dossier", async () => {
-  const run = mkdtempSync(join(tmpdir(), "loep-listen-old-"));
+  const run = tempDir("loep-listen-old-");
   try {
     const url = "https://voorbeeld.example/video.html";
     writeFileSync(join(run, "inventory.json"), JSON.stringify({ origin: "https://voorbeeld.example", baseUrl: "https://voorbeeld.example/", pages: [{ url }] }));

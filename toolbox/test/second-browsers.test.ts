@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { webkit } from "playwright";
@@ -13,6 +12,7 @@ import { DEFAULT_DAEMON_LIMITS, Politeness } from "../src/session/safety.ts";
 import { SecondBrowsers } from "../src/session/second.ts";
 import type { Env, Surface } from "../src/session/surface.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // WebKit and Firefox are slow to start; everything that needs them is in this file.
 const NAVIGATION_DELAY_MS = 400;
@@ -23,7 +23,7 @@ let daemon: Daemon;
 
 before(async () => {
   site = await startServer();
-  run = mkdtempSync(join(tmpdir(), "loep-second-"));
+  run = tempDir("loep-second-");
   daemon = await Daemon.create(run, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { navigationDelayMs: NAVIGATION_DELAY_MS });
   assert.equal((await daemon.handle({ op: "start", session: "main" })).ok, true);
 });
@@ -196,7 +196,7 @@ test("reflow, zoom and spacing are measured in WebKit too, on one page of WebKit
 });
 
 test("without a second browser reflow answers as it did: one method, no word about WebKit", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-single-"));
+  const dir = tempDir("loep-single-");
   const single = await Daemon.create(dir, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { navigationDelayMs: 0, secondBrowsers: false });
   try {
     assert.equal((await single.handle({ op: "start", session: "main" })).ok, true);

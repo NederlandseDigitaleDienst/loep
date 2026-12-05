@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { checkInstrumentVerdict, instrumentPending, instrumentTasks, loadInstrumentIndex, skip, type InstrumentTask } from "../src/commands/instrument-tasks.ts";
@@ -9,6 +8,7 @@ import type { Verdict } from "../src/lib/verdict.ts";
 import { extendDeclaration, raiseWrites, recordWrites, writesAfterRaises, writesAllowedNl, writesForRun, WRITES_LOG, type WritePermission } from "../src/lib/writes.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { readDossierInFull } from "./fixtures/dossier-reads.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // A person raises the budget for sending after the run is done: that opens no round but the one asked for (#400).
 const HOME = "https://www.example.nl/";
@@ -25,7 +25,7 @@ after(() => {
 
 /** A run of three criteria that may send, with the helpers to fill in its rounds. */
 async function newRun() {
-  const dir = mkdtempSync(join(tmpdir(), "loep-raise-"));
+  const dir = tempDir("loep-raise-");
   dirs.push(dir);
   await recordWrites(dir, permission);
   const run = coveredRun([coveredPage("P1", HOME)], {

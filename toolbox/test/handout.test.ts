@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { handout, handoutName, handoutSite } from "../src/commands/handout.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const evaluation = (baseUrl: string) => ({ site: { baseUrl, name: "Voorbeeld" }, evaluatedAt: "2026-11-15T10:20:30.000Z" }) as never;
 
@@ -25,7 +25,7 @@ test("the name of a report outside its run has the address the report names, not
 });
 
 test("handout copies the report that is there to a folder outside the run and leaves the run as it was", async () => {
-  const folder = mkdtempSync(join(tmpdir(), "loep-handout-"));
+  const folder = tempDir("loep-handout-");
   try {
     const run = join(folder, "run");
     mkdirSync(join(run, "report"), { recursive: true });
@@ -58,7 +58,7 @@ test("handout copies the report that is there to a folder outside the run and le
 });
 
 test("handout refuses a --name that would put the report outside --out", () => {
-  const folder = mkdtempSync(join(tmpdir(), "handout-name-"));
+  const folder = tempDir("handout-name-");
   const cli = join(import.meta.dirname, "..", "src", "cli.ts");
   const result = spawnSync("node", [cli, "handout", "--run", folder, "--out", join(folder, "uit"), "--name", "../elders"], { encoding: "utf8" });
   assert.notEqual(result.status, 0);

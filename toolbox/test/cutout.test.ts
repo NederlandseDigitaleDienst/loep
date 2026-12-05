@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { after, before, test } from "node:test";
 import { PNG } from "pngjs";
@@ -18,9 +17,10 @@ import { indexObservations } from "../src/lib/verdict.ts";
 import { cutoutOutcome } from "../src/session/cutout-command.ts";
 import { Images } from "../src/session/observations.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
+import { tempDir } from "./temp-dir.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "loep-cutout-"));
-const outside = mkdtempSync(join(tmpdir(), "loep-cutout-outside-"));
+const dir = tempDir("loep-cutout-");
+const outside = tempDir("loep-cutout-outside-");
 let fixture: FixtureServer;
 let browser: Browser;
 
@@ -205,7 +205,7 @@ test("a cutout is a look that can be made again without a page to open", () => {
 });
 
 test("the alt text of a piece names the text of the element it shows, and guesses no place when the finding has more than one", () => {
-  const run = mkdtempSync(join(tmpdir(), "loep-spot-"));
+  const run = tempDir("loep-spot-");
   mkdirSync(join(run, "observations", "v-131"), { recursive: true });
   const write = (nr: string, body: unknown) => writeFileSync(join(run, "observations", "v-131", `${nr}.json`), JSON.stringify(body));
   write("0001", { command: "find", result: { items: [{ ref: 7, text: "Iets anders" }, { ref: 45, text: "Een agent opent zelf pagina's in een browser van loep. Elk commando legt een waa" }] } });

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { publish, siteSlug, type Publication } from "../src/commands/publish.ts";
@@ -9,9 +8,10 @@ import { SIGNATURE_FILE } from "../src/commands/verify.ts";
 import { canonicalJson } from "../src/lib/canonical.ts";
 import { evaluationHash, type Evaluation } from "../src/lib/evaluation.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const run = (evaluation: Evaluation): string => {
-  const dir = mkdtempSync(join(tmpdir(), "publish-run-"));
+  const dir = tempDir("publish-run-");
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
   return dir;
 };
@@ -28,7 +28,7 @@ test("publish puts a round in a fixed place, with an index of the site, and noth
   writeFileSync(join(dir, "manifest.json"), JSON.stringify({ declaredBy: "Een Naam, functie" }));
   mkdirSync(join(dir, "report"));
   writeFileSync(join(dir, "report", "rapport.pdf"), "%PDF-1.7 concept");
-  const out = mkdtempSync(join(tmpdir(), "publish-out-"));
+  const out = tempDir("publish-out-");
   const result = await publish(dir, out);
   const site = siteSlug(evaluation.site.baseUrl);
   const date = evaluation.evaluatedAt.slice(0, 10);
@@ -55,7 +55,7 @@ test("a signed round names the function and not the name; another evaluation on 
     writeFileSync(join(dir, SIGNATURE_FILE), JSON.stringify(signature));
     return dir;
   };
-  const out = mkdtempSync(join(tmpdir(), "publish-out-"));
+  const out = tempDir("publish-out-");
   const first = await publish(signedRun(), out);
   assert.equal(first.publication.signedBy, "Directeur (Gemeente Voorbeeld)");
   assert.equal(first.publication.sealSha256, "5ea1".repeat(16));

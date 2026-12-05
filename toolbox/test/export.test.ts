@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { exportWorkList, workListCsv, workListIssues } from "../src/commands/export.ts";
@@ -11,8 +10,9 @@ import { summarise, type Evaluation, type ReportFinding } from "../src/lib/evalu
 import { deriveReport } from "../src/lib/report-markdown.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { weighed } from "./fixtures/weighed.ts";
+import { tempDir } from "./temp-dir.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "loep-export-"));
+const dir = tempDir("loep-export-");
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 /** The example evaluation with one grey block that three criteria found, and one other finding with a comma and quotes in it. */

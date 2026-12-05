@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
@@ -13,6 +12,7 @@ import { ModelSweep, type CapturedState } from "../src/commands/modelsweep.ts";
 import { readJson, sha256File, writeJson } from "../src/lib/canonical.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import { Daemon } from "../src/session/daemon.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // A page with a menu behind a button and one stylesheet of its own. While the page was loaded no more than
 // `brokenUpTo` times, the stylesheet does not arrive: the connection is cut before an answer, or with `busy` the
@@ -44,7 +44,7 @@ before(async () => {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  run = mkdtempSync(join(tmpdir(), "loep-state-not-loaded-"));
+  run = tempDir("loep-state-not-loaded-");
   // Nothing is broken until the recipe is saved.
   brokenUpTo = -1;
   await inventory({ baseUrl: `${origin}/`, out: run, maxPages: 1, fixedUrls: [`${origin}/`] });

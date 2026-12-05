@@ -5,7 +5,7 @@ import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
 import { RECHECKS_DIR } from "../lib/seal.ts";
 import { maskText } from "../lib/secrets.ts";
 import { choiceNl, notReadyNl, secretValues, type Choice } from "./backend.ts";
-import { askModel, type Answer } from "./probe.ts";
+import { askModel, type Answer, type ProbeOptions } from "./probe.ts";
 import { redact } from "./redact.ts";
 import { workflowFile } from "./paths.ts";
 import { listenForStop, runAgent, workDirFor } from "./waves.ts";
@@ -41,7 +41,7 @@ export interface OneAgentOptions {
   /** Sites that this agent may not open. */
   neverOpen?: string[] | null;
   /** What came of the question to the model; left out, the model is asked. */
-  probe?: ((choice: Choice) => Promise<Answer>) | undefined;
+  probe?: ((choice: Choice, options?: ProbeOptions) => Promise<Answer>) | undefined;
   /** Lines of progress, for the terminal. */
   log?: ((line: string) => void) | undefined;
 }
@@ -97,7 +97,7 @@ export async function runOneAgent(options: OneAgentOptions): Promise<OneAgentRes
   const { choice } = options;
   const missing = notReadyNl(choice);
   if (missing !== null) throw new Error(`de agent start niet: ${missing}. loep kiest geen andere agent`);
-  const { problemNl } = await (options.probe ?? askModel)(choice);
+  const { problemNl } = await (options.probe ?? askModel)(choice, { run });
   if (problemNl !== null) throw new Error(`de agent start niet: ${choiceNl(choice)} werkt niet: ${problemNl}`);
   // As the waves do: no walk or verdict starts without its agent and model written down first.
   if (isJudgedTask(run, task)) {
