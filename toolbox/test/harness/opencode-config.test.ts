@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { probeEnvOf, regieEnvOf, type Choice } from "../../src/harness/backend.ts";
+import { tempDir } from "../temp-dir.ts";
 import { homeOpencodeNl, ownConfigHome, plainJson, readUserProvider, takeoverNl, USER_CONFIG_HOME_ENV, writtenKeyAt } from "../../src/harness/opencode-config.ts";
 
 /*
@@ -49,7 +50,7 @@ interface Place {
 
 /** A home of loep, a home of the person and a configuration folder of OpenCode of the person, all in a temporary folder. */
 function place(config: string = PERSON): Place {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "opencode-config-")));
+  const root = realpathSync(tempDir("opencode-config-"));
   const home = join(root, "thuis");
   const loep = join(root, "loep");
   const userXdg = join(root, "xdg");
