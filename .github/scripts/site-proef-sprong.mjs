@@ -29,25 +29,45 @@ await page.evaluate(() => window.loepProef.voice(false));
 const points = await page.evaluate(() => window.loepProef.points());
 const KEYS = ["clock", "say", "marks", "counts", "criteria", "modes", "frames", "left", "right", "sheet", "desk"];
 let differ = 0;
+// Seconds of run time before each point played at the pace of the browser, and the wait after landing.
+const REAL = 4, SETTLE = 1500;
+async function settle() {
+  await page.waitForFunction(() => !window.loepProef.run().loading(), null, { timeout: 15000 });
+  await page.waitForTimeout(SETTLE);
+}
 for (let k = 1; k < points.length; k++) {
   const pt = points[k];
-  // Both sides get time to lay out after landing, as they would in the browser of a visitor.
+  // Both sides get time to lay out after landing, and to load their copies, as they would in the browser of a visitor.
   await page.evaluate((from) => window.loepProef.seek(from), points[k - 1].t);
-  await page.waitForTimeout(400);
-  // Played in slices with a frame in between, so the walls see their size change as they do in a browser.
+  await settle();
+  // Played in slices with a frame in between, so the walls see their size change as they do in a browser,
+  // up to a few seconds before the point. A menu that opens, a copy that loads or a ring that waits for its
+  // element comes a moment later in the time of the browser: the last seconds play one step per frame,
+  // so those land where a visitor sees them and not after the marks of the moment were cleared.
+  const near = Math.max(points[k - 1].t, pt.t - REAL);
   for (let n = 0; n < 5000; n++) {
     const done = await page.evaluate((to) => {
       const run = window.loepProef.run();
-      for (let i = 0; i < 120; i++) { if (run.time() >= to && run.holding() === null) return true; run.advance(1 / 60, to); }
+      for (let i = 0; i < 120; i++) { if (run.time() >= to) return true; run.advance(1 / 60, to); }
       run.paint();
       return false;
-    }, pt.t);
+    }, near);
     if (done) break;
     await page.waitForTimeout(20);
   }
-  const played = await page.evaluate(() => { window.loepProef.run().paint(); return window.loepProef.snapshot(); });
+  await page.evaluate((to) => new Promise((ok) => {
+    const run = window.loepProef.run();
+    (function frame() {
+      if (run.time() >= to && run.holding() === null) { run.paint(); return ok(); }
+      run.advance(1 / 60, to);
+      run.paint();
+      requestAnimationFrame(frame);
+    })();
+  }), pt.t);
+  await page.waitForTimeout(SETTLE);
+  const played = await page.evaluate(() => window.loepProef.snapshot());
   await page.evaluate((to) => window.loepProef.seek(to), pt.t);
-  await page.waitForTimeout(400);
+  await settle();
   const jumped = await page.evaluate(() => window.loepProef.snapshot());
   const off = KEYS.filter((key) => JSON.stringify(played[key]) !== JSON.stringify(jumped[key]));
   if (off.length) {

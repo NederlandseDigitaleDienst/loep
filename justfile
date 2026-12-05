@@ -162,7 +162,7 @@ site-rapport run:
     rm -f "$fragment"
     echo "site/rapport/index.html bijgewerkt"
 
-# Controleer site/afgespeeld/ na een wijziging: per moment wat er over het podium staat, tegen de opgeslagen telling, en of springen hetzelfde beeld geeft als afspelen. Met --live speelt het daarna de hele weergave in echte tijd met de stem af (zo lang als de weergave duurt) en meldt het afgebroken of overgeslagen zinnen; momenten die minder tonen dan .github/scripts/site-proef-afspelen.json noemt het om na te kijken
+# Controleer site/afgespeeld/ na een wijziging: per moment wat er over het podium staat, tegen de opgeslagen telling, en of springen hetzelfde beeld geeft als afspelen. Beide spelen op het tempo van de browser en duren elk zo'n tien minuten. Met --live speelt het daarna de hele weergave in echte tijd met de stem af (zo lang als de weergave duurt) en meldt het afgebroken of overgeslagen zinnen; momenten die minder tonen dan .github/scripts/site-proef-afspelen.json noemt het om na te kijken
 afgespeeld-check *args:
     #!/usr/bin/env bash
     set -euo pipefail
