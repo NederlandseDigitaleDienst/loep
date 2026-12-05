@@ -649,6 +649,26 @@
     }
     return m;
   }
+  // A mark on an element in a live copy goes along with that element while both are there: a window
+  // that slides open, a menu that unfolds or a field that pushes it down never leaves the ring behind
+  // where the element was when it was drawn. box(r) turns the element's rectangle into the box of the mark.
+  function follow(e, m, el, box) {
+    if (!m || !el) return m;
+    (function place() {
+      if (!m.isConnected || !el.isConnected) return;
+      var r = el.getBoundingClientRect();
+      if (r.width) {
+        var b = box(r);
+        m.style.left = b[0] + "px";
+        m.style.top = b[1] + "px";
+        m.style.width = Math.max(b[2], 4) + "px";
+        m.style.height = Math.max(b[3], 4) + "px";
+        ["L", "R"].forEach(function (side) { if (lastMark[side] && lastMark[side].m === m) lastMark[side].world = { x: e.x + b[0] + b[2] / 2, y: e.y + b[1] + b[3] / 2 }; });
+      }
+      requestAnimationFrame(place);
+    })();
+    return m;
+  }
   // When a page moves on to its next variant, what passed goes; what needs a closer look stays.
   function clearMarks(e) {
     [e.wide, e.narrowMarks].concat(e.quad.subs.map(function (s) { return s.layer; })).forEach(function (layer) {
@@ -1100,12 +1120,12 @@
     f312: { hold: 3, lines: [L("3.1.2 voldoet niet: een link begint met vijf Engelse woorden, zonder eigen taal.", 0.1)] },
     c312: { hold: 2, lines: [L("De controleur meet 3.1.2 opnieuw op een verse pagina en komt tot hetzelfde oordeel.", 0.1)] },
     f144: { hold: 6, lines: [L("De agent zet de pagina op 200%. De tekst in het citaatblok wordt maar 1,78 keer zo groot: 1.4.4 voldoet niet.", 0.1)] },
-    f247: { hold: 7, lines: [L("In de laatste ronde draait 2.4.7 om. De aanleiding kwam om 15:13 van de controleur van 2.4.11.", 0.1),
-      L("Na Enter op Link toevoegen schuift de knop met de focus van 725 naar 857 pixels, onder de rand van het scherm van 800. Ernst: midden.", 7.9)] },
+    f247: { hold: 15, lines: [L("In de laatste ronde draait 2.4.7 om. De aanleiding kwam om 15:13 van de controleur van 2.4.11.", 0.1),
+      L("Na Enter op Link toevoegen schuift de knop met de focus van 725 naar 857 pixels, onder de rand van het scherm van 800. Ernst: midden.", 6.8)] },
     f246: { hold: 4, lines: [L("2.4.6 voldoet niet: op " + pn(13) + " staan onder één kop twee uitklappers die allebei Praktische tips heten, met verschillende tips erin.", 0.1)] },
     f246b: { hold: 4, lines: [L("Nagemeten in NeRDS 0.3.14: de twee uitklappers hebben nu elk een eigen naam. 2.4.6 is opgelost.", 0.1)] },
-    f211: { hold: 6, lines: [L("Meten is nog geen oordelen. De regel-engine Alfa meldt op de startpagina " + sia84() + " scrollgebieden die het toetsenbord niet bereikt, zoals deze paginatitel.", 0.1),
-      L("De controleur meet: overflow visible, de titel scrolt niet. 2.1.1 voldoet.", 6)] },
+    f211: { hold: 11, lines: [L("Meten is nog geen oordelen. De regel-engine Alfa meldt op de startpagina " + sia84() + " scrollgebieden die het toetsenbord niet bereikt, zoals deze paginatitel.", 0.1),
+      L("De controleur meet: overflow visible, de titel scrolt niet. 2.1.1 voldoet.", 6.7)] },
     f1412: { hold: 5, lines: [L("Met de ruimere tekstafstand uit WCAG past Over NeRDS niet meer in de navigatie. De link schuift achter de knop Meer opties en blijft te bereiken: 1.4.12 voldoet.", 0.1)] },
     closing: { hold: 4, lines: [L("Dit was het hele onderzoek: 29 pagina's, de metingen links, de agents rechts, en 55 oordelen.", 0.1)] },
     evaluated: { at: evaluated, lines: [L(clock(evaluated).slice(0, 5) + ": elk criterium heeft een oordeel. Het onderzoek zelf duurde drie uur.")] },
@@ -1236,7 +1256,7 @@
   // at its end (putting things back, the camera going out) moves along with the new end. A moment
   // that draws itself frame by frame (tick) is never shortened, only lengthened.
   // Between two moments the next line comes at most GAP and HURRY after the last one ended.
-  var BREATH = 0.7, GAP = 0.5, HURRY = 0.2;
+  var BREATH = 0.7, LEAVE = 0.45, GAP = 0.5, HURRY = 0.2;
   // Within a moment, where the voice is silent, the picture goes faster: the next line comes after
   // QUIET at most, the end of the moment after GAP. Each step that happens in between keeps BEAT.
   var QUIET = 0.7, BEAT = 0.25;
@@ -1259,7 +1279,8 @@
     var b = h.id && BOOK[h.id];
     if (!b || !b.lines.some(function (l) { return l.file; })) return;
     var base = h.d, end = base - 0.05, need = 0, moving = 0;
-    b.lines.forEach(function (l) { need = Math.max(need, l.after + (l.file ? l.seconds + BREATH : l.quiet ? 0 : reading(l.text))); });
+    // After the last word the picture stays a breath, and only then the camera leaves (a slide has no camera).
+    b.lines.forEach(function (l) { need = Math.max(need, l.after + (l.file ? l.seconds + BREATH + (b.slide ? 0 : LEAVE) : l.quiet ? 0 : reading(l.text))); });
     h.actions.forEach(function (a) { if (a[0] < end) moving = Math.max(moving, a[0] + 0.3); });
     h.path.forEach(function (k) { if (k[0] < base - 0.45) moving = Math.max(moving, k[0]); });
     moving = Math.max(moving, h.busyUntil || 0);
@@ -1667,8 +1688,8 @@
     e.box.removeAttribute("inert");
     try { target.focus({ focusVisible: true, preventScroll: true }); } catch (err) { target.focus({ preventScroll: true }); }
     e.box.setAttribute("inert", "");
-    var r = target.getBoundingClientRect();
-    ring = mark(e, [fr.x + (r.left - 6) * fr.scale, (r.top - 6) * fr.scale, (r.width + 12) * fr.scale, (r.height + 12) * fr.scale], "pf-m-now", "R");
+    function box(r) { return [fr.x + (r.left - 6) * fr.scale, (r.top - 6) * fr.scale, (r.width + 12) * fr.scale, (r.height + 12) * fr.scale]; }
+    ring = follow(e, mark(e, box(target.getBoundingClientRect()), "pf-m-now", "R"), target, box);
   }
   function menu(fr) {
     var d = doc(fr);
@@ -2368,8 +2389,8 @@
       var d = doc(fr), b = d && byText(d, "button", "Link toevoegen");
       if (!b) return;
       btn = b;
-      var r = b.getBoundingClientRect();
-      mark(e, [ox + r.left - 4, r.top - 4, r.width + 8, r.height + 8], "pf-m-now", "R");
+      function box(r) { return [ox + r.left - 4, r.top - 4, r.width + 8, r.height + 8]; }
+      follow(e, mark(e, box(b.getBoundingClientRect()), "pf-m-now", "R"), b, box);
     }
     var h = spot("f247", f[0], { page: e, width: 320, height: 800, view: [ox - 160, 0, 640, 1000],
       // The trigger on "zag iets"; the window on the narrow screen when the agent measures again; Enter
@@ -2391,8 +2412,9 @@
   // Mark an element found in the copy; side "R" gives it the line of the moment.
   function markIn(fr, e, el, cls, side, ox) {
     if (!el) return null;
+    function box(r) { return [(ox || 0) + r.left - 4, r.top - 4, r.width + 8, r.height + 8]; }
     var r = el.getBoundingClientRect();
-    return r.width ? mark(e, [(ox || 0) + r.left - 4, r.top - 4, r.width + 8, r.height + 8], cls, side) : null;
+    return r.width ? follow(e, mark(e, box(r), cls, side), el, box) : null;
   }
   function tipsIn(fr) {
     var d = doc(fr);
@@ -2424,7 +2446,8 @@
     var box = found[9];
     var h = spot("f211", style[0], { page: home, box: box, cls: "pf-m-failed", note: "melding van Alfa", view: [box[0] - 60, box[1] - 140, box[2] + 120, 420],
       tile: function () { return agentTile(found); },
-      steps: [[3, function () {
+      // The measurement of the checker on the line that says it.
+      steps: [[BOOK.f211.lines[1].after + 0.3, function () {
         [home.wide].forEach(function (layer) { while (layer.firstChild) layer.removeChild(layer.firstChild); });
         mark(home, [box[0] - 4, box[1] - 4, box[2] + 8, box[3] + 8], "pf-m-passed", "R");
         tile("R", agentTile(style));
