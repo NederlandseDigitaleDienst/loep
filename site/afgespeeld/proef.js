@@ -578,7 +578,8 @@
       if (broken()) return;
       fr.ready = true;
       scheme(fr);
-      setTimeout(function () { if (!broken()) frame.classList.add("pf-ready"); }, 250);
+      // Ready, it may now cover a copy under it: looked at again, also when nothing moves.
+      setTimeout(function () { if (!broken()) { frame.classList.add("pf-ready"); gateCopies(cam, viewSize()); uncover(); } }, 250);
       // A component that is imported late can still fail: looked at once more.
       setTimeout(broken, 2000);
     };
@@ -609,6 +610,8 @@
     fr.frame.remove();
     delete e.frames[key];
     liveCount--;
+    // A copy it covered is drawn again, also when nothing moves.
+    gateCopies(cam, viewSize());
   }
   function dropAll(except) {
     // The copy of a moment still to come stays: it is loaded ahead so it is sharp when the moment begins.
@@ -633,6 +636,55 @@
     if (far !== el.world.classList.contains("pf-far")) el.world.classList.toggle("pf-far", far);
     var step = Math.round(Math.log(c.s) / Math.log(1.25));
     if (step !== pxStep) { pxStep = step; el.world.style.setProperty("--pf-px", (1 / Math.pow(1.25, step)).toFixed(4) + "px"); }
+    gateCopies(c, v);
+  }
+  // A live copy costs the browser a whole page of pixels at full resolution, also when the camera shows
+  // it a few pixels wide: fourteen of them took gigabytes, and a phone closed the tab. A copy that is too
+  // small to read, outside the view, or covered by a later copy on the same place is not drawn; the
+  // screenshot or the copy over it shows the same page. It stays loaded and laid out, so it is there at
+  // once when the camera comes close or the copy over it goes.
+  var MIN_COPY = 120; // pixels on screen, in width
+  function gateCopies(c, v) {
+    pages.forEach(function (e) {
+      // In the order of the page: a later copy lies over an earlier one.
+      var list = [];
+      for (var k in e.frames) list.push(e.frames[k]);
+      list.sort(function (a, b) { return a.frame.compareDocumentPosition(b.frame) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1; });
+      // From the top one down, so whether a copy over it is drawn is already known.
+      list.slice().reverse().forEach(function (fr) {
+        var i = list.indexOf(fr), s = c.s * fr.scale, w = (+fr.frame.width || fr.width) * s, h = (+fr.frame.height || e.h) * s;
+        var x = v.w / 2 + (e.x + fr.x - c.x) * c.s, y = v.h / 2 + (e.y - c.y) * c.s;
+        var shown = w >= MIN_COPY && x < v.w && x + w > 0 && y < v.h && y + h > 0 && !list.slice(i + 1).some(function (o) { return covers(o, fr); });
+        if (shown === !!fr.gated) { fr.gated = !shown; fr.frame.classList.toggle("pf-gated", !shown); }
+      });
+      standIn(e, list);
+    });
+  }
+  // A special page hides its screenshots and shows only its copy. With no copy drawn, a screenshot
+  // stands in for it, of the same width: the narrow one for a narrow copy, the wide one otherwise.
+  function standIn(e, list) {
+    var top = null;
+    if (e.box.classList.contains("pf-special") && !list.some(function (fr) { return !fr.gated && fr.frame.style.visibility !== "hidden"; })) top = list[list.length - 1];
+    var w = top ? (+top.frame.width || top.width) * top.scale : 0, h = top ? (+top.frame.height || e.h) * top.scale : 0;
+    var kind = top ? (w <= 400 ? "narrow" : "wide") : "";
+    var at = top ? [kind, top.x, w, h].join() : "";
+    if (at === (e.standIn || "")) return;
+    e.standIn = at;
+    if (kind) variants(e);
+    e.box.classList.toggle("pf-stand-narrow", kind === "narrow");
+    e.box.classList.toggle("pf-stand-wide", kind === "wide");
+    // The wide screenshot shows only where the copy would be, and the outline of the copy stays.
+    e.face.style.clipPath = kind === "wide" ? "inset(0 " + Math.max(0, W - top.x - w) + "px " + Math.max(0, e.h - h) + "px " + top.x + "px)" : "";
+    if (!e.standBox) { e.standBox = document.createElement("div"); e.standBox.className = "pf-stand"; e.box.insertBefore(e.standBox, e.wide); }
+    e.standBox.hidden = !kind;
+    if (kind) { e.standBox.style.left = top.x + "px"; e.standBox.style.width = w + "px"; e.standBox.style.height = Math.min(h, e.h) + "px"; }
+  }
+  // Whether copy o is drawn and lies over all of copy fr: both start at the top of the page.
+  function covers(o, fr) {
+    if (o.gated || !o.frame.classList.contains("pf-ready") || o.frame.style.visibility === "hidden") return false;
+    var ow = (+o.frame.width || o.width) * o.scale, fw = (+fr.frame.width || fr.width) * fr.scale;
+    var oh = (+o.frame.height || 0) * o.scale, fh = (+fr.frame.height || 0) * fr.scale;
+    return o.x <= fr.x && o.x + ow >= fr.x + fw && oh >= fh;
   }
   function toScreen(x, y) {
     var v = viewSize();
@@ -947,6 +999,8 @@
     var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
     for (var i = 0; i < frames.length; i++) {
       var f = frames[i], fb = f.frame.getBoundingClientRect();
+      // A copy that is not drawn cannot cover a mark: the screenshot shows under it.
+      if (f.gated) continue;
       if (cx < fb.left || cx > fb.right || cy < fb.top || cy > fb.bottom) continue;
       var d = doc(f);
       if (!d) return true;

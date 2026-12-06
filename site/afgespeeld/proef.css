@@ -259,6 +259,28 @@ pre {
   opacity: 1;
 }
 
+/* Too small to read or outside the view: not drawn, so it costs no pixels. */
+.pf-live.pf-gated {
+  visibility: hidden !important;
+}
+
+/* A special page whose copy is not drawn: a screenshot of the same width stands in. */
+.pf-special.pf-stand-wide .pf-face,
+.pf-special.pf-stand-narrow .pf-narrow {
+  visibility: visible;
+}
+
+.pf-stand {
+  position: absolute;
+  top: 0;
+  pointer-events: none;
+  outline: calc(var(--pf-px) * 2) solid var(--semantics-content-accent-color);
+}
+
+.pf-entry:not(.pf-special) .pf-stand {
+  display: none;
+}
+
 .pf-entry-label {
   position: absolute;
   inset: auto 0 100% 0;
