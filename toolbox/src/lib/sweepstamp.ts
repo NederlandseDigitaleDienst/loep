@@ -73,9 +73,9 @@ export function blockersKey(blockers: Blocker[], recipes: Record<string, RecipeS
 }
 
 /** What a page of the sample is measured against, apart from its content: the blockers, and whether it is a page or an embedded window. */
-export function pageKey(blockers: string, item: { url: string; slug: string; kind: string; embeddedOn?: string[] }): string {
+export function pageKey(blockers: string, item: { url: string; slug: string; kind: string; embeddedOn?: string[] }, sampleFocusImages = false): string {
   // An embedded window is measured on the page it stands on: another page, another measurement.
-  return sha256(canonicalJson({ blockers, url: item.url, slug: item.slug, kind: item.kind, ...(item.embeddedOn?.[0] ? { on: item.embeddedOn[0] } : {}) }));
+  return sha256(canonicalJson({ blockers: sampleFocusImages ? `${blockers}:sample-focus-1200-covered-paint` : blockers, url: item.url, slug: item.slug, kind: item.kind, ...(item.embeddedOn?.[0] ? { on: item.embeddedOn[0] } : {}) }));
 }
 
 /** What a captured state is measured against: its name, how it is opened and what has to hold then. */

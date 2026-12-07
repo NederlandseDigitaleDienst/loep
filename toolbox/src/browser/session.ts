@@ -57,6 +57,7 @@ export interface ContextOptions {
   writes?: WriteAccess | null;
   /** The read requests that may pass although they are a POST (see `ReadRequest`). Left out, those of the run apply (see `setRunReads`). */
   reads?: readonly ReadRequest[];
+  noFormSubmissions?: boolean;
   /** Start with these cookies and stored values instead of the session of the run: the watch on the session keeps the copy it began with. */
   storageState?: Awaited<ReturnType<BrowserContext["storageState"]>>;
   /** The run this context belongs to, when the process does not know it otherwise: a session process. A run with secrets has its boundary around every context. */
@@ -583,6 +584,9 @@ export async function holdWritesUntilClosed(page: Page): Promise<void> {
   if (page.isClosed()) return hold.release();
   page.once("close", () => void hold.release());
 }
+const contextsWithoutSubmissions = new WeakSet<BrowserContext>();
+
+export const formSubmissionsBlocked = (context: BrowserContext): boolean => contextsWithoutSubmissions.has(context);
 
 export async function newContext(browser: Browser, options: ContextOptions = {}, guard?: WriteGuard): Promise<BrowserContext> {
   // A run with a login starts every context with the session a person left behind; any other run starts clean, as it did.
@@ -604,6 +608,26 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     colorScheme: options.colorScheme ?? "light",
     serviceWorkers: "block",
   });
+  if (options.noFormSubmissions || runScope()?.noFormSubmissions) {
+    contextsWithoutSubmissions.add(context);
+    await context.addInitScript(() => {
+      const prevent = (event: Event) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      };
+      window.addEventListener("submit", prevent, true);
+      window.addEventListener("click", (event) => {
+        const submitter = event.composedPath().find((element) =>
+          (element instanceof HTMLButtonElement || element instanceof HTMLInputElement)
+          && element.form && (element.type === "submit" || element.type === "image"));
+        if (submitter) prevent(event);
+      }, true);
+      // The direct native method bypasses the submit event.
+      for (const method of ["submit", "requestSubmit"]) {
+        Object.defineProperty(HTMLFormElement.prototype, method, { value() {}, configurable: false, writable: false });
+      }
+    });
+  }
   if (boundary.proxy && browser.browserType().name() === "webkit") withoutConnections.add(context);
   if (boundary.proxy) await markInsideBoundary(context, runDir!, boundary.proxy);
   context.setDefaultNavigationTimeout(RENDERING.navigationTimeoutMs);
@@ -799,6 +823,7 @@ export interface LoadResult {
   status: number | null;
   finalUrl: string;
   contentType: string | null;
+  contentLanguage?: string | null;
   /** What held the network of the page while it settled: absent when nothing was slow. */
   settle?: SettleNote;
 }
@@ -848,6 +873,7 @@ export async function loadPage(page: Page, url: string, referer?: string): Promi
     status: response?.status() ?? null,
     finalUrl: page.url(),
     contentType: response?.headers()["content-type"] ?? null,
+    contentLanguage: response?.headers()["content-language"] ?? null,
     ...(settle ? { settle } : {}),
   };
 }
@@ -1109,9 +1135,8 @@ export async function withinPageTime<T>(limitMs: number, work: () => Promise<T>,
     return await answerWithin(limitMs, running, busyNl(limitMs, ""));
   } catch (error) {
     if (error instanceof PageBusy) {
-      await discard().catch(() => undefined);
       // Closed, every call to the page fails at once; the work ends before the next try begins.
-      await answerWithin(10_000, running, "").catch(() => undefined);
+      await answerWithin(10_000, Promise.allSettled([discard(), running]), "").catch(() => undefined);
     }
     throw error;
   }

@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { recordTimeline, timelineSpan } from "../lib/timeline.ts";
-import { mkdir, readdir, rename } from "node:fs/promises";
+import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { confirmLogin, launchBrowser } from "../browser/session.ts";
-import { readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { inOrder, sweepAtOnce, withSpacing } from "../lib/atonce.ts";
+import { canonicalJson, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { type Manifest, stepStart, writeManifest } from "../lib/manifest.ts";
 import { readTemplate } from "../lib/templates.ts";
 import { EXPLORE_TOTAL_MINUTES, exploreRoundBudget, exploreTime, exploreTimeSpentNl, exploreTotalMinutes, sweepMinutes } from "../lib/explore-budget.ts";
@@ -28,7 +29,7 @@ import type { Recipe } from "../session/daemon.ts";
 import type { BrowserContext } from "playwright";
 import type { Gate } from "./gate.ts";
 import type { Inventory, InventoryPage } from "./inventory.ts";
-import { openComponentOn, windowOnPageTypes } from "./modelsweep.ts";
+import { CHECKED_COMPONENTS, componentInstance, openComponentOn, windowOnPageTypes, type CheckedComponents, type StateInstance } from "./modelsweep.ts";
 import { applyFrameClasses, mainAddresses } from "./sample.ts";
 
 /** Budget of the exploring agent's session; a later round can get less, from what is left of the total (`lib/explore-budget.ts`). */
@@ -343,13 +344,14 @@ function blockadeStopNl(runDir: string): string | null {
  * the blockers closed, in the default window and in a narrow one. `stop` is asked before each page:
  * a caller that must not go on while the site is not asked throws from it.
  */
-export async function countOperables(env: Env, model: SiteModel, recipes: Record<string, Recipe>, stop?: () => void): Promise<{ counted: CountedPage[]; problems: string[]; widths: ({ pageType: string } & WidthsForExplorer)[]; leftScope: string[] }> {
+export async function countOperables(env: Env, model: SiteModel, recipes: Record<string, Recipe>, atOnce = 1, stop?: () => void): Promise<{ counted: CountedPage[]; problems: string[]; widths: ({ pageType: string } & WidthsForExplorer)[]; leftScope: string[] }> {
   const counted: CountedPage[] = [];
   const problems: string[] = [];
   const leftScope: string[] = [];
   const widths: ({ pageType: string } & WidthsForExplorer)[] = [];
-  for (const type of model.pageTypes) {
+  await inOrder(model.pageTypes.length, atOnce, async (index) => {
     stop?.();
+    const type = model.pageTypes[index]!;
     let surface: Awaited<ReturnType<typeof openSurface>>["surface"] | null = null;
     try {
       ({ surface } = await openSurface(env, { url: type.representative, ...WIDE, scheme: "light" }));
@@ -362,19 +364,24 @@ export async function countOperables(env: Env, model: SiteModel, recipes: Record
       const wide = await pageOperables(surface.page);
       const looksOperable = await pageLooksOperable(surface.page);
       // The same scan of the widths in between as the sweep makes: a control that only shows there is tried at such a width.
-      widths.push({ pageType: type.id, ...(await controlsBetweenWidths(surface.page).catch(() => ({ breakpoints: [], controls: [] }))) });
+      const between = { pageType: type.id, ...(await controlsBetweenWidths(surface.page).catch(() => ({ breakpoints: [], controls: [] }))) };
       await surface.page.setViewportSize(NARROW);
       await surface.page.waitForTimeout(300);
-      counted.push({ pageType: type.id, url: type.representative, groups: mergeWidths(wide, await pageOperables(surface.page)), ...(looksOperable.length > 0 ? { looksOperable } : {}) });
+      return { row: { pageType: type.id, url: type.representative, groups: mergeWidths(wide, await pageOperables(surface.page)), ...(looksOperable.length > 0 ? { looksOperable } : {}) }, between };
     } catch (error) {
       const message = (error as Error).message.split("\n")[0]!;
       const line = `paginatype "${type.id}": op ${type.representative} was niet te tellen wat er te bedienen is: ${message}`;
-      if (redirectLeftScope(message)) leftScope.push(`${line}. Dit adres verwijst door naar een adres buiten de run; het blijft een beperking van de meting.`);
-      else problems.push(line);
+      return redirectLeftScope(message) ? { outside: `${line}. Dit adres verwijst door naar een adres buiten de run; het blijft een beperking van de meting.` } : { problem: line };
     } finally {
       await surface?.context.close().catch(() => undefined);
     }
-  }
+  }, (_index, result) => {
+    if (result.row) counted.push(result.row);
+    if (result.between) widths.push(result.between);
+    if (result.outside) leftScope.push(result.outside);
+    if (result.problem) problems.push(result.problem);
+    stop?.();
+  });
   return { counted, problems, widths, leftScope };
 }
 
@@ -458,7 +465,7 @@ export function partsBesideRepresentative(model: SiteModel, inventory: Inventory
  * one on every page: the sweep opens it on all of them), in the window the sweep opens it in there. What the gate would refuse after the sweep is told now, unless the
  * model accepts it as how the site is, the way the gate does.
  */
-async function componentOnPageTypes(env: Env, model: SiteModel, id: string, recipe: Recipe & { start: NonNullable<Recipe["start"]> }, post: Postcondition | null): Promise<NonNullable<SiteCheck["replays"][number]["onPageTypes"]>> {
+async function componentOnPageTypes(env: Env, model: SiteModel, id: string, recipe: Recipe & { start: NonNullable<Recipe["start"]> }, post: Postcondition | null, evidence?: StateInstance[]): Promise<NonNullable<SiteCheck["replays"][number]["onPageTypes"]>> {
   const component = model.components.find((entry) => entry.id === id)!;
   const size = windowOnPageTypes({ width: recipe.start.width, height: recipe.start.height }, component.viewport);
   const rows: NonNullable<SiteCheck["replays"][number]["onPageTypes"]> = [];
@@ -466,7 +473,16 @@ async function componentOnPageTypes(env: Env, model: SiteModel, id: string, reci
     const type = model.pageTypes.find((entry) => entry.id === typeId);
     if (!type) continue;
     const opened = await openComponentOn(env, recipe, post, type.representative, size);
-    await opened.surface?.context.close().catch(() => undefined);
+    try {
+      if (evidence && opened.reached && opened.surface) {
+        const shot = join("site-check-components", id, `${typeId}.png`);
+        const base = { pageType: typeId, url: type.representative, viewport: size };
+        const measured = await componentInstance(env.runDir, shot, base, opened).catch(() => null);
+        if (measured) evidence.push(measured);
+      }
+    } finally {
+      await opened.surface?.context.close().catch(() => undefined);
+    }
     const accepted = acceptedGapFor(model, { check: NOT_OPENED_ON_PAGE_TYPE, page: type.representative, component: id }) !== undefined;
     rows.push({ pageType: typeId, url: type.representative, viewport: size, reached: opened.reached, reasonNl: opened.reasonNl, accepted });
   }
@@ -501,11 +517,20 @@ async function searchTermProblem(env: Env, chosen: { term: string; page: string 
  * a component that does not open on one of its page types, as the sweep will open it. The
  * outcome is written next to the model; the sweep only accepts a model that passed.
  */
-export async function checkSite(runDir: string, options: { navigationDelayMs?: number; progress?: (line: string) => void } = {}): Promise<SiteCheck> {
-  return recordTimeline(runDir, "check-site", () => checkSiteRecorded(runDir, options));
+interface CheckSiteOptions {
+  atOnce?: number | undefined;
+  captureComponents?: boolean | undefined;
+  navigationDelayMs?: number;
+  progress?: (line: string) => void;
 }
 
-async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: number; progress?: (line: string) => void }): Promise<SiteCheck> {
+export async function checkSite(runDir: string, options: CheckSiteOptions = {}): Promise<SiteCheck> {
+  const settings = sweepAtOnce(runDir, options.atOnce ?? 1);
+  const spacing = options.navigationDelayMs === undefined ? settings : { ...settings, navigationDelayMs: options.navigationDelayMs, paced: true };
+  return recordTimeline(runDir, "check-site", () => withSpacing(spacing, () => checkSiteRecorded(runDir, options, settings.atOnce)));
+}
+
+async function checkSiteRecorded(runDir: string, options: CheckSiteOptions, atOnce: number): Promise<SiteCheck> {
   const startedAt = stepStart();
   const began = Date.now();
   // While it runs, a line per recipe: a check that a time limit cuts off still shows how far it came (#460).
@@ -528,7 +553,10 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
   const problems = parsed === null ? [`${SITE_MODEL_FILE} is geen geldige JSON`] : validateSiteModel(parsed, context);
   if (problems.length === 0) problems.push(...aliasRepresentatives(parsed as SiteModel, inventory));
   const replays: SiteCheck["replays"] = [];
-  const hintsNl: string[] = problems.length === 0 ? partsBesideRepresentative(parsed as SiteModel, inventory) : [];
+  const evidence: CheckedComponents["rows"] = {};
+  const cache = join(runDir, CHECKED_COMPONENTS);
+  await rm(cache, { force: true });
+  const hintsNl: string[] = [];
   let operables: SiteCheck["operables"];
   /** A blockade noted since `since` stops the check: such a refusal is no problem of the model, and nothing is written as rejected. */
   const stopAfter = (since: number): void => {
@@ -553,8 +581,10 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
       const env: Env = { ...(await replayEnv(browser, runDir, options.navigationDelayMs === undefined ? {} : { navigationDelayMs: options.navigationDelayMs })), reads: withRunTerms(runDir, model.readRequests ?? []) };
       const term = searchTermForRun(runDir);
       say(`${entries.length} ${entries.length === 1 ? "recept" : "recepten"} afspelen`);
-      for (const [index, entry] of entries.entries()) await timelineSpan(`check-site ${entry.kind} ${entry.id}`, async () => {
+      await inOrder(entries.length, atOnce, async (index) => {
         const entryStart = Date.now();
+        const entry = entries[index]!;
+        const replayProblems: string[] = [];
         const recipe = recipes[entry.recipe]!;
         let reasonNl: string | null = null;
         let before = "";
@@ -580,7 +610,7 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
           if (entry.sendsTo && reasonNl === null) {
             sendsTo = { pattern: entry.sendsTo, seen: seen.map((addresses) => sendsToCandidates(entry.sendsTo!, addresses)) };
             const problem = sendsToReplayProblem(`${entry.kind} "${entry.id}"`, entry.sendsTo, seen);
-            if (problem !== null) problems.push(problem);
+            if (problem !== null) replayProblems.push(problem);
           }
         }
         // Steps that ran but did not get there, in a recipe that searches: the postcondition may name the term of an earlier run.
@@ -588,15 +618,21 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
           const literal = literalSearchTermNl(recipe.steps, entry.postcondition, term);
           if (literal) reasonNl = `${reasonNl}. ${literal}`;
         }
-        const onPageTypes = entry.kind === "component" && reasonNl === null && recipe.start ? await componentOnPageTypes(env, model, entry.id, { ...recipe, start: recipe.start }, entry.postcondition) : undefined;
+        const instances: StateInstance[] | undefined = options.captureComponents ? [] : undefined;
+        const onPageTypes = entry.kind === "component" && reasonNl === null && recipe.start ? await componentOnPageTypes(env, model, entry.id, { ...recipe, start: recipe.start }, entry.postcondition, instances) : undefined;
         stopAfter(entryStart);
         say(`${index + 1}/${entries.length} ${reasonNl === null ? "ok  " : "FOUT"} ${entry.kind} ${entry.id} (recept ${entry.recipe})`);
-        replays.push({ kind: entry.kind, id: entry.id, recipe: entry.recipe, ok: reasonNl === null, reasonNl, before, after, ...(onPageTypes ? { onPageTypes } : {}), ...(sendsTo ? { sendsTo } : {}) });
-        if (reasonNl !== null) problems.push(`${entry.kind} "${entry.id}" (recept ${entry.recipe}): ${reasonNl}`);
+        const replay = { kind: entry.kind, id: entry.id, recipe: entry.recipe, ok: reasonNl === null, reasonNl, before, after, ...(onPageTypes ? { onPageTypes } : {}), ...(sendsTo ? { sendsTo } : {}) };
+        if (reasonNl !== null) replayProblems.push(`${entry.kind} "${entry.id}" (recept ${entry.recipe}): ${reasonNl}`);
         for (const row of onPageTypes ?? []) {
           if (row.reached || row.accepted) continue;
-          problems.push(`component "${entry.id}" (recept ${entry.recipe}): gaat op paginatype "${row.pageType}" (${row.url}) niet open in een staand venster van ${row.viewport.width} bij ${row.viewport.height}: ${row.reasonNl ?? "geen reden vastgelegd"}. ${notOpenedAdviceNl(row.reasonNl)}${model.components.find((component) => component.id === entry.id)?.siteWide ? ' Het onderdeel heeft "pageTypes": "all"; staat het niet op elke pagina, geef dan de lijst van paginatypen waar het wel staat.' : ""}`);
+          replayProblems.push(`component "${entry.id}" (recept ${entry.recipe}): gaat op paginatype "${row.pageType}" (${row.url}) niet open in een staand venster van ${row.viewport.width} bij ${row.viewport.height}: ${row.reasonNl ?? "geen reden vastgelegd"}. ${notOpenedAdviceNl(row.reasonNl)}${model.components.find((component) => component.id === entry.id)?.siteWide ? ' Het onderdeel heeft "pageTypes": "all"; staat het niet op elke pagina, geef dan de lijst van paginatypen waar het wel staat.' : ""}`);
         }
+        return { replay, replayProblems, instances };
+      }, (_index, { replay, replayProblems, instances }) => {
+        if (instances?.length) evidence[replay.id] = { recipeSha256: sha256(canonicalJson(recipes[replay.recipe]!)), instances };
+        replays.push(replay);
+        problems.push(...replayProblems);
       });
       // Another search term has to stand in the text of the page the explorer named.
       if (model.searchTerm) {
@@ -609,8 +645,7 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
       if (replays.every((replay) => replay.kind !== "blocker" || replay.ok)) {
         say("tellen wat er te bedienen is op elk paginatype");
         const countStart = Date.now();
-        const { counted, problems: notCounted, widths, leftScope } = await countOperables(env, model, recipes, () => stopAfter(countStart));
-        stopAfter(countStart);
+        const { counted, problems: notCounted, widths, leftScope } = await countOperables(env, model, recipes, atOnce, () => stopAfter(countStart));
         const compared = uncoveredOperables(model, recipes, counted);
         hintsNl.push(...widthHints(model, recipes, widths));
         hintsNl.push(...leftScope);
@@ -637,6 +672,7 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
   }
   const check: SiteCheck = { ok: problems.length === 0, siteSha256: await sha256File(path), checkedAt: new Date().toISOString(), seconds: Math.round((Date.now() - began) / 1000), problems, replays, unusedRecipes, ...(operables ? { operables } : {}), ...(hintsNl.length > 0 ? { hintsNl } : {}) };
   await writeJson(join(runDir, SITE_CHECK_FILE), check);
+  if (check.ok && options.captureComponents) await writeJson(cache, { siteSha256: check.siteSha256, checkedAt: check.checkedAt, rows: evidence });
   // Which read requests the run lets through is part of its record, as the permission to write is.
   if (check.ok) await recordReads(runDir, withRunTerms(runDir, (await readSiteModel(runDir))?.readRequests ?? []));
   await writeManifest(runDir, { command: "check-site", startedAt, ok: check.ok, problems: problems.length, replays: replays.length });

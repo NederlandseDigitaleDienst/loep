@@ -659,11 +659,25 @@
     return label && isVisible(label) ? label : null;
   }
 
+  /** A custom choice may paint its box on the sibling inside its native input's label. */
+  function focusSurface(element) {
+    if (!element.matches?.('input[type=checkbox],input[type=radio]') || isVisible(element) && !visuallyHidden(element)) return element;
+    const sibling = element.nextElementSibling;
+    const label = element.closest("label");
+    if (!sibling || !label || ![...(element.labels ?? [])].includes(label) || !isVisible(sibling) || sibling.matches(INTERACTIVE)) return element;
+    const style = getComputedStyle(sibling);
+    const drawn = parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== "none" || style.boxShadow !== "none"
+      || toRgba(style.backgroundColor)[3] > 0 || sibling.localName === "svg";
+    return drawn ? sibling : element;
+  }
+
   /**
    * What draws a checkbox or radio button whose input is clipped to a pixel (a visually hidden
    * class): its host or label. shownAs keeps the input itself, as it is still on the page.
    */
   function drawnBy(element) {
+    const surface = focusSurface(element);
+    if (surface !== element) return surface;
     return element.matches?.(STANDS_IN) && isVisible(element) && visuallyHidden(element) ? standIn(element) : null;
   }
 
@@ -1037,7 +1051,9 @@
       const closes = following === null || (level !== null && (headingLevel(following) ?? 0) <= level);
       // The heading of a closed expander has its content one activation away.
       const expands = heading.querySelector("[aria-expanded],button") !== null || closestComposed(heading, "[aria-expanded],summary,button") !== null;
-      if (after.length === 0 && closes && !expands) {
+      const describedControls = block && [...block.querySelectorAll("a[href],button,[role=link],[role=button],img")].some((element) =>
+        !!(heading.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) && !heading.contains(element) && isVisible(element));
+      if (after.length === 0 && closes && !expands && !describedControls) {
         headingsWithoutContent.push({ ...brief(heading), nextHeading: following ? `h${headingLevel(following)} ${text(following, 60)}` : null, controlsAfter: controlsAfter.slice(0, 3), before: before.slice(-3) });
       }
     }
@@ -1084,7 +1100,13 @@
       const whole = children.length === 1 && element.localName === "p" && lead.length <= 100;
       if (!breaksAfter && !whole) continue;
       const rest = squash(children.slice(1).map((node) => node.textContent).join(" ")).slice(0, 80);
-      boldLeads.push({ tag: element.localName, path: path(element), region: region(element), text: lead, kind: whole ? "whole-paragraph" : "lead-and-break", followedBy: rest });
+      const neighbor = (node) => node && isVisible(node) ? { tag: node.localName, text: text(node, 180) } : null;
+      const parent = element.parentElement;
+      const next = whole ? neighbor(element.nextElementSibling) : null;
+      const context = next ? { previous: neighbor(element.previousElementSibling), next,
+        container: parent ? { tag: parent.localName, classes: parent.getAttribute("class"), background: getComputedStyle(parent).backgroundColor } : null,
+        heading: headingContext(element, headings), role: element.getAttribute("role") } : null;
+      boldLeads.push({ tag: element.localName, path: path(element), region: region(element), text: lead, kind: whole ? "whole-paragraph" : "lead-and-break", followedBy: rest, context });
     }
 
     // Lines inside one element that each start with a dash: a list typed by hand.
@@ -1115,6 +1137,25 @@
     const all = [...deepElements()];
     const select = (selector) => all.filter((element) => element.matches(selector));
 
+    const gestureSelectors = {
+      draggable: '[draggable="true"]',
+      customSlider: '[role=slider]:not(input),[role=scrollbar],[role=separator][tabindex]',
+      maps: '.leaflet-container,.mapboxgl-map,[data-interactive-map]',
+      galleries: '[aria-roledescription*=carousel i],[aria-roledescription*=carrousel i],[class*=carousel i],[class*=gallery i],[class*=galerij i],[class*=swipe i]',
+      handles: '[class*=drag-handle i],[class*=draghandle i],[class*=resize-handle i],[class*=slider-handle i],[class*=range-thumb i],[class*=schuif-knop i],[role=slider]:not(input)',
+      sortable: '[data-sortable],[class~=sortable],[aria-grabbed],[aria-dropeffect]',
+      canvas: 'canvas',
+      signature: '[data-signature-pad],[class*=signature-pad i],[class*=handtekening-pad i]',
+      inlineHandlers: '[ondragstart],[ondrag],[ondragover],[ondrop],[onpointermove],[onmousemove],[ontouchmove]',
+    };
+    const gestureElements = select(Object.values(gestureSelectors).join(",")).filter(isVisible);
+    const gestureCandidates = Object.fromEntries(Object.entries(gestureSelectors).map(([kind, selector]) => {
+      const visible = gestureElements.filter((element) => element.matches(selector) && (kind !== "galleries" || element.querySelectorAll("img").length > 1 || element.hasAttribute("aria-roledescription")));
+      return [kind, { total: visible.length, examples: visible.slice(0, 5).map((element) => ({
+        path: path(element), tag: element.localName, role: element.getAttribute("role"), label: element.getAttribute("aria-label") || text(element, 90),
+      })) }];
+    }));
+
     const headings = select(HEADING).map((element) => ({
       ...describe(element),
       level: headingLevel(element),
@@ -1126,19 +1167,25 @@
         "[role=main],[role=navigation],[role=banner],[role=contentinfo],[role=complementary],[role=search],[role=region],[role=form]",
     )
       .filter(isVisible)
-      .map((element) => ({ ...describe(element), inMain: closestComposed(composedParent(element), "main,[role=main]") !== null }));
+      .map((element) => ({ ...describe(element), position: getComputedStyle(element).position, inMain: closestComposed(composedParent(element), "main,[role=main]") !== null }));
 
     const images = select("img,svg,[role=img],canvas,input[type=image],area,object,embed")
       .filter((element) => element.localName !== "svg" || !element.parentElement?.closest("svg"))
-      .map((element) => ({
-        ...describe(element),
-        alt: element.getAttribute("alt"),
-        src: member(element, "currentSrc") || element.getAttribute("src") || null,
-        svgTitle: element.localName === "svg" ? (element.querySelector(":scope > title")?.textContent ?? null) : null,
-        inInteractive: closestComposed(composedParent(element) ?? element, INTERACTIVE)?.localName ?? null,
-        interactiveText: text(closestComposed(composedParent(element) ?? element, INTERACTIVE) ?? document.createElement("i"), 80),
-        context: headingContext(element, visibleHeadings),
-      }));
+      .map((element) => {
+        const control = closestComposed(composedParent(element) ?? element, `${CONTROL},[contenteditable=""],[contenteditable=true]`);
+        const alt = element.getAttribute("alt");
+        const adjacent = element.localName === "img" && alt === null ? closestComposed(composedParent(element), SENTENCE) : null;
+        return {
+          ...describe(element),
+          alt,
+          src: member(element, "currentSrc") || element.getAttribute("src") || null,
+          svgTitle: element.localName === "svg" ? (element.querySelector(":scope > title")?.textContent ?? null) : null,
+          inInteractive: control?.localName ?? null,
+          interactiveText: control ? text(control, 80) : "",
+          context: headingContext(element, visibleHeadings),
+          ...(adjacent ? { contextText: text(adjacent, 300), contextTag: adjacent.localName } : {}),
+        };
+      });
 
     const backgroundImages = all
       .filter((element) => isVisible(element) && getComputedStyle(element).backgroundImage.includes("url("))
@@ -1219,6 +1266,7 @@
       controls,
       clickables: clickables(),
       structure: structureCandidates(visibleHeadings),
+      gestureCandidates,
       langParts,
       iframes,
       tables,
@@ -1467,7 +1515,7 @@
    * disappears: a line cut off by more than TEXT_CUT_MIN_PX pixels, or a line out of sight.
    * `pixels` is how far text sticks out at most, also when that is too little to count.
    */
-  function textCut(element) {
+  function textCut(element, measureCharacters = false) {
     const outer = element.getBoundingClientRect();
     const box = { left: outer.left + element.clientLeft, top: outer.top + element.clientTop };
     box.right = box.left + element.clientWidth;
@@ -1475,21 +1523,34 @@
     let linesCut = 0;
     let linesHidden = 0;
     let pixels = 0;
+    const countHidden = measureCharacters && Number.isFinite(Number.parseInt(getComputedStyle(element).webkitLineClamp, 10)) && element.textContent.length <= 2400;
+    let hiddenCharacters = countHidden ? 0 : null;
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (!node.textContent.trim() || !isVisible(node.parentElement)) continue;
       const range = document.createRange();
       range.selectNodeContents(node);
+      let cut = false;
       for (const rect of range.getClientRects()) {
         if (rect.width < 1 || rect.height < 1) continue;
         const outside = Math.max(box.left - rect.left, box.top - rect.top, rect.right - box.right, rect.bottom - box.bottom, 0);
         pixels = Math.max(pixels, Math.round(outside));
         if (outside <= TEXT_CUT_MIN_PX) continue;
+        cut = true;
         linesCut++;
         if (rect.top >= box.bottom || rect.bottom <= box.top || rect.left >= box.right || rect.right <= box.left) linesHidden++;
       }
+      if (countHidden && cut) {
+        for (let index = 0; index < node.textContent.length; index++) {
+          if (/\s/.test(node.textContent[index])) continue;
+          range.setStart(node, index);
+          range.setEnd(node, index + 1);
+          const ink = range.getBoundingClientRect();
+          if (ink.width > 0 && ink.height > 0 && (ink.top >= box.bottom || ink.bottom <= box.top || ink.left >= box.right || ink.right <= box.left)) hiddenCharacters++;
+        }
+      }
     }
-    return { lost: linesCut > 0, linesCut, linesHidden, pixels };
+    return { lost: linesCut > 0, linesCut, linesHidden, pixels, ...(countHidden ? { hiddenCharacters } : {}) };
   }
 
   /**
@@ -1517,7 +1578,7 @@
     return `${count}:${hash}`;
   }
 
-  function overflowReport() {
+  function overflowReport(measureCharacters = false) {
     const viewportWidth = document.documentElement.clientWidth;
     const scrollWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
     const offenders = [];
@@ -1538,7 +1599,7 @@
           scroll: [element.scrollWidth, element.scrollHeight],
           client: [element.clientWidth, element.clientHeight],
           textOverflow: style.textOverflow,
-          textCut: textCut(element),
+          textCut: textCut(element, measureCharacters),
         });
       }
     }
@@ -1664,28 +1725,66 @@
       .filter((src) => /^https?:/.test(src));
   }
 
+  /** Flat adjacent colours used to compare a border taken during an actual focus stop. */
+  function focusedBorder(element, style) {
+    if (!element.matches("a,button,input,select,textarea,[role=button],[role=checkbox]") || style.borderTopStyle === "none" || !parseFloat(style.borderTopWidth)) return null;
+    for (let ancestor = composedParent(element); ancestor; ancestor = composedParent(ancestor)) {
+      const painted = getComputedStyle(ancestor);
+      if (painted.backgroundImage !== "none" || painted.backgroundBlendMode !== "normal" || painted.mixBlendMode !== "normal" || painted.opacity !== "1" || painted.filter !== "none") return null;
+      const outside = toRgba(painted.backgroundColor);
+      if (outside[3] === 0) continue;
+      if (outside[3] !== 1) return null;
+      return { outside: outside.slice(0, 3), edge: toRgba(style.borderTopColor), fill: toRgba(style.backgroundColor),
+        css: `${style.borderTopStyle} ${style.borderTopWidth} ${style.borderTopColor}`, appearance: style.appearance };
+    }
+    return null;
+  }
+
   function focusState() {
     const element = deepActiveElement();
     if (!element || element === document.body || element === document.documentElement) return null;
-    const style = getComputedStyle(element);
-    const rect = element.getBoundingClientRect();
-    const centre = [rect.x + rect.width / 2, rect.y + rect.height / 2];
-    let top = document.elementFromPoint(centre[0], centre[1]);
-    for (let inner = top?.shadowRoot?.elementFromPoint(centre[0], centre[1]); inner && inner !== top; inner = top.shadowRoot?.elementFromPoint(centre[0], centre[1])) {
-      top = inner;
-    }
+    const surface = focusSurface(element);
+    const style = getComputedStyle(surface);
+    const rect = surface.getBoundingClientRect();
+    const topAt = (x, y) => {
+      let top = document.elementFromPoint(x, y);
+      for (let inner = top?.shadowRoot?.elementFromPoint(x, y); inner && inner !== top; inner = top.shadowRoot?.elementFromPoint(x, y)) top = inner;
+      return top;
+    };
+    const top = topAt(rect.x + rect.width / 2, rect.y + rect.height / 2);
     // Something else is painted over the centre of the focused element (WCAG 2.4.11).
-    const covered = top !== null && top !== element && !isComposedAncestor(element, top) && !isComposedAncestor(top, element);
+    const reachesSurface = (top) => top !== null && (top === surface || top === element || isComposedAncestor(surface, top) || isComposedAncestor(element, top));
+    const covered = top !== null && !reachesSurface(top) && !isComposedAncestor(top, surface);
+    let coveragePoints = null;
+    if (covered) {
+      let examined = 0;
+      let targetHits = 0;
+      for (const fragment of [...surface.getClientRects()].slice(0, 4)) {
+        const [left, right] = [Math.max(0, fragment.left), Math.min(innerWidth, fragment.right)];
+        const [upper, lower] = [Math.max(0, fragment.top), Math.min(innerHeight, fragment.bottom)];
+        if (right <= left || lower <= upper) continue;
+        for (const x of [0.2, 0.5, 0.8]) for (const y of [0.2, 0.5, 0.8]) {
+          const hit = topAt(left + (right - left) * x, upper + (lower - upper) * y);
+          examined++;
+          if (reachesSurface(hit)) targetHits++;
+        }
+      }
+      coveragePoints = { examined, targetHits };
+    }
     return {
       ...describe(element),
+      ...(surface !== element ? { focusDrawnBy: path(surface) } : {}),
       scroll: [window.scrollX, window.scrollY],
       inViewport: rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth,
       viewportBox: { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) },
       outline: `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`,
       outlineOffset: style.outlineOffset,
       boxShadow: style.boxShadow,
+      borderAtFocus: focusedBorder(element, style),
       focusVisible: element.matches(":focus-visible"),
+      insideHeader: Boolean(closestComposed(element, "header,[role=banner]")),
       coveredBy: covered ? describe(top).path : null,
+      ...(coveragePoints ? { coveragePoints } : {}),
       href: element.getAttribute("href"),
       // The arrow probe tries a radio button, whose group is one Tab stop, and leaves a text field alone.
       inputType: element.localName === "input" ? element.type : null,
@@ -1716,8 +1815,9 @@
   function paintedBox(ref) {
     const element = registered(ref);
     if (!element) return null;
-    const rect = element.getBoundingClientRect();
-    return { visible: isVisible(element), viewportBox: { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) } };
+    const surface = focusSurface(element);
+    const rect = surface.getBoundingClientRect();
+    return { visible: isVisible(surface), viewportBox: { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) } };
   }
 
   function isComposedAncestor(ancestor, element) {
@@ -1853,13 +1953,47 @@
     return false;
   }
 
-  function targetSizes() {
+  function targetSizes(includePointerNavigation = false) {
     const lines = new Map();
-    return deepQueryAll(INTERACTIVE)
+    const interactive = deepQueryAll(INTERACTIVE);
+    const pointer = includePointerNavigation ? deepQueryAll("nav *,[role=navigation] *").filter((element) => {
+      if (closestComposed(element, INTERACTIVE) || element.querySelector(INTERACTIVE) || !isVisible(element)) return false;
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0 || rect.width >= 24 && rect.height >= 24) return false;
+      if (getComputedStyle(element).pointerEvents === "none") return false;
+      const signals = clickSignals(element);
+      const icon = ["::before", "::after"].some((pseudo) => !["none", "normal", '""'].includes(getComputedStyle(element, pseudo).content));
+      return signals.includes("onclick") || signals.includes("click-listener") || icon && signals.includes("cursor: pointer");
+    }).slice(0, 30) : [];
+    return [...interactive, ...pointer]
       .filter((element) => shownAs(element) !== null && !member(element, "disabled"))
-      .map((element) => {
-        const rect = shownAs(element).getBoundingClientRect();
-        return { ...describe(element), width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10, inlineInText: inlineInText(element, lines) };
+      .flatMap((element) => {
+        const shown = shownAs(element);
+        for (let ancestor = shown; ancestor && ancestor !== document.body; ancestor = composedParent(ancestor)) {
+          const style = getComputedStyle(ancestor);
+          if (style.clipPath === "inset(50%)" || /^(?:absolute|fixed)$/.test(style.position) && style.clip === "rect(0px, 0px, 0px, 0px)") return [];
+        }
+        const rect = shown.getBoundingClientRect();
+        const data = describe(element);
+        const inProse = inlineInText(element, lines);
+        let { left, right, top, bottom } = rect;
+        if (includePointerNavigation && closestComposed(shown, "nav,[role=navigation]")) {
+          for (let parent = composedParent(shown); parent && parent !== document.body; parent = composedParent(parent)) {
+            const style = getComputedStyle(parent);
+            const boundary = parent.getBoundingClientRect();
+            if (["auto", "scroll", "hidden", "clip"].includes(style.overflowX)) {
+              left = Math.max(left, boundary.left);
+              right = Math.min(right, boundary.right);
+            }
+            if (["auto", "scroll", "hidden", "clip"].includes(style.overflowY)) {
+              top = Math.max(top, boundary.top);
+              bottom = Math.min(bottom, boundary.bottom);
+            }
+          }
+          if (left >= right || top >= bottom) return [];
+        }
+        data.box = { x: left + scrollX, y: top + scrollY, width: right - left, height: bottom - top };
+        return [{ ...data, width: Math.round((right - left) * 10) / 10, height: Math.round((bottom - top) * 10) / 10, inlineInText: inProse }];
       });
   }
 
@@ -2041,20 +2175,29 @@
     };
   }
 
-  /**
-   * Visible forms with their fields and the control that submits them. With `withoutFields`, also a
-   * visible form that has no field but a control that submits it, such as a form with only a button to withdraw.
-   */
+  /** Visible forms with their fields and the control that submits them. */
   function formsReport(withoutFields = false) {
-    const forms = deepQueryAll("form,[role=form]").filter((form) => fieldsWithin(form).length > 0 || (withoutFields && form.localName === "form" && composedWithin(form, "button[type=submit],button:not([type]),input[type=submit],input[type=image]").length > 0));
-    return forms.map((form) => {
-      const buttons = composedWithin(form, "button,input[type=submit],[role=button]");
-      const submit =
+    return deepQueryAll("form,[role=form]").flatMap((form) => {
+      const fields = fieldsWithin(form).map(describeField);
+      const buttons = composedWithin(form, "button,input[type=submit],input[type=image],[role=button]");
+      const nativeSubmit = buttons.find((button) => !button.disabled && (button.type === "submit" || button.type === "image"));
+      const submit = !fields.length ? nativeSubmit ?? null :
         buttons.find((button) => button.getAttribute("type") === "submit") ??
+        nativeSubmit ??
         buttons.find((button) => /verstu|verzend|zoek|opslaan|aanmaken|bewaar|indienen|submit|send|search/i.test(text(button))) ??
         buttons.at(-1) ??
         null;
-      return { ...describe(form), fields: fieldsWithin(form).map(describeField), submit: submit ? describe(submit) : null, action: formAction(form, submit) };
+      const action = formAction(form, submit);
+      if (!fields.length && !(withoutFields && form.localName === "form" && nativeSubmit && action)) return [];
+      const preceding = [];
+      if (!fields.length) {
+        let earlier = form.previousElementSibling;
+        while (earlier && preceding.length < 2 && /^(h[1-6]|p)$/.test(earlier.localName)) {
+          if (shownAs(earlier) !== null) preceding.unshift(text(earlier).slice(0, 400));
+          earlier = earlier.previousElementSibling;
+        }
+      }
+      return [{ ...describe(form), fields, submit: submit ? describe(submit) : null, action, preceding }];
     });
   }
 
@@ -2340,9 +2483,14 @@
     return { messages, textOutsideRegions: [...new Set(outside)].slice(0, 10), focusAfter: focus };
   }
 
-  function fieldStates(formRef) {
+  function fieldStates(formRef, appearance = false) {
     const form = registered(formRef);
-    return form ? fieldsWithin(form).map(describeField) : [];
+    return form ? fieldsWithin(form).map((field) => {
+      const observed = describeField(field);
+      if (!appearance || !isVisible(field)) return observed;
+      const style = getComputedStyle(field);
+      return { ...observed, appearance: { colour: style.color, background: style.backgroundColor, border: style.borderColor, outline: style.outline, shadow: style.boxShadow } };
+    }) : [];
   }
 
   /**
@@ -3352,7 +3500,18 @@
       if (textNodes.length === 0 || !isVisible(element) || visuallyHidden(element)) continue;
       const style = getComputedStyle(element);
       let opacity = 1;
-      for (let current = element; current; current = composedParent(current)) opacity *= Number(getComputedStyle(current).opacity);
+      let background;
+      let flat = true;
+      for (let current = element; current; current = composedParent(current)) {
+        const paint = current === element ? style : getComputedStyle(current);
+        opacity *= Number(paint.opacity);
+        if (paint.mixBlendMode !== "normal" || paint.filter !== "none") flat = false;
+        if (background || !flat) continue;
+        if (paint.backgroundImage !== "none") flat = false;
+        const rgba = toRgba(paint.backgroundColor);
+        if (rgba[3] === 1) background = rgba.slice(0, 3);
+        else if (rgba[3] > 0) flat = false;
+      }
       const range = document.createRange();
       for (const node of textNodes) {
         range.selectNodeContents(node);
@@ -3361,6 +3520,7 @@
           runs.push({
             text: node.textContent.replace(/\s+/g, " ").trim().slice(0, 60),
             colour: toRgba(style.color),
+            ...(flat && background && opacity === 1 ? { flatBackground: background } : {}),
             opacity: Math.round(opacity * 100) / 100,
             fontSizePx: Math.round(Number.parseFloat(style.fontSize) * 10) / 10,
             bold: Number(style.fontWeight) >= 700,
@@ -3415,15 +3575,24 @@
 
   /** Small images and icons with their position, for measuring their contrast on a screenshot. */
   function graphicBoxes() {
-    return deepQueryAll("svg,img,[role=img]")
+    const iconButtons = deepQueryAll("button,[role=button]").filter((element) => {
+      if (!isVisible(element) || text(element, 60)) return false;
+      return ["::before", "::after"].some((part) => {
+        const content = getComputedStyle(element, part).content;
+        return /[\uE000-\uF8FF]/u.test(content ?? "");
+      });
+    });
+    return [...new Set([...deepQueryAll("svg,img,[role=img]"), ...iconButtons])]
       .filter((element) => {
         if (!isVisible(element) || (element.localName === "svg" && element.parentElement?.closest("svg"))) return false;
         const rect = element.getBoundingClientRect();
         return rect.width >= 8 && rect.height >= 8 && rect.width <= 96 && rect.height <= 96;
       })
       .map((element) => {
-        const control = closestComposed(composedParent(element) ?? element, INTERACTIVE);
-        return { ...describe(element), inControl: control ? `${control.localName}: "${text(control, 60)}"` : null, controlHasText: control ? text(control, 60).length > 0 : null };
+        const control = element.matches(INTERACTIVE) ? element : closestComposed(composedParent(element) ?? element, INTERACTIVE);
+        const caption = control ? text(control, 60) : "";
+        const name = caption || control?.getAttribute("aria-label") || control?.getAttribute("title") || "";
+        return { ...describe(element), inControl: control ? `${control.localName}: "${name.slice(0, 60)}"` : null, controlHasText: control ? caption.length > 0 : null };
       });
   }
 
@@ -3669,6 +3838,7 @@
     fullscreenState,
     clickables,
     paintedBox,
+    focusSurface,
     settingControls,
     bodyText,
     frameSources,

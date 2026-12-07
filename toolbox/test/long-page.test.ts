@@ -59,13 +59,16 @@ async function runFor(paths: string[]): Promise<string> {
 
 test("a very tall page is pictured down to the limit, and a page that fails twice does not stop collect but is a gap of the gate", { timeout: 600_000 }, async () => {
   const dir = await runFor(["/a", "/long", "/gone"]);
-  await collect({ run: dir });
+  await collect({ run: dir, parallelViewports: new Set(["long"]) });
 
   // The tall page: the picture stops at the limit, and its facts say so.
   const facts = await readJson<Facts>(join(dir, "pages", "long", "facts.json"));
   assert.equal(facts.screenshotClippedAt?.limit, MAX_SCREENSHOT_HEIGHT);
   assert.ok(facts.screenshotClippedAt!.pageHeight >= 40000, String(facts.screenshotClippedAt!.pageHeight));
   assert.equal(PNG.sync.read(readFileSync(join(dir, "pages", "long", "screenshot-light.png"))).height, MAX_SCREENSHOT_HEIGHT);
+  for (const probe of ["tabwalk", "tabwalk-dark", "tabwalk-narrow", "reflow", "zoom200", "portrait", "smallest", "widths", "skiplink", "motion", "media", "textspacing"]) {
+    assert.ok(existsSync(join(dir, "pages", "long", "probes", `${probe}.json`)), probe);
+  }
   assert.equal((await readJson<Facts>(join(dir, "pages", "a", "facts.json"))).screenshotClippedAt, undefined, "a short page is pictured whole");
 
   // The page that never loads: its facts hold the error, it has no stamp, and the rest was measured.
@@ -103,6 +106,11 @@ test("contrast on a page taller than the limit measures the text below it in pic
     assert.ok(bottom.box.y > 30000 && bottom.box.y < 30200, `the place stays the place on the page: ${bottom.box.y}`);
     assert.equal(light.outcome, "failed");
     assert.equal(light.ratio, 1.9);
+    await page.goto(`${origin}/long`);
+    const retried = await pageContrast(page, { limitDevicePixels: 8192 });
+    assert.equal(retried.screenshotClippedAt?.limit, 8192);
+    assert.equal(retried.measurements.find((entry) => entry.text.includes("Tekst onderaan"))?.outcome, bottom.outcome);
+    assert.equal(retried.measurements.find((entry) => entry.text.includes("Lichte tekst onderaan"))?.ratio, light.ratio);
   } finally {
     await browser.close();
   }

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { PNG } from "pngjs";
+import { colourShares, contrastRatio, floorRatio, ringColour } from "../../lib/contrast.ts";
 import { binary, binaryCommand, Unavailable } from "./registry.ts";
 
 const run = promisify(execFile);
@@ -18,6 +19,21 @@ export interface OcrAnswer {
   scale: number;
   /** How many of the words only the reading for scattered text found; absent when that reading was not asked for. */
   sparseWords?: number;
+  smallTextContrast?: ImageTextContrast[];
+}
+
+export interface ImageTextContrast {
+  text: string;
+  confidence: number;
+  box: Box;
+  foreground: string;
+  background: string;
+  /** Distance in source pixels from the box where the surrounding color was read. */
+  backgroundOffset?: number;
+  /** Strongest ratio from any painted pixel inside the word box, rounded down. */
+  bestPaintedRatio: number;
+  /** Other sizeable colours of the drawn letters against the same surface. */
+  frequentInk?: { foreground: string; ratio: number; share: number }[];
 }
 
 /** A word counts when Tesseract is at least this sure of it. */
@@ -220,6 +236,7 @@ interface Pass {
   psm: "6" | "11";
   extra?: string[];
   levelled?: boolean;
+  originalScale?: boolean;
 }
 
 /** Lines of text under each other, as in a block: what Tesseract is run with first. */
@@ -231,7 +248,7 @@ const BLOCK: Pass = { psm: "6" };
 const SPARSE: Pass = { psm: "11", levelled: true };
 
 /** Run Tesseract over a picture and return every word it reports, whatever its confidence. One run for each pass. */
-async function recognise(imagePath: string, passes: Pass[] = [BLOCK]): Promise<{ words: Word[][]; languages: string; scale: number }> {
+async function recognise(imagePath: string, passes: Pass[] = [BLOCK]): Promise<{ picture: PNG; words: Word[][]; languages: string; scale: number }> {
   const tesseract = await binary("tesseract");
   if (!tesseract.available) throw new Unavailable(tesseract.hint ?? "Tesseract ontbreekt");
   const picture = PNG.sync.read(await readFile(imagePath));
@@ -250,35 +267,70 @@ async function recognise(imagePath: string, passes: Pass[] = [BLOCK]): Promise<{
   const languages = tesseract.languages ?? "eng";
   const words = await Promise.all(
     passes.map(async (pass) => {
-      const stdout = await tesseractTsv([pass.levelled ? flat! : input, "-", "-l", languages, "--psm", pass.psm, ...(pass.extra ?? []), "tsv"]);
+      const path = pass.originalScale ? imagePath : pass.levelled ? flat! : input;
+      const wordScale = pass.originalScale ? 1 : scale;
+      const read = tesseractTsv([path, "-", "-l", languages, "--psm", pass.psm, ...(pass.extra ?? []), "tsv"]);
+      const stdout = await (pass.originalScale ? read.catch(() => "") : read);
       const found: Word[] = [];
       for (const row of stdout.split("\n").slice(1)) {
         const cells = row.split("\t");
         // Level 5 is a word; columns 7 to 10 are its box, the last two are confidence and text.
         if (cells[0] !== "5") continue;
-        const [left, top, width, height] = cells.slice(6, 10).map((cell) => Number(cell) / scale) as [number, number, number, number];
+        const [left, top, width, height] = cells.slice(6, 10).map((cell) => Number(cell) / wordScale) as [number, number, number, number];
         found.push({ text: (cells[11] ?? "").trim(), confidence: Number(cells[10]), line: cells.slice(2, 5).join("."), box: { x: left, y: top, width, height } });
       }
       return found;
     }),
   );
-  return { words, languages, scale };
+  return { picture, words, languages, scale };
 }
 
 /** In the reading for scattered text one letter is a word too: a letter on a button, a step of a scale. */
 const SPARSE_WORD = /[\p{L}\p{N}]/u;
 
+/** OCR locates the word. Compare the strongest pixel inside the box with the surface around it. */
+export function smallImageTextContrast(image: PNG, words: Word[], displayScale = 1): ImageTextContrast[] {
+  const hex = (colour: number[]) => "#" + colour.map((channel) => channel.toString(16).padStart(2, "0")).join("");
+  return words.flatMap(({ text, confidence, box }) => {
+    if (confidence < MIN_CONFIDENCE || !/^\p{L}{3,}$/u.test(text) || box.height < 6 || box.height * displayScale > 12) return [];
+    if (box.x < 3 || box.y < 3 || box.x + box.width + 3 > image.width || box.y + box.height + 3 > image.height) return [];
+    let surface = ringColour(image, box, 3);
+    let backgroundOffset;
+    if (displayScale < 1 && (!surface || surface.share < .8)) {
+      const nearest = ringColour(image, box, 1);
+      const next = ringColour(image, box, 2);
+      if (nearest && next && nearest.share >= .8 && next.share >= .8 && nearest.colour.every((channel, index) => channel === next.colour[index])) {
+        surface = next;
+        backgroundOffset = 2;
+      }
+    }
+    if (!surface || surface.share < 0.8) return [];
+    const palette = colourShares(image, box).map((sample) => ({ ...sample, ratio: contrastRatio(sample.colour, surface.colour) }));
+    const strongest = palette.reduce<{ ratio: number; colour: number[] }>((best, sample) => sample.ratio > best.ratio ? sample : best,
+      { ratio: 1, colour: surface.colour });
+    if (strongest.ratio < 1.1 || strongest.ratio >= 4.5) return [];
+    const foreground = hex(strongest.colour);
+    const frequentInk = palette.filter(({ colour, ratio, share }) => ratio >= 2 && share >= 0.008 && hex(colour) !== foreground).slice(0, 4)
+      .map(({ colour, ratio, share }) => ({ foreground: hex(colour), ratio: floorRatio(ratio), share: Math.round(share * 1_000) / 1_000 }));
+    return [{ text, confidence, box, foreground, background: hex(surface.colour), bestPaintedRatio: floorRatio(strongest.ratio),
+      ...(backgroundOffset ? { backgroundOffset } : {}), ...(frequentInk.length ? { frequentInk } : {}) }];
+  });
+}
+
 /**
  * Read the text in a picture with Tesseract. Needs the binary; without it the method is unavailable.
  * With `sparse` a second reading looks for scattered words and letters, and adds the ones the first did not find.
  */
-export async function ocr(imagePath: string, options: { sparse?: boolean } = {}): Promise<OcrAnswer> {
-  const { words, languages, scale } = await recognise(imagePath, options.sparse ? [BLOCK, SPARSE] : [BLOCK]);
+export async function ocr(imagePath: string, options: { sparse?: boolean; smallTextContrast?: boolean; displayScale?: number } = {}): Promise<OcrAnswer> {
+  const passes = options.sparse ? [BLOCK, SPARSE] : [BLOCK];
+  if (options.smallTextContrast) passes.push({ psm: "11", originalScale: true });
+  const { picture, words, languages, scale } = await recognise(imagePath, passes);
   const kept = words[0]!.filter((word) => word.confidence >= MIN_CONFIDENCE && WORD.test(word.text));
-  const added = (words[1] ?? []).filter((word) => word.confidence >= MIN_CONFIDENCE && SPARSE_WORD.test(word.text) && !words[0]!.some((other) => overlapShare(other.box, word.box) > 0.5));
+  const added = (options.sparse ? words[1]! : []).filter((word) => word.confidence >= MIN_CONFIDENCE && SPARSE_WORD.test(word.text) && !words[0]!.some((other) => overlapShare(other.box, word.box) > 0.5));
   const all = [...kept, ...added];
   const text = all.map((word) => word.text).join(" ");
-  return { hasText: all.length >= 2, text: text.slice(0, 400), words: all.length, confidence: all.length > 0 ? Math.round(all.reduce((sum, word) => sum + word.confidence, 0) / all.length) : null, languages, scale, ...(options.sparse ? { sparseWords: added.length } : {}) };
+  const smallTextContrast = options.smallTextContrast ? smallImageTextContrast(picture, words.at(-1)!, options.displayScale) : undefined;
+  return { hasText: all.length >= 2, text: text.slice(0, 400), words: all.length, confidence: all.length > 0 ? Math.round(all.reduce((sum, word) => sum + word.confidence, 0) / all.length) : null, languages, scale, ...(options.sparse ? { sparseWords: added.length } : {}), ...(smallTextContrast ? { smallTextContrast } : {}) };
 }
 
 export interface OcrLine {

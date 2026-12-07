@@ -39,6 +39,8 @@ Every step of audit takes its own options; loep audit <stap> --help says which.
 
 const AUDIT_USAGE = `loep audit <stap> [options]
 
+  fast <url> --out <run> --site-model <directory> --name <site>
+                                         Make a report by independently judging shared live evidence.
   login --run <run> [--url <login page>] [--role <role>] [--out <file>]
                                          For a site behind a login: open a browser window in which a person logs in with a
                                          test account, and keep the session for the run. The password never reaches loep
@@ -65,11 +67,11 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          share one total of wall minutes, from explore to the verdict of the gate (default
                                          240); a new round starts only while a sweep still fits in what is left, and once
                                          none does the gate goes on with limitations
-  check-site --run <run>                 Validate site.json, replay every recipe in it and open every component on each of its
+  check-site --run <run> [--at-once <n>]  Validate site.json, replay every recipe in it and open every component on each of its
                                          page types as the sweep does; non-zero exit on problems
   sample --run <run> [--seed <text>]     Choose the pages to evaluate (all of them on a small site). Without --seed the random
                                          part follows the seed inventory made for the run
-  sweep --run <run> [--fresh] [--at-once <n>]
+  sweep --run <run> [--fresh] [--at-once <n>] [--document-max-mb <MiB>]
                                          The whole sweep as one command: collect, contrast, states and documents, in that order,
                                          with the same options. It stops at the first one that fails and names it. Each of the
                                          four can still be run alone
@@ -85,7 +87,8 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          Measure text contrast on screenshots, in light and dark
   states --run <run> [--fresh] [--at-once <n>]
                                          Probe what only shows after interaction: dialogs, form errors, keys, hover
-  documents --run <run>                  Fetch and measure the documents of the sample (pdf, office and plain text files): tags, title,
+  documents --run <run> [--document-max-mb <MiB>]
+                                         Fetch and measure the documents of the sample (pdf, office and plain text files): tags, title,
                                          language, headings, text alternatives, tables, links, PDF/UA-1 with veraPDF
   gate --run <run> [--out <dir>]         Decide whether the evidence is fit to judge on; exit 1 when it is not, 2 when
                                          the agent's look at the pictures is due, 3 when a new sweep can close the gaps (a
@@ -414,6 +417,7 @@ async function main(): Promise<void> {
     process.stdout.write(DEV_USAGE);
     return;
   }
+  if (argv[2] === "fast") return (await import("./commands/fast.ts")).fastCli(argv.slice(3));
   // Comparing per finding has its own steps and options; it parses them itself.
   if (argv[2] === "compare" && argv.includes("--findings")) return (await import("./commands/compare-findings.ts")).cli(argv.slice(3));
   if (argv[2] === "calibrate") return (await import("./commands/calibrate.ts")).cli(argv.slice(3)); // outside an evaluation: measures the instruments against the ACT test cases
@@ -516,6 +520,7 @@ async function main(): Promise<void> {
   if (command !== "inventory" && values.mailbox !== undefined) throw new Error("--mailbox hoort bij inventory: daar wordt voor de hele run vastgelegd welke mailbox er is");
   if (values["mail-link-origin"] !== undefined && (command !== "inventory" || values.mailbox === undefined)) throw new Error("--mail-link-origin hoort bij inventory, samen met --mailbox: daar wordt voor de hele run vastgelegd via welke partij links mogen lopen");
   if (command !== "inventory" && values["navigation-delay"] !== undefined) throw new Error("--navigation-delay hoort bij inventory: daar wordt voor de hele run vastgelegd hoeveel tijd er tussen twee navigaties naar de site zit");
+  if (command !== "inventory" && values["no-form-submissions"]) throw new Error("--no-form-submissions hoort bij inventory: daar wordt voor de hele run vastgelegd dat formulieren niet worden verzonden");
   if (command !== "inventory" && values["exclude-path"] !== undefined) throw new Error("--exclude-path hoort bij inventory: daar wordt voor de hele run vastgelegd welke delen van de site er niet bij horen");
   if (command !== "inventory" && values["also-origin"] !== undefined) throw new Error("--also-origin hoort bij inventory: daar wordt vastgelegd welke origins samen de site zijn");
   // A run goes on with the version of loep it was made with; another version would quietly write other tasks over it.
@@ -655,8 +660,9 @@ async function main(): Promise<void> {
       const { spaceNavigations } = await import("./browser/session.ts");
       const { Politeness } = await import("./session/safety.ts");
       // The inventory itself keeps the pace the run was given, as everything after it does.
-      if (navigationDelayMs !== null) spaceNavigations(new Politeness(navigationDelayMs));
-      const result = await inventory({ baseUrl: target, out: values.out, maxPages: Number(values["max-pages"]), fixedUrls, chosenUrls, vendor, alsoOrigins: values["also-origin"], excludePaths: values["exclude-path"], navigationDelayMs }).finally(() => spaceNavigations(null));
+      const atOnce = parseAtOnce(values["at-once"], "pagina’s");
+      if (navigationDelayMs !== null || (atOnce ?? 1) > 1) spaceNavigations(new Politeness(navigationDelayMs ?? 350));
+      const result = await inventory({ baseUrl: target, out: values.out, maxPages: Number(values["max-pages"]), fixedUrls, chosenUrls, vendor, alsoOrigins: values["also-origin"], excludePaths: values["exclude-path"], navigationDelayMs, atOnce, noFormSubmissions: values["no-form-submissions"] }).finally(() => spaceNavigations(null));
       await recordWrites(values.out, permission);
       await recordNavigationDelay(values.out, navigationDelayMs);
       if (navigationDelayMs !== null) process.stdout.write(`tempo: ${navigationDelayMs / 1000} s tussen twee navigaties naar dezelfde site, voor de hele run: check-site, de veegronde en de sessies van de agents\n`);
@@ -688,7 +694,9 @@ async function main(): Promise<void> {
       if (totals && totals.onSite + totals.elsewhere > 0) process.stdout.write(`${totals.onSite} documents on the site, ${totals.elsewhere} on other origins (counted only)\n`);
       const behindLogin = passwordPagesNl(result.pages, runLoginMark() !== null);
       if (behindLogin) process.stdout.write(`${behindLogin}\n`);
-      const notSent = formPagesNl(result.pages, siteOrigins(result), permission !== null);
+      const notSent = result.noFormSubmissions
+        ? "Het verzenden van formulieren en de validatie en uitvoer na verzending vallen buiten de afbakening."
+        : formPagesNl(result.pages, siteOrigins(result), permission !== null);
       if (notSent) process.stdout.write(`${notSent}\n`);
       const readsElsewhere = readsOutsideRunNl(result.readsOutsideRun);
       if (readsElsewhere) process.stdout.write(`${readsElsewhere}\n`);
@@ -762,7 +770,7 @@ async function main(): Promise<void> {
     case "check-site": {
       if (!values.run) throw new Error("check-site needs --run <run>");
       const { checkSite } = await import("./commands/explore.ts");
-      const check = await checkSite(values.run, { progress: (line) => process.stderr.write(`${line}\n`) });
+      const check = await checkSite(values.run, { captureComponents: values["capture-components"], ...(values["at-once"] === undefined ? {} : { atOnce: parseAtOnce(values["at-once"], "recepten")! }), progress: (line) => process.stderr.write(`${line}\n`) });
       for (const replay of check.replays) process.stdout.write(`${replay.ok ? "ok  " : "FOUT"} ${replay.kind} ${replay.id} (recept ${replay.recipe})\n`);
       for (const problem of check.problems) process.stdout.write(`- ${problem}\n`);
       for (const hint of check.hintsNl ?? []) process.stdout.write(`tip: ${hint}\n`);
@@ -812,7 +820,10 @@ async function main(): Promise<void> {
     case "sweep": {
       if (!values.run) throw new Error("sweep needs --run <run>");
       const { sweep } = await import("./commands/sweep.ts");
-      await sweep({ run: values.run, only: values.only, fresh: values.fresh, atOnce: parseAtOnce(values["at-once"], "pagina's, rondes of groepen proeven") }, (line) => process.stdout.write(`${line}\n`));
+      const { documentByteLimit } = await import("./commands/documents.ts");
+      await sweep({ run: values.run, only: values.only, fresh: values.fresh, sampleFocusImages: values["sample-focus-images"], atOnce: parseAtOnce(values["at-once"], "pagina's, rondes of groepen proeven"),
+        documentMaxBytes: documentByteLimit(values["document-max-mb"]),
+      }, (line) => process.stdout.write(`${line}\n`));
       return;
     }
     case "collect":
@@ -822,7 +833,8 @@ async function main(): Promise<void> {
       if (!values.run) throw new Error(`${command} needs --run <run>`);
       const { sweepStep } = await import("./commands/sweep.ts");
       const what = { collect: "pagina's", contrast: "rondes", states: "groepen proeven", documents: "documenten" }[command];
-      for (const line of await sweepStep(command, { run: values.run, only: command === "collect" ? values.only : undefined, fresh: values.fresh, atOnce: parseAtOnce(values["at-once"], what) })) process.stdout.write(`${line}\n`);
+      const documentMaxBytes = command === "documents" ? (await import("./commands/documents.ts")).documentByteLimit(values["document-max-mb"]) : undefined;
+      for (const line of await sweepStep(command, { run: values.run, only: command === "collect" ? values.only : undefined, fresh: values.fresh, sampleFocusImages: values["sample-focus-images"], atOnce: parseAtOnce(values["at-once"], what), documentMaxBytes })) process.stdout.write(`${line}\n`);
       return;
     }
     case "tasks": {

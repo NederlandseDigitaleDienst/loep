@@ -4,6 +4,7 @@
  * tool for whoever works on loep under `dev`; the few that stand on their own keep their own name.
  */
 export const AUDIT_COMMANDS = [
+  "fast",
   "inventory",
   "explore",
   "check-site",
@@ -72,7 +73,7 @@ export const STANDALONE_COMMANDS = ["quick", "statement", "contribute", "session
  * run, `mail` and `voiceover` their own subject, `purpose` the purpose, `gaps` a list of runs. The rest of
  * `audit` takes the site where it takes `--run`: `loep audit tasks voorbeeld.nl`.
  */
-export const STEPS_WITHOUT_A_SITE = ["inventory", "mail", "voiceover", "gaps", "purpose"] as const;
+export const STEPS_WITHOUT_A_SITE = ["fast", "inventory", "mail", "voiceover", "gaps", "purpose"] as const;
 
 /**
  * The steps a person does, from the backlog: `loep audit login <site>` opens the window of the test

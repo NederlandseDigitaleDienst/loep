@@ -231,14 +231,28 @@ export function enginesToRetry(runs: (Pick<EngineRun, "status" | "retriedAfterTi
 
 const OUTCOME_ORDER: EngineOutcome[] = ["failed", "cantTell", "passed", "inapplicable"];
 
-/** Run both rule engines on the page as it is now and keep every outcome, including passes. */
-export async function runEngines(page: Page): Promise<EngineRun> {
+/** Freeze Alfa's input and finish axe's DOM work before allowing other probes to use the page. */
+export async function startEngines(page: Page): Promise<{ finished: Promise<EngineRun> }> {
   const results: EngineResult[] = [];
   const status: EngineRun["status"] = {
     "axe-core": { ok: false, version: "unknown" },
     alfa: { ok: false, version: "unknown" },
   };
 
+  // Alfa works in a worker on a snapshot. Read that snapshot before axe touches the live DOM,
+  // then let the two engines finish independently.
+  const snapshot = await alfaPageOf(page).catch((error: unknown) => ({ error }) as const);
+  const alfa = (async () => {
+      try {
+        if ("error" in snapshot) throw snapshot.error;
+        const audited = await auditInWorker(snapshot, ALFA_LIMIT_MS);
+        const outcomes: AlfaOutcome[] = audited.map((entry) => ({ toJSON: () => entry.json, deep: entry.deep, target: entry.path === null ? undefined : { path: () => entry.path } }) as AlfaOutcome);
+        results.push(...fromAlfa(outcomes));
+        status.alfa = { ok: true, version: require("@siteimprove/alfa-rules/package.json").version as string };
+      } catch (error) {
+        status.alfa = { ok: false, version: "unknown", error: (error as Error).message.split("\n")[0]! };
+      }
+  })();
   try {
     const axe = await ownWorld(page).evaluate<AxeResults>(axeRun());
     results.push(...fromAxe(axe));
@@ -246,16 +260,10 @@ export async function runEngines(page: Page): Promise<EngineRun> {
   } catch (error) {
     status["axe-core"] = { ok: false, version: "unknown", error: (error as Error).message.split("\n")[0]! };
   }
+  return { finished: alfa.then(() => finishEngines(results, status)) };
+}
 
-  try {
-    const audited = await auditInWorker(await alfaPageOf(page), ALFA_LIMIT_MS);
-    const outcomes: AlfaOutcome[] = audited.map((entry) => ({ toJSON: () => entry.json, target: entry.path === null ? undefined : { path: () => entry.path }, deep: entry.deep }) as AlfaOutcome);
-    results.push(...fromAlfa(outcomes));
-    status.alfa = { ok: true, version: require("@siteimprove/alfa-rules/package.json").version as string };
-  } catch (error) {
-    status.alfa = { ok: false, version: "unknown", error: (error as Error).message.split("\n")[0]! };
-  }
-
+function finishEngines(results: EngineResult[], status: EngineRun["status"]): EngineRun {
   results.sort(
     (a, b) =>
       OUTCOME_ORDER.indexOf(a.outcome) - OUTCOME_ORDER.indexOf(b.outcome) ||
@@ -268,4 +276,9 @@ export async function runEngines(page: Page): Promise<EngineRun> {
     summary[key] = (summary[key] ?? 0) + 1;
   }
   return { status, summary, results };
+}
+
+/** Run both rule engines on the page as it is now and keep every outcome, including passes. */
+export async function runEngines(page: Page): Promise<EngineRun> {
+  return (await startEngines(page)).finished;
 }

@@ -95,7 +95,7 @@ test("the hover probe points at a few controls of each kind, at every button wit
   await page.context().close();
 });
 
-test("controls that look and behave alike are one kind, whatever their classes and attributes; a control that looks or behaves otherwise stays apart", async () => {
+test("look-alike controls share hover kinds and each named action in a short pointer group is tested", async () => {
   const page = await open("/same-kinds.html");
   const run = new HoverRun(out);
   await run.on({ label: "P1", narrow: false, shot: "same-kinds" }, async () => page);
@@ -112,7 +112,7 @@ test("controls that look and behave alike are one kind, whatever their classes a
   assert.ok(run.contrast.some((entry) => entry.control.includes("Uitgelicht") && entry.trigger === "hover" && entry.texts.some((text) => text.ratio !== null && text.ratio < text.required)), "its pale text under the pointer is measured");
   assert.ok([...pointedAt].some((control) => control.includes("Meer")), "a button of another size is a kind of its own");
 
-  // The press probe: three answers with the same code on the press are one kind, the button with other code another.
+  // The code groups the three answers together. The probe tries each named answer in this short group.
   const targets = await downEventTargets(page, new Set());
   const kinds = new Set(targets.map(downKind));
   assert.deepEqual([targets.length, kinds.size], [4, 2]);
@@ -125,7 +125,7 @@ test("controls that look and behave alike are one kind, whatever their classes a
     return current;
   };
   const found = await pressing.on({ label: "P1", narrow: false, shot: "same-kinds" }, source, new Set(), false);
-  assert.deepEqual([found.kindsFound, found.pressed], [2, 2]);
+  assert.deepEqual([found.kindsFound, found.pressed], [4, 4]);
   const answered = pressing.results.find((entry) => entry.changeOnDown !== null)!;
   assert.equal(answered.undoneByReleasingElsewhere, false, "the answer that counts on the press is still found");
   await current?.context().close();

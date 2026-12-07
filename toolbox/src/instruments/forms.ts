@@ -1,16 +1,18 @@
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { Dialog, ElementHandle, Frame, Page, Request, Response } from "playwright";
+import type { ConsoleMessage, Dialog, ElementHandle, Frame, Page, Request, Response } from "playwright";
 import { axInfo, call, handleFor } from "../browser/call.ts";
-import { loadPage } from "../browser/session.ts";
-import { bodyOf, wasRefused } from "../browser/session.ts";
+import { bodyOf, formSubmissionsBlocked, loadPage, wasRefused } from "../browser/session.ts";
 import { readDecision, runReads } from "../lib/reads.ts";
 import { isWriteOrigin, runWrites, type WriteAccess } from "../lib/writes.ts";
 import { slugForUrl } from "../lib/canonical.ts";
 import { isLogout } from "../lib/login.ts";
-import { fittingTestValue, readConstraints } from "../lib/fitting-value.ts";
-import { REGULAR_PATH, type ConfirmationStep, type FormErrorState } from "../lib/rundata.ts";
+import { fittingTestValue, readConstraints, satisfiesText } from "../lib/fitting-value.ts";
+import { REGULAR_PATH, type ConfirmationStep, type FormErrorState, type FormFieldAppearance } from "../lib/rundata.ts";
 import { TEST_VALUES } from "../session/safety.ts";
 import { contextState, SETTLE_MS, where, type Described } from "./activate.ts";
+import { tableReadingOrder } from "./table-order.ts";
+import { focusKeySequence } from "./keyboard.ts";
 import { spokenByItself, startListening, stopListening } from "./methods/speech.ts";
 
 interface Field extends Described {
@@ -22,6 +24,7 @@ interface Field extends Described {
   describedBy: string | null;
   autocomplete: string | null;
   value: string | null;
+  appearance?: FormFieldAppearance;
 }
 
 /** How a field looks, from `fieldLooks` in the page. */
@@ -75,6 +78,7 @@ interface FormReport extends Described {
   fields: Field[];
   submit: Described | null;
   action: string | null;
+  preceding?: string[];
 }
 
 /** What the markup of a form says about a step before sending, read by `confirmationFacts` in the page. */
@@ -119,6 +123,8 @@ export interface FormProbeOptions {
    * may write. Left out, the permission of the run decides for the origin of the page.
    */
   writes?: boolean;
+  /** Use only the successful-input attempt for a repeated, authorised status probe. */
+  validOnly?: boolean;
   /**
    * Bring the page back to the page under test after a submission took it elsewhere, in the
    * state a probe expects (whatever covers the page closed). Left out, the page is loaded again.
@@ -149,11 +155,114 @@ export interface FormProbeOptions {
 const VALID_KINDS: Record<string, string> = { email: "email", tel: "phone", url: "url", number: "number", date: "date" };
 
 type Attempt = FormErrorState["attempts"][number];
-type Input = "leeg verstuurd" | "ongeldige invoer" | typeof REGULAR_PATH | "geldige testwaarden";
+type FieldTrialInput = "tekstvak geleegd" | "ongeldige zoekopdracht" | "getal boven maximum" | "ongeldig webadres";
+type Input = "leeg verstuurd" | "ongeldige invoer" | typeof REGULAR_PATH | "geldige testwaarden" | FieldTrialInput;
 const NAVIGATION_WAIT_MS = 10_000;
-/** Why an attempt has no outcome although it left: the run itself closed the page, because the step ran out of time (#723). */
+const SHOT_NAMES: Record<Input, string> = { "leeg verstuurd": "leeg", "ongeldige invoer": "ongeldig", [REGULAR_PATH]: "gewoon", "geldige testwaarden": "geldig", "tekstvak geleegd": "tekstvak-leeg", "ongeldige zoekopdracht": "zoekopdracht-ongeldig", "getal boven maximum": "boven-maximum", "ongeldig webadres": "webadres-ongeldig" };
+
 const STEP_ENDED_NL = "de stap liep af op zijn tijdslimiet voordat de proef dit kon aflezen";
-const SHOT_NAMES: Record<Input, string> = { "leeg verstuurd": "leeg", "ongeldige invoer": "ongeldig", [REGULAR_PATH]: "gewoon", "geldige testwaarden": "geldig" };
+
+const fieldTrialOf = (input: Input): input is FieldTrialInput => ["tekstvak geleegd", "ongeldige zoekopdracht", "getal boven maximum", "ongeldig webadres"].includes(input);
+
+/** Separate one field from the others in a recognised same-origin retrieval form. */
+async function retrievalVariants(page: Page, form: FormReport): Promise<Input[]> {
+  if (!form.submit) return [];
+  if (form.fields.some(({ type }) => type && ["password", "file"].includes(type))) return [];
+  const submit = await handleFor(page, form.submit.ref);
+  const retrieves = await submit?.evaluate((control) => {
+    if (!(control instanceof HTMLButtonElement || control instanceof HTMLInputElement) || !control.form) return false;
+    const form = control.form;
+    const action = new URL(control.hasAttribute("formaction") ? control.formAction : form.action, location.href);
+    const method = control.hasAttribute("formmethod") ? control.formMethod : form.method;
+    const name = (control.getAttribute("aria-label") || (control instanceof HTMLInputElement ? control.value : control.textContent) || "").trim();
+    const target = control.getAttribute("formtarget") ?? form.target;
+    return /^(search|zoek|zoeken|query|execute query|run query)$/i.test(name) && method === "get" && action.origin === location.origin && (!target || target === "_self") ? name : null;
+  });
+  if (!retrieves) return [];
+  const variants: Input[] = [];
+  if (form.fields.some(({ tag, value }) => tag === "textarea" && !!value?.trim())) {
+    variants.push("tekstvak geleegd");
+    if (/query/i.test(retrieves)) variants.push("ongeldige zoekopdracht");
+  }
+  if (form.fields.some(({ type }) => type === "number")) variants.push("getal boven maximum");
+  if (form.fields.some(({ type }) => type === "url")) variants.push("ongeldig webadres");
+  return variants;
+}
+
+async function changeOneField(page: Page, fields: Field[], input: FieldTrialInput): Promise<Attempt["fieldTrial"]> {
+  for (const field of fields) {
+    const matches = input === "tekstvak geleegd" || input === "ongeldige zoekopdracht" ? field.tag === "textarea" && !!field.value?.trim()
+      : field.type === (input === "getal boven maximum" ? "number" : "url");
+    if (!matches) continue;
+    const handle = await handleFor(page, field.ref);
+    if (!handle) continue;
+    let maximum: string | null = null;
+    let proposed = "";
+    if (input === "getal boven maximum") {
+      maximum = await handle.getAttribute("max");
+      const max = Number(maximum);
+      if (!maximum?.trim() || !Number.isFinite(max) || Math.abs(max) >= 1e12) continue;
+      proposed = String(max + 1);
+    } else if (input === "ongeldig webadres") proposed = "geen adres";
+    else if (input === "ongeldige zoekopdracht") proposed = "Loep testinvoer";
+    const name = (await handle.evaluate((target) => {
+      if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) || target.readOnly || target.disabled) return null;
+      return [...(target.labels ?? [])].map((label) => label.innerText.trim()).filter(Boolean).join(" ") || target.getAttribute("aria-label") || target.name || target.id || target.localName;
+    }));
+    if (!name) continue;
+    await handle.fill(proposed, { timeout: 1_500 });
+    const state = await handle.evaluate((node) => {
+      const target = node as HTMLInputElement;
+      return { value: target.value, valid: target.validity.valid, validationMessage: target.validationMessage, rangeOverflow: target.validity.rangeOverflow };
+    });
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      const accessibility = await axInfo(cdp, field.ref);
+      return { field: name, ...state, accepted: state.value === proposed, bound: maximum,
+        accessibleInvalid: accessibility?.properties.invalid === true || accessibility?.properties.invalid === "true",
+      };
+    } finally {
+      await cdp.detach();
+    }
+  }
+}
+
+async function observeValidation(page: Page, submit: ElementHandle<Element>) {
+  const marker = `loep-validation-${randomUUID()}`;
+  const reading = { bypassDeclared: false, programmaticSubmit: false, invalidEvent: false };
+  const receive = (message: ConsoleMessage) => {
+    if (message.text() === `${marker}:script`) reading.programmaticSubmit = true;
+    if (message.text() === `${marker}:invalid`) reading.invalidEvent = true;
+  };
+  page.on("console", receive);
+  const probe = await submit.evaluateHandle((control, marker) => {
+    if (!(control instanceof HTMLButtonElement || control instanceof HTMLInputElement) || !control.form) return null;
+    const form = control.form;
+    const log = console.debug.bind(console);
+    const onInvalid = () => log(`${marker}:invalid`);
+    const original = HTMLFormElement.prototype.submit;
+    const wrapped = function (this: HTMLFormElement) {
+      if (this === form) log(`${marker}:script`);
+      return original.call(this);
+    };
+    form.addEventListener("invalid", onInvalid, true);
+    HTMLFormElement.prototype.submit = wrapped;
+    return { bypassDeclared: control.formNoValidate || form.noValidate, finish: () => {
+      form.removeEventListener("invalid", onInvalid, true);
+      if (HTMLFormElement.prototype.submit === wrapped) HTMLFormElement.prototype.submit = original;
+    } };
+  }, marker).catch(() => null);
+  if (!probe) {
+    page.off("console", receive);
+    return null;
+  }
+  reading.bypassDeclared = await probe.evaluate((value) => value?.bypassDeclared ?? false).catch(() => false);
+  return { reading, finish: async () => {
+    page.off("console", receive);
+    await probe.evaluate((value) => value?.finish()).catch(() => undefined);
+    await probe.dispose().catch(() => undefined);
+  } };
+}
 
 /** The kind of fixed test value for a field: by its type, and for a plain text field by what it says it expects. */
 function validKind(field: Field, byHint: boolean): string {
@@ -169,6 +278,17 @@ function validKind(field: Field, byHint: boolean): string {
 async function validValue(handle: ElementHandle<Element> | null, field: Field, byHint = true): Promise<string> {
   const kind = validKind(field, byHint);
   const constraints = handle ? await readConstraints(handle) : null;
+  if (handle && constraints?.type === "text") {
+    const format = await handle.evaluate((element) => {
+      const describedBy = (element.getAttribute("aria-describedby") ?? "").split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? "");
+      const hints = [element.getAttribute("placeholder"), element.getAttribute("aria-label"), element.getAttribute("title"), ...describedBy].join(" ");
+      return /\b(?:dd-mm-(?:jjjj|yyyy)|dag-maand-jaar)\b/i.test(hints);
+    }).catch(() => false);
+    if (format) {
+      const displayedDate = TEST_VALUES.date!.split("-").reverse().join("-");
+      if (satisfiesText(displayedDate, constraints)) return displayedDate;
+    }
+  }
   return constraints ? fittingTestValue(kind, TEST_VALUES, constraints) : TEST_VALUES[kind]!;
 }
 
@@ -211,7 +331,7 @@ async function fillRegularPath(page: Page, fields: Field[]): Promise<string[]> {
  * (any more). The page may be another page afterwards: `navigated` says so, and what is
  * recorded then is what that page shows.
  */
-async function attemptSubmit(page: Page, input: Input, formIndex: number, state: FormErrorState, real: boolean, options: FormProbeOptions, pristine: FieldLook[] = []): Promise<Attempt | string> {
+async function attemptSubmit(page: Page, input: Input, formIndex: number, state: FormErrorState, real: boolean, options: FormProbeOptions, checkResultKeyboard: boolean, pristine: FieldLook[]): Promise<Attempt | string | null> {
   const { url, outDir, openedVia, socketMessagesBlocked } = options;
   // Look the form up again: every call re-registers elements. Forms come and go between attempts (a notice, a menu),
   // so it is looked up by where it is and where it sends to, never by its place in the list. A form without fields is never
@@ -220,13 +340,31 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
   if (!current) return "het formulier stond bij deze poging niet meer op de pagina, of niet meer met dezelfde bestemming";
   if (!current.submit) return "het formulier had bij deze poging geen knop om te versturen";
   const formRef = current.ref;
-  const actionPath = current.action?.split(" ")[1] ?? null;
+  const isolated = fieldTrialOf(input);
+  const fieldTrial = isolated ? await changeOneField(page, current.fields, input) : undefined;
+  if (isolated && !fieldTrial?.accepted) return null;
+  const partialDateInputs: NonNullable<Attempt["partialDateInputs"]> = [];
+  const selectedChoices: NonNullable<Attempt["selectedChoices"]> = [];
   if (input === "ongeldige invoer") {
     const before = await contextState(page);
     for (const field of current.fields) {
       if (!["input", "textarea"].includes(field.tag)) continue;
       const handle = await handleFor(page, field.ref);
-      await handle?.fill(field.type === "email" ? "geen-emailadres" : field.type === "url" ? "geen adres" : "x").catch(() => undefined);
+      const date = field.tag === "input" && (field.type === null || field.type === "text") ? await handle?.evaluate((node) => {
+        const element = node as HTMLInputElement;
+        if (element.type !== "text") return null;
+        const label = [...(element.labels ?? [])].map((row) => row.innerText.trim()).filter(Boolean).join(" ") || element.getAttribute("aria-label") || "";
+        if (!/\b(?:datum|date)\b/i.test(label)) return null;
+        const language = element.closest("[lang]")?.getAttribute("lang") || "en";
+        const format = (locale: string) => new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", timeZone: "UTC" });
+        let formatter: Intl.DateTimeFormat;
+        try { formatter = format(language); } catch { formatter = format("en"); }
+        return { label, value: formatter.format(new Date(Date.UTC(2026, 10, 3))) };
+      }).catch(() => null) : null;
+      const value = date?.value ?? (field.type === "email" ? "geen-emailadres" : field.type === "url" ? "geen adres" : "x");
+      if (handle && await handle.fill(value).then(() => true, () => false) && date && await handle.evaluate((node, expected) => (node as HTMLInputElement).value === expected, value).catch(() => false)) {
+        partialDateInputs.push({ ...date, where: where(field) });
+      }
       await page.keyboard.press("Tab");
     }
     await page.waitForTimeout(SETTLE_MS);
@@ -238,6 +376,19 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     for (const field of current.fields) {
       const handle = await handleFor(page, field.ref);
       if (field.type === "checkbox" && field.required) await handle?.check({ timeout: 2000 }).catch(() => undefined);
+      if (field.tag === "select" && handle && !field.value?.trim()) {
+        const choice = await handle.evaluate((node) => {
+          const element = node as unknown as HTMLSelectElement;
+          if (element.matches(":disabled") || element.value) return null;
+          const index = [...element.options].findIndex((option) => option.value.trim() && !option.matches(":disabled"));
+          if (index < 0) return null;
+          return { index, text: element.options[index]!.text.trim().slice(0, 100) };
+        }).catch(() => null);
+        if (choice && await handle.selectOption({ index: choice.index }, { timeout: 1_000 }).then((values) => values.length > 0, () => false)) {
+          selectedChoices.push({ where: where(field), text: choice.text });
+        }
+        continue;
+      }
       if (!["input", "textarea"].includes(field.tag) || ["checkbox", "radio", "file"].includes(field.type ?? "")) continue;
       await handle?.fill(await validValue(handle, field, false)).catch(() => undefined);
     }
@@ -253,6 +404,8 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
   const tried: string[] = [];
   let writesTried = 0;
   let leaving: Request | null = null;
+  let documentStatus: number | null = null;
+  let documentContentType: string | null = null;
   let navigations = 0;
   let blocked = 0;
   // A read request of the site model (a question to a search service) passes and is no write.
@@ -285,18 +438,25 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     }
   };
   const onResponse = (response: Response): void => {
-    // The "no content" with which the run refuses a navigation looks like an answer of the server, and is none (#860).
-    if (!real || !isWrite(response.request()) || wasRefused(response.request())) return;
-    sent.push({ method: response.request().method(), path: new URL(response.url()).pathname, status: response.status() });
+    const request = response.request();
+    // The guard's synthetic response does not say what the server would have answered.
+    if (wasRefused(request)) return;
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      documentStatus = response.status();
+      documentContentType = response.headers()["content-type"] ?? null;
+    }
+    if (real && isWrite(request)) sent.push({ method: request.method(), path: new URL(response.url()).pathname, status: response.status() });
   };
   const onNavigated = (frame: Frame): void => void (frame === page.mainFrame() && navigations++);
   // Only a request that could change something counts: leaving a page also cuts off whatever it was still fetching.
   const onFailed = (request: Request): void => void (isWrite(request) && blocked++);
-  const document = (): Promise<number> => page.evaluate(() => performance.timeOrigin);
+  const documentTime = (): Promise<number> => page.evaluate(() => performance.timeOrigin);
   const chunksBefore = new Set(await call<string[]>(page, "textChunks"));
-  const valuesBefore = JSON.stringify((await call<Field[]>(page, "fieldStates", formRef)).map((field) => field.value));
+  const fieldsBefore = await call<Field[]>(page, "fieldStates", formRef, true);
+  const valuesBefore = JSON.stringify(fieldsBefore.map((field) => field.value));
   const addressBefore = page.url();
   const origin = new URL(addressBefore).origin;
+  const actionPath = current.action?.split(" ")[1] ?? null;
   const liveBefore = new Set(await call<string[]>(page, "liveRegionTexts"));
   // For WCAG 3.3.4: what stands between the click and sending. The values typed in, to recognise a step that shows them again.
   const typedValues = (await call<Field[]>(page, "fieldStates", formRef))
@@ -314,11 +474,12 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     nativeDialogs.push(dialog.type());
     dialog.dismiss().catch(() => undefined);
   };
-  const documentBefore = await document();
+  const documentBefore = await documentTime();
   const socketMessagesBefore = socketMessagesBlocked();
   let navigated = false;
   let submitted = false;
   let unanswered = false;
+  let validation: Awaited<ReturnType<typeof observeValidation>> | undefined;
   // A simulated screen reader listens from just before the click; it costs a few hundredths of a second per attempt.
   const listening = await startListening(page).then(() => true, () => false);
   try {
@@ -328,6 +489,7 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     page.on("requestfailed", onFailed);
     page.on("dialog", onDialog);
     const submit = await handleFor(page, current.submit.ref);
+    if (fieldTrial && !fieldTrial.valid && submit) validation = await observeValidation(page, submit);
     submitted = (await submit?.click({ timeout: 2000 }).then(() => true).catch(() => false)) ?? false;
     await page.waitForTimeout(SETTLE_MS * 2);
     // The click counts as done when it set a request for another page in motion, also when that page is slow to come.
@@ -352,8 +514,9 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
       await page.waitForTimeout(SETTLE_MS);
     }
     // An address that changed inside the same document (a hash, a script) leaves the form where it was.
-    navigated = (await document()) !== documentBefore;
+    navigated = (await documentTime()) !== documentBefore;
   } finally {
+    await validation?.finish();
     page.off("request", onRequest);
     page.off("response", onResponse);
     page.off("framenavigated", onNavigated);
@@ -362,15 +525,34 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
   }
   // A refused navigation fails in no browser: the run answers it with "no content" and counts it with the guard (#860).
   blocked += socketMessagesBlocked() - socketMessagesBefore;
+  // Without a test environment every request that can change something is refused.
+  const requestBlocked = blocked > 0 || !real && writesTried > 0;
   // Null when the submission replaced the page: the reader went with the page it listened to.
   const heard = listening ? await stopListening(page) : null;
 
-  const fieldsAfter = await call<Field[]>(page, "fieldStates", formRef);
+  const fieldsAfter = await call<Field[]>(page, "fieldStates", formRef, true);
+  const previousStyles = new Map(fieldsBefore.map((field) => [where(field), field.appearance]));
+  const fieldAppearanceChanges = navigated ? [] : fieldsAfter.flatMap((field) => {
+    const location = where(field);
+    const before = previousStyles.get(location);
+    const after = field.appearance;
+    return before && after && JSON.stringify(before) !== JSON.stringify(after) ? [{ where: location, before, after }] : [];
+  });
   const cdpAfter = await page.context().newCDPSession(page);
   const invalidFields: Attempt["invalidFields"] = [];
   for (const field of fieldsAfter.filter((entry) => entry.ariaInvalid || entry.nativeInvalid)) {
     const info = await axInfo(cdpAfter, field.ref);
     invalidFields.push({ name: info?.name ?? null, describedBy: info?.description || null, browserValidation: field.nativeInvalid ? field.validationMessage : null });
+  }
+  let resultFields: Attempt["resultFields"];
+  if (!requestBlocked && (real && navigated || openedVia !== null && !navigated)) {
+    const visibleFields = (navigated ? (await call<FormReport[]>(page, "formsReport")).flatMap(({ fields }) => fields) : fieldsAfter).filter(({ visible }) => visible);
+    const fields = [];
+    for (const field of visibleFields.slice(0, 20)) {
+      const info = await axInfo(cdpAfter, field.ref);
+      fields.push({ path: where(field), role: info?.role ?? null, name: info?.name ?? null, type: field.type, autocomplete: field.autocomplete });
+    }
+    resultFields = { scope: navigated ? "result-document" : "opened-form", total: visibleFields.length, fields };
   }
   const focus = await call<Described | null>(page, "focusState");
   const shot = join("states", `${slugForUrl(url)}-form${formIndex + 1}-${SHOT_NAMES[input]}${openedVia ? `-${slugForUrl(`https://x/${openedVia}`)}` : ""}.png`);
@@ -386,8 +568,6 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     styleChangedOnly.push({ name: info?.name ?? null, changes });
   }
   await cdpAfter.detach();
-  // Without a test environment every request that can change something is refused, whatever the page was told.
-  const requestBlocked = blocked > 0 || (!real && writesTried > 0);
   const present = new Set(chunksAfter);
   const control = `${current.submit.tag} "${current.submit.text.slice(0, 40)}"`;
   const confirmation = confirmationSeen({
@@ -414,6 +594,19 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     if (boxChecked !== null) confirmation.boxChecked = boxChecked;
   }
   const pageChanged = navigated || page.url() !== addressBefore || [...chunksBefore].some((chunk) => !present.has(chunk)) || JSON.stringify(fieldsAfter.map((field) => field.value)) !== valuesBefore;
+  const response = navigated ? {
+    urlAfterSubmit: page.url(), titleAfterSubmit: await page.title(), documentAfterSubmit: await page.evaluate(({ status, contentType }) => ({
+      titleElement: !!document.querySelector("head title"), language: document.documentElement.getAttribute("lang"), status, contentType,
+    }), { status: documentStatus, contentType: documentContentType }),
+  } : null;
+  let resultKeyboard;
+  let resultTableOrder;
+  if (checkResultKeyboard && response && !requestBlocked && documentStatus !== null && documentStatus >= 200 && documentStatus < 300) {
+    if (!real) resultTableOrder = await tableReadingOrder(page).catch(() => undefined);
+    const forward = await focusKeySequence(page, "Tab", 5).catch(() => null);
+    const backward = page.url() === response.urlAfterSubmit ? await focusKeySequence(page, "Shift+Tab", 5).catch(() => null) : null;
+    if (forward || backward) resultKeyboard = { forward, backward };
+  }
   return {
     input,
     submitted,
@@ -422,9 +615,16 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     ...(real ? { sent } : {}),
     navigated,
     ...(unanswered ? { failed: `de server gaf binnen ${NAVIGATION_WAIT_MS / 1000} seconden geen antwoord op het versturen` } : {}),
-    ...(navigated ? { urlAfterSubmit: page.url(), titleAfterSubmit: await page.title() } : {}),
+    ...response,
+    ...(fieldTrial ? { fieldTrial: { ...fieldTrial, ...(validation ? { submitValidation: validation.reading } : {}) } } : {}),
+    ...(partialDateInputs.length ? { partialDateInputs } : {}),
+    ...(selectedChoices.length ? { selectedChoices } : {}),
+    ...(resultKeyboard ? { resultKeyboard } : {}),
+    ...(resultTableOrder ? { resultTableOrder } : {}),
+    ...(resultFields ? { resultFields } : {}),
     invalidFields,
-    ...(looksAfter ? { styleChangedOnly } : {}),
+    ...(styleChangedOnly.length ? { styleChangedOnly } : {}),
+    ...(fieldAppearanceChanges.length > 0 ? { fieldAppearanceChanges } : {}),
     newVisibleMessages,
     liveRegionMessages,
     ...(confirmation ? { confirmation: { ...confirmation, control } } : {}),
@@ -439,6 +639,7 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
       unfilled,
     }),
   };
+
 }
 
 type Outcome = NonNullable<Attempt["outcome"]>;
@@ -589,6 +790,7 @@ export function outcomeOf(seen: Omit<Outcome, "nothing" | "nl" | "unfilled"> & {
  * to another page (a search form does) is recorded with where it went, and the probe goes back.
  */
 export async function probeForms(page: Page, options: FormProbeOptions): Promise<FormErrorState[]> {
+  if (formSubmissionsBlocked(page.context())) return [];
   const { label, url, openedVia } = options;
   const restore = options.restore ?? (async (left: Page): Promise<void> => void (await loadPage(left, url)));
   const results: FormErrorState[] = [];
@@ -635,23 +837,29 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
       openedVia,
       fields,
       submitControl: initial.submit ? `${initial.submit.tag} "${initial.submit.text.slice(0, 40)}"` : null,
+      ...(initial.preceding?.length ? { preceding: initial.preceding } : {}),
       attempts: [],
     };
     if (options.claim && !options.claim(state)) continue;
     // A form without fields (a button to withdraw, cancel or remove) is never submitted: on a real site one click could do it. Only its markup is read.
     if (fieldless) state.notAttemptedNl = "een formulier zonder velden wordt nooit verstuurd; alleen de opmaak is gelezen";
     // A form that marks nothing as required has no path of its own to try: submitting it empty is that path.
-    const inputs = fieldless ? [] : initial.fields.some((field) => field.required) ? allInputs : allInputs.filter((input) => input !== REGULAR_PATH);
-    // Whether this form's attempts send something on: what a step that runs out reports as submitted.
+    const ordinary: Input[] = initial.fields.some((field) => field.required) ? allInputs : allInputs.filter((input) => input !== REGULAR_PATH);
+    const variants = !fieldless && openedVia === null && !real ? await retrievalVariants(page, initial).catch(() => []) : [];
+    const inputs: Input[] = fieldless ? [] : options.validOnly ? ["geldige testwaarden"] : [...ordinary, ...variants];
     let sentSomething = false;
-    const watched: FormProbeOptions = options.onSend === undefined ? options : { ...options, onSend: (form: FormErrorState) => { sentSomething = true; options.onSend!(form); } };
+    const watched: FormProbeOptions = { ...options, onSend: (form) => {
+      sentSomething = true;
+      options.onSend?.(form);
+    } };
     for (const input of inputs) {
-      const attempt = await attemptSubmit(page, input, formIndex, state, real, watched, pristinePerForm[formIndex]!).catch((error: Error) => ({
-        // A page that the run itself closed is no failure of the site: the step ran out while this attempt was under way.
-        threw: page.isClosed() ? STEP_ENDED_NL : (error.message ?? String(error)).split("\n")[0]!,
-        sentSomething,
-        navigated: true,
-      }));
+      if (variants.includes(input) && !(await restore(page).then(() => true, () => false))) break;
+      const checkResultKeyboard = (real || variants.length > 0) && !fieldTrialOf(input) && !state.attempts.some(({ resultKeyboard }) => resultKeyboard);
+      const attempt = await attemptSubmit(page, input, formIndex, state, real, watched, checkResultKeyboard, pristinePerForm[formIndex]!).catch((error: Error) => ({ threw: page.isClosed() ? STEP_ENDED_NL : (error.message ?? String(error)).split("\n")[0]!, sentSomething, navigated: true }));
+      if (attempt === null) {
+        if (variants.includes(input)) continue;
+        break;
+      }
       if (typeof attempt === "string") {
         state.notAttemptedNl = `poging "${input}" niet gedaan: ${attempt}`;
         break;

@@ -5,7 +5,7 @@ import type { Browser, BrowserContext, Page } from "playwright";
 import { call } from "../browser/call.ts";
 import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadPage, loadSampled, markRefused, newContext, refusedSoFar, retryOnce, settlePage, type WriteGuard } from "../browser/session.ts";
 import { isLogout, LoginExpired, runLoginMark, throwIfLoginExpired } from "../lib/login.ts";
-import { canonicalJson, sha256, slugForUrl, writeJson } from "../lib/canonical.ts";
+import { canonicalJson, pageLabels, readJson, sha256, slugForUrl, writeJson } from "../lib/canonical.ts";
 import { RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { measuredPages, pageKey, readStamp, STATES_STAMP } from "../lib/sweepstamp.ts";
 import { REFUSED_FOR_RUN } from "../lib/sweep-coverage.ts";
@@ -21,12 +21,21 @@ import { browserListeners, firstKeyReaction, KEYS, leaveTextEntry, probeArrowFoc
 import { arrowReach, triesArrows } from "../instruments/keyboard.ts";
 import { progressLine, sayingItRuns, StepStop, STILL_RUNNING_MS, withinTime as limited } from "../instruments/limit.ts";
 import { ProgressFile } from "../lib/progress.ts";
-import { DELEGATING, DOWN_EVENTS, downEventTargets, downKind, probeDownEvent, type DownTarget } from "../instruments/pointer.ts";
+import { DELEGATING, DOWN_EVENTS, downEventTargets, downProbeKinds, probeDownEvent, type DownTarget } from "../instruments/pointer.ts";
 import { MAX_SETTINGS, probeSettings, watchWrites } from "../instruments/settings.ts";
 import { OriginBlocked } from "../session/blockade.ts";
 import { holds } from "../session/recipe.ts";
 import type { Surface } from "../session/surface.ts";
 import { ModelSweep, type StateOpener } from "./modelsweep.ts";
+import type { Sample, SampleItem } from "./sample.ts";
+
+type StatePage = Pick<PageData, "label" | "item">;
+
+export interface StatePipeline {
+  facts: (item: SampleItem) => Promise<PageData["facts"] | null>;
+  arrows: (item: SampleItem) => Promise<PageData["tabwalk"] | null>;
+  collected: Promise<void>;
+}
 
 /** Where the probes reached each embedded window of the sample: on the page it stands on, or on its own and why. */
 type Embedded = NonNullable<States["embedded"]>[number];
@@ -92,14 +101,16 @@ function takeLane(into: Lane, from: Lane): void {
  * sockets does not let another speak. What the pages noted is taken over in their order, and the
  * results come back in that order, as with one page after the other.
  */
-function perPage<T>(count: number, work: (index: number) => Promise<T>): Promise<T[]> {
+function perPage<T>(count: number, work: (index: number) => Promise<T>, before?: (index: number) => Promise<T | undefined>): Promise<T[]> {
   const group = lane();
   const own: Lane[] = [];
   return inOrder(
     count,
     budget.atOnce,
-    (index) => {
+    async (index) => {
       own[index] = laneOf(group);
+      const skip = before ? await before(index) : undefined;
+      if (skip !== undefined) return skip;
       return budget.slots.run(() => lanes.run(own[index]!, () => work(index)));
     },
     (index) => takeLane(group, own[index]!),
@@ -201,7 +212,7 @@ class PageNotLoaded extends Error {}
  * frame handed to the probe as a page. When it is not there it is opened on its own, and that is kept.
  * A page that does not load is tried once more, as `collect` and `contrast` do.
  */
-async function freshPage(context: BrowserContext, data: PageData): Promise<Page> {
+async function freshPage(context: BrowserContext, data: StatePage): Promise<Page> {
   const { guard, sweep, windows } = lane();
   guard.active = false;
   const mark = sweep?.mark();
@@ -233,7 +244,7 @@ async function freshPage(context: BrowserContext, data: PageData): Promise<Page>
 }
 
 /** Bring a page that a probe navigated away from back to the page under test, as a fresh page is. */
-const restore = (context: BrowserContext, data: PageData) => async (page: Page): Promise<void> => {
+const restore = (context: BrowserContext, data: StatePage) => async (page: Page): Promise<void> => {
   const { guard, sweep } = lane();
   guard.active = false;
   const frame = page.mainFrame();
@@ -253,7 +264,7 @@ const restore = (context: BrowserContext, data: PageData) => async (page: Page):
  * done there and the rest goes on; on a page of the site a failure stops the command, as it did,
  * unless the page did not load twice: then the probe is written down as not done there.
  */
-async function inWindow<T>(data: PageData, probeNl: string, fallback: T, work: () => Promise<T>): Promise<T> {
+async function inWindow<T>(data: StatePage, probeNl: string, fallback: T, work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
@@ -299,7 +310,7 @@ function modelParts(): ModelPart[] {
   return model.components.flatMap((component) => (component.recipe && component.postcondition && !component.frame && !component.postcondition.frame ? [{ id: component.id, postcondition: component.postcondition }] : []));
 }
 
-async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigger: Described, runDir: string, viewport: string, claimForm: (form: FormErrorState) => boolean, stop?: StepStop, forms?: FormsDuringStep): ReturnType<typeof probeTrigger> {
+async function triggerOnFreshPage(context: BrowserContext, data: StatePage, trigger: Described, runDir: string, viewport: string, claimForm: (form: FormErrorState) => boolean, stop?: StepStop, forms?: FormsDuringStep): ReturnType<typeof probeTrigger> {
   const textWatch = textWatches.get(data.label) ?? newTextWatch();
   textWatches.set(data.label, textWatch);
   const page = await freshPage(context, data);
@@ -325,7 +336,7 @@ async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigg
   }
 }
 
-async function probeSingleKeys(open: OpenContext, pages: PageData[]): Promise<States["singleKeys"]> {
+async function probeSingleKeys(open: OpenContext, pages: StatePage[]): Promise<States["singleKeys"]> {
   const perPageFound = await perPage(pages.length, async (index) => {
     const data = pages[index]!;
     const reactions: States["singleKeys"]["reactions"] = [];
@@ -424,6 +435,7 @@ interface Place {
 
 /** The page a probe works on: the same one as long as it is as it was, a fresh one after `fresh`. Null when there is none any more. */
 type PageSource = (fresh?: boolean) => Promise<Page | null>;
+type SparePage = (work: (source: PageSource) => Promise<void>) => Promise<void> | undefined;
 
 /**
  * The turn of one page of the sample among the pages a probe goes over at the same time. Which
@@ -474,11 +486,15 @@ export class HoverRun implements HoverRows {
 
   /** Take over what a place found, in the order of the places. */
   keep(rows: HoverRows): void {
-    this.hover.push(...rows.hover);
-    this.contrast.push(...rows.contrast);
-    this.nonText.push(...rows.nonText);
-    this.iconOnly.push(...rows.iconOnly);
-    this.nonControls += rows.nonControls;
+    HoverRun.append(this, rows);
+  }
+
+  private static append(into: HoverRows, rows: HoverRows): void {
+    into.hover.push(...rows.hover);
+    into.contrast.push(...rows.contrast);
+    into.nonText.push(...rows.nonText);
+    into.iconOnly.push(...rows.iconOnly);
+    into.nonControls += rows.nonControls;
   }
 
   /** The controls of a place, and after them what is no control but announces more for whoever points at it: an abbreviation, an icon with a description. */
@@ -556,8 +572,9 @@ export class HoverRun implements HoverRows {
    * chooses all controls it points at, then points at them while the next page chooses. What it
    * found goes into `into`, which the caller keeps in the order of the pages. A page of the sample
    * loads again when asked, so every control chosen is pointed at, as `on` would have done.
+   * Long pages may use idle browser slots for independent copies of the page.
    */
-  async onPage(place: Place, source: PageSource, into: HoverRows, order: PageTurn, progress: (done: number, of: number) => void = () => undefined): Promise<void> {
+  async onPage(place: Place, source: PageSource, into: HoverRows, order: PageTurn, progress: (done: number, of: number) => void = () => undefined, spare?: SparePage): Promise<void> {
     const first = await source();
     if (!first) return;
     const targets = await HoverRun.targets(first);
@@ -569,6 +586,39 @@ export class HoverRun implements HoverRows {
       if (picked) chosen.push({ index, target, number: this.take(picked.kind), named: picked.named });
     }
     order.chosen();
+    if (spare && chosen.length >= 36) {
+      const measurements: (HoverRows | undefined)[] = new Array(chosen.length);
+      const helpers: Promise<void>[] = [];
+      let next = 0;
+      const measure = async (position: number, pageSource: PageSource): Promise<boolean> => {
+        const page = await pageSource();
+        if (!page) return false;
+        const { index, target, number, named } = chosen[position]!;
+        const measured = HoverRun.rows();
+        progress(index, targets.length);
+        await this.point(page, place, target, number, named, measured);
+        measurements[position] = measured;
+        return true;
+      };
+      const work = async (pageSource: PageSource, primary: boolean): Promise<void> => {
+        while (next < chosen.length) {
+          if (primary && helpers.length < 2 && chosen.length - next >= 20 && next % 5 === 0) {
+            const helper = spare((pageSource) => work(pageSource, false));
+            if (helper) helpers.push(helper.catch(() => undefined));
+          }
+          if (!await measure(next++, pageSource)) return;
+        }
+      };
+      try { await work(source, true); }
+      finally { await Promise.all(helpers); }
+      let canRetry = true;
+      for (let position = 0; position < chosen.length; position++) {
+        if (!measurements[position] && canRetry) canRetry = await measure(position, source);
+        const rows = measurements[position];
+        if (rows) HoverRun.append(into, rows);
+      }
+      return;
+    }
     for (const { index, target, number, named } of chosen) {
       const page = await source();
       if (!page) break;
@@ -622,8 +672,8 @@ export class DownRun {
   }
 
   /** Note a control of a place: whether it is pressed. A kind is pressed once; after the limit a kind on a page is named as left out. */
-  private pick(place: Place, target: DownTarget, found: { kindsFound: number }): boolean {
-    const key = `${place.narrow ? NARROW_KEY : ""}${downKind(target)}`;
+  private pick(place: Place, target: DownTarget, kind: string, found: { kindsFound: number }): boolean {
+    const key = `${place.narrow ? NARROW_KEY : ""}${kind}`;
     if (this.seen.has(key) || this.left.has(key)) return false;
     found.kindsFound++;
     if (!place.state && this.seen.size >= this.limit) {
@@ -661,11 +711,12 @@ export class DownRun {
     const first = await source();
     if (!first) return { kindsFound: 0, pressed: 0, complete: false };
     const targets = await downEventTargets(first, listening, delegated);
+    const kinds = downProbeKinds(targets);
     const found = { kindsFound: 0, pressed: 0, complete: true };
     // Whether the next control gets a fresh page carries over from one control to the next.
     const state = { fresh: false };
     for (const [index, target] of targets.entries()) {
-      if (!this.pick(place, target, found)) continue;
+      if (!this.pick(place, target, kinds.get(target)!, found)) continue;
       const done = await this.press(place, source, [{ index, target }], targets.length, listening, delegated, this, progress, state);
       found.pressed += done.pressed;
       if (!done.complete) {
@@ -685,8 +736,9 @@ export class DownRun {
     const first = await source();
     if (!first) return;
     const targets = await downEventTargets(first, listening, delegated);
+    const kinds = downProbeKinds(targets);
     await order.turn();
-    const chosen = [...targets.entries()].filter(([, target]) => this.pick(place, target, { kindsFound: 0 })).map(([index, target]) => ({ index, target }));
+    const chosen = [...targets.entries()].filter(([, target]) => this.pick(place, target, kinds.get(target)!, { kindsFound: 0 })).map(([index, target]) => ({ index, target }));
     order.chosen();
     await this.press(place, source, chosen, targets.length, listening, delegated, into, progress);
   }
@@ -699,7 +751,7 @@ interface DownRows {
 }
 
 /** A page of the sample for a probe that goes over many controls: loaded once, and again when the probe asks for a fresh one. */
-function pageSource(context: BrowserContext, data: PageData): { source: PageSource; close: () => Promise<void> } {
+function pageSource(context: BrowserContext, data: StatePage): { source: PageSource; close: () => Promise<void> } {
   let page: Page | null = null;
   const close = async (): Promise<void> => {
     await page?.close().catch(() => undefined);
@@ -817,8 +869,8 @@ export async function pointerInState(opener: OpenableState, hovering: HoverRun, 
 }
 
 /** One page of each page type, for the probes that are repeated in the narrow window. */
-function onePagePerType(model: ModelSweep, pages: PageData[]): PageData[] {
-  const chosen: PageData[] = [];
+function onePagePerType<T extends StatePage>(model: ModelSweep, pages: T[]): T[] {
+  const chosen: T[] = [];
   for (const type of model.model.pageTypes) {
     const page = pages.find((entry) => entry.item.url === type.representative) ?? pages.find((entry) => type.pages.includes(entry.item.url));
     if (page && !chosen.includes(page)) chosen.push(page);
@@ -827,15 +879,15 @@ function onePagePerType(model: ModelSweep, pages: PageData[]): PageData[] {
 }
 
 /** A page of the sample a pointer probe goes over: in the default window or in the narrow one, with its place in that list. */
-interface SamplePlace {
-  data: PageData;
+interface SamplePlace<T extends StatePage = StatePage> {
+  data: T;
   narrow: boolean;
   index: number;
   of: number;
 }
 
 /** Every page of the sample in the default window, then one page of each page type in the narrow one. */
-const samplePlaces = (pages: PageData[], narrowPages: PageData[]): SamplePlace[] => [...pages.map((data, index) => ({ data, narrow: false, index, of: pages.length })), ...narrowPages.map((data, index) => ({ data, narrow: true, index, of: narrowPages.length }))];
+const samplePlaces = <T extends StatePage>(pages: T[], narrowPages: T[]): SamplePlace<T>[] => [...pages.map((data, index) => ({ data, narrow: false, index, of: pages.length })), ...narrowPages.map((data, index) => ({ data, narrow: true, index, of: narrowPages.length }))];
 
 /**
  * A pointer probe on pages of the sample, as many at the same time as the budget allows, each in
@@ -843,7 +895,7 @@ const samplePlaces = (pages: PageData[], narrowPages: PageData[]): SamplePlace[]
  * (see `PageTurn`), so that a limit is used up in the order of the pages, as with one after the
  * other. Returns per page, in their order, what it found and whether it was gone over to the end.
  */
-function overPages<P extends SamplePlace, R>(open: OpenContext, places: P[], probe: string, probeNl: string, rows: () => R, work: (place: P, source: PageSource, into: R, order: PageTurn, progress: (done: number, of: number) => void) => Promise<void>): Promise<{ rows: R; reached: boolean }[]> {
+function overPages<P extends SamplePlace, R>(open: OpenContext, places: P[], probe: string, probeNl: string, rows: () => R, work: (place: P, source: PageSource, into: R, order: PageTurn, progress: (done: number, of: number) => void, spare: SparePage) => Promise<void>, eligible?: (place: P) => Promise<boolean>): Promise<{ rows: R; reached: boolean }[]> {
   const turns = new Turns(places.length);
   return perPage(places.length, async (at) => {
     const place = places[at]!;
@@ -859,30 +911,47 @@ function overPages<P extends SamplePlace, R>(open: OpenContext, places: P[], pro
         quiet.since = Date.now();
         process.stderr.write(`states ${name} ${index + 1}/${of} ${data.label} loopt nog (element ${done + 1} van ${total})\n`);
       };
+      const group = lane();
+      const companions: Lane[] = [];
+      const spare: SparePage = (probe) => {
+        const companion = laneOf(group);
+        const allocated = budget.slots.tryRun(() => lanes.run(companion, () => inContext(open, narrow ? MOBILE : undefined, async (context) => {
+          const { source, close } = pageSource(context, data);
+          try { await probe(source); }
+          finally { await close(); }
+        })));
+        if (allocated) companions.push(companion);
+        return allocated;
+      };
       const reached = await inContext(open, narrow ? MOBILE : undefined, (context) => {
         const { source, close } = pageSource(context, data);
         return inWindow(data, narrow ? `${probeNl} op een smal scherm` : probeNl, false, async () => {
           try {
-            await work(place, source, into, { turn: () => turns.turn(at), chosen: () => turns.done(at) }, progress);
+            await work(place, source, into, { turn: () => turns.turn(at), chosen: () => turns.done(at) }, progress, spare);
             return true;
           } finally {
             await close();
           }
         });
       });
+      for (const companion of companions) takeLane(group, companion);
       return { rows: into, reached };
     } finally {
       // A page that did not get to choose, because it did not load, lets the next one choose.
       turns.done(at);
     }
-  });
+  }, eligible ? async (at) => {
+    if (await eligible(places[at]!)) return undefined;
+    turns.done(at);
+    return { rows: rows(), reached: false };
+  } : undefined);
 }
 
 /** The hover probe on every page of the sample in the default window, and on one page of each page type in the narrow one. */
-async function probeHover(open: OpenContext, pages: PageData[], narrowPages: PageData[], run: HoverRun): Promise<string[]> {
+async function probeHover(open: OpenContext, pages: StatePage[], narrowPages: StatePage[], run: HoverRun): Promise<string[]> {
   const places = samplePlaces(pages, narrowPages);
-  const done = await overPages(open, places, "aanwijzen", "aanwijzen", HoverRun.rows, ({ data, narrow }, source, into, order, progress) =>
-    run.onPage({ label: data.label, narrow, shot: `${slugForUrl(data.item.url)}${narrow ? "-smal" : ""}` }, source, into, order, progress),
+  const done = await overPages(open, places, "aanwijzen", "aanwijzen", HoverRun.rows, ({ data, narrow }, source, into, order, progress, spare) =>
+    run.onPage({ label: data.label, narrow, shot: `${slugForUrl(data.item.url)}${narrow ? "-smal" : ""}` }, source, into, order, progress, spare),
   );
   for (const { rows } of done) run.keep(rows);
   return places.filter((place, at) => place.narrow && done[at]!.reached).map((place) => place.data.label);
@@ -893,24 +962,28 @@ async function probeHover(open: OpenContext, pages: PageData[], narrowPages: Pag
  * page type in the narrow window. `ownOfBrowser` is what the test browser itself registers on an
  * empty page: a listener on the document that is the browser's own makes no control a candidate.
  */
-async function probeDownEvents(open: OpenContext, pages: PageData[], narrowPages: PageData[], ownOfBrowser: Record<string, Record<string, number>>, run: DownRun): Promise<Pick<DownCoverage, "pagesWithOwnListener" | "pagesWithOnlyDelegatedListener" | "pagesWithoutListener" | "narrowPages">> {
-  const places = samplePlaces(pages, narrowPages).map((place) => {
-    const ofSite = DOWN_EVENTS.flatMap((event) => Object.entries(place.data.facts.listeners[event] ?? {}).filter(([target, count]) => count > (ownOfBrowser[event]?.[target] ?? 0)).map(([target]) => target));
+async function probeDownEvents<T extends StatePage>(open: OpenContext, pages: T[], narrowPages: T[], ownOfBrowser: Record<string, Record<string, number>>, run: DownRun, read: (page: T) => PageData["facts"] | null | Promise<PageData["facts"] | null>): Promise<Pick<DownCoverage, "pagesWithOwnListener" | "pagesWithOnlyDelegatedListener" | "pagesWithoutListener" | "narrowPages">> {
+  const evidence = new Map<T, Promise<{ listening: Set<string>; delegated: boolean } | null>>();
+  for (const page of pages) evidence.set(page, Promise.resolve(read(page)).then((facts) => {
+    if (!facts) return null;
+    const ofSite = DOWN_EVENTS.flatMap((event) => Object.entries(facts.listeners[event] ?? {}).filter(([target, count]) => count > (ownOfBrowser[event]?.[target] ?? 0)).map(([target]) => target));
     const listening = new Set(ofSite.filter((target) => !DELEGATING.includes(target)));
-    return { ...place, listening, delegated: ofSite.some((target) => DELEGATING.includes(target)) };
-  });
-  const listens = (place: (typeof places)[number]): boolean => place.listening.size > 0 || place.delegated;
-  const probed = places.filter(listens);
-  const done = await overPages(open, probed, "indrukken", "indrukken en elders loslaten", DownRun.rows, ({ data, narrow, listening, delegated }, source, into, order, progress) =>
-    run.onPage({ label: data.label, narrow, shot: slugForUrl(data.item.url) }, source, listening, delegated, into, order, progress),
-  );
+    return { listening, delegated: ofSite.some((target) => DELEGATING.includes(target)) };
+  }));
+  const places = samplePlaces(pages, narrowPages);
+  const listens = (found: Awaited<ReturnType<(typeof evidence)["get"]>>): boolean => Boolean(found && (found.listening.size > 0 || found.delegated));
+  const done = await overPages(open, places, "indrukken", "indrukken en elders loslaten", DownRun.rows, async ({ data, narrow }, source, into, order, progress) => {
+    const { listening, delegated } = (await evidence.get(data))!;
+    await run.onPage({ label: data.label, narrow, shot: slugForUrl(data.item.url) }, source, listening, delegated, into, order, progress);
+  }, async ({ data }) => listens(await evidence.get(data)));
   for (const { rows } of done) run.keep(rows);
-  const onPages = places.filter((place) => !place.narrow);
+  const found = await Promise.all(places.map(async (place, index) => ({ ...place, answer: await evidence.get(place.data), reached: done[index]!.reached })));
+  const onPages = found.filter((place) => !place.narrow && place.answer);
   return {
-    pagesWithOwnListener: onPages.filter((place) => place.listening.size > 0).map((place) => place.data.label),
-    pagesWithOnlyDelegatedListener: onPages.filter((place) => place.listening.size === 0 && place.delegated).map((place) => place.data.label),
-    pagesWithoutListener: onPages.filter((place) => !listens(place)).length,
-    narrowPages: places.filter((place) => place.narrow && (!listens(place) || done[probed.indexOf(place)]!.reached)).map((place) => place.data.label),
+    pagesWithOwnListener: onPages.filter(({ answer }) => answer!.listening.size > 0).map((place) => place.data.label),
+    pagesWithOnlyDelegatedListener: onPages.filter(({ answer }) => answer!.listening.size === 0 && answer!.delegated).map((place) => place.data.label),
+    pagesWithoutListener: onPages.filter(({ answer }) => !listens(answer)).length,
+    narrowPages: found.filter(({ narrow, answer, reached }) => narrow && answer && (!listens(answer) || reached)).map((place) => place.data.label),
   };
 }
 
@@ -1056,7 +1129,7 @@ type ArrowInStateRow = NonNullable<States["arrowFocusInStates"]>[number];
 const MAX_ARROW_STARTS_IN_STATE = 5;
 
 /** Every element an arrow-key walk on a page started from or reached as a Tab stop: a list there was walked on the page already. */
-export const arrowWalkedOnPages = (pages: PageData[]): Set<string> =>
+export const arrowWalkedOnPages = (pages: Pick<PageData, "tabwalk">[]): Set<string> =>
   new Set(pages.flatMap((page) => [...page.tabwalk.stops.map((stop) => stop.path.join(" >>> ")), ...(page.tabwalk.arrowReach ?? []).flatMap((walk) => [walk.from, ...walk.reached.map((item) => item.where)])]));
 
 /**
@@ -1177,13 +1250,14 @@ export async function formsAndArrowsInStatesAgain(sweep: ModelSweep, run: RunDat
 }
 
 /** The label of the page of the sample a state starts from; the id of the state when it starts elsewhere. */
-const startLabel = (pages: PageData[]) => (opener: StateOpener): string => pages.find((page) => page.item.url === opener.startUrl)?.label ?? opener.startUrl ?? opener.base.id;
+const startLabel = (pages: StatePage[]) => (opener: StateOpener): string => pages.find((page) => page.item.url === opener.startUrl)?.label ?? opener.startUrl ?? opener.base.id;
 
 /** Repeat every arrow-key walk from the keyboard probe and watch whether focus alone changes the context. */
-async function arrowFocus(open: OpenContext, pages: PageData[]): Promise<NonNullable<States["arrowFocus"]>> {
+async function arrowFocus<T extends StatePage>(open: OpenContext, pages: T[], read: (page: T) => PageData["tabwalk"] | null | Promise<PageData["tabwalk"] | null>): Promise<NonNullable<States["arrowFocus"]>> {
+  const evidence = pages.map((page) => Promise.resolve(read(page)).then((walk) => walk?.arrowReach ?? []));
   const perPageFound = await perPage(pages.length, async (index) => {
     const data = pages[index]!;
-    const walks = data.tabwalk.arrowReach ?? [];
+    const walks = await evidence[index]!;
     const results: NonNullable<States["arrowFocus"]> = [];
     if (walks.length === 0) return results;
     say("pijltoetsen", index, pages.length, data.label);
@@ -1201,7 +1275,7 @@ async function arrowFocus(open: OpenContext, pages: PageData[]): Promise<NonNull
       }
     });
     return results;
-  });
+  }, async (index) => (await evidence[index]!).length === 0 ? [] : undefined);
   return perPageFound.flat();
 }
 
@@ -1305,13 +1379,26 @@ export const statesStampStands = (stamp: StatesStamp | null, pagesNow: string | 
  * with `fresh` everything is done again. `limits` sets other limits for the hover and press probes
  * than 400 and 600, for a test that has to reach them on a small site.
  */
-export async function states(runDir: string, options: { fresh?: boolean; atOnce?: number; limits?: { hover?: number; down?: number } } = {}): Promise<States> {
+interface StatesOptions {
+  fresh?: boolean | undefined;
+  atOnce?: number;
+  limits?: { hover?: number; down?: number };
+  pipeline?: StatePipeline;
+}
+
+export async function states(runDir: string, options: StatesOptions = {}): Promise<States> {
   return recordTimeline(runDir, "states", () => statesRecorded(runDir, options));
 }
 
-async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce?: number; limits?: { hover?: number; down?: number } }): Promise<States> {
+async function statesRecorded(runDir: string, options: StatesOptions): Promise<States> {
   const startedAt = stepStart();
-  const run = await loadRun(runDir);
+  const run = options.pipeline ? null : await loadRun(runDir);
+  const sample = run?.sample ?? await readJson<Sample>(join(runDir, "sample.json"));
+  const labels = pageLabels(sample.items.length);
+  const pages: StatePage[] = run?.pages ?? sample.items.map((item, index) => ({ item, label: labels[index]! }));
+  const measuredBySlug = new Map(run?.pages.map((page) => [page.item.slug, page]));
+  const readFacts = ({ item }: StatePage) => options.pipeline ? options.pipeline.facts(item) : measuredBySlug.get(item.slug)?.facts ?? null;
+  const readArrows = ({ item }: StatePage) => options.pipeline ? options.pipeline.arrows(item) : measuredBySlug.get(item.slug)?.tabwalk ?? null;
   const settings = sweepAtOnce(runDir, options.atOnce ?? 1);
   if (settings.noteNl) process.stderr.write(`states: ${settings.noteNl}\n`);
   const browser: Browser = await launchBrowser();
@@ -1330,14 +1417,17 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
     return true;
   };
   mainLane.sweep = sweep;
-  const measured = await measuredPages(runDir, run.sample.items);
   const blockers = sweep.blockersKey;
-  const pagesNow = run.sample.items.every((item) => measured[item.slug]?.key === pageKey(blockers, item)) ? sha256(canonicalJson(run.sample.items.map((item) => [item.slug, measured[item.slug]]))) : null;
+  const currentStamp = async (): Promise<string | null> => {
+    const measured = await measuredPages(runDir, sample.items);
+    return sample.items.every((item) => [pageKey(blockers, item), pageKey(blockers, item, true)].includes(measured[item.slug]?.key ?? "")) ? sha256(canonicalJson(sample.items.map((item) => [item.slug, measured[item.slug]]))) : null;
+  };
+  const pagesNow = run ? await currentStamp() : null;
   const stateKeys = Object.fromEntries(sweep.openers().filter((opener) => opener.primary).map((opener) => [opener.base.id, opener.key]));
   const stamp = options.fresh ? null : await readStamp<StatesStamp>(join(runDir, STATES_STAMP));
   // A states.json from before the non-text contrast under the pointer was measured is not taken over: its pages would count as measured with nothing found.
   const writesNow = stampWrites(writesForRun(runDir));
-  if (run.states && run.states.hoverNonText !== undefined && !blockerStoodInTheWay(run.states) && statesStampStands(stamp, pagesNow, writesNow, formsSent(run.states))) {
+  if (run?.states && run.states.hoverNonText !== undefined && !blockerStoodInTheWay(run.states) && statesStampStands(stamp, pagesNow, writesNow, formsSent(run.states))) {
     try {
       const before = run.states.singleKeys.states ?? [];
       let pressedAgain = 0;
@@ -1393,11 +1483,12 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
       const dialogs: States["dialogs"] = [];
       const formErrors: States["formErrors"] = [];
       const seenTriggers = new Set<string>();
+      let settingsReloadsSkipped = 0;
       const formClaims = new FormClaims();
       const context = await contextOfLane();
       try {
-        for (const [index, data] of run.pages.entries()) {
-          say("formulieren en knoppen", index, run.pages.length, `${data.label} ${data.item.url}`);
+        for (const [index, data] of pages.entries()) {
+          say("formulieren en knoppen", index, pages.length, `${data.label} ${data.item.url}`);
           const inPage = formClaims.probe();
           const formsStop = new StepStop();
           const settingsStop = new StepStop();
@@ -1448,8 +1539,8 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
       // Some controls only exist on a narrow screen, such as a menu button. Activate those there.
       const mobile = await contextOfLane(MOBILE);
       try {
-        for (const [index, data] of run.pages.entries()) {
-          say("knoppen smal", index, run.pages.length, data.label);
+        for (const [index, data] of pages.entries()) {
+          say("knoppen smal", index, pages.length, data.label);
           const triggers = await inWindow(data, "knoppen op een smal scherm", [] as Described[], async () => {
             const page = await freshPage(mobile, data);
             const found = await call<Described[]>(page, "triggers");
@@ -1478,24 +1569,23 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
         await mobile.close().catch(() => undefined);
       }
       // The forms and settings in the states of the model, after the pages: a form the pages tried is claimed and left alone (#832).
-      const inStates = await probeFormsInStates(lane().sweep!, { outDir: runDir, claims: formClaims, seen: seenSettings, labelOf: startLabel(run.pages) });
+      const inStates = await probeFormsInStates(lane().sweep!, { outDir: runDir, claims: formClaims, seen: seenSettings, labelOf: startLabel(pages) });
       formErrors.push(...inStates.forms);
       allSettings.push(...inStates.settings);
       return { dialogs, formErrors, settings: allSettings, triggers: seenTriggers.size, inStates: inStates.rows };
     };
-    const keysOnPages = (): Promise<States["singleKeys"]> => probeSingleKeys(contextOfLane, run.pages);
+    const keysOnPages = (): Promise<States["singleKeys"]> => probeSingleKeys(contextOfLane, pages);
     const keysInStates = (): Promise<StateKeys[]> => budget.slots.run(() => probeSingleKeysInStates(lane().sweep!));
     // The pointer probes: every page in the default window, one page of each page type in the narrow one, and every state of the model.
     const pointer = async () => {
       // What the test browser itself listens for on an empty page: to be subtracted from every page's count.
       const browserListeners = await budget.slots.run(() => inContext(contextOfLane, undefined, listenersOnEmptyPage));
-      const narrowPages = onePagePerType(sweep, run.pages);
+      const narrowPages = onePagePerType(sweep, pages);
       const hovering = new HoverRun(runDir, options.limits?.hover);
       const pressing = new DownRun(options.limits?.down);
-      // Pointing and pressing keep their own counts and limits: their pages run next to each other.
       const [hoveredNarrow, pressedOn] = await besideEachOther(
-        () => probeHover(contextOfLane, run.pages, narrowPages, hovering),
-        () => probeDownEvents(contextOfLane, run.pages, narrowPages, browserListeners, pressing),
+        () => probeHover(contextOfLane, pages, narrowPages, hovering),
+        () => probeDownEvents(contextOfLane, pages, narrowPages, browserListeners, pressing, readFacts),
       );
       // The counts are those of the pages; what a state added is in its own row.
       const pagesHover = hovering.coverage();
@@ -1505,8 +1595,10 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
     };
     // The arrow-key walks of the pages, then those in the states of the model that start where no page had a list (#832).
     const arrows = async (): Promise<{ onPages: NonNullable<States["arrowFocus"]>; inStates: Awaited<ReturnType<typeof probeArrowFocusInStates>> }> => {
-      const onPages = await arrowFocus(contextOfLane, run.pages);
-      const inStates = await budget.slots.run(() => probeArrowFocusInStates(lane().sweep!, startLabel(run.pages), arrowWalkedOnPages(run.pages)));
+      const onPages = await arrowFocus(contextOfLane, pages, readArrows);
+      const measuredWalks = await Promise.all(pages.map(readArrows));
+      const walked = arrowWalkedOnPages(measuredWalks.flatMap((tabwalk) => tabwalk ? [{ tabwalk }] : []));
+      const inStates = await budget.slots.run(() => probeArrowFocusInStates(lane().sweep!, startLabel(pages), walked));
       return { onPages, inStates };
     };
     // Five groups, each in browser contexts of its own. They run one after the other or, with atOnce, at the same time; what they found is taken in this order.
@@ -1560,8 +1652,10 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
     // What a probe did not reach because the session ran out is not written down as not there.
     await confirmLogin(browser);
     result.blockers = { closedOnPage: sweep.dismissals.filter((entry) => entry.dismissed).length, notClosed: sweep.dismissals.filter((entry) => !entry.dismissed).map((entry) => ({ url: entry.url, blocker: entry.blocker, reasonNl: entry.reasonNl, where: entry.where })) };
+    await options.pipeline?.collected;
+    const pagesAfter = options.pipeline ? await currentStamp() : pagesNow;
     await writeEvidence(runDir, RUN_FILES, "states", result);
-    await writeJson(join(runDir, STATES_STAMP), { pages: pagesNow, states: stateKeys, writes: writesNow } satisfies StatesStamp);
+    await writeJson(join(runDir, STATES_STAMP), { pages: pagesAfter, states: stateKeys, writes: writesNow } satisfies StatesStamp);
     await writeManifest(runDir, { command: "states", startedAt, ...result.examined, ...(atOnce > 1 ? { atOnce } : {}), laneSeconds: tracked.finish() }, browser.version());
   } finally {
     progress = null;

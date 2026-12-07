@@ -94,9 +94,9 @@ describe("the sweep with four at once writes what it writes with one at a time",
   /**
    * What records a moment or a duration, which two runs with one at a time do not share either: when a
    * timer started and fired, how long a measurement of the timers took and so how often a timer fired
-   * in it, when a cookie the page set runs out, and how long the probe of forced colours took.
+   * in it, when a cookie the page set runs out, and how long the forced-colours and motion probes took.
    */
-  const TIMES = new Set(["elapsedMs", "startedAtMs", "firstFiredAtMs", "fired", "expires", "ms"]);
+  const TIMES = new Set(["elapsedMs", "startedAtMs", "firstFiredAtMs", "fired", "expires", "ms", "observedMs"]);
   /** How much of a focus picture changed: the edges of a focus ring differ by a few pixels between two runs with one at a time. Two decimals are kept. */
   const PIXEL_SHARES = /PixelShare$/;
   const normalise = (value: unknown): unknown => {

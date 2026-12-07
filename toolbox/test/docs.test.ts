@@ -40,7 +40,7 @@ const COMMAND_REFERENCE = ["README.md", "docs/methode.md"];
 const COMMANDS: string[] = [...AUDIT_COMMANDS, ...DEV_COMMANDS, ...HARNESS_COMMANDS, ...STANDALONE_COMMANDS];
 
 /** The commands cli.ts handles before it reads the rest of the line, or in a module of its own. */
-const HANDLED_ELSEWHERE = ["session", "calibrate", "variant", "compare-variants", "usage", ...HARNESS_COMMANDS, "meting"];
+const HANDLED_ELSEWHERE = ["session", "fast", "calibrate", "variant", "compare-variants", "usage", ...HARNESS_COMMANDS, "meting"];
 
 /** The words that can follow `session`: the three that manage a session, and every command in one. `serve` is how the process starts itself and is no command for a reader. */
 const AFTER_SESSION = [...SESSION_MANAGEMENT.filter((word) => word !== "serve"), ...SESSION_COMMANDS];

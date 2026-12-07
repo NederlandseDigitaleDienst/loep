@@ -82,6 +82,7 @@ export const STATE_FILES = {
   engines: { file: "engines.json", use: { loadedBy: "engines, required for a state to count as measured" } },
   facts: { file: "facts.json", use: { loadedBy: "facts, whole; media, counts and iframes also apart" } },
   accessibilityTree: { file: "aria.yaml", use: { pathOnly: "the accessibility tree of the state, for the judge" } },
+  openedPanel: { file: "opened-panel.json", use: { loadedAs: "openedPanel" } },
   targets: { file: "targets.json", use: { loadedAs: "targets" } },
   contrast: { file: "contrast.json", use: { loadedBy: "contrast, required for a state to count as measured" } },
   order: { file: "order.json", use: { loadedAs: "order" } },
@@ -109,6 +110,8 @@ export type StateFile = keyof typeof STATE_FILES;
 
 /** The evidence files of the run as a whole, and of a document (`documents/<slug>/`). */
 export const RUN_FILES = {
+  sharedProbes: { file: "shared-probes.json", use: { loadedBy: "fast assessment interaction evidence" } },
+  contentProbes: { file: "content-probes.json", use: { loadedBy: "fast assessment content evidence" } },
   states: { file: "states.json", use: { loadedBy: "states" } },
   contrast: { file: "contrast.json", use: { loadedBy: "contrast" } },
   siteStates: { file: "site-states.json", use: { loadedBy: "siteStates, and the files of each state through STATE_FILES" } },

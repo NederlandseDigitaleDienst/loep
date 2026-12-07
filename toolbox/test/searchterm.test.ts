@@ -6,7 +6,7 @@ import { chromium, type Browser } from "playwright";
 import { startFixture } from "../fixtures/serve.ts";
 import { inventory } from "../src/commands/inventory.ts";
 import { rankSearchTerms, SEARCH_ALTERNATIVES, SEARCH_FALLBACK, SEARCH_NONE, textHasTerm, type SearchTermPage } from "../src/lib/searchterm.ts";
-import { searchTermForRun } from "../src/lib/sitemodel.ts";
+import { searchTermForRun, searchTermsForRun } from "../src/lib/sitemodel.ts";
 import { TEST_VALUES, testValuesForRun } from "../src/session/safety.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -97,6 +97,10 @@ test("a run searches with the explorer's term, else with the inventory's, else w
     const values = testValuesForRun(run);
     assert.deepEqual([values.search, values["search-none"], values.text], ["afvalkalender", "loepqzx", TEST_VALUES.text]);
     assert.equal(TEST_VALUES.search, "test");
+    writeFileSync(join(run, "site.json"), JSON.stringify({ searchTerm: { term: "paspoort", page: "https://site.nl/" } }));
+    writeFileSync(join(run, "inventory.json"), JSON.stringify({ searchTerm: "afvalkalender", sampleSearchTerms: [SEARCH_NONE, "two words", "parkeren", "parkeren", "zwembad", "fietsen"] }));
+    assert.deepEqual(searchTermsForRun(run), ["parkeren", "zwembad", SEARCH_NONE]);
+    assert.equal(testValuesForRun(run).search, "parkeren");
   } finally {
     rmSync(run, { recursive: true, force: true });
   }

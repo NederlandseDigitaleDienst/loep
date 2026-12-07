@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Page } from "playwright";
 import { launchBrowser, loadPage, newContext, settlePage } from "../src/browser/session.ts";
+import { observePageFixedReads } from "../src/lib/fast-content-probes.ts";
 import { fixedReadsLog, fixedReadsOfSweep, fixedReadsUsed, READS_FIXED_LOG, setFixedReads, setRunReads, type FixedRead, type FixedReadPassed } from "../src/lib/reads.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { guardContext, scopeForRun, setRunScope, type Guard } from "../src/session/safety.ts";
@@ -68,10 +69,13 @@ test("the sweep lets a GET of the page to a host outside the run through, and a 
 
     setFixedReads([playerRule()]);
     setRunReads([], undefined, fixedReadsLog(run, "collect"));
-    const withRule = await shown(await (await newContext(browser, { writes: null })).newPage(), PLAYER);
+    const observedContext = await newContext(browser, { writes: null });
+    const finishObservation = observePageFixedReads(observedContext, `${site.origin}${PLAYER}`);
+    const withRule = await shown(await observedContext.newPage(), PLAYER);
     assert.equal(withRule.player, "Antwoord op /player-data/player", "the POST the rule covers passes");
     assert.equal(withRule.other, "", "a POST to another path of the same host stays held back");
     assert.equal(outside("POST", "/player-data/other"), 0);
+    assert.deepEqual(finishObservation(), [{ rule: "testspeler", method: "POST", address: `${site.otherOrigin}/player-data/player`, status: 200, reasonNl: playerRule().reasonNl }]);
     // The sweep notes what the fixed rule let through, without the query, so the report names the rule also when no session used it.
     const noted = readFileSync(join(run, READS_FIXED_LOG), "utf8").trim().split("\n").map((line) => JSON.parse(line) as FixedReadPassed);
     assert.deepEqual([...new Set(noted.map((entry) => `${entry.source} ${entry.method} ${entry.address} ${entry.rule}`))], [`collect POST ${site.otherOrigin}/player-data/player testspeler`]);

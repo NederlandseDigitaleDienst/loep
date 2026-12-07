@@ -783,6 +783,24 @@ function openCount(evaluation: Evaluation): { openNl: string; unfinished: boolea
 }
 
 function chainText(evaluation: Evaluation): ChainText {
+  if (evaluation.chain?.kind === "shared-evidence") {
+    return {
+      honestNl: "Dit is een automatisch onderzoek. Loep heeft de steekproef gemeten. Taalmodellen beoordeelden het gedeelde meetbewijs en controleerden de onderbouwing per criterium.",
+      agreementNl: "De controle gebruikte hetzelfde meetdossier. Bij elke bevinding staat welke bron de gemeten situatie beschrijft.",
+      enginesNl: "Loep gebruikte axe-core en Alfa naast eigen browserproeven voor onder meer toetsenbordbediening, contrast, reflow en interactieve toestanden.",
+      stepsNl: [
+        { nameNl: "Inventariseren", textNl: "Loep koos de steekproef op basis van de actuele inventaris en het sitemodel." },
+        { nameNl: "Meten", textNl: "Loep legde browsermetingen, open toestanden en gegevens over documenten vast." },
+        { nameNl: "Beoordelen", textNl: "Een taalmodel beoordeelde de metingen volgens de norm en de procedure per criterium." },
+        { nameNl: "Controleren", textNl: "Een tweede model toetste de uitkomst en elke bevinding aan het gedeelde bewijs." },
+      ],
+      writesNl: `Niet toegestaan: ${evaluation.chain.writes.noteNl}.`,
+      readsNl: null,
+      challengeLabel: "Controle van het oordeel",
+      droppedLabel: "Vervallen bij de controle",
+      verification: { reproduced: "Bij de controle bevestigd", unverified: "Eenmaal waargenomen", repeated: "Herhaald gemeten" },
+    };
+  }
   const findings = allFindings(evaluation);
   const reproduced = findings.filter((finding) => finding.verification?.status === "reproduced").length;
   const added = findings.filter((finding) => finding.verification?.status === "unverified").length;
@@ -2131,7 +2149,7 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
       `${derived.browsersNl.length > 1 ? "Browsers" : "Browser"}: ${derived.browsersNl.map(esc).join("; ")}`,
       `Weergave: venster ${toolchain.rendering.viewport.width} × ${toolchain.rendering.viewport.height}, schaalfactor ${toolchain.rendering.deviceScaleFactor}, taal ${toolchain.rendering.locale}, tijdzone ${toolchain.rendering.timezoneId}, voorkeur voor minder beweging: ${toolchain.rendering.reducedMotion === "reduce" ? "aan" : "uit"}`,
       `Wachttijden: ${toolchain.rendering.navigationTimeoutMs / 1000} seconden voor het laden van een pagina, ${toolchain.rendering.settleTimeoutMs / 1000} seconden voor het tot rust komen`,
-      `${REPORT_TEXT.model}: ${esc(evaluation.judgment.model)} (${agentModels ? REPORT_TEXT.modelNoteOperator : REPORT_TEXT.modelNote})`,
+      ...(evaluation.judgment.model.trim() ? [`${REPORT_TEXT.model}: ${esc(evaluation.judgment.model)} (${agentModels ? REPORT_TEXT.modelNoteOperator : REPORT_TEXT.modelNote})`] : []),
       ...(agentModels ? [`${REPORT_TEXT.agentModels}: ${agentModels.perRoleNl.map(esc).join("; ")}. ${REPORT_TEXT.agentModelsNote}${agentModels.differsNl ? ` ${esc(agentModels.differsNl)}` : ""}`] : []),
       ...(derived.executive ? [`${REPORT_TEXT.executiveLabel}: ${esc(derived.executive.noteNl)}`] : []),
       `Rondes: ${evaluation.judgment.rounds.map(esc).join(", ")}`,

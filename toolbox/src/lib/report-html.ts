@@ -1191,7 +1191,7 @@ function tools({ evaluation, derived }: Context): string {
     [derived.browsersNl.length > 1 ? "Browsers" : "Browser", derived.browsersNl.map(inline).join("; ")],
     ["Weergave", `venster ${toolchain.rendering.viewport.width} × ${toolchain.rendering.viewport.height}, schaalfactor ${toolchain.rendering.deviceScaleFactor}, taal ${attr(toolchain.rendering.locale)}, tijdzone ${attr(toolchain.rendering.timezoneId)}, voorkeur voor minder beweging: ${toolchain.rendering.reducedMotion === "reduce" ? "aan" : "uit"}`],
     ["Wachttijden", `${toolchain.rendering.navigationTimeoutMs / 1000} seconden voor het laden van een pagina, ${toolchain.rendering.settleTimeoutMs / 1000} seconden voor het tot rust komen`],
-    [REPORT_TEXT.model, `${inline(evaluation.judgment.model)} (${attr(agentModels ? REPORT_TEXT.modelNoteOperator : REPORT_TEXT.modelNote)})`],
+    ...(evaluation.judgment.model.trim() ? [[REPORT_TEXT.model, `${inline(evaluation.judgment.model)} (${attr(agentModels ? REPORT_TEXT.modelNoteOperator : REPORT_TEXT.modelNote)})`] as [string, string]] : []),
     ...(agentModels ? [[REPORT_TEXT.agentModels, `${agentModels.perRoleNl.map(inline).join("; ")}. ${attr(REPORT_TEXT.agentModelsNote)}${agentModels.differsNl ? ` ${inline(agentModels.differsNl)}` : ""}`] as [string, string]] : []),
     ...(derived.executive ? [[REPORT_TEXT.executiveLabel, inline(derived.executive.noteNl)] as [string, string]] : []),
     ["Rondes", evaluation.judgment.rounds.map(inline).join(", ")],

@@ -76,42 +76,53 @@ export async function render(runDir: string): Promise<RenderResult> {
   await writeFileAtomic(html, renderHtml(evaluation, decisions, embedded, { pageShots: pageShots(runDir, evaluation) }));
 
   const title = `${REPORT_TEXT.title} ${evaluation.site.name}`;
-  const request = {
-    template: "rapport.typ",
-    inputs: { evaluation: source, derived: JSON.stringify({ ...deriveReport(evaluation, decisions), cutouts: Object.fromEntries(Object.entries(cutouts.files).map(([id, file]) => [id, { path: file.absolute, width: file.width, altNl: file.altNl }])) }) },
-    // The evaluation's own date, so the same evaluation gives the same PDF.
-    date: evaluation.evaluatedAt,
-  };
-  const full = await makePdf({ ...request, output: join(dir, "rapport.pdf"), title });
-  // The concept report records which evaluation it came from and the hash of each file this call wrote, so
-  // `sign` can refuse a report that was changed or replaced after the render. What was not written here is
-  // not recorded: when Typst is unavailable an earlier PDF stays on disk, and it is not what the person read
-  // for this evaluation. `sign` sees it as a stray file and refuses rather than sign it.
-  const recordReport = async (produced: readonly string[]): Promise<void> => {
-    if (signed) return;
-    const files = Object.fromEntries(await Promise.all(produced.map(async (name) => [name, await sha256File(join(runDir, name))] as const)));
-    const manifest: ReportManifest = { evaluationSha256: evaluationHash(evaluation), renderedAt: new Date().toISOString(), files };
-    await writeJson(join(runDir, REPORT_MANIFEST), manifest);
-  };
-  const markdownAndHtml = [REPORT_FILES[0], REPORT_FILES[1]];
-  // Without Typst there is one message about that, not two.
-  if (full.pdf === null) {
-    await recordReport(markdownAndHtml);
-    return { markdown, html, pdf: null, shortPdf: null, pdfChecks: full.pdfChecks, pdfWarnings: [], cutoutNotes: cutouts.problems, readerNotes };
+  const scratch = await mkdtemp(join(tmpdir(), "loep-rapport-"));
+  try {
+    // A large report can exceed the OS limit for a single argument.
+    const derived = join(scratch, "derived.json");
+    await writeFileAtomic(derived, JSON.stringify({
+      ...deriveReport(evaluation, decisions),
+      cutouts: Object.fromEntries(Object.entries(cutouts.files).map(([id, file]) => [id, { path: file.absolute, width: file.width, altNl: file.altNl }])),
+    }));
+    const request = {
+      template: "rapport.typ",
+      inputs: { evaluation: source, "derived-file": derived },
+      // The evaluation's own date, so the same evaluation gives the same PDF.
+      date: evaluation.evaluatedAt,
+    };
+    const full = await makePdf({ ...request, output: join(dir, "rapport.pdf"), title });
+    // The concept report records which evaluation it came from and the hash of each file this call wrote, so
+    // `sign` can refuse a report that was changed or replaced after the render. What was not written here is
+    // not recorded: when Typst is unavailable an earlier PDF stays on disk, and it is not what the person read
+    // for this evaluation. `sign` sees it as a stray file and refuses rather than sign it.
+    const recordReport = async (produced: readonly string[]): Promise<void> => {
+      if (signed) return;
+      const files = Object.fromEntries(await Promise.all(produced.map(async (name) => [name, await sha256File(join(runDir, name))] as const)));
+      const manifest: ReportManifest = { evaluationSha256: evaluationHash(evaluation), renderedAt: new Date().toISOString(), files };
+      await writeJson(join(runDir, REPORT_MANIFEST), manifest);
+    };
+    const markdownAndHtml = [REPORT_FILES[0], REPORT_FILES[1]];
+    // Without Typst there is one message about that, not two.
+    if (full.pdf === null) {
+      await recordReport(markdownAndHtml);
+      return { markdown, html, pdf: null, shortPdf: null, pdfChecks: full.pdfChecks, pdfWarnings: [], cutoutNotes: cutouts.problems, readerNotes };
+    }
+    const short = await makePdf({ ...request, inputs: { ...request.inputs, part: "short" }, output: join(dir, "rapport-kort.pdf"), title: `${title}, ${REPORT_TEXT.shortVersion}` });
+    await recordReport([...markdownAndHtml, REPORT_FILES[2], ...(short.pdf !== null ? [REPORT_FILES[3]] : [])]);
+    return {
+      markdown,
+      html,
+      pdf: full.pdf,
+      shortPdf: short.pdf,
+      pdfChecks: [...full.pdfChecks, ...short.pdfChecks.map((problem) => `Korte versie: ${problem}`)],
+      // The short report quotes the same site; a text set as code points is named once.
+      pdfWarnings: [...new Set([...full.pdfWarnings, ...short.pdfWarnings])],
+      cutoutNotes: cutouts.problems,
+      readerNotes,
+    };
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
   }
-  const short = await makePdf({ ...request, inputs: { ...request.inputs, part: "short" }, output: join(dir, "rapport-kort.pdf"), title: `${title}, ${REPORT_TEXT.shortVersion}` });
-  await recordReport([...markdownAndHtml, REPORT_FILES[2], ...(short.pdf !== null ? [REPORT_FILES[3]] : [])]);
-  return {
-    markdown,
-    html,
-    pdf: full.pdf,
-    shortPdf: short.pdf,
-    pdfChecks: [...full.pdfChecks, ...short.pdfChecks.map((problem) => `Korte versie: ${problem}`)],
-    // The short report quotes the same site; a text set as code points is named once.
-    pdfWarnings: [...new Set([...full.pdfWarnings, ...short.pdfWarnings])],
-    cutoutNotes: cutouts.problems,
-    readerNotes,
-  };
 }
 
 /**

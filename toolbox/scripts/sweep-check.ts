@@ -1,7 +1,7 @@
 /**
  * The regression check of the sweep on the fixture site, without a language model.
  *
- *   node scripts/sweep-check.ts [--out <dir>] [--at-once <n>] [--variant defect|clean] [--fixed-ports] [--allow-writes [--max-writes <n>]] [--disruptions | --only-disruptions] [--runs <dir>] [--update-baseline]
+ *   node scripts/sweep-check.ts [--out <dir>] [--at-once <n>] [--variant defect|clean] [--fixed-ports] [--allow-writes [--max-writes <n>]] [--document-max-mb <MiB>] [--disruptions | --only-disruptions] [--runs <dir>] [--update-baseline]
  *
  * --variant measures one variant only (the CI runs the two on two machines), --fixed-ports serves the
  * fixture on the ports of `just testsite` so the runs in <out>/runs stay usable as a frozen sweep,
@@ -49,7 +49,7 @@ import { launchBrowser } from "../src/browser/session.ts";
 import { observeStepTimes } from "../src/instruments/limit.ts";
 import { collect } from "../src/commands/collect.ts";
 import { contrast } from "../src/commands/contrast.ts";
-import { documents } from "../src/commands/documents.ts";
+import { documentByteLimit, documents } from "../src/commands/documents.ts";
 import { checkSite } from "../src/commands/explore.ts";
 import { inventory } from "../src/commands/inventory.ts";
 import { sample } from "../src/commands/sample.ts";
@@ -97,6 +97,7 @@ export interface SweepPlan {
   disruptions: boolean;
   /** Look for the evidence of the key on `pages` and compare it with the baseline; false: on every page, and the baseline can be written. */
   partial: boolean;
+  documentMaxBytes?: number;
 }
 
 const STEPS: SweepStep[] = ["login", "inventory", "check-site", "sample", "collect", "contrast", "states", "documents"];
@@ -296,7 +297,7 @@ export async function sweepVariant(run: string, variant: Variant, origins: { sit
     await timed("collect-again", () => collect({ run, atOnce }));
     await timed("contrast", () => contrast(run, { atOnce }));
     await timed("states", () => states(run, { atOnce }));
-    await timed("documents", () => documents(run));
+    await timed("documents", () => documents(run, { maxBytes: plan.documentMaxBytes }));
     return { seconds, times: times(), checkProblems: [] };
   } finally {
     setRunLogin(null);
@@ -544,11 +545,12 @@ export async function evaluate(runs: Partial<Record<Variant, string>>, measuredP
 }
 
 async function main(): Promise<void> {
-  const { values } = parseArgs({ options: { out: { type: "string" }, runs: { type: "string" }, variant: { type: "string" }, "from-report": { type: "string", multiple: true }, "evidence-report": { type: "string", multiple: true }, "at-once": { type: "string", default: "1" }, "fixed-ports": { type: "boolean", default: false }, "allow-writes": { type: "boolean", default: false }, "max-writes": { type: "string" }, disruptions: { type: "boolean", default: false }, "only-disruptions": { type: "boolean", default: false }, "update-baseline": { type: "boolean", default: false } } });
+  const { values } = parseArgs({ options: { out: { type: "string" }, runs: { type: "string" }, variant: { type: "string" }, "from-report": { type: "string", multiple: true }, "evidence-report": { type: "string", multiple: true }, "at-once": { type: "string", default: "1" }, "fixed-ports": { type: "boolean", default: false }, "allow-writes": { type: "boolean", default: false }, "max-writes": { type: "string" }, "document-max-mb": { type: "string" }, disruptions: { type: "boolean", default: false }, "only-disruptions": { type: "boolean", default: false }, "update-baseline": { type: "boolean", default: false } } });
   const out = resolve(values.out ?? join(tmpdir(), `loep-sweep-check-${process.pid}`));
   const atOnce = Number(values["at-once"]);
   if (!Number.isInteger(atOnce) || atOnce < 1) throw new Error("--at-once is een geheel aantal pagina's, 1 of meer");
   const plan = sweepPlan(values["only-disruptions"] ? "only-disruptions" : values.disruptions ? "disruptions" : "plain");
+  if (values["document-max-mb"] !== undefined) plan.documentMaxBytes = documentByteLimit(values["document-max-mb"]);
   if (values["max-writes"] !== undefined && !values["allow-writes"]) throw new Error("--max-writes hoort bij --allow-writes");
   if (plan.partial && (values["update-baseline"] || values["from-report"])) throw new Error("--only-disruptions meet maar een deel van de pagina's en kan de basislijn dus niet bijwerken; laat --update-baseline en --from-report weg");
   mkdirSync(out, { recursive: true });

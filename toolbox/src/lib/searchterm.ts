@@ -13,6 +13,11 @@ export const SEARCH_MIN_LETTERS = 5;
 /** A term is one word of letters and digits, so whatever reaches a page stays a search term. */
 export const SEARCH_TERM_FORM = /^[\p{L}\p{N}]{3,40}$/u;
 
+/** Use the first two valid positive inputs from an existing sample. */
+export function sampleSearchTerms(terms: readonly unknown[]): string[] {
+  return [...new Set(terms.filter((term): term is string => typeof term === "string" && SEARCH_TERM_FORM.test(term) && term.toLowerCase() !== SEARCH_NONE))].slice(0, 2);
+}
+
 /** Words of at least five letters that say nothing about a site, in Dutch and English. */
 const STOPWORDS = new Set([
   // Dutch

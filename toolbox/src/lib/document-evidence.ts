@@ -89,7 +89,9 @@ const structure: Part = (facts) => ({
 const order: Part = (facts) => ({
   ...(facts.pdf ? { tagged: facts.pdf.tagged, orderPerPage: capped(facts.pdf.pageText.map((page) => ({ page: page.page, tagsAgainstContent: page.order }))), orderNote: "Per pagina is de tekst in de volgorde van de tags naast de tekst in de volgorde van de inhoud gelegd, op woorden. Dat is een benadering: 'gelijk' zegt niet dat de volgorde logisch is, 'verschilt' zegt niet dat ze fout is. Zonder tags leest hulpsoftware de volgorde van de inhoud." } : {}),
   ...(facts.office?.slides ? { slides: capped(facts.office.slides), orderNote: "Per dia de teksten in de volgorde waarin ze in het bestand staan; dat is de volgorde waarin hulpsoftware ze voorleest." } : {}),
-  ...(facts.office && !facts.office.slides && !facts.office.sheets ? { orderNote: "Een tekstdocument leest in de volgorde van het bestand. Tekstvakken en zwevende kaders zijn niet apart gelezen." } : {}),
+  ...(facts.office?.wordLayout ? { wordLayout: facts.office.wordLayout,
+    orderNote: "De hoofdinhoud is in bestandsvolgorde gelezen. De telling omvat tekstvakken, zwevende elementen, gepositioneerde tabellen en alinea's, kolommen en verwijzingen naar andere documentdelen. De telling is een meting van de markering in het document." }
+    : facts.office && !facts.office.slides && !facts.office.sheets ? { orderNote: "Een tekstdocument leest in de volgorde van het bestand. Tekstvakken en zwevende kaders zijn niet apart gelezen." } : {}),
   ...(facts.plain ? { orderNote: "Platte tekst leest in de volgorde van het bestand; er is geen andere volgorde." } : {}),
 });
 

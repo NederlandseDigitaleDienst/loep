@@ -4,10 +4,14 @@
 //
 //   typst compile --root / --font-path templates/fonts --ignore-system-fonts \
 //     --pdf-standard ua-1 --input evaluation=/abs/evaluation.json \
-//     --input derived='{...}' templates/rapport.typ rapport.pdf
+//     --input derived-file=/abs/derived.json templates/rapport.typ rapport.pdf
 
 #let evaluation = json(sys.inputs.evaluation)
-#let derived = json(bytes(sys.inputs.derived))
+#let derived = if "derived-file" in sys.inputs {
+  json(sys.inputs.at("derived-file"))
+} else {
+  json(bytes(sys.inputs.derived))
+}
 // "short" leaves appendix A out: the same report without its largest part. A reference to
 // the appendix is then plain text, so the short report has no link that leads nowhere.
 #let short = sys.inputs.at("part", default: "full") == "short"

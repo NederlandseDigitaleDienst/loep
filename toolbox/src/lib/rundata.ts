@@ -10,6 +10,7 @@ import type { PictureReport } from "../instruments/pictures.ts";
 import type { BetweenWidths } from "../instruments/widths.ts";
 import type { TextScaling } from "../instruments/textsize.ts";
 import type { SpokenByItself } from "../instruments/methods/speech.ts";
+import type { ApiMotion, PixelMotion, renderChangeTiming } from "../instruments/methods/motion.ts";
 import type { Change } from "../instruments/change.ts";
 import type { AfterSubmit, TimeLimitProbe, WatchState } from "./timelimits.ts";
 import type { PasteProbe } from "../instruments/paste.ts";
@@ -43,6 +44,7 @@ export interface SkipLinkAim {
 }
 
 export interface StateEvidence {
+  motion?: { api: ApiMotion; pixels: PixelMotion; renderedChanges?: Awaited<ReturnType<typeof renderChangeTiming>>; stateStillReachedAfterwards: boolean | null };
   /** Audio and video as they were in this state. Absent in older runs. */
   media?: MediaReport;
   engines: EngineRun;
@@ -62,6 +64,21 @@ export interface StateEvidence {
    * Absent in older runs and for a state without facts.
    */
   facts?: Facts;
+  /** Browser zoom of the same captured state, with the original control inventory when measured. */
+  zoom200?: OverflowProbe & { scheme?: "light" | "dark"; visibleControlsBefore?: number; missingControls?: string[]; previouslyClipped?: string[][]; stateReachedBeforeZoom?: boolean | null; stateReachedAtZoom?: boolean | null; stateStillReachedAtSize?: boolean | null; stateStillReachedAfterwards?: boolean | null };
+  reflow?: OverflowProbe & { stateReachedAtReflow?: boolean | null; stateStillReachedAtSize?: boolean | null; stateStillReachedAfterwards?: boolean | null };
+  /** Links and controls as they were in this state, for the comparison of visible text and name. */
+  links?: Facts["links"];
+  controls?: Facts["controls"];
+  headings?: Facts["headings"];
+  landmarks?: Facts["landmarks"];
+  clickables?: Facts["clickables"];
+  images?: Facts["images"];
+  backgroundImages?: Facts["backgroundImages"];
+  gestureCandidates?: Facts["gestureCandidates"];
+  openedPanel?: { selector: string; html: string; text?: string; role: string | null; live: string | null; liveDescendants?: string[]; lists: number; headings: string[]; buttons: unknown[]; links: unknown[] };
+  /** Timers counted from the load of the page until the state was open and measured: what a step of the recipe started is among them. Absent in older runs. */
+  timers?: Facts["timers"];
   /** Every timer with what it did, the meta refreshes, cookies and stored values in this state (2.2.1). Absent in older runs. */
   timeLimits?: TimeLimitProbe;
   /** For a state whose recipe fills in a form and does not send it: the form sent, and the timers that started then (2.2.1). Absent otherwise and in older runs. */
@@ -80,19 +97,16 @@ export interface StateEvidence {
    * The Tab walk forward from where focus was after opening. `completedBy` and whether the state held before and after
    * the walk are absent in older runs.
    */
-  tabwalk?: StateTabWalk & Pick<PageData["tabwalk"], "stopCount" | "stops" | "initialFocus" | "focusThrownAwayBy">;
+  tabwalk?: StateTabWalk & Pick<PageData["tabwalk"], "stopCount" | "stops" | "initialFocus" | "focusThrownAwayBy" | "contextChanges">;
   /** Whether the state still held after the measurement at half the window size, which ran just before the Tab walk. For older runs, whose walk does not say so itself. */
   heldAfterZoom200?: boolean | null;
+
   /** Walks back with Shift+Tab and along with the arrow keys, with what lay over each stop. Absent in older runs. */
   focusCovered?: { walks: CoverWalk[]; stateStillReachedAfterwards?: boolean | null };
   /** What the facts counted in this state (forms, video, password fields...), for applicability. Absent in older runs. */
   counts?: Facts["counts"];
   /** The embedded windows in this state, to name what an iframe in `counts` is. Absent in older runs. */
   iframes?: Facts["iframes"];
-  /** The state at 320 by 256 pixels, as the pages are (1.4.10). Absent in older runs. */
-  reflow?: OverflowProbe & { stateStillReachedAfterwards?: boolean | null; /** Whether the state still held at the small size itself; absent in older runs. */ stateStillReachedAtSize?: boolean | null };
-  /** The state in a window of half the width and height, as at 200% zoom (1.4.4). Absent in older runs. */
-  zoom200?: OverflowProbe & { stateStillReachedAfterwards?: boolean | null; /** Whether the state still held at the small size itself; absent in older runs. */ stateStillReachedAtSize?: boolean | null };
   /** Fixed and sticky elements in this state, with what of the page lies under them. */
   overlays?: Overlay[];
 }
@@ -160,7 +174,10 @@ export interface StructureCandidates {
   beforeHeading: (HeadingRef & { before: string[]; block: string[] })[];
   headingsWithoutContent: (HeadingRef & { nextHeading: string | null; controlsAfter: string[]; before: string[] })[];
   cardTitlesAtSectionLevel: (HeadingRef & { sectionHeading: string; card: string[] })[];
-  boldLeads: { tag: string; path: string[]; region: string | null; text: string; kind: "lead-and-break" | "whole-paragraph"; followedBy: string }[];
+  boldLeads: {
+    tag: string; path: string[]; region: string | null; text: string; kind: "lead-and-break" | "whole-paragraph"; followedBy: string;
+    context?: { previous: { tag: string; text: string } | null; next: { tag: string; text: string }; container: { tag: string; classes: string | null; background: string } | null; heading: string; role: string | null } | null;
+  }[];
   dashLines: { tag: string; path: string[]; region: string | null; text: string; lines: string[]; lineCount: number }[];
 }
 
@@ -182,8 +199,8 @@ export interface Facts {
   viewportMeta: string | null;
   mainText: string;
   headings: (Element & { level: number | null })[];
-  landmarks: (Element & { inMain?: boolean })[];
-  images: (Element & { alt: string | null; src: string | null; svgTitle: string | null; inInteractive: string | null; interactiveText: string; context: string })[];
+  landmarks: (Element & { inMain?: boolean; position?: string })[];
+  images: (Element & { alt: string | null; src: string | null; svgTitle: string | null; inInteractive: string | null; interactiveText: string; context: string; contextText?: string; contextTag?: string })[];
   backgroundImages: Element[];
   /**
    * `sentence` is the text of the enclosing sentence-level element named in `sentenceFrom`, or null when there is none.
@@ -209,6 +226,8 @@ export interface Facts {
   /** Absent in runs collected before these were recorded. */
   clickables?: Clickable[];
   structure?: StructureCandidates;
+  /** Visible markup indicators for components worth examining with a pointer. */
+  gestureCandidates?: Record<string, { total: number; examples: { path: string[]; tag: string; role: string | null; label: string }[] }>;
   langParts: (Element & { langValue: string })[];
   iframes: (Element & { title: string | null; src: string | null })[];
   tables: (Element & { caption: string; headerCells: number; rows: number })[];
@@ -232,7 +251,9 @@ export interface Facts {
 }
 
 export interface TabStop extends Element {
+  focusDrawnBy?: string[];
   index: number;
+  scroll?: [number, number];
   inViewport: boolean;
   focusPixelShare: number | null;
   indicatorColour?: string | null;
@@ -240,6 +261,9 @@ export interface TabStop extends Element {
   indicatorRatio?: number | null;
   focusScreenshot?: string;
   coveredBy: string[] | null;
+  /** Points sampled inside the visible fragments when another element hit the centre. */
+  coveragePoints?: { examined: number; targetHits: number };
+  focusPaint?: import("../instruments/keyboard.ts").CoverStop["focusPaint"];
   outline: string;
   href: string | null;
   /** When the stop is an embedded frame: the places inside it that focus went to before it left the frame again. */
@@ -247,6 +271,8 @@ export interface TabStop extends Element {
   /** False when the element was not painted at the place of the screenshot clip; then nothing was measured. Absent in older runs. */
   clipVerified?: boolean;
   focusNotMeasured?: string;
+  borderAtFocus?: { outside: [number, number, number]; edge: [number, number, number, number]; fill: [number, number, number, number]; css: string; appearance: string } | null;
+  unfocusedBorder?: string;
 }
 
 export interface OverflowProbe {
@@ -275,11 +301,11 @@ export interface PageData {
   /** Audio and video on the page, with the candidate controls tried on a page that was then thrown away. Absent in older runs. */
   media?: MediaReport;
   engines: Record<"light" | "dark", EngineRun>;
-  tabwalk: { outcome: string; stopCount: number; stops: TabStop[]; initialFocus?: TabStop | null; /** Elements that threw focus away when they got it; the walk went on behind them. */ focusThrownAwayBy?: { where: string; tag: string; text: string; afterStop: number }[]; arrowReach?: { from: string; key: string; reached: { tag: string; text: string; where: string; region: string | null }[] }[] };
+  tabwalk: { outcome: string; stopCount: number; stops: TabStop[]; initialFocus?: TabStop | null; /** Elements that threw focus away when they got it; the walk went on behind them. */ focusThrownAwayBy?: { where: string; tag: string; text: string; afterStop: number; directInlineBlur?: boolean }[]; arrowReach?: { from: string; key: string; reached: { tag: string; text: string; where: string; region: string | null }[] }[]; reverseTab?: Awaited<ReturnType<typeof import("../instruments/keyboard.ts").reverseTabSample>>; contextChanges?: import("../instruments/keyboard.ts").TabContextChanges };
   /** The same walk on the dark colour scheme, for the focus indicator; absent in older runs. */
   tabwalkDark: { outcome: string; stopCount: number; stops: TabStop[] } | null;
   /** The same walk in a window of 360 pixels wide; only in a run with a site model. */
-  tabwalkNarrow?: { outcome: string; stopCount: number; stops: TabStop[]; focusThrownAwayBy?: PageData["tabwalk"]["focusThrownAwayBy"] } | null;
+  tabwalkNarrow?: { outcome: string; stopCount: number; stops: TabStop[]; focusThrownAwayBy?: PageData["tabwalk"]["focusThrownAwayBy"]; contextChanges?: PageData["tabwalk"]["contextChanges"] } | null;
   reflow: OverflowProbe;
   zoom200: OverflowProbe;
   portrait: OverflowProbe;
@@ -289,7 +315,7 @@ export interface PageData {
   /** Headings, images and blocks of text in the default window. Absent in older runs. */
   content?: ContentInventory;
   targets: (Element & { width: number; height: number; inlineInText: boolean })[];
-  skiplink: { isSkipLink: boolean; firstTabStop: TabStop | null; before?: { scrollY: number; hash: string }; after?: { scrollY: number; hash: string }; focusAfterActivation?: TabStop | null; nextTabStop?: TabStop | null; /** Absent in a run from before this was kept. */ aim?: SkipLinkAim | null };
+  skiplink: { isSkipLink: boolean; firstTabStop: TabStop | null; skipTabStop?: TabStop; tabsToSkipLink?: number; before?: { scrollY: number; hash: string }; after?: { scrollY: number; hash: string }; focusAfterActivation?: TabStop | null; nextTabStop?: TabStop | null; /** Absent in a run from before this was kept. */ aim?: SkipLinkAim | null };
   motion: { runningAnimations: number; longOrInfinite: { name: string; iterations: string; durationMs: number; target: Element | null }[]; gifImages: number; autoplayMedia: number; marqueeBlink: number; intervals: number[]; longTimeouts: number[] };
   scrollRegions: (Element & { selfFocusable: boolean; focusableInside: boolean; scrollsX: boolean; scrollsY: boolean })[];
   /** Only in a run with a site model: what stays in place while the page scrolls, and how much of the window it covers. */
@@ -519,6 +545,8 @@ export const REGULAR_PATH = "verplichte velden gevuld, optionele leeg";
  * shows the input with a way to change it (`reviewPage`), a checkbox with which the user confirms
  * (`checkbox`), or not to tell from what could be seen without sending (`cannotTell`).
  */
+export type FormFieldAppearance = { colour: string; background: string; border: string; outline: string; shadow: string };
+
 export type ConfirmationStep = "none" | "nativeConfirm" | "dialog" | "reviewPage" | "checkbox" | "cannotTell";
 
 export interface FormErrorState {
@@ -533,6 +561,7 @@ export interface FormErrorState {
   viewport?: "smal";
   fields: { role: string | null; name: string | null; required: boolean; type: string | null; invalidBeforeInput: boolean }[];
   submitControl: string | null;
+  preceding?: string[];
   /** Whether filling in a field and leaving it changed the address or opened a window. */
   changeOnInput?: string;
   /** The step before sending, from what the attempts showed and else from the markup of the form. Absent in older runs. */
@@ -562,6 +591,18 @@ export interface FormErrorState {
     navigated?: boolean;
     urlAfterSubmit?: string;
     titleAfterSubmit?: string;
+    documentAfterSubmit?: { titleElement: boolean; language: string | null; status: number | null; contentType?: string | null };
+    /** A single synthetic field change while all other fields retain their starting values. */
+    fieldTrial?: { field: string; value: string; accepted: boolean; valid: boolean; validationMessage: string; rangeOverflow: boolean; bound: string | null; accessibleInvalid: boolean;
+      submitValidation?: { bypassDeclared: boolean; programmaticSubmit: boolean; invalidEvent: boolean } };
+    /** Fixed date without a year entered as text for the invalid-input attempt. */
+    partialDateInputs?: { where: string; label: string; value: string }[];
+    /** Labels of select options changed by the valid-input attempt. */
+    selectedChoices?: { where: string; text: string }[];
+    resultKeyboard?: { forward: Awaited<ReturnType<typeof import("../instruments/keyboard.ts").focusKeySequence>> | null; backward: Awaited<ReturnType<typeof import("../instruments/keyboard.ts").focusKeySequence>> | null };
+    resultTableOrder?: Awaited<ReturnType<typeof import("../instruments/table-order.ts").tableReadingOrder>>;
+    /** Visible fields measured in the opened form after activation or in the resulting document, with values omitted. */
+    resultFields?: { scope: "opened-form" | "result-document"; total: number; fields: { path: string; role: string | null; name: string | null; type: string | null; autocomplete: string | null }[] };
     /** Set when the attempt could not be completed; nothing else in it was examined. */
     failed?: string;
     invalidFields: { name: string | null; describedBy: string | null; browserValidation: string | null }[];
@@ -573,6 +614,7 @@ export interface FormErrorState {
      * as "property: before -> after". Empty when the fields were compared and none changed only in look;
      * absent in older runs, after valid values and when the submission replaced the page.
      */
+    fieldAppearanceChanges?: { where: string; before: FormFieldAppearance; after: FormFieldAppearance }[];
     styleChangedOnly?: { name: string | null; changes: string[] }[];
     newVisibleMessages: string[];
     liveRegionMessages: string[];
@@ -839,7 +881,7 @@ export async function loadRun(dir: string): Promise<RunData> {
         engines: await readJson(join(dir, state.files.engines)),
         contrast: await readJson(join(dir, state.files.contrast)),
         ...(facts?.media ? { media: facts.media } : {}),
-        ...(facts ? { facts } : {}),
+        ...(facts ? { facts, links: facts.links, controls: facts.controls, headings: facts.headings, landmarks: facts.landmarks, clickables: facts.clickables, timers: facts.timers, images: facts.images, backgroundImages: facts.backgroundImages, gestureCandidates: facts.gestureCandidates } : {}),
         ...Object.assign({}, ...(await Promise.all(STATE_FILES_LOADED.map(([file, key]) => optional(key, file))))),
         ...(state.files.zoom200 && existsSync(join(dir, state.files.zoom200)) ? { heldAfterZoom200: (await readJson<{ stateStillReachedAfterwards?: boolean | null }>(join(dir, state.files.zoom200))).stateStillReachedAfterwards ?? null } : {}),
         ...(facts?.counts ? { counts: facts.counts } : {}),

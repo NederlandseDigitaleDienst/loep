@@ -43,6 +43,18 @@ test("every command that writes a step gives its begin along", () => {
   assert.deepEqual(problems, []);
 });
 
+test("parallel passes retain all manifest steps and the browser version", async (t) => {
+  const run = tempDir("timing-parallel-");
+  t.after(async () => (await import("node:fs/promises")).rm(run, { recursive: true, force: true }));
+  const startedAt = stepStart();
+  const commands = ["collect", "documents", "fast-probes", "contrast", "states"];
+  await Promise.all(commands.map((command) => writeManifest(run, { command, startedAt }, command === "collect" ? "1" : null)));
+  const manifest = readManifest(run);
+  assert.deepEqual(manifest.steps.map(({ command }) => command), commands);
+  assert.ok(manifest.steps.every((entry) => entry.startedAt === startedAt));
+  assert.equal(manifest.browser.version, "1");
+});
+
 /** A session as the session process leaves it: session.json, and one record per command. */
 function session(run: string, name: string, startedAt: string, stoppedAt: string | null, lastCommandAt?: string, maxSessions = 9): void {
   const dir = join(run, "observations", name);

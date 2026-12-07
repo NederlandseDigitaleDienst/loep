@@ -73,6 +73,8 @@ export interface Scope {
   notFoundProbes?: string[];
   /** The parts of the site the run leaves out (`inventory --exclude-path`): a session opens no page below one. Absent: none. */
   excludedPaths?: string[];
+  /** The run leaves all browser form submissions out of scope, including native GET forms. */
+  noFormSubmissions?: boolean;
   /**
    * The origins of a test environment that may be written to, when the run was given
    * that at inventory. Absent or null: every write is refused, as on any live site.
@@ -81,7 +83,7 @@ export interface Scope {
 }
 
 /** What of an inventory decides the hosts of the scope. */
-type ScopeInventory = { origin: string; origins?: string[]; pages: { url: string }[]; excludedPaths?: { path: string }[] };
+type ScopeInventory = { origin: string; origins?: string[]; pages: { url: string }[]; excludedPaths?: { path: string }[]; noFormSubmissions?: boolean };
 
 /** The excluded paths of the run, as the scope holds them; none in a run without them. */
 const excludedPathsOf = (inventory: ScopeInventory): string[] => (inventory.excludedPaths ?? []).map((each) => each.path);
@@ -104,7 +106,8 @@ const originHosts = (inventory: ScopeInventory): string[] => siteOrigins(invento
 export const onSite = (scope: Pick<Scope, "siteHosts">, url: string): boolean => inScope({ hosts: scope.siteHosts ?? [] }, url);
 
 /** The scope of the run for the commands of the sweep in this process (see `setRunScope`); null outside a run. */
-let sweepScope: Pick<Scope, "hosts" | "siteHosts" | "runDir" | "excludedPaths" | "notFoundProbes"> | null = null;
+type SweepScope = Pick<Scope, "hosts" | "siteHosts" | "runDir" | "excludedPaths" | "notFoundProbes" | "noFormSubmissions">;
+let sweepScope: SweepScope | null = null;
 
 /**
  * Give the commands of the sweep in this process the scope of the run, as a session without
@@ -117,10 +120,11 @@ export function setRunScope(runDir: string | null): void {
   const path = runDir === null ? null : join(runDir, "inventory.json");
   const inventory = path !== null && existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as ScopeInventory) : null;
   const excludedPaths = inventory ? excludedPathsOf(inventory) : [];
-  sweepScope = inventory ? { hosts: inventoryHosts(inventory), siteHosts: originHosts(inventory), runDir: runDir!, ...(excludedPaths.length > 0 ? { excludedPaths, notFoundProbes: notFoundProbes(inventory as ScopeInventory & { notFoundProbe: string }) } : {}) } : null;
+  sweepScope = inventory ? { hosts: inventoryHosts(inventory), siteHosts: originHosts(inventory), runDir: runDir!, noFormSubmissions: inventory.noFormSubmissions,
+    ...(excludedPaths.length > 0 ? { excludedPaths, notFoundProbes: notFoundProbes(inventory as ScopeInventory & { notFoundProbe: string }) } : {}) } : null;
 }
 
-export const runScope = (): Pick<Scope, "hosts" | "siteHosts" | "runDir" | "excludedPaths" | "notFoundProbes"> | null => sweepScope;
+export const runScope = (): SweepScope | null => sweepScope;
 
 /** The hosts of the site of a run as a scope names them. */
 export function siteHostsOfRun(runDir: string | undefined, also: readonly string[] = []): string[] {
@@ -205,10 +209,12 @@ export async function scopeForRun(runDir: string, extra: { scopeUrl?: string | u
   let sitePath: string | undefined;
   let probes: string[] = [];
   let excludedPaths: string[] = [];
+  let noFormSubmissions = false;
   const inventoryPath = join(runDir, "inventory.json");
   if (existsSync(inventoryPath)) {
     const inventory = await readJson<ScopeInventory & { baseUrl: string; notFoundProbe: string; notFoundProbes?: string[] }>(inventoryPath);
     baseUrl = inventory.baseUrl;
+    noFormSubmissions = inventory.noFormSubmissions === true;
     const origins = siteOrigins(inventory);
     if (scopePrefix(baseUrl) !== `${origins[0]}/`) {
       sitePath = scopePrefix(baseUrl);
@@ -233,7 +239,8 @@ export async function scopeForRun(runDir: string, extra: { scopeUrl?: string | u
   // Inside a command of the sweep the log names that command; a session names itself.
   const ambient = runWrites();
   const writes = permission ? (ambient?.origin === permission.origin ? ambient : writeAccess(runDir, permission, "session")) : null;
-  return { hosts: [...hosts].sort(), siteHosts: [...own].sort(), baseUrl, runDir, strict: extra.strict ?? false, ...(sitePath ? { sitePath } : {}), ...(sitePath || excludedPaths.length > 0 ? { notFoundProbes: probes } : {}), ...(excludedPaths.length > 0 ? { excludedPaths } : {}), ...(writes ? { writes } : {}), ...(linkOrigins ? { linkOrigins } : {}) };
+  return { hosts: [...hosts].sort(), siteHosts: [...own].sort(), baseUrl, runDir, strict: extra.strict ?? false, ...(noFormSubmissions ? { noFormSubmissions } : {}),
+    ...(sitePath ? { sitePath } : {}), ...(sitePath || excludedPaths.length > 0 ? { notFoundProbes: probes } : {}), ...(excludedPaths.length > 0 ? { excludedPaths } : {}), ...(writes ? { writes } : {}), ...(linkOrigins ? { linkOrigins } : {}) };
 }
 
 /**
@@ -694,7 +701,7 @@ const MAX_REDIRECTS = 5;
  * does not ask it, and a 429 inside the scope is told to it; every caller says which blockade
  * holds, or that none does. Stops at `maxBytes` or when the time is up and says so.
  */
-export async function guardedDownload(scope: Scope, guard: Guard, address: string, to: string, options: { resourceType: string; maxBytes: number; timeoutMs: number; headers?: (url: string) => Promise<Record<string, string>>; blockade: Blockade | undefined }): Promise<Download> {
+export async function guardedDownload(scope: Scope, guard: Guard, address: string, to: string, options: { resourceType: string; maxBytes: number; timeoutMs: number; headers?: (url: string) => Promise<Record<string, string>>; blockade: Blockade | undefined; resourceInScope?: (url: URL) => boolean }): Promise<Download> {
   const abort = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -711,6 +718,7 @@ export async function guardedDownload(scope: Scope, guard: Guard, address: strin
         return { ok: false, reason: "het adres is geen geldig adres" };
       }
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return { ok: false, reason: `het adres begint met ${parsed.protocol} en is niet op te halen` };
+      if (options.resourceInScope && !options.resourceInScope(parsed)) return { ok: false, reason: "het bestand ligt buiten de afgesproken meetgrenzen" };
       // The real value of an alias is only filled in on the way out of the browser: from here the site would show another page.
       if (shieldOf(runOf(scope), url)?.carriesAlias(url)) return { ok: false, reason: "dit adres heeft een vervanging voor een geheim erin en is alleen in de browser van de sessie te openen" };
       if (!inScope(scope, url)) {

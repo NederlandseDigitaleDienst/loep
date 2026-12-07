@@ -655,7 +655,7 @@
     });
   }
 
-  /** Whether an element keeps focus when it is given focus; the element that had focus gets it back. */
+  /** Null when the target never received focus, for example behind a native modal dialog. */
   function keepsFocus(place) {
     const element = resolveWhere(place);
     if (!element) return null;
@@ -663,13 +663,19 @@
     // An aria-modal dialog leaves the page behind it focusable, so it does not count here.
     if (blockedByLayer(element, openModal(false))) return null;
     const before = document.activeElement;
-    element.focus({ preventScroll: true });
-    let active = document.activeElement;
-    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-    const kept = active === element;
-    if (before && before !== element && typeof before.focus === "function") before.focus({ preventScroll: true });
-    else if (kept) element.blur();
-    return kept;
+    let received = false;
+    const noteFocus = () => { received = true; };
+    element.addEventListener("focus", noteFocus, { capture: true, once: true });
+    try {
+      element.focus({ preventScroll: true });
+      let active = document.activeElement;
+      while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+      if (active === element) return true;
+      return received ? false : null;
+    } finally {
+      element.removeEventListener("focus", noteFocus, true);
+      if (before && before !== element && typeof before.focus === "function") before.focus({ preventScroll: true });
+    }
   }
 
   /** What an image element is and says about itself, for setting next to the text read from its pixels. */

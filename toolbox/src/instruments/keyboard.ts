@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { Page } from "playwright";
+import type { Frame, Page } from "playwright";
 import { PNG } from "pngjs";
 import { call } from "../browser/call.ts";
 import { wholePageScreenshot } from "../browser/screenshot.ts";
@@ -7,6 +7,7 @@ import { RENDERING } from "../browser/session.ts";
 import { writeFileAtomic } from "../lib/canonical.ts";
 import { focusIndicator } from "../lib/contrast.ts";
 import { ensureHelpers } from "./methods/capsule.ts";
+import { changedBetween } from "./methods/motion.ts";
 import { predictedOrder } from "./methods/taborder.ts";
 
 export const MAX_TAB_STOPS = 250;
@@ -44,6 +45,13 @@ export interface TabWalkOptions {
   /** How that directory is named in the result. */
   focusPath: string;
   maxStops?: number;
+  /** Still walk every stop, with representative images for repeated focus styles on long pages. */
+  sampleFocusImages?: boolean | undefined;
+  reportContextChanges?: boolean;
+  /** Walk the full requested route and only photograph these focus targets. */
+  imageTargets?: readonly string[][];
+  /** Check painted visibility when every hit-test point is intercepted. */
+  measureCoveredPaint?: boolean;
   /** Selector chain of the element to start after; without it the walk goes on from where focus is. */
   from?: string[];
   /**
@@ -134,13 +142,15 @@ function internalStops(page: Page): Promise<number> {
 const MAX_FOCUS_LOSSES = 10;
 const MAX_KEEP_CHECKS = 15;
 
+type FocusLoss = { where: string; tag: string; text: string; directInlineBlur?: boolean };
+
 /**
  * When a walk ends with focus on nothing: is there an element next in the order the DOM
  * predicts that does not keep focus when it gets it? That element throws focus away, and a
  * keyboard user never gets past it. Returns it with the next element that does keep focus.
  * Null when focus simply left the page. The prediction and the test are those of `loep taborder`.
  */
-async function focusThrownAway(page: Page, stops: { path: string[] }[]): Promise<{ thrower: { where: string; tag: string; text: string }; next: string | null } | null> {
+async function focusThrownAway(page: Page, stops: { path: string[] }[]): Promise<{ thrower: FocusLoss; next: string | null } | null> {
   try {
     const predicted = (await predictedOrder(page)).stops;
     const visited = new Set(stops.map((stop) => stop.path.join(" >>> ")));
@@ -149,9 +159,16 @@ async function focusThrownAway(page: Page, stops: { path: string[] }[]): Promise
     if (remaining.length === 0) return null;
     await ensureHelpers(page);
     const keeps = (place: string): Promise<boolean | null> => page.evaluate((where) => (window as unknown as { __loepm: { keepsFocus: (place: string) => boolean | null } }).__loepm.keepsFocus(where), place);
-    if ((await keeps(remaining[0]!.where)) !== false) return null;
-    for (const candidate of remaining.slice(1, 1 + MAX_KEEP_CHECKS)) if ((await keeps(candidate.where)) === true) return { thrower: remaining[0]!, next: candidate.where };
-    return { thrower: remaining[0]!, next: null };
+    const first = remaining[0]!;
+    if ((await keeps(first.where)) !== false) return null;
+    const directInlineBlur = await page.evaluate((where) => {
+      const helpers = (window as unknown as { __loepm: { resolveWhere: (selector: string) => HTMLElement | null } }).__loepm;
+      const handler = helpers.resolveWhere(where)?.getAttribute("onfocus");
+      return handler != null && /^\s*this\.blur\(\)\s*;?\s*$/.test(handler);
+    }, first.where).catch(() => false);
+    const thrower = { ...first, ...(directInlineBlur ? { directInlineBlur } : {}) };
+    for (const candidate of remaining.slice(1, 1 + MAX_KEEP_CHECKS)) if ((await keeps(candidate.where)) === true) return { thrower, next: candidate.where };
+    return { thrower, next: null };
   } catch {
     return null;
   }
@@ -208,12 +225,64 @@ export function focusBack(page: Page, path: string[] | null): Promise<"element" 
   }, path);
 }
 
-/** Walk the page with Tab and record where focus goes, what it looks like and whether anything hides it. */
-export function tabWalk(page: Page, options: TabWalkOptions): Promise<Record<string, unknown>> {
-  return withoutSmoothScrolling(page, () => walkWithTab(page, options));
+export interface TabContextChanges {
+  presses: number;
+  popupAtPress: number[];
+  navigationAtPress: number[];
 }
 
-async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<string, unknown>> {
+/** Walk the page with Tab and record where focus goes, what it looks like and whether anything hides it. */
+export async function tabWalk(page: Page, options: TabWalkOptions): Promise<Record<string, unknown>> {
+  const contextChanges: TabContextChanges = { presses: 0, popupAtPress: [], navigationAtPress: [] };
+  const watch = { press: 0 };
+  const popup = (): void => {
+    if (watch.press) contextChanges.popupAtPress.push(watch.press);
+  };
+  const navigated = (frame: Frame): void => {
+    if (watch.press && frame === page.mainFrame()) contextChanges.navigationAtPress.push(watch.press);
+  };
+  page.on("popup", popup).on("framenavigated", navigated);
+  try {
+    const reading = await withoutSmoothScrolling(page, () => walkWithTab(page, options, watch, contextChanges));
+    return options.reportContextChanges === false ? reading : { ...reading, contextChanges };
+  } finally {
+    page.off("popup", popup).off("framenavigated", navigated);
+  }
+}
+
+/** Record each real key press, including presses that fail to move the focus. */
+export async function focusKeySequence(page: Page, key: "Tab" | "Shift+Tab", count: number) {
+  const focus = async () => {
+    const state = await call<{ path: string[]; tag: string; text: string; region: string | null } | null>(page, "focusState");
+    return state && { path: state.path, tag: state.tag, text: state.text, region: state.region };
+  };
+  const address = page.url();
+  const initial = await focus();
+  const after = [];
+  for (let index = 0; index < count; index++) {
+    await page.keyboard.press(key);
+    const url = page.url();
+    after.push({ focus: url === address ? await focus() : null, url });
+    if (url !== address) break;
+  }
+  return { key, address, initial, after };
+}
+
+/** Try the reverse order from a reached control far enough into the forward walk. */
+export async function reverseTabSample(page: Page, stops: readonly { path: string[]; tag: string }[]) {
+  const before = page.url();
+  const from = stops.slice(Math.floor(stops.length / 2)).find(({ tag }) => !["iframe", "frame", "video", "audio"].includes(tag));
+  if (!from) return null;
+  const reached = await page.evaluate((path) => {
+    const library = (window as unknown as { __loep: { resolve: (path: string[]) => HTMLElement | null; deepActiveElement: () => Element | null } }).__loep;
+    const control = library.resolve(path);
+    control?.focus();
+    return control !== null && library.deepActiveElement() === control;
+  }, from.path);
+  return reached && page.url() === before ? focusKeySequence(page, "Shift+Tab", 5) : null;
+}
+
+async function walkWithTab(page: Page, options: TabWalkOptions, watch: { press: number }, changes: TabContextChanges): Promise<Record<string, unknown>> {
   const { focusDir, focusPath, maxStops = MAX_TAB_STOPS } = options;
   const viewport = page.viewportSize() ?? RENDERING.viewport;
   // A page can put focus somewhere itself on load; that element is reachable although Tab never lands on it first.
@@ -236,6 +305,7 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
   // is looked for from the top, and an element right after the start that throws focus away reads as leaving the document.
   const startPath = (await call<{ path: string[] } | null>(page, "focusState"))?.path ?? null;
   const startUrl = page.url();
+  const imageTargets = options.imageTargets ? new Set(options.imageTargets.map((path) => path.join(" >>> "))) : null;
   const stops: Record<string, unknown>[] = [];
   const focused: (Buffer | null)[] = [];
   const capture = async (state: Record<string, unknown>): Promise<Buffer | null> => {
@@ -246,16 +316,22 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
     const painted = await call<Painted | null>(page, "paintedBox", state.ref);
     state.clipVerified = painted !== null && painted.visible && sameBox(painted.viewportBox, state.viewportBox as Clip);
     if (!state.clipVerified) state.focusNotMeasured = painted?.visible === false ? NOT_PAINTED : MOVED;
+    if (options.measureCoveredPaint && state.clipVerified && state.coveredBy && (state.coveragePoints as CoverStop["coveragePoints"])?.targetHits === 0) {
+      state.focusPaint = await focusPaint(page, state.path as string[], state.viewportBox as Clip, clip, shot).catch(() => undefined);
+    }
     return shot;
   };
   const seen = new Map<string, number>();
+  const focusSamples = new Map<string, number>();
+  let copiedStyle = 0;
   let firstKey: string | null = null;
-  const thrownAway: { where: string; tag: string; text: string; afterStop: number }[] = [];
+  const thrownAway: (FocusLoss & { afterStop: number })[] = [];
   let outcome = "limit-reached";
   // How a complete walk ended: focus came back to the first stop, or it left the document. A walk
   // that did not start at the top and left the document has only seen the part after its start.
   let completedBy: "back-at-first-stop" | "left-document" | null = null;
   for (let index = 0; index < maxStops; index++) {
+    watch.press = ++changes.presses;
     await page.keyboard.press("Tab");
     let state = await call<(Record<string, unknown> & { path: string[] }) | null>(page, "focusState");
     let afterFocusLoss = false;
@@ -319,26 +395,45 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
     }
     const stop: Record<string, unknown> = { ...state, index, ...(inFrame ? { frameStops: [inFrame.stop] } : {}), ...(afterFocusLoss ? { reachedAfterFocusLoss: true } : {}) };
     stops.push(stop);
-    focused.push(await capture(stop));
+    // Tabbing and coverage still run at every position. A nearby repeated style only saves
+    // the two screenshots. An unusual box, hidden target or changed style gets its own image.
+    const grouping = options.sampleFocusImages && stop.inViewport && !stop.coveredBy && stop.viewportBox
+      ? JSON.stringify([(stop.path as string[]).map((part) => part.replace(/:nth-(?:child|of-type)\(\d+\)/g, "")), stop.tag, stop.roleAttr, stop.outline, stop.boxShadow, stop.onlyWithFocus])
+      : null;
+    const previousSample = grouping === null ? undefined : focusSamples.get(grouping);
+    if (imageTargets && !imageTargets.has(own)) {
+      focused.push(null);
+    } else if (index >= 35 && previousSample !== undefined) {
+      stop.focusSampleOf = previousSample;
+      copiedStyle++;
+      focused.push(null);
+    } else {
+      const image = await capture(stop);
+      if (grouping !== null && image && stop.clipVerified) focusSamples.set(grouping, index + 1);
+      focused.push(image);
+    }
   }
+  watch.press = 0;
 
   const heldAfterWalk = options.stillOpen ? await options.stillOpen() : undefined;
   // The same properties without focus, to tell whether focus changes anything visible.
   const unfocused = (await page.evaluate((refs) => {
-    const library = (window as unknown as { __loep: { registry: Element[]; deepActiveElement: () => HTMLElement | null } }).__loep;
+    const library = (window as unknown as { __loep: { registry: Element[]; deepActiveElement: () => HTMLElement | null; focusSurface: (element: Element) => Element } }).__loep;
     library.deepActiveElement()?.blur();
     const registry = library.registry;
     return refs.map((ref) => {
       const element = registry[ref];
       if (!element) return null;
-      const style = getComputedStyle(element);
-      return { outline: `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`, boxShadow: style.boxShadow };
+      const style = getComputedStyle(library.focusSurface(element));
+      return { outline: `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`, boxShadow: style.boxShadow,
+        border: `${style.borderTopStyle} ${style.borderTopWidth} ${style.borderTopColor}` };
     });
-  }, stops.map((stop) => stop.ref as number))) as ({ outline: string; boxShadow: string } | null)[];
+  }, stops.map((stop) => stop.ref as number))) as ({ outline: string; boxShadow: string; border: string } | null)[];
   for (const [index, stop] of stops.entries()) {
     const rest = unfocused[index];
     stop.unfocusedOutline = rest?.outline ?? null;
     stop.unfocusedBoxShadow = rest?.boxShadow ?? null;
+    if (stop.borderAtFocus && rest?.border) stop.unfocusedBorder = rest.border;
     stop.styleChanges = rest ? rest.outline !== stop.outline || rest.boxShadow !== stop.boxShadow : null;
     // The measurement that counts: does the region look different with focus than without?
     const withFocus = focused[index] ?? null;
@@ -364,7 +459,7 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
     }
   }
   if (options.orderPicture) await tabOrderScreenshot(page, stops, options.orderPicture);
-  return { outcome, ...(completedBy ? { completedBy } : {}), stopCount: stops.length, initialFocus, stops, ...(thrownAway.length > 0 ? { focusThrownAwayBy: thrownAway } : {}), ...(heldAfterWalk !== undefined ? { stateStillReachedAfterwards: heldAfterWalk } : {}) };
+  return { outcome, ...(completedBy ? { completedBy } : {}), ...(copiedStyle > 0 ? { focusImagesSampled: copiedStyle } : {}), stopCount: stops.length, initialFocus, stops, ...(thrownAway.length > 0 ? { focusThrownAwayBy: thrownAway } : {}), ...(heldAfterWalk !== undefined ? { stateStillReachedAfterwards: heldAfterWalk } : {}) };
 }
 
 const MAX_ARROW_STEPS = 40;
@@ -491,12 +586,22 @@ export async function tabOrderScreenshot(page: Page, stops: Record<string, unkno
 
 const SKIP_LINK = /sla over|direct naar|naar (de )?(hoofd)?inhoud|skip|ga naar/i;
 
-/** Activate the first tab stop if it is a skip link and record where that takes the user (WCAG 2.4.1). */
+/** Activate a skip link reached at the beginning of the Tab route and record its effect (WCAG 2.4.1). */
 export async function skipLinkProbe(page: Page): Promise<Record<string, unknown>> {
   await page.evaluate(() => window.scrollTo({ left: 0, top: 0, behavior: "instant" }));
   await page.keyboard.press("Tab");
-  const first = await call<(Record<string, unknown> & { text: string }) | null>(page, "focusState");
-  if (!first || !SKIP_LINK.test(first.text)) return { firstTabStop: first, isSkipLink: false };
+  const readFocus = () => call<(Record<string, unknown> & { text: string }) | null>(page, "focusState");
+  const first = await readFocus();
+  const address = page.url();
+  let skip = first;
+  let tabs = 1;
+  while (skip && !SKIP_LINK.test(skip.text) && tabs < 12 && await page.evaluate(() => (document.activeElement as HTMLElement | null)?.tabIndex ?? 0) > 0) {
+    await page.keyboard.press("Tab");
+    if (page.url() !== address) return { firstTabStop: first, isSkipLink: false };
+    skip = await readFocus();
+    tabs++;
+  }
+  if (!skip || !SKIP_LINK.test(skip.text)) return { firstTabStop: first, isSkipLink: false };
   const before = await page.evaluate(() => ({ scrollY: window.scrollY, hash: location.hash }));
   // Read where the link points while it still has focus: after Enter the focus is somewhere else, or nowhere.
   const aim = await call<Record<string, unknown> | null>(page, "skipLinkTarget");
@@ -506,7 +611,7 @@ export async function skipLinkProbe(page: Page): Promise<Record<string, unknown>
   const after = await page.evaluate(() => ({ scrollY: window.scrollY, hash: location.hash }));
   await page.keyboard.press("Tab");
   const nextStop = await call<Record<string, unknown> | null>(page, "focusState");
-  return { firstTabStop: first, isSkipLink: true, before, after, aim, focusAfterActivation: afterActivation, nextTabStop: nextStop };
+  return { firstTabStop: first, skipTabStop: skip, tabsToSkipLink: tabs, isSkipLink: true, before, after, aim, focusAfterActivation: afterActivation, nextTabStop: nextStop };
 }
 
 /** One place focus went to in a walk with one key, and what lay over its middle. */
@@ -516,20 +621,25 @@ export interface CoverStop {
   text: string;
   where: string;
   region: string | null;
+  insideHeader?: boolean;
   roleAttr: string | null;
   inViewport: boolean;
   /** The element painted over the middle of the focused one; null when the middle is free. */
   coveredBy: string | null;
   /** A picture of the focused element with its margin, only when something lay over it. */
   screenshot?: string;
+  coverage?: { points: number; overlaid: number; opaque: boolean; position: string; background: string; where: string[]; boundsContained?: boolean };
+  coveragePoints?: { examined: number; targetHits: number };
+  /** Paint attributable to the still-focused component, when hit tests alone found none. */
+  focusPaint?: { changedWhenHidden: number; changedWhenRestored: number; componentPixelsChanged: number; sameFocus: boolean };
 }
 
 export interface CoverWalk {
-  key: "Shift+Tab" | "ArrowDown" | "ArrowUp";
+  key: "Tab" | "Shift+Tab" | "ArrowDown" | "ArrowUp";
   /** Where focus was when the walk began. */
   from: string | null;
   /** "completed": focus came back to where it was or left the document; "stuck": the key did not move it; "limit-reached". */
-  outcome: "completed" | "stuck" | "limit-reached";
+  outcome: "completed" | "boundary" | "navigated" | "stuck" | "limit-reached";
   /**
    * How the walk ended: focus left the document, came back to where it began, came to a stop it had
    * visited already, or did not move. Only "left-document" from where a forward walk began says the
@@ -545,19 +655,103 @@ const COVER_STOPS = 60;
 const ARROW_STOPS = 30;
 const ARROW_STARTS = 3;
 
-type FocusNow = { path: string[]; tag: string; text: string; region: string | null; roleAttr: string | null; inViewport: boolean; viewportBox: Clip; coveredBy: string[] | null };
+type FocusNow = { path: string[]; tag: string; text: string; region: string | null; roleAttr: string | null; inViewport: boolean; viewportBox: Clip; coveredBy: string[] | null; coveragePoints?: CoverStop["coveragePoints"]; insideHeader?: boolean };
+
+/** Count the points of the control and its focus margin behind the same docked element. */
+export async function coveredFocusRegion(page: Page, coveredBy: string[]) {
+  return page.evaluate((path) => {
+    const library = (window as unknown as { __loep: { resolve: (path: string[]) => Element | null; deepActiveElement: () => Element | null; describe: (element: Element) => { path: string[] } } }).__loep;
+    const focus = library.deepActiveElement();
+    let panel = library.resolve(path);
+    if (!focus || !panel) return null;
+    while (panel && !["sticky", "fixed"].includes(getComputedStyle(panel).position)) panel = panel.parentElement;
+    if (!panel || panel.contains(focus)) return null;
+    const style = getComputedStyle(panel);
+    const focusStyle = getComputedStyle(focus);
+    const ring = Math.max(2, (Number.parseFloat(focusStyle.outlineWidth) || 0) + (Number.parseFloat(focusStyle.outlineOffset) || 0));
+    const rect = focus.getBoundingClientRect();
+    const left = rect.left - ring;
+    const right = rect.right + ring;
+    const top = rect.top - ring;
+    const bottom = rect.bottom + ring;
+    if (left < 0 || top < 0 || right >= innerWidth || bottom >= innerHeight || rect.width < 1 || rect.height < 1) return null;
+    const points = [left, (left + right) / 2, right].flatMap((x) => [top, (top + bottom) / 2, bottom].map((y) => panel!.contains(document.elementFromPoint(x, y))));
+    let opaque = /^rgb\(/.test(style.backgroundColor) && style.backgroundImage === "none";
+    for (let ancestor: Element | null = panel; ancestor; ancestor = ancestor.parentElement) {
+      const layer = getComputedStyle(ancestor);
+      if (layer.opacity !== "1" || layer.mixBlendMode !== "normal" || layer.filter !== "none") opaque = false;
+    }
+    const cover = panel.getBoundingClientRect();
+    const boundsContained = left >= cover.left && right <= cover.right && top >= cover.top && bottom <= cover.bottom;
+    return { points: points.length, overlaid: points.filter(Boolean).length, opaque, position: style.position, background: style.backgroundColor,
+      where: library.describe(panel).path, boundsContained };
+  }, coveredBy);
+}
+
+/** A transparent foreground layer can take the pointer while the control underneath remains visible. */
+async function focusPaint(page: Page, path: string[], box: Clip, clip: Clip, original: Buffer): Promise<CoverStop["focusPaint"]> {
+  const active = await page.evaluateHandle((path) => {
+    const library = (window as unknown as { __loep: { resolve: (path: string[]) => HTMLElement | null; deepActiveElement: () => Element | null } }).__loep;
+    const target = library.resolve(path);
+    return target instanceof HTMLElement && library.deepActiveElement() === target ? target : null;
+  }, path);
+  const target = active.asElement();
+  try {
+    if (!target) return undefined;
+    const style = await target.evaluate((element) => {
+      const current = element.getAttribute("style");
+      element.style.setProperty("opacity", "0", "important");
+      return current;
+    });
+    const options = { clip, animations: "disabled", caret: "hide" } as const;
+    const hidden = await page.screenshot(options).finally(() => target.evaluate((element, value) => {
+      if (value === null) element.removeAttribute("style");
+      else element.setAttribute("style", value);
+    }, style));
+    const restored = await page.screenshot(options);
+    const sameFocus = await target.evaluate((element) => {
+      const { deepActiveElement } = (window as unknown as { __loep: { deepActiveElement: () => Element | null } }).__loep;
+      return deepActiveElement() === element;
+    });
+    const before = PNG.sync.read(original);
+    const after = PNG.sync.read(hidden);
+    const x = Math.max(0, box.x - clip.x);
+    const y = Math.max(0, box.y - clip.y);
+    const width = Math.min(before.width, box.x + box.width - clip.x) - x;
+    const height = Math.min(before.height, box.y + box.height - clip.y) - y;
+    const component = (image: PNG) => {
+      const crop = new PNG({ width, height });
+      PNG.bitblt(image, crop, x, y, width, height, 0, 0);
+      return crop;
+    };
+    const componentPixelsChanged = width > 0 && height > 0 ? changedBetween(component(before), component(after)).changed : 0;
+    return { changedWhenHidden: changedBetween(before, after).changed, componentPixelsChanged,
+      changedWhenRestored: changedBetween(before, PNG.sync.read(restored)).changed, sameFocus };
+  } finally {
+    await active.dispose().catch(() => undefined);
+  }
+}
 
 /**
  * Walk with one key from where focus is now and note at each stop what lies over the middle
  * of the focused element (WCAG 2.4.11). Covered stops get a picture. Focus is not put anywhere first.
  */
-export function coverWalk(page: Page, key: CoverWalk["key"], options: { max: number; dir: string; relative: string; prefix: string }): Promise<CoverWalk> {
+interface CoverWalkOptions {
+  max: number;
+  dir: string;
+  relative: string;
+  prefix: string;
+  until?: (stops: readonly CoverStop[]) => boolean;
+}
+
+export function coverWalk(page: Page, key: CoverWalk["key"], options: CoverWalkOptions): Promise<CoverWalk> {
   return withoutSmoothScrolling(page, () => walkWithKey(page, key, options));
 }
 
-async function walkWithKey(page: Page, key: CoverWalk["key"], options: { max: number; dir: string; relative: string; prefix: string }): Promise<CoverWalk> {
+async function walkWithKey(page: Page, key: CoverWalk["key"], options: CoverWalkOptions): Promise<CoverWalk> {
   const viewport = page.viewportSize() ?? RENDERING.viewport;
   const start = await call<FocusNow | null>(page, "focusState");
+  const address = page.url();
   const stops: CoverStop[] = [];
   const visited = new Set<string>();
   let previous = start?.path.join(" >>> ") ?? null;
@@ -565,6 +759,10 @@ async function walkWithKey(page: Page, key: CoverWalk["key"], options: { max: nu
   let completedBy: CoverWalk["completedBy"];
   for (let index = 0; index < options.max; index++) {
     await page.keyboard.press(key);
+    if (page.url() !== address) {
+      outcome = "navigated";
+      break;
+    }
     const state = await call<FocusNow | null>(page, "focusState");
     if (!state) {
       outcome = "completed";
@@ -584,16 +782,28 @@ async function walkWithKey(page: Page, key: CoverWalk["key"], options: { max: nu
     }
     visited.add(where);
     previous = where;
-    const stop: CoverStop = { index, tag: state.tag, text: String(state.text ?? "").slice(0, 60), where, region: state.region, roleAttr: state.roleAttr ?? null, inViewport: state.inViewport, coveredBy: state.coveredBy ? state.coveredBy.join(" >>> ") : null };
-    if (stop.coveredBy) {
+    const stop: CoverStop = { index, tag: state.tag, text: String(state.text ?? "").slice(0, 60), where, region: state.region, insideHeader: state.insideHeader, roleAttr: state.roleAttr ?? null, inViewport: state.inViewport, coveredBy: state.coveredBy ? state.coveredBy.join(" >>> ") : null };
+    if (state.coveredBy) {
+      if (state.coveragePoints) stop.coveragePoints = state.coveragePoints;
+      const coverage = await coveredFocusRegion(page, state.coveredBy).catch(() => null);
+      if (coverage) stop.coverage = coverage;
       const clip = state.inViewport ? focusClip(state.viewportBox, viewport) : null;
       if (clip) {
         const name = `${options.prefix}-${String(index + 1).padStart(3, "0")}.png`;
-        await writeFileAtomic(join(options.dir, name), await page.screenshot({ clip, animations: "disabled" }));
+        const screenshot = await page.screenshot({ clip, animations: "disabled", caret: "hide" });
+        await writeFileAtomic(join(options.dir, name), screenshot);
         stop.screenshot = `${options.relative}/${name}`;
+        if (state.coveragePoints?.targetHits === 0 && !coverage?.opaque) {
+          const painted = await focusPaint(page, state.path, state.viewportBox, clip, screenshot).catch(() => undefined);
+          if (painted) stop.focusPaint = painted;
+        }
       }
     }
     stops.push(stop);
+    if (options.until?.(stops)) {
+      outcome = "boundary";
+      break;
+    }
   }
   return { key, from: start?.path.join(" >>> ") ?? null, outcome, ...(completedBy ? { completedBy } : {}), stops };
 }

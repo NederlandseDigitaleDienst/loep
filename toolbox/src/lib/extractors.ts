@@ -1078,8 +1078,9 @@ export function textInPictures(run: RunData): Record<string, unknown> {
         if (picture.box.width >= SMALLEST_PICTURE && picture.box.height >= SMALLEST_PICTURE) notRead.push({ picture, on: source.label });
         continue;
       }
-      const row = rows.get(picture.sha256) ?? { picture, crop: picture.crop ? (source.dir ? `${source.dir}/${picture.crop}` : picture.crop) : null, seen: new Set<string>() };
-      rows.set(picture.sha256, row);
+      const key = picture.imageState === "fallback" || picture.imageState === "pending" ? `${picture.imageState}:${picture.sha256}` : picture.sha256;
+      const row = rows.get(key) ?? { picture, crop: picture.crop ? (source.dir ? `${source.dir}/${picture.crop}` : picture.crop) : null, seen: new Set<string>() };
+      rows.set(key, row);
       row.seen.add(source.label);
     }
   }
@@ -1089,6 +1090,7 @@ export function textInPictures(run: RunData): Record<string, unknown> {
       kind: row.picture.kind,
       src: row.picture.src?.split("/").pop()?.slice(0, 120) ?? null,
       alt: row.picture.alt,
+      ...(row.picture.imageState ? { imageState: row.picture.imageState } : {}),
       size: `${row.picture.box.width}x${row.picture.box.height}`,
       ...("notReadNl" in read ? { notReadNl: read.notReadNl } : { hasText: read.hasText, recognisedText: read.text, words: read.words, confidence: read.confidence, ...(read.sparseWords ? { wordsOnlyAsScatteredText: read.sparseWords } : {}) }),
       ...(row.picture.ownText ? { ownTextOfTheElement: row.picture.ownText.slice(0, 120) } : {}),
@@ -1097,14 +1099,20 @@ export function textInPictures(run: RunData): Record<string, unknown> {
       where: row.picture.where,
     };
   };
-  const all = [...rows.values()];
+  const all = [...rows.values()].filter(({ picture }) => picture.imageState !== "fallback" && picture.imageState !== "pending");
+  const fallbacks = [...rows.values()].filter(({ picture }) => picture.imageState === "fallback");
+  const pending = [...rows.values()].filter(({ picture }) => picture.imageState === "pending");
   const withText = all.filter((row) => !("notReadNl" in row.picture.ocr) && row.picture.ocr.hasText);
   return {
     examined: unavailable === undefined,
     ...(unavailable ? { note: unavailable } : {}),
-    method: `Op elke pagina en in elke toestand uit het sitemodel is elke afbeelding van minstens ${SMALLEST_PICTURE} bij ${SMALLEST_PICTURE} pixels uitgesneden zoals ze getekend is: img, svg, role=img, canvas, object, embed en elk element met een achtergrondafbeelding. Elke uitsnede is gelezen met tekstherkenning (Tesseract), twee keer: als regels onder elkaar en als verspreide tekst, zoals \`loep ocr\` doet. Dezelfde afbeelding (dezelfde pixels) is één keer gelezen; \`seenOn\` noemt de pagina's en toestanden waar ze stond. \`hasText\` is waar bij minstens twee woorden die met vertrouwen zijn herkend. Bij een achtergrondafbeelding leest de herkenning ook de echte tekst van het element mee; die staat onder \`ownTextOfTheElement\`. Herkende tekst is een aanwijzing: of het een afbeelding van tekst is, beslist wie de uitsnede (\`crop\`) bekijkt.`,
+    method: `Op elke pagina en in elke toestand uit het sitemodel is elke afbeelding van minstens ${SMALLEST_PICTURE} bij ${SMALLEST_PICTURE} pixels uitgesneden zoals ze getekend is: img, svg, role=img, canvas, object, embed en elk element met een achtergrondafbeelding. Gerenderde afbeeldingen zijn gelezen met Tesseract als regels onder elkaar en als verspreide tekst. Vervangende tekst bij niet-geladen afbeeldingen en nog ladende afbeeldingen staan apart. Dezelfde afbeelding (dezelfde pixels) is één keer gelezen; \`seenOn\` noemt de pagina's en toestanden waar ze stond. \`hasText\` is waar bij minstens twee woorden die met vertrouwen zijn herkend. Bij een achtergrondafbeelding leest de herkenning ook de echte tekst van het element mee; die staat onder \`ownTextOfTheElement\`. Herkende tekst is een aanwijzing: of het een afbeelding van tekst is, beslist wie de uitsnede (\`crop\`) bekijkt.`,
     picturesRead: all.length,
     picturesWithText: withText.length,
+    fallbackCount: fallbacks.length,
+    fallbackImages: fallbacks.slice(0, 30).map(show),
+    pendingImageCount: pending.length,
+    pendingImages: pending.slice(0, 15).map(show),
     withText: withText.map(show),
     withoutText: all.filter((row) => !withText.includes(row)).map(show),
     notRead: notRead.slice(0, 20).map(({ picture, on }) => ({ kind: picture.kind, src: picture.src?.split("/").pop()?.slice(0, 120) ?? null, on, reasonNl: "notReadNl" in picture.ocr ? picture.ocr.notReadNl : null })),
@@ -2553,6 +2561,8 @@ export const targetSize: Extractor = (run) => {
     };
   };
   const measuredSmallest = run.pages.filter((page) => page.smallest?.targets !== undefined);
+  const wide = rows((page) => page.targets);
+  const narrow = rows((page) => page.smallest?.targets ?? []);
   return {
     pagesExamined: run.pages.length,
     targetsExamined: run.pages.reduce((sum, page) => sum + page.targets.length, 0),
@@ -2711,7 +2721,8 @@ export function pagePerType(run: RunData): { page: PageData; type: string }[] | 
 
 export const viewport: Extractor = (run) => ({
   pagesExamined: run.pages.length,
-  viewportMeta: group(run, (page) => [page.facts.viewportMeta ?? "(geen)"], (value) => value).map((entry) => ({ content: entry.example, pages: pagesText(entry.pages, run.pages.length) })),
+  viewportMeta: group(run, (page) => [page.facts.viewportMeta ?? "(geen)"], (value) => value)
+    .map((entry) => ({ content: entry.example, pages: pagesText(entry.pages, run.pages.length), pageLabels: entry.pages })),
 });
 
 const REPEATED_BLOCK = new Set(["banner", "navigation", "contentinfo"]);
@@ -2760,12 +2771,13 @@ function skipElement(element: SkipLinkAim["target"], href: string | null): strin
 /** Does the skip link exist, and does activating it move focus past the repeated blocks? */
 export const bypass: Extractor = (run) => ({
   pagesExamined: run.pages.length,
-  method: "Eerste Tab-stop bepaald, het doel van de skiplink gelezen (het element dat de href noemt en het element dat in de code op de skiplink volgt, elk met of het wordt weergegeven), met Enter geactiveerd, daarna opnieuw op Tab gedrukt en vastgelegd waar de focus landt.",
+  method: "Eerste Tab-stop bepaald en zo nodig voorbij vroege stops met positieve tabindex getabd. Van de bereikte skiplink zijn doel, reactie op Enter en volgende Tab-stop gemeten.",
   pages: run.pages.map((page) => {
     const probe = page.skiplink;
     return {
       page: page.label,
       firstTabStop: probe.firstTabStop ? `${probe.firstTabStop.tag} "${probe.firstTabStop.text.slice(0, 40)}"` : null,
+      ...(probe.skipTabStop ? { skipTabStop: probe.skipTabStop.text, tabsToSkipLink: probe.tabsToSkipLink } : {}),
       isSkipLink: probe.isSkipLink,
       scrolledBy: probe.after && probe.before ? probe.after.scrollY - probe.before.scrollY : null,
       hashAfter: probe.after?.hash ?? null,
@@ -3402,22 +3414,26 @@ function hoverAndFocus(run: RunData): Record<string, unknown> {
   const fromProbe = (run.states?.hoverContrast ?? []).filter((entry) => swept.length === 0 || entry.state !== undefined || entry.viewport !== undefined).map((entry) => ({ ...entry, scheme: "light" }));
   const measured = [...fromSweep, ...fromProbe];
   if (swept.length === 0 && !run.states?.hoverContrast) return { examined: false, note: "De tekst van links en knoppen bij aanwijzen en bij focus is in deze run niet gemeten." };
-  const combos = new Map<string, { scheme: string; trigger: string; foreground: string; background: string | null; ratio: number | null; required: number; outcome: string; reason: string | null; texts: number; examples: { page: string; control: string; text: string; where: string }[] }>();
+  const combos = new Map<string, { scheme: string; trigger: string; foreground: string; background: string | null; ratio: number | null; required: number; outcome: string; reason: string | null; texts: number; pages: Set<string>; examples: { page: string; control: string; text: string; where: string }[] }>();
   for (const entry of measured) {
     for (const text of entry.texts) {
       const key = [entry.scheme, entry.trigger, text.outcome, text.foreground, text.background, text.required, text.reason?.replace(/\d+%/, "")].join("|");
-      const combo = combos.get(key) ?? { scheme: entry.scheme, trigger: entry.trigger, foreground: text.foreground, background: text.background, ratio: text.ratio, required: text.required, outcome: text.outcome, reason: text.reason, texts: 0, examples: [] };
+      const combo = combos.get(key) ?? { scheme: entry.scheme, trigger: entry.trigger, foreground: text.foreground, background: text.background, ratio: text.ratio, required: text.required, outcome: text.outcome, reason: text.reason, texts: 0, pages: new Set<string>(), examples: [] };
       combos.set(key, combo);
       combo.texts++;
-      if (combo.examples.length < (text.outcome === "passed" ? 1 : EXAMPLES)) combo.examples.push({ page: entry.state ?? entry.page, control: entry.control, text: text.text, where: entry.where });
+      const place = entry.state ?? entry.page;
+      combo.pages.add(place);
+      if (combo.examples.length < (text.outcome === "passed" ? 1 : EXAMPLES)) combo.examples.push({ page: place, control: entry.control, text: text.text, where: entry.where });
     }
   }
-  const of = (outcome: string) => [...combos.values()].filter((row) => row.outcome === outcome).sort((a, b) => (a.ratio ?? 0) - (b.ratio ?? 0) || a.scheme.localeCompare(b.scheme) || a.trigger.localeCompare(b.trigger));
+  const of = (outcome: string) => [...combos.values()].filter((row) => row.outcome === outcome).sort((a, b) => (a.ratio ?? 0) - (b.ratio ?? 0) || a.scheme.localeCompare(b.scheme) || a.trigger.localeCompare(b.trigger))
+    .map(({ pages, ...row }) => ({ ...row, pages: [...pages] }));
   const total = (outcome: string): number => of(outcome).reduce((sum, row) => sum + row.texts, 0);
   const coverage = run.states?.hoverCoverage;
   const perScheme = (scheme: string) => {
     const reports = swept.filter((entry) => entry.scheme === scheme).map((entry) => entry.hoverFocus!);
-    return { pages: reports.length, linksAndButtonsMeasured: reports.reduce((sum, report) => sum + report.measured, 0), withoutTextOfTheirOwn: reports.reduce((sum, report) => sum + report.withoutText, 0) };
+    const repeatedHoverMeasurements = reports.reduce((sum, report) => sum + (report.repeatsMeasured ?? 0), 0);
+    return { pages: reports.length, linksAndButtonsMeasured: reports.reduce((sum, report) => sum + report.measured, 0), withoutTextOfTheirOwn: reports.reduce((sum, report) => sum + report.withoutText, 0), ...(repeatedHoverMeasurements ? { repeatedHoverMeasurements } : {}) };
   };
   const probe = coverage?.kinds !== undefined ? { measuredInNarrowWindow: (coverage.narrowPages ?? []).length > 0, measuredInStates: (coverage.states ?? []).filter((state) => state.examined).map((state) => state.state) } : {};
   return {
@@ -3451,6 +3467,7 @@ export const contrast: Extractor = (run) => {
   if (!run.contrast) return { examined: false, note: "Het contrast is in deze run niet gemeten." };
   const label = new Map(run.pages.map((page) => [page.item.slug, page.label]));
   const combos = new Map<string, { scheme: string; windows: Set<string>; foreground: string; background: string | null; ratio: number | null; required: number; outcome: string; reason: string | null; unevenBackground?: boolean; worstRatio?: number; bestRatio?: number; texts: number; pages: Set<string>; examples: { page: string; text: string; where: string; fontSizePx: number; bold: boolean; worstRatio?: number; bestRatio?: number; lightestBackground?: string; darkestBackground?: string; reason?: string | null }[] }>();
+  const unmeasuredTexts = new Map<string, Map<string, number>>();
   for (const page of run.contrast) {
     for (const entry of page.measurements) {
       // Text on a photo has a background and ratios of its own: such texts form one row per text colour, with their range.
@@ -3462,6 +3479,11 @@ export const contrast: Extractor = (run) => {
       if (uneven && entry.ratio !== null && combo.ratio !== null) combo.ratio = entry.outcome === "failed" ? Math.max(combo.ratio, entry.ratio) : Math.min(combo.ratio, entry.ratio);
       combos.set(key, combo);
       combo.texts++;
+      if (entry.outcome === "cantTell") {
+        const values = unmeasuredTexts.get(key) ?? new Map<string, number>();
+        values.set(entry.text, (values.get(entry.text) ?? 0) + 1);
+        unmeasuredTexts.set(key, values);
+      }
       // The same colours in the default window and at 320 wide are one row; `windows` says where they were seen.
       combo.windows.add(page.width === undefined ? "standaard" : `${page.width} breed`);
       combo.pages.add(label.get(page.slug) ?? page.slug);
@@ -3478,7 +3500,11 @@ export const contrast: Extractor = (run) => {
   }
   const cantTellPages = new Set([...combos.values()].filter((combo) => combo.outcome === "cantTell").flatMap((combo) => [...combo.pages]));
   const forCantTell = run.pages.filter((page) => cantTellPages.has(page.label)).slice(0, 12).map((page) => ({ page: page.label, light: `${page.dir}/screenshot-light.png`, ...darkScreenshot(run, page) }));
-  const rows = [...combos.values()].map((combo) => ({ ...combo, windows: [...combo.windows].sort().reverse(), pages: pagesText([...combo.pages].sort(), run.pages.length) }));
+  const rows = [...combos].map(([key, combo]) => {
+    const values = unmeasuredTexts.get(key);
+    return { ...combo, windows: [...combo.windows].sort().reverse(), pages: pagesText([...combo.pages].sort(), run.pages.length),
+      ...(values ? { distinctTexts: values.size, textCounts: [...values].slice(0, 8).map(([text, count]) => ({ text, count })) } : {}) };
+  });
   const measuredIn = (scheme: string, width: number | null): number => run.contrast!.filter((page) => page.scheme === scheme && (page.width ?? null) === width).length;
   const failuresIn = (measured: { measurements: PageContrastRow[] } | undefined) =>
     (measured?.measurements ?? [])

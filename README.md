@@ -99,6 +99,30 @@ Een tweede keer `audit collect`, `audit contrast` of `audit states` meet alleen 
 
 Staat de site, of een deel ervan, achter een inlog, dan logt een mens eerst in met `audit login`. Er opent een browservenster, je logt in met een testaccount en de toolbox bewaart de sessie in de run. Het wachtwoord komt niet bij de toolbox en niet bij een agent. Daarna begint elke browser van het onderzoek ingelogd, vindt `audit inventory` de pagina's door links te volgen, en wordt een link of knop die uitlogt nooit gevolgd. Verloopt de sessie, dan stopt de stap met een melding en gaat hij verder na een nieuwe `audit login`. Op een echte site kan dat alleen op een verklaarde testomgeving; zie [docs/methode.md](docs/methode.md).
 
+### Rapport op gedeeld meetbewijs
+
+`audit fast` is een experimentele werkstroom voor openbare sites. Loep meet de steekproef met de veegronde, bouwt per criterium een dossier en beoordeelt de dossiers gelijktijdig. Installeer de browser en de pdf-gereedschappen vooraf.
+
+Voor een nieuw onderzoek inventariseert Loep het publieke domein, maakt een sitemodel aan de hand van de gevonden pagina’s en bediening, controleert de opnames en kiest een nieuwe steekproef.
+
+```sh
+node toolbox/src/cli.ts audit fast https://voorbeeld.nl/ \
+  --out /pad/naar/nieuwe-run --name Voorbeeldsite --at-once 8 \
+  --runner /pad/naar/beoordelingsadapter.mjs --assessment-at-once 20
+```
+
+`--runner` laadt een adapter voor de gekozen uitvoeromgeving. De adapter levert gestructureerde antwoorden in het opgegeven formaat en kiest per rol de geschikte eigenschappen. Zie [de adapterinterface en rolkeuze](docs/beoordelingsadapter.md).
+
+Voor een herhaling kan `--site-model /pad/naar/eerdere-run` een bestaand model met recepten meegeven. Voeg `--replay-from /pad/naar/eerdere-run` toe voor gerichte hermetingen aan de hand van eerder opgenomen handelingen. Met `--reuse-sample` gebruikt Loep de eerdere pagina- en documentselectie als vaste lijst en haalt alle adressen opnieuw op. Het rapport vermeldt die keuze. Alle actuele dossiers en hermetingen worden met het nieuwe rapport verzegeld.
+
+Met `--sample-from /pad/naar/eerdere-run` verkent en beoordeelt Loep de site opnieuw met de eerdere pagina- en documentadressen en de beschikbare zoekwoorden.
+
+De werkstroom levert een concept met een uitkomst per criterium, de HTML en beide pdf-versies. In het rapport staat hoe de controle het gedeelde bewijs gebruikt en welke punten open bleven. Met `--at-once 8` meet Loep pagina’s naast aanvullende proeven en daarna naast geopende toestanden. Bij een nieuwe run kunnen vanaf 12 browserplaatsen de interactieproeven al tijdens de veeg beginnen. Vanaf 16 plaatsen begint ook de contrastmeting direct. Bij 20 plaatsen voert Loep voor maximaal twee lange pagina’s de lichte, donkere en smalle metingen tegelijk uit. De browserpassen delen de ingestelde tijd tussen navigaties naar dezelfde site. `--assessment-at-once` bepaalt hoeveel criteria tegelijk aan de beoordeling beginnen. Voor een onbezegelde run waarvan de veegronde al voltooid is, gebruik je `audit fast --run <run> --name <site> --runner <module>`.
+
+Loep leest steekproefdocumenten tot 250 MiB per bestand. Stel zo nodig voor een nieuwe audit een andere grens in met `--document-max-mb <MiB>`. De opdrachten `sweep` en `documents` gebruiken dezelfde optie.
+
+Voeg `--resume` toe om een onderbroken beoordeling te hervatten. Loep gebruikt een voltooid oordeel uit die run opnieuw wanneer het dossier en de adapterinstellingen overeenkomen.
+
 De overige commando's:
 
 | Commando | Waarvoor |
@@ -157,6 +181,8 @@ just quick https://voorbeeld.nl runs/snel --urls paginas.txt --baseline vorige/s
 Dat is geen onderzoek: het vindt ongeveer een kwart van wat een onderzoek afkeurt. Zie [docs/gebruik.md](docs/gebruik.md#een-snelle-meting-in-een-pipeline).
 
 Nodig: Node 22.18 of nieuwer en `just`. Voor de pdf van het rapport `typst`; voor pdf-bestanden van de site `poppler`, `qpdf` en `verapdf`; voor tekst in beeld `tesseract`; voor video en geluid `ffmpeg` en `whisper-cpp`; voor geldige HTML en veraPDF ook Java. `just doctor` zegt wat ontbreekt, toont de versie van elk hulpprogramma en de sha256 van het spraakmodel, en waarschuwt waar de toolbox een nieuwere versie nodig heeft (Node 22.18, typst 0.14, qpdf 11, Java 11).
+
+Met het optionele programma `mutool` uit MuPDF kan de snelle audit bovendien getekende verbindingen in PDF-diagrammen vergelijken met de volgorde in de tagboom.
 
 Duur en kosten: een onderzoek van ongeveer 30 pagina's met alle criteria duurt 3 tot 7 uur en kost in de orde van 150 tot 250 dollar aan prijzen van de API. Dat volgt uit de nulmeting van 19 oktober 2026: 134 agents op Opus 5.5, ongeveer 526 miljoen tokens, waarvan 97 procent uit de cache, voor ongeveer 184 dollar ([validatie/verbruik/README.md](validatie/verbruik/README.md)). Op een abonnement kan zo'n run een groot deel van de weeklimiet gebruiken; hoe groot die limiet is, verschilt per abonnement. `just estimate <run>` rekent het voor een run uit, per rol en met een marge. Een herhaling na een wijziging kost naar rato van wat er veranderd is.
 

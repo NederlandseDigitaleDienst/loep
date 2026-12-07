@@ -1,15 +1,15 @@
-import type { Page } from "playwright";
 import { progressLine, sayingItRuns } from "../instruments/limit.ts";
 import { recordTimeline } from "../lib/timeline.ts";
 import { ProgressFile } from "../lib/progress.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadSampled, newContext, retryOnce, withinPageTime, type ColorScheme } from "../browser/session.ts";
+import type { Page } from "playwright";
 import { readJson, writeJson } from "../lib/canonical.ts";
-import { RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
+import { evidencePath, RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { LoginExpired } from "../lib/login.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
-import { hoverFocusContrast, hoverFocusKey, pageContrast, type PageContrast } from "../instruments/contrast.ts";
+import { hoverFocusContrast, hoverFocusKey, pageContrast, type HoverFocusText, type PageContrast } from "../instruments/contrast.ts";
 import { forcedColoursProbe } from "../instruments/forced.ts";
 import { SMALLEST } from "./collect.ts";
 import { ModelSweep } from "./modelsweep.ts";
@@ -33,6 +33,8 @@ export interface NotMeasured {
 
 /** One try at one page in one pass, counted by Node: a page with many links takes minutes under the pointer and with focus. */
 const PAGE_LIMIT_MS = 15 * 60_000;
+const FAST_PAGE_LIMIT_MS = 4 * 60_000;
+const RETRY_PICTURE_HEIGHT = 8192;
 
 /**
  * Measure the contrast of every piece of visible text against what is actually painted behind it.
@@ -44,11 +46,18 @@ const PAGE_LIMIT_MS = 15 * 60_000;
  * one page is not measured again on the next: within a pass the order counts. With `atOnce` the
  * passes run at the same time, at most four; what is written is the same as with one after the other.
  */
-export async function contrast(runDir: string, options: { fresh?: boolean; atOnce?: number } = {}): Promise<PageContrast[]> {
+interface ContrastOptions {
+  fresh?: boolean | undefined;
+  atOnce?: number;
+  fast?: boolean | undefined;
+  afterCollect?: Promise<void>;
+}
+
+export async function contrast(runDir: string, options: ContrastOptions = {}): Promise<PageContrast[]> {
   return recordTimeline(runDir, "contrast", () => contrastRecorded(runDir, options));
 }
 
-async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOnce?: number }): Promise<PageContrast[]> {
+async function contrastRecorded(runDir: string, options: ContrastOptions): Promise<PageContrast[]> {
   const startedAt = stepStart();
   const sample = await readJson<Sample>(join(runDir, "sample.json"));
   const settings = sweepAtOnce(runDir, options.atOnce ?? 1);
@@ -61,12 +70,13 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
   try {
     const sweep = await ModelSweep.load(runDir, browser);
     // What `collect` says about each page now, against what it said when the contrast was last measured.
-    const now = await measuredPages(runDir, sample.items);
+    let now = await measuredPages(runDir, sample.items);
     const stamp = options.fresh ? null : await readStamp<{ pages: Measured }>(join(runDir, CONTRAST_STAMP));
-    const previous = stamp && existsSync(join(runDir, "contrast.json")) ? await readJson<PageContrast[]>(join(runDir, "contrast.json")) : [];
+    const previousPath = evidencePath(runDir, RUN_FILES, "contrast");
+    const previous = stamp && existsSync(previousPath) ? await readJson<PageContrast[]>(previousPath) : [];
     const kept = (item: Sample["items"][number], scheme: ColorScheme, width: number | null): PageContrast | null => {
       const [current, then] = [now[item.slug], stamp?.pages[item.slug]];
-      if (!current || !then || current.key !== pageKey(sweep.blockersKey, item) || then.key !== current.key || then.contentSha256 !== current.contentSha256) return null;
+      if (options.afterCollect || !current || !then || ![pageKey(sweep.blockersKey, item), pageKey(sweep.blockersKey, item, true)].includes(current.key) || then.key !== current.key || then.contentSha256 !== current.contentSha256) return null;
       return previous.find((entry) => entry.slug === item.slug && entry.scheme === scheme && (entry.width ?? null) === width) ?? null;
     };
     const total = sample.items.length * 4;
@@ -90,6 +100,10 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
       try {
         // A link or button is measured under the pointer and with focus on the first page it stands on, once per scheme.
         const seen = new Set<string>();
+        const failedHover = options.fast ? new Set<string>() : undefined;
+        const keepFailure = (row: HoverFocusText) => {
+          if (row.trigger === "hover" && row.texts.some(({ outcome }) => outcome === "failed")) failedHover?.add(hoverFocusKey(row));
+        };
         for (const [position, item] of sample.items.entries()) {
           const known = kept(item, scheme, viewport?.width ?? null);
           const nr = index * sample.items.length + position;
@@ -97,7 +111,10 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
           // A measurement from before the pointer and focus were measured on every page is not kept in the default window.
           if (known && (viewport || known.hoverFocus)) {
             own.results.push(known);
-            for (const row of known.hoverFocus?.rows ?? []) seen.add(hoverFocusKey(row));
+            for (const row of known.hoverFocus?.rows ?? []) {
+              seen.add(hoverFocusKey(row));
+              keepFailure(row);
+            }
             own.reused++;
             continue;
           }
@@ -106,11 +123,17 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
           // A try that failed leaves nothing behind: the blockers it closed and the links it measured are forgotten before the next.
           const mark = scope.mark();
           const seenBefore = [...seen];
+          const failedBefore = [...(failedHover ?? [])];
           const forget = (): void => {
             scope.rewind(mark);
             seen.clear();
             for (const key of seenBefore) seen.add(key);
+            if (failedHover) {
+              failedHover.clear();
+              for (const key of failedBefore) failedHover.add(key);
+            }
           };
+          let attempt = 0;
           const measureOnce = async (): Promise<PageContrast> => {
             forget();
             const tab = await context.newPage();
@@ -167,6 +190,8 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
       }
       throw error;
     }
+    await options.afterCollect;
+    if (options.afterCollect) now = await measuredPages(runDir, sample.items);
     const all = results();
     const reused = measuredIn.reduce((sum, entry) => sum + entry.reused, 0);
     const notMeasured = measuredIn.flatMap((entry) => entry.notMeasured);

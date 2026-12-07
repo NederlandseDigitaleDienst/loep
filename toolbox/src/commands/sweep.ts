@@ -3,10 +3,10 @@
  * hand could leave one out, and the gate then let a run through without its documents (#598 holds
  * such a run back; this takes the cause away). Each command stays as it is and can still be run alone.
  */
-import { collect } from "./collect.ts";
+import { collect, type CollectOptions } from "./collect.ts";
 import { contrast } from "./contrast.ts";
 import { documents } from "./documents.ts";
-import { states } from "./states.ts";
+import { states, type StatePipeline } from "./states.ts";
 
 export const SWEEP_STEPS = ["collect", "contrast", "states", "documents"] as const;
 export type SweepStep = (typeof SWEEP_STEPS)[number];
@@ -15,6 +15,14 @@ export interface SweepOptions {
   run: string;
   fresh?: boolean | undefined;
   atOnce?: number | undefined;
+  sampleFocusImages?: boolean | undefined;
+  documentMaxBytes?: number | undefined;
+  parallelStates?: CollectOptions["parallelStates"];
+  milestones?: CollectOptions["milestones"];
+  parallelViewports?: CollectOptions["parallelViewports"];
+  statePipeline?: StatePipeline | undefined;
+  afterCollect?: Promise<void> | undefined;
+  fastContrast?: boolean | undefined;
   /** Only for `collect` alone: the one page to measure. */
   only?: string | undefined;
 }
@@ -24,16 +32,16 @@ export async function sweepStep(step: SweepStep, options: SweepOptions): Promise
   const { run, fresh } = options;
   const atOnce = options.atOnce ? { atOnce: options.atOnce } : {};
   if (step === "collect") {
-    await collect({ run, only: options.only, fresh, atOnce: options.atOnce });
+    await collect({ run, only: options.only, fresh, atOnce: options.atOnce, sampleFocusImages: options.sampleFocusImages, parallelStates: options.parallelStates, milestones: options.milestones, parallelViewports: options.parallelViewports });
     return [];
   }
   if (step === "contrast") {
-    const all = (await contrast(run, { fresh, ...atOnce })).flatMap((page) => page.measurements);
+    const all = (await contrast(run, { fresh, ...atOnce, fast: options.fastContrast, ...(options.afterCollect ? { afterCollect: options.afterCollect } : {}) })).flatMap((page) => page.measurements);
     const count = (outcome: string): number => all.filter((entry) => entry.outcome === outcome).length;
     return [`${all.length} stukken tekst (standaardvenster en 320 breed, licht en donker): ${count("passed")} voldoende, ${count("failed")} onvoldoende, ${count("cantTell")} niet te meten, ${count("exempt")} uitgezonderd`];
   }
   if (step === "states") {
-    const result = await states(run, { fresh, ...atOnce });
+    const result = await states(run, { fresh, ...atOnce, ...(options.statePipeline ? { pipeline: options.statePipeline } : {}) });
     const lines = [`${result.examined.triggers} triggers, ${result.dialogs.filter((dialog) => dialog.opened).length} opened something, ${result.examined.forms} forms, ${result.singleKeys.reactions.length} key reactions, ${result.hover.length} hover appearances`];
     // A limit that cut something off is said here too, not only in the dossier.
     const press = result.downEventCoverage;
@@ -42,7 +50,7 @@ export async function sweepStep(step: SweepStep, options: SweepOptions): Promise
     else if ((result.hoverCoverage?.notExamined ?? 0) > 0) lines.push(`aanwijzen en focus: ${result.hoverCoverage!.notExamined} van ${result.hoverCoverage!.found} bedieningselementen niet onderzocht (grens ${result.hoverCoverage!.limit})`);
     return lines;
   }
-  const result = await documents(run, { fresh });
+  const result = await documents(run, { fresh, maxBytes: options.documentMaxBytes });
   const media = result.media;
   return [
     result.documents === 0 ? "geen documenten in de steekproef" : `${result.documents} documenten: ${result.read} ingelezen, ${result.notRead} van een soort die niet wordt ingelezen, ${result.failed} niet op te halen of te openen`,

@@ -707,7 +707,7 @@ export class Daemon {
     // A fresh browser context for every open: a state is a sequence of steps from a clean page.
     await session.surface?.context.close().catch(() => undefined);
     session.surface = null;
-    const { surface, load } = await openSurface(this.env, start, (context) => turn.contexts.push(context), session.name).catch((error: Error) => {
+    const { surface, load } = await openSurface(this.env, start, (context) => { turn.contexts.push(context); }, session.name).catch((error: Error) => {
       turn.blocked.push(...((error as Refused).blocked ?? []));
       throw error;
     });
@@ -817,7 +817,7 @@ export class Daemon {
     const original = await readObservation(this.runDir, args[0]);
     if (!original.state.start || !(original.command === "open" || original.command in COMMANDS)) throw new Error(`waarneming ${original.id} (${original.command}) is geen handeling of meting op een pagina en is niet af te spelen`);
     if (original.error) throw new Error(`waarneming ${original.id} eindigde zelf in een fout en is niet af te spelen`);
-    const { surface } = await openSurface(this.env, original.state.start, (context) => turn.contexts.push(context), session.name).catch((error: Error) => {
+    const { surface } = await openSurface(this.env, original.state.start, (context) => { turn.contexts.push(context); }, session.name).catch((error: Error) => {
       turn.blocked.push(...((error as Refused).blocked ?? []));
       throw error;
     });

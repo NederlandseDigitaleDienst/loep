@@ -60,21 +60,54 @@ export interface AxInfo {
   properties: Record<string, unknown>;
 }
 
+const fullAxTree = (cdp: CDPSession) => cdp.send("Accessibility.getFullAXTree");
+type AxNode = Awaited<ReturnType<typeof fullAxTree>>["nodes"][number];
+
+const axInfoOf = (node: AxNode): AxInfo => ({
+  role: (node.role?.value as string | undefined) ?? null,
+  name: (node.name?.value as string | undefined) ?? null,
+  description: (node.description?.value as string | undefined) ?? null,
+  ignored: node.ignored,
+  properties: Object.fromEntries((node.properties ?? []).map((property) => [property.name, property.value.value])),
+});
+
+/** Index one accessibility tree by backend DOM node ID. Missing or ambiguous nodes can use axInfo. */
+export async function fullAxInfo(cdp: CDPSession, refs: number[]): Promise<Map<number, AxInfo>> {
+  const found = new Map<number, AxInfo>();
+  const group = "loep-ax-batch";
+  try {
+    const { nodes } = await fullAxTree(cdp);
+    const byId = new Map<number, AxInfo | null>();
+    for (const node of nodes) {
+      const id = node.backendDOMNodeId;
+      if (id !== undefined) byId.set(id, byId.has(id) ? null : axInfoOf(node));
+    }
+    const { result } = await cdp.send("Runtime.evaluate", { expression: `${JSON.stringify(refs)}.map(index=>window.__loep.registry[index])`, objectGroup: group });
+    if (!result.objectId) return found;
+    const properties = await cdp.send("Runtime.getProperties", { objectId: result.objectId, ownProperties: true });
+    const objects = properties.result.filter(({ name, value }) => /^\d+$/.test(name) && value?.objectId !== undefined);
+    for (let begin = 0; begin < objects.length; begin += 32) {
+      await Promise.all(objects.slice(begin, begin + 32).map(async ({ name, value }) => {
+        const element = await cdp.send("DOM.describeNode", { objectId: value!.objectId! }).catch(() => null);
+        const ax = element && byId.get(element.node.backendNodeId);
+        if (ax) found.set(refs[Number(name)]!, ax);
+      }));
+    }
+    return found;
+  } catch {
+    return found;
+  } finally {
+    await cdp.send("Runtime.releaseObjectGroup", { objectGroup: group }).catch(() => undefined);
+  }
+}
+
 /** What assistive technology gets for an element, straight from the browser's accessibility tree. */
 export async function axInfo(cdp: CDPSession, ref: number): Promise<AxInfo | null> {
   const { result } = await cdp.send("Runtime.evaluate", { expression: `window.__loep.registry[${ref}]` });
   if (!result.objectId) return null;
   try {
     const { nodes } = await cdp.send("Accessibility.getPartialAXTree", { objectId: result.objectId, fetchRelatives: false });
-    const node = nodes[0];
-    if (!node) return null;
-    return {
-      role: (node.role?.value as string | undefined) ?? null,
-      name: (node.name?.value as string | undefined) ?? null,
-      description: (node.description?.value as string | undefined) ?? null,
-      ignored: node.ignored,
-      properties: Object.fromEntries((node.properties ?? []).map((property) => [property.name, property.value.value])),
-    };
+    return nodes[0] ? axInfoOf(nodes[0]) : null;
   } catch {
     return null;
   } finally {

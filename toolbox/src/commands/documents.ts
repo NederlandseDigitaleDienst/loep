@@ -14,6 +14,7 @@ import type { Sample } from "./sample.ts";
 
 /** A document larger than this is not fetched; the reason is recorded. A report of a government with many photos and maps can be 150 MB, and the file is streamed to disk. */
 export const MAX_DOCUMENT_BYTES = 250 * 1024 * 1024;
+const MEBIBYTE = 1024 * 1024;
 const DOWNLOAD_MS = 300_000;
 /** Pause between two downloads from the same site. */
 const POLITE_MS = 500;
@@ -69,25 +70,30 @@ export async function measureDocument(runDir: string, document: SampleDocument, 
   return facts;
 }
 
-async function fetchAndMeasure(runDir: string, found: SampleDocument, scope: Scope, guard: Guard): Promise<DocumentFacts> {
-  // The guard at the start of the command saw an unsealed run; the seal may have appeared since.
-  refuseUnderSeal(join(runDir, documentDir(found)));
+export function documentByteLimit(raw: string | undefined): number {
+  if (raw === undefined) return MAX_DOCUMENT_BYTES;
+  const maxBytes = Number(raw) * MEBIBYTE;
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(maxBytes + 1) || maxBytes < MEBIBYTE) throw new Error("--document-max-mb moet een positief geheel aantal MiB zijn.");
+  return maxBytes;
+}
+
+async function fetchAndMeasure(runDir: string, found: SampleDocument, scope: Scope, guard: Guard, maxBytes: number): Promise<DocumentFacts> {
   // A run from before a kind was known, such as an agenda item (ics) that the inventory called "other", is read as what its extension says.
   const document: SampleDocument = found.kind === "other" ? { ...found, kind: documentKind(found.url) ?? "other" } : found;
   const reason = NOT_READ_REASON_NL[document.kind];
   // A file of a kind nobody could place is fetched and looked at: by its content it may be a known format or plain text after all.
   if (!READ_KINDS.includes(document.kind) && document.kind !== "other") return emptyFacts(document.label, document.url, document.kind, "notRead", reason ?? "deze soort wordt niet ingelezen");
-  if (document.bytes !== null && document.bytes > MAX_DOCUMENT_BYTES) return { ...emptyFacts(document.label, document.url, document.kind, "failed", `het bestand is ${Math.ceil(document.bytes / 1024 / 1024)} MB; de grens is ${MAX_DOCUMENT_BYTES / 1024 / 1024} MB`), limit: "size" };
+  if (document.bytes !== null && document.bytes > maxBytes) return { ...emptyFacts(document.label, document.url, document.kind, "failed", `het bestand is ${Math.ceil(document.bytes / MEBIBYTE)} MB; de grens is ${maxBytes / MEBIBYTE} MB`), limit: "size" };
   await mkdir(join(runDir, documentDir(document)), { recursive: true });
   const file = join(runDir, originalPath(document));
   // A pause is waited out first; an origin that refused the evaluation is not asked.
   const blockade = runBlockade()?.blockade;
   await blockade?.pause(document.url, LONGEST_FAILURE_PAUSE_SECONDS);
-  const fetched = await guardedDownload(scope, guard, document.url, file, { resourceType: "document", maxBytes: MAX_DOCUMENT_BYTES + 1, timeoutMs: DOWNLOAD_MS, blockade });
+  const fetched = await guardedDownload(scope, guard, document.url, file, { resourceType: "document", maxBytes: maxBytes + 1, timeoutMs: DOWNLOAD_MS, blockade });
   if (!fetched.ok) return emptyFacts(document.label, document.url, document.kind, "failed", `niet op te halen: ${fetched.reason}`);
   if (fetched.truncated) {
     await rm(file, { force: true });
-    return { ...emptyFacts(document.label, document.url, document.kind, "failed", fetched.truncated === "size" ? `het bestand is groter dan ${MAX_DOCUMENT_BYTES / 1024 / 1024} MB` : "het bestand kwam niet binnen de tijd binnen"), limit: fetched.truncated };
+    return { ...emptyFacts(document.label, document.url, document.kind, "failed", fetched.truncated === "size" ? `het bestand is groter dan ${maxBytes / MEBIBYTE} MB` : "het bestand kwam niet binnen de tijd binnen"), limit: fetched.truncated };
   }
   if (document.kind !== "other") return measureDocument(runDir, document, file, fetched.bytes, fetched.contentType);
   const byContent = kindOfContent(await readFile(file), charsetOf(fetched.contentType));
@@ -106,6 +112,7 @@ export interface DocumentsResult {
 
 const DOCUMENT_TOOLS: { implementation: string; command: string; args: string[]; licence: string }[] = [
   { implementation: "poppler", command: "pdfinfo", args: ["-v"], licence: "GPL-2.0-or-later" },
+  { implementation: "MuPDF", command: "mutool", args: ["-v"], licence: "AGPL-3.0-or-later" },
   { implementation: "qpdf", command: "qpdf", args: ["--version"], licence: "Apache-2.0" },
   { implementation: "veraPDF", command: "verapdf", args: ["--version"], licence: "GPL-3.0-or-later of MPL-2.0" },
   { implementation: "tesseract", command: "tesseract", args: ["--version"], licence: "Apache-2.0" },
@@ -123,8 +130,9 @@ export async function documentTools(): Promise<{ implementation: string; version
  * Fetch and measure every document of the sample, without a language model, and listen to every
  * audio and video file the sweep found. A run without either writes nothing but its line in the manifest.
  */
-export async function documents(runDir: string, options: { fresh?: boolean | undefined } = {}): Promise<DocumentsResult> {
+export async function documents(runDir: string, options: { fresh?: boolean | undefined; maxBytes?: number } = {}): Promise<DocumentsResult> {
   const startedAt = stepStart();
+  const maxBytes = options.maxBytes ?? MAX_DOCUMENT_BYTES;
   const sample = await readJson<Sample>(join(runDir, "sample.json"));
   const chosen = sample.documents ?? [];
   const result: DocumentsResult = { documents: chosen.length, read: 0, notRead: 0, failed: 0 };
@@ -133,7 +141,7 @@ export async function documents(runDir: string, options: { fresh?: boolean | und
     const guard: Guard = { blocked: [], outsideScopeLoaded: {} };
     for (const [index, document] of chosen.entries()) {
       if (index > 0) await new Promise((resolve) => setTimeout(resolve, POLITE_MS));
-      const facts = await fetchAndMeasure(runDir, document, scope, guard);
+      const facts = await fetchAndMeasure(runDir, document, scope, guard, maxBytes);
       await writeEvidence(join(runDir, documentDir(document)), DOCUMENT_FILES, "facts", facts);
       result[facts.status === "read" ? "read" : facts.status === "notRead" ? "notRead" : "failed"]++;
       process.stderr.write(`documents ${document.label} ${facts.status}${facts.reasonNl ? ` (${facts.reasonNl})` : ""} ${document.url}\n`);
@@ -143,6 +151,6 @@ export async function documents(runDir: string, options: { fresh?: boolean | und
   const listened = await listenToRunMedia(runDir, { fresh: options.fresh === true, say: (line) => process.stderr.write(`${line}\n`) });
   if (listened.files.length > 0) result.media = { files: listened.files.length, listened: listened.files.filter((row) => row.status === "listened").length, notRead: listened.files.filter((row) => row.status === "notRead").length, notExamined: listened.files.filter((row) => row.status === "notExamined").length };
   // Which programs measured, with their versions: a report must be able to say what ran.
-  await writeManifest(runDir, { command: "documents", startedAt, ...result, ...(chosen.length > 0 ? { tools: await documentTools() } : {}) });
+  await writeManifest(runDir, { command: "documents", startedAt, ...result, ...(chosen.length > 0 ? { maxDocumentBytes: maxBytes, tools: await documentTools() } : {}) });
   return result;
 }

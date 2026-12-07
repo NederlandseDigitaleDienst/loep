@@ -38,14 +38,15 @@ const hex = (colour: number[]): string => `#${colour.map((value) => value.toStri
 export async function focusIndicatorOf(page: Page, target: string[], images: { focused: string; unfocused: string }): Promise<FocusMeasurement | null> {
   const viewport = page.viewportSize() ?? RENDERING.viewport;
   const rest = await page.evaluate((chain) => {
-    const library = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null; deepActiveElement: () => HTMLElement | null; registry: Element[] } }).__loep;
+    const library = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null; deepActiveElement: () => HTMLElement | null; registry: Element[]; focusSurface: (element: Element) => Element } }).__loep;
     const element = library.resolve(chain);
     if (!element) return null;
     library.deepActiveElement()?.blur();
-    const rect = element.getBoundingClientRect();
-    if (rect.bottom > innerHeight || rect.top < 0 || rect.right > innerWidth || rect.left < 0) element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-    const style = getComputedStyle(element);
-    const now = element.getBoundingClientRect();
+    const surface = library.focusSurface(element);
+    const rect = surface.getBoundingClientRect();
+    if (rect.bottom > innerHeight || rect.top < 0 || rect.right > innerWidth || rect.left < 0) surface.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    const style = getComputedStyle(surface);
+    const now = surface.getBoundingClientRect();
     return {
       ref: library.registry.push(element) - 1,
       outline: `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`,

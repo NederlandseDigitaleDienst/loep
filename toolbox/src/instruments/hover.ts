@@ -18,6 +18,10 @@ export interface HoverProbeOptions {
   nonText?: NonNullable<States["hoverNonText"]>;
   /** The page is in an opened state: a slider the page draws is not moved to find its thumb, as focus on it can close the state. */
   inState?: boolean;
+  /** Whether the requested pointer or keyboard-focus action reached this control. */
+  reached?: { hover: boolean; focus: boolean };
+  /** Visible label that takes pointer input for an otherwise visually hidden control. */
+  pointerPath?: string[];
 }
 
 export interface Box {
@@ -161,6 +165,7 @@ async function staysUnderPointer(page: Page, path: string[], appeared: string[])
     return (await drawnChunks(page, [content.chunk], path)).drawn.has(content.chunk) ? { stays: false } : { stays: null, reasonNl: STAYS_UNKNOWN_NL.timedOut };
   }
   return { stays: true };
+
 }
 
 /** Point at one control and give it focus, and record content that appears and whether Escape dismisses it (WCAG 1.4.13). */
@@ -171,11 +176,22 @@ export async function probeHoverTarget(page: Page, target: Described, options: H
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     const before = new Set(await call<string[]>(page, "textChunks"));
     const dialogsBefore = (await call<unknown[]>(page, "visibleDialogs")).length;
-    const element = await page.evaluateHandle((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain), target.path);
+    const path = trigger === "hover" ? options.pointerPath ?? target.path : target.path;
+    const element = await page.evaluateHandle((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain), path);
     const handle = element.asElement();
-    if (!handle) break;
-    if (trigger === "hover") await handle.hover({ timeout: 1500 }).catch(() => undefined);
-    else await handle.focus().catch(() => undefined);
+    if (!handle) {
+      await element.dispose().catch(() => undefined);
+      break;
+    }
+    let reached = false;
+    if (trigger === "hover") reached = await handle.hover({ timeout: 1500 }).then(() => true, () => false);
+    else {
+      if (options.reached) await page.keyboard.press("Shift");
+      reached = await handle.focus().then(() => true, () => false);
+      if (reached && options.reached) reached = await handle.evaluate((node) => node === (node.getRootNode() as Document | ShadowRoot).activeElement).catch(() => false);
+    }
+    await element.dispose().catch(() => undefined);
+    if (options.reached) options.reached[trigger] = reached;
     await page.waitForTimeout(700);
     const appeared = (await call<string[]>(page, "textChunks")).filter((chunk) => !before.has(chunk));
     const dialogsAfter = (await call<unknown[]>(page, "visibleDialogs")).length;

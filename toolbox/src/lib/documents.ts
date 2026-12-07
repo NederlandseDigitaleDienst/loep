@@ -197,7 +197,7 @@ export interface InventoryDocument {
   kind: DocumentKind;
   slug: string;
   /** The pages that link to it, each with the text of the link and, for a link with a `download` attribute, the file name it offers ("" when it names none). Empty for a document that is only in the sitemap. */
-  linkedFrom: { page: string; text: string; download?: string }[];
+  linkedFrom: { page: string; text: string; download?: string; context?: string }[];
   /** What the server said to one HEAD request; null when it was not asked or did not answer. */
   bytes: number | null;
   /** `Last-Modified` as an ISO date. Office files from before 23 September 2018 can be exempt; this only records the date. */
@@ -327,6 +327,9 @@ export interface DocumentField {
 export interface FakeHeading {
   text: string;
   page: number | null;
+  paragraphStyle?: string | null;
+  precedingText?: string;
+  followingText?: string;
 }
 
 export interface PdfFacts {
@@ -403,6 +406,9 @@ export interface OfficeFacts {
   slides?: { slide: number; title: string | null; /** The texts of the slide in the order assistive technology reads them. */ readingOrder: string[] }[];
   /** Spreadsheets: one entry per sheet. */
   sheets?: { name: string; firstRow: string[]; /** Whether a table with a header row is defined over the data. */ headerRowDefined: boolean }[];
+  /** Word body markup that can place content outside its ordinary XML order. */
+  wordLayout?: { paragraphs: number; tables: number; textBoxes: number; floatingAnchors: number; positionedTables: number; paragraphFrames: number;
+    multiColumnSections: number; referencedParts: number };
   languageParts: { lang: string; text: string }[];
 }
 

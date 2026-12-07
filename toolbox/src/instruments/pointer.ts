@@ -74,6 +74,27 @@ export async function downEventTargets(page: Page, listening: Set<string>, deleg
  */
 export const downKind = (target: DownTarget): string => [target.via, target.kind, target.stateful ? "stateful" : "", target.look, target.pressedBy].join("|");
 
+/** A short group of named actions can use the same listener body for different choices. */
+export function downProbeKinds(targets: readonly DownTarget[]): Map<DownTarget, string> {
+  const grouped = new Map<string, DownTarget[]>();
+  const result = new Map<DownTarget, string>();
+  for (const target of targets) {
+    const key = downKind(target);
+    result.set(target, key);
+    if (target.via !== "own" || target.stateful || target.tag !== "button" || !target.text.trim()) continue;
+    const group = grouped.get(key) ?? [];
+    group.push(target);
+    grouped.set(key, group);
+  }
+  for (const [key, group] of grouped) {
+    const labels = group.map(({ text }) => text.trim().replace(/\s+/g, " ").slice(0, 100));
+    if (group.length > 1 && group.length <= 3 && new Set(labels).size === group.length) {
+      for (const [index, target] of group.entries()) result.set(target, JSON.stringify([key, labels[index]]));
+    }
+  }
+  return result;
+}
+
 /** The sorts of effect a press had, so a state that flips is told apart from a page that moves on or a window that opens. */
 const effects = (change: Change): string[] => [
   ...(change.navigated || change.url !== null ? ["adres"] : []),

@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { firefox, webkit, type Browser, type Page } from "playwright";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
+import { call } from "../src/browser/call.ts";
 import { FormClaims } from "../src/commands/states.ts";
+import type { Described } from "../src/instruments/activate.ts";
+import { DESKTOP, probeTrigger } from "../src/instruments/dialog.ts";
 import { probeForms } from "../src/instruments/forms.ts";
 import { formErrors } from "../src/lib/extractors.ts";
 import { REGULAR_PATH, type FormErrorState, type RunData } from "../src/lib/rundata.ts";
@@ -332,6 +336,84 @@ test("without the setting a refused submission leaves the page, so invalid input
   assert.equal(page.url(), `${site.origin}/callback.html`, "no error page of the browser, the form is still there");
   assert.deepEqual(writesReceived(), []);
   await page.context().close();
+});
+
+test("a transaction form with only a submit button is read without sending it", async () => {
+  for (const writes of [false, true]) {
+    reset();
+    const url = `${site.origin}/form.html`;
+    const page = await pageWith(writes, "/form.html");
+    try {
+      await page.setContent(`<h2>Een aanvraag intrekken</h2><p>Daarna kunt u de aanvraag niet terugzetten.</p>
+        <form action="/submit" method="post"><input type="hidden" name="zaak" value="voorbeeld"><button>Intrekken</button></form>`);
+      const [form] = await probeForms(page, { label: "P1", url, outDir: run, openedVia: null, socketMessagesBlocked: () => 0, writes });
+      assert.deepEqual(form?.preceding, ["Een aanvraag intrekken", "Daarna kunt u de aanvraag niet terugzetten."]);
+      assert.equal(form?.fields.length, 0);
+      assert.deepEqual(form?.attempts, []);
+      assert.match(form?.notAttemptedNl ?? "", /zonder velden/);
+      assert.deepEqual(writesReceived(), []);
+    } finally { await page.context().close(); }
+  }
+});
+
+test("a form revealed in a panel is tried independently of forms that were already visible", async () => {
+  reset();
+  const url = `${site.origin}/form.html`;
+  const page = await pageWith(false, "/form.html");
+  mkdirSync(join(run, "states"), { recursive: true });
+  try {
+    await page.setContent(`<form action="/unrelated" method="post"><button>Verzenden</button></form>
+      <button id="panel" aria-controls="details" aria-expanded="false" onclick="document.getElementById('details').hidden=false;this.setAttribute('aria-expanded','true')">Open formulier</button>
+      <section id="details" hidden><form id="te-proberen" action="/submit" method="post"><label>Uw naam <input name="name"></label><button>Verzenden</button></form></section>`);
+    const trigger = (await call<Described[]>(page, "triggers")).find(({ text }) => text === "Open formulier");
+    assert.ok(trigger);
+    const { dialog, forms } = await probeTrigger(page, trigger, { label: "P1", url, outDir: run, viewport: DESKTOP, socketMessagesBlocked: () => 0, seenSettings: new Set() });
+    assert.equal(dialog.kind, "uitklapper");
+    assert.deepEqual(forms.map(({ form, action }) => ({ form, action })), [{ form: "#te-proberen", action: "post /submit" }]);
+    assert.equal(forms[0]?.attempts[0]?.requestBlocked, true);
+    assert.deepEqual(writesReceived(), []);
+  } finally { await page.context().close(); }
+});
+
+test("retrieval form probes isolate a default text area, a bounded number and a URL field", async () => {
+  const page = await pageWith(false, "/form.html");
+  const url = `${site.origin}/catalog-search`;
+  const requests: URL[] = [];
+  try {
+    await page.route(/\/catalog-search(?:\?|$)/, (route) => {
+      const request = new URL(route.request().url());
+      requests.push(request);
+      if (request.searchParams.has("question")) {
+        return route.fulfill({ contentType: "text/html", body: "<main><table><caption>Antwoord van de zoekdienst</caption><tr><td>Een resultaat</td></tr></table></main>" });
+      }
+      return route.fulfill({ contentType: "text/html", body: `
+        <form action="/catalog-search" method="get" novalidate>
+          <label for="question">Zoektekst</label><textarea id="question" name="question">beginwaarde</textarea>
+          <label for="limit">Maximale duur</label><input id="limit" name="limit" type="number" max="10" value="0">
+          <label for="graph">Gegevensadres</label><input id="graph" name="graph" type="url">
+          <input type="submit" value="Run query">
+        </form>` });
+    });
+    await loadPage(page, url);
+    const [form] = await probeForms(page, { label: "P1", url, outDir: run, openedVia: null, socketMessagesBlocked: () => 0 });
+    const isolated = form!.attempts.filter(({ fieldTrial }) => fieldTrial);
+    assert.deepEqual(isolated.map(({ fieldTrial }) => [fieldTrial!.field, fieldTrial!.value, fieldTrial!.rangeOverflow]), [
+      ["Zoektekst", "", false], ["Zoektekst", "Loep testinvoer", false], ["Maximale duur", "11", true], ["Gegevensadres", "geen adres", false],
+    ]);
+    assert.ok(isolated.every(({ documentAfterSubmit, requestBlocked }) => documentAfterSubmit?.status === 200 && !documentAfterSubmit.titleElement && !requestBlocked));
+    assert.deepEqual(isolated.find(({ input }) => input === "getal boven maximum")?.fieldTrial?.submitValidation, {
+      bypassDeclared: true, programmaticSubmit: false, invalidEvent: false,
+    });
+    assert.ok(requests.some(({ searchParams }) => searchParams.get("question") === "" && searchParams.get("limit") === "0"));
+    assert.ok(requests.some(({ searchParams }) => searchParams.get("question") === "Loep testinvoer" && searchParams.get("limit") === "0" && searchParams.get("graph") === ""));
+    assert.ok(requests.some(({ searchParams }) => searchParams.get("question") === "beginwaarde" && searchParams.get("limit") === "11"));
+    assert.ok(requests.some(({ searchParams }) => searchParams.get("question") === "beginwaarde" && searchParams.get("limit") === "0" && searchParams.get("graph") === "geen adres"));
+    assert.equal(form!.attempts.filter(({ resultKeyboard }) => resultKeyboard).length, 1);
+    assert.equal(form!.attempts.find(({ resultKeyboard }) => resultKeyboard)?.resultKeyboard?.forward?.after.length, 5);
+    assert.equal(form!.attempts.find(({ resultTableOrder }) => resultTableOrder)?.resultTableOrder?.[0]?.caption, "Antwoord van de zoekdienst");
+  } finally {
+    await page.context().close();
+  }
 });
 
 test("the form probe survives a submission that navigates, records where it went and goes back for the rest", async () => {

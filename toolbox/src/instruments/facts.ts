@@ -1,5 +1,5 @@
 import type { Page } from "playwright";
-import { axInfo, call } from "../browser/call.ts";
+import { axInfo, call, fullAxInfo } from "../browser/call.ts";
 import { mediaReport } from "./media.ts";
 
 export interface Described {
@@ -21,6 +21,29 @@ export interface FrameNotInspected {
   address: string;
   title: string | null;
   reasonNl: string;
+}
+
+/** Read a bounded batch against the same AX tree. Duplicate references need only one query. */
+async function addAx(page: Page, items: Described[]): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  const byRef = new Map<number, Described[]>();
+  for (const item of items) {
+    const group = byRef.get(item.ref) ?? [];
+    group.push(item);
+    byRef.set(item.ref, group);
+  }
+  try {
+    const entries = [...byRef];
+    const known = entries.length >= 128 ? await fullAxInfo(cdp, [...byRef.keys()]) : null;
+    for (let start = 0; start < entries.length; start += 16) {
+      await Promise.all(entries.slice(start, start + 16).map(async ([ref, group]) => {
+        const ax = known?.get(ref) ?? await axInfo(cdp, ref);
+        for (const item of group) item.ax = ax;
+      }));
+    }
+  } finally {
+    await cdp.detach();
+  }
 }
 
 /**
@@ -54,13 +77,8 @@ export async function frameListeners(page: Page): Promise<{ frames: FrameListene
 /** Everything the in-page library can read from the page as it is now, with what assistive technology gets for each element. */
 export async function collectFacts(page: Page): Promise<Record<string, unknown>> {
   const facts = await call<Record<string, unknown>>(page, "collectFacts");
-  const cdp = await page.context().newCDPSession(page);
-  for (const group of ["headings", "landmarks", "images", "links", "controls", "clickables", "iframes", "tables"]) {
-    for (const item of facts[group] as Described[]) {
-      (item as Record<string, unknown>).ax = await axInfo(cdp, item.ref);
-    }
-  }
-  await cdp.detach();
+  const groups = ["headings", "landmarks", "images", "links", "controls", "clickables", "iframes", "tables"];
+  await addAx(page, groups.flatMap((group) => facts[group] as Described[]));
   const inFrames = await frameListeners(page);
   facts.frameListeners = inFrames.frames;
   facts.framesNotInspected = inFrames.notInspected;
@@ -75,17 +93,13 @@ export async function collectFacts(page: Page): Promise<Record<string, unknown>>
  */
 export async function collectNamed(page: Page): Promise<{ links: Described[]; controls: Described[] }> {
   const facts = await call<{ links: Described[]; controls: Described[] }>(page, "collectFacts");
-  const cdp = await page.context().newCDPSession(page);
-  for (const item of [...facts.links, ...facts.controls]) item.ax = await axInfo(cdp, item.ref);
-  await cdp.detach();
+  await addAx(page, [...facts.links, ...facts.controls]);
   return { links: facts.links, controls: facts.controls };
 }
 
 /** Clickable elements that are not a control, as they are at the current window size, with what assistive technology gets for them. */
 export async function collectClickables(page: Page): Promise<Described[]> {
   const clickables = await call<Described[]>(page, "clickables");
-  const cdp = await page.context().newCDPSession(page);
-  for (const item of clickables) item.ax = await axInfo(cdp, item.ref);
-  await cdp.detach();
+  await addAx(page, clickables);
   return clickables;
 }

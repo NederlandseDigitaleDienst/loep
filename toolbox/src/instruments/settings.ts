@@ -100,6 +100,18 @@ export function watchWrites(page: Page, held: boolean): { stop: () => string | n
   };
 }
 
+type SettingControl = Described & { type: string | null; options: number | null };
+
+const settingKey = ({ tag, type, region, text, ariaLabel }: SettingControl, openedVia: string | null): string =>
+  `${tag}|${type}|${region}|${openedVia}|${text.slice(0, 30)}|${String(ariaLabel).slice(0, 30)}`;
+
+/** Use the first settled page to determine whether a clean reload could add settings evidence. */
+export async function hasNewSettings(page: Page, seen: ReadonlySet<string>): Promise<boolean> {
+  if (seen.size >= MAX_SETTINGS) return false;
+  const controls = await call<SettingControl[]>(page, "settingControls");
+  return controls.some((control) => !seen.has(settingKey(control, null)));
+}
+
 /**
  * Change every kind of checkbox, switch, radio button and select list that is visible now,
  * and record what assistive technology is told and whether the context changes (WCAG 4.1.2 and 3.2.2).
@@ -107,7 +119,7 @@ export function watchWrites(page: Page, held: boolean): { stop: () => string | n
 export async function probeSettings(page: Page, options: SettingsProbeOptions): Promise<NonNullable<States["settings"]>> {
   const { label, openedVia, seen } = options;
   const results: NonNullable<States["settings"]> = [];
-  const controls = await call<(Described & { type: string | null; options: number | null })[]>(page, "settingControls");
+  const controls = await call<SettingControl[]>(page, "settingControls");
   for (const control of controls) {
     const described = `${control.tag}${control.type ? `[${control.type}]` : ""} "${(control.text || String(control.ariaLabel ?? "")).slice(0, 50)}" [${control.region ?? "-"}]`;
     if (options.known?.has(described)) continue;

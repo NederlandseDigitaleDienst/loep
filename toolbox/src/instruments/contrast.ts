@@ -5,11 +5,12 @@ import { regionScreenshot, wholePageScreenshot, type ScreenshotClip } from "../b
 import type { ColorScheme } from "../browser/session.ts";
 import type { ForcedProbe } from "./forced.ts";
 import { thumbContrast, type ThumbReport } from "./thumb.ts";
-import { backgroundBehind, backgroundRange, blend, colourShares, containsColour, contrastRatio, floorRatio, requiredRatio, ringColour, type Rgb } from "../lib/contrast.ts";
+import { backgroundBehind, backgroundRange, blend, colourShares, containsColour, contrastRatio, dominantColour, floorRatio, requiredRatio, ringColour, type Rgb } from "../lib/contrast.ts";
 
 export interface TextRun {
   text: string;
   colour: [number, number, number, number];
+  flatBackground?: Rgb;
   opacity: number;
   fontSizePx: number;
   bold: boolean;
@@ -233,6 +234,38 @@ export function measureGraphic(graphic: Positioned & { inControl: string | null;
   return { ...base, background: hex(background.colour), foreground: hex(best.entry.colour), ratio, outcome: ratio >= NON_TEXT_RATIO ? "duidelijk" : "kandidaat" };
 }
 
+/** Measure navigation icons that do all the work of visually identifying the control. */
+export async function navigationIconHover(page: Page): Promise<{ rest: GraphicContrast; hover: GraphicContrast }[]> {
+  const graphics = await call<Graphic[]>(page, "graphicBoxes");
+  const viewport = page.viewportSize();
+  if (!viewport) return [];
+  const readings = [];
+  for (const graphic of graphics.filter(({ region, inControl, controlHasText }) => region === "nav" && inControl && controlHasText === false).slice(0, 6)) {
+    const { x, y, width, height } = graphic.box;
+    const clip = { x: Math.floor(x), y: Math.floor(y), width: Math.ceil(x + width) - Math.floor(x), height: Math.ceil(y + height) - Math.floor(y) };
+    if (clip.x < 0 || clip.y < 0 || clip.x + clip.width > viewport.width || clip.y + clip.height > viewport.height) continue;
+    const measure = async () => measureGraphic({ ...graphic, box: { ...graphic.box, x: x - clip.x, y: y - clip.y } },
+      PNG.sync.read(await page.screenshot({ clip, animations: "disabled" })));
+    await page.mouse.move(0, 0);
+    const rest = await measure();
+    if (rest.outcome !== "kandidaat") continue;
+    try {
+      await page.mouse.move(x + width / 2, y + height / 2);
+      const pointed = await page.evaluate((path) => {
+        const { resolve } = (window as unknown as { __loep: { resolve: (path: string[]) => Element | null } }).__loep;
+        return resolve(path)?.closest("a[href],button,[role=button],[role=link]")?.matches(":hover") ?? false;
+      }, graphic.path);
+      if (pointed) {
+        const hover = await measure();
+        readings.push({ rest: { ...rest, box: graphic.box }, hover: { ...hover, box: graphic.box } });
+      }
+    } finally {
+      await page.mouse.move(0, 0);
+    }
+  }
+  return readings;
+}
+
 /** A background counts as flat when one colour makes up at least this share of the pixels behind the text. */
 export const FLAT_BACKGROUND_SHARE = 0.4;
 
@@ -255,6 +288,14 @@ export function measure(run: TextRun, image: PNG): ContrastMeasurement {
   if (run.box.x + run.box.width <= 0 || run.box.y + run.box.height <= 0 || run.box.x >= image.width || run.box.y >= image.height) return undecided("de tekst valt buiten de schermafbeelding");
   const alpha = run.colour[3] * run.opacity;
   const solid = run.colour.slice(0, 3) as Rgb;
+  if (run.flatBackground && alpha === 1 && distance(run.flatBackground, solid) > 5 && distance(run.flatBackground, solid) <= 60) {
+    const painted = dominantColour(image, run.box, 0);
+    if (painted && painted.share >= FLAT_BACKGROUND_SHARE && distance(painted.colour, run.flatBackground) <= 1 && containsColour(image, run.box, solid, 4)) {
+      const ratio = floorRatio(contrastRatio(solid, painted.colour));
+      return { ...base, background: hex(painted.colour), ratio, outcome: ratio >= base.required ? "passed" : "failed",
+        reason: "de effen CSS-achtergrond en de sterk gelijkende tekstkleur zijn beide in de schermafbeelding bevestigd" };
+    }
+  }
   // The text colour as painted depends on the background when it is partly transparent; the background is
   // found first with the unblended colour, which is close enough to tell text pixels from the rest.
   const background = backgroundBehind(image, run.box, solid);
@@ -287,6 +328,57 @@ export function measure(run: TextRun, image: PNG): ContrastMeasurement {
 }
 
 export type Graphic = Positioned & { inControl: string | null; controlHasText: boolean | null };
+
+/** A fixed or sticky control can paint its own colours over an unrelated text box. */
+async function coveredText(page: Page, candidates: TextRun[]): Promise<number[]> {
+  return page.evaluate((runs) => {
+    const library = (window as unknown as { __loep: { resolve: (path: string[]) => Element | null } }).__loep;
+    return runs.flatMap(({ path, box }, index) => {
+      const element = library.resolve(path);
+      if (!element) return [];
+      const y = box.y - scrollY + box.height / 2;
+      const covered = [0.2, 0.5, 0.8].some((point) => {
+        const x = box.x - scrollX + box.width * point;
+        const layers = document.elementsFromPoint(x, y);
+        const location = layers.findIndex((layer) => layer === element || element.contains(layer));
+        if (location <= 0) return false;
+        return layers.slice(0, location).some((layer) => {
+          for (let parent: Element | null = layer; parent && !parent.contains(element); parent = parent.parentElement) {
+            if (["fixed", "sticky"].includes(getComputedStyle(parent).position)) return true;
+          }
+          return false;
+        });
+      });
+      return covered ? [index] : [];
+    });
+  }, candidates);
+}
+
+async function remeasureCoveredText(page: Page, runs: TextRun[], measurements: ContrastMeasurement[]) {
+  const candidates = runs.flatMap((run, index) => {
+    const reading = measurements[index];
+    return reading?.outcome === "failed" || reading?.outcome === "cantTell" && reading.reason?.includes("tekstkleur is op deze plek niet teruggevonden") ? [{ run, index }] : [];
+  });
+  if (!candidates.length) return;
+  const covered = await coveredText(page, candidates.map(({ run }) => run));
+  if (!covered.length) return;
+  const original = await page.evaluate(() => [scrollX, scrollY] as const);
+  try {
+    for (const [position, candidate] of covered.entries()) {
+      const { run, index } = candidates[candidate]!;
+      const earlier = measurements[index]!;
+      measurements[index] = { ...earlier, outcome: "cantTell", background: null, ratio: null, reason: "een vast of plakkend onderdeel bedekt mogelijk de tekst in de schermafbeelding" };
+      if (position >= 6) continue;
+      await page.evaluate(({ x, y }) => window.scrollTo({ left: Math.max(0, x - innerWidth / 2), top: Math.max(0, y - innerHeight / 2), behavior: "instant" }), run.box);
+      if ((await coveredText(page, [run])).length) continue;
+      const measured = await textContrastNow(page, run.path);
+      const reading = measured?.text.find(({ text, fontSizePx, bold }) => text === earlier.text && fontSizePx === earlier.fontSizePx && bold === earlier.bold);
+      if (reading?.ratio != null && reading.foreground === earlier.foreground) measurements[index] = reading;
+    }
+  } finally {
+    await page.evaluate(([left, top]) => window.scrollTo({ left, top, behavior: "instant" }), original);
+  }
+}
 
 /**
  * Pieces of a page below the limit of one picture overlap by this much. What is measured in a
@@ -324,10 +416,10 @@ export const STATE_NOT_MOVED = "In een geopende toestand doet loep dat niet, omd
 /** How many sliders the page draws are moved on one page. */
 const MAX_SLIDERS = 20;
 
-export async function pageContrast(page: Page, options: { moveSliders?: boolean } = { moveSliders: true }): Promise<Pick<PageContrast, "measurements" | "controls" | "graphics" | "screenshotClippedAt">> {
+export async function pageContrast(page: Page, options: { moveSliders?: boolean; limitDevicePixels?: number } = {}): Promise<Pick<PageContrast, "measurements" | "controls" | "graphics" | "screenshotClippedAt">> {
   // Text and screenshot are taken from the same page state, so positions match pixel for pixel.
   const runs = await call<TextRun[]>(page, "textRuns");
-  const shot = await wholePageScreenshot(page);
+  const shot = await wholePageScreenshot(page, {}, options.limitDevicePixels);
   const image = PNG.sync.read(shot.image);
   const clip = shot.clippedAt;
   // On a picture that stops at the limit, what does not stand wholly above it is not measured: a part of it would be read as all of it.
@@ -352,13 +444,14 @@ export async function pageContrast(page: Page, options: { moveSliders?: boolean 
       ...graphics.flatMap((graphic, index) => (below(graphic.box) ? [{ box: graphic.box, measureAt: (picture: PNG, top: number) => void (graphicResults[index] = back(measureGraphic(up(graphic, top), picture), graphic.box)) }] : [])),
     ]);
   }
+  await remeasureCoveredText(page, runs, measurements);
   // Text that only shows when it has focus, such as a skip link, is measured in that state.
   await page.keyboard.press("Tab");
   // That covers text that was not there before, and text that could not be measured without focus (off screen).
   const undecided = (run: TextRun): boolean => measurements.find((entry) => entry.where === run.path.join(" >>> "))?.outcome !== "passed" && measurements.find((entry) => entry.where === run.path.join(" >>> "))?.outcome !== "failed";
   const revealed = (await call<TextRun[]>(page, "focusedTextRuns")).filter(undecided);
   if (revealed.length > 0) {
-    const focusedImage = PNG.sync.read((await wholePageScreenshot(page)).image);
+    const focusedImage = PNG.sync.read((await wholePageScreenshot(page, {}, options.limitDevicePixels)).image);
     for (const run of revealed) {
       const measured = { ...measureHere(run, focusedImage), text: `(zichtbaar bij focus) ${run.text}`.slice(0, 70) };
       const earlier = measurements.findIndex((entry) => entry.where === measured.where);
@@ -373,7 +466,7 @@ export async function pageContrast(page: Page, options: { moveSliders?: boolean 
     if (!control.customSlider) continue;
     // A slider whose step took the page to another address leaves the others on a page that is not this one.
     const away = page.url() !== address ? "Een andere schuif op deze pagina bracht de pagina met een stap naar een ander adres; daarom verschuift loep hier niets meer" : null;
-    const notMoved = !options.moveSliders ? STATE_NOT_MOVED : (away ?? (++sliders > MAX_SLIDERS ? `Op deze pagina doet loep dat bij de eerste ${MAX_SLIDERS} schuiven` : null));
+    const notMoved = !(options.moveSliders ?? true) ? STATE_NOT_MOVED : (away ?? (++sliders > MAX_SLIDERS ? `Op deze pagina doet loep dat bij de eerste ${MAX_SLIDERS} schuiven` : null));
     controlResults[index] = await measureSlider(page, control, controlResults[index]!, notMoved);
   }
   return {
@@ -494,6 +587,8 @@ export interface HoverFocusReport {
   withoutText: number;
   /** Measurements made on a picture of the element, because the text was not on one plain colour; the others come from the colours the browser paints. */
   fromPicture: number;
+  /** Repeated controls whose previously failing pointer state was measured again on this page. */
+  repeatsMeasured?: number;
   rows: HoverFocusText[];
 }
 
@@ -502,21 +597,34 @@ export interface HoverFocusReport {
  * (WCAG 1.4.3), each on the first page it stands on: `seen` holds what earlier pages measured.
  * Measured on a picture of the window as it is, as the measurement at rest is.
  */
-export async function hoverFocusContrast(page: Page, seen: Set<string>): Promise<HoverFocusReport> {
+export async function hoverFocusContrast(page: Page, seen: Set<string>, failedHover?: Set<string>): Promise<HoverFocusReport> {
   type Target = { tag: string; text: string; region: string | null; path: string[]; roleAttr: string | null };
   type Plain = TextRun & { background: Rgb | null; complexNl: string | null };
   const targets = (await call<Target[]>(page, "hoverTargets")).filter(COLOURED_ON_HOVER);
   const report: HoverFocusReport = { controls: targets.length, measured: 0, withoutText: 0, fromPicture: 0, rows: [] };
   const hex = (colour: number[]): string => `#${colour.slice(0, 3).map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+  type Reading = { target: Target; where: string; control: string; key: string; verifyRepeat: boolean };
+  const distinct: Reading[] = [];
+  const repeated = new Map<string, Reading>();
   for (const target of targets) {
     const where = target.path.join(" >>> ");
     const control = `${target.tag} "${target.text.slice(0, 40)}" [${target.region ?? "-"}]`;
     const key = hoverFocusKey({ control, where });
-    if (seen.has(key)) continue;
+    if (seen.has(key)) {
+      const region = target.region;
+      if (region && /^(?:nav|header|footer|banner|contentinfo)(?::|$)/.test(region) && failedHover?.has(key) && !repeated.has(region)) {
+        repeated.set(region, { target, where, control, key, verifyRepeat: true });
+      }
+      continue;
+    }
     seen.add(key);
+    distinct.push({ target, where, control, key, verifyRepeat: false });
+  }
+  for (const { target, where, control, key, verifyRepeat } of [...distinct, ...repeated.values()]) {
     report.measured++;
     let texts = 0;
     for (const trigger of ["hover", "focus"] as const) {
+      if (verifyRepeat && trigger === "focus") break;
       // Into the window, nothing focused, and the point to put the pointer on.
       const point = await page
         .evaluate((chain) => {
@@ -557,8 +665,10 @@ export async function hoverFocusContrast(page: Page, seen: Set<string>): Promise
       }
       texts++;
       report.rows.push({ control, where, trigger, texts: measured.map((entry) => ({ ...entry, text: entry.text.slice(0, 60) })) });
+      if (trigger === "hover" && measured.some(({ outcome }) => outcome === "failed")) failedHover?.add(key);
     }
     if (texts === 0) report.withoutText++;
+    else if (verifyRepeat) report.repeatsMeasured = (report.repeatsMeasured ?? 0) + 1;
   }
   await page.mouse.move(0, 0).catch(() => undefined);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()).catch(() => undefined);

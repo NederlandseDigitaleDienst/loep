@@ -22,7 +22,7 @@ interface Region {
 }
 
 /** The size of the whole page in CSS pixels, by the same measures Playwright takes, and the limit in CSS pixels. Null when the page does not answer. */
-async function measure(page: Page): Promise<{ width: number; height: number; limit: number } | null> {
+async function measure(page: Page, limitDevicePixels = MAX_SCREENSHOT_HEIGHT): Promise<{ width: number; height: number; limit: number } | null> {
   const size = await page
     .evaluate(() => {
       const root = document.documentElement;
@@ -34,7 +34,7 @@ async function measure(page: Page): Promise<{ width: number; height: number; lim
       };
     })
     .catch(() => null);
-  return size ? { width: size.width, height: size.height, limit: Math.floor(MAX_SCREENSHOT_HEIGHT / size.ratio) } : null;
+  return size ? { width: size.width, height: size.height, limit: Math.floor(limitDevicePixels / size.ratio) } : null;
 }
 
 /**
@@ -68,8 +68,8 @@ async function regionInWindow(page: Page, viewport: { width: number; height: num
  * A picture of the whole page, as `page.screenshot({ fullPage: true })`, but never taller than
  * `MAX_SCREENSHOT_HEIGHT` device pixels. `clippedAt` is null when the whole page is in the picture.
  */
-export async function wholePageScreenshot(page: Page, options: { path?: string } = {}): Promise<{ image: Buffer; clippedAt: ScreenshotClip | null }> {
-  const size = await measure(page);
+export async function wholePageScreenshot(page: Page, options: { path?: string } = {}, limitDevicePixels?: number): Promise<{ image: Buffer; clippedAt: ScreenshotClip | null }> {
+  const size = await measure(page, limitDevicePixels);
   if (!size || size.height <= size.limit) return { image: await page.screenshot({ ...options, fullPage: true, animations: "disabled" }), clippedAt: null };
   const region = { x: 0, y: 0, width: size.width, height: size.limit };
   const viewport = page.viewportSize();

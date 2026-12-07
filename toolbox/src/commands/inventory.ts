@@ -14,6 +14,8 @@ import { excludedBy, excludedPathsOfRun, isInScope, isOwnAddress, notFoundProbes
 import { rankSearchTerms, type SearchTermPage } from "../lib/searchterm.ts";
 
 export interface InventoryPage {
+  /** The received Content-Language header, null when the response had no such header. */
+  contentLanguage?: string | null;
   url: string;
   /** Where the browser was once the page had loaded, when that is not `url`: the server redirected, or a script changed the address. Absent when it stayed on `url`, and in older runs. */
   finalUrl?: string;
@@ -35,6 +37,8 @@ export interface InventoryPage {
   breakpoints?: number[];
   /** Milliseconds from asking for the page until it was loaded and quiet, as every step of the sweep waits for it. Absent in older runs. */
   loadMs?: number;
+  /** Media type sent by the server before Chromium renders the response. */
+  contentType?: string | null;
   /** What held the network while the page settled: requests that took too long, or what held it until the cap. Absent when nothing was slow, and in older runs. */
   settle?: SettleNote;
   /** What there is to operate: links, and the other controls. The sweep takes longer the more there is. Absent in older runs. */
@@ -59,6 +63,8 @@ export interface AnchorLanding {
 }
 
 export interface Inventory {
+  /** This run does not activate form submissions, including native GET forms. */
+  noFormSubmissions?: boolean;
   baseUrl: string;
   /** The origin of the start address. */
   origin: string;
@@ -85,6 +91,8 @@ export interface Inventory {
   searchTerm?: string;
   /** The next words of that ranking, best first, for the explorer to try when the term finds nothing. Absent in older runs and when there are none. */
   searchTermAlternatives?: string[];
+  /** Search inputs retained when a fresh audit measures the same sample. */
+  sampleSearchTerms?: string[];
   /**
    * Origins outside the run that a page of the site read content from with GET (fetch or XHR), with the
    * pages that did and how many such answers came. A session without `--strict` and the sweep let those requests
@@ -116,6 +124,8 @@ export interface InventoryOptions {
   baseUrl: string;
   out: string;
   maxPages: number;
+  noFormSubmissions?: boolean;
+  atOnce?: number | undefined;
   /** Further origins of the same site, such as its documentation on a subdomain (`--also-origin`). */
   alsoOrigins?: string[] | undefined;
   /** Parts of the site that are not part of the evaluation, such as the pages visitors make on a platform (`--exclude-path`). */
@@ -799,6 +809,7 @@ async function inspect(page: Page, url: string, mayBeDocument: boolean, offered:
     html,
     linksWithText: await linksWithText(page),
     contentType: loaded.contentType,
+    contentLanguage: loaded.contentLanguage,
     searchText: result.searchText === null ? null : `${result.title} ${result.searchText}`,
   };
 }
@@ -829,6 +840,7 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
   const fixed = listed ? [...new Set([...listed, ...(chosen ?? [])])] : undefined;
   // A run with a login: the session a person left behind, and the page that person pointed at.
   const login = runLoginMark();
+  const atOnce = login ? 1 : Math.max(1, Math.min(12, options.atOnce ?? 1));
   if (login && login.origin !== origin) throw new Error(`de inlogsessie van deze run is voor ${login.origin}, niet voor ${origin}`);
   // Before any browser opens, once the origins passed their checks: a first inventory has no inventory.json yet, and every origin of the site is the site, not another party.
   announceSiteOrigins(options.out, origins);
@@ -893,7 +905,7 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
 
   const browser = await launchBrowser();
   const browserVersion = browser.version();
-  const context: BrowserContext = await newContext(browser);
+  const context: BrowserContext = await newContext(browser, { noFormSubmissions: options.noFormSubmissions });
   await context.addInitScript({ path: INPAGE_PATH });
   // A frame below an excluded path is not loaded with the page that embeds it: the loop counts its address.
   if (excludedPaths.length > 0) {
@@ -915,6 +927,25 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
     return tab;
   };
   let page = await newTab();
+  type Measured = { result: Awaited<ReturnType<typeof inspect>>; reads: Map<string, number> };
+  const inspectInTab = async (url: string): Promise<Measured> => {
+    const tab = await context.newPage();
+    const reads = new Map<string, number>();
+    tab.on("response", (response) => {
+      const elsewhere = contentReadOutside(response, origins);
+      if (elsewhere !== null) reads.set(elsewhere, (reads.get(elsewhere) ?? 0) + 1);
+    });
+    try {
+      const result = await withinPageTime(PAGE_LIMIT_MS, () => inspect(tab, url, !missingPages.includes(url), downloads.has(url), origins), () => tab.close());
+      return { result, reads };
+    } finally {
+      await tab.close().catch(() => undefined);
+    }
+  };
+  const batch = new Map<string, Promise<PromiseSettledResult<Measured>>>();
+  const prepare = (url: string): void => {
+    batch.set(url, inspectInTab(url).then((value) => ({ status: "fulfilled", value }), (reason: unknown) => ({ status: "rejected", reason })));
+  };
   const readsOutside = new Map<string, { pages: Set<string>; requests: number }>((resume?.readsOutside ?? []).map(([each, known]) => [each, { pages: new Set(known.pages), requests: known.requests }]));
   /** Per page that is no embedded frame: the text the search term of the run is chosen from. */
   const searchTexts: SearchTermPage[] = [...(resume?.searchTexts ?? [])];
@@ -991,8 +1022,10 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
       if (chosen && open.some((url) => chosen.includes(url))) open = open.filter((url) => chosen.includes(url));
       else if (fixed && open.some((url) => fixed.includes(url))) open = open.filter((url) => fixed.includes(url));
       // Once the limit is reached, what is left is only sorted out (documents, skipped), and the order no longer matters.
-      const next = pages.length >= options.maxPages ? open.sort()[0] : nextAddress(open, visited, origins);
+      const next = batch.keys().next().value ?? (pages.length >= options.maxPages ? open.sort()[0] : nextAddress(open, visited, origins));
       if (next === undefined) break;
+      const queued = batch.get(next);
+      batch.delete(next);
       done.add(next);
       // Below an excluded path: counted, never asked for. The page for a missing address is asked for wherever it falls.
       const excluded = missingPages.includes(next) ? null : excludedBy(next, excludedPaths);
@@ -1033,13 +1066,35 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
         continue;
       }
       noteVisited(visited, next, origins);
-      const reads = new Map<string, number>();
+      let reads = new Map<string, number>();
       try {
-        const tab = page;
-        readsOfPage = reads;
-        const result = await withinPageTime(PAGE_LIMIT_MS, () => inspect(tab, next, !missingPages.includes(next), downloads.has(next), origins), () => tab.close()).finally(() => {
-          readsOfPage = null;
-        });
+        let result: Measured["result"];
+        if (atOnce > 1) {
+          if (!queued) {
+            prepare(next);
+            const scheduled = new Map(visited);
+            const eligible = open.filter((address) => address !== next && !documents.has(address) && !downloads.has(address)
+              && !documentKind(address) && !NON_PAGE.test(new URL(address).pathname)
+              && (missingPages.includes(address) || excludedBy(address, excludedPaths) === null));
+            while (batch.size < atOnce && pages.length + batch.size < options.maxPages) {
+              const candidate = nextAddress(eligible, scheduled, origins);
+              if (!candidate) break;
+              eligible.splice(eligible.indexOf(candidate), 1);
+              noteVisited(scheduled, candidate, origins);
+              prepare(candidate);
+            }
+          }
+          const reading = await (queued ?? batch.get(next)!);
+          batch.delete(next);
+          if (reading.status === "rejected") throw reading.reason;
+          ({ result, reads } = reading.value);
+        } else {
+          const tab = page;
+          readsOfPage = reads;
+          result = await withinPageTime(PAGE_LIMIT_MS, () => inspect(tab, next, !missingPages.includes(next), downloads.has(next), origins), () => tab.close()).finally(() => {
+            readsOfPage = null;
+          });
+        }
         if ("document" in result) {
           noteDocument(next, result.document);
           continue;
@@ -1076,7 +1131,7 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
           linksTo.set(target, from);
         }
         const via = [...foundVia.get(next)!].sort();
-        pages.push({ ...record, slug, foundVia: via });
+        pages.push({ ...record, slug, foundVia: via, contentType });
         // An embedded frame is evaluated as a page of its own, but its own links are not followed.
         const embedded = via.every((entry) => entry.startsWith("iframe:"));
         // A frame opened on its own is no page of the site: what it reads elsewhere it may read in a session too.
@@ -1096,8 +1151,10 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
       } catch (error) {
         if (error instanceof LoginExpired) throw error;
         // A page that failed may still keep its tab busy: the next page gets a fresh one.
-        await page.close().catch(() => undefined);
-        page = await newTab();
+        if (atOnce === 1) {
+          await page.close().catch(() => undefined);
+          page = await newTab();
+        }
         // A download behind an address without an extension: the browser cannot show it, the server says what it is.
         const probe = ownOrigin(next) && failedLoadsProbed++ < MAX_DOCUMENT_PROBES ? await probeDocument(next, origins) : null;
         const probedKind = kindOfContentType(probe?.contentType ?? null);
@@ -1162,7 +1219,8 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
     baseUrl: start,
     origin,
     origins,
-    sitemapUrls,
+    ...(options.noFormSubmissions ? { noFormSubmissions: true } : {}),
+    sitemapUrls: sitemap.length,
     notFoundProbe,
     notFoundProbes: missingPages,
     pages: pages.sort((a, b) => a.url.localeCompare(b.url)),

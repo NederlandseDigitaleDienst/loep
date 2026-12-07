@@ -888,7 +888,7 @@
       "wrongNl": "De skiplink wijst naar #inhoud, maar dat id bestaat niet. Er gebeurt niets bij activeren.",
       "cleanNl": "De skiplink zet de focus op de hoofdinhoud.",
       "state": "focus",
-      "stateNl": "Bij de eerste Tab en daarna Enter.",
+      "stateNl": "Activeer de overslaanlink met Enter zodra Tab die bereikt. Op de contactpagina staan drie invoervelden vóór de link in de Tab-volgorde.",
       "class": "measurable"
     },
     {

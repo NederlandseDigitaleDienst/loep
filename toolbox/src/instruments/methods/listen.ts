@@ -99,6 +99,25 @@ export async function probeMedia(path: string): Promise<MediaStreams> {
   };
 }
 
+/** A decoded video cannot change its own pixels more often than it presents frames. */
+export async function videoFrameTiming(path: string) {
+  const { stdout, stderr } = await run(binaryCommand("ffprobe"), [
+    "-v", "error", ...LOCAL_ONLY, "-select_streams", "V:0", "-show_frames", "-show_entries", "frame=best_effort_timestamp_time", "-of", "json", path,
+  ], { timeout: 12_000, maxBuffer: 8 * 1024 * 1024 });
+  if (stderr.trim()) return null;
+  const rows = (JSON.parse(stdout) as { frames?: { best_effort_timestamp_time?: string }[] }).frames ?? [];
+  const timestamps = rows.map(({ best_effort_timestamp_time }) => best_effort_timestamp_time?.trim() ? Number(best_effort_timestamp_time) : NaN);
+  if (!timestamps.length || timestamps.some((time) => !Number.isFinite(time))) return null;
+  timestamps.sort((a, b) => a - b);
+  let first = 0;
+  let maxFramesInOneSecond = 0;
+  for (const [last, timestamp] of timestamps.entries()) {
+    while (timestamp - timestamps[first]! > 1.000001) first++;
+    maxFramesInOneSecond = Math.max(maxFramesInOneSecond, last - first + 1);
+  }
+  return { readEntireVideoTrack: true, frames: timestamps.length, firstTimestamp: timestamps[0]!, lastTimestamp: timestamps.at(-1)!, maxFramesInOneSecond };
+}
+
 /** The cues of a subtitle track that is inside the file. Null when ffmpeg cannot turn it into text, as with subtitles that are pictures. */
 export async function embeddedCues(path: string, index: number): Promise<Timed[] | null> {
   try {
@@ -177,7 +196,7 @@ const BRACKETED = /\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪[^♪]*♪?/g;
  * What is said in a file, with times, by whisper.cpp. The sound is first made into the form
  * whisper reads (one channel, 16 kHz). `language` is a two-letter code, or null to let whisper choose.
  */
-export async function transcribe(path: string, workDir: string, language: string | null): Promise<Transcript> {
+export async function transcribe(path: string, workDir: string, language: string | null, timeout = 9 * 60_000): Promise<Transcript> {
   await needFfmpeg();
   const whisper = await binary("whisper");
   if (!whisper.available) throw new Unavailable(whisper.hint ?? "whisper.cpp ontbreekt");
@@ -186,7 +205,7 @@ export async function transcribe(path: string, workDir: string, language: string
   // With the language of the page whisper writes in that language whatever is said; what it hears by itself is asked apart, on the first 30 seconds only.
   const detected = language ? await detectLanguage(wav) : null;
   const out = join(workDir, "speech");
-  await run(binaryCommand("whisper"), ["-m", whisperModel(), "-l", language ?? "auto", "-np", "-oj", "-of", out, "-f", wav], { timeout: 9 * 60_000, maxBuffer: 64 * 1024 * 1024 });
+  await run(binaryCommand("whisper"), ["-m", whisperModel(), "-l", language ?? "auto", "-np", "-oj", "-of", out, "-f", wav], { timeout, maxBuffer: 64 * 1024 * 1024 });
   const written = JSON.parse(await readFile(`${out}.json`, "utf8")) as { result?: { language?: string }; transcription?: { offsets: { from: number; to: number }; text: string }[] };
   const segments: Timed[] = [];
   const sounds: Timed[] = [];

@@ -213,7 +213,21 @@ export const stepStart = (): string => new Date().toISOString();
  * Record what ran, with what, in the run directory. Steps accumulate; the toolchain is the latest.
  * A command takes `startedAt` with `stepStart()` as its first line, so its step says how long it took.
  */
+const manifestWrites = new Map<string, Promise<void>>();
+
 export async function writeManifest(runDir: string, step: Omit<ManifestStep, "at" | "seconds">, browserVersion: string | null = null): Promise<void> {
+  const at = new Date();
+  const pending = manifestWrites.get(runDir);
+  const writing = (pending?.catch(() => undefined) ?? Promise.resolve()).then(() => appendStep(runDir, step, browserVersion, at));
+  manifestWrites.set(runDir, writing);
+  try {
+    await writing;
+  } finally {
+    if (manifestWrites.get(runDir) === writing) manifestWrites.delete(runDir);
+  }
+}
+
+async function appendStep(runDir: string, step: Omit<ManifestStep, "at" | "seconds">, browserVersion: string | null, at: Date): Promise<void> {
   const path = join(runDir, "manifest.json");
   // The manifest is evidence: a step in a sealed run is refused, also when a command reached this
   // point without the guard at its start (see `cli.ts`). A run that already differs from its seal
@@ -226,7 +240,6 @@ export async function writeManifest(runDir: string, step: Omit<ManifestStep, "at
     if (await sealCovers(sealed.run)) throw new Error(sealedRunNl(sealed.run, sealed.name));
   }
   const previous = existsSync(path) ? await readJson<Manifest>(path) : null;
-  const at = new Date();
   const began = typeof step.startedAt === "string" ? Date.parse(step.startedAt) : NaN;
   const timed = { ...step, at: at.toISOString(), ...(Number.isFinite(began) ? { seconds: Math.max(0, Math.round((at.getTime() - began) / 1000)) } : {}) } as ManifestStep;
   const manifest: Manifest = {

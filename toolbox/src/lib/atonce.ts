@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spaceNavigations } from "../browser/session.ts";
 import { DEFAULT_DAEMON_LIMITS, Politeness } from "../session/safety.ts";
 import { runNavigationDelayMs } from "./pace.ts";
@@ -50,11 +51,14 @@ export function sweepAtOnce(runDir: string, asked = 1): SweepAtOnce {
  * delay of its own, nothing waits; the spacing is there all the same, so that a 429 during the sweep
  * makes the run go slower from then on (#749).
  */
+const spacingScope = new AsyncLocalStorage<boolean>();
+
 export async function withSpacing<T>(settings: Pick<SweepAtOnce, "atOnce" | "navigationDelayMs" | "paced">, work: () => Promise<T>): Promise<T> {
+  if (spacingScope.getStore()) return work();
   // One page at a time needs no spacing of the default pace: only a run with a pace of its own, or a 429, waits.
   spaceNavigations(new Politeness(settings.atOnce <= 1 && !settings.paced ? 0 : settings.navigationDelayMs));
   try {
-    return await work();
+    return await spacingScope.run(true, work);
   } finally {
     spaceNavigations(null);
   }
@@ -130,6 +134,17 @@ export class Slots {
   async run<T>(work: () => Promise<T>): Promise<T> {
     if (this.free > 0) this.free--;
     else await new Promise<void>((resolve) => this.waiting.push(resolve));
+    return this.occupied(work);
+  }
+
+  /** Use an idle slot without delaying any work already queued. */
+  tryRun<T>(work: () => Promise<T>): Promise<T> | undefined {
+    if (this.free === 0 || this.waiting.length) return undefined;
+    this.free--;
+    return this.occupied(work);
+  }
+
+  private async occupied<T>(work: () => Promise<T>): Promise<T> {
     try {
       return await work();
     } finally {

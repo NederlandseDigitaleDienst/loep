@@ -173,6 +173,7 @@ test("every picture is cut out and read once, also when it stands on a second pa
   const page = await open("/imagetext.html");
   const first = await picturesWithText(page, join(out, "pictures"), "probes/pictures", cache);
   const labels = first.pictures.find((picture) => picture.where.includes("#labels") && picture.kind === "img")!;
+  assert.equal(labels.imageState, "loaded");
   assert.ok(!("notReadNl" in labels.ocr) && labels.ocr.hasText, JSON.stringify(labels));
   assert.match(!("notReadNl" in labels.ocr) ? labels.ocr.text : "", /goedgekeurd/i);
   assert.ok(labels.crop && existsSync(join(out, "pictures", labels.crop.split("/").pop()!)));
@@ -182,6 +183,21 @@ test("every picture is cut out and read once, also when it stands on a second pa
   const second = await picturesWithText(page, join(out, "pictures"), "probes/pictures", cache);
   assert.equal(second.recognised, 0, "what was read is not read again");
   assert.deepEqual(second.pictures.map((picture) => picture.ocr), first.pictures.map((picture) => picture.ocr));
+  await page.context().close();
+});
+
+test("the crop of a broken image is preserved and its fallback text is excluded from OCR", async () => {
+  const page = await open("/imagetext.html");
+  await page.evaluate(async () => {
+    document.body.innerHTML = '<img id="missing-picture" src="/absent-proof-image.png" alt="Gewone vervangende tekst" width="220" height="45">';
+    await document.querySelector("img")!.decode().catch(() => undefined);
+  });
+  const result = await picturesWithText(page, join(out, "pictures"), "probes/pictures", new Map());
+  const missing = result.pictures.find((picture) => picture.where.includes("#missing-picture"));
+  assert.equal(missing?.imageState, "fallback");
+  assert.ok(missing?.crop);
+  assert.ok("notReadNl" in missing.ocr);
+  assert.equal(result.recognised, 0);
   await page.context().close();
 });
 

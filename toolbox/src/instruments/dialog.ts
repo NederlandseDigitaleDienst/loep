@@ -382,6 +382,14 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   const settings: NonNullable<States["settings"]> = [];
   const startUrl = browserPage.url();
   const dialogsBefore = (await call<unknown[]>(browserPage, "visibleDialogs")).length;
+  const formKey = (form: string, action: string | null): string => JSON.stringify([form, action]);
+  const formsBefore = new Set((await call<(Described & { action: string | null })[]>(browserPage, "formsReport")).map((form) => formKey(where(form), form.action)));
+  const measureRevealedForms = () => probeForms(browserPage, {
+    label: pageLabel, url, outDir, openedVia: label, socketMessagesBlocked: options.socketMessagesBlocked,
+    claim: (form) => !formsBefore.has(formKey(form.form, form.action ?? null)) && (options.claimForm?.(form) ?? true),
+    ...(options.onFormDone !== undefined ? { onDone: options.onFormDone } : {}),
+    ...(options.onFormSend !== undefined ? { onSend: options.onFormSend } : {}),
+  });
   const heldBefore = options.modelParts ? await heldParts(browserPage, options.modelParts) : null;
   const stateBefore = await call<TriggerAttributes | null>(browserPage, "triggerState", trigger.path).catch(() => null);
   // A button that says it copies is the one cheap place to see whether it does: what it writes is recorded in the page.
@@ -435,7 +443,11 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
     dialog.kind = trigger.roleAttr === "tab" ? "tabblad" : closes === true ? "uitklapper" : closes === false ? "tekst verschenen" : "tekst verschenen, niet opnieuw bediend";
     dialog.screenshot = await revealedScreenshot(browserPage, outDir, join("states", `${slug}.png`));
     // A message or a change of content has no region to look into; what shows and hides again does.
-    if (dialog.kind === "uitklapper" || dialog.kind === "tabblad") await probeRevealed(browserPage, trigger, triggerRef, dialog, options);
+    if (dialog.kind === "uitklapper" || dialog.kind === "tabblad") {
+      const close = await probeRevealed(browserPage, trigger, triggerRef, dialog, options);
+      forms.push(...(await measureRevealedForms()));
+      await close?.();
+    }
     return { dialog, forms, settings };
   }
 
@@ -475,7 +487,7 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   }
 
   // A form in the dialog is tried after focus was measured: submitting it can replace the page (a search form does).
-  forms.push(...(await probeForms(browserPage, { label: pageLabel, url, outDir, openedVia: label, socketMessagesBlocked: options.socketMessagesBlocked, claim: options.claimForm, ...(options.onFormDone !== undefined ? { onDone: options.onFormDone } : {}), ...(options.onFormSend !== undefined ? { onSend: options.onFormSend } : {}) })));
+  forms.push(...(await measureRevealedForms()));
   // The submission replaced the page or closed the dialog: there is nothing left to change or to close with Escape.
   const still = await call<unknown[]>(browserPage, "visibleDialogs").catch(() => []);
   if (still.length < dialogsAfter.length) return { dialog, forms, settings };
@@ -516,7 +528,7 @@ async function closeAndReturn(page: Page, ref: number, triggerRef: number, dialo
  * largest part that became visible), its controls, headings and images, the engine results inside it, and where focus
  * goes from the trigger. A region that took focus on opening is treated as a panel: Tab inside it, Escape and its close control.
  */
-async function probeRevealed(page: Page, trigger: Described, triggerRef: number, dialog: DialogState, options: TriggerProbeOptions): Promise<void> {
+async function probeRevealed(page: Page, trigger: Described, triggerRef: number, dialog: DialogState, options: TriggerProbeOptions): Promise<(() => Promise<void>) | undefined> {
   type Region = Described & { focusables: number };
   const named = await call<(Region & { wasShown: boolean; containsTrigger: boolean }) | null>(page, "controlledRegion", trigger.path).catch(() => null);
   // What aria-controls names counts when it opened now, or when the trigger said it changed; never the part around the trigger.
@@ -573,8 +585,12 @@ async function probeRevealed(page: Page, trigger: Described, triggerRef: number,
   dialog.tabStopsInside = walked.stops.length;
   dialog.stopsInside = walked.stops.map((entry) => entry.slice(0, entry.lastIndexOf('" ') + 1));
   dialog.focusStaysInside = !walked.left;
-  // Escape is pressed where a visitor would, inside what opened.
-  if (start !== undefined) await call<boolean>(page, "focusRef", start).catch(() => false);
-  const isOpen = (): Promise<boolean | null> => call<boolean | null>(page, "regionShown", region.ref);
-  await closeAndReturn(page, region.ref, triggerRef, dialog, isOpen);
+  const document = await documentOf(page);
+  return async () => {
+    const isOpen = (): Promise<boolean | null> => call<boolean | null>(page, "regionShown", region.ref).catch(() => null);
+    if (document === null || await documentOf(page) !== document || !await isOpen()) return;
+    // Escape is pressed where a visitor would, inside what opened.
+    if (start !== undefined) await call<boolean>(page, "focusRef", start).catch(() => false);
+    await closeAndReturn(page, region.ref, triggerRef, dialog, isOpen);
+  };
 }

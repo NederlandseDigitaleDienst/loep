@@ -512,7 +512,7 @@
       "page": "alle",
       "descriptionNl": "De skiplink wijst naar #inhoud, maar dat id bestaat niet. Er gebeurt niets bij activeren.",
       "where": "main#hoofddeel (De link \"Direct naar de inhoud\" bovenaan elke pagina.)",
-      "state": "Bij de eerste Tab en daarna Enter.",
+      "state": "Activeer de overslaanlink met Enter zodra Tab die bereikt. Op de contactpagina staan drie invoervelden vóór de link in de Tab-volgorde.",
       "medium": "web"
     },
     {

@@ -138,7 +138,7 @@ export function embeddingPage(runDir: string, url: string): string | undefined {
 }
 
 /** Open a fresh browser context on the start URL, with every safety limit of a session in place. `sender`: the session it is for, which sends from its own share of the budget for sending. */
-export async function openSurface(env: Env, start: StartState, onContext?: (context: BrowserContext) => void, sender?: string): Promise<{ surface: Surface; load: LoadResult }> {
+export async function openSurface(env: Env, start: StartState, onContext?: (context: BrowserContext) => void | Promise<void>, sender?: string): Promise<{ surface: Surface; load: LoadResult }> {
   const guard: Guard = { blocked: [], outsideScopeLoaded: {}, ...(sender ? { sender } : {}) };
   // A page is opened over http or https only: never a file on this machine, a data: or blob: address, or a socket.
   const web = /^https?:/i.test(start.url);
@@ -155,9 +155,12 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
   const reads = env.reads ?? approvedReads(env.runDir);
   // The instruments in this process read the same rules: a search that went through is no submission that was held back.
   setRunReads(reads);
-  const context = await newContext(env.browser, { viewport: { width: start.width, height: start.height }, colorScheme: start.scheme, reads, runDir: env.runDir });
-  onContext?.(context);
+  const context = await newContext(env.browser, {
+    viewport: { width: start.width, height: start.height }, colorScheme: start.scheme,
+    reads, runDir: env.runDir, writes: env.scope.writes ?? null, noFormSubmissions: env.scope.noFormSubmissions,
+  });
   try {
+    await onContext?.(context);
     await guardContext(context, env.scope, guard, reads, env.blockade, env.waitOutPause);
     await context.addInitScript({ content: INPAGE_SOURCE });
     await context.addInitScript({ content: SESSION_INPAGE_SOURCE });
@@ -196,7 +199,13 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
       }
     });
     await env.politeness.before(start.url);
-    const load = await loadPage(page, start.url, embeddingPage(env.runDir, start.url));
+    const referer = embeddingPage(env.runDir, start.url);
+    const load = await loadPage(page, start.url, referer).catch(async (error: unknown) => {
+      if (!(error instanceof Error) || !error.message.includes("net::ERR_NETWORK_CHANGED") || surface.received) throw error;
+      // The browser lost its network before this initial navigation got an answer. Make one fresh GET in the same guarded context.
+      await env.politeness.before(start.url);
+      return loadPage(page, start.url, referer);
+    });
     // A navigation that a firewall refused is no page of the site: the response listener noted the blockade as the answer came in.
     const refusal = env.blockade?.refuses(start.url);
     if (refusal?.reason === "refused") throw new Refused(`${start.url} is niet opgevraagd: ${refusalNl(refusal)}`, [{ at: new Date().toISOString(), kind: "blockade", method: "GET", url: start.url.slice(0, 300), resourceType: "document", reasonNl: refusalNl(refusal) }]);

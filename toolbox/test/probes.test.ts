@@ -20,7 +20,7 @@ import { spacingEffect, spacingFromLoad } from "../src/instruments/overflow.ts";
 import type { States } from "../src/lib/rundata.ts";
 import type { SkipLinkAim } from "../src/lib/rundata.ts";
 import { mediaReport } from "../src/instruments/media.ts";
-import { downEventTargets, downKind, probeDownEvent } from "../src/instruments/pointer.ts";
+import { downEventTargets, downKind, downProbeKinds, probeDownEvent, type DownTarget } from "../src/instruments/pointer.ts";
 import { coversContent, overlays } from "../src/session/recipe.ts";
 import { textBehindSomething } from "../src/commands/modelsweep.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
@@ -135,6 +135,7 @@ test("the press probe finds a box through its label and a switch through the doc
   const byId = (id: string) => targets.find((target) => target.path.join() === `#${id}`)!;
   assert.deepEqual([byId("schakelaar").kind, byId("schakelaar").stateful, byId("schakelaar").via], ["span[switch]", true, "delegated"]);
   assert.equal(downKind(byId("cb1")), downKind(byId("cb2")), "boxes of one list are one kind, whatever their label");
+  assert.equal(downProbeKinds(targets).get(byId("cb1")), downProbeKinds(targets).get(byId("cb2")));
   assert.notEqual(downKind(byId("cb1")), downKind(byId("schakelaar")));
   assert.equal(byId("pale").via, "delegated", "with a listener on the document every control is a candidate");
   await page.context().close();
@@ -155,6 +156,20 @@ test("the press probe finds a box through its label and a switch through the doc
   assert.equal(toggle.via, "delegated");
   const link = await press("pale");
   assert.equal(link.changeOnDown, null, "a link that only acts on the click does nothing on the press");
+});
+
+test("the press probe tries distinctly named buttons in a short action group", () => {
+  const action = (text: string): DownTarget => ({
+    ref: 0, tag: "button", text, path: [`#${text}`], region: "main", box: { x: 0, y: 0, width: 30, height: 24 }, kind: "button", stateful: false,
+    via: "own", look: "feedback", pressedBy: "pointerdown: dezelfde functie",
+  });
+  const first = action("Ja");
+  const second = action("Nee");
+  const kinds = downProbeKinds([first, second]);
+  assert.equal(downKind(first), downKind(second));
+  assert.notEqual(kinds.get(first), kinds.get(second));
+  const many = downProbeKinds([first, second, action("Soms"), action("Anders")]);
+  assert.equal(many.get(first), many.get(second));
 });
 
 test("focus is taken out of a text field before the single keys are pressed, and left on anything else", async () => {
@@ -468,6 +483,24 @@ test("the skip link probe records where the link points and whether that element
   assert.equal(nowhere.nextTabStop?.text, "Start", "the next Tab is still in the menu");
   const missing = await probe("/skip-missing.html");
   assert.deepEqual(missing.aim.target, { missing: "bestaat-niet" });
+});
+
+test("the skip link probe activates the link after earlier positive tabindex stops", async () => {
+  const page = await open("/skip-ok.html");
+  try {
+    await page.evaluate(() => {
+      const input = document.createElement("input");
+      input.id = "name";
+      input.tabIndex = 1;
+      document.querySelector("main")!.append(input);
+    });
+    const result = await skipLinkProbe(page) as { firstTabStop: { path: string[] }; tabsToSkipLink: number; focusAfterActivation: { tag: string } };
+    assert.deepEqual(result.firstTabStop.path, ["#name"]);
+    assert.equal(result.tabsToSkipLink, 2);
+    assert.equal(result.focusAfterActivation.tag, "main");
+  } finally {
+    await page.context().close();
+  }
 });
 
 test("a column that stays in place next to the content covers nothing; a bar over the content does", async () => {

@@ -412,7 +412,7 @@ export interface Evaluation {
 }
 
 export interface EvaluationChain {
-  kind: "instruments";
+  kind: "instruments" | "shared-evidence";
   /** What the evidence gate found before anything was judged; null when the run has no gate result. */
   gate: { sufficient: boolean; checks: number; checksPassed: number; exploreRounds: number; acceptedNl: string[]; limitationsNl: string[]; /** The pictures an agent looked at after the fixed checks: how many sheets, and how many page types had none. Absent when nobody looked, and in older evaluations. */ review?: { sheets: number; pageTypesWithoutSheet: number } } | null;
   /** Whether requests that can change something were let through, and on what ground. */

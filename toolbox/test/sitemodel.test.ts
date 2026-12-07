@@ -1077,6 +1077,29 @@ test("the Tab walk names an element that throws focus away and goes on behind it
   }
 });
 
+test("the Tab walk does not attribute native modal focus isolation to a background link", async () => {
+  const browser = await launchBrowser();
+  const dir = tempDir("loep-modal-walk-");
+  try {
+    const context = await newContext(browser);
+    await context.addInitScript({ path: INPAGE_PATH });
+    const opened = await context.newPage();
+    await loadPage(opened, `${origin}/gooit.html`);
+    await opened.evaluate(() => {
+      const dialog = document.createElement("dialog");
+      dialog.innerHTML = '<button type="button">Sluiten</button>';
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+    const walk = await tabWalk(opened, { focusDir: dir, focusPath: "focus", continueAfterFocusLoss: true });
+    assert.equal(walk.focusThrownAwayBy, undefined);
+    assert.equal(walk.outcome, "completed");
+  } finally {
+    await browser.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 /** Record the recipes an explorer would save, through a real session. */
 async function recordRecipes(): Promise<void> {
   const daemon = await Daemon.create(run, { hosts: [new URL(origin).host], baseUrl: `${origin}/`, strict: false }, { navigationDelayMs: 20 });

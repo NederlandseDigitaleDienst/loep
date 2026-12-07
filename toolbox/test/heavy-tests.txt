@@ -24,12 +24,14 @@ test/dialog-engines.test.ts
 test/disruptions.test.ts
 test/environment-reads.test.ts
 test/evaluate-finish.test.ts
+test/fast-evidence.test.ts
 test/fixture-reads.test.ts
 test/forms-in-states.test.ts
 test/frames.test.ts
 test/gestures.test.ts
 test/harness/started.test.ts
 test/hover-pointer.test.ts
+test/inline-link-colour.test.ts
 test/inventory-resume.test.ts
 test/listen-sweep.test.ts
 test/listen.test.ts

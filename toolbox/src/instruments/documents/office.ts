@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { posix } from "node:path";
-import type { DocumentFacts, DocumentHeading, DocumentImage, DocumentKind, DocumentLink, DocumentTable, OfficeFacts } from "../../lib/documents.ts";
+import type { DocumentFacts, DocumentHeading, DocumentImage, DocumentKind, DocumentLink, DocumentTable, FakeHeading, OfficeFacts } from "../../lib/documents.ts";
 import { allText, child, childrenNamed, descendants, elements, first, openZip, parseXml, type XmlNode, type Zip } from "./zipxml.ts";
 
 /**
@@ -64,6 +64,13 @@ function measureDocx(zip: Zip): { out: Collected; language: string | null; pages
   if (!source) throw new Error("het bestand heeft geen word/document.xml en is geen Word-document");
   const body = first(parseXml(source), "w:body");
   if (!body) throw new Error("het Word-document heeft geen inhoud");
+  const count = (names: string[]) => [...descendants(body, names)].length;
+  out.office.wordLayout = {
+    paragraphs: count(["w:p"]), tables: count(["w:tbl"]), textBoxes: count(["w:txbxContent"]),
+    floatingAnchors: count(["wp:anchor", "v:shape"]), positionedTables: count(["w:tblpPr"]), paragraphFrames: count(["w:framePr"]),
+    multiColumnSections: [...descendants(body, ["w:cols"])].filter((column) => Number(column.attrs["w:num"] ?? 1) > 1 || childrenNamed(column, "w:col").length > 1).length,
+    referencedParts: count(["w:altChunk", "w:headerReference", "w:footerReference", "w:footnoteReference", "w:endnoteReference"]),
+  };
   const rels = relations(zip, "word/document.xml");
   const styles = new Map<string, { name: string; outline: number | null; basedOn: string | null; bold: boolean }>();
   let language: string | null = null;
@@ -102,6 +109,7 @@ function measureDocx(zip: Zip): { out: Collected; language: string | null; pages
   const runText = (node: XmlNode): string => [...descendants(node, ["w:t", "w:tab", "w:br"])].map((entry) => (entry.name === "w:t" ? allText(entry) : " ")).join("");
   const otherLanguage = new Map<string, string[]>();
   let lastText = "";
+  let headingCandidate: FakeHeading | null = null;
 
   const paragraph = (node: XmlNode, inTable: boolean): void => {
     const properties = child(node, "w:pPr");
@@ -123,6 +131,9 @@ function measureDocx(zip: Zip): { out: Collected; language: string | null; pages
       if (lang && said && language && lang.split("-")[0] !== language.split("-")[0]) otherLanguage.set(lang, [...(otherLanguage.get(lang) ?? []), said]);
     }
     if (!text) return;
+    if (headingCandidate) headingCandidate.followingText = text.slice(0, 180);
+    headingCandidate = null;
+    const precedingText = lastText.slice(0, 180);
     lastText = text;
     if (level !== null) {
       out.headings.push({ level, text, page: null });
@@ -134,7 +145,10 @@ function measureDocx(zip: Zip): { out: Collected; language: string | null; pages
     else if (TYPED_ITEM.test(text)) out.office.lists.typed++;
     if (inTable || listed || !looksLikeHeading(text)) return;
     const runs = [...descendants(node, ["w:r"])].filter((run) => clean(runText(run)) !== "");
-    if (runs.length > 0 && (styleBold(styleId) || runs.every((run) => on(child(child(run, "w:rPr"), "w:b")) || styleBold(child(child(run, "w:rPr"), "w:rStyle")?.attrs["w:val"])))) out.office.fakeHeadings.push({ text, page: null });
+    if (runs.length > 0 && (styleBold(styleId) || runs.every((run) => on(child(child(run, "w:rPr"), "w:b")) || styleBold(child(child(run, "w:rPr"), "w:rStyle")?.attrs["w:val"])))) {
+      headingCandidate = { text, page: null, paragraphStyle: styleId ? styles.get(styleId)?.name || styleId : null, precedingText };
+      out.office.fakeHeadings.push(headingCandidate);
+    }
   };
   const table = (node: XmlNode): void => {
     const rows = childrenNamed(node, "w:tr");

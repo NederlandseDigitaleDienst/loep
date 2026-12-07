@@ -44,6 +44,8 @@ export interface Sample {
   populationSize: number;
   note: string;
   items: SampleItem[];
+  /** Search inputs retained for comparing results on the same sample. */
+  searchStimuli?: string[];
   /** Only with a site model: the embedded frames that the model says do not count, and are therefore no page of the sample. `kindNl` and `reasonNl` are absent in older runs. */
   excludedFrames?: { address: string; descriptionNl: string; copies: number; kindNl?: string; reasonNl?: string }[];
   /** Documents of the site that are examined, each with its own label ("D01"). Absent when the site has none, and in older runs. */

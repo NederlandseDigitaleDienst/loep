@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { readJson, sha256, sha256File } from "./canonical.ts";
 import { addressOf, readMatches, readRequestProblems, type ReadRequest } from "./reads.ts";
 import { TERM_SERVICES } from "./searchbody.ts";
-import { SEARCH_FALLBACK, SEARCH_NONE, SEARCH_TERM_FORM } from "./searchterm.ts";
+import { sampleSearchTerms, SEARCH_FALLBACK, SEARCH_NONE, SEARCH_TERM_FORM } from "./searchterm.ts";
 import { requestVerdict, type SendRefusal, type SentWrite } from "./sendrefusals.ts";
 import type { WritePermission } from "./writes.ts";
 
@@ -820,12 +820,10 @@ export function validateSiteModel(value: unknown, context: ModelContext): string
 }
 
 /**
- * The search term of a run: the explorer's from site.json when it has the form of one, else the
- * one the inventory chose, else the old fixed term. A model that check-site turns down is never
- * used by the sweep or a judge, so the explorer's term is read before the check passed: the
- * explorer's own session and the replays of check-site search with the term the sweep will use.
+ * Read the terms shared by exploration, replay and the browser guard. On a fixed sample the
+ * retained words take priority. Otherwise use the explorer's, then the inventory's term.
  */
-export function searchTermForRun(runDir: string): string {
+export function searchTermsForRun(runDir: string): string[] {
   const read = (file: string): Record<string, unknown> | null => {
     try {
       const path = join(runDir, file);
@@ -834,14 +832,15 @@ export function searchTermForRun(runDir: string): string {
       return null;
     }
   };
+  const inventory = read("inventory.json");
+  const retained = Array.isArray(inventory?.sampleSearchTerms) ? sampleSearchTerms(inventory.sampleSearchTerms) : [];
+  if (retained.length) return [...retained, SEARCH_NONE];
   const chosen = read(SITE_MODEL_FILE)?.searchTerm;
-  if (isRecord(chosen) && typeof chosen.term === "string" && SEARCH_TERM_FORM.test(chosen.term) && chosen.term.toLowerCase() !== SEARCH_NONE) return chosen.term;
-  const inventory = read("inventory.json")?.searchTerm;
-  return typeof inventory === "string" && SEARCH_TERM_FORM.test(inventory) ? inventory : SEARCH_FALLBACK;
+  const term = sampleSearchTerms([isRecord(chosen) ? chosen.term : null, inventory?.searchTerm])[0] ?? SEARCH_FALLBACK;
+  return [term, SEARCH_NONE];
 }
 
-/** The terms loep types in a search of this run: the term of the run, and the term that finds nothing. */
-export const searchTermsForRun = (runDir: string): string[] => [searchTermForRun(runDir), SEARCH_NONE];
+export const searchTermForRun = (runDir: string): string => searchTermsForRun(runDir)[0]!;
 
 /** The rules with the search terms of the run on each rule of a service recognised by them (`searchterm`, `searchform`). */
 export const withRunTerms = (runDir: string, rules: readonly ReadRequest[]): ReadRequest[] =>
