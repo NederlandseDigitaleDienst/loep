@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, statfsSync } from "node:fs";
 import { homedir } from "node:os";
+import { sizeNl } from "../lib/pack.ts";
+import { bytesUnder, dataRoot } from "./opencode-data.ts";
 import { choiceNl, choiceProblemNl, notReadyNl, sameChoice, type Choice } from "./backend.ts";
 import { backlogPath, homeDir, pluginFile, statePath, toolboxCli, workflowFile } from "./paths.ts";
 import { readBacklog, siteChoice, type Site } from "./backlog.ts";
@@ -110,6 +112,9 @@ export async function doctor(options: DoctorOptions = {}): Promise<Check[]> {
   const free = freeGb(homeDir());
   const floor = freeFloorGb();
   checks.push({ labelNl: "schijf", ok: free === null ? false : free >= floor, detailNl: free === null ? `onbekend onder ${homeDir()}` : `${free} GB vrij (onder ${floor} GB begint loep niets nieuws)` });
+  // The sessions of opencode in runs: removed when an agent stops, so what is here belongs to agents that run or were killed.
+  const opencodeBytes = bytesUnder(dataRoot());
+  if (opencodeBytes > 0) checks.push({ labelNl: "opencode", ok: true, detailNl: `${sizeNl(opencodeBytes)} aan sessies in ${dataRoot()}. Wat van gestopte agents is, ruimt loep op bij de volgende start van hun site` });
 
   let backlogDetail: string;
   let backlogOk = true;

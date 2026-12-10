@@ -123,7 +123,7 @@ De commando's die een agent draait, zoals `git`, krijgen je eigen `XDG_CONFIG_HO
 
 Wat wel van jou komt:
 
-- **De inlog.** Wat je met `opencode auth login` instelde, staat in de gegevensmap van OpenCode, en die blijft van jou. Daar staat ook de database die alle agents van een run delen.
+- **De inlog.** Wat je met `opencode auth login` instelde, staat in `auth.json` in je gegevensmap van OpenCode. loep zet in zijn eigen gegevensmap een link naar dat bestand, zie [De gegevens van OpenCode in een run](#de-gegevens-van-opencode-in-een-run).
 - **De provider van het gekozen model.** Heb je die zelf ingesteld, zoals `vlam`, dan neemt loep dat ene deel over uit `~/.config/opencode/opencode.json` (of `opencode.jsonc` of `config.json`). De grens van het model, het adres en het pakket gaan dus mee. Een sleutel moet daar een verwijzing zijn, zoals `{env:VLAM_KEY}` of `{file:~/pad}`. Staat er een sleutel zelf, ook in een header of in het adres, dan start de site niet en zegt loep waar die staat. Geef de variabele mee met `pass-env` als loep haar niet vanzelf doorgeeft.
 
 `loep setup` zegt welke provider loep overneemt, met de grens van het model, voordat het model het getal moet lezen. Het zegt ook als je configuratie plugins laadt. Heeft je provider een plugin nodig, dan werkt hij niet in een onderzoek.
@@ -134,7 +134,35 @@ Drie dingen kan loep niet buiten houden:
 
 - `~/.opencode`. OpenCode leest die map altijd. De installatie van OpenCode zet er alleen `bin` neer, en dat is geen probleem. Staat er configuratie, een plugin of een agent, dan noemt `loep setup` die.
 - De configuratie die een organisatie centraal voor OpenCode beheert.
-- Een startscript dat zelf `OPENCODE_CONFIG` of `XDG_CONFIG_HOME` zet. Laat dat in een script voor loep weg.
+- Een startscript dat zelf `OPENCODE_CONFIG`, `XDG_CONFIG_HOME` of `XDG_DATA_HOME` zet. Laat dat in een script voor loep weg.
+
+### De gegevens van OpenCode in een run
+
+OpenCode bewaart elke sessie in `opencode.db` in zijn gegevensmap, met elke schermafbeelding die een agent te zien kreeg. In je eigen gegevensmap, `~/.local/share/opencode`, groeide die database tijdens één run op de testsite met ongeveer 200 MB per minuut. Daarom krijgt elk OpenCode-proces dat loep start een eigen gegevensmap, via `XDG_DATA_HOME`. Dat geldt voor de regie, voor elke agent van de golven en voor de controle met het getal in de afbeelding:
+
+```
+~/onderzoeken/.loep/opencode/data/<site>/<datum>/<proces>-<code>/
+```
+
+Een run buiten `~/onderzoeken` staat onder `data/elders/`, en de controle van `loep setup` onder `data/zonder-run/`.
+
+Zodra het proces klaar is, haalt loep die map weg. Niets daarin is bewijs. loep pakt een sessie van OpenCode nooit weer op: een hervatting start een nieuwe regie, die met `pending` kijkt waar de run staat. Wat de regie zei, staat in haar transcript. Wat een agent zei, staat in zijn logboek in `agent-logs/` in de run: elke agent van `audit waves` en van `audit agent` krijgt daar een eigen bestand, met de opdracht, alles wat de agent bij elke start schreef en zijn eindtekst, zonder de sleutels. Die logboeken tellen niet als groei van de run. De ruimte blijft zo beperkt tot de agents die op dat moment lopen. Stopt loep zelf zonder op te ruimen, bijvoorbeeld door `kill -9`, dan blijven de mappen van zijn agents staan. De volgende start van dezelfde site ruimt alle mappen van die site op waarvan het loep-proces weg is, ook die van eerdere runs. Aan het eind van een run, na het zegel, een vraag of een stop, doet loep dat voor die run. Dat geldt ook voor een map van de loep die nog draait, als die loep de map niet meer gebruikt, zoals na een beurt van de regie die een tunnel van een startscript achterliet.
+
+`loep status <site>` noemt hoeveel ruimte de sessies van de huidige run innemen, en `loep doctor` het totaal onder `data/`. Een groot getal tijdens een run is een regie die lang loopt: haar sessie groeit tot ze stopt.
+
+In de gegevensmap staat `auth.json` als link naar je eigen bestand. OpenCode schrijft door die link heen. Vernieuwt OpenCode tijdens een run een token, dan komt die dus in je eigen bestand, en blijft je inlog buiten loep ook werken. Een kopie zou dat breken, want sommige providers geven een nieuwe token alleen eenmalig uit. Heb je geen `auth.json`, omdat de sleutel in een variabele staat zoals `{env:VLAM_KEY}`, dan zet loep geen link neer. Schrijft OpenCode het bestand ooit opnieuw in plaats van door de link heen, dan staat de nieuwste inlog in de map van loep. Voordat de map weggaat, zet loep die dan terug in je eigen bestand, alleen als hij nieuwer is dan het jouwe, en zegt dat in één regel. De inhoud komt nooit in een log. De cache en de stand van OpenCode (`~/.cache/opencode` en `~/.local/state/opencode`) blijven van jou: daarin staan ripgrep en de lijst van modellen, en geen sessies.
+
+De commando's die een agent draait, krijgen je eigen `XDG_DATA_HOME` terug, via dezelfde plugin als bij de configuratie. Een `loep` onder een agent vindt je inlog dus ook.
+
+De configuratie van loep zet de snapshots van OpenCode uit (`snapshot: false`). Een snapshot is een kopie van de werkmap na elke stap, om iets ongedaan te maken, en een agent van loep maakt niets ongedaan.
+
+Sessies van runs van voor deze versie staan nog in je eigen database. `opencode session list` laat ze zien en `opencode session delete <id>` haalt er een weg. Het bestand wordt daar niet kleiner van: SQLite houdt de vrije ruimte vast. Pas als er geen OpenCode draait, geeft dit de ruimte terug aan de schijf:
+
+```
+sqlite3 ~/.local/share/opencode/opencode.db 'VACUUM;'
+```
+
+Daarvoor is tijdelijk vrije ruimte nodig, tot twee keer wat er na het weghalen in de database overblijft.
 
 ### Wat loep niet voor je kiest
 
@@ -160,7 +188,7 @@ De regie en elke agent van de golven draaien op dezelfde agent en hetzelfde mode
 Twee verschillen die je merkt:
 
 - Op Claude Code kan een rol in de golven een ander model krijgen (`loep audit waves --models walks=sonnet`). Zonder die optie draait elke rol op het model van de run. Elk model dat je zo opgeeft, moet vooraf ook het getal in een afbeelding lezen. Met het script `vlam-claude` weigert loep de optie, want dat script zet elke rol op hetzelfde model. Op OpenCode weigert loep `--models`.
-- Op OpenCode is de sessie van een agent een eigen proces zonder sessiegeschiedenis; `-c` van OpenCode gebruikt loep niet.
+- Op OpenCode is de sessie van een agent een eigen proces zonder sessiegeschiedenis; `-c` van OpenCode gebruikt loep niet. Elk proces heeft een eigen gegevensmap, die verdwijnt als het klaar is.
 
 Start je de golven van een run die niet door het harnas is begonnen, geef dan `--agent` en `--model` mee, en als je ze gebruikt ook `--command`, `--pass-env` en `--images`. Bij een run van het harnas laat je ze weg. Bij elke start van de golven moet het model eerst het getal in een afbeelding lezen.
 

@@ -313,11 +313,12 @@ test("met requests-at-once praat OpenCode met de poort, zonder alles zoals het w
   process.env["LOEP_HOME"] = join(root, "loep");
   try {
     const source = { PATH: "/usr/bin:/bin", HOME: root, XDG_CONFIG_HOME: userXdg, HTTPS_PROXY: "http://localhost:1056", NO_PROXY: "intern.voorbeeld" };
-    const env = regieEnvOf({ ...VLAM, requestsAtOnce: 9 }, source);
+    const dataHome = join(root, "data");
+    const env = regieEnvOf({ ...VLAM, requestsAtOnce: 9 }, source, dataHome);
     const config = JSON.parse(readFileSync(String(env["OPENCODE_CONFIG"]), "utf8")) as { provider: { vlam: { options: { baseURL: string } } } };
     assert.match(config.provider.vlam.options.baseURL, /^http:\/\/127\.0\.0\.1:\d+\/r\//);
     assert.equal(env["NO_PROXY"], "intern.voorbeeld,127.0.0.1,localhost");
-    const plain = regieEnvOf(VLAM, source);
+    const plain = regieEnvOf(VLAM, source, dataHome);
     assert.equal((JSON.parse(readFileSync(String(plain["OPENCODE_CONFIG"]), "utf8")) as typeof config).provider.vlam.options.baseURL, "https://vlam.example/v1");
     assert.equal(plain["NO_PROXY"], "intern.voorbeeld");
   } finally {

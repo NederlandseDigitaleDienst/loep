@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { finalTextOf, gateFor, notReadyNl, PROBE_AGENT, probeArgs, probeEnvOf, programOf, secretValues, toolsUsed, type Choice } from "./backend.ts";
+import { dataHomeFor, finalTextOf, gateFor, notReadyNl, PROBE_AGENT, probeArgs, probeEnvOf, programOf, secretValues, toolsUsed, type Choice } from "./backend.ts";
 import { numberOf, pictureOf } from "./picture.ts";
 import { stateDir } from "./paths.ts";
 import { groupRuns, letSignalsIn, signalGroup } from "./process.ts";
 import { redact } from "./redact.ts";
+import { removeDataHome } from "./opencode-data.ts";
 import { putAgent, startedClosed } from "./started.ts";
 
 /*
@@ -116,12 +117,15 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal, run }: ProbeOpt
   if (signal?.aborted === true) return Promise.resolve({ problemNl: "onderbroken", blind: false });
   const number = numberOf(5);
   let cwd: string | null = null;
+  let dataHome: string | null = null;
   const cleanUp = (): void => {
     try {
       if (cwd !== null) rmSync(cwd, { recursive: true, force: true });
     } catch {
       // What is left is a picture of a number; the answer is what counts.
     }
+    if (dataHome !== null) removeDataHome(dataHome);
+    dataHome = null;
   };
   let picture: string;
   let env: NodeJS.ProcessEnv;
@@ -132,7 +136,8 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal, run }: ProbeOpt
     cwd = realpathSync(mkdtempSync(join(stateDir(), "proef-")));
     picture = join(cwd, "beeld.png");
     writeFileSync(picture, pictureOf(number));
-    env = probeEnvOf(choice);
+    dataHome = dataHomeFor(choice, run ?? null);
+    env = probeEnvOf(choice, process.env, dataHome);
   } catch (error) {
     // A full disk, say. It is a reason not to start, as every other one, and not an error of loep.
     cleanUp();

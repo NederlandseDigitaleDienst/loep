@@ -6,6 +6,7 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { HANDED_OVER_COMMANDS } from "../lib/commands.ts";
 import { readPackRecord, sizeNl } from "../lib/pack.ts";
+import { bytesUnder, runDataDir } from "./opencode-data.ts";
 import { BACKENDS, choiceNl, choiceProblemNl, DEFAULT_AGENT, notReadyNl, sameChoice, toChoice, unusableNl, type Backend, type Choice, type RawChoice } from "./backend.ts";
 import { addSite, readBacklog, siteChoice, type Site } from "./backlog.ts";
 import { choiceCheck, doctor, doctorTextNl, freeFloorGb, freeGb, runChecks } from "./doctor.ts";
@@ -184,6 +185,9 @@ function statusTextNl(site: Site, site_: SiteState, words: string[] = []): strin
   const pack = site_.run === null ? null : readPackRecord(site_.run);
   if (pack !== null) field("ingepakt", `${momentNl(pack.packedAt)}, ${sizeNl(pack.archiveBytes)}; uitpakken: loep audit unpack --run ${site_.run}`);
   field("stap", site_.step);
+  // The sessions of opencode for this run: loep removes them when the agent stops, so a large number is a regie that runs long.
+  const opencodeBytes = site_.run === null ? 0 : bytesUnder(runDataDir(site_.run));
+  if (opencodeBytes > 0) field("opencode", `${sizeNl(opencodeBytes)} aan sessies van agents die nu lopen of afgebroken zijn`);
   field("sinds", site_.startedAt === null ? null : `${momentNl(site_.startedAt)} (${agoNl(site_.startedAt)})`);
   field("versie", site_.version === null ? null : versionNl(site_.version));
   // The run goes on under the floor; this is the warning nobody would get from `df` at four in the morning (#783).

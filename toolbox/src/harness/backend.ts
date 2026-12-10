@@ -6,6 +6,7 @@ import { writeAtomic } from "./atomic.ts";
 import { repoRoot, stateDir } from "./paths.ts";
 import { ensureGate, gateBaseUrl, gatePort } from "./model-gate.ts";
 import { isolationEnv, readUserProvider } from "./opencode-config.ts";
+import { openDataHome } from "./opencode-data.ts";
 import { looksLikeKey } from "./redact.ts";
 
 /*
@@ -219,6 +220,9 @@ export function opencodeConfig(choice: Pick<Choice, "model" | "images" | "openco
     $schema: "https://opencode.ai/config.json",
     ...(provider !== null ? { provider: { [model.slice(0, slash)]: provider } } : {}),
     skills: [join(repoRoot, "skills")],
+    // A snapshot is a copy of the working folder after every step, for undo; an agent of loep never undoes,
+    // and in the folder of a run with its screenshots every copy costs space (opencode-data.ts).
+    snapshot: false,
     ...(onlyRead ? { agent: { [PROBE_AGENT]: { mode: "primary", description: "Leest een getal in een afbeelding", permission: ONLY_READ } } } : {}),
     permission: {
       // Everything a run does is allowed without asking: a headless session has nobody to ask, and a
@@ -300,11 +304,12 @@ export function regieEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.Proces
 /**
  * The environment of the regie. For claude an empty config folder keeps the settings, the plugins and
  * the CLAUDE.md of the person out of a run; `--safe-mode` cannot do that, because it also switches off
- * the skill. opencode gets a configuration folder of loep and the file above, with the provider of the person.
+ * the skill. opencode gets a configuration folder of loep and the file above, with the provider of the person,
+ * and the data folder `dataHome` of its own process, from `openDataHome`; without one it does not start.
  * The variables that the person named go along in both cases. `vlam-claude` picks its key by the model and
  * puts every subagent on it, whatever the command line says, so that script has to know the model as well.
  */
-export function regieEnvOf(choice: Choice, source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function regieEnvOf(choice: Choice, source: NodeJS.ProcessEnv = process.env, dataHome: string | null = null): NodeJS.ProcessEnv {
   const { agent, model, command, passEnv } = choice;
   const env = regieEnv(source);
   for (const name of passEnv) if (source[name] !== undefined) env[name] = source[name];
@@ -317,7 +322,9 @@ export function regieEnvOf(choice: Choice, source: NodeJS.ProcessEnv = process.e
       BASH_MAX_OUTPUT_LENGTH: BASH_OUTPUT_CHARS,
     };
   }
-  return { ...env, ...isolationEnv(source), ...gateNoProxy(choice, env), OPENCODE_CONFIG: opencodeConfig(choice, false, source) };
+  // Without its own data folder OpenCode would write every session into the database of the person.
+  if (dataHome === null) throw new Error("loep start OpenCode alleen met een eigen gegevensmap");
+  return { ...env, ...isolationEnv(source, dataHome), ...gateNoProxy(choice, env), OPENCODE_CONFIG: opencodeConfig(choice, false, source) };
 }
 
 /** The gate is on this machine: a proxy of the person must not get the requests to it. */
@@ -342,9 +349,12 @@ export async function gateFor(choice: Choice, source: NodeJS.ProcessEnv = proces
  */
 export const BASH_OUTPUT_CHARS = "50000";
 
+/** The data folder an agent needs: one of its own for opencode, none for claude. Removed with `removeDataHome`. */
+export const dataHomeFor = (choice: Pick<Choice, "agent">, run: string | null, source: NodeJS.ProcessEnv = process.env): string | null => (isClaude(choice.agent) ? null : openDataHome(run, source));
+
 /** The environment of the question before a run: that of the run, with the agent of opencode that may only read. */
-export const probeEnvOf = (choice: Choice, source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv => ({
-  ...regieEnvOf(choice, source),
+export const probeEnvOf = (choice: Choice, source: NodeJS.ProcessEnv = process.env, dataHome: string | null = null): NodeJS.ProcessEnv => ({
+  ...regieEnvOf(choice, source, dataHome),
   ...(isClaude(choice.agent) ? {} : { OPENCODE_CONFIG: opencodeConfig(choice, true, source) }),
 });
 

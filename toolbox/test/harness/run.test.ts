@@ -520,6 +520,51 @@ echo '{"type":"result","result":"klaar"}'`);
   assert.notEqual(fresh.run, first.run);
 });
 
+test("een run op OpenCode ruimt de gegevensmappen op: van de regie na elke beurt, en wat gestopte processen achterlieten", async () => {
+  const home = fakeHome(":");
+  const dead = Number(spawnSync(process.execPath, ["-e", "console.log(process.pid)"], { encoding: "utf8" }).stdout.trim());
+  // The regie writes down its data folder, leaves the folder of an agent of the waves that was killed, and
+  // leaves a process in its group, as a tunnel of a start script does after a normal turn.
+  writeFileSync(
+    join(home, "bin", "opencode"),
+    `#!/bin/sh
+echo "$XDG_DATA_HOME" >> gegevensmappen.txt
+mkdir -p "$(dirname "$XDG_DATA_HOME")/${dead}-0badc0de/opencode"
+sleep 30 >/dev/null 2>&1 &
+echo $! > blijft.pid
+printf '# Vraag\n\nMag het?\n' > vraag.md
+echo '{"type":"text","part":{"text":"klaar"}}'
+`,
+    { mode: 0o755 },
+  );
+  const data = join(home, ".loep", "opencode", "data");
+  // Left by a loep that was killed: in an earlier run of this site, and by a question before a run.
+  const earlier = join(data, "voorbeeld.nl", "2026-01-01", `${dead}-0badc0de`);
+  const withoutRun = join(data, "zonder-run", `${dead}-0badc0de`);
+  // Of a loep that still runs, in another site: that loep removes it itself.
+  const otherSite = join(data, "ander.nl", "2026-01-01", "1-0badc0de");
+  for (const dir of [earlier, withoutRun, otherSite]) mkdirSync(join(dir, "opencode"), { recursive: true });
+  const dir = join(home, ".loep", "voorbeeld.nl");
+  try {
+    const state = await runSite({ site: site({ choice: { agent: "opencode", model: "proef/model", command: null, passEnv: [] } }) });
+    assert.equal(state.phase, "vraagt");
+    const [regie] = readFileSync(join(dir, "gegevensmappen.txt"), "utf8").trim().split("\n");
+    assert.match(regie!, new RegExp(`/\\.loep/opencode/data/voorbeeld\\.nl/[0-9-]+/${process.pid}-[0-9a-f]{8}$`));
+    assert.equal(existsSync(regie!), false, "de map van de regie is weg, ook als er nog iets in haar groep draait");
+    assert.equal(existsSync(join(regie!, "..", `${dead}-0badc0de`)), false, "het eind van de run veegt wat een gestopte agent achterliet");
+    assert.equal(existsSync(earlier), false, "de start veegt de eerdere runs van de site");
+    assert.equal(existsSync(withoutRun), false, "de start veegt de vragen zonder run");
+    assert.equal(existsSync(otherSite), true);
+  } finally {
+    const linger = Number(readFileSync(join(dir, "blijft.pid"), "utf8"));
+    try {
+      process.kill(linger, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  }
+});
+
 test("een run op OpenCode legt de provider van de gebruiker vast en houdt die bij hervatten (#802)", async () => {
   const home = fakeHome(":");
   writeFileSync(
