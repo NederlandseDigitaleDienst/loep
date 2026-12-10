@@ -1422,9 +1422,10 @@ export async function probeFormsInStates(model: ModelSweep, shared: FormsInState
         const during: FormsDuringStep = { done: [], sent: [] };
         const stop = new StepStop();
         const probed = await withinTime(id, "formulieren en instellingen in toestand", null, () => formsInState({ ...opener, open }, run, inStep.claim, during, stop), STATE_PROBE_TIMEOUT_MS, stop);
-        const forms = [...new Set([...during.done, ...during.sent])];
-        inStep.settle(forms);
-        for (const form of forms) form.state = id;
+        const tried = [...new Set([...during.done, ...during.sent])];
+        const earlier = inStep.settle(tried);
+        for (const form of tried) form.state = id;
+        const forms = [...tried, ...earlier];
         return { forms, row: probed?.row ?? { ...notExamined(`geen antwoord binnen ${STATE_PROBE_TIMEOUT_MS / 1000} seconden`), forms: forms.length }, settings: probed?.settings ?? [] };
       },
       laneNotes,
@@ -1592,24 +1593,45 @@ async function listenersOnEmptyPage(context: BrowserContext): Promise<Record<str
 export const formKey = (form: Pick<FormErrorState, "fields" | "action">): string =>
   [form.action ?? "", ...form.fields.map((field, index) => field.name ?? `${index}:${field.type ?? field.role ?? "?"}`)].join("|");
 
+/** Whether an earlier probe really sent a form: an attempt the site took in, or one with valid test values, which only a probe that may send makes. */
+const formWasSent = (form: FormErrorState): boolean => form.attempts.some((attempt) => (attempt.sent?.length ?? 0) > 0 || attempt.input === "geldige testwaarden");
+
 /**
  * The forms the form probe of a run has taken on. A form with the same key is tried once, on the
  * first page that has it: with permission to send, every other try would send the site the same
  * submission again and spend the budget for sending on it. A form is claimed before its first
  * attempt, so also pages that run at the same time never submit it twice. Every claim is noted, so
  * that a later sweep keeps a page only when its forms are claimed as they were.
+ *
+ * `earlier` are the forms of the sweep before in the same run. One that sweep really sent is never
+ * tried again, also when the page or state it is on is measured again: the claim takes it as a run
+ * from scratch would, and the probe gets back the row of that sweep in its place. A run from before
+ * the address of a form was kept (#635) has forms without `action`; such a form counts by its fields,
+ * wherever a form with the same fields sends now.
  */
 export class FormClaims {
   readonly claimed = new TracedSet("claims");
+  private readonly sent = new Map<string, FormErrorState>();
+  private readonly sentByFields = new Map<string, FormErrorState>();
+
+  constructor(earlier: FormErrorState[] = []) {
+    for (const form of earlier) {
+      if (!formWasSent(form)) continue;
+      if (form.action === undefined) this.sentByFields.set(formKey({ fields: form.fields, action: null }), form);
+      else this.sent.set(formKey(form), form);
+    }
+  }
 
   /**
    * A claimer for one probe on one page. What that probe claimed but did not finish, because it
    * ran out of time or failed, is given back when it is settled: another page may then try it. A
    * form the probe did finish stays taken, also when the step was cut off afterwards (#723).
-   * A settled probe claims nothing more.
+   * A settled probe claims nothing more. `settle` gives the rows of the forms an earlier sweep sent
+   * that this probe claimed and did not try: they belong with what the probe found.
    */
-  probe(): { claim: (form: FormErrorState) => boolean; settle: (delivered: FormErrorState[]) => void } {
+  probe(): { claim: (form: FormErrorState) => boolean; settle: (delivered: FormErrorState[]) => FormErrorState[] } {
     const taken = new Set<string>();
+    const fromEarlier = new Map<string, FormErrorState>();
     let open = true;
     return {
       claim: (form) => {
@@ -1617,12 +1639,16 @@ export class FormClaims {
         if (!open || this.claimed.has(key)) return false;
         this.claimed.add(key);
         taken.add(key);
-        return true;
+        const before = this.sent.get(key) ?? this.sentByFields.get(formKey({ fields: form.fields, action: null }));
+        if (before === undefined) return true;
+        fromEarlier.set(key, copy(before));
+        return false;
       },
       settle: (delivered) => {
         open = false;
-        const kept = new Set(delivered.map(formKey));
+        const kept = new Set([...delivered.map(formKey), ...fromEarlier.keys()]);
         for (const key of taken) if (!kept.has(key)) this.claimed.delete(key);
+        return [...fromEarlier.values()];
       },
     };
   }
@@ -1709,7 +1735,8 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
       const dialogs: States["dialogs"] = [];
       const formErrors: States["formErrors"] = [];
       const seenTriggers = new TracedSet("triggers");
-      const formClaims = new FormClaims();
+      // A form the sweep before really sent is not sent again, also when its page is measured again; with --fresh everything is.
+      const formClaims = new FormClaims(options.fresh ? [] : (run.states?.formErrors ?? []));
       memo.units.register("triggers", seenTriggers);
       memo.units.register("claims", formClaims.claimed);
       /** What one page added, in the order the probe found it. */
@@ -1761,9 +1788,9 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
                   return changed;
                 }, STEP_TIMEOUT_MS, settingsStop)),
               );
-              inPage.settle([...formsDuringPage.done, ...formsDuringPage.sent]);
+              const sentBefore = inPage.settle([...formsDuringPage.done, ...formsDuringPage.sent]);
               // What the step measured before it ran out is evidence all the same, also a form it did not finish after the send.
-              found.formErrors.push(...new Set([...formsDuringPage.done, ...formsDuringPage.sent]));
+              found.formErrors.push(...new Set([...formsDuringPage.done, ...formsDuringPage.sent]), ...sentBefore);
               for (const trigger of triggers) {
                 const key = `${trigger.tag}|${trigger.text.slice(0, 40)}|${trigger.ariaLabel}|${trigger.region}`;
                 if (seenTriggers.has(key)) continue;
@@ -1774,9 +1801,9 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
                 // What the probe finished before the step ran out stays taken, and so does what it really sent; only the rest goes back (#723).
                 const formsDuring: FormsDuringStep = { done: [], sent: [] };
                 const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}"`, null, () => triggerOnFreshPage(context, data, trigger, runDir, DESKTOP, inDialog.claim, stop, formsDuring), STEP_TIMEOUT_MS, stop);
-                inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
+                const sentBefore = inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
                 // A form in a dialog of a step that ran out is kept: it was measured, and its window is closed. A send counts all the same.
-                found.formErrors.push(...new Set([...formsDuring.done, ...formsDuring.sent]));
+                found.formErrors.push(...new Set([...formsDuring.done, ...formsDuring.sent]), ...sentBefore);
                 if (!probed) continue;
                 found.dialogs.push(probed.dialog);
                 found.settings.push(...probed.settings);
@@ -1811,8 +1838,8 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
                 const stop = new StepStop();
                 const formsDuring: FormsDuringStep = { done: [], sent: [] };
                 const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}" (smal)`, null, () => triggerOnFreshPage(mobile, data, trigger, runDir, `${MOBILE.width}x${MOBILE.height}`, inDialog.claim, stop, formsDuring), STEP_TIMEOUT_MS, stop);
-                inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
-                found.formErrors.push(...[...new Set([...formsDuring.done, ...formsDuring.sent])].map((form) => ({ ...form, viewport: "smal" as const })));
+                const sentBefore = inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
+                found.formErrors.push(...[...new Set([...formsDuring.done, ...formsDuring.sent])].map((form) => ({ ...form, viewport: "smal" as const })), ...sentBefore);
                 if (!probed) continue;
                 found.dialogs.push(probed.dialog);
                 found.settings.push(...probed.settings.map((setting) => ({ ...setting, viewport: "smal" as const })));

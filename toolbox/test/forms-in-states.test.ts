@@ -333,6 +333,14 @@ test("with permission a form that only exists in a state is sent once, and an ar
     assert.equal(realSends(found.forms), 1);
     assert.deepEqual(writesReceived().filter((line) => line.startsWith("POST /autosave")), [], "the settings sent nothing");
     assert.equal(writeBudget(dir, permission).sent, 1);
+    // A later sweep that measures the state again, such as after its recipe changed, does not send what the sweep before sent: it takes the row of then.
+    site.requests.length = 0;
+    const again = await probeFormsInStates(modelWith([stepTwoWith({ opened: 0 }, () => surfaceAt("/state-form.html"))]), { outDir: dir, claims: new FormClaims(found.forms), seen: new Set(), labelOf: () => "P1" });
+    assert.deepEqual(writesReceived().filter((line) => line === "POST /aanvraag"), [], "the form the sweep before sent is not sent again");
+    assert.equal(writeBudget(dir, permission).sent, 1);
+    const application = again.forms.find((form) => form.action === "post /aanvraag")!;
+    assert.deepEqual(application, found.forms.find((form) => form.action === "post /aanvraag"), "the row of the sweep before stays");
+    assert.equal(realSends(again.forms), 1);
     site.requests.length = 0;
     const arrowed = await arrowFocusInState(stepTwoWith({ opened: 0 }, () => surfaceAt("/state-form.html")), "P1", new Set());
     assert.ok(arrowed.found.some((entry) => entry.contextChange?.includes("autosave-keuze (tegengehouden)")));
@@ -341,6 +349,24 @@ test("with permission a form that only exists in a state is sent once, and an ar
   } finally {
     setRunWrites(null);
   }
+});
+
+test("a form the sweep before sent is taken without trying it, also by its fields when that sweep did not keep its address; a form it only tried is tried again", () => {
+  const fields = [{ role: "textbox", name: "Naam", required: true, type: "text", invalidBeforeInput: false }];
+  const attempt = (input: string) => ({ input, submitted: true, requestBlocked: false, navigated: false, invalidFields: [], newVisibleMessages: [], liveRegionMessages: [], focusAfterSubmit: null, screenshot: null }) as unknown as FormErrorState["attempts"][number];
+  const sent = { page: "P1", form: "#aanvraag", action: "post /aanvraag", openedVia: null, fields, submitControl: null, attempts: [attempt("leeg verstuurd"), attempt("geldige testwaarden")] } as FormErrorState;
+  const triedOnly = { ...sent, form: "#zoeken", action: "get /zoeken", attempts: [attempt("leeg verstuurd")] } as FormErrorState;
+  const claims = new FormClaims([sent, triedOnly]);
+  const probe = claims.probe();
+  assert.equal(probe.claim({ ...sent, page: "P2", attempts: [] }), false, "sent before: not tried");
+  assert.equal(probe.claim({ ...triedOnly, page: "P2", attempts: [] }), true, "only tried before, nothing sent: tried again");
+  assert.deepEqual(probe.settle([]), [sent], "the probe gets the row of then");
+  assert.equal(claims.probe().claim(sent), false, "and the form stays taken");
+  // A sweep from before the address was kept (#635): the same fields count, wherever the form sends now.
+  const older = new FormClaims([{ ...sent, action: undefined } as unknown as FormErrorState]);
+  const olderProbe = older.probe();
+  assert.equal(olderProbe.claim(sent), false);
+  assert.equal(olderProbe.claim({ ...sent, action: "post /elders", fields: [...fields, { ...fields[0]!, name: "Postcode" }] }), true, "other fields: another form");
 });
 
 test("only a look that changed without text or an invalid state counts, and a field with focus is left out", () => {
