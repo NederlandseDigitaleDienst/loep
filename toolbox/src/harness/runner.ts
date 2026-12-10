@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { siteChoice, type Site } from "./backlog.ts";
-import { choiceNl, isClaude, notReadyNl, providerOf, regieArgs, regieEnvOf, sameChoice, type Choice } from "./backend.ts";
+import { choiceNl, gateFor, isClaude, notReadyNl, providerOf, regieArgs, regieEnvOf, sameChoice, type Choice } from "./backend.ts";
 import { probeProblemNl } from "./probe.ts";
 import { freeFloorGb, freeGb } from "./doctor.ts";
 import { isPacked } from "../lib/pack.ts";
@@ -458,6 +458,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       const before = runSnapshot(run);
       let result: Awaited<ReturnType<typeof startRegie>>;
       try {
+        await gateFor(choice);
         result = await startRegie({
           choice,
           args: regieArgs(choice, regiePrompt({ site, run, atOnce: site.atOnce, resumeNl }), run),

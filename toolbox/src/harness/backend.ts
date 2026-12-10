@@ -4,6 +4,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { writeAtomic } from "./atomic.ts";
 import { repoRoot, stateDir } from "./paths.ts";
+import { ensureGate, gateBaseUrl, gatePort } from "./model-gate.ts";
 import { isolationEnv, readUserProvider } from "./opencode-config.ts";
 import { looksLikeKey } from "./redact.ts";
 
@@ -36,6 +37,14 @@ export interface Choice {
    */
   images?: boolean;
   /**
+   * Only for opencode: how many requests to the provider of the model may run at the same time on this machine.
+   * When set, OpenCode talks to the request gate of loep instead of to the provider (model-gate.ts), and the
+   * gate holds every run on the machine to this number. Absent: OpenCode talks to the provider itself.
+   */
+  requestsAtOnce?: number;
+  /** Only with `requestsAtOnce`: the HTTP proxy through which the gate reaches the provider, such as a tunnel. */
+  requestsProxy?: string;
+  /**
    * Only for opencode, and only in the state of a run: the provider of the model as it was taken from the
    * configuration of the person when the run began, without keys; null when OpenCode knows it itself. The run
    * keeps it, so a change in that configuration does not change a run halfway (#802). Absent, it is read anew.
@@ -51,13 +60,20 @@ export interface RawChoice {
   passEnv: string[];
   /** Null when it is there and is not true or false. */
   images?: boolean | null;
+  /** Null when it is there and is not a whole number of 1 or more. */
+  requestsAtOnce?: number | null;
+  requestsProxy?: string;
 }
 
 export const isClaude = (backend: Backend): boolean => backend === "claude";
 
-export const choiceNl = (choice: RawChoice): string => `${choice.agent} met ${choice.model}${choice.command === null ? "" : `, gestart met ${choice.command}`}${choice.images === true ? ", met images: true" : ""}`;
+export const choiceNl = (choice: RawChoice): string =>
+  `${choice.agent} met ${choice.model}${choice.command === null ? "" : `, gestart met ${choice.command}`}${choice.images === true ? ", met images: true" : ""}${typeof choice.requestsAtOnce === "number" ? `, hooguit ${String(choice.requestsAtOnce)} verzoeken tegelijk` : ""}`;
 
-/** Whether two choices give the same run. Where a key comes from may change, so `passEnv` does not count. */
+/**
+ * Whether two choices give the same run. Where a key comes from may change, so `passEnv` does not count.
+ * Nor do `requestsAtOnce` and `requestsProxy`, on purpose: they say how requests reach the model, not which model judges, so a resume may change them.
+ */
 export const sameChoice = (one: RawChoice, other: RawChoice): boolean =>
   one.agent === other.agent && one.model === other.model && one.command === other.command && (one.images === true) === (other.images === true);
 
@@ -65,7 +81,7 @@ export const sameChoice = (one: RawChoice, other: RawChoice): boolean =>
  * What is wrong with a choice as a person wrote it down, or null. A value that is refused may be a key that
  * was pasted on the wrong line, so no message repeats it.
  */
-export function choiceProblemNl({ agent, model, command, passEnv, images }: RawChoice): string | null {
+export function choiceProblemNl({ agent, model, command, passEnv, images, requestsAtOnce, requestsProxy }: RawChoice): string | null {
   if (agent === "" && model === "") return "agent en model ontbreken";
   if (agent === "") return "agent ontbreekt";
   if (!(BACKENDS as readonly string[]).includes(agent)) return `agent kent loep niet; kies uit ${BACKENDS.join(", ")}`;
@@ -77,6 +93,11 @@ export function choiceProblemNl({ agent, model, command, passEnv, images }: RawC
   if (passEnv.some((name) => !/^[A-Z_][A-Z0-9_]*$/.test(name))) return "pass-env bevat iets wat geen naam van een variabele in hoofdletters is; zet er alleen de naam neer, nooit de sleutel zelf";
   if (images === null) return "images is true of false";
   if (images === true && agent !== "opencode") return "images: true is alleen voor opencode";
+  if (requestsAtOnce === null || (requestsAtOnce !== undefined && (!Number.isInteger(requestsAtOnce) || requestsAtOnce < 1 || requestsAtOnce > 64))) return "requests-at-once is een heel getal van 1 tot en met 64";
+  if (requestsAtOnce !== undefined && agent !== "opencode") return "requests-at-once is alleen voor opencode";
+  if (requestsProxy !== undefined && requestsAtOnce === undefined) return "requests-proxy hoort bij requests-at-once";
+  // A proxy with a login in it would put that login in the configuration of every run.
+  if (requestsProxy !== undefined && !/^http:\/\/[A-Za-z0-9.-]+(?::\d+)?\/?$/.test(requestsProxy)) return "requests-proxy is het adres van een HTTP-proxy, zoals http://localhost:1056, zonder inlog en zonder pad";
   return null;
 }
 
@@ -84,8 +105,14 @@ export function choiceProblemNl({ agent, model, command, passEnv, images }: RawC
 export function toChoice(raw: RawChoice): Choice {
   const problem = choiceProblemNl(raw);
   if (problem !== null) throw new Error(problem);
-  const { images, ...rest } = raw;
-  return { ...rest, agent: raw.agent as Backend, ...(images === true ? { images } : {}) };
+  const { images, requestsAtOnce, requestsProxy, ...rest } = raw;
+  return {
+    ...rest,
+    agent: raw.agent as Backend,
+    ...(images === true ? { images } : {}),
+    ...(typeof requestsAtOnce === "number" ? { requestsAtOnce } : {}),
+    ...(requestsProxy !== undefined ? { requestsProxy } : {}),
+  };
 }
 
 const which = (name: string, env: NodeJS.ProcessEnv): string | null => {
@@ -155,11 +182,35 @@ const ONLY_READ = { "*": "deny", read: "allow", external_directory: "allow" };
 export const providerOf = (choice: Pick<Choice, "model" | "opencodeProvider">, source: NodeJS.ProcessEnv = process.env): Record<string, unknown> | null =>
   choice.opencodeProvider !== undefined ? choice.opencodeProvider : readUserProvider(choice.model, source).definition;
 
-export function opencodeConfig(choice: Pick<Choice, "model" | "images" | "opencodeProvider">, onlyRead = false, source: NodeJS.ProcessEnv = process.env): string {
+/**
+ * The real base address of a provider, for the gate, or an error that says why the gate cannot stand in front of
+ * it: OpenCode must know where the provider is from the configuration of the person, and as a plain address.
+ */
+export function upstreamOf(model: string, provider: Record<string, unknown> | null): string {
+  const id = model.slice(0, model.indexOf("/"));
+  const options = provider?.["options"];
+  const base = options !== null && typeof options === "object" ? (options as Record<string, unknown>)["baseURL"] : undefined;
+  if (typeof base !== "string" || !/^https?:\/\/[^\s{}]+$/.test(base)) {
+    throw new Error(
+      `requests-at-once werkt alleen voor een provider met een eigen adres: zet in je configuratie van OpenCode bij provider ${id} options.baseURL als gewoon adres, of haal requests-at-once weg`,
+    );
+  }
+  return base;
+}
+
+/** The provider with the gate of loep in front of it, when the choice sets a limit on requests. */
+export function behindGate(choice: Pick<Choice, "model" | "requestsAtOnce" | "requestsProxy">, provider: Record<string, unknown> | null, port: number = gatePort()): Record<string, unknown> | null {
+  if (choice.requestsAtOnce === undefined) return provider;
+  const upstream = upstreamOf(choice.model, provider);
+  const options = (provider?.["options"] ?? {}) as Record<string, unknown>;
+  return { ...provider, options: { ...options, baseURL: gateBaseUrl({ upstream, limit: choice.requestsAtOnce, proxy: choice.requestsProxy ?? null }, port) } };
+}
+
+export function opencodeConfig(choice: Pick<Choice, "model" | "images" | "opencodeProvider" | "requestsAtOnce" | "requestsProxy">, onlyRead = false, source: NodeJS.ProcessEnv = process.env): string {
   const { model, images } = choice;
   const slash = model.indexOf("/");
   const takesImages = { attachment: true, modalities: { input: ["text", "image"], output: ["text"] } };
-  const own = providerOf(choice, source);
+  const own = behindGate(choice, providerOf(choice, source), gatePort(source));
   const name = model.slice(slash + 1);
   const models = (own?.["models"] ?? {}) as Record<string, Record<string, unknown>>;
   // With images: true the model takes text and images, on top of what the person set for it, such as its limit.
@@ -265,7 +316,22 @@ export function regieEnvOf(choice: Choice, source: NodeJS.ProcessEnv = process.e
       CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: BG_WAIT_CEILING_MS,
     };
   }
-  return { ...env, ...isolationEnv(source), OPENCODE_CONFIG: opencodeConfig(choice, false, source) };
+  return { ...env, ...isolationEnv(source), ...gateNoProxy(choice, env), OPENCODE_CONFIG: opencodeConfig(choice, false, source) };
+}
+
+/** The gate is on this machine: a proxy of the person must not get the requests to it. */
+function gateNoProxy(choice: Choice, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (choice.requestsAtOnce === undefined) return {};
+  const add = (list: string | undefined): string => [...new Set([...(list ?? "").split(",").map((host) => host.trim()).filter((host) => host !== ""), "127.0.0.1", "localhost"])].join(",");
+  return { NO_PROXY: add(env["NO_PROXY"]), no_proxy: add(env["no_proxy"] ?? env["NO_PROXY"]) };
+}
+
+/** Start the request gate when this choice uses it and it does not run yet. Nothing for any other choice. */
+export async function gateFor(choice: Choice, source: NodeJS.ProcessEnv = process.env): Promise<void> {
+  if (isClaude(choice.agent) || choice.requestsAtOnce === undefined) return;
+  // Said before anything starts: a provider without an address of its own cannot go through the gate.
+  upstreamOf(choice.model, providerOf(choice, source));
+  await ensureGate(source);
 }
 
 /** The environment of the question before a run: that of the run, with the agent of opencode that may only read. */

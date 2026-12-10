@@ -28,12 +28,16 @@ import { watch } from "./watch.ts";
 const USAGE = `loep setup|add|run|status|pause|resume|stop|log|watch|doctor: het harnas, loep over een backlog van sites, met een mens erbij waar dat nodig is
 
   setup [--agent ${BACKENDS.join("|")}] [--model <model>] [--command <programma>] [--pass-env <naam>]... [--images]
+        [--requests-at-once <n> [--requests-proxy <url>]]
                                          Stel in waarop nieuwe sites draaien. Zonder opties vraagt loep het.
                                          loep bewaart het pas als het model een getal in een afbeelding
                                          leest, en zet op OpenCode images: true aan als dat nodig is.
+                                         Met --requests-at-once gaan de vragen van OpenCode aan het model
+                                         door de verzoekpoort van loep, hooguit n tegelijk op deze machine.
                                          Zonder terminal en zonder opties toont het wat er is ingesteld
   add <url> [--slug <naam>] [--name <naam>] [--organisation <naam>] [--purpose verbeteren|verantwoorden]
             [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]... [--images]
+            [--requests-at-once <n> [--requests-proxy <url>]]
             [--allow-sending] [--max-sends <n>] [--also-origin <url>]... [--never-open <host>]...
             [--login-page <url> --login-role <rol>] [--at-once <n>] [--navigation-delay <s>] [--mailbox <url>]
             [--vendor-tag <prefix>]... [--note <tekst>]
@@ -94,6 +98,8 @@ const OPTIONS = {
   command: { type: "string" },
   "pass-env": { type: "string", multiple: true },
   images: { type: "boolean" },
+  "requests-at-once": { type: "string" },
+  "requests-proxy": { type: "string" },
   "allow-sending": { type: "boolean" },
   "max-sends": { type: "string" },
   "also-origin": { type: "string", multiple: true },
@@ -393,6 +399,8 @@ interface ChoiceFlags {
   command?: string | undefined;
   "pass-env"?: string[] | undefined;
   images?: boolean | undefined;
+  "requests-at-once"?: string | undefined;
+  "requests-proxy"?: string | undefined;
 }
 
 /**
@@ -400,10 +408,28 @@ interface ChoiceFlags {
  * come from the settings, because a start command or a key for one model says nothing about another.
  */
 function choiceOfFlags(flags: ChoiceFlags): RawChoice | null {
-  if (flags.agent === undefined && flags.model === undefined && flags.command === undefined && flags["pass-env"] === undefined && flags.images === undefined) return null;
+  if (
+    flags.agent === undefined &&
+    flags.model === undefined &&
+    flags.command === undefined &&
+    flags["pass-env"] === undefined &&
+    flags.images === undefined &&
+    flags["requests-at-once"] === undefined &&
+    flags["requests-proxy"] === undefined
+  )
+    return null;
   // A model on its own would pick an agent for the person, and perhaps not the one that was set up.
   if (flags.agent === undefined || flags.model === undefined) throw new Error("geef --agent en --model samen op; de andere opties horen daarbij. Zonder al deze opties geldt wat loep setup bewaarde");
-  return { agent: flags.agent.trim(), model: flags.model.trim(), command: flags.command?.trim() ?? null, passEnv: flags["pass-env"] ?? [], ...(flags.images === true ? { images: true } : {}) };
+  const requests = flags["requests-at-once"];
+  return {
+    agent: flags.agent.trim(),
+    model: flags.model.trim(),
+    command: flags.command?.trim() ?? null,
+    passEnv: flags["pass-env"] ?? [],
+    ...(flags.images === true ? { images: true } : {}),
+    ...(requests === undefined ? {} : { requestsAtOnce: /^\d+$/.test(requests.trim()) ? Number(requests) : null }),
+    ...(flags["requests-proxy"] === undefined ? {} : { requestsProxy: flags["requests-proxy"].trim() }),
+  };
 }
 
 /** The models the person has in opencode, or an empty list when it does not say: then they type the name. */

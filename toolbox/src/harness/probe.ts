@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { finalTextOf, notReadyNl, PROBE_AGENT, probeArgs, probeEnvOf, programOf, secretValues, toolsUsed, type Choice } from "./backend.ts";
+import { finalTextOf, gateFor, notReadyNl, PROBE_AGENT, probeArgs, probeEnvOf, programOf, secretValues, toolsUsed, type Choice } from "./backend.ts";
 import { numberOf, pictureOf } from "./picture.ts";
 import { stateDir } from "./paths.ts";
 import { groupRuns, letSignalsIn, signalGroup } from "./process.ts";
@@ -93,6 +93,11 @@ export const probeProblemNl = async (choice: Choice, options: ProbeOptions = {})
  * number gets one new picture. An answer without a number does not.
  */
 export async function askModel(choice: Choice, options: ProbeOptions = {}): Promise<Answer> {
+  try {
+    await gateFor(choice);
+  } catch (error) {
+    return { problemNl: error instanceof Error ? error.message : String(error), blind: false };
+  }
   const first = await askOnce(choice, options);
   const { misread: _, ...answer } = first.misread === true ? await askOnce(choice, options) : first;
   return answer;

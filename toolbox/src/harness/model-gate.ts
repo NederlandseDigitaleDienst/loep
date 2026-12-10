@@ -1,0 +1,459 @@
+import { spawn } from "node:child_process";
+import { appendFileSync, mkdirSync, openSync, writeFileSync } from "node:fs";
+import { createServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { Socket } from "node:net";
+import { connect as tlsConnect } from "node:tls";
+import { fileURLToPath } from "node:url";
+
+/*
+ * The request gate. A provider such as VLAM limits how many requests of one key run at the same time:
+ * the eleventh gets a 429 at once. loep used to stay under that by counting agents, but an agent waits on its
+ * tools a third of the time, so that count leaves most of the room unused. The gate counts requests instead.
+ *
+ * It is a small HTTP server on 127.0.0.1, one per machine, shared by every run whatever its LOEP_HOME: the
+ * limit is per key, not per backlog. OpenCode talks to it instead of to the address of the provider. The path
+ * holds where the request goes (the real address, the limit and the proxy to use), so one gate serves every
+ * provider and every run without a configuration of its own, and the port is the lock: a second gate cannot
+ * bind it.
+ *
+ * Per address of a provider it lets `limit` requests run, and puts the rest in a queue, first come first
+ * served. A 429 it tries again itself, with a growing pause, before the agent sees anything. The answer goes
+ * back as it comes in, so a stream of OpenCode streams.
+ *
+ * What it never does: write down a header, a body or a key. Authorization goes through as it came. Its log
+ * holds per request the time, the wait, the duration, the status and the host of the provider.
+ */
+
+/** Where a request goes, as the path of the gate carries it. */
+export interface Route {
+  /** The real base address of the provider, such as https://vlam.example/v1. */
+  upstream: string;
+  /** How many requests to this provider run at the same time. */
+  limit: number;
+  /** An HTTP proxy that leads to the provider, such as the tunnel of vlam-code, or null for none. */
+  proxy: string | null;
+}
+
+export const DEFAULT_GATE_PORT = 47821;
+/** The default limit: VLAM allows 10, and one place stays free for whoever works with the same key by hand. */
+export const DEFAULT_REQUESTS_AT_ONCE = 9;
+/**
+ * How long the gate waits for the provider to start its answer (the status and headers). A provider that took
+ * the request and never answers would hold a place of the limit for as long as OpenCode waits. A streamed
+ * answer starts within seconds; after the start a long stream is not cut.
+ */
+export const UPSTREAM_RESPONSE_MS = 5 * 60_000;
+/** What the gate answers on, so `ensureGate` knows it is this gate and not something else on the port. */
+const HEALTH_PATH = "/loep-gate";
+const GATE_NAME = "loep-model-gate";
+
+export const gatePort = (env: NodeJS.ProcessEnv = process.env): number => {
+  const port = Number(env["LOEP_GATE_PORT"] ?? DEFAULT_GATE_PORT);
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : DEFAULT_GATE_PORT;
+};
+
+/** The folder of the gate: per machine, not per LOEP_HOME, because the limit is per key. */
+export const gateDir = (env: NodeJS.ProcessEnv = process.env): string =>
+  env["LOEP_GATE_DIR"] ?? join(env["XDG_STATE_HOME"] || join(env["HOME"] || homedir(), ".local", "state"), "loep", "model-gate");
+
+const toBase64Url = (text: string): string => Buffer.from(text, "utf8").toString("base64url");
+
+/** The base address OpenCode gets instead of that of the provider. */
+export function gateBaseUrl(route: Route, port: number = gatePort()): string {
+  return `http://127.0.0.1:${String(port)}/r/${toBase64Url(JSON.stringify({ u: route.upstream.replace(/\/+$/, ""), n: route.limit, p: route.proxy }))}`;
+}
+
+/** The route and the rest of the path out of a request to the gate, or null when it is no request for a provider. */
+export function parseGatePath(url: string): { route: Route; rest: string } | null {
+  const match = /^\/r\/([A-Za-z0-9_-]+)(\/[^?]*)?(\?.*)?$/.exec(url);
+  if (match === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(match[1]!, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (parsed === null || typeof parsed !== "object") return null;
+  const { u, n, p } = parsed as Record<string, unknown>;
+  if (typeof u !== "string" || !/^https?:\/\/[^/\s]+/.test(u)) return null;
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 1) return null;
+  if (p !== null && (typeof p !== "string" || !/^http:\/\/[^/\s]+/.test(p))) return null;
+  return { route: { upstream: u, limit: n, proxy: p }, rest: `${match[2] ?? ""}${match[3] ?? ""}` };
+}
+
+/** One line of the log of the gate. Nothing in it comes from a header or a body. */
+export interface GateLogLine {
+  at: string;
+  host: string;
+  waitMs: number;
+  ms: number;
+  status: number | null;
+  attempts: number;
+  /** How many ran for this provider when the request got its place, itself included. */
+  running: number;
+  /** How many waited behind it at that moment. */
+  queued: number;
+}
+
+export interface GateOptions {
+  /** Where a line goes per request. */
+  log?: (line: GateLogLine) => void;
+  /** The pause before a 429 is tried again, by attempt (1 is the first retry). */
+  backoffMs?: (attempt: number, retryAfter: string | undefined) => number;
+  /** How many times one request is sent at most when the provider keeps answering 429. */
+  maxAttempts?: number;
+  /** Called when the gate has had nothing to do for `idleMs`. */
+  onIdle?: () => void;
+  idleMs?: number;
+  /** How long to wait for the status and headers of the provider; `UPSTREAM_RESPONSE_MS` when absent. */
+  responseTimeoutMs?: number;
+}
+
+/** A pause of 1, 2, 4 ... seconds up to 20, or what Retry-After says when that is shorter than a minute, with some spread. */
+export function defaultBackoffMs(attempt: number, retryAfter: string | undefined): number {
+  const asked = retryAfter !== undefined && /^\d+(\.\d+)?$/.test(retryAfter.trim()) ? Number(retryAfter) * 1000 : null;
+  const base = asked !== null && asked <= 60_000 ? asked : Math.min(1000 * 2 ** (attempt - 1), 20_000);
+  return base + Math.floor(Math.random() * 250);
+}
+
+interface Pool {
+  limit: number;
+  running: number;
+  queue: Array<() => void>;
+}
+
+/** Headers that belong to one connection and are not passed on. */
+const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "host", "content-length"]);
+
+function forwardHeaders(headers: IncomingHttpHeaders): Record<string, string | string[]> {
+  const kept: Record<string, string | string[]> = {};
+  for (const [name, value] of Object.entries(headers)) if (value !== undefined && !HOP_BY_HOP.has(name.toLowerCase())) kept[name] = value;
+  return kept;
+}
+
+/** Open a request to the provider: straight, or through a CONNECT tunnel of the proxy. */
+function openUpstream(target: URL, method: string, headers: Record<string, string | string[]>, proxy: string | null, onResponse: (response: IncomingMessage) => void, onError: (error: Error) => void): { abort: () => void; send: (body: Buffer) => void } {
+  const secure = target.protocol === "https:";
+  const port = Number(target.port || (secure ? 443 : 80));
+  const options = { method, hostname: target.hostname, port, path: `${target.pathname}${target.search}`, headers: { ...headers, host: target.host } };
+  let current: ReturnType<typeof httpRequest> | null = null;
+  let aborted = false;
+  let pending: Buffer | null = null;
+  let handshake: Socket | null = null;
+  /** Without a socket: straight to the provider. With one: over that tunnel, which is already open and, for https, already secure. */
+  const start = (tunnel?: Socket): void => {
+    if (aborted) {
+      tunnel?.destroy();
+      return;
+    }
+    // A request over a socket that is already connected must be plain HTTP: https.request would wait for a
+    // connect event that an open socket never gives again.
+    current =
+      tunnel === undefined
+        ? (secure ? httpsRequest : httpRequest)({ ...options, agent: false }, onResponse)
+        : // No agent: with one, node ignores createConnection and connects to the provider itself, past the proxy.
+          httpRequest({ ...options, createConnection: () => tunnel }, onResponse);
+    current.on("error", onError);
+    if (pending !== null) current.end(pending);
+  };
+  if (proxy === null) start();
+  else {
+    const via = new URL(proxy);
+    const connect = httpRequest({ method: "CONNECT", hostname: via.hostname, port: Number(via.port || 80), path: `${target.hostname}:${String(port)}`, headers: { host: `${target.hostname}:${String(port)}` }, agent: false });
+    connect.on("connect", (response, socket) => {
+      if (response.statusCode !== 200) {
+        socket.destroy();
+        onError(new Error(`de proxy gaf ${String(response.statusCode)} op CONNECT`));
+        return;
+      }
+      if (aborted) {
+        socket.destroy();
+        return;
+      }
+      if (!secure) {
+        start(socket);
+        return;
+      }
+      const secured = tlsConnect({ socket, servername: target.hostname }, () => start(secured));
+      secured.on("error", onError);
+      // An abort during the handshake must close this socket too: the CONNECT request no longer owns it.
+      handshake = secured;
+    });
+    connect.on("error", onError);
+    connect.end();
+    current = connect;
+  }
+  return {
+    abort: () => {
+      aborted = true;
+      current?.destroy();
+      handshake?.destroy();
+    },
+    send: (body) => {
+      pending = body;
+      if (current !== null && current.method !== "CONNECT") current.end(body);
+    },
+  };
+}
+
+/** The gate as a server that does not listen yet. */
+export function createGate(options: GateOptions = {}): Server & { pools: Map<string, Pool> } {
+  const pools = new Map<string, Pool>();
+  const log = options.log ?? ((): void => {});
+  const backoff = options.backoffMs ?? defaultBackoffMs;
+  const maxAttempts = options.maxAttempts ?? 8;
+  const responseTimeoutMs = options.responseTimeoutMs ?? UPSTREAM_RESPONSE_MS;
+  let idleTimer: NodeJS.Timeout | null = null;
+  let open = 0;
+  const busy = (): void => {
+    open += 1;
+    if (idleTimer !== null) clearTimeout(idleTimer);
+    idleTimer = null;
+  };
+  const done = (): void => {
+    open -= 1;
+    if (open === 0 && options.onIdle !== undefined) {
+      idleTimer = setTimeout(options.onIdle, options.idleMs ?? 60 * 60_000);
+      idleTimer.unref();
+    }
+  };
+
+  const acquire = (pool: Pool, cancelled: () => boolean): Promise<boolean> =>
+    new Promise((resolve) => {
+      if (pool.running < pool.limit && pool.queue.length === 0) {
+        pool.running += 1;
+        resolve(true);
+        return;
+      }
+      const waiter = (): void => {
+        if (cancelled()) {
+          resolve(false);
+          release(pool);
+          return;
+        }
+        resolve(true);
+      };
+      pool.queue.push(waiter);
+    });
+  /** Give the place to the first in the queue, or free it. A place passes on without being free in between. */
+  const release = (pool: Pool): void => {
+    if (pool.queue.length > 0 && pool.running <= pool.limit) pool.queue.shift()!();
+    else pool.running -= 1;
+  };
+  /** Fill places that came free because the limit went up. */
+  const pump = (pool: Pool): void => {
+    while (pool.running < pool.limit && pool.queue.length > 0) {
+      pool.running += 1;
+      pool.queue.shift()!();
+    }
+  };
+
+  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const url = req.url ?? "/";
+    if (url === HEALTH_PATH) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ gate: GATE_NAME, pid: process.pid, pools: Object.fromEntries([...pools].map(([host, pool]) => [host, { limit: pool.limit, running: pool.running, queued: pool.queue.length }])) }));
+      return;
+    }
+    const parsed = parseGatePath(url);
+    if (parsed === null) {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+      res.end("loep model gate: unknown path\n");
+      return;
+    }
+    const { route, rest } = parsed;
+    const target = new URL(`${route.upstream}${rest}`);
+    const host = target.host;
+    const pool = pools.get(host) ?? { limit: route.limit, running: 0, queue: [] };
+    pools.set(host, pool);
+    // The latest run says the limit: a person who lowers it sees that at the next request.
+    pool.limit = route.limit;
+    pump(pool);
+    busy();
+    const arrived = Date.now();
+    let gone = false;
+    let finished = false;
+    let upstream: ReturnType<typeof openUpstream> | null = null;
+    res.on("close", () => {
+      if (!res.writableFinished) {
+        gone = true;
+        upstream?.abort();
+      }
+    });
+    try {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      const body = Buffer.concat(chunks);
+      if (gone) return;
+      const got = await acquire(pool, () => gone);
+      if (!got || gone) {
+        if (got) release(pool);
+        return;
+      }
+      const placed = Date.now();
+      const running = pool.running;
+      const queued = pool.queue.length;
+      let attempts = 0;
+      let status: number | null = null;
+      let timedOut = false;
+      try {
+        for (;;) {
+          attempts += 1;
+          const headers = forwardHeaders(req.headers);
+          if (body.length > 0 || !["GET", "HEAD"].includes(req.method ?? "GET")) headers["content-length"] = String(body.length);
+          const response = await new Promise<IncomingMessage>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              timedOut = true;
+              upstream?.abort();
+              reject(new Error("no answer"));
+            }, responseTimeoutMs);
+            const settle =
+              <T>(then: (value: T) => void) =>
+              (value: T): void => {
+                clearTimeout(timer);
+                then(value);
+              };
+            upstream = openUpstream(target, req.method ?? "GET", headers, route.proxy, settle(resolve), settle(reject));
+            upstream.send(body);
+          });
+          status = response.statusCode ?? 502;
+          if (status === 429 && attempts < maxAttempts && !gone) {
+            const retryAfter = response.headers["retry-after"];
+            response.resume();
+            await new Promise((resolve) => setTimeout(resolve, backoff(attempts, Array.isArray(retryAfter) ? retryAfter[0] : retryAfter)));
+            if (gone) return;
+            continue;
+          }
+          res.writeHead(status, forwardHeaders(response.headers));
+          // A stream goes on as it comes: every piece is written when it arrives.
+          res.flushHeaders();
+          await new Promise<void>((resolve) => {
+            response.on("data", (chunk: Buffer) => res.write(chunk));
+            response.on("end", () => {
+              res.end();
+              resolve();
+            });
+            response.on("error", () => {
+              res.destroy();
+              resolve();
+            });
+            response.on("aborted", () => {
+              res.destroy();
+              resolve();
+            });
+            res.on("close", () => {
+              response.destroy();
+              resolve();
+            });
+          });
+          finished = true;
+          return;
+        }
+      } catch {
+        if (!res.headersSent && !gone) {
+          // A provider that never started its answer is a gateway timeout; one that could not be reached a bad gateway.
+          status = timedOut ? 504 : 502;
+          const message = timedOut ? `loep model gate: the provider did not answer within ${String(Math.round(responseTimeoutMs / 1000))} seconds` : "loep model gate: the provider could not be reached";
+          res.writeHead(status, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: { message, type: "gate_error" } }));
+        } else res.destroy();
+      } finally {
+        release(pool);
+        log({ at: new Date(arrived).toISOString(), host, waitMs: placed - arrived, ms: Date.now() - placed, status: gone && !finished ? null : status, attempts, running, queued });
+      }
+    } finally {
+      done();
+    }
+  };
+
+  const server = createServer((req, res) => {
+    void handle(req, res).catch(() => {
+      if (!res.headersSent) res.writeHead(500);
+      res.end();
+    });
+  }) as Server & { pools: Map<string, Pool> };
+  // A stream of minutes must not be cut by the server itself.
+  server.requestTimeout = 0;
+  server.headersTimeout = 60_000;
+  server.pools = pools;
+  return server;
+}
+
+/** Whether the gate answers on the port, and is the gate. */
+export async function gateRuns(port: number = gatePort()): Promise<"gate" | "other" | "none"> {
+  return new Promise((resolve) => {
+    const req = httpRequest({ hostname: "127.0.0.1", port, path: HEALTH_PATH, method: "GET", timeout: 2000, agent: false }, (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk: string) => (text += chunk));
+      res.on("end", () => {
+        try {
+          resolve((JSON.parse(text) as { gate?: unknown }).gate === GATE_NAME ? "gate" : "other");
+        } catch {
+          resolve("other");
+        }
+      });
+    });
+    req.on("timeout", () => req.destroy());
+    req.on("error", () => resolve("none"));
+    req.end();
+  });
+}
+
+const SELF = fileURLToPath(import.meta.url);
+
+/**
+ * Start the gate when it does not run yet, and wait until it answers. Two runs that start it at the same time
+ * are no problem: only one binds the port, and the other stops. An error when something else holds the port.
+ */
+export async function ensureGate(env: NodeJS.ProcessEnv = process.env): Promise<number> {
+  const port = gatePort(env);
+  const now = await gateRuns(port);
+  if (now === "gate") return port;
+  if (now === "other") throw new Error(`op poort ${String(port)} van 127.0.0.1 draait iets anders dan de verzoekpoort van loep. Kies een andere poort met LOEP_GATE_PORT`);
+  const dir = gateDir(env);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const out = openSync(join(dir, "gate.log"), "a", 0o600);
+  // Only what node needs: the gate gets no key. Authorization comes with every request.
+  const childEnv: NodeJS.ProcessEnv = { PATH: env["PATH"] ?? "", HOME: env["HOME"] ?? homedir(), LOEP_GATE_PORT: String(port), LOEP_GATE_DIR: dir };
+  const child = spawn(process.execPath, [SELF, "serve"], { detached: true, stdio: ["ignore", out, out], env: childEnv });
+  child.unref();
+  for (const until = Date.now() + 10_000; Date.now() < until; ) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    if ((await gateRuns(port)) === "gate") return port;
+  }
+  throw new Error(`de verzoekpoort van loep start niet op poort ${String(port)}; zie ${join(dir, "gate.log")}`);
+}
+
+/** Run the gate in this process until it has been idle for an hour. */
+export function serveGate(env: NodeJS.ProcessEnv = process.env): void {
+  const dir = gateDir(env);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const requests = join(dir, "requests.jsonl");
+  const port = gatePort(env);
+  const server = createGate({
+    log: (line) => {
+      try {
+        appendFileSync(requests, `${JSON.stringify(line)}\n`, { mode: 0o600 });
+      } catch {
+        // A full disk must not stop a request.
+      }
+    },
+    onIdle: () => server.close(() => process.exit(0)),
+  });
+  server.on("error", (error: NodeJS.ErrnoException) => {
+    // Another gate was first: that one serves.
+    if (error.code === "EADDRINUSE") process.exit(0);
+    process.stderr.write(`${new Date().toISOString()} ${error.message}\n`);
+    process.exit(1);
+  });
+  server.listen(port, "127.0.0.1", () => {
+    writeFileSync(join(dir, "gate.json"), `${JSON.stringify({ pid: process.pid, port, since: new Date().toISOString() })}\n`, { mode: 0o600 });
+    process.stderr.write(`${new Date().toISOString()} de verzoekpoort luistert op 127.0.0.1:${String(port)}\n`);
+  });
+}
+
+if (process.argv[1] === SELF && process.argv[2] === "serve") serveGate();

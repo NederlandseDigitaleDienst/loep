@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, isAbsolute } from "node:path";
 import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
-import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, streamErrorsOf, toChoice, toolsUsed, type Choice, type RawChoice } from "./backend.ts";
+import { agentArgs, choiceNl, finalTextOf, gateFor, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, streamErrorsOf, toChoice, toolsUsed, type Choice, type RawChoice } from "./backend.ts";
 import { ownFailureAnswerNl, ownFailureOf } from "./agent-errors.ts";
 import { askModel, type Answer, type ProbeOptions } from "./probe.ts";
 import { signalTree } from "./process.ts";
@@ -225,6 +225,8 @@ export async function runAgent(choice: Choice, prompt: string, options: AgentOpt
     try {
       // Never settled: the process ends as soon as the agents that run are gone.
       if (stopping) return new Promise(() => {});
+      // The request gate may have stopped after an hour without work, or never started on this machine.
+      await gateFor(choice);
       // The process is in `live` as soon as this returns.
       starts = startAgent(choice, prompt, options, cwd, run);
     } finally {
