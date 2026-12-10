@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext, refusedSoFar, type WriteGuard } from "../src/browser/session.ts";
-import { arrowFocusInState, FormClaims, inState, SENT_BEFORE_CRASH_NL, probeArrowFocusInStates, probeFormsInStates } from "../src/commands/states.ts";
+import { arrowFocusInState, FormClaims, inState, probeArrowFocusInStates, probeFormsInStates } from "../src/commands/states.ts";
 import type { ModelSweep, StateOpener } from "../src/commands/modelsweep.ts";
 import { formShotName, lookOnlyChanges, probeForms, type FieldLook } from "../src/instruments/forms.ts";
 import { StepStop } from "../src/instruments/limit.ts";
 import { focusChanges, formErrors, settings } from "../src/lib/extractors.ts";
 import type { FormErrorState, RunData, States } from "../src/lib/rundata.ts";
-import { decideWrites, recordWrites, setRunWrites, writeBudget, type WritePermission } from "../src/lib/writes.ts";
+import { decideWrites, recordWrites, setRunWrites, writeBudget, WRITES_LOG, type WritePermission } from "../src/lib/writes.ts";
 import { holds } from "../src/session/recipe.ts";
 import { DEFAULT_DAEMON_LIMITS, Politeness, scopeForRun, type Scope } from "../src/session/safety.ts";
 import { openSurface, type Surface } from "../src/session/surface.ts";
@@ -351,6 +352,21 @@ test("with permission a form that only exists in a state is sent once, and an ar
   }
 });
 
+test("a form that collect already sent in the same sweep, for its time limit, is still tried by the form probe", async () => {
+  site.requests.length = 0;
+  const { dir, surfaceAt } = await runThatMaySend(100);
+  try {
+    // collect sends the form of a recipe once to see its time limit: that write is in the log of the run, under collect.
+    writeFileSync(join(dir, WRITES_LOG), `${JSON.stringify({ at: new Date().toISOString(), source: "collect", method: "POST", path: "/aanvraag" })}\n`);
+    const found = await probeFormsInStates(modelWith([stepTwoWith({ opened: 0 }, () => surfaceAt("/state-form.html"))]), { outDir: dir, claims: new FormClaims(), seen: new Set(), labelOf: () => "P1" });
+    const application = found.forms.find((form) => form.action === "post /aanvraag");
+    assert.ok(application && application.attempts.length > 0, "the form got its attempts");
+    assert.equal(application.notAttemptedNl, undefined);
+  } finally {
+    setRunWrites(null);
+  }
+});
+
 test("a form the sweep before sent is taken without trying it, also by its fields when that sweep did not keep its address; a form it only tried is tried again", () => {
   const fields = [{ role: "textbox", name: "Naam", required: true, type: "text", invalidBeforeInput: false }];
   const attempt = (input: string) => ({ input, submitted: true, requestBlocked: false, navigated: false, invalidFields: [], newVisibleMessages: [], liveRegionMessages: [], focusAfterSubmit: null, screenshot: null }) as unknown as FormErrorState["attempts"][number];
@@ -372,18 +388,6 @@ test("a form the sweep before sent is taken without trying it, also by its field
   const olderProbe = older.probe();
   assert.equal(olderProbe.claim(sent), false);
   assert.equal(olderProbe.claim({ ...sent, action: "post /elders", fields: [...fields, { ...fields[0]!, name: "Postcode" }] }), true, "other fields: another form");
-});
-
-test("a form a sweep sent before it stopped halfway is not sent again: the log of writes says so", () => {
-  const fields = [{ role: "textbox", name: "Naam", required: true, type: "text", invalidBeforeInput: false }];
-  const form = { page: "P1", form: "#aanvraag", action: "post /aanvraag", openedVia: null, fields, submitControl: null, attempts: [] } as FormErrorState;
-  const write = (source: string, method: string, path: string) => ({ at: "2026-12-10T00:00:00.000Z", source, method, path });
-  const claims = new FormClaims([], [write("states", "POST", "/aanvraag"), write("b-331", "POST", "/contact"), write("states", "GET", "/zoeken")]);
-  const probe = claims.probe();
-  assert.equal(probe.claim(form), false, "sent by the sweep before: not tried");
-  assert.equal(probe.claim({ ...form, form: "#contact", action: "post /contact" }), true, "sent by a session, not by the form probe: tried");
-  assert.equal(probe.claim({ ...form, form: "#zoeken", action: "get /zoeken" }), true, "no write");
-  assert.deepEqual(probe.settle([]), [{ ...form, notAttemptedNl: SENT_BEFORE_CRASH_NL }]);
 });
 
 test("only a look that changed without text or an invalid state counts, and a field with focus is left out", () => {

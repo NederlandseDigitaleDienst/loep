@@ -12,7 +12,7 @@ import { measuredPages, pageKey, pageStampPath, readStamp, STATE_STAMP, STATES_U
 import { inOrder, Slots, sweepAtOnce, Turns, withSpacing } from "../lib/atonce.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadRun, type FormErrorState, type PageData, type RunData, type States } from "../lib/rundata.ts";
-import { writeOriginsOf, writesForRun, writesSentForRun, type PassedWrite, type WritePermission } from "../lib/writes.ts";
+import { writeOriginsOf, writesForRun, type WritePermission } from "../lib/writes.ts";
 import { contextState, newTextWatch, type Described, type TextWatch } from "../instruments/activate.ts";
 import { DESKTOP, probeTrigger, type ModelPart, type RevealedEngines } from "../instruments/dialog.ts";
 import { formKey, formShotName, probeForms } from "../instruments/forms.ts";
@@ -1600,15 +1600,6 @@ function reusedFor(before: FormErrorState, now: FormErrorState): FormErrorState 
   return { ...rest, page: now.page, form: now.form, openedVia: now.openedVia, attempts: rest.attempts.map((attempt) => ({ ...attempt, screenshot: attempt.screenshot?.includes(own) ? attempt.screenshot : null })) };
 }
 
-/** The commands of the sweep that probe forms: a write in the log under one of these names is one the form probe sent. */
-const FORM_PROBE_SOURCES = new Set(["sweep", "collect", "states"]);
-
-/** A write the form probe sent: a request of a command of the sweep, not a message over a socket, a repeat or a link. */
-const sentByFormProbe = (entry: PassedWrite): boolean =>
-  FORM_PROBE_SOURCES.has(entry.source) && !["GET", "HEAD", "SEND", "REGISTER"].includes(entry.method) && !entry.repeat && !entry.message && !entry.link && !entry.cleanup;
-
-export const SENT_BEFORE_CRASH_NL = "een eerdere veegronde verstuurde dit formulier al en stopte voordat ze vastlegde wat het deed; het wordt niet nog een keer verstuurd";
-
 /** Whether an earlier probe really sent a form: an attempt the site took in, or one with valid test values, which only a probe that may send makes. */
 const formWasSent = (form: FormErrorState): boolean => form.attempts.some((attempt) => (attempt.sent?.length ?? 0) > 0 || attempt.input === "geldige testwaarden");
 
@@ -1624,20 +1615,13 @@ const formWasSent = (form: FormErrorState): boolean => form.attempts.some((attem
  * from scratch would, and the probe gets back the row of that sweep in its place. A run from before
  * the address of a form was kept (#635) has forms without `action`; such a form counts by its fields,
  * wherever a form with the same fields sends now.
- *
- * `log` is what the run sent, from its log of writes. A sweep that stopped halfway kept no row of a form it
- * sent, but the log has the write: a form whose action is a write a command of the sweep sent is not sent
- * again either. It gets a row without attempts that says so.
  */
 export class FormClaims {
   readonly claimed = new TracedSet("claims");
   private readonly sent = new Map<string, FormErrorState>();
   private readonly sentByFields = new Map<string, FormErrorState>();
 
-  private readonly sentActions: Set<string>;
-
-  constructor(earlier: FormErrorState[] = [], log: PassedWrite[] = []) {
-    this.sentActions = new Set(log.filter(sentByFormProbe).map((entry) => `${entry.method} ${entry.path}`.toLowerCase()));
+  constructor(earlier: FormErrorState[] = []) {
     for (const form of earlier) {
       if (!formWasSent(form)) continue;
       if (form.action === undefined) this.sentByFields.set(formKey({ fields: form.fields, action: null }), form);
@@ -1663,9 +1647,8 @@ export class FormClaims {
         this.claimed.add(key);
         taken.add(key);
         const before = this.sent.get(key) ?? this.sentByFields.get(formKey({ fields: form.fields, action: null }));
-        if (before !== undefined) fromEarlier.set(key, reusedFor(before, form));
-        else if (form.action && this.sentActions.has(form.action.toLowerCase())) fromEarlier.set(key, { ...copy(form), attempts: [], notAttemptedNl: SENT_BEFORE_CRASH_NL });
-        else return true;
+        if (before === undefined) return true;
+        fromEarlier.set(key, reusedFor(before, form));
         return false;
       },
       settle: (delivered) => {
@@ -1752,7 +1735,7 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
       const formErrors: States["formErrors"] = [];
       const seenTriggers = new TracedSet("triggers");
       // A form the sweep before really sent is not sent again, also when its page is measured again; with --fresh everything is.
-      const formClaims = new FormClaims(options.fresh ? [] : (run.states?.formErrors ?? []), options.fresh ? [] : writesSentForRun(runDir));
+      const formClaims = new FormClaims(options.fresh ? [] : (run.states?.formErrors ?? []));
       memo.units.register("triggers", seenTriggers);
       memo.units.register("claims", formClaims.claimed);
       /** What one page added, in the order the probe found it. */
