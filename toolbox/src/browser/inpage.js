@@ -2944,12 +2944,115 @@
       if (form && (operableKind(element) === "search" || closestComposed(form, "[role=search],search"))) group.kind = "search";
       // A click on a label operates its control: the way to use a radio button or checkbox that is visually hidden.
       const labels = member(element, "labels") ? [...member(element, "labels")].map((label) => ({ path: path(label).join(" >>> "), structural: structuralPath(label).join(" >>> ") })) : [];
-      group.members.push({ path: path(element).join(" >>> "), structural: structuralPath(element).join(" >>> "), kind: operableKind(element), ...(labels.length > 0 ? { labels } : {}) });
       const name = nameOf(element);
+      group.members.push({ path: path(element).join(" >>> "), structural: structuralPath(element).join(" >>> "), kind: operableKind(element), name, ...(labels.length > 0 ? { labels } : {}) });
       if (name && !group.names.includes(name)) group.names.push(name);
       groups.set(key, group);
     }
-    return [...groups.values()].map(({ names, ...group }) => ({ ...group, text: names.slice(0, 5).join(", ").slice(0, 160) }));
+    return [...groups.values()].map(({ names, ...group }) => ({ ...group, text: names.slice(0, 5).join(", ").slice(0, 160) })).concat(carousels());
+  }
+
+  const CAROUSEL_CLASS = /(?:^|[\s_-])(?:swiper|slick|splide|glide|flickity|carousel|carrousel|galerij)(?:$|[\s_-])/i;
+  const SLIDE_TAGS = ["img", "picture", "figure", "li", "article"];
+  /** A word for one picture or block of a series. A step of a form or a score is no slide. */
+  const SLIDE_WORD = "(?:foto|slide|dia|beeld|afbeelding|plaatje|photo|image|picture)(?:'s|’s|s|en)?\\b:?";
+  const SLIDE_NUMBERS = "(\\d{1,2})\\s*(?:van|of|\\/)\\s*(\\d{1,2})";
+  /** "Foto 1 van 3", "slide 2 / 5", "afbeelding 1 of 4", "1 van 3 foto's": the numbers only next to a slide word. */
+  const SLIDE_COUNTER = [new RegExp(`(?:^|\\s)${SLIDE_WORD}\\s{0,3}${SLIDE_NUMBERS}(?!\\d)`, "i"), new RegExp(`(?:^|\\s)${SLIDE_NUMBERS}\\s{0,3}${SLIDE_WORD}`, "i")];
+  /** A slide smaller than this is an icon or a dot, not a picture or block of a series. */
+  const MIN_SLIDE = { width: 40, height: 20 };
+
+  /**
+   * Carousels: one picture or block at a time out of several, changed by swiping, a button or
+   * by itself. One that is only swiped has no control with a role or a Tab stop, so it is
+   * counted by what it is: an element that hears a press or a click, or has the class of a
+   * carousel, with at least two alike slides of which one is in view and one of the same size
+   * hidden or outside its box, or with a counter such as "Foto 1 van 3". A control or a form is
+   * none: it is counted as what it is. Of carousels inside each other the innermost counts. Each is
+   * one group, the element itself its member.
+   */
+  function carousels() {
+    const hears = (element) => {
+      try {
+        return ownWorld ? ask("down", element) || ask("click", element) : downTargets.has(element) || clickTargets.has(element);
+      } catch {
+        return false;
+      }
+    };
+    const outside = (rect, box) => rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom;
+    // The size of a slide: as drawn, or for a picture that is not drawn the size its attributes give it.
+    const sizeOf = (child) => {
+      const rect = child.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) return { width: rect.width, height: rect.height, rect };
+      const picture = child.localName === "img" ? child : child.querySelector?.("img");
+      const width = Number(picture?.getAttribute("width")) || 0;
+      const height = Number(picture?.getAttribute("height")) || 0;
+      return { width, height, rect: null };
+    };
+    const comparable = (a, b) => a.width >= b.width / 2 && a.width <= b.width * 2 && a.height >= b.height / 2 && a.height <= b.height * 2;
+    // Alike children: the same element and class, pictures, figures, list items or slides; on the element or up to two levels in (a track in a wrapper).
+    // One has to be in view and another of about its size waiting: hidden, or beside it outside the box of the carousel or the track.
+    const slides = (element) => {
+      const box = element.getBoundingClientRect();
+      const levels = [element, ...element.children, ...[...element.children].flatMap((child) => [...child.children])].slice(0, 60);
+      for (const holder of levels) {
+        const alike = new Map();
+        for (const child of holder.children) {
+          if (!SLIDE_TAGS.includes(child.localName) && !/slide/i.test(child.getAttribute("class") ?? "")) continue;
+          // A decorative picture, such as an icon that swaps with another, is no slide.
+          if (child.localName === "img" && child.getAttribute("aria-hidden") === "true") continue;
+          const key = `${child.localName}.${child.getAttribute("class") ?? ""}`;
+          alike.set(key, [...(alike.get(key) ?? []), child]);
+        }
+        const track = holder.getBoundingClientRect();
+        for (const children of alike.values()) {
+          if (children.length < 2) continue;
+          const sized = children.map((child) => ({ child, ...sizeOf(child) })).filter((entry) => entry.width >= MIN_SLIDE.width && entry.height >= MIN_SLIDE.height);
+          const waiting = (entry) => entry.child.hidden || entry.child.getAttribute("aria-hidden") === "true" || !entry.child.checkVisibility() || entry.rect === null || outside(entry.rect, box) || outside(entry.rect, track);
+          const inView = sized.filter((entry) => !waiting(entry));
+          const away = sized.filter(waiting);
+          if (inView.length > 0 && away.some((entry) => inView.some((shown) => comparable(entry, shown)))) return { count: children.length };
+        }
+      }
+      return null;
+    };
+    const counter = (element) => {
+      for (const inner of element.querySelectorAll("*")) {
+        if (inner.children.length > 0 || squash(inner.textContent ?? "") === "") continue;
+        // The counter in one text, or split over the elements of a short line: "<span>Foto</span> <span>1 van 3</span>".
+        for (const holder of [inner, inner.parentElement]) {
+          const own = squash(holder?.textContent ?? "");
+          if (!holder || own.length > 40) continue;
+          for (const pattern of SLIDE_COUNTER) {
+            const match = pattern.exec(own);
+            if (match && Number(match[1]) >= 1 && Number(match[1]) <= Number(match[2]) && Number(match[2]) >= 2) return own;
+          }
+        }
+      }
+      return null;
+    };
+    const candidates = [];
+    for (const element of deepElements(document.body)) {
+      if (!CAROUSEL_CLASS.test(element.getAttribute("class") ?? "") && !hears(element)) continue;
+      // A control or a form is counted as what it is: a button with two icons or a form of steps is no carousel.
+      if (element.matches(`${OPERABLE},${OPERABLE_FORM}`) || closestComposed(element, OPERABLE_FORM)) continue;
+      if (element.matches("main,header,footer,nav,[role=main]") || element.querySelector("main,header,footer,nav,[role=main]") || !isVisible(element)) continue;
+      const series = slides(element);
+      const shown = counter(element);
+      if (series === null && shown === null) continue;
+      candidates.push({ element, series, shown });
+    }
+    // Inside each other the innermost counts: an element around a carousel, such as a section that hears a click or the wrapper of a track, only holds it.
+    // A counter alone inside a series of slides is a part of that carousel, not one of its own: the footer with "Foto 1 van 3" of a gallery.
+    const found = candidates.filter((candidate) => {
+      if (candidates.some((inner) => inner !== candidate && isComposedAncestor(candidate.element, inner.element) && (inner.series !== null || candidate.series === null))) return false;
+      return candidate.series !== null || !candidates.some((outer) => outer !== candidate && outer.series !== null && isComposedAncestor(outer.element, candidate.element));
+    });
+    return found.map(({ element, series, shown }) => {
+      const name = (element.getAttribute("aria-label") || shown || `${series.count} beelden`).slice(0, 60);
+      const at = path(element).join(" >>> ");
+      return { key: `carousel ${at}`, kind: "carousel", path: at, region: region(element), inMain: closestComposed(element, "main,[role=main]") !== null, text: name, members: [{ path: at, structural: structuralPath(element).join(" >>> "), kind: "carousel", name }] };
+    });
   }
 
   /** Checkboxes, radio buttons, switches and select lists: controls whose value a user changes in place. */

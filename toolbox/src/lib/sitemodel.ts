@@ -260,6 +260,9 @@ export const REVIEW_MISSING = "review-missing";
 /** The check for a state picture that the review of the gate rejected. */
 export const REVIEW_STATE_CHECK = "review-state";
 
+/** The check that lays what there is to operate next to the model, in the gate and in `check-site`. An accepted gap of it holds only for a carousel: a counted control is a part of the site, not a property of it. */
+export const MODEL_COVERS_CONTROLS = "model-covers-controls";
+
 /** How `replaySteps` says that a step did not find its element, and that the steps ran but the postcondition does not hold. */
 export const STEP_NOT_FOUND_NL = "vond het element niet terug";
 export const POSTCONDITION_NOT_HELD_NL = "na de stappen geldt de postconditie niet";
@@ -267,9 +270,13 @@ export const POSTCONDITION_NOT_HELD_NL = "na de stappen geldt de postconditie ni
 /**
  * The entry of the model that accepts a gap. For a component that did not open on a page type
  * only an entry that names that component: an entry without one matches nothing. The same for
- * a rejected state picture and its state. Nor does an entry that does not say who decided it.
+ * a rejected state picture and its state. For what there is to operate only a carousel: what the
+ * code took for one may be a row of pictures that does not change, while a form or a button is
+ * there to be captured (`kind` is the kind of the counted group). Nor does an entry that does not
+ * say who decided it.
  */
-export function acceptedGapFor(model: Pick<SiteModel, "acceptedGaps"> | null | undefined, gap: { check: string; page: string | null; component?: string | undefined; state?: string | undefined }): AcceptedGap | undefined {
+export function acceptedGapFor(model: Pick<SiteModel, "acceptedGaps"> | null | undefined, gap: { check: string; page: string | null; component?: string | undefined; state?: string | undefined; kind?: unknown }): AcceptedGap | undefined {
+  if (gap.check === MODEL_COVERS_CONTROLS && gap.kind !== "carousel") return undefined;
   return (model?.acceptedGaps ?? []).find((entry) => entry.check === gap.check && entry.page === gap.page && ACCEPTED_GAP_DECIDERS.includes(entry.decidedBy) && (gap.check !== NOT_OPENED_ON_PAGE_TYPE || (entry.component !== undefined && entry.component === gap.component)) && (gap.check !== REVIEW_STATE_CHECK || (entry.state !== undefined && entry.state === gap.state)));
 }
 

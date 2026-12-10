@@ -75,11 +75,11 @@ before(async () => {
     components: [
       // The questions stand on one page type; the model says two.
       { id: "vraag", type: "accordion", descriptionNl: "Uitklapper met een vraag en haar antwoord", pageTypes: [typeWithQuestions, typeWithoutQuestions], viewport: null, recipe: "component-vraag", postcondition: { kind: "expanded", selector: ".vraag" } },
-      // What else there is to operate on the two pages, so that the count of check-site is satisfied.
-      { id: "zoeken", type: "search", descriptionNl: "Zoekveld in de kop", pageTypes: all, viewport: null, recipe: null, postcondition: null, notOpenedNl: NOT_OPENED },
+      // What else there is to operate on the two pages, so that the count of check-site is satisfied: a component without a recipe names what it covers.
+      { id: "zoeken", type: "search", descriptionNl: "Zoekveld Zoek op de site in de kop", pageTypes: all, viewport: null, recipe: null, postcondition: null, notOpenedNl: NOT_OPENED },
       { id: "menuknop", type: "menu", descriptionNl: "Menuknop op een smal scherm", pageTypes: all, viewport: { maxWidth: 720 }, recipe: null, postcondition: null, notOpenedNl: NOT_OPENED },
-      { id: "chat", type: "chat", descriptionNl: "Chatvenster", pageTypes: all, viewport: null, recipe: null, postcondition: null, notOpenedNl: NOT_OPENED },
-      { id: "overig", type: "other", descriptionNl: "Losse knoppen op de pagina", pageTypes: all, viewport: null, recipe: null, postcondition: null, notOpenedNl: NOT_OPENED },
+      { id: "chat", type: "chat", descriptionNl: "Chatvenster achter de knop Chat met ons", pageTypes: all, viewport: null, recipe: null, postcondition: null, notOpenedNl: NOT_OPENED },
+      { id: "overig", type: "other", descriptionNl: "Losse knoppen op de pagina: Uitleg bij de tijden, en Ja en Nee onder de vragen", pageTypes: all, viewport: null, recipe: null, postcondition: null, notOpenedNl: NOT_OPENED },
     ],
     processes: [],
     frames: context.frames.map((frame) => ({ address: frame.address, class: "no-content", descriptionNl: "Leeg venster", reasonNl: "Toont de bezoeker niets." })),

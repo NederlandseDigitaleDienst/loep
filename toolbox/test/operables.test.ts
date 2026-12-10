@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { call } from "../src/browser/call.ts";
 import { INPAGE_PATH, launchBrowser, newContext } from "../src/browser/session.ts";
-import { mergeWidths, modelTouches, uncoveredOperables, type CountedPage, type OperableGroup, type RecipeSteps } from "../src/lib/operables.ts";
-import type { SiteModel } from "../src/lib/sitemodel.ts";
+import { MODEL_COVERS_CONTROLS, mergeWidths, modelTouches, uncoveredOperables, type CountedPage, type OperableGroup, type RecipeSteps } from "../src/lib/operables.ts";
+import { acceptedGapFor, type SiteModel } from "../src/lib/sitemodel.ts";
 
 const group = (kind: OperableGroup["kind"], path: string, text: string, members: string[], more: Partial<OperableGroup> = {}): OperableGroup => ({ key: `${kind} ${path}`, kind, path, region: "main", inMain: true, text, members: members.map((member) => ({ path: member, structural: `html > body > main > ${member.replace("#", "x-")}`, kind: "field" })), ...more });
 const step = (target: string, command = "click"): RecipeSteps["steps"][number] => ({ command, args: [], options: {}, target: [target] });
@@ -71,7 +71,7 @@ test("a component that could not be opened accounts for controls of its kind, an
   const counted: CountedPage[] = [{ pageType: "start", url: "https://site.nl/", groups: [slider, player] }];
   assert.deepEqual(uncoveredOperables(model(), RECIPES, counted).uncovered.map((entry) => entry.group.kind), ["slider", "player"]);
   const described = model();
-  described.components.push({ id: "prijs", type: "other", descriptionNl: "Schuifregelaar", pageTypes: ["start"], viewport: null, recipe: null, postcondition: null, notOpenedNl: "Slepen kan niet." });
+  described.components.push({ id: "prijs", type: "other", descriptionNl: "Schuifregelaar voor de hoogste prijs", pageTypes: ["start"], viewport: null, recipe: null, postcondition: null, notOpenedNl: "Slepen kan niet." });
   described.content = [{ id: "video", kind: "video", descriptionNl: "Video", pageTypes: ["start"] }];
   assert.deepEqual(uncoveredOperables(described, RECIPES, counted).uncovered, []);
   // A component of another kind does not: an accordion says nothing about a slider.
@@ -119,6 +119,149 @@ test("a click on the label of a control operates the control, and a key operates
   assert.equal(uncoveredOperables(...withChoice([{ command: "key", args: ["ArrowDown"], options: {}, target: null }]), counted).uncovered.length, 1, "a key without what had focus says nothing");
 });
 
+const recipeless = (id: string, type: SiteModel["components"][number]["type"], descriptionNl: string, pageTypes: string[], more: Partial<SiteModel["components"][number]> = {}): SiteModel["components"][number] => ({ id, type, descriptionNl, pageTypes, viewport: null, recipe: null, postcondition: null, notOpenedNl: "Ging niet open.", ...more });
+const named = (entry: OperableGroup, names: string[]): OperableGroup => ({ ...entry, members: entry.members.map((member, index) => ({ ...member, name: names[index] ?? "" })) });
+
+test("a click on an element inside a control operates the control: a span in a button", () => {
+  // As on the dashboard: the recipe clicks the text inside the button of an accordion.
+  const more = named(group("disclosure", "#meer-1", "Meer over de eisen, Meer over de wet", ["#meer-1", "#meer-2"]), ["Meer over de eisen", "Meer over de wet"]);
+  const counted: CountedPage[] = [{ pageType: "start", url: "https://site.nl/", groups: [more] }];
+  const withRecipe = (target: string): [SiteModel, Record<string, RecipeSteps>] => [{ ...model(), components: [...model().components, { id: "accordeon", type: "accordion", descriptionNl: "Uitleg", pageTypes: ["start"], viewport: null, recipe: "component-accordeon", postcondition: { kind: "visible", selector: "#paneel" } }] }, { ...RECIPES, "component-accordeon": { start: { url: "https://site.nl/" }, steps: [step(target)] } }];
+  const inside = uncoveredOperables(...withRecipe("#meer-1 > span"), counted);
+  assert.deepEqual(inside.uncovered, []);
+  assert.deepEqual(inside.groups[0]!.coveredBy, [{ id: "accordeon", kind: "component", namesNl: ["Meer over de eisen"] }], "the sheet can name which control the recipe operates");
+  assert.equal(uncoveredOperables(...withRecipe("#meer-10"), counted).uncovered.length, 1, "an element whose path only starts the same is not inside");
+});
+
+test("a component without a recipe covers only a group it names, and says so when it does not", () => {
+  // As on the dashboard: a filter of type other without a recipe covered every expander on its page types.
+  const toggles = named(group("choice", "#niveau", "A: Voldoet volledig tonen, B: Voldoet gedeeltelijk tonen", ["#a", "#b"]), ["A: Voldoet volledig tonen", "B: Voldoet gedeeltelijk tonen"]);
+  const source = named(group("disclosure", "#bron", "Waar komt deze informatie vandaan?", ["#bron"]), ["Waar komt deze informatie vandaan?"]);
+  const counted: CountedPage[] = [{ pageType: "start", url: "https://site.nl/", groups: [toggles, source] }];
+  const filter = { ...model(), components: [...model().components, recipeless("niveau-filter", "other", "Vakjes om statusniveaus te tonen", ["start"])] };
+  const open = uncoveredOperables(filter, RECIPES, counted).uncovered;
+  assert.deepEqual(open.map((entry) => entry.group.path), ["#niveau", "#bron"]);
+  assert.match(open[1]!.problemNl, /Onderdeel "niveau-filter" heeft geen recept en is van een soort dat dit kan zijn, maar noemt het niet\. Is dit wat dat onderdeel bedoelt, noem dan "Waar komt deze informatie vandaan\?" in descriptionNl of notOpenedNl van dat onderdeel\./);
+  filter.components.at(-1)!.descriptionNl = "Vakjes A: voldoet volledig tot en met E om statusniveaus te tonen";
+  assert.deepEqual(uncoveredOperables(filter, RECIPES, counted).uncovered.map((entry) => entry.group.path), ["#bron"], "named in the description, the toggles are covered; the expander is not");
+  // A short name counts as a word of its own: "Ja" in "Ja en Nee", not in "Jaarverslag".
+  const yesNo: CountedPage[] = [{ pageType: "start", url: "https://site.nl/", groups: [named(group("button", "#ja", "Ja, Nee", ["#ja", "#nee"]), ["Ja", "Nee"])] }];
+  const feedback = (descriptionNl: string): SiteModel => ({ ...model(), components: [recipeless("oordeel", "other", descriptionNl, ["start"])] });
+  assert.deepEqual(uncoveredOperables(feedback("Knoppen Ja en Nee onder de vragen"), RECIPES, yesNo).uncovered, []);
+  assert.equal(uncoveredOperables(feedback("Knop bij het Jaarverslag"), RECIPES, yesNo).uncovered.length, 1);
+});
+
+test("a block outside the content is covered by a component without a recipe only on a page type where it was counted, or everywhere", () => {
+  // As on ciz: a chat component of the live chat page covered the chat button on every page.
+  const chatButton = named(group("disclosure", "body > chat-widget >>> button", "Chat openen", ["#chat-open"], { inMain: false, region: null }), ["Chat openen"]);
+  const counted: CountedPage[] = [{ pageType: "contact", url: "https://site.nl/contact", groups: [chatButton] }];
+  const chat = { ...model(), components: [...model().components, recipeless("chatbot", "chat", "Chat openen met een medewerker", ["start"])] };
+  const open = uncoveredOperables(chat, RECIPES, counted).uncovered;
+  assert.equal(open.length, 1);
+  assert.match(open[0]!.problemNl, /Onderdeel "chatbot" noemt het wel, maar heeft geen van de paginatypen waarop dit blok geteld is in pageTypes\./);
+  chat.components.at(-1)!.pageTypes = ["start", "contact"];
+  assert.deepEqual(uncoveredOperables(chat, RECIPES, counted).uncovered, []);
+  chat.components.at(-1)!.pageTypes = ["start"];
+  chat.components.at(-1)!.siteWide = true;
+  assert.deepEqual(uncoveredOperables(chat, RECIPES, counted).uncovered, [], "a component on every page type covers it");
+});
+
+test("the same group open on more page types is one refusal that names them all", () => {
+  const readAloud = (path: string): OperableGroup => named(group("disclosure", path, "Lees voor", [path]), ["Lees voor"]);
+  const counted: CountedPage[] = [
+    { pageType: "start", url: "https://site.nl/", groups: [readAloud("#lees")] },
+    { pageType: "contact", url: "https://site.nl/contact", groups: [readAloud("article > #lees")] },
+  ];
+  const { counted: total, uncovered } = uncoveredOperables(model(), RECIPES, counted);
+  assert.equal(total, 2);
+  assert.equal(uncovered.length, 1);
+  assert.deepEqual(uncovered[0]!.pageTypes, ["start", "contact"]);
+  assert.match(uncovered[0]!.problemNl, /^paginatypen "start" en "contact" \(op de representatieve pagina van elk, zoals https:\/\/site\.nl\/\): een uitklapper met de tekst "Lees voor"/);
+});
+
+test("a group without a name a component could name is covered by a component without a recipe of a fitting type, and the refusal asks nothing that cannot work", () => {
+  // A close button "×", a help button "?", pages "1", "2", "3" and an icon button without a name: no description can name them, so the explorer looped on the refusal.
+  for (const names of [["×"], ["?"], ["1", "2", "3"], [""]]) {
+    const counted: CountedPage[] = [{ pageType: "start", url: "https://site.nl/", groups: [named(group("button", "#knop", names.filter(Boolean).join(", "), names.map((_, index) => `#knop-${index}`)), names)] }];
+    const open = uncoveredOperables(model(), RECIPES, counted).uncovered;
+    assert.equal(open.length, 1, `${JSON.stringify(names)}: nothing in the model`);
+    assert.doesNotMatch(open[0]!.problemNl, /noem dan|met "[^"]{0,1}" in descriptionNl/, `${JSON.stringify(names)}: asks for no name that cannot be found`);
+    assert.match(open[0]!.problemNl, /met in descriptionNl wat het is/);
+    const covered = uncoveredOperables({ ...model(), components: [recipeless("knoppen", "other", "Knop rechtsboven in de inhoud", ["start"])] }, RECIPES, counted);
+    assert.deepEqual(covered.uncovered, [], `${JSON.stringify(names)}: a component of a fitting type on the page type covers it`);
+    assert.equal(uncoveredOperables({ ...model(), components: [recipeless("knoppen", "other", "Knop rechtsboven", ["contact"])] }, RECIPES, counted).uncovered.length, 1, `${JSON.stringify(names)}: not on another page type`);
+    assert.equal(uncoveredOperables({ ...model(), components: [recipeless("speler", "player", "Speler", ["start"])] }, RECIPES, counted).uncovered.length, 1, `${JSON.stringify(names)}: nor of a type that cannot be a button`);
+  }
+  // One name that can be found is enough to ask for it: "Volgende" next to "1" and "2".
+  const pages: CountedPage[] = [{ pageType: "start", url: "https://site.nl/", groups: [named(group("button", "#pagina", "1, 2, Volgende", ["#p1", "#p2", "#volgende"]), ["1", "2", "Volgende"])] }];
+  const open = uncoveredOperables({ ...model(), components: [recipeless("paginering", "other", "Knoppen onder de lijst", ["start"])] }, RECIPES, pages).uncovered;
+  assert.match(open[0]!.problemNl, /noem dan "Volgende" in descriptionNl/);
+});
+
+test("a name counts at the start of a word in the description, not inside one", () => {
+  const button = (name: string): CountedPage[] => [{ pageType: "start", url: "https://site.nl/", groups: [named(group("disclosure", "#knop", name, ["#knop"]), [name])] }];
+  const covers = (descriptionNl: string, name: string): boolean => uncoveredOperables({ ...model(), components: [recipeless("onderdeel", "other", descriptionNl, ["start"], { notOpenedNl: "Deed niets." })] }, RECIPES, button(name)).uncovered.length === 0;
+  assert.equal(covers("Map die geopend wordt", "Open"), false, "Open is not inside geopend");
+  assert.equal(covers("Knop Open boven de kaart", "Open"), true);
+  assert.equal(covers("Voorleesknoppen van ReadSpeaker", "Read"), true, "at the start of a word: the button of ReadSpeaker is called Read");
+  assert.equal(covers("Het afspraakformulier", "Afspraak"), true);
+  assert.equal(covers("Een herafspraak maken", "Afspraak"), false, "not inside a word");
+});
+
+test("a refusal for more page types names each once, keeps groups without a name apart, and merges only where the advice holds for each", () => {
+  const readAloud = (path: string): OperableGroup => named(group("disclosure", path, "Lees voor", [path]), ["Lees voor"]);
+  const twice: CountedPage[] = [{ pageType: "start", url: "https://site.nl/", groups: [readAloud("#lees"), readAloud("aside > #lees")] }];
+  assert.deepEqual(uncoveredOperables(model(), RECIPES, twice).uncovered.map((entry) => entry.pageTypes), [["start"]], "no \"start\" en \"start\"");
+  // Two icon buttons without a name on two page types are two things, not one.
+  const icon = (path: string): OperableGroup => named(group("button", path, "", [path]), [""]);
+  const nameless: CountedPage[] = [
+    { pageType: "start", url: "https://site.nl/", groups: [icon("#icoon")] },
+    { pageType: "contact", url: "https://site.nl/contact", groups: [icon("#ander-icoon")] },
+  ];
+  assert.deepEqual(uncoveredOperables(model(), RECIPES, nameless).uncovered.map((entry) => [entry.pageTypes, entry.group.path]), [[["start"], "#icoon"], [["contact"], "#ander-icoon"]]);
+  // A component without a recipe on one of the page types only: naming it there would cover one, so the refusals stay apart and each says what holds there.
+  const both: CountedPage[] = [
+    { pageType: "start", url: "https://site.nl/", groups: [readAloud("#lees")] },
+    { pageType: "contact", url: "https://site.nl/contact", groups: [readAloud("#lees")] },
+  ];
+  const open = uncoveredOperables({ ...model(), components: [recipeless("voorlezen", "other", "Dienst die de pagina voorleest", ["start"])] }, RECIPES, both).uncovered;
+  assert.deepEqual(open.map((entry) => entry.pageTypes), [["start"], ["contact"]]);
+  assert.match(open[0]!.problemNl, /Onderdeel "voorlezen" heeft geen recept.*noem dan "Lees voor"/);
+  assert.doesNotMatch(open[1]!.problemNl, /voorlezen/);
+  // A component that names it on another page type gives one refusal again: the advice is then to add the page types to that component, which holds for both.
+  const elsewhere = uncoveredOperables({ ...model(), components: [recipeless("voorlezen", "other", "Dienst die de pagina voorleest", ["start"]), recipeless("leesknop", "other", "Knop Lees voor", ["elders"])] }, RECIPES, both).uncovered;
+  assert.deepEqual(elsewhere.map((entry) => entry.pageTypes), [["start", "contact"]]);
+  assert.match(elsewhere[0]!.problemNl, /Onderdeel "leesknop" noemt het wel, maar heeft deze paginatypen niet in pageTypes/);
+  // With the component on both, it is one refusal again, and the advice holds for both.
+  const merged = uncoveredOperables({ ...model(), components: [recipeless("voorlezen", "other", "Dienst die de pagina voorleest", ["start", "contact"])] }, RECIPES, both).uncovered;
+  assert.deepEqual(merged.map((entry) => entry.pageTypes), [["start", "contact"]]);
+  assert.match(merged[0]!.problemNl, /Onderdeel "voorlezen" heeft geen recept/);
+});
+
+test("an accepted gap of the count holds for a carousel only, in the count and in the gate alike", () => {
+  const accepted = { check: MODEL_COVERS_CONTROLS, page: "https://site.nl/contact", reasonNl: "Een rij foto's die niet wisselt.", observation: "verken-0001", decidedBy: "verkenner" as const };
+  const form = group("form", "#bestellen", "Naam, Bestellen", ["#klant", "#bestel"]);
+  const counted: CountedPage[] = [{ pageType: "contact", url: "https://site.nl/contact", groups: [form] }];
+  assert.equal(uncoveredOperables({ ...model(), acceptedGaps: [accepted] }, RECIPES, counted).uncovered.length, 1, "a form is not accepted away");
+  // The gate asks the same rule with the kind it measured.
+  assert.equal(acceptedGapFor({ acceptedGaps: [accepted] }, { check: MODEL_COVERS_CONTROLS, page: "https://site.nl/contact", kind: "form" }), undefined);
+  assert.equal(acceptedGapFor({ acceptedGaps: [accepted] }, { check: MODEL_COVERS_CONTROLS, page: "https://site.nl/contact" }), undefined, "nor without a kind");
+  assert.equal(acceptedGapFor({ acceptedGaps: [accepted] }, { check: MODEL_COVERS_CONTROLS, page: "https://site.nl/contact", kind: "carousel" }), accepted);
+});
+
+test("a carousel is covered by a component of type carousel, by moving content, or by an accepted gap on its page", () => {
+  const carousel: OperableGroup = { key: "carousel div.galerij", kind: "carousel", path: "main > div.galerij", region: "main", inMain: true, text: "Foto 1 van 3", members: [{ path: "main > div.galerij", structural: "html > body > main > div", kind: "carousel", name: "Foto 1 van 3" }] };
+  const counted: CountedPage[] = [{ pageType: "contact", url: "https://site.nl/contact", groups: [carousel] }];
+  const open = uncoveredOperables(model(), RECIPES, counted).uncovered;
+  assert.match(open[0]!.problemNl, /een carrousel met de tekst "Foto 1 van 3" op main > div\.galerij, in main staat niet in het sitemodel\..*type carousel.*acceptedGaps met check "model-covers-controls"/);
+  // A component of another type without a recipe that names it does not: a carousel is not a button.
+  assert.equal(uncoveredOperables({ ...model(), components: [recipeless("fotos", "other", "Foto 1 van 3", ["contact"])] }, RECIPES, counted).uncovered.length, 1);
+  assert.deepEqual(uncoveredOperables({ ...model(), components: [recipeless("galerij", "carousel", "Fotogalerij die met vegen wisselt", ["contact"])] }, RECIPES, counted).uncovered, []);
+  assert.equal(uncoveredOperables({ ...model(), components: [recipeless("galerij", "carousel", "Fotogalerij", ["start"])] }, RECIPES, counted).uncovered.length, 1, "on another page type only");
+  assert.deepEqual(uncoveredOperables({ ...model(), content: [{ id: "banner", kind: "moving", descriptionNl: "Wisselende foto's", pageTypes: ["contact"] }] }, RECIPES, counted).uncovered, []);
+  assert.deepEqual(uncoveredOperables({ ...model(), acceptedGaps: [{ check: "model-covers-controls", page: "https://site.nl/contact", reasonNl: "Een rij foto's die niet wisselt.", observation: "verken-0001", decidedBy: "verkenner" }] }, RECIPES, counted).uncovered, []);
+});
+
 test("the page is counted in groups: a form with its fields, tabs, a player, alike buttons, and no plain links", async () => {
   const browser = await launchBrowser();
   try {
@@ -162,4 +305,52 @@ test("the page is counted in groups: a form with its fields, tabs, a player, ali
   } finally {
     await browser.close();
   }
+});
+
+/** The carousels the in-page library counts on a page; `listen` are selectors of elements that get a click listener, as a script of the site would add. */
+async function countedCarousels(body: string, listen: string[]): Promise<[string, string][]> {
+  const browser = await launchBrowser();
+  try {
+    const context = await newContext(browser);
+    await context.addInitScript({ path: INPAGE_PATH });
+    const page = await context.newPage();
+    await page.setContent(`<!doctype html><html lang="nl"><body><main>${body}</main></body></html>`);
+    await page.evaluate((selectors) => {
+      for (const selector of selectors) document.querySelector(selector)!.addEventListener("pointerdown", () => undefined);
+    }, listen);
+    const groups = await call<OperableGroup[]>(page, "operables");
+    return groups.filter((entry) => entry.kind === "carousel").map((entry) => [entry.path, entry.text]);
+  } finally {
+    await browser.close();
+  }
+}
+
+// A picture that loads: a broken one shows its alt text in a small box, and that is no slide.
+const GIF = "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22200%22%20height%3D%22100%22%2F%3E";
+// The photo series of the fixture site: three pictures, two hidden, a counter in a footer with a class like the gallery's, a listener for the pointer and no control.
+const GALLERY = `<div class="galerij"><img src="${GIF}" width="200" height="100" alt="Ingang"><img src="${GIF}" width="200" height="100" alt="Rekken" hidden><img src="${GIF}" width="200" height="100" alt="Uitgang" hidden><div class="galerij-voet"><span class="galerij-teller">Foto 1 van 3</span><span>Veeg naar links of rechts</span></div></div>`;
+const SWIPER = `<div class="swiper"><div class="swiper-wrapper" style="display:flex;overflow:hidden;width:200px"><div class="swiper-slide" style="flex:0 0 200px;height:50px">A</div><div class="swiper-slide" style="flex:0 0 200px;height:50px">B</div></div></div>`;
+
+test("a carousel that is only swiped is counted as one, and one in a class of a carousel library", async () => {
+  assert.deepEqual(await countedCarousels(`${GALLERY}<div id="los"><img src="${GIF}" width="200" height="100" alt="Kaart"></div>${SWIPER}`, [".galerij", "#los"]), [
+    ["html > body > main > div:nth-of-type(1)", "Foto 1 van 3"],
+    // The innermost of the two elements with the class of the library: the track that holds the slides.
+    ["html > body > main > div:nth-of-type(3) > div", "2 beelden"],
+  ]);
+});
+
+test("what hears a click and holds alike children is no carousel when it is a control, a form of steps, a score or a list with a hidden item", async () => {
+  // Each heard a click and came back as a carousel: a button with two icons of which one is hidden, a step counter of a form, a score, and results of which one is hidden behind "Toon meer".
+  const body = `<button id="toggle" aria-expanded="false">Meer <img src="${GIF}" width="10" height="10" alt=""><img src="${GIF}" width="10" height="10" alt="" hidden></button>
+<div id="iconen"><img src="${GIF}" width="200" height="100" alt="Kaart"><img src="${GIF}" width="200" height="100" alt="" aria-hidden="true" hidden></div>
+<div id="stappen"><p>Stap 1 van 4</p><label>Naam <input></label></div>
+<div id="review"><p>Score 4/5</p><button>Lees</button></div>
+<div id="results"><ul><li>R1</li><li>R2</li><li style="display:none">R3</li></ul><button>Toon meer</button></div>`;
+  assert.deepEqual(await countedCarousels(body, ["#toggle", "#iconen", "#stappen", "#review", "#results"]), []);
+});
+
+test("a real carousel inside an element that hears a click and holds a list is counted itself", async () => {
+  // The section holds a list with a hidden item and the gallery: before, the section was taken for the carousel and the gallery inside it was not looked at.
+  const body = `<section id="blok"><ul><li style="width:200px;height:40px">Een</li><li style="width:200px;height:40px" hidden>Twee</li></ul>${GALLERY}</section>`;
+  assert.deepEqual(await countedCarousels(body, ["#blok", ".galerij"]), [["#blok > div", "Foto 1 van 3"]]);
 });
