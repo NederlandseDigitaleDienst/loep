@@ -20,7 +20,8 @@ import { acceptedGapFor, frameAddress, frameEntry, frameStanding, pageTypeOf, RE
 import { isLasting, newestPerOrigin, refusedRunNl, siteOutages } from "../session/blockade.ts";
 import { drawMarks } from "../session/marks.ts";
 import { coversContent, type Overlay } from "../session/recipe.ts";
-import type { CapturedState } from "./modelsweep.ts";
+import type { CapturedState, StatePicture } from "./modelsweep.ts";
+import { regionPlaceNl } from "../session/effect.ts";
 import { missedNl } from "../lib/sweepstamp.ts";
 import { fixedByReason, REFUSED_FOR_RUN, sweepCoverageGaps, sweepRunGaps } from "../lib/sweep-coverage.ts";
 
@@ -383,6 +384,22 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
       limitationNl: `Bij het vastleggen van deze toestand ${missedNl(state.notLoaded!, true)}. Het beeld en de metingen van deze toestand zijn gemaakt zonder ${state.notLoaded!.length === 1 ? "dat bestand" : "die bestanden"}. Of een bezoeker ${state.notLoaded!.length === 1 ? "het" : "ze"} wel krijgt, is niet vastgesteld.`,
     }));
   add("state-resource-not-loaded", notLoadedGaps, "elke toestand is vastgelegd met de stylesheets en scripts van de site zelf");
+
+  // A state whose picture missed it: what it changed was not in the window, or it was gone by the time of the picture. The sweep
+  // frames the picture on what the recipe changed and opens the state once more when it was gone, so a new sweep takes the picture
+  // again. The recipe did open the state: the explorer has nothing to change, and no reviewer gets a picture that does not show it.
+  const pictureGaps: Gap[] = (run.siteStates?.states ?? [])
+    .filter((state) => state.reached && missedInPicture(state) !== null)
+    .map((state) => ({
+      check: STATE_NOT_IN_PICTURE,
+      page: null,
+      url: state.url,
+      state: state.id,
+      missingNl: `${missedInPicture(state)!} Het beeld toont de toestand dus niet, en gaat niet naar de beoordeling. Draai collect opnieuw: dat maakt het beeld nog een keer.`,
+      fixedBy: "sweep" as const,
+      limitationNl: `${missedInPicture(state)!} Dat gebeurde ook bij een nieuwe opname. Er is van deze toestand geen beeld dat haar toont; de metingen zijn wel gedaan.`,
+    }));
+  add(STATE_NOT_IN_PICTURE, pictureGaps, "elke toestand staat in haar eigen beeld");
 
   // A page measured while a stylesheet or script of the site itself did not arrive: what was measured is not the page a visitor gets.
   // A new sweep measures it once more; missed again there, it is a limitation: a file that keeps missing can be the site itself.
@@ -795,6 +812,47 @@ const operatesNl = (names: string[]): string => {
   return `bedient hier ${shown.join(", ")}${named.length > shown.length ? ` en ${named.length - shown.length} meer` : ""}`;
 };
 
+/** The check of the gate for a picture that missed its state. */
+export const STATE_NOT_IN_PICTURE = "state-not-in-picture";
+
+/** Why the picture of a state does not show it, in Dutch; null when it does or when that is not known. */
+export function missedInPicture(state: Pick<CapturedState, "picture">): string | null {
+  if (state.picture?.heldAfterPicture === false) return "De toestand was weg op het moment dat het beeld werd gemaakt, ook nadat ze nog een keer was geopend.";
+  if (state.picture?.inPicture === false) return "Wat het recept veranderde, stond niet in het venster toen het beeld werd gemaakt.";
+  return null;
+}
+
+/** Where the control of the last step stands when it is out of the picture: the picture shows what the recipe changed. */
+function controlOutNl(picture: StatePicture): string {
+  const control = picture.controlRegion;
+  const region = picture.region!;
+  if (!control) return "Het element van de laatste stap van het recept staat niet in beeld.";
+  const above = region.y - (control.y + control.height);
+  const below = control.y - (region.y + region.height);
+  // Beside what changed, or partly in it: no distance up or down the page to name.
+  const where = above > 0 ? `: het staat ${above} pixels hoger op de pagina` : below > 0 ? `: het staat ${below} pixels lager op de pagina` : "";
+  return `Het element van de laatste stap van het recept staat niet in beeld${where}${picture.controlFits === false ? ` en past niet samen met wat het recept veranderde in één beeld. Het beeld toont wat het recept veranderde` : ""}.`;
+}
+
+/**
+ * What the tile of a state says about where its picture was taken: only the place, so the reviewer judges what it shows.
+ * Said when what changed lies below the first window of the page, when the control of the last step is out of the picture,
+ * and when the tile is taller than the window, with how much of the change it holds.
+ */
+export function pictureNoteNl(picture: StatePicture | undefined): string {
+  if (!picture?.region) return "";
+  const place = regionPlaceNl(picture.region, picture.pageHeight, picture.window.height);
+  const clip = picture.regionClip;
+  const cut = clip ? Math.max(0, picture.region.y + picture.region.height - (clip.y + clip.height)) : 0;
+  const notes = [
+    ...(place ? [`Het beeld is gemaakt ${place}, ${picture.region.y} pixels van boven.`] : []),
+    ...(picture.controlInPicture === false ? [controlOutNl(picture)] : []),
+    ...(clip && cut === 0 ? ["Het vak is hoger dan het venster en loopt door tot onder wat het recept veranderde."] : []),
+    ...(clip && cut > 0 ? [`Het vak is hoger dan het venster, maar afgesneden: de onderste ${cut} pixels van wat het recept veranderde, staan er niet in.`] : []),
+  ];
+  return notes.length > 0 ? ` ${notes.join(" ")}` : "";
+}
+
 /** One sheet per page type: the page as measured, on a narrow screen, with its Tab stops, and every state of the site model that belongs to it. */
 export async function buildSheets(run: RunData, runDir: string, outDir: string): Promise<Sheet[]> {
   const model = run.siteModel ?? null;
@@ -839,7 +897,9 @@ export async function buildSheets(run: RunData, runDir: string, outDir: string):
       const entry = state.kind === "blocker" ? model?.blockers.find((blocker) => blocker.id === state.modelId) : state.kind === "component" ? model?.components.find((component) => component.id === state.modelId) : model?.processes.find((process) => process.id === state.modelId);
       const kind = state.kind === "blocker" ? "blokkade" : state.kind === "component" ? "onderdeel" : "proces";
       if (state.kind !== "blocker") (siteWide ? everywhere : state.kind === "component" ? components : processes).push(`${state.modelId}: ${entry?.descriptionNl ?? ""}${state.reached ? "" : " (niet geopend)"}${operatesHere(state.modelId)}`);
-      if (state.reached && state.files.screenshot) candidates.push({ state: state.id, file: state.files.screenshot, descriptionNl: `${kind} "${state.modelId}"${state.viewport ? ` op ${state.viewport.width} pixels breed` : ""}: ${entry?.descriptionNl ?? ""}`, ...(refusedHosts.has(state.id) ? { refusedHosts: refusedHosts.get(state.id) } : {}) });
+      // A picture that missed its state is a gap of the sweep, not something to look at.
+      const shot = state.files.screenshotRegion ?? state.files.screenshot;
+      if (state.reached && shot && missedInPicture(state) === null) candidates.push({ state: state.id, file: shot, descriptionNl: `${kind} "${state.modelId}"${state.viewport ? ` op ${state.viewport.width} pixels breed` : ""}: ${entry?.descriptionNl ?? ""}${pictureNoteNl(state.picture)}`, ...(refusedHosts.has(state.id) ? { refusedHosts: refusedHosts.get(state.id) } : {}) });
     }
     // What operates a control counted here but was captured on another page type, or not at all: named here too, with what it operates.
     for (const [id, { kind, names, siteWide }] of operatedBy) {

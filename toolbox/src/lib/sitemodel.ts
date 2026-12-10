@@ -667,6 +667,8 @@ export function validateSiteModel(value: unknown, context: ModelContext): string
     }
     const recipe = checkRecipe(component.recipe, where);
     checkPostcondition(component.postcondition, where, problems);
+    // A filled field shows nothing the visitor did not type: check-site would refuse the recipe for changing nothing but the field.
+    if (isRecord(component.postcondition) && component.postcondition.kind === "value") problems.push(`${where}: onderdeel "${String(component.id)}" heeft postconditie value. Een ingevuld veld is een proces; leg het vast als proces met postconditie value. Verandert het typen iets anders op de pagina, zoals een lijst die korter wordt, kies dan een postconditie over dat deel`);
     const inFrame = isRecord(component.postcondition) ? component.postcondition.frame : undefined;
     if (isText(inFrame) && !(model.frames as unknown[]).some((frame) => isRecord(frame) && frame.address === inFrame)) problems.push(`${where}: postcondition.frame "${inFrame}" staat niet in frames; neem het adres daar letterlijk over`);
     if (recipe && isRecord(viewport)) {

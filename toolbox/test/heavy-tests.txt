@@ -54,6 +54,7 @@ test/probes.test.ts
 test/quick-testsite.test.ts
 test/reads.test.ts
 test/recheck.test.ts
+test/recipe-effect.test.ts
 test/replay-blockade.test.ts
 test/retry-alone.test.ts
 test/second-browsers.test.ts
@@ -67,6 +68,7 @@ test/settle.test.ts
 test/sitemodel.test.ts
 test/speak-sweep.test.ts
 test/speak.test.ts
+test/state-framing.test.ts
 test/state-not-loaded.test.ts
 test/state-picture.test.ts
 test/state-walk-start.test.ts

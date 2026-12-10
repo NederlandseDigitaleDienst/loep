@@ -921,12 +921,13 @@ async function resolveStepWaiting(surface: Surface, step: Step): Promise<Awaited
  */
 export const blockerSteps = new WeakMap<Step[], number>();
 
-export async function runSteps(env: Env, surface: Surface, steps: Step[], images: Images, matches?: string[], speech?: LastStepSpeech): Promise<{ index: number; command: string; reason: string; timedOut?: boolean } | null> {
+export async function runSteps(env: Env, surface: Surface, steps: Step[], images: Images, matches?: string[], speech?: LastStepSpeech, beforeStep?: (index: number) => Promise<void>): Promise<{ index: number; command: string; reason: string; timedOut?: boolean } | null> {
   const closing = blockerSteps.get(steps) ?? 0;
   const recipe = recipeNames.get(steps);
   let skipTo = -1;
   for (const [index, step] of steps.entries()) {
     if (index < skipTo) continue;
+    await beforeStep?.(index);
     // In a command that records its timeline: how long this step took and what it waited on (#933).
     const timed = openTimelineFrame("step", `stap ${index + 1} ${step.command}`, { ...(recipe ? { recipe } : {}), index: index + 1, action: step.command, target: stepTargetNl(step) });
     const within = <T>(work: () => Promise<T>): Promise<T> => (timed ? timed.run(work) : work());

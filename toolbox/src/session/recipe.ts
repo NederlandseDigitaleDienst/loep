@@ -13,6 +13,7 @@ import { DEFAULT_DAEMON_LIMITS, Politeness, scopeForRun, type DaemonLimits } fro
 import { openSurface, SESSION_INPAGE_PATH, topSurface, type Env, type Surface } from "./surface.ts";
 import { runPace } from "../lib/pace.ts";
 import { Blockade, runBlockade } from "./blockade.ts";
+import { effectAfter, effectBefore, ownStepsFrom, type Effect, type Noted } from "./effect.ts";
 
 /**
  * Recipes outside a session: the same steps an agent saved, replayed by a script. The
@@ -181,6 +182,9 @@ export interface Replayed {
   after: Held | null;
   /** True when a step stopped on a time-out: the page did not respond in time, which can pass on its own. */
   timedOut?: boolean;
+  /** What the recipe's own steps changed on the page, when the steps ran and the postcondition held. Null when that could not be recorded; `effectUnknownNl` says why. */
+  effect?: Effect | null;
+  effectUnknownNl?: string;
 }
 
 /** Run recorded steps on a page that is already loaded, and check what they were meant to achieve. */
@@ -226,11 +230,25 @@ async function timedPart<T>(what: string, recipe: string | undefined, work: () =
 async function replayStepsUntimed(env: Env, surface: Surface, steps: Step[], post: Postcondition | null, speech?: LastStepSpeech): Promise<Replayed> {
   const scratch = await mkdtemp(join(tmpdir(), "loep-sweep-"));
   try {
-    const failed = await runSteps(env, surface, steps, new Images(scratch, "step"), undefined, speech);
+    // What the page shows right before the recipe's own steps, after closing a blocker and going to its page: the effect is measured from there.
+    const from = ownStepsFrom(steps);
+    let noted: Noted | null | undefined;
+    const note = async (index: number): Promise<void> => {
+      if (index !== from || noted !== undefined) return;
+      noted = await effectBefore(surface.page);
+    };
+    const failed = await runSteps(env, surface, steps, new Images(scratch, "step"), undefined, speech, note);
     if (failed) return { ok: false, reasonNl: `stap ${failed.index + 1} (${failed.command}) ${failed.reason}`, after: null, ...(failed.timedOut ? { timedOut: true } : {}) };
-    if (!post) return { ok: true, reasonNl: null, after: null };
+    // Not known is said, so whoever reads it falls back in the open: the picture on the postcondition, check-site without its rules on what changed.
+    const effect = async (): Promise<Pick<Replayed, "effect" | "effectUnknownNl">> => {
+      if (noted === undefined) return { effect: null, effectUnknownNl: "het recept heeft geen eigen stappen" };
+      if (noted === null) return { effect: null, effectUnknownNl: "de pagina antwoordde niet voor de eigen stappen van het recept" };
+      const measured = await effectAfter(surface.page, steps, post, noted);
+      return measured ? { effect: measured } : { effect: null, effectUnknownNl: "de pagina antwoordde niet na de stappen van het recept" };
+    };
+    if (!post) return { ok: true, reasonNl: null, after: null, ...(await effect()) };
     const after = await timedPart("voorwaarde", recipeNames.get(steps), () => holds(surface.page, post, POSTCONDITION_WAIT_MS), (held) => ({ ok: held.holds, reason: held.holds ? null : held.detail }));
-    return { ok: after.holds, reasonNl: after.holds ? null : `${POSTCONDITION_NOT_HELD_NL}: ${after.detail}`, after };
+    return { ok: after.holds, reasonNl: after.holds ? null : `${POSTCONDITION_NOT_HELD_NL}: ${after.detail}`, after, ...(after.holds ? await effect() : {}) };
   } catch (error) {
     return { ok: false, reasonNl: (error as Error).message.split("\n")[0]!, after: null };
   } finally {

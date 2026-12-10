@@ -15,12 +15,13 @@ import { mailboxForRun } from "../lib/mailbox.ts";
 import { textHasTerm } from "../lib/searchterm.ts";
 import { sendRefusalsForRun } from "../lib/sendrefusals.ts";
 import { writeOriginsOf, writesForRun, writesSentForRun } from "../lib/writes.ts";
-import { acceptedGapFor, approvedReads, frameAddress, isErrorStatus, literalSearchTermNl, NOT_OPENED_ON_PAGE_TYPE, POSTCONDITION_NOT_HELD_NL, SEARCH_TERM_PLACEHOLDER, notOpenedAdviceNl, pageTypesToCheck, readSiteModel, REVIEW_MISSING, searchTermForRun, sendsToCandidates, sendsToReplayProblem, SITE_CHECK_FILE, SITE_MODEL_FILE, validateSiteModel, withRunTerms, type ModelContext, type PageType, type Postcondition, type SiteCheck, type SiteModel } from "../lib/sitemodel.ts";
+import { acceptedGapFor, approvedReads, frameAddress, isErrorStatus, literalSearchTermNl, NOT_OPENED_ON_PAGE_TYPE, POSTCONDITION_NOT_HELD_NL, SEARCH_TERM_PLACEHOLDER, notOpenedAdviceNl, pageTypeOf, pageTypesToCheck, readSiteModel, REVIEW_MISSING, searchTermForRun, sendsToCandidates, sendsToReplayProblem, SITE_CHECK_FILE, SITE_MODEL_FILE, validateSiteModel, withRunTerms, type ModelContext, type PageType, type Postcondition, type SiteCheck, type SiteModel } from "../lib/sitemodel.ts";
 import { cliCall } from "../lib/commands.ts";
 import { LOOK_COMMANDS } from "../lib/verdict.ts";
 import { readObservation } from "../session/observations.ts";
 import { endOf, isLasting, readBlockades, refusalNl, refusedRunNl, siteOutages, sitePauseNl } from "../session/blockade.ts";
 import { holds, loadRecipes, MAX_RECIPE_STEPS, replayEnv, replayFromClean, replaySteps } from "../session/recipe.ts";
+import { effectRefusalNl, type Effect } from "../session/effect.ts";
 import { openSurface, type Env } from "../session/surface.ts";
 import { pageLooksOperable, pageOperables } from "../instruments/operables.ts";
 import { controlsBetweenWidths, MEASURED_WIDTHS, widthToTry, type WidthsForExplorer } from "../instruments/widths.ts";
@@ -474,6 +475,13 @@ async function componentOnPageTypes(env: Env, model: SiteModel, id: string, reci
   return rows;
 }
 
+/** Why a component's recipe does not end in what the component shows, from what the recipe changed; null when it does. */
+function componentEffectNl(model: SiteModel, id: string, post: Postcondition, effect: Effect): string | null {
+  const component = model.components.find((entry) => entry.id === id);
+  if (!component) return null;
+  return effectRefusalNl(effect, post, { endType: pageTypeOf(model, effect.url.after), pageTypes: component.pageTypes, siteWide: component.siteWide === true });
+}
+
 /** Keep every address a page of the context opens a socket to or sends a request to. */
 const watchAddresses =
   (into: string[]) =>
@@ -634,6 +642,9 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
             reasonNl = replay.reasonNl;
             before = replay.before?.detail ?? "";
             after = replay.after?.detail ?? "";
+            // A component's recipe has to end in what the component shows, on its own page: what it changed says whether it does.
+            if (reasonNl === null && entry.kind === "component" && replay.effect) reasonNl = componentEffectNl(model, entry.id, entry.postcondition, replay.effect);
+            else if (reasonNl === null && entry.kind === "component" && round === 0) hintsNl.push(`component "${entry.id}" (recept ${entry.recipe}): niet vastgelegd wat het recept veranderde, want ${replay.effectUnknownNl ?? "de pagina antwoordde niet"}. Of het recept eindigt in wat het onderdeel toont, is daarom niet gecontroleerd.`);
             if (reasonNl !== null) break;
           }
           if (entry.sendsTo && reasonNl === null) {

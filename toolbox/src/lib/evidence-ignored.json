@@ -1565,6 +1565,11 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
+  "site-states.json:states[].picture": {
+    "issue": 854,
+    "note": "how the screenshot of a state was framed on what the recipe changed; the gate reads it for its gaps and tile notes",
+    "why": "GATE"
+  },
   "site-states/*/colouronly.json:stateStillReachedAfterwards": {
     "issue": 854,
     "why": "NOT_JUDGED"

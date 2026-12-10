@@ -185,7 +185,7 @@ Meldt ze problemen, herstel ze en controleer opnieuw; laat de sessie daarbij ope
 | `dialog-open` | er is een dialoog zichtbaar (`dialog`, `role="dialog"`); met `selector`: een die erbij past | geen |
 | `text-visible` | de tekst staat zichtbaar op de pagina | `text` |
 | `url-contains` | het adres van de pagina bevat de tekst | `text` |
-| `value` | een veld dat bij de selector past heeft een waarde; met `text`: precies die waarde | `selector` |
+| `value` | een veld dat bij de selector past heeft een waarde; met `text`: precies die waarde. Alleen bij een proces: een ingevuld veld is een proces | `selector` |
 
 Met `"frame": "<adres uit frames>"` erbij wordt de postconditie nagerekend binnen dat ingesloten venster, in plaats van op de pagina eromheen. Een postconditie krijgt na de laatste stap ruim twee seconden om waar te worden. Een proces dat naar een andere pagina gaat (zoeken) eindigt op die pagina; kies dan een postconditie die alleen daar geldt, zoals `url-contains` of tekst van de resultaten. In `text` staat `{{searchTermPlaceholder}}` voor de zoekterm van de run (stap 4); een andere verwijzing tussen dubbele accolades kent de controle niet. Voor een ingevuld formulier is `value` op het ingevulde veld de gewone keuze.
 
