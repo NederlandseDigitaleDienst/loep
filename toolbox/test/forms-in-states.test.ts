@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext, refusedSoFar, type WriteGuard } from "../src/browser/session.ts";
-import { arrowFocusInState, FormClaims, formsAndArrowsInStatesAgain, inState, probeArrowFocusInStates, probeFormsInStates } from "../src/commands/states.ts";
+import { arrowFocusInState, FormClaims, inState, probeArrowFocusInStates, probeFormsInStates } from "../src/commands/states.ts";
 import type { ModelSweep, StateOpener } from "../src/commands/modelsweep.ts";
 import { lookOnlyChanges, probeForms, type FieldLook } from "../src/instruments/forms.ts";
 import { StepStop } from "../src/instruments/limit.ts";
@@ -137,29 +137,6 @@ test("a form that only exists in a state is tried there without sending anything
   assert.deepEqual(dossier.inStates.withFindings.map((row) => row.state), ["proces-aanvraag-stap-2"]);
   assert.deepEqual(dossier.inStates.notReached.map((row) => row.state), ["niet-te-openen", "proces-zonder-rij"]);
   assert.equal((settings(run, "3.2.2") as { inStates: { withFindings: unknown[] } }).inStates.withFindings.length, 1);
-});
-
-test("a states.json from before these probes gets them in its states, without trying a form it tried before", async () => {
-  site.requests.length = 0;
-  const counter = { opened: 0 };
-  // An earlier sweep tried the application form already, in this state; it had no rows for the probes in states.
-  const claims = new FormClaims();
-  const earlier = await probeFormsInStates(modelWith([stepTwo(counter)]), { outDir: out, claims, seen: new Set(), labelOf: () => "P1" });
-  const application = earlier.forms.find((form) => form.action === "post /aanvraag")!;
-  const states = { dialogs: [], formErrors: [application], singleKeys: { pagesExamined: 1, keysPressed: [], reactions: [] }, hover: [], examined: { triggers: 0, forms: 1, hoverTargets: 0 }, settings: [] } as States;
-  const run = { pages: [], states } as unknown as RunData & { states: States };
-  counter.opened = 0;
-  await formsAndArrowsInStatesAgain(modelWith([stepTwo(counter)]), run, out, (_opener, rows) => rows !== undefined);
-  // The search form was not in the earlier rows either, so it is tried as well: a GET, which changes nothing.
-  assert.deepEqual(states.formErrors.map((form) => form.action), ["post /aanvraag", "get /zoeken", "get /kinds.html"], "the earlier row stays, and only the forms it did not try are tried");
-  assert.deepEqual(states.formsInStates?.map((row) => [row.state, row.examined]), [["proces-aanvraag-stap-2", true]]);
-  assert.ok((states.settings?.length ?? 0) >= 3);
-  assert.deepEqual(states.arrowFocusInStates?.map((row) => [row.state, row.walks]), [["proces-aanvraag-stap-2", 3]]);
-  assert.deepEqual(writesReceived(), []);
-  // With rows of the same recipe nothing is probed again.
-  counter.opened = 0;
-  await formsAndArrowsInStatesAgain(modelWith([stepTwo(counter)]), run, out, (_opener, rows) => rows !== undefined);
-  assert.equal(counter.opened, 0);
 });
 
 test("a step that ran out opens its state no more", async () => {
@@ -364,20 +341,6 @@ test("with permission a form that only exists in a state is sent once, and an ar
   } finally {
     setRunWrites(null);
   }
-});
-
-test("a form an older run tried without its address is taken by its fields, wherever it sends now", () => {
-  const fields = [{ role: "textbox", name: "Naam", required: true, type: "text", invalidBeforeInput: false }];
-  const older = { page: "P1", form: "#aanvraag", openedVia: null, fields, submitControl: null, attempts: [] } as FormErrorState;
-  const claims = new FormClaims();
-  claims.takeEarlier(older);
-  const probe = claims.probe();
-  assert.equal(probe.claim({ ...older, action: "post /aanvraag" }), false, "same fields, now with an address: taken");
-  assert.equal(probe.claim({ ...older, action: "post /aanvraag", fields: [...fields, { ...fields[0]!, name: "Postcode" }] }), true, "other fields: another form");
-  // A form of a newer run keeps its address in the key.
-  const newer = new FormClaims();
-  newer.takeEarlier({ ...older, action: "post /a" });
-  assert.equal(newer.probe().claim({ ...older, action: "post /b" }), true);
 });
 
 test("only a look that changed without text or an invalid state counts, and a field with focus is left out", () => {

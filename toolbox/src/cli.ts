@@ -65,8 +65,9 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          share one total of wall minutes, from explore to the verdict of the gate (default
                                          240); a new round starts only while a sweep still fits in what is left, and once
                                          none does the gate goes on with limitations
-  check-site --run <run>                 Validate site.json, replay every recipe in it and open every component on each of its
-                                         page types as the sweep does; non-zero exit on problems
+  check-site --run <run> [--fresh]       Validate site.json, replay every recipe in it and open every component on each of its
+                                         page types as the sweep does; non-zero exit on problems. A check that passed in the
+                                         last 6 hours on the same model, recipes, inventory and toolbox stands; --fresh replays anyway
   sample --run <run> [--seed <text>]     Choose the pages to evaluate (all of them on a small site). Without --seed the random
                                          part follows the seed inventory made for the run
   sweep --run <run> [--fresh] [--at-once <n>]
@@ -772,7 +773,7 @@ async function main(): Promise<void> {
     case "check-site": {
       if (!values.run) throw new Error("check-site needs --run <run>");
       const { checkSite } = await import("./commands/explore.ts");
-      const check = await checkSite(values.run, { progress: (line) => process.stderr.write(`${line}\n`) });
+      const check = await checkSite(values.run, { progress: (line) => process.stderr.write(`${line}\n`), fresh: values.fresh === true });
       for (const replay of check.replays) process.stdout.write(`${replay.ok ? "ok  " : "FOUT"} ${replay.kind} ${replay.id} (recept ${replay.recipe})\n`);
       for (const problem of check.problems) process.stdout.write(`- ${problem}\n`);
       for (const hint of check.hintsNl ?? []) process.stdout.write(`tip: ${hint}\n`);

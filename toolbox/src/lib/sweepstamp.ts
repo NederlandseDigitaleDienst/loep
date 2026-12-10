@@ -86,7 +86,6 @@ export function stateKey(state: { id: string; kind: string; startUrl: string | n
 export const PAGE_STAMP = "sweep.stamp.json";
 export const STATE_STAMP = "sweep.stamp.json";
 export const CONTRAST_STAMP = "contrast.stamp.json";
-export const STATES_STAMP = "states.stamp.json";
 
 /** What `collect` leaves with the measurements of one page. */
 export interface PageStamp {

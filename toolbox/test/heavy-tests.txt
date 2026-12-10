@@ -69,6 +69,7 @@ test/speak.test.ts
 test/state-not-loaded.test.ts
 test/state-picture.test.ts
 test/state-walk-start.test.ts
+test/states-units.test.ts
 test/status-after-submit.test.ts
 test/sweep-check-writes.test.ts
 test/target-inline.test.ts

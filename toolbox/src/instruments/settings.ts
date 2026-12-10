@@ -1,3 +1,4 @@
+import { reachedCap } from "../lib/units.ts";
 import type { Page, Request } from "playwright";
 import { axInfo, call } from "../browser/call.ts";
 import { bodyOf } from "../browser/session.ts";
@@ -113,7 +114,7 @@ export async function probeSettings(page: Page, options: SettingsProbeOptions): 
     if (options.known?.has(described)) continue;
     const key = `${control.tag}|${control.type}|${control.region}|${openedVia}|${control.text.slice(0, 30)}|${String(control.ariaLabel).slice(0, 30)}`;
     if (seen.has(key)) continue;
-    if (seen.size >= (options.cap ?? MAX_SETTINGS)) {
+    if (reachedCap(seen, options.cap ?? MAX_SETTINGS)) {
       if (options.capped) options.capped.hit = true;
       continue;
     }

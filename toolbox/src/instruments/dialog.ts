@@ -63,7 +63,17 @@ export interface TriggerProbeOptions {
    */
   modelParts?: ModelPart[];
   /** How many more times the rule engines may run on what an expander revealed; shared by every trigger of a run. Unlimited when absent. */
-  revealedEngines?: { left: number; perPage?: Map<string, number> };
+  revealedEngines?: RevealedEngines;
+}
+
+/** What is left of the runs of the rule engines on revealed content, for the run and per page. */
+export interface RevealedEngines {
+  /** Whether the run has used them all. */
+  spent(): boolean;
+  /** Whether this page has used `limit` of them. */
+  fullOn(label: string, limit: number): boolean;
+  /** Use one, on this page. */
+  take(label: string): void;
 }
 
 const place = (state: Described): string => `${state.tag} "${state.text.slice(0, 40)}" ${where(state)}`;
@@ -548,14 +558,10 @@ async function probeRevealed(page: Page, trigger: Described, triggerRef: number,
   };
   dialog.revealed = revealed;
   const budget = options.revealedEngines;
-  const onPage = budget?.perPage?.get(options.label) ?? 0;
-  if (budget && budget.left <= 0) revealed.enginesNotRunNl = "de regel-engines zijn in deze run al op het maximum aantal geopende onderdelen gedraaid";
-  else if (budget && onPage >= REVEALED_ENGINES_PER_PAGE) revealed.enginesNotRunNl = `de regel-engines zijn op deze pagina al op ${REVEALED_ENGINES_PER_PAGE} geopende onderdelen gedraaid`;
+  if (budget?.spent()) revealed.enginesNotRunNl = "de regel-engines zijn in deze run al op het maximum aantal geopende onderdelen gedraaid";
+  else if (budget?.fullOn(options.label, REVEALED_ENGINES_PER_PAGE)) revealed.enginesNotRunNl = `de regel-engines zijn op deze pagina al op ${REVEALED_ENGINES_PER_PAGE} geopende onderdelen gedraaid`;
   else {
-    if (budget) {
-      budget.left--;
-      (budget.perPage ??= new Map()).set(options.label, onPage + 1);
-    }
+    budget?.take(options.label);
     dialog.engineFailures = await failuresWithin(page, region.ref, await runEngines(page)).catch(() => []);
   }
 

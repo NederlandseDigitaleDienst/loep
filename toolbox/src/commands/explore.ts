@@ -3,17 +3,18 @@ import { recordTimeline, timelineSpan } from "../lib/timeline.ts";
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { confirmLogin, launchBrowser } from "../browser/session.ts";
-import { readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
-import { type Manifest, stepStart, writeManifest } from "../lib/manifest.ts";
+import { canonicalJson, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { type Manifest, stepStart, toolboxSource, toolboxVersion, writeManifest } from "../lib/manifest.ts";
 import { readTemplate } from "../lib/templates.ts";
 import { EXPLORE_TOTAL_MINUTES, exploreRoundBudget, exploreTime, exploreTimeSpentNl, exploreTotalMinutes, sweepMinutes } from "../lib/explore-budget.ts";
 import { agentLoginNl, loginForRun } from "../lib/login.ts";
 import { heldBackSearches, heldBackSearchNl, recordReads, type HeldBackSearch } from "../lib/reads.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { notFoundProbes, siteLabel } from "../lib/origins.ts";
+import { mailboxForRun } from "../lib/mailbox.ts";
 import { textHasTerm } from "../lib/searchterm.ts";
 import { sendRefusalsForRun } from "../lib/sendrefusals.ts";
-import { writesForRun, writesSentForRun } from "../lib/writes.ts";
+import { writeOriginsOf, writesForRun, writesSentForRun } from "../lib/writes.ts";
 import { acceptedGapFor, approvedReads, frameAddress, isErrorStatus, literalSearchTermNl, NOT_OPENED_ON_PAGE_TYPE, POSTCONDITION_NOT_HELD_NL, SEARCH_TERM_PLACEHOLDER, notOpenedAdviceNl, pageTypesToCheck, readSiteModel, REVIEW_MISSING, searchTermForRun, sendsToCandidates, sendsToReplayProblem, SITE_CHECK_FILE, SITE_MODEL_FILE, validateSiteModel, withRunTerms, type ModelContext, type PageType, type Postcondition, type SiteCheck, type SiteModel } from "../lib/sitemodel.ts";
 import { cliCall } from "../lib/commands.ts";
 import { LOOK_COMMANDS } from "../lib/verdict.ts";
@@ -501,8 +502,66 @@ async function searchTermProblem(env: Env, chosen: { term: string; page: string 
  * a component that does not open on one of its page types, as the sweep will open it. The
  * outcome is written next to the model; the sweep only accepts a model that passed.
  */
-export async function checkSite(runDir: string, options: { navigationDelayMs?: number; progress?: (line: string) => void } = {}): Promise<SiteCheck> {
+export async function checkSite(runDir: string, options: { navigationDelayMs?: number; progress?: (line: string) => void; fresh?: boolean } = {}): Promise<SiteCheck> {
+  if (!options.fresh) {
+    const standing = await checkStands(runDir);
+    if (standing) {
+      const startedAt = stepStart();
+      options.progress?.(`het sitemodel, de recepten en de inventaris zijn niet veranderd sinds de controle van ${standing.checkedAt}, die slaagde: niet opnieuw afgespeeld (--fresh speelt alles opnieuw af)`);
+      await writeManifest(runDir, { command: "check-site", startedAt, ok: true, problems: 0, replays: standing.replays.length, reused: true });
+      return standing;
+    }
+  }
   return recordTimeline(runDir, "check-site", () => checkSiteRecorded(runDir, options));
+}
+
+/** The origins a run may write to, or null for a run that sends nothing. */
+const writeOriginsFor = (runDir: string): string[] | null => {
+  const permission = writesForRun(runDir);
+  return permission ? writeOriginsOf(permission) : null;
+};
+
+/** How long a check that passed stands for the same inputs: the site itself can change too, so a check of yesterday is done again. */
+export const CHECK_STANDS_HOURS = 6;
+
+/**
+ * Hash of everything a check reads apart from the site: the model, each recipe it can use, the inventory the
+ * page types and the scope come from (origins, excluded paths), the settings of the run that widen the scope
+ * or change what a replay sees (origins of the write permission, mailbox origins, login), the search term of the run and the
+ * toolbox that checks. A checkout with changes that are not committed has no stamp: its code may differ from
+ * the code of the check before.
+ */
+export async function checkInputs(runDir: string, toolbox: { commit: string | null; dirty: boolean } = toolboxSource()): Promise<string | null> {
+  if (toolbox.dirty) return null;
+  const recipesDir = join(runDir, "recipes");
+  const recipes: Record<string, string> = {};
+  if (existsSync(recipesDir)) for (const name of (await readdir(recipesDir)).filter((file) => file.endsWith(".json")).sort()) recipes[name] = await sha256File(join(recipesDir, name));
+  const inventory = join(runDir, "inventory.json");
+  return sha256(
+    canonicalJson({
+      site: await sha256File(join(runDir, SITE_MODEL_FILE)),
+      recipes,
+      inventory: existsSync(inventory) ? await sha256File(inventory) : null,
+      searchTerm: searchTermForRun(runDir),
+      // The origins writes may go to, not the budget: a raised budget changes nothing a replay sees. A new login has another loggedInAt.
+      settings: { writeOrigins: writeOriginsFor(runDir), linkOrigins: mailboxForRun(runDir)?.linkOrigins ?? null, login: loginForRun(runDir) },
+      toolbox: { version: toolboxVersion(), commit: toolbox.commit },
+    }),
+  );
+}
+
+/**
+ * The last check, when it passed on exactly the inputs there are now and is younger than `CHECK_STANDS_HOURS`:
+ * replaying every recipe again would only find what it found. Null otherwise, also for a check from before the inputs were kept.
+ */
+export async function checkStands(runDir: string, now = Date.now(), toolbox: { commit: string | null; dirty: boolean } = toolboxSource()): Promise<SiteCheck | null> {
+  const checkPath = join(runDir, SITE_CHECK_FILE);
+  if (!existsSync(checkPath) || !existsSync(join(runDir, SITE_MODEL_FILE))) return null;
+  const check = await readJson<SiteCheck>(checkPath).catch(() => null);
+  if (!check?.ok || !check.inputsSha256) return null;
+  const age = now - Date.parse(check.checkedAt);
+  if (!(age >= 0 && age < CHECK_STANDS_HOURS * 3_600_000)) return null;
+  return (await checkInputs(runDir, toolbox)) === check.inputsSha256 ? check : null;
 }
 
 async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: number; progress?: (line: string) => void }): Promise<SiteCheck> {
@@ -635,7 +694,9 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
       unusedRecipes.push(name);
     }
   }
-  const check: SiteCheck = { ok: problems.length === 0, siteSha256: await sha256File(path), checkedAt: new Date().toISOString(), seconds: Math.round((Date.now() - began) / 1000), problems, replays, unusedRecipes, ...(operables ? { operables } : {}), ...(hintsNl.length > 0 ? { hintsNl } : {}) };
+  // The inputs after the unused recipes were set aside: what a next check compares with.
+  const inputsSha256 = await checkInputs(runDir);
+  const check: SiteCheck = { ok: problems.length === 0, siteSha256: await sha256File(path), ...(inputsSha256 ? { inputsSha256 } : {}), checkedAt: new Date().toISOString(), seconds: Math.round((Date.now() - began) / 1000), problems, replays, unusedRecipes, ...(operables ? { operables } : {}), ...(hintsNl.length > 0 ? { hintsNl } : {}) };
   await writeJson(join(runDir, SITE_CHECK_FILE), check);
   // Which read requests the run lets through is part of its record, as the permission to write is.
   if (check.ok) await recordReads(runDir, withRunTerms(runDir, (await readSiteModel(runDir))?.readRequests ?? []));

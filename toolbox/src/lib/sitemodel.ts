@@ -948,6 +948,8 @@ export const SITE_CHECK_FILE = "site-check.json";
 export interface SiteCheck {
   ok: boolean;
   siteSha256: string;
+  /** Hash of everything the check read apart from the site (`checkInputs`): a check with the same inputs is not done again. Absent in an older check, or from a checkout with changes that were not committed. */
+  inputsSha256?: string;
   checkedAt: string;
   /** How long the check took, in whole seconds; the next task of the explorer names it (#460). Absent in a check from before 0.31.0. */
   seconds?: number;
