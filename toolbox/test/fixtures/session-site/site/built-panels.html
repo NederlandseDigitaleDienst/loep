@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Panelen die bij openen worden gebouwd - Testsite sessie</title><link rel="stylesheet" href="/site.css"></head>
+<body>
+<header>
+  <button id="menuknop" type="button" aria-expanded="false" aria-controls="menu">Menu</button>
+  <nav id="menu" hidden></nav>
+</header>
+<main>
+  <h1>Panelen die bij openen worden gebouwd</h1>
+  <div class="vraag">
+    <button id="vraagknop" type="button" aria-expanded="false">Hoe vraag ik een vergunning aan?</button>
+    <div id="antwoord"></div>
+  </div>
+  <p>Lange inhoud van de pagina. Lange inhoud van de pagina. Lange inhoud van de pagina. Lange inhoud van de pagina. Lange inhoud van de pagina. Lange inhoud van de pagina. Lange inhoud van de pagina. Lange inhoud van de pagina. Lange inhoud van de pagina. Lange inhoud van de pagina. Lange inhoud van de pagina. Lange inhoud van de pagina. Lange inhoud van de pagina. Lange inhoud van de pagina. Lange inhoud van de pagina. Lange inhoud van de pagina.</p>
+</main>
+<script>
+  // The menu is built on opening, and the button changes its own label: neither is a message.
+  var menuButton = document.getElementById("menuknop");
+  var menu = document.getElementById("menu");
+  menuButton.addEventListener("click", function () {
+    var open = menuButton.getAttribute("aria-expanded") === "true";
+    menuButton.setAttribute("aria-expanded", String(!open));
+    menuButton.textContent = open ? "Menu" : "Sluit menu";
+    if (open) { menu.hidden = true; menu.innerHTML = ""; }
+    else { menu.innerHTML = '<ul><li><a href="#afval">Afval en milieu in de gemeente</a></li><li><a href="#paspoort">Paspoort en identiteitskaart</a></li></ul>'; menu.hidden = false; }
+  });
+  // The answer is built on opening.
+  var question = document.getElementById("vraagknop");
+  var answer = document.getElementById("antwoord");
+  question.addEventListener("click", function () {
+    var open = question.getAttribute("aria-expanded") === "true";
+    question.setAttribute("aria-expanded", String(!open));
+    answer.innerHTML = open ? "" : "<p>U vraagt de vergunning aan via het omgevingsloket, met uw DigiD.</p>";
+  });
+</script>
+</body>
+</html>

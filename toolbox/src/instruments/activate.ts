@@ -437,6 +437,8 @@ interface TextPlace {
   near: boolean;
   /** In a part of the page that was hidden with this text and became visible since the last `markShown` (see `revealedRegions`). */
   revealed?: boolean;
+  /** The element that holds it was not in the page at the last `markShown`: the page added it rather than showing what it held. */
+  added?: boolean;
   statusRegion: { where: string; role: string | null; ariaLive: string | null } | null;
 }
 
@@ -481,11 +483,11 @@ async function appearedOf(page: Page, path: string[], change: Change, focusAfter
     })),
     ...places
       .filter((place): place is TextPlace & { where: string } => place.where !== null && place.statusRegion === null && place.near)
-      .map((place) => ({ text: place.text.slice(0, MAX_TEXT_LENGTH), where: place.where, region: place.region, statusRegion: null, announced: false })),
+      .map((place) => ({ text: place.text.slice(0, MAX_TEXT_LENGTH), where: place.where, region: place.region, statusRegion: null, announced: false, ...(place.added === true ? { added: true as const } : {}) })),
     // Text away from the trigger in a part that became visible: `activate` keeps it only when pressing again hides it.
     ...places
       .filter((place): place is TextPlace & { where: string } => place.where !== null && place.statusRegion === null && !place.near && place.revealed === true)
-      .map((place) => ({ text: place.text.slice(0, MAX_TEXT_LENGTH), where: place.where, region: place.region, statusRegion: null, announced: false, via: "revealed" as const })),
+      .map((place) => ({ text: place.text.slice(0, MAX_TEXT_LENGTH), where: place.where, region: place.region, statusRegion: null, announced: false, ...(place.added === true ? { added: true as const } : {}), via: "revealed" as const })),
   ];
   return {
     texts: all.slice(0, MAX_TEXTS),

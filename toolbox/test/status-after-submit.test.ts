@@ -4,7 +4,7 @@ import type { Browser, Page } from "playwright";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import { timeLimitsAfterSubmit } from "../src/instruments/timelimits.ts";
 import { formErrors } from "../src/lib/extractors.ts";
-import { sweepCandidates } from "../src/lib/statusmessages.ts";
+import { sweepCandidates } from "../src/lib/sweep-candidates.ts";
 import type { AfterSubmit } from "../src/lib/timelimits.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";

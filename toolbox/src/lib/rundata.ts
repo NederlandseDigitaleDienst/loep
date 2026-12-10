@@ -349,6 +349,11 @@ export interface AppearedText {
    * became visible, and pressing the trigger again hid it and once more showed it. Absent for text near the trigger or in a status region.
    */
   via?: "revealed";
+  /**
+   * True when the element that holds the text was not in the page right before the press: the page added it, as a chat adds
+   * a message, rather than showing a part it already held (an answer, a menu). Absent otherwise, and in runs before this field.
+   */
+  added?: true;
 }
 
 /** What an activation changed in the text of the page, apart from a dialog, a state or the address. */

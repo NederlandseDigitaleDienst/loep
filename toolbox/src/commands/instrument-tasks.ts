@@ -68,7 +68,7 @@ import { agentLoginNl } from "../lib/login.ts";
 import { agentMailboxNl } from "../lib/mailbox.ts";
 import { readsAllowedNl } from "../lib/reads.ts";
 import { budgetEmptyNl, criterionSender, DEFAULT_WRITE_SPACING_SECONDS, grantMaxWrites, grantOriginsOf, SHARE_OUT, grantsOf, reservedNl, reservedWrites, spacingNl, WRITES_BLOCKED_NL, writeBudget, writeBudgets, writeBudgetsNl, writesAfterExtensions, writesAfterRaises, writesAllowedNl, writesForRun, writesLow, type WriteBudget, type WriteGrant, type WritePermission } from "../lib/writes.ts";
-import { sweepCandidates } from "../lib/statusmessages.ts";
+import { sweepCandidates } from "../lib/sweep-candidates.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
 import { siteHosts, siteLabel } from "../lib/origins.ts";
@@ -1189,6 +1189,8 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
   const tasks: InstrumentTask[] = [];
   const earlierVerify = new Map<string, InstrumentTask | null>();
   const coverage = new Map<string, Coverage>();
+  // Besides the walks, the sweep: what code measured as a likely defect for one criterion. Found once for all criteria.
+  const fromSweep = sweepCandidates(run);
   for (const procedure of procedures.filter((entry) => only.length === 0 || only.includes(entry.id))) {
     const criterion = criterionById(procedure.id)!;
     const dir = join("tasks", procedure.id);
@@ -1199,8 +1201,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     for (const file of sideFilesOf(dossier)) await writeJson(join(runDir, file.path), file.content);
     const earlier = previous?.tasks.find((entry) => entry.criterion === procedure.id);
     const judgeSession = earlier?.judge.session ?? SESSION_BASE.judges(procedure.id);
-    // Besides the walks, the sweep: what it measured that the role alone does not settle.
-    const judgeCandidates = [...(fromWalks.get(procedure.id) ?? []), ...sweepCandidates(run).filter((candidate) => candidate.criterion === procedure.id)];
+    const judgeCandidates = [...(fromWalks.get(procedure.id) ?? []), ...fromSweep.filter((candidate) => candidate.criterion === procedure.id)];
     coverage.set(procedure.id, coverageOf(run, procedure));
     const judgeLimits = judgeBudget(BUDGETS.judge, procedure.id, coverage.get(procedure.id)!, judgeCandidates.length);
     const judge: InstrumentTask["judge"] = { prompt: TASK_FILES.judges(procedure.id), output: join("verdicts", procedure.id, "oordeel.json"), candidates: join(dir, "kandidaten.json"), session: judgeSession, maxCommands: judgeLimits.commands, maxMinutes: judgeLimits.minutes, ...raisesOf(earlier?.judge) };

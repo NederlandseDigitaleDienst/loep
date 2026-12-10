@@ -2674,8 +2674,8 @@
   /**
    * Where each of the given pieces of visible text (as `textChunks` gives them) stands: the
    * element that holds it, its landmark, the status region around it with its role and
-   * aria-live, and whether it is near the trigger at `chain` (see `triggerBlocks`). A piece
-   * that is no longer shown has no place.
+   * aria-live, whether it is near the trigger at `chain` (see `triggerBlocks`), and whether its
+   * element was not in the page at the last `markShown` (`added`). A piece that is no longer shown has no place.
    */
   function textPlaces(texts, chain, options = {}) {
     const wanted = new Set(texts);
@@ -2695,10 +2695,12 @@
         region: region(element),
         near: blocks.some((block) => isComposedAncestor(block, element)),
         revealed: revealed.some((root) => isComposedAncestor(root, element)),
+        // Not in the page right before the press: the page put it there, like a message a chat adds, rather than showing what it held.
+        added: shownMarked && !presentBefore.has(element),
         statusRegion: status ? { where: path(status).join(" >>> "), role: status.getAttribute("role") ?? (status.localName === "output" ? "status" : null), ariaLive: status.getAttribute("aria-live") } : null,
       });
     });
-    return texts.map((chunk) => ({ text: chunk, ...(places.get(chunk) ?? { where: null, region: null, near: false, revealed: false, statusRegion: null }) }));
+    return texts.map((chunk) => ({ text: chunk, ...(places.get(chunk) ?? { where: null, region: null, near: false, revealed: false, added: false, statusRegion: null }) }));
   }
 
   /** Remember every status region, hidden ones included, and the visible text, before a form is sent. */
@@ -2861,6 +2863,8 @@
   let shownAdds = 0;
   /** The parents of what became visible while the page was left alone (between `markShown` and its first `add`): a carousel turning by itself. */
   let turnedByItself = new WeakSet();
+  /** Every element that stood in the page, shown or not, at `markShown` or a later `add`: what is not in here, the page added since. */
+  let presentBefore = new WeakSet();
   const MAX_NEWLY_SHOWN = 3000;
 
   /**
@@ -2872,6 +2876,7 @@
       shownBefore = new WeakSet();
       hiddenWithText = new WeakSet();
       turnedByItself = new WeakSet();
+      presentBefore = new WeakSet();
       shownAdds = 0;
     } else if (shownAdds++ === 0) {
       for (const element of newlyShown()) {
@@ -2883,6 +2888,7 @@
     classesBefore = new WeakMap();
     let count = 0;
     for (const element of deepElements(document.body)) {
+      presentBefore.add(element);
       if (element.classList.length > 0) classesBefore.set(element, new Set(element.classList));
       if (!isVisible(element)) {
         if (!add && (element.textContent ?? "").trim() !== "") hiddenWithText.add(element);
