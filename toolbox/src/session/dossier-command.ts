@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { appendRunLine, readJson, sha256 } from "../lib/canonical.ts";
 import { underSeal } from "../lib/seal.ts";
-import { chunksOf, dossierReads, dossierReadsPath, maxAnswer, nameOf, partsOf, readProgress, readsOfSession, requiredParts, resolvePart, SMALL_PART, valueAt, type DossierRead, type DossierReadResult } from "../lib/dossier-view.ts";
+import { chunkRead, chunksOf, dossierReads, dossierReadsPath, maxAnswer, nameOf, partsOf, readProgress, readsOfSession, requiredParts, resolvePart, SMALL_PART, valueAt, type DossierRead, type DossierReadResult } from "../lib/dossier-view.ts";
 
 /** What `dossier` hands back: a line of JSON, the text under it, and what was shown, for the log of the session. */
 export interface DossierAnswer {
@@ -74,7 +74,7 @@ function pack(dossier: Record<string, unknown>, earlier: DossierRead[], room: nu
         packed.left.push(chunks.length > 1 ? `${name} deel ${position + 1}` : name);
         continue;
       }
-      packed.read.push({ path, chunk: position + 1, chunks: chunks.length });
+      packed.read.push(chunkRead(path, position + 1, chunks.length));
       packed.text.push(header, chunk);
       free -= header.length + chunk.length + 2;
     }
@@ -116,7 +116,7 @@ export async function dossierAnswer(runDir: string, session: string, args: strin
       const name = nameOf(dossier, path);
       const size = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
       if (chunks.length === 1 && size <= SMALL_PART) {
-        shown.push({ path, chunk: 1, chunks: 1 });
+        shown.push(chunkRead(path, 1, 1));
         small.push(`${name}:\n${chunks[0]!.split("\n").map((line) => `  ${line}`).join("\n")}`);
         if (required.includes(JSON.stringify(path))) counted.push(`  ${name}: ${thousands(size)} tekens, hieronder voluit`);
         continue;
@@ -162,7 +162,7 @@ export async function dossierAnswer(runDir: string, session: string, args: strin
   const chunk = args[1] === undefined ? 1 : Number(args[1]);
   if (!Number.isInteger(chunk) || chunk < 1 || chunk > chunks.length) throw new Error(`${nameOf(dossier, path)} heeft ${chunks.length} ${chunks.length === 1 ? "deel" : "delen"}; geef een deel van 1 tot en met ${chunks.length}`);
   const shownName = nameOf(dossier, path);
-  const result: DossierReadResult = { ...head, read: [{ path, chunk, chunks: chunks.length }] };
+  const result: DossierReadResult = { ...head, read: [chunkRead(path, chunk, chunks.length)] };
   return {
     result,
     print: {

@@ -44,7 +44,12 @@ export interface DossierRead {
   path: string[];
   chunk: number;
   chunks: number;
+  /** The most characters of a chunk when it was read: a chunk of another size is another piece of the part. */
+  size: number;
 }
+
+/** A read of a chunk of a part, with the size of a chunk now. */
+export const chunkRead = (path: string[], chunk: number, chunks: number): DossierRead => ({ path, chunk, chunks, size: MAX_CHUNK });
 
 /** What a read of the dossier keeps: which dossier, in which version, and what was shown of it. */
 export interface DossierReadResult {
@@ -263,9 +268,15 @@ export function readsOfSession(runDir: string, session: string): Partial<Dossier
     });
 }
 
-/** What was read of one version of one dossier. A read of an earlier version does not count: the dossier changed since. */
+/**
+ * What was read of one version of one dossier. A read of an earlier version does not count: the dossier changed since.
+ * Nor does one of chunks of another size, or of before the size was noted: its chunk 2 is not the chunk 2 of now.
+ */
 export function dossierReads(entries: Partial<DossierReadResult>[], dossier: string, sha: string): DossierRead[] {
-  return entries.filter((entry) => entry.dossier === dossier && entry.dossierSha256 === sha && Array.isArray(entry.read)).flatMap((entry) => entry.read!);
+  return entries
+    .filter((entry) => entry.dossier === dossier && entry.dossierSha256 === sha && Array.isArray(entry.read))
+    .flatMap((entry) => entry.read!)
+    .filter((read) => read.size === MAX_CHUNK);
 }
 
 /**

@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { sha256 } from "../src/lib/canonical.ts";
-import { chunksOf, compactLines, dossierReads, MAX_CHUNK, maxAnswer, readProgress, readsOfSession, requiredParts, resolvePart, unreadPartsProblems } from "../src/lib/dossier-view.ts";
+import { chunkRead, chunksOf, compactLines, dossierReads, MAX_CHUNK, maxAnswer, readProgress, readsOfSession, requiredParts, resolvePart, unreadPartsProblems, type DossierRead } from "../src/lib/dossier-view.ts";
 import { AUDIT_COMMANDS, DEV_COMMANDS, HARNESS_COMMANDS, SESSION_SHORT_FORMS, STANDALONE_COMMANDS } from "../src/lib/commands.ts";
 import { COVERAGE_NOTE_NL, dossierAnswer, recordDossierRead } from "../src/session/dossier-command.ts";
 import { tempDir } from "./temp-dir.ts";
@@ -79,13 +79,13 @@ test("a part counts as read when every chunk of it, or every part inside it, was
   const of = chunksOf(dossier.evidence.controls).length;
   assert.ok(of > 1);
   assert.deepEqual(readProgress(dossier, path, []), { read: 0, of, complete: false });
-  const all = Array.from({ length: of }, (_, position) => ({ path, chunk: position + 1, chunks: of }));
+  const all = Array.from({ length: of }, (_, position) => chunkRead(path, position + 1, of));
   assert.deepEqual(readProgress(dossier, path, all.slice(0, -1)), { read: of - 1, of, complete: false });
   assert.equal(readProgress(dossier, path, all).complete, true);
   const inside = ["pagesExamined", "note", "rows"].flatMap((key) => {
     const at = [...path, key];
     const count = chunksOf(dossier.evidence.controls[key as "rows"]).length;
-    return Array.from({ length: count }, (_, position) => ({ path: at, chunk: position + 1, chunks: count }));
+    return Array.from({ length: count }, (_, position) => chunkRead(at, position + 1, count));
   });
   assert.equal(readProgress(dossier, path, inside).complete, true, "read part by part");
   assert.equal(readProgress(dossier, path, inside.filter((read) => read.path.at(-1) !== "note")).complete, false);
@@ -120,7 +120,7 @@ test("dossier reads the dossier of the session's own task, keeps what it showed,
 
   // next gives what is left of what counts, and then says that everything is read.
   const next = await dossierAnswer(dir, "b-111", ["next"], undefined);
-  assert.deepEqual(next.result.read, [{ path: ["evidence", "controls"], chunk: 2, chunks: 2 }]);
+  assert.deepEqual(next.result.read, [chunkRead(["evidence", "controls"], 2, 2)]);
   assert.deepEqual(next.print.shown, ["controls deel 2 van 2"]);
   assert.match(next.text, /^## controls, deel 2 van 2\n\(vervolg van: rows: 400 rijen/);
   recordDossierRead(dir, "b-111", next.result);
@@ -138,6 +138,12 @@ test("dossier reads the dossier of the session's own task, keeps what it showed,
   assert.match(unreadPartsProblems(dossier, dossierReads(readsOfSession(dir, "a-111"), "tasks/1.1.1/dossier.json", sha256(text)), "a-111").join(), /not read in full: keyboard\.walk/);
   assert.equal(dossierReads(readsOfSession(dir, "b-111"), "tasks/1.1.1/dossier.json", sha256(`${text} `)).length, 0, "a read of another version does not count");
   assert.equal(readsOfSession(dir, "x-111").length, 0, "what one session read is not another's");
+  // A read of chunks of another size, or of before the size was noted, does not count, even with the same number of chunks.
+  const entry = { dossier: "tasks/1.1.1/dossier.json", dossierSha256: sha256(text), criterion: "1.1.1" };
+  const both = [chunkRead(["evidence", "controls"], 1, 2), chunkRead(["evidence", "controls"], 2, 2)];
+  assert.equal(dossierReads([{ ...entry, read: both }], entry.dossier, entry.dossierSha256).length, 2);
+  assert.deepEqual(dossierReads([{ ...entry, read: both.map((read) => ({ ...read, size: 40_000 })) }], entry.dossier, entry.dossierSha256), []);
+  assert.deepEqual(dossierReads([{ ...entry, read: both.map(({ size: _size, ...read }) => read as DossierRead) }], entry.dossier, entry.dossierSha256), []);
 
   await assert.rejects(dossierAnswer(dir, "b-111", ["controls", "3"], undefined), /controls heeft 2 delen; geef een deel van 1 tot en met 2/);
   await assert.rejects(dossierAnswer(dir, "b-111", ["nergens"], undefined), /geen onderdeel "nergens"; kies uit: controls, keyboard\.walk, engine, criterion/);
@@ -153,7 +159,7 @@ test("loep dossier prints a line of JSON with the text under it, without a runni
   assert.match(rest.join("\n"), /^files: pages\/home\nstates: 1 rij, kolommen \["state","open"\]\n {2}\["default","P01"\]/);
   const log = readFileSync(join(dir, "observations", "v-111", "dossier-reads.jsonl"), "utf8").trim().split("\n");
   assert.equal(log.length, 1);
-  assert.deepEqual(JSON.parse(log[0]!).read, [{ path: ["legend", "P01"], chunk: 1, chunks: 1 }]);
+  assert.deepEqual(JSON.parse(log[0]!).read, [chunkRead(["legend", "P01"], 1, 1)]);
 });
 
 test("loep dossier and loep audit dossier read the dossier as session dossier does: the task writes it short", () => {
