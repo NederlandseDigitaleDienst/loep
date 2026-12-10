@@ -25,14 +25,23 @@ import { tempDir } from "./temp-dir.ts";
 // content hides itself as soon as the page scrolls, which is what bringing it into view does.
 const PAGE = `<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>Start - Proefsite</title>
 <style>body { margin: 0; font-family: sans-serif } .lang { height: 3000px; background: #eef } #menu { background: #036; color: #fff } #menu li { height: 120px } #melding { background: #fc0 }</style></head>
-<body><header><button type="button" id="menuknop">Menu</button><button type="button" id="meldknop">Meld</button><button type="button" id="smalknop">Smal</button></header><div id="smalmenu" hidden>Menu dat dichtgaat als het venster verandert</div>
-<main><h1>Start</h1><div class="lang">Inhoud</div><p id="melding" hidden>Uw melding is ontvangen</p></main><footer>Voet</footer>
+<body><header><button type="button" id="menuknop">Menu</button><button type="button" id="meldknop">Meld</button><button type="button" id="smalknop">Smal</button><button type="button" id="eenmaalknop">Eenmalig</button></header><div id="smalmenu" hidden>Menu dat dichtgaat als het venster verandert</div>
+<main><h1>Start</h1><div class="lang">Inhoud</div><p id="melding" hidden>Uw melding is ontvangen</p><p id="eenmalig" hidden>Eenmalige melding</p></main><footer>Voet</footer>
 <nav id="menu" hidden><ul>${Array.from({ length: 10 }, (_, index) => `<li><a href="/">Onderdeel ${index + 1}</a></li>`).join("")}</ul><p>Inloggen bij Mijn Proefsite</p></nav>
 <script>
 document.getElementById("menuknop").addEventListener("click", () => { document.getElementById("menu").hidden = false; });
 // A menu that closes when the window changes size, as many do: the picture of the whole page does that.
 document.getElementById("smalknop").addEventListener("click", () => { document.getElementById("smalmenu").hidden = false; });
 addEventListener("resize", () => { document.getElementById("smalmenu").hidden = true; });
+// A notice the server gives once: a second opening of the state finds nothing.
+document.getElementById("eenmaalknop").addEventListener("click", () => {
+  fetch("/eenmaal").then((answer) => {
+    if (!answer.ok) return;
+    const notice = document.getElementById("eenmalig");
+    notice.hidden = false;
+    addEventListener("scroll", () => { notice.hidden = true; }, { once: true });
+  });
+});
 document.getElementById("meldknop").addEventListener("click", () => {
   const melding = document.getElementById("melding");
   melding.hidden = false;
@@ -41,15 +50,20 @@ document.getElementById("meldknop").addEventListener("click", () => {
 </script></body></html>`;
 
 let server: Server;
+/** How often the server gave the notice that it gives once. */
+const once = { asked: 0 };
 let origin: string;
 let run: string;
 let browser: Browser;
+let model: Record<string, unknown>;
 
 const recipe = (name: string, target: string): Record<string, unknown> => ({ id: name, name, savedBy: "explore:verken", savedAt: "2026-12-09T00:00:00.000Z", url: `${origin}/`, domSha256: null, start: { url: `${origin}/`, width: 1280, height: 800, scheme: "light" }, steps: [{ command: "click", args: [], options: {}, target: [target] }] });
 
 before(async () => {
   server = createServer((request, response) => {
-    if (new URL(request.url ?? "/", "http://site").pathname !== "/") return void response.writeHead(404).end();
+    const path = new URL(request.url ?? "/", "http://site").pathname;
+    if (path === "/eenmaal") return void response.writeHead(++once.asked === 1 ? 200 : 404, { "cache-control": "no-store" }).end("ok");
+    if (path !== "/") return void response.writeHead(404).end();
     response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(PAGE);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -60,7 +74,7 @@ before(async () => {
   writeFileSync(join(run, "recipes", "component-menu.json"), JSON.stringify(recipe("component-menu", "#menuknop")));
   writeFileSync(join(run, "recipes", "component-melding.json"), JSON.stringify(recipe("component-melding", "#meldknop")));
   writeFileSync(join(run, "recipes", "component-smal.json"), JSON.stringify(recipe("component-smal", "#smalknop")));
-  const model = {
+  model = {
     version: 1,
     baseUrl: `${origin}/`,
     descriptionNl: "Een proefsite met een menu achter een knop en een melding.",
@@ -113,13 +127,14 @@ test("a state is pictured where it changed the page, cut out whole when taller t
   // The notice hides itself when the page scrolls to it: opened once more, and gone again.
   assert.equal(melding.reached, true, melding.reasonNl ?? "");
   assert.equal(melding.picture?.heldAfterPicture, false);
-  // The menu that closes when the window changes size is in the picture of the window, but closed in that of the whole page and in the cut-out:
-  // whether it held is asked after every picture, not between them.
+  // The menu that closes when the window changes size is in the picture of the window, which the gate sees, and closed in that of the whole page:
+  // whether it held is asked right after the picture of the window, and after that of the whole page on its own.
   assert.equal(smal.reached, true, smal.reasonNl ?? "");
-  assert.equal(smal.picture?.heldAfterPicture, false);
+  assert.deepEqual([smal.picture?.heldAfterPicture, smal.picture?.heldAfterWholePage], [true, false]);
+  assert.equal(menu.picture?.heldAfterWholePage, true);
   const run_ = { pages: [], dir: "", inventory: { baseUrl: `${origin}/`, notFoundProbe: `${origin}/404`, skipped: [], totals: {} }, sample: { items: [] }, states: { dialogs: [], skipped: [], singleKeys: { states: [] }, hoverCoverage: { kinds: 0, notExamined: 0, narrowPages: [], states: [] }, downEventCoverage: { notExamined: 0, narrowPages: [], states: [] } }, contrast: [], siteStates: { states: [menu, melding, smal], dismissals: [] } } as unknown as RunData;
   const gaps = gateChecks(run_).gaps.filter((gap) => gap.check === STATE_NOT_IN_PICTURE);
-  assert.deepEqual(gaps.map((gap) => [gap.state, gap.fixedBy]), [["component-melding", "sweep"], ["component-smal", "sweep"]]);
+  assert.deepEqual(gaps.map((gap) => [gap.state, gap.fixedBy]), [["component-melding", "sweep"]]);
   assert.match(gaps[0]!.missingNl, /^De toestand was weg op het moment dat het beeld werd gemaakt/);
   // Never to the explorer: after the sweeps that are left it is a limitation.
   assert.equal(route(gaps, [], false, [{ command: "explore" }, { command: "collect" }, { command: "gate" }], () => false).next, "sweep");
@@ -142,7 +157,34 @@ test("a state is pictured where it changed the page, cut out whole when taller t
   const menuAgain = again.find((state) => state.id === "component-menu")!;
   assert.deepEqual([menuAgain.picture?.inPicture, menuAgain.picture?.heldAfterPicture], [true, true]);
   assert.ok((JSON.parse(readFileSync(stampOf("component-menu"), "utf8")) as { state: { picture?: unknown } }).state.picture, "the stamp holds the new picture");
-  assert.equal(again.find((state) => state.id === "component-melding")!.picture?.heldAfterPicture, false);
+  const meldingAgain = again.find((state) => state.id === "component-melding")!;
+  assert.deepEqual([meldingAgain.picture?.heldAfterPicture, meldingAgain.picture?.retaken], [false, true]);
+
+  // A picture taken again that misses the state the same way is not taken again by the sweep after it: the stamp stays as it is, so what `states` keeps of the state stands.
+  const stampBefore = readFileSync(stampOf("component-melding"), "utf8");
+  const third = await ModelSweep.load(run, browser);
+  await third.captureStates();
+  assert.ok(third.reusedStates.includes("component-melding"));
+  assert.equal(readFileSync(stampOf("component-melding"), "utf8"), stampBefore, "the stamp of the state was not written again");
+});
+
+test("a state that is gone at its picture and does not open a second time is measured on its first opening", { timeout: 300_000 }, async () => {
+  const own = tempDir("loep-state-framing-once-");
+  try {
+    await inventory({ baseUrl: `${origin}/`, out: own, maxPages: 1, fixedUrls: [`${origin}/`] });
+    mkdirSync(join(own, "recipes"), { recursive: true });
+    writeFileSync(join(own, "recipes", "component-eenmalig.json"), JSON.stringify(recipe("component-eenmalig", "#eenmaalknop")));
+    writeFileSync(join(own, "site.json"), JSON.stringify({ ...model, components: [{ id: "eenmalig", type: "other", descriptionNl: "Melding die de server één keer geeft", pageTypes: ["type-1"], viewport: null, recipe: "component-eenmalig", postcondition: { kind: "text-visible", text: "Eenmalige melding" } }] }, null, 2));
+    await writeJson(join(own, "site-check.json"), { ok: true, siteSha256: await sha256File(join(own, "site.json")), checkedAt: new Date().toISOString(), problems: [], replays: [], unusedRecipes: [] });
+    once.asked = 0;
+    const [state] = await (await ModelSweep.load(own, browser)).captureStates();
+    assert.ok(once.asked >= 2, "the state was opened a second time");
+    assert.equal(state!.reached, true, state!.reasonNl ?? "");
+    assert.equal(state!.picture?.heldAfterPicture, false, "the picture of the first opening says the state was gone");
+    assert.ok(state!.files.engines && existsSync(join(own, state!.files.engines)), "the first opening was measured");
+  } finally {
+    rmSync(own, { recursive: true, force: true });
+  }
 });
 
 test("a state from a sweep that did not note where its change is, or whose picture missed it, gets a new picture", () => {
@@ -151,4 +193,5 @@ test("a state from a sweep that did not note where its change is, or whose pictu
   assert.equal(pictureOwedNl({ picture: { ...picture, inPicture: true, heldAfterPicture: true } }), null);
   assert.match(pictureOwedNl({ picture: { ...picture, inPicture: false, heldAfterPicture: true } }) ?? "", /niet in beeld/);
   assert.match(pictureOwedNl({ picture: { ...picture, inPicture: null, heldAfterPicture: false } }) ?? "", /was de toestand weg/);
+  assert.equal(pictureOwedNl({ picture: { ...picture, inPicture: null, heldAfterPicture: false, retaken: true } }), null, "taken again with this recipe already");
 });

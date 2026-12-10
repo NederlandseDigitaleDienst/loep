@@ -56,6 +56,8 @@ export function resizeOwedNl(state: Pick<CapturedState, "files" | "viewport" | "
  */
 export function pictureOwedNl(state: Pick<CapturedState, "picture">): string | null {
   if (!state.picture) return "de vorige opname legde niet vast waar de verandering op de pagina staat";
+  // Taken again on its own with this recipe already: a picture that misses the state the same way is not taken over and over.
+  if (state.picture.retaken) return null;
   if (state.picture.heldAfterPicture === false) return "bij de vorige opname was de toestand weg toen het beeld werd gemaakt";
   if (state.picture.inPicture === false) return "bij de vorige opname stond wat veranderde niet in beeld";
   if (state.picture.controlInPicture === false && state.picture.controlFits === true) return "bij de vorige opname stond het element van de laatste stap niet in beeld, terwijl het met wat veranderde in één beeld past";
@@ -152,6 +154,13 @@ export interface StatePicture extends Framing {
   heldAfterPicture: boolean | null;
   /** The part of the page that was cut out for the sheet of the gate, in page coordinates, when what changed is taller than the window. */
   regionClip?: Box;
+  /**
+   * Whether the postcondition still held after the picture of the whole page. That picture makes the window as tall as the page,
+   * and a menu that closes on resize is gone in it while the picture of the window shows it. Null for a state without postcondition; absent in older runs.
+   */
+  heldAfterWholePage?: boolean | null;
+  /** The picture was taken again on its own, with the recipe of the stamp: one that still misses the state is not taken again until the recipe changes. */
+  retaken?: true;
 }
 
 /** Room above and below what changed in the cut-out for the sheet, and its greatest height as a multiple of its width: what a tile of the sheet shows. */
@@ -890,10 +899,12 @@ export class ModelSweep {
     const framing = await frameState(outer, post);
     if (post && !post.frame && !framing.changeKnown) process.stderr.write(`sitemodel: ${id}: niet vastgelegd wat het recept veranderde; het beeld staat op wat de postconditie noemt\n`);
     await page.screenshot({ path: file("screenshot"), animations: "disabled" });
-    await wholePageScreenshot(page, { path: file("screenshotFullPage") });
+    // Right after the picture of the window, before anything resizes it: whether the state is in what the gate sees.
+    const stillHolds = async (): Promise<boolean | null> => (post ? (await holds(outer, post)).holds : null);
+    const held = await stillHolds();
     delete files.screenshotRegion;
     let regionClip: Box | undefined;
-    if (framing.tall && framing.region && framing.inPicture !== null && page === outer) {
+    if (held !== false && framing.tall && framing.region && framing.inPicture !== null && page === outer) {
       // As wide as the window, as tall as what changed, and never taller than a tile of the sheet can show.
       const { region, window } = framing;
       const top = Math.max(0, region.y - REGION_MARGIN);
@@ -902,12 +913,13 @@ export class ModelSweep {
         () => true,
         () => false,
       );
-      if (clipped) regionClip = clip;
+      // The cut-out can resize the window as well: a state that is gone after it is not trusted to be in it, and the gate gets the picture of the window.
+      if (clipped && (await stillHolds()) !== false) regionClip = clip;
       else delete files.screenshotRegion;
     }
-    // Only after every picture: the picture of the whole page resizes the window, and a menu that closes on resize is gone in it.
-    const held = post ? (await holds(outer, post)).holds : null;
-    return { ...framing, heldAfterPicture: held, ...(regionClip ? { regionClip } : {}) };
+    await wholePageScreenshot(page, { path: file("screenshotFullPage") });
+    const heldAfterWholePage = await stillHolds();
+    return { ...framing, heldAfterPicture: held, ...(regionClip ? { regionClip } : {}), heldAfterWholePage };
   }
 
   private async measure(outer: Page, page: Page, id: string, post: Postcondition | null, files: Record<string, string>, retriedAfterTimeout = false): Promise<Pick<CapturedState, "dir" | "files" | "engineSummary" | "contrast" | "largestOverlayShare" | "stillReachedAfterMeasuring" | "measurementsFailed"> & { clippedBefore: { path: string[] }[] }> {
@@ -1085,27 +1097,41 @@ export class ModelSweep {
 
   /**
    * The picture of an opened state. A state that is gone by the time of its picture, such as focus that left a skip link,
-   * is opened once more through `reopen`, which closes the surface it gets. No picture when it did not open again.
+   * is opened once more through `reopen`; `drop` closes the surface that is not used. When the state does not open again,
+   * the first opening stands with its picture, which says the state was gone.
    */
   private async pictureHeld(
     opener: StateOpener,
     files: Record<string, string>,
     first: Opened & { surface: Surface },
-    reopen: (gone: Surface) => Promise<Opened>,
-  ): Promise<{ opened: Opened & { surface: Surface }; view: Page; frame?: NonNullable<CapturedState["frame"]>; picture: StatePicture } | { opened: Opened; picture: null }> {
+    reopen: () => Promise<Opened>,
+    drop: (surface: Surface) => Promise<void>,
+  ): Promise<{ opened: Opened & { surface: Surface }; view: Page; frame?: NonNullable<CapturedState["frame"]>; picture: StatePicture }> {
     const id = opener.base.id;
-    let opened = first;
-    let { view, frame } = await this.viewOf(opened.surface.page, opener.frame);
-    let picture = await this.picture(opened.surface.page, view, id, opened.post, files);
-    if (picture.heldAfterPicture === false) {
-      process.stderr.write(`sitemodel: ${id} nog een keer geopend: de toestand was weg toen het beeld werd gemaakt\n`);
-      const again = await reopen(opened.surface);
-      if (!again.reached || !again.surface) return { opened: again, picture: null };
-      opened = { ...again, surface: again.surface };
-      ({ view, frame } = await this.viewOf(opened.surface.page, opener.frame));
-      picture = await this.picture(opened.surface.page, view, id, opened.post, files);
+    const { view, frame } = await this.viewOf(first.surface.page, opener.frame);
+    const picture = await this.picture(first.surface.page, view, id, first.post, files);
+    const firstPictured = { opened: first, view, ...(frame ? { frame } : {}), picture };
+    if (picture.heldAfterPicture !== false) return firstPictured;
+    process.stderr.write(`sitemodel: ${id} nog een keer geopend: de toestand was weg toen het beeld werd gemaakt\n`);
+    const again = await reopen();
+    if (!again.reached || !again.surface) {
+      if (again.surface) await drop(again.surface);
+      process.stderr.write(`sitemodel: ${id} ging niet nog een keer open (${again.reasonNl ?? "geen reden"}); de eerste opening wordt gemeten\n`);
+      return firstPictured;
     }
-    return { opened, view, ...(frame ? { frame } : {}), picture };
+    await drop(first.surface);
+    const opened = { ...again, surface: again.surface };
+    const seen = await this.viewOf(opened.surface.page, opener.frame);
+    return { opened, view: seen.view, ...(seen.frame ? { frame: seen.frame } : {}), picture: await this.picture(opened.surface.page, seen.view, id, opened.post, files) };
+  }
+
+  /** Close a surface of a state and forget it. */
+  private static drop(surfaces: Surface[]): (surface: Surface) => Promise<void> {
+    return async (surface) => {
+      const index = surfaces.indexOf(surface);
+      if (index >= 0) surfaces.splice(index, 1);
+      await surface.context.close().catch(() => undefined);
+    };
   }
 
   /**
@@ -1123,13 +1149,9 @@ export class ModelSweep {
       const opened = await open();
       if (!opened.reached || !opened.surface) return null;
       const files = { ...state.files };
-      const pictured = await this.pictureHeld(opener, files, { ...opened, surface: opened.surface }, async (gone) => {
-        await gone.context.close().catch(() => undefined);
-        return open();
-      });
-      if (!pictured.picture) return null;
-      const { picture } = pictured;
-      return { ...state, files, picture };
+      const { picture } = await this.pictureHeld(opener, files, { ...opened, surface: opened.surface }, open, ModelSweep.drop(surfaces));
+      // Taken again with the recipe of the stamp: whatever it shows, the next sweep does not take it again for the same reason.
+      return { ...state, files, picture: { ...picture, retaken: true } };
     });
     for (const surface of surfaces) await surface.context.close().catch(() => undefined);
     return limited.ok ? limited.value : null;
@@ -1158,12 +1180,7 @@ export class ModelSweep {
       const where = { url: opened.surface?.page.url() ?? null, viewport: opened.surface?.page.viewportSize() ?? null, ...(opened.firstTimeoutNl !== undefined ? { firstTimeoutNl: opened.firstTimeoutNl } : {}) };
       if (!opened.reached || !opened.surface) return { ...base, ...empty, ...where, reached: false, reasonNl: opened.reasonNl };
       const files: Record<string, string> = {};
-      const pictured = await this.pictureHeld(opener, files, { ...opened, surface: opened.surface }, async (gone) => {
-        await gone.context.close().catch(() => undefined);
-        surfaces.length = 0;
-        return open();
-      });
-      if (!pictured.picture) return { ...base, ...empty, ...where, reached: false, reasonNl: pictured.opened.reasonNl };
+      const pictured = await this.pictureHeld(opener, files, { ...opened, surface: opened.surface }, open, ModelSweep.drop(surfaces));
       const { view, frame, picture } = pictured;
       opened = pictured.opened;
       const { clippedBefore: clipped, ...measured } = await this.measure(pictured.opened.surface.page, view, base.id, opened.post, files, retriedAfterTimeout);
