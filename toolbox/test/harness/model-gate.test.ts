@@ -411,8 +411,8 @@ async function freePort(): Promise<number> {
 }
 
 /** A gate from before the token: it answers its health without protocol or token, with `pools` as given, and takes only /r/. */
-async function oldGate(port: number, pools: Record<string, { running: number; queued: number }> = {}): Promise<ChildProcess> {
-  const old = spawn(process.execPath, ["-e", `require("node:http").createServer((q, s) => s.end(JSON.stringify({ gate: "loep-model-gate", pid: process.pid, pools: ${JSON.stringify(pools)} }))).listen(${String(port)}, "127.0.0.1")`], { stdio: "ignore" });
+async function oldGate(port: number, pools: Record<string, { running: number; queued: number }> = {}, more: Record<string, unknown> = {}): Promise<ChildProcess> {
+  const old = spawn(process.execPath, ["-e", `require("node:http").createServer((q, s) => s.end(JSON.stringify({ gate: "loep-model-gate", pid: process.pid, pools: ${JSON.stringify(pools)}, ...${JSON.stringify(more)} }))).listen(${String(port)}, "127.0.0.1")`], { stdio: "ignore" });
   for (let tries = 0; (await gateHealth(port)).kind !== "gate" && tries < 100; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
   return old;
 }
@@ -440,7 +440,7 @@ test("een poort van een oudere loep of met een oud token wordt gestopt en opnieu
   const old = await oldGate(port);
   const pids: (number | null)[] = [];
   try {
-    assert.deepEqual(await gateHealth(port), { kind: "gate", protocol: null, token: null, pid: old.pid, busy: 0 });
+    assert.deepEqual(await gateHealth(port), { kind: "gate", protocol: null, token: null, pid: old.pid, busy: 0, lastRequestAt: null });
     // The gate of this machine wrote down its process when it started: only that one is stopped.
     mkdirSync(join(root, "poort"), { recursive: true });
     writeFileSync(join(root, "poort", "gate.json"), JSON.stringify({ pid: old.pid, port }));
@@ -483,14 +483,36 @@ test("een oude poort die nog vragen beantwoordt, of die de map van de machine ni
     const busyEnv = { PATH: process.env["PATH"] ?? "", HOME: root, LOEP_GATE_DIR: join(root, "bezig"), LOEP_GATE_PORT: String(busyPort) };
     mkdirSync(join(root, "bezig"), { recursive: true });
     writeFileSync(join(root, "bezig", "gate.json"), JSON.stringify({ pid: busy.pid, port: busyPort }));
-    await assert.rejects(ensureGate(busyEnv), /nog bezig met 3 vragen van een andere run/);
+    await assert.rejects(ensureGate(busyEnv), new RegExp(`\\(proces ${String(busy.pid)}\\), en die is nog bezig met 3 vragen van een andere run`));
     assert.equal(busy.exitCode, null, "the busy gate still runs");
+    // Idle, but its last question came 5 minutes ago: an agent between two questions still counts on it.
+    const recentPort = await freePort();
+    const recent = await oldGate(recentPort, {}, { protocol: GATE_PROTOCOL, token: "oud", lastRequestAt: new Date(Date.now() - 5 * 60_000).toISOString() });
+    started.push(recent);
+    const recentEnv = { PATH: process.env["PATH"] ?? "", HOME: root, LOEP_GATE_DIR: join(root, "kort"), LOEP_GATE_PORT: String(recentPort) };
+    mkdirSync(join(root, "kort"), { recursive: true });
+    writeFileSync(join(root, "kort", "gate.json"), JSON.stringify({ pid: recent.pid, port: recentPort }));
+    await assert.rejects(ensureGate(recentEnv), new RegExp(`\\(proces ${String(recent.pid)}\\), en die kreeg 5 minuten geleden nog een vraag van een andere run\\. Wacht tot ze 15 minuten niets kreeg`));
+    assert.equal(recent.exitCode, null, "the gate an agent may come back to still runs");
+    // Its last question 20 minutes ago: replaced.
+    const quietPort = await freePort();
+    const quiet = await oldGate(quietPort, {}, { protocol: GATE_PROTOCOL, token: "oud", lastRequestAt: new Date(Date.now() - 20 * 60_000).toISOString() });
+    started.push(quiet);
+    const quietEnv = { PATH: process.env["PATH"] ?? "", HOME: root, LOEP_GATE_DIR: join(root, "stil"), LOEP_GATE_PORT: String(quietPort) };
+    mkdirSync(join(root, "stil"), { recursive: true });
+    writeFileSync(join(root, "stil", "gate.json"), JSON.stringify({ pid: quiet.pid, port: quietPort }));
+    await ensureGate(quietEnv);
+    const replaced = await gatePid(quietPort);
+    if (replaced !== null) process.kill(replaced);
+    assert.ok(replaced !== null && replaced !== quiet.pid, "the quiet gate was replaced");
     // Not the gate this machine wrote down: left alone.
     const strangePort = await freePort();
     const strange = await oldGate(strangePort);
     started.push(strange);
     const strangeEnv = { PATH: process.env["PATH"] ?? "", HOME: root, LOEP_GATE_DIR: join(root, "vreemd"), LOEP_GATE_PORT: String(strangePort) };
+    const asked = Date.now();
     await assert.rejects(ensureGate(strangeEnv), /gate\.json noemt dat proces niet\. loep stopt haar daarom niet/);
+    assert.ok(Date.now() - asked < 2000, "it says so at once, without waiting");
     assert.equal(strange.exitCode, null, "the gate it does not know still runs");
   } finally {
     for (const child of started) child.kill();
@@ -513,6 +535,8 @@ test("een poort die SIGTERM krijgt, beantwoordt eerst wat onderweg is en stopt d
     for (let tries = 0; (await gateHealth(port)).kind !== "gate" && tries < 200; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
     const asked = post(port, `${new URL(gateBaseUrl({ upstream: `http://127.0.0.1:${String(upstream)}/v1`, limit: 1, proxy: null }, port, gateToken(env))).pathname}/chat`, "{}");
     for (let tries = 0; tries < 100 && !((await gateHealth(port)) as { busy?: number }).busy; tries++) await new Promise((resolve) => setTimeout(resolve, 20));
+    const seen = await gateHealth(port);
+    assert.ok(seen.kind === "gate" && seen.lastRequestAt !== null && Date.now() - seen.lastRequestAt < 60_000, "the gate says when it got its last question");
     const exited = new Promise<number | null>((resolve) => gate.on("exit", (code) => resolve(code)));
     gate.kill("SIGTERM");
     assert.deepEqual(await asked, { status: 200, body: '{"ok":true}' }, "the question under way is answered");

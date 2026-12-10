@@ -54,6 +54,8 @@ const HEALTH_PATH = "/loep-gate";
 const GATE_NAME = "loep-model-gate";
 /** Raise when what the gate takes in its path changes: a gate of another protocol is stopped and started anew. 2: the token in the path. */
 export const GATE_PROTOCOL = 2;
+/** How long after its last question a gate still counts as in use: an agent thinks or runs a tool between two questions. */
+export const GATE_QUIET_MS = 15 * 60_000;
 
 /** Which token a gate takes, without saying it: the start of its sha256. */
 export const tokenPrint = (token: string): string => createHash("sha256").update(token).digest("hex").slice(0, 12);
@@ -260,8 +262,11 @@ export function createGate(options: GateOptions): Server & { pools: Map<string, 
   const responseTimeoutMs = options.responseTimeoutMs ?? UPSTREAM_RESPONSE_MS;
   let idleTimer: NodeJS.Timeout | null = null;
   let open = 0;
+  /** When the last question for a provider came in, in ms; null before the first. */
+  let lastRequestAt: number | null = null;
   const busy = (): void => {
     open += 1;
+    lastRequestAt = Date.now();
     if (idleTimer !== null) clearTimeout(idleTimer);
     idleTimer = null;
   };
@@ -307,7 +312,7 @@ export function createGate(options: GateOptions): Server & { pools: Map<string, 
     const url = req.url ?? "/";
     if (url === HEALTH_PATH) {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ gate: GATE_NAME, protocol: GATE_PROTOCOL, token: tokenPrint(options.token), pid: process.pid, pools: Object.fromEntries([...pools].map(([host, pool]) => [host, { limit: pool.limit, running: pool.running, queued: pool.queue.length }])) }));
+      res.end(JSON.stringify({ gate: GATE_NAME, protocol: GATE_PROTOCOL, token: tokenPrint(options.token), pid: process.pid, lastRequestAt: lastRequestAt === null ? null : new Date(lastRequestAt).toISOString(), pools: Object.fromEntries([...pools].map(([host, pool]) => [host, { limit: pool.limit, running: pool.running, queued: pool.queue.length }])) }));
       return;
     }
     const parsed = parseGatePath(url);
@@ -437,7 +442,7 @@ export function createGate(options: GateOptions): Server & { pools: Map<string, 
 }
 
 /** What answers on the port: nothing, something else, or a gate with its protocol, the print of its token and its process. */
-export type GateHealth = { kind: "none" } | { kind: "other" } | { kind: "gate"; protocol: number | null; token: string | null; pid: number | null; busy: number };
+export type GateHealth = { kind: "none" } | { kind: "other" } | { kind: "gate"; protocol: number | null; token: string | null; pid: number | null; busy: number; lastRequestAt: number | null };
 
 /** Whether the gate answers on the port, and which gate. */
 export async function gateHealth(port: number = gatePort()): Promise<GateHealth> {
@@ -448,11 +453,11 @@ export async function gateHealth(port: number = gatePort()): Promise<GateHealth>
       res.on("data", (chunk: string) => (text += chunk));
       res.on("end", () => {
         try {
-          const answer = JSON.parse(text) as { gate?: unknown; protocol?: unknown; token?: unknown; pid?: unknown; pools?: Record<string, { running?: unknown; queued?: unknown }> };
+          const answer = JSON.parse(text) as { gate?: unknown; protocol?: unknown; token?: unknown; pid?: unknown; lastRequestAt?: unknown; pools?: Record<string, { running?: unknown; queued?: unknown }> };
           if (answer.gate !== GATE_NAME) return resolve({ kind: "other" });
           // The questions it is answering or holding in its queue, over every pool.
           const busy = Object.values(answer.pools ?? {}).reduce((sum, pool) => sum + (typeof pool.running === "number" ? pool.running : 0) + (typeof pool.queued === "number" ? pool.queued : 0), 0);
-          resolve({ kind: "gate", protocol: typeof answer.protocol === "number" ? answer.protocol : null, token: typeof answer.token === "string" ? answer.token : null, pid: typeof answer.pid === "number" ? answer.pid : null, busy });
+          resolve({ kind: "gate", protocol: typeof answer.protocol === "number" ? answer.protocol : null, token: typeof answer.token === "string" ? answer.token : null, pid: typeof answer.pid === "number" ? answer.pid : null, busy, lastRequestAt: typeof answer.lastRequestAt === "string" ? Date.parse(answer.lastRequestAt) || null : null });
         } catch {
           resolve({ kind: "other" });
         }
@@ -513,29 +518,35 @@ function recordedPid(dir: string): number | null {
 }
 
 /**
- * Stop a gate that does not fit, and wait until it is gone or replaced. Only a gate that is idle, and whose process is
- * the one in `gate.json` of this machine, is stopped: a gate that serves runs is never cut off. Another run that stops
- * the same gate at the same moment is no problem: whoever sees the port free, a gate that fits or another process, goes on.
+ * Stop a gate that does not fit, and wait until it is gone or replaced. Only a gate whose process is the one in `gate.json`
+ * of this machine is stopped, and only when it has no question running or waiting and got none in the last
+ * `GATE_QUIET_MS`: an agent between two questions to the model still counts on it. A gate from before `lastRequestAt`
+ * counts by its running and waiting questions alone. Another run that stops the same gate at the same moment is no
+ * problem: whoever sees the port free, a gate that fits or another process, goes on.
  */
 export async function stopGate(port: number, health: Extract<GateHealth, { kind: "gate" }>, dir: string, token: string): Promise<void> {
   const why = health.protocol !== GATE_PROTOCOL ? "van een oudere versie van loep" : "met een ander token dan nu op deze machine staat";
   if (health.pid === null) throw new Error(`op poort ${String(port)} draait een verzoekpoort ${why}, en ze zegt niet welk proces ze is. Stop haar zelf en start opnieuw`);
-  if (health.busy > 0) throw new Error(`op poort ${String(port)} draait een verzoekpoort ${why}, en die is nog bezig met ${String(health.busy)} ${health.busy === 1 ? "vraag" : "vragen"} van een andere run. Wacht tot die run klaar is en start dan opnieuw`);
-  const ours = recordedPid(dir) === health.pid;
-  if (ours) {
-    try {
-      process.kill(health.pid, "SIGTERM");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw new Error(`op poort ${String(port)} draait een verzoekpoort ${why} (proces ${String(health.pid)}), en loep kan haar niet stoppen: ${(error as Error).message}`);
-    }
+  const gone = (now: GateHealth): boolean => now.kind === "none" || fits(now, token) || (now.kind === "gate" && now.pid !== health.pid);
+  const pid = String(health.pid);
+  if (health.busy > 0) throw new Error(`op poort ${String(port)} draait een verzoekpoort ${why} (proces ${pid}), en die is nog bezig met ${String(health.busy)} ${health.busy === 1 ? "vraag" : "vragen"} van een andere run. Wacht tot die run klaar is en start dan opnieuw`);
+  const quietFor = health.lastRequestAt === null ? null : Date.now() - health.lastRequestAt;
+  if (quietFor !== null && quietFor < GATE_QUIET_MS) throw new Error(`op poort ${String(port)} draait een verzoekpoort ${why} (proces ${pid}), en die kreeg ${String(Math.max(1, Math.round(quietFor / 60_000)))} minuten geleden nog een vraag van een andere run. Wacht tot ze ${String(GATE_QUIET_MS / 60_000)} minuten niets kreeg en start dan opnieuw`);
+  if (recordedPid(dir) !== health.pid) {
+    // Another run that replaced it wrote its own process down: then the new gate already answers.
+    if (gone(await gateHealth(port))) return;
+    throw new Error(`op poort ${String(port)} draait een verzoekpoort ${why} (proces ${pid}), en ${join(dir, "gate.json")} noemt dat proces niet. loep stopt haar daarom niet. Stop haar zelf en start opnieuw`);
+  }
+  try {
+    process.kill(health.pid, "SIGTERM");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw new Error(`op poort ${String(port)} draait een verzoekpoort ${why} (proces ${pid}), en loep kan haar niet stoppen: ${(error as Error).message}`);
   }
   for (const until = Date.now() + 10_000; Date.now() < until; ) {
-    const now = await gateHealth(port);
-    if (now.kind === "none" || fits(now, token) || (now.kind === "gate" && now.pid !== health.pid)) return;
+    if (gone(await gateHealth(port))) return;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  if (!ours) throw new Error(`op poort ${String(port)} draait een verzoekpoort ${why} (proces ${String(health.pid)}), en ${join(dir, "gate.json")} noemt dat proces niet. loep stopt haar daarom niet. Stop haar zelf en start opnieuw`);
-  throw new Error(`de verzoekpoort ${why} op poort ${String(port)} (proces ${String(health.pid)}) stopt niet. Stop haar zelf en start opnieuw`);
+  throw new Error(`de verzoekpoort ${why} op poort ${String(port)} (proces ${pid}) stopt niet. Stop haar zelf en start opnieuw`);
 }
 
 /** Run the gate in this process until it has been idle for an hour. */
@@ -556,7 +567,11 @@ export function serveGate(env: NodeJS.ProcessEnv = process.env): void {
     onIdle: () => server.close(() => process.exit(0)),
   });
   // Stopped by a run that replaces it: no new connections, and what is under way is answered first.
-  process.once("SIGTERM", () => server.close(() => process.exit(0)));
+  process.once("SIGTERM", () => {
+    server.close(() => process.exit(0));
+    // A stream that never ends does not keep the old gate alive.
+    setTimeout(() => process.exit(0), 10 * 60_000).unref();
+  });
   server.on("error", (error: NodeJS.ErrnoException) => {
     // Another gate was first: that one serves.
     if (error.code === "EADDRINUSE") process.exit(0);
