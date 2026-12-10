@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { appendFileSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { homedir } from "node:os";
@@ -77,28 +77,28 @@ const toBase64Url = (text: string): string => Buffer.from(text, "utf8").toString
 /**
  * The token of the gate on this machine, in its folder, made the first time it is asked. Only the person can read it;
  * a run puts it in the address OpenCode gets, in a folder only the person can read as well. It is written whole to a
- * file of its own and then linked to its name, so a run that reads it at the same moment never finds it empty. An
- * empty token, left by a loep from before that, is replaced the same way, in one step.
+ * file of its own and then linked to its name, so a run that reads it at the same moment never finds it empty, and
+ * a link never replaces a token that is there: of runs that start at once, the first link counts for all of them.
  */
 export function gateToken(env: NodeJS.ProcessEnv = process.env): string {
   const dir = gateDir(env);
   const path = join(dir, "token");
-  const read = (): string => (existsSync(path) ? readFileSync(path, "utf8").trim() : "");
-  const found = read();
-  if (found !== "") return found;
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const own = join(dir, `token.${String(process.pid)}.${randomBytes(4).toString("hex")}`);
-  try {
-    writeFileSync(own, randomBytes(24).toString("hex"), { mode: 0o600, flag: "wx" });
-    if (existsSync(path)) renameSync(own, path);
-    else linkSync(own, path);
-  } catch (error) {
-    // Another run made it first: that one counts.
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-  } finally {
-    rmSync(own, { force: true });
+  if (!existsSync(path)) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const own = join(dir, `token.${String(process.pid)}.${randomBytes(4).toString("hex")}`);
+    try {
+      writeFileSync(own, randomBytes(24).toString("hex"), { mode: 0o600, flag: "wx" });
+      linkSync(own, path);
+    } catch (error) {
+      // Another run made it first: that one counts.
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    } finally {
+      rmSync(own, { force: true });
+    }
   }
-  return read();
+  const token = readFileSync(path, "utf8").trim();
+  if (token === "") throw new Error(`het token van de verzoekpoort in ${path} is leeg. Verwijder dat bestand; loep maakt dan een nieuw token`);
+  return token;
 }
 
 /** The base address OpenCode gets instead of that of the provider. */

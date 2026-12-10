@@ -360,11 +360,10 @@ test("met requests-at-once praat OpenCode met de poort, zonder alles zoals het w
   // Written whole under another name and linked: nothing of that stays behind, and a second call reads the same.
   assert.match(gateToken(machine), /^[0-9a-f]{48}$/);
   assert.deepEqual(readdirSync(join(root, "poort")), ["token"]);
-  // An empty token, as a write cut off halfway left it, is made anew, and nothing else stays behind.
-  writeFileSync(join(root, "poort", "token"), "");
-  assert.match(gateToken(machine), /^[0-9a-f]{48}$/);
-  assert.deepEqual(readdirSync(join(root, "poort")), ["token"]);
-  assert.equal(statSync(join(root, "poort", "token")).mode & 0o777, 0o600);
+  // An empty token is never used: the message names the file to delete.
+  const token = join(root, "poort", "token");
+  writeFileSync(token, "");
+  assert.throws(() => gateToken(machine), new RegExp(`het token van de verzoekpoort in ${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} is leeg\\. Verwijder dat bestand`));
   // A write that fails leaves no file of its own behind.
   rmSync(join(root, "poort", "token"));
   chmodSync(join(root, "poort"), 0o500);
@@ -521,6 +520,29 @@ test("een poort die SIGTERM krijgt, beantwoordt eerst wat onderweg is en stopt d
   } finally {
     gate.kill("SIGKILL");
     await close(provider);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("runs die tegelijk voor het eerst een token vragen, krijgen hetzelfde token", { timeout: 120_000 }, async () => {
+  const script = new URL("../fixtures/gate-token.ts", import.meta.url).pathname;
+  const root = realpathSync(tempDir("model-gate-race-"));
+  const ask = (dir: string): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [script, dir], { stdio: ["ignore", "pipe", "inherit"] });
+      let out = "";
+      child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+      child.on("exit", (code) => (code === 0 ? resolve(out.trim()) : reject(new Error(`exit ${String(code)}`))));
+    });
+  try {
+    let mismatches = 0;
+    for (let round = 0; round < 30; round++) {
+      const dir = join(root, String(round));
+      const tokens = await Promise.all([ask(dir), ask(dir), ask(dir), ask(dir)]);
+      if (new Set(tokens).size !== 1 || tokens.some((token) => !/^[0-9a-f]{48}$/.test(token)) || tokens[0] !== readFileSync(join(dir, "token"), "utf8")) mismatches++;
+    }
+    assert.equal(mismatches, 0);
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
