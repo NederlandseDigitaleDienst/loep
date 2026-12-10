@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { connect, type AddressInfo, type Socket } from "node:net";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { test } from "node:test";
 import { behindGate, choiceProblemNl, regieEnvOf, secretValues, toChoice, type Choice } from "../../src/harness/backend.ts";
-import { createGate, ensureGate, gateBaseUrl, gateHealth, GATE_PROTOCOL, gateToken, heldLimit, LIMIT_HELD_MS, parseGatePath, tokenPrint, type GateLogLine } from "../../src/harness/model-gate.ts";
+import { createGate, ensureGate, gateBaseUrl, gateHealth, GATE_PROTOCOL, gateToken, heldLimit, LIMIT_HELD_MS, parseGatePath, stopGate, tokenPrint, type GateLogLine } from "../../src/harness/model-gate.ts";
 import { choiceKeys, readRawChoice } from "../../src/harness/settings.ts";
 import { tempDir } from "../temp-dir.ts";
 
@@ -403,42 +403,124 @@ test("met requests-at-once praat OpenCode met de poort, zonder alles zoals het w
   }
 });
 
-test("een poort van een oudere loep of met een oud token wordt gestopt en opnieuw gestart", { timeout: 60_000 }, async () => {
+/** A free port on 127.0.0.1. */
+async function freePort(): Promise<number> {
   const free = createServer();
   const port = await listen(free);
   await close(free);
+  return port;
+}
+
+/** A gate from before the token: it answers its health without protocol or token, with `pools` as given, and takes only /r/. */
+async function oldGate(port: number, pools: Record<string, { running: number; queued: number }> = {}): Promise<ChildProcess> {
+  const old = spawn(process.execPath, ["-e", `require("node:http").createServer((q, s) => s.end(JSON.stringify({ gate: "loep-model-gate", pid: process.pid, pools: ${JSON.stringify(pools)} }))).listen(${String(port)}, "127.0.0.1")`], { stdio: "ignore" });
+  for (let tries = 0; (await gateHealth(port)).kind !== "gate" && tries < 100; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
+  return old;
+}
+
+/** Stop what a test started, by process. */
+function stopAll(pids: (number | null | undefined)[]): void {
+  for (const pid of pids) {
+    try {
+      if (pid) process.kill(pid);
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+const gatePid = async (port: number): Promise<number | null> => {
+  const health = await gateHealth(port);
+  return health.kind === "gate" ? health.pid : null;
+};
+
+test("een poort van een oudere loep of met een oud token wordt gestopt en opnieuw gestart, ook door twee runs tegelijk", { timeout: 60_000 }, async () => {
+  const port = await freePort();
   const root = realpathSync(tempDir("model-gate-oud-"));
   const env = { PATH: process.env["PATH"] ?? "", HOME: root, LOEP_GATE_DIR: join(root, "poort"), LOEP_GATE_PORT: String(port) };
-  // A gate from before the token: it answers its health without protocol or token, and takes only /r/.
-  const old = spawn(process.execPath, ["-e", `require("node:http").createServer((q, s) => s.end(JSON.stringify({ gate: "loep-model-gate", pid: process.pid }))).listen(${String(port)}, "127.0.0.1")`], { stdio: "ignore" });
-  const pids: number[] = [];
+  const old = await oldGate(port);
+  const pids: (number | null)[] = [];
   try {
-    for (let tries = 0; (await gateHealth(port)).kind !== "gate" && tries < 100; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.deepEqual(await gateHealth(port), { kind: "gate", protocol: null, token: null, pid: old.pid });
-    await ensureGate(env);
+    assert.deepEqual(await gateHealth(port), { kind: "gate", protocol: null, token: null, pid: old.pid, busy: 0 });
+    // The gate of this machine wrote down its process when it started: only that one is stopped.
+    mkdirSync(join(root, "poort"), { recursive: true });
+    writeFileSync(join(root, "poort", "gate.json"), JSON.stringify({ pid: old.pid, port }));
+    // Two runs at once: one stops the old gate and starts the new one, the other goes on with that one.
+    const stale = await gateHealth(port);
+    await Promise.all([ensureGate(env), ensureGate(env)]);
+    // A run that saw the old gate and comes to stop it only after another run replaced it, goes on at once.
+    const late = Date.now();
+    if (stale.kind === "gate") await stopGate(port, stale, join(root, "poort"), gateToken(env));
+    assert.ok(Date.now() - late < 1000, "no wait for a port that does not come free");
     const now = await gateHealth(port);
+    pids.push(await gatePid(port));
     assert.ok(now.kind === "gate" && now.pid !== old.pid);
-    if (now.kind === "gate" && now.pid !== null) pids.push(now.pid);
     assert.deepEqual(now.kind === "gate" ? [now.protocol, now.token] : [], [GATE_PROTOCOL, tokenPrint(gateToken(env))]);
     assert.equal(old.exitCode !== null || old.signalCode !== null, true, "the old gate stopped");
-    // The token made anew: the gate that took the old one is replaced as well.
+    // The token made anew: the gate that took the old one is replaced as well. It stops on SIGTERM by itself.
     rmSync(join(root, "poort", "token"));
     await ensureGate(env);
     const again = await gateHealth(port);
-    if (again.kind === "gate" && again.pid !== null) pids.push(again.pid);
+    pids.push(await gatePid(port));
     assert.ok(again.kind === "gate" && again.token === tokenPrint(gateToken(env)) && again.pid !== now.pid);
     // A request with the token of now goes through to the provider: here none, so a bad gateway, not a refusal of the gate.
     const answer = await post(port, `${new URL(gateBaseUrl({ upstream: "http://127.0.0.1:9/v1", limit: 1, proxy: null }, port, gateToken(env))).pathname}/models`, "");
     assert.equal(answer.status, 502);
   } finally {
     old.kill();
-    for (const pid of pids) {
-      try {
-        process.kill(pid);
-      } catch {
-        // Already gone.
-      }
-    }
+    stopAll(pids);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("een oude poort die nog vragen beantwoordt, of die de map van de machine niet noemt, stopt loep niet", { timeout: 60_000 }, async () => {
+  const root = realpathSync(tempDir("model-gate-bezig-"));
+  const started: ChildProcess[] = [];
+  try {
+    // Busy: a run still waits for an answer through it.
+    const busyPort = await freePort();
+    const busy = await oldGate(busyPort, { "api.example": { running: 1, queued: 2 } });
+    started.push(busy);
+    const busyEnv = { PATH: process.env["PATH"] ?? "", HOME: root, LOEP_GATE_DIR: join(root, "bezig"), LOEP_GATE_PORT: String(busyPort) };
+    mkdirSync(join(root, "bezig"), { recursive: true });
+    writeFileSync(join(root, "bezig", "gate.json"), JSON.stringify({ pid: busy.pid, port: busyPort }));
+    await assert.rejects(ensureGate(busyEnv), /nog bezig met 3 vragen van een andere run/);
+    assert.equal(busy.exitCode, null, "the busy gate still runs");
+    // Not the gate this machine wrote down: left alone.
+    const strangePort = await freePort();
+    const strange = await oldGate(strangePort);
+    started.push(strange);
+    const strangeEnv = { PATH: process.env["PATH"] ?? "", HOME: root, LOEP_GATE_DIR: join(root, "vreemd"), LOEP_GATE_PORT: String(strangePort) };
+    await assert.rejects(ensureGate(strangeEnv), /gate\.json noemt dat proces niet\. loep stopt haar daarom niet/);
+    assert.equal(strange.exitCode, null, "the gate it does not know still runs");
+  } finally {
+    for (const child of started) child.kill();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("een poort die SIGTERM krijgt, beantwoordt eerst wat onderweg is en stopt dan", { timeout: 60_000 }, async () => {
+  // A provider that takes a second to answer.
+  const provider = createServer((req, res) => {
+    req.resume();
+    setTimeout(() => res.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}'), 1000);
+  });
+  const upstream = await listen(provider);
+  const port = await freePort();
+  const root = realpathSync(tempDir("model-gate-sigterm-"));
+  const env = { PATH: process.env["PATH"] ?? "", HOME: root, LOEP_GATE_DIR: join(root, "poort"), LOEP_GATE_PORT: String(port) };
+  const gate = spawn(process.execPath, [new URL("../../src/harness/model-gate.ts", import.meta.url).pathname, "serve"], { stdio: "ignore", env });
+  try {
+    for (let tries = 0; (await gateHealth(port)).kind !== "gate" && tries < 200; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
+    const asked = post(port, `${new URL(gateBaseUrl({ upstream: `http://127.0.0.1:${String(upstream)}/v1`, limit: 1, proxy: null }, port, gateToken(env))).pathname}/chat`, "{}");
+    for (let tries = 0; tries < 100 && !((await gateHealth(port)) as { busy?: number }).busy; tries++) await new Promise((resolve) => setTimeout(resolve, 20));
+    const exited = new Promise<number | null>((resolve) => gate.on("exit", (code) => resolve(code)));
+    gate.kill("SIGTERM");
+    assert.deepEqual(await asked, { status: 200, body: '{"ok":true}' }, "the question under way is answered");
+    assert.equal(await exited, 0, "and then the gate stops by itself");
+  } finally {
+    gate.kill("SIGKILL");
+    await close(provider);
     rmSync(root, { recursive: true, force: true });
   }
 });
