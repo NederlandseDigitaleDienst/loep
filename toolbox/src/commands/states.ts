@@ -15,7 +15,7 @@ import { loadRun, type FormErrorState, type PageData, type RunData, type States 
 import { writeOriginsOf, writesForRun, type WritePermission } from "../lib/writes.ts";
 import { contextState, newTextWatch, type Described, type TextWatch } from "../instruments/activate.ts";
 import { DESKTOP, probeTrigger, type ModelPart, type RevealedEngines } from "../instruments/dialog.ts";
-import { probeForms } from "../instruments/forms.ts";
+import { formKey, formShotName, probeForms } from "../instruments/forms.ts";
 import { probeHoverTarget } from "../instruments/hover.ts";
 import { browserListeners, firstKeyReaction, KEYS, leaveTextEntry, probeArrowFocus } from "../instruments/keys.ts";
 import { arrowReach, triesArrows } from "../instruments/keyboard.ts";
@@ -1426,9 +1426,8 @@ export async function probeFormsInStates(model: ModelSweep, shared: FormsInState
         const stop = new StepStop();
         const probed = await withinTime(id, "formulieren en instellingen in toestand", null, () => formsInState({ ...opener, open }, run, inStep.claim, during, stop), STATE_PROBE_TIMEOUT_MS, stop);
         const tried = [...new Set([...during.done, ...during.sent])];
-        const earlier = inStep.settle(tried);
-        for (const form of tried) form.state = id;
-        const forms = [...tried, ...earlier];
+        const forms = [...tried, ...inStep.settle(tried)];
+        for (const form of forms) form.state = id;
         return { forms, row: probed?.row ?? { ...notExamined(`geen antwoord binnen ${STATE_PROBE_TIMEOUT_MS / 1000} seconden`), forms: forms.length }, settings: probed?.settings ?? [] };
       },
       laneNotes,
@@ -1588,13 +1587,18 @@ async function listenersOnEmptyPage(context: BrowserContext): Promise<Record<str
   }
 }
 
+export { formKey };
+
 /**
- * What makes a form the same form on another page: where it sends to and the names of its fields. Two
- * forms that send to different addresses are never one form. A field without a name counts by its type
- * and place, so that two forms whose fields have no name are not taken for one.
+ * The row of a form an earlier sweep sent, where this probe found it: on its page, in its dialog. The sample can be drawn
+ * anew, so the label of then can be another page now. Where it stands comes from the probe: the caller sets the state
+ * or the narrow window, as on its own rows. A picture of an attempt stays only when its name says it is of this form.
  */
-export const formKey = (form: Pick<FormErrorState, "fields" | "action">): string =>
-  [form.action ?? "", ...form.fields.map((field, index) => field.name ?? `${index}:${field.type ?? field.role ?? "?"}`)].join("|");
+function reusedFor(before: FormErrorState, now: FormErrorState): FormErrorState {
+  const { state: _state, viewport: _viewport, ...rest } = copy(before);
+  const own = `-${formShotName(before)}-`;
+  return { ...rest, page: now.page, form: now.form, openedVia: now.openedVia, attempts: rest.attempts.map((attempt) => ({ ...attempt, screenshot: attempt.screenshot?.includes(own) ? attempt.screenshot : null })) };
+}
 
 /** Whether an earlier probe really sent a form: an attempt the site took in, or one with valid test values, which only a probe that may send makes. */
 const formWasSent = (form: FormErrorState): boolean => form.attempts.some((attempt) => (attempt.sent?.length ?? 0) > 0 || attempt.input === "geldige testwaarden");
@@ -1644,7 +1648,7 @@ export class FormClaims {
         taken.add(key);
         const before = this.sent.get(key) ?? this.sentByFields.get(formKey({ fields: form.fields, action: null }));
         if (before === undefined) return true;
-        fromEarlier.set(key, copy(before));
+        fromEarlier.set(key, reusedFor(before, form));
         return false;
       },
       settle: (delivered) => {
@@ -1834,7 +1838,7 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
                 const formsDuring: FormsDuringStep = { done: [], sent: [] };
                 const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}" (smal)`, null, () => triggerOnFreshPage(mobile, data, trigger, runDir, `${MOBILE.width}x${MOBILE.height}`, inDialog.claim, stop, formsDuring), STEP_TIMEOUT_MS, stop);
                 const sentBefore = inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
-                found.formErrors.push(...[...new Set([...formsDuring.done, ...formsDuring.sent])].map((form) => ({ ...form, viewport: "smal" as const })), ...sentBefore);
+                found.formErrors.push(...[...new Set([...formsDuring.done, ...formsDuring.sent]), ...sentBefore].map((form) => ({ ...form, viewport: "smal" as const })));
                 if (!probed) continue;
                 found.dialogs.push(probed.dialog);
                 found.settings.push(...probed.settings.map((setting) => ({ ...setting, viewport: "smal" as const })));

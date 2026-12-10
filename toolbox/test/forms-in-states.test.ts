@@ -6,7 +6,7 @@ import type { Browser, Page } from "playwright";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext, refusedSoFar, type WriteGuard } from "../src/browser/session.ts";
 import { arrowFocusInState, FormClaims, inState, probeArrowFocusInStates, probeFormsInStates } from "../src/commands/states.ts";
 import type { ModelSweep, StateOpener } from "../src/commands/modelsweep.ts";
-import { lookOnlyChanges, probeForms, type FieldLook } from "../src/instruments/forms.ts";
+import { formShotName, lookOnlyChanges, probeForms, type FieldLook } from "../src/instruments/forms.ts";
 import { StepStop } from "../src/instruments/limit.ts";
 import { focusChanges, formErrors, settings } from "../src/lib/extractors.ts";
 import type { FormErrorState, RunData, States } from "../src/lib/rundata.ts";
@@ -356,11 +356,16 @@ test("a form the sweep before sent is taken without trying it, also by its field
   const attempt = (input: string) => ({ input, submitted: true, requestBlocked: false, navigated: false, invalidFields: [], newVisibleMessages: [], liveRegionMessages: [], focusAfterSubmit: null, screenshot: null }) as unknown as FormErrorState["attempts"][number];
   const sent = { page: "P1", form: "#aanvraag", action: "post /aanvraag", openedVia: null, fields, submitControl: null, attempts: [attempt("leeg verstuurd"), attempt("geldige testwaarden")] } as FormErrorState;
   const triedOnly = { ...sent, form: "#zoeken", action: "get /zoeken", attempts: [attempt("leeg verstuurd")] } as FormErrorState;
-  const claims = new FormClaims([sent, triedOnly]);
+  // That sweep found it in a state, on a page whose label is now that of another page, with a picture named by its place on that page.
+  const own = `states/x-${formShotName(sent)}-leeg.png`;
+  const then = { ...sent, page: "P1", state: "component-oud", viewport: "smal", attempts: [{ ...attempt("leeg verstuurd"), screenshot: own }, { ...attempt("geldige testwaarden"), screenshot: "states/x-form1-geldig.png" }] } as FormErrorState;
+  const claims = new FormClaims([then, triedOnly]);
   const probe = claims.probe();
-  assert.equal(probe.claim({ ...sent, page: "P2", attempts: [] }), false, "sent before: not tried");
+  assert.equal(probe.claim({ ...sent, page: "P2", form: "#elders", openedVia: "Aanvragen", attempts: [] }), false, "sent before: not tried");
   assert.equal(probe.claim({ ...triedOnly, page: "P2", attempts: [] }), true, "only tried before, nothing sent: tried again");
-  assert.deepEqual(probe.settle([]), [sent], "the probe gets the row of then");
+  // The row of then, where this probe found it; the caller adds the state or the narrow window as on its own rows. A picture
+  // named by the place of the form can be of another form by now: only the one named by the form itself stays.
+  assert.deepEqual(probe.settle([]), [{ ...sent, page: "P2", form: "#elders", openedVia: "Aanvragen", attempts: [{ ...attempt("leeg verstuurd"), screenshot: own }, attempt("geldige testwaarden")] }], "the probe gets the row of then, where it is now");
   assert.equal(claims.probe().claim(sent), false, "and the form stays taken");
   // A sweep from before the address was kept (#635): the same fields count, wherever the form sends now.
   const older = new FormClaims([{ ...sent, action: undefined } as unknown as FormErrorState]);
