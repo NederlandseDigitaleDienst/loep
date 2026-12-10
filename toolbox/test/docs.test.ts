@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import { test } from "node:test";
@@ -188,6 +189,17 @@ test("a command in a session is session <command>, and no such command is called
 test("a verb of the harness is a command of the toolbox however it is called, and a made-up one is not", () => {
   for (const verb of HARNESS_COMMANDS) for (const call of [`LOEP ${verb}`, `node toolbox/src/cli.ts ${verb}`]) assert.deepEqual(wrongCalls(call), [], call);
   assert.deepEqual(wrongCalls("LOEP bestaatniet"), ['"LOEP bestaatniet" is geen commando van de toolbox']);
+});
+
+test("just sweep with --fresh plays the recipes again in check-site too, and passes nothing else to it", () => {
+  const recipe = read("justfile").split(/^sweep run \*flags:\n/m)[1]!;
+  const line = recipe.split("\n").find((entry) => entry.includes("audit check-site"))!.trim();
+  // The shell of just, with the words of the recipe filled in: what check-site gets after --run.
+  const checkSiteGets = (flags: string): string => execFileSync("sh", ["-c", line.replace("{{cli}} audit check-site --run {{run}}", "echo").replaceAll("{{flags}}", flags)], { encoding: "utf8" }).trim();
+  assert.equal(checkSiteGets("--fresh"), "--fresh");
+  assert.equal(checkSiteGets("--at-once 2 --fresh"), "--fresh");
+  assert.equal(checkSiteGets("--at-once 2"), "");
+  assert.equal(checkSiteGets(""), "");
 });
 
 test("every task and every command a description calls exists", () => {
