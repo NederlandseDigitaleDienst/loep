@@ -4,14 +4,15 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { sha256 } from "../src/lib/canonical.ts";
-import { chunksOf, compactLines, dossierReads, readProgress, readsOfSession, requiredParts, resolvePart, unreadPartsProblems } from "../src/lib/dossier-view.ts";
+import { chunksOf, compactLines, dossierReads, MAX_ANSWER, readProgress, readsOfSession, requiredParts, resolvePart, unreadPartsProblems } from "../src/lib/dossier-view.ts";
 import { COVERAGE_NOTE_NL, dossierAnswer, recordDossierRead } from "../src/session/dossier-command.ts";
 import { tempDir } from "./temp-dir.ts";
 
 const dir = tempDir("loep-dossier-view-");
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-const rows = Array.from({ length: 600 }, (_, position) => ({ accessibleName: `Knop ${position}`, pages: position % 2 ? "P01,P02" : "alle 2", flags: position % 7 ? [] : ["geen naam"], box: { x: position, y: 2 * position }, note: null }));
+// Long enough for two chunks of the dossier: 600 rows of about 120 characters.
+const rows = Array.from({ length: 600 }, (_, position) => ({ accessibleName: `Knop ${position} in het hoofdmenu, met een naam zo lang als op een echte site`, pages: position % 2 ? "P01,P02" : "alle 2", flags: position % 7 ? [] : ["geen naam"], box: { x: position, y: 2 * position }, note: null }));
 const dossier = {
   criterion: { id: "1.1.1", titleNl: "Niet-tekstuele content", level: "A" },
   site: { baseUrl: "https://example.nl/", pagesInSample: 2 },
@@ -82,7 +83,7 @@ test("dossier reads the dossier of the session's own task, keeps what it showed,
   mkdirSync(join(dir, "tasks", "1.1.1"), { recursive: true });
   const text = JSON.stringify(dossier);
   writeFileSync(join(dir, "tasks", "1.1.1", "dossier.json"), text);
-  writeFileSync(join(dir, "tasks", "index.json"), JSON.stringify({ tasks: [{ criterion: "1.1.1", dossier: "tasks/1.1.1/dossier.json", judge: { session: "b-111" }, verify: { session: "v-111" } }] }));
+  writeFileSync(join(dir, "tasks", "index.json"), JSON.stringify({ tasks: [{ criterion: "1.1.1", dossier: "tasks/1.1.1/dossier.json", judge: { session: "b-111" }, verify: { session: "v-111" }, finish: { session: "a-111" } }] }));
   const overview = await dossierAnswer(dir, "b-111", [], undefined);
   assert.equal(overview.print.criterion, "1.1.1");
   assert.match(overview.text, /Telt voor dit criterium[^\n]*\n {2}controls: [\d.]+ tekens in \d+ del(en|)?, gelezen 0 van \d+\. Bevat: pagesExamined, note, rows \(600\)/);
@@ -90,25 +91,41 @@ test("dossier reads the dossier of the session's own task, keeps what it showed,
   assert.ok(overview.text.split("\n").slice(0, 3).includes(COVERAGE_NOTE_NL), "a dossier with states says at the top that coverage names only what is missing");
   assert.match(overview.text, /Klein, hier voluit:\n[^]*\ncriterion:\n {2}id: 1\.1\.1/, "small parts are shown in full");
   // keyboard.walk, engine and siteStates are small: the overview shows them, and that counts as read.
-  assert.deepEqual(overview.result.read.map((read) => read.path.join("/")).sort(), ["criterion", "evidence/engine", "evidence/keyboard.walk", "site", "siteStates"].sort());
+  // It goes on with whole chunks of what counts, as far as they fit: here the first chunk of controls.
+  assert.deepEqual(overview.result.read.map((read) => `${read.path.join("/")} ${read.chunk}`).sort(), ["criterion 1", "evidence/controls 1", "evidence/engine 1", "evidence/keyboard.walk 1", "site 1", "siteStates 1"].sort());
+  assert.match(overview.text, /\n## controls, deel 1 van 2\npagesExamined: 2\n/);
+  assert.match(overview.text, /Nog niet gelezen van wat telt: controls deel 2\. Lees verder met: loep dossier next$/);
+  assert.equal(overview.print.next, "loep dossier next");
+  assert.ok(overview.text.length <= MAX_ANSWER, "an answer stays within what the shell of an agent hands back");
   recordDossierRead(dir, "b-111", overview.result);
   const unread = unreadPartsProblems(dossier, dossierReads(readsOfSession(dir, "b-111"), "tasks/1.1.1/dossier.json", sha256(text)), "b-111");
   assert.equal(unread.length, 1);
-  assert.match(unread[0]!, /not read in full: controls \(0 of 2 chunks read\)\. Read them with: loep dossier controls/);
+  assert.match(unread[0]!, /not read in full: controls \(1 of 2 chunks read\)\. Read them with: loep dossier controls/);
 
-  const part = await dossierAnswer(dir, "b-111", ["controls"], undefined);
+  // next gives what is left of what counts, and then says that everything is read.
+  const next = await dossierAnswer(dir, "b-111", ["next"], undefined);
+  assert.deepEqual(next.result.read, [{ path: ["evidence", "controls"], chunk: 2, chunks: 2 }]);
+  assert.deepEqual(next.print.shown, ["controls deel 2 van 2"]);
+  assert.match(next.text, /^## controls, deel 2 van 2\n\(vervolg van: rows: 600 rijen/);
+  recordDossierRead(dir, "b-111", next.result);
+  assert.deepEqual(unreadPartsProblems(dossier, dossierReads(readsOfSession(dir, "b-111"), "tasks/1.1.1/dossier.json", sha256(text)), "b-111"), []);
+  const done = await dossierAnswer(dir, "b-111", ["next"], undefined);
+  assert.deepEqual(done.result.read, []);
+  assert.equal(done.print.read, "alles wat telt is gelezen");
+
+  // A part can still be read on its own, chunk by chunk.
+  const part = await dossierAnswer(dir, "a-111", ["controls"], undefined);
   assert.equal(part.print.part, "deel 1 van 2");
   assert.equal(part.print.next, "loep dossier controls 2");
-  recordDossierRead(dir, "b-111", part.result);
-  assert.match(unreadPartsProblems(dossier, dossierReads(readsOfSession(dir, "b-111"), "tasks/1.1.1/dossier.json", sha256(text)), "b-111").join(), /controls \(1 of 2 chunks read\)/);
-  recordDossierRead(dir, "b-111", (await dossierAnswer(dir, "b-111", ["controls", "2"], undefined)).result);
-  assert.deepEqual(unreadPartsProblems(dossier, dossierReads(readsOfSession(dir, "b-111"), "tasks/1.1.1/dossier.json", sha256(text)), "b-111"), []);
+  recordDossierRead(dir, "a-111", part.result);
+  recordDossierRead(dir, "a-111", (await dossierAnswer(dir, "a-111", ["controls", "2"], undefined)).result);
+  assert.match(unreadPartsProblems(dossier, dossierReads(readsOfSession(dir, "a-111"), "tasks/1.1.1/dossier.json", sha256(text)), "a-111").join(), /not read in full: keyboard\.walk/);
   assert.equal(dossierReads(readsOfSession(dir, "b-111"), "tasks/1.1.1/dossier.json", sha256(`${text} `)).length, 0, "a read of another version does not count");
-  assert.equal(readsOfSession(dir, "v-111").length, 0, "what one session read is not another's");
+  assert.equal(readsOfSession(dir, "x-111").length, 0, "what one session read is not another's");
 
   await assert.rejects(dossierAnswer(dir, "b-111", ["controls", "3"], undefined), /controls heeft 2 delen; geef een deel van 1 tot en met 2/);
   await assert.rejects(dossierAnswer(dir, "b-111", ["nergens"], undefined), /geen onderdeel "nergens"; kies uit: controls, keyboard\.walk, engine, criterion/);
-  await assert.rejects(dossierAnswer(dir, "r-start", [], undefined), /hoort bij geen opdracht met een dossier; geef het criterium op met --criterion/);
+  await assert.rejects(dossierAnswer(dir, "r-start", [], undefined), /hoort bij geen opdracht met een dossier; geef je eigen sessie mee met --session <naam uit je opdracht>, of het criterium met --criterion/);
   assert.equal((await dossierAnswer(dir, "r-start", [], "1.1.1")).print.criterion, "1.1.1", "another session names the criterion");
 });
 
@@ -121,4 +138,12 @@ test("loep dossier prints a line of JSON with the text under it, without a runni
   const log = readFileSync(join(dir, "observations", "v-111", "dossier-reads.jsonl"), "utf8").trim().split("\n");
   assert.equal(log.length, 1);
   assert.deepEqual(JSON.parse(log[0]!).read, [{ path: ["legend", "P01"], chunk: 1, chunks: 1 }]);
+});
+
+test("loep dossier and loep audit dossier read the dossier as session dossier does: the task writes it short", () => {
+  const cli = new URL("../src/cli.ts", import.meta.url).pathname;
+  for (const words of [["dossier"], ["audit", "dossier"]]) {
+    const output = execFileSync(process.execPath, [cli, ...words, "legend.P02", "--run", dir, "--session", "x-111", "--criterion", "1.1.1"], { encoding: "utf8" });
+    assert.deepEqual(JSON.parse(output.split("\n")[0]!).dossier, "legend.P02", words.join(" "));
+  }
 });

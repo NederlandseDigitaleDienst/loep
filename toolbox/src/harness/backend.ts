@@ -314,6 +314,7 @@ export function regieEnvOf(choice: Choice, source: NodeJS.ProcessEnv = process.e
       ...(command !== null && basename(command) === "vlam-claude" ? { VLAM_CLAUDE_MODEL: model } : {}),
       CLAUDE_CONFIG_DIR: join(stateDir(), "claude-home"),
       CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: BG_WAIT_CEILING_MS,
+      BASH_MAX_OUTPUT_LENGTH: BASH_OUTPUT_CHARS,
     };
   }
   return { ...env, ...isolationEnv(source), ...gateNoProxy(choice, env), OPENCODE_CONFIG: opencodeConfig(choice, false, source) };
@@ -333,6 +334,13 @@ export async function gateFor(choice: Choice, source: NodeJS.ProcessEnv = proces
   upstreamOf(choice.model, providerOf(choice, source));
   await ensureGate(source);
 }
+
+/**
+ * What Claude Code hands back of a command, in characters: by default 30.000, and longer output is cut in
+ * the middle. An answer of `dossier` is up to 44.000 (MAX_ANSWER), as much as OpenCode hands back, so an
+ * agent reads the dossier in the same few turns on both.
+ */
+export const BASH_OUTPUT_CHARS = "50000";
 
 /** The environment of the question before a run: that of the run, with the agent of opencode that may only read. */
 export const probeEnvOf = (choice: Choice, source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv => ({

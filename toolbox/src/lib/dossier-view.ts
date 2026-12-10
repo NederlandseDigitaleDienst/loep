@@ -9,8 +9,15 @@ import { join } from "node:path";
  * full. Reading is not a measurement: it needs no browser, no started session and no budget.
  */
 
-/** At most this many characters per chunk: well under what a shell hands back in one go (30.000). */
-export const MAX_CHUNK = 20_000;
+/**
+ * At most this many characters per chunk. OpenCode hands back up to 50 KB of a command, and loep raises
+ * what Claude Code hands back to the same (`BASH_MAX_OUTPUT_LENGTH`); a chunk stays under it with room for
+ * the line of JSON above it. Fewer, larger chunks are fewer turns: agents paged the dossier in chunks of
+ * 20.000 characters 9.867 times in thirteen runs.
+ */
+export const MAX_CHUNK = 40_000;
+/** At most this many characters in one answer of `dossier`: the overview and `dossier next` fill it with whole chunks of the parts that count. */
+export const MAX_ANSWER = 44_000;
 /** A part this small is shown in full in the overview. */
 export const SMALL_PART = 600;
 /** A value whose JSON is longer than this gets lines of its own. */

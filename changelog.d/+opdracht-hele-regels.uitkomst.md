@@ -1,0 +1,1 @@
+Een agent leest zijn opdracht nu helemaal. OpenCode en Claude Code kappen een regel van een bestand af na 2.000 tekens, en in elke opdracht verdween zo het slot van de regel over wat in de pagina staat, en in acht procedures het slot van een stap, zoals N6 van 1.4.3. Een lange regel loopt nu door op een volgende regel van hetzelfde punt.

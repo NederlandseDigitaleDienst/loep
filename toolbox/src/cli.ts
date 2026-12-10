@@ -403,8 +403,18 @@ function withNamespace(argv: string[]): string[] {
   return [...argv.slice(0, 2), inner, ...argv.slice(4)];
 }
 
+/**
+ * The dossier is read in a session (`session dossier`), but a task writes it short as `loep dossier`, and
+ * agents typed that as `loep dossier` and `loep audit dossier`: 1.114 times "unknown command" in thirteen
+ * runs, each followed by turns of looking through the help and the code. Both forms read the dossier.
+ */
+function dossierInSession(argv: string[]): string[] {
+  const at = argv[2] === "audit" && argv[3] === "dossier" ? 3 : argv[2] === "dossier" ? 2 : -1;
+  return at < 0 ? argv : [...argv.slice(0, 2), "session", ...argv.slice(at)];
+}
+
 async function main(): Promise<void> {
-  const argv = withNamespace(process.argv);
+  const argv = withNamespace(dossierInSession(process.argv));
   const named = /^help:(audit|dev)$/.exec(argv[2] ?? "")?.[1];
   if (named === "audit") {
     process.stdout.write(AUDIT_USAGE);
