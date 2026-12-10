@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { appendRunLine, readJson, sha256 } from "../lib/canonical.ts";
 import { underSeal } from "../lib/seal.ts";
-import { chunksOf, dossierReads, dossierReadsPath, MAX_ANSWER, nameOf, partsOf, readProgress, readsOfSession, requiredParts, resolvePart, SMALL_PART, valueAt, type DossierRead, type DossierReadResult } from "../lib/dossier-view.ts";
+import { chunksOf, dossierReads, dossierReadsPath, maxAnswer, nameOf, partsOf, readProgress, readsOfSession, requiredParts, resolvePart, SMALL_PART, valueAt, type DossierRead, type DossierReadResult } from "../lib/dossier-view.ts";
 
 /** What `dossier` hands back: a line of JSON, the text under it, and what was shown, for the log of the session. */
 export interface DossierAnswer {
@@ -141,7 +141,7 @@ export async function dossierAnswer(runDir: string, session: string, args: strin
     ];
     // The overview goes on with whole chunks of the parts that count, as far as they fit: most criteria need no other read.
     const overview = lines.join("\n");
-    const packed = pack(dossier, [...earlier, ...shown], MAX_ANSWER - overview.length - 200);
+    const packed = pack(dossier, [...earlier, ...shown], maxAnswer() - overview.length - 200);
     const tail = packedNl(packed, true);
     const result: DossierReadResult = { ...head, read: [...shown, ...packed.read] };
     return { result, print: { dossier: relative, criterion, note: "overzicht; de onderdelen staan hieronder", ...nextOf(packed) }, text: [overview, ...tail].join("\n") };
@@ -149,7 +149,7 @@ export async function dossierAnswer(runDir: string, session: string, args: strin
 
   if (args[0] === NEXT && !resolvePart(dossier, NEXT)) {
     const earlier = dossierReads(readsOfSession(runDir, session), relative, head.dossierSha256);
-    const packed = pack(dossier, earlier, MAX_ANSWER);
+    const packed = pack(dossier, earlier, maxAnswer());
     const result: DossierReadResult = { ...head, read: packed.read };
     const text = packed.read.length === 0 ? "Alles wat voor dit criterium telt, is in deze sessie helemaal gelezen." : packedNl(packed, false).join("\n");
     return { result, print: { dossier: relative, criterion, shown: shownNames(dossier, packed.read), ...nextOf(packed) }, text };

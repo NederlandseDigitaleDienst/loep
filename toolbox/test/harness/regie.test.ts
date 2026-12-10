@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { Site } from "../../src/harness/backlog.ts";
 import { regieArgs, regieEnvOf } from "../../src/harness/backend.ts";
-import { MAX_ANSWER } from "../../src/lib/dossier-view.ts";
+import { maxAnswer, SHELL_OUTPUT_DEFAULT } from "../../src/lib/dossier-view.ts";
 import { isLocalHost, regiePrompt } from "../../src/harness/regie.ts";
 import { tempDir } from "../temp-dir.ts";
 
@@ -117,8 +117,10 @@ test("een eigen configuratiemap houdt de instellingen van de gebruiker buiten de
   assert.equal(regieEnvOf({ agent: "claude", model: "een-model", command: null, passEnv: [] })["CLAUDE_CONFIG_DIR"], join(home, ".loep", "claude-home"));
   // Zonder dit stopt claude -p een subagent die nog loopt na tien minuten, en is de run half af.
   assert.equal(regieEnvOf({ agent: "claude", model: "een-model", command: null, passEnv: [] })["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"], "21600000");
-  // An answer of dossier is longer than the 30.000 characters Claude Code hands back by default.
-  assert.ok(Number(regieEnvOf({ agent: "claude", model: "een-model", command: null, passEnv: [] })["BASH_MAX_OUTPUT_LENGTH"]) >= MAX_ANSWER);
+  // Every agent loep starts says what its shell hands back, and an answer of dossier fills that and no more.
+  const claude = regieEnvOf({ agent: "claude", model: "een-model", command: null, passEnv: [] });
+  assert.ok(maxAnswer(claude) > SHELL_OUTPUT_DEFAULT);
+  assert.ok(maxAnswer(claude) < Number(claude["BASH_MAX_OUTPUT_LENGTH"]));
 });
 
 test("een site op deze machine herkent loep", () => {

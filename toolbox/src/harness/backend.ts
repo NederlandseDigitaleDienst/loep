@@ -324,7 +324,7 @@ export function regieEnvOf(choice: Choice, source: NodeJS.ProcessEnv = process.e
   }
   // Without its own data folder OpenCode would write every session into the database of the person.
   if (dataHome === null) throw new Error("loep start OpenCode alleen met een eigen gegevensmap");
-  return { ...env, ...isolationEnv(source, dataHome), ...gateNoProxy(choice, env), OPENCODE_CONFIG: opencodeConfig(choice, false, source) };
+  return { ...env, ...isolationEnv(source, dataHome), ...gateNoProxy(choice, env), OPENCODE_CONFIG: opencodeConfig(choice, false, source), BASH_MAX_OUTPUT_LENGTH: BASH_OUTPUT_CHARS };
 }
 
 /** The gate is on this machine: a proxy of the person must not get the requests to it. */
@@ -343,9 +343,10 @@ export async function gateFor(choice: Choice, source: NodeJS.ProcessEnv = proces
 }
 
 /**
- * What Claude Code hands back of a command, in characters: by default 30.000, and longer output is cut in
- * the middle. An answer of `dossier` is up to 44.000 (MAX_ANSWER), as much as OpenCode hands back, so an
- * agent reads the dossier in the same few turns on both.
+ * What the shell of an agent hands back of a command, in characters. Claude Code hands back 30.000 by default and
+ * cuts longer output in the middle; this raises it to what OpenCode hands back. In OpenCode the variable changes
+ * nothing but says the same to the commands of loep: an answer of `dossier` is as long as `maxAnswer` reads here,
+ * so an agent reads the dossier in the same few turns on both.
  */
 export const BASH_OUTPUT_CHARS = "50000";
 

@@ -4,15 +4,15 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { sha256 } from "../src/lib/canonical.ts";
-import { chunksOf, compactLines, dossierReads, MAX_ANSWER, readProgress, readsOfSession, requiredParts, resolvePart, unreadPartsProblems } from "../src/lib/dossier-view.ts";
+import { chunksOf, compactLines, dossierReads, MAX_CHUNK, maxAnswer, readProgress, readsOfSession, requiredParts, resolvePart, unreadPartsProblems } from "../src/lib/dossier-view.ts";
 import { COVERAGE_NOTE_NL, dossierAnswer, recordDossierRead } from "../src/session/dossier-command.ts";
 import { tempDir } from "./temp-dir.ts";
 
 const dir = tempDir("loep-dossier-view-");
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-// Long enough for two chunks of the dossier: 600 rows of about 120 characters.
-const rows = Array.from({ length: 600 }, (_, position) => ({ accessibleName: `Knop ${position} in het hoofdmenu, met een naam zo lang als op een echte site`, pages: position % 2 ? "P01,P02" : "alle 2", flags: position % 7 ? [] : ["geen naam"], box: { x: position, y: 2 * position }, note: null }));
+// Long enough for two chunks of the dossier: 400 rows of about 120 characters.
+const rows = Array.from({ length: 400 }, (_, position) => ({ accessibleName: `Knop ${position} in het hoofdmenu, met een naam zo lang als op een echte site`, pages: position % 2 ? "P01,P02" : "alle 2", flags: position % 7 ? [] : ["geen naam"], box: { x: position, y: 2 * position }, note: null }));
 const dossier = {
   criterion: { id: "1.1.1", titleNl: "Niet-tekstuele content", level: "A" },
   site: { baseUrl: "https://example.nl/", pagesInSample: 2 },
@@ -27,12 +27,12 @@ const dossier = {
 
 test("the compact form keeps every value: a table names its columns once and each row is a JSON list", () => {
   const lines = compactLines(rows).map((line) => line.text);
-  assert.match(lines[0]!, /^600 rijen, kolommen \["accessibleName","pages","flags","box","note"\]$/);
+  assert.match(lines[0]!, /^400 rijen, kolommen \["accessibleName","pages","flags","box","note"\]$/);
   const back = lines.slice(1).map((line) => JSON.parse(line) as unknown[]);
   assert.deepEqual(back.map(([name, pages, flags, box, note]) => ({ accessibleName: name, pages, flags, box, note })), rows, "nothing is lost");
   const text = compactLines(dossier.evidence.controls).map((line) => line.text).join("\n");
   assert.match(text, /^note: Elke knop op elke pagina\.$/m, "an explanation stays, as plain text");
-  assert.match(text, /^rows: 600 rijen/m);
+  assert.match(text, /^rows: 400 rijen/m);
   assert.ok(text.length < JSON.stringify(dossier.evidence.controls, null, 2).length * 0.7, "much smaller than the JSON as it is written");
   // A string that could be read as something else keeps its quotes.
   assert.deepEqual(compactLines({ a: "12", b: "true", c: "", d: "gewoon" }).map((line) => line.text), ['a: "12"', 'b: "true"', 'c: ""', "d: gewoon"]);
@@ -42,7 +42,7 @@ test("a long part comes in chunks that say where they go on, and no line is lost
   const chunks = chunksOf(dossier.evidence.controls, 2000);
   assert.ok(chunks.length > 5);
   for (const chunk of chunks) assert.ok(chunk.length <= 2000 + 1000, "a chunk stays within its size, apart from the line that says where it goes on");
-  assert.match(chunks[1]!, /^\(vervolg van: rows: 600 rijen, kolommen /, "a later chunk repeats the columns of its table");
+  assert.match(chunks[1]!, /^\(vervolg van: rows: 400 rijen, kolommen /, "a later chunk repeats the columns of its table");
   const whole = compactLines(dossier.evidence.controls).map((line) => line.text);
   const joined = chunks.flatMap((chunk, position) => chunk.split("\n").slice(position > 0 ? 1 : 0));
   assert.deepEqual(joined, whole);
@@ -57,9 +57,20 @@ test("a part is named as the procedure writes it, and a page or a row by a dot",
   assert.deepEqual(resolvePart(dossier, "evidence.controls.rows.4"), ["evidence", "controls", "rows", "4"]);
   assert.deepEqual(resolvePart(dossier, "legend.P02"), ["legend", "P02"]);
   assert.deepEqual(resolvePart(dossier, "engine.results.0.1.1.1"), ["evidence", "engine", "results", "0", "1.1.1"]);
-  assert.equal(resolvePart(dossier, "controls.rows.600"), null);
+  assert.equal(resolvePart(dossier, "controls.rows.400"), null);
   assert.equal(resolvePart(dossier, "nergens"), null);
   assert.deepEqual(requiredParts(dossier), [["evidence", "controls"], ["evidence", "keyboard.walk"], ["evidence", "engine"], ["siteStates"]]);
+});
+
+test("an answer is as long as the shell of the agent hands back: 30.000 characters without BASH_MAX_OUTPUT_LENGTH, and every chunk fits in that", () => {
+  // A judge that runs as a subagent of Claude Code without the variable: longer output would be cut in the middle while its chunks count as read.
+  assert.ok(maxAnswer({}) + 1_000 <= 30_000, `${maxAnswer({})}`);
+  assert.ok(MAX_CHUNK + 1_000 <= 30_000, "a chunk asked for by itself fits too");
+  assert.ok(chunksOf(dossier.evidence.controls).every((chunk) => chunk.length <= MAX_CHUNK));
+  // An agent that loep starts gets more, never more than it hands back.
+  assert.ok(maxAnswer({ BASH_MAX_OUTPUT_LENGTH: "50000" }) > maxAnswer({}));
+  assert.ok(maxAnswer({ BASH_MAX_OUTPUT_LENGTH: "50000" }) + 1_000 <= 50_000);
+  assert.equal(maxAnswer({ BASH_MAX_OUTPUT_LENGTH: "niets" }), maxAnswer({}));
 });
 
 test("a part counts as read when every chunk of it, or every part inside it, was shown", () => {
@@ -79,14 +90,18 @@ test("a part counts as read when every chunk of it, or every part inside it, was
   assert.equal(readProgress(dossier, path, inside.filter((read) => read.path.at(-1) !== "note")).complete, false);
 });
 
-test("dossier reads the dossier of the session's own task, keeps what it showed, and check-verdict counts only this version", async () => {
+test("dossier reads the dossier of the session's own task, keeps what it showed, and check-verdict counts only this version", async (context) => {
+  // A shell that hands back 40.000 characters: room for the overview and one chunk of the part that counts, not two.
+  const shell = process.env["BASH_MAX_OUTPUT_LENGTH"];
+  process.env["BASH_MAX_OUTPUT_LENGTH"] = "40000";
+  context.after(() => (shell === undefined ? delete process.env["BASH_MAX_OUTPUT_LENGTH"] : (process.env["BASH_MAX_OUTPUT_LENGTH"] = shell)));
   mkdirSync(join(dir, "tasks", "1.1.1"), { recursive: true });
   const text = JSON.stringify(dossier);
   writeFileSync(join(dir, "tasks", "1.1.1", "dossier.json"), text);
   writeFileSync(join(dir, "tasks", "index.json"), JSON.stringify({ tasks: [{ criterion: "1.1.1", dossier: "tasks/1.1.1/dossier.json", judge: { session: "b-111" }, verify: { session: "v-111" }, finish: { session: "a-111" } }] }));
   const overview = await dossierAnswer(dir, "b-111", [], undefined);
   assert.equal(overview.print.criterion, "1.1.1");
-  assert.match(overview.text, /Telt voor dit criterium[^\n]*\n {2}controls: [\d.]+ tekens in \d+ del(en|)?, gelezen 0 van \d+\. Bevat: pagesExamined, note, rows \(600\)/);
+  assert.match(overview.text, /Telt voor dit criterium[^\n]*\n {2}controls: [\d.]+ tekens in \d+ del(en|)?, gelezen 0 van \d+\. Bevat: pagesExamined, note, rows \(400\)/);
   assert.match(overview.text, /Zoek op waar je het nodig hebt[^\n]*\n {2}legend: /);
   assert.ok(overview.text.split("\n").slice(0, 3).includes(COVERAGE_NOTE_NL), "a dossier with states says at the top that coverage names only what is missing");
   assert.match(overview.text, /Klein, hier voluit:\n[^]*\ncriterion:\n {2}id: 1\.1\.1/, "small parts are shown in full");
@@ -96,7 +111,7 @@ test("dossier reads the dossier of the session's own task, keeps what it showed,
   assert.match(overview.text, /\n## controls, deel 1 van 2\npagesExamined: 2\n/);
   assert.match(overview.text, /Nog niet gelezen van wat telt: controls deel 2\. Lees verder met: loep dossier next$/);
   assert.equal(overview.print.next, "loep dossier next");
-  assert.ok(overview.text.length <= MAX_ANSWER, "an answer stays within what the shell of an agent hands back");
+  assert.ok(overview.text.length <= maxAnswer(), "an answer stays within what the shell of an agent hands back");
   recordDossierRead(dir, "b-111", overview.result);
   const unread = unreadPartsProblems(dossier, dossierReads(readsOfSession(dir, "b-111"), "tasks/1.1.1/dossier.json", sha256(text)), "b-111");
   assert.equal(unread.length, 1);
@@ -106,7 +121,7 @@ test("dossier reads the dossier of the session's own task, keeps what it showed,
   const next = await dossierAnswer(dir, "b-111", ["next"], undefined);
   assert.deepEqual(next.result.read, [{ path: ["evidence", "controls"], chunk: 2, chunks: 2 }]);
   assert.deepEqual(next.print.shown, ["controls deel 2 van 2"]);
-  assert.match(next.text, /^## controls, deel 2 van 2\n\(vervolg van: rows: 600 rijen/);
+  assert.match(next.text, /^## controls, deel 2 van 2\n\(vervolg van: rows: 400 rijen/);
   recordDossierRead(dir, "b-111", next.result);
   assert.deepEqual(unreadPartsProblems(dossier, dossierReads(readsOfSession(dir, "b-111"), "tasks/1.1.1/dossier.json", sha256(text)), "b-111"), []);
   const done = await dossierAnswer(dir, "b-111", ["next"], undefined);

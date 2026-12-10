@@ -55,6 +55,8 @@ loep setup --agent claude --model opus
 
 Met `LOEP_HOME` staat de map in `$LOEP_HOME/.loep/claude-home`. `loep dev meting` heeft een eigen map, `~/onderzoeken/meting/.loep/claude-home`, en daarvoor log je apart in. Gebruik je een sleutel in `ANTHROPIC_API_KEY` of `ANTHROPIC_AUTH_TOKEN`, dan geeft loep die vanzelf door en hoef je niet in te loggen. `ANTHROPIC_BASE_URL` gaat ook mee. Dat adres ligt niet vast bij de run, dus houd het gelijk zolang een run loopt. `ANTHROPIC_MODEL` en de variabelen die beginnen met `ANTHROPIC_DEFAULT_` gaan niet mee. Anders kan een naam als `opus` een ander model betekenen dan je hebt ingesteld.
 
+Claude Code geeft van een commando standaard 30.000 tekens terug en knipt de rest er in het midden uit. loep start elke agent met `BASH_MAX_OUTPUT_LENGTH=50000`, ook in OpenCode, dat zelf 50 KB teruggeeft. `loep dossier` leest die variabele en maakt een antwoord nooit langer dan de shell teruggeeft: in een agent die loep start tot 48.500 tekens, zonder de variabele tot 28.500. Een deel van het dossier is altijd hooguit 27.000 tekens. Draai je een beoordelaar zelf als subagent in je eigen Claude Code, dan hoef je dus niets in te stellen; het lezen kost dan alleen meer aanroepen.
+
 ### VLAM gebruiken
 
 Heb je toegang tot VLAM, dan kun je dat instellen. Daarna is het de standaard voor al je nieuwe sites. Zet VLAM eerst als provider in je configuratie van OpenCode. In dit voorbeeld heet die provider `vlam`:
