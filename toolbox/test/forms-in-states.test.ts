@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext, refusedSoFar, type WriteGuard } from "../src/browser/session.ts";
-import { arrowFocusInState, FormClaims, inState, probeArrowFocusInStates, probeFormsInStates } from "../src/commands/states.ts";
+import { arrowFocusInState, FormClaims, inState, SENT_BEFORE_CRASH_NL, probeArrowFocusInStates, probeFormsInStates } from "../src/commands/states.ts";
 import type { ModelSweep, StateOpener } from "../src/commands/modelsweep.ts";
 import { formShotName, lookOnlyChanges, probeForms, type FieldLook } from "../src/instruments/forms.ts";
 import { StepStop } from "../src/instruments/limit.ts";
@@ -372,6 +372,18 @@ test("a form the sweep before sent is taken without trying it, also by its field
   const olderProbe = older.probe();
   assert.equal(olderProbe.claim(sent), false);
   assert.equal(olderProbe.claim({ ...sent, action: "post /elders", fields: [...fields, { ...fields[0]!, name: "Postcode" }] }), true, "other fields: another form");
+});
+
+test("a form a sweep sent before it stopped halfway is not sent again: the log of writes says so", () => {
+  const fields = [{ role: "textbox", name: "Naam", required: true, type: "text", invalidBeforeInput: false }];
+  const form = { page: "P1", form: "#aanvraag", action: "post /aanvraag", openedVia: null, fields, submitControl: null, attempts: [] } as FormErrorState;
+  const write = (source: string, method: string, path: string) => ({ at: "2026-12-10T00:00:00.000Z", source, method, path });
+  const claims = new FormClaims([], [write("states", "POST", "/aanvraag"), write("b-331", "POST", "/contact"), write("states", "GET", "/zoeken")]);
+  const probe = claims.probe();
+  assert.equal(probe.claim(form), false, "sent by the sweep before: not tried");
+  assert.equal(probe.claim({ ...form, form: "#contact", action: "post /contact" }), true, "sent by a session, not by the form probe: tried");
+  assert.equal(probe.claim({ ...form, form: "#zoeken", action: "get /zoeken" }), true, "no write");
+  assert.deepEqual(probe.settle([]), [{ ...form, notAttemptedNl: SENT_BEFORE_CRASH_NL }]);
 });
 
 test("only a look that changed without text or an invalid state counts, and a field with focus is left out", () => {
