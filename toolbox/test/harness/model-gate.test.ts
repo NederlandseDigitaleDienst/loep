@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { connect, type AddressInfo, type Socket } from "node:net";
+import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { test } from "node:test";
 import { behindGate, choiceProblemNl, regieEnvOf, secretValues, toChoice, type Choice } from "../../src/harness/backend.ts";
-import { createGate, gateBaseUrl, gateToken, heldLimit, LIMIT_HELD_MS, parseGatePath, type GateLogLine } from "../../src/harness/model-gate.ts";
+import { createGate, ensureGate, gateBaseUrl, gateHealth, GATE_PROTOCOL, gateToken, heldLimit, LIMIT_HELD_MS, parseGatePath, tokenPrint, type GateLogLine } from "../../src/harness/model-gate.ts";
 import { choiceKeys, readRawChoice } from "../../src/harness/settings.ts";
 import { tempDir } from "../temp-dir.ts";
 
@@ -384,6 +385,46 @@ test("met requests-at-once praat OpenCode met de poort, zonder alles zoals het w
   } finally {
     if (before === undefined) delete process.env["LOEP_HOME"];
     else process.env["LOEP_HOME"] = before;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("een poort van een oudere loep of met een oud token wordt gestopt en opnieuw gestart", { timeout: 60_000 }, async () => {
+  const free = createServer();
+  const port = await listen(free);
+  await close(free);
+  const root = realpathSync(tempDir("model-gate-oud-"));
+  const env = { PATH: process.env["PATH"] ?? "", HOME: root, LOEP_GATE_DIR: join(root, "poort"), LOEP_GATE_PORT: String(port) };
+  // A gate from before the token: it answers its health without protocol or token, and takes only /r/.
+  const old = spawn(process.execPath, ["-e", `require("node:http").createServer((q, s) => s.end(JSON.stringify({ gate: "loep-model-gate", pid: process.pid }))).listen(${String(port)}, "127.0.0.1")`], { stdio: "ignore" });
+  const pids: number[] = [];
+  try {
+    for (let tries = 0; (await gateHealth(port)).kind !== "gate" && tries < 100; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(await gateHealth(port), { kind: "gate", protocol: null, token: null, pid: old.pid });
+    await ensureGate(env);
+    const now = await gateHealth(port);
+    assert.ok(now.kind === "gate" && now.pid !== old.pid);
+    if (now.kind === "gate" && now.pid !== null) pids.push(now.pid);
+    assert.deepEqual(now.kind === "gate" ? [now.protocol, now.token] : [], [GATE_PROTOCOL, tokenPrint(gateToken(env))]);
+    assert.equal(old.exitCode !== null || old.signalCode !== null, true, "the old gate stopped");
+    // The token made anew: the gate that took the old one is replaced as well.
+    rmSync(join(root, "poort", "token"));
+    await ensureGate(env);
+    const again = await gateHealth(port);
+    if (again.kind === "gate" && again.pid !== null) pids.push(again.pid);
+    assert.ok(again.kind === "gate" && again.token === tokenPrint(gateToken(env)) && again.pid !== now.pid);
+    // A request with the token of now goes through to the provider: here none, so a bad gateway, not a refusal of the gate.
+    const answer = await post(port, `${new URL(gateBaseUrl({ upstream: "http://127.0.0.1:9/v1", limit: 1, proxy: null }, port, gateToken(env))).pathname}/models`, "");
+    assert.equal(answer.status, 502);
+  } finally {
+    old.kill();
+    for (const pid of pids) {
+      try {
+        process.kill(pid);
+      } catch {
+        // Already gone.
+      }
+    }
     rmSync(root, { recursive: true, force: true });
   }
 });

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -52,6 +52,11 @@ export const UPSTREAM_RESPONSE_MS = 5 * 60_000;
 /** What the gate answers on, so `ensureGate` knows it is this gate and not something else on the port. */
 const HEALTH_PATH = "/loep-gate";
 const GATE_NAME = "loep-model-gate";
+/** Raise when what the gate takes in its path changes: a gate of another protocol is stopped and started anew. 2: the token in the path. */
+export const GATE_PROTOCOL = 2;
+
+/** Which token a gate takes, without saying it: the start of its sha256. */
+export const tokenPrint = (token: string): string => createHash("sha256").update(token).digest("hex").slice(0, 12);
 /**
  * How long a limit a run asked counts after its last request. A run at work asks every few seconds; once the
  * run with the lowest limit is gone this long, the limit of the others holds again.
@@ -299,7 +304,7 @@ export function createGate(options: GateOptions): Server & { pools: Map<string, 
     const url = req.url ?? "/";
     if (url === HEALTH_PATH) {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ gate: GATE_NAME, pid: process.pid, pools: Object.fromEntries([...pools].map(([host, pool]) => [host, { limit: pool.limit, running: pool.running, queued: pool.queue.length }])) }));
+      res.end(JSON.stringify({ gate: GATE_NAME, protocol: GATE_PROTOCOL, token: tokenPrint(options.token), pid: process.pid, pools: Object.fromEntries([...pools].map(([host, pool]) => [host, { limit: pool.limit, running: pool.running, queued: pool.queue.length }])) }));
       return;
     }
     const parsed = parseGatePath(url);
@@ -428,8 +433,11 @@ export function createGate(options: GateOptions): Server & { pools: Map<string, 
   return server;
 }
 
-/** Whether the gate answers on the port, and is the gate. */
-export async function gateRuns(port: number = gatePort()): Promise<"gate" | "other" | "none"> {
+/** What answers on the port: nothing, something else, or a gate with its protocol, the print of its token and its process. */
+export type GateHealth = { kind: "none" } | { kind: "other" } | { kind: "gate"; protocol: number | null; token: string | null; pid: number | null };
+
+/** Whether the gate answers on the port, and which gate. */
+export async function gateHealth(port: number = gatePort()): Promise<GateHealth> {
   return new Promise((resolve) => {
     const req = httpRequest({ hostname: "127.0.0.1", port, path: HEALTH_PATH, method: "GET", timeout: 2000, agent: false }, (res) => {
       let text = "";
@@ -437,42 +445,66 @@ export async function gateRuns(port: number = gatePort()): Promise<"gate" | "oth
       res.on("data", (chunk: string) => (text += chunk));
       res.on("end", () => {
         try {
-          resolve((JSON.parse(text) as { gate?: unknown }).gate === GATE_NAME ? "gate" : "other");
+          const answer = JSON.parse(text) as { gate?: unknown; protocol?: unknown; token?: unknown; pid?: unknown };
+          if (answer.gate !== GATE_NAME) return resolve({ kind: "other" });
+          resolve({ kind: "gate", protocol: typeof answer.protocol === "number" ? answer.protocol : null, token: typeof answer.token === "string" ? answer.token : null, pid: typeof answer.pid === "number" ? answer.pid : null });
         } catch {
-          resolve("other");
+          resolve({ kind: "other" });
         }
       });
     });
     req.on("timeout", () => req.destroy());
-    req.on("error", () => resolve("none"));
+    req.on("error", () => resolve({ kind: "none" }));
     req.end();
   });
 }
 
 const SELF = fileURLToPath(import.meta.url);
 
+/** Whether a gate takes what this toolbox sends it: the same protocol and the token of the machine as it is now. */
+const fits = (health: GateHealth, token: string): boolean => health.kind === "gate" && health.protocol === GATE_PROTOCOL && health.token === tokenPrint(token);
+
 /**
  * Start the gate when it does not run yet, and wait until it answers. Two runs that start it at the same time
- * are no problem: only one binds the port, and the other stops. An error when something else holds the port.
+ * are no problem: only one binds the port, and the other stops. A gate of an older loep, or one that took a token
+ * that was made anew since, would refuse every request: it is stopped and a new one started. An error when
+ * something else holds the port, or when the old gate does not stop.
  */
 export async function ensureGate(env: NodeJS.ProcessEnv = process.env): Promise<number> {
   const port = gatePort(env);
-  const now = await gateRuns(port);
-  if (now === "gate") return port;
-  if (now === "other") throw new Error(`op poort ${String(port)} van 127.0.0.1 draait iets anders dan de verzoekpoort van loep. Kies een andere poort met LOEP_GATE_PORT`);
+  const token = gateToken(env);
+  const now = await gateHealth(port);
+  if (fits(now, token)) return port;
+  if (now.kind === "other") throw new Error(`op poort ${String(port)} van 127.0.0.1 draait iets anders dan de verzoekpoort van loep. Kies een andere poort met LOEP_GATE_PORT`);
+  if (now.kind === "gate") await stopGate(port, now);
   const dir = gateDir(env);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const out = openSync(join(dir, "gate.log"), "a", 0o600);
   // Only what node needs: the gate gets no key. Authorization comes with every request.
-  gateToken(env);
   const childEnv: NodeJS.ProcessEnv = { PATH: env["PATH"] ?? "", HOME: env["HOME"] ?? homedir(), LOEP_GATE_PORT: String(port), LOEP_GATE_DIR: dir };
   const child = spawn(process.execPath, [SELF, "serve"], { detached: true, stdio: ["ignore", out, out], env: childEnv });
   child.unref();
   for (const until = Date.now() + 10_000; Date.now() < until; ) {
     await new Promise((resolve) => setTimeout(resolve, 100));
-    if ((await gateRuns(port)) === "gate") return port;
+    if (fits(await gateHealth(port), token)) return port;
   }
   throw new Error(`de verzoekpoort van loep start niet op poort ${String(port)}; zie ${join(dir, "gate.log")}`);
+}
+
+/** Stop a gate that does not fit, and wait until the port is free. */
+async function stopGate(port: number, health: Extract<GateHealth, { kind: "gate" }>): Promise<void> {
+  const why = health.protocol !== GATE_PROTOCOL ? "van een oudere versie van loep" : "met een ander token dan nu op deze machine staat";
+  if (health.pid === null) throw new Error(`op poort ${String(port)} draait een verzoekpoort ${why}, en ze zegt niet welk proces ze is. Stop haar zelf en start opnieuw`);
+  try {
+    process.kill(health.pid, "SIGTERM");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw new Error(`op poort ${String(port)} draait een verzoekpoort ${why} (proces ${String(health.pid)}), en loep kan haar niet stoppen: ${(error as Error).message}`);
+  }
+  for (const until = Date.now() + 10_000; Date.now() < until; ) {
+    if ((await gateHealth(port)).kind === "none") return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`de verzoekpoort ${why} op poort ${String(port)} (proces ${String(health.pid)}) stopt niet. Stop haar zelf en start opnieuw`);
 }
 
 /** Run the gate in this process until it has been idle for an hour. */
