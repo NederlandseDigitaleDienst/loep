@@ -151,7 +151,9 @@ export function notReadyNl({ agent, command, passEnv }: Choice, env: NodeJS.Proc
 /** The variables of a process whose value is a secret: what the person named, and what looks like one. */
 export function secretValues(choice: Choice, env: NodeJS.ProcessEnv = process.env): string[] {
   const names = new Set([...choice.passEnv, ...Object.keys(env).filter((name) => /KEY|TOKEN|SECRET|PASSWORD/i.test(name))]);
-  return [...names].map((name) => env[name] ?? "").filter((value) => value.length >= 4);
+  // The token of the request gate is in the address OpenCode gets, and so in what it can print.
+  const gate = choice.requestsAtOnce !== undefined ? [gateToken(env)] : [];
+  return [...[...names].map((name) => env[name] ?? ""), ...gate].filter((value) => value.length >= 4);
 }
 
 /** The program loep starts: the command of the person, or the agent itself. */

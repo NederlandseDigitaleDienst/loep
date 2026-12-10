@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { connect, type AddressInfo, type Socket } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
-import { behindGate, choiceProblemNl, regieEnvOf, toChoice, type Choice } from "../../src/harness/backend.ts";
+import { behindGate, choiceProblemNl, regieEnvOf, secretValues, toChoice, type Choice } from "../../src/harness/backend.ts";
 import { createGate, gateBaseUrl, gateToken, heldLimit, LIMIT_HELD_MS, parseGatePath, type GateLogLine } from "../../src/harness/model-gate.ts";
 import { choiceKeys, readRawChoice } from "../../src/harness/settings.ts";
 import { tempDir } from "../temp-dir.ts";
@@ -356,6 +356,12 @@ test("met requests-at-once praat OpenCode met de poort, zonder alles zoals het w
   // The token of the machine, made once, readable for the person alone.
   assert.equal(parsed?.token, gateToken(machine));
   assert.equal(statSync(join(root, "poort", "token")).mode & 0o777, 0o600);
+  // Written whole under another name and linked: nothing of that stays behind, and a second call reads the same.
+  assert.match(gateToken(machine), /^[0-9a-f]{48}$/);
+  assert.deepEqual(readdirSync(join(root, "poort")), ["token"]);
+  // A log of an agent never shows it: it is one of the secret values that are masked.
+  assert.ok(secretValues({ ...VLAM, requestsAtOnce: 9 }, machine).includes(gateToken(machine)));
+  assert.ok(!secretValues(VLAM, machine).includes(gateToken(machine)));
   assert.throws(() => behindGate({ ...VLAM, requestsAtOnce: 9 }, null, machine), /options\.baseURL/);
   assert.throws(() => behindGate({ ...VLAM, requestsAtOnce: 9 }, { options: { baseURL: "{env:URL}" } }, machine), /options\.baseURL/);
 

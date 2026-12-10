@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { appendFileSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { homedir } from "node:os";
@@ -71,17 +71,24 @@ const toBase64Url = (text: string): string => Buffer.from(text, "utf8").toString
 
 /**
  * The token of the gate on this machine, in its folder, made the first time it is asked. Only the person can read it;
- * a run puts it in the address OpenCode gets, in a folder only the person can read as well.
+ * a run puts it in the address OpenCode gets, in a folder only the person can read as well. It is written whole to a
+ * file of its own and then linked to its name, so a run that reads it at the same moment never finds it empty.
  */
 export function gateToken(env: NodeJS.ProcessEnv = process.env): string {
   const dir = gateDir(env);
   const path = join(dir, "token");
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try {
-    writeFileSync(path, randomBytes(24).toString("base64url"), { mode: 0o600, flag: "wx" });
-  } catch (error) {
-    // Another run made it first: that one counts.
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  if (!existsSync(path)) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const own = join(dir, `token.${String(process.pid)}.${randomBytes(4).toString("hex")}`);
+    writeFileSync(own, randomBytes(24).toString("hex"), { mode: 0o600 });
+    try {
+      linkSync(own, path);
+    } catch (error) {
+      // Another run made it first: that one counts.
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    } finally {
+      rmSync(own, { force: true });
+    }
   }
   return readFileSync(path, "utf8").trim();
 }
