@@ -165,6 +165,13 @@ test("a state is pictured where it changed the page, cut out whole when taller t
   assert.ok((JSON.parse(readFileSync(stampOf("component-menu"), "utf8")) as { state: { picture?: unknown } }).state.picture, "the stamp holds the new picture");
   const meldingAgain = again.find((state) => state.id === "component-melding")!;
   assert.deepEqual([meldingAgain.picture?.heldAfterPicture, meldingAgain.picture?.retaken], [false, true]);
+  // Taken again and missed again: a limitation at once, not a gap that waits for sweeps that take nothing again.
+  const retaken = gateChecks({ ...run_, siteStates: { states: [meldingAgain], dismissals: [] } } as unknown as RunData);
+  assert.deepEqual(retaken.gaps.filter((gap) => gap.check === STATE_NOT_IN_PICTURE), []);
+  assert.deepEqual(
+    retaken.limitations.filter((gap) => gap.check === STATE_NOT_IN_PICTURE).map((gap) => [gap.state, gap.missingNl]),
+    [["component-melding", "De toestand was weg op het moment dat het beeld werd gemaakt, ook nadat ze nog een keer was geopend. Dat gebeurde ook bij een nieuwe opname. Er is van deze toestand geen beeld dat haar toont; de metingen zijn wel gedaan."]],
+  );
 
   // A picture taken again that misses the state the same way is not taken again by the sweep after it: the stamp stays as it is, so what `states` keeps of the state stands.
   const stampBefore = readFileSync(stampOf("component-melding"), "utf8");

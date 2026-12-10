@@ -388,8 +388,11 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
   // A state whose picture missed it: what it changed was not in the window, or it was gone by the time of the picture. The sweep
   // frames the picture on what the recipe changed and opens the state once more when it was gone, so a new sweep takes the picture
   // again. The recipe did open the state: the explorer has nothing to change, and no reviewer gets a picture that does not show it.
-  const pictureGaps: Gap[] = (run.siteStates?.states ?? [])
-    .filter((state) => state.reached && missedInPicture(state) !== null)
+  // A picture that was already taken again does not come a third time: the sweep reuses it, so it is a limitation at once.
+  const missedStates = (run.siteStates?.states ?? []).filter((state) => state.reached && missedInPicture(state) !== null);
+  const pictureLimitationNl = (state: CapturedState): string => `${missedInPicture(state)!} Dat gebeurde ook bij een nieuwe opname. Er is van deze toestand geen beeld dat haar toont; de metingen zijn wel gedaan.`;
+  const pictureGaps: Gap[] = missedStates
+    .filter((state) => !state.picture?.retaken)
     .map((state) => ({
       check: STATE_NOT_IN_PICTURE,
       page: null,
@@ -397,8 +400,9 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
       state: state.id,
       missingNl: `${missedInPicture(state)!} Het beeld toont de toestand dus niet, en gaat niet naar de beoordeling. Draai collect opnieuw: dat maakt het beeld nog een keer.`,
       fixedBy: "sweep" as const,
-      limitationNl: `${missedInPicture(state)!} Dat gebeurde ook bij een nieuwe opname. Er is van deze toestand geen beeld dat haar toont; de metingen zijn wel gedaan.`,
+      limitationNl: pictureLimitationNl(state),
     }));
+  for (const state of missedStates.filter((state) => state.picture?.retaken)) limitations.push({ check: STATE_NOT_IN_PICTURE, page: null, url: state.url, state: state.id, missingNl: pictureLimitationNl(state) });
   add(STATE_NOT_IN_PICTURE, pictureGaps, "elke toestand staat in haar eigen beeld");
 
   // A page measured while a stylesheet or script of the site itself did not arrive: what was measured is not the page a visitor gets.
