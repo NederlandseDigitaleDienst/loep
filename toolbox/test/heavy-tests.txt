@@ -24,6 +24,7 @@ test/dialog-engines.test.ts
 test/disruptions.test.ts
 test/environment-reads.test.ts
 test/evaluate-finish.test.ts
+test/fixed-layers.test.ts
 test/fixture-reads.test.ts
 test/forms-in-states.test.ts
 test/frames.test.ts

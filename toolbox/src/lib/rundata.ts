@@ -1,7 +1,7 @@
 import type { FrameListeners, FrameNotInspected } from "../instruments/facts.ts";
 import type { ScreenshotClip } from "../browser/screenshot.ts";
 import type { MediaReport } from "../instruments/media.ts";
-import type { ContentInventory, SpacingControls } from "../instruments/overflow.ts";
+import type { ContentInventory, SpacingControls, TextUnderFixedLayers } from "../instruments/overflow.ts";
 import type { CoverWalk } from "../instruments/keyboard.ts";
 import type { LanguagesFound } from "../instruments/languages.ts";
 import type { ColourOnlyReport } from "../instruments/colouronly.ts";
@@ -9,6 +9,7 @@ import type { OrderReport } from "../instruments/order.ts";
 import type { PictureReport } from "../instruments/pictures.ts";
 import type { BetweenWidths } from "../instruments/widths.ts";
 import type { TextScaling } from "../instruments/textsize.ts";
+import type { Target } from "../instruments/target.ts";
 import type { SpokenByItself } from "../instruments/methods/speech.ts";
 import type { Change } from "../instruments/change.ts";
 import type { AfterSubmit, TimeLimitProbe, WatchState } from "./timelimits.ts";
@@ -262,6 +263,8 @@ export interface OverflowProbe {
   viewport?: { width: number; height: number };
   /** Headings, images and blocks of text as visible at this size. Absent in older runs. */
   content?: ContentInventory;
+  /** Lines of text that something fixed or sticky lies over, and whether scrolling shows them. Only at 320 pixels and at 200%; absent in older runs. */
+  underFixedLayers?: TextUnderFixedLayers;
 }
 
 export interface PageData {
@@ -288,7 +291,8 @@ export interface PageData {
   textScaling?: TextScaling | { failedNl: string };
   /** Headings, images and blocks of text in the default window. Absent in older runs. */
   content?: ContentInventory;
-  targets: (Element & { width: number; height: number; inlineInText: boolean })[];
+  /** `pinned`, `inside` and `scroll` as in instruments/target.ts; absent in older runs. */
+  targets: (Element & { width: number; height: number; inlineInText: boolean } & Pick<Target, "pinned" | "inside" | "scroll">)[];
   skiplink: { isSkipLink: boolean; firstTabStop: TabStop | null; before?: { scrollY: number; hash: string }; after?: { scrollY: number; hash: string }; focusAfterActivation?: TabStop | null; nextTabStop?: TabStop | null; /** Absent in a run from before this was kept. */ aim?: SkipLinkAim | null };
   motion: { runningAnimations: number; longOrInfinite: { name: string; iterations: string; durationMs: number; target: Element | null }[]; gifImages: number; autoplayMedia: number; marqueeBlink: number; intervals: number[]; longTimeouts: number[] };
   scrollRegions: (Element & { selfFocusable: boolean; focusableInside: boolean; scrollsX: boolean; scrollsY: boolean })[];

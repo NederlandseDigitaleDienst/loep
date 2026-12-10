@@ -717,19 +717,21 @@ export class ModelSweep {
     await showPostcondition(outer, post);
     await page.screenshot({ path: file("screenshot"), animations: "disabled" });
     await wholePageScreenshot(page, { path: file("screenshotFullPage") });
-    const covering = await overlays(page);
-    await write("overlays", covering);
     const engines = await runEngines(page);
     await write("engines", retriedAfterTimeout ? { ...engines, retriedAfterTimeout: true } : engines);
     const stateFacts = await collectFacts(page);
     await write("facts", stateFacts);
     await writeFileAtomic(file("accessibilityTree"), `${await page.locator("body").ariaSnapshot()}\n`);
-    await write("targets", await call(page, "targetSizes"));
     // What is cut off in this state as it is: the wider text spacing is compared with this, on the state opened again.
     const clippedBefore = (await call<{ clipped: { path: string[] }[] }>(page, "overflowReport")).clipped;
     const { contrast, counts } = await this.contrastOf(page);
     await write("contrast", contrast);
     const stillReached = post ? (await holds(outer, post)).holds : null;
+    // These two scroll the window and put it back. The page then gets one scroll event, which can close a menu, a popover or a
+    // cookie notice: they come after the engines, the facts, the contrast and the check that the state still holds.
+    const covering = await overlays(page);
+    await write("overlays", covering);
+    await write("targets", await call(page, "targetSizes", { followScroll: true }));
     // The measurements that resize the window come after the ones that count most: they can close what was opened, and say so.
     const stillThere = async (): Promise<boolean | null> => (post ? (await holds(outer, post)).holds : null);
     const failed: MeasurementFailed[] = [];

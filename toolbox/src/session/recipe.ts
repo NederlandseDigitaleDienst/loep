@@ -3,6 +3,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Frame, Page } from "playwright";
+import { call } from "../browser/call.ts";
 import { canonicalJson, readJson } from "../lib/canonical.ts";
 import { frameAddress, POSTCONDITION_NOT_HELD_NL, type Postcondition } from "../lib/sitemodel.ts";
 import { blockerSteps, recipeNames, runSteps, STEP_APPEAR_MS, type LastStepSpeech, type Recipe } from "./daemon.ts";
@@ -332,108 +333,10 @@ export function coversContent(overlay: Overlay): boolean {
 /**
  * Elements that stay in place while the page scrolls, how much of the window each covers, and what
  * of the page lies under it. The page is scrolled and put back within one script, before the browser
- * paints or tells the page about it, so the page that is measured afterwards is the page as it loaded.
+ * paints, so the page that is measured afterwards is the page as it loaded. The page does get one
+ * `scroll` event: in an opened state this comes after the measurements that count most. One
+ * implementation with the text under fixed layers and the target sizes, in the in-page library.
  */
-export async function overlays(page: Page): Promise<Overlay[]> {
-  return page.evaluate(() => {
-    const loep = (window as unknown as { __loep: { deepElements: (root?: Node) => Iterable<HTMLElement>; isVisible: (element: Element) => boolean; describe: (element: Element) => { tag: string; path: string[]; text: string } } }).__loep;
-    type Count = { text: number; ofText: number; controls: number; ofControls: number; example: string | null };
-    const CONTROLS = "a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [role=switch]";
-    /** Smaller than this is text that is hidden for the eye, not text somebody misses. */
-    const MIN_SIZE = 4;
-    const MAX_ITEMS = 1500;
-    const area = innerWidth * innerHeight;
-    const candidates: { element: HTMLElement; position: string; share: number }[] = [];
-    for (const element of loep.deepElements(document.body)) {
-      const position = getComputedStyle(element).position;
-      if ((position !== "fixed" && position !== "sticky") || !loep.isVisible(element)) continue;
-      if (getComputedStyle(element).pointerEvents === "none") continue;
-      const rect = element.getBoundingClientRect();
-      const width = Math.max(0, Math.min(innerWidth, rect.right) - Math.max(0, rect.left));
-      const height = Math.max(0, Math.min(innerHeight, rect.bottom) - Math.max(0, rect.top));
-      const share = Math.round(((width * height) / area) * 1000) / 1000;
-      if (share === 0) continue;
-      candidates.push({ element, position, share });
-    }
-    candidates.sort((a, b) => b.share - a.share);
-    const kept = candidates.slice(0, 10);
-    if (kept.length === 0) return [];
-
-    const parentOf = (node: Node): Node | null => (node as HTMLElement).assignedSlot ?? node.parentNode ?? (node as ShadowRoot).host ?? null;
-    const within = (ancestor: Element, node: Node | null): boolean => {
-      for (let current = node; current; current = parentOf(current)) if (current === ancestor) return true;
-      return false;
-    };
-    /** What is painted on top at a point, also inside a shadow tree. */
-    const topAt = (x: number, y: number): Element | null => {
-      let top = document.elementFromPoint(x, y);
-      for (let inner = top?.shadowRoot?.elementFromPoint(x, y); top && inner && inner !== top; inner = top.shadowRoot?.elementFromPoint(x, y)) top = inner;
-      return top;
-    };
-    // The lines of text and the controls of the page, each with the element it belongs to.
-    const items: { owner: Element; kind: "text" | "controls"; rects: () => DOMRect[]; label: string }[] = [];
-    for (const element of loep.deepElements(document.body)) {
-      if (items.length >= MAX_ITEMS) break;
-      if (["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(element.tagName)) continue;
-      if (element.matches(CONTROLS)) items.push({ owner: element, kind: "controls", rects: () => [element.getBoundingClientRect()], label: (element.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60) || element.localName });
-      for (const node of element.childNodes) {
-        if (node.nodeType !== Node.TEXT_NODE || !(node.nodeValue ?? "").trim()) continue;
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        items.push({ owner: element, kind: "text", rects: () => [...range.getClientRects()], label: (node.nodeValue ?? "").replace(/\s+/g, " ").trim().slice(0, 60) });
-      }
-    }
-    const measure = (): Count[] => {
-      const counts: Count[] = kept.map(() => ({ text: 0, ofText: 0, controls: 0, ofControls: 0, example: null }));
-      const boxes = kept.map((entry) => entry.element.getBoundingClientRect());
-      for (const item of items) {
-        for (const rect of item.rects()) {
-          if (rect.width < MIN_SIZE || rect.height < MIN_SIZE) continue;
-          const x = rect.left + rect.width / 2;
-          const y = rect.top + rect.height / 2;
-          if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
-          let top: Element | null | undefined;
-          kept.forEach((entry, index) => {
-            if (within(entry.element, item.owner)) return;
-            const count = counts[index]!;
-            if (item.kind === "text") count.ofText++;
-            else count.ofControls++;
-            const box = boxes[index]!;
-            if (x < box.left || x > box.right || y < box.top || y > box.bottom) return;
-            if (top === undefined) top = topAt(x, y);
-            if (!top || !within(entry.element, top)) return;
-            count[item.kind]++;
-            count.example ??= item.label;
-          });
-        }
-      }
-      return counts;
-    };
-    const top = measure();
-    const DIALOG = "dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]";
-    // A dialog that is closed or hidden inside a fixed bar (a help text behind a button) does not make the bar a dialog.
-    const shown = (element: Element): boolean => (typeof element.checkVisibility === "function" ? element.checkVisibility() : true);
-    const modal = (element: Element): boolean => {
-      if ([...element.querySelectorAll(DIALOG), ...(element.shadowRoot?.querySelectorAll(DIALOG) ?? [])].some(shown)) return true;
-      for (let current: Node | null = element; current; current = parentOf(current)) if (current instanceof Element && current.matches(DIALOG)) return true;
-      return false;
-    };
-    // Further down: half a window, a whole window and the end of the page, each as far as the page goes.
-    const left = window.scrollX;
-    const was = window.scrollY;
-    const most = Math.max(0, document.documentElement.scrollHeight - innerHeight);
-    const places = [...new Set([innerHeight / 2, innerHeight, most].map((place) => Math.round(Math.min(place, most))))].filter((place) => place > was);
-    let scrolled: Count[] | null = null;
-    for (const place of places) {
-      window.scrollTo({ left, top: place, behavior: "instant" });
-      if (Math.abs(window.scrollY - place) > 2) continue;
-      const here = measure();
-      scrolled = scrolled === null ? here : scrolled.map((best, index) => (here[index]!.text + here[index]!.controls > best.text + best.controls ? here[index]! : best));
-    }
-    window.scrollTo({ left, top: was, behavior: "instant" });
-    return kept.map((entry, index) => {
-      const described = loep.describe(entry.element);
-      return { tag: described.tag, path: described.path, text: described.text.slice(0, 80), position: entry.position, share: entry.share, covers: { top: top[index]!, scrolled: scrolled ? scrolled[index]! : null }, modal: modal(entry.element) };
-    });
-  });
+export function overlays(page: Page): Promise<Overlay[]> {
+  return call<Overlay[]>(page, "overlays");
 }

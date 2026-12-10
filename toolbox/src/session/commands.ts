@@ -18,9 +18,9 @@ import { colourModeView, type Fate } from "../instruments/forced.ts";
 import { tabWalk } from "../instruments/keyboard.ts";
 import { agreementLine, measuredBy, TOOLBOX_VERSION } from "../instruments/methods.ts";
 import { visualOrder } from "../instruments/order.ts";
-import { overflowAtSize, textSpacing } from "../instruments/overflow.ts";
+import { overflowAtSize, textSpacing, textUnderFixedLayers, underFixedLineNl, type TextUnderFixedLayers } from "../instruments/overflow.ts";
 import { RAISED_FONT_PX, textScaling, textSizes, zoomOnly, type TextGrowth } from "../instruments/textsize.ts";
-import { targetSize } from "../instruments/target.ts";
+import { clearsWhenScrolledNl, targetSize } from "../instruments/target.ts";
 import { timeLimits } from "../instruments/timelimits.ts";
 import { timerNl } from "../lib/timelimits.ts";
 import { isLogout, LOGOUT_REFUSED_NL, runLoginMark } from "../lib/login.ts";
@@ -825,7 +825,7 @@ const target: Handler = async (context) => {
     const result = { control: false, box: element.box };
     return { result, print: { control: false, size: `${element.box.width}x${element.box.height}`, note: "geen zichtbaar, ingeschakeld bedieningselement: de eis voor doelgrootte geldt hier niet" } };
   }
-  return { result: measured, print: { size: `${measured.width}x${measured.height}`, largeEnough: measured.largeEnough, ...(measured.inlineInText ? { inlineInText: true } : {}), ...(measured.tooCloseTo ? { tooCloseTo: `${measured.tooCloseTo.tag}: ${measured.tooCloseTo.text} (${measured.tooCloseTo.distance}px)` } : {}), nearest: measured.nearest ? `${measured.nearest.tag}: ${measured.nearest.text} (${measured.nearest.gap}px)` : null } };
+  return { result: measured, print: { size: `${measured.width}x${measured.height}`, largeEnough: measured.largeEnough, ...(measured.inlineInText ? { inlineInText: true } : {}), ...(measured.tooCloseTo ? { tooCloseTo: `${measured.tooCloseTo.tag}: ${measured.tooCloseTo.text} (${measured.tooCloseTo.distance}px)` } : {}), ...(measured.clearsWhenScrolled ? { roomAfterScrolling: clearsWhenScrolledNl(measured.clearsWhenScrolled) } : {}), nearest: measured.nearest ? `${measured.nearest.tag}: ${measured.nearest.text} (${measured.nearest.gap}px)` : null } };
 };
 
 const MAX_LISTED = 5;
@@ -834,10 +834,16 @@ const where = (element: { tag: string; text: string }): string => `${element.tag
 async function overflow(context: Context, viewport: { width: number; height: number }, note: string, alsoAtSize?: () => Promise<void>): Promise<Outcome> {
   const { surface, images } = context;
   const path = images.image();
-  const measured = await overflowAtSize(surface.page, viewport, path, alsoAtSize);
+  let underFixedLayers: TextUnderFixedLayers | null = null;
+  // Text under something fixed or sticky is followed through the scroll positions at this size, after the picture.
+  const measured = await overflowAtSize(surface.page, viewport, path, async () => {
+    await alsoAtSize?.();
+    underFixedLayers = await textUnderFixedLayers(surface.page);
+  });
   const report = measured.report as { horizontalScroll: boolean; scrollWidth: number; viewportWidth: number; offenders: { tag: string; text: string; right: number; overflowContainer: { tag: string; overflowX: string } | null }[]; clipped: { tag: string; text: string }[] };
+  const under = (underFixedLayers as TextUnderFixedLayers | null)?.lines ?? [];
   return {
-    result: { note, viewport, ...measured.report, visibleControls: measured.visibleControls, clickables: measured.clickables },
+    result: { note, viewport, ...measured.report, visibleControls: measured.visibleControls, clickables: measured.clickables, ...(underFixedLayers ? { underFixedLayers } : {}) },
     print: {
       viewport: `${viewport.width}x${viewport.height}`,
       horizontalScroll: report.horizontalScroll,
@@ -846,6 +852,7 @@ async function overflow(context: Context, viewport: { width: number; height: num
       ...(report.offenders.length > 0 ? { first: report.offenders.slice(0, MAX_LISTED).map((offender) => `${where(offender)} (tot ${offender.right}px${offender.overflowContainer ? `, in ${offender.overflowContainer.tag} met overflow-x ${offender.overflowContainer.overflowX}` : ""})`) } : {}),
       clipped: report.clipped.length,
       ...(report.clipped.length > 0 ? { firstClipped: report.clipped.slice(0, MAX_LISTED).map(where) } : {}),
+      ...(under.length > 0 ? { underFixed: [...under.filter((line) => line.outcome !== "readable"), ...under.filter((line) => line.outcome === "readable")].slice(0, MAX_LISTED).map(underFixedLineNl) } : {}),
       image: images.relative(path),
     },
   };
