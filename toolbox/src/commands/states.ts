@@ -21,7 +21,7 @@ import { browserListeners, firstKeyReaction, KEYS, leaveTextEntry, probeArrowFoc
 import { arrowReach, triesArrows } from "../instruments/keyboard.ts";
 import { progressLine, sayingItRuns, StepStop, STILL_RUNNING_MS, withinTime as limited } from "../instruments/limit.ts";
 import { ProgressFile } from "../lib/progress.ts";
-import { copy, note, TracedSet, Units, type TracedStore, type UnitsFile } from "../lib/units.ts";
+import { copy, note, reachedCap, TracedSet, Units, type TracedStore, type UnitsFile } from "../lib/units.ts";
 import { DELEGATING, DOWN_EVENTS, downEventTargets, downKind, probeDownEvent, type DownTarget } from "../instruments/pointer.ts";
 import { MAX_SETTINGS, probeSettings, watchWrites } from "../instruments/settings.ts";
 import { OriginBlocked } from "../session/blockade.ts";
@@ -214,6 +214,8 @@ const EXAMPLES_NOT_EXAMINED = 25;
 const STEP_TIMEOUT_MS = 180_000;
 /** Each kind of setting is changed once in a run. */
 const seenSettings = new TracedSet("settings");
+/** The limit check of the settings probe on a set of states: noted, so that a unit holds also when the set is larger than before. */
+const settingsFull = (seen: Set<string>) => (cap: number): boolean => reachedCap(seen, cap);
 
 /**
  * Run one probe step with a time limit. A page that never settles must not stall the
@@ -465,6 +467,7 @@ async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigg
       socketMessagesBlocked: refusedInLane,
       socketMessagesSent,
       seenSettings,
+      settingsFull: settingsFull(seenSettings),
       claimForm,
       textWatch,
       modelParts: modelParts(),
@@ -1377,7 +1380,7 @@ export async function formsInState(opener: OpenableState, shared: FormsInStatesR
       const page = await source();
       if (!page) return { complete: false, rows: [] as SettingRow[] };
       // Without openedVia in the kind: a setting the pages already had is the same setting here.
-      const rows = await probeSettings(page, { label, openedVia: null, seen: shared.seen, ...(shared.cap !== undefined ? { cap: shared.cap } : {}), ...(shared.known ? { known: shared.known } : {}), capped, writesHeld: true });
+      const rows = await probeSettings(page, { label, openedVia: null, seen: shared.seen, full: settingsFull(shared.seen), ...(shared.cap !== undefined ? { cap: shared.cap } : {}), ...(shared.known ? { known: shared.known } : {}), capped, writesHeld: true });
       return { complete: true, rows: rows.map((row) => ({ ...row, openedVia, state: id })) };
     },
     stop,
@@ -1775,7 +1778,7 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
                 ...(await withinTime(data.label, "instellingen", [] as NonNullable<States["settings"]>, async () => {
                   const settingsPage = await freshPage(context, data);
                   settingsStop.watch(settingsPage);
-                  const changed = await probeSettings(settingsPage, { label: data.label, openedVia: null, seen: seenSettings });
+                  const changed = await probeSettings(settingsPage, { label: data.label, openedVia: null, seen: seenSettings, full: settingsFull(seenSettings) });
                   await settingsPage.close();
                   return changed;
                 }, STEP_TIMEOUT_MS, settingsStop)),

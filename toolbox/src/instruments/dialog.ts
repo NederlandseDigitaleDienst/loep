@@ -49,6 +49,8 @@ export interface TriggerProbeOptions {
   /** Socket messages that went to a server so far in this group, also on sockets opened before the trigger was activated. */
   socketMessagesSent?: () => number;
   seenSettings: Set<string>;
+  /** Passed on to the settings probe: whether `seenSettings` reached a limit (`SettingsProbeOptions.full`). */
+  settingsFull?: (cap: number) => boolean;
   /** Passed on to the form probe: a form already tried elsewhere is not tried again. */
   claimForm?: (form: FormErrorState) => boolean;
   /** Passed on to the form probe: each form as soon as it is done, so that a step that runs out of time keeps what was finished. */
@@ -489,7 +491,7 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   // The submission replaced the page or closed the dialog: there is nothing left to change or to close with Escape.
   const still = await call<unknown[]>(browserPage, "visibleDialogs").catch(() => []);
   if (still.length < dialogsAfter.length) return { dialog, forms, settings };
-  settings.push(...(await probeSettings(browserPage, { label: pageLabel, openedVia: label, seen: options.seenSettings })));
+  settings.push(...(await probeSettings(browserPage, { label: pageLabel, openedVia: label, seen: options.seenSettings, ...(options.settingsFull ? { full: options.settingsFull } : {}) })));
   const isOpen = async (): Promise<boolean | null> => (await call<unknown[]>(browserPage, "visibleDialogs")).length >= dialogsAfter.length;
   await closeAndReturn(browserPage, opened.ref, triggerRef, dialog, isOpen);
   return { dialog, forms, settings };
