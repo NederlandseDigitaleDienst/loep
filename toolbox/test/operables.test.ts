@@ -266,6 +266,13 @@ test("a carousel is covered by a component of type carousel, by moving content, 
   assert.equal(uncoveredOperables({ ...model(), components: [recipeless("galerij", "carousel", "Fotogalerij", ["start"])] }, RECIPES, counted).uncovered.length, 1, "on another page type only");
   assert.deepEqual(uncoveredOperables({ ...model(), content: [{ id: "banner", kind: "moving", descriptionNl: "Wisselende foto's", pageTypes: ["contact"] }] }, RECIPES, counted).uncovered, []);
   assert.deepEqual(uncoveredOperables({ ...model(), acceptedGaps: [{ check: "model-covers-controls", page: "https://site.nl/contact", reasonNl: "Een rij foto's die niet wisselt.", observation: "verken-0001", decidedBy: "verkenner" }] }, RECIPES, counted).uncovered, []);
+  // The same row on two page types is one refusal; an accepted gap holds per page, so the refusal names the address of each, and one round with both settles it.
+  const twice: CountedPage[] = [...counted, { pageType: "start", url: "https://site.nl/", groups: [carousel] }];
+  const merged = uncoveredOperables(model(), RECIPES, twice).uncovered;
+  assert.deepEqual(merged.map((entry) => [entry.pageTypes, entry.urls]), [[["contact", "start"], ["https://site.nl/contact", "https://site.nl/"]]]);
+  assert.match(merged[0]!.problemNl, /een regel per pagina, met als adres "https:\/\/site\.nl\/contact" en "https:\/\/site\.nl\/"\.$/);
+  const both = ["https://site.nl/contact", "https://site.nl/"].map((page) => ({ check: MODEL_COVERS_CONTROLS, page, reasonNl: "Een rij foto's die niet wisselt.", observation: "verken-0001", decidedBy: "verkenner" as const }));
+  assert.deepEqual(uncoveredOperables({ ...model(), acceptedGaps: both }, RECIPES, twice).uncovered, []);
 });
 
 test("the page is counted in groups: a form with its fields, tabs, a player, alike buttons, and no plain links", async () => {

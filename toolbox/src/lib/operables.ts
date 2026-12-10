@@ -177,6 +177,8 @@ export interface Uncovered {
   /** For a group in the content: every page type where a group of the same kind with the same text is not accounted for. One refusal says it for all. */
   pageTypes: string[];
   url: string;
+  /** Every counted page the refusal stands for, `url` first: an accepted gap holds per page, so each is named. */
+  urls: string[];
   group: OperableGroup;
   /** What is missing, in Dutch: the explorer reads this. */
   problemNl: string;
@@ -331,9 +333,10 @@ export function uncoveredOperables(model: SiteModel, recipes: Record<string, Rec
     const known = entry.pageType === null || entry.group.text === "" ? undefined : merged.get(key);
     if (known) {
       if (!known.pageTypes.includes(entry.pageType!)) known.pageTypes.push(entry.pageType!);
+      if (!known.urls.includes(entry.url)) known.urls.push(entry.url);
       continue;
     }
-    const open: Uncovered = { pageType: entry.pageType, pageTypes: [...entry.pageTypes], url: entry.url, group: entry.group, problemNl: "" };
+    const open: Uncovered = { pageType: entry.pageType, pageTypes: [...entry.pageTypes], url: entry.url, urls: [entry.url], group: entry.group, problemNl: "" };
     if (entry.pageType !== null && entry.group.text !== "") merged.set(key, open);
     uncovered.push(open);
   }
@@ -371,7 +374,7 @@ function adviceKey(model: SiteModel, group: OperableGroup, pageTypes: string[]):
 }
 
 function problemNl(model: SiteModel, entry: Uncovered): string {
-  const { group, pageType, pageTypes, url } = entry;
+  const { group, pageType, pageTypes, url, urls } = entry;
   const site = pageType === null;
   const where = site ? `buiten de inhoud, op elke pagina waar dit blok staat (geteld op ${url})` : pageTypes.length === 1 ? `paginatype "${pageType}" (${url})` : `paginatypen ${quotedList(pageTypes)} (op de representatieve pagina van elk, zoals ${url})`;
   const place = `${group.path}${group.region ? `, in ${group.region}` : ""}`;
@@ -381,7 +384,7 @@ function problemNl(model: SiteModel, entry: Uncovered): string {
   }
   if (group.kind === "carousel") {
     const here = pageTypes.length > 1 ? "deze paginatypen" : "dit paginatype";
-    return `${where}: ${OPERABLE_KIND_NL.carousel} met de tekst "${group.text}" op ${place} staat niet in het sitemodel. Het zijn beelden of blokken waarvan er een tegelijk te zien is en die wisselen, met vegen, een knop of vanzelf. Leg het vast als onderdeel van type carousel op ${here}, met een recept dat naar het volgende beeld gaat, of met recipe null en in notOpenedNl wat je probeerde. Wisselt het vanzelf, noem het dan ook in content met kind moving. Is het geen carrousel, leg dat dan vast in acceptedGaps met check "${MODEL_COVERS_CONTROLS}" en het adres van deze pagina.`;
+    return `${where}: ${OPERABLE_KIND_NL.carousel} met de tekst "${group.text}" op ${place} staat niet in het sitemodel. Het zijn beelden of blokken waarvan er een tegelijk te zien is en die wisselen, met vegen, een knop of vanzelf. Leg het vast als onderdeel van type carousel op ${here}, met een recept dat naar het volgende beeld gaat, of met recipe null en in notOpenedNl wat je probeerde. Wisselt het vanzelf, noem het dan ook in content met kind moving. Is het geen carrousel, leg dat dan vast in acceptedGaps met check "${MODEL_COVERS_CONTROLS}" en ${urls.length > 1 ? `een regel per pagina, met als adres ${quotedList(urls)}` : `het adres van deze pagina, ${url}`}.`;
   }
   const many = group.members.length > 1 ? ` (${group.members.length} bedieningselementen)` : "";
   // Only a name `mentions` can find is worth naming: asking for "×" or "1" in a description would never cover it.
