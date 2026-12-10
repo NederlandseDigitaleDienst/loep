@@ -4,7 +4,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { writeAtomic } from "./atomic.ts";
 import { repoRoot, stateDir } from "./paths.ts";
-import { ensureGate, gateBaseUrl, gatePort } from "./model-gate.ts";
+import { ensureGate, gateBaseUrl, gatePort, gateToken } from "./model-gate.ts";
 import { isolationEnv, readUserProvider } from "./opencode-config.ts";
 import { openDataHome } from "./opencode-data.ts";
 import { looksLikeKey } from "./redact.ts";
@@ -200,18 +200,18 @@ export function upstreamOf(model: string, provider: Record<string, unknown> | nu
 }
 
 /** The provider with the gate of loep in front of it, when the choice sets a limit on requests. */
-export function behindGate(choice: Pick<Choice, "model" | "requestsAtOnce" | "requestsProxy">, provider: Record<string, unknown> | null, port: number = gatePort()): Record<string, unknown> | null {
+export function behindGate(choice: Pick<Choice, "model" | "requestsAtOnce" | "requestsProxy">, provider: Record<string, unknown> | null, source: NodeJS.ProcessEnv = process.env): Record<string, unknown> | null {
   if (choice.requestsAtOnce === undefined) return provider;
   const upstream = upstreamOf(choice.model, provider);
   const options = (provider?.["options"] ?? {}) as Record<string, unknown>;
-  return { ...provider, options: { ...options, baseURL: gateBaseUrl({ upstream, limit: choice.requestsAtOnce, proxy: choice.requestsProxy ?? null }, port) } };
+  return { ...provider, options: { ...options, baseURL: gateBaseUrl({ upstream, limit: choice.requestsAtOnce, proxy: choice.requestsProxy ?? null }, gatePort(source), gateToken(source)) } };
 }
 
 export function opencodeConfig(choice: Pick<Choice, "model" | "images" | "opencodeProvider" | "requestsAtOnce" | "requestsProxy">, onlyRead = false, source: NodeJS.ProcessEnv = process.env): string {
   const { model, images } = choice;
   const slash = model.indexOf("/");
   const takesImages = { attachment: true, modalities: { input: ["text", "image"], output: ["text"] } };
-  const own = behindGate(choice, providerOf(choice, source), gatePort(source));
+  const own = behindGate(choice, providerOf(choice, source), source);
   const name = model.slice(slash + 1);
   const models = (own?.["models"] ?? {}) as Record<string, Record<string, unknown>>;
   // With images: true the model takes text and images, on top of what the person set for it, such as its limit.

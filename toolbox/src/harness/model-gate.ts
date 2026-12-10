@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, openSync, writeFileSync } from "node:fs";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { appendFileSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { homedir } from "node:os";
@@ -15,13 +16,15 @@ import { fileURLToPath } from "node:url";
  *
  * It is a small HTTP server on 127.0.0.1, one per machine, shared by every run whatever its LOEP_HOME: the
  * limit is per key, not per backlog. OpenCode talks to it instead of to the address of the provider. The path
- * holds where the request goes (the real address, the limit and the proxy to use), so one gate serves every
- * provider and every run without a configuration of its own, and the port is the lock: a second gate cannot
- * bind it.
+ * holds a token of the machine and where the request goes (the real address, the limit and the proxy to use),
+ * so one gate serves every provider and every run without a configuration of its own, and the port is the lock:
+ * a second gate cannot bind it. The token keeps out every other program on the machine, such as a page in a
+ * browser: without it the gate would send anything anywhere.
  *
  * Per address of a provider it lets `limit` requests run, and puts the rest in a queue, first come first
- * served. A 429 it tries again itself, with a growing pause, before the agent sees anything. The answer goes
- * back as it comes in, so a stream of OpenCode streams.
+ * served. Runs that ask another limit for the same provider get the lowest one asked in the last
+ * `LIMIT_HELD_MS`. A 429 it tries again itself, with a growing pause, before the agent sees anything. The
+ * answer goes back as it comes in, so a stream of OpenCode streams.
  *
  * What it never does: write down a header, a body or a key. Authorization goes through as it came. Its log
  * holds per request the time, the wait, the duration, the status and the host of the provider.
@@ -49,6 +52,11 @@ export const UPSTREAM_RESPONSE_MS = 5 * 60_000;
 /** What the gate answers on, so `ensureGate` knows it is this gate and not something else on the port. */
 const HEALTH_PATH = "/loep-gate";
 const GATE_NAME = "loep-model-gate";
+/**
+ * How long a limit a run asked counts after its last request. A run at work asks every few seconds; once the
+ * run with the lowest limit is gone this long, the limit of the others holds again.
+ */
+export const LIMIT_HELD_MS = 10 * 60_000;
 
 export const gatePort = (env: NodeJS.ProcessEnv = process.env): number => {
   const port = Number(env["LOEP_GATE_PORT"] ?? DEFAULT_GATE_PORT);
@@ -61,18 +69,35 @@ export const gateDir = (env: NodeJS.ProcessEnv = process.env): string =>
 
 const toBase64Url = (text: string): string => Buffer.from(text, "utf8").toString("base64url");
 
-/** The base address OpenCode gets instead of that of the provider. */
-export function gateBaseUrl(route: Route, port: number = gatePort()): string {
-  return `http://127.0.0.1:${String(port)}/r/${toBase64Url(JSON.stringify({ u: route.upstream.replace(/\/+$/, ""), n: route.limit, p: route.proxy }))}`;
+/**
+ * The token of the gate on this machine, in its folder, made the first time it is asked. Only the person can read it;
+ * a run puts it in the address OpenCode gets, in a folder only the person can read as well.
+ */
+export function gateToken(env: NodeJS.ProcessEnv = process.env): string {
+  const dir = gateDir(env);
+  const path = join(dir, "token");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try {
+    writeFileSync(path, randomBytes(24).toString("base64url"), { mode: 0o600, flag: "wx" });
+  } catch (error) {
+    // Another run made it first: that one counts.
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  return readFileSync(path, "utf8").trim();
 }
 
-/** The route and the rest of the path out of a request to the gate, or null when it is no request for a provider. */
-export function parseGatePath(url: string): { route: Route; rest: string } | null {
-  const match = /^\/r\/([A-Za-z0-9_-]+)(\/[^?]*)?(\?.*)?$/.exec(url);
+/** The base address OpenCode gets instead of that of the provider. */
+export function gateBaseUrl(route: Route, port: number, token: string): string {
+  return `http://127.0.0.1:${String(port)}/${token}/r/${toBase64Url(JSON.stringify({ u: route.upstream.replace(/\/+$/, ""), n: route.limit, p: route.proxy }))}`;
+}
+
+/** The token, the route and the rest of the path out of a request to the gate, or null when it is no request for a provider. */
+export function parseGatePath(url: string): { token: string; route: Route; rest: string } | null {
+  const match = /^\/([A-Za-z0-9_-]+)\/r\/([A-Za-z0-9_-]+)(\/[^?]*)?(\?.*)?$/.exec(url);
   if (match === null) return null;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(Buffer.from(match[1]!, "base64url").toString("utf8"));
+    parsed = JSON.parse(Buffer.from(match[2]!, "base64url").toString("utf8"));
   } catch {
     return null;
   }
@@ -81,7 +106,7 @@ export function parseGatePath(url: string): { route: Route; rest: string } | nul
   if (typeof u !== "string" || !/^https?:\/\/[^/\s]+/.test(u)) return null;
   if (typeof n !== "number" || !Number.isInteger(n) || n < 1) return null;
   if (p !== null && (typeof p !== "string" || !/^http:\/\/[^/\s]+/.test(p))) return null;
-  return { route: { upstream: u, limit: n, proxy: p }, rest: `${match[2] ?? ""}${match[3] ?? ""}` };
+  return { token: match[1]!, route: { upstream: u, limit: n, proxy: p }, rest: `${match[3] ?? ""}${match[4] ?? ""}` };
 }
 
 /** One line of the log of the gate. Nothing in it comes from a header or a body. */
@@ -99,6 +124,8 @@ export interface GateLogLine {
 }
 
 export interface GateOptions {
+  /** The token every request has to carry in its path (`gateToken`). */
+  token: string;
   /** Where a line goes per request. */
   log?: (line: GateLogLine) => void;
   /** The pause before a 429 is tried again, by attempt (1 is the first retry). */
@@ -123,7 +150,17 @@ interface Pool {
   limit: number;
   running: number;
   queue: Array<() => void>;
+  /** Per limit a run asked, when it last asked it. */
+  asked: Map<number, number>;
 }
+
+/** The lowest limit asked within `LIMIT_HELD_MS`; a limit asked longer ago is forgotten. */
+export function heldLimit(asked: Map<number, number>, now: number): number {
+  for (const [limit, at] of asked) if (now - at > LIMIT_HELD_MS) asked.delete(limit);
+  return Math.min(...asked.keys());
+}
+
+const sameToken = (given: string, token: string): boolean => given.length === token.length && timingSafeEqual(Buffer.from(given), Buffer.from(token));
 
 /** Headers that belong to one connection and are not passed on. */
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "host", "content-length"]);
@@ -200,7 +237,7 @@ function openUpstream(target: URL, method: string, headers: Record<string, strin
 }
 
 /** The gate as a server that does not listen yet. */
-export function createGate(options: GateOptions = {}): Server & { pools: Map<string, Pool> } {
+export function createGate(options: GateOptions): Server & { pools: Map<string, Pool> } {
   const pools = new Map<string, Pool>();
   const log = options.log ?? ((): void => {});
   const backoff = options.backoffMs ?? defaultBackoffMs;
@@ -259,18 +296,20 @@ export function createGate(options: GateOptions = {}): Server & { pools: Map<str
       return;
     }
     const parsed = parseGatePath(url);
-    if (parsed === null) {
-      res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
-      res.end("loep model gate: unknown path\n");
+    if (parsed === null || !sameToken(parsed.token, options.token)) {
+      req.resume();
+      res.writeHead(parsed === null ? 404 : 403, { "content-type": "text/plain; charset=utf-8" });
+      res.end(parsed === null ? "loep model gate: unknown path\n" : "loep model gate: wrong token\n");
       return;
     }
     const { route, rest } = parsed;
     const target = new URL(`${route.upstream}${rest}`);
     const host = target.host;
-    const pool = pools.get(host) ?? { limit: route.limit, running: 0, queue: [] };
+    const pool = pools.get(host) ?? { limit: route.limit, running: 0, queue: [], asked: new Map<number, number>() };
     pools.set(host, pool);
-    // The latest run says the limit: a person who lowers it sees that at the next request.
-    pool.limit = route.limit;
+    // The lowest limit of the runs that ask now holds for all: a run with a higher one cannot crowd a run with a lower one.
+    pool.asked.set(route.limit, Date.now());
+    pool.limit = heldLimit(pool.asked, Date.now());
     pump(pool);
     busy();
     const arrived = Date.now();
@@ -418,6 +457,7 @@ export async function ensureGate(env: NodeJS.ProcessEnv = process.env): Promise<
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const out = openSync(join(dir, "gate.log"), "a", 0o600);
   // Only what node needs: the gate gets no key. Authorization comes with every request.
+  gateToken(env);
   const childEnv: NodeJS.ProcessEnv = { PATH: env["PATH"] ?? "", HOME: env["HOME"] ?? homedir(), LOEP_GATE_PORT: String(port), LOEP_GATE_DIR: dir };
   const child = spawn(process.execPath, [SELF, "serve"], { detached: true, stdio: ["ignore", out, out], env: childEnv });
   child.unref();
@@ -435,6 +475,7 @@ export function serveGate(env: NodeJS.ProcessEnv = process.env): void {
   const requests = join(dir, "requests.jsonl");
   const port = gatePort(env);
   const server = createGate({
+    token: gateToken(env),
     log: (line) => {
       try {
         appendFileSync(requests, `${JSON.stringify(line)}\n`, { mode: 0o600 });
