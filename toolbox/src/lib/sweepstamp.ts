@@ -48,8 +48,13 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * 21: per page and per state only the text larger (the default font size doubled), against the default size and next to 200% zoom (1.4.4).
  * 21: per audio and video element, on a page and in a state, the address of its file and of its tracks, its language and the
  * text and links around it (`MediaElement.listen`), so that `documents` can listen to each file once.
+ * 22: at 320 pixels and at 200% the lines of text that something fixed or sticky lies over, followed over up to 48 scroll
+ * positions (`underFixedLayers`), and a small target next to such a layer looked at again over those positions (2.5.8).
+ * 22: the picture of a state is framed on what the recipe changed, with the part that is taller than the window cut out
+ * (`screenshotRegion`, `picture.regionClip`), and says whether the state still held right after the picture of the window
+ * and after that of the whole page (`picture.heldAfterPicture`, `picture.heldAfterWholePage`).
  */
-export const SWEEP_STAMP_VERSION = 21;
+export const SWEEP_STAMP_VERSION = 22;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,
