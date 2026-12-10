@@ -260,6 +260,25 @@ test("check-site names a blocked request the run may send as a rule that no long
   }
 });
 
+test("a component whose postcondition holds before its steps is told in the same round what its steps change", { timeout: 300_000 }, async () => {
+  // A recipe that only points at the main content: it is on the fresh page already, and pointing at it shows nothing new.
+  const recipePath = join(run, "recipes", "component-kop.json");
+  const vraag = JSON.parse(readFileSync(join(run, "recipes", "component-vraag.json"), "utf8")) as { steps: unknown[] };
+  writeFileSync(recipePath, JSON.stringify({ ...vraag, steps: [...vraag.steps.slice(0, -1), { command: "hover", args: [], options: {}, target: ["#inhoud"] }] }, null, 2));
+  const listed = model.components;
+  model.components = [...listed, { id: "kop", type: "other", descriptionNl: "Inhoud van de pagina", pageTypes: [typeWithQuestions], viewport: null, recipe: "component-kop", postcondition: { kind: "visible", selector: "#inhoud" } }];
+  try {
+    write();
+    const check = await checkSite(run, { navigationDelayMs: 20 });
+    const problem = check.problems.find((entry) => entry.startsWith('component "kop"')) ?? "";
+    assert.match(problem, /de postconditie geldt al op de verse pagina, voor de eerste stap .*; ze bewijst dus niets\. Ook met een andere postconditie keurt de controle dit recept af: na het recept is niets nieuws zichtbaar geworden/, check.problems.join("\n"));
+  } finally {
+    model.components = listed;
+    rmSync(recipePath, { force: true });
+    write();
+  }
+});
+
 test("redirectLeftScope: alleen een doorverwijzing naar buiten de run", () => {
   assert.equal(redirectLeftScope("page.goto: net::ERR_BLOCKED_BY_CLIENT at https://site.example/a (geweigerd: GET https://other.example/a (doorverwijzing vanaf https://site.example/a))"), true);
   assert.equal(redirectLeftScope("page.goto: net::ERR_CONNECTION_REFUSED at https://site.example/a"), false);

@@ -488,9 +488,10 @@ const named = (changed: { tag: string; text: string; path: string[] }): string =
 /**
  * Why a component's recipe does not show what it claims, as check-site tells the explorer. Null when it does.
  * The recipe ended on another page than its own; nothing changed but the control it operated, or it ended closed;
- * or what satisfies the postcondition is not part of what changed.
+ * or what satisfies the postcondition is not part of what changed. With `recipeOnly`, only what is wrong
+ * with the steps themselves: whether the postcondition is in the change is not asked.
  */
-export function effectRefusalNl(effect: Effect, post: Postcondition, context: EffectContext): string | null {
+export function effectRefusalNl(effect: Effect, post: Postcondition, context: EffectContext, options: { recipeOnly?: boolean } = {}): string | null {
   if (post.kind === "url-contains" || post.frame !== undefined) return null;
   // An address the page set itself, such as a route of a single-page app, on a path that is of no page type: the page stayed where it was.
   const leftPage = effect.url.pathChanged && (context.endType ? !context.pageTypes.includes(context.endType) : !context.siteWide && effect.pageReplaced);
@@ -511,7 +512,7 @@ export function effectRefusalNl(effect: Effect, post: Postcondition, context: Ef
     if (effect.control?.changed.includes("waarde")) return `na het recept is niets nieuws zichtbaar geworden en is niets opengegaan. Alleen ${control} kreeg een waarde.${companions} Een ingevuld veld is een proces; leg het vast als proces met postconditie value`;
     return `na het recept is niets nieuws zichtbaar geworden en is niets opengegaan. Alleen ${control} veranderde${detail}.${companions} Een recept van een onderdeel moet eindigen in de toestand die het onderdeel toont. Wacht op wat verschijnt, of leg het vast als proces`;
   }
-  if (effect.postInChange === false && effect.postMatched) {
+  if (!options.recipeOnly && effect.postInChange === false && effect.postMatched) {
     const what = effect.appeared[0] ? named(effect.appeared[0]) : effect.flipped[0] ? named({ ...effect.flipped[0], text: "" }) : "iets anders";
     return `wat aan de postconditie voldoet (${effect.postMatched}), hoort niet bij wat het recept veranderde (${what}). Kies een postconditie over wat het onderdeel opent`;
   }

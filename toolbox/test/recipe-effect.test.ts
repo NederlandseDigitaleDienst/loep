@@ -14,7 +14,7 @@ import { frameState, pictureOwedNl, waitForPictures } from "../src/commands/mode
 import type { Postcondition } from "../src/lib/sitemodel.ts";
 import type { Recipe } from "../src/session/daemon.ts";
 import { effectRefusalNl, regionPlaceNl, type Effect } from "../src/session/effect.ts";
-import { replayFromClean, type CleanReplay } from "../src/session/recipe.ts";
+import { HELD_BEFORE_NL, replayFromClean, type CleanReplay } from "../src/session/recipe.ts";
 import { DEFAULT_DAEMON_LIMITS, Politeness } from "../src/session/safety.ts";
 import { openSurface, type Env } from "../src/session/surface.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
@@ -448,4 +448,25 @@ test("a filled field in a form taller than the window is pictured with the messa
     assert.equal(await inWindow(surface!.page, "#e"), true);
     assert.equal(await inWindow(surface!.page, "#fout"), true);
   });
+});
+
+test("a postcondition that holds before the steps fails the replay, and with stepsWhenHeld the steps still run so their effect is known", async () => {
+  // The button itself is visible on the fresh page: the postcondition proves nothing.
+  const post: Postcondition = { kind: "visible", selector: "#menuknop" };
+  const plain = await replayFromClean(env(), recipe(["#menuknop"]), post);
+  try {
+    assert.equal(plain.ok, false);
+    assert.ok(plain.reasonNl?.startsWith(HELD_BEFORE_NL), plain.reasonNl ?? "");
+    assert.equal(plain.effect, undefined, "without the option the steps do not run");
+  } finally {
+    await plain.surface?.context.close();
+  }
+  const measured = await replayFromClean(env(), recipe(["#menuknop"]), post, {}, undefined, undefined, { stepsWhenHeld: true });
+  try {
+    assert.equal(measured.ok, false);
+    assert.equal(measured.reasonNl, plain.reasonNl);
+    assert.deepEqual(measured.effect?.appeared.map((entry) => entry.path.join(" ")), ["#menu"]);
+  } finally {
+    await measured.surface?.context.close();
+  }
 });

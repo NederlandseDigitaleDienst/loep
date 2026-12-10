@@ -11,7 +11,7 @@ export { MODEL_COVERS_CONTROLS };
  * not depend on somebody noticing it in a picture.
  */
 
-export const OPERABLE_KINDS = ["form", "search", "player", "tabs", "slider", "select", "field", "choice", "disclosure", "button", "frame", "carousel"] as const;
+export const OPERABLE_KINDS = ["form", "search", "player", "tabs", "slider", "select", "field", "choice", "disclosure", "button", "frame", "carousel", "reveal"] as const;
 
 export type OperableKind = (typeof OPERABLE_KINDS)[number];
 
@@ -30,7 +30,8 @@ export interface OperableGroup {
   text: string;
   /** With the labels of a control: a click on one of them operates the control, as `label.control` says. */
   /** `name` is the visible name of the control; absent in runs from before it was recorded. */
-  members: { path: string; structural: string; kind: string; name?: string; labels?: { path: string; structural: string }[] }[];
+  /** `shows`: for a Tab stop that is no control (kind "reveal"), the start of the text it shows on focus or when pointed at. */
+  members: { path: string; structural: string; kind: string; name?: string; labels?: { path: string; structural: string }[]; shows?: string }[];
   /** Only there in the narrow window, such as the button a menu sits behind. */
   onlyNarrow?: boolean;
   /** For an embedded window with controls of its own: its address without query, as `frames` of the site model has it, and how many controls it holds. */
@@ -122,15 +123,15 @@ const KINDS_OF_TYPE: Record<Component["type"], OperableKind[]> = {
   form: ["form", "search", "field", "choice", "select", "slider"],
   search: ["search", "form", "field"],
   player: ["player"],
-  accordion: ["disclosure"],
+  accordion: ["disclosure", "reveal"],
   tabs: ["tabs"],
-  menu: ["disclosure", "button"],
-  submenu: ["disclosure", "button"],
+  menu: ["disclosure", "button", "reveal"],
+  submenu: ["disclosure", "button", "reveal"],
   dialog: ["disclosure", "button"],
   carousel: ["button", "carousel"],
   chat: ["disclosure", "button", "field"],
-  tooltip: ["disclosure", "button"],
-  other: ["button", "slider", "select", "field", "choice", "disclosure"],
+  tooltip: ["disclosure", "button", "reveal"],
+  other: ["button", "slider", "select", "field", "choice", "disclosure", "reveal"],
 };
 
 /** Each kind with an article, in Dutch: "een uitklapper". */
@@ -147,6 +148,7 @@ export const OPERABLE_KIND_NL: Record<OperableKind, string> = {
   button: "een knop",
   frame: "een ingesloten venster met iets om te bedienen",
   carousel: "een carrousel",
+  reveal: "een element met een Tab-stop dat bij focus tekst toont",
 };
 
 /** What in the model accounts for a counted group. */
@@ -384,7 +386,14 @@ function problemNl(model: SiteModel, entry: Uncovered): string {
   const many = group.members.length > 1 ? ` (${group.members.length} bedieningselementen)` : "";
   // Only a name `mentions` can find is worth naming: asking for "×" or "1" in a description would never cover it.
   const first = matchableNames(group)[0];
-  const lines = [`${where}: ${OPERABLE_KIND_NL[group.kind]}${many} met de tekst "${group.text}" op ${place}${group.onlyNarrow ? " (alleen op een smal scherm)" : ""} staat niet in het sitemodel: geen recept van een onderdeel of proces raakt het aan, en geen onderdeel zonder recept noemt het.`];
+  const shows = group.members.find((member) => member.shows)?.shows;
+  const lines =
+    group.kind === "reveal"
+      ? [
+          `${where}: het element "${group.text}"${many} op ${place}${group.onlyNarrow ? " (alleen op een smal scherm)" : ""} is geen knop of link, maar heeft een Tab-stop en toont bij focus tekst${shows ? `: "${shows.length > 100 ? `${shows.slice(0, 100)}…` : shows}"` : ""}. Het staat niet in het sitemodel: geen recept van een onderdeel of proces raakt het aan, en geen onderdeel zonder recept noemt het.`,
+          "Leg het vast als onderdeel van type tooltip, of menu als er een menu verschijnt, met een recept dat het element met focus of hover aanwijst en eindigt in wat verschijnt. Een stap met key Tab telt daarvoor niet, want die legt het element vast dat vóór de toets focus had.",
+        ]
+      : [`${where}: ${OPERABLE_KIND_NL[group.kind]}${many} met de tekst "${group.text}" op ${place}${group.onlyNarrow ? " (alleen op een smal scherm)" : ""} staat niet in het sitemodel: geen recept van een onderdeel of proces raakt het aan, en geen onderdeel zonder recept noemt het.`];
   // A component without a recipe that names it, on none of these page types: the list of page types is what is wrong.
   const namedElsewhere = model.components.filter((component) => isRecipeless(component, group) && !candidatesFor(model, group, pageTypes, site).includes(component) && mentions(component, group).length > 0);
   for (const component of namedElsewhere.slice(0, 2)) lines.push(`Onderdeel "${component.id}" noemt het wel, maar heeft ${site ? "geen van de paginatypen waarop dit blok geteld is" : pageTypes.length > 1 ? "deze paginatypen niet" : "dit paginatype niet"} in pageTypes. Staat het daar ook, voeg ${site ? "die paginatypen toe, of geef het onderdeel \"pageTypes\": \"all\" als het op elke pagina staat" : "het paginatype toe aan pageTypes van dat onderdeel"}.`);

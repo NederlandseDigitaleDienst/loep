@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { test } from "node:test";
+import { startFixture } from "../fixtures/serve.ts";
+import { installModel } from "../scripts/sweep-check.ts";
 import { call } from "../src/browser/call.ts";
 import { INPAGE_PATH, launchBrowser, newContext } from "../src/browser/session.ts";
+import { pageOperables } from "../src/instruments/operables.ts";
 import { MODEL_COVERS_CONTROLS, mergeWidths, modelTouches, uncoveredOperables, type CountedPage, type OperableGroup, type RecipeSteps } from "../src/lib/operables.ts";
 import { acceptedGapFor, type SiteModel } from "../src/lib/sitemodel.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const group = (kind: OperableGroup["kind"], path: string, text: string, members: string[], more: Partial<OperableGroup> = {}): OperableGroup => ({ key: `${kind} ${path}`, kind, path, region: "main", inMain: true, text, members: members.map((member) => ({ path: member, structural: `html > body > main > ${member.replace("#", "x-")}`, kind: "field" })), ...more });
 const step = (target: string, command = "click"): RecipeSteps["steps"][number] => ({ command, args: [], options: {}, target: [target] });
@@ -353,4 +359,169 @@ test("a real carousel inside an element that hears a click and holds a list is c
   // The section holds a list with a hidden item and the gallery: before, the section was taken for the carousel and the gallery inside it was not looked at.
   const body = `<section id="blok"><ul><li style="width:200px;height:40px">Een</li><li style="width:200px;height:40px" hidden>Twee</li></ul>${GALLERY}</section>`;
   assert.deepEqual(await countedCarousels(body, ["#blok", ".galerij"]), [["#blok > div", "Foto 1 van 3"]]);
+});
+
+/** A page with the in-page library on it, for `work`; the browser is closed after. */
+async function onPage<T>(html: string, work: (page: import("playwright").Page) => Promise<T>): Promise<T> {
+  const browser = await launchBrowser();
+  try {
+    const context = await newContext(browser);
+    await context.addInitScript({ path: INPAGE_PATH });
+    const page = await context.newPage();
+    await page.setContent(html);
+    return await work(page);
+  } finally {
+    await browser.close();
+  }
+}
+
+const pageWith = (body: string, style = ""): string => `<!doctype html><html lang="nl"><head><style>${style}</style></head><body><main>${body}</main></body></html>`;
+
+/** The members of kind "reveal" the count of check-site finds on a page, as name, what it shows and place. */
+async function countedReveals(body: string, style = ""): Promise<[string, string, string][]> {
+  return onPage(pageWith(body, style), async (page) => {
+    const groups = await call<OperableGroup[]>(page, "operables", { focusProbe: true });
+    return groups.filter((entry) => entry.kind === "reveal").flatMap((entry) => entry.members.map((member): [string, string, string] => [member.name ?? "", member.shows ?? "", member.path]));
+  });
+}
+
+// The "i" beside a heading on the opening hours of the test site Lindewaard: a span with a Tab stop and the role of a picture, whose explanation only shows on focus or hover.
+const INFO_STYLE = ".info .uitleg { display: none; } .info:hover .uitleg, .info:focus .uitleg { display: block; }";
+const INFO = `<h2>Gemeentehuis en milieustraat <span class="info" tabindex="0" role="img" aria-label="Uitleg bij de tijden">i<span class="uitleg">Op feestdagen zijn het gemeentehuis en de milieustraat dicht.</span></span></h2>`;
+const BAR_STYLE = ".balk li .sub { display: none; } .balk li:focus-within .sub { display: block; }";
+const BAR = `<ul class="balk"><li><span tabindex="0">Over ons</span><div class="sub"><a href="/a">Organisatie</a></div></li></ul>`;
+
+test("a Tab stop that is no control but shows text on focus is counted, with the text that appears", async () => {
+  assert.deepEqual(await countedReveals(INFO, INFO_STYLE), [["Uitleg bij de tijden", "Op feestdagen zijn het gemeentehuis en de milieustraat dicht.", "html > body > main > h2 > span"]]);
+  // A term whose explanation a script shows on focus, and a word in a top bar whose menu beside it only shows while it has focus.
+  const referred = `<p>Na een <dfn tabindex="0" aria-describedby="uitleg-kwartaal" onfocus="document.getElementById('uitleg-kwartaal').hidden = false" onblur="document.getElementById('uitleg-kwartaal').hidden = true">kwartaal</dfn> betalen wij uit.</p><div role="tooltip" id="uitleg-kwartaal" hidden>Januari tot en met maart, of een ander blok van drie maanden.</div>`;
+  assert.deepEqual(await countedReveals(referred + BAR, BAR_STYLE), [
+    ["kwartaal", "Januari tot en met maart, of een ander blok van drie maanden.", "html > body > main > p > dfn"],
+    ["Over ons", "Organisatie", "html > body > main > ul > li > span"],
+  ]);
+});
+
+test("a Tab stop is counted only when text appears on focus: hidden text that stays hidden, text for a screen reader or a container is not", async () => {
+  const body = `<div tabindex="0" role="region" aria-label="Tabel"><table><tr><td>Maandag</td><td>9 tot 17 uur</td></tr></table></div>
+<table tabindex="0"><tr><td>Kort</td><td><span style="display:none">Label voor een smal scherm</span></td></tr></table>
+<ul tabindex="0"><li>Een</li><li style="display:none">Twee</li></ul>
+<section tabindex="0" aria-label="Blok">Kort <p hidden>Meer tekst</p></section>
+<div tabindex="0" class="schuif"><p style="display:none">Scroll voor meer informatie</p><span><button>Naam oplopend sorteren</button></span></div>
+<span tabindex="0" class="icoon"><svg width="16" height="16"><title>Informatie</title><circle cx="8" cy="8" r="8"/></svg></span>
+<span tabindex="0">Prijs <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">in euro</span></span>
+<span tabindex="0">Mobiel <span class="smal" style="display:none">alleen op een smal scherm</span></span>
+<span tabindex="0" aria-describedby="sr">Termijn</span><span id="sr" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Uitleg voor een schermlezer</span>
+<span tabindex="0" aria-describedby="weg">Code</span><span id="weg" hidden>Blijft verborgen</span>
+<div tabindex="0" class="dia"><span class="een">Beeld een</span><span class="twee" style="opacity:0">Beeld twee</span></div>
+<pre tabindex="0">${"regel code ".repeat(3)}<span style="display:none">verborgen</span></pre>
+<button aria-describedby="tip">Opslaan</button><div id="tip" hidden>Bewaart het formulier.</div>
+<span tabindex="-1">Niet met Tab<span hidden>uitleg</span></span>`;
+  assert.deepEqual(await countedReveals(body), []);
+});
+
+test("the sweep does not focus: without focusProbe no element gets focus and nothing is counted as showing text", async () => {
+  const html = pageWith(`<input id="veld">${INFO}${BAR}`, INFO_STYLE + BAR_STYLE);
+  await onPage(html, async (page) => {
+    await page.evaluate(() => {
+      (window as unknown as { focused: string[] }).focused = [];
+      document.addEventListener("focusin", (event) => (window as unknown as { focused: string[] }).focused.push((event.target as Element).localName), true);
+    });
+    // As collect asks for it, in the page and in the narrow window.
+    const swept = await pageOperables(page);
+    assert.deepEqual(swept.filter((entry) => entry.kind === "reveal"), []);
+    assert.deepEqual(await page.evaluate(() => (window as unknown as { focused: string[] }).focused), []);
+    // As check-site asks for it.
+    const checked = await pageOperables(page, { focusProbe: true });
+    assert.deepEqual(checked.filter((entry) => entry.kind === "reveal").map((entry) => entry.text), ["Uitleg bij de tijden", "Over ons"]);
+    assert.deepEqual(await page.evaluate(() => (window as unknown as { focused: string[] }).focused), ["span", "span"]);
+  });
+});
+
+test("focus goes back where it was after each Tab stop the count gave focus, and nowhere when that element is gone", async () => {
+  const twice = `<input id="veld">${INFO}${BAR}`;
+  // Back on the field after both, also between them: the second probe does not take the first for where focus was.
+  await onPage(pageWith(twice, INFO_STYLE + BAR_STYLE), async (page) => {
+    await page.focus("#veld");
+    await page.evaluate(() => {
+      (window as unknown as { blurredTo: string[] }).blurredTo = [];
+      for (const span of document.querySelectorAll("span[tabindex]")) span.addEventListener("blur", (event) => (window as unknown as { blurredTo: string[] }).blurredTo.push(((event as FocusEvent).relatedTarget as Element | null)?.id ?? "niets"));
+    });
+    await call<OperableGroup[]>(page, "operables", { focusProbe: true });
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "veld");
+    assert.deepEqual(await page.evaluate(() => (window as unknown as { blurredTo: string[] }).blurredTo), ["veld", "veld"]);
+  });
+  // Nothing had focus: nothing has it after.
+  await onPage(pageWith(twice, INFO_STYLE + BAR_STYLE), async (page) => {
+    await call<OperableGroup[]>(page, "operables", { focusProbe: true });
+    assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
+  });
+  // The element that had focus is removed when the Tab stop gets focus: focus goes nowhere, not to the Tab stop.
+  const removing = `<input id="veld"><span tabindex="0" class="info" aria-label="Uitleg" onfocus="document.getElementById('veld')?.remove()">i<span class="uitleg">Uitleg bij het veld</span></span>`;
+  await onPage(pageWith(removing, INFO_STYLE), async (page) => {
+    await page.focus("#veld");
+    await call<OperableGroup[]>(page, "operables", { focusProbe: true });
+    assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
+  });
+});
+
+test("an element that shows text no recipe touches is refused with the element and what appears named apart; a tooltip that names it, or a recipe that focuses or points at it, covers it", () => {
+  const reveal: OperableGroup = { key: "reveal x", kind: "reveal", path: "#hoofddeel > h2:nth-of-type(1) > span", region: "main", inMain: true, text: "Uitleg bij de tijden", members: [{ path: "#hoofddeel > h2:nth-of-type(1) > span", structural: "html > body > main > h2 > span", kind: "reveal", name: "Uitleg bij de tijden", shows: "Op feestdagen zijn het gemeentehuis en de milieustraat dicht." }] };
+  const counted: CountedPage[] = [{ pageType: "start", url: "https://site.nl/", groups: [reveal] }];
+  const [refused] = uncoveredOperables(model(), RECIPES, counted).uncovered;
+  assert.match(refused!.problemNl, /^paginatype "start" \(https:\/\/site\.nl\/\): het element "Uitleg bij de tijden" op #hoofddeel > h2:nth-of-type\(1\) > span, in main is geen knop of link, maar heeft een Tab-stop en toont bij focus tekst: "Op feestdagen zijn het gemeentehuis en de milieustraat dicht\."\. Het staat niet in het sitemodel/);
+  assert.match(refused!.problemNl, /met focus of hover aanwijst.*Een stap met key Tab telt daarvoor niet/);
+  const described = model();
+  described.components.push({ id: "uitleg-tijden", type: "tooltip", descriptionNl: "Uitleg bij de openingstijden", pageTypes: ["start"], viewport: null, recipe: null, postcondition: null, notOpenedNl: "Niet geopend." });
+  assert.deepEqual(uncoveredOperables(described, RECIPES, counted).uncovered, []);
+  // A recipe step with focus or hover has the element as its target, as the session records it, and covers it.
+  for (const command of ["focus", "hover"]) {
+    const pointing = { ...RECIPES, "component-uitleg": { start: { url: "https://site.nl/" }, steps: [step("#hoofddeel > h2:nth-of-type(1) > span", command)] } };
+    const recorded = model();
+    recorded.components.push({ id: "uitleg", type: "tooltip", descriptionNl: "Uitleg", pageTypes: ["start"], viewport: null, recipe: "component-uitleg", postcondition: { kind: "visible", selector: ".uitleg" } });
+    assert.deepEqual(uncoveredOperables(recorded, pointing, counted).uncovered, [], command);
+  }
+  // A key step keeps the element that had focus before the key: a Tab from the heading onto the "i" does not touch it.
+  const tabbing = { ...RECIPES, "component-uitleg": { start: { url: "https://site.nl/" }, steps: [{ command: "key", args: ["Tab"], options: {}, target: null, focus: ["#hoofddeel > h1"] }] } };
+  const keyed = model();
+  keyed.components.push({ id: "uitleg", type: "tooltip", descriptionNl: "Toelichting", pageTypes: ["start"], viewport: null, recipe: "component-uitleg", postcondition: { kind: "visible", selector: ".uitleg" } });
+  assert.equal(uncoveredOperables(keyed, tabbing, counted).uncovered.length, 1);
+});
+
+test("on the test site only the \"i\" of the opening hours of Lindewaard is such a Tab stop; the fixed model covers it, and without its tooltip the count refuses it", async () => {
+  const pagesOf = (dir: string): string[] => readdirSync(dir).flatMap((name) => (statSync(join(dir, name)).isDirectory() ? pagesOf(join(dir, name)) : name.endsWith(".html") ? [join(dir, name)] : []));
+  const fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(tempDir("loep-reveal-"), "server.log") });
+  const browser = await launchBrowser();
+  try {
+    const found: string[] = [];
+    let openingHours: OperableGroup[] = [];
+    for (const [variant, site] of [["defect", "lindewaard"], ["clean", "berkenveen"]] as const) {
+      const dir = join(import.meta.dirname, "..", "fixtures", "sites", site);
+      const context = await newContext(browser);
+      await context.addInitScript({ path: INPAGE_PATH });
+      const page = await context.newPage();
+      for (const file of pagesOf(dir)) {
+        await page.goto(`${fixture.origins[variant]}/${relative(dir, file)}`, { waitUntil: "load" });
+        const groups = await pageOperables(page, { focusProbe: true });
+        for (const entry of groups.filter((candidate) => candidate.kind === "reveal")) found.push(`${site} ${relative(dir, file)} ${entry.text}`);
+        if (variant === "defect" && file.endsWith("openingstijden.html")) openingHours = groups;
+      }
+      await context.close();
+    }
+    // Berkenveen has a real button with aria-expanded at the same place, counted as before as a disclosure.
+    assert.deepEqual(found, ["lindewaard openingstijden.html Uitleg bij de tijden"]);
+
+    const run = tempDir("loep-reveal-model-");
+    installModel(run, "defect", { site: fixture.origins.defect, thirdParty: fixture.origins.thirdParty });
+    const fixed = JSON.parse(readFileSync(join(run, "site.json"), "utf8")) as SiteModel;
+    const counted: CountedPage[] = [{ pageType: "openingstijden", url: `${fixture.origins.defect}/openingstijden.html`, groups: openingHours }];
+    const reveals = (model: SiteModel): string[] => uncoveredOperables(model, {}, counted).uncovered.filter((entry) => entry.group.kind === "reveal").map((entry) => entry.problemNl);
+    assert.deepEqual(reveals(fixed), [], "the tooltip of the fixed model names it");
+    const without = { ...fixed, components: fixed.components.filter((component) => component.id !== "uitleg-tijden") };
+    const [refused, ...more] = reveals(without);
+    assert.equal(more.length, 0);
+    assert.match(refused!, /^paginatype "openingstijden" .*het element "Uitleg bij de tijden" op #hoofddeel > h2:nth-of-type\(1\) > span, in main is geen knop of link, maar heeft een Tab-stop en toont bij focus tekst: "Op feestdagen zijn het gemeentehuis en de milieustraat dicht/);
+  } finally {
+    await browser.close();
+    await fixture.close();
+  }
 });

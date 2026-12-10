@@ -261,18 +261,23 @@ export interface CleanReplay extends Replayed {
   surface: Surface | null;
 }
 
+/** Why a replay stops before its first step: the postcondition holds on the fresh page already. */
+export const HELD_BEFORE_NL = "de postconditie geldt al op de verse pagina";
+
 /**
  * Replay a recipe from a clean page, with every limit of a session in place. The
  * postcondition must not hold before the steps and must hold after them: a condition
  * that is true on a fresh page proves nothing. When it does hold and the first step acts on an element,
  * the page gets a moment first, for a notice that a script adds or shows just after the load. The caller closes the surface's context.
+ * With `stepsWhenHeld`, a postcondition that holds before the steps still fails the replay, but the
+ * steps run, so the caller learns what they change and can say everything wrong with the recipe at once.
  */
-export async function replayFromClean(env: Env, recipe: Recipe, post: Postcondition | null, start: Partial<StartState> = {}, onContext?: (context: BrowserContext) => void, speech?: LastStepSpeech): Promise<CleanReplay> {
+export async function replayFromClean(env: Env, recipe: Recipe, post: Postcondition | null, start: Partial<StartState> = {}, onContext?: (context: BrowserContext) => void, speech?: LastStepSpeech, options: { stepsWhenHeld?: boolean } = {}): Promise<CleanReplay> {
   const name = recipeNames.get(recipe.steps) ?? recipe.name;
-  return timedReplay(openTimelineFrame("replay", `recept ${name ?? "(zonder naam)"}`, name ? { recipe: name } : {}), () => replayFromCleanUntimed(env, recipe, post, start, onContext, speech));
+  return timedReplay(openTimelineFrame("replay", `recept ${name ?? "(zonder naam)"}`, name ? { recipe: name } : {}), () => replayFromCleanUntimed(env, recipe, post, start, onContext, speech, options.stepsWhenHeld === true));
 }
 
-async function replayFromCleanUntimed(env: Env, recipe: Recipe, post: Postcondition | null, start: Partial<StartState>, onContext: ((context: BrowserContext) => void) | undefined, speech: LastStepSpeech | undefined): Promise<CleanReplay> {
+async function replayFromCleanUntimed(env: Env, recipe: Recipe, post: Postcondition | null, start: Partial<StartState>, onContext: ((context: BrowserContext) => void) | undefined, speech: LastStepSpeech | undefined, stepsWhenHeld: boolean): Promise<CleanReplay> {
   if (!recipe.start) return { ok: false, reasonNl: "de toestand heeft geen beginpagina", before: null, after: null, surface: null };
   const name = recipeNames.get(recipe.steps) ?? recipe.name;
   let surface: Surface;
@@ -282,7 +287,12 @@ async function replayFromCleanUntimed(env: Env, recipe: Recipe, post: Postcondit
     return { ok: false, reasonNl: `de beginpagina laadt niet: ${(error as Error).message.split("\n")[0]}`, before: null, after: null, surface: null };
   }
   const before = post ? await timedPart("voorwaarde vooraf", name, () => notYetHeld(surface, recipe, post), (held) => ({ ok: !held.holds, reason: held.holds ? held.detail : null })) : null;
-  if (before?.holds) return { ok: false, reasonNl: `de postconditie geldt al op de verse pagina, voor de eerste stap (${before.detail}); ze bewijst dus niets`, before, after: null, surface };
+  if (before?.holds) {
+    const reasonNl = `${HELD_BEFORE_NL}, voor de eerste stap (${before.detail}); ze bewijst dus niets`;
+    if (!stepsWhenHeld) return { ok: false, reasonNl, before, after: null, surface };
+    const replayed = await replaySteps(env, surface, recipe.steps, post, speech);
+    return { ok: false, reasonNl, before, after: replayed.after, surface, ...(replayed.effect !== undefined ? { effect: replayed.effect } : {}), ...(replayed.effectUnknownNl ? { effectUnknownNl: replayed.effectUnknownNl } : {}) };
+  }
   const replayed = await replaySteps(env, surface, recipe.steps, post, speech);
   return { ...replayed, before, surface };
 }

@@ -113,3 +113,13 @@ test("a control of the last step out of the picture is said on every tile and ne
   const beside = { ...picture, controlInPicture: false, controlFits: false, controlRegion: { x: 1300, y: 350, width: 100, height: 40 } };
   assert.equal(pictureNoteNl(beside), " Het element van de laatste stap van het recept staat niet in beeld en past niet samen met wat het recept veranderde in één beeld. Het beeld toont wat het recept veranderde.");
 });
+
+test("recipeOnly says what is wrong with the steps, and not that the postcondition lies outside the change", () => {
+  const elsewhere = { ...nothing, appearedCount: 1, appeared: [{ path: ["#paneel"], tag: "div", text: "Openingstijden", box: { x: 0, y: 0, width: 10, height: 10 } }], postInChange: false, postMatched: "main details" };
+  assert.match(effectRefusalNl(elsewhere, visible, own) ?? "", /^wat aan de postconditie voldoet/);
+  assert.equal(effectRefusalNl(elsewhere, visible, own, { recipeOnly: true }), null);
+  // Nothing new, or a recipe that leaves its page, stays a reason.
+  assert.match(effectRefusalNl(nothing, visible, own, { recipeOnly: true }) ?? "", /^na het recept is niets nieuws zichtbaar geworden/);
+  const left = { ...nothing, appearedCount: 1, url: { before: "https://example.nl/a", after: "https://example.nl/b", pathChanged: true }, pageReplaced: true };
+  assert.match(effectRefusalNl(left, visible, { ...own, endType: "b" }, { recipeOnly: true }) ?? "", /^het recept eindigt op/);
+});

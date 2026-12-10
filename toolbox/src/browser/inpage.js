@@ -3284,6 +3284,102 @@
     return "button";
   }
 
+  /** Roles a Tab stop can have and still be a thing that shows something, such as the "i" of an explanation: no role, a picture, a term. */
+  const REVEAL_ROLES = new Set(["img", "image", "none", "presentation", "generic", "note", "term", "definition", "figure"]);
+  /**
+   * Elements without a role of their own that can be such a thing. Every other element has a role by
+   * itself: a table, a list, a section, a dialog or a block of code with a Tab stop is a container to scroll or read.
+   */
+  const REVEAL_TAGS = new Set(["span", "div", "i", "b", "em", "strong", "small", "abbr", "dfn", "sup", "sub", "mark", "u", "img", "svg", "figure"]);
+  /** Longer visible text than this is a block of content with a Tab stop, not a small thing to point at. */
+  const MAX_REVEAL_TEXT = 80;
+  /** How many elements around a Tab stop are looked at for what focus shows. */
+  const MAX_REVEAL_AROUND = 400;
+  const SHOWN = { visibilityProperty: true, opacityProperty: true };
+  /** Elements whose text is never shown on the page, whatever has focus: the title of an icon, a script. */
+  const NEVER_SHOWN = "script,style,template,noscript,title,desc,metadata";
+  /** Whether an element holds text that a page can show. */
+  const showableText = (element) => !element.matches(NEVER_SHOWN) && !element.closest?.("svg title,svg desc") && element.textContent.trim() !== "";
+
+  /** The role a Tab stop has: the first word of its own role, or else what its element is. "" for an element without a role of its own. */
+  function revealRole(element) {
+    const own = (element.getAttribute("role") ?? "").trim().toLowerCase().split(/\s+/)[0];
+    if (own) return own;
+    return REVEAL_TAGS.has(element.localName) ? "" : element.localName;
+  }
+
+  /** The elements under a root, at most `limit`, in tree order and into open shadow roots. */
+  function boundedElements(root, limit) {
+    const found = [];
+    for (const element of deepElements(root)) {
+      if (found.length >= limit) break;
+      found.push(element);
+    }
+    return found;
+  }
+
+  /** Put focus back on what had it, or nowhere when that is gone or does not take it back. */
+  function restoreFocus(before) {
+    if (before && before !== document.body && before.isConnected && typeof before.focus === "function") before.focus({ preventScroll: true });
+    const now = deepActiveElement();
+    const wanted = before && before.isConnected ? before : document.body;
+    if (now && now !== wanted && now !== document.body && typeof now.blur === "function") now.blur();
+  }
+
+  /**
+   * What a Tab stop that presents itself as no control shows when it gets focus: an explanation
+   * behind an "i", the meaning of a term, a menu beside a word in the top bar. Only text that was
+   * not shown before the focus and is shown with it counts, inside it, referred to by it, or around
+   * it; text that is hidden for good, or only for a screen reader, does not. Empty when nothing
+   * appears. Focus then goes back to `before`. A tooltip that fades in over a transition is not
+   * shown yet at that moment and is missed: a miss here costs a gate return at worst, a false count
+   * costs work on every run.
+   */
+  function revealedBy(element, before) {
+    const root = element.getRootNode();
+    const referred = ["aria-describedby", "aria-details", "aria-controls"]
+      .flatMap((name) => (element.getAttribute(name) ?? "").split(/\s+/).filter(Boolean))
+      .map((id) => root.getElementById?.(id) ?? document.getElementById(id))
+      .filter(Boolean);
+    const around = composedParent(composedParent(element) ?? element) ?? element;
+    const candidates = [...new Set([...boundedElements(element, MAX_REVEAL_AROUND), ...referred.flatMap((target) => boundedElements(target, MAX_REVEAL_AROUND)), ...boundedElements(around, MAX_REVEAL_AROUND)])];
+    const hidden = candidates.filter((candidate) => !isComposedAncestor(candidate, element) && showableText(candidate) && !candidate.checkVisibility(SHOWN));
+    if (hidden.length === 0) return "";
+    element.focus({ preventScroll: true });
+    const shown = hidden.filter((candidate) => candidate.checkVisibility(SHOWN));
+    restoreFocus(before);
+    return shown
+      .filter((candidate) => !shown.includes(composedParent(candidate)))
+      .map((candidate) => candidate.textContent)
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 160);
+  }
+
+  /**
+   * Tab stops that are no control by element or role but show text when they get focus, with that
+   * text. Only visible ones, without a shown control in them, and outside a control. This gives each
+   * of them focus for a moment, so only a count that may touch the page asks for it: check-site, not the sweep.
+   */
+  function revealingTabStops() {
+    const found = new Map();
+    const before = deepActiveElement();
+    for (const element of deepQueryAll("[tabindex]")) {
+      if (element.tabIndex < 0 || element.matches(OPERABLE) || element.matches(CONTROL)) continue;
+      const role = revealRole(element);
+      if (role !== "" && !REVEAL_ROLES.has(role)) continue;
+      if (!isVisible(element) || text(element, MAX_REVEAL_TEXT + 1).length > MAX_REVEAL_TEXT) continue;
+      const parent = composedParent(element);
+      if (parent && closestComposed(parent, OPERABLE)) continue;
+      if ([...deepElements(element)].some((inner) => inner !== element && inner.matches(CONTROL) && isVisible(inner))) continue;
+      const shows = revealedBy(element, before);
+      if (shows) found.set(element, shows);
+    }
+    restoreFocus(before);
+    return found;
+  }
+
   /** Selector chain like path(), but without ids: the place of an element whose id differs per page load, and the one a recipe keeps as well. */
   function structuralPath(element) {
     const chain = [];
@@ -3305,14 +3401,19 @@
    * Everything a visitor can operate on the page as it is now, apart from plain links, in
    * groups a person would name as one thing: a form with its fields, a row of tabs, a player
    * with its buttons, and controls of the same kind at the same kind of place (the questions
-   * of an accordion, the buttons of a list of cards). Only reads.
+   * of an accordion, the buttons of a list of cards). Only reads. With `focusProbe`, also a Tab stop
+   * that is no control but shows text on focus (see `revealingTabStops`): each gets focus for a
+   * moment, which then goes back. The sweep leaves it off, so nothing it measures after is touched.
    */
-  function operables() {
+  function operables(options = {}) {
     const groups = new Map();
     const elements = deepQueryAll(OPERABLE).filter((element) => {
       if (element.matches("a[href],[role=link]") && !element.matches("[aria-expanded],[aria-haspopup]")) return false;
       return shownAs(element) !== null && member(element, "disabled") !== true && element.getAttribute("aria-disabled") !== "true";
     });
+    // A Tab stop that presents itself as nothing but shows an explanation or a menu: a visitor operates it too.
+    const revealing = options.focusProbe === true ? revealingTabStops() : new Map();
+    elements.push(...revealing.keys());
     const nameOf = (element) => {
       const labels = member(element, "labels") ? [...member(element, "labels")].map((label) => text(label, 60)).join(" ") : "";
       return (element.getAttribute("aria-label") || labels || text(element, 60) || element.getAttribute("placeholder") || element.getAttribute("title") || element.getAttribute("value") || element.getAttribute("name") || "").replace(/\s+/g, " ").trim().slice(0, 60);
@@ -3328,8 +3429,9 @@
       }
       return null;
     };
+    const kindOf = (element) => (revealing.has(element) ? "reveal" : operableKind(element));
     for (const element of elements) {
-      let kind = operableKind(element);
+      let kind = kindOf(element);
       const form = closestComposed(element, OPERABLE_FORM);
       const media = kind === "player" ? element : form ? null : mediaNear(element);
       let key;
@@ -3351,11 +3453,11 @@
       }
       const group = groups.get(key) ?? { key, kind, path: path(container).join(" >>> "), region: region(container), inMain: closestComposed(element, "main,[role=main]") !== null, text: "", members: [], names: [] };
       // A form with a search field in it, or in a search region, is a search form.
-      if (form && (operableKind(element) === "search" || closestComposed(form, "[role=search],search"))) group.kind = "search";
+      if (form && (kindOf(element) === "search" || closestComposed(form, "[role=search],search"))) group.kind = "search";
       // A click on a label operates its control: the way to use a radio button or checkbox that is visually hidden.
       const labels = member(element, "labels") ? [...member(element, "labels")].map((label) => ({ path: path(label).join(" >>> "), structural: structuralPath(label).join(" >>> ") })) : [];
       const name = nameOf(element);
-      group.members.push({ path: path(element).join(" >>> "), structural: structuralPath(element).join(" >>> "), kind: operableKind(element), name, ...(labels.length > 0 ? { labels } : {}) });
+      group.members.push({ path: path(element).join(" >>> "), structural: structuralPath(element).join(" >>> "), kind: kindOf(element), name, ...(labels.length > 0 ? { labels } : {}), ...(revealing.has(element) ? { shows: revealing.get(element) } : {}) });
       if (name && !group.names.includes(name)) group.names.push(name);
       groups.set(key, group);
     }

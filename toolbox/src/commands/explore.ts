@@ -20,7 +20,7 @@ import { cliCall } from "../lib/commands.ts";
 import { LOOK_COMMANDS } from "../lib/verdict.ts";
 import { readObservation } from "../session/observations.ts";
 import { endOf, isLasting, readBlockades, refusalNl, refusedRunNl, siteOutages, sitePauseNl } from "../session/blockade.ts";
-import { holds, loadRecipes, MAX_RECIPE_STEPS, replayEnv, replayFromClean, replaySteps } from "../session/recipe.ts";
+import { HELD_BEFORE_NL, holds, loadRecipes, MAX_RECIPE_STEPS, replayEnv, replayFromClean, replaySteps } from "../session/recipe.ts";
 import { effectRefusalNl, type Effect } from "../session/effect.ts";
 import { openSurface, type Env } from "../session/surface.ts";
 import { pageLooksOperable, pageOperables } from "../instruments/operables.ts";
@@ -361,13 +361,17 @@ export async function countOperables(env: Env, model: SiteModel, recipes: Record
         const leaves = steps.findIndex((step) => step.command === "goto");
         await replaySteps(env, surface, leaves === -1 ? steps : steps.slice(0, leaves), blocker.postcondition);
       }
-      const wide = await pageOperables(surface.page);
+      // What only reads comes first: the focus probe of the counts below can leave something open that a focus handler showed.
       const looksOperable = await pageLooksOperable(surface.page);
+      // The wide count on the page as it loaded, before the widths scan resizes it: a layout set once at load stays as it was.
+      const wide = await pageOperables(surface.page, { focusProbe: true });
       // The same scan of the widths in between as the sweep makes: a control that only shows there is tried at such a width.
+      // Whatever the probe above left open shows at every width, so the scan does not report it as only between widths.
       widths.push({ pageType: type.id, ...(await controlsBetweenWidths(surface.page).catch(() => ({ breakpoints: [], controls: [] }))) });
       await surface.page.setViewportSize(NARROW);
       await surface.page.waitForTimeout(300);
-      counted.push({ pageType: type.id, url: type.representative, groups: mergeWidths(wide, await pageOperables(surface.page)), ...(looksOperable.length > 0 ? { looksOperable } : {}) });
+      const narrow = await pageOperables(surface.page, { focusProbe: true });
+      counted.push({ pageType: type.id, url: type.representative, groups: mergeWidths(wide, narrow), ...(looksOperable.length > 0 ? { looksOperable } : {}) });
     } catch (error) {
       const message = (error as Error).message.split("\n")[0]!;
       const line = `paginatype "${type.id}": op ${type.representative} was niet te tellen wat er te bedienen is: ${message}`;
@@ -476,10 +480,10 @@ async function componentOnPageTypes(env: Env, model: SiteModel, id: string, reci
 }
 
 /** Why a component's recipe does not end in what the component shows, from what the recipe changed; null when it does. */
-function componentEffectNl(model: SiteModel, id: string, post: Postcondition, effect: Effect): string | null {
+function componentEffectNl(model: SiteModel, id: string, post: Postcondition, effect: Effect, options: { recipeOnly?: boolean } = {}): string | null {
   const component = model.components.find((entry) => entry.id === id);
   if (!component) return null;
-  return effectRefusalNl(effect, post, { endType: pageTypeOf(model, effect.url.after), pageTypes: component.pageTypes, siteWide: component.siteWide === true });
+  return effectRefusalNl(effect, post, { endType: pageTypeOf(model, effect.url.after), pageTypes: component.pageTypes, siteWide: component.siteWide === true }, options);
 }
 
 /** Keep every address a page of the context opens a socket to or sends a request to. */
@@ -635,7 +639,8 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
           for (let round = 0; round < (entry.sendsTo ? 2 : 1); round++) {
             const addresses: string[] = [];
             seen.push(addresses);
-            const replay = await replayFromClean(env, recipe, entry.postcondition, {}, entry.sendsTo ? watchAddresses(addresses) : undefined);
+            // A component that sends nothing runs its steps even when its postcondition holds before them: what they change is a second problem to tell in the same round.
+            const replay = await replayFromClean(env, recipe, entry.postcondition, {}, entry.sendsTo ? watchAddresses(addresses) : undefined, undefined, { stepsWhenHeld: entry.kind === "component" && !entry.sendsTo });
             // A part may connect a moment after the last step.
             if (entry.sendsTo) await replay.surface?.page.waitForTimeout(500).catch(() => undefined);
             await replay.surface?.context.close().catch(() => undefined);
@@ -644,6 +649,11 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
             after = replay.after?.detail ?? "";
             // A component's recipe has to end in what the component shows, on its own page: what it changed says whether it does.
             if (reasonNl === null && entry.kind === "component" && replay.effect) reasonNl = componentEffectNl(model, entry.id, entry.postcondition, replay.effect);
+            else if (reasonNl?.startsWith(HELD_BEFORE_NL) && entry.kind === "component" && replay.effect) {
+              // Only what is wrong with the steps themselves: whether the postcondition lies in the change says nothing of a postcondition that still has to be chosen.
+              const also = componentEffectNl(model, entry.id, entry.postcondition, replay.effect, { recipeOnly: true });
+              if (also) reasonNl = `${reasonNl}. Ook met een andere postconditie keurt de controle dit recept af: ${also}`;
+            }
             else if (reasonNl === null && entry.kind === "component" && round === 0) hintsNl.push(`component "${entry.id}" (recept ${entry.recipe}): niet vastgelegd wat het recept veranderde, want ${replay.effectUnknownNl ?? "de pagina antwoordde niet"}. Of het recept eindigt in wat het onderdeel toont, is daarom niet gecontroleerd.`);
             if (reasonNl !== null) break;
           }
@@ -684,7 +694,7 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
         const compared = uncoveredOperables(model, recipes, counted);
         hintsNl.push(...widthHints(model, recipes, widths));
         hintsNl.push(...leftScope);
-        await writeJson(join(runDir, OPERABLES_FILE), { note: "Wat check-site telde op de representatieve pagina van elk paginatype, met de blokkades gesloten: formulieren, losse bedieningsonderdelen en ingesloten vensters met iets om te bedienen, zonder gewone links. uncovered is wat geen recept van het sitemodel aanraakt. betweenWidths zegt per paginatype welke breedtes de stylesheets noemen en welke bedieningselementen alleen tussen 1280, 360 en 320 pixels in beeld staan, met de breedtes waarop. looksOperable zegt per paginatype wat er bedienbaar lijkt (een klik- of drukluisteraar, een onclick, een cursor als handje) zonder rol en zonder Tab-stop, zoals een schuif van div's: dat telt niet mee in uncovered, want niets zegt wat het is, maar het staat wel op de pagina.", pageTypes: counted, uncovered: compared.uncovered, betweenWidths: widths });
+        await writeJson(join(runDir, OPERABLES_FILE), { note: "Wat check-site telde op de representatieve pagina van elk paginatype, met de blokkades gesloten: formulieren, losse bedieningsonderdelen, ingesloten vensters met iets om te bedienen en elementen met een Tab-stop die bij focus tekst tonen (kind reveal, met in shows de tekst die verschijnt), zonder gewone links. uncovered is wat geen recept van het sitemodel aanraakt. betweenWidths zegt per paginatype welke breedtes de stylesheets noemen en welke bedieningselementen alleen tussen 1280, 360 en 320 pixels in beeld staan, met de breedtes waarop. looksOperable zegt per paginatype wat er bedienbaar lijkt (een klik- of drukluisteraar, een onclick, een cursor als handje) zonder rol en zonder Tab-stop, zoals een schuif van div's: dat telt niet mee in uncovered, want niets zegt wat het is, maar het staat wel op de pagina.", pageTypes: counted, uncovered: compared.uncovered, betweenWidths: widths });
         operables = { counted: compared.counted, uncovered: compared.uncovered.length };
         problems.push(...notCounted, ...compared.uncovered.map((entry) => entry.problemNl));
       }
