@@ -7,9 +7,10 @@ import { collect } from "../src/commands/collect.ts";
 import { exploreContext } from "../src/commands/explore.ts";
 import { inventory } from "../src/commands/inventory.ts";
 import { sample } from "../src/commands/sample.ts";
-import { states, STATES_UNITS } from "../src/commands/states.ts";
+import { states } from "../src/commands/states.ts";
 import { readJson, sha256File, writeJson } from "../src/lib/canonical.ts";
 import type { Manifest } from "../src/lib/manifest.ts";
+import { STATES_UNITS } from "../src/lib/sweepstamp.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { tempDir } from "./temp-dir.ts";
 

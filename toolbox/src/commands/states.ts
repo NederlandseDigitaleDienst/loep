@@ -8,7 +8,7 @@ import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadPage, loadSa
 import { isLogout, LoginExpired, runLoginMark, throwIfLoginExpired } from "../lib/login.ts";
 import { canonicalJson, sha256, sha256File, slugForUrl, writeJson } from "../lib/canonical.ts";
 import { RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
-import { measuredPages, pageKey, pageStampPath, readStamp, STATE_STAMP, SWEEP_STAMP_VERSION } from "../lib/sweepstamp.ts";
+import { measuredPages, pageKey, pageStampPath, readStamp, STATE_STAMP, STATES_UNITS, SWEEP_STAMP_VERSION, UNITS_VERSION } from "../lib/sweepstamp.ts";
 import { inOrder, Slots, sweepAtOnce, Turns, withSpacing } from "../lib/atonce.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadRun, type FormErrorState, type PageData, type RunData, type States } from "../lib/rundata.ts";
@@ -1653,14 +1653,6 @@ export class FormClaims {
     };
   }
 }
-
-/** Where `states` keeps its units (`Units`), for a later sweep to keep what did not change. */
-export const STATES_UNITS = "states.units.stamp.json";
-/**
- * Raise when a probe of `states` starts to measure or record something else that the stamp of the sweep
- * (`SWEEP_STAMP_VERSION`) does not cover, or when what a unit notes changes: no unit of before is then kept.
- */
-export const UNITS_VERSION = 1;
 
 /** The origins a run may send to, sorted, as the stamp of `states` keeps them. */
 export const stampWrites = (permission: WritePermission | null): string[] => (permission ? [...new Set(writeOriginsOf(permission))].sort() : []);

@@ -88,6 +88,22 @@ export function stateKey(state: { id: string; kind: string; startUrl: string | n
   return sha256(canonicalJson({ version: SWEEP_STAMP_VERSION, id: state.id, kind: state.kind, startUrl: state.startUrl, postcondition, recipe: recipePart(recipe) }));
 }
 
+/** Where `states` keeps its units (`Units` in units.ts), for a later sweep to keep what did not change. */
+export const STATES_UNITS = "states.units.stamp.json";
+/**
+ * Raise when a probe of `states` starts to measure or record something else that the stamp of the sweep
+ * (`SWEEP_STAMP_VERSION`) does not cover, or when what a unit notes changes: no unit of before is then kept.
+ */
+export const UNITS_VERSION = 1;
+
+/** The stamp `documents` leaves with each document it measured, in its folder. */
+export const DOCUMENT_STAMP = "document.stamp.json";
+/**
+ * Raise when what `measureDocument` reads from a file changes, so that a document measured before is read again.
+ * The versions of the programs it calls are in the stamp as well.
+ */
+export const DOCUMENTS_STAMP_VERSION = 1;
+
 export const PAGE_STAMP = "sweep.stamp.json";
 export const STATE_STAMP = "sweep.stamp.json";
 export const CONTRAST_STAMP = "contrast.stamp.json";

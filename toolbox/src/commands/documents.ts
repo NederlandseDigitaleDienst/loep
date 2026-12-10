@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { measurePdf, PREVIEW_PAGES, renderPage } from "../instruments/documents/pdf.ts";
 import { canonicalJson, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
-import { readStamp } from "../lib/sweepstamp.ts";
+import { DOCUMENT_STAMP, DOCUMENTS_STAMP_VERSION, readStamp } from "../lib/sweepstamp.ts";
 import { DOCUMENT_FILES, RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { BINARY_REASON_NL, charsetOf, documentDir, documentKind, emptyFacts, kindOfContent, NOT_READ_REASON_NL, originalPath, READ_KINDS, type DocumentFacts, type SampleDocument } from "../lib/documents.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
@@ -70,13 +70,6 @@ export async function measureDocument(runDir: string, document: SampleDocument, 
   }
   return facts;
 }
-
-/**
- * Raise when what `measureDocument` reads from a file changes, so that a document measured before is read again.
- * The versions of the programs it calls are in the stamp as well.
- */
-export const DOCUMENTS_STAMP_VERSION = 1;
-export const DOCUMENT_STAMP = "document.stamp.json";
 
 /** What a document was measured from: the address, the file as it arrived and what the server said identifies it, and the programs that read it. */
 export interface DocumentStamp {
