@@ -68,6 +68,15 @@ export const HARNESS_COMMANDS = ["setup", "add", "run", "status", "pause", "resu
 export const STANDALONE_COMMANDS = ["quick", "statement", "contribute", "session"] as const;
 
 /**
+ * The only short forms of a command in a session, each the full words it stands for after `loep`. A command in a
+ * session is written `session <command>`; the dossier is the one exception. A task writes it short, and agents
+ * typed `loep dossier` and `loep audit dossier` 1.114 times in thirteen runs and got "unknown command", each
+ * followed by turns of looking through the help and the code. `dossier` is no step, so the short form cannot
+ * run into one.
+ */
+export const SESSION_SHORT_FORMS: Readonly<Record<string, readonly (readonly string[])[]>> = { dossier: [["dossier"], ["audit", "dossier"]] };
+
+/**
  * The steps whose first word after them is no site of the backlog: `inventory` takes the address of a new
  * run, `mail` and `voiceover` their own subject, `purpose` the purpose, `gaps` a list of runs. The rest of
  * `audit` takes the site where it takes `--run`: `loep audit tasks voorbeeld.nl`.

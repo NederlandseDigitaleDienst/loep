@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { AUDIT_COMMANDS, HARNESS_COMMANDS, DEV_COMMANDS, HANDED_OVER_COMMANDS, NAMESPACES, STANDALONE_COMMANDS, STEPS_WITHOUT_A_SITE } from "./lib/commands.ts";
+import { AUDIT_COMMANDS, HARNESS_COMMANDS, DEV_COMMANDS, HANDED_OVER_COMMANDS, NAMESPACES, SESSION_SHORT_FORMS, STANDALONE_COMMANDS, STEPS_WITHOUT_A_SITE } from "./lib/commands.ts";
 import { CLI_OPTIONS as OPTIONS } from "./lib/options.ts";
 import { positionalsOf } from "./lib/site-args.ts";
 
@@ -404,18 +404,17 @@ function withNamespace(argv: string[]): string[] {
   return [...argv.slice(0, 2), inner, ...argv.slice(4)];
 }
 
-/**
- * The dossier is read in a session (`session dossier`), but a task writes it short as `loep dossier`, and
- * agents typed that as `loep dossier` and `loep audit dossier`: 1.114 times "unknown command" in thirteen
- * runs, each followed by turns of looking through the help and the code. Both forms read the dossier.
- */
-function dossierInSession(argv: string[]): string[] {
-  const at = argv[2] === "audit" && argv[3] === "dossier" ? 3 : argv[2] === "dossier" ? 2 : -1;
-  return at < 0 ? argv : [...argv.slice(0, 2), "session", ...argv.slice(at)];
+/** A short form of a command in a session (`SESSION_SHORT_FORMS`), written out as `session <command>`. */
+function shortFormInSession(argv: string[]): string[] {
+  for (const [command, forms] of Object.entries(SESSION_SHORT_FORMS)) {
+    const form = forms.find((words) => words.every((word, index) => argv[2 + index] === word));
+    if (form) return [...argv.slice(0, 2), "session", command, ...argv.slice(2 + form.length)];
+  }
+  return argv;
 }
 
 async function main(): Promise<void> {
-  const argv = withNamespace(dossierInSession(process.argv));
+  const argv = withNamespace(shortFormInSession(process.argv));
   const named = /^help:(audit|dev)$/.exec(argv[2] ?? "")?.[1];
   if (named === "audit") {
     process.stdout.write(AUDIT_USAGE);

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { sha256 } from "../src/lib/canonical.ts";
 import { chunksOf, compactLines, dossierReads, MAX_CHUNK, maxAnswer, readProgress, readsOfSession, requiredParts, resolvePart, unreadPartsProblems } from "../src/lib/dossier-view.ts";
+import { AUDIT_COMMANDS, DEV_COMMANDS, HARNESS_COMMANDS, SESSION_SHORT_FORMS, STANDALONE_COMMANDS } from "../src/lib/commands.ts";
 import { COVERAGE_NOTE_NL, dossierAnswer, recordDossierRead } from "../src/session/dossier-command.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -157,7 +158,11 @@ test("loep dossier prints a line of JSON with the text under it, without a runni
 
 test("loep dossier and loep audit dossier read the dossier as session dossier does: the task writes it short", () => {
   const cli = new URL("../src/cli.ts", import.meta.url).pathname;
-  for (const words of [["dossier"], ["audit", "dossier"]]) {
+  // The short forms are in the table of every name, and run into no command that stands on its own or is a step.
+  assert.deepEqual(SESSION_SHORT_FORMS, { dossier: [["dossier"], ["audit", "dossier"]] });
+  const taken = [...AUDIT_COMMANDS, ...DEV_COMMANDS, ...HARNESS_COMMANDS, ...STANDALONE_COMMANDS] as readonly string[];
+  for (const words of Object.values(SESSION_SHORT_FORMS).flat()) assert.ok(!taken.includes(words.at(-1)!), words.join(" "));
+  for (const words of SESSION_SHORT_FORMS["dossier"]!) {
     const output = execFileSync(process.execPath, [cli, ...words, "legend.P02", "--run", dir, "--session", "x-111", "--criterion", "1.1.1"], { encoding: "utf8" });
     assert.deepEqual(JSON.parse(output.split("\n")[0]!).dossier, "legend.P02", words.join(" "));
   }
