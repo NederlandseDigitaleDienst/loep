@@ -76,9 +76,10 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          four can still be run alone
   collect --run <run> [--fresh] [--at-once <n>]
                                          Gather facts, engine results and probe evidence per page. The sweep (collect, contrast,
-                                         states, gate) needs the site model of explore. A second run of collect, contrast or
-                                         states keeps what is still valid: a page with the same content and blockers, a state
-                                         with the same recipe. --fresh measures everything again. --at-once measures n pages
+                                         states, gate) needs the site model of explore. A second run of collect, contrast,
+                                         states or documents keeps what is still valid: a page with the same content and
+                                         blockers, a state with the same recipe, a document the server says is unchanged or
+                                         that arrives the same. --fresh measures everything again. --at-once measures n pages
                                          (contrast: passes, states: groups of probes) at the same time, never more than the
                                          session process of the run allows sessions, with the same time between navigations;
                                          what is written is the same as with one at a time (default 1)
@@ -86,8 +87,11 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          Measure text contrast on screenshots, in light and dark
   states --run <run> [--fresh] [--at-once <n>]
                                          Probe what only shows after interaction: dialogs, form errors, keys, hover
-  documents --run <run>                  Fetch and measure the documents of the sample (pdf, office and plain text files): tags, title,
-                                         language, headings, text alternatives, tables, links, PDF/UA-1 with veraPDF
+  documents --run <run> [--fresh] [--at-once <n>]
+                                         Fetch and measure the documents of the sample (pdf, office and plain text files): tags, title,
+                                         language, headings, text alternatives, tables, links, PDF/UA-1 with veraPDF. A document
+                                         measured before is asked for on condition (ETag, Last-Modified); a 304 or the same file
+                                         keeps what was read. --fresh reads every document again
   gate --run <run> [--out <dir>]         Decide whether the evidence is fit to judge on; exit 1 when it is not, 2 when
                                          the agent's look at the pictures is due, 3 when a new sweep can close the gaps (a
                                          measurement failed or is missing). --out leaves the run untouched

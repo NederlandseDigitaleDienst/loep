@@ -107,7 +107,7 @@ Een agent starten betekent steeds: een aparte agent die alleen dit krijgt: "Lees
    ```
    LOEP audit check-site --run RUN
    ```
-   De controle speelt elk recept af en probeert elk onderdeel ook op de voorbeeldpagina van elk paginatype waarop het volgens het model staat, in hetzelfde venster als de veegronde. Meldt de controle fouten, laat dezelfde agent ze herstellen. Trek daarna de steekproef opnieuw, want het sitemodel zegt welke ingesloten vensters meetellen en welke geen pagina horen te zijn:
+   De controle speelt elk recept af en probeert elk onderdeel ook op de voorbeeldpagina van elk paginatype waarop het volgens het model staat, in hetzelfde venster als de veegronde. Meldt de controle fouten, laat dezelfde agent ze herstellen. Is alles waar de controle van afhangt gelijk aan een controle die in de laatste zes uur slaagde (sitemodel, recepten, inventaris, scope, inlog, zoekterm en de versie van loep), dan speelt ze de recepten niet opnieuw af en zegt dat; met `--fresh` doet ze het toch. Trek daarna de steekproef opnieuw, want het sitemodel zegt welke ingesloten vensters meetellen en welke geen pagina horen te zijn:
    ```
    LOEP audit sample --run RUN
    ```
@@ -120,7 +120,7 @@ Een agent starten betekent steeds: een aparte agent die alleen dit krijgt: "Lees
    ```
    Dat draait vier stappen na elkaar: `collect`, `contrast`, `states` en `documents`. Stopt er een, dan noemt de melding welke; draai `sweep` daarna opnieuw. Elke stap is ook een eigen commando, voor als je er één apart wilt herhalen (`LOEP audit collect --run RUN --only <deel van het adres>` voor één pagina). Draai de vier niet meer los na elkaar: wie er een vergeet, krijgt een run zonder die meting.
 
-   Draai je `sweep` een tweede keer, na een vervolgronde van de verkenner, dan meten de eerste drie stappen alleen wat veranderd is: een pagina waarvan de inhoud en de blokkades gelijk zijn gebleven en een toestand waarvan het recept gelijk is gebleven, houden hun metingen. Een pagina die `collect` toch opnieuw meet, krijgt een regel met de reden. Met `--fresh` wordt alles opnieuw gemeten; doe dat na een nieuwe versie van de toolbox.
+   Draai je `sweep` een tweede keer, na een vervolgronde van de verkenner, dan meten alle vier de stappen alleen wat veranderd is: een pagina waarvan de inhoud en de blokkades gelijk zijn gebleven en een toestand waarvan het recept gelijk is gebleven, houden hun metingen. `states` beslist dat per pagina en per toestand, en `documents` houdt wat het las als de server zegt dat een document niet veranderde (304) of als het bestand gelijk binnenkomt. Een pagina die `collect` toch opnieuw meet, krijgt een regel met de reden. Met `--fresh` wordt alles opnieuw gemeten; doe dat na een nieuwe versie van de toolbox.
 
    Een run gaat verder met de versie van loep waarmee ze is gemaakt. Een commando dat meet of opdrachten schrijft, weigert met een andere versie, want die schrijft andere opdrachten en dan gelden de rondgangen en oordelen niet meer. Wat niets meet, zoals `render`, `statement`, `compare`, `decide`, `sign` en `seal`, gaat met een andere versie gewoon door: een afgeronde run kun je na een nieuwe release nog afmaken en tekenen. Gebruik dus steeds dezelfde `LOEP`. Stap je bewust over naar een nieuwe versie, geef dan `--other-toolbox` mee en meet opnieuw met `--fresh`. Een kopie die met `variant` is gemaakt voor een meting, gaat met een nieuwere versie wel verder met de fasen van de agents; de veegronde ervan wordt dan niet opnieuw gemeten.
 
