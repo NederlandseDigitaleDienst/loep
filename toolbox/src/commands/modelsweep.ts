@@ -919,6 +919,8 @@ export class ModelSweep {
     }
     await wholePageScreenshot(page, { path: file("screenshotFullPage") });
     const heldAfterWholePage = await stillHolds();
+    // Gone during the picture of the whole page: that picture shows the page without the state, and goes to no judge.
+    if (heldAfterWholePage === false) delete files.screenshotFullPage;
     return { ...framing, heldAfterPicture: held, ...(regionClip ? { regionClip } : {}), heldAfterWholePage };
   }
 
@@ -1098,7 +1100,7 @@ export class ModelSweep {
   /**
    * The picture of an opened state. A state that is gone by the time of its picture, such as focus that left a skip link,
    * is opened once more through `reopen`; `drop` closes the surface that is not used. When the state does not open again,
-   * the first opening stands with its picture, which says the state was gone.
+   * the first opening stands with its picture, which says the state was gone, and `reopenFailed` says so.
    */
   private async pictureHeld(
     opener: StateOpener,
@@ -1106,7 +1108,7 @@ export class ModelSweep {
     first: Opened & { surface: Surface },
     reopen: () => Promise<Opened>,
     drop: (surface: Surface) => Promise<void>,
-  ): Promise<{ opened: Opened & { surface: Surface }; view: Page; frame?: NonNullable<CapturedState["frame"]>; picture: StatePicture }> {
+  ): Promise<{ opened: Opened & { surface: Surface }; view: Page; frame?: NonNullable<CapturedState["frame"]>; picture: StatePicture; reopenFailed?: true }> {
     const id = opener.base.id;
     const { view, frame } = await this.viewOf(first.surface.page, opener.frame);
     const picture = await this.picture(first.surface.page, view, id, first.post, files);
@@ -1116,8 +1118,8 @@ export class ModelSweep {
     const again = await reopen();
     if (!again.reached || !again.surface) {
       if (again.surface) await drop(again.surface);
-      process.stderr.write(`sitemodel: ${id} ging niet nog een keer open (${again.reasonNl ?? "geen reden"}); de eerste opening wordt gemeten\n`);
-      return firstPictured;
+      process.stderr.write(`sitemodel: ${id} ging niet nog een keer open (${again.reasonNl ?? "geen reden"}); het beeld van de eerste opening blijft\n`);
+      return { ...firstPictured, reopenFailed: true };
     }
     await drop(first.surface);
     const opened = { ...again, surface: again.surface };
@@ -1181,9 +1183,23 @@ export class ModelSweep {
       if (!opened.reached || !opened.surface) return { ...base, ...empty, ...where, reached: false, reasonNl: opened.reasonNl };
       const files: Record<string, string> = {};
       const pictured = await this.pictureHeld(opener, files, { ...opened, surface: opened.surface }, open, ModelSweep.drop(surfaces));
-      const { view, frame, picture } = pictured;
-      opened = pictured.opened;
-      const { clippedBefore: clipped, ...measured } = await this.measure(pictured.opened.surface.page, view, base.id, opened.post, files, retriedAfterTimeout);
+      let { opened: measuredOn, view, frame } = pictured;
+      const { picture } = pictured;
+      // Only an open state is measured. Taking the picture can close it, by scrolling or by resizing the window: then it is
+      // opened once more for the measurements, and the picture stays. When it does not open again, the explorer gets it back.
+      if (measuredOn.post && !(await holds(measuredOn.surface.page, measuredOn.post)).holds) {
+        const fresh = pictured.reopenFailed ? null : await open();
+        if (!fresh?.reached || !fresh.surface) {
+          const reasonNl = `de toestand was na het maken van het beeld weg en ging niet nog een keer open${fresh?.reasonNl ? ` (${fresh.reasonNl})` : ""}`;
+          return { ...base, ...empty, ...where, reached: false, reasonNl };
+        }
+        process.stderr.write(`sitemodel: ${base.id} nog een keer geopend voor de metingen: het beeld sloot de toestand\n`);
+        await ModelSweep.drop(surfaces)(measuredOn.surface);
+        measuredOn = { ...fresh, surface: fresh.surface };
+        ({ view, frame } = await this.viewOf(measuredOn.surface.page, opener.frame));
+      }
+      opened = measuredOn;
+      const { clippedBefore: clipped, ...measured } = await this.measure(measuredOn.surface.page, view, base.id, opened.post, files, retriedAfterTimeout);
       clippedBefore = clipped;
       return { ...base, ...where, reached: true, reasonNl: null, ...measured, picture, ...(frame ? { frame } : {}), ...(opened.spoken ? { spokenByItself: opened.spoken } : {}) };
     });

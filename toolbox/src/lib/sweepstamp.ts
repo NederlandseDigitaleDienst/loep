@@ -52,7 +52,8 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * positions (`underFixedLayers`), and a small target next to such a layer looked at again over those positions (2.5.8).
  * 22: the picture of a state is framed on what the recipe changed, with the part that is taller than the window cut out
  * (`screenshotRegion`, `picture.regionClip`), and says whether the state still held right after the picture of the window
- * and after that of the whole page (`picture.heldAfterPicture`, `picture.heldAfterWholePage`).
+ * and after that of the whole page (`picture.heldAfterPicture`, `picture.heldAfterWholePage`). A state the picture closed is
+ * opened once more for its measurements, and its picture of the whole page is left out when the state was gone in it.
  */
 export const SWEEP_STAMP_VERSION = 22;
 

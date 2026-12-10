@@ -127,10 +127,16 @@ test("a state is pictured where it changed the page, cut out whole when taller t
   // The notice hides itself when the page scrolls to it: opened once more, and gone again.
   assert.equal(melding.reached, true, melding.reasonNl ?? "");
   assert.equal(melding.picture?.heldAfterPicture, false);
+  // Measured on an opening where it is there: the picture closed it, so it was opened once more for the measurements.
+  assert.match(readFileSync(join(run, melding.files.accessibilityTree!), "utf8"), /Uw melding is ontvangen/);
   // The menu that closes when the window changes size is in the picture of the window, which the gate sees, and closed in that of the whole page:
   // whether it held is asked right after the picture of the window, and after that of the whole page on its own.
   assert.equal(smal.reached, true, smal.reasonNl ?? "");
   assert.deepEqual([smal.picture?.heldAfterPicture, smal.picture?.heldAfterWholePage], [true, false]);
+  // Its picture of the whole page shows the page without it, and goes to no judge; the measurements are of the open menu.
+  assert.equal(smal.files.screenshotFullPage, undefined);
+  assert.ok(menu.files.screenshotFullPage);
+  assert.match(readFileSync(join(run, smal.files.accessibilityTree!), "utf8"), /Menu dat dichtgaat/);
   assert.equal(menu.picture?.heldAfterWholePage, true);
   const run_ = { pages: [], dir: "", inventory: { baseUrl: `${origin}/`, notFoundProbe: `${origin}/404`, skipped: [], totals: {} }, sample: { items: [] }, states: { dialogs: [], skipped: [], singleKeys: { states: [] }, hoverCoverage: { kinds: 0, notExamined: 0, narrowPages: [], states: [] }, downEventCoverage: { notExamined: 0, narrowPages: [], states: [] } }, contrast: [], siteStates: { states: [menu, melding, smal], dismissals: [] } } as unknown as RunData;
   const gaps = gateChecks(run_).gaps.filter((gap) => gap.check === STATE_NOT_IN_PICTURE);
@@ -168,7 +174,7 @@ test("a state is pictured where it changed the page, cut out whole when taller t
   assert.equal(readFileSync(stampOf("component-melding"), "utf8"), stampBefore, "the stamp of the state was not written again");
 });
 
-test("a state that is gone at its picture and does not open a second time is measured on its first opening", { timeout: 300_000 }, async () => {
+test("a state that is gone at its picture and does not open a second time is not measured, and goes back to the explorer", { timeout: 300_000 }, async () => {
   const own = tempDir("loep-state-framing-once-");
   try {
     await inventory({ baseUrl: `${origin}/`, out: own, maxPages: 1, fixedUrls: [`${origin}/`] });
@@ -178,10 +184,11 @@ test("a state that is gone at its picture and does not open a second time is mea
     await writeJson(join(own, "site-check.json"), { ok: true, siteSha256: await sha256File(join(own, "site.json")), checkedAt: new Date().toISOString(), problems: [], replays: [], unusedRecipes: [] });
     once.asked = 0;
     const [state] = await (await ModelSweep.load(own, browser)).captureStates();
-    assert.ok(once.asked >= 2, "the state was opened a second time");
-    assert.equal(state!.reached, true, state!.reasonNl ?? "");
-    assert.equal(state!.picture?.heldAfterPicture, false, "the picture of the first opening says the state was gone");
-    assert.ok(state!.files.engines && existsSync(join(own, state!.files.engines)), "the first opening was measured");
+    assert.equal(once.asked, 2, "the state was opened a second time, and not a third");
+    // The first opening is closed: measuring it would measure the page without the state.
+    assert.equal(state!.reached, false);
+    assert.match(state!.reasonNl ?? "", /^de toestand was na het maken van het beeld weg en ging niet nog een keer open/);
+    assert.equal(state!.files.engines, undefined, "nothing was measured");
   } finally {
     rmSync(own, { recursive: true, force: true });
   }
