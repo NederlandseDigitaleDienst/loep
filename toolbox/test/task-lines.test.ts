@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fill } from "../src/commands/instrument-tasks.ts";
 import { loadAllProcedures } from "../src/lib/procedures.ts";
-import { fitLines, MAX_LINE, readTemplate } from "../src/lib/templates.ts";
+import { fill, fitLines, MAX_LINE, readTemplate } from "../src/lib/templates.ts";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 /** What OpenCode and Claude Code show of one line of a file an agent reads: the rest is cut off. */
 const READ_LINE = 2000;
@@ -31,4 +32,20 @@ test("every line of every task reaches the agent whole, with every procedure in 
       for (const [position, line] of text.split("\n").entries()) assert.ok(line.length < READ_LINE, `${role} with ${procedure.id}, line ${position + 1}: ${line.length} characters, ${line.slice(0, 60)}`);
     }
   }
+});
+
+test("the task of the gate and of the explorer fill in as every task does: a sheet line of 2.600 characters reaches the agent whole", () => {
+  const components = `Onderdelen van dit paginatype volgens het sitemodel: ${Array.from({ length: 60 }, (_, index) => `menu ${index + 1} met een uitklapper en een zoekveld`).join("; ")}.`;
+  assert.ok(components.length >= 2_600, String(components.length));
+  for (const role of ["poort", "verken"]) {
+    const template = readTemplate(role);
+    const values = Object.fromEntries([...template.matchAll(/\{\{(\w+)\}\}/g)].map(([, key]) => [key!, key === "sheets" || key === "context" ? components : "x"]));
+    const text = fill(template, values);
+    for (const line of text.split("\n")) assert.ok(line.length <= MAX_LINE, `${role}: ${line.length}`);
+    assert.ok(text.replace(/\s+/g, " ").includes(components.slice(-200).replace(/\s+/g, " ")), `${role}: the end of the line is still there`);
+  }
+  // One fill for every task: a command with a fill of its own would skip fitLines.
+  const commands = new URL("../src/commands/", import.meta.url).pathname;
+  const own = readdirSync(commands).filter((file) => file.endsWith(".ts") && /\nfunction fill\(|\nconst fill = /.test(readFileSync(join(commands, file), "utf8")));
+  assert.deepEqual(own, []);
 });

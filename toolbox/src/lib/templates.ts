@@ -31,6 +31,16 @@ export function readTemplate(name: string): string {
   return fitLines(FROM_CODE.reduce((text, [key, value]) => text.replaceAll(`{{${key}}}`, value), included));
 }
 
+/** A task or a sheet with its placeholders filled in, every line short enough to reach the agent whole (`fitLines`): a procedure brings long lines of its own. */
+export function fill(template: string, values: Record<string, string>): string {
+  return fitLines(
+    template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
+      if (!(key in values)) throw new Error(`template placeholder {{${key}}} has no value`);
+      return values[key]!;
+    }),
+  );
+}
+
 /**
  * OpenCode and Claude Code cut a line of a file they read at 2.000 characters ("line truncated to 2000
  * chars"): the rest of the line never reaches the agent. In the tasks of 0.46.0 that hid the end of a rule

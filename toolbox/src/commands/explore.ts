@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { confirmLogin, launchBrowser } from "../browser/session.ts";
 import { canonicalJson, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { type Manifest, stepStart, toolboxSource, toolboxVersion, writeManifest } from "../lib/manifest.ts";
-import { readTemplate } from "../lib/templates.ts";
+import { fill, readTemplate } from "../lib/templates.ts";
 import { EXPLORE_TOTAL_MINUTES, exploreRoundBudget, exploreTime, exploreTimeSpentNl, exploreTotalMinutes, sweepMinutes } from "../lib/explore-budget.ts";
 import { agentLoginNl, loginForRun } from "../lib/login.ts";
 import { heldBackSearches, heldBackSearchNl, recordReads, type HeldBackSearch } from "../lib/reads.ts";
@@ -38,13 +38,6 @@ export { EXPLORE_MAX_COMMANDS, EXPLORE_MAX_MINUTES, EXPLORE_TOTAL_MINUTES } from
 export const EXPLORE_SESSION = "verken";
 
 const isFrame = (page: InventoryPage): boolean => page.foundVia.length > 0 && page.foundVia.every((via) => via.startsWith("iframe:"));
-
-function fill(template: string, values: Record<string, string>): string {
-  return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
-    if (!(key in values)) throw new Error(`template placeholder {{${key}}} has no value`);
-    return values[key]!;
-  });
-}
 
 export interface ExploreContext {
   baseUrl: string;

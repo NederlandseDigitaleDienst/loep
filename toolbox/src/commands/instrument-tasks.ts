@@ -22,7 +22,7 @@ function dossierPartsNl(dossier: Record<string, unknown>): string {
 const dossierPartsOfFile = (runDir: string, path: string): string => dossierPartsNl(JSON.parse(readFileSync(join(runDir, path), "utf8")) as Record<string, unknown>);
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadAllProcedures, type Procedure } from "../lib/procedures.ts";
-import { fitLines, readTemplate } from "../lib/templates.ts";
+import { fill, readTemplate } from "../lib/templates.ts";
 import { imagesNotSeen, imagesNotSeenIn, imagesNotSeenNl, IMAGES_NOT_SEEN_PROBLEM_NL } from "../lib/images-not-seen.ts";
 import { endOf, readBlockades, siteGivenUpNl, siteOutageNl, sitePauseNl, siteRefusalNl } from "../session/blockade.ts";
 import { loadRun, type RunData } from "../lib/rundata.ts";
@@ -198,16 +198,6 @@ export interface TaskOptions {
   /** For tests: the run data and the dossier builder, instead of what is read from the run directory. */
   run?: RunData;
   buildDossier?: typeof buildDossier;
-}
-
-/** A task with its placeholders filled in, every line short enough to reach the agent whole (`fitLines`): a procedure brings long lines of its own. */
-export function fill(template: string, values: Record<string, string>): string {
-  return fitLines(
-    template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
-      if (!(key in values)) throw new Error(`template placeholder {{${key}}} has no value`);
-      return values[key]!;
-    }),
-  );
 }
 
 const INDEX = join("tasks", "index.json");

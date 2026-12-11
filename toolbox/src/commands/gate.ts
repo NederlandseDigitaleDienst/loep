@@ -8,7 +8,7 @@ import { startedDownload } from "../lib/documents.ts";
 import { enginesToRetry, enginesWithoutResult, type EngineRun } from "../lib/engines.ts";
 import { expectedFocusable, reachedByKeyboard, representativePages } from "../lib/extractors.ts";
 import { type Manifest, type ManifestStep, stepStart, writeManifest } from "../lib/manifest.ts";
-import { readTemplate } from "../lib/templates.ts";
+import { fill, readTemplate } from "../lib/templates.ts";
 import { exploreRoundBudget, exploreTime as exploreTimeOf, exploreTotalMinutes, sweepMinutes, type Outage } from "../lib/explore-budget.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { notFoundProbes, siteHosts, siteLabel } from "../lib/origins.ts";
@@ -1144,13 +1144,6 @@ export function sheetGaps(run: RunData, sheets: Sheet[]): Gap[] {
     });
   }
   return gaps;
-}
-
-function fill(template: string, values: Record<string, string>): string {
-  return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
-    if (!(key in values)) throw new Error(`template placeholder {{${key}}} has no value`);
-    return values[key]!;
-  });
 }
 
 /** Validate the agent's answers. When they hold, record which sheets they were given for. */
