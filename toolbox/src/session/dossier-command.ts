@@ -57,7 +57,7 @@ interface Packed {
  * whole chunks as fit in `room` characters. A part goes on from its first unread chunk; when its next
  * chunk does not fit, the parts after it may still. What is shown counts as read, as with `dossier <part>`.
  */
-function pack(dossier: Record<string, unknown>, earlier: DossierRead[], room: number): Packed {
+function pack(dossier: Record<string, unknown>, earlier: DossierRead[], room: number, atLeastOne = false): Packed {
   const packed: Packed = { read: [], text: [], left: [] };
   let free = room;
   for (const path of requiredParts(dossier)) {
@@ -69,7 +69,8 @@ function pack(dossier: Record<string, unknown>, earlier: DossierRead[], room: nu
     for (const [position, chunk] of chunks.entries()) {
       if (seen.has(position + 1)) continue;
       const header = `## ${name}${chunks.length > 1 ? `, deel ${position + 1} van ${chunks.length}` : ""}`;
-      if (stopped || header.length + chunk.length + 2 > free) {
+      // The first unread chunk of an answer always comes, whatever its size: else `dossier next` could show nothing, again and again.
+      if (stopped || (header.length + chunk.length + 2 > free && (packed.read.length > 0 || !atLeastOne))) {
         stopped = true;
         packed.left.push(chunks.length > 1 ? `${name} deel ${position + 1}` : name);
         continue;
@@ -149,7 +150,7 @@ export async function dossierAnswer(runDir: string, session: string, args: strin
 
   if (args[0] === NEXT && !resolvePart(dossier, NEXT)) {
     const earlier = dossierReads(readsOfSession(runDir, session), relative, head.dossierSha256);
-    const packed = pack(dossier, earlier, maxAnswer());
+    const packed = pack(dossier, earlier, maxAnswer(), true);
     const result: DossierReadResult = { ...head, read: packed.read };
     // Done only when nothing is left: a chunk that did not fit is no reason to say everything was read.
     const text = packed.read.length === 0 && packed.left.length === 0 ? "Alles wat voor dit criterium telt, is in deze sessie helemaal gelezen." : packedNl(packed, false).join("\n");

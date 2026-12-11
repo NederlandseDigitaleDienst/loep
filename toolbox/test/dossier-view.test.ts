@@ -173,6 +173,29 @@ test("with a shell that hands back less than a chunk, dossier next still shows t
   assert.deepEqual(unreadPartsProblems(dossier, dossierReads(readsOfSession(dir, "k-111"), "tasks/1.1.1/dossier.json", sha256(JSON.stringify(dossier))), "k-111"), []);
 });
 
+test("dossier next shows a chunk with a long line that says where it goes on, even when it is longer than an answer", async (context) => {
+  const shell = process.env["BASH_MAX_OUTPUT_LENGTH"];
+  process.env["BASH_MAX_OUTPUT_LENGTH"] = "25000";
+  context.after(() => (shell === undefined ? delete process.env["BASH_MAX_OUTPUT_LENGTH"] : (process.env["BASH_MAX_OUTPUT_LENGTH"] = shell)));
+  // A second chunk that starts with where it goes on (up to 1.000 characters) and then a line of almost a whole chunk.
+  const big = { criterion: { id: "1.1.1" }, evidence: { big: { [`sleutel-${"k".repeat(940)}`]: { a: "a".repeat(20_000), b: "b".repeat(26_900) } } } };
+  const [, second] = chunksOf(big.evidence.big);
+  assert.ok(second!.length + 30 > maxAnswer(), `${second!.length} against ${maxAnswer()}`);
+  mkdirSync(join(dir, "tasks", "1.1.2"), { recursive: true });
+  writeFileSync(join(dir, "tasks", "1.1.2", "dossier.json"), JSON.stringify(big));
+  const index = readFileSync(join(dir, "tasks", "index.json"), "utf8");
+  context.after(() => writeFileSync(join(dir, "tasks", "index.json"), index));
+  writeFileSync(join(dir, "tasks", "index.json"), JSON.stringify({ tasks: [...(JSON.parse(index) as { tasks: unknown[] }).tasks, { criterion: "1.1.2", dossier: "tasks/1.1.2/dossier.json", judge: { session: "g-112" } }] }));
+  const shown: string[] = [];
+  for (let step = 0; step < 5; step++) {
+    const next = await dossierAnswer(dir, "g-112", ["next"], undefined);
+    recordDossierRead(dir, "g-112", next.result);
+    if (next.result.read.length === 0) break;
+    shown.push(...next.result.read.map((read) => `${read.path.join("/")} ${read.chunk}`));
+  }
+  assert.deepEqual(shown, ["evidence/big 1", "evidence/big 2"]);
+});
+
 test("loep dossier prints a line of JSON with the text under it, without a running session", async () => {
   const cli = new URL("../src/cli.ts", import.meta.url).pathname;
   const output = execFileSync(process.execPath, [cli, "session", "dossier", "legend.P01", "--run", dir, "--session", "v-111"], { encoding: "utf8" });
