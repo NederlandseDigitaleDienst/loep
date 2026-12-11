@@ -17,6 +17,7 @@ test/colouronly.test.ts
 test/confirmation-step.test.ts
 test/content-snapshot.test.ts
 test/contrast-retry.test.ts
+test/count-operables-order.test.ts
 test/coverage-probes.test.ts
 test/coverage-sweep.test.ts
 test/cutout.test.ts

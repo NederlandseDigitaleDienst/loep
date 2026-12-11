@@ -22,11 +22,12 @@ before(async () => {
   browser = await launchBrowser();
   run = tempDir("loep-count-operables-order-");
   writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${site.origin}/`, origin: site.origin, pages: [] }));
-});
+}, { timeout: 60_000 });
 
+// Without a browser `before` fails halfway: the test site must close all the same, or the file never ends.
 after(async () => {
-  await browser.close();
-  await site.close();
+  await browser?.close();
+  await site?.close();
   rmSync(run, { recursive: true, force: true });
 });
 

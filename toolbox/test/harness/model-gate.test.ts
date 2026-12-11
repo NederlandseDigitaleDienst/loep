@@ -60,7 +60,7 @@ async function setUp(upstream: (req: IncomingMessage, res: ServerResponse, body:
   return { lines, gate, gatePort, path: pathFor(limit), pathFor, done: async () => Promise.all([close(gate), close(up)]) };
 }
 
-test("de poort laat niet meer verzoeken tegelijk door dan de grens, en elk verzoek komt aan", async () => {
+test("de poort laat niet meer verzoeken tegelijk door dan de grens, en elk verzoek komt aan", { timeout: 30_000 }, async () => {
   let running = 0;
   let most = 0;
   const at = await setUp((_req, res, body) => {
@@ -85,7 +85,7 @@ test("de poort laat niet meer verzoeken tegelijk door dan de grens, en elk verzo
   }
 });
 
-test("zonder het token van de machine stuurt de poort niets door", async () => {
+test("zonder het token van de machine stuurt de poort niets door", { timeout: 30_000 }, async () => {
   let reached = 0;
   const at = await setUp((_req, res) => {
     reached += 1;
@@ -105,7 +105,7 @@ test("zonder het token van de machine stuurt de poort niets door", async () => {
   }
 });
 
-test("de laagste grens van de runs die nu vragen geldt, en een grens die lang niet gevraagd is vervalt", async () => {
+test("de laagste grens van de runs die nu vragen geldt, en een grens die lang niet gevraagd is vervalt", { timeout: 30_000 }, async () => {
   let running = 0;
   let most = 0;
   const at = await setUp((_req, res) => {
@@ -131,7 +131,7 @@ test("de laagste grens van de runs die nu vragen geldt, en een grens die lang ni
   assert.deepEqual([...asked.keys()], [6]);
 });
 
-test("wie eerst komt, gaat eerst", async () => {
+test("wie eerst komt, gaat eerst", { timeout: 30_000 }, async () => {
   const order: string[] = [];
   const at = await setUp((_req, res, body) => {
     order.push(body);
@@ -151,7 +151,7 @@ test("wie eerst komt, gaat eerst", async () => {
   }
 });
 
-test("een 429 probeert de poort zelf opnieuw, en de agent ziet hem niet", async () => {
+test("een 429 probeert de poort zelf opnieuw, en de agent ziet hem niet", { timeout: 30_000 }, async () => {
   let calls = 0;
   const at = await setUp((_req, res) => {
     calls += 1;
@@ -174,7 +174,7 @@ test("een 429 probeert de poort zelf opnieuw, en de agent ziet hem niet", async 
   }
 });
 
-test("blijft de provider 429 geven, dan krijgt de agent na het laatste antwoord die 429", async () => {
+test("blijft de provider 429 geven, dan krijgt de agent na het laatste antwoord die 429", { timeout: 30_000 }, async () => {
   const at = await setUp((_req, res) => {
     res.writeHead(429);
     res.end("vol");
@@ -188,7 +188,7 @@ test("blijft de provider 429 geven, dan krijgt de agent na het laatste antwoord 
   }
 });
 
-test("een stroom gaat door zoals hij binnenkomt, niet pas aan het eind", async () => {
+test("een stroom gaat door zoals hij binnenkomt, niet pas aan het eind", { timeout: 30_000 }, async () => {
   let second: (() => void) | null = null;
   const at = await setUp((_req, res) => {
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -224,7 +224,7 @@ test("een stroom gaat door zoals hij binnenkomt, niet pas aan het eind", async (
   }
 });
 
-test("Authorization gaat ongewijzigd door, en in het log staat geen header of body", async () => {
+test("Authorization gaat ongewijzigd door, en in het log staat geen header of body", { timeout: 30_000 }, async () => {
   let seen: IncomingMessage["headers"] = {};
   const at = await setUp((req, res) => {
     seen = req.headers;
@@ -243,7 +243,7 @@ test("Authorization gaat ongewijzigd door, en in het log staat geen header of bo
   }
 });
 
-test("een agent die weggaat terwijl hij in de rij staat, houdt geen plek bezet", async () => {
+test("een agent die weggaat terwijl hij in de rij staat, houdt geen plek bezet", { timeout: 30_000 }, async () => {
   const held: ServerResponse[] = [];
   const at = await setUp((_req, res) => held.push(res), 1);
   try {
@@ -272,7 +272,7 @@ test("een agent die weggaat terwijl hij in de rij staat, houdt geen plek bezet",
   }
 });
 
-test("een provider die het verzoek aanneemt en nooit antwoordt, houdt geen plek bezet en OpenCode krijgt een fout", async () => {
+test("een provider die het verzoek aanneemt en nooit antwoordt, houdt geen plek bezet en OpenCode krijgt een fout", { timeout: 30_000 }, async () => {
   const held: ServerResponse[] = [];
   // The first request hangs for good; the one after it is answered at once.
   const at = await setUp((_req, res) => (held.length === 0 ? held.push(res) : res.end("2")), 1, { responseTimeoutMs: 100 });
@@ -290,7 +290,7 @@ test("een provider die het verzoek aanneemt en nooit antwoordt, houdt geen plek 
   }
 });
 
-test("via een proxy loopt het verzoek door een CONNECT-tunnel", async () => {
+test("via een proxy loopt het verzoek door een CONNECT-tunnel", { timeout: 30_000 }, async () => {
   const up = createServer((_req, res) => res.end("via de tunnel"));
   const upPort = await listen(up);
   const tunnels: string[] = [];
