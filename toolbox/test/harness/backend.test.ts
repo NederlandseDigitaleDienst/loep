@@ -312,3 +312,8 @@ test("loep zet afbeeldingen alleen aan voor het gekozen model, in zijn eigen laa
   assert.match(choiceProblemNl({ ...CLAUDE, images: true }) ?? "", /alleen voor opencode/);
   assert.deepEqual(toChoice({ ...OPENCODE, images: false }), OPENCODE);
 });
+
+test("een regie houdt de poort en de map van de verzoekpoort, zodat audit waves onder haar dezelfde poort gebruikt", () => {
+  const kept = regieEnv({ LOEP_GATE_PORT: "47900", LOEP_GATE_DIR: "/srv/poort", GEHEIM: "x" });
+  assert.deepEqual(kept, { LOEP_GATE_PORT: "47900", LOEP_GATE_DIR: "/srv/poort" });
+});
