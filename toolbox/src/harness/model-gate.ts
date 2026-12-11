@@ -154,6 +154,27 @@ export interface GateOptions {
   idleMs?: number;
   /** How long to wait for the status and headers of the provider; `UPSTREAM_RESPONSE_MS` when absent. */
   responseTimeoutMs?: number;
+  /** Where the proxy of the machine is read (`machineProxy`); the environment of the process when absent. */
+  env?: NodeJS.ProcessEnv;
+}
+
+/** What the gate passes on from the machine when it starts: how to reach a provider behind a proxy or with a certificate of its own. */
+export const GATE_NETWORK_ENV = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"];
+
+/**
+ * The proxy of the machine for a provider, as OpenCode would use it: HTTPS_PROXY for https and HTTP_PROXY for http, unless
+ * NO_PROXY names the host, by its name or as the end of it. Null when there is none.
+ */
+export function machineProxy(target: URL, env: NodeJS.ProcessEnv): string | null {
+  const proxy = target.protocol === "https:" ? (env["HTTPS_PROXY"] ?? env["https_proxy"]) : (env["HTTP_PROXY"] ?? env["http_proxy"]);
+  if (!proxy) return null;
+  const host = target.hostname.toLowerCase();
+  const skipped = (env["NO_PROXY"] ?? env["no_proxy"] ?? "")
+    .split(",")
+    .map((entry) => entry.trim().toLowerCase().replace(/:\d+$/, "").replace(/^\*?\./, ""))
+    .filter((entry) => entry !== "");
+  if (skipped.some((entry) => entry === "*" || host === entry || host.endsWith(`.${entry}`))) return null;
+  return proxy;
 }
 
 /** A pause of 1, 2, 4 ... seconds up to 20, or what Retry-After says when that is shorter than a minute, with some spread. */
@@ -216,7 +237,9 @@ function openUpstream(target: URL, method: string, headers: Record<string, strin
   if (proxy === null) start();
   else {
     const via = new URL(proxy);
-    const connect = httpRequest({ method: "CONNECT", hostname: via.hostname, port: Number(via.port || 80), path: `${target.hostname}:${String(port)}`, headers: { host: `${target.hostname}:${String(port)}` }, agent: false });
+    // A proxy of a company often asks who is there: the name and password in its address.
+    const login = via.username ? { "proxy-authorization": `Basic ${Buffer.from(`${decodeURIComponent(via.username)}:${decodeURIComponent(via.password)}`).toString("base64")}` } : {};
+    const connect = httpRequest({ method: "CONNECT", hostname: via.hostname, port: Number(via.port || 80), path: `${target.hostname}:${String(port)}`, headers: { host: `${target.hostname}:${String(port)}`, ...login }, agent: false });
     connect.on("connect", (response, socket) => {
       if (response.statusCode !== 200) {
         socket.destroy();
@@ -375,7 +398,7 @@ export function createGate(options: GateOptions): Server & { pools: Map<string, 
                 clearTimeout(timer);
                 then(value);
               };
-            upstream = openUpstream(target, req.method ?? "GET", headers, route.proxy, settle(resolve), settle(reject));
+            upstream = openUpstream(target, req.method ?? "GET", headers, route.proxy ?? machineProxy(target, options.env ?? process.env), settle(resolve), settle(reject));
             upstream.send(body);
           });
           status = response.statusCode ?? 502;
@@ -496,8 +519,10 @@ export async function ensureGate(env: NodeJS.ProcessEnv = process.env): Promise<
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const out = openSync(join(dir, "gate.log"), "a", 0o600);
-  // Only what node needs: the gate gets no key. Authorization comes with every request.
-  const childEnv: NodeJS.ProcessEnv = { PATH: env["PATH"] ?? "", HOME: env["HOME"] ?? homedir(), LOEP_GATE_PORT: String(port), LOEP_GATE_DIR: dir };
+  // Only what node needs and what reaches the provider: the gate gets no key. Authorization comes with every request.
+  // Certificates and a proxy as well: node reads NODE_EXTRA_CA_CERTS only when it starts.
+  const network = Object.fromEntries(GATE_NETWORK_ENV.flatMap((name) => (env[name] === undefined ? [] : [[name, env[name]]])));
+  const childEnv: NodeJS.ProcessEnv = { PATH: env["PATH"] ?? "", HOME: env["HOME"] ?? homedir(), ...network, LOEP_GATE_PORT: String(port), LOEP_GATE_DIR: dir };
   const child = spawn(process.execPath, [SELF, "serve"], { detached: true, stdio: ["ignore", out, out], env: childEnv });
   child.unref();
   for (const until = Date.now() + 10_000; Date.now() < until; ) {

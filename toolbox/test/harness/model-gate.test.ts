@@ -6,7 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { test } from "node:test";
 import { behindGate, choiceProblemNl, regieEnvOf, secretValues, toChoice, type Choice } from "../../src/harness/backend.ts";
-import { createGate, ensureGate, gateBaseUrl, gateHealth, GATE_PROTOCOL, gateToken, heldLimit, LIMIT_HELD_MS, parseGatePath, stopGate, tokenPrint, type GateLogLine } from "../../src/harness/model-gate.ts";
+import { createGate, ensureGate, gateBaseUrl, gateHealth, GATE_PROTOCOL, gateToken, heldLimit, LIMIT_HELD_MS, machineProxy, parseGatePath, stopGate, tokenPrint, type GateLogLine } from "../../src/harness/model-gate.ts";
 import { choiceKeys, readRawChoice } from "../../src/harness/settings.ts";
 import { tempDir } from "../temp-dir.ts";
 
@@ -567,6 +567,50 @@ test("runs die tegelijk voor het eerst een token vragen, krijgen hetzelfde token
     }
     assert.equal(mismatches, 0);
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("zonder eigen proxy gebruikt de poort de proxy van de machine, behalve voor wat NO_PROXY noemt", () => {
+  const env = { HTTPS_PROXY: "http://proxy.bedrijf:8080", HTTP_PROXY: "http://proxy.bedrijf:3128", NO_PROXY: "localhost, .intern.example,db.example:5432" };
+  assert.equal(machineProxy(new URL("https://api.example/v1"), env), "http://proxy.bedrijf:8080");
+  assert.equal(machineProxy(new URL("http://api.example/v1"), env), "http://proxy.bedrijf:3128");
+  assert.equal(machineProxy(new URL("https://llm.intern.example/v1"), env), null);
+  assert.equal(machineProxy(new URL("https://intern.example/v1"), env), null);
+  assert.equal(machineProxy(new URL("https://db.example/v1"), env), null);
+  assert.equal(machineProxy(new URL("https://nietintern.example/v1"), env), "http://proxy.bedrijf:8080");
+  assert.equal(machineProxy(new URL("https://api.example/v1"), { https_proxy: "http://p:1", no_proxy: "*" }), null);
+  assert.equal(machineProxy(new URL("https://api.example/v1"), {}), null);
+});
+
+test("een poort die loep start, gaat via de proxy van de machine, met de naam en het wachtwoord in haar adres", { timeout: 60_000 }, async () => {
+  const up = createServer((_req, res) => res.end("via de proxy van de machine"));
+  const upPort = await listen(up);
+  const tunnels: string[] = [];
+  const proxy = createServer();
+  proxy.on("connect", (req: IncomingMessage, client: Socket) => {
+    tunnels.push(`${String(req.url)} ${String(req.headers["proxy-authorization"])}`);
+    const [, port] = String(req.url).split(":");
+    const server = connect(Number(port), "127.0.0.1", () => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      server.pipe(client);
+      client.pipe(server);
+    });
+  });
+  const proxyPort = await listen(proxy);
+  const port = await freePort();
+  const root = realpathSync(tempDir("model-gate-proxy-"));
+  const env = { PATH: process.env["PATH"] ?? "", HOME: root, LOEP_GATE_DIR: join(root, "poort"), LOEP_GATE_PORT: String(port), HTTP_PROXY: `http://wie:geheim@127.0.0.1:${String(proxyPort)}`, NO_PROXY: "elders.example" };
+  try {
+    await ensureGate(env);
+    // The name of the provider only exists for the proxy: the gate must have taken HTTP_PROXY along when it started.
+    const base = new URL(gateBaseUrl({ upstream: `http://provider.invalid:${String(upPort)}/v1`, limit: 1, proxy: null }, port, gateToken(env)));
+    const answer = await post(port, `${base.pathname}/models`, "");
+    assert.equal(answer.body, "via de proxy van de machine");
+    assert.deepEqual(tunnels, [`provider.invalid:${String(upPort)} Basic ${Buffer.from("wie:geheim").toString("base64")}`]);
+  } finally {
+    stopAll([await gatePid(port)]);
+    await Promise.all([close(up), close(proxy)]);
     rmSync(root, { recursive: true, force: true });
   }
 });
