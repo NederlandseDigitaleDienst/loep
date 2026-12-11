@@ -22,17 +22,20 @@ export const SHELL_OUTPUT_DEFAULT = 30_000;
 const SHELL_OUTPUT_MAX = 50_000;
 /** Room in an answer for the line of JSON above the text. */
 const ANSWER_ROOM = 1_500;
+/** Room for the line above a chunk (`## part, deel 2 van 3`): an answer always holds one whole chunk with it. */
+const CHUNK_HEADER_ROOM = 500;
 
 /**
  * At most this many characters in one answer of `dossier`: the overview and `dossier next` fill it with whole
  * chunks of the parts that count. As much as the shell of the agent hands back: `BASH_MAX_OUTPUT_LENGTH`, which
  * loep sets for every agent it starts, else the default of Claude Code, so a judge that runs as a subagent of
- * Claude Code without it gets its answer whole as well.
+ * Claude Code without it gets its answer whole as well. Never less than one whole chunk with its line: with a shell
+ * that hands back less, `dossier next` would show nothing and the judge could not read on.
  */
 export function maxAnswer(env: NodeJS.ProcessEnv = process.env): number {
   const set = Number(env["BASH_MAX_OUTPUT_LENGTH"]);
   const shell = Number.isInteger(set) && set > 0 ? Math.min(set, SHELL_OUTPUT_MAX) : SHELL_OUTPUT_DEFAULT;
-  return Math.max(shell - ANSWER_ROOM, MAX_CHUNK);
+  return Math.max(shell - ANSWER_ROOM, MAX_CHUNK + CHUNK_HEADER_ROOM);
 }
 /** A part this small is shown in full in the overview. */
 export const SMALL_PART = 600;

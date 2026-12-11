@@ -151,7 +151,8 @@ export async function dossierAnswer(runDir: string, session: string, args: strin
     const earlier = dossierReads(readsOfSession(runDir, session), relative, head.dossierSha256);
     const packed = pack(dossier, earlier, maxAnswer());
     const result: DossierReadResult = { ...head, read: packed.read };
-    const text = packed.read.length === 0 ? "Alles wat voor dit criterium telt, is in deze sessie helemaal gelezen." : packedNl(packed, false).join("\n");
+    // Done only when nothing is left: a chunk that did not fit is no reason to say everything was read.
+    const text = packed.read.length === 0 && packed.left.length === 0 ? "Alles wat voor dit criterium telt, is in deze sessie helemaal gelezen." : packedNl(packed, false).join("\n");
     return { result, print: { dossier: relative, criterion, shown: shownNames(dossier, packed.read), ...nextOf(packed) }, text };
   }
 

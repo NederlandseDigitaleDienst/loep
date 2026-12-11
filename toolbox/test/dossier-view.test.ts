@@ -151,6 +151,28 @@ test("dossier reads the dossier of the session's own task, keeps what it showed,
   assert.equal((await dossierAnswer(dir, "r-start", [], "1.1.1")).print.criterion, "1.1.1", "another session names the criterion");
 });
 
+test("with a shell that hands back less than a chunk, dossier next still shows the next chunk and says what is left", async (context) => {
+  const shell = process.env["BASH_MAX_OUTPUT_LENGTH"];
+  process.env["BASH_MAX_OUTPUT_LENGTH"] = "25000";
+  context.after(() => (shell === undefined ? delete process.env["BASH_MAX_OUTPUT_LENGTH"] : (process.env["BASH_MAX_OUTPUT_LENGTH"] = shell)));
+  assert.ok(maxAnswer() > MAX_CHUNK, "room for one whole chunk with its line");
+  mkdirSync(join(dir, "tasks", "1.1.1"), { recursive: true });
+  writeFileSync(join(dir, "tasks", "1.1.1", "dossier.json"), JSON.stringify(dossier));
+  writeFileSync(join(dir, "tasks", "index.json"), JSON.stringify({ tasks: [{ criterion: "1.1.1", dossier: "tasks/1.1.1/dossier.json", judge: { session: "b-111" }, verify: { session: "v-111" }, finish: { session: "a-111" } }, { criterion: "1.1.1", dossier: "tasks/1.1.1/dossier.json", judge: { session: "k-111" } }] }));
+  const shown: string[] = [];
+  for (let step = 0; step < 10; step++) {
+    const next = await dossierAnswer(dir, "k-111", ["next"], undefined);
+    recordDossierRead(dir, "k-111", next.result);
+    if (next.result.read.length === 0) {
+      assert.equal(next.text, "Alles wat voor dit criterium telt, is in deze sessie helemaal gelezen.");
+      break;
+    }
+    shown.push(...next.result.read.map((read) => `${read.path.join("/")} ${read.chunk}`));
+  }
+  assert.ok(shown.includes("evidence/controls 1") && shown.includes("evidence/controls 2"), shown.join(", "));
+  assert.deepEqual(unreadPartsProblems(dossier, dossierReads(readsOfSession(dir, "k-111"), "tasks/1.1.1/dossier.json", sha256(JSON.stringify(dossier))), "k-111"), []);
+});
+
 test("loep dossier prints a line of JSON with the text under it, without a running session", async () => {
   const cli = new URL("../src/cli.ts", import.meta.url).pathname;
   const output = execFileSync(process.execPath, [cli, "session", "dossier", "legend.P01", "--run", dir, "--session", "v-111"], { encoding: "utf8" });
