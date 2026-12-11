@@ -13,6 +13,8 @@ import { tempDir } from "../temp-dir.ts";
 
 const CLAUDE: Choice = { agent: "claude", model: "een-model", command: null, passEnv: [] };
 const OPENCODE: Choice = { agent: "opencode", model: "provider/een-model", command: null, passEnv: [] };
+/** A data folder of OpenCode as openDataHome gives it; regieEnvOf only passes it on. */
+const DATA = "/tmp/loep-data-van-een-proces";
 
 /** A PATH with only the programs named, so `which` finds what this test wants it to find. */
 function pathWith(...names: string[]): string {
@@ -89,7 +91,7 @@ test("alleen de variabelen die de gebruiker noemt gaan mee, en de mappen van loe
   assert.equal(env["GITHUB_TOKEN"], undefined);
   assert.notEqual(env["CLAUDE_CONFIG_DIR"], "/van-de-persoon");
   assert.equal("BESTAAT_NIET" in env, false);
-  assert.equal(regieEnvOf(OPENCODE, source)["MISTRAL_API_KEY"], undefined);
+  assert.equal(regieEnvOf(OPENCODE, source, DATA)["MISTRAL_API_KEY"], undefined);
 });
 
 test("de commandoregel van de regie verschilt per agent, en de weigeringen zijn er bij allebei", () => {
@@ -112,7 +114,7 @@ test("de omgeving van opencode is een laag over de configuratie van de gebruiker
   const before = process.env["LOEP_HOME"];
   process.env["LOEP_HOME"] = home;
   try {
-    const env = regieEnvOf(OPENCODE);
+    const env = regieEnvOf(OPENCODE, process.env, DATA);
     const path = String(env["OPENCODE_CONFIG"]);
     assert.match(path, new RegExp(`^${join(home, ".loep", "opencode")}/opencode-[0-9a-f]{12}\\.json$`));
     const config = JSON.parse(readFileSync(path, "utf8")) as { skills: string[]; permission: Record<string, unknown> };
@@ -179,7 +181,7 @@ test("de overlay staat op een map die alleen de gebruiker leest", () => {
   process.env["LOEP_HOME"] = home;
   try {
     mkdirSync(join(home, ".loep"), { recursive: true });
-    const env = regieEnvOf(OPENCODE);
+    const env = regieEnvOf(OPENCODE, process.env, DATA);
     const dir = dirname(String(env["OPENCODE_CONFIG"]));
     assert.equal(dir, join(home, ".loep", "opencode"));
   } finally {
@@ -255,7 +257,7 @@ test("regieEnvOf filtert de omgeving en zet daarna de eigen mappen (#741)", () =
     assert.equal(claude["PATH"], "/usr/bin:/bin");
     assert.equal(claude["GITHUB_TOKEN"], undefined, "een token van de persoon komt ook via regieEnvOf niet mee");
     assert.equal(claude["CLAUDE_CONFIG_DIR"], join(home, ".loep", "claude-home"));
-    const opencode = regieEnvOf(OPENCODE, source);
+    const opencode = regieEnvOf(OPENCODE, source, DATA);
     assert.equal(opencode["GITHUB_TOKEN"], undefined);
     assert.equal(dirname(String(opencode["OPENCODE_CONFIG"])), join(home, ".loep", "opencode"));
   } finally {
@@ -275,13 +277,13 @@ test("loep zet afbeeldingen alleen aan voor het gekozen model, in zijn eigen laa
     const read = (env: NodeJS.ProcessEnv): { provider?: unknown; permission: Record<string, unknown> } => JSON.parse(readFileSync(String(env["OPENCODE_CONFIG"]), "utf8")) as never;
     const choice: Choice = { ...OPENCODE, model: "vlam/groep/een-model", images: true };
     const models = { "groep/een-model": { attachment: true, modalities: { input: ["text", "image"], output: ["text"] } } };
-    assert.deepEqual(read(regieEnvOf(choice, source)).provider, { vlam: { models } });
-    assert.equal("provider" in read(regieEnvOf(OPENCODE, source)), false);
+    assert.deepEqual(read(regieEnvOf(choice, source, DATA)).provider, { vlam: { models } });
+    assert.equal("provider" in read(regieEnvOf(OPENCODE, source, DATA)), false);
     // Twee sites met een andere keuze kunnen tegelijk draaien en overschrijven elkaars laag niet.
-    assert.notEqual(regieEnvOf(choice, source)["OPENCODE_CONFIG"], regieEnvOf(OPENCODE, source)["OPENCODE_CONFIG"]);
-    assert.equal(regieEnvOf(choice, source)["OPENCODE_CONFIG"], regieEnvOf(choice, source)["OPENCODE_CONFIG"]);
+    assert.notEqual(regieEnvOf(choice, source, DATA)["OPENCODE_CONFIG"], regieEnvOf(OPENCODE, source, DATA)["OPENCODE_CONFIG"]);
+    assert.equal(regieEnvOf(choice, source, DATA)["OPENCODE_CONFIG"], regieEnvOf(choice, source, DATA)["OPENCODE_CONFIG"]);
     // De vraag vooraf ziet het model net zo, en mag alleen een bestand openen.
-    const asked = read(probeEnvOf(choice, source));
+    const asked = read(probeEnvOf(choice, source, DATA));
     assert.deepEqual(asked.provider, { vlam: { models } });
     // Als regels van een eigen agent: die komen na alle regels van de gebruiker, in welke volgorde die ook staan.
     const args = probeArgs(choice, "vraag");
@@ -289,12 +291,12 @@ test("loep zet afbeeldingen alleen aan voor het gekozen model, in zijn eigen laa
     const rules = (asked as { agent?: Record<string, { mode: string; permission: Record<string, string> }> }).agent?.[name];
     assert.equal(rules?.mode, "primary");
     assert.deepEqual(Object.entries(rules?.permission ?? {}), [["*", "deny"], ["read", "allow"], ["external_directory", "allow"]]);
-    assert.equal("agent" in read(regieEnvOf(choice, source)), false);
+    assert.equal("agent" in read(regieEnvOf(choice, source, DATA)), false);
     assert.equal(regieArgs(choice, "prompt", "/runs/voorbeeld").includes("--agent"), false);
     // Een laag die iemand weggooit, komt terug.
     rmSync(join(home, ".loep"), { recursive: true });
-    assert.deepEqual(read(regieEnvOf(choice, source)).provider, { vlam: { models } });
-    assert.equal(read(regieEnvOf(choice, source)).permission["edit"], "allow");
+    assert.deepEqual(read(regieEnvOf(choice, source, DATA)).provider, { vlam: { models } });
+    assert.equal(read(regieEnvOf(choice, source, DATA)).permission["edit"], "allow");
     const claude = probeArgs(CLAUDE, "vraag");
     assert.equal(claude[claude.indexOf("--tools") + 1], "Read");
   } finally {
@@ -309,4 +311,9 @@ test("loep zet afbeeldingen alleen aan voor het gekozen model, in zijn eigen laa
   assert.equal(choiceProblemNl({ ...OPENCODE, images: null }), "images is true of false");
   assert.match(choiceProblemNl({ ...CLAUDE, images: true }) ?? "", /alleen voor opencode/);
   assert.deepEqual(toChoice({ ...OPENCODE, images: false }), OPENCODE);
+});
+
+test("een regie houdt de poort en de map van de verzoekpoort, zodat audit waves onder haar dezelfde poort gebruikt", () => {
+  const kept = regieEnv({ LOEP_GATE_PORT: "47900", LOEP_GATE_DIR: "/srv/poort", GEHEIM: "x" });
+  assert.deepEqual(kept, { LOEP_GATE_PORT: "47900", LOEP_GATE_DIR: "/srv/poort" });
 });

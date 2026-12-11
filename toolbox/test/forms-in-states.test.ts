@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext, refusedSoFar, type WriteGuard } from "../src/browser/session.ts";
-import { arrowFocusInState, FormClaims, formsAndArrowsInStatesAgain, inState, probeArrowFocusInStates, probeFormsInStates } from "../src/commands/states.ts";
+import { arrowFocusInState, FormClaims, inState, probeArrowFocusInStates, probeFormsInStates } from "../src/commands/states.ts";
 import type { ModelSweep, StateOpener } from "../src/commands/modelsweep.ts";
-import { lookOnlyChanges, probeForms, type FieldLook } from "../src/instruments/forms.ts";
+import { formShotName, lookOnlyChanges, probeForms, type FieldLook } from "../src/instruments/forms.ts";
 import { StepStop } from "../src/instruments/limit.ts";
 import { focusChanges, formErrors, settings } from "../src/lib/extractors.ts";
 import type { FormErrorState, RunData, States } from "../src/lib/rundata.ts";
-import { decideWrites, recordWrites, setRunWrites, writeBudget, type WritePermission } from "../src/lib/writes.ts";
+import { decideWrites, recordWrites, setRunWrites, writeBudget, WRITES_LOG, type WritePermission } from "../src/lib/writes.ts";
 import { holds } from "../src/session/recipe.ts";
 import { DEFAULT_DAEMON_LIMITS, Politeness, scopeForRun, type Scope } from "../src/session/safety.ts";
 import { openSurface, type Surface } from "../src/session/surface.ts";
@@ -137,29 +138,6 @@ test("a form that only exists in a state is tried there without sending anything
   assert.deepEqual(dossier.inStates.withFindings.map((row) => row.state), ["proces-aanvraag-stap-2"]);
   assert.deepEqual(dossier.inStates.notReached.map((row) => row.state), ["niet-te-openen", "proces-zonder-rij"]);
   assert.equal((settings(run, "3.2.2") as { inStates: { withFindings: unknown[] } }).inStates.withFindings.length, 1);
-});
-
-test("a states.json from before these probes gets them in its states, without trying a form it tried before", async () => {
-  site.requests.length = 0;
-  const counter = { opened: 0 };
-  // An earlier sweep tried the application form already, in this state; it had no rows for the probes in states.
-  const claims = new FormClaims();
-  const earlier = await probeFormsInStates(modelWith([stepTwo(counter)]), { outDir: out, claims, seen: new Set(), labelOf: () => "P1" });
-  const application = earlier.forms.find((form) => form.action === "post /aanvraag")!;
-  const states = { dialogs: [], formErrors: [application], singleKeys: { pagesExamined: 1, keysPressed: [], reactions: [] }, hover: [], examined: { triggers: 0, forms: 1, hoverTargets: 0 }, settings: [] } as States;
-  const run = { pages: [], states } as unknown as RunData & { states: States };
-  counter.opened = 0;
-  await formsAndArrowsInStatesAgain(modelWith([stepTwo(counter)]), run, out, (_opener, rows) => rows !== undefined);
-  // The search form was not in the earlier rows either, so it is tried as well: a GET, which changes nothing.
-  assert.deepEqual(states.formErrors.map((form) => form.action), ["post /aanvraag", "get /zoeken", "get /kinds.html"], "the earlier row stays, and only the forms it did not try are tried");
-  assert.deepEqual(states.formsInStates?.map((row) => [row.state, row.examined]), [["proces-aanvraag-stap-2", true]]);
-  assert.ok((states.settings?.length ?? 0) >= 3);
-  assert.deepEqual(states.arrowFocusInStates?.map((row) => [row.state, row.walks]), [["proces-aanvraag-stap-2", 3]]);
-  assert.deepEqual(writesReceived(), []);
-  // With rows of the same recipe nothing is probed again.
-  counter.opened = 0;
-  await formsAndArrowsInStatesAgain(modelWith([stepTwo(counter)]), run, out, (_opener, rows) => rows !== undefined);
-  assert.equal(counter.opened, 0);
 });
 
 test("a step that ran out opens its state no more", async () => {
@@ -356,6 +334,14 @@ test("with permission a form that only exists in a state is sent once, and an ar
     assert.equal(realSends(found.forms), 1);
     assert.deepEqual(writesReceived().filter((line) => line.startsWith("POST /autosave")), [], "the settings sent nothing");
     assert.equal(writeBudget(dir, permission).sent, 1);
+    // A later sweep that measures the state again, such as after its recipe changed, does not send what the sweep before sent: it takes the row of then.
+    site.requests.length = 0;
+    const again = await probeFormsInStates(modelWith([stepTwoWith({ opened: 0 }, () => surfaceAt("/state-form.html"))]), { outDir: dir, claims: new FormClaims(found.forms), seen: new Set(), labelOf: () => "P1" });
+    assert.deepEqual(writesReceived().filter((line) => line === "POST /aanvraag"), [], "the form the sweep before sent is not sent again");
+    assert.equal(writeBudget(dir, permission).sent, 1);
+    const application = again.forms.find((form) => form.action === "post /aanvraag")!;
+    assert.deepEqual(application, found.forms.find((form) => form.action === "post /aanvraag"), "the row of the sweep before stays");
+    assert.equal(realSends(again.forms), 1);
     site.requests.length = 0;
     const arrowed = await arrowFocusInState(stepTwoWith({ opened: 0 }, () => surfaceAt("/state-form.html")), "P1", new Set());
     assert.ok(arrowed.found.some((entry) => entry.contextChange?.includes("autosave-keuze (tegengehouden)")));
@@ -366,18 +352,42 @@ test("with permission a form that only exists in a state is sent once, and an ar
   }
 });
 
-test("a form an older run tried without its address is taken by its fields, wherever it sends now", () => {
+test("a form that collect already sent in the same sweep, for its time limit, is still tried by the form probe", async () => {
+  site.requests.length = 0;
+  const { dir, surfaceAt } = await runThatMaySend(100);
+  try {
+    // collect sends the form of a recipe once to see its time limit: that write is in the log of the run, under collect.
+    writeFileSync(join(dir, WRITES_LOG), `${JSON.stringify({ at: new Date().toISOString(), source: "collect", method: "POST", path: "/aanvraag" })}\n`);
+    const found = await probeFormsInStates(modelWith([stepTwoWith({ opened: 0 }, () => surfaceAt("/state-form.html"))]), { outDir: dir, claims: new FormClaims(), seen: new Set(), labelOf: () => "P1" });
+    const application = found.forms.find((form) => form.action === "post /aanvraag");
+    assert.ok(application && application.attempts.length > 0, "the form got its attempts");
+    assert.equal(application.notAttemptedNl, undefined);
+  } finally {
+    setRunWrites(null);
+  }
+});
+
+test("a form the sweep before sent is taken without trying it, also by its fields when that sweep did not keep its address; a form it only tried is tried again", () => {
   const fields = [{ role: "textbox", name: "Naam", required: true, type: "text", invalidBeforeInput: false }];
-  const older = { page: "P1", form: "#aanvraag", openedVia: null, fields, submitControl: null, attempts: [] } as FormErrorState;
-  const claims = new FormClaims();
-  claims.takeEarlier(older);
+  const attempt = (input: string) => ({ input, submitted: true, requestBlocked: false, navigated: false, invalidFields: [], newVisibleMessages: [], liveRegionMessages: [], focusAfterSubmit: null, screenshot: null }) as unknown as FormErrorState["attempts"][number];
+  const sent = { page: "P1", form: "#aanvraag", action: "post /aanvraag", openedVia: null, fields, submitControl: null, attempts: [attempt("leeg verstuurd"), attempt("geldige testwaarden")] } as FormErrorState;
+  const triedOnly = { ...sent, form: "#zoeken", action: "get /zoeken", attempts: [attempt("leeg verstuurd")] } as FormErrorState;
+  // That sweep found it in a state, on a page whose label is now that of another page, with a picture named by its place on that page.
+  const own = `states/x-${formShotName(sent)}-leeg.png`;
+  const then = { ...sent, page: "P1", state: "component-oud", viewport: "smal", attempts: [{ ...attempt("leeg verstuurd"), screenshot: own }, { ...attempt("geldige testwaarden"), screenshot: "states/x-form1-geldig.png" }] } as FormErrorState;
+  const claims = new FormClaims([then, triedOnly]);
   const probe = claims.probe();
-  assert.equal(probe.claim({ ...older, action: "post /aanvraag" }), false, "same fields, now with an address: taken");
-  assert.equal(probe.claim({ ...older, action: "post /aanvraag", fields: [...fields, { ...fields[0]!, name: "Postcode" }] }), true, "other fields: another form");
-  // A form of a newer run keeps its address in the key.
-  const newer = new FormClaims();
-  newer.takeEarlier({ ...older, action: "post /a" });
-  assert.equal(newer.probe().claim({ ...older, action: "post /b" }), true);
+  assert.equal(probe.claim({ ...sent, page: "P2", form: "#elders", openedVia: "Aanvragen", attempts: [] }), false, "sent before: not tried");
+  assert.equal(probe.claim({ ...triedOnly, page: "P2", attempts: [] }), true, "only tried before, nothing sent: tried again");
+  // The row of then, where this probe found it; the caller adds the state or the narrow window as on its own rows. A picture
+  // named by the place of the form can be of another form by now: only the one named by the form itself stays.
+  assert.deepEqual(probe.settle([]), [{ ...sent, page: "P2", form: "#elders", openedVia: "Aanvragen", attempts: [{ ...attempt("leeg verstuurd"), screenshot: own }, attempt("geldige testwaarden")] }], "the probe gets the row of then, where it is now");
+  assert.equal(claims.probe().claim(sent), false, "and the form stays taken");
+  // A sweep from before the address was kept (#635): the same fields count, wherever the form sends now.
+  const older = new FormClaims([{ ...sent, action: undefined } as unknown as FormErrorState]);
+  const olderProbe = older.probe();
+  assert.equal(olderProbe.claim(sent), false);
+  assert.equal(olderProbe.claim({ ...sent, action: "post /elders", fields: [...fields, { ...fields[0]!, name: "Postcode" }] }), true, "other fields: another form");
 });
 
 test("only a look that changed without text or an invalid state counts, and a field with focus is left out", () => {

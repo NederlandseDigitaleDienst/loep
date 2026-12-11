@@ -419,7 +419,7 @@ test("the form probe tries what a visitor does and says so when nothing at all f
     assert.deepEqual(sound!.sent, writes ? [{ method: "POST", path: "/submit", status: 200 }] : undefined);
     // Only the form that works reached the server, and only as a visitor fills it in: the test text is no address for the link.
     assert.deepEqual(writesReceived(), writes ? ["POST 127.0.0.1/submit"] : []);
-    assert.ok(existsSync(join(run, silent!.screenshot!)) && silent!.screenshot!.endsWith("-form1-gewoon.png"));
+    assert.ok(existsSync(join(run, silent!.screenshot!)) && /-form-[0-9a-f]{10}-gewoon\.png$/.test(silent!.screenshot!));
     const dossier = formErrors({ states: { formErrors: forms, examined: { forms: forms.length } } } as unknown as RunData, "3.3.1") as { regularPath: { silentForms: number; forms: { form: string; attempt: string; nothing: boolean; request: string }[] } };
     assert.equal(dossier.regularPath.silentForms, 1);
     assert.deepEqual(dossier.regularPath.forms.map((row) => [row.form, row.attempt, row.nothing, row.request]), [["#silent", REGULAR_PATH, true, "geen"], ["#sound", REGULAR_PATH, false, writes ? "verstuurd" : "tegengehouden"]]);

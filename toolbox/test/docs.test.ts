@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { EXPLORE_MAX_COMMANDS, EXPLORE_MAX_MINUTES } from "../src/commands/explore.ts";
-import { AUDIT_COMMANDS, HARNESS_COMMANDS, callName, cliCall, DEV_COMMANDS, NAMESPACES, STANDALONE_COMMANDS } from "../src/lib/commands.ts";
+import { AUDIT_COMMANDS, HARNESS_COMMANDS, callName, cliCall, DEV_COMMANDS, NAMESPACES, SESSION_SHORT_FORMS, STANDALONE_COMMANDS } from "../src/lib/commands.ts";
 import { MAX_RESWEEPS, MAX_RETURNS_TO_EXPLORER, SHEETS_PER_TASK } from "../src/commands/gate.ts";
 import { genderedLines } from "../src/lib/gender.ts";
 import { briefPending, BUDGETS, FREE_STALLED_SESSIONS, INSTRUMENT_FLOW, loadInstrumentIndex, PHASES, pointsToFinish, recordAttempts, skip, skipKindOf, skipped, skippedForOutage, TASK_FILES, unskip } from "../src/commands/instrument-tasks.ts";
@@ -39,6 +40,9 @@ const COMMAND_REFERENCE = ["README.md", "docs/methode.md"];
 /** The commands of the toolbox, wherever they sit: a step of an investigation, the tool for whoever works on loep, or one that stands alone. */
 const COMMANDS: string[] = [...AUDIT_COMMANDS, ...DEV_COMMANDS, ...HARNESS_COMMANDS, ...STANDALONE_COMMANDS];
 
+/** Whether these words after `loep` are a short form of a command in a session, such as `audit dossier`. */
+const isShortForm = (...words: string[]): boolean => Object.values(SESSION_SHORT_FORMS).some((forms) => forms.some((form) => form.join(" ") === words.join(" ")));
+
 /** The commands cli.ts handles before it reads the rest of the line, or in a module of its own. */
 const HANDLED_ELSEWHERE = ["session", "calibrate", "variant", "compare-variants", "usage", ...HARNESS_COMMANDS, "meting"];
 
@@ -64,6 +68,7 @@ function wrongCalls(code: string): string[] {
       // A layer on its own asks for its help: `loep audit --help`. Anything else needs a command under it.
       const after = code.slice(match.index + match[0].length);
       if (second === undefined && /^\s*--help\b/.test(after)) continue;
+      if (second !== undefined && isShortForm(first, second)) continue;
       if (second === undefined || !(NAMESPACES[first] as readonly string[]).includes(second)) problems.push(`"${match[0]}" is geen commando onder loep ${first}`);
       continue;
     }
@@ -78,7 +83,7 @@ function wrongCalls(code: string): string[] {
     if (word === "audit" || word === "dev") {
       // A layer on a line of its own names a command under it, or asks for its help.
       const next = /^\s+([a-z][a-z-]*)/.exec(code.slice(match.index + match[0].length))?.[1];
-      if (next !== undefined && !(NAMESPACES[word] as readonly string[]).includes(next)) problems.push(`"${match[0].trim()} ${next}" is geen commando onder loep ${word}`);
+      if (next !== undefined && !isShortForm(word, next) && !(NAMESPACES[word] as readonly string[]).includes(next)) problems.push(`"${match[0].trim()} ${next}" is geen commando onder loep ${word}`);
       continue;
     }
     // A word that is a step and a command in a session means two things: the short form has to choose.
@@ -178,12 +183,23 @@ test("a command in a session is session <command>, and no such command is called
   // A step is written with its layer in front; without one it is an old name the description still has to change.
   for (const flat of ["LOEP inventory <url>", "node {{cli}} gate --run x", "cli.ts procedures"]) assert.equal(wrongCalls(flat).length, 1, flat);
   for (const wrong of ["LOEP session klik 1", "loep session serve", "node {{cli}} session begin", "LOEP audit klik", "LOEP audit quick", "LOEP dev inventory", "loep inventory", "  loep klik 3", "loep contrast 3"]) assert.equal(wrongCalls(wrong).length, 1, wrong);
-  for (const right of ["LOEP audit inventory <url>", "LOEP dev procedures", "node {{cli}} audit gate --run x", "LOEP quick <url>", "loep audit tasks", "LOEP session open P01", "loep session look", "loep session contrast 3", "node {{cli}} session start --run x", "LOEP session list --run RUN", 'loep() { node {{cli}} session "$@" --run x; }']) assert.deepEqual(wrongCalls(right), [], right);
+  for (const right of ["loep audit dossier", "LOEP audit dossier legend", "loep dossier next", "LOEP audit inventory <url>", "LOEP dev procedures", "node {{cli}} audit gate --run x", "LOEP quick <url>", "loep audit tasks", "LOEP session open P01", "loep session look", "loep session contrast 3", "node {{cli}} session start --run x", "LOEP session list --run RUN", 'loep() { node {{cli}} session "$@" --run x; }']) assert.deepEqual(wrongCalls(right), [], right);
 });
 
 test("a verb of the harness is a command of the toolbox however it is called, and a made-up one is not", () => {
   for (const verb of HARNESS_COMMANDS) for (const call of [`LOEP ${verb}`, `node toolbox/src/cli.ts ${verb}`]) assert.deepEqual(wrongCalls(call), [], call);
   assert.deepEqual(wrongCalls("LOEP bestaatniet"), ['"LOEP bestaatniet" is geen commando van de toolbox']);
+});
+
+test("just sweep with --fresh plays the recipes again in check-site too, and passes nothing else to it", () => {
+  const recipe = read("justfile").split(/^sweep run \*flags:\n/m)[1]!;
+  const line = recipe.split("\n").find((entry) => entry.includes("audit check-site"))!.trim();
+  // The shell of just, with the words of the recipe filled in: what check-site gets after --run.
+  const checkSiteGets = (flags: string): string => execFileSync("sh", ["-c", line.replace("{{cli}} audit check-site --run {{run}}", "echo").replaceAll("{{flags}}", flags)], { encoding: "utf8" }).trim();
+  assert.equal(checkSiteGets("--fresh"), "--fresh");
+  assert.equal(checkSiteGets("--at-once 2 --fresh"), "--fresh");
+  assert.equal(checkSiteGets("--at-once 2"), "");
+  assert.equal(checkSiteGets(""), "");
 });
 
 test("every task and every command a description calls exists", () => {

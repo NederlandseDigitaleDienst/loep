@@ -797,6 +797,9 @@ function refProblem(ref: string, context: InstrumentContext): string | null {
   if (context.evidenceNames.includes(ref) || context.observations.has(ref)) return null;
   if (OBSERVATION_ID.test(ref)) return `observation "${ref}" is not in the observation log`;
   if (context.fileExists?.(ref)) return null;
+  // A path inside a part ("keyboard.pages") is the part, named as the overview of dossier names it.
+  const part = context.evidenceNames.filter((name) => ref.startsWith(`${name}.`)).sort((a, b) => b.length - a.length)[0];
+  if (part) return `evidence "${ref}" points inside the dossier part "${part}"; name the part itself: "${part}", and say in howNl where in it you read it`;
   return `evidence "${ref}" is not an observation, not a part of the dossier (${context.evidenceNames.join(", ") || "none"}) and not an existing file in the run`;
 }
 

@@ -1,8 +1,10 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { measurePdf, PREVIEW_PAGES, renderPage } from "../instruments/documents/pdf.ts";
-import { readJson, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { canonicalJson, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { DOCUMENT_STAMP, DOCUMENTS_STAMP_VERSION, readStamp } from "../lib/sweepstamp.ts";
 import { DOCUMENT_FILES, RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { BINARY_REASON_NL, charsetOf, documentDir, documentKind, emptyFacts, kindOfContent, NOT_READ_REASON_NL, originalPath, READ_KINDS, type DocumentFacts, type SampleDocument } from "../lib/documents.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
@@ -69,30 +71,65 @@ export async function measureDocument(runDir: string, document: SampleDocument, 
   return facts;
 }
 
-async function fetchAndMeasure(runDir: string, found: SampleDocument, scope: Scope, guard: Guard): Promise<DocumentFacts> {
+/** What a document was measured from: the address, the file as it arrived and what the server said identifies it, and the programs that read it. */
+export interface DocumentStamp {
+  key: string;
+  url: string;
+  sha256: string | null;
+  etag: string | null;
+  lastModified: string | null;
+}
+
+/** What a measurement of a document depends on apart from the file itself: the document in the sample, the version of the reading and the programs. */
+export const documentKey = (document: SampleDocument, tools: unknown): string => sha256(canonicalJson({ version: DOCUMENTS_STAMP_VERSION, url: document.url, kind: document.kind, label: document.label, slug: document.slug, tools }));
+
+/** An earlier measurement of a document that a new one may keep: its stamp and facts, when the file was read or was of a kind that is not read. */
+async function earlierMeasurement(runDir: string, document: SampleDocument, key: string): Promise<{ stamp: DocumentStamp; facts: DocumentFacts } | null> {
+  const dir = join(runDir, documentDir(document));
+  const stamp = await readStamp<DocumentStamp>(join(dir, DOCUMENT_STAMP));
+  if (!stamp || stamp.key !== key) return null;
+  const facts = await readStamp<DocumentFacts>(join(dir, DOCUMENT_FILES.facts.file));
+  if (!facts || (facts.status !== "read" && facts.status !== "notRead")) return null;
+  // The original has to be there, and every file the facts point at.
+  const fetchedAs: SampleDocument = document.kind === "other" ? { ...document, kind: documentKind(document.url) ?? "other" } : document;
+  const files = [originalPath(fetchedAs), facts.files.text, facts.files.tagTree, ...facts.files.pageImages].filter((path): path is string => path !== null);
+  if (!files.every((path) => existsSync(join(runDir, path)))) return null;
+  return { stamp, facts };
+}
+
+async function fetchAndMeasure(runDir: string, found: SampleDocument, scope: Scope, guard: Guard, earlier: { stamp: DocumentStamp; facts: DocumentFacts } | null = null): Promise<{ facts: DocumentFacts; stamp: Omit<DocumentStamp, "key"> | null; kept: boolean }> {
   // The guard at the start of the command saw an unsealed run; the seal may have appeared since.
   refuseUnderSeal(join(runDir, documentDir(found)));
   // A run from before a kind was known, such as an agenda item (ics) that the inventory called "other", is read as what its extension says.
   const document: SampleDocument = found.kind === "other" ? { ...found, kind: documentKind(found.url) ?? "other" } : found;
   const reason = NOT_READ_REASON_NL[document.kind];
   // A file of a kind nobody could place is fetched and looked at: by its content it may be a known format or plain text after all.
-  if (!READ_KINDS.includes(document.kind) && document.kind !== "other") return emptyFacts(document.label, document.url, document.kind, "notRead", reason ?? "deze soort wordt niet ingelezen");
-  if (document.bytes !== null && document.bytes > MAX_DOCUMENT_BYTES) return { ...emptyFacts(document.label, document.url, document.kind, "failed", `het bestand is ${Math.ceil(document.bytes / 1024 / 1024)} MB; de grens is ${MAX_DOCUMENT_BYTES / 1024 / 1024} MB`), limit: "size" };
+  const unfetched = (facts: DocumentFacts) => ({ facts, stamp: null, kept: false });
+  if (!READ_KINDS.includes(document.kind) && document.kind !== "other") return unfetched(emptyFacts(document.label, document.url, document.kind, "notRead", reason ?? "deze soort wordt niet ingelezen"));
+  if (document.bytes !== null && document.bytes > MAX_DOCUMENT_BYTES) return unfetched({ ...emptyFacts(document.label, document.url, document.kind, "failed", `het bestand is ${Math.ceil(document.bytes / 1024 / 1024)} MB; de grens is ${MAX_DOCUMENT_BYTES / 1024 / 1024} MB`), limit: "size" });
   await mkdir(join(runDir, documentDir(document)), { recursive: true });
   const file = join(runDir, originalPath(document));
   // A pause is waited out first; an origin that refused the evaluation is not asked.
   const blockade = runBlockade()?.blockade;
   await blockade?.pause(document.url, LONGEST_FAILURE_PAUSE_SECONDS);
-  const fetched = await guardedDownload(scope, guard, document.url, file, { resourceType: "document", maxBytes: MAX_DOCUMENT_BYTES + 1, timeoutMs: DOWNLOAD_MS, blockade });
-  if (!fetched.ok) return emptyFacts(document.label, document.url, document.kind, "failed", `niet op te halen: ${fetched.reason}`);
+  // A document measured before is asked for on condition: a server that knows it did not change sends nothing.
+  const validators = earlier && (earlier.stamp.etag || earlier.stamp.lastModified) ? { etag: earlier.stamp.etag, lastModified: earlier.stamp.lastModified } : undefined;
+  const fetched = await guardedDownload(scope, guard, document.url, file, { resourceType: "document", maxBytes: MAX_DOCUMENT_BYTES + 1, timeoutMs: DOWNLOAD_MS, blockade, ...(validators ? { ifUnchanged: validators } : {}) });
+  if (!fetched.ok && fetched.notModified && earlier && fetched.notModified.url === earlier.stamp.url) return { facts: earlier.facts, stamp: earlier.stamp, kept: true };
+  // A 304 for another address than before says nothing about the file: ask again without condition.
+  if (!fetched.ok && fetched.notModified) return fetchAndMeasure(runDir, found, scope, guard, null);
+  if (!fetched.ok) return unfetched(emptyFacts(document.label, document.url, document.kind, "failed", `niet op te halen: ${fetched.reason}`));
   if (fetched.truncated) {
     await rm(file, { force: true });
-    return { ...emptyFacts(document.label, document.url, document.kind, "failed", fetched.truncated === "size" ? `het bestand is groter dan ${MAX_DOCUMENT_BYTES / 1024 / 1024} MB` : "het bestand kwam niet binnen de tijd binnen"), limit: fetched.truncated };
+    return unfetched({ ...emptyFacts(document.label, document.url, document.kind, "failed", fetched.truncated === "size" ? `het bestand is groter dan ${MAX_DOCUMENT_BYTES / 1024 / 1024} MB` : "het bestand kwam niet binnen de tijd binnen"), limit: fetched.truncated });
   }
-  if (document.kind !== "other") return measureDocument(runDir, document, file, fetched.bytes, fetched.contentType);
+  const stamp = { url: fetched.url, sha256: await sha256File(file), etag: fetched.etag ?? null, lastModified: fetched.lastModified ?? null };
+  // The same file at the same address as before: what was read from it stands.
+  if (earlier && earlier.stamp.url === stamp.url && earlier.stamp.sha256 === stamp.sha256) return { facts: earlier.facts, stamp, kept: true };
+  if (document.kind !== "other") return { facts: await measureDocument(runDir, document, file, fetched.bytes, fetched.contentType), stamp, kept: false };
   const byContent = kindOfContent(await readFile(file), charsetOf(fetched.contentType));
-  if (!byContent || !READ_KINDS.includes(byContent)) return { ...emptyFacts(document.label, document.url, document.kind, "notRead", byContent ? (NOT_READ_REASON_NL[byContent] ?? "deze soort wordt niet ingelezen") : BINARY_REASON_NL), bytes: fetched.bytes };
-  return measureDocument(runDir, { ...document, kind: byContent }, file, fetched.bytes, fetched.contentType);
+  if (!byContent || !READ_KINDS.includes(byContent)) return { facts: { ...emptyFacts(document.label, document.url, document.kind, "notRead", byContent ? (NOT_READ_REASON_NL[byContent] ?? "deze soort wordt niet ingelezen") : BINARY_REASON_NL), bytes: fetched.bytes }, stamp, kept: false };
+  return { facts: await measureDocument(runDir, { ...document, kind: byContent }, file, fetched.bytes, fetched.contentType), stamp, kept: false };
 }
 
 export interface DocumentsResult {
@@ -100,6 +137,8 @@ export interface DocumentsResult {
   read: number;
   notRead: number;
   failed: number;
+  /** How many documents were not measured again: the same file as before at the same address, or a 304 from the server. Absent when none was. */
+  kept?: number;
   /** The audio and video files of the run, each listened to once (`listenToRunMedia`); absent when the run has none. */
   media?: { files: number; listened: number; notRead: number; notExamined: number };
 }
@@ -128,21 +167,29 @@ export async function documents(runDir: string, options: { fresh?: boolean | und
   const sample = await readJson<Sample>(join(runDir, "sample.json"));
   const chosen = sample.documents ?? [];
   const result: DocumentsResult = { documents: chosen.length, read: 0, notRead: 0, failed: 0 };
+  const tools = chosen.length > 0 ? await documentTools() : [];
   if (chosen.length > 0) {
     const scope = await scopeForRun(runDir, { strict: true });
     const guard: Guard = { blocked: [], outsideScopeLoaded: {} };
     for (const [index, document] of chosen.entries()) {
       if (index > 0) await new Promise((resolve) => setTimeout(resolve, POLITE_MS));
-      const facts = await fetchAndMeasure(runDir, document, scope, guard);
-      await writeEvidence(join(runDir, documentDir(document)), DOCUMENT_FILES, "facts", facts);
+      const key = documentKey(document, tools);
+      const earlier = options.fresh ? null : await earlierMeasurement(runDir, document, key);
+      const { facts, stamp, kept } = await fetchAndMeasure(runDir, document, scope, guard, earlier);
+      const dir = join(runDir, documentDir(document));
+      await writeEvidence(dir, DOCUMENT_FILES, "facts", facts);
+      // Only a file that was read, or of a kind that is not read, is worth keeping: a failure is tried again.
+      if (stamp && (facts.status === "read" || facts.status === "notRead")) await writeJson(join(dir, DOCUMENT_STAMP), { key, ...stamp } satisfies DocumentStamp);
+      else await rm(join(dir, DOCUMENT_STAMP), { force: true });
+      if (kept) result.kept = (result.kept ?? 0) + 1;
       result[facts.status === "read" ? "read" : facts.status === "notRead" ? "notRead" : "failed"]++;
-      process.stderr.write(`documents ${document.label} ${facts.status}${facts.reasonNl ? ` (${facts.reasonNl})` : ""} ${document.url}\n`);
+      process.stderr.write(`documents ${document.label} ${facts.status}${facts.reasonNl ? ` (${facts.reasonNl})` : ""}${kept ? " (niet veranderd, overgenomen)" : ""} ${document.url}\n`);
     }
     if (guard.blocked.length > 0) await writeEvidence(runDir, RUN_FILES, "documentsBlocked", guard.blocked);
   }
   const listened = await listenToRunMedia(runDir, { fresh: options.fresh === true, say: (line) => process.stderr.write(`${line}\n`) });
   if (listened.files.length > 0) result.media = { files: listened.files.length, listened: listened.files.filter((row) => row.status === "listened").length, notRead: listened.files.filter((row) => row.status === "notRead").length, notExamined: listened.files.filter((row) => row.status === "notExamined").length };
   // Which programs measured, with their versions: a report must be able to say what ran.
-  await writeManifest(runDir, { command: "documents", startedAt, ...result, ...(chosen.length > 0 ? { tools: await documentTools() } : {}) });
+  await writeManifest(runDir, { command: "documents", startedAt, ...result, ...(chosen.length > 0 ? { tools } : {}) });
   return result;
 }

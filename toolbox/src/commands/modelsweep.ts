@@ -4,7 +4,7 @@ import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { call, readableFrame } from "../browser/call.ts";
-import { wholePageScreenshot } from "../browser/screenshot.ts";
+import { regionScreenshot, wholePageScreenshot } from "../browser/screenshot.ts";
 import { frameAsPage } from "../browser/frame.ts";
 import type { WriteGuard } from "../browser/session.ts";
 import { collectFacts } from "../instruments/facts.ts";
@@ -16,7 +16,7 @@ import { languagesOf } from "../instruments/languages.ts";
 import { colourOnly } from "../instruments/colouronly.ts";
 import { picturesWithText, recountRecognised, type PictureCache, type PictureReport } from "../instruments/pictures.ts";
 import { visualOrder } from "../instruments/order.ts";
-import { controlKey, overflowAtSize, spacingEffect, spacingFromLoad, TEXT_SPACING_NOTE, ZOOM200_MIN_WIDTH, type ContentInventory, type Control } from "../instruments/overflow.ts";
+import { overflowAtSize, spacingEffect, spacingFromLoad, TEXT_SPACING_NOTE, ZOOM200_MIN_WIDTH, type ContentInventory } from "../instruments/overflow.ts";
 import { textScaling, textSizes, type TextSize } from "../instruments/textsize.ts";
 import { withinTime } from "../instruments/limit.ts";
 import { readJson, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
@@ -33,6 +33,7 @@ import type { LastStepSpeech, Recipe } from "../session/daemon.ts";
 import { adoptPage, frameAt, holds, installReplay, loadRecipes, onceMoreAfterTimeout, overlays, replayEnv, replayFromClean, replaySteps, type Overlay } from "../session/recipe.ts";
 import { watchRedirectsOn, type Guard } from "../session/safety.ts";
 import { openSurface, type Env, type Surface } from "../session/surface.ts";
+import { EFFECT_STORE, IMAGE_WAIT_MS, type Box } from "../session/effect.ts";
 
 /**
  * Why a captured state has to be measured again for its sizes (320 pixels, 200%): a measurement that
@@ -46,6 +47,20 @@ export function resizeOwedNl(state: Pick<CapturedState, "files" | "viewport" | "
   const owed = (variant: string): boolean => !state.files[variant] && !failed.some((entry) => entry.variant === variant);
   if (owed("reflow")) return "de vorige opname heeft geen meting op 320 pixels";
   if ((state.viewport?.width ?? 0) >= ZOOM200_MIN_WIDTH && owed("zoom200")) return "de vorige opname heeft geen meting op 200%";
+  return null;
+}
+
+/**
+ * Why the picture of a captured state has to be taken again: the state was gone by the time of
+ * the picture, what changed was not in it, or an older sweep did not note where it was. Null when the picture stands.
+ */
+export function pictureOwedNl(state: Pick<CapturedState, "picture">): string | null {
+  if (!state.picture) return "de vorige opname legde niet vast waar de verandering op de pagina staat";
+  // Taken again on its own with this recipe already: a picture that misses the state the same way is not taken over and over.
+  if (state.picture.retaken) return null;
+  if (state.picture.heldAfterPicture === false) return "bij de vorige opname was de toestand weg toen het beeld werd gemaakt";
+  if (state.picture.inPicture === false) return "bij de vorige opname stond wat veranderde niet in beeld";
+  if (state.picture.controlInPicture === false && state.picture.controlFits === true) return "bij de vorige opname stond het element van de laatste stap niet in beeld, terwijl het met wat veranderde in één beeld past";
   return null;
 }
 
@@ -126,7 +141,31 @@ export interface CapturedState {
    * arrived, and in older runs.
    */
   notLoaded?: Missed[];
+  /**
+   * Where the picture of the state was taken: the box of what the recipe changed, whether the picture shows it,
+   * and whether the postcondition still held right after it. Absent for a state that was not reached, and in older runs.
+   */
+  picture?: StatePicture;
 }
+
+/** The picture of a state: where it was framed, and whether the state still held right after it. */
+export interface StatePicture extends Framing {
+  /** Null for a state without postcondition, such as a blocker in place. */
+  heldAfterPicture: boolean | null;
+  /** The part of the page that was cut out for the sheet of the gate, in page coordinates, when what changed is taller than the window. */
+  regionClip?: Box;
+  /**
+   * Whether the postcondition still held after the picture of the whole page. That picture makes the window as tall as the page,
+   * and a menu that closes on resize is gone in it while the picture of the window shows it. Null for a state without postcondition; absent in older runs.
+   */
+  heldAfterWholePage?: boolean | null;
+  /** The picture was taken again on its own, with the recipe of the stamp: one that still misses the state is not taken again until the recipe changes. */
+  retaken?: true;
+}
+
+/** Room above and below what changed in the cut-out for the sheet, and its greatest height as a multiple of its width: what a tile of the sheet shows. */
+const REGION_MARGIN = 16;
+const REGION_MAX_RATIO = 2.2;
 
 /** The stylesheets and scripts of the site that did not arrive on a surface, each address once. */
 const missedOn = (surface: Surface): Missed[] => missedResources(surface.guard.notLoaded ?? []);
@@ -224,10 +263,9 @@ export async function openComponentOn(env: Env, recipe: Recipe & { start: NonNul
       } catch (error) {
         return { surface: null, ok: false, reasonNl: `de pagina laadt niet: ${(error as Error).message.split("\n")[0]}`, opened: [] as string[] };
       }
-      const before = new Set((await call<Control[]>(opened.page, "hoverTargets").catch(() => [])).map(controlKey));
       const replayed = await replaySteps(env, opened, recipe.steps, post);
-      const after = replayed.ok ? await call<Control[]>(opened.page, "hoverTargets").catch(() => []) : [];
-      return { surface: opened, ok: replayed.ok, reasonNl: replayed.reasonNl, ...(replayed.timedOut ? { timedOut: true } : {}), opened: after.filter((control) => !before.has(controlKey(control))).map((control) => (control.text || control.ariaLabel || control.tag).slice(0, 60)) };
+      if (replayed.ok && !replayed.effect) process.stderr.write(`sitemodel: ${recipe.name ?? "recept"} op ${opened.page.url()}: niet vastgelegd wat het opende, want ${replayed.effectUnknownNl ?? "de pagina antwoordde niet"}\n`);
+      return { surface: opened, ok: replayed.ok, reasonNl: replayed.reasonNl, ...(replayed.timedOut ? { timedOut: true } : {}), opened: replayed.ok ? (replayed.effect?.controls ?? []) : [] };
     });
     return { surface: result.surface, reached: result.ok, reasonNl: result.reasonNl, opened: result.opened, ...(result.firstTimeoutNl !== undefined ? { firstTimeoutNl: result.firstTimeoutNl } : {}) };
   });
@@ -354,25 +392,88 @@ export async function textBehindSomething(page: Page, places: string[]): Promise
     .catch(() => places.map(() => null));
 }
 
+/** Where the picture of a state was taken: the box of what changed, and whether the picture shows it. */
+export interface Framing {
+  /** What changed, in page coordinates; null when nothing to bring into view was found. */
+  region: Box | null;
+  pageHeight: number;
+  window: { width: number; height: number };
+  /** Whether what changed stands in the window the picture shows. Null when that is not known, such as for a state inside an embedded window. */
+  inPicture: boolean | null;
+  /** What changed is taller than the window: the picture shows its top. */
+  tall: boolean;
+  /** Whether the control the recipe operated stands in the picture too. Null when the recipe had none on the page. */
+  controlInPicture: boolean | null;
+  /**
+   * Whether that control and what changed fit in one window together. When they do, a picture without the control missed it;
+   * when they do not, the picture shows what changed. Null when the recipe had no control on the page, and in older runs.
+   */
+  controlFits?: boolean | null;
+  /** Where that control stands, in page coordinates, when it is visible. Absent in older runs. */
+  controlRegion?: Box | null;
+  /** Whether what the recipe changed was recorded on the page. When it was not, the picture is framed on what the postcondition names. Absent in older runs. */
+  changeKnown?: boolean;
+}
+
 /**
- * Show what the postcondition is about: a menu that opens further down the page is not in the window
- * by itself. A control that opened something is shown with what it opened, and both are kept clear of
- * what is fixed or sticky at the top of the window, such as the bar at the top of a site.
+ * Bring what a state changed into the window before its picture: a menu that opens further down
+ * the page is not in the window by itself. That is the box `replayFromClean` recorded on the page
+ * (`effectAfter`), whatever kind of postcondition the recipe has. Without one, as for a state inside
+ * an embedded window, what the postcondition is about: a control that opened something is shown with
+ * what it opened. Both are kept clear of what is fixed or sticky at the top of the window, such as the bar at the top of a site.
  */
-export async function showPostcondition(page: Page, post: Postcondition | null): Promise<void> {
-  if (!post?.selector) return;
+export async function frameState(page: Page, post: Postcondition | null): Promise<Framing> {
+  const viewport = page.viewportSize() ?? DEFAULT_VIEWPORT;
+  const unknown: Framing = { region: null, pageHeight: 0, window: viewport, inPicture: null, tall: false, controlInPicture: null, changeKnown: false };
   // What stands in an embedded frame is brought into view from inside that frame; the tab scrolls along.
-  const where = post.frame ? frameAt(page, post.frame) : page;
-  await where
+  const inFrame = post?.frame !== undefined;
+  const where = inFrame ? frameAt(page, post!.frame!) : page;
+  const framed = await where
     ?.evaluate(
-      ([selector, kind]) => {
+      ([key, selector, kind, useStore, margin, ratio]) => {
         const loep = (window as unknown as { __loep: { deepQueryAll: (selector: string) => HTMLElement[]; isVisible: (element: Element) => boolean } }).__loep;
-        const visible = loep.deepQueryAll(selector).filter((element) => loep.isVisible(element));
-        const opened = kind === "expanded" ? visible.find((element) => element.getAttribute("aria-expanded") === "true" || (element.localName === "details" && (element as HTMLDetailsElement).open)) : undefined;
-        const shown = opened ?? visible[0];
-        if (!shown) return;
+        const store = useStore ? (window as unknown as Record<symbol, { region?: Element[]; post?: Element[]; measured?: boolean; control?: Element | null } | undefined>)[Symbol.for(key)] : undefined;
+        const changeKnown = store?.measured === true;
+        const recorded = (store?.region ?? []).filter((element) => element.isConnected && loep.isVisible(element)) as HTMLElement[];
+        let elements: HTMLElement[] = recorded;
+        let opened: HTMLElement | undefined;
+        if (elements.length === 0 && selector) {
+          const visible = loep.deepQueryAll(selector).filter((element) => loep.isVisible(element));
+          opened = kind === "expanded" ? visible.find((element) => element.getAttribute("aria-expanded") === "true" || (element.localName === "details" && (element as HTMLDetailsElement).open)) : undefined;
+          const first = opened ?? visible[0];
+          if (first) elements = [first];
+        }
+        if (elements.length === 0) return { nothing: true as const, changeKnown };
+        // The control the last step operated goes into the picture with what changed whenever both fit in one window below
+        // a bar fixed or sticky at the top, also when the page moved after the change was recorded; when they do not fit, it stays out,
+        // whatever the recording of the change put in. This is the one place that decides.
+        const control = store?.control && store.control.isConnected && loep.isVisible(store.control) ? (store.control as HTMLElement) : null;
+        const changedOnly = elements.filter((element) => element !== control);
+        const span = (rects: DOMRect[]): number => Math.max(...rects.map((rect) => rect.bottom)) - Math.min(...rects.map((rect) => rect.top));
+        const bar = (): number => {
+          let height = 0;
+          for (const x of [1, innerWidth / 2, innerWidth - 2]) {
+            for (const hit of document.elementsFromPoint(x, 0)) {
+              const position = getComputedStyle(hit).position;
+              const rect = hit.getBoundingClientRect();
+              if ((position === "fixed" || position === "sticky") && !changedOnly.some((element) => hit.contains(element)) && rect.bottom < innerHeight / 2) height = Math.max(height, rect.bottom);
+            }
+          }
+          return height;
+        };
+        const controlFits = control ? changedOnly.length === 0 || span([...changedOnly, control].map((element) => element.getBoundingClientRect())) <= innerHeight - bar() : null;
+        if (control && controlFits && !elements.includes(control)) elements = [...elements, control];
+        // A field the recipe filled is what the postcondition is about: it stays, whatever else does not fit.
+        if (control && controlFits === false && !(store?.post ?? []).includes(control)) elements = changedOnly;
+        const area = (element: Element): number => {
+          const rect = element.getBoundingClientRect();
+          return rect.width * rect.height;
+        };
+        // The element that is scrolled to: the largest. Its scroll margins take in the rest.
+        const shown = [...elements].sort((first, second) => area(second) - area(first))[0]!;
+        const rects = elements.map((element) => element.getBoundingClientRect());
         const own = shown.getBoundingClientRect();
-        let [top, bottom] = [own.top, own.bottom];
+        let [top, bottom] = [Math.min(...rects.map((rect) => rect.top)), Math.max(...rects.map((rect) => rect.bottom))];
         if (opened) {
           // What it opened: the elements it controls, or else what follows it in the nearest element around it, such as the list under a category in a sidebar.
           const root = opened.getRootNode() as Document | ShadowRoot;
@@ -388,26 +489,105 @@ export async function showPostcondition(page: Page, post: Postcondition | null):
             break;
           }
         }
-        // What already stands in the window, also under a bar at the top, is shown as it is.
-        if (top >= 0 && bottom <= innerHeight) return;
         let covered = 0;
-        for (const x of [own.left + 1, (own.left + own.right) / 2, own.right - 1].filter((at) => at >= 0 && at < innerWidth)) {
-          for (const hit of document.elementsFromPoint(x, 0)) {
-            const position = getComputedStyle(hit).position;
-            const rect = hit.getBoundingClientRect();
-            if ((position === "fixed" || position === "sticky") && !hit.contains(shown) && rect.bottom < innerHeight / 2) covered = Math.max(covered, rect.bottom);
+        // What already stands in the window, also under a bar at the top, is shown as it is. So is what begins in the window and runs
+        // on below it, such as a tall menu under the button at the top that opened it: scrolling would take that button out of the picture.
+        const topInWindow = top >= 0 && top < innerHeight;
+        if (top < 0 || (bottom > innerHeight && !(topInWindow && bottom - top > innerHeight))) {
+          for (const x of [own.left + 1, (own.left + own.right) / 2, own.right - 1].filter((at) => at >= 0 && at < innerWidth)) {
+            for (const hit of document.elementsFromPoint(x, 0)) {
+              const position = getComputedStyle(hit).position;
+              const rect = hit.getBoundingClientRect();
+              if ((position === "fixed" || position === "sticky") && !hit.contains(shown) && rect.bottom < innerHeight / 2) covered = Math.max(covered, rect.bottom);
+            }
+          }
+          // Scroll margins make the browser bring the whole part into view, also inside a sidebar that scrolls by itself, below the bar.
+          // What begins in the window is moved no further than needed, so what stands above it stays in view.
+          const was = [shown.style.scrollMarginTop, shown.style.scrollMarginBottom] as const;
+          shown.style.scrollMarginTop = `${own.top - top + covered}px`;
+          shown.style.scrollMarginBottom = `${bottom - own.bottom}px`;
+          shown.scrollIntoView({ block: topInWindow ? "nearest" : bottom - top > innerHeight - covered ? "start" : "center", behavior: "instant" });
+          [shown.style.scrollMarginTop, shown.style.scrollMarginBottom] = was;
+        }
+        const inWindow = (rect: { left: number; top: number; right: number; bottom: number; width: number; height: number }): boolean => rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth;
+        // What changed and is taller than the window is cut out for the sheet. The control that stands in the window with its top,
+        // such as the button above a tall menu it opened, is cut out with it, as far as a tile can show.
+        const startsTall = (() => {
+          const rects = elements.map((element) => element.getBoundingClientRect());
+          return Math.max(...rects.map((rect) => rect.bottom)) - Math.min(...rects.map((rect) => rect.top)) > innerHeight - covered;
+        })();
+        if (control && startsTall && !elements.includes(control) && inWindow(control.getBoundingClientRect()) && span([...elements, control].map((element) => element.getBoundingClientRect())) <= innerWidth * ratio) elements = [...elements, control];
+        const now = elements.map((element) => element.getBoundingClientRect());
+        const box = { left: Math.min(...now.map((rect) => rect.left)), top: Math.min(...now.map((rect) => rect.top)), right: Math.max(...now.map((rect) => rect.right)), bottom: Math.max(...now.map((rect) => rect.bottom)) };
+        // In the picture: one of the elements the postcondition is about, or else one of the elements of the change, each on its own.
+        // The box around them all can reach into the window while none of them does, such as a page drawn again with a menu below its footer.
+        // What changed and is taller than the window is pictured whole, as the cut-out for the sheet, as tall as a tile can show.
+        const tall = box.bottom - box.top > innerHeight - covered;
+        const tileTop = box.top - margin;
+        const tileBottom = Math.min(box.bottom + margin, tileTop + innerWidth * ratio);
+        const inTile = (rect: DOMRect): boolean => (tall ? rect.width > 0 && rect.height > 0 && rect.bottom > tileTop && rect.top < tileBottom && rect.right > 0 && rect.left < innerWidth : inWindow(rect));
+        const postShown = (store?.post ?? []).filter((element) => element.isConnected && loep.isVisible(element));
+        const controlRect = control?.getBoundingClientRect();
+        return {
+          region: { x: Math.round(box.left + scrollX), y: Math.round(box.top + scrollY), width: Math.round(box.right - box.left), height: Math.round(box.bottom - box.top) },
+          pageHeight: Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0),
+          inPicture: (postShown.length > 0 ? postShown : elements.filter((element) => element !== control)).some((element) => inTile(element.getBoundingClientRect())) || (postShown.length === 0 && elements.every((element) => element === control) && elements.some((element) => inWindow(element.getBoundingClientRect()))),
+          tall,
+          // Judged as what changed is: on the cut-out for the sheet when what changed is taller than the window.
+          controlInPicture: controlRect ? inTile(controlRect) : null,
+          controlFits,
+          controlRegion: controlRect ? { x: Math.round(controlRect.left + scrollX), y: Math.round(controlRect.top + scrollY), width: Math.round(controlRect.width), height: Math.round(controlRect.height) } : null,
+          changeKnown,
+        };
+      },
+      [EFFECT_STORE, post?.selector ?? null, post?.kind ?? null, !inFrame, REGION_MARGIN, REGION_MAX_RATIO] as const,
+    )
+    .catch(() => null);
+  if (!framed || "nothing" in framed) return { ...unknown, changeKnown: framed?.changeKnown ?? false };
+  // A state inside an embedded window is pictured in that window: whether the picture shows it is not known from here.
+  return { ...framed, window: viewport, ...(inFrame ? { inPicture: null } : {}) };
+}
+
+/**
+ * Wait, for a bounded time, until the pictures in the window that belong to what changed have
+ * arrived: a layer that opened with a picture shows a spinner until then.
+ */
+export async function waitForPictures(page: Page): Promise<void> {
+  const until = Date.now() + IMAGE_WAIT_MS;
+  for (;;) {
+    const pending = await page
+      .evaluate((key) => {
+        const store = (window as unknown as Record<symbol, { region?: Element[] } | undefined>)[Symbol.for(key)];
+        // What of an image the picture shows: its box in the window, cut by every element around it that clips what overflows it,
+        // such as a strip of photos that scrolls sideways. An image of which nothing is left is not waited for: a lazy one does not even load.
+        const shown = (image: Element): boolean => {
+          const rect = image.getBoundingClientRect();
+          let [left, top, right, bottom] = [Math.max(rect.left, 0), Math.max(rect.top, 0), Math.min(rect.right, innerWidth), Math.min(rect.bottom, innerHeight)];
+          for (let up = image.parentElement; up && left < right && top < bottom; up = up.parentElement) {
+            const style = getComputedStyle(up);
+            if (style.position === "fixed") break;
+            const clipsX = style.overflowX !== "visible";
+            const clipsY = style.overflowY !== "visible";
+            if (!clipsX && !clipsY) continue;
+            const around = up.getBoundingClientRect();
+            if (clipsX) [left, right] = [Math.max(left, around.left), Math.min(right, around.right)];
+            if (clipsY) [top, bottom] = [Math.max(top, around.top), Math.min(bottom, around.bottom)];
+          }
+          return left < right && top < bottom;
+        };
+        let waiting = 0;
+        for (const element of store?.region ?? []) {
+          if (!element.isConnected) continue;
+          for (const image of [element, ...element.querySelectorAll("img")].filter((entry): entry is HTMLImageElement => entry instanceof HTMLImageElement)) {
+            if (!image.complete && shown(image)) waiting++;
           }
         }
-        // Scroll margins make the browser bring the whole part into view, also inside a sidebar that scrolls by itself, below the bar.
-        const was = [shown.style.scrollMarginTop, shown.style.scrollMarginBottom] as const;
-        shown.style.scrollMarginTop = `${own.top - top + covered}px`;
-        shown.style.scrollMarginBottom = `${bottom - own.bottom}px`;
-        shown.scrollIntoView({ block: bottom - top > innerHeight - covered ? "start" : "center", behavior: "instant" });
-        [shown.style.scrollMarginTop, shown.style.scrollMarginBottom] = was;
-      },
-      [post.selector, post.kind] as const,
-    )
-    .catch(() => undefined);
+        return waiting;
+      }, EFFECT_STORE)
+      .catch(() => 0);
+    if (pending === 0 || Date.now() >= until) return;
+    await page.waitForTimeout(200);
+  }
 }
 
 const DEFAULT_VIEWPORT = { width: 1280, height: 800 };
@@ -706,6 +886,44 @@ export class ModelSweep {
   }
 
   /** `outer` is the tab: the postcondition is checked from there. `page` is what is measured: the tab, or an embedded window as a page. */
+  /**
+   * The picture of a state: framed on what the recipe changed, after the pictures in it arrived, and the
+   * postcondition checked again right after it. What changed and is taller than the window is cut from
+   * the picture of the whole page for the sheet of the gate.
+   */
+  private async picture(outer: Page, page: Page, id: string, post: Postcondition | null, files: Record<string, string>): Promise<StatePicture> {
+    const file = this.fileIn(id, files);
+    await frameState(outer, post);
+    await waitForPictures(outer);
+    // Pictures that arrived can push what changed down: framed once more, and whether the picture shows it is measured now.
+    const framing = await frameState(outer, post);
+    if (post && !post.frame && !framing.changeKnown) process.stderr.write(`sitemodel: ${id}: niet vastgelegd wat het recept veranderde; het beeld staat op wat de postconditie noemt\n`);
+    await page.screenshot({ path: file("screenshot"), animations: "disabled" });
+    // Right after the picture of the window, before anything resizes it: whether the state is in what the gate sees.
+    const stillHolds = async (): Promise<boolean | null> => (post ? (await holds(outer, post)).holds : null);
+    const held = await stillHolds();
+    delete files.screenshotRegion;
+    let regionClip: Box | undefined;
+    if (held !== false && framing.tall && framing.region && framing.inPicture !== null && page === outer) {
+      // As wide as the window, as tall as what changed, and never taller than a tile of the sheet can show.
+      const { region, window } = framing;
+      const top = Math.max(0, region.y - REGION_MARGIN);
+      const clip = { x: 0, y: top, width: window.width, height: Math.min(region.y + region.height + REGION_MARGIN - top, Math.round(window.width * REGION_MAX_RATIO)) };
+      const clipped = await regionScreenshot(page, clip, { path: file("screenshotRegion") }).then(
+        () => true,
+        () => false,
+      );
+      // The cut-out can resize the window as well: a state that is gone after it is not trusted to be in it, and the gate gets the picture of the window.
+      if (clipped && (await stillHolds()) !== false) regionClip = clip;
+      else delete files.screenshotRegion;
+    }
+    await wholePageScreenshot(page, { path: file("screenshotFullPage") });
+    const heldAfterWholePage = await stillHolds();
+    // Gone during the picture of the whole page: that picture shows the page without the state, and goes to no judge.
+    if (heldAfterWholePage === false) delete files.screenshotFullPage;
+    return { ...framing, heldAfterPicture: held, ...(regionClip ? { regionClip } : {}), heldAfterWholePage };
+  }
+
   private async measure(outer: Page, page: Page, id: string, post: Postcondition | null, files: Record<string, string>, retriedAfterTimeout = false): Promise<Pick<CapturedState, "dir" | "files" | "engineSummary" | "contrast" | "largestOverlayShare" | "stillReachedAfterMeasuring" | "measurementsFailed"> & { clippedBefore: { path: string[] }[] }> {
     const dir = join("site-states", id);
     const absolute = join(this.runDir, dir);
@@ -714,22 +932,21 @@ export class ModelSweep {
     // Where the opening left focus: the Tab walk starts there. What is measured before the walk moves focus, the
     // contrast of text that shows only with focus presses Tab, so the place is read now and given back to the walk (#929).
     const openedFocus = await call<{ path: string[] } | null>(page, "focusState");
-    await showPostcondition(outer, post);
-    await page.screenshot({ path: file("screenshot"), animations: "disabled" });
-    await wholePageScreenshot(page, { path: file("screenshotFullPage") });
-    const covering = await overlays(page);
-    await write("overlays", covering);
     const engines = await runEngines(page);
     await write("engines", retriedAfterTimeout ? { ...engines, retriedAfterTimeout: true } : engines);
     const stateFacts = await collectFacts(page);
     await write("facts", stateFacts);
     await writeFileAtomic(file("accessibilityTree"), `${await page.locator("body").ariaSnapshot()}\n`);
-    await write("targets", await call(page, "targetSizes"));
     // What is cut off in this state as it is: the wider text spacing is compared with this, on the state opened again.
     const clippedBefore = (await call<{ clipped: { path: string[] }[] }>(page, "overflowReport")).clipped;
     const { contrast, counts } = await this.contrastOf(page);
     await write("contrast", contrast);
     const stillReached = post ? (await holds(outer, post)).holds : null;
+    // These two scroll the window and put it back. The page then gets one scroll event, which can close a menu, a popover or a
+    // cookie notice: they come after the engines, the facts, the contrast and the check that the state still holds.
+    const covering = await overlays(page);
+    await write("overlays", covering);
+    await write("targets", await call(page, "targetSizes", { followScroll: true }));
     // The measurements that resize the window come after the ones that count most: they can close what was opened, and say so.
     const stillThere = async (): Promise<boolean | null> => (post ? (await holds(outer, post)).holds : null);
     const failed: MeasurementFailed[] = [];
@@ -826,7 +1043,7 @@ export class ModelSweep {
     const notReached: NonNullable<CapturedState["variantsNotReached"]> = [];
     const wide = await open({ spaced: true });
     if (wide.reached && wide.surface) {
-      await showPostcondition(wide.surface.page, wide.post);
+      await frameState(wide.surface.page, wide.post);
       const effect = await spacingEffect((await this.viewOf(wide.surface.page, opener.frame)).view, clippedBefore, file("textSpacingScreenshot"));
       await write("textSpacing", { ...effect, appliedBeforeOpening: true, reachedWithSpacing: true, stateStillReachedAfterwards: wide.post ? (await holds(wide.surface.page, wide.post)).holds : null });
     } else {
@@ -868,7 +1085,8 @@ export class ModelSweep {
     let contrastDark: CapturedState["contrastDark"] = null;
     const dark = await open({ scheme: "dark" });
     if (dark.reached && dark.surface) {
-      await showPostcondition(dark.surface.page, dark.post);
+      await frameState(dark.surface.page, dark.post);
+      await waitForPictures(dark.surface.page);
       const { view } = await this.viewOf(dark.surface.page, opener.frame);
       await view.screenshot({ path: file("screenshotDark"), animations: "disabled" });
       const { contrast, counts } = await this.contrastOf(view);
@@ -877,6 +1095,68 @@ export class ModelSweep {
     } else notReached.push({ variant: "contrastDark", reasonNl: dark.reasonNl });
     await dark.surface?.context.close().catch(() => undefined);
     return { contrastDark, ...(notReached.length > 0 ? { variantsNotReached: notReached } : {}) };
+  }
+
+  /**
+   * The picture of an opened state. A state that is gone by the time of its picture, such as focus that left a skip link,
+   * is opened once more through `reopen`; `drop` closes the surface that is not used. When the state does not open again,
+   * the first opening stands with its picture, which says the state was gone, and `reopenFailed` says so.
+   */
+  private async pictureHeld(
+    opener: StateOpener,
+    files: Record<string, string>,
+    first: Opened & { surface: Surface },
+    reopen: () => Promise<Opened>,
+    drop: (surface: Surface) => Promise<void>,
+  ): Promise<{ opened: Opened & { surface: Surface }; view: Page; frame?: NonNullable<CapturedState["frame"]>; picture: StatePicture; reopenFailed?: true }> {
+    const id = opener.base.id;
+    const { view, frame } = await this.viewOf(first.surface.page, opener.frame);
+    const picture = await this.picture(first.surface.page, view, id, first.post, files);
+    const firstPictured = { opened: first, view, ...(frame ? { frame } : {}), picture };
+    if (picture.heldAfterPicture !== false) return firstPictured;
+    process.stderr.write(`sitemodel: ${id} nog een keer geopend: de toestand was weg toen het beeld werd gemaakt\n`);
+    const again = await reopen();
+    if (!again.reached || !again.surface) {
+      if (again.surface) await drop(again.surface);
+      process.stderr.write(`sitemodel: ${id} ging niet nog een keer open (${again.reasonNl ?? "geen reden"}); het beeld van de eerste opening blijft\n`);
+      return { ...firstPictured, reopenFailed: true };
+    }
+    await drop(first.surface);
+    const opened = { ...again, surface: again.surface };
+    const seen = await this.viewOf(opened.surface.page, opener.frame);
+    return { opened, view: seen.view, ...(seen.frame ? { frame: seen.frame } : {}), picture: await this.picture(opened.surface.page, seen.view, id, opened.post, files) };
+  }
+
+  /** Close a surface of a state and forget it. */
+  private static drop(surfaces: Surface[]): (surface: Surface) => Promise<void> {
+    return async (surface) => {
+      const index = surfaces.indexOf(surface);
+      if (index >= 0) surfaces.splice(index, 1);
+      await surface.context.close().catch(() => undefined);
+    };
+  }
+
+  /**
+   * Only the picture of a state whose measurement stands, taken again: the state is opened, framed and pictured as
+   * `capture` does, and the measurements of the earlier sweep are kept. Null when the state did not open: then it is captured whole.
+   */
+  private async retakePicture(opener: StateOpener & { open: NonNullable<StateOpener["open"]> }, state: CapturedState): Promise<CapturedState | null> {
+    const surfaces: Surface[] = [];
+    const open = async (): Promise<Opened> => {
+      const opened = await opener.open({});
+      if (opened.surface) surfaces.push(opened.surface);
+      return opened;
+    };
+    const limited = await withinTime(STATE_TIMEOUT_MS, async (): Promise<CapturedState | null> => {
+      const opened = await open();
+      if (!opened.reached || !opened.surface) return null;
+      const files = { ...state.files };
+      const { picture } = await this.pictureHeld(opener, files, { ...opened, surface: opened.surface }, open, ModelSweep.drop(surfaces));
+      // Taken again with the recipe of the stamp: whatever it shows, the next sweep does not take it again for the same reason.
+      return { ...state, files, picture: { ...picture, retaken: true } };
+    });
+    for (const surface of surfaces) await surface.context.close().catch(() => undefined);
+    return limited.ok ? limited.value : null;
   }
 
   /** `retriedAfterTimeout` marks the run of the rule engines as the one retry after an engine ran out of time in this state before. */
@@ -901,10 +1181,27 @@ export class ModelSweep {
       }
       const where = { url: opened.surface?.page.url() ?? null, viewport: opened.surface?.page.viewportSize() ?? null, ...(opened.firstTimeoutNl !== undefined ? { firstTimeoutNl: opened.firstTimeoutNl } : {}) };
       if (!opened.reached || !opened.surface) return { ...base, ...empty, ...where, reached: false, reasonNl: opened.reasonNl };
-      const { view, frame } = await this.viewOf(opened.surface.page, opener.frame);
-      const { clippedBefore: clipped, ...measured } = await this.measure(opened.surface.page, view, base.id, opened.post, {}, retriedAfterTimeout);
+      const files: Record<string, string> = {};
+      const pictured = await this.pictureHeld(opener, files, { ...opened, surface: opened.surface }, open, ModelSweep.drop(surfaces));
+      let { opened: measuredOn, view, frame } = pictured;
+      const { picture } = pictured;
+      // Only an open state is measured. Taking the picture can close it, by scrolling or by resizing the window: then it is
+      // opened once more for the measurements, and the picture stays. When it does not open again, the explorer gets it back.
+      if (measuredOn.post && !(await holds(measuredOn.surface.page, measuredOn.post)).holds) {
+        const fresh = pictured.reopenFailed ? null : await open();
+        if (!fresh?.reached || !fresh.surface) {
+          const reasonNl = `de toestand was na het maken van het beeld weg en ging niet nog een keer open${fresh?.reasonNl ? ` (${fresh.reasonNl})` : ""}`;
+          return { ...base, ...empty, ...where, reached: false, reasonNl };
+        }
+        process.stderr.write(`sitemodel: ${base.id} nog een keer geopend voor de metingen: het beeld sloot de toestand\n`);
+        await ModelSweep.drop(surfaces)(measuredOn.surface);
+        measuredOn = { ...fresh, surface: fresh.surface };
+        ({ view, frame } = await this.viewOf(measuredOn.surface.page, opener.frame));
+      }
+      opened = measuredOn;
+      const { clippedBefore: clipped, ...measured } = await this.measure(measuredOn.surface.page, view, base.id, opened.post, files, retriedAfterTimeout);
       clippedBefore = clipped;
-      return { ...base, ...where, reached: true, reasonNl: null, ...measured, ...(frame ? { frame } : {}), ...(opened.spoken ? { spokenByItself: opened.spoken } : {}) };
+      return { ...base, ...where, reached: true, reasonNl: null, ...measured, picture, ...(frame ? { frame } : {}), ...(opened.spoken ? { spokenByItself: opened.spoken } : {}) };
     });
     const refusals = new Map<string, NonNullable<CapturedState["refused"]>[number]>();
     for (const entry of surfaces[0]?.guard.blocked ?? []) {
@@ -1038,6 +1335,10 @@ export class ModelSweep {
         const retried = opened.firstTimeoutNl !== undefined ? { firstTimeoutNl: opened.firstTimeoutNl } : {};
         if (retried.firstTimeoutNl !== undefined) process.stderr.write(`sitemodel: ${state.id} op ${typeId}: tweede poging na een time-out (${retried.firstTimeoutNl})\n`);
         if (!opened.reached || !opened.surface) return { ...base, reached: false, reasonNl: opened.reasonNl, opened: [], screenshot: null, rotatedQuarterTurn: 0, ...retried };
+        // Framed on what the recipe changed on this page, as the picture of the state itself.
+        const post = this.model.components.find((component) => component.id === state.modelId)?.postcondition ?? null;
+        await frameState(opened.surface.page, post);
+        await waitForPictures(opened.surface.page);
         await opened.surface.page.screenshot({ path: join(this.runDir, shot), animations: "disabled" });
         const content = await call<ContentInventory>(opened.surface.page, "contentInventory");
         const missed = missedOn(opened.surface);
@@ -1093,17 +1394,25 @@ export class ModelSweep {
     const refused = shot !== undefined && rejected.has(opener.base.id) && existsSync(join(this.runDir, shot)) && rejected.get(opener.base.id)!.has(await sha256File(join(this.runDir, shot)));
     // A measurement at another size that failed in a way a new sweep can change, or that an older sweep never took, is taken again.
     const resize = stamp !== null ? resizeOwedNl(stamp.state) : null;
-    const reused = stamp !== null && stamp.key === opener.key && stamp.state.reached && timedOut.length === 0 && missed.length === 0 && !refused && resize === null;
+    // A picture that missed the state, or one from before the sweep noted where the change is, is taken again.
+    const picture = stamp !== null ? pictureOwedNl(stamp.state) : null;
+    const measurementStands = stamp !== null && stamp.key === opener.key && stamp.state.reached && timedOut.length === 0 && missed.length === 0 && !refused && resize === null;
+    // A picture that missed the state, or one from before the sweep noted where the change is, is taken again on its own: the measurements stand.
+    const repictured = measurementStands && picture !== null ? await this.retakePicture({ ...opener, open: opener.open }, stamp.state) : null;
+    if (repictured) process.stderr.write(`sitemodel: ${opener.base.id} alleen het beeld opnieuw gemaakt: ${picture}\n`);
+    const reused = measurementStands && (picture === null || repictured !== null);
     if (reused) {
       // The measurement stands; what the model says about the state (the page types it belongs to) is taken from the model as it is now.
-      state = { ...stamp.state, ...opener.base };
-      process.stderr.write(`sitemodel: ${state.id} al vastgelegd met dit recept, niet opnieuw gemeten\n`);
+      state = { ...(repictured ?? stamp.state), ...opener.base };
+      if (repictured) await writeJson(stampPath, { key: opener.key, state });
+      else process.stderr.write(`sitemodel: ${state.id} al vastgelegd met dit recept, niet opnieuw gemeten\n`);
     } else {
       const retry = engineRetryReason(timedOut);
       if (retry) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${retry}\n`);
       if (refused && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: de poort keurde het beeld van de vorige opname af\n`);
       if (missed.length > 0 && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: bij de vorige opname ${missedNl(missed)}\n`);
       if (resize !== null && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${resize}\n`);
+      if (picture !== null && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${picture}\n`);
       await rm(join(root, opener.base.id), { recursive: true, force: true });
       state = await this.capture({ ...opener, open: opener.open }, timedOut.length > 0);
       // A state that did not open is tried again by the next sweep.

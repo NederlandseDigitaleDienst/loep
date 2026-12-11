@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { AUDIT_COMMANDS, HARNESS_COMMANDS, DEV_COMMANDS, HANDED_OVER_COMMANDS, NAMESPACES, STANDALONE_COMMANDS, STEPS_WITHOUT_A_SITE } from "./lib/commands.ts";
+import { AUDIT_COMMANDS, HARNESS_COMMANDS, DEV_COMMANDS, HANDED_OVER_COMMANDS, NAMESPACES, SESSION_SHORT_FORMS, STANDALONE_COMMANDS, STEPS_WITHOUT_A_SITE } from "./lib/commands.ts";
 import { CLI_OPTIONS as OPTIONS } from "./lib/options.ts";
 import { positionalsOf } from "./lib/site-args.ts";
 
@@ -65,8 +65,9 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          share one total of wall minutes, from explore to the verdict of the gate (default
                                          240); a new round starts only while a sweep still fits in what is left, and once
                                          none does the gate goes on with limitations
-  check-site --run <run>                 Validate site.json, replay every recipe in it and open every component on each of its
-                                         page types as the sweep does; non-zero exit on problems
+  check-site --run <run> [--fresh]       Validate site.json, replay every recipe in it and open every component on each of its
+                                         page types as the sweep does; non-zero exit on problems. A check that passed in the
+                                         last 6 hours on the same model, recipes, inventory and toolbox stands; --fresh replays anyway
   sample --run <run> [--seed <text>]     Choose the pages to evaluate (all of them on a small site). Without --seed the random
                                          part follows the seed inventory made for the run
   sweep --run <run> [--fresh] [--at-once <n>]
@@ -75,9 +76,10 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          four can still be run alone
   collect --run <run> [--fresh] [--at-once <n>]
                                          Gather facts, engine results and probe evidence per page. The sweep (collect, contrast,
-                                         states, gate) needs the site model of explore. A second run of collect, contrast or
-                                         states keeps what is still valid: a page with the same content and blockers, a state
-                                         with the same recipe. --fresh measures everything again. --at-once measures n pages
+                                         states, gate) needs the site model of explore. A second run of collect, contrast,
+                                         states or documents keeps what is still valid: a page with the same content and
+                                         blockers, a state with the same recipe, a document the server says is unchanged or
+                                         that arrives the same. --fresh measures everything again. --at-once measures n pages
                                          (contrast: passes, states: groups of probes) at the same time, never more than the
                                          session process of the run allows sessions, with the same time between navigations;
                                          what is written is the same as with one at a time (default 1)
@@ -85,8 +87,11 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          Measure text contrast on screenshots, in light and dark
   states --run <run> [--fresh] [--at-once <n>]
                                          Probe what only shows after interaction: dialogs, form errors, keys, hover
-  documents --run <run>                  Fetch and measure the documents of the sample (pdf, office and plain text files): tags, title,
-                                         language, headings, text alternatives, tables, links, PDF/UA-1 with veraPDF
+  documents --run <run> [--fresh] [--at-once <n>]
+                                         Fetch and measure the documents of the sample (pdf, office and plain text files): tags, title,
+                                         language, headings, text alternatives, tables, links, PDF/UA-1 with veraPDF. A document
+                                         measured before is asked for on condition (ETag, Last-Modified); a 304 or the same file
+                                         keeps what was read. --fresh reads every document again
   gate --run <run> [--out <dir>]         Decide whether the evidence is fit to judge on; exit 1 when it is not, 2 when
                                          the agent's look at the pictures is due, 3 when a new sweep can close the gaps (a
                                          measurement failed or is missing). --out leaves the run untouched
@@ -403,8 +408,17 @@ function withNamespace(argv: string[]): string[] {
   return [...argv.slice(0, 2), inner, ...argv.slice(4)];
 }
 
+/** A short form of a command in a session (`SESSION_SHORT_FORMS`), written out as `session <command>`. */
+function shortFormInSession(argv: string[]): string[] {
+  for (const [command, forms] of Object.entries(SESSION_SHORT_FORMS)) {
+    const form = forms.find((words) => words.every((word, index) => argv[2 + index] === word));
+    if (form) return [...argv.slice(0, 2), "session", command, ...argv.slice(2 + form.length)];
+  }
+  return argv;
+}
+
 async function main(): Promise<void> {
-  const argv = withNamespace(process.argv);
+  const argv = withNamespace(shortFormInSession(process.argv));
   const named = /^help:(audit|dev)$/.exec(argv[2] ?? "")?.[1];
   if (named === "audit") {
     process.stdout.write(AUDIT_USAGE);
@@ -762,7 +776,7 @@ async function main(): Promise<void> {
     case "check-site": {
       if (!values.run) throw new Error("check-site needs --run <run>");
       const { checkSite } = await import("./commands/explore.ts");
-      const check = await checkSite(values.run, { progress: (line) => process.stderr.write(`${line}\n`) });
+      const check = await checkSite(values.run, { progress: (line) => process.stderr.write(`${line}\n`), fresh: values.fresh === true });
       for (const replay of check.replays) process.stdout.write(`${replay.ok ? "ok  " : "FOUT"} ${replay.kind} ${replay.id} (recept ${replay.recipe})\n`);
       for (const problem of check.problems) process.stdout.write(`- ${problem}\n`);
       for (const hint of check.hintsNl ?? []) process.stdout.write(`tip: ${hint}\n`);

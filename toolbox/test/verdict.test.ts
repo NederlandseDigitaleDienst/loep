@@ -108,6 +108,8 @@ test("evidence is an observation, a part of the dossier or an existing file", ()
   assert.match(validateJudgeVerdict({ ...passed, observations: [{ ...seen, evidence: ["j143-0099"] }] }, context).join(), /"j143-0099" is not in the observation log/);
   assert.match(validateJudgeVerdict({ ...passed, observations: [{ ...seen, evidence: ["j143-0003", "pages/x.png"] }] }, context).join(), /not an existing file/);
   assert.deepEqual(validateJudgeVerdict({ ...passed, observations: [{ ...seen, evidence: ["j143-0003", "pages/x.png"] }] }, { ...context, fileExists: (ref) => ref === "pages/x.png" }), []);
+  // A path inside a part is refused as before, with the name to give instead.
+  assert.match(validateJudgeVerdict({ ...passed, observations: [{ ...seen, evidence: ["j143-0003", "contrast.failed"] }] }, context).join(), /evidence "contrast\.failed" points inside the dossier part "contrast"; name the part itself: "contrast"/);
 });
 
 test("a finding needs a look or measure observation that succeeded in a replayable state", () => {

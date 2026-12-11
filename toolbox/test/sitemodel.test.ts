@@ -191,6 +191,18 @@ test("the validator tests another search term: one word, on a page of the invent
   assert.deepEqual(problems({ term: "paspoort", page: "https://site.nl/", why: "x" }), ['searchTerm kent geen veld "why"']);
 });
 
+test("a component whose postcondition is a filled field is refused before any replay: a filled field is a process", () => {
+  const model = validModel();
+  model.components[0]!.postcondition = { kind: "value", selector: "#q" };
+  const problems = validateSiteModel(model, CONTEXT);
+  assert.equal(problems.length, 1, problems.join("\n"));
+  assert.match(problems[0]!, /^components\[0\]: onderdeel "[a-z-]+" heeft postconditie value\. Een ingevuld veld is een proces; leg het vast als proces met postconditie value\./);
+  // The same field as a process is the way it is meant.
+  const process = validModel();
+  process.processes = [{ id: "invullen", descriptionNl: "Zoekveld ingevuld", recipe: "component-menu", postcondition: { kind: "value", selector: "#q" } }];
+  assert.deepEqual(validateSiteModel(process, CONTEXT), []);
+});
+
 test("a postcondition can name the search term of the run, and the model as it is read has the term in its place", async () => {
   const searching = (): SiteModel => ({
     ...validModel(),

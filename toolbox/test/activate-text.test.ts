@@ -9,7 +9,8 @@ import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser
 import { activate, announcedBy, type Activation, type Described } from "../src/instruments/activate.ts";
 import { isMeaningfulWrite, isRefusedWrite, isTrackingHost, registrableDomain } from "../src/lib/meaningful-write.ts";
 import { probeTrigger } from "../src/instruments/dialog.ts";
-import type { DialogState } from "../src/lib/rundata.ts";
+import type { DialogState, RunData } from "../src/lib/rundata.ts";
+import { buttonCandidates } from "../src/lib/sweep-candidates.ts";
 import { startServer, type FixtureServer as SessionServer } from "./fixtures/session-site/server.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -122,6 +123,46 @@ test("a thank-you that appears outside a status region is not announced (4.1.3-b
   assert.equal(told.regionBefore, "leeg");
   // Nothing was sent to either site.
   assert.deepEqual(fixture.writes(), []);
+});
+
+test("4.1.3-chat: the welcome message the chat adds on opening is marked added and becomes a candidate; what the panel held is not, nor a message in role=log", async () => {
+  const defect = await probe(`${fixture.origins.defect}${VRAGEN}`, "Chat met ons");
+  assert.equal(defect.kind, "uitklapper", JSON.stringify(defect));
+  const welcome = defect.appeared!.texts.find((text) => text.text.startsWith("Welkom bij de chat"));
+  assert.ok(welcome, JSON.stringify(defect.appeared));
+  assert.equal(welcome.added, true);
+  assert.equal(welcome.announced, false);
+  // The heading and the label stood hidden in the panel: shown, not added.
+  const heading = defect.appeared!.texts.find((text) => text.text === "Chat met de gemeente");
+  assert.ok(heading, JSON.stringify(defect.appeared));
+  assert.equal(heading.added, undefined);
+  // An answer that stood hidden in the page is shown, not added.
+  const answer = await probe(`${fixture.origins.defect}${VRAGEN}`, QUESTION);
+  assert.ok(answer.appeared!.texts.every((text) => text.added === undefined), JSON.stringify(answer.appeared));
+
+  const asRun = (dialogs: DialogState[]): RunData => ({ pages: [], states: { dialogs } }) as unknown as RunData;
+  const candidates = buttonCandidates(asRun([defect, answer]));
+  assert.equal(candidates.length, 1, JSON.stringify(candidates));
+  assert.equal(candidates[0]!.criterion, "4.1.3");
+  assert.match(candidates[0]!.where, /^"Welkom bij de chat.*na de knop "Chat met ons"$/);
+
+  // Berkenveen puts the messages in role=log with aria-live: told, no candidate.
+  const clean = await probe(`${fixture.origins.clean}${VRAGEN}`, "Chat met ons");
+  const told = clean.appeared!.texts.find((text) => text.text.includes("Welkom bij de chat"));
+  assert.ok(told, JSON.stringify(clean.appeared));
+  assert.equal(told.statusRegion, "role=log aria-live=polite");
+  assert.deepEqual(buttonCandidates(asRun([clean])), []);
+});
+
+test("a menu or an answer that a script builds on opening is content, also when the button changes its own label: no 4.1.3 candidate", async () => {
+  const menu = await probe(`${session.origin}/built-panels.html`, "Menu");
+  const link = menu.appeared?.texts.find((text) => text.text === "Afval en milieu in de gemeente");
+  assert.ok(link, JSON.stringify(menu.appeared));
+  assert.equal(link.added, true);
+  const answer = await probe(`${session.origin}/built-panels.html`, "Hoe vraag ik een vergunning aan?");
+  assert.ok(answer.appeared?.texts.some((text) => text.added === true), JSON.stringify(answer.appeared));
+  const asRun = (dialogs: DialogState[]): RunData => ({ pages: [], states: { dialogs } }) as unknown as RunData;
+  assert.deepEqual(buttonCandidates(asRun([menu, answer])), []);
 });
 
 test("what hovering shows is no reaction to the click, and late text far from the button is not counted", async () => {

@@ -17,7 +17,7 @@ import { collectFacts, collectNamed } from "../instruments/facts.ts";
 import { arrowReach, skipLinkProbe, tabWalk } from "../instruments/keyboard.ts";
 import { mediaReport } from "../instruments/media.ts";
 import { pageOperables } from "../instruments/operables.ts";
-import { controlsOnlyWithSpacing, overflowProbe, textSpacing, visibleControlKeys, VIEWPORT_PROBES } from "../instruments/overflow.ts";
+import { controlsOnlyWithSpacing, overflowProbe, textSpacing, textUnderFixedLayers, visibleControlKeys, VIEWPORT_PROBES } from "../instruments/overflow.ts";
 import { CONTENT_VERSION, missedNl, missedResources, missedToRetry, pageContentPath, pageKey, pageStampPath, readStamp, remeasureReason, SWEEP_STAMP_VERSION, type ContentNow, type PageStamp } from "../lib/sweepstamp.ts";
 import { runScope, watchNotLoaded, type NotLoaded } from "../session/safety.ts";
 import { languagesOf } from "../instruments/languages.ts";
@@ -202,7 +202,8 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
           }
           await writeEvidence(dir, PAGE_FILES, "facts", facts);
           await writeFileAtomic(evidencePath(dir, PAGE_FILES, "accessibilityTree"), `${await page.locator("body").ariaSnapshot()}\n`);
-          await writeEvidence(dir, PAGE_PROBES, "targetsize", await call(page, "targetSizes"));
+          // A small target near something fixed or sticky is looked at again at other scroll positions (2.5.8).
+          await writeEvidence(dir, PAGE_PROBES, "targetsize", await call(page, "targetSizes", { followScroll: true }));
           // What there is to operate, for the gate to lay next to the site model.
           await writeEvidence(dir, PAGE_PROBES, "operables", await pageOperables(page));
           await writeEvidence(dir, PAGE_PROBES, "scrollregions", await call(page, "scrollRegions"));
@@ -253,7 +254,9 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
         // Optional: a page that does not answer this keeps its zoom measurement, and only the text larger is then not laid next to zoom.
         if (probe.name === "zoom200") zoomSizes = await textSizes(page).catch(() => []);
         const { report, visibleControls, clickables, content } = await overflowProbe(page, join(dir, "probes", `${probe.name}.png`));
-        await writeEvidence(dir, PAGE_PROBES, probe.name, { ...probe, ...report, visibleControls, clickables, content });
+        // Text under something fixed or sticky, followed through the scroll positions, for 1.4.10 and 1.4.4: after the picture, as it scrolls.
+        const underFixedLayers = probe.name === "portrait" ? undefined : await textUnderFixedLayers(page);
+        await writeEvidence(dir, PAGE_PROBES, probe.name, { ...probe, ...report, visibleControls, clickables, content, ...(underFixedLayers ? { underFixedLayers } : {}) });
         summary[probe.name] = { horizontalScroll: report.horizontalScroll, offenders: (report.offenders as unknown[]).length, clipped: (report.clipped as unknown[]).length };
       });
     } finally {
@@ -266,7 +269,7 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
     const context = await open({ viewport: SMALLEST });
     try {
       await measureLoaded(entry.url, sampledIn(context, "collect:smallest"), async ({ page }) => {
-        const targets = await call(page, "targetSizes");
+        const targets = await call(page, "targetSizes", { followScroll: true });
         const named = await collectNamed(page);
         // The order of the code against the order on screen at this width, where blocks can change places (1.3.2).
         await writeEvidence(dir, PAGE_PROBES, "order-320", await visualOrder(page));

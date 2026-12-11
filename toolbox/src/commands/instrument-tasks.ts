@@ -22,7 +22,7 @@ function dossierPartsNl(dossier: Record<string, unknown>): string {
 const dossierPartsOfFile = (runDir: string, path: string): string => dossierPartsNl(JSON.parse(readFileSync(join(runDir, path), "utf8")) as Record<string, unknown>);
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadAllProcedures, type Procedure } from "../lib/procedures.ts";
-import { readTemplate } from "../lib/templates.ts";
+import { fill, readTemplate } from "../lib/templates.ts";
 import { imagesNotSeen, imagesNotSeenIn, imagesNotSeenNl, IMAGES_NOT_SEEN_PROBLEM_NL } from "../lib/images-not-seen.ts";
 import { endOf, readBlockades, siteGivenUpNl, siteOutageNl, sitePauseNl, siteRefusalNl } from "../session/blockade.ts";
 import { loadRun, type RunData } from "../lib/rundata.ts";
@@ -68,7 +68,7 @@ import { agentLoginNl } from "../lib/login.ts";
 import { agentMailboxNl } from "../lib/mailbox.ts";
 import { readsAllowedNl } from "../lib/reads.ts";
 import { budgetEmptyNl, criterionSender, DEFAULT_WRITE_SPACING_SECONDS, grantMaxWrites, grantOriginsOf, SHARE_OUT, grantsOf, reservedNl, reservedWrites, spacingNl, WRITES_BLOCKED_NL, writeBudget, writeBudgets, writeBudgetsNl, writesAfterExtensions, writesAfterRaises, writesAllowedNl, writesForRun, writesLow, type WriteBudget, type WriteGrant, type WritePermission } from "../lib/writes.ts";
-import { sweepCandidates } from "../lib/statusmessages.ts";
+import { sweepCandidates } from "../lib/sweep-candidates.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
 import { siteHosts, siteLabel } from "../lib/origins.ts";
@@ -198,13 +198,6 @@ export interface TaskOptions {
   /** For tests: the run data and the dossier builder, instead of what is read from the run directory. */
   run?: RunData;
   buildDossier?: typeof buildDossier;
-}
-
-export function fill(template: string, values: Record<string, string>): string {
-  return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
-    if (!(key in values)) throw new Error(`template placeholder {{${key}}} has no value`);
-    return values[key]!;
-  });
 }
 
 const INDEX = join("tasks", "index.json");
@@ -1186,6 +1179,8 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
   const tasks: InstrumentTask[] = [];
   const earlierVerify = new Map<string, InstrumentTask | null>();
   const coverage = new Map<string, Coverage>();
+  // Besides the walks, the sweep: what code measured as a likely defect for one criterion. Found once for all criteria.
+  const fromSweep = sweepCandidates(run);
   for (const procedure of procedures.filter((entry) => only.length === 0 || only.includes(entry.id))) {
     const criterion = criterionById(procedure.id)!;
     const dir = join("tasks", procedure.id);
@@ -1196,8 +1191,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     for (const file of sideFilesOf(dossier)) await writeJson(join(runDir, file.path), file.content);
     const earlier = previous?.tasks.find((entry) => entry.criterion === procedure.id);
     const judgeSession = earlier?.judge.session ?? SESSION_BASE.judges(procedure.id);
-    // Besides the walks, the sweep: what it measured that the role alone does not settle.
-    const judgeCandidates = [...(fromWalks.get(procedure.id) ?? []), ...sweepCandidates(run).filter((candidate) => candidate.criterion === procedure.id)];
+    const judgeCandidates = [...(fromWalks.get(procedure.id) ?? []), ...fromSweep.filter((candidate) => candidate.criterion === procedure.id)];
     coverage.set(procedure.id, coverageOf(run, procedure));
     const judgeLimits = judgeBudget(BUDGETS.judge, procedure.id, coverage.get(procedure.id)!, judgeCandidates.length);
     const judge: InstrumentTask["judge"] = { prompt: TASK_FILES.judges(procedure.id), output: join("verdicts", procedure.id, "oordeel.json"), candidates: join(dir, "kandidaten.json"), session: judgeSession, maxCommands: judgeLimits.commands, maxMinutes: judgeLimits.minutes, ...raisesOf(earlier?.judge) };

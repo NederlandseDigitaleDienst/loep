@@ -124,9 +124,9 @@ quick url run *flags:
 quick-key run:
     node {{toolbox}}/scripts/quick-key.ts {{run}}
 
-# Na de verkenner: controleer het sitemodel, trek de steekproef opnieuw (vensters van derden vallen eruit), meet alles, ook de documenten, en vraag de poort. Een tweede keer meet alleen wat veranderd is; met --fresh alles opnieuw. Met --at-once <n> meet de veegronde n pagina's tegelijk, als de eigenaar van de site meer agents toestaat: nooit meer dan het sessieproces van de run toelaat, met dezelfde tijd tussen twee navigaties
+# Na de verkenner: controleer het sitemodel, trek de steekproef opnieuw (vensters van derden vallen eruit), meet alles, ook de documenten, en vraag de poort. Een tweede keer meet alleen wat veranderd is en slaat de controle over als niets veranderde sinds een geslaagde controle in de laatste zes uur; met --fresh alles opnieuw, ook de controle. Met --at-once <n> meet de veegronde n pagina's tegelijk, als de eigenaar van de site meer agents toestaat: nooit meer dan het sessieproces van de run toelaat, met dezelfde tijd tussen twee navigaties
 sweep run *flags:
-    {{cli}} audit check-site --run {{run}}
+    {{cli}} audit check-site --run {{run}} $(case " {{flags}} " in (*" --fresh "*) echo --fresh;; esac)
     {{cli}} audit sample --run {{run}}
     {{cli}} audit sweep --run {{run}} {{flags}}
     -{{cli}} audit gate --run {{run}}

@@ -17,6 +17,7 @@ test/colouronly.test.ts
 test/confirmation-step.test.ts
 test/content-snapshot.test.ts
 test/contrast-retry.test.ts
+test/count-operables-order.test.ts
 test/coverage-probes.test.ts
 test/coverage-sweep.test.ts
 test/cutout.test.ts
@@ -24,6 +25,7 @@ test/dialog-engines.test.ts
 test/disruptions.test.ts
 test/environment-reads.test.ts
 test/evaluate-finish.test.ts
+test/fixed-layers.test.ts
 test/fixture-reads.test.ts
 test/forms-in-states.test.ts
 test/frames.test.ts
@@ -53,6 +55,7 @@ test/probes.test.ts
 test/quick-testsite.test.ts
 test/reads.test.ts
 test/recheck.test.ts
+test/recipe-effect.test.ts
 test/replay-blockade.test.ts
 test/retry-alone.test.ts
 test/second-browsers.test.ts
@@ -66,9 +69,11 @@ test/settle.test.ts
 test/sitemodel.test.ts
 test/speak-sweep.test.ts
 test/speak.test.ts
+test/state-framing.test.ts
 test/state-not-loaded.test.ts
 test/state-picture.test.ts
 test/state-walk-start.test.ts
+test/states-units.test.ts
 test/status-after-submit.test.ts
 test/sweep-check-writes.test.ts
 test/target-inline.test.ts

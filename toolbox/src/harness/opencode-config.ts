@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { writeAtomic } from "./atomic.ts";
+import { USER_DATA_HOME_ENV, userDataHome } from "./opencode-data.ts";
 import { stateDir } from "./paths.ts";
 import { looksLikeKey } from "./redact.ts";
 
@@ -12,9 +13,9 @@ import { looksLikeKey } from "./redact.ts";
  * different audit.
  *
  * OpenCode finds its global configuration in `$XDG_CONFIG_HOME/opencode`, and `OPENCODE_CONFIG_DIR` only adds
- * a folder to that one. So loep points `XDG_CONFIG_HOME` at a folder of its own. The data folder stays that of
- * the person: there OpenCode keeps the login of `opencode auth login` and its database, which every agent of a
- * run shares (the busy database in waves.ts). Three switches of OpenCode keep out what it reads besides the
+ * a folder to that one. So loep points `XDG_CONFIG_HOME` at a folder of its own. The data folder, with the
+ * database of the sessions, is one of loep for every process (opencode-data.ts), with the login of the person
+ * linked in. Three switches of OpenCode keep out what it reads besides the
  * configuration: a configuration, an AGENTS.md or a CLAUDE.md in a folder above the run, and the CLAUDE.md and
  * skills of the person in `~/.claude` and `~/.agents`.
  *
@@ -33,16 +34,18 @@ export const ownConfigHome = (): string => join(stateDir(), "opencode", "xdg");
 export const USER_CONFIG_HOME_ENV = "LOEP_USER_XDG_CONFIG_HOME";
 
 /**
- * The variable only holds for OpenCode itself: a command that an agent runs, such as git or a nested loep,
- * reads the configuration of the person as before. OpenCode builds the environment of a command from its own,
- * and a plugin may add to that. An empty value is the same as none for every program that follows the
- * standard, and the command cannot tell the difference.
+ * The variables only hold for OpenCode itself: a command that an agent runs, such as git or a nested loep,
+ * reads the folders of the person as before. OpenCode builds the environment of a command as its own
+ * environment with what a plugin puts in `output.env` over it (`{ ...process.env, ...output.env }`, checked with
+ * OpenCode 1.18), so deleting a key would leave the value of loep. A key set to `undefined` is left out when the
+ * command starts, by Bun as by Node: so a person without the variable gets none, and not an empty one.
  */
-const SHELL_PLUGIN = `// Written by loep (#802); loep writes it again when it differs. OpenCode reads its configuration from the
-// folder of loep, and the commands an agent runs get the configuration folder of the person back.
+const SHELL_PLUGIN = `// Written by loep (#802); loep writes it again when it differs. OpenCode reads its configuration and keeps its
+// data in folders of loep, and the commands an agent runs get the folders of the person back, or none.
 export const LoepShellEnvironment = async () => ({
   "shell.env": async (_input, output) => {
-    output.env.XDG_CONFIG_HOME = process.env.${USER_CONFIG_HOME_ENV} ?? "";
+    output.env.XDG_CONFIG_HOME = process.env.${USER_CONFIG_HOME_ENV} || undefined;
+    output.env.XDG_DATA_HOME = process.env.${USER_DATA_HOME_ENV} || undefined;
   },
 });
 `;
@@ -76,11 +79,13 @@ export function userConfigHome(source: NodeJS.ProcessEnv): string {
   return xdg !== "" && resolve(xdg) === resolve(ownConfigHome()) ? (source[USER_CONFIG_HOME_ENV] ?? "") : xdg;
 }
 
-/** The variables that start OpenCode on the configuration of loep. */
-export function isolationEnv(source: NodeJS.ProcessEnv): Record<string, string> {
+/** The variables that start OpenCode on the configuration of loep, with `dataHome` from `openDataHome` as its data folder. */
+export function isolationEnv(source: NodeJS.ProcessEnv, dataHome: string): Record<string, string> {
   return {
     XDG_CONFIG_HOME: ensureOwnConfigHome(),
     [USER_CONFIG_HOME_ENV]: userConfigHome(source),
+    XDG_DATA_HOME: dataHome,
+    [USER_DATA_HOME_ENV]: userDataHome(source),
     // A configuration, AGENTS.md or CLAUDE.md in a folder above the run. A run has no project: without a git
     // repository OpenCode looks up to the root of the disk.
     OPENCODE_DISABLE_PROJECT_CONFIG: "1",

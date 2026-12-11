@@ -49,6 +49,8 @@ export interface TriggerProbeOptions {
   /** Socket messages that went to a server so far in this group, also on sockets opened before the trigger was activated. */
   socketMessagesSent?: () => number;
   seenSettings: Set<string>;
+  /** Passed on to the settings probe: whether `seenSettings` reached a limit (`SettingsProbeOptions.full`). */
+  settingsFull?: (cap: number) => boolean;
   /** Passed on to the form probe: a form already tried elsewhere is not tried again. */
   claimForm?: (form: FormErrorState) => boolean;
   /** Passed on to the form probe: each form as soon as it is done, so that a step that runs out of time keeps what was finished. */
@@ -63,7 +65,17 @@ export interface TriggerProbeOptions {
    */
   modelParts?: ModelPart[];
   /** How many more times the rule engines may run on what an expander revealed; shared by every trigger of a run. Unlimited when absent. */
-  revealedEngines?: { left: number; perPage?: Map<string, number> };
+  revealedEngines?: RevealedEngines;
+}
+
+/** What is left of the runs of the rule engines on revealed content, for the run and per page. */
+export interface RevealedEngines {
+  /** Whether the run has used them all. */
+  spent(): boolean;
+  /** Whether this page has used `limit` of them. */
+  fullOn(label: string, limit: number): boolean;
+  /** Use one, on this page. */
+  take(label: string): void;
 }
 
 const place = (state: Described): string => `${state.tag} "${state.text.slice(0, 40)}" ${where(state)}`;
@@ -479,7 +491,7 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   // The submission replaced the page or closed the dialog: there is nothing left to change or to close with Escape.
   const still = await call<unknown[]>(browserPage, "visibleDialogs").catch(() => []);
   if (still.length < dialogsAfter.length) return { dialog, forms, settings };
-  settings.push(...(await probeSettings(browserPage, { label: pageLabel, openedVia: label, seen: options.seenSettings })));
+  settings.push(...(await probeSettings(browserPage, { label: pageLabel, openedVia: label, seen: options.seenSettings, ...(options.settingsFull ? { full: options.settingsFull } : {}) })));
   const isOpen = async (): Promise<boolean | null> => (await call<unknown[]>(browserPage, "visibleDialogs")).length >= dialogsAfter.length;
   await closeAndReturn(browserPage, opened.ref, triggerRef, dialog, isOpen);
   return { dialog, forms, settings };
@@ -548,14 +560,10 @@ async function probeRevealed(page: Page, trigger: Described, triggerRef: number,
   };
   dialog.revealed = revealed;
   const budget = options.revealedEngines;
-  const onPage = budget?.perPage?.get(options.label) ?? 0;
-  if (budget && budget.left <= 0) revealed.enginesNotRunNl = "de regel-engines zijn in deze run al op het maximum aantal geopende onderdelen gedraaid";
-  else if (budget && onPage >= REVEALED_ENGINES_PER_PAGE) revealed.enginesNotRunNl = `de regel-engines zijn op deze pagina al op ${REVEALED_ENGINES_PER_PAGE} geopende onderdelen gedraaid`;
+  if (budget?.spent()) revealed.enginesNotRunNl = "de regel-engines zijn in deze run al op het maximum aantal geopende onderdelen gedraaid";
+  else if (budget?.fullOn(options.label, REVEALED_ENGINES_PER_PAGE)) revealed.enginesNotRunNl = `de regel-engines zijn op deze pagina al op ${REVEALED_ENGINES_PER_PAGE} geopende onderdelen gedraaid`;
   else {
-    if (budget) {
-      budget.left--;
-      (budget.perPage ??= new Map()).set(options.label, onPage + 1);
-    }
+    budget?.take(options.label);
     dialog.engineFailures = await failuresWithin(page, region.ref, await runEngines(page)).catch(() => []);
   }
 

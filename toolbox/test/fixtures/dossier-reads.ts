@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sha256 } from "../../src/lib/canonical.ts";
-import { chunksOf, requiredParts, valueAt } from "../../src/lib/dossier-view.ts";
+import { chunkRead, chunksOf, requiredParts, valueAt } from "../../src/lib/dossier-view.ts";
 import { recordDossierRead } from "../../src/session/dossier-command.ts";
 
 /** As a judge does before it passes a criterion: read every part of the dossier the criterion counts on, in full, with `dossier`. */
@@ -12,7 +12,7 @@ export function readDossierInFull(runDir: string, session: string, criterion: st
   const dossier = JSON.parse(text) as Record<string, unknown>;
   const read = requiredParts(dossier).flatMap((path) => {
     const chunks = chunksOf(valueAt(dossier, path)).length;
-    return Array.from({ length: chunks }, (_, position) => ({ path, chunk: position + 1, chunks }));
+    return Array.from({ length: chunks }, (_, position) => chunkRead(path, position + 1, chunks));
   });
   recordDossierRead(runDir, session, { dossier: dossierPath, dossierSha256: sha256(text), criterion, read });
 }

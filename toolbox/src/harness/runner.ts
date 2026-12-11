@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { siteChoice, type Site } from "./backlog.ts";
-import { choiceNl, isClaude, notReadyNl, providerOf, regieArgs, regieEnvOf, sameChoice, type Choice } from "./backend.ts";
+import { choiceNl, dataHomeFor, gateFor, isClaude, notReadyNl, providerOf, regieArgs, regieEnvOf, sameChoice, type Choice } from "./backend.ts";
+import { removeDataHome, runDataDir, siteDataDir, sweepDataHomes } from "./opencode-data.ts";
 import { probeProblemNl } from "./probe.ts";
 import { freeFloorGb, freeGb } from "./doctor.ts";
 import { isPacked } from "../lib/pack.ts";
@@ -358,6 +359,9 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   let step: string | null = null;
   // The log is appended to, never restarted: it is the history of the site, not of one start.
   const log = (message: string): void => appendFileSync(join(dir, "loep.log"), `${new Date().toISOString()} ${message}\n`, { mode: 0o600 });
+  // What a loep that was killed left of the data of opencode, in any run of this site. Nothing of the site runs now.
+  sweepDataHomes(siteDataDir(run), log);
+  sweepDataHomes(runDataDir(null), log);
   // For the callbacks of a running regie. An error there would end loep and leave the regie behind, so a
   // state that cannot be written is said in the log, and the run goes on.
   const note = (patch: Partial<SiteState>): void => {
@@ -420,6 +424,8 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     // words itself as the end of the run, because that is what it is.
     checkSpace(true);
     clearInterval(spaceTimer);
+    // After a seal, a question or a stop: what is left of agents that are gone, such as waves that were killed.
+    sweepDataHomes(runDataDir(run), log);
     return state;
   };
   // After a stop the commands of the regie go as well. What does not stop in time keeps the site from starting.
@@ -457,12 +463,16 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       let regiePid: number | null = null;
       const before = runSnapshot(run);
       let result: Awaited<ReturnType<typeof startRegie>>;
+      // The data folder of opencode for this turn: a resume starts a new session, so nothing in it outlives the regie.
+      let dataHome: string | null = null;
       try {
+        await gateFor(choice);
+        dataHome = dataHomeFor(choice, run);
         result = await startRegie({
           choice,
           args: regieArgs(choice, regiePrompt({ site, run, atOnce: site.atOnce, resumeNl }), run),
           // `audit waves` reads the choice of this run from the state, so the regie and the waves cannot differ.
-          env: { ...regieEnvOf(choice), [STARTED_ENV]: started },
+          env: { ...regieEnvOf(choice, process.env, dataHome), [STARTED_ENV]: started },
           cwd: dir,
           transcript: transcriptPath(site),
           onStep: (found) => {
@@ -480,6 +490,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
           onStop: endCommands,
         });
       } catch (error) {
+        if (dataHome !== null) removeDataHome(dataHome, log);
         log(`de regie startte niet: ${error instanceof Error ? error.message : String(error)}`);
         return settle({ phase: "fout", pid: null, regiePid: null, regieSince: null, step: "start" });
       }
@@ -494,6 +505,10 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       }
       if (interrupted && agentRuns()) log(`er loopt nog een agent in de groep van de regie (proces ${String(regiePid)}); hervatten kan pas als die weg is`);
       else note({ regiePid: null, regieSince: null });
+      // The regie is gone. Only after a stop can it still be stopping in its group, and then loep stops too: the
+      // next start of the site sweeps the folder. After a normal turn whatever stays in the group (a tunnel of a
+      // start script) does not use it, and a run of many turns would otherwise keep a database for every turn.
+      if (dataHome !== null && !(interrupted && agentRuns())) removeDataHome(dataHome, log);
       if (interrupted) {
         // Somebody stopped loep: no next turn and no next site. The run stays for resume.
         log(`regie onderbroken (code ${String(result.code)}${result.signal ? `, signaal ${result.signal}` : ""}, laatste stap ${step ?? "geen"}); de run blijft staan`);

@@ -75,11 +75,11 @@ before(async () => {
     components: [
       // The questions stand on one page type; the model says two.
       { id: "vraag", type: "accordion", descriptionNl: "Uitklapper met een vraag en haar antwoord", pageTypes: [typeWithQuestions, typeWithoutQuestions], viewport: null, recipe: "component-vraag", postcondition: { kind: "expanded", selector: ".vraag" } },
-      // What else there is to operate on the two pages, so that the count of check-site is satisfied.
-      { id: "zoeken", type: "search", descriptionNl: "Zoekveld in de kop", pageTypes: all, viewport: null, recipe: null, postcondition: null, notOpenedNl: NOT_OPENED },
+      // What else there is to operate on the two pages, so that the count of check-site is satisfied: a component without a recipe names what it covers.
+      { id: "zoeken", type: "search", descriptionNl: "Zoekveld Zoek op de site in de kop", pageTypes: all, viewport: null, recipe: null, postcondition: null, notOpenedNl: NOT_OPENED },
       { id: "menuknop", type: "menu", descriptionNl: "Menuknop op een smal scherm", pageTypes: all, viewport: { maxWidth: 720 }, recipe: null, postcondition: null, notOpenedNl: NOT_OPENED },
-      { id: "chat", type: "chat", descriptionNl: "Chatvenster", pageTypes: all, viewport: null, recipe: null, postcondition: null, notOpenedNl: NOT_OPENED },
-      { id: "overig", type: "other", descriptionNl: "Losse knoppen op de pagina", pageTypes: all, viewport: null, recipe: null, postcondition: null, notOpenedNl: NOT_OPENED },
+      { id: "chat", type: "chat", descriptionNl: "Chatvenster achter de knop Chat met ons", pageTypes: all, viewport: null, recipe: null, postcondition: null, notOpenedNl: NOT_OPENED },
+      { id: "overig", type: "other", descriptionNl: "Losse knoppen op de pagina: Uitleg bij de tijden, en Ja en Nee onder de vragen", pageTypes: all, viewport: null, recipe: null, postcondition: null, notOpenedNl: NOT_OPENED },
     ],
     processes: [],
     frames: context.frames.map((frame) => ({ address: frame.address, class: "no-content", descriptionNl: "Leeg venster", reasonNl: "Toont de bezoeker niets." })),
@@ -256,6 +256,25 @@ test("check-site names a blocked request the run may send as a rule that no long
     delete zoeken.blockedRequests;
     rmSync(evidence, { recursive: true, force: true });
     writeFileSync(manifestPath, manifest);
+    write();
+  }
+});
+
+test("a component whose postcondition holds before its steps is told in the same round what its steps change", { timeout: 300_000 }, async () => {
+  // A recipe that only points at the main content: it is on the fresh page already, and pointing at it shows nothing new.
+  const recipePath = join(run, "recipes", "component-kop.json");
+  const vraag = JSON.parse(readFileSync(join(run, "recipes", "component-vraag.json"), "utf8")) as { steps: unknown[] };
+  writeFileSync(recipePath, JSON.stringify({ ...vraag, steps: [...vraag.steps.slice(0, -1), { command: "hover", args: [], options: {}, target: ["#inhoud"] }] }, null, 2));
+  const listed = model.components;
+  model.components = [...listed, { id: "kop", type: "other", descriptionNl: "Inhoud van de pagina", pageTypes: [typeWithQuestions], viewport: null, recipe: "component-kop", postcondition: { kind: "visible", selector: "#inhoud" } }];
+  try {
+    write();
+    const check = await checkSite(run, { navigationDelayMs: 20 });
+    const problem = check.problems.find((entry) => entry.startsWith('component "kop"')) ?? "";
+    assert.match(problem, /de postconditie geldt al op de verse pagina, voor de eerste stap .*; ze bewijst dus niets\. Ook met een andere postconditie keurt de controle dit recept af: na het recept is niets nieuws zichtbaar geworden/, check.problems.join("\n"));
+  } finally {
+    model.components = listed;
+    rmSync(recipePath, { force: true });
     write();
   }
 });

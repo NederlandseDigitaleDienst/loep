@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Focus opent iets - Testsite sessie</title>
+<style>
+body { margin: 0; font-family: sans-serif; background: #ffffff; color: #1a1a1a; }
+main { padding: 16px; }
+#uitleg[hidden] { display: none; }
+.paneel { cursor: pointer; padding: 8px; border: 1px solid #1a1a1a; }
+</style></head>
+<body>
+<main>
+<h1>Openingstijden</h1>
+<p>Wij zijn open op werkdagen. <span id="info" tabindex="0" aria-describedby="uitleg">i</span></p>
+<div id="uitleg" hidden>Op feestdagen zijn wij gesloten.</div>
+</main>
+<script>
+// Focus on the "i" shows the explanation and also leaves a panel behind that stays after focus moves on.
+document.getElementById("info").addEventListener("focus", () => {
+  document.getElementById("uitleg").hidden = false;
+  if (document.querySelector(".paneel")) return;
+  const panel = document.createElement("div");
+  panel.className = "paneel";
+  panel.textContent = "Meer uitleg";
+  panel.addEventListener("click", () => panel.remove());
+  document.body.append(panel);
+});
+document.getElementById("info").addEventListener("blur", () => { document.getElementById("uitleg").hidden = true; });
+</script>
+</body>
+</html>

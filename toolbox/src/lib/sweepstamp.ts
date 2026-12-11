@@ -48,8 +48,14 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * 21: per page and per state only the text larger (the default font size doubled), against the default size and next to 200% zoom (1.4.4).
  * 21: per audio and video element, on a page and in a state, the address of its file and of its tracks, its language and the
  * text and links around it (`MediaElement.listen`), so that `documents` can listen to each file once.
+ * 22: at 320 pixels and at 200% the lines of text that something fixed or sticky lies over, followed over up to 48 scroll
+ * positions (`underFixedLayers`), and a small target next to such a layer looked at again over those positions (2.5.8).
+ * 22: the picture of a state is framed on what the recipe changed, with the part that is taller than the window cut out
+ * (`screenshotRegion`, `picture.regionClip`), and says whether the state still held right after the picture of the window
+ * and after that of the whole page (`picture.heldAfterPicture`, `picture.heldAfterWholePage`). A state the picture closed is
+ * opened once more for its measurements, and its picture of the whole page is left out when the state was gone in it.
  */
-export const SWEEP_STAMP_VERSION = 21;
+export const SWEEP_STAMP_VERSION = 22;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,
@@ -83,10 +89,25 @@ export function stateKey(state: { id: string; kind: string; startUrl: string | n
   return sha256(canonicalJson({ version: SWEEP_STAMP_VERSION, id: state.id, kind: state.kind, startUrl: state.startUrl, postcondition, recipe: recipePart(recipe) }));
 }
 
+/** Where `states` keeps its units (`Units` in units.ts), for a later sweep to keep what did not change. */
+export const STATES_UNITS = "states.units.stamp.json";
+/**
+ * Raise when a probe of `states` starts to measure or record something else that the stamp of the sweep
+ * (`SWEEP_STAMP_VERSION`) does not cover, or when what a unit notes changes: no unit of before is then kept.
+ */
+export const UNITS_VERSION = 1;
+
+/** The stamp `documents` leaves with each document it measured, in its folder. */
+export const DOCUMENT_STAMP = "document.stamp.json";
+/**
+ * Raise when what `measureDocument` reads from a file changes, so that a document measured before is read again.
+ * The versions of the programs it calls are in the stamp as well.
+ */
+export const DOCUMENTS_STAMP_VERSION = 1;
+
 export const PAGE_STAMP = "sweep.stamp.json";
 export const STATE_STAMP = "sweep.stamp.json";
 export const CONTRAST_STAMP = "contrast.stamp.json";
-export const STATES_STAMP = "states.stamp.json";
 
 /** What `collect` leaves with the measurements of one page. */
 export interface PageStamp {

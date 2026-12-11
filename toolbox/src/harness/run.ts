@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { AGENT_LOGS_DIR } from "./agent-log.ts";
 import { signalGroup } from "./process.ts";
 import { programOf, backendOfLine, keepInTranscript, stepOf, transcriptText, type Choice } from "./backend.ts";
 import { cliArgs, toolboxCli } from "./paths.ts";
@@ -156,7 +157,8 @@ export function runSnapshot(run: string): string {
 /**
  * What the run wrote: a new answer, observation or screenshot counts, a file that is written again
  * with the same length does not. The manifest counts without its step log: a step that came by is no
- * growth, a purpose that changed is (#741).
+ * growth, a purpose that changed is (#741). The logs of the agents do not count either: every agent
+ * writes one, also an agent that came back with nothing.
  */
 function written(run: string): string {
   const entries: string[] = [];
@@ -164,8 +166,9 @@ function written(run: string): string {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
       const name = `${prefix}${entry.name}`;
-      if (entry.isDirectory()) walk(path, `${name}/`);
-      else if (name === "manifest.json") entries.push(`${name}\u0000${manifestWithoutSteps(path)}`);
+      if (entry.isDirectory()) {
+        if (name !== AGENT_LOGS_DIR) walk(path, `${name}/`);
+      } else if (name === "manifest.json") entries.push(`${name}\u0000${manifestWithoutSteps(path)}`);
       else entries.push(`${name}\u0000${String(statSync(path).size)}`);
     }
   };

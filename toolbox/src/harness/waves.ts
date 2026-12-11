@@ -2,8 +2,10 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, isAbsolute } from "node:path";
 import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
-import { agentArgs, choiceNl, finalTextOf, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, streamErrorsOf, toChoice, toolsUsed, type Choice, type RawChoice } from "./backend.ts";
+import { agentArgs, choiceNl, dataHomeFor, finalTextOf, gateFor, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, streamErrorsOf, toChoice, toolsUsed, type Choice, type RawChoice } from "./backend.ts";
 import { ownFailureAnswerNl, ownFailureOf } from "./agent-errors.ts";
+import { AGENT_LOGS_DIR, agentLogIn, openAgentLog, type AgentLog } from "./agent-log.ts";
+import { removeDataHome } from "./opencode-data.ts";
 import { askModel, type Answer, type ProbeOptions } from "./probe.ts";
 import { signalTree } from "./process.ts";
 import { putAgent, startedNl, takeRun } from "./started.ts";
@@ -46,7 +48,7 @@ interface AgentOptions {
   model?: string | null;
   schema?: unknown;
   effort?: string;
-  /** Everything the agent wrote, once its output closed: for a log of one agent (`audit agent`). */
+  /** Everything the agent wrote, once its output closed: for the log of the agent in the run (agent-log.ts). */
   transcript?: (stdout: string, stderr: string, code: number | null) => void;
 }
 
@@ -155,12 +157,14 @@ const unread = (): void => {};
 const STOP_MS = 60_000;
 
 /**
- * How agents are paced. Eight opencode processes that start at once all write into the same SQLite database of
- * opencode, and one of them can stop with "database is locked" before it did anything (#900). So an agent that
- * starts while others run waits a few seconds after the last start, and an agent that stopped on a busy database
- * starts again after a pause, without that counting as anything. Tests set shorter times.
+ * Pacing of an agent that stopped on a busy database. Eight opencode processes that started at once all wrote
+ * into the same SQLite database of opencode, and one of them could stop with "database is locked" before it did
+ * anything (#900). Each process has a database of its own now (opencode-data.ts), and opencode keeps no other
+ * SQLite file in a folder they share: the cache and the state hold files and lock folders. So agents start at
+ * once, as many as the workflow asks for. An agent that still stops on its own busy database before it did
+ * anything starts again after a pause, without that counting as anything. Tests set shorter times.
  */
-export const pacing = { staggerMs: 3_000, busyPauseMs: 5_000, busyRestarts: 3 };
+export const pacing = { busyPauseMs: 5_000, busyRestarts: 3 };
 
 /** What a busy or locked SQLite database says, in the words of SQLite and of the drivers above it. */
 const DATABASE_BUSY = /database is locked|database table is locked|database is busy|SQLITE_BUSY|SQLITE_LOCKED/i;
@@ -176,28 +180,6 @@ export function stoppedOnBusyDatabase(choice: Choice, stdout: string, stderr: st
   if (toolsUsed(stdout).length > 0) return false;
   return DATABASE_BUSY.test(`${stderr}\n${streamErrorsOf(stdout)}`);
 }
-
-/**
- * When the last agent started, and how many have their turn but no process yet: those count as running, so
- * agents that ask in the same moment do not all start at once.
- */
-let lastStart = Number.NEGATIVE_INFINITY;
-let starting = 0;
-
-/**
- * Wait until this agent may start: at once when no other runs, else a few seconds after the last start. The
- * caller has a place in `starting` from here until its process is in `live`, and gives it back with `started`.
- */
-async function turnToStart(): Promise<void> {
-  const now = Date.now();
-  const at = live.size > 0 || starting > 0 ? Math.max(now, lastStart + pacing.staggerMs) : now;
-  lastStart = at;
-  starting++;
-  if (at > now) await new Promise((resolve) => setTimeout(resolve, at - now));
-}
-const started = (): void => {
-  starting--;
-};
 
 /** How one start of an agent ended: its answer, or null, with the exit code and the last line of its errors. */
 interface Ended {
@@ -220,17 +202,12 @@ interface Ended {
 export async function runAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: string, run: string, log: (line: string) => void = unread): Promise<string> {
   const program = programOf(choice);
   for (let restarts = 0; ; restarts++) {
-    await turnToStart();
-    let starts: Promise<Ended>;
-    try {
-      // Never settled: the process ends as soon as the agents that run are gone.
-      if (stopping) return new Promise(() => {});
-      // The process is in `live` as soon as this returns.
-      starts = startAgent(choice, prompt, options, cwd, run);
-    } finally {
-      started();
-    }
-    const ended = await starts;
+    // Never settled: the process ends as soon as the agents that run are gone.
+    if (stopping) return new Promise(() => {});
+    // The request gate may have stopped after an hour without work, or never started on this machine.
+    await gateFor(choice);
+    // startAgent puts the process in `live` before it returns.
+    const ended = await startAgent(choice, prompt, options, cwd, run);
     // A context that ran full or a limit of turns is the agent, not the model: an attempt without a result (#915).
     if (ended.own !== null) return ownFailureAnswerNl(ended.own);
     if (ended.answer !== null && ended.code === 0) return ended.answer;
@@ -251,9 +228,23 @@ function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: 
     // The model of the run, unless a person gave this role another one with --models. Only the command line
     // gets that one: a start command can pick its key by the model, and that stays the model of the run.
     const own = typeof options.model === "string" ? { ...choice, model: options.model } : choice;
+    // A data folder of its own for opencode, which goes once the agent is gone (opencode-data.ts).
+    let dataHome: string | null;
+    let env: NodeJS.ProcessEnv;
+    try {
+      dataHome = dataHomeFor(choice, run);
+    } catch (error) {
+      return reject(new Error(`${program} start niet: ${error instanceof Error ? error.message : String(error)}`));
+    }
+    try {
+      env = regieEnvOf(choice, process.env, dataHome);
+    } catch (error) {
+      if (dataHome !== null) removeDataHome(dataHome);
+      return reject(error instanceof Error ? error : new Error(String(error)));
+    }
     const child = spawn(program, agentArgs(own, prompt, run), {
       cwd,
-      env: regieEnvOf(choice),
+      env,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let unplaced: Error | null = null;
@@ -288,6 +279,8 @@ function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: 
     });
     const gone = (): void => {
       family.forEach((timer) => clearTimeout(timer));
+      if (dataHome !== null) removeDataHome(dataHome);
+      dataHome = null;
       // Not after a stop: that also ends a filter in a start script, which closes the output while the agent
       // still stops. What is in there then holds up the next waves until it is gone.
       const put = live.get(child);
@@ -347,15 +340,31 @@ function agentFactory(choice: Choice, cwd: string, run: string, log: (line: stri
         throw problem;
       }
     }
+    // The log of the agent in the run, as `audit agent` keeps it: OpenCode keeps no session after its process.
+    let agentLog: AgentLog;
+    try {
+      agentLog = openAgentLog(agentLogIn(run, label, new Date()), choice, `# ${label}\n# opdracht\n${asked}`, log);
+    } catch (error) {
+      const problem = new Error(`het logboek van de agent is niet te maken in ${AGENT_LOGS_DIR} van de run, dus er start geen agent: ${error instanceof Error ? error.message : String(error)}`);
+      onUnrecorded(problem);
+      throw problem;
+    }
+    const logged = { ...options, transcript: agentLog.transcript };
     log(`${label} begint`);
-    let answer = await runAgent(choice, asked, options, cwd, run, log);
-    if (options.schema !== undefined) {
-      let parsed = jsonIn(answer);
-      if (parsed === null) {
+    let answer: string;
+    try {
+      answer = await runAgent(choice, asked, logged, cwd, run, log);
+      if (options.schema !== undefined && jsonIn(answer) === null) {
         log(`${label}: geen JSON in het antwoord, één nieuwe poging`);
-        answer = await runAgent(choice, `${asked}\n\nJe vorige antwoord was geen JSON-object. Antwoord nu met alleen het JSON-object.`, options, cwd, run, log);
-        parsed = jsonIn(answer);
+        answer = await runAgent(choice, `${asked}\n\nJe vorige antwoord was geen JSON-object. Antwoord nu met alleen het JSON-object.`, logged, cwd, run, log);
       }
+    } catch (error) {
+      agentLog.ended({ error: error instanceof Error ? error.message : String(error) });
+      throw error;
+    }
+    agentLog.ended({ answer });
+    if (options.schema !== undefined) {
+      const parsed = jsonIn(answer);
       if (parsed === null) {
         log(`${label} klaar in ${Math.round((Date.now() - started) / 1000)}s zonder JSON`);
         return null;

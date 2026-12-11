@@ -5,7 +5,7 @@ import { loadPage } from "../browser/session.ts";
 import { bodyOf, wasRefused } from "../browser/session.ts";
 import { readDecision, runReads } from "../lib/reads.ts";
 import { isWriteOrigin, runWrites, type WriteAccess } from "../lib/writes.ts";
-import { slugForUrl } from "../lib/canonical.ts";
+import { sha256, slugForUrl } from "../lib/canonical.ts";
 import { isLogout } from "../lib/login.ts";
 import { fittingTestValue, readConstraints } from "../lib/fitting-value.ts";
 import { REGULAR_PATH, type ConfirmationStep, type FormErrorState } from "../lib/rundata.ts";
@@ -153,6 +153,20 @@ type Input = "leeg verstuurd" | "ongeldige invoer" | typeof REGULAR_PATH | "geld
 const NAVIGATION_WAIT_MS = 10_000;
 /** Why an attempt has no outcome although it left: the run itself closed the page, because the step ran out of time (#723). */
 const STEP_ENDED_NL = "de stap liep af op zijn tijdslimiet voordat de proef dit kon aflezen";
+/**
+ * What makes a form the same form on another page: where it sends to and the names of its fields. Two
+ * forms that send to different addresses are never one form. A field without a name counts by its type
+ * and place, so that two forms whose fields have no name are not taken for one.
+ */
+export const formKey = (form: Pick<FormErrorState, "fields" | "action">): string =>
+  [form.action ?? "", ...form.fields.map((field, index) => field.name ?? `${index}:${field.type ?? field.role ?? "?"}`)].join("|");
+
+/**
+ * The part of the name of a picture of an attempt that says which form it is: by its key, not by its place on the page, so
+ * that another form at that place in a later sweep does not write over it.
+ */
+export const formShotName = (form: Pick<FormErrorState, "fields" | "action">): string => `form-${sha256(formKey(form)).slice(0, 10)}`;
+
 const SHOT_NAMES: Record<Input, string> = { "leeg verstuurd": "leeg", "ongeldige invoer": "ongeldig", [REGULAR_PATH]: "gewoon", "geldige testwaarden": "geldig" };
 
 /** The kind of fixed test value for a field: by its type, and for a plain text field by what it says it expects. */
@@ -211,7 +225,7 @@ async function fillRegularPath(page: Page, fields: Field[]): Promise<string[]> {
  * (any more). The page may be another page afterwards: `navigated` says so, and what is
  * recorded then is what that page shows.
  */
-async function attemptSubmit(page: Page, input: Input, formIndex: number, state: FormErrorState, real: boolean, options: FormProbeOptions, pristine: FieldLook[] = []): Promise<Attempt | string> {
+async function attemptSubmit(page: Page, input: Input, state: FormErrorState, real: boolean, options: FormProbeOptions, pristine: FieldLook[] = []): Promise<Attempt | string> {
   const { url, outDir, openedVia, socketMessagesBlocked } = options;
   // Look the form up again: every call re-registers elements. Forms come and go between attempts (a notice, a menu),
   // so it is looked up by where it is and where it sends to, never by its place in the list. A form without fields is never
@@ -373,7 +387,7 @@ async function attemptSubmit(page: Page, input: Input, formIndex: number, state:
     invalidFields.push({ name: info?.name ?? null, describedBy: info?.description || null, browserValidation: field.nativeInvalid ? field.validationMessage : null });
   }
   const focus = await call<Described | null>(page, "focusState");
-  const shot = join("states", `${slugForUrl(url)}-form${formIndex + 1}-${SHOT_NAMES[input]}${openedVia ? `-${slugForUrl(`https://x/${openedVia}`)}` : ""}.png`);
+  const shot = join("states", `${slugForUrl(url)}-${formShotName(state)}-${SHOT_NAMES[input]}${openedVia ? `-${slugForUrl(`https://x/${openedVia}`)}` : ""}.png`);
   await page.screenshot({ path: join(outDir, shot), animations: "disabled" });
   const chunksAfter = await call<string[]>(page, "textChunks");
   const newVisibleMessages = chunksAfter.filter((chunk) => !chunksBefore.has(chunk)).slice(0, 20);
@@ -646,7 +660,7 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
     let sentSomething = false;
     const watched: FormProbeOptions = options.onSend === undefined ? options : { ...options, onSend: (form: FormErrorState) => { sentSomething = true; options.onSend!(form); } };
     for (const input of inputs) {
-      const attempt = await attemptSubmit(page, input, formIndex, state, real, watched, pristinePerForm[formIndex]!).catch((error: Error) => ({
+      const attempt = await attemptSubmit(page, input, state, real, watched, pristinePerForm[formIndex]!).catch((error: Error) => ({
         // A page that the run itself closed is no failure of the site: the step ran out while this attempt was under way.
         threw: page.isClosed() ? STEP_ENDED_NL : (error.message ?? String(error)).split("\n")[0]!,
         sentSomething,
