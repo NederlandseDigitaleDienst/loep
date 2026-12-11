@@ -54,7 +54,8 @@ async function setUp(upstream: (req: IncomingMessage, res: ServerResponse, body:
     req.on("end", () => upstream(req, res, body));
   });
   const upPort = await listen(up);
-  const gate = createGate({ token: TOKEN, log: (line) => lines.push(line), backoffMs: () => 5, ...extra });
+  // No proxy of the machine running the tests: these gates talk to providers on 127.0.0.1.
+  const gate = createGate({ token: TOKEN, log: (line) => lines.push(line), backoffMs: () => 5, env: {}, ...extra });
   const gatePort = await listen(gate);
   const pathFor = (asked: number, token = TOKEN): string => `${new URL(gateBaseUrl({ upstream: `http://127.0.0.1:${String(upPort)}/v1`, limit: asked, proxy: null }, gatePort, token)).pathname}/chat/completions`;
   return { lines, gate, gatePort, path: pathFor(limit), pathFor, done: async () => Promise.all([close(gate), close(up)]) };
@@ -306,7 +307,7 @@ test("via een proxy loopt het verzoek door een CONNECT-tunnel", { timeout: 30_00
     });
   });
   const proxyPort = await listen(proxy);
-  const gate = createGate({ token: TOKEN });
+  const gate = createGate({ token: TOKEN, env: {} });
   const gatePort = await listen(gate);
   try {
     const base = new URL(gateBaseUrl({ upstream: `http://provider.invalid:${String(upPort)}/v1`, limit: 2, proxy: `http://127.0.0.1:${String(proxyPort)}` }, gatePort, TOKEN));
@@ -581,6 +582,13 @@ test("zonder eigen proxy gebruikt de poort de proxy van de machine, behalve voor
   assert.equal(machineProxy(new URL("https://nietintern.example/v1"), env), "http://proxy.bedrijf:8080");
   assert.equal(machineProxy(new URL("https://api.example/v1"), { https_proxy: "http://p:1", no_proxy: "*" }), null);
   assert.equal(machineProxy(new URL("https://api.example/v1"), {}), null);
+  // This machine itself never goes through a proxy elsewhere.
+  for (const local of ["http://localhost:8080/v1", "http://llm.localhost/v1", "http://127.0.0.1:9/v1", "http://127.8.9.10/v1", "http://[::1]:8080/v1"]) assert.equal(machineProxy(new URL(local), env), null, local);
+  // A proxy without a scheme is http; an empty NO_PROXY gives way to no_proxy; a bare ::1 is a host of its own.
+  assert.equal(machineProxy(new URL("https://api.example/v1"), { HTTPS_PROXY: "proxy.bedrijf:8080" }), "http://proxy.bedrijf:8080");
+  assert.equal(machineProxy(new URL("https://api.example/v1"), { HTTPS_PROXY: "http://p:1", NO_PROXY: "", no_proxy: "api.example" }), null);
+  assert.equal(machineProxy(new URL("https://api.example/v1"), { HTTPS_PROXY: "", https_proxy: "http://p:1" }), "http://p:1");
+  assert.equal(machineProxy(new URL("http://[fd00::5]/v1"), { HTTP_PROXY: "http://p:1", NO_PROXY: "::1,[fd00::5]:80" }), null);
 });
 
 test("een poort die loep start, gaat via de proxy van de machine, met de naam en het wachtwoord in haar adres", { timeout: 60_000 }, async () => {

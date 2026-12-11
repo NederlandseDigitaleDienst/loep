@@ -52,8 +52,8 @@ export const UPSTREAM_RESPONSE_MS = 5 * 60_000;
 /** What the gate answers on, so `ensureGate` knows it is this gate and not something else on the port. */
 const HEALTH_PATH = "/loep-gate";
 const GATE_NAME = "loep-model-gate";
-/** Raise when what the gate takes in its path changes: a gate of another protocol is stopped and started anew. 2: the token in the path. */
-export const GATE_PROTOCOL = 2;
+/** Raise when what the gate takes in its path changes: a gate of another protocol is stopped and started anew. 2: the token in the path. 3: the proxy and certificates of the machine. */
+export const GATE_PROTOCOL = 3;
 /** How long after its last question a gate still counts as in use: an agent thinks or runs a tool between two questions. */
 export const GATE_QUIET_MS = 15 * 60_000;
 
@@ -159,22 +159,37 @@ export interface GateOptions {
 }
 
 /** What the gate passes on from the machine when it starts: how to reach a provider behind a proxy or with a certificate of its own. */
-export const GATE_NETWORK_ENV = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"];
+export const GATE_NETWORK_ENV = ["NODE_EXTRA_CA_CERTS", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"];
+
+/** Whether a host is this machine itself: a proxy elsewhere cannot reach it. */
+const isLoopback = (host: string): boolean => host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+
+/** A host of NO_PROXY or of an address, without brackets, port or leading dot: `[::1]:8080` and `::1` are one host. */
+function bareHost(entry: string): string {
+  const host = entry.trim().toLowerCase();
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(host);
+  if (bracketed) return bracketed[1]!;
+  // More than one colon and no brackets: an IPv6 address without a port.
+  if ((host.match(/:/g) ?? []).length > 1) return host;
+  return host.replace(/:\d+$/, "").replace(/^\*?\./, "");
+}
 
 /**
  * The proxy of the machine for a provider, as OpenCode would use it: HTTPS_PROXY for https and HTTP_PROXY for http, unless
- * NO_PROXY names the host, by its name or as the end of it. Null when there is none.
+ * the provider is this machine itself or NO_PROXY names the host, by its name or as the end of it. A proxy without a
+ * scheme is http. Null when there is none. A range of addresses (CIDR) in NO_PROXY is not read.
  */
 export function machineProxy(target: URL, env: NodeJS.ProcessEnv): string | null {
-  const proxy = target.protocol === "https:" ? (env["HTTPS_PROXY"] ?? env["https_proxy"]) : (env["HTTP_PROXY"] ?? env["http_proxy"]);
+  const proxy = target.protocol === "https:" ? env["HTTPS_PROXY"] || env["https_proxy"] : env["HTTP_PROXY"] || env["http_proxy"];
   if (!proxy) return null;
-  const host = target.hostname.toLowerCase();
-  const skipped = (env["NO_PROXY"] ?? env["no_proxy"] ?? "")
+  const host = bareHost(target.hostname);
+  if (isLoopback(host)) return null;
+  const skipped = (env["NO_PROXY"] || env["no_proxy"] || "")
     .split(",")
-    .map((entry) => entry.trim().toLowerCase().replace(/:\d+$/, "").replace(/^\*?\./, ""))
+    .map(bareHost)
     .filter((entry) => entry !== "");
   if (skipped.some((entry) => entry === "*" || host === entry || host.endsWith(`.${entry}`))) return null;
-  return proxy;
+  return proxy.includes("://") ? proxy : `http://${proxy}`;
 }
 
 /** A pause of 1, 2, 4 ... seconds up to 20, or what Retry-After says when that is shorter than a minute, with some spread. */
