@@ -23,6 +23,14 @@ interface CommandResult {
   output: string;
 }
 
+/**
+ * The value of one line `Label: value` in what pdfinfo printed, or "" when the line is
+ * missing or empty. The pattern stays on its line: pdfinfo prints `Title:` with only spaces
+ * for a PDF without a title, and a pattern that crosses the line end reads the next field,
+ * for example the name of the author, as the title (#980).
+ */
+export const pdfinfoField = (output: string, label: string): string => new RegExp(`^${label}:[ \\t]*(.*)$`, "m").exec(output)?.[1]?.trim() ?? "";
+
 /** Run an external tool without a shell; a missing tool is an answer, not an error. */
 export async function tool(command: string, args: string[], timeoutMs = 0): Promise<CommandResult> {
   try {
@@ -43,7 +51,7 @@ async function basicChecks(pdf: string, expectedTitle: string): Promise<string[]
   const info = await tool("pdfinfo", [pdf]);
   if (!info.found) return ["pdfinfo (poppler) is niet geïnstalleerd: titel, tags en taal van de PDF zijn niet gecontroleerd."];
   if (!info.ok) return [`pdfinfo kon de PDF niet lezen: ${info.output.trim()}`];
-  const field = (name: string): string => new RegExp(`^${name}:\\s*(.*)$`, "m").exec(info.output)?.[1]?.trim() ?? "";
+  const field = (name: string): string => pdfinfoField(info.output, name);
   const problems: string[] = [];
   if (field("Tagged") !== "yes") problems.push("De PDF is niet getagd.");
   if (field("Title") !== expectedTitle) problems.push(`De titel van de PDF is "${field("Title")}", verwacht was "${expectedTitle}".`);

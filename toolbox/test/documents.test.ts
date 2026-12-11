@@ -15,6 +15,7 @@ import { measureOffice } from "../src/instruments/documents/office.ts";
 import { flattenNestedMarkedContent, type MarkedStack } from "../src/instruments/documents/marked-content.ts";
 import { buildStructure, compareOrder, linksOf, measurePdf, parseStructText, type TagNode } from "../src/instruments/documents/pdf.ts";
 import { readMarkdown } from "../src/instruments/documents/text.ts";
+import { pdfinfoField } from "../src/lib/typst.ts";
 import { openZip, parseXml } from "../src/instruments/documents/zipxml.ts";
 import { readJson, writeJson } from "../src/lib/canonical.ts";
 import { documents as documentsExtractor } from "../src/lib/document-evidence.ts";
@@ -457,6 +458,38 @@ test("a PDF that is only a picture of text is recognised as a scan", { skip: NEE
   assert.deepEqual(facts.pdf.scanPages, [1]);
   assert.equal(facts.pdf.pageText[0]!.characters, 0);
   assert.ok(facts.pdf.pageText[0]!.recognisedWords! >= 4);
+});
+
+/** A one-page PDF with the given Info dictionary, written by hand with a correct cross-reference table. */
+function pdfWithInfo(info: string): Buffer {
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> >>", info];
+  let out = "%PDF-1.7\n";
+  const offsets: number[] = [];
+  objects.forEach((object, index) => {
+    offsets.push(out.length);
+    out += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Info 4 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, "latin1");
+}
+
+test("an empty line of pdfinfo stays empty and does not read the next line (#980)", () => {
+  const output = "Title:            \nAuthor:          Voorbeeld Auteur\nCreator:         Writer\nTagged:          \t\nPages:           1\n";
+  assert.equal(pdfinfoField(output, "Title"), "");
+  assert.equal(pdfinfoField(output, "Tagged"), "");
+  assert.equal(pdfinfoField(output, "Author"), "Voorbeeld Auteur");
+  assert.equal(pdfinfoField(output, "Pages"), "1");
+  assert.equal(pdfinfoField(output, "Subject"), "");
+});
+
+test("a PDF with an empty title gets no title, and the name of its author is not in the facts (#980)", { skip: NEEDS_PDF_TOOLS }, async () => {
+  const pdf = write(scratch, "zonder-titel.pdf", pdfWithInfo("<< /Title ( ) /Author (Voorbeeld Auteur) >>"));
+  assert.match(execFileSync("pdfinfo", [pdf], { encoding: "utf8" }), /^Title: *\nAuthor: +Voorbeeld Auteur$/m, "the fixture prints an empty Title line right above the Author line");
+  const { facts, text, tagTree } = await measurePdf(pdf, scratch);
+  assert.equal(facts.title, null);
+  assert.doesNotMatch(JSON.stringify({ facts, text, tagTree }), /Voorbeeld|Auteur|Author/);
 });
 
 test("a file that is no PDF gives a reason", { skip: NEEDS_PDF_TOOLS }, async () => {
