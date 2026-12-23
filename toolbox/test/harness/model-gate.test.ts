@@ -293,6 +293,49 @@ test("een provider die het verzoek aanneemt en nooit antwoordt, houdt geen plek 
   }
 });
 
+test("een poort zonder vraag stopt na de ingestelde tijd, en alleen een vraag aan het model stelt dat uit", { timeout: 30_000 }, async (t) => {
+  // Only the timers of the gate are mocked: node's own sockets do not use the global setTimeout.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let idle = 0;
+  let answer = (): void => {};
+  let arrived = (): void => {};
+  const underWay = new Promise<void>((resolve) => (arrived = resolve));
+  const upstream = (_req: IncomingMessage, res: ServerResponse): void => {
+    answer = () => res.end("ok");
+    arrived();
+  };
+  const extra = { idleMs: 1000, onIdle: () => (idle += 1) };
+  const unasked = await setUp(upstream, 1, extra);
+  try {
+    t.mock.timers.tick(999);
+    assert.equal((await gateHealth(unasked.gatePort)).kind, "gate");
+    assert.equal((await post(unasked.gatePort, unasked.pathFor(1, "ander-token"), "{}")).status, 403);
+    assert.equal(idle, 0);
+    t.mock.timers.tick(1);
+    assert.equal(idle, 1, "without any request, and not put off by a health check or a refused request");
+  } finally {
+    await unasked.done();
+  }
+
+  idle = 0;
+  const asked = await setUp(upstream, 1, extra);
+  try {
+    t.mock.timers.tick(999);
+    const question = post(asked.gatePort, asked.path, "{}");
+    await underWay;
+    t.mock.timers.tick(5000);
+    assert.equal(idle, 0, "not while a request is under way");
+    answer();
+    assert.equal((await question).status, 200);
+    t.mock.timers.tick(999);
+    assert.equal(idle, 0, "the time starts anew after the request");
+    t.mock.timers.tick(1);
+    assert.equal(idle, 1);
+  } finally {
+    await asked.done();
+  }
+});
+
 test("via een proxy loopt het verzoek door een CONNECT-tunnel", { timeout: 30_000 }, async () => {
   const up = createServer((_req, res) => res.end("via de tunnel"));
   const upPort = await listen(up);
@@ -467,11 +510,17 @@ async function oldGate(port: number, pools: Record<string, { running: number; qu
   return old;
 }
 
-/** Stop what a test started, by process. */
-function stopAll(pids: (number | null | undefined)[]): void {
-  for (const pid of pids) {
+/**
+ * Stop every gate started with a LOEP_GATE_DIR inside `root`, the temporary folder of one test. Found by the environment
+ * of the process and not by the port: a gate that lost the race may not listen yet, and any other gate on this
+ * machine, such as that of a real run, is never touched.
+ */
+function stopGatesIn(root: string): void {
+  const { stdout } = spawnSync("ps", ["axeww", "-o", "pid=,command="], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  for (const line of stdout.split("\n")) {
+    if (!line.includes("model-gate.ts serve") || !line.includes(` LOEP_GATE_DIR=${root}/`)) continue;
     try {
-      if (pid) process.kill(pid);
+      process.kill(Number.parseInt(line, 10), "SIGKILL");
     } catch {
       // Already gone.
     }
@@ -483,13 +532,13 @@ const gatePid = async (port: number): Promise<number | null> => {
   return health.kind === "gate" ? health.pid : null;
 };
 
-// These tests leave their folder to `tempDir`: a gate that was just told to stop can still write in it.
+// These tests leave their folder to `tempDir`: a gate that was just told to stop can still write in it, and so can a
+// gate that lost the race for the port and only gets to it once the winner is gone.
 test("een poort van een oudere loep of met een oud token wordt gestopt en opnieuw gestart, ook door twee runs tegelijk", { timeout: 60_000 }, async () => {
   const port = await freePort();
   const root = realpathSync(tempDir("model-gate-oud-"));
   const env = { PATH: process.env["PATH"] ?? "", HOME: root, LOEP_GATE_DIR: join(root, "poort"), LOEP_GATE_PORT: String(port) };
   const old = await oldGate(port);
-  const pids: (number | null)[] = [];
   try {
     assert.deepEqual(await gateHealth(port), { kind: "gate", protocol: null, token: null, pid: old.pid, busy: 0, lastRequestAt: null });
     // The gate of this machine wrote down its process when it started: only that one is stopped.
@@ -497,13 +546,15 @@ test("een poort van een oudere loep of met een oud token wordt gestopt en opnieu
     writeFileSync(join(root, "poort", "gate.json"), JSON.stringify({ pid: old.pid, port }));
     // Two runs at once: one stops the old gate and starts the new one, the other goes on with that one.
     const stale = await gateHealth(port);
-    await Promise.all([ensureGate(env), ensureGate(env)]);
+    const runs = [ensureGate(env), ensureGate(env)];
+    // Wait for both, also when one fails: the other could still start a gate after the cleanup.
+    await Promise.allSettled(runs);
+    await Promise.all(runs);
     // A run that saw the old gate and comes to stop it only after another run replaced it, goes on at once.
     const late = Date.now();
     if (stale.kind === "gate") await stopGate(port, stale, join(root, "poort"), gateToken(env));
     assert.ok(Date.now() - late < 1000, "no wait for a port that does not come free");
     const now = await gateHealth(port);
-    pids.push(await gatePid(port));
     assert.ok(now.kind === "gate" && now.pid !== old.pid);
     assert.deepEqual(now.kind === "gate" ? [now.protocol, now.token] : [], [GATE_PROTOCOL, tokenPrint(gateToken(env))]);
     assert.equal(old.exitCode !== null || old.signalCode !== null, true, "the old gate stopped");
@@ -511,14 +562,13 @@ test("een poort van een oudere loep of met een oud token wordt gestopt en opnieu
     rmSync(join(root, "poort", "token"));
     await ensureGate(env);
     const again = await gateHealth(port);
-    pids.push(await gatePid(port));
     assert.ok(again.kind === "gate" && again.token === tokenPrint(gateToken(env)) && again.pid !== now.pid);
     // A request with the token of now goes through to the provider: here none, so a bad gateway, not a refusal of the gate.
     const answer = await post(port, `${new URL(gateBaseUrl({ upstream: "http://127.0.0.1:9/v1", limit: 1, proxy: null }, port, gateToken(env))).pathname}/models`, "");
     assert.equal(answer.status, 502);
   } finally {
     old.kill();
-    stopAll(pids);
+    stopGatesIn(root);
   }
 });
 
@@ -553,7 +603,6 @@ test("een oude poort die nog vragen beantwoordt, of die de map van de machine ni
     writeFileSync(join(root, "stil", "gate.json"), JSON.stringify({ pid: quiet.pid, port: quietPort }));
     await ensureGate(quietEnv);
     const replaced = await gatePid(quietPort);
-    if (replaced !== null) process.kill(replaced);
     assert.ok(replaced !== null && replaced !== quiet.pid, "the quiet gate was replaced");
     // Not the gate this machine wrote down: left alone.
     const strangePort = await freePort();
@@ -566,6 +615,7 @@ test("een oude poort die nog vragen beantwoordt, of die de map van de machine ni
     assert.equal(strange.exitCode, null, "the gate it does not know still runs");
   } finally {
     for (const child of started) child.kill();
+    stopGatesIn(root);
   }
 });
 
@@ -693,7 +743,7 @@ test("een poort die loep start, gaat via de proxy van de machine, met de naam en
     assert.equal(answer.body, "via de proxy van de machine");
     assert.deepEqual(tunnels, [`provider.invalid:${String(upPort)} Basic ${Buffer.from("wie:geheim").toString("base64")}`]);
   } finally {
-    stopAll([await gatePid(port)]);
+    stopGatesIn(root);
     await Promise.all([close(up), close(proxy)]);
   }
 });

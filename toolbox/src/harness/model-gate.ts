@@ -149,7 +149,7 @@ export interface GateOptions {
   backoffMs?: (attempt: number, retryAfter: string | undefined) => number;
   /** How many times one request is sent at most when the provider keeps answering 429. */
   maxAttempts?: number;
-  /** Called when the gate has had nothing to do for `idleMs`. */
+  /** Called when the gate has had no request for a provider for `idleMs`, also when it never got one. A health check or a refused request does not count. */
   onIdle?: () => void;
   idleMs?: number;
   /** How long to wait for the status and headers of the provider; `UPSTREAM_RESPONSE_MS` when absent. */
@@ -311,12 +311,15 @@ export function createGate(options: GateOptions): Server & { pools: Map<string, 
     if (idleTimer !== null) clearTimeout(idleTimer);
     idleTimer = null;
   };
+  /** Count the idle time from now: once the gate listens, and after its last open request. */
+  const startIdle = (): void => {
+    if (options.onIdle === undefined) return;
+    idleTimer = setTimeout(options.onIdle, options.idleMs ?? 60 * 60_000);
+    idleTimer.unref();
+  };
   const done = (): void => {
     open -= 1;
-    if (open === 0 && options.onIdle !== undefined) {
-      idleTimer = setTimeout(options.onIdle, options.idleMs ?? 60 * 60_000);
-      idleTimer.unref();
-    }
+    if (open === 0) startIdle();
   };
 
   const acquire = (pool: Pool, cancelled: () => boolean): Promise<boolean> =>
@@ -479,6 +482,8 @@ export function createGate(options: GateOptions): Server & { pools: Map<string, 
   server.requestTimeout = 0;
   server.headersTimeout = 60_000;
   server.pools = pools;
+  // A gate that never gets a request has to stop as well.
+  server.once("listening", startIdle);
   return server;
 }
 
