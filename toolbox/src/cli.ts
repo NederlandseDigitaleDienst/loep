@@ -42,7 +42,7 @@ const AUDIT_USAGE = `loep audit <stap> [options]
   login --run <run> [--url <login page>] [--role <role>] [--out <file>]
                                          For a site behind a login: open a browser window in which a person logs in with a
                                          test account, and keep the session for the run. The password never reaches loep.
-                                         A second login in the same run opens the same page and keeps the role
+                                         A second login in the same run opens the page pointed at before, and keeps the role
   login --run <run> --from <file>        Take a session file that was made on another machine (login --url <page> --out <file>)
   login --run <run> --idle               A second login, with the same test account if you like, for the watch on the session
                                          (2.2.1): kept in idle-session.json, used by that watch alone

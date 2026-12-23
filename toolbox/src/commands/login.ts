@@ -9,7 +9,7 @@ import { isLocalHost, writesForRun } from "../lib/writes.ts";
 export interface LoginOptions {
   /** The run that gets the session. Left out, the session is only written to `out`. */
   run?: string | undefined;
-  /** The login page. Left out, the address the inventory of the run started on. */
+  /** The login page. Left out, the page pointed at in the login before, or else the address the inventory of the run started on. */
   url?: string | undefined;
   /** The role of the test account, in free words; never the name of a person. */
   role?: string | undefined;
@@ -155,8 +155,9 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
   }
 
   const inventoryPath = options.run ? join(options.run, "inventory.json") : null;
-  // The login page of the time before, so a person who logs in again needs no address.
-  const start = options.url ?? before?.loginUrl ?? (inventoryPath && existsSync(inventoryPath) ? (JSON.parse(readFileSync(inventoryPath, "utf8")) as { baseUrl: string }).baseUrl : undefined);
+  // The page the person pointed at the time before: without a session the site itself sends the browser on to its login,
+  // also when another party logs in. The login page noted then has no query, and at such a party it leads nowhere.
+  const start = options.url ?? before?.landingUrl ?? (inventoryPath && existsSync(inventoryPath) ? (JSON.parse(readFileSync(inventoryPath, "utf8")) as { baseUrl: string }).baseUrl : undefined);
   if (!start) throw new Error("login needs --url <inlogpagina>: de run heeft nog geen inventaris waar het adres uit te halen is");
   if (!/^https?:\/\//.test(start)) throw new Error(`--url verwacht een adres met http:// of https://, niet "${start}"`);
   for (const line of LOGIN_WARNING_NL) say(line);
@@ -195,7 +196,7 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
     if (!/^https?:/.test(landingUrl)) throw new Error(`het venster toont geen pagina van een site (${landingUrl}); er is niets bewaard`);
     const origin = new URL(landingUrl).origin;
     refuseForRun(options.run, origin, () => undefined);
-    let mark: LoginMark = { origin, loginUrl: loginUrl ?? withoutQuery(start), landingUrl, role, loggedInAt: new Date().toISOString() };
+    let mark: LoginMark = { origin, loginUrl: loginUrl ?? (options.url ? undefined : before?.loginUrl) ?? withoutQuery(start), landingUrl, role, loggedInAt: new Date().toISOString() };
     if (await passwordFieldShows(page)) throw new Error(`op de aangewezen pagina (${landingUrl}) staat een wachtwoordveld: dat is het inlogscherm, of een pagina waaraan niet te zien is dat je bent ingelogd. Er is niets bewaard. Log in, ga naar een pagina zonder wachtwoordveld en probeer het opnieuw`);
     if (loggedOutReasonNl(mark, { asked: "about:blank", final: landingUrl, passwordField: false })) throw new Error(`de aangewezen pagina is de inlogpagina zelf (${landingUrl}). Er is niets bewaard. Log in en ga naar een pagina die alleen ingelogd te zien is`);
     const storageState = await context.storageState();
