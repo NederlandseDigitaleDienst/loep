@@ -1,6 +1,8 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { Browser, BrowserContext, Page, Response } from "playwright";
 import { launchBrowser, newContext } from "../browser/session.ts";
-import { loginCookieHeader } from "../lib/login.ts";
+import { landingFellBack, LOGIN_SESSION_FILE, loginCookieHeader, markOf, readLoginFile, siteOriginOfRun } from "../lib/login.ts";
 import { trialFetch } from "../lib/writes.ts";
 import { PROBE_SECONDS, REFUSAL_STATUSES, type ProbeAnswer } from "./blockade.ts";
 import { guardContext, guardRedirects, guardRedirectsByRoute, scopeForRun, type Guard, type Scope } from "./safety.ts";
@@ -152,6 +154,25 @@ async function visitOn(browser: Browser, context: BrowserContext, runDir: string
     visit = await visitOf(page, document() ?? response);
   }
   return visit;
+}
+
+/**
+ * Whether the login session a run has now still holds: one visit to the page the person pointed at when logging in,
+ * by the same rule as after every page a session opens. It sends nothing and never logs in. Null when the page could not be opened.
+ */
+export async function loginHolds(runDir: string): Promise<boolean | null> {
+  const path = join(runDir, LOGIN_SESSION_FILE);
+  if (!existsSync(path)) return false;
+  const session = readLoginFile(path, siteOriginOfRun(runDir));
+  const browser = await launchBrowser();
+  try {
+    const context = await newContext(browser, { storageState: session.storageState, writes: null, runDir, withoutBlockade: true });
+    return (await landingFellBack(await context.newPage(), markOf(session))) === null;
+  } catch {
+    return null;
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
 }
 
 /** Where a visit can be made: the browser of a session process, or one this probe starts and closes itself. */

@@ -41,7 +41,8 @@ const AUDIT_USAGE = `loep audit <stap> [options]
 
   login --run <run> [--url <login page>] [--role <role>] [--out <file>]
                                          For a site behind a login: open a browser window in which a person logs in with a
-                                         test account, and keep the session for the run. The password never reaches loep
+                                         test account, and keep the session for the run. The password never reaches loep.
+                                         A second login in the same run opens the same page and keeps the role
   login --run <run> --from <file>        Take a session file that was made on another machine (login --url <page> --out <file>)
   login --run <run> --idle               A second login, with the same test account if you like, for the watch on the session
                                          (2.2.1): kept in idle-session.json, used by that watch alone
@@ -125,8 +126,8 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          The phase the run is in and the tasks that are still open, as JSON, each with
                                          its attempts. --brief gives only the ids and attempts, for the workflow.
                                          --site-said names tasks whose agent said the site has an outage or refuses
-                                         the run; siteSeen lists those whose session ran into an outage or refusal
-                                         of the site at its last measuring command
+                                         the run, or that the login ran out; siteSeen lists those whose session
+                                         ran into that at its last measuring command
   waves --run <run> [--agent opencode|claude --model <model> [--command <program>] [--pass-env <name>]... [--images]]
        [--at-once <n>] [--never-open <host>]... [--models <role>=<model>,...] [--sending-accepted]
                                          The rounds of the workflow, started by loep itself: one agent per task, the

@@ -40,10 +40,15 @@ const SENDING_PAUSED_NL = 'budget voor versturen bijna op, run gepauzeerd; vraag
 // An agent that could not see a screenshot wrote so in its answer (`pending` says imagesNotSeen), or answered so: every agent
 // that starts now on the same model would fail the same way, and only a person can choose another model (#800).
 const IMAGES_PAUSED_NL = 'een agent kon de afbeeldingen niet zien, run gepauzeerd; zet een model in dat afbeeldingen ziet en start de werkstroom opnieuw (pending zegt wat er nog moet)'
+// The login session of the run ran out (`pending` says loginExpired, or an agent heard it from its session): every agent that
+// starts now is sent to the login screen, and only a person can log in again. loep never does that itself.
+const LOGIN_PAUSED_NL = `de inlogsessie is verlopen, run gepauzeerd; laat een mens opnieuw inloggen met loep audit login --run ${run} en start de werkstroom daarna opnieuw (pending zegt of de sessie weer geldt)`
 // Only the answer the prompt asks for counts, or the message of loep that starts with it: a report that says there was
 // "geen storing van de site" is a report, and no outage. A refusal is recognised by its own words, also mid-round.
 const SITE_DOWN = /^\W*storing van de site(?::|\W*$)/i
 const SITE_REFUSED = /^\W*de site weigert deze run(?::|\W*$)/i
+// Agents report a login that ran out in words of their own, and loep checks each of them: so the words count anywhere in the answer.
+const LOGIN_EXPIRED = /inlogsessie[^.:;\n]{0,80}\bverlopen/i
 const IMAGES_UNSEEN = /^\W*kan geen afbeeldingen zien\W*$/i
 // The stand is an agent, and it may fill a field that `pending` left out, with "niet van toepassing" or "geen" (#710).
 // A field counts only in the words `pending` itself uses for it; a test holds these to the toolbox.
@@ -53,6 +58,7 @@ const FROM_PENDING = {
   siteRefusal: /^\W*de site weigert deze run: /i,
   siteGivenUp: /^\W*de site weigert deze run: .*loep heeft na \d+ pauzes opgegeven/i,
   sitePause: /^\W*de site vroeg om minder verkeer: /i,
+  loginExpired: /^\W*de inlogsessie is verlopen: /i,
   sendingLow: /^\W*nog \d+ van \d+ verzendingen naar /i,
   voiceover: /^\W*LET OP: de virtuele Mac met VoiceOver /i,
   sweepIncomplete: /^\W*de veegronde van deze ronde is nog niet af: /i,
@@ -109,6 +115,7 @@ const PENDING = {
     siteRefusal: { type: 'string', description: 'alleen als de site de run weigert met een firewall of botfilter' },
     siteGivenUp: { type: 'string', description: 'alleen als loep de site na de pauzes heeft opgegeven en de run daar niet verder kan' },
     sitePause: { type: 'string', description: 'alleen als de site om minder verkeer vroeg en de pauze nog loopt' },
+    loginExpired: { type: 'string', description: 'alleen als de inlogsessie van de run is verlopen' },
     sendingLow: { type: 'string', description: 'alleen als het budget voor versturen bijna op is' },
     voiceover: { type: 'string', description: 'alleen als de virtuele Mac met VoiceOver is ingericht maar niet voorleest' },
     sweepIncomplete: { type: 'string', description: 'alleen als de veegronde van deze ronde nog niet af is' },
@@ -122,7 +129,7 @@ const PENDING = {
 function shell(commands, round) {
   const numbered = commands.map((command, index) => `${index + 1}. ${command}`).join('\n')
   return tryAgent(
-    `Voer in een shell precies deze commando's uit, elk één keer, na elkaar, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\n${numbered}\nHet laatste commando drukt één JSON-object af met de sleutels phase, walks, judges, verifiers en finishers, en soms siteOutage, siteRefusal, siteGivenUp, sitePause, sendingLow, sweepIncomplete, imagesNotSeen of again. Geef dat object ongewijzigd terug als je antwoord. Mislukt een commando, geef dan phase "error" terug met lege lijsten en in note de foutmelding.`,
+    `Voer in een shell precies deze commando's uit, elk één keer, na elkaar, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\n${numbered}\nHet laatste commando drukt één JSON-object af met de sleutels phase, walks, judges, verifiers en finishers, en soms siteOutage, siteRefusal, siteGivenUp, sitePause, loginExpired, sendingLow, sweepIncomplete, imagesNotSeen of again. Geef dat object ongewijzigd terug als je antwoord. Mislukt een commando, geef dan phase "error" terug met lege lijsten en in note de foutmelding.`,
     withModel('stand', { schema: PENDING, label: `stand ${round}`, phase: 'Stand', effort: 'low' }),
   )
 }
@@ -142,14 +149,14 @@ async function recordWhatCameBack(done, phase, round) {
 }
 
 // An agent reads pages of the site, and text on a page can look like a message of loep. So the answer of an agent that
-// the site has an outage or refuses the run counts only when loep saw it too: the last command of its session ran into
-// an outage or a refusal of the site, or `pending` says so from blockades.json. Otherwise it is an agent that came back without a result that
+// the site has an outage or refuses the run, or that the login ran out, counts only when loep saw it too: the last command of
+// its session ran into that, or `pending` says so from blockades.json. Otherwise it is an agent that came back without a result that
 // holds: an attempt, and no pause (#912). A check that fails is a failure of the model: no attempt, as for an agent that throws.
 const SEEN = {
   type: 'object',
   properties: {
     ...PENDING.properties,
-    siteSeen: { type: 'array', items: { type: 'string' }, description: 'de taken uit --site-said waarvan de sessie op een storing of weigering van de site stuitte' },
+    siteSeen: { type: 'array', items: { type: 'string' }, description: 'de taken uit --site-said waarvan de sessie op een storing of weigering van de site of op een verlopen inlogsessie stuitte' },
   },
   required: [...PENDING.required, 'siteSeen'],
 }
@@ -163,11 +170,11 @@ async function siteConfirmed(key, round) {
   // loep's own runner does not hold the answer to the schema: an answer without siteSeen is a check that failed, not one that saw nothing.
   if (!Array.isArray(state.siteSeen)) return { error: `de controle gaf geen siteSeen terug${typeof state.note === 'string' ? `: ${state.note}` : ''}` }
   const seen = state.siteSeen.includes(key)
-  return { confirmed: seen || ['siteOutage', 'siteRefusal', 'siteGivenUp', 'sitePause'].some((field) => fromPending(state, field) !== null) }
+  return { confirmed: seen || ['siteOutage', 'siteRefusal', 'siteGivenUp', 'sitePause', 'loginExpired'].some((field) => fromPending(state, field) !== null) }
 }
 
 function work(task) {
-  return `Lees het bestand ${task} en voer de opdracht die daarin staat volledig en precies uit. Het bestand bevat alles wat je nodig hebt. Lees niets onder de map fixtures van de toolbox. Wijzig geen andere bestanden dan de bestanden die je opdracht noemt. Start of stop geen andere processen dan je eigen sessie. ${NEVER_OPEN} Zegt loep dat de site een storing heeft ("storing van de site"), stop dan meteen: schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: storing van de site. Zegt loep dat de site de run weigert ("de site weigert deze run"), stop dan meteen: schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: de site weigert deze run. Krijg je een afbeelding niet te zien, doe dan wat je opdracht daarvoor zegt en antwoord alleen met: kan geen afbeeldingen zien. Meld anders na afloop in hooguit drie regels de uitkomst die je hebt opgeschreven en of de controle is geslaagd, zonder de woorden storing van de site of de site weigert deze run.`
+  return `Lees het bestand ${task} en voer de opdracht die daarin staat volledig en precies uit. Het bestand bevat alles wat je nodig hebt. Lees niets onder de map fixtures van de toolbox. Wijzig geen andere bestanden dan de bestanden die je opdracht noemt. Start of stop geen andere processen dan je eigen sessie. ${NEVER_OPEN} Zegt loep dat de site een storing heeft ("storing van de site"), stop dan meteen: schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: storing van de site. Zegt loep dat de site de run weigert ("de site weigert deze run"), stop dan meteen: schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: de site weigert deze run. Zegt loep dat de inlogsessie is verlopen ("de inlogsessie is verlopen"), stop dan meteen: log niet zelf in, schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: de inlogsessie is verlopen. Krijg je een afbeelding niet te zien, doe dan wat je opdracht daarvoor zegt en antwoord alleen met: kan geen afbeeldingen zien. Meld anders na afloop in hooguit drie regels de uitkomst die je hebt opgeschreven en of de controle is geslaagd, zonder de woorden storing van de site, de site weigert deze run of de inlogsessie is verlopen.`
 }
 
 // The task file of each phase follows from its id, as TASK_FILES in toolbox/src/commands/instrument-tasks.ts says; a test holds the two together.
@@ -205,11 +212,12 @@ async function pool(items, limit, start, confirm) {
   let stopped = false
   let siteDown = 0
   let siteRefused = 0
+  let loggedOut = 0
   let blind = 0
   const done = []
   const errors = []
   const worker = async () => {
-    while (next < items.length && !stopped && siteDown === 0 && siteRefused === 0 && blind === 0) {
+    while (next < items.length && !stopped && siteDown === 0 && siteRefused === 0 && loggedOut === 0 && blind === 0) {
       const item = items[next++]
       const outcome = await start(item)
       if (outcome.error) {
@@ -229,7 +237,8 @@ async function pool(items, limit, start, confirm) {
       }
       const refused = typeof outcome.result === 'string' && SITE_REFUSED.test(outcome.result)
       const down = !refused && typeof outcome.result === 'string' && SITE_DOWN.test(outcome.result)
-      const checked = refused || down ? await confirm(item) : null
+      const expired = !refused && !down && typeof outcome.result === 'string' && LOGIN_EXPIRED.test(outcome.result)
+      const checked = refused || down || expired ? await confirm(item) : null
       if (checked && checked.error) {
         errors.push(checked.error)
         log(`de melding van ${item.id} over de site is niet nagegaan: ${checked.error}`)
@@ -237,18 +246,21 @@ async function pool(items, limit, start, confirm) {
       } else if (checked && checked.confirmed && refused) {
         siteRefused++
         log(`agent gestopt door een weigering van de site: ${item.id}`)
+      } else if (checked && checked.confirmed && expired) {
+        loggedOut++
+        log(`agent gestopt door een verlopen inlogsessie: ${item.id}`)
       } else if (checked && checked.confirmed) {
         siteDown++
         log(`agent gestopt door een storing van de site: ${item.id}`)
       } else {
-        if (checked) log(`agent ${item.id} meldde ${refused ? 'een weigering' : 'een storing'} van de site die loep niet zag; dat telt als een poging zonder geldig resultaat`)
+        if (checked) log(`agent ${item.id} meldde ${expired ? 'een verlopen inlogsessie' : refused ? 'een weigering van de site' : 'een storing van de site'} die loep niet zag; dat telt als een poging zonder geldig resultaat`)
         inARow = 0
         done.push(item)
       }
     }
   }
   await parallel(Array.from({ length: Math.min(limit, items.length) }, () => worker))
-  return { done, errors, siteDown, siteRefused, blind, outage: stopped || (items.length > 0 && done.length === 0 && siteDown === 0 && siteRefused === 0) }
+  return { done, errors, siteDown, siteRefused, loggedOut, blind, outage: stopped || (items.length > 0 && done.length === 0 && siteDown === 0 && siteRefused === 0 && loggedOut === 0) }
 }
 
 const skipped = []
@@ -262,6 +274,7 @@ let trafficPaused = false
 let sweepPaused = false
 let refusedPaused = false
 let imagesPaused = false
+let loginPaused = false
 // The site refused the run so often that loep gave up on it: nothing is waited for, because waiting can no longer help.
 let givenUp = null
 let rounds = 0
@@ -299,6 +312,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   const siteRefusal = fromPending(state, 'siteRefusal')
   const siteGivenUp = fromPending(state, 'siteGivenUp')
   const sitePause = fromPending(state, 'sitePause')
+  const loginExpired = fromPending(state, 'loginExpired')
   const sendingLow = fromPending(state, 'sendingLow')
   const voiceoverNow = fromPending(state, 'voiceover')
   const sweepNow = fromPending(state, 'sweepIncomplete')
@@ -344,6 +358,12 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   if (siteOutage) {
     paused = `${SITE_PAUSED_NL} (stand ${round}: ${siteOutage})`
     history.push({ round, phase: 'storing van de site', note: siteOutage })
+    break
+  }
+  if (loginExpired) {
+    paused = `${LOGIN_PAUSED_NL} (stand ${round}: ${loginExpired})`
+    loginPaused = true
+    history.push({ round, phase: 'inlogsessie verlopen', note: loginExpired })
     break
   }
   if (sweepNow) {
@@ -417,6 +437,13 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
     history.push({ round, phase: 'de site weigert de run', note: `${ran.siteRefused} agents` })
     break
   }
+  if (ran.loggedOut > 0) {
+    await recordWhatCameBack(ran.done, state.phase, round)
+    paused = `${LOGIN_PAUSED_NL} (${ran.loggedOut} van ${todo.length} agents van ronde ${round} stopten door een verlopen inlogsessie)`
+    loginPaused = true
+    history.push({ round, phase: 'inlogsessie verlopen', note: `${ran.loggedOut} agents` })
+    break
+  }
   if (ran.blind > 0) {
     await recordWhatCameBack(ran.done, state.phase, round)
     imagesPaused = true
@@ -440,7 +467,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
 
 if (paused) {
   log(paused)
-  last = refusedPaused ? 'geweigerd' : imagesPaused ? 'afbeeldingen' : sweepPaused ? 'veegronde' : trafficPaused ? 'pauze' : 'storing'
+  last = refusedPaused ? 'geweigerd' : loginPaused ? 'inlog' : imagesPaused ? 'afbeeldingen' : sweepPaused ? 'veegronde' : trafficPaused ? 'pauze' : 'storing'
 }
 // Twenty rounds without the toolbox saying it is done: the run is not finished, and that is said, not left to be guessed (#318).
 // A site loep gave up on ends the run as well: waiting for it again can no longer help, and the gate says what was not measured.

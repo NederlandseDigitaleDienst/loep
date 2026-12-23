@@ -6,6 +6,7 @@ import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { login } from "../src/commands/login.ts";
 import { readSessionWatch, SESSION_WATCH_STOP, startSessionWatch, stopSessionWatch, watchSession } from "../src/commands/watch-session.ts";
 import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, setRunLogin } from "../src/lib/login.ts";
+import { readBlockades } from "../src/session/blockade.ts";
 import { logInOn, ROLE, typeAccount } from "./fixtures/account-login.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -68,6 +69,7 @@ test("a session that is left alone is seen to run out, with the quiet spell befo
   // The session of the measurement was made earlier and ran out as well: the watch says so.
   assert.ok(watch.mainSessionExpiredAt, "the main session ran out too");
   assert.deepEqual(readSessionWatch(run)?.status, "expired");
+  assert.equal(readBlockades(run).filter((entry) => entry.reason === "login" && !entry.back).length, 1, "pending reads it there, and holds back the next agents");
   setRunLogin(null);
 });
 

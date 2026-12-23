@@ -80,7 +80,7 @@ Wil je het rapport online zetten, zodat de toegankelijkheidsverklaring ernaar ka
 
 Op Toon kan het in één keer: `node toolbox/src/cli.ts audit publish --run <run> --out <map> --toon <groep>/<site>`. Dat zet de map van de site neer als preview, met de sessie van `toon login`. Met `--live` vervangt het wat bezoekers zien. Geef de rapporten een eigen site: de map wordt de hele site. Staan er op die site al ronden die niet in `<map>` staan, dan haalt loep ze eerst op, zodat ze blijven. Toont de site iets wat niet met `publish` is gezet, dan weigert `--live`. Kan loep niets zien, omdat de site leeg of afgeschermd is, dan gaat het alleen live met `--replace-unseen`. Een andere instantie dan die waar je laatst inlogde geef je met `--toon-host <beheeradres>`.
 
-Hij onderbreekt je alleen als iets van jou afhangt: een pagina met een wachtwoordveld terwijl er geen inlog was afgesproken, formulieren terwijl versturen niet ter sprake kwam, inhoud die een pagina ophaalt van een adres buiten het onderzoek, of een inlogsessie die is verlopen. Al het andere loopt door.
+Hij onderbreekt je alleen als iets van jou afhangt: een pagina met een wachtwoordveld terwijl er geen inlog was afgesproken, formulieren terwijl versturen niet ter sprake kwam, inhoud die een pagina ophaalt van een adres buiten het onderzoek, of een inlogsessie die is verlopen. In dat laatste geval start loep geen nieuwe agents tot je opnieuw hebt ingelogd, en gaat het onderzoek daarna verder waar het was. Al het andere loopt door.
 
 ### Wat je terugkrijgt
 

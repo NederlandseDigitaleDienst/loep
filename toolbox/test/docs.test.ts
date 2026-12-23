@@ -16,6 +16,7 @@ import { sweepIncompleteNl } from "../src/lib/sweep-coverage.ts";
 import { writeBudgetsNl } from "../src/lib/writes.ts";
 import { IMAGES_NOT_SEEN_PREFIX_NL } from "../src/lib/images-not-seen.ts";
 import { SESSION_MANAGEMENT } from "../src/session/client.ts";
+import { Blockade, loginExpiredNl } from "../src/session/blockade.ts";
 import { DEFAULT_DAEMON_LIMITS, TEST_VALUES } from "../src/session/safety.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { tempDir } from "./temp-dir.ts";
@@ -385,6 +386,8 @@ interface WorkflowState {
   siteGivenUp?: string;
   /** What pending says while the site asked for less traffic and its pause is not over. */
   sitePause?: string;
+  /** What pending says while the login session of the run ran out. */
+  loginExpired?: string;
   /** At done: criteria that can get a new finishing round now that the site answers again. */
   again?: string[];
   /** What pending says when the budget for sending is about to run out, or what a stand made up in its place. */
@@ -432,7 +435,7 @@ interface WorkflowResult {
  * `seen` is what `pending --site-said` answers for such an agent: whether its session ran into a blockade, or
  * else a field of pending that says the site is down or refuses; by default its session saw it (#912).
  */
-async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], seconds: (task: string) => number = () => 0.002, models?: unknown, extra: { toolbox?: FakeToolbox; standError?: string; trouble?: (what: string, call: number) => "throw" | "null" | "site" | "refused" | "fine" | "blind" | undefined; seen?: (key: string) => boolean | Partial<WorkflowState> } = {}) {
+async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], seconds: (task: string) => number = () => 0.002, models?: unknown, extra: { toolbox?: FakeToolbox; standError?: string; trouble?: (what: string, call: number) => "throw" | "null" | "site" | "refused" | "login" | "fine" | "blind" | undefined; seen?: (key: string) => boolean | Partial<WorkflowState> } = {}) {
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<WorkflowResult>;
   const script = new AsyncFunction("args", "agent", "parallel", "log", read("skills/nldd-a11y-audit/onderzoek.workflow.js").replace(/^export const meta/m, "const meta"));
   const toolbox = extra.toolbox ?? { attempts: {}, skips: [] };
@@ -477,7 +480,7 @@ async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], 
         (state[phase] ?? [])
           .filter((id) => !toolbox.skips.includes(`${phase}:${id}`))
           .map((id) => ({ id, attempts: toolbox.attempts[`${phase}:${id}`] ?? 0, ...(state.stalled?.[`${phase}:${id}`] ? { stalled: state.stalled[`${phase}:${id}`] } : {}) }));
-      return { phase: state.phase, walks: open("walks"), judges: open("judges"), verifiers: open("verifiers"), finishers: open("finishers"), ...(state.siteOutage ? { siteOutage: state.siteOutage } : {}), ...(state.siteRefusal ? { siteRefusal: state.siteRefusal } : {}), ...(state.siteGivenUp ? { siteGivenUp: state.siteGivenUp } : {}), ...(state.sitePause ? { sitePause: state.sitePause } : {}), ...(state.again ? { again: state.again } : {}), ...(state.sendingLow ? { sendingLow: state.sendingLow } : {}), ...(state.voiceover ? { voiceover: state.voiceover } : {}), ...(state.sweepIncomplete ? { sweepIncomplete: state.sweepIncomplete } : {}), ...(state.imagesNotSeen ? { imagesNotSeen: state.imagesNotSeen } : {}), ...(state.note ? { note: state.note } : {}) };
+      return { phase: state.phase, walks: open("walks"), judges: open("judges"), verifiers: open("verifiers"), finishers: open("finishers"), ...(state.siteOutage ? { siteOutage: state.siteOutage } : {}), ...(state.siteRefusal ? { siteRefusal: state.siteRefusal } : {}), ...(state.siteGivenUp ? { siteGivenUp: state.siteGivenUp } : {}), ...(state.sitePause ? { sitePause: state.sitePause } : {}), ...(state.loginExpired ? { loginExpired: state.loginExpired } : {}), ...(state.again ? { again: state.again } : {}), ...(state.sendingLow ? { sendingLow: state.sendingLow } : {}), ...(state.voiceover ? { voiceover: state.voiceover } : {}), ...(state.sweepIncomplete ? { sweepIncomplete: state.sweepIncomplete } : {}), ...(state.imagesNotSeen ? { imagesNotSeen: state.imagesNotSeen } : {}), ...(state.note ? { note: state.note } : {}) };
     }
     const task = /Lees het bestand (\S+)/.exec(prompt)![1]!;
     events.push({ task, what: "start" });
@@ -490,6 +493,7 @@ async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], 
     if (trouble === "null") return null;
     if (trouble === "site") return "Storing van de site.";
     if (trouble === "refused") return "De site weigert deze run.";
+    if (trouble === "login") return "De inlogsessie van de site is verlopen: elke `open` leidt om naar het inlogscherm. Ik heb geen oordeel geschreven.";
     if (trouble === "blind") return "Kan geen afbeeldingen zien.";
     if (trouble === "fine") return "Oordeel opgeschreven, de controle is geslaagd.\nEr werd geen commando geweigerd en er was geen storing van de site.";
     return "klaar";
@@ -843,6 +847,57 @@ test("a site that refuses the run pauses the workflow as well: no agent starts w
   assert.equal(halfway.stands.length, 2, "no new round after the pause, only the stand that records the attempts");
   assert.match(halfway.stands[1]!, /audit tasks --run RUN --attempted judges:1\.1\.0/);
   assert.deepEqual(halfway.toolbox.attempts, { "judges:1.1.0": 1 });
+});
+
+test("a login that ran out pauses the workflow: no agent starts, an agent that stopped for it is no attempt, and a new login goes on with what was open", async () => {
+  // The words of pending itself, so a reworded message breaks this test too. The check says the session does not hold.
+  const dir = tempDir("loep-login-words-");
+  writeFileSync(join(dir, "manifest.json"), JSON.stringify({ steps: [], login: { origin: "https://www.example.nl", loginUrl: "https://www.example.nl/inloggen", landingUrl: "https://www.example.nl/mijn/", role: "aanvrager", loggedInAt: "2026-01-01T00:00:00.000Z" } }));
+  new Blockade(dir).loginExpired();
+  const said = (await loginExpiredNl(dir, async () => false))!;
+  rmSync(dir, { recursive: true, force: true });
+  const paused = await runWorkflow(3, [{ phase: "judges", judges: ["1.1.1", "1.4.3"], loginExpired: said }]);
+  assert.equal(paused.events.length, 0, "no agent starts");
+  assert.equal(paused.result.paused, `de inlogsessie is verlopen, run gepauzeerd; laat een mens opnieuw inloggen met loep audit login --run RUN en start de werkstroom daarna opnieuw (pending zegt of de sessie weer geldt) (stand 1: ${said})`);
+  assert.equal(paused.result.last, "inlog");
+  assert.deepEqual(paused.result.history.map((entry) => entry.phase), ["inlogsessie verlopen"]);
+  assert.match(paused.stands[0]!, /, loginExpired, /, "the stand is told to pass the field on");
+  // A stand that fills the field with words of its own pauses nothing: a run without a login goes on.
+  for (const filler of ["niet van toepassing", "geen", "n.v.t.", "de inlogsessie is niet verlopen"]) {
+    const flow = await runWorkflow(3, [{ phase: "judges", judges: ["1.1.1"], loginExpired: filler }, { phase: "done" }]);
+    assert.equal(flow.result.paused, null, `${JSON.stringify(filler)} pauses nothing`);
+  }
+
+  // Halfway through a round: no new agent starts, what came back is recorded, and the agent that ran into it counts no attempt.
+  const judges = Array.from({ length: 6 }, (_, index) => `1.1.${index}`);
+  const toolbox: FakeToolbox = { attempts: {}, skips: [] };
+  const halfway = await runWorkflow(1, [{ phase: "judges", judges }], undefined, undefined, { toolbox, trouble: (what) => (what === taskOf("judges", "1.1.1") ? "login" : undefined) });
+  assert.deepEqual(halfway.events.filter((event) => event.what === "start").map((event) => event.task), [taskOf("judges", "1.1.0"), taskOf("judges", "1.1.1")]);
+  assert.match(halfway.result.paused!, /^de inlogsessie is verlopen, run gepauzeerd; .* \(1 van 6 agents van ronde 1 stopten door een verlopen inlogsessie\)$/);
+  assert.deepEqual(toolbox.attempts, { "judges:1.1.0": 1 });
+  // After a new login the run goes on with what is open, and does what was finished not again.
+  const resumed = await runWorkflow(1, [{ phase: "judges", judges: judges.slice(1) }, { phase: "done" }], undefined, undefined, { toolbox });
+  assert.equal(resumed.started(taskOf("judges", "1.1.0")), 0);
+  for (const id of judges.slice(1)) assert.equal(resumed.started(taskOf("judges", id)), 1);
+  assert.deepEqual([resumed.result.last, resumed.result.paused, resumed.result.skipped], ["done", null, []]);
+  // Every agent of a round heard it: that is the login, not the model.
+  const all = await runWorkflow(3, [{ phase: "judges", judges: judges.slice(0, 3) }], undefined, undefined, { trouble: (what) => (what === "stand" ? undefined : "login") });
+  assert.equal(all.result.last, "inlog");
+  assert.deepEqual(all.toolbox.attempts, {});
+
+  // One agent that says so while loep saw nothing: an attempt, and no pause.
+  const unseen = await runWorkflow(1, [{ phase: "judges", judges }, { phase: "done" }], undefined, undefined, { trouble: (what) => (what === taskOf("judges", "1.1.1") ? "login" : undefined), seen: () => false });
+  assert.equal(unseen.result.paused, null);
+  assert.equal(unseen.toolbox.attempts["judges:1.1.1"], 1);
+  assert.ok(unseen.logs.includes("agent 1.1.1 meldde een verlopen inlogsessie die loep niet zag; dat telt als een poging zonder geldig resultaat"));
+  for (const id of judges) assert.equal(unseen.started(taskOf("judges", id)), 1, `${id} gets its agent`);
+
+  const workflow = read("skills/nldd-a11y-audit/onderzoek.workflow.js");
+  assert.match(workflow, /log niet zelf in, schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: de inlogsessie is verlopen\./);
+  // The words agents used in a real run, where the prompt did not name the answer yet.
+  const words = new RegExp(/^const LOGIN_EXPIRED = \/(.+)\/i$/m.exec(workflow)![1]!, "i");
+  for (const answer of ["de inlogsessie is verlopen", "De inlogsessie bleek verlopen: `open P03` viel terug op het inlogscherm.", "De inlogsessie van het testaccount is verlopen", "De sessie stopte bij de eerste meting: loep meldde dat de inlogsessie is verlopen"]) assert.ok(words.test(answer), answer);
+  assert.ok(!words.test("Oordeel opgeschreven; de link in de e-mail was verlopen."));
 });
 
 test("a site loep gave up on ends the workflow instead of pausing for a site that will not allow again", async () => {

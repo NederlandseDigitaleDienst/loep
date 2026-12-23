@@ -596,9 +596,10 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
   let operables: SiteCheck["operables"];
   /** A blockade noted since `since` stops the check: such a refusal is no problem of the model, and nothing is written as rejected. */
   const stopAfter = (since: number): void => {
-    const noted = readBlockades(runDir).some((entry) => Date.parse(entry.at) >= since);
-    if (!noted) return;
-    const stop = blockadeStopNl(runDir) ?? "de site antwoordde met 429 (te veel verzoeken) tijdens de controle";
+    const noted = readBlockades(runDir).filter((entry) => Date.parse(entry.at) >= since);
+    if (noted.length === 0) return;
+    const login = noted.find((entry) => entry.reason === "login");
+    const stop = login ? `de inlogsessie voor ${login.origin} is verlopen. Laat een mens opnieuw inloggen met loep audit login --run ${runDir} en geef dit commando daarna opnieuw` : blockadeStopNl(runDir) ?? "de site antwoordde met 429 (te veel verzoeken) tijdens de controle";
     throw new Error(`${sentence(stop)} De controle van het sitemodel is hier gestopt; het model is niet afgekeurd.`);
   };
 

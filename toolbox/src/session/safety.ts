@@ -252,7 +252,7 @@ export function printedScope(hosts: readonly string[]): { scope: string[]; outsi
 
 export interface Blocked {
   at: string;
-  kind: "method" | "scope" | "socket" | "left-scope" | "logout" | "blockade" | "boundary";
+  kind: "method" | "scope" | "socket" | "left-scope" | "logout" | "blockade" | "login" | "boundary";
   method: string;
   url: string;
   resourceType: string;

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext, ElementHandle, Frame, Page, Response } from "playwright";
 import { frameAsPage, frameRecord } from "../browser/frame.ts";
 import { INPAGE_PATH, loadPage, newContext, PAUSE_IN_PAGE_SECONDS, settlePage, type LoadResult } from "../browser/session.ts";
-import { LOGOUT_REFUSED_NL, logsOut } from "../lib/login.ts";
+import { LoginExpired, LOGOUT_REFUSED_NL, logsOut } from "../lib/login.ts";
 import { setRunReads, type ReadRequest } from "../lib/reads.ts";
 import { approvedReads } from "../lib/sitemodel.ts";
 import { canonicalJson, sha256 } from "../lib/canonical.ts";
@@ -211,8 +211,11 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
       if (!stillRefused) env.blockade?.failed(start.url);
     }
     await context.close().catch(() => undefined);
-    const refused = guard.blocked.at(-1);
     const message = (error as Error).message.split("\n")[0]!;
+    // The session of the run ran out, now or earlier: noted for the whole run, so `pending` holds back the next agents.
+    const expired = error instanceof LoginExpired ? env.blockade?.loginExpired() : null;
+    if (expired) throw new Refused(message, [...guard.blocked, { at: new Date().toISOString(), kind: "login", method: "GET", url: expired.url, resourceType: "document", reasonNl: refusalNl(expired) }]);
+    const refused = guard.blocked.at(-1);
     throw new Refused(refused ? `${message} (geweigerd: ${refused.method} ${refused.url})` : message, guard.blocked);
   }
 }

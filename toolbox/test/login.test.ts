@@ -185,6 +185,14 @@ test("a person logs in, the session is kept where only its owner reads it, and i
   await assert.rejects(login({ run: other, from: empty, say: quiet }), /niet te lezen als JSON/);
 });
 
+test("a new login without a role and an address keeps those of the one before it, so no verdict lapses for it", { timeout: 60_000 }, async () => {
+  const dir = join(scratch, "again");
+  await logIn({ run: dir });
+  await login({ run: dir, headless: true, say: quiet, act: typeAccount });
+  assert.equal(loginForRun(dir)!.role, ROLE);
+  assert.equal(loginForRun(dir)!.loginUrl, `${origin}/inloggen.html`, "it opens the login page of the time before");
+});
+
 test("a second browser starts with the same session", { timeout: 60_000 }, async (context) => {
   if (!SecondBrowsers.installed("firefox")) return context.skip("Firefox is niet geïnstalleerd");
   setRunLogin(run);

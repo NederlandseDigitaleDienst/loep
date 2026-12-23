@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { chromium, type Page } from "playwright";
 import { RENDERING } from "../browser/session.ts";
-import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, landingFellBack, loggedOutReasonNl, loginRefusalNl, samePage as samePageAs, settledUrl, loginSessionProblems, markOf, passwordFieldShows, readLoginFile, siteOriginOfRun, storeLoginSession, writeLoginFile, type LoginMark, type LoginSession } from "../lib/login.ts";
+import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, landingFellBack, loggedOutReasonNl, loginForRun, loginRefusalNl, samePage as samePageAs, settledUrl, loginSessionProblems, markOf, passwordFieldShows, readLoginFile, siteOriginOfRun, storeLoginSession, writeLoginFile, type LoginMark, type LoginSession } from "../lib/login.ts";
 import { isLocalHost, writesForRun } from "../lib/writes.ts";
 
 export interface LoginOptions {
@@ -133,7 +133,12 @@ async function loginScreen(page: Page, mark: LoginMark): Promise<boolean> {
 
 export async function login(options: LoginOptions): Promise<LoggedIn> {
   const say = options.say ?? ((line: string): void => void process.stderr.write(`${line}\n`));
-  const role = options.role?.trim() || null;
+  const given = options.role?.trim() || null;
+  const before = options.run ? loginForRun(options.run) : null;
+  // A new login in a run keeps the role of the one before it when nobody names a role: the tasks and the dossiers
+  // name the role, and leaving it out would make every verdict that is already there lapse.
+  const known = before?.role ?? null;
+  const role = given ?? known;
   if (role && /@/.test(role)) throw new Error("--role is een rol, zoals \"aanvrager\" of \"beheerder\": geen e-mailadres of gebruikersnaam. De rol komt in het rapport");
   if (!options.run && !options.out) throw new Error("login needs --run <run>, or --out <file> to write the session for another machine");
 
@@ -141,7 +146,7 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
     if (!options.run) throw new Error("login --from <bestand> zet een sessie in een run: geef ook --run <run>");
     const read = readLoginFile(options.from, siteOriginOfRun(options.run));
     refuseForRun(options.run, read.origin, say);
-    const session: LoginSession = { ...read, role: role ?? read.role };
+    const session: LoginSession = { ...read, role: given ?? read.role ?? known };
     const target = join(options.run, options.idle ? IDLE_SESSION_FILE : LOGIN_SESSION_FILE);
     if (options.idle) writeLoginFile(target, session);
     else await storeLoginSession(options.run, session);
@@ -150,7 +155,8 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
   }
 
   const inventoryPath = options.run ? join(options.run, "inventory.json") : null;
-  const start = options.url ?? (inventoryPath && existsSync(inventoryPath) ? (JSON.parse(readFileSync(inventoryPath, "utf8")) as { baseUrl: string }).baseUrl : undefined);
+  // The login page of the time before, so a person who logs in again needs no address.
+  const start = options.url ?? before?.loginUrl ?? (inventoryPath && existsSync(inventoryPath) ? (JSON.parse(readFileSync(inventoryPath, "utf8")) as { baseUrl: string }).baseUrl : undefined);
   if (!start) throw new Error("login needs --url <inlogpagina>: de run heeft nog geen inventaris waar het adres uit te halen is");
   if (!/^https?:\/\//.test(start)) throw new Error(`--url verwacht een adres met http:// of https://, niet "${start}"`);
   for (const line of LOGIN_WARNING_NL) say(line);

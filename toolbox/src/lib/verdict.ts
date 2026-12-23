@@ -554,7 +554,8 @@ const OWN_REFUSALS = new Set(["scope", "left-scope", "logout", "boundary"]);
 function siteDidNotAnswer(record: ObservationRecordLike): boolean {
   const { blocked, blockades } = record as { blocked?: unknown; blockades?: unknown };
   const kinds = (Array.isArray(blocked) ? blocked : []).map((entry) => (entry as { kind?: unknown } | null)?.kind);
-  if (Array.isArray(blockades) && blockades.length > 0) return true;
+  // A login that ran out is no site that did not answer: the task comes back after a new login.
+  if (Array.isArray(blockades) && blockades.some((entry) => (entry as { reason?: unknown } | null)?.reason !== "login")) return true;
   if (kinds.includes("blockade")) return true;
   // A navigation loep stopped by its own rules, out of the scope or to a logout, failed because of loep, not of the site.
   if (record.error !== null && NAVIGATIONS.has(canonicalCommand(record.command)) && LOAD_FAILED.test(record.error) && !kinds.some((kind) => OWN_REFUSALS.has(String(kind)))) return true;
