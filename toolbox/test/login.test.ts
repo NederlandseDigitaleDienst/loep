@@ -9,7 +9,7 @@ import { launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import { explore } from "../src/commands/explore.ts";
 import { inventory } from "../src/commands/inventory.ts";
 import { login, LOGIN_WARNING_NL } from "../src/commands/login.ts";
-import { readJson, writeJson } from "../src/lib/canonical.ts";
+import { readJson, sha256, writeJson } from "../src/lib/canonical.ts";
 import { agentLoginNl, IDLE_SESSION_FILE, ignoreSecrets, isLogout, loggedOutReasonNl, LOGIN_SESSION_FILE, loginCookieHeader, loginForRun, loginRefusalNl, loginSessionProblems, runLoginState, setRunLogin, storeLoginSession, type LoginSession } from "../src/lib/login.ts";
 import type { Manifest } from "../src/lib/manifest.ts";
 import type { WritePermission } from "../src/lib/writes.ts";
@@ -185,12 +185,18 @@ test("a person logs in, the session is kept where only its owner reads it, and i
   await assert.rejects(login({ run: other, from: empty, say: quiet }), /niet te lezen als JSON/);
 });
 
+test("the text about the login in every task stays as it is: finished work is bound to the hash of its task file", () => {
+  // A change here opens the walks and verdicts of every run behind a login again. Change it only when that is meant.
+  const mark = { origin: "https://www.example.nl", loginUrl: "https://www.example.nl/inloggen", landingUrl: "https://www.example.nl/mijn/", role: "aanvrager", loggedInAt: "2026-01-01T00:00:00.000Z" };
+  assert.equal(sha256(agentLoginNl(mark)), "c6c4120588347429a602bf750822fe5887bbc81c40e8c4b4e6bdbd6011facc03");
+});
+
 test("a new login without a role and an address keeps those of the one before it, so no verdict lapses for it", { timeout: 60_000 }, async () => {
   const dir = join(scratch, "again");
   await logIn({ run: dir });
   await login({ run: dir, headless: true, say: quiet, act: typeAccount });
   assert.equal(loginForRun(dir)!.role, ROLE);
-  assert.equal(loginForRun(dir)!.loginUrl, `${origin}/inloggen.html`, "it opens the login page of the time before");
+  assert.equal(loginForRun(dir)!.loginUrl, `${origin}/inloggen.html`, "it opens the page pointed at before, and the site sends the browser to its login");
 });
 
 test("a second browser starts with the same session", { timeout: 60_000 }, async (context) => {
