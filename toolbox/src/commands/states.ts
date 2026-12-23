@@ -1,26 +1,27 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { existsSync } from "node:fs";
 import { recordTimeline } from "../lib/timeline.ts";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { call } from "../browser/call.ts";
 import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadPage, loadSampled, markRefused, newContext, refusedSoFar, retryOnce, settlePage, type WriteGuard } from "../browser/session.ts";
 import { isLogout, LoginExpired, runLoginMark, throwIfLoginExpired } from "../lib/login.ts";
-import { canonicalJson, sha256, slugForUrl, writeJson } from "../lib/canonical.ts";
+import { canonicalJson, sha256, sha256File, slugForUrl, writeJson } from "../lib/canonical.ts";
 import { RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
-import { measuredPages, pageKey, readStamp, STATES_STAMP } from "../lib/sweepstamp.ts";
-import { REFUSED_FOR_RUN } from "../lib/sweep-coverage.ts";
+import { measuredPages, pageKey, pageStampPath, readStamp, STATE_STAMP, STATES_UNITS, SWEEP_STAMP_VERSION, UNITS_VERSION } from "../lib/sweepstamp.ts";
 import { inOrder, Slots, sweepAtOnce, Turns, withSpacing } from "../lib/atonce.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadRun, type FormErrorState, type PageData, type RunData, type States } from "../lib/rundata.ts";
 import { writeOriginsOf, writesForRun, type WritePermission } from "../lib/writes.ts";
 import { contextState, newTextWatch, type Described, type TextWatch } from "../instruments/activate.ts";
-import { DESKTOP, probeTrigger, type ModelPart } from "../instruments/dialog.ts";
-import { probeForms } from "../instruments/forms.ts";
+import { DESKTOP, probeTrigger, type ModelPart, type RevealedEngines } from "../instruments/dialog.ts";
+import { formKey, formShotName, probeForms } from "../instruments/forms.ts";
 import { probeHoverTarget } from "../instruments/hover.ts";
 import { browserListeners, firstKeyReaction, KEYS, leaveTextEntry, probeArrowFocus } from "../instruments/keys.ts";
 import { arrowReach, triesArrows } from "../instruments/keyboard.ts";
 import { progressLine, sayingItRuns, StepStop, STILL_RUNNING_MS, withinTime as limited } from "../instruments/limit.ts";
 import { ProgressFile } from "../lib/progress.ts";
+import { copy, note, reachedCap, TracedSet, Units, type TracedStore, type UnitsFile } from "../lib/units.ts";
 import { DELEGATING, DOWN_EVENTS, downEventTargets, downKind, probeDownEvent, type DownTarget } from "../instruments/pointer.ts";
 import { MAX_SETTINGS, probeSettings, watchWrites } from "../instruments/settings.ts";
 import { OriginBlocked } from "../session/blockade.ts";
@@ -77,6 +78,56 @@ function laneOf(group: Lane): Lane {
   const fork = group.sweep?.fork() ?? null;
   return { guard: fork?.guard ?? { active: false, blocked: 0 }, sweep: fork, skipped: [], windows: new Map(), ...(group.group ? { group: group.group } : {}) };
 }
+
+/** What a lane noted beside the results of one unit of probes: what it skipped, where it reached embedded windows, the blockers it closed, the write requests it refused and the socket messages it held back. */
+interface LaneNotes {
+  skipped: Lane["skipped"];
+  windows: [string, Embedded][];
+  sweep: ReturnType<ModelSweep["since"]> | null;
+  blocked: number;
+}
+
+/** How a unit of `Units` takes what the lane it runs in noted, and puts it back when a later run keeps the unit. */
+const laneNotes = {
+  mark: (): { skipped: number; windows: Map<string, { apartNl: string | null; failed: number }>; sweep: ReturnType<ModelSweep["mark"]> | null; blocked: number } => {
+    const own = lane();
+    return { skipped: own.skipped.length, windows: new Map([...own.windows].map(([label, entry]) => [label, { apartNl: entry.apartNl, failed: entry.failedNl.length }])), sweep: own.sweep?.mark() ?? null, blocked: own.guard.blocked };
+  },
+  since: (from: unknown): LaneNotes => {
+    const mark = from as ReturnType<typeof laneNotes.mark>;
+    const own = lane();
+    const windows: [string, Embedded][] = [];
+    for (const [label, entry] of own.windows) {
+      const before = mark.windows.get(label);
+      if (!before) windows.push([label, { ...entry, failedNl: [...entry.failedNl] }]);
+      else if (entry.apartNl !== before.apartNl || entry.failedNl.length > before.failed) windows.push([label, { ...entry, apartNl: entry.apartNl !== before.apartNl ? entry.apartNl : null, failedNl: entry.failedNl.slice(before.failed) }]);
+    }
+    return { skipped: own.skipped.slice(mark.skipped), windows, sweep: mark.sweep && own.sweep ? own.sweep.since(mark.sweep) : null, blocked: own.guard.blocked - mark.blocked };
+  },
+  restore: (notes: LaneNotes): void => {
+    const own = lane();
+    own.skipped.push(...notes.skipped);
+    takeWindows(own.windows, new Map(notes.windows));
+    if (notes.sweep) own.sweep?.restore(notes.sweep);
+    own.guard.blocked += notes.blocked;
+  },
+};
+
+/** A control a run in which someone is logged in leaves alone on purpose: no gap, the same in every run. */
+const LEFT_ALONE = /: logt uit, niet bediend$/;
+
+/** Whether what a unit noted lets a later sweep keep it: nothing skipped or failed, and every blocker closed. A unit with a gap is measured again, which may close it. */
+const notesClean = (notes: LaneNotes): boolean =>
+  notes.skipped.every((entry) => LEFT_ALONE.test(entry.step)) && notes.windows.every(([, entry]) => entry.failedNl.length === 0) && (notes.sweep?.dismissals ?? []).every((entry) => entry.dismissed);
+
+/**
+ * The units of the probes in this run, and what each page and state of the sample was measured as: a unit of a
+ * page is kept by a later sweep only when `collect` left the page as it was, a unit of a state when the state was
+ * captured as it was. Outside a run of `states`, as when a test calls a probe, nothing is kept.
+ */
+let memo: { units: Units; page: (data: PageData) => string | null; state: (opener: StateOpener) => string | null } = { units: new Units(null), page: () => null, state: () => null };
+/** The key of a unit from the things it depends on; null when one of them is not known. */
+const unitKey = (...parts: unknown[]): string | null => (parts.some((part) => part === null || part === undefined) ? null : sha256(canonicalJson(parts)));
 
 /** Take over what a lane noted, after what was taken over before: as one lane would hold it that did both one after the other. */
 function takeLane(into: Lane, from: Lane): void {
@@ -162,7 +213,9 @@ const EXAMPLES_NOT_EXAMINED = 25;
 
 const STEP_TIMEOUT_MS = 180_000;
 /** Each kind of setting is changed once in a run. */
-const seenSettings = new Set<string>();
+const seenSettings = new TracedSet("settings");
+/** The limit check of the settings probe on a set of states: noted, so that a unit holds also when the set is larger than before. */
+const settingsFull = (seen: Set<string>) => (cap: number): boolean => reachedCap(seen, cap);
 
 /**
  * Run one probe step with a time limit. A page that never settles must not stall the
@@ -281,8 +334,58 @@ interface FormsDuringStep {
   sent: FormErrorState[];
 }
 
-/** Per page: what changes by itself, watched once and shared by the triggers there, at every window size (#836). */
-const textWatches = new Map<string, TextWatch>();
+/**
+ * Per page: what changes by itself, watched once and shared by the triggers there, at every window size (#836). A unit
+ * of the form probe notes what it found here when it begins and what it leaves when it ends, so that a later run that
+ * keeps the unit on the wide screen leaves the same watch for the narrow one.
+ */
+class TextWatches implements TracedStore {
+  private readonly watches = new Map<string, TextWatch>();
+  private static plain = (watch: TextWatch | undefined): string | null => (watch ? canonicalJson({ patterns: [...watch.patterns].sort(), regions: [...watch.regions].sort(), watched: watch.watched }) : null);
+  private static from = (plain: string): TextWatch => {
+    const parsed = JSON.parse(plain) as { patterns: string[]; regions: string[]; watched: boolean };
+    return { patterns: new Set(parsed.patterns), regions: new Set(parsed.regions), watched: parsed.watched };
+  };
+
+  of(label: string): TextWatch {
+    const watch = this.watches.get(label) ?? newTextWatch();
+    this.watches.set(label, watch);
+    return watch;
+  }
+
+  /** What a unit on this page finds when it begins. */
+  begin(label: string): void {
+    note("textWatch", "is", label, TextWatches.plain(this.watches.get(label)));
+  }
+
+  /** What a unit on this page leaves when it ends. */
+  end(label: string): void {
+    note("textWatch", "set", label, TextWatches.plain(this.watches.get(label)));
+  }
+
+  clear(): void {
+    this.watches.clear();
+  }
+
+  snapshot(): unknown {
+    return [...this.watches].map(([label, watch]) => [label, TextWatches.plain(watch)]);
+  }
+
+  restore(snapshot: unknown): void {
+    this.watches.clear();
+    for (const [label, plain] of snapshot as [string, string][]) this.watches.set(label, TextWatches.from(plain));
+  }
+
+  replay(op: string, args: unknown[]): boolean {
+    const [label, plain] = args as [string, string | null];
+    if (op === "is") return TextWatches.plain(this.watches.get(label)) === plain;
+    if (op !== "set") return false;
+    if (plain === null) this.watches.delete(label);
+    else this.watches.set(label, TextWatches.from(plain));
+    return true;
+  }
+}
+const textWatches = new TextWatches();
 /** How often a run lets the rule engines look at what an expander revealed: an FAQ of many questions shares one build. */
 const REVEALED_ENGINE_RUNS = 30;
 /**
@@ -290,18 +393,68 @@ const REVEALED_ENGINE_RUNS = 30;
  * of the pages, so the same run spends it on the same triggers. Both are set back at the start of every run: a count of
  * an earlier run in the same process (a test that sweeps twice) would leave the engines out on other triggers.
  */
-const revealedEngines: { left: number; perPage: Map<string, number> } = { left: REVEALED_ENGINE_RUNS, perPage: new Map() };
+class EngineBudget implements RevealedEngines, TracedStore {
+  left = REVEALED_ENGINE_RUNS;
+  readonly perPage = new Map<string, number>();
+
+  reset(): void {
+    this.left = REVEALED_ENGINE_RUNS;
+    this.perPage.clear();
+  }
+
+  spent(): boolean {
+    const spent = this.left <= 0;
+    note("engines", "spent", spent);
+    return spent;
+  }
+
+  fullOn(label: string, limit: number): boolean {
+    const full = (this.perPage.get(label) ?? 0) >= limit;
+    note("engines", "full", label, limit, full);
+    return full;
+  }
+
+  take(label: string): void {
+    note("engines", "take", label);
+    this.left--;
+    this.perPage.set(label, (this.perPage.get(label) ?? 0) + 1);
+  }
+
+  snapshot(): unknown {
+    return { left: this.left, perPage: [...this.perPage] };
+  }
+
+  restore(snapshot: unknown): void {
+    const { left, perPage } = snapshot as { left: number; perPage: [string, number][] };
+    this.left = left;
+    this.perPage.clear();
+    for (const [label, count] of perPage) this.perPage.set(label, count);
+  }
+
+  replay(op: string, args: unknown[]): boolean {
+    if (op === "spent") return this.left <= 0 === args[0];
+    if (op === "full") return ((this.perPage.get(args[0] as string) ?? 0) >= (args[1] as number)) === args[2];
+    if (op !== "take") return false;
+    this.left--;
+    this.perPage.set(args[0] as string, (this.perPage.get(args[0] as string) ?? 0) + 1);
+    return true;
+  }
+}
+const revealedEngines = new EngineBudget();
 
 /** The states of the site model a trigger can open on the page itself: a component with a recipe and a postcondition outside an embedded window. */
 function modelParts(): ModelPart[] {
-  const model = lane().sweep?.model;
+  return modelPartsOf(lane().sweep);
+}
+
+function modelPartsOf(sweep: ModelSweep | null): ModelPart[] {
+  const model = sweep?.model;
   if (!model) return [];
   return model.components.flatMap((component) => (component.recipe && component.postcondition && !component.frame && !component.postcondition.frame ? [{ id: component.id, postcondition: component.postcondition }] : []));
 }
 
 async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigger: Described, runDir: string, viewport: string, claimForm: (form: FormErrorState) => boolean, stop?: StepStop, forms?: FormsDuringStep): ReturnType<typeof probeTrigger> {
-  const textWatch = textWatches.get(data.label) ?? newTextWatch();
-  textWatches.set(data.label, textWatch);
+  const textWatch = textWatches.of(data.label);
   const page = await freshPage(context, data);
   // A button can submit a form: when the step runs out of time, this window closes (#723).
   stop?.watch(page);
@@ -314,6 +467,7 @@ async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigg
       socketMessagesBlocked: refusedInLane,
       socketMessagesSent,
       seenSettings,
+      settingsFull: settingsFull(seenSettings),
       claimForm,
       textWatch,
       modelParts: modelParts(),
@@ -326,29 +480,34 @@ async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigg
 }
 
 async function probeSingleKeys(open: OpenContext, pages: PageData[]): Promise<States["singleKeys"]> {
-  const perPageFound = await perPage(pages.length, async (index) => {
+  const perPageFound = await perPage(pages.length, (index) => {
     const data = pages[index]!;
-    const reactions: States["singleKeys"]["reactions"] = [];
-    await step("toetsen", index, pages.length, data.label, () =>
-      inContext(open, undefined, (context) =>
-        inWindow(data, "losse toetsen", undefined, async () => {
-          let page = await freshPage(context, data);
-          let rest = KEYS;
-          for (;;) {
-            const reaction = await firstKeyReaction(page, rest);
-            if (!reaction) break;
-            reactions.push({ page: data.label, key: reaction.key, change: reaction.change, details: reaction.details });
-            rest = rest.slice(reaction.index + 1);
-            await page.close();
-            page = await freshPage(context, data);
-          }
-          await page.close();
-        }),
-      ),
-    );
-    return reactions;
+    return memo.units.unit(`keys:${data.item.slug}`, memo.page(data), () => singleKeysOnPage(open, data, index, pages.length), laneNotes, { stands: (_found, noted) => notesClean(noted) });
   });
   return { pagesExamined: pages.length, keysPressed: KEYS, reactions: perPageFound.flat() };
+}
+
+/** The single keys on one page of the sample: after a reaction the page loads again and the rest of the keys follow. */
+async function singleKeysOnPage(open: OpenContext, data: PageData, index: number, of: number): Promise<States["singleKeys"]["reactions"]> {
+  const reactions: States["singleKeys"]["reactions"] = [];
+  await step("toetsen", index, of, data.label, () =>
+    inContext(open, undefined, (context) =>
+      inWindow(data, "losse toetsen", undefined, async () => {
+        let page = await freshPage(context, data);
+        let rest = KEYS;
+        for (;;) {
+          const reaction = await firstKeyReaction(page, rest);
+          if (!reaction) break;
+          reactions.push({ page: data.label, key: reaction.key, change: reaction.change, details: reaction.details });
+          rest = rest.slice(reaction.index + 1);
+          await page.close();
+          page = await freshPage(context, data);
+        }
+        await page.close();
+      }),
+    ),
+  );
+  return reactions;
 }
 
 type StateKeys = NonNullable<States["singleKeys"]["states"]>[number];
@@ -382,23 +541,28 @@ async function keysInState(opener: StateOpener & { open: NonNullable<StateOpener
 }
 
 /** The single keys in every state of the model: a shortcut that only works while a dialog or panel is open is found there. */
-export async function probeSingleKeysInStates(model: ModelSweep, kept: (opener: StateOpener) => StateKeys | null = () => null): Promise<StateKeys[]> {
+export async function probeSingleKeysInStates(model: ModelSweep): Promise<StateKeys[]> {
   const rows: StateKeys[] = [];
   // A blocker is the same at every size and scheme; its first variant stands for it.
   const openers = model.openers().filter((entry) => entry.primary);
   for (const [index, opener] of openers.entries()) {
-    const known = kept(opener);
-    if (known) {
-      rows.push(known);
-      continue;
-    }
     const notExamined = (reasonNl: string): StateKeys => ({ state: opener.base.id, examined: false, reasonNl, focusAfterOpening: null, focusTakenOutOfTextField: false, keysPressed: 0, reactions: [] });
     const open = opener.open;
     if (!open) rows.push(notExamined(`de verkenner kon het niet openen: ${opener.notOpenedNl ?? ""}`));
     else {
-      say("toetsen in toestand", index, openers.length, opener.base.id);
-      const stop = new StepStop();
-      rows.push(await withinTime(opener.base.id, "toetsen in toestand", notExamined(`geen antwoord binnen ${STEP_TIMEOUT_MS / 1000} seconden`), () => keysInState({ ...opener, open }, stop), STEP_TIMEOUT_MS, stop));
+      rows.push(
+        await memo.units.unit(
+          `keys-state:${opener.base.id}`,
+          memo.state(opener),
+          () => {
+            say("toetsen in toestand", index, openers.length, opener.base.id);
+            const stop = new StepStop();
+            return withinTime(opener.base.id, "toetsen in toestand", notExamined(`geen antwoord binnen ${STEP_TIMEOUT_MS / 1000} seconden`), () => keysInState({ ...opener, open }, stop), STEP_TIMEOUT_MS, stop);
+          },
+          laneNotes,
+          { stands: (row, noted) => row.examined && notesClean(noted) },
+        ),
+      );
     }
   }
   return rows;
@@ -443,6 +607,29 @@ interface HoverRows {
   iconOnly: NonNullable<HoverCoverage["iconOnly"]>;
   nonControls: number;
 }
+
+/** What a pointer probe chose on a page of an earlier sweep: the controls it found there, the ones it chose, what it found, and whether it got to each of them. */
+interface PageChoice<Target, Rows> {
+  targets: Target[];
+  chosen: number[];
+  rows: Rows;
+  complete: boolean;
+}
+
+/** How a page of a pointer probe went: kept from an earlier sweep, or gone over now, with what a later sweep keeps of it. */
+interface PageOutcome<Target, Rows> {
+  kept: boolean;
+  page: PageChoice<Target, Rows> | null;
+}
+
+/** What a pointer probe chose in a state of the model, for a later sweep to choose again: the window it was in, the controls it found and the ones it chose. */
+interface PlaceTrace<Target> {
+  narrow: boolean;
+  targets: Target[];
+  chosen: number[];
+}
+
+const sameChoice = (chosen: { index: number }[] | number[], before: number[]): boolean => chosen.length === before.length && chosen.every((entry, at) => (typeof entry === "number" ? entry : entry.index) === before[at]);
 
 /**
  * Point at controls and give them focus, a few of each kind. Controls that look and behave
@@ -505,11 +692,66 @@ export class HoverRun implements HoverRows {
     return { kind, named };
   }
 
-  /** Count a control as pointed at; its number names its screenshots. */
-  private take(kind: { examined: number }): number {
+  /** Count a control as pointed at. */
+  private take(kind: { examined: number }): void {
     kind.examined++;
     this.examined++;
-    return this.examined;
+  }
+
+  /**
+   * The controls of a page this probe points at, in their order, each with its number on the page, which names its
+   * screenshots. A number of the page and not of the run: a page a later sweep keeps keeps the names of its screenshots.
+   */
+  private choose(place: Place, targets: HoverTarget[]): { index: number; target: HoverTarget; number: number; named: { page: string; control: string } }[] {
+    const found = { controls: 0, kinds: 0 };
+    const chosen: { index: number; target: HoverTarget; number: number; named: { page: string; control: string } }[] = [];
+    for (const [index, target] of targets.entries()) {
+      const picked = this.pick(place, target, found);
+      if (!picked) continue;
+      this.take(picked.kind);
+      chosen.push({ index, target, number: chosen.length + 1, named: picked.named });
+    }
+    return chosen;
+  }
+
+  /** What the kinds, the counts and the rows hold now, to go back to when a place of an earlier sweep turns out to choose otherwise. */
+  snapshot(): unknown {
+    return { kinds: [...this.kinds].map(([key, kind]) => [key, { controls: [...kind.controls], examined: kind.examined, example: kind.example }]), examined: this.examined, nonControls: this.nonControls, lengths: [this.hover.length, this.contrast.length, this.nonText.length, this.iconOnly.length] };
+  }
+
+  restore(snapshot: unknown): void {
+    const saved = snapshot as { kinds: [string, { controls: string[]; examined: number; example: { page: string; control: string } }][]; examined: number; nonControls: number; lengths: number[] };
+    this.kinds.clear();
+    for (const [key, kind] of saved.kinds) this.kinds.set(key, { controls: new Set(kind.controls), examined: kind.examined, example: kind.example });
+    this.examined = saved.examined;
+    this.nonControls = saved.nonControls;
+    [this.hover.length, this.contrast.length, this.nonText.length, this.iconOnly.length] = saved.lengths as [number, number, number, number];
+  }
+
+  /** Add what a place found to rows of the same kind. */
+  static add(into: HoverRows, rows: HoverRows): void {
+    into.hover.push(...rows.hover);
+    into.contrast.push(...rows.contrast);
+    into.nonText.push(...rows.nonText);
+    into.iconOnly.push(...rows.iconOnly);
+    into.nonControls += rows.nonControls;
+  }
+
+  /**
+   * What `on` chooses in a state of an earlier sweep, given the controls it found there: chosen as `on` chooses when
+   * the state stays open to the end, without pointing at anything. The counts are those `on` returns.
+   */
+  replayOn(place: Place, targets: HoverTarget[]): { found: { controls: number; kinds: number; pointedAt: number; complete: boolean }; chosen: number[] } {
+    const found = { controls: 0, kinds: 0, pointedAt: 0, complete: true };
+    const chosen: number[] = [];
+    for (const [index, target] of targets.entries()) {
+      const picked = this.pick(place, target, found);
+      if (!picked) continue;
+      this.take(picked.kind);
+      found.pointedAt++;
+      chosen.push(index);
+    }
+    return { found, chosen };
   }
 
   private async point(page: Page, place: Place, target: HoverTarget, number: number, named: { page: string; control: string }, into: HoverRows): Promise<void> {
@@ -530,10 +772,11 @@ export class HoverRun implements HoverRows {
    * is there. For a state of the model, which may not open again. Returns how many controls and kinds
    * were new here and how many were pointed at.
    */
-  async on(place: Place, source: PageSource, progress: (done: number, of: number) => void = () => undefined): Promise<{ controls: number; kinds: number; pointedAt: number; complete: boolean }> {
+  async on(place: Place, source: PageSource, progress: (done: number, of: number) => void = () => undefined, trace?: PlaceTrace<HoverTarget>): Promise<{ controls: number; kinds: number; pointedAt: number; complete: boolean }> {
     const first = await source();
     if (!first) return { controls: 0, kinds: 0, pointedAt: 0, complete: false };
     const targets = await HoverRun.targets(first);
+    if (trace) Object.assign(trace, { narrow: place.narrow, targets, chosen: [] });
     const found = { controls: 0, kinds: 0, pointedAt: 0, complete: true };
     for (const [index, target] of targets.entries()) {
       const picked = this.pick(place, target, found);
@@ -543,10 +786,11 @@ export class HoverRun implements HoverRows {
         found.complete = false;
         break;
       }
-      const number = this.take(picked.kind);
+      this.take(picked.kind);
       found.pointedAt++;
+      trace?.chosen.push(index);
       progress(index, targets.length);
-      await this.point(page, place, target, number, picked.named, this);
+      await this.point(page, place, target, found.pointedAt, picked.named, this);
     }
     return found;
   }
@@ -557,24 +801,37 @@ export class HoverRun implements HoverRows {
    * found goes into `into`, which the caller keeps in the order of the pages. A page of the sample
    * loads again when asked, so every control chosen is pointed at, as `on` would have done.
    */
-  async onPage(place: Place, source: PageSource, into: HoverRows, order: PageTurn, progress: (done: number, of: number) => void = () => undefined): Promise<void> {
-    const first = await source();
-    if (!first) return;
-    const targets = await HoverRun.targets(first);
-    await order.turn();
-    const found = { controls: 0, kinds: 0 };
-    const chosen: { index: number; target: HoverTarget; number: number; named: { page: string; control: string } }[] = [];
-    for (const [index, target] of targets.entries()) {
-      const picked = this.pick(place, target, found);
-      if (picked) chosen.push({ index, target, number: this.take(picked.kind), named: picked.named });
+  async onPage(place: Place, source: PageSource, into: HoverRows, order: PageTurn, progress: (done: number, of: number) => void = () => undefined, earlier: PageChoice<HoverTarget, HoverRows> | null = null): Promise<PageOutcome<HoverTarget, HoverRows>> {
+    // A page an earlier sweep went over, as it was: at its turn it chooses from the controls it had then. When that is what it chose then, what it found stands.
+    let turned = false;
+    if (earlier) {
+      await order.turn();
+      turned = true;
+      const before = this.snapshot();
+      if (sameChoice(this.choose(place, earlier.targets), earlier.chosen)) {
+        HoverRun.add(into, earlier.rows);
+        order.chosen();
+        return { kept: true, page: earlier };
+      }
+      this.restore(before);
     }
+    const first = await source();
+    if (!first) return { kept: false, page: null };
+    const targets = await HoverRun.targets(first);
+    if (!turned) await order.turn();
+    const chosen = this.choose(place, targets);
     order.chosen();
+    let complete = true;
     for (const { index, target, number, named } of chosen) {
       const page = await source();
-      if (!page) break;
+      if (!page) {
+        complete = false;
+        break;
+      }
       progress(index, targets.length);
       await this.point(page, place, target, number, named, into);
     }
+    return { kept: false, page: { targets, chosen: chosen.map((entry) => entry.index), rows: into, complete } };
   }
 
   coverage(): Pick<HoverCoverage, "limit" | "perKind" | "found" | "kinds" | "examined" | "notExamined" | "sameKindNotExamined" | "notExaminedExamples" | "nonControlsExamined"> {
@@ -656,16 +913,44 @@ export class DownRun {
     return done;
   }
 
+  /** What the kinds and rows hold now, to go back to when a place of an earlier sweep turns out to choose otherwise. */
+  snapshot(): unknown {
+    return { seen: [...this.seen], left: [...this.left], lengths: [this.results.length, this.gone.length] };
+  }
+
+  restore(snapshot: unknown): void {
+    const saved = snapshot as { seen: string[]; left: [string, { page: string; control: string }][]; lengths: number[] };
+    this.seen.clear();
+    for (const key of saved.seen) this.seen.add(key);
+    this.left.clear();
+    for (const [key, entry] of saved.left) this.left.set(key, entry);
+    [this.results.length, this.gone.length] = saved.lengths as [number, number];
+  }
+
+  /** The controls of a place this probe presses, in their order. */
+  private choose(place: Place, targets: DownTarget[]): { index: number; target: DownTarget }[] {
+    return [...targets.entries()].filter(([, target]) => this.pick(place, target, { kindsFound: 0 })).map(([index, target]) => ({ index, target }));
+  }
+
+  /** What `on` chooses in a state of an earlier sweep, given the controls it found there, as when the state stays open to the end. */
+  replayOn(place: Place, targets: DownTarget[]): { kindsFound: number; chosen: number[] } {
+    const found = { kindsFound: 0 };
+    const chosen = [...targets.entries()].filter(([, target]) => this.pick(place, target, found)).map(([index]) => index);
+    return { kindsFound: found.kindsFound, chosen };
+  }
+
   /** Go over the controls of a state of the model, one after the other: when the state does not open again, the controls after it are not noted. */
-  async on(place: Place, source: PageSource, listening: Set<string>, delegated: boolean, progress: (done: number, of: number) => void = () => undefined): Promise<{ kindsFound: number; pressed: number; complete: boolean }> {
+  async on(place: Place, source: PageSource, listening: Set<string>, delegated: boolean, progress: (done: number, of: number) => void = () => undefined, trace?: PlaceTrace<DownTarget>): Promise<{ kindsFound: number; pressed: number; complete: boolean }> {
     const first = await source();
     if (!first) return { kindsFound: 0, pressed: 0, complete: false };
     const targets = await downEventTargets(first, listening, delegated);
+    if (trace) Object.assign(trace, { narrow: place.narrow, targets, chosen: [] });
     const found = { kindsFound: 0, pressed: 0, complete: true };
     // Whether the next control gets a fresh page carries over from one control to the next.
     const state = { fresh: false };
     for (const [index, target] of targets.entries()) {
       if (!this.pick(place, target, found)) continue;
+      trace?.chosen.push(index);
       const done = await this.press(place, source, [{ index, target }], targets.length, listening, delegated, this, progress, state);
       found.pressed += done.pressed;
       if (!done.complete) {
@@ -681,14 +966,29 @@ export class DownRun {
    * chooses the kinds it presses, then presses them while the next page chooses. What it found goes
    * into `into`, which the caller keeps in the order of the pages.
    */
-  async onPage(place: Place, source: PageSource, listening: Set<string>, delegated: boolean, into: DownRows, order: PageTurn, progress: (done: number, of: number) => void = () => undefined): Promise<void> {
+  async onPage(place: Place, source: PageSource, listening: Set<string>, delegated: boolean, into: DownRows, order: PageTurn, progress: (done: number, of: number) => void = () => undefined, earlier: PageChoice<DownTarget, DownRows> | null = null): Promise<PageOutcome<DownTarget, DownRows>> {
+    // A page an earlier sweep went over, as it was: when it chooses what it chose then, what it found stands.
+    let turned = false;
+    if (earlier) {
+      await order.turn();
+      turned = true;
+      const before = this.snapshot();
+      if (sameChoice(this.choose(place, earlier.targets), earlier.chosen)) {
+        into.results.push(...earlier.rows.results);
+        into.gone.push(...earlier.rows.gone);
+        order.chosen();
+        return { kept: true, page: earlier };
+      }
+      this.restore(before);
+    }
     const first = await source();
-    if (!first) return;
+    if (!first) return { kept: false, page: null };
     const targets = await downEventTargets(first, listening, delegated);
-    await order.turn();
-    const chosen = [...targets.entries()].filter(([, target]) => this.pick(place, target, { kindsFound: 0 })).map(([index, target]) => ({ index, target }));
+    if (!turned) await order.turn();
+    const chosen = this.choose(place, targets);
     order.chosen();
-    await this.press(place, source, chosen, targets.length, listening, delegated, into, progress);
+    const done = await this.press(place, source, chosen, targets.length, listening, delegated, into, progress);
+    return { kept: false, page: { targets, chosen: chosen.map((entry) => entry.index), rows: into, complete: done.complete } };
   }
 }
 
@@ -803,13 +1103,18 @@ async function documentListens(page: Page, ownOfBrowser: Record<string, Record<s
 }
 
 /** The pointer probes in one state of the model: what is in the state and was not on a page is pointed at and pressed. */
-export async function pointerInState(opener: OpenableState, hovering: HoverRun, pressing: DownRun, ownOfBrowser: Record<string, Record<string, number>>, stop?: StepStop): Promise<{ hover: HoverInState; down: DownInState }> {
+export async function pointerInState(opener: OpenableState, hovering: HoverRun, pressing: DownRun, ownOfBrowser: Record<string, Record<string, number>>, stop?: StepStop, trace?: { hover?: PlaceTrace<HoverTarget>; down?: PlaceTrace<DownTarget> & { delegated: boolean } }): Promise<{ hover: HoverInState; down: DownInState }> {
   const id = opener.base.id;
-  const pointed = await inState(opener, (source, narrow) => hovering.on({ label: id, narrow, state: id, shot: `state-${id}` }, source), stop);
+  const hoverTrace = trace ? ({} as PlaceTrace<HoverTarget>) : undefined;
+  const pointed = await inState(opener, (source, narrow) => hovering.on({ label: id, narrow, state: id, shot: `state-${id}` }, source, undefined, hoverTrace), stop);
+  const downTrace = trace ? ({} as PlaceTrace<DownTarget> & { delegated: boolean }) : undefined;
   const pressed = await inState(opener, async (source, narrow) => {
     const page = await source();
-    return pressing.on({ label: id, narrow, state: id, shot: `state-${id}` }, source, new Set(), page ? await documentListens(page, ownOfBrowser) : false);
+    const delegated = page ? await documentListens(page, ownOfBrowser) : false;
+    if (downTrace) downTrace.delegated = delegated;
+    return pressing.on({ label: id, narrow, state: id, shot: `state-${id}` }, source, new Set(), delegated, undefined, downTrace);
   }, stop);
+  if (trace) Object.assign(trace, { hover: hoverTrace, down: downTrace });
   return {
     hover: { state: id, viewport: pointed.viewport, examined: pointed.examined, reasonNl: pointed.reasonNl, controls: pointed.found?.controls ?? 0, kinds: pointed.found?.kinds ?? 0, pointedAt: pointed.found?.pointedAt ?? 0 },
     down: { state: id, viewport: pressed.viewport, examined: pressed.examined, reasonNl: pressed.reasonNl, kindsFound: pressed.found?.kindsFound ?? 0, pressed: pressed.found?.pressed ?? 0 },
@@ -843,13 +1148,26 @@ const samplePlaces = (pages: PageData[], narrowPages: PageData[]): SamplePlace[]
  * (see `PageTurn`), so that a limit is used up in the order of the pages, as with one after the
  * other. Returns per page, in their order, what it found and whether it was gone over to the end.
  */
-function overPages<P extends SamplePlace, R>(open: OpenContext, places: P[], probe: string, probeNl: string, rows: () => R, work: (place: P, source: PageSource, into: R, order: PageTurn, progress: (done: number, of: number) => void) => Promise<void>): Promise<{ rows: R; reached: boolean }[]> {
+function overPages<P extends SamplePlace, R, T>(
+  open: OpenContext,
+  places: P[],
+  probe: string,
+  probeNl: string,
+  rows: () => R,
+  unitOf: (place: P) => { id: string; key: string | null },
+  work: (place: P, source: PageSource, into: R, order: PageTurn, progress: (done: number, of: number) => void, earlier: PageChoice<T, R> | null) => Promise<PageOutcome<T, R>>,
+): Promise<{ rows: R; reached: boolean }[]> {
   const turns = new Turns(places.length);
   return perPage(places.length, async (at) => {
     const place = places[at]!;
     const { data, narrow, index, of } = place;
     const name = narrow ? `${probe} smal` : probe;
     const into = rows();
+    // A page an earlier sweep went over to the end, as it was, may keep what it found: the probe decides at its turn.
+    const unit = unitOf(place);
+    const earlier = memo.units.previous<PageChoice<T, R>, LaneNotes>(unit.id, unit.key);
+    const mark = laneNotes.mark();
+    let outcome: PageOutcome<T, R> | null = null;
     try {
       say(name, index, of, data.label);
       const quiet = { since: Date.now() };
@@ -863,13 +1181,21 @@ function overPages<P extends SamplePlace, R>(open: OpenContext, places: P[], pro
         const { source, close } = pageSource(context, data);
         return inWindow(data, narrow ? `${probeNl} op een smal scherm` : probeNl, false, async () => {
           try {
-            await work(place, source, into, { turn: () => turns.turn(at), chosen: () => turns.done(at) }, progress);
+            outcome = await work(place, source, into, { turn: () => turns.turn(at), chosen: () => turns.done(at) }, progress, earlier?.out.complete ? copy(earlier.out) : null);
             return true;
           } finally {
             await close();
           }
         });
       });
+      const done = outcome as PageOutcome<T, R> | null;
+      if (done?.kept && earlier) {
+        laneNotes.restore(copy(earlier.notes));
+        memo.units.keep(unit.id, earlier);
+      } else {
+        const noted = laneNotes.since(mark);
+        memo.units.measuredNow(unit.id, reached && unit.key !== null && done?.page?.complete && notesClean(noted) ? { key: unit.key, ops: [], out: done.page, notes: noted } : null);
+      }
       return { rows: into, reached };
     } finally {
       // A page that did not get to choose, because it did not load, lets the next one choose.
@@ -881,8 +1207,14 @@ function overPages<P extends SamplePlace, R>(open: OpenContext, places: P[], pro
 /** The hover probe on every page of the sample in the default window, and on one page of each page type in the narrow one. */
 async function probeHover(open: OpenContext, pages: PageData[], narrowPages: PageData[], run: HoverRun): Promise<string[]> {
   const places = samplePlaces(pages, narrowPages);
-  const done = await overPages(open, places, "aanwijzen", "aanwijzen", HoverRun.rows, ({ data, narrow }, source, into, order, progress) =>
-    run.onPage({ label: data.label, narrow, shot: `${slugForUrl(data.item.url)}${narrow ? "-smal" : ""}` }, source, into, order, progress),
+  const done = await overPages<SamplePlace, HoverRows, HoverTarget>(
+    open,
+    places,
+    "aanwijzen",
+    "aanwijzen",
+    HoverRun.rows,
+    ({ data, narrow }) => ({ id: `hover:${data.item.slug}${narrow ? ":smal" : ""}`, key: memo.page(data) }),
+    ({ data, narrow }, source, into, order, progress, earlier) => run.onPage({ label: data.label, narrow, shot: `${slugForUrl(data.item.url)}${narrow ? "-smal" : ""}` }, source, into, order, progress, earlier),
   );
   for (const { rows } of done) run.keep(rows);
   return places.filter((place, at) => place.narrow && done[at]!.reached).map((place) => place.data.label);
@@ -901,8 +1233,15 @@ async function probeDownEvents(open: OpenContext, pages: PageData[], narrowPages
   });
   const listens = (place: (typeof places)[number]): boolean => place.listening.size > 0 || place.delegated;
   const probed = places.filter(listens);
-  const done = await overPages(open, probed, "indrukken", "indrukken en elders loslaten", DownRun.rows, ({ data, narrow, listening, delegated }, source, into, order, progress) =>
-    run.onPage({ label: data.label, narrow, shot: slugForUrl(data.item.url) }, source, listening, delegated, into, order, progress),
+  const done = await overPages<(typeof probed)[number], DownRows, DownTarget>(
+    open,
+    probed,
+    "indrukken",
+    "indrukken en elders loslaten",
+    DownRun.rows,
+    // What a page listens for beside the test browser itself decides what is pressed there.
+    ({ data, narrow, listening, delegated }) => ({ id: `down:${data.item.slug}${narrow ? ":smal" : ""}`, key: unitKey(memo.page(data), [...listening].sort(), delegated) }),
+    ({ data, narrow, listening, delegated }, source, into, order, progress, earlier) => run.onPage({ label: data.label, narrow, shot: slugForUrl(data.item.url) }, source, listening, delegated, into, order, progress, earlier),
   );
   for (const { rows } of done) run.keep(rows);
   const onPages = places.filter((place) => !place.narrow);
@@ -918,25 +1257,70 @@ async function probeDownEvents(open: OpenContext, pages: PageData[], narrowPages
  * The pointer probes in every state of the model, each state once: a blocker in its first variant.
  * A state for which `kept` says yes is left alone: an earlier sweep probed it with the same recipe.
  */
-export async function probePointerInStates(model: ModelSweep, hovering: HoverRun, pressing: DownRun, ownOfBrowser: Record<string, Record<string, number>>, kept: (opener: StateOpener) => boolean = () => false): Promise<{ hover: HoverInState[]; down: DownInState[] }> {
+export async function probePointerInStates(model: ModelSweep, hovering: HoverRun, pressing: DownRun, ownOfBrowser: Record<string, Record<string, number>>): Promise<{ hover: HoverInState[]; down: DownInState[] }> {
   const rows = { hover: [] as HoverInState[], down: [] as DownInState[] };
   const openers = model.openers().filter((entry) => entry.primary);
   for (const [index, opener] of openers.entries()) {
-    if (kept(opener)) continue;
     const id = opener.base.id;
     const notExamined = (reasonNl: string): { hover: HoverInState; down: DownInState } => ({ hover: { state: id, viewport: null, examined: false, reasonNl, controls: 0, kinds: 0, pointedAt: 0 }, down: { state: id, viewport: null, examined: false, reasonNl, kindsFound: 0, pressed: 0 } });
     const open = opener.open;
     let row: { hover: HoverInState; down: DownInState };
     if (!open) row = notExamined(`de verkenner kon het niet openen: ${opener.notOpenedNl ?? ""}`);
-    else {
+    else row = await pointerInStateUnit({ ...opener, open }, hovering, pressing, ownOfBrowser, () => {
       say("aanwijzen en indrukken in toestand", index, openers.length, id);
       const stop = new StepStop();
-      row = await withinTime(id, "aanwijzen en indrukken in toestand", notExamined(`geen antwoord binnen ${STATE_PROBE_TIMEOUT_MS / 1000} seconden`), () => pointerInState({ ...opener, open }, hovering, pressing, ownOfBrowser, stop), STATE_PROBE_TIMEOUT_MS, stop);
-    }
+      const trace: { hover?: PlaceTrace<HoverTarget>; down?: PlaceTrace<DownTarget> & { delegated: boolean } } = {};
+      return withinTime(id, "aanwijzen en indrukken in toestand", notExamined(`geen antwoord binnen ${STATE_PROBE_TIMEOUT_MS / 1000} seconden`), () => pointerInState({ ...opener, open }, hovering, pressing, ownOfBrowser, stop, trace), STATE_PROBE_TIMEOUT_MS, stop).then((found) => ({ found, trace }));
+    });
     rows.hover.push(row.hover);
     rows.down.push(row.down);
   }
   return rows;
+}
+
+/** What pointing and pressing in a state found and chose, for a later sweep: the rows of the state, and what it added to the rows of the run. */
+interface PointerStateChoice {
+  row: { hover: HoverInState; down: DownInState };
+  hover: PlaceTrace<HoverTarget>;
+  down: PlaceTrace<DownTarget> & { delegated: boolean };
+  added: { hover: HoverRows; down: DownRows };
+}
+
+/**
+ * The pointer probes in one state as a unit: kept from an earlier sweep when the state was captured as it was and
+ * both probes choose in it what they chose then, given what the pages and states before it took; measured otherwise.
+ */
+async function pointerInStateUnit(opener: OpenableState, hovering: HoverRun, pressing: DownRun, ownOfBrowser: Record<string, Record<string, number>>, measure: () => Promise<{ found: { hover: HoverInState; down: DownInState }; trace: { hover?: PlaceTrace<HoverTarget>; down?: PlaceTrace<DownTarget> & { delegated: boolean } } }>): Promise<{ hover: HoverInState; down: DownInState }> {
+  const id = opener.base.id;
+  const unitId = `pointer-state:${id}`;
+  const key = unitKey(memo.state(opener), ownOfBrowser);
+  const earlier = memo.units.previous<PointerStateChoice, LaneNotes>(unitId, key);
+  if (earlier) {
+    const [hoverBefore, downBefore] = [hovering.snapshot(), pressing.snapshot()];
+    const shot = `state-${id}`;
+    const pointed = hovering.replayOn({ label: id, narrow: earlier.out.hover.narrow, state: id, shot }, earlier.out.hover.targets);
+    const pressed = pressing.replayOn({ label: id, narrow: earlier.out.down.narrow, state: id, shot }, earlier.out.down.targets);
+    if (sameChoice(pointed.chosen, earlier.out.hover.chosen) && sameChoice(pressed.chosen, earlier.out.down.chosen)) {
+      const kept = memo.units.keep(unitId, earlier);
+      HoverRun.add(hovering, kept.added.hover);
+      pressing.keep(kept.added.down);
+      laneNotes.restore(copy(earlier.notes));
+      return kept.row;
+    }
+    hovering.restore(hoverBefore);
+    pressing.restore(downBefore);
+  }
+  const mark = laneNotes.mark();
+  const lengths = { hover: [hovering.hover.length, hovering.contrast.length, hovering.nonText.length, hovering.iconOnly.length], nonControls: hovering.nonControls, down: [pressing.results.length, pressing.gone.length] };
+  const { found, trace } = await measure();
+  const noted = laneNotes.since(mark);
+  const added = {
+    hover: { hover: hovering.hover.slice(lengths.hover[0]), contrast: hovering.contrast.slice(lengths.hover[1]), nonText: hovering.nonText.slice(lengths.hover[2]), iconOnly: hovering.iconOnly.slice(lengths.hover[3]), nonControls: hovering.nonControls - lengths.nonControls },
+    down: { results: pressing.results.slice(lengths.down[0]), gone: pressing.gone.slice(lengths.down[1]) },
+  };
+  const stands = key !== null && found.hover.examined && found.down.examined && trace.hover !== undefined && trace.down !== undefined && notesClean(noted);
+  memo.units.measuredNow(unitId, stands ? { key, ops: [], out: { row: found, hover: trace.hover!, down: trace.down!, added } satisfies PointerStateChoice, notes: noted } : null);
+  return found;
 }
 
 type FormsInStateRow = NonNullable<States["formsInStates"]>[number];
@@ -996,7 +1380,7 @@ export async function formsInState(opener: OpenableState, shared: FormsInStatesR
       const page = await source();
       if (!page) return { complete: false, rows: [] as SettingRow[] };
       // Without openedVia in the kind: a setting the pages already had is the same setting here.
-      const rows = await probeSettings(page, { label, openedVia: null, seen: shared.seen, ...(shared.cap !== undefined ? { cap: shared.cap } : {}), ...(shared.known ? { known: shared.known } : {}), capped, writesHeld: true });
+      const rows = await probeSettings(page, { label, openedVia: null, seen: shared.seen, full: settingsFull(shared.seen), ...(shared.cap !== undefined ? { cap: shared.cap } : {}), ...(shared.known ? { known: shared.known } : {}), capped, writesHeld: true });
       return { complete: true, rows: rows.map((row) => ({ ...row, openedVia, state: id })) };
     },
     stop,
@@ -1018,13 +1402,12 @@ export async function formsInState(opener: OpenableState, shared: FormsInStatesR
  * out of time is kept, and what it claimed but did not finish is given back (#723). A state for
  * which `kept` says yes is left alone: an earlier sweep probed it with the same recipe.
  */
-export async function probeFormsInStates(model: ModelSweep, shared: FormsInStatesRun, kept: (opener: StateOpener) => boolean = () => false): Promise<{ rows: FormsInStateRow[]; forms: FormErrorState[]; settings: SettingRow[] }> {
+export async function probeFormsInStates(model: ModelSweep, shared: FormsInStatesRun): Promise<{ rows: FormsInStateRow[]; forms: FormErrorState[]; settings: SettingRow[] }> {
   const found = { rows: [] as FormsInStateRow[], forms: [] as FormErrorState[], settings: [] as SettingRow[] };
   // The states have a limit of their own, on top of what the pages changed: the limit of the pages does not leave them without.
   const run = { ...shared, cap: shared.cap ?? shared.seen.size + MAX_SETTINGS_IN_STATES };
   const openers = model.openers().filter((entry) => entry.primary);
   for (const [index, opener] of openers.entries()) {
-    if (kept(opener)) continue;
     const id = opener.base.id;
     const notExamined = (reasonNl: string): FormsInStateRow => ({ state: id, viewport: null, examined: false, reasonNl, forms: 0, settings: 0 });
     const open = opener.open;
@@ -1032,17 +1415,28 @@ export async function probeFormsInStates(model: ModelSweep, shared: FormsInState
       found.rows.push(notExamined(`de verkenner kon het niet openen: ${opener.notOpenedNl ?? ""}`));
       continue;
     }
-    say("formulieren en instellingen in toestand", index, openers.length, id);
-    const inStep = shared.claims.probe();
-    const during: FormsDuringStep = { done: [], sent: [] };
-    const stop = new StepStop();
-    const done = await withinTime(id, "formulieren en instellingen in toestand", null, () => formsInState({ ...opener, open }, run, inStep.claim, during, stop), STATE_PROBE_TIMEOUT_MS, stop);
-    const forms = [...new Set([...during.done, ...during.sent])];
-    inStep.settle(forms);
-    for (const form of forms) form.state = id;
-    found.forms.push(...forms);
-    found.rows.push(done?.row ?? { ...notExamined(`geen antwoord binnen ${STATE_PROBE_TIMEOUT_MS / 1000} seconden`), forms: forms.length });
-    found.settings.push(...(done?.settings ?? []));
+    const label = shared.labelOf(opener);
+    const done = await memo.units.unit(
+      `forms-state:${id}`,
+      unitKey(memo.state(opener), label),
+      async () => {
+        say("formulieren en instellingen in toestand", index, openers.length, id);
+        const inStep = shared.claims.probe();
+        const during: FormsDuringStep = { done: [], sent: [] };
+        const stop = new StepStop();
+        const probed = await withinTime(id, "formulieren en instellingen in toestand", null, () => formsInState({ ...opener, open }, run, inStep.claim, during, stop), STATE_PROBE_TIMEOUT_MS, stop);
+        const tried = [...new Set([...during.done, ...during.sent])];
+        const forms = [...tried, ...inStep.settle(tried)];
+        for (const form of forms) form.state = id;
+        return { forms, row: probed?.row ?? { ...notExamined(`geen antwoord binnen ${STATE_PROBE_TIMEOUT_MS / 1000} seconden`), forms: forms.length }, settings: probed?.settings ?? [] };
+      },
+      laneNotes,
+      // The limit of the settings in the states follows from what the pages changed: a kept state is held to the limit of now.
+      { context: { cap: { settings: run.cap } }, stands: (out, noted) => out.row.examined && notesClean(noted) },
+    );
+    found.forms.push(...done.forms);
+    found.rows.push(done.row);
+    found.settings.push(...done.settings);
   }
   return found;
 }
@@ -1122,11 +1516,10 @@ export async function arrowFocusInState(opener: OpenableState, label: string, wa
 }
 
 /** The arrow-key probe in every state of the model, each state once: menus are where arrow navigation lives. A state for which `kept` says yes is left alone. */
-export async function probeArrowFocusInStates(model: ModelSweep, labelOf: (opener: StateOpener) => string, walked: Set<string>, kept: (opener: StateOpener) => boolean = () => false): Promise<{ rows: ArrowInStateRow[]; found: ArrowRow[] }> {
+export async function probeArrowFocusInStates(model: ModelSweep, labelOf: (opener: StateOpener) => string, walked: Set<string>): Promise<{ rows: ArrowInStateRow[]; found: ArrowRow[] }> {
   const all = { rows: [] as ArrowInStateRow[], found: [] as ArrowRow[] };
   const openers = model.openers().filter((entry) => entry.primary);
   for (const [index, opener] of openers.entries()) {
-    if (kept(opener)) continue;
     const id = opener.base.id;
     const notExamined = (reasonNl: string): ArrowInStateRow => ({ state: id, viewport: null, examined: false, reasonNl, walks: 0 });
     const open = opener.open;
@@ -1134,46 +1527,22 @@ export async function probeArrowFocusInStates(model: ModelSweep, labelOf: (opene
       all.rows.push(notExamined(`de verkenner kon het niet openen: ${opener.notOpenedNl ?? ""}`));
       continue;
     }
-    say("pijltoetsen in toestand", index, openers.length, id);
-    const stop = new StepStop();
-    const done = await withinTime(id, "pijltoetsen in toestand", { row: notExamined(`geen antwoord binnen ${STEP_TIMEOUT_MS / 1000} seconden`), found: [] as ArrowRow[] }, () => arrowFocusInState({ ...opener, open }, labelOf(opener), walked, stop), STEP_TIMEOUT_MS, stop);
+    const label = labelOf(opener);
+    const done = await memo.units.unit(
+      `arrows-state:${id}`,
+      unitKey(memo.state(opener), label),
+      () => {
+        say("pijltoetsen in toestand", index, openers.length, id);
+        const stop = new StepStop();
+        return withinTime(id, "pijltoetsen in toestand", { row: notExamined(`geen antwoord binnen ${STEP_TIMEOUT_MS / 1000} seconden`), found: [] as ArrowRow[] }, () => arrowFocusInState({ ...opener, open }, label, walked, stop), STEP_TIMEOUT_MS, stop);
+      },
+      laneNotes,
+      { stands: (out, noted) => out.row.examined && notesClean(noted) },
+    );
     all.rows.push(done.row);
     all.found.push(...done.found);
   }
   return all;
-}
-
-/**
- * When what was found on the pages is taken over: the form, settings and arrow-key probes in the
- * states that an earlier sweep did not probe with the same recipe, also all of them when that sweep
- * was from before these probes. Every form the earlier sweep tried is claimed first, so nothing it
- * sent is sent again; its rows stay. What the earlier sweep found in a state that is probed again is
- * replaced, apart from the forms.
- */
-export async function formsAndArrowsInStatesAgain(sweep: ModelSweep, run: RunData & { states: States }, runDir: string, stands: (opener: StateOpener, rows: { state: string; examined: boolean }[] | undefined) => boolean): Promise<void> {
-  const states = run.states;
-  const claims = new FormClaims();
-  // Also a form of a run from before the address of a form was kept: no form with its fields is sent again.
-  for (const form of states.formErrors) claims.takeEarlier(form);
-  const formsKept = (opener: StateOpener): boolean => stands(opener, states.formsInStates);
-  // A setting of a page or of a state that stands is not changed again: the kinds of the earlier sweep are not known here, its rows are, and they take nothing from the limit.
-  const standing = new Set(sweep.openers().filter(formsKept).map((opener) => opener.base.id));
-  const knownControls = new Set((states.settings ?? []).filter((row) => row.state === undefined || standing.has(row.state)).map((row) => row.control));
-  const formed = await probeFormsInStates(sweep, { outDir: runDir, claims, seen: new Set(), known: knownControls, labelOf: startLabel(run.pages) }, formsKept);
-  const formsRedone = new Set(formed.rows.map((row) => row.state));
-  const settingsBefore = (states.settings ?? []).filter((row) => row.state === undefined || !formsRedone.has(row.state));
-  states.formErrors = [...states.formErrors, ...formed.forms];
-  states.examined.forms = states.formErrors.length;
-  states.settings = [...settingsBefore, ...formed.settings.filter((row) => !knownControls.has(row.control))];
-  states.formsInStates = [...(states.formsInStates ?? []).filter((row) => !formsRedone.has(row.state)), ...formed.rows];
-  const arrowsKept = (opener: StateOpener): boolean => stands(opener, states.arrowFocusInStates);
-  const keptArrows = (states.arrowFocus ?? []).filter((row) => row.state === undefined || sweep.openers().some((opener) => opener.base.id === row.state && arrowsKept(opener)));
-  const walked = arrowWalkedOnPages(run.pages);
-  for (const row of keptArrows) walked.add(row.fromTabStop);
-  const arrowed = await probeArrowFocusInStates(sweep, startLabel(run.pages), walked, arrowsKept);
-  const arrowsRedone = new Set(arrowed.rows.map((row) => row.state));
-  states.arrowFocus = [...keptArrows, ...arrowed.found];
-  states.arrowFocusInStates = [...(states.arrowFocusInStates ?? []).filter((row) => !arrowsRedone.has(row.state)), ...arrowed.rows];
 }
 
 /** The label of the page of the sample a state starts from; the id of the state when it starts elsewhere. */
@@ -1181,28 +1550,31 @@ const startLabel = (pages: PageData[]) => (opener: StateOpener): string => pages
 
 /** Repeat every arrow-key walk from the keyboard probe and watch whether focus alone changes the context. */
 async function arrowFocus(open: OpenContext, pages: PageData[]): Promise<NonNullable<States["arrowFocus"]>> {
-  const perPageFound = await perPage(pages.length, async (index) => {
-    const data = pages[index]!;
-    const walks = data.tabwalk.arrowReach ?? [];
-    const results: NonNullable<States["arrowFocus"]> = [];
-    if (walks.length === 0) return results;
-    say("pijltoetsen", index, pages.length, data.label);
-    await inContext(open, undefined, async (context) => {
-      for (const walk of walks) {
-        await inWindow(data, "pijltoetsen", undefined, async () => {
-          const page = await freshPage(context, data);
-          try {
-            const result = await probeArrowFocus(page, walk, data.label);
-            if (result) results.push(result);
-          } finally {
-            await page.close();
-          }
-        });
-      }
-    });
-    return results;
-  });
+  const perPageFound = await perPage(pages.length, (index) => memo.units.unit(`arrows:${pages[index]!.item.slug}`, memo.page(pages[index]!), () => arrowFocusOnPage(open, pages, index), laneNotes, { stands: (_found, noted) => notesClean(noted) }));
   return perPageFound.flat();
+}
+
+/** Every arrow-key walk of one page of the sample, each on a fresh page. */
+async function arrowFocusOnPage(open: OpenContext, pages: PageData[], index: number): Promise<NonNullable<States["arrowFocus"]>> {
+  const data = pages[index]!;
+  const walks = data.tabwalk.arrowReach ?? [];
+  const results: NonNullable<States["arrowFocus"]> = [];
+  if (walks.length === 0) return results;
+  say("pijltoetsen", index, pages.length, data.label);
+  await inContext(open, undefined, async (context) => {
+    for (const walk of walks) {
+      await inWindow(data, "pijltoetsen", undefined, async () => {
+        const page = await freshPage(context, data);
+        try {
+          const result = await probeArrowFocus(page, walk, data.label);
+          if (result) results.push(result);
+        } finally {
+          await page.close();
+        }
+      });
+    }
+  });
+  return results;
 }
 
 async function listenersOnEmptyPage(context: BrowserContext): Promise<Record<string, Record<string, number>>> {
@@ -1215,88 +1587,83 @@ async function listenersOnEmptyPage(context: BrowserContext): Promise<Record<str
   }
 }
 
+export { formKey };
+
 /**
- * What makes a form the same form on another page: where it sends to and the names of its fields. Two
- * forms that send to different addresses are never one form. A field without a name counts by its type
- * and place, so that two forms whose fields have no name are not taken for one.
+ * The row of a form an earlier sweep sent, where this probe found it: on its page, in its dialog. The sample can be drawn
+ * anew, so the label of then can be another page now. Where it stands comes from the probe: the caller sets the state
+ * or the narrow window, as on its own rows. A picture of an attempt stays only when its name says it is of this form.
  */
-export const formKey = (form: Pick<FormErrorState, "fields" | "action">): string =>
-  [form.action ?? "", ...form.fields.map((field, index) => field.name ?? `${index}:${field.type ?? field.role ?? "?"}`)].join("|");
+function reusedFor(before: FormErrorState, now: FormErrorState): FormErrorState {
+  const { state: _state, viewport: _viewport, ...rest } = copy(before);
+  const own = `-${formShotName(before)}-`;
+  return { ...rest, page: now.page, form: now.form, openedVia: now.openedVia, attempts: rest.attempts.map((attempt) => ({ ...attempt, screenshot: attempt.screenshot?.includes(own) ? attempt.screenshot : null })) };
+}
+
+/** Whether an earlier probe really sent a form: an attempt the site took in, or one with valid test values, which only a probe that may send makes. */
+const formWasSent = (form: FormErrorState): boolean => form.attempts.some((attempt) => (attempt.sent?.length ?? 0) > 0 || attempt.input === "geldige testwaarden");
 
 /**
  * The forms the form probe of a run has taken on. A form with the same key is tried once, on the
  * first page that has it: with permission to send, every other try would send the site the same
  * submission again and spend the budget for sending on it. A form is claimed before its first
- * attempt, so also pages that run at the same time never submit it twice.
+ * attempt, so also pages that run at the same time never submit it twice. Every claim is noted, so
+ * that a later sweep keeps a page only when its forms are claimed as they were.
+ *
+ * `earlier` are the forms of the sweep before in the same run. One that sweep really sent is never
+ * tried again, also when the page or state it is on is measured again: the claim takes it as a run
+ * from scratch would, and the probe gets back the row of that sweep in its place. A run from before
+ * the address of a form was kept (#635) has forms without `action`; such a form counts by its fields,
+ * wherever a form with the same fields sends now.
  */
 export class FormClaims {
-  private readonly claimed = new Set<string>();
-  /** The fields of forms an older run tried without knowing where they send: a form with the same fields is taken, wherever it sends. */
-  private readonly byFieldsOnly = new Set<string>();
+  readonly claimed = new TracedSet("claims");
+  private readonly sent = new Map<string, FormErrorState>();
+  private readonly sentByFields = new Map<string, FormErrorState>();
 
-  /**
-   * Take on a form an earlier run tried. A run from before the address of a form was kept (#635)
-   * has forms without `action`: its key has no address, where a form tried now has one. So that such
-   * a form is not sent again, every form with the same fields counts as taken.
-   */
-  takeEarlier(form: FormErrorState): void {
-    this.claimed.add(formKey(form));
-    if (form.action === undefined) this.byFieldsOnly.add(formKey({ fields: form.fields, action: null }));
+  constructor(earlier: FormErrorState[] = []) {
+    for (const form of earlier) {
+      if (!formWasSent(form)) continue;
+      if (form.action === undefined) this.sentByFields.set(formKey({ fields: form.fields, action: null }), form);
+      else this.sent.set(formKey(form), form);
+    }
   }
 
   /**
    * A claimer for one probe on one page. What that probe claimed but did not finish, because it
    * ran out of time or failed, is given back when it is settled: another page may then try it. A
    * form the probe did finish stays taken, also when the step was cut off afterwards (#723).
-   * A settled probe claims nothing more.
+   * A settled probe claims nothing more. `settle` gives the rows of the forms an earlier sweep sent
+   * that this probe claimed and did not try: they belong with what the probe found.
    */
-  probe(): { claim: (form: FormErrorState) => boolean; settle: (delivered: FormErrorState[]) => void } {
+  probe(): { claim: (form: FormErrorState) => boolean; settle: (delivered: FormErrorState[]) => FormErrorState[] } {
     const taken = new Set<string>();
+    const fromEarlier = new Map<string, FormErrorState>();
     let open = true;
     return {
       claim: (form) => {
         const key = formKey(form);
-        if (!open || this.claimed.has(key) || this.byFieldsOnly.has(formKey({ fields: form.fields, action: null }))) return false;
+        if (!open || this.claimed.has(key)) return false;
         this.claimed.add(key);
         taken.add(key);
-        return true;
+        const before = this.sent.get(key) ?? this.sentByFields.get(formKey({ fields: form.fields, action: null }));
+        if (before === undefined) return true;
+        fromEarlier.set(key, reusedFor(before, form));
+        return false;
       },
       settle: (delivered) => {
         open = false;
-        const kept = new Set(delivered.map(formKey));
+        const kept = new Set([...delivered.map(formKey), ...fromEarlier.keys()]);
         for (const key of taken) if (!kept.has(key)) this.claimed.delete(key);
+        return [...fromEarlier.values()];
       },
     };
   }
 }
 
-interface StatesStamp {
-  /** Hash over every page of the sample as `collect` measured it: the probe goes over all pages and keeps what it saw first, so one changed page makes the whole of it stale. */
-  pages: string | null;
-  /** Per state of the model the key its keys were pressed against. */
-  states: Record<string, string>;
-  /** The origins the run may send to: the form probe submits there for real, and holds back everywhere else. Absent in an older stamp: see `statesStampStands`. */
-  writes?: string[];
-}
-
 /** The origins a run may send to, sorted, as the stamp of `states` keeps them. */
 export const stampWrites = (permission: WritePermission | null): string[] => (permission ? [...new Set(writeOriginsOf(permission))].sort() : []);
 
-/** Whether an earlier form probe really sent: only a probe that may send tries a form with valid test values. */
-export const formsSent = (before: Pick<States, "formErrors"> | undefined): boolean => (before?.formErrors ?? []).some((form) => form.attempts.some((attempt) => attempt.input === "geldige testwaarden"));
-
-/**
- * Whether what an earlier `states` found on the pages stands: no page changed, and the run may send to the same origins as then.
- * A stamp from before the origins were kept counts as made with the permission of now when its form probe really sent, and as made without permission when it did not.
- */
-/**
- * Whether a blocker came up during the earlier probe and stayed: what the probes found on that page is no
- * measurement of it, so the earlier result is not taken over. A refusal for the rest of the run is not a blocker.
- */
-export const blockerStoodInTheWay = (before: Pick<States, "blockers"> | undefined): boolean => (before?.blockers?.notClosed ?? []).some((entry) => !REFUSED_FOR_RUN.test(entry.reasonNl ?? ""));
-
-export const statesStampStands = (stamp: StatesStamp | null, pagesNow: string | null, writesNow: string[], sentBefore: boolean): stamp is StatesStamp =>
-  stamp !== null && pagesNow !== null && stamp.pages === pagesNow && (stamp.writes === undefined ? sentBefore === writesNow.length > 0 : canonicalJson(stamp.writes) === canonicalJson(writesNow));
 
 /**
  * Everything that only shows after interaction: dialogs, form errors, key shortcuts and hover content.
@@ -1330,48 +1697,23 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
     return true;
   };
   mainLane.sweep = sweep;
+  // What each page and state was measured as: a unit of the probes on it is kept only when that did not change.
   const measured = await measuredPages(runDir, run.sample.items);
   const blockers = sweep.blockersKey;
-  const pagesNow = run.sample.items.every((item) => measured[item.slug]?.key === pageKey(blockers, item)) ? sha256(canonicalJson(run.sample.items.map((item) => [item.slug, measured[item.slug]]))) : null;
-  const stateKeys = Object.fromEntries(sweep.openers().filter((opener) => opener.primary).map((opener) => [opener.base.id, opener.key]));
-  const stamp = options.fresh ? null : await readStamp<StatesStamp>(join(runDir, STATES_STAMP));
-  // A states.json from before the non-text contrast under the pointer was measured is not taken over: its pages would count as measured with nothing found.
-  const writesNow = stampWrites(writesForRun(runDir));
-  if (run.states && run.states.hoverNonText !== undefined && !blockerStoodInTheWay(run.states) && statesStampStands(stamp, pagesNow, writesNow, formsSent(run.states))) {
-    try {
-      const before = run.states.singleKeys.states ?? [];
-      let pressedAgain = 0;
-      run.states.singleKeys.states = await probeSingleKeysInStates(sweep, (opener) => {
-        const row = before.find((entry) => entry.state === opener.base.id);
-        if (row && (row.examined || !opener.open) && stamp.states[opener.base.id] === opener.key) return row;
-        pressedAgain++;
-        return null;
-      });
-      // The pointer probes in the states whose recipe changed: what an earlier sweep found in the other states stands.
-      const hoverBefore = run.states.hoverCoverage?.states;
-      const downBefore = run.states.downEventCoverage?.states;
-      if (hoverBefore && downBefore) {
-        const hovering = new HoverRun(runDir, options.limits?.hover);
-        const pressing = new DownRun(options.limits?.down);
-        const again = await probePointerInStates(sweep, hovering, pressing, run.states.browserListeners ?? {}, (opener) => stamp.states[opener.base.id] === opener.key && hoverBefore.some((row) => row.state === opener.base.id && (row.examined || !opener.open)));
-        const stands = (row: { state?: string }): boolean => row.state === undefined || (row.state in stateKeys && !again.hover.some((entry) => entry.state === row.state));
-        run.states.hover = [...run.states.hover.filter(stands), ...hovering.hover];
-        run.states.hoverContrast = [...(run.states.hoverContrast ?? []).filter(stands), ...hovering.contrast];
-        run.states.hoverNonText = [...(run.states.hoverNonText ?? []).filter(stands), ...hovering.nonText];
-        run.states.downEvents = [...(run.states.downEvents ?? []).filter(stands), ...pressing.results];
-        run.states.hoverCoverage = { ...run.states.hoverCoverage!, iconOnly: [...(run.states.hoverCoverage!.iconOnly ?? []).filter(stands), ...hovering.iconOnly], states: [...hoverBefore.filter(stands), ...again.hover] };
-        run.states.downEventCoverage = { ...run.states.downEventCoverage!, states: [...downBefore.filter(stands), ...again.down] };
-      }
-      await formsAndArrowsInStatesAgain(sweep, { ...run, states: run.states }, runDir, (opener, rows) => stamp.states[opener.base.id] === opener.key && (rows ?? []).some((row) => row.state === opener.base.id && (row.examined || !opener.open)));
-      process.stderr.write(`states: geen pagina is veranderd; overgenomen wat op de pagina's is gevonden, en in ${pressedAgain} toestanden de toetsen opnieuw ingedrukt\n`);
-      await writeEvidence(runDir, RUN_FILES, "states", run.states);
-      await writeJson(join(runDir, STATES_STAMP), { pages: pagesNow, states: stateKeys, writes: writesNow } satisfies StatesStamp);
-      await writeManifest(runDir, { command: "states", startedAt, ...run.states.examined, reused: true, statesProbedAgain: pressedAgain }, browser.version());
-      return run.states;
-    } finally {
-      await browser.close();
-    }
+  // The stamp `collect` left for a page: written anew whenever collect measured the page again, also with the same content (a stylesheet that was missing, a rule engine out of time).
+  const pageUnit = new Map<string, string | null>();
+  for (const item of run.sample.items) pageUnit.set(item.slug, measured[item.slug]?.key === pageKey(blockers, item) ? unitKey(await sha256File(pageStampPath(runDir, item.slug))) : null);
+  const stateUnit = new Map<string, string | null>();
+  for (const opener of sweep.openers()) {
+    const stamp = join(runDir, "site-states", opener.base.id, STATE_STAMP);
+    stateUnit.set(opener.base.id, opener.key && existsSync(stamp) ? unitKey(opener.key, await sha256File(stamp)) : null);
   }
+  // What every unit depends on: the version of the sweep, where the run may send, the limits, whether someone is logged in, and the states a button can open.
+  const base = sha256(canonicalJson([UNITS_VERSION, SWEEP_STAMP_VERSION, stampWrites(writesForRun(runDir)), options.limits ?? {}, loggedIn, modelPartsOf(sweep)]));
+  const earlier = options.fresh ? null : await readStamp<UnitsFile>(join(runDir, STATES_UNITS));
+  memo = { units: new Units(earlier !== null && earlier.version === UNITS_VERSION && earlier.base === base ? earlier.units : null), page: (data) => pageUnit.get(data.item.slug) ?? null, state: (opener) => stateUnit.get(opener.base.id) ?? null };
+  const units = memo.units;
+  for (const [name, store] of [["settings", seenSettings], ["engines", revealedEngines], ["textWatch", textWatches]] as const) units.register(name, store);
   /** A browser context of the group that runs now: with its guard, and seeded and watched by its copy of the sweep. */
   const contextOfLane = async (viewport?: { width: number; height: number }): Promise<BrowserContext> => {
     const { guard, sweep: own } = lane();
@@ -1385,62 +1727,89 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
   try {
     seenSettings.clear();
     textWatches.clear();
-    revealedEngines.left = REVEALED_ENGINE_RUNS;
-    revealedEngines.perPage.clear();
+    revealedEngines.reset();
     // The forms, the buttons and the settings. Each distinct trigger is activated once, on the first page that has it.
     const triggersAndForms = async (): Promise<{ dialogs: States["dialogs"]; formErrors: States["formErrors"]; settings: NonNullable<States["settings"]>; triggers: number; inStates: FormsInStateRow[] }> => {
       const allSettings: NonNullable<States["settings"]> = [];
       const dialogs: States["dialogs"] = [];
       const formErrors: States["formErrors"] = [];
-      const seenTriggers = new Set<string>();
-      const formClaims = new FormClaims();
+      const seenTriggers = new TracedSet("triggers");
+      // A form the sweep before really sent is not sent again, also when its page is measured again; with --fresh everything is.
+      const formClaims = new FormClaims(options.fresh ? [] : (run.states?.formErrors ?? []));
+      memo.units.register("triggers", seenTriggers);
+      memo.units.register("claims", formClaims.claimed);
+      /** What one page added, in the order the probe found it. */
+      const take = (found: { dialogs: States["dialogs"]; formErrors: States["formErrors"]; settings: NonNullable<States["settings"]> }): void => {
+        dialogs.push(...found.dialogs);
+        formErrors.push(...found.formErrors);
+        allSettings.push(...found.settings);
+      };
+      // A page is one unit: what it found depends on the page and on what the pages before it took, which the unit notes.
+      const onPage = (id: string, data: PageData, work: (found: { dialogs: States["dialogs"]; formErrors: States["formErrors"]; settings: NonNullable<States["settings"]> }) => Promise<void>) =>
+        memo.units.unit(
+          id,
+          memo.page(data),
+          async () => {
+            const found = { dialogs: [] as States["dialogs"], formErrors: [] as States["formErrors"], settings: [] as NonNullable<States["settings"]> };
+            textWatches.begin(data.label);
+            await work(found);
+            textWatches.end(data.label);
+            return found;
+          },
+          laneNotes,
+          { stands: (_found, noted) => notesClean(noted) },
+        );
       const context = await contextOfLane();
       try {
         for (const [index, data] of run.pages.entries()) {
-          say("formulieren en knoppen", index, run.pages.length, `${data.label} ${data.item.url}`);
-          const inPage = formClaims.probe();
-          const formsStop = new StepStop();
-          const settingsStop = new StepStop();
-          // A form the probe finished before the step ran out stays taken, and so does a form it really sent: only the rest goes back (#723).
-          const formsDuringPage: FormsDuringStep = { done: [], sent: [] };
-          const { triggers } = await withinTime(data.label, "formulieren", { triggers: [] as Described[], inPageForms: [] as FormErrorState[] }, async () => {
-            const page = await freshPage(context, data);
-            formsStop.watch(page);
-            const found = await call<Described[]>(page, "triggers");
-            const forms = await probeForms(page, { label: data.label, url: data.item.url, outDir: runDir, openedVia: null, socketMessagesBlocked: refusedInLane, restore: restore(context, data), claim: inPage.claim, onDone: (form) => formsDuringPage.done.push(form), onSend: (form) => formsDuringPage.sent.push(form) });
-            await page.close();
-            return { triggers: found, inPageForms: forms };
-          }, STEP_TIMEOUT_MS, formsStop);
-          allSettings.push(
-            ...(await withinTime(data.label, "instellingen", [] as NonNullable<States["settings"]>, async () => {
-              const settingsPage = await freshPage(context, data);
-              settingsStop.watch(settingsPage);
-              const changed = await probeSettings(settingsPage, { label: data.label, openedVia: null, seen: seenSettings });
-              await settingsPage.close();
-              return changed;
-            }, STEP_TIMEOUT_MS, settingsStop)),
+          take(
+            await onPage(`forms:${data.item.slug}`, data, async (found) => {
+              say("formulieren en knoppen", index, run.pages.length, `${data.label} ${data.item.url}`);
+              const inPage = formClaims.probe();
+              const formsStop = new StepStop();
+              const settingsStop = new StepStop();
+              // A form the probe finished before the step ran out stays taken, and so does a form it really sent: only the rest goes back (#723).
+              const formsDuringPage: FormsDuringStep = { done: [], sent: [] };
+              const { triggers } = await withinTime(data.label, "formulieren", { triggers: [] as Described[], inPageForms: [] as FormErrorState[] }, async () => {
+                const page = await freshPage(context, data);
+                formsStop.watch(page);
+                const triggersFound = await call<Described[]>(page, "triggers");
+                const forms = await probeForms(page, { label: data.label, url: data.item.url, outDir: runDir, openedVia: null, socketMessagesBlocked: refusedInLane, restore: restore(context, data), claim: inPage.claim, onDone: (form) => formsDuringPage.done.push(form), onSend: (form) => formsDuringPage.sent.push(form) });
+                await page.close();
+                return { triggers: triggersFound, inPageForms: forms };
+              }, STEP_TIMEOUT_MS, formsStop);
+              found.settings.push(
+                ...(await withinTime(data.label, "instellingen", [] as NonNullable<States["settings"]>, async () => {
+                  const settingsPage = await freshPage(context, data);
+                  settingsStop.watch(settingsPage);
+                  const changed = await probeSettings(settingsPage, { label: data.label, openedVia: null, seen: seenSettings, full: settingsFull(seenSettings) });
+                  await settingsPage.close();
+                  return changed;
+                }, STEP_TIMEOUT_MS, settingsStop)),
+              );
+              const sentBefore = inPage.settle([...formsDuringPage.done, ...formsDuringPage.sent]);
+              // What the step measured before it ran out is evidence all the same, also a form it did not finish after the send.
+              found.formErrors.push(...new Set([...formsDuringPage.done, ...formsDuringPage.sent]), ...sentBefore);
+              for (const trigger of triggers) {
+                const key = `${trigger.tag}|${trigger.text.slice(0, 40)}|${trigger.ariaLabel}|${trigger.region}`;
+                if (seenTriggers.has(key)) continue;
+                seenTriggers.add(key);
+                if (logsOut(data.label, trigger)) continue;
+                const inDialog = formClaims.probe();
+                const stop = new StepStop();
+                // What the probe finished before the step ran out stays taken, and so does what it really sent; only the rest goes back (#723).
+                const formsDuring: FormsDuringStep = { done: [], sent: [] };
+                const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}"`, null, () => triggerOnFreshPage(context, data, trigger, runDir, DESKTOP, inDialog.claim, stop, formsDuring), STEP_TIMEOUT_MS, stop);
+                const sentBefore = inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
+                // A form in a dialog of a step that ran out is kept: it was measured, and its window is closed. A send counts all the same.
+                found.formErrors.push(...new Set([...formsDuring.done, ...formsDuring.sent]), ...sentBefore);
+                if (!probed) continue;
+                found.dialogs.push(probed.dialog);
+                found.settings.push(...probed.settings);
+                process.stderr.write(`states ${data.label} "${probed.dialog.trigger}" -> ${probed.dialog.kind ?? "geen reactie"}\n`);
+              }
+            }),
           );
-          inPage.settle([...formsDuringPage.done, ...formsDuringPage.sent]);
-          // What the step measured before it ran out is evidence all the same, also a form it did not finish after the send.
-          formErrors.push(...new Set([...formsDuringPage.done, ...formsDuringPage.sent]));
-          for (const trigger of triggers) {
-            const key = `${trigger.tag}|${trigger.text.slice(0, 40)}|${trigger.ariaLabel}|${trigger.region}`;
-            if (seenTriggers.has(key)) continue;
-            seenTriggers.add(key);
-            if (logsOut(data.label, trigger)) continue;
-            const inDialog = formClaims.probe();
-            const stop = new StepStop();
-            // What the probe finished before the step ran out stays taken, and so does what it really sent; only the rest goes back (#723).
-            const formsDuring: FormsDuringStep = { done: [], sent: [] };
-            const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}"`, null, () => triggerOnFreshPage(context, data, trigger, runDir, DESKTOP, inDialog.claim, stop, formsDuring), STEP_TIMEOUT_MS, stop);
-            inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
-            // A form in a dialog of a step that ran out is kept: it was measured, and its window is closed. A send counts all the same.
-            formErrors.push(...new Set([...formsDuring.done, ...formsDuring.sent]));
-            if (!probed) continue;
-            dialogs.push(probed.dialog);
-            allSettings.push(...probed.settings);
-            process.stderr.write(`states ${data.label} "${probed.dialog.trigger}" -> ${probed.dialog.kind ?? "geen reactie"}\n`);
-          }
         }
       } finally {
         await context.close().catch(() => undefined);
@@ -1449,30 +1818,34 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
       const mobile = await contextOfLane(MOBILE);
       try {
         for (const [index, data] of run.pages.entries()) {
-          say("knoppen smal", index, run.pages.length, data.label);
-          const triggers = await inWindow(data, "knoppen op een smal scherm", [] as Described[], async () => {
-            const page = await freshPage(mobile, data);
-            const found = await call<Described[]>(page, "triggers");
-            await page.close();
-            return found;
-          });
-          for (const trigger of triggers) {
-            const key = `${trigger.tag}|${trigger.text.slice(0, 40)}|${trigger.ariaLabel}|${trigger.region}`;
-            if (seenTriggers.has(key)) continue;
-            seenTriggers.add(key);
-            if (logsOut(data.label, trigger)) continue;
-            // A form in a dialog that only opens here is kept as the wide screen keeps it; one the wide screen already tried is claimed and not sent again.
-            const inDialog = formClaims.probe();
-            const stop = new StepStop();
-            const formsDuring: FormsDuringStep = { done: [], sent: [] };
-            const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}" (smal)`, null, () => triggerOnFreshPage(mobile, data, trigger, runDir, `${MOBILE.width}x${MOBILE.height}`, inDialog.claim, stop, formsDuring), STEP_TIMEOUT_MS, stop);
-            inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
-            formErrors.push(...[...new Set([...formsDuring.done, ...formsDuring.sent])].map((form) => ({ ...form, viewport: "smal" as const })));
-            if (!probed) continue;
-            dialogs.push(probed.dialog);
-            allSettings.push(...probed.settings.map((setting) => ({ ...setting, viewport: "smal" as const })));
-            process.stderr.write(`states ${data.label} smal "${probed.dialog.trigger}" -> ${probed.dialog.kind ?? "geen reactie"}\n`);
-          }
+          take(
+            await onPage(`forms-smal:${data.item.slug}`, data, async (found) => {
+              say("knoppen smal", index, run.pages.length, data.label);
+              const triggers = await inWindow(data, "knoppen op een smal scherm", [] as Described[], async () => {
+                const page = await freshPage(mobile, data);
+                const triggersFound = await call<Described[]>(page, "triggers");
+                await page.close();
+                return triggersFound;
+              });
+              for (const trigger of triggers) {
+                const key = `${trigger.tag}|${trigger.text.slice(0, 40)}|${trigger.ariaLabel}|${trigger.region}`;
+                if (seenTriggers.has(key)) continue;
+                seenTriggers.add(key);
+                if (logsOut(data.label, trigger)) continue;
+                // A form in a dialog that only opens here is kept as the wide screen keeps it; one the wide screen already tried is claimed and not sent again.
+                const inDialog = formClaims.probe();
+                const stop = new StepStop();
+                const formsDuring: FormsDuringStep = { done: [], sent: [] };
+                const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}" (smal)`, null, () => triggerOnFreshPage(mobile, data, trigger, runDir, `${MOBILE.width}x${MOBILE.height}`, inDialog.claim, stop, formsDuring), STEP_TIMEOUT_MS, stop);
+                const sentBefore = inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
+                found.formErrors.push(...[...new Set([...formsDuring.done, ...formsDuring.sent]), ...sentBefore].map((form) => ({ ...form, viewport: "smal" as const })));
+                if (!probed) continue;
+                found.dialogs.push(probed.dialog);
+                found.settings.push(...probed.settings.map((setting) => ({ ...setting, viewport: "smal" as const })));
+                process.stderr.write(`states ${data.label} smal "${probed.dialog.trigger}" -> ${probed.dialog.kind ?? "geen reactie"}\n`);
+              }
+            }),
+          );
         }
       } finally {
         await mobile.close().catch(() => undefined);
@@ -1506,7 +1879,10 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
     // The arrow-key walks of the pages, then those in the states of the model that start where no page had a list (#832).
     const arrows = async (): Promise<{ onPages: NonNullable<States["arrowFocus"]>; inStates: Awaited<ReturnType<typeof probeArrowFocusInStates>> }> => {
       const onPages = await arrowFocus(contextOfLane, run.pages);
-      const inStates = await budget.slots.run(() => probeArrowFocusInStates(lane().sweep!, startLabel(run.pages), arrowWalkedOnPages(run.pages)));
+      // Where a walk started, on the pages and in the states before: a list there is walked once. A state notes what it looked up and added.
+      const walked = new TracedSet("walked", arrowWalkedOnPages(run.pages));
+      memo.units.register("walked", walked);
+      const inStates = await budget.slots.run(() => probeArrowFocusInStates(lane().sweep!, startLabel(run.pages), walked));
       return { onPages, inStates };
     };
     // Five groups, each in browser contexts of its own. They run one after the other or, with atOnce, at the same time; what they found is taken in this order.
@@ -1561,10 +1937,12 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
     await confirmLogin(browser);
     result.blockers = { closedOnPage: sweep.dismissals.filter((entry) => entry.dismissed).length, notClosed: sweep.dismissals.filter((entry) => !entry.dismissed).map((entry) => ({ url: entry.url, blocker: entry.blocker, reasonNl: entry.reasonNl, where: entry.where })) };
     await writeEvidence(runDir, RUN_FILES, "states", result);
-    await writeJson(join(runDir, STATES_STAMP), { pages: pagesNow, states: stateKeys, writes: writesNow } satisfies StatesStamp);
-    await writeManifest(runDir, { command: "states", startedAt, ...result.examined, ...(atOnce > 1 ? { atOnce } : {}), laneSeconds: tracked.finish() }, browser.version());
+    await writeJson(join(runDir, STATES_UNITS), { version: UNITS_VERSION, base, units: units.now } satisfies UnitsFile);
+    if (units.kept > 0) process.stderr.write(`states: ${units.kept} van de ${units.kept + units.measured} delen overgenomen uit de vorige veegronde, want de pagina of toestand en wat de delen ervoor deden is hetzelfde; ${units.measured} opnieuw gemeten${units.measured > 0 ? `: ${[...units.measuredIds].sort().join(", ")}` : ""}\n`);
+    await writeManifest(runDir, { command: "states", startedAt, ...result.examined, ...(atOnce > 1 ? { atOnce } : {}), laneSeconds: tracked.finish(), unitsKept: units.kept, unitsMeasured: units.measured }, browser.version());
   } finally {
     progress = null;
+    memo = { units: new Units(null), page: () => null, state: () => null };
     await browser.close();
   }
   return result;

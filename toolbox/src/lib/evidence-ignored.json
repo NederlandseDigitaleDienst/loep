@@ -868,6 +868,14 @@
   "pages/*/probes/reflow.json:offenders[].region": {
     "why": "SOMETIMES"
   },
+  "pages/*/probes/reflow.json:underFixedLayers.scrollLocked": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/reflow.json:underFixedLayers.scrollY": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
   "pages/*/probes/reflow.json:visibleControls": {
     "why": "SOMETIMES"
   },
@@ -1122,6 +1130,10 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
+  "pages/*/probes/smallest.json:targets[].pinned.position": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
   "pages/*/probes/smallest.json:textspacing": {
     "children": [
       "clippedBefore",
@@ -1319,6 +1331,10 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
+  "pages/*/probes/targetsize.json:[].pinned.position": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
   "pages/*/probes/textscaling.json:note": {
     "why": "PROBE"
   },
@@ -1497,6 +1513,14 @@
   "pages/*/probes/zoom200.json:scrollWidth": {
     "why": "SOMETIMES"
   },
+  "pages/*/probes/zoom200.json:underFixedLayers.scrollLocked": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/zoom200.json:underFixedLayers.scrollY": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
   "pages/*/probes/zoom200.json:viewportWidth": {
     "why": "SOMETIMES"
   },
@@ -1540,6 +1564,11 @@
   "site-states.json:states[].perPageType[].reasonNl": {
     "issue": 854,
     "why": "NOT_JUDGED"
+  },
+  "site-states.json:states[].picture": {
+    "issue": 854,
+    "note": "how the screenshot of a state was framed on what the recipe changed; the gate reads it for its gaps and tile notes",
+    "why": "GATE"
   },
   "site-states/*/colouronly.json:stateStillReachedAfterwards": {
     "issue": 854,
@@ -2214,6 +2243,10 @@
   "site-states/*/targets.json:[].domLabel": {
     "issue": 854,
     "why": "NOT_JUDGED"
+  },
+  "site-states/*/targets.json:[].pinned.position": {
+    "issue": 854,
+    "why": "DETAIL"
   },
   "site-states/*/textscaling.json:": {
     "children": [

@@ -260,6 +260,9 @@ export const REVIEW_MISSING = "review-missing";
 /** The check for a state picture that the review of the gate rejected. */
 export const REVIEW_STATE_CHECK = "review-state";
 
+/** The check that lays what there is to operate next to the model, in the gate and in `check-site`. An accepted gap of it holds only for a carousel: a counted control is a part of the site, not a property of it. */
+export const MODEL_COVERS_CONTROLS = "model-covers-controls";
+
 /** How `replaySteps` says that a step did not find its element, and that the steps ran but the postcondition does not hold. */
 export const STEP_NOT_FOUND_NL = "vond het element niet terug";
 export const POSTCONDITION_NOT_HELD_NL = "na de stappen geldt de postconditie niet";
@@ -267,9 +270,13 @@ export const POSTCONDITION_NOT_HELD_NL = "na de stappen geldt de postconditie ni
 /**
  * The entry of the model that accepts a gap. For a component that did not open on a page type
  * only an entry that names that component: an entry without one matches nothing. The same for
- * a rejected state picture and its state. Nor does an entry that does not say who decided it.
+ * a rejected state picture and its state. For what there is to operate only a carousel: what the
+ * code took for one may be a row of pictures that does not change, while a form or a button is
+ * there to be captured (`kind` is the kind of the counted group). Nor does an entry that does not
+ * say who decided it.
  */
-export function acceptedGapFor(model: Pick<SiteModel, "acceptedGaps"> | null | undefined, gap: { check: string; page: string | null; component?: string | undefined; state?: string | undefined }): AcceptedGap | undefined {
+export function acceptedGapFor(model: Pick<SiteModel, "acceptedGaps"> | null | undefined, gap: { check: string; page: string | null; component?: string | undefined; state?: string | undefined; kind?: unknown }): AcceptedGap | undefined {
+  if (gap.check === MODEL_COVERS_CONTROLS && gap.kind !== "carousel") return undefined;
   return (model?.acceptedGaps ?? []).find((entry) => entry.check === gap.check && entry.page === gap.page && ACCEPTED_GAP_DECIDERS.includes(entry.decidedBy) && (gap.check !== NOT_OPENED_ON_PAGE_TYPE || (entry.component !== undefined && entry.component === gap.component)) && (gap.check !== REVIEW_STATE_CHECK || (entry.state !== undefined && entry.state === gap.state)));
 }
 
@@ -660,6 +667,8 @@ export function validateSiteModel(value: unknown, context: ModelContext): string
     }
     const recipe = checkRecipe(component.recipe, where);
     checkPostcondition(component.postcondition, where, problems);
+    // A filled field shows nothing the visitor did not type: check-site would refuse the recipe for changing nothing but the field.
+    if (isRecord(component.postcondition) && component.postcondition.kind === "value") problems.push(`${where}: onderdeel "${String(component.id)}" heeft postconditie value. Een ingevuld veld is een proces; leg het vast als proces met postconditie value. Verandert het typen iets anders op de pagina, zoals een lijst die korter wordt, kies dan een postconditie over dat deel`);
     const inFrame = isRecord(component.postcondition) ? component.postcondition.frame : undefined;
     if (isText(inFrame) && !(model.frames as unknown[]).some((frame) => isRecord(frame) && frame.address === inFrame)) problems.push(`${where}: postcondition.frame "${inFrame}" staat niet in frames; neem het adres daar letterlijk over`);
     if (recipe && isRecord(viewport)) {
@@ -948,6 +957,8 @@ export const SITE_CHECK_FILE = "site-check.json";
 export interface SiteCheck {
   ok: boolean;
   siteSha256: string;
+  /** Hash of everything the check read apart from the site (`checkInputs`): a check with the same inputs is not done again. Absent in an older check, or from a checkout with changes that were not committed. */
+  inputsSha256?: string;
   checkedAt: string;
   /** How long the check took, in whole seconds; the next task of the explorer names it (#460). Absent in a check from before 0.31.0. */
   seconds?: number;

@@ -30,6 +30,75 @@ export interface ContentInventory {
   orientationRules: number;
 }
 
+/** A fixed or sticky layer, as named in a row. */
+export interface FixedLayer {
+  tag: string;
+  text: string;
+  path: string[];
+  position: string;
+}
+
+/**
+ * A line of text that something fixed or sticky lies over: where the page stood (`scrollY`, what a
+ * screenshot of the whole page shows), or further down (`coveredAt`).
+ * - `readable`: at `clearsAt` the whole line stands in the window with nothing fixed over it;
+ * - `lost`: at none of the `placesTried` positions where it stands whole in the window is it clear;
+ *   with `scrollLocked` html or body keeps the user from scrolling, so where the page stands is all;
+ * - `notMeasured`: `reasonNl` says why the positions could not be tried.
+ */
+export interface UnderFixedLine {
+  tag: string;
+  text: string;
+  path: string[];
+  region: string | null;
+  layer: FixedLayer;
+  scrollY: number;
+  coveredAt: number;
+  outcome: "readable" | "lost" | "notMeasured";
+  clearsAt?: number;
+  placesTried?: number;
+  scrollLocked?: boolean;
+  reasonNl?: string;
+}
+
+/** What `textUnderFixedLayers` of the in-page library measured at one size. */
+export interface TextUnderFixedLayers {
+  scrollY: number;
+  scrollLocked: boolean;
+  lines: UnderFixedLine[];
+  /** Lines under a layer past the limit, not followed through the scroll positions. */
+  linesNotFollowed: number;
+  /** Text nodes past the limit, not looked at. */
+  textNodesNotExamined: number;
+  /** Layers left out, such as a dialog that a state opened, with the reason. */
+  excludedLayers: (FixedLayer & { reasonNl: string })[];
+}
+
+/**
+ * Lines of text that something fixed or sticky lies over, and whether scrolling shows each. The page
+ * is scrolled and put back: call this only where the answer is read (`loep reflow`, `loep zoom`, the
+ * sweep of the pages at 320 pixels and at 200%).
+ */
+export function textUnderFixedLayers(page: Page): Promise<TextUnderFixedLayers> {
+  return call<TextUnderFixedLayers>(page, "textUnderFixedLayers");
+}
+
+const layerNl = (layer: FixedLayer): string => `${layer.position === "sticky" ? "Het meeschuivende (sticky) element" : "Het vaste element"} ${layer.tag}${layer.text ? ` "${layer.text.slice(0, 40)}"` : ""}`;
+const placeNl = (scrollY: number): string => (scrollY === 0 ? "bovenaan de pagina" : `bij ${scrollY} pixels gescrold`);
+
+/** In plain sentences, what was measured for one line: where the layer lies over it, and what scrolling showed. */
+export function underFixedLineNl(line: UnderFixedLine): string {
+  const words = `${line.tag} "${line.text.slice(0, 60).trimEnd()}"`;
+  const over = `${layerNl(line.layer)} ligt ${placeNl(line.coveredAt)} over een regel van ${words}.`;
+  if (line.outcome === "readable") {
+    const by = line.clearsAt! - line.scrollY;
+    return `${over} Na ${Math.abs(by)} pixels ${by > 0 ? "naar beneden" : "naar boven"} scrollen staat de hele regel in beeld en ligt er niets vasts overheen.`;
+  }
+  if (line.outcome === "notMeasured") return `${over} Of scrollen de regel laat zien, is niet gemeten: ${line.reasonNl}.`;
+  if (line.scrollLocked) return `${over} De pagina laat zich niet scrollen: html of body heeft overflow hidden. Waar de pagina staat, ligt het element over de regel.`;
+  return `${over} Op geen van de ${line.placesTried} scrollposities waarop de hele regel in beeld staat, is de regel vrij.`;
+}
+
 export interface OverflowResult {
   report: Record<string, unknown>;
   visibleControls: string[];

@@ -678,8 +678,14 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
 }
 
 export type Download =
-  | { ok: true; url: string; bytes: number; contentType: string | null; /** Why the file is not whole, when it is not. */ truncated: "size" | "time" | null }
-  | { ok: false; reason: string };
+  | { ok: true; url: string; bytes: number; contentType: string | null; /** Why the file is not whole, when it is not. */ truncated: "size" | "time" | null; /** What the server said identifies this version of the file, for a later conditional request. */ etag?: string | null; lastModified?: string | null }
+  | { ok: false; reason: string; /** The server answered a conditional request with 304: the file at `url` is the one the caller has. Only with `ifUnchanged`. */ notModified?: { url: string } };
+
+/** The validators of a file fetched before: with them the server can answer 304 instead of sending the file again. */
+export interface Validators {
+  etag?: string | null;
+  lastModified?: string | null;
+}
 
 const MAX_REDIRECTS = 5;
 
@@ -694,7 +700,7 @@ const MAX_REDIRECTS = 5;
  * does not ask it, and a 429 inside the scope is told to it; every caller says which blockade
  * holds, or that none does. Stops at `maxBytes` or when the time is up and says so.
  */
-export async function guardedDownload(scope: Scope, guard: Guard, address: string, to: string, options: { resourceType: string; maxBytes: number; timeoutMs: number; headers?: (url: string) => Promise<Record<string, string>>; blockade: Blockade | undefined }): Promise<Download> {
+export async function guardedDownload(scope: Scope, guard: Guard, address: string, to: string, options: { resourceType: string; maxBytes: number; timeoutMs: number; headers?: (url: string) => Promise<Record<string, string>>; blockade: Blockade | undefined; ifUnchanged?: Validators }): Promise<Download> {
   const abort = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -730,7 +736,9 @@ export async function guardedDownload(scope: Scope, guard: Guard, address: strin
       // A file behind a login is asked for with the session of the run, and only inside the scope.
       const cookie = inScope(scope, url) ? loginCookieHeader(url) : null;
       // In a run with secrets the answer gets the aliases too: this file goes in the run.
-      const response = await shieldedFetch(shieldOf(runOf(scope), url), url, { method: "GET", redirect: "manual", signal: abort.signal, headers: { ...(cookie ? { cookie } : {}), ...((await options.headers?.(url)) ?? {}) } }, { maxBytes: options.maxBytes, runDir: runOf(scope) });
+      // A conditional request: a server that knows the file did not change answers 304 and sends nothing.
+      const conditional = { ...(options.ifUnchanged?.etag ? { "if-none-match": options.ifUnchanged.etag } : {}), ...(options.ifUnchanged?.lastModified ? { "if-modified-since": options.ifUnchanged.lastModified } : {}) };
+      const response = await shieldedFetch(shieldOf(runOf(scope), url), url, { method: "GET", redirect: "manual", signal: abort.signal, headers: { ...(cookie ? { cookie } : {}), ...conditional, ...((await options.headers?.(url)) ?? {}) } }, { maxBytes: options.maxBytes, runDir: runOf(scope) });
       // A file that is fetched outside the browser is no navigation: a 429 pauses, and never ends the run.
       if (response.status === 429 && inScope(scope, url)) options.blockade?.tooMany(url, response.headers.get("retry-after") ?? undefined, false);
       const location = response.headers.get("location");
@@ -738,6 +746,10 @@ export async function guardedDownload(scope: Scope, guard: Guard, address: strin
         await response.body?.cancel().catch(() => undefined);
         url = new URL(location, url).href;
         continue;
+      }
+      if (response.status === 304 && options.ifUnchanged) {
+        await response.body?.cancel().catch(() => undefined);
+        return { ok: false, reason: "de server antwoordt met 304: niet veranderd", notModified: { url } };
       }
       if (!response.ok || !response.body) {
         await response.body?.cancel().catch(() => undefined);
@@ -769,7 +781,7 @@ export async function guardedDownload(scope: Scope, guard: Guard, address: strin
       if (timedOut) truncated ??= "time";
       if (bytes === 0) return { ok: false, reason: timedOut ? "geen antwoord binnen de tijd" : "de server stuurt een leeg bestand" };
       maskFile(to, response.headers.get("content-type") ?? undefined);
-      return { ok: true, url, bytes, contentType: response.headers.get("content-type"), truncated };
+      return { ok: true, url, bytes, contentType: response.headers.get("content-type"), truncated, etag: response.headers.get("etag"), lastModified: response.headers.get("last-modified") };
     }
     return { ok: false, reason: "te veel doorverwijzingen" };
   } catch (error) {

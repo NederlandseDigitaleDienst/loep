@@ -1,12 +1,11 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { TASK_FILES } from "../commands/instrument-tasks.ts";
 import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
 import { RECHECKS_DIR } from "../lib/seal.ts";
-import { maskText } from "../lib/secrets.ts";
-import { choiceNl, notReadyNl, secretValues, type Choice } from "./backend.ts";
+import { agentLogIn, logStamp, openAgentLog } from "./agent-log.ts";
+import { choiceNl, notReadyNl, type Choice } from "./backend.ts";
 import { askModel, type Answer, type ProbeOptions } from "./probe.ts";
-import { redact } from "./redact.ts";
 import { workflowFile } from "./paths.ts";
 import { listenForStop, runAgent, workDirFor } from "./waves.ts";
 
@@ -17,8 +16,7 @@ import { listenForStop, runAgent, workDirFor } from "./waves.ts";
  * one agent too. In Claude Code a subagent does that. Elsewhere this command does, and keeps a log in the run.
  */
 
-/** The folder in a run that holds the log of every agent this command started. */
-export const AGENT_LOGS_DIR = "agent-logs";
+export { AGENT_LOGS_DIR } from "./agent-log.ts";
 
 /**
  * The prompt the workflow gives an agent for a task file: `work(task)` of the workflow file, with its line about
@@ -77,10 +75,8 @@ export function isJudgedTask(run: string, task: string): boolean {
 
 /** Where the log of this start goes: beside the task of a recheck, else in the folder of the run for these logs. */
 function logFileFor(run: string, task: string, at: Date): string {
-  const stamp = at.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-  if (isRecheckTask(run, task)) return join(dirname(task), `agent-${stamp}.log`);
-  const name = (inside(run, task) ? relative(run, task) : basename(task)).replace(/\.md$/, "").replace(/[^A-Za-z0-9._-]+/g, "-");
-  return join(run, AGENT_LOGS_DIR, `${stamp}-${name}.log`);
+  if (isRecheckTask(run, task)) return join(dirname(task), `agent-${logStamp(at)}.log`);
+  return agentLogIn(run, (inside(run, task) ? relative(run, task) : basename(task)).replace(/\.md$/, ""), at);
 }
 
 /**
@@ -107,40 +103,25 @@ export async function runOneAgent(options: OneAgentOptions): Promise<OneAgentRes
       throw new Error(`${AGENTS_LOG} in de run is niet bij te werken, dus er start geen agent: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  const logFile = logFileFor(run, task, new Date());
-  mkdirSync(dirname(logFile), { recursive: true });
-  const secrets = secretValues(choice);
-  // The keys of the agent, and the secrets of the run as every file of a run is written: the log lies under the seal.
-  const write = (text: string): void => {
-    const clean = maskText(logFile, redact(text, secrets));
-    appendFileSync(logFile, clean.endsWith("\n") ? clean : `${clean}\n`);
-  };
-  write(`# ${new Date().toISOString()} agent op ${choiceNl(choice)}\n# opdracht: ${task}`);
+  const agentLog = openAgentLog(logFileFor(run, task, new Date()), choice, `# opdracht: ${task}`, say);
+  const logFile = agentLog.file;
   say(`agent op ${choiceNl(choice)} voor ${task}; logboek in ${logFile}`);
   const cwd = workDirFor(run);
   mkdirSync(cwd, { recursive: true, mode: 0o700 });
   listenForStop(say);
-  const started = Date.now();
-  let starts = 0;
   try {
     const answer = await runAgent(
       choice,
       workPrompt(task, options.neverOpen ?? []),
-      {
-        label: basename(task),
-        transcript: (stdout, stderr, code) => {
-          starts += 1;
-          write(`# start ${starts}: afsluitcode ${String(code)}\n# uitvoer\n${stdout}\n# fouten\n${stderr}`);
-        },
-      },
+      { label: basename(task), transcript: agentLog.transcript },
       cwd,
       run,
     );
-    write(`# klaar in ${Math.round((Date.now() - started) / 1000)}s\n# eindtekst\n${answer}`);
+    agentLog.ended({ answer });
     return { answer, error: null, logFile };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    write(`# geen antwoord na ${Math.round((Date.now() - started) / 1000)}s: ${message}`);
+    agentLog.ended({ error: message });
     return { answer: null, error: message, logFile };
   }
 }

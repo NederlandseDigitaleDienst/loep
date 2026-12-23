@@ -245,6 +245,22 @@ test("een map die niet te schrijven is geeft een melding, en laat niets achter (
   }
 });
 
+test("de vraag op OpenCode krijgt een eigen gegevensmap, die weg is als het antwoord er is, ook zonder antwoord", async () => {
+  const seen = join(tempDir("probe-gegevens-"), "mappen");
+  const run = join(dir, "voorbeeld.nl", "2026-12-09");
+  for (const [script, problem] of [
+    [`echo "$XDG_DATA_HOME" >> '${seen}'; ${opencodeSays(SEE)}`, null],
+    [`echo "$XDG_DATA_HOME" >> '${seen}'; exec sleep 30`, /geen antwoord binnen/],
+  ] as const) {
+    const found = await probeProblemNl(agent("opencode", script), { timeoutMs: problem === null ? 10_000 : 1_000, run });
+    if (problem === null) assert.equal(found, null);
+    else assert.match(found ?? "", problem);
+    const folder = readFileSync(seen, "utf8").trim().split("\n").at(-1)!;
+    assert.match(folder, new RegExp(`/\\.loep/opencode/data/voorbeeld\\.nl/2026-12-09/${process.pid}-[0-9a-f]{8}$`));
+    assert.equal(existsSync(folder), false);
+  }
+});
+
 test("een verkeerd gelezen getal krijgt één nieuwe afbeelding, en geen beeld niet (#799)", async () => {
   const tries = join(tempDir("probe-keer-"), "keren");
   const counted = (first: string, then: string): Choice => {

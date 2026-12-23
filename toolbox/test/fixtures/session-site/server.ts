@@ -224,6 +224,12 @@ export async function startServer(port = 0): Promise<FixtureServer> {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(`<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>Zoekresultaten - Testsite sessie</title></head><body><main><h1>Resultaten voor ${query.replace(/[<>&"]/g, "")}</h1><p><a href="/choose.html">Terug</a></p></main></body></html>`);
       return;
     }
+    // A picture that takes its time: a layer that opens with it shows nothing until it arrives.
+    if (path === "/slow-picture.png") {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      response.writeHead(200, { "content-type": "image/png", "cache-control": "no-store" }).end(await readFile(join(SITE, "chart.png")));
+      return;
+    }
     const file = join(SITE, normalize(path === "/" ? "/index.html" : path));
     try {
       if (!file.startsWith(SITE)) throw new Error("outside the site");

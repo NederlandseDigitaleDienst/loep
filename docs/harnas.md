@@ -41,6 +41,8 @@ OpenCode weet niet van elk model dat het afbeeldingen aankan. Vooral bij een mod
 | `command` | Alleen nodig als je de agent met een eigen script start, bijvoorbeeld voor een sleutel of een tunnel. Het is de naam van een programma op je pad, of het volledige pad ernaartoe, zonder opties. Het script geeft alle opties door aan de agent en geeft diens uitvoer ongewijzigd terug. De agent zelf moet ook geïnstalleerd zijn. Start de agent het liefst met `exec`, zoals `exec opencode "$@"`. Zonder `exec` stopt loep de agent ook, via de procesgroep van het script, maar niet als het script de agent in een andere groep zet. Het script heeft geen terminal, dus het kan niet om een wachtwoord vragen. Wat het script in die groep op de achtergrond laat draaien, zoals een tunnel, stopt na de vraag. Start een tunnel daarom apart |
 | `pass-env` | Alleen nodig als de sleutel in een omgevingsvariabele staat die loep niet vanzelf doorgeeft. Het is een lijst met namen in hoofdletters, zoals `[MISTRAL_API_KEY]`. Elke variabele moet bestaan als je haar instelt en als de run start. Zet de sleutel zelf nooit in dit bestand |
 | `images` | Alleen voor OpenCode. Met `true` zet loep voor dit model afbeeldingen aan in de configuratie van een onderzoek. `loep setup` doet dat zelf als het nodig is. Bij `loep add` zet je het aan met `--images`. Heb je in OpenCode zelf al `modalities` ingesteld, zoals `pdf`, dan gelden met `true` alleen tekst en afbeeldingen. Laat de regel dan weg en zet `image` in je eigen lijst. Ook met deze regel moet het model het getal kunnen lezen voordat er iets start |
+| `requests-at-once` | Alleen voor OpenCode. Hoeveel vragen aan het model er op deze machine tegelijk lopen, voor alle sites samen. OpenCode praat dan met de verzoekpoort van loep in plaats van met de provider. Zie [Meer agents op VLAM](#meer-agents-op-vlam). Bij `loep setup` en `loep add` met `--requests-at-once` |
+| `requests-proxy` | Alleen met `requests-at-once`. De HTTP-proxy waarlangs de poort de provider bereikt, zoals de tunnel van `vlam-code` (`http://localhost:1056`). Zonder inlog en zonder pad |
 
 ### Claude Code gebruiken
 
@@ -52,6 +54,8 @@ loep setup --agent claude --model opus
 ```
 
 Met `LOEP_HOME` staat de map in `$LOEP_HOME/.loep/claude-home`. `loep dev meting` heeft een eigen map, `~/onderzoeken/meting/.loep/claude-home`, en daarvoor log je apart in. Gebruik je een sleutel in `ANTHROPIC_API_KEY` of `ANTHROPIC_AUTH_TOKEN`, dan geeft loep die vanzelf door en hoef je niet in te loggen. `ANTHROPIC_BASE_URL` gaat ook mee. Dat adres ligt niet vast bij de run, dus houd het gelijk zolang een run loopt. `ANTHROPIC_MODEL` en de variabelen die beginnen met `ANTHROPIC_DEFAULT_` gaan niet mee. Anders kan een naam als `opus` een ander model betekenen dan je hebt ingesteld.
+
+Claude Code geeft van een commando standaard 30.000 tekens terug en knipt de rest er in het midden uit. loep start elke agent met `BASH_MAX_OUTPUT_LENGTH=50000`, ook in OpenCode, dat zelf 50 KB teruggeeft. `loep dossier` leest die variabele en maakt een antwoord nooit langer dan de shell teruggeeft: in een agent die loep start tot 48.500 tekens, zonder de variabele tot 28.500. Een deel van het dossier is altijd hooguit 27.000 tekens. Draai je een beoordelaar zelf als subagent in je eigen Claude Code, dan hoef je dus niets in te stellen; het lezen kost dan alleen meer aanroepen.
 
 ### VLAM gebruiken
 
@@ -79,6 +83,35 @@ Zet in OpenCode ook de grens van het model. VLAM weigert een vraag boven 240.000
 
 `vlam-claude` zet die grens zelf voor Claude Code. loep kent de grens van een model niet. Het neemt de provider met die grens over uit je configuratie, zie [Wat een onderzoek van je OpenCode gebruikt](#wat-een-onderzoek-van-je-opencode-gebruikt). Gebruik je een ander model, kijk dan welke grens daarvoor geldt.
 
+### Meer agents op VLAM
+
+VLAM laat per sleutel 10 vragen tegelijk toe. De elfde krijgt meteen een 429. Een agent heeft gemiddeld ongeveer 0,65 vraag open, want de rest van de tijd wacht hij op de browser of op een commando van loep. Wie agents telt, laat dus veel ruimte liggen. De verzoekpoort telt vragen.
+
+```
+loep setup --agent opencode --model vlam/vlam-code-vast --command vlam-code --requests-at-once 9 --requests-proxy http://localhost:1056
+```
+
+Of zet bij een site in de backlog:
+
+```yaml
+  agent: opencode
+  model: vlam/vlam-code-vast
+  command: vlam-code
+  requests-at-once: 9
+  requests-proxy: http://localhost:1056
+  at-once: 6
+```
+
+De poort is een kleine server op `127.0.0.1:47821`, één per machine, ook als je meerdere mappen met `LOEP_HOME` gebruikt. loep start hem voor de eerste vraag en daarna is hij er voor elke run. Na een uur zonder vragen stopt hij. Draait er nog een poort van een oudere loep, of een die een token kreeg dat inmiddels opnieuw is gemaakt, dan stopt loep die en start een nieuwe. Dat doet loep alleen als die poort geen vragen heeft lopen of in de rij, in de laatste 15 minuten geen vraag kreeg en het proces is dat in `gate.json` staat; anders zegt een melding welk proces het is en waarop loep wacht. Een agent die tussen twee vragen denkt of een tool draait, telt zo nog mee. Een poort die zo stopt, beantwoordt eerst wat onderweg is, en stopt uiterlijk na 10 minuten. De poort neemt de certificaten en de proxy van de machine mee (`NODE_EXTRA_CA_CERTS`, `HTTPS_PROXY`, `HTTP_PROXY` en `NO_PROXY`). Zonder eigen proxy van de provider gaat een vraag naar een https-adres via `HTTPS_PROXY` en een vraag naar een http-adres via `HTTP_PROXY`, steeds met CONNECT. Een adres op de machine zelf, zoals `localhost` of `127.0.0.1`, en een adres dat `NO_PROXY` noemt, gaan er niet langs. Een reeks adressen in `NO_PROXY` (zoals `10.0.0.0/8`) leest de poort niet. Wat boven de grens komt, wacht in een rij en gaat in volgorde van aankomst. Geeft de provider toch een 429, bijvoorbeeld omdat iemand anders dezelfde sleutel gebruikt, dan probeert de poort het zelf opnieuw na 1, 2, 4 seconden en zo verder, tot acht keer. De agent merkt daar niets van. Een stroom van OpenCode gaat door zoals hij binnenkomt.
+
+De poort krijgt geen sleutel. OpenCode stuurt de sleutel per vraag mee, en de poort geeft hem ongewijzigd door. Hij schrijft per vraag alleen de tijd, de wachttijd, de duur, de status en de host van de provider op, in `~/.local/state/loep/model-gate/requests.jsonl`. Headers en inhoud komen daar nooit in. Alleen een vraag met het token van de machine komt erdoor. Dat token staat in `~/.local/state/loep/model-gate/token`, dat alleen jij kunt lezen, en loep zet het in het adres dat OpenCode krijgt. Een ander programma op de machine, zoals een pagina in een browser, kan de poort zo niet gebruiken om iets door te sturen of de grens te verzetten. `LOEP_GATE_PORT` en `LOEP_GATE_DIR` verzetten de poort en de map.
+
+Het adres van de provider moet in je configuratie van OpenCode staan als `options.baseURL`, als gewoon adres. Een provider die OpenCode zelf kent, zonder eigen adres, kan niet door de poort. De grens geldt per host van de provider, dus twee providers op hetzelfde adres (zoals `vlam` en `vlam-prepaid`) delen haar. Geven twee runs een andere grens op, dan geldt de laagste van de runs die in de laatste tien minuten iets vroegen. Is de run met de lage grens klaar, dan geldt tien minuten later weer de hogere.
+
+Met de poort kun je `at-once` bij een site hoger zetten dan 2. Boven 3 vraagt de regie het sessieproces om meer sessies (`at-once` plus 1), en de standaard van `--max-sessions` blijft 4. Meer agents betekent meer browsersessies op de site. Zet `at-once` daarom alleen hoger als de eigenaar van de site dat goed vindt. Begin met 4 agents per site en kijk naar het geheugen van de machine voor je naar 6 gaat.
+
+Zonder `requests-at-once` verandert er niets: OpenCode praat dan zelf met de provider. Claude Code gaat nooit door de poort. Met `vlam-claude` begrens je daar het aantal agents zoals voorheen.
+
 ### Wat een onderzoek van je OpenCode gebruikt
 
 Een onderzoek op OpenCode draait niet op je eigen configuratie van OpenCode. Je plugins, MCP-servers, agents, commando's, instructies en rechten gaan niet mee. Zo krijgen twee mensen met hetzelfde model hetzelfde onderzoek. loep verandert je configuratie nooit.
@@ -92,7 +125,7 @@ De commando's die een agent draait, zoals `git`, krijgen je eigen `XDG_CONFIG_HO
 
 Wat wel van jou komt:
 
-- **De inlog.** Wat je met `opencode auth login` instelde, staat in de gegevensmap van OpenCode, en die blijft van jou. Daar staat ook de database die alle agents van een run delen.
+- **De inlog.** Wat je met `opencode auth login` instelde, staat in `auth.json` in je gegevensmap van OpenCode. loep zet in zijn eigen gegevensmap een link naar dat bestand, zie [De gegevens van OpenCode in een run](#de-gegevens-van-opencode-in-een-run).
 - **De provider van het gekozen model.** Heb je die zelf ingesteld, zoals `vlam`, dan neemt loep dat ene deel over uit `~/.config/opencode/opencode.json` (of `opencode.jsonc` of `config.json`). De grens van het model, het adres en het pakket gaan dus mee. Een sleutel moet daar een verwijzing zijn, zoals `{env:VLAM_KEY}` of `{file:~/pad}`. Staat er een sleutel zelf, ook in een header of in het adres, dan start de site niet en zegt loep waar die staat. Geef de variabele mee met `pass-env` als loep haar niet vanzelf doorgeeft.
 
 `loep setup` zegt welke provider loep overneemt, met de grens van het model, voordat het model het getal moet lezen. Het zegt ook als je configuratie plugins laadt. Heeft je provider een plugin nodig, dan werkt hij niet in een onderzoek.
@@ -103,7 +136,35 @@ Drie dingen kan loep niet buiten houden:
 
 - `~/.opencode`. OpenCode leest die map altijd. De installatie van OpenCode zet er alleen `bin` neer, en dat is geen probleem. Staat er configuratie, een plugin of een agent, dan noemt `loep setup` die.
 - De configuratie die een organisatie centraal voor OpenCode beheert.
-- Een startscript dat zelf `OPENCODE_CONFIG` of `XDG_CONFIG_HOME` zet. Laat dat in een script voor loep weg.
+- Een startscript dat zelf `OPENCODE_CONFIG`, `XDG_CONFIG_HOME` of `XDG_DATA_HOME` zet. Laat dat in een script voor loep weg.
+
+### De gegevens van OpenCode in een run
+
+OpenCode bewaart elke sessie in `opencode.db` in zijn gegevensmap, met elke schermafbeelding die een agent te zien kreeg. In je eigen gegevensmap, `~/.local/share/opencode`, groeide die database tijdens één run op de testsite met ongeveer 200 MB per minuut. Daarom krijgt elk OpenCode-proces dat loep start een eigen gegevensmap, via `XDG_DATA_HOME`. Dat geldt voor de regie, voor elke agent van de golven en voor de controle met het getal in de afbeelding:
+
+```
+~/onderzoeken/.loep/opencode/data/<site>/<datum>/<proces>-<code>/
+```
+
+Een run buiten `~/onderzoeken` staat onder `data/elders/`, en de controle van `loep setup` onder `data/zonder-run/`.
+
+Zodra het proces klaar is, haalt loep die map weg. Niets daarin is bewijs. loep pakt een sessie van OpenCode nooit weer op: een hervatting start een nieuwe regie, die met `pending` kijkt waar de run staat. Wat de regie zei, staat in haar transcript. Wat een agent zei, staat in zijn logboek in `agent-logs/` in de run: elke agent van `audit waves` en van `audit agent` krijgt daar een eigen bestand, met de opdracht, alles wat de agent bij elke start schreef en zijn eindtekst, zonder de sleutels. Die logboeken tellen niet als groei van de run. De ruimte blijft zo beperkt tot de agents die op dat moment lopen. Stopt loep zelf zonder op te ruimen, bijvoorbeeld door `kill -9`, dan blijven de mappen van zijn agents staan. De volgende start van dezelfde site ruimt alle mappen van die site op waarvan het loep-proces weg is, ook die van eerdere runs. Aan het eind van een run, na het zegel, een vraag of een stop, doet loep dat voor die run. Dat geldt ook voor een map van de loep die nog draait, als die loep de map niet meer gebruikt, zoals na een beurt van de regie die een tunnel van een startscript achterliet.
+
+`loep status <site>` noemt hoeveel ruimte de sessies van de huidige run innemen, en `loep doctor` het totaal onder `data/`. Een groot getal tijdens een run is een regie die lang loopt: haar sessie groeit tot ze stopt.
+
+In de gegevensmap staat `auth.json` als link naar je eigen bestand. OpenCode schrijft door die link heen. Vernieuwt OpenCode tijdens een run een token, dan komt die dus in je eigen bestand, en blijft je inlog buiten loep ook werken. Een kopie zou dat breken, want sommige providers geven een nieuwe token alleen eenmalig uit. Heb je geen `auth.json`, omdat de sleutel in een variabele staat zoals `{env:VLAM_KEY}`, dan zet loep geen link neer. Schrijft OpenCode het bestand ooit opnieuw in plaats van door de link heen, dan staat de nieuwste inlog in de map van loep. Voordat de map weggaat, zet loep die dan terug in je eigen bestand, alleen als hij nieuwer is dan het jouwe, en zegt dat in één regel. De inhoud komt nooit in een log. De cache en de stand van OpenCode (`~/.cache/opencode` en `~/.local/state/opencode`) blijven van jou: daarin staan ripgrep en de lijst van modellen, en geen sessies.
+
+De commando's die een agent draait, krijgen je eigen `XDG_DATA_HOME` terug, via dezelfde plugin als bij de configuratie. Een `loep` onder een agent vindt je inlog dus ook.
+
+De configuratie van loep zet de snapshots van OpenCode uit (`snapshot: false`). Een snapshot is een kopie van de werkmap na elke stap, om iets ongedaan te maken, en een agent van loep maakt niets ongedaan.
+
+Sessies van runs van voor deze versie staan nog in je eigen database. `opencode session list` laat ze zien en `opencode session delete <id>` haalt er een weg. Het bestand wordt daar niet kleiner van: SQLite houdt de vrije ruimte vast. Pas als er geen OpenCode draait, geeft dit de ruimte terug aan de schijf:
+
+```
+sqlite3 ~/.local/share/opencode/opencode.db 'VACUUM;'
+```
+
+Daarvoor is tijdelijk vrije ruimte nodig, tot twee keer wat er na het weghalen in de database overblijft.
 
 ### Wat loep niet voor je kiest
 
@@ -129,7 +190,7 @@ De regie en elke agent van de golven draaien op dezelfde agent en hetzelfde mode
 Twee verschillen die je merkt:
 
 - Op Claude Code kan een rol in de golven een ander model krijgen (`loep audit waves --models walks=sonnet`). Zonder die optie draait elke rol op het model van de run. Elk model dat je zo opgeeft, moet vooraf ook het getal in een afbeelding lezen. Met het script `vlam-claude` weigert loep de optie, want dat script zet elke rol op hetzelfde model. Op OpenCode weigert loep `--models`.
-- Op OpenCode is de sessie van een agent een eigen proces zonder sessiegeschiedenis; `-c` van OpenCode gebruikt loep niet.
+- Op OpenCode is de sessie van een agent een eigen proces zonder sessiegeschiedenis; `-c` van OpenCode gebruikt loep niet. Elk proces heeft een eigen gegevensmap, die verdwijnt als het klaar is.
 
 Start je de golven van een run die niet door het harnas is begonnen, geef dan `--agent` en `--model` mee, en als je ze gebruikt ook `--command`, `--pass-env` en `--images`. Bij een run van het harnas laat je ze weg. Bij elke start van de golven moet het model eerst het getal in een afbeelding lezen.
 
@@ -161,7 +222,7 @@ Wat je weglaat vraagt loep als je aan een terminal zit, ook of de site achter ee
   login:                         # null, of waar en in welke rol een testaccount inlogt
     page: https://www.voorbeeld.nl/inloggen
     role: testgebruiker
-  at-once: 2                     # agents tegelijk in de fasen met agents; loep zet het op 2, de machine draait er niet meer dan dat
+  at-once: 2                     # agents tegelijk in de fasen met agents; loep zet het op 2. Hoger kan met de verzoekpoort, zie Meer agents op VLAM
   navigation-delay: null         # seconden tussen twee navigaties naar de site, voor een site die traag of kwetsbaar is
   mailbox: null                  # imap://host:993 als de site links per mail stuurt
   vendor-tags: []
@@ -283,6 +344,7 @@ Naast deze meting met agents is er de regressietoets zonder taalmodel die de pij
 | De vraag, het transcript, het log | `~/onderzoeken/.loep/<slug>/` |
 | De run van loep | `~/onderzoeken/<slug>/<datum>/` |
 | De rapporten | `~/onderzoeken/rapporten/` |
+| De verzoekpoort en haar log, voor de hele machine | `~/.local/state/loep/model-gate/` |
 | Een meting: backlog, runs en rapporten | `~/onderzoeken/meting/` |
 
 `LOEP_HOME` verzet de backlog, de stand en de vragen naar een eigen map. Een meting heeft er altijd een van zichzelf, zodat de testwebsites buiten de backlog van echte eigenaren blijven.

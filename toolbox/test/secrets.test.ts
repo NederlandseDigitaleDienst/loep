@@ -1094,7 +1094,7 @@ test("5: a binary file stays whole in a download: only a long value is swapped, 
   const alias = readSecretsFile(run)!.secrets.find((secret) => secret.real === TOKEN)!.alias;
   try {
     const fetched = await downloadOn(run, `${site.origin}/plaatje.png`, "plaatje.png", { maxBytes: 1024 * 1024, timeoutMs: 5000 });
-    assert.deepEqual({ ...fetched, url: "" }, { ok: true, url: "", bytes: binary.length, contentType: "image/png", truncated: null });
+    assert.deepEqual({ ...fetched, url: "" }, { ok: true, url: "", bytes: binary.length, contentType: "image/png", truncated: null, etag: null, lastModified: null });
     assert.deepEqual(readFileSync(join(run, "plaatje.png")), Buffer.from(binary.toString("latin1").replace(TOKEN, () => alias), "latin1"));
     const noted = readSecretEvents(run).filter((event) => event.kind === "short-in-binary");
     assert.deepEqual(noted.map((event) => event.source), ["kort"]);

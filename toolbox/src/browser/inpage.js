@@ -1545,6 +1545,420 @@
     return { viewportWidth, scrollWidth, horizontalScroll: scrollWidth > viewportWidth + 1, offenders: offenders.slice(0, 50), clipped: clipped.slice(0, 50) };
   }
 
+  // Fixed and sticky layers. One implementation for what lies under them (`overlays`), for the text
+  // they lie over at a size (`textUnderFixedLayers`) and for targets near them (`targetSizes`).
+  // Each scrolls the window and puts it back within one script: the browser paints nothing in between,
+  // but the page does get one `scroll` event afterwards. A menu, popover or cookie notice that closes
+  // on scroll closes then, so these are called only where their answer is read, and in an opened
+  // state after the measurements that count most.
+
+  /**
+   * The nearest box around an element, or the element itself, that keeps its place in the window
+   * while the page scrolls: `position: fixed`, or `sticky` once it sticks. Null for content that
+   * scrolls with the page.
+   */
+  function pinnedBox(element) {
+    for (let current = element; current; current = composedParent(current)) {
+      const position = getComputedStyle(current).position;
+      if (position === "fixed" || position === "sticky") return current;
+    }
+    return null;
+  }
+
+  /** Smaller than this is text that is hidden for the eye, not a line somebody reads. */
+  const MIN_LINE_PX = 4;
+  const SHOWN_DIALOG = "dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]";
+
+  /** Whether a layer is, lies in or holds a dialog that is shown: what a state opened, not something over the page. A closed help dialog in a fixed bar does not count. */
+  function modalLayer(element) {
+    const shown = (candidate) => (typeof candidate.checkVisibility === "function" ? candidate.checkVisibility() : true);
+    if ([...element.querySelectorAll(SHOWN_DIALOG), ...(element.shadowRoot?.querySelectorAll(SHOWN_DIALOG) ?? [])].some(shown)) return true;
+    for (let current = element; current; current = composedParent(current)) if (current.matches?.(SHOWN_DIALOG)) return true;
+    return false;
+  }
+
+  /** Share of the window a rect of the window takes. */
+  const windowShare = (rect) => (Math.max(0, Math.min(innerWidth, rect.right) - Math.max(0, rect.left)) * Math.max(0, Math.min(innerHeight, rect.bottom) - Math.max(0, rect.top))) / (innerWidth * innerHeight);
+
+  /**
+   * Every visible element with `position: fixed` or `sticky` that a pointer can reach, with its share
+   * of the window now and whether it is a dialog. A sticky element further down the page has share 0
+   * at the top and is still here: it covers what scrolls under it later.
+   */
+  function fixedLayers() {
+    const layers = [];
+    for (const element of deepElements(document.body)) {
+      const style = getComputedStyle(element);
+      if ((style.position !== "fixed" && style.position !== "sticky") || style.pointerEvents === "none" || !isVisible(element)) continue;
+      layers.push({ element, position: style.position, share: Math.round(windowShare(element.getBoundingClientRect()) * 1000) / 1000, modal: modalLayer(element) });
+    }
+    return layers;
+  }
+
+  /** What is painted on top at a point of the window, also inside a shadow tree. */
+  function paintedAt(x, y) {
+    let top = document.elementFromPoint(x, y);
+    for (let inner = top?.shadowRoot?.elementFromPoint(x, y); top && inner && inner !== top; inner = top.shadowRoot?.elementFromPoint(x, y)) top = inner;
+    return top;
+  }
+
+  /**
+   * Whether the user cannot scroll the window: the root, or the body when its overflow reaches the
+   * window, hides its vertical overflow. That is the scroll lock of an open menu, a modal or a cookie
+   * wall. `window.scrollTo` still moves such a window; a user cannot.
+   */
+  function scrollLocked() {
+    const locks = (element) => element !== null && ["hidden", "clip"].includes(getComputedStyle(element).overflowY);
+    const root = document.documentElement;
+    // The overflow of the body applies to the window only when the root's is visible (CSS Overflow 3, propagation).
+    return locks(root) || (getComputedStyle(root).overflowY === "visible" && locks(document.body));
+  }
+
+  /** How far the user can scroll the window down; 0 when the page does not scroll or is locked. */
+  const scrollRoom = () => (scrollLocked() ? 0 : Math.max(0, (document.scrollingElement ?? document.documentElement).scrollHeight - innerHeight));
+
+  /** At most this many scroll positions per question, at least this many pixels apart. */
+  const SCROLL_PLACES = 48;
+  const SCROLL_STEP = 8;
+
+  /** Scroll positions from `from` to `to`, both included, evenly apart. Empty when `to` lies before `from`. */
+  function scrollPlaces(from, to, count = SCROLL_PLACES) {
+    if (to < from) return [];
+    if (to === from) return [Math.round(from)];
+    const step = Math.max(SCROLL_STEP, (to - from) / (count - 1));
+    const places = [];
+    for (let place = from; place < to; place += step) places.push(Math.round(place));
+    places.push(Math.round(to));
+    return [...new Set(places)];
+  }
+
+  /**
+   * Scroll the window to each place, measure there, and put the window back, all within one script.
+   * `measure` gets the scroll position the window reached, which at the end of the page can be less, and the place asked for.
+   */
+  function atScrollPlaces(places, measure) {
+    const left = window.scrollX;
+    const was = window.scrollY;
+    try {
+      return places.map((place) => {
+        if (Math.round(window.scrollY) !== place) window.scrollTo({ left, top: place, behavior: "instant" });
+        return measure(window.scrollY, place);
+      });
+    } finally {
+      if (window.scrollY !== was) window.scrollTo({ left, top: was, behavior: "instant" });
+    }
+  }
+
+  /** The nearest element around this one that scrolls on its own, not the window: an app shell's `main`, a panel. Null when there is none. */
+  function innerScroller(element) {
+    for (let current = composedParent(element); current && current !== document.body && current !== document.documentElement; current = composedParent(current)) {
+      const style = getComputedStyle(current);
+      if (["auto", "scroll", "overlay"].includes(style.overflowY) && current.scrollHeight > current.clientHeight + 1) return current;
+    }
+    return null;
+  }
+
+  /** The layer from `layers` painted over a part of a rect of the window, other than one that holds `owner`; null when none is. The hit-test is at the middle of the overlap. */
+  function layerOver(rect, layers, owner) {
+    for (const layer of layers) {
+      if (isComposedAncestor(layer, owner)) continue;
+      const box = layer.getBoundingClientRect();
+      const left = Math.max(rect.left, box.left, 0);
+      const right = Math.min(rect.right, box.right, innerWidth);
+      const top = Math.max(rect.top, box.top, 0);
+      const bottom = Math.min(rect.bottom, box.bottom, innerHeight);
+      if (right - left < 1 || bottom - top < 1) continue;
+      const painted = paintedAt((left + right) / 2, (top + bottom) / 2);
+      if (painted && isComposedAncestor(layer, painted)) return layer;
+    }
+    return null;
+  }
+
+  /** Whether a rect of the window lies inside it, from left to right and from top to bottom. */
+  const inWindow = (rect) => rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth;
+
+  /**
+   * The text nodes of the page with something to read, each with the element it belongs to, at most
+   * `max`, in tree order. `rest` counts the ones past the limit.
+   */
+  function pageTextNodes(max) {
+    const nodes = [];
+    let rest = 0;
+    for (const element of deepElements(document.body)) {
+      if (["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(element.tagName)) continue;
+      for (const node of element.childNodes) {
+        if (node.nodeType !== Node.TEXT_NODE || !(node.nodeValue ?? "").trim()) continue;
+        if (nodes.length >= max) rest++;
+        else nodes.push({ owner: element, node });
+      }
+    }
+    return { nodes, rest };
+  }
+
+  const OVERLAY_CONTROLS = "a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [role=switch]";
+  /** At most this many lines of text and controls are counted under the layers. */
+  const OVERLAY_ITEMS = 1500;
+  /** At most this many layers, the largest first. */
+  const OVERLAY_LAYERS = 10;
+
+  /**
+   * Elements that stay in place while the page scrolls, how much of the window each covers, and what
+   * of the page lies under it: with the page where it stands, and at half a window, a whole window and
+   * the end of the page further down. The largest ten, by their share of the window now.
+   */
+  function overlays() {
+    const kept = fixedLayers()
+      .filter((layer) => layer.share > 0)
+      .sort((a, b) => b.share - a.share)
+      .slice(0, OVERLAY_LAYERS);
+    if (kept.length === 0) return [];
+    const items = [];
+    for (const element of deepElements(document.body)) {
+      if (items.length >= OVERLAY_ITEMS) break;
+      if (element.matches(OVERLAY_CONTROLS)) items.push({ owner: element, kind: "controls", rects: () => [element.getBoundingClientRect()], label: (element.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60) || element.localName });
+    }
+    for (const { owner, node } of pageTextNodes(Math.max(0, OVERLAY_ITEMS - items.length)).nodes) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      items.push({ owner, kind: "text", rects: () => [...range.getClientRects()], label: (node.nodeValue ?? "").replace(/\s+/g, " ").trim().slice(0, 60) });
+    }
+    const measure = () => {
+      const counts = kept.map(() => ({ text: 0, ofText: 0, controls: 0, ofControls: 0, example: null }));
+      const boxes = kept.map((entry) => entry.element.getBoundingClientRect());
+      for (const item of items) {
+        for (const rect of item.rects()) {
+          if (rect.width < MIN_LINE_PX || rect.height < MIN_LINE_PX) continue;
+          const x = rect.left + rect.width / 2;
+          const y = rect.top + rect.height / 2;
+          if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+          let top;
+          kept.forEach((entry, index) => {
+            if (isComposedAncestor(entry.element, item.owner)) return;
+            const count = counts[index];
+            if (item.kind === "text") count.ofText++;
+            else count.ofControls++;
+            const box = boxes[index];
+            if (x < box.left || x > box.right || y < box.top || y > box.bottom) return;
+            if (top === undefined) top = paintedAt(x, y);
+            if (!top || !isComposedAncestor(entry.element, top)) return;
+            count[item.kind]++;
+            count.example ??= item.label;
+          });
+        }
+      }
+      return counts;
+    };
+    const top = measure();
+    const room = scrollRoom();
+    const was = Math.round(window.scrollY);
+    const places = [...new Set([innerHeight / 2, innerHeight, room].map((place) => Math.round(Math.min(place, room))))].filter((place) => place > was);
+    let scrolled = null;
+    for (const here of atScrollPlaces(places, (scrollY) => ({ scrollY, counts: measure() }))) {
+      scrolled = scrolled === null ? here.counts : scrolled.map((best, index) => (here.counts[index].text + here.counts[index].controls > best.text + best.controls ? here.counts[index] : best));
+    }
+    return kept.map((entry, index) => {
+      const described = describe(entry.element);
+      return { tag: described.tag, path: described.path, text: described.text.slice(0, 80), position: entry.position, share: entry.share, covers: { top: top[index], scrolled: scrolled ? scrolled[index] : null }, modal: entry.modal };
+    });
+  }
+
+  /** At most this many lines of text are followed through the scroll positions. */
+  const MAX_FOLLOWED_LINES = 20;
+  /** At most this many text nodes are looked at. */
+  const MAX_TEXT_NODES = 3000;
+
+  /**
+   * Lines of text that something fixed or sticky lies over, and for each whether a scroll position
+   * shows it whole with nothing fixed over it. WCAG counts text as lost only when no position the
+   * user can reach shows it, with the fixed element in place.
+   *
+   * The page is looked at where it stands and at up to 48 positions from top to end. A line is
+   * followed further when a layer lies over it where the page stands (what a screenshot of the whole
+   * page shows), or when no position looked at showed it clear. For such a line every position where
+   * it can stand whole in the window is tried, up to 48 of them, nearest first:
+   * - `readable` with `clearsAt`: a position shows it whole with nothing fixed over it;
+   * - `lost`: no position does. With `scrollLocked`, html or body keeps the user from scrolling;
+   * - `notMeasured` with a reason: in a region that scrolls on its own, taller or wider than the window.
+   * A dialog (`modal`) is left out: it is what a state opened, not a layer over the page. Text inside a
+   * fixed or sticky element itself is not followed: it moves with its layer.
+   */
+  function textUnderFixedLayers() {
+    const all = fixedLayers();
+    const excluded = all.filter((layer) => layer.modal && !all.some((other) => other !== layer && isComposedAncestor(other.element, layer.element)));
+    const layers = all.filter((layer) => !layer.modal).map((layer) => layer.element);
+    const outermost = layers.filter((layer) => !layers.some((other) => other !== layer && isComposedAncestor(other, layer)));
+    const scrollY = Math.round(window.scrollY);
+    const locked = scrollLocked();
+    const result = { scrollY, scrollLocked: locked, lines: [], linesNotFollowed: 0, textNodesNotExamined: 0, excludedLayers: excluded.map((layer) => ({ ...describeLayer(layer.element), reasonNl: "dialoog: wat een toestand opende, geen laag over de pagina" })) };
+    if (outermost.length === 0) return result;
+    // Each line once, in coordinates of the page: content that scrolls with the page keeps them at every position.
+    const { nodes, rest } = pageTextNodes(MAX_TEXT_NODES);
+    result.textNodesNotExamined = rest;
+    const lines = [];
+    for (const { owner, node } of nodes) {
+      if (pinnedBox(owner) || !isVisible(owner) || visuallyHidden(owner)) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      [...range.getClientRects()].forEach((rect, index) => {
+        if (rect.width < MIN_LINE_PX || rect.height < MIN_LINE_PX) return;
+        lines.push({ owner, range, index, top: rect.top + window.scrollY, bottom: rect.bottom + window.scrollY, left: rect.left, right: rect.right, coveredAt: null, coveredAtStart: false, layer: null, clearSeen: false });
+      });
+    }
+    const look = (reached, start) => {
+      const rectAt = (line) => new DOMRect(line.left, line.top - reached, line.right - line.left, line.bottom - line.top);
+      const boxes = outermost.map((layer) => layer.getBoundingClientRect());
+      for (const line of lines) {
+        const rect = rectAt(line);
+        if (rect.bottom <= 0 || rect.top >= innerHeight) continue;
+        const near = boxes.some((box) => box.left < rect.right && box.right > rect.left && box.top < rect.bottom && box.bottom > rect.top);
+        const layer = near ? layerOver(rect, outermost, line.owner) : null;
+        if (layer) {
+          if (line.coveredAt === null || start) {
+            line.coveredAt = Math.round(reached);
+            line.layer = layer;
+          }
+          if (start) line.coveredAtStart = true;
+        } else if (inWindow(rect)) line.clearSeen = true;
+      }
+    };
+    look(window.scrollY, true);
+    // With a scroll lock the page stays where it stands: that is the only position the user has.
+    const room = scrollRoom();
+    if (!locked) atScrollPlaces(scrollPlaces(0, room).filter((place) => place !== scrollY), (reached) => look(reached, false));
+    // Lines under a layer where the page stands first, then lines that no position looked at showed clear.
+    const followed = [...lines.filter((line) => line.coveredAtStart), ...lines.filter((line) => !line.coveredAtStart && line.coveredAt !== null && !line.clearSeen)];
+    result.linesNotFollowed = Math.max(0, followed.length - MAX_FOLLOWED_LINES);
+    for (const line of followed.slice(0, MAX_FOLLOWED_LINES)) {
+      const height = line.bottom - line.top;
+      const row = { tag: line.owner.localName, text: text(line.owner, 120), path: path(line.owner), region: region(line.owner), layer: describeLayer(line.layer), scrollY, coveredAt: line.coveredAt };
+      if (height > innerHeight) {
+        result.lines.push({ ...row, outcome: "notMeasured", reasonNl: `de regel is ${Math.round(height)} pixels hoog, hoger dan het venster van ${innerHeight} pixels` });
+        continue;
+      }
+      if (line.left < 0 || line.right > innerWidth) {
+        result.lines.push({ ...row, outcome: "notMeasured", reasonNl: `de regel loopt opzij buiten het venster (van ${Math.round(line.left)} tot ${Math.round(line.right)} pixels, het venster is ${innerWidth} breed); opzij scrollen is niet nagegaan` });
+        continue;
+      }
+      // The positions where the whole line stands in the window, nearest to where the page stands first.
+      const places = locked ? [] : scrollPlaces(Math.max(0, Math.ceil(line.bottom - innerHeight)), Math.min(room, Math.floor(line.top))).sort((a, b) => Math.abs(a - scrollY) - Math.abs(b - scrollY));
+      let clearsAt = null;
+      atScrollPlaces(places, (reached) => {
+        if (clearsAt !== null) return;
+        const rect = line.range.getClientRects()[line.index];
+        if (rect && inWindow(rect) && layerOver(rect, outermost, line.owner) === null) clearsAt = Math.round(reached);
+      });
+      if (clearsAt !== null) {
+        // A line that a layer lies over only further down, and that is clear somewhere, tells the judge nothing.
+        if (line.coveredAtStart) result.lines.push({ ...row, outcome: "readable", clearsAt });
+        continue;
+      }
+      const scroller = innerScroller(line.owner);
+      if (scroller) result.lines.push({ ...row, outcome: "notMeasured", reasonNl: `de regel staat in ${scroller.localName}, dat zelf scrolt; loep scrolt alleen het venster` });
+      else if (locked) result.lines.push({ ...row, outcome: "lost", placesTried: 1, scrollLocked: true });
+      else if (places.length === 0) result.lines.push({ ...row, outcome: "notMeasured", reasonNl: "de pagina scrolt niet zo ver dat de hele regel in het venster staat" });
+      else result.lines.push({ ...row, outcome: "lost", placesTried: places.length });
+    }
+    return result;
+  }
+
+  /** A fixed or sticky layer by its tag, its first words, its selector chain and its position. */
+  function describeLayer(layer) {
+    const described = describe(layer);
+    return { tag: described.tag, text: described.text.slice(0, 60), path: described.path, position: getComputedStyle(layer).position };
+  }
+
+  /** The centre of a target and four points around it, as shares of its box: where nothing else may be painted for it to count as in view. */
+  const TARGET_POINTS = [
+    [0.5, 0.5],
+    [0.25, 0.25],
+    [0.75, 0.25],
+    [0.25, 0.75],
+    [0.75, 0.75],
+  ];
+
+  /** Whether a target is painted on top at its centre and the points around it: nothing fixed lies over it. */
+  function targetOnTop(element, rect) {
+    const shown = shownAs(element) ?? element;
+    return TARGET_POINTS.every(([across, down]) => {
+      const painted = paintedAt(rect.left + rect.width * across, rect.top + rect.height * down);
+      return painted !== null && (isComposedAncestor(element, painted) || isComposedAncestor(shown, painted));
+    });
+  }
+
+  /** WCAG 2.5.8: a target smaller than this in width or height needs room around it (instruments/target.ts). */
+  const MINIMUM_TARGET_PX = 24;
+
+  /** A rect of the window in coordinates of the page, with the window at `scrollY`. */
+  const pageBox = (rect, scrollY) => ({ x: Math.round(rect.x + window.scrollX), y: Math.round(rect.y + scrollY), width: Math.round(rect.width), height: Math.round(rect.height) });
+
+  /** How far from a small target another target in a fixed or sticky layer is still recorded at a scroll position: beyond it no circle of 24 pixels reaches. */
+  const NEAR_PX = 48;
+
+  /**
+   * Every visible, enabled control with its size. A target in a fixed or sticky box says which
+   * (`pinned`). A target inside another target in another layer, such as a fixed button in a
+   * focusable wrapper around the whole page, says which (`inside`, indexes into the list).
+   *
+   * With `followScroll`, and when some target is in a fixed or sticky box, each small target is looked
+   * at again at up to 48 scroll positions of its own: those where it stands whole in the window. At
+   * each, `scroll.places` has whether it is painted on top (`onTop`), its own box when it moves with a
+   * layer, and the boxes of the targets in a fixed or sticky box near it (`near`). The spacing rule
+   * (instruments/target.ts) reads them; nothing else should pay for the scrolling.
+   */
+  function targetSizes({ followScroll = false } = {}) {
+    const lines = new Map();
+    const elements = deepQueryAll(INTERACTIVE).filter((element) => shownAs(element) !== null && !member(element, "disabled"));
+    const layers = elements.map(pinnedBox);
+    const indexOf = new Map(elements.map((element, index) => [element, index]));
+    const measured = elements.map((element, index) => {
+      const rect = shownAs(element).getBoundingClientRect();
+      const entry = { ...describe(element), width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10, inlineInText: inlineInText(element, lines) };
+      const layer = layers[index];
+      if (layer) entry.pinned = { layer: path(layer), position: getComputedStyle(layer).position };
+      const inside = [];
+      for (let current = composedParent(element); current; current = composedParent(current)) {
+        const other = indexOf.get(current);
+        if (other !== undefined && layers[other] !== layer) inside.push(other);
+      }
+      if (inside.length > 0) entry.inside = inside;
+      return entry;
+    });
+    if (!followScroll || layers.every((layer) => layer === null)) return measured;
+    // No position the user can reach other than this one: the measurement here decides, as before.
+    const room = scrollRoom();
+    if (room === 0) return measured;
+    const scrollY = Math.round(window.scrollY);
+    const small = measured.map((entry, index) => (!entry.inlineInText && (entry.width < MINIMUM_TARGET_PX || entry.height < MINIMUM_TARGET_PX) ? index : -1)).filter((index) => index >= 0);
+    // The positions of each small target: from top to end for one in a layer, those where it stands whole in the window otherwise.
+    const own = new Map();
+    for (const index of small) {
+      const box = (shownAs(elements[index]) ?? elements[index]).getBoundingClientRect();
+      own.set(index, layers[index] ? scrollPlaces(0, room) : scrollPlaces(Math.max(0, Math.ceil(box.bottom + scrollY - innerHeight)), Math.min(room, Math.floor(box.top + scrollY))));
+    }
+    const wanted = new Map();
+    for (const [index, places] of own) for (const place of places) wanted.set(place, [...(wanted.get(place) ?? []), index]);
+    const pinnedIndexes = layers.map((layer, index) => (layer ? index : -1)).filter((index) => index >= 0);
+    const found = new Map(small.map((index) => [index, []]));
+    atScrollPlaces([...wanted.keys()].sort((a, b) => a - b), (reached, place) => {
+      const at = Math.round(reached);
+      const rectOf = (index) => (shownAs(elements[index]) ?? elements[index]).getBoundingClientRect();
+      const pinnedBoxes = new Map(pinnedIndexes.map((index) => [index, rectOf(index)]));
+      for (const index of wanted.get(place) ?? []) {
+        const rect = layers[index] ? pinnedBoxes.get(index) : rectOf(index);
+        if (!inWindow(rect)) continue;
+        const near = [];
+        for (const [other, box] of pinnedBoxes) {
+          if (other === index) continue;
+          const gap = Math.hypot(Math.max(0, box.left - rect.right, rect.left - box.right), Math.max(0, box.top - rect.bottom, rect.top - box.bottom));
+          if (gap < NEAR_PX) near.push({ index: other, box: pageBox(box, at) });
+        }
+        found.get(index).push({ scrollY: at, onTop: targetOnTop(elements[index], rect), ...(layers[index] ? { box: pageBox(rect, at) } : {}), near });
+      }
+    });
+    for (const index of small) measured[index].scroll = { scrollY, places: found.get(index) };
+    return measured;
+  }
+
   /**
    * Force the WCAG 1.4.12 values on all text. A component can pin spacing on slotted
    * content with "::slotted(...) !important", which beats any style from outside the
@@ -1851,16 +2265,6 @@
       }
     }
     return false;
-  }
-
-  function targetSizes() {
-    const lines = new Map();
-    return deepQueryAll(INTERACTIVE)
-      .filter((element) => shownAs(element) !== null && !member(element, "disabled"))
-      .map((element) => {
-        const rect = shownAs(element).getBoundingClientRect();
-        return { ...describe(element), width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10, inlineInText: inlineInText(element, lines) };
-      });
   }
 
   /** Regions that scroll on their own; a keyboard user needs a way to scroll each of them (WCAG 2.1.1). */
@@ -2270,8 +2674,8 @@
   /**
    * Where each of the given pieces of visible text (as `textChunks` gives them) stands: the
    * element that holds it, its landmark, the status region around it with its role and
-   * aria-live, and whether it is near the trigger at `chain` (see `triggerBlocks`). A piece
-   * that is no longer shown has no place.
+   * aria-live, whether it is near the trigger at `chain` (see `triggerBlocks`), and whether its
+   * element was not in the page at the last `markShown` (`added`). A piece that is no longer shown has no place.
    */
   function textPlaces(texts, chain, options = {}) {
     const wanted = new Set(texts);
@@ -2291,10 +2695,12 @@
         region: region(element),
         near: blocks.some((block) => isComposedAncestor(block, element)),
         revealed: revealed.some((root) => isComposedAncestor(root, element)),
+        // Not in the page right before the press: the page put it there, like a message a chat adds, rather than showing what it held.
+        added: shownMarked && !presentBefore.has(element),
         statusRegion: status ? { where: path(status).join(" >>> "), role: status.getAttribute("role") ?? (status.localName === "output" ? "status" : null), ariaLive: status.getAttribute("aria-live") } : null,
       });
     });
-    return texts.map((chunk) => ({ text: chunk, ...(places.get(chunk) ?? { where: null, region: null, near: false, revealed: false, statusRegion: null }) }));
+    return texts.map((chunk) => ({ text: chunk, ...(places.get(chunk) ?? { where: null, region: null, near: false, revealed: false, added: false, statusRegion: null }) }));
   }
 
   /** Remember every status region, hidden ones included, and the visible text, before a form is sent. */
@@ -2457,6 +2863,8 @@
   let shownAdds = 0;
   /** The parents of what became visible while the page was left alone (between `markShown` and its first `add`): a carousel turning by itself. */
   let turnedByItself = new WeakSet();
+  /** Every element that stood in the page, shown or not, at `markShown` or a later `add`: what is not in here, the page added since. */
+  let presentBefore = new WeakSet();
   const MAX_NEWLY_SHOWN = 3000;
 
   /**
@@ -2468,6 +2876,7 @@
       shownBefore = new WeakSet();
       hiddenWithText = new WeakSet();
       turnedByItself = new WeakSet();
+      presentBefore = new WeakSet();
       shownAdds = 0;
     } else if (shownAdds++ === 0) {
       for (const element of newlyShown()) {
@@ -2479,6 +2888,7 @@
     classesBefore = new WeakMap();
     let count = 0;
     for (const element of deepElements(document.body)) {
+      presentBefore.add(element);
       if (element.classList.length > 0) classesBefore.set(element, new Set(element.classList));
       if (!isVisible(element)) {
         if (!add && (element.textContent ?? "").trim() !== "") hiddenWithText.add(element);
@@ -2874,6 +3284,102 @@
     return "button";
   }
 
+  /** Roles a Tab stop can have and still be a thing that shows something, such as the "i" of an explanation: no role, a picture, a term. */
+  const REVEAL_ROLES = new Set(["img", "image", "none", "presentation", "generic", "note", "term", "definition", "figure"]);
+  /**
+   * Elements without a role of their own that can be such a thing. Every other element has a role by
+   * itself: a table, a list, a section, a dialog or a block of code with a Tab stop is a container to scroll or read.
+   */
+  const REVEAL_TAGS = new Set(["span", "div", "i", "b", "em", "strong", "small", "abbr", "dfn", "sup", "sub", "mark", "u", "img", "svg", "figure"]);
+  /** Longer visible text than this is a block of content with a Tab stop, not a small thing to point at. */
+  const MAX_REVEAL_TEXT = 80;
+  /** How many elements around a Tab stop are looked at for what focus shows. */
+  const MAX_REVEAL_AROUND = 400;
+  const SHOWN = { visibilityProperty: true, opacityProperty: true };
+  /** Elements whose text is never shown on the page, whatever has focus: the title of an icon, a script. */
+  const NEVER_SHOWN = "script,style,template,noscript,title,desc,metadata";
+  /** Whether an element holds text that a page can show. */
+  const showableText = (element) => !element.matches(NEVER_SHOWN) && !element.closest?.("svg title,svg desc") && element.textContent.trim() !== "";
+
+  /** The role a Tab stop has: the first word of its own role, or else what its element is. "" for an element without a role of its own. */
+  function revealRole(element) {
+    const own = (element.getAttribute("role") ?? "").trim().toLowerCase().split(/\s+/)[0];
+    if (own) return own;
+    return REVEAL_TAGS.has(element.localName) ? "" : element.localName;
+  }
+
+  /** The elements under a root, at most `limit`, in tree order and into open shadow roots. */
+  function boundedElements(root, limit) {
+    const found = [];
+    for (const element of deepElements(root)) {
+      if (found.length >= limit) break;
+      found.push(element);
+    }
+    return found;
+  }
+
+  /** Put focus back on what had it, or nowhere when that is gone or does not take it back. */
+  function restoreFocus(before) {
+    if (before && before !== document.body && before.isConnected && typeof before.focus === "function") before.focus({ preventScroll: true });
+    const now = deepActiveElement();
+    const wanted = before && before.isConnected ? before : document.body;
+    if (now && now !== wanted && now !== document.body && typeof now.blur === "function") now.blur();
+  }
+
+  /**
+   * What a Tab stop that presents itself as no control shows when it gets focus: an explanation
+   * behind an "i", the meaning of a term, a menu beside a word in the top bar. Only text that was
+   * not shown before the focus and is shown with it counts, inside it, referred to by it, or around
+   * it; text that is hidden for good, or only for a screen reader, does not. Empty when nothing
+   * appears. Focus then goes back to `before`. A tooltip that fades in over a transition is not
+   * shown yet at that moment and is missed: a miss here costs a gate return at worst, a false count
+   * costs work on every run.
+   */
+  function revealedBy(element, before) {
+    const root = element.getRootNode();
+    const referred = ["aria-describedby", "aria-details", "aria-controls"]
+      .flatMap((name) => (element.getAttribute(name) ?? "").split(/\s+/).filter(Boolean))
+      .map((id) => root.getElementById?.(id) ?? document.getElementById(id))
+      .filter(Boolean);
+    const around = composedParent(composedParent(element) ?? element) ?? element;
+    const candidates = [...new Set([...boundedElements(element, MAX_REVEAL_AROUND), ...referred.flatMap((target) => boundedElements(target, MAX_REVEAL_AROUND)), ...boundedElements(around, MAX_REVEAL_AROUND)])];
+    const hidden = candidates.filter((candidate) => !isComposedAncestor(candidate, element) && showableText(candidate) && !candidate.checkVisibility(SHOWN));
+    if (hidden.length === 0) return "";
+    element.focus({ preventScroll: true });
+    const shown = hidden.filter((candidate) => candidate.checkVisibility(SHOWN));
+    restoreFocus(before);
+    return shown
+      .filter((candidate) => !shown.includes(composedParent(candidate)))
+      .map((candidate) => candidate.textContent)
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 160);
+  }
+
+  /**
+   * Tab stops that are no control by element or role but show text when they get focus, with that
+   * text. Only visible ones, without a shown control in them, and outside a control. This gives each
+   * of them focus for a moment, so only a count that may touch the page asks for it: check-site, not the sweep.
+   */
+  function revealingTabStops() {
+    const found = new Map();
+    const before = deepActiveElement();
+    for (const element of deepQueryAll("[tabindex]")) {
+      if (element.tabIndex < 0 || element.matches(OPERABLE) || element.matches(CONTROL)) continue;
+      const role = revealRole(element);
+      if (role !== "" && !REVEAL_ROLES.has(role)) continue;
+      if (!isVisible(element) || text(element, MAX_REVEAL_TEXT + 1).length > MAX_REVEAL_TEXT) continue;
+      const parent = composedParent(element);
+      if (parent && closestComposed(parent, OPERABLE)) continue;
+      if ([...deepElements(element)].some((inner) => inner !== element && inner.matches(CONTROL) && isVisible(inner))) continue;
+      const shows = revealedBy(element, before);
+      if (shows) found.set(element, shows);
+    }
+    restoreFocus(before);
+    return found;
+  }
+
   /** Selector chain like path(), but without ids: the place of an element whose id differs per page load, and the one a recipe keeps as well. */
   function structuralPath(element) {
     const chain = [];
@@ -2895,14 +3401,19 @@
    * Everything a visitor can operate on the page as it is now, apart from plain links, in
    * groups a person would name as one thing: a form with its fields, a row of tabs, a player
    * with its buttons, and controls of the same kind at the same kind of place (the questions
-   * of an accordion, the buttons of a list of cards). Only reads.
+   * of an accordion, the buttons of a list of cards). Only reads. With `focusProbe`, also a Tab stop
+   * that is no control but shows text on focus (see `revealingTabStops`): each gets focus for a
+   * moment, which then goes back. The sweep leaves it off, so nothing it measures after is touched.
    */
-  function operables() {
+  function operables(options = {}) {
     const groups = new Map();
     const elements = deepQueryAll(OPERABLE).filter((element) => {
       if (element.matches("a[href],[role=link]") && !element.matches("[aria-expanded],[aria-haspopup]")) return false;
       return shownAs(element) !== null && member(element, "disabled") !== true && element.getAttribute("aria-disabled") !== "true";
     });
+    // A Tab stop that presents itself as nothing but shows an explanation or a menu: a visitor operates it too.
+    const revealing = options.focusProbe === true ? revealingTabStops() : new Map();
+    elements.push(...revealing.keys());
     const nameOf = (element) => {
       const labels = member(element, "labels") ? [...member(element, "labels")].map((label) => text(label, 60)).join(" ") : "";
       return (element.getAttribute("aria-label") || labels || text(element, 60) || element.getAttribute("placeholder") || element.getAttribute("title") || element.getAttribute("value") || element.getAttribute("name") || "").replace(/\s+/g, " ").trim().slice(0, 60);
@@ -2918,8 +3429,9 @@
       }
       return null;
     };
+    const kindOf = (element) => (revealing.has(element) ? "reveal" : operableKind(element));
     for (const element of elements) {
-      let kind = operableKind(element);
+      let kind = kindOf(element);
       const form = closestComposed(element, OPERABLE_FORM);
       const media = kind === "player" ? element : form ? null : mediaNear(element);
       let key;
@@ -2941,15 +3453,118 @@
       }
       const group = groups.get(key) ?? { key, kind, path: path(container).join(" >>> "), region: region(container), inMain: closestComposed(element, "main,[role=main]") !== null, text: "", members: [], names: [] };
       // A form with a search field in it, or in a search region, is a search form.
-      if (form && (operableKind(element) === "search" || closestComposed(form, "[role=search],search"))) group.kind = "search";
+      if (form && (kindOf(element) === "search" || closestComposed(form, "[role=search],search"))) group.kind = "search";
       // A click on a label operates its control: the way to use a radio button or checkbox that is visually hidden.
       const labels = member(element, "labels") ? [...member(element, "labels")].map((label) => ({ path: path(label).join(" >>> "), structural: structuralPath(label).join(" >>> ") })) : [];
-      group.members.push({ path: path(element).join(" >>> "), structural: structuralPath(element).join(" >>> "), kind: operableKind(element), ...(labels.length > 0 ? { labels } : {}) });
       const name = nameOf(element);
+      group.members.push({ path: path(element).join(" >>> "), structural: structuralPath(element).join(" >>> "), kind: kindOf(element), name, ...(labels.length > 0 ? { labels } : {}), ...(revealing.has(element) ? { shows: revealing.get(element) } : {}) });
       if (name && !group.names.includes(name)) group.names.push(name);
       groups.set(key, group);
     }
-    return [...groups.values()].map(({ names, ...group }) => ({ ...group, text: names.slice(0, 5).join(", ").slice(0, 160) }));
+    return [...groups.values()].map(({ names, ...group }) => ({ ...group, text: names.slice(0, 5).join(", ").slice(0, 160) })).concat(carousels());
+  }
+
+  const CAROUSEL_CLASS = /(?:^|[\s_-])(?:swiper|slick|splide|glide|flickity|carousel|carrousel|galerij)(?:$|[\s_-])/i;
+  const SLIDE_TAGS = ["img", "picture", "figure", "li", "article"];
+  /** A word for one picture or block of a series. A step of a form or a score is no slide. */
+  const SLIDE_WORD = "(?:foto|slide|dia|beeld|afbeelding|plaatje|photo|image|picture)(?:'s|’s|s|en)?\\b:?";
+  const SLIDE_NUMBERS = "(\\d{1,2})\\s*(?:van|of|\\/)\\s*(\\d{1,2})";
+  /** "Foto 1 van 3", "slide 2 / 5", "afbeelding 1 of 4", "1 van 3 foto's": the numbers only next to a slide word. */
+  const SLIDE_COUNTER = [new RegExp(`(?:^|\\s)${SLIDE_WORD}\\s{0,3}${SLIDE_NUMBERS}(?!\\d)`, "i"), new RegExp(`(?:^|\\s)${SLIDE_NUMBERS}\\s{0,3}${SLIDE_WORD}`, "i")];
+  /** A slide smaller than this is an icon or a dot, not a picture or block of a series. */
+  const MIN_SLIDE = { width: 40, height: 20 };
+
+  /**
+   * Carousels: one picture or block at a time out of several, changed by swiping, a button or
+   * by itself. One that is only swiped has no control with a role or a Tab stop, so it is
+   * counted by what it is: an element that hears a press or a click, or has the class of a
+   * carousel, with at least two alike slides of which one is in view and one of the same size
+   * hidden or outside its box, or with a counter such as "Foto 1 van 3". A control or a form is
+   * none: it is counted as what it is. Of carousels inside each other the innermost counts. Each is
+   * one group, the element itself its member.
+   */
+  function carousels() {
+    const hears = (element) => {
+      try {
+        return ownWorld ? ask("down", element) || ask("click", element) : downTargets.has(element) || clickTargets.has(element);
+      } catch {
+        return false;
+      }
+    };
+    const outside = (rect, box) => rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom;
+    // The size of a slide: as drawn, or for a picture that is not drawn the size its attributes give it.
+    const sizeOf = (child) => {
+      const rect = child.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) return { width: rect.width, height: rect.height, rect };
+      const picture = child.localName === "img" ? child : child.querySelector?.("img");
+      const width = Number(picture?.getAttribute("width")) || 0;
+      const height = Number(picture?.getAttribute("height")) || 0;
+      return { width, height, rect: null };
+    };
+    const comparable = (a, b) => a.width >= b.width / 2 && a.width <= b.width * 2 && a.height >= b.height / 2 && a.height <= b.height * 2;
+    // Alike children: the same element and class, pictures, figures, list items or slides; on the element or up to two levels in (a track in a wrapper).
+    // One has to be in view and another of about its size waiting: hidden, or beside it outside the box of the carousel or the track.
+    const slides = (element) => {
+      const box = element.getBoundingClientRect();
+      const levels = [element, ...element.children, ...[...element.children].flatMap((child) => [...child.children])].slice(0, 60);
+      for (const holder of levels) {
+        const alike = new Map();
+        for (const child of holder.children) {
+          if (!SLIDE_TAGS.includes(child.localName) && !/slide/i.test(child.getAttribute("class") ?? "")) continue;
+          // A decorative picture, such as an icon that swaps with another, is no slide.
+          if (child.localName === "img" && child.getAttribute("aria-hidden") === "true") continue;
+          const key = `${child.localName}.${child.getAttribute("class") ?? ""}`;
+          alike.set(key, [...(alike.get(key) ?? []), child]);
+        }
+        const track = holder.getBoundingClientRect();
+        for (const children of alike.values()) {
+          if (children.length < 2) continue;
+          const sized = children.map((child) => ({ child, ...sizeOf(child) })).filter((entry) => entry.width >= MIN_SLIDE.width && entry.height >= MIN_SLIDE.height);
+          const waiting = (entry) => entry.child.hidden || entry.child.getAttribute("aria-hidden") === "true" || !entry.child.checkVisibility() || entry.rect === null || outside(entry.rect, box) || outside(entry.rect, track);
+          const inView = sized.filter((entry) => !waiting(entry));
+          const away = sized.filter(waiting);
+          if (inView.length > 0 && away.some((entry) => inView.some((shown) => comparable(entry, shown)))) return { count: children.length };
+        }
+      }
+      return null;
+    };
+    const counter = (element) => {
+      for (const inner of element.querySelectorAll("*")) {
+        if (inner.children.length > 0 || squash(inner.textContent ?? "") === "") continue;
+        // The counter in one text, or split over the elements of a short line: "<span>Foto</span> <span>1 van 3</span>".
+        for (const holder of [inner, inner.parentElement]) {
+          const own = squash(holder?.textContent ?? "");
+          if (!holder || own.length > 40) continue;
+          for (const pattern of SLIDE_COUNTER) {
+            const match = pattern.exec(own);
+            if (match && Number(match[1]) >= 1 && Number(match[1]) <= Number(match[2]) && Number(match[2]) >= 2) return own;
+          }
+        }
+      }
+      return null;
+    };
+    const candidates = [];
+    for (const element of deepElements(document.body)) {
+      if (!CAROUSEL_CLASS.test(element.getAttribute("class") ?? "") && !hears(element)) continue;
+      // A control or a form is counted as what it is: a button with two icons or a form of steps is no carousel.
+      if (element.matches(`${OPERABLE},${OPERABLE_FORM}`) || closestComposed(element, OPERABLE_FORM)) continue;
+      if (element.matches("main,header,footer,nav,[role=main]") || element.querySelector("main,header,footer,nav,[role=main]") || !isVisible(element)) continue;
+      const series = slides(element);
+      const shown = counter(element);
+      if (series === null && shown === null) continue;
+      candidates.push({ element, series, shown });
+    }
+    // Inside each other the innermost counts: an element around a carousel, such as a section that hears a click or the wrapper of a track, only holds it.
+    // A counter alone inside a series of slides is a part of that carousel, not one of its own: the footer with "Foto 1 van 3" of a gallery.
+    const found = candidates.filter((candidate) => {
+      if (candidates.some((inner) => inner !== candidate && isComposedAncestor(candidate.element, inner.element) && (inner.series !== null || candidate.series === null))) return false;
+      return candidate.series !== null || !candidates.some((outer) => outer !== candidate && outer.series !== null && isComposedAncestor(outer.element, candidate.element));
+    });
+    return found.map(({ element, series, shown }) => {
+      const name = (element.getAttribute("aria-label") || shown || `${series.count} beelden`).slice(0, 60);
+      const at = path(element).join(" >>> ");
+      return { key: `carousel ${at}`, kind: "carousel", path: at, region: region(element), inMain: closestComposed(element, "main,[role=main]") !== null, text: name, members: [{ path: at, structural: structuralPath(element).join(" >>> "), kind: "carousel", name }] };
+    });
   }
 
   /** Checkboxes, radio buttons, switches and select lists: controls whose value a user changes in place. */
@@ -3771,6 +4386,8 @@
     removeTextSpacing,
     focusState,
     targetSizes,
+    overlays,
+    textUnderFixedLayers,
     isVisible,
     describe,
     headingContextOf,

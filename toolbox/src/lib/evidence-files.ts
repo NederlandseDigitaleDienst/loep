@@ -78,6 +78,7 @@ export const STATE_FILES = {
   screenshot: { file: "screenshot.png", use: { pathOnly: "screenshots of the states for the judge and the gate sheets" } },
   screenshotFullPage: { file: "screenshot-full.png", use: { pathOnly: "the whole page in the state, for the judge" } },
   screenshotDark: { file: "screenshot-dark.png", use: { pathOnly: "the state on the dark scheme, for the judge" } },
+  screenshotRegion: { file: "screenshot-region.png", use: { pathOnly: "what the recipe changed when it is taller than the window, for the gate sheets" } },
   overlays: { file: "overlays.json", use: { loadedAs: "overlays" } },
   engines: { file: "engines.json", use: { loadedBy: "engines, required for a state to count as measured" } },
   facts: { file: "facts.json", use: { loadedBy: "facts, whole; media, counts and iframes also apart" } },

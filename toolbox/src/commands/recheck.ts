@@ -13,7 +13,8 @@ import { canonicalCommand, LOOK_COMMANDS, MEASURE_COMMANDS, OBSERVATION_ID, sess
 import { criterionById } from "../lib/wcag.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { cliCall } from "../lib/commands.ts";
-import { fill, loadObservations } from "./instrument-tasks.ts";
+import { loadObservations } from "./instrument-tasks.ts";
+import { fill } from "../lib/templates.ts";
 import { RECHECKS_DIR } from "./verify.ts";
 
 /*

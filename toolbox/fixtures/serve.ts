@@ -22,7 +22,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { dirname, extname, join, normalize, sep } from "node:path";
+import { dirname, extname, join, normalize, relative, sep } from "node:path";
 import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -124,7 +124,7 @@ function readFrames(buffer: Buffer, onText: (text: string) => void, onClose: () 
   }
 }
 
-export async function startFixture(options: { ports?: Partial<Record<SiteKey, number>>; logFile?: string; sessionSeconds?: number; disruptions?: { armed: boolean } } = {}): Promise<FixtureServer> {
+export async function startFixture(options: { ports?: Partial<Record<SiteKey, number>>; logFile?: string; sessionSeconds?: number; disruptions?: { armed: boolean }; alter?: (file: string, text: string) => string } = {}): Promise<FixtureServer> {
   const logFile = options.logFile ?? join(ROOT, "..", "runs", "fixture-server.log");
   mkdirSync(dirname(logFile), { recursive: true });
   // Append only: a second server that fails to bind must not wipe the log of the one that is running.
@@ -140,7 +140,12 @@ export async function startFixture(options: { ports?: Partial<Record<SiteKey, nu
 
   const sendFile = (response: ServerResponse, path: string, status: number, head: boolean): void => {
     const extension = extname(path);
-    const body = TEXT.has(extension) ? Buffer.from(rewrite(readFileSync(path, "utf8"))) : readFileSync(path);
+    // A test can change what a page says while the server runs, as a site changes between two sweeps: `alter` gets the path under sites/.
+    const text = (): string => {
+      const read = readFileSync(path, "utf8");
+      return options.alter ? options.alter(relative(join(ROOT, "sites"), path), read) : read;
+    };
+    const body = TEXT.has(extension) ? Buffer.from(rewrite(text())) : readFileSync(path);
     response.writeHead(status, { "content-type": TYPES[extension] ?? "application/octet-stream", "content-length": body.length, "cache-control": "no-store" });
     response.end(head ? undefined : body);
   };

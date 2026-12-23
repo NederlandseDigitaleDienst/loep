@@ -8,6 +8,7 @@ import type { Choice } from "../../src/harness/backend.ts";
 import type { Answer } from "../../src/harness/probe.ts";
 import { familyOf, signalGroup } from "../../src/harness/process.ts";
 import { putAgent, takeRun, wavesFolder } from "../../src/harness/started.ts";
+import { runSnapshot } from "../../src/harness/run.ts";
 import { updateSite } from "../../src/harness/state.ts";
 import { choiceOfRun, jsonIn, pacing, runAgent, runWaves, workDirFor, workflowFunction } from "../../src/harness/waves.ts";
 import { tempDir } from "../temp-dir.ts";
@@ -124,9 +125,9 @@ test("een agent die met een foutcode stopt telt als geen antwoord", async () => 
 });
 
 /*
- * Eight opencode agents at once write into one SQLite database, and one can stop with "database is locked"
- * before it did anything (#900). That agent starts again after a pause, a few times, and the workflow never
- * hears of it; agents that run at the same time start a little after each other.
+ * Eight opencode agents at once wrote into one SQLite database, and one could stop with "database is locked"
+ * before it did anything (#900). Such an agent starts again after a pause, a few times, and the workflow never
+ * hears of it. Each agent has a database of its own now, so agents that run at the same time start at once.
  */
 const OPENCODE: Choice = { agent: "opencode", model: "proef/model", command: null, passEnv: [] };
 
@@ -225,29 +226,15 @@ test("een andere fout start de agent niet opnieuw (#900)", async () => {
   assert.equal(fake.starts(), 1);
 });
 
-test("agents die tegelijk draaien starten een paar seconden na elkaar, een agent alleen start meteen (#900)", async () => {
+test("agents die tegelijk draaien starten tegelijk: elk heeft een eigen database", async () => {
   const dir = tempDir("waves-opencode-");
   const times = join(dir, "times");
   writeFileSync(join(dir, "opencode"), `#!/bin/sh\n'${process.execPath}' -e 'console.log(Math.round(performance.timeOrigin))' >> '${times}'\nsleep 1\nprintf '%s\\n' '{"type":"text","part":{"text":"klaar"}}'\n`, { mode: 0o755 });
-  await withPacing({ staggerMs: 400 }, () =>
-    withPath(dir, async () => {
-      const alone = Date.now();
-      await runAgent(OPENCODE, "vraag", {}, dir, "/x/run");
-      // Een agent die niemand naast zich heeft, wacht niet op de vorige start.
-      await runAgent(OPENCODE, "vraag", {}, dir, "/x/run");
-      assert.ok(Date.now() - alone < 2 * 1000 + 1500, "twee agents na elkaar wachten niet op elkaar");
-      writeFileSync(times, "");
-      await Promise.all([1, 2, 3].map(() => runAgent(OPENCODE, "vraag", {}, dir, "/x/run")));
-    }),
-  );
+  await withPath(dir, async () => Promise.all([1, 2, 3, 4].map(() => runAgent(OPENCODE, "vraag", {}, dir, "/x/run"))));
   const started = readFileSync(times, "utf8").trim().split("\n").map(Number).sort((a, b) => a - b);
-  assert.equal(started.length, 3);
-  // The fake records when its node process began (performance.timeOrigin), not when node finished booting, but
-  // the start of sh and node still varies on a busy runner, so one gap can come out short by that much. Without
-  // staggering the gaps are close to 0, and a stagger that is too short stays below the sum of two 400 ms gaps.
-  assert.ok(started[1]! - started[0]! >= 200, `tweede start na ${started[1]! - started[0]!} ms`);
-  assert.ok(started[2]! - started[1]! >= 200, `derde start na ${started[2]! - started[1]!} ms`);
-  assert.ok(started[2]! - started[0]! >= 650, `derde start ${started[2]! - started[0]!} ms na de eerste`);
+  assert.equal(started.length, 4);
+  // Every agent runs a second, so a start that waited for another start comes at least that much later.
+  assert.ok(started[3]! - started[0]! < 900, `de laatste start ${started[3]! - started[0]!} ms na de eerste`);
 });
 
 test("een agent draait op het model van de run, of op dat van zijn rol (#787)", async () => {
@@ -387,6 +374,58 @@ esac`);
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("elke agent van de golven laat een logboek in de run na, zonder sleutels, en dat telt niet als groei", { timeout: 60_000 }, async () => {
+  // A fake opencode: the agent that asks where the run stands gives one walk and then done; the walk says its key.
+  const dir = tempDir("waves-logboek-");
+  writeFileSync(
+    join(dir, "opencode"),
+    `#!${process.execPath}
+const { readFileSync, writeFileSync } = require("node:fs");
+const prompt = process.argv.at(-1);
+const say = (text) => console.log(JSON.stringify({ type: "text", part: { text } }));
+if (prompt.includes("audit pending")) {
+  let n = 0;
+  try { n = Number(readFileSync("stand", "utf8")); } catch {}
+  writeFileSync("stand", String(n + 1));
+  say(JSON.stringify({ phase: n === 0 ? "walks" : "done", walks: n === 0 ? [{ id: "start", attempts: 0 }] : [], judges: [], verifiers: [], finishers: [] }));
+} else {
+  console.error("de sleutel is " + process.env.PROEF_SLEUTEL);
+  say("rondgang gedaan");
+}
+`,
+    { mode: 0o755 },
+  );
+  process.env["PROEF_SLEUTEL"] = "geheim-proef-0123456789";
+  try {
+    await withHome(async (home) => {
+      const run = join(home, "voorbeeld.nl", "2026-12-09");
+      mkdirSync(run, { recursive: true });
+      const choice: Choice = { ...OPENCODE, passEnv: ["PROEF_SLEUTEL"] };
+      const result = await withPath(dir, async () => runWaves({ run, choice, probe: async () => ({ problemNl: null, blind: false }), log: () => {} }));
+      assert.equal(result["last"], "done", JSON.stringify(result));
+      const logs = readdirSync(join(run, "agent-logs")).map((name) => readFileSync(join(run, "agent-logs", name), "utf8"));
+      // Two agents asked where the run stands, and one walked.
+      assert.equal(logs.length, 3, logs.join("\n----\n"));
+      const walk = logs.filter((log) => log.includes("rondgang gedaan"));
+      assert.equal(walk.length, 1);
+      assert.match(walk[0]!, /^# .* agent op opencode met proef\/model\n/);
+      assert.match(walk[0]!, /# opdracht\n/);
+      assert.match(walk[0]!, /# start 1: afsluitcode 0\n# uitvoer\n/);
+      assert.match(walk[0]!, /# fouten\nde sleutel is /);
+      assert.match(walk[0]!, /# klaar in \d+s\n# eindtekst\nrondgang gedaan/);
+      assert.equal(logs.filter((log) => log.includes("audit pending")).length, 2, "de stand staat er ook in");
+      for (const log of logs) assert.doesNotMatch(log, /geheim-proef-0123456789/);
+      // A log says that an agent ran, not what came of it.
+      const grown = runSnapshot(run);
+      rmSync(join(run, "agent-logs"), { recursive: true });
+      assert.equal(runSnapshot(run), grown);
+    });
+  } finally {
+    delete process.env["PROEF_SLEUTEL"];
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 /** Waves in a process of their own, on fake agents and with a home of their own for what loep keeps about waves. */
 function wavesIn(dir: string): { start: (run: string, loepHome?: string) => ReturnType<typeof spawn>; said: (child: ReturnType<typeof spawn>) => Promise<string>; agents: () => number[]; clean: () => Promise<void> } {
   const children: ReturnType<typeof spawn>[] = [];
@@ -460,7 +499,9 @@ test("een tweede golf op dezelfde run begint niet, ook niet met een andere naam 
     assert.match(said, new RegExp(`waves \\(proces ${String(first.pid)}\\).*Er is niets gestart.*over een paar minuten opnieuw`));
     assert.doesNotMatch(said, /tunnel|Stop het/, "wie golven ziet lopen, krijgt geen raad om iets te stoppen");
     assert.equal(waves.agents().length, 1);
-    assert.deepEqual(readdirSync(run), []);
+    // Only the log of the agent of the first waves: the second wrote nothing.
+    assert.deepEqual(readdirSync(run), ["agent-logs"]);
+    assert.equal(readdirSync(join(run, "agent-logs")).length, 1);
     assert.deepEqual(readdirSync(join(dir, "repo")), ["run"], "er staat niets naast de run");
     // Een andere run heeft er geen last van.
     const other = join(dir, "repo", "andere-run");

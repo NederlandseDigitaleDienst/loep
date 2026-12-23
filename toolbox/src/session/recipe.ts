@@ -3,6 +3,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Frame, Page } from "playwright";
+import { call } from "../browser/call.ts";
 import { canonicalJson, readJson } from "../lib/canonical.ts";
 import { frameAddress, POSTCONDITION_NOT_HELD_NL, type Postcondition } from "../lib/sitemodel.ts";
 import { blockerSteps, recipeNames, runSteps, STEP_APPEAR_MS, type LastStepSpeech, type Recipe } from "./daemon.ts";
@@ -12,6 +13,7 @@ import { DEFAULT_DAEMON_LIMITS, Politeness, scopeForRun, type DaemonLimits } fro
 import { openSurface, SESSION_INPAGE_PATH, topSurface, type Env, type Surface } from "./surface.ts";
 import { runPace } from "../lib/pace.ts";
 import { Blockade, runBlockade } from "./blockade.ts";
+import { effectAfter, effectBefore, ownStepsFrom, type Effect, type Noted } from "./effect.ts";
 
 /**
  * Recipes outside a session: the same steps an agent saved, replayed by a script. The
@@ -180,6 +182,9 @@ export interface Replayed {
   after: Held | null;
   /** True when a step stopped on a time-out: the page did not respond in time, which can pass on its own. */
   timedOut?: boolean;
+  /** What the recipe's own steps changed on the page, when the steps ran and the postcondition held. Null when that could not be recorded; `effectUnknownNl` says why. */
+  effect?: Effect | null;
+  effectUnknownNl?: string;
 }
 
 /** Run recorded steps on a page that is already loaded, and check what they were meant to achieve. */
@@ -225,11 +230,25 @@ async function timedPart<T>(what: string, recipe: string | undefined, work: () =
 async function replayStepsUntimed(env: Env, surface: Surface, steps: Step[], post: Postcondition | null, speech?: LastStepSpeech): Promise<Replayed> {
   const scratch = await mkdtemp(join(tmpdir(), "loep-sweep-"));
   try {
-    const failed = await runSteps(env, surface, steps, new Images(scratch, "step"), undefined, speech);
+    // What the page shows right before the recipe's own steps, after closing a blocker and going to its page: the effect is measured from there.
+    const from = ownStepsFrom(steps);
+    let noted: Noted | null | undefined;
+    const note = async (index: number): Promise<void> => {
+      if (index !== from || noted !== undefined) return;
+      noted = await effectBefore(surface.page);
+    };
+    const failed = await runSteps(env, surface, steps, new Images(scratch, "step"), undefined, speech, note);
     if (failed) return { ok: false, reasonNl: `stap ${failed.index + 1} (${failed.command}) ${failed.reason}`, after: null, ...(failed.timedOut ? { timedOut: true } : {}) };
-    if (!post) return { ok: true, reasonNl: null, after: null };
+    // Not known is said, so whoever reads it falls back in the open: the picture on the postcondition, check-site without its rules on what changed.
+    const effect = async (): Promise<Pick<Replayed, "effect" | "effectUnknownNl">> => {
+      if (noted === undefined) return { effect: null, effectUnknownNl: "het recept heeft geen eigen stappen" };
+      if (noted === null) return { effect: null, effectUnknownNl: "de pagina antwoordde niet voor de eigen stappen van het recept" };
+      const measured = await effectAfter(surface.page, steps, post, noted);
+      return measured ? { effect: measured } : { effect: null, effectUnknownNl: "de pagina antwoordde niet na de stappen van het recept" };
+    };
+    if (!post) return { ok: true, reasonNl: null, after: null, ...(await effect()) };
     const after = await timedPart("voorwaarde", recipeNames.get(steps), () => holds(surface.page, post, POSTCONDITION_WAIT_MS), (held) => ({ ok: held.holds, reason: held.holds ? null : held.detail }));
-    return { ok: after.holds, reasonNl: after.holds ? null : `${POSTCONDITION_NOT_HELD_NL}: ${after.detail}`, after };
+    return { ok: after.holds, reasonNl: after.holds ? null : `${POSTCONDITION_NOT_HELD_NL}: ${after.detail}`, after, ...(after.holds ? await effect() : {}) };
   } catch (error) {
     return { ok: false, reasonNl: (error as Error).message.split("\n")[0]!, after: null };
   } finally {
@@ -242,18 +261,23 @@ export interface CleanReplay extends Replayed {
   surface: Surface | null;
 }
 
+/** Why a replay stops before its first step: the postcondition holds on the fresh page already. */
+export const HELD_BEFORE_NL = "de postconditie geldt al op de verse pagina";
+
 /**
  * Replay a recipe from a clean page, with every limit of a session in place. The
  * postcondition must not hold before the steps and must hold after them: a condition
  * that is true on a fresh page proves nothing. When it does hold and the first step acts on an element,
  * the page gets a moment first, for a notice that a script adds or shows just after the load. The caller closes the surface's context.
+ * With `stepsWhenHeld`, a postcondition that holds before the steps still fails the replay, but the
+ * steps run, so the caller learns what they change and can say everything wrong with the recipe at once.
  */
-export async function replayFromClean(env: Env, recipe: Recipe, post: Postcondition | null, start: Partial<StartState> = {}, onContext?: (context: BrowserContext) => void, speech?: LastStepSpeech): Promise<CleanReplay> {
+export async function replayFromClean(env: Env, recipe: Recipe, post: Postcondition | null, start: Partial<StartState> = {}, onContext?: (context: BrowserContext) => void, speech?: LastStepSpeech, options: { stepsWhenHeld?: boolean } = {}): Promise<CleanReplay> {
   const name = recipeNames.get(recipe.steps) ?? recipe.name;
-  return timedReplay(openTimelineFrame("replay", `recept ${name ?? "(zonder naam)"}`, name ? { recipe: name } : {}), () => replayFromCleanUntimed(env, recipe, post, start, onContext, speech));
+  return timedReplay(openTimelineFrame("replay", `recept ${name ?? "(zonder naam)"}`, name ? { recipe: name } : {}), () => replayFromCleanUntimed(env, recipe, post, start, onContext, speech, options.stepsWhenHeld === true));
 }
 
-async function replayFromCleanUntimed(env: Env, recipe: Recipe, post: Postcondition | null, start: Partial<StartState>, onContext: ((context: BrowserContext) => void) | undefined, speech: LastStepSpeech | undefined): Promise<CleanReplay> {
+async function replayFromCleanUntimed(env: Env, recipe: Recipe, post: Postcondition | null, start: Partial<StartState>, onContext: ((context: BrowserContext) => void) | undefined, speech: LastStepSpeech | undefined, stepsWhenHeld: boolean): Promise<CleanReplay> {
   if (!recipe.start) return { ok: false, reasonNl: "de toestand heeft geen beginpagina", before: null, after: null, surface: null };
   const name = recipeNames.get(recipe.steps) ?? recipe.name;
   let surface: Surface;
@@ -263,7 +287,12 @@ async function replayFromCleanUntimed(env: Env, recipe: Recipe, post: Postcondit
     return { ok: false, reasonNl: `de beginpagina laadt niet: ${(error as Error).message.split("\n")[0]}`, before: null, after: null, surface: null };
   }
   const before = post ? await timedPart("voorwaarde vooraf", name, () => notYetHeld(surface, recipe, post), (held) => ({ ok: !held.holds, reason: held.holds ? held.detail : null })) : null;
-  if (before?.holds) return { ok: false, reasonNl: `de postconditie geldt al op de verse pagina, voor de eerste stap (${before.detail}); ze bewijst dus niets`, before, after: null, surface };
+  if (before?.holds) {
+    const reasonNl = `${HELD_BEFORE_NL}, voor de eerste stap (${before.detail}); ze bewijst dus niets`;
+    if (!stepsWhenHeld) return { ok: false, reasonNl, before, after: null, surface };
+    const replayed = await replaySteps(env, surface, recipe.steps, post, speech);
+    return { ok: false, reasonNl, before, after: replayed.after, surface, ...(replayed.effect !== undefined ? { effect: replayed.effect } : {}), ...(replayed.effectUnknownNl ? { effectUnknownNl: replayed.effectUnknownNl } : {}) };
+  }
   const replayed = await replaySteps(env, surface, recipe.steps, post, speech);
   return { ...replayed, before, surface };
 }
@@ -332,108 +361,10 @@ export function coversContent(overlay: Overlay): boolean {
 /**
  * Elements that stay in place while the page scrolls, how much of the window each covers, and what
  * of the page lies under it. The page is scrolled and put back within one script, before the browser
- * paints or tells the page about it, so the page that is measured afterwards is the page as it loaded.
+ * paints, so the page that is measured afterwards is the page as it loaded. The page does get one
+ * `scroll` event: in an opened state this comes after the measurements that count most. One
+ * implementation with the text under fixed layers and the target sizes, in the in-page library.
  */
-export async function overlays(page: Page): Promise<Overlay[]> {
-  return page.evaluate(() => {
-    const loep = (window as unknown as { __loep: { deepElements: (root?: Node) => Iterable<HTMLElement>; isVisible: (element: Element) => boolean; describe: (element: Element) => { tag: string; path: string[]; text: string } } }).__loep;
-    type Count = { text: number; ofText: number; controls: number; ofControls: number; example: string | null };
-    const CONTROLS = "a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [role=switch]";
-    /** Smaller than this is text that is hidden for the eye, not text somebody misses. */
-    const MIN_SIZE = 4;
-    const MAX_ITEMS = 1500;
-    const area = innerWidth * innerHeight;
-    const candidates: { element: HTMLElement; position: string; share: number }[] = [];
-    for (const element of loep.deepElements(document.body)) {
-      const position = getComputedStyle(element).position;
-      if ((position !== "fixed" && position !== "sticky") || !loep.isVisible(element)) continue;
-      if (getComputedStyle(element).pointerEvents === "none") continue;
-      const rect = element.getBoundingClientRect();
-      const width = Math.max(0, Math.min(innerWidth, rect.right) - Math.max(0, rect.left));
-      const height = Math.max(0, Math.min(innerHeight, rect.bottom) - Math.max(0, rect.top));
-      const share = Math.round(((width * height) / area) * 1000) / 1000;
-      if (share === 0) continue;
-      candidates.push({ element, position, share });
-    }
-    candidates.sort((a, b) => b.share - a.share);
-    const kept = candidates.slice(0, 10);
-    if (kept.length === 0) return [];
-
-    const parentOf = (node: Node): Node | null => (node as HTMLElement).assignedSlot ?? node.parentNode ?? (node as ShadowRoot).host ?? null;
-    const within = (ancestor: Element, node: Node | null): boolean => {
-      for (let current = node; current; current = parentOf(current)) if (current === ancestor) return true;
-      return false;
-    };
-    /** What is painted on top at a point, also inside a shadow tree. */
-    const topAt = (x: number, y: number): Element | null => {
-      let top = document.elementFromPoint(x, y);
-      for (let inner = top?.shadowRoot?.elementFromPoint(x, y); top && inner && inner !== top; inner = top.shadowRoot?.elementFromPoint(x, y)) top = inner;
-      return top;
-    };
-    // The lines of text and the controls of the page, each with the element it belongs to.
-    const items: { owner: Element; kind: "text" | "controls"; rects: () => DOMRect[]; label: string }[] = [];
-    for (const element of loep.deepElements(document.body)) {
-      if (items.length >= MAX_ITEMS) break;
-      if (["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(element.tagName)) continue;
-      if (element.matches(CONTROLS)) items.push({ owner: element, kind: "controls", rects: () => [element.getBoundingClientRect()], label: (element.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60) || element.localName });
-      for (const node of element.childNodes) {
-        if (node.nodeType !== Node.TEXT_NODE || !(node.nodeValue ?? "").trim()) continue;
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        items.push({ owner: element, kind: "text", rects: () => [...range.getClientRects()], label: (node.nodeValue ?? "").replace(/\s+/g, " ").trim().slice(0, 60) });
-      }
-    }
-    const measure = (): Count[] => {
-      const counts: Count[] = kept.map(() => ({ text: 0, ofText: 0, controls: 0, ofControls: 0, example: null }));
-      const boxes = kept.map((entry) => entry.element.getBoundingClientRect());
-      for (const item of items) {
-        for (const rect of item.rects()) {
-          if (rect.width < MIN_SIZE || rect.height < MIN_SIZE) continue;
-          const x = rect.left + rect.width / 2;
-          const y = rect.top + rect.height / 2;
-          if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
-          let top: Element | null | undefined;
-          kept.forEach((entry, index) => {
-            if (within(entry.element, item.owner)) return;
-            const count = counts[index]!;
-            if (item.kind === "text") count.ofText++;
-            else count.ofControls++;
-            const box = boxes[index]!;
-            if (x < box.left || x > box.right || y < box.top || y > box.bottom) return;
-            if (top === undefined) top = topAt(x, y);
-            if (!top || !within(entry.element, top)) return;
-            count[item.kind]++;
-            count.example ??= item.label;
-          });
-        }
-      }
-      return counts;
-    };
-    const top = measure();
-    const DIALOG = "dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]";
-    // A dialog that is closed or hidden inside a fixed bar (a help text behind a button) does not make the bar a dialog.
-    const shown = (element: Element): boolean => (typeof element.checkVisibility === "function" ? element.checkVisibility() : true);
-    const modal = (element: Element): boolean => {
-      if ([...element.querySelectorAll(DIALOG), ...(element.shadowRoot?.querySelectorAll(DIALOG) ?? [])].some(shown)) return true;
-      for (let current: Node | null = element; current; current = parentOf(current)) if (current instanceof Element && current.matches(DIALOG)) return true;
-      return false;
-    };
-    // Further down: half a window, a whole window and the end of the page, each as far as the page goes.
-    const left = window.scrollX;
-    const was = window.scrollY;
-    const most = Math.max(0, document.documentElement.scrollHeight - innerHeight);
-    const places = [...new Set([innerHeight / 2, innerHeight, most].map((place) => Math.round(Math.min(place, most))))].filter((place) => place > was);
-    let scrolled: Count[] | null = null;
-    for (const place of places) {
-      window.scrollTo({ left, top: place, behavior: "instant" });
-      if (Math.abs(window.scrollY - place) > 2) continue;
-      const here = measure();
-      scrolled = scrolled === null ? here : scrolled.map((best, index) => (here[index]!.text + here[index]!.controls > best.text + best.controls ? here[index]! : best));
-    }
-    window.scrollTo({ left, top: was, behavior: "instant" });
-    return kept.map((entry, index) => {
-      const described = loep.describe(entry.element);
-      return { tag: described.tag, path: described.path, text: described.text.slice(0, 80), position: entry.position, share: entry.share, covers: { top: top[index]!, scrolled: scrolled ? scrolled[index]! : null }, modal: modal(entry.element) };
-    });
-  });
+export function overlays(page: Page): Promise<Overlay[]> {
+  return call<Overlay[]>(page, "overlays");
 }

@@ -4,7 +4,7 @@ import type { Browser, Page } from "playwright";
 import { PNG } from "pngjs";
 import { frameAsPage } from "../src/browser/frame.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
-import { showPostcondition } from "../src/commands/modelsweep.ts";
+import { frameState } from "../src/commands/modelsweep.ts";
 import type { Postcondition } from "../src/lib/sitemodel.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
 
@@ -70,7 +70,7 @@ test("an opened control at the bottom of the window is shown with what it opened
     await opened("/opened-below.html", async (page) => {
       await page.click(entry.click);
       assert.equal(await inWindow(page, entry.content), false, `${entry.content} opens below the window`);
-      await showPostcondition(page, entry.post);
+      await frameState(page, entry.post);
       assert.equal(await inWindow(page, entry.trigger), true, `${entry.trigger} stays in view`);
       assert.equal(await inWindow(page, entry.content), true, `${entry.content} is in view`);
     });
@@ -80,7 +80,7 @@ test("an opened control at the bottom of the window is shown with what it opened
     await page.click("#status summary");
     await page.evaluate(() => window.scrollTo({ top: document.querySelector("#status")!.getBoundingClientRect().top - 30, behavior: "instant" }));
     const before = await page.evaluate(() => window.scrollY);
-    await showPostcondition(page, { kind: "expanded", selector: "main details" });
+    await frameState(page, { kind: "expanded", selector: "main details" });
     assert.equal(await page.evaluate(() => window.scrollY), before);
   });
 });

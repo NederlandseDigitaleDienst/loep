@@ -24,6 +24,8 @@ const text = (value: unknown): string => (typeof value === "string" ? value.trim
 export function readRawChoice(entry: Record<string, unknown>): RawChoice {
   const names = entry["pass-env"];
   const images = entry["images"];
+  const requests = entry["requests-at-once"];
+  const proxy = entry["requests-proxy"];
   return {
     agent: text(entry["agent"]),
     model: text(entry["model"]),
@@ -31,6 +33,8 @@ export function readRawChoice(entry: Record<string, unknown>): RawChoice {
     // Something that is no list of names becomes an empty name, which the check of a choice refuses.
     passEnv: names === undefined || names === null ? [] : Array.isArray(names) ? names.map(text) : [""],
     ...(images === undefined || images === false ? {} : { images: images === true ? true : null }),
+    ...(requests === undefined || requests === null ? {} : { requestsAtOnce: typeof requests === "number" && Number.isInteger(requests) ? requests : null }),
+    ...(proxy === undefined || proxy === null ? {} : { requestsProxy: text(proxy) }),
   };
 }
 
@@ -42,6 +46,8 @@ export function choiceKeys(choice: RawChoice): Record<string, unknown> {
     ...(choice.command === null ? {} : { command: choice.command }),
     ...(choice.passEnv.length === 0 ? {} : { "pass-env": choice.passEnv }),
     ...(choice.images === true ? { images: true } : {}),
+    ...(typeof choice.requestsAtOnce === "number" ? { "requests-at-once": choice.requestsAtOnce } : {}),
+    ...(choice.requestsProxy !== undefined ? { "requests-proxy": choice.requestsProxy } : {}),
   };
 }
 

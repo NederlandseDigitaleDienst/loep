@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Wat een knop verandert - Testsite sessie</title>
+<style>
+  body { margin: 0; font-family: sans-serif; }
+  .lang { height: 2400px; background: #eef; }
+  .donker { background: #000; color: #fff; }
+  #menu[hidden], #laag[hidden] { display: none; }
+  #laag { position: fixed; inset: 40px; background: #fff; border: 2px solid #000; }
+  .tip { display: none; }
+  #info:hover .tip, #info:focus .tip { display: inline; }
+</style>
+</head>
+<body>
+<header>
+  <button id="menuknop" type="button">Menu</button>
+  <button id="alleen-zelf" type="button" onclick="this.classList.toggle('actief'); this.textContent = 'Ingedrukt'">Druk</button>
+  <button id="contrast" type="button" onclick="document.body.classList.toggle('donker')">Hoog contrast</button>
+  <button id="afspelen" type="button" onclick="document.getElementById('geluid').play().catch(() => {})">Afspelen</button>
+  <audio id="geluid" src="/tone.wav" preload="auto"></audio>
+  <a id="anker" href="#onder">Naar onder</a>
+  <a id="filter" href="?soort=nieuws">Alleen nieuws</a>
+  <a id="weg" href="/notice.html">Andere pagina</a>
+  <button id="plaatje" type="button" onclick="const laag = document.getElementById('laag'); laag.hidden = false; laag.querySelector('img').src = '/slow-picture.png'">Vergroot</button>
+</header>
+<main>
+  <details id="uitleg" open><summary>Uitleg</summary><p>Wat hier staat, klapt dicht.</p></details>
+  <details id="andere"><summary>Andere uitleg</summary><p>Die blijft dicht.</p></details>
+  <p id="status">Vrije tekst die blijft staan.</p>
+  <h2>Tijden <span id="info" tabindex="0" role="img" aria-label="Uitleg bij de tijden">i<span class="tip">Op feestdagen zijn wij dicht.</span></span></h2>
+  <div id="galerij" onclick="const fotos = this.querySelectorAll('p'); fotos[0].hidden = true; fotos[1].hidden = false; this.querySelector('span').textContent = 'Foto 2 van 2'"><p>Eerste foto</p><p hidden>Tweede foto</p><span>Foto 1 van 2</span></div>
+  <label>Zoek <span class="veld"><input id="zoekveld" type="search" oninput="document.getElementById('wis').hidden = this.value === ''"><button id="wis" type="button" hidden>Wis</button></span></label>
+  <div class="lang"><p id="onder">Onder in de lange inhoud.</p></div>
+  <footer><p>Voet van de pagina</p></footer>
+</main>
+<nav id="menu" hidden><ul><li><a href="/">Home</a></li><li><a href="/notice.html">Nieuws</a></li><li><a href="/choose.html">Contact</a></li></ul><p>Inloggen bij Mijn Testsite</p></nav>
+<div id="laag" hidden><img alt="Grafiek op groot formaat" width="300" height="200"></div>
+<script>
+  document.getElementById("menuknop").addEventListener("click", (event) => { document.getElementById("menu").hidden = false; event.currentTarget.classList.add("open"); event.currentTarget.textContent = "Sluit menu"; });
+</script>
+</body>
+</html>

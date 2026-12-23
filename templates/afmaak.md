@@ -61,13 +61,13 @@ Verder gelden voor een bevinding dezelfde eisen als voor elke andere: een plek i
 ## Je bestanden
 
 - De procedure staat onderaan. Lees die eerst.
-- Dossier: `{{dossier}}`. Lees het met `loep dossier`, niet met eigen scripts, `jq`, `cat` of door het bestand te openen. Zonder onderdeel geeft het een overzicht: de onderdelen met hun omvang, wat je ervan al hebt gelezen, en de kleine onderdelen voluit. `loep dossier <onderdeel>` geeft één onderdeel in een compacte vorm, waarin niets is weggelaten: een lijst van rijen met dezelfde velden is een tabel met de kolommen één keer bovenaan en per rij een JSON-lijst met de waarden in die volgorde. Een lang onderdeel komt in delen; het antwoord zegt "deel 1 van 3" en noemt het volgende deel (`loep dossier <onderdeel> 2`). Dieper kan met een punt: een pagina (`loep dossier legend.P03`), een rij (`loep dossier controls.rows.4`) of een veld. Het antwoord is één regel JSON met de inhoud als tekst eronder. Het kost niets van je budget en werkt ook voordat je sessie loopt. Paden in het dossier zijn relatief aan `{{run}}`. De procedure schrijft onderdelen kort, zoals `keyboard.walk`; zo geef je ze ook aan `loep dossier`. Voor dit criterium tellen {{dossierParts}}.
+- Dossier: `{{dossier}}`. Lees het alleen met `node {{cli}} session dossier --run {{run}} --session {{session}}`, in deze opdracht kort `loep dossier`; niet met eigen scripts, `jq`, `cat` of door het bestand te openen. Het kost niets van je budget en werkt ook voordat je sessie loopt. Zonder onderdeel geeft het een overzicht: de onderdelen met hun omvang, de kleine voluit, en daarna de onderdelen die voor dit criterium tellen, voluit zo ver ze in één antwoord passen. `loep dossier next` geeft wat daarvan nog niet gelezen is; herhaal het tot het antwoord zegt dat alles is gelezen. `loep dossier <onderdeel> [deel]` geeft één onderdeel, en dieper kan met een punt: een pagina (`legend.P03`), een rij (`controls.rows.4`) of een veld. Er is niets weggelaten: een lijst van rijen met dezelfde velden is een tabel, met de kolommen één keer bovenaan en per rij een JSON-lijst met de waarden in die volgorde. Paden in het dossier zijn relatief aan `{{run}}`. De procedure schrijft onderdelen kort, zoals `keyboard.walk`; zo geef je ze ook aan `loep dossier`. Voor dit criterium tellen {{dossierParts}}.
 - Sitemodel: `{{siteModel}}`: de paginatypen, de bewaarde toestanden en hoe ze heten (`recipe`).
 - Waarnemingen van eerdere agents staan in `{{run}}/observations/<sessie>/<nummer>.json`, met de afbeeldingen ernaast.
 - Wat geen rondgang heeft bekeken: `{{notWalked}}`.
 - Kandidaten waarover jij beslist: `{{candidates}}`.
 - Schrijf je oordeel naar: `{{output}}`
-- Controleer het met: `{{check}}` en herstel tot de controle slaagt.
+- Controleer het met: `{{check}}` en herstel tot de controle slaagt. De controle gaat na wat deze opdracht over de vorm en het bewijs zegt. Lees daarvoor niet de code van loep: weigert de controle iets, dan zegt ze per punt wat er moet veranderen.
 - Krijg je een afbeelding niet te zien, stop dan. Lees haar niet met tekstherkenning of een analyse van de pixels, want dat telt niet als kijken. Schrijf in `{{output}}` alleen `{"imagesNotSeenNl": "<welke afbeelding, en wat je kreeg>"}`, draai de controle één keer, stop je sessie en stop. Haal dat veld er niet weer uit om de controle te laten slagen.
 
 ## Je gereedschap
@@ -76,7 +76,6 @@ Verder gelden voor een bevinding dezelfde eisen als voor elke andere: een plek i
 
 Voor deze opdracht geldt daarnaast:
 
-- De procedure schrijft elk commando als `loep <commando>`.
 - `rules --criterion {{id}}` beperkt de regel-engines tot dit criterium.
 - Het antwoord van `open --state` bevat `reproduced`. Reken daar niet op: kijk zelf (`look`) of de toestand er staat.
 - Ontbreekt een commando ("onbekend commando"), schrijf dat dan op.

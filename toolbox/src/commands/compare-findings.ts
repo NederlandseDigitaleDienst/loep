@@ -12,6 +12,7 @@ import { loadAllProcedures, PROCEDURES_DIR, TEMPLATES_DIR } from "../lib/procedu
 import { refuseUnderSeal } from "../lib/seal.ts";
 import { compareCriterionIds } from "../lib/wcag.ts";
 import { compare, type Comparison, type ReferenceAudit, type ReferenceFinding } from "./compare.ts";
+import { fill } from "../lib/templates.ts";
 
 export const REFERENCE_CLASSES = ["gevonden", "deels", "gemist-bewijs-beoordeling", "gemist-bewijs-dossier", "gemist-geen-bewijs", "niet-meer-aanwezig", "buiten-bereik"] as const;
 export type ReferenceClass = (typeof REFERENCE_CLASSES)[number];
@@ -145,13 +146,6 @@ const PROCEDURES_COPY = join(DIR, "procedures");
 const promptFile = (round: CompareRound): string => join(DIR, `opdracht-${round}.md`);
 const outputFile = (round: CompareRound): string => join(DIR, `${round}.json`);
 const stampFile = (round: CompareRound): string => join(DIR, `${round}.stamp.json`);
-
-function fill(template: string, values: Record<string, string>): string {
-  return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
-    if (!(key in values)) throw new Error(`template placeholder {{${key}}} has no value`);
-    return values[key]!;
-  });
-}
 
 function filesUnder(root: string, relative: string): string[] {
   const absolute = join(root, relative);

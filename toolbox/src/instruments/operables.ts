@@ -25,7 +25,8 @@ function addressOf(frame: Frame): string | null {
 async function namesInFrame(frame: Frame): Promise<string[]> {
   const names: string[] = [];
   const own = await frame.evaluate(() => (window as unknown as { __loep?: { operables: () => { text: string; members: unknown[] }[] } }).__loep?.operables() ?? []).catch(() => []);
-  for (const group of own) names.push(...(group.text ? group.text.split(", ") : group.members.map(() => "")));
+  // What only shows text on focus is no control a frame of its own asks the model to name; the count does not focus in a frame anyway.
+  for (const group of own.filter((entry) => (entry as { kind?: string }).kind !== "reveal")) names.push(...(group.text ? group.text.split(", ") : group.members.map(() => "")));
   for (const child of frame.childFrames()) names.push(...(await namesInFrame(child)));
   return names;
 }
@@ -40,9 +41,12 @@ export async function pageLooksOperable(page: Page): Promise<LooksOperable[]> {
  * Everything a visitor can operate on the page as it is now: the groups the in-page library
  * counts, and one group for every visible embedded window that has controls of its own.
  * Such a window stands in the page and the visitor has to use it, whoever it belongs to.
+ * With `focusProbe`, also each Tab stop of the page itself that is no control but shows text on
+ * focus; that gives elements focus for a moment, so only check-site asks for it. The sweep does
+ * not: what it measures after this must find the page untouched.
  */
-export async function pageOperables(page: Page): Promise<OperableGroup[]> {
-  const groups = await call<OperableGroup[]>(page, "operables");
+export async function pageOperables(page: Page, options: { focusProbe?: boolean } = {}): Promise<OperableGroup[]> {
+  const groups = await call<OperableGroup[]>(page, "operables", { focusProbe: options.focusProbe === true });
   for (const frame of page.mainFrame().childFrames()) {
     if (frame.isDetached()) continue;
     const address = addressOf(frame);

@@ -17,7 +17,8 @@ import { judgeTimer, TIMER_RULE_NL, timerNl, watchNl, type TimeLimitProbe } from
 import { canonicalJson } from "./canonical.ts";
 import { whyCandidateNl } from "./statusmessages.ts";
 import { atNewPlace, contentKey, contentKeyAt, domName, elementPath, indexOnLoad, mergeOnLoad, newInState, stateWalkValidity, withoutPageStops, type IdentifiableElement, type OnLoadIndex } from "./element-identity.ts";
-import { ZOOM200_MIN_WIDTH } from "../instruments/overflow.ts";
+import { underFixedLineNl, ZOOM200_MIN_WIDTH, type UnderFixedLine } from "../instruments/overflow.ts";
+import { clearsWhenScrolledNl, MINIMUM_TARGET, spacing } from "../instruments/target.ts";
 import { coversContent, type Overlay } from "../session/recipe.ts";
 import { darkScreenshot, DARK_SAME_AS_LIGHT_NL } from "./dark-screenshot.ts";
 
@@ -2041,6 +2042,7 @@ function overflow(name: "reflow" | "zoom200" | "portrait", method: string): Extr
       scrollContainersExamined: run.pages.every((page) => page[name].offenders.every((element) => element.overflowContainer !== undefined)),
       clippedText: group(run, (page) => page[name].clipped, (element) => where(element)).map((entry) => ({ tag: entry.example.tag, text: entry.example.text.slice(0, 80), textOverflow: entry.example.textOverflow, region: entry.example.region, pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })),
       controlsNotVisibleAtThisSize: group(run, lost, (control) => control).map((entry) => ({ control: entry.example, pages: pagesText(entry.pages, run.pages.length) })),
+      ...(name === "portrait" ? {} : { textUnderFixedLayers: textUnderFixedLayers(run, name) }),
       note: "Bedieningselementen die bij deze afmeting niet zichtbaar zijn, kunnen in een uitklapmenu zitten. Dat is toegestaan als ze daar bereikbaar blijven; controleer dat op de schermafbeelding.",
       content: contentCompared(run, name),
       ...(name === "portrait" ? { rotation: rotation(run), componentsPerPageType: componentsPerPageType(run) } : {}),
@@ -2051,6 +2053,40 @@ function overflow(name: "reflow" | "zoom200" | "portrait", method: string): Extr
     };
   };
 }
+
+/**
+ * Text that something fixed or sticky lies over at this size, by what scrolling showed. A picture of
+ * the whole page draws a fixed element once, where it stood at the top of the page, over whatever
+ * lies there. The rows say what the scroll positions showed; the judge still looks at the picture.
+ */
+function textUnderFixedLayers(run: RunData, name: "reflow" | "zoom200"): Record<string, unknown> {
+  const measured = run.pages.filter((page) => page[name].underFixedLayers !== undefined);
+  if (measured.length === 0) return { examined: false, note: "In deze run is niet gemeten welke tekst onder een vast of meeschuivend element ligt. Kijk op de schermafbeeldingen." };
+  const among = { ...run, pages: measured };
+  const rows = (outcome: UnderFixedLine["outcome"]) =>
+    group(among, (page) => page[name].underFixedLayers!.lines.filter((line) => line.outcome === outcome), (line) => `${line.layer.path.join(" >>> ")}|${line.path.join(" >>> ")}`).map((entry) => ({
+      textNl: underFixedLineNl(entry.example),
+      region: entry.example.region,
+      pages: pagesText(entry.pages, measured.length),
+      where: entry.example.path.join(" >>> "),
+    }));
+  const notFollowed = measured.filter((page) => page[name].underFixedLayers!.linesNotFollowed > 0).map((page) => ({ page: page.label, lines: page[name].underFixedLayers!.linesNotFollowed }));
+  const notExamined = measured.filter((page) => page[name].underFixedLayers!.textNodesNotExamined > 0).map((page) => ({ page: page.label, textNodes: page[name].underFixedLayers!.textNodesNotExamined }));
+  const leftOut = group(among, (page) => page[name].underFixedLayers!.excludedLayers, (layer) => layer.path.join(" >>> ")).map((entry) => ({ layer: `${entry.example.tag} "${entry.example.text.slice(0, 40)}"`, reasonNl: entry.example.reasonNl, pages: pagesText(entry.pages, measured.length), where: entry.example.path.join(" >>> ") }));
+  return {
+    examined: true,
+    pagesExamined: measured.length,
+    method: `Op elke pagina is bij deze afmeting gemeten over welke regels tekst een element met \`position: fixed\` of \`sticky\` ligt. Eerst bovenaan de pagina, zoals de schermafbeelding van de hele pagina het toont. Daarna op tot 48 scrollposities van boven tot onder. Een regel waar bovenaan een element over ligt, of die op geen van die posities vrij was, is verder gevolgd: op tot 48 posities waarop de hele regel in het venster staat. Onder \`readableAfterScrolling\` staat een regel die op zo'n positie helemaal in beeld staat zonder iets vasts erover. Onder \`lostAtEveryScrollPosition\` staat een regel die op geen van die posities vrij is, of die op een pagina staat die zich niet laat scrollen. Onder \`notMeasured\` staat een regel waarvoor de posities niet zijn nagegaan, met de reden: een regel in een gebied dat zelf scrolt, of een regel hoger of breder dan het venster. Een dialoog telt niet als element over de pagina (\`layersLeftOut\`). Tekst in een vast element zelf is niet gevolgd. Per pagina zijn hooguit ${MAX_FOLLOWED_LINES} regels gevolgd; \`linesNotFollowed\` noemt de pagina's met meer.`,
+    lostAtEveryScrollPosition: rows("lost"),
+    readableAfterScrolling: rows("readable"),
+    notMeasured: rows("notMeasured"),
+    ...(notFollowed.length > 0 ? { linesNotFollowed: notFollowed } : {}),
+    ...(notExamined.length > 0 ? { textNodesNotExamined: notExamined } : {}),
+    ...(leftOut.length > 0 ? { layersLeftOut: leftOut } : {}),
+  };
+}
+/** How many lines under fixed layers the in-page library follows per page (textUnderFixedLayers in browser/inpage.js). */
+const MAX_FOLLOWED_LINES = 20;
 
 /** At most this many elements per state and kind: a state that loses more says enough with these and the count. */
 const STATE_ROWS = 12;
@@ -2513,50 +2549,49 @@ export const textSpacing: Extractor = (run) => {
   };
 };
 
-export const MINIMUM_TARGET = 24;
 /** How many small targets with room enough the dossier shows as examples next to their count. */
 const ENOUGH_ROOM_EXAMPLES = 5;
-
-type TargetBox = PageData["targets"][number]["box"];
-const boxContains = (outer: TargetBox, inner: TargetBox): boolean => outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.width >= inner.x + inner.width && outer.y + outer.height >= inner.y + inner.height;
+const AFTER_SCROLLING = "genoeg ruimte na scrollen.";
 
 export const targetSize: Extractor = (run) => {
   type Target = PageData["targets"][number];
   // The spacing exception: a circle of 24 pixels centred on a small target may not touch another target,
-  // nor the circle of another small target.
-  const tooClose = (all: Target[], target: Target): string | null => {
-    const centre = { x: target.box.x + target.box.width / 2, y: target.box.y + target.box.height / 2 };
-    const radius = MINIMUM_TARGET / 2;
-    for (const other of all) {
-      if (other === target || where(other) === where(target)) continue;
-      // A focusable region around the target (a main with tabindex), or a control inside it, is not a neighbour to keep distance from.
-      if (boxContains(other.box, target.box) || boxContains(target.box, other.box)) continue;
-      const otherSmall = other.width < MINIMUM_TARGET || other.height < MINIMUM_TARGET;
-      const nearestX = Math.max(other.box.x, Math.min(centre.x, other.box.x + other.box.width));
-      const nearestY = Math.max(other.box.y, Math.min(centre.y, other.box.y + other.box.height));
-      const toBox = Math.hypot(centre.x - nearestX, centre.y - nearestY);
-      const toCentre = Math.hypot(centre.x - (other.box.x + other.box.width / 2), centre.y - (other.box.y + other.box.height / 2));
-      if (toBox < radius || (otherSmall && toCentre < 2 * radius)) return `${other.tag} "${(axName(other) || other.text).slice(0, 30)}"`;
-    }
-    return null;
-  };
-  const small = (all: Target[]) => all.filter((target) => !target.inlineInText && (target.width < MINIMUM_TARGET || target.height < MINIMUM_TARGET)).map((target) => ({ ...target, tooCloseTo: tooClose(all, target) }));
-  const show = (target: ReturnType<typeof small>[number]) => ({ tag: target.tag, name: axName(target) || target.text.slice(0, 60), size: `${target.width}x${target.height}`, spacing: target.tooCloseTo ? `te dicht bij ${target.tooCloseTo}` : "genoeg ruimte: de cirkel van 24 pixels raakt geen ander doel", region: target.region, where: where(target), box: target.box });
+  // nor the circle of another small target, at any scroll position where the target is in view (instruments/target.ts).
+  const small = (all: Target[]) =>
+    all
+      .filter((target) => !target.inlineInText && (target.width < MINIMUM_TARGET || target.height < MINIMUM_TARGET))
+      .map((target) => {
+        const room = spacing(target, all);
+        const other = room.tooCloseTo ? all.find((entry) => where(entry) === room.tooCloseTo!.where) : undefined;
+        return { ...target, tooCloseTo: room.tooCloseTo ? `${room.tooCloseTo.tag} "${((other ? axName(other) : "") || room.tooCloseTo.text).slice(0, 30)}"` : null, clearsWhenScrolled: room.clearsWhenScrolled ?? null };
+      });
+  const show = (target: ReturnType<typeof small>[number]) => ({
+    tag: target.tag,
+    name: axName(target) || target.text.slice(0, 60),
+    size: `${target.width}x${target.height}`,
+    spacing: target.tooCloseTo ? `te dicht bij ${target.tooCloseTo}` : target.clearsWhenScrolled ? `${AFTER_SCROLLING} ${clearsWhenScrolledNl(target.clearsWhenScrolled)}` : "genoeg ruimte: de cirkel van 24 pixels raakt geen ander doel",
+    region: target.region,
+    where: where(target),
+    box: target.box,
+  });
   const rows = (select: (page: PageData) => Target[]) =>
-    group(run, (page) => small(select(page)), (target) => `${target.tag}|${target.text.slice(0, 40)}|${target.width}x${target.height}|${target.region}|${target.tooCloseTo !== null}`).map((entry) => ({ ...show(entry.example), occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), firstPage: entry.pages[0] }));
+    group(run, (page) => small(select(page)), (target) => `${target.tag}|${target.text.slice(0, 40)}|${target.width}x${target.height}|${target.region}|${target.tooCloseTo !== null}|${target.clearsWhenScrolled !== null}`).map((entry) => ({ ...show(entry.example), occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), firstPage: entry.pages[0] }));
   // Only a row that is too close asks for a judgement; a small target with room enough is counted, with a few examples.
+  // A row with room only after scrolling keeps its sentence: without it, the picture of the page shows the fixed element over the target.
   const split = <Row extends { spacing: string; box: unknown }>(all: Row[]) => {
     const roomy = all.filter((row) => !row.spacing.startsWith("te dicht bij"));
+    const afterScrolling = roomy.filter((row) => row.spacing.startsWith(AFTER_SCROLLING));
     return {
       smallerThanMinimum: all.filter((row) => row.spacing.startsWith("te dicht bij")),
       enoughRoom: { rows: roomy.length, examples: roomy.slice(0, ENOUGH_ROOM_EXAMPLES).map(({ spacing: _spacing, box: _box, ...rest }) => rest) },
+      ...(afterScrolling.length > 0 ? { enoughRoomAfterScrolling: afterScrolling.slice(0, ENOUGH_ROOM_EXAMPLES).map(({ box: _box, ...rest }) => rest) } : {}),
     };
   };
   const measuredSmallest = run.pages.filter((page) => page.smallest?.targets !== undefined);
   return {
     pagesExamined: run.pages.length,
     targetsExamined: run.pages.reduce((sum, page) => sum + page.targets.length, 0),
-    method: `Afmeting van elk zichtbaar bedieningselement. Links in lopende tekst vallen onder de uitzondering en zijn niet meegeteld: een link telt als lopende tekst als hij zelf zichtbare tekst heeft en er in zijn blok, op dezelfde regel tot een regeleinde of een ander blok, een zichtbaar woord van minstens twee letters staat tussen de link en het eerstvolgende andere bedieningselement aan die kant. Cijfers, de huidige pagina (aria-current), tekst met aria-hidden, tekst van een element met een tabindex en tekst buiten het blok tellen niet. Een link die alleen in een lijstitem of alinea staat, zoals een paginanummer, is wel gemeten. Voor elk doel kleiner dan ${MINIMUM_TARGET} bij ${MINIMUM_TARGET} CSS-pixels is de uitzondering voor tussenruimte nagerekend: een cirkel van ${MINIMUM_TARGET} pixels om het midden mag geen ander doel raken en ook niet de cirkel van een ander klein doel (zie spacing). In \`smallerThanMinimum\` staan alleen de doelen die te dicht bij een ander doel liggen; de kleine doelen met genoeg ruimte staan geteld in \`enoughRoom\`, met hooguit ${ENOUGH_ROOM_EXAMPLES} voorbeelden. Gemeten in het standaardvenster, op 320 pixels breed (\`at320\`) en in elke toestand uit het sitemodel (\`states\`), elk met de bedieningselementen die daar zichtbaar zijn.`,
+    method: `Afmeting van elk zichtbaar bedieningselement. Links in lopende tekst vallen onder de uitzondering en zijn niet meegeteld: een link telt als lopende tekst als hij zelf zichtbare tekst heeft en er in zijn blok, op dezelfde regel tot een regeleinde of een ander blok, een zichtbaar woord van minstens twee letters staat tussen de link en het eerstvolgende andere bedieningselement aan die kant. Cijfers, de huidige pagina (aria-current), tekst met aria-hidden, tekst van een element met een tabindex en tekst buiten het blok tellen niet. Een link die alleen in een lijstitem of alinea staat, zoals een paginanummer, is wel gemeten. Voor elk doel kleiner dan ${MINIMUM_TARGET} bij ${MINIMUM_TARGET} CSS-pixels is de uitzondering voor tussenruimte nagerekend: een cirkel van ${MINIMUM_TARGET} pixels om het midden mag geen ander doel raken en ook niet de cirkel van een ander klein doel (zie spacing). In \`smallerThanMinimum\` staan alleen de doelen die te dicht bij een ander doel liggen; de kleine doelen met genoeg ruimte staan geteld in \`enoughRoom\`, met hooguit ${ENOUGH_ROOM_EXAMPLES} voorbeelden. Een vast of meeschuivend element (\`position: fixed\` of \`sticky\`) staat bij elke scrollpositie op een andere plek van de pagina. Staat er op een pagina een doel in zo'n element, dan is elk klein doel opnieuw bekeken op tot 48 scrollposities waarop het helemaal in beeld staat, en alleen waar niets anders over het doel ligt. Raakt de cirkel op zo'n positie geen ander doel, dan staat het doel in \`enoughRoomAfterScrolling\`, met wat bovenaan de pagina te dicht lag en na hoeveel pixels scrollen niet meer. Een doel dat op elke bekeken positie te dicht ligt, staat in \`smallerThanMinimum\` met de buur die overal te dicht ligt, uit dezelfde laag als dat kan. Laat de pagina zich niet scrollen (html of body met overflow hidden), dan telt alleen de gemeten positie. Gemeten in het standaardvenster, op 320 pixels breed (\`at320\`) en in elke toestand uit het sitemodel (\`states\`), elk met de bedieningselementen die daar zichtbaar zijn.`,
     ...split(rows((page) => page.targets)),
     at320: measuredSmallest.length === 0 ? { examined: false, note: "Op 320 pixels breed zijn de afmetingen in deze run niet gemeten." } : { examined: true, pagesExamined: measuredSmallest.length, targetsExamined: measuredSmallest.reduce((sum, page) => sum + page.smallest!.targets.length, 0), ...split(rows((page) => page.smallest?.targets ?? [])) },
     states: reachedStates(run).map((state) => {
@@ -3121,7 +3156,7 @@ const NOT_EXAMINED = { examined: false, note: "Het gedrag na interactie is in de
 /** Dialogs, side sheets and expanders: what happens to focus when they open and close. */
 export const dialogs: Extractor = (run) =>
   run.states
-    ? { examined: true, method: "Elke unieke knop die geen formulier verstuurt is één keer geactiveerd, eerst met Enter, dan met de spatiebalk, en pas daarna met een muisklik (zie activatedBy). Een reactie is een dialoog, een andere aria-expanded of aria-selected op de knop, een details dat opengaat, een ander adres, of tekst die verschijnt bij de knop (in wat aria-controls noemt, ernaast of in hetzelfde blok; een blok met een landmark of met meer dan een derde van de tekst van de pagina telt niet als blok) of in een statusgebied. Tekst en statusgebieden die veranderen terwijl er niets wordt ingedrukt (een klok, een carrousel die elke dia meldt; eenmaal per pagina twee seconden bekeken), tekst die verschijnt nadat de spatiebalk de pagina scrolde, en wat de muis bij aanwijzen al toont voor de klik, tellen niet. Tekst verder weg op de pagina telt niet mee (elsewhere). Na een reactie is de pagina gelezen tot de tekst twee keer achter elkaar gelijk bleef, hooguit anderhalve seconde, zodat resultaten na \"Laden...\" meetellen. stateChanged is onwaar als alleen tekst veranderde; een aria-expanded die pas na een animatie wisselt, telt als toestand. In appeared staat de tekst die verscheen (hooguit vijf stukken), met where en region; bij een statusgebied de rol en aria-live (statusRegion), hoe het gebied ervoor was (regionBefore) en of het de tekst uit zichzelf voorleest (announced; leeg als het gebied verborgen was of er niet stond en geen alert is). focusAfter zegt waar de focus daarna staat, transient dat de tekst binnen een seconde vanzelf wegging. Verscheen alleen tekst en is er niets verstuurd of tegengehouden, dan is de knop nog twee keer op dezelfde manier bediend: closesAgain is waar als de pagina na de tweede keer weer was als ervoor en de tekst na de derde keer terug was. Alleen een verzoek aan de site zelf (hetzelfde domein) of aan een adres waar de run mag versturen telt als versturen, en elk bericht over een socket; een telling van bezoeken bij een andere partij niet. Ging er zo iets weg of werd het tegengehouden, dan is de knop niet nog een keer bediend en noemt stoppedBy het eerste verzoek. requestBlocked zegt dat de run tijdens het bedienen een verzoek of bericht tegenhield; de tekst kan dan de reactie op het tegenhouden zijn. kind is dan \"uitklapper\" (closesAgain waar), \"tekst verschenen\" (closesAgain onwaar) of \"tekst verschenen, niet opnieuw bediend\". In runs van vóór deze toevoeging ontbreken stateChanged, appeared en requestBlocked, en telde alleen tekst niet als reactie. Dat is gedaan op een breed scherm en, voor knoppen die alleen op een smal scherm bestaan, op 360 pixels breed (zie viewport). Opende er een dialoog, zijpaneel of uitklapper, dan is vastgelegd waar de focus heen ging, of Tab binnen bleef, of Escape sluit en of de focus terugkeert. Van elke geopende dialoog, uitklapper en elk geopend tabblad is een schermafbeelding gemaakt (screenshot); bij een uitklapper of tabblad staat de knop bovenaan en de geopende inhoud eronder. In runs van vóór deze toevoeging is screenshot bij uitklappers leeg. Bij een knop met kopiëren in naam of titel staat in clipboard wat de pagina tijdens het activeren naar het klembord schreef en of de browser het aannam; het klembord zelf is niet gelezen. `triggerState` geeft van de knop `aria-expanded` (bij een summary of de details open zijn), `aria-selected` en `aria-pressed` vóór en na het bedienen; null is niet gezet. Bij een uitklapper of tabblad zegt `revealed` welk deel zichtbaar werd: het element dat `aria-controls` noemt, of anders het grootste deel dat zichtbaar werd (`where`), met de bedieningselementen erin en hun rol en naam (`controls`). Bij een uitklapper staan in `engineFailures` alleen de fouten en open vragen van de regel-engines op elementen in dat deel. `focusToOpened` zegt of de focus bij openen naar binnen ging (`movedOnOpen`) en anders na hoeveel Tab-stops vanaf de knop hij daar aankwam (`stopsBefore`, de eerste stops ertussen in `between`); `reached` onwaar wil zeggen: niet binnen `stopsWalked` keer Tab. Neemt wat openging de focus, dan is daarbinnen ook getabd en Escape geprobeerd, zoals bij een dialoog. Sluit Escape een dialoog of paneel niet, dan is de eigen sluitknop (een naam met sluit, close of ×) met Enter en daarna met de spatiebalk bediend: `closedBy` is \"Escape\", \"sluitknop\" of null, en `closeControl` noemt die knop, of het toetsenbord hem bereikt (`keyboard`), of hij sloot (`closes`) en of de focus naar de knop terugging. Een sluitknop die het toetsenbord niet bereikt, is niet aangeklikt. `modelState` is de toestand uit het sitemodel die de knop opende, null als het geen enkele is. In oudere runs ontbreken deze velden.", triggersExamined: run.states.examined.triggers, stepsNotExamined: notExaminedSteps(run, ["forms"]), dialogs: run.states.dialogs.map(dialogRow) }
+    ? { examined: true, method: "Elke unieke knop die geen formulier verstuurt is één keer geactiveerd, eerst met Enter, dan met de spatiebalk, en pas daarna met een muisklik (zie activatedBy). Een reactie is een dialoog, een andere aria-expanded of aria-selected op de knop, een details dat opengaat, een ander adres, of tekst die verschijnt bij de knop (in wat aria-controls noemt, ernaast of in hetzelfde blok; een blok met een landmark of met meer dan een derde van de tekst van de pagina telt niet als blok) of in een statusgebied. Tekst en statusgebieden die veranderen terwijl er niets wordt ingedrukt (een klok, een carrousel die elke dia meldt; eenmaal per pagina twee seconden bekeken), tekst die verschijnt nadat de spatiebalk de pagina scrolde, en wat de muis bij aanwijzen al toont voor de klik, tellen niet. Tekst verder weg op de pagina telt niet mee (elsewhere). Na een reactie is de pagina gelezen tot de tekst twee keer achter elkaar gelijk bleef, hooguit anderhalve seconde, zodat resultaten na \"Laden...\" meetellen. stateChanged is onwaar als alleen tekst veranderde; een aria-expanded die pas na een animatie wisselt, telt als toestand. In appeared staat de tekst die verscheen (hooguit vijf stukken), met where en region; bij een statusgebied de rol en aria-live (statusRegion), hoe het gebied ervoor was (regionBefore) en of het de tekst uit zichzelf voorleest (announced; leeg als het gebied verborgen was of er niet stond en geen alert is). added is waar als het element met de tekst vlak voor het bedienen nog niet in de pagina stond: de pagina voegde het toe, zoals een chat een bericht toevoegt, en liet niet alleen iets zien dat er al stond; in oudere runs ontbreekt het. focusAfter zegt waar de focus daarna staat, transient dat de tekst binnen een seconde vanzelf wegging. Verscheen alleen tekst en is er niets verstuurd of tegengehouden, dan is de knop nog twee keer op dezelfde manier bediend: closesAgain is waar als de pagina na de tweede keer weer was als ervoor en de tekst na de derde keer terug was. Alleen een verzoek aan de site zelf (hetzelfde domein) of aan een adres waar de run mag versturen telt als versturen, en elk bericht over een socket; een telling van bezoeken bij een andere partij niet. Ging er zo iets weg of werd het tegengehouden, dan is de knop niet nog een keer bediend en noemt stoppedBy het eerste verzoek. requestBlocked zegt dat de run tijdens het bedienen een verzoek of bericht tegenhield; de tekst kan dan de reactie op het tegenhouden zijn. kind is dan \"uitklapper\" (closesAgain waar), \"tekst verschenen\" (closesAgain onwaar) of \"tekst verschenen, niet opnieuw bediend\". In runs van vóór deze toevoeging ontbreken stateChanged, appeared en requestBlocked, en telde alleen tekst niet als reactie. Dat is gedaan op een breed scherm en, voor knoppen die alleen op een smal scherm bestaan, op 360 pixels breed (zie viewport). Opende er een dialoog, zijpaneel of uitklapper, dan is vastgelegd waar de focus heen ging, of Tab binnen bleef, of Escape sluit en of de focus terugkeert. Van elke geopende dialoog, uitklapper en elk geopend tabblad is een schermafbeelding gemaakt (screenshot); bij een uitklapper of tabblad staat de knop bovenaan en de geopende inhoud eronder. In runs van vóór deze toevoeging is screenshot bij uitklappers leeg. Bij een knop met kopiëren in naam of titel staat in clipboard wat de pagina tijdens het activeren naar het klembord schreef en of de browser het aannam; het klembord zelf is niet gelezen. `triggerState` geeft van de knop `aria-expanded` (bij een summary of de details open zijn), `aria-selected` en `aria-pressed` vóór en na het bedienen; null is niet gezet. Bij een uitklapper of tabblad zegt `revealed` welk deel zichtbaar werd: het element dat `aria-controls` noemt, of anders het grootste deel dat zichtbaar werd (`where`), met de bedieningselementen erin en hun rol en naam (`controls`). Bij een uitklapper staan in `engineFailures` alleen de fouten en open vragen van de regel-engines op elementen in dat deel. `focusToOpened` zegt of de focus bij openen naar binnen ging (`movedOnOpen`) en anders na hoeveel Tab-stops vanaf de knop hij daar aankwam (`stopsBefore`, de eerste stops ertussen in `between`); `reached` onwaar wil zeggen: niet binnen `stopsWalked` keer Tab. Neemt wat openging de focus, dan is daarbinnen ook getabd en Escape geprobeerd, zoals bij een dialoog. Sluit Escape een dialoog of paneel niet, dan is de eigen sluitknop (een naam met sluit, close of ×) met Enter en daarna met de spatiebalk bediend: `closedBy` is \"Escape\", \"sluitknop\" of null, en `closeControl` noemt die knop, of het toetsenbord hem bereikt (`keyboard`), of hij sloot (`closes`) en of de focus naar de knop terugging. Een sluitknop die het toetsenbord niet bereikt, is niet aangeklikt. `modelState` is de toestand uit het sitemodel die de knop opende, null als het geen enkele is. In oudere runs ontbreken deze velden.", triggersExamined: run.states.examined.triggers, stepsNotExamined: notExaminedSteps(run, ["forms"]), dialogs: run.states.dialogs.map(dialogRow) }
     : NOT_EXAMINED;
 
 /** A dialog row without what belongs to other criteria: the structure and images of what opened, and the measurements in an unknown dialog, are under `revealedContent`. */

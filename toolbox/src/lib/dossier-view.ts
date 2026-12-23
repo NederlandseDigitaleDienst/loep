@@ -9,8 +9,34 @@ import { join } from "node:path";
  * full. Reading is not a measurement: it needs no browser, no started session and no budget.
  */
 
-/** At most this many characters per chunk: well under what a shell hands back in one go (30.000). */
-export const MAX_CHUNK = 20_000;
+/**
+ * At most this many characters per chunk: with the line of JSON above it, a chunk fits in the 30.000 characters
+ * Claude Code hands back of a command by default, so `dossier <part> <chunk>` arrives whole in any shell. Fixed,
+ * because the reads of a session are kept per chunk and check-verdict counts the chunks again. Fewer, larger
+ * chunks are fewer turns: agents paged the dossier in chunks of 20.000 characters 9.867 times in thirteen runs.
+ */
+export const MAX_CHUNK = 27_000;
+/** What Claude Code hands back of a command when `BASH_MAX_OUTPUT_LENGTH` is not set; longer output is cut in the middle. */
+export const SHELL_OUTPUT_DEFAULT = 30_000;
+/** What the shell of an agent can hand back at most, as far as an answer of `dossier` uses it. */
+const SHELL_OUTPUT_MAX = 50_000;
+/** Room in an answer for the line of JSON above the text. */
+const ANSWER_ROOM = 1_500;
+/** Room for the line above a chunk (`## part, deel 2 van 3`): an answer always holds one whole chunk with it. */
+const CHUNK_HEADER_ROOM = 500;
+
+/**
+ * At most this many characters in one answer of `dossier`: the overview and `dossier next` fill it with whole
+ * chunks of the parts that count. As much as the shell of the agent hands back: `BASH_MAX_OUTPUT_LENGTH`, which
+ * loep sets for every agent it starts, else the default of Claude Code, so a judge that runs as a subagent of
+ * Claude Code without it gets its answer whole as well. Never less than one whole chunk with its line: with a shell
+ * that hands back less, `dossier next` would show nothing and the judge could not read on.
+ */
+export function maxAnswer(env: NodeJS.ProcessEnv = process.env): number {
+  const set = Number(env["BASH_MAX_OUTPUT_LENGTH"]);
+  const shell = Number.isInteger(set) && set > 0 ? Math.min(set, SHELL_OUTPUT_MAX) : SHELL_OUTPUT_DEFAULT;
+  return Math.max(shell - ANSWER_ROOM, MAX_CHUNK + CHUNK_HEADER_ROOM);
+}
 /** A part this small is shown in full in the overview. */
 export const SMALL_PART = 600;
 /** A value whose JSON is longer than this gets lines of its own. */
@@ -21,7 +47,12 @@ export interface DossierRead {
   path: string[];
   chunk: number;
   chunks: number;
+  /** The most characters of a chunk when it was read: a chunk of another size is another piece of the part. */
+  size: number;
 }
+
+/** A read of a chunk of a part, with the size of a chunk now. */
+export const chunkRead = (path: string[], chunk: number, chunks: number): DossierRead => ({ path, chunk, chunks, size: MAX_CHUNK });
 
 /** What a read of the dossier keeps: which dossier, in which version, and what was shown of it. */
 export interface DossierReadResult {
@@ -240,9 +271,15 @@ export function readsOfSession(runDir: string, session: string): Partial<Dossier
     });
 }
 
-/** What was read of one version of one dossier. A read of an earlier version does not count: the dossier changed since. */
+/**
+ * What was read of one version of one dossier. A read of an earlier version does not count: the dossier changed since.
+ * Nor does one of chunks of another size, or of before the size was noted: its chunk 2 is not the chunk 2 of now.
+ */
 export function dossierReads(entries: Partial<DossierReadResult>[], dossier: string, sha: string): DossierRead[] {
-  return entries.filter((entry) => entry.dossier === dossier && entry.dossierSha256 === sha && Array.isArray(entry.read)).flatMap((entry) => entry.read!);
+  return entries
+    .filter((entry) => entry.dossier === dossier && entry.dossierSha256 === sha && Array.isArray(entry.read))
+    .flatMap((entry) => entry.read!)
+    .filter((read) => read.size === MAX_CHUNK);
 }
 
 /**

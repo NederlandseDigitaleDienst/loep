@@ -8,19 +8,20 @@ import { startedDownload } from "../lib/documents.ts";
 import { enginesToRetry, enginesWithoutResult, type EngineRun } from "../lib/engines.ts";
 import { expectedFocusable, reachedByKeyboard, representativePages } from "../lib/extractors.ts";
 import { type Manifest, type ManifestStep, stepStart, writeManifest } from "../lib/manifest.ts";
-import { readTemplate } from "../lib/templates.ts";
+import { fill, readTemplate } from "../lib/templates.ts";
 import { exploreRoundBudget, exploreTime as exploreTimeOf, exploreTotalMinutes, sweepMinutes, type Outage } from "../lib/explore-budget.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { notFoundProbes, siteHosts, siteLabel } from "../lib/origins.ts";
-import { uncoveredOperables, type CountedPage } from "../lib/operables.ts";
+import { OPERABLE_KIND_NL, uncoveredOperables, type CountedGroup, type CountedPage } from "../lib/operables.ts";
 import { cliCall } from "../lib/commands.ts";
 import { loadRun, type PageData, type RunData } from "../lib/rundata.ts";
 import { requestVerdict } from "../lib/sendrefusals.ts";
-import { acceptedGapFor, frameAddress, frameEntry, frameStanding, pageTypeOf, REVIEW_STATE_CHECK, type AcceptedGapDecider, type Component } from "../lib/sitemodel.ts";
+import { acceptedGapFor, frameAddress, frameEntry, frameStanding, pageTypeOf, REVIEW_STATE_CHECK, searchTermForRun, type AcceptedGapDecider, type Component, type SiteModel } from "../lib/sitemodel.ts";
 import { isLasting, newestPerOrigin, refusedRunNl, siteOutages } from "../session/blockade.ts";
 import { drawMarks } from "../session/marks.ts";
 import { coversContent, type Overlay } from "../session/recipe.ts";
-import type { CapturedState } from "./modelsweep.ts";
+import type { CapturedState, StatePicture } from "./modelsweep.ts";
+import { regionPlaceNl } from "../session/effect.ts";
 import { missedNl } from "../lib/sweepstamp.ts";
 import { fixedByReason, REFUSED_FOR_RUN, sweepCoverageGaps, sweepRunGaps } from "../lib/sweep-coverage.ts";
 
@@ -96,8 +97,10 @@ export interface Sheet {
   componentsNl: string[];
   /** Components the site model has on every page (`"pageTypes": "all"`), named apart so a reviewer does not take them for missing. Absent when there are none. */
   everywhereNl?: string[];
-  /** The processes of the site model that belong to this page type. Absent in older runs. */
+  /** The processes of the site model that belong to this page type, or whose recipe operates a control counted on it. Absent in older runs. */
   processesNl?: string[];
+  /** The controls the code counted on this page and found operated or named by the model, with by what. Absent when nothing was counted. */
+  controlsNl?: string[];
   /** Players and self-moving content the site model names for this page type. */
   contentNl?: string[];
   /** The embedded windows on this page that the site model classifies under `frames`, of whatever class. */
@@ -382,6 +385,26 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
     }));
   add("state-resource-not-loaded", notLoadedGaps, "elke toestand is vastgelegd met de stylesheets en scripts van de site zelf");
 
+  // A state whose picture missed it: what it changed was not in the window, or it was gone by the time of the picture. The sweep
+  // frames the picture on what the recipe changed and opens the state once more when it was gone, so a new sweep takes the picture
+  // again. The recipe did open the state: the explorer has nothing to change, and no reviewer gets a picture that does not show it.
+  // A picture that was already taken again does not come a third time: the sweep reuses it, so it is a limitation at once.
+  const missedStates = (run.siteStates?.states ?? []).filter((state) => state.reached && missedInPicture(state) !== null);
+  const pictureLimitationNl = (state: CapturedState): string => `${missedInPicture(state)!} Dat gebeurde ook bij een nieuwe opname. Er is van deze toestand geen beeld dat haar toont; de metingen zijn wel gedaan.`;
+  const pictureGaps: Gap[] = missedStates
+    .filter((state) => !state.picture?.retaken)
+    .map((state) => ({
+      check: STATE_NOT_IN_PICTURE,
+      page: null,
+      url: state.url,
+      state: state.id,
+      missingNl: `${missedInPicture(state)!} Het beeld toont de toestand dus niet, en gaat niet naar de beoordeling. Draai collect opnieuw: dat maakt het beeld nog een keer.`,
+      fixedBy: "sweep" as const,
+      limitationNl: pictureLimitationNl(state),
+    }));
+  for (const state of missedStates.filter((state) => state.picture?.retaken)) limitations.push({ check: STATE_NOT_IN_PICTURE, page: null, url: state.url, state: state.id, missingNl: pictureLimitationNl(state) });
+  add(STATE_NOT_IN_PICTURE, pictureGaps, "elke toestand staat in haar eigen beeld");
+
   // A page measured while a stylesheet or script of the site itself did not arrive: what was measured is not the page a visitor gets.
   // A new sweep measures it once more; missed again there, it is a limitation: a file that keeps missing can be the site itself.
   const pageNotLoadedGaps: Gap[] = [];
@@ -541,11 +564,7 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
 
   // 6c. What there is to operate on each page type, next to what the model says about it. The same count `check-site` makes before the sweep, here on the pages as they were measured.
   if (model) {
-    const counted: CountedPage[] = [];
-    for (const type of model.pageTypes) {
-      const page = run.pages.find((entry) => entry.item.url === type.representative) ?? run.pages.find((entry) => type.pages.includes(entry.item.url));
-      if (page?.operables) counted.push({ pageType: type.id, url: page.item.url, groups: page.operables });
-    }
+    const counted = countedPages(run, model);
     if (counted.length === 0) checks.push({ name: "model-covers-controls", ok: true, noteNl: "niet geteld: deze veegronde legde niet vast wat er op een pagina te bedienen is" });
     else {
       const compared = uncoveredOperables(model, run.recipes ?? {}, counted);
@@ -746,6 +765,98 @@ export function contactSheet(tiles: PNG[]): PNG {
   return sheet;
 }
 
+/** What there is to operate on the page of each page type the sheet shows, as the sweep counted it. */
+function countedPages(run: RunData, model: SiteModel): CountedPage[] {
+  const counted: CountedPage[] = [];
+  for (const type of model.pageTypes) {
+    const page = run.pages.find((entry) => entry.item.url === type.representative) ?? run.pages.find((entry) => type.pages.includes(entry.item.url));
+    if (page?.operables) counted.push({ pageType: type.id, url: page.item.url, groups: page.operables });
+  }
+  return counted;
+}
+
+/** What operates the controls counted on one page type: per component or process the names of what it operates, and whether that is only outside the main content. */
+export interface SheetCoverage {
+  operatedBy: Map<string, { kind: "component" | "process"; names: string[]; siteWide: boolean }>;
+  controlsNl: string[];
+}
+
+/**
+ * Per page type, which components and processes operate a control the code counted there, with
+ * the names of those controls, and the controls found covered: the same comparison as the check
+ * `model-covers-controls`, so the sheet says what the code knows and the two cannot disagree. A
+ * block outside the main content counts on each page type it was counted on.
+ */
+export function coverageOnSheets(run: RunData, model: SiteModel): Map<string, SheetCoverage> {
+  const { groups } = uncoveredOperables(model, run.recipes ?? {}, countedPages(run, model));
+  const perType = new Map<string, SheetCoverage>();
+  const on = (group: CountedGroup): string[] => (group.pageType === null ? group.pageTypes : [group.pageType]);
+  for (const counted of groups.filter((entry) => entry.coveredBy.length > 0)) {
+    for (const type of on(counted)) {
+      const sheet: SheetCoverage = perType.get(type) ?? { operatedBy: new Map(), controlsNl: [] };
+      perType.set(type, sheet);
+      const by = counted.coveredBy.map((entry) => (entry.kind === "accepted" ? "acceptedGaps" : entry.id));
+      sheet.controlsNl.push(`${OPERABLE_KIND_NL[counted.group.kind]} ${counted.group.text ? `"${counted.group.text}"` : "zonder zichtbare naam"}${counted.pageType === null ? " (buiten de inhoud)" : ""}, gedekt door ${by.join(", ")}`);
+      for (const entry of counted.coveredBy) {
+        if (entry.kind !== "component" && entry.kind !== "process") continue;
+        const known = sheet.operatedBy.get(entry.id);
+        const names = [...new Set([...(known?.names ?? []), ...entry.namesNl])];
+        sheet.operatedBy.set(entry.id, { kind: entry.kind, names, siteWide: (known?.siteWide ?? true) && counted.pageType === null });
+      }
+    }
+  }
+  return perType;
+}
+
+/** The names of the controls a recipe operates on a page, for a line of a sheet. */
+const operatesNl = (names: string[]): string => {
+  const named = names.filter(Boolean);
+  if (named.length === 0) return "bedient hier een bedieningselement zonder zichtbare naam";
+  const shown = named.slice(0, 6).map((name) => `"${name}"`);
+  return `bedient hier ${shown.join(", ")}${named.length > shown.length ? ` en ${named.length - shown.length} meer` : ""}`;
+};
+
+/** The check of the gate for a picture that missed its state. */
+export const STATE_NOT_IN_PICTURE = "state-not-in-picture";
+
+/** Why the picture of a state does not show it, in Dutch; null when it does or when that is not known. */
+export function missedInPicture(state: Pick<CapturedState, "picture">): string | null {
+  if (state.picture?.heldAfterPicture === false) return "De toestand was weg op het moment dat het beeld werd gemaakt, ook nadat ze nog een keer was geopend.";
+  if (state.picture?.inPicture === false) return "Wat het recept veranderde, stond niet in het venster toen het beeld werd gemaakt.";
+  return null;
+}
+
+/** Where the control of the last step stands when it is out of the picture: the picture shows what the recipe changed. */
+function controlOutNl(picture: StatePicture): string {
+  const control = picture.controlRegion;
+  const region = picture.region!;
+  if (!control) return "Het element van de laatste stap van het recept staat niet in beeld.";
+  const above = region.y - (control.y + control.height);
+  const below = control.y - (region.y + region.height);
+  // Beside what changed, or partly in it: no distance up or down the page to name.
+  const where = above > 0 ? `: het staat ${above} pixels hoger op de pagina` : below > 0 ? `: het staat ${below} pixels lager op de pagina` : "";
+  return `Het element van de laatste stap van het recept staat niet in beeld${where}${picture.controlFits === false ? ` en past niet samen met wat het recept veranderde in één beeld. Het beeld toont wat het recept veranderde` : ""}.`;
+}
+
+/**
+ * What the tile of a state says about where its picture was taken: only the place, so the reviewer judges what it shows.
+ * Said when what changed lies below the first window of the page, when the control of the last step is out of the picture,
+ * and when the tile is taller than the window, with how much of the change it holds.
+ */
+export function pictureNoteNl(picture: StatePicture | undefined): string {
+  if (!picture?.region) return "";
+  const place = regionPlaceNl(picture.region, picture.pageHeight, picture.window.height);
+  const clip = picture.regionClip;
+  const cut = clip ? Math.max(0, picture.region.y + picture.region.height - (clip.y + clip.height)) : 0;
+  const notes = [
+    ...(place ? [`Het beeld is gemaakt ${place}, ${picture.region.y} pixels van boven.`] : []),
+    ...(picture.controlInPicture === false ? [controlOutNl(picture)] : []),
+    ...(clip && cut === 0 ? ["Het vak is hoger dan het venster en loopt door tot onder wat het recept veranderde."] : []),
+    ...(clip && cut > 0 ? [`Het vak is hoger dan het venster, maar afgesneden: de onderste ${cut} pixels van wat het recept veranderde, staan er niet in.`] : []),
+  ];
+  return notes.length > 0 ? ` ${notes.join(" ")}` : "";
+}
+
 /** One sheet per page type: the page as measured, on a narrow screen, with its Tab stops, and every state of the site model that belongs to it. */
 export async function buildSheets(run: RunData, runDir: string, outDir: string): Promise<Sheet[]> {
   const model = run.siteModel ?? null;
@@ -758,8 +869,16 @@ export async function buildSheets(run: RunData, runDir: string, outDir: string):
     }
   } else for (const [index, page] of representativePages(run, Number.MAX_SAFE_INTEGER).filter((entry) => entry.item.kind !== "embedded").entries()) types.push({ id: `sjabloon-${index + 1}`, page });
 
+  const coverage = model ? coverageOnSheets(run, model) : new Map<string, SheetCoverage>();
   const sheets: Sheet[] = [];
   for (const type of types) {
+    const operatedBy: SheetCoverage["operatedBy"] = coverage.get(type.id)?.operatedBy ?? new Map();
+    const listed = new Set<string>();
+    const operatesHere = (id: string): string => {
+      listed.add(id);
+      const names = operatedBy.get(id)?.names ?? [];
+      return names.length > 0 ? `; ${operatesNl(names)}` : "";
+    };
     const candidates: Omit<Tile, "nr">[] = [
       { state: "default", file: `${type.page.dir}/screenshot-light.png`, descriptionNl: "de pagina zoals ze is gemeten, breed scherm (bovenste deel)" },
       { state: "narrow", file: `${type.page.dir}/probes/reflow.png`, descriptionNl: "dezelfde pagina op een smal scherm van 320 pixels (bovenste deel)" },
@@ -775,14 +894,25 @@ export async function buildSheets(run: RunData, runDir: string, outDir: string):
       const capturedType = (model && state.url !== null ? pageTypeOf(model, state.url) : null) ?? state.pageTypes[0];
       if (state.reached && capturedType !== type.id) {
         const label = run.pages.find((page) => page.item.url === state.url)?.label ?? state.url;
-        if (siteWide) everywhere.push(`${state.modelId} (het vak staat op het blad van paginatype ${capturedType})`);
-        else if (state.kind === "component") components.push(`${state.modelId} (gemeten op ${label}, geldt ook voor dit paginatype; het vak staat op het blad van paginatype ${capturedType})`);
+        if (siteWide) everywhere.push(`${state.modelId} (het vak staat op het blad van paginatype ${capturedType}${operatesHere(state.modelId)})`);
+        else if (state.kind === "component") components.push(`${state.modelId} (gemeten op ${label}, geldt ook voor dit paginatype; het vak staat op het blad van paginatype ${capturedType}${operatesHere(state.modelId)})`);
         continue;
       }
       const entry = state.kind === "blocker" ? model?.blockers.find((blocker) => blocker.id === state.modelId) : state.kind === "component" ? model?.components.find((component) => component.id === state.modelId) : model?.processes.find((process) => process.id === state.modelId);
       const kind = state.kind === "blocker" ? "blokkade" : state.kind === "component" ? "onderdeel" : "proces";
-      if (state.kind !== "blocker") (siteWide ? everywhere : state.kind === "component" ? components : processes).push(`${state.modelId}: ${entry?.descriptionNl ?? ""}${state.reached ? "" : " (niet geopend)"}`);
-      if (state.reached && state.files.screenshot) candidates.push({ state: state.id, file: state.files.screenshot, descriptionNl: `${kind} "${state.modelId}"${state.viewport ? ` op ${state.viewport.width} pixels breed` : ""}: ${entry?.descriptionNl ?? ""}`, ...(refusedHosts.has(state.id) ? { refusedHosts: refusedHosts.get(state.id) } : {}) });
+      if (state.kind !== "blocker") (siteWide ? everywhere : state.kind === "component" ? components : processes).push(`${state.modelId}: ${entry?.descriptionNl ?? ""}${state.reached ? "" : " (niet geopend)"}${operatesHere(state.modelId)}`);
+      // A picture that missed its state is a gap of the sweep, not something to look at.
+      const shot = state.files.screenshotRegion ?? state.files.screenshot;
+      if (state.reached && shot && missedInPicture(state) === null) candidates.push({ state: state.id, file: shot, descriptionNl: `${kind} "${state.modelId}"${state.viewport ? ` op ${state.viewport.width} pixels breed` : ""}: ${entry?.descriptionNl ?? ""}${pictureNoteNl(state.picture)}`, ...(refusedHosts.has(state.id) ? { refusedHosts: refusedHosts.get(state.id) } : {}) });
+    }
+    // What operates a control counted here but was captured on another page type, or not at all: named here too, with what it operates.
+    for (const [id, { kind, names, siteWide }] of operatedBy) {
+      if (listed.has(id)) continue;
+      const state = (run.siteStates?.states ?? []).find((candidate) => candidate.kind === kind && candidate.modelId === id && candidate.reached);
+      const capturedType = state ? ((state.url !== null ? pageTypeOf(model!, state.url) : null) ?? state.pageTypes[0]) : null;
+      const where = capturedType === null ? "geen vak, het is niet vastgelegd" : capturedType === type.id ? "het vak staat op dit blad" : `het vak staat op het blad van paginatype ${capturedType}`;
+      const line = `${id} (${kind === "process" ? "proces, " : ""}${operatesNl(names)}; ${where})`;
+      (siteWide ? everywhere : kind === "process" ? processes : components).push(line);
     }
     const present = candidates.filter((candidate) => existsSync(join(runDir, candidate.file)));
     if (present.length === 0) continue;
@@ -799,7 +929,7 @@ export async function buildSheets(run: RunData, runDir: string, outDir: string):
       return tile(picture);
     })));
     await writeFileAtomic(join(outDir, file), bytes);
-    sheets.push({ pageType: type.id, page: type.page.label, url: type.page.item.url, file, sha256: sha256(bytes), tiles, componentsNl: components, ...(everywhere.length > 0 ? { everywhereNl: everywhere } : {}), ...(processes.length > 0 ? { processesNl: processes } : {}), contentNl: (model?.content ?? []).filter((content) => content.pageTypes.includes(type.id)).map((content) => `${content.id} (${content.kind}): ${content.descriptionNl}`), framesNl: framesOn(type.page, model), keysNl: keysOn(type.page, run), ...(nothingToOperate(type.page) ? { nothingToOperate: true as const } : {}), ...(tabStops ? { tabStops } : {}) });
+    sheets.push({ pageType: type.id, page: type.page.label, url: type.page.item.url, file, sha256: sha256(bytes), tiles, componentsNl: components, ...(everywhere.length > 0 ? { everywhereNl: everywhere } : {}), ...(processes.length > 0 ? { processesNl: processes } : {}), ...((coverage.get(type.id)?.controlsNl.length ?? 0) > 0 ? { controlsNl: coverage.get(type.id)!.controlsNl } : {}), contentNl: (model?.content ?? []).filter((content) => content.pageTypes.includes(type.id)).map((content) => `${content.id} (${content.kind}): ${content.descriptionNl}`), framesNl: framesOn(type.page, model), keysNl: keysOn(type.page, run), ...(nothingToOperate(type.page) ? { nothingToOperate: true as const } : {}), ...(tabStops ? { tabStops } : {}) });
   }
   return sheets;
 }
@@ -844,6 +974,7 @@ export function sheetText(sheet: Sheet, absoluteOut: string): string {
     ...((sheet.everywhereNl ?? []).length > 0 ? ["", `Op elke pagina, ook deze, volgens het sitemodel: ${sheet.everywhereNl!.join("; ")}. Die horen bij de lijst met onderdelen.`] : []),
     "",
     (sheet.processesNl ?? []).length > 0 ? `Processen van dit paginatype volgens het sitemodel (formulieren en stappen die het sitemodel al kent): ${sheet.processesNl!.join("; ")}.` : "Het sitemodel noemt voor dit paginatype geen processen.",
+    ...((sheet.controlsNl ?? []).length > 0 ? ["", `Geteld door de code op deze pagina en gedekt door het sitemodel, dus bekend: ${sheet.controlsNl!.join("; ")}.`] : []),
     "",
     (sheet.contentNl ?? []).length > 0 ? `Inhoud zonder handeling (spelers, blokken die vanzelf bewegen) volgens het sitemodel: ${sheet.contentNl!.join("; ")}.` : "Het sitemodel noemt voor dit paginatype geen spelers of inhoud die vanzelf beweegt.",
     "",
@@ -882,7 +1013,7 @@ export const QUESTIONS: { id: string; bad: Answer; tileState: string; questionNl
   { id: "covered", bad: "ja", tileState: "default", questionNl: "Vak 1: ligt er een melding, venster of balk over de inhoud die de pagina bedekt of tegenhoudt, zoals een cookiemelding? Een vaste knop die een stukje inhoud raakt, telt hier niet: noem die in remarkNl." },
   { id: "narrow", bad: "nee", tileState: "narrow", questionNl: "Vak 2: zie je op het smalle scherm de inhoud van de pagina, zonder dat een melding of venster haar bedekt of tegenhoudt? Een vaste knop die een stukje inhoud raakt, telt hier niet: noem die in remarkNl." },
   { id: "taborder", bad: "nee", tileState: "taborder", questionNl: "Vak 3: staan de genummerde Tab-stops verspreid over de pagina (kop, inhoud en voet), en dus niet alleen in één hoek of één blok?" },
-  { id: "missing", bad: "ja", tileState: "default", questionNl: "Vak 1 en 2: zie je een onderdeel dat pas na een handeling iets laat zien (menuknop, uitklapper, tabbladen, carrousel met knoppen, zoekknop, chatknop), of een speler of blok dat vanzelf beweegt, dat niet in de lijst met onderdelen, niet in de lijst met processen, niet in de lijst met inhoud zonder handeling en ook niet in de lijst met ingesloten vensters van dit paginatype staat? Een formulier dat in de lijst met processen staat (een zoekformulier, een contactformulier), of een ingesloten venster dat in die lijst staat (een vak 'Ik ben geen robot', een speler van een andere partij), telt hier niet: het sitemodel kent het." },
+  { id: "missing", bad: "ja", tileState: "default", questionNl: "Vak 1 en 2: zie je een onderdeel dat pas na een handeling iets laat zien (menuknop, uitklapper, tabbladen, carrousel met knoppen, zoekknop, chatknop), of een speler of blok dat vanzelf beweegt, dat niet in de lijst met onderdelen, niet in de lijst met processen, niet in de lijst met inhoud zonder handeling en ook niet in de lijst met ingesloten vensters van dit paginatype staat? Een formulier dat in de lijst met processen staat (een zoekformulier, een contactformulier), of een ingesloten venster dat in die lijst staat (een vak 'Ik ben geen robot', een speler van een andere partij), telt hier niet: het sitemodel kent het. Wat in de regel 'Geteld door de code' staat, of wat een onderdeel of proces volgens 'bedient hier' bedient, telt ook niet." },
 ];
 const STATE_QUESTION_NL = "Elk vak vanaf 4: is te zien wat de omschrijving van het vak zegt? Bij een onderdeel of proces: het is open of uitgevoerd. Bij een blokkade: de blokkade staat in beeld. Staat bij het vak dat verzoeken naar adressen buiten de run zijn tegengehouden, dan telt wat er openging, niet de inhoud van die adressen.";
 
@@ -1015,13 +1146,6 @@ export function sheetGaps(run: RunData, sheets: Sheet[]): Gap[] {
   return gaps;
 }
 
-function fill(template: string, values: Record<string, string>): string {
-  return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
-    if (!(key in values)) throw new Error(`template placeholder {{${key}}} has no value`);
-    return values[key]!;
-  });
-}
-
 /** Validate the agent's answers. When they hold, record which sheets they were given for. */
 export async function checkGate(runDir: string): Promise<string[]> {
   const gatePath = join(runDir, "gate.json");
@@ -1045,7 +1169,7 @@ export async function checkGate(runDir: string): Promise<string[]> {
 export function reviewedAs(sheet: Sheet): string {
   const refused = sheet.tiles.filter((entry) => (entry.refusedHosts ?? []).length > 0).map((entry) => [entry.state, entry.refusedHosts]);
   // The list of processes and the refused hosts count only where there are any, so a review of a sheet without them stays valid.
-  return sha256(JSON.stringify([sheet.sha256, sheet.componentsNl, sheet.contentNl ?? [], sheet.framesNl ?? [], sheet.keysNl ?? [], ...(sheet.processesNl?.length ? [sheet.processesNl] : []), ...(sheet.everywhereNl?.length ? [{ everywhere: sheet.everywhereNl }] : []), ...(refused.length > 0 ? [{ refused }] : [])]));
+  return sha256(JSON.stringify([sheet.sha256, sheet.componentsNl, sheet.contentNl ?? [], sheet.framesNl ?? [], sheet.keysNl ?? [], ...(sheet.processesNl?.length ? [sheet.processesNl] : []), ...(sheet.everywhereNl?.length ? [{ everywhere: sheet.everywhereNl }] : []), ...(refused.length > 0 ? [{ refused }] : []), ...(sheet.controlsNl?.length ? [{ controls: sheet.controlsNl }] : [])]));
 }
 
 /**
@@ -1195,6 +1319,7 @@ export async function gate(runDir: string, outDir: string = runDir): Promise<Gat
       join(outDir, part.task),
       fill(template, {
         site: siteLabel(run.inventory),
+        searchTerm: searchTermForRun(runDir),
         run: absoluteRun,
         sheets: part.sheets.map((sheet) => sheetText(sheet, absoluteOut)).join("\n\n") || "Er zijn geen bladen: de run heeft geen schermafbeeldingen.",
         questions: [...QUESTIONS.map((question) => `- \`${question.id}\`: ${question.questionNl}`), `- \`stateTiles\`: ${STATE_QUESTION_NL}`].join("\n"),
@@ -1221,7 +1346,7 @@ export async function gate(runDir: string, outDir: string = runDir): Promise<Gat
   const remarks = (answers?.sheets ?? []).flatMap((entry) => (typeof entry.remarkNl === "string" && entry.remarkNl.trim() ? [{ pageType: entry.pageType, remarkNl: entry.remarkNl.trim() }] : []));
 
   // A gap the explorer confirmed as a property of the site does not hold the run back.
-  const acceptedBy = (gap: Gap) => acceptedGapFor(run.siteModel, { check: gap.check, page: gap.url, component: gap.component, state: gap.state });
+  const acceptedBy = (gap: Gap) => acceptedGapFor(run.siteModel, { check: gap.check, page: gap.url, component: gap.component, state: gap.state, kind: gap.measured?.kind });
   const manifestPath = join(runDir, "manifest.json");
   const routed = route(fixed.gaps, reviewed.gaps, answers !== null, existsSync(manifestPath) ? (await readJson<Manifest>(manifestPath)).steps : [], (gap) => acceptedBy(gap) !== undefined, startedAt, siteOutages(runDir));
   const accepted = routed.all.filter((gap) => acceptedBy(gap)).map((gap) => ({ ...gap, reasonNl: acceptedBy(gap)!.reasonNl, observation: acceptedBy(gap)!.observation, decidedBy: acceptedBy(gap)!.decidedBy }));
