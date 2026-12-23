@@ -45,6 +45,9 @@ async function targetsOn(url: string, viewport: { width: number; height: number 
   try {
     await loadPage(page, url);
     await settlePage(page);
+    // The font of the system differs per machine: in a wide one the link takes two lines and is no small target. Arial, or
+    // Liberation Sans that stands in for it on Linux, gives the same widths everywhere.
+    await page.addStyleTag({ content: '* { font-family: Arial, "Liberation Sans", sans-serif !important; }' });
     return await call<Target[]>(page, "targetSizes", { followScroll: true });
   } finally {
     await page.context().close();
