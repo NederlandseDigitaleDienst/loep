@@ -403,8 +403,14 @@ export function bodyOf(request: { postData(): string | null }): string | null {
   }
 }
 
+/**
+ * The browser of every measurement. Without partial raster: Chromium otherwise redraws only the part of
+ * a tile that changed, and now and then a pixel or two on a smoothed edge then differs slightly from the
+ * same page drawn whole. Where loep compares pictures exactly, such as the thumb of a slider before it is
+ * hidden and after it is back, a page that stands still would then seem to move.
+ */
 export async function launchBrowser(): Promise<Browser> {
-  return chromium.launch({ args: ["--font-render-hinting=none", "--disable-lcd-text"] });
+  return chromium.launch({ args: ["--font-render-hinting=none", "--disable-lcd-text", "--disable-partial-raster"] });
 }
 
 /**

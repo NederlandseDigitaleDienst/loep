@@ -1,0 +1,1 @@
+De knop van een schuifregelaar die de pagina zelf tekent, krijgt nu ook een contrast als Chromium de rand ervan bij het opnieuw tekenen een fractie anders afrondt. Voorheen meldde loep dan soms "de schuif verandert terwijl ze wordt gelezen" en bleef de meting open, terwijl er niets bewoog. In een proef op Linux gebeurde dat bij 18 van de 300 metingen van dezelfde schuif.
