@@ -900,8 +900,9 @@ test("a login that ran out pauses the workflow: no agent starts, an agent that s
   const words = new RegExp(/^const LOGIN_EXPIRED = \/(.+)\/i$/m.exec(workflow)![1]!, "i");
   for (const answer of ["de inlogsessie is verlopen", "De inlogsessie bleek verlopen: `open P03` viel terug op het inlogscherm.", "De inlogsessie van het testaccount is verlopen", "De sessie stopte bij de eerste meting: loep meldde dat de inlogsessie is verlopen"]) assert.ok(words.test(answer), answer);
   for (const answer of [heard, said, `Gestopt: ${heard}.`, "Een verlopen inlogsessie", "Gestopt door een verlopen inlogsessie."]) assert.ok(words.test(answer), answer);
-  // A finding about the time a session of a visitor lasts, 2.2.1, is no report about the session of the run.
-  for (const answer of ["Oordeel opgeschreven; de link in de e-mail was verlopen.", "2.2.1: failed. Als de inlogsessie is verlopen, is het ingevulde formulier leeg.", "2.2.1: failed. Bij een verlopen inlogsessie toont de site geen melding.", "4.1.3: de melding 'Uw inlogsessie is verlopen' wordt niet voorgelezen.", "2.2.1: de inlogsessie verloopt na 15 minuten zonder waarschuwing."]) assert.ok(!words.test(answer), answer);
+  // loep checks a claim, so a finding about sessions may match: that costs one check. A report that is missed costs an attempt.
+  for (const answer of ["Gestopt nadat de inlogsessie is verlopen", "Je inlogsessie is verlopen, dus ik ben gestopt", "Gestopt bij een verlopen inlogsessie"]) assert.ok(words.test(answer), answer);
+  assert.ok(!words.test("Oordeel opgeschreven; de link in de e-mail was verlopen."));
   const repeated = await runWorkflow(1, [{ phase: "judges", judges }], undefined, undefined, { trouble: (what) => (what === taskOf("judges", "1.1.1") ? "login" : undefined), loginAnswer: heard });
   assert.equal(repeated.result.last, "inlog");
   assert.deepEqual(repeated.toolbox.attempts, { "judges:1.1.0": 1 });

@@ -48,8 +48,8 @@ const LOGIN_PAUSED_NL = `de inlogsessie is verlopen, run gepauzeerd; laat een me
 const SITE_DOWN = /^\W*storing van de site(?::|\W*$)/i
 const SITE_REFUSED = /^\W*de site weigert deze run(?::|\W*$)/i
 // Agents report a login that ran out in words of their own or in those of loep, which name the site, and loep checks each of them:
-// so the words count anywhere in the answer. What a site does when a session of a visitor runs out (als, bij, uw) is a finding, and no report.
-const LOGIN_EXPIRED = /(?<!\b(?:als|wanneer|zodra|nadat|indien)\s+(?:de|een|je|uw)\s+|\b(?:je|uw)\s+)inlogsessie(?:\s+(?:voor|van|op)\s+\W?https?:\/\/\S+)?[^.:;\n]{0,80}\bverlopen|(?<!\b(?:bij|na|over)\s+een\s+)\bverlopen inlogsessie/i
+// so the words count anywhere in the answer, also in a finding about sessions: that costs one check, and a report that is missed costs attempts.
+const LOGIN_EXPIRED = /inlogsessie(?:\s+(?:voor|van|op)\s+\W?https?:\/\/\S+)?[^.:;\n]{0,80}\bverlopen|\bverlopen inlogsessie/i
 const IMAGES_UNSEEN = /^\W*kan geen afbeeldingen zien\W*$/i
 // The stand is an agent, and it may fill a field that `pending` left out, with "niet van toepassing" or "geen" (#710).
 // A field counts only in the words `pending` itself uses for it; a test holds these to the toolbox.
