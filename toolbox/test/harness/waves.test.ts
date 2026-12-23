@@ -427,9 +427,11 @@ if (prompt.includes("audit pending")) {
 });
 
 /** Waves in a process of their own, on fake agents and with a home of their own for what loep keeps about waves. */
-function wavesIn(dir: string): { start: (run: string, loepHome?: string) => ReturnType<typeof spawn>; said: (child: ReturnType<typeof spawn>) => Promise<string>; agents: () => number[]; clean: () => Promise<void> } {
+function wavesIn(dir: string): { start: (run: string, loepHome?: string) => ReturnType<typeof spawn>; said: (child: ReturnType<typeof spawn>) => Promise<string>; ends: () => string; agents: () => number[]; clean: () => Promise<void> } {
   const children: ReturnType<typeof spawn>[] = [];
-  const agents = (): number[] => (existsSync(join(dir, "agents")) ? readFileSync(join(dir, "agents"), "utf8").trim().split("\n").map(Number) : []);
+  const errors = new Map<ReturnType<typeof spawn>, string>();
+  // Only lines that are finished: the file is there before the first number is in it, and an empty line reads as process 0.
+  const agents = (): number[] => (existsSync(join(dir, "agents")) ? readFileSync(join(dir, "agents"), "utf8").split("\n").slice(0, -1).map(Number) : []);
   const alive = (pid: number): boolean => {
     try {
       process.kill(pid, 0);
@@ -446,8 +448,11 @@ await runWaves({ run: ${JSON.stringify(run)}, choice: ${JSON.stringify(CLAUDE)},
       const env = { ...process.env, HOME: join(dir, "thuis"), LOEP_HOME: join(dir, loepHome), PATH: `${dir}:${process.env["PATH"]}` };
       const child = spawn(process.execPath, ["--input-type=module", "-e", script], { env, stdio: ["ignore", "ignore", "pipe"], detached: true });
       children.push(child);
+      child.stderr!.on("data", (part) => errors.set(child, (errors.get(child) ?? "") + String(part)));
       return child;
     },
+    // How every start of the waves stands, for a test that waits in vain: did they refuse, end, or still run?
+    ends: () => children.map((child) => `golven ${String(child.pid)}: ${child.exitCode === null && child.signalCode === null ? "lopen nog" : `einde ${String(child.exitCode ?? child.signalCode)}`}${errors.has(child) ? `, ${errors.get(child)!.trim()}` : ""}`).join("; "),
     said: async (child) => {
       let text = "";
       child.stderr!.on("data", (part) => (text += String(part)));
@@ -463,9 +468,9 @@ await runWaves({ run: ${JSON.stringify(run)}, choice: ${JSON.stringify(CLAUDE)},
   };
 }
 
-async function untilTrue(what: string, ready: () => boolean): Promise<void> {
+async function untilTrue(what: string, ready: () => boolean, ends: () => string = () => ""): Promise<void> {
   for (let turn = 0; turn < 1500 && !ready(); turn += 1) await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.ok(ready(), `duurt te lang: ${what}`);
+  assert.ok(ready(), `duurt te lang: ${what}. ${ends()}`.trim());
 }
 
 /**
@@ -560,7 +565,7 @@ for (const [how, launcher, signal, group] of [
         }
       });
       waves.start(run);
-      await untilTrue("de tweede agent start", () => waves.agents().length === 2);
+      await untilTrue("de tweede agent start", () => waves.agents().length === 2, waves.ends);
     } finally {
       await waves.clean();
     }
