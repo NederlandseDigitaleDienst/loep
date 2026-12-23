@@ -4,6 +4,7 @@ import type { Page } from "playwright";
 import { gotoEnd } from "../browser/onward.ts";
 import { readJson, writeJson } from "./canonical.ts";
 import { looksSecret } from "./mailparse.ts";
+import { readBlockades } from "../session/blockade.ts";
 import { siteOrigins } from "./origins.ts";
 import { registerSecrets, renewSecrets, shieldForRun, type NewSecret } from "./secrets.ts";
 import { grantOriginsOf, grantsOf, isLocalHost, writesForRun, type WritePermission } from "./writes.ts";
@@ -430,7 +431,7 @@ interface Current {
   logoutUrls: Set<string>;
   inventoryMtimeMs: number;
   /** Set when a page fell back to the login screen; holds until somebody logs in again. */
-  expired: { mtimeMs: number; message: string } | null;
+  expired: { at: number; mtimeMs: number; message: string } | null;
   /** Whether the manifest says that somebody logged in for this run; undefined until it was asked. */
   madeWithLogin?: boolean;
   /** The permission `inventory` was started with: it is in the manifest only when that command is done. */
@@ -598,18 +599,28 @@ export const passwordFieldShows = (page: Page): Promise<boolean> =>
     .count()
     .then((count) => count > 0, () => false);
 
+/** What a command says when the session of the run ran out on a page. */
+export const loginExpiredMessageNl = (address: string, reasonNl: string, runDir: string): string =>
+  `de inlogsessie is verlopen: ${address} viel terug op het inlogscherm (${reasonNl}). Wat al gemeten is, blijft staan. Laat een mens opnieuw inloggen met loep audit login --run ${runDir} en geef dit commando daarna opnieuw`;
+
 function expire(address: string, reasonNl: string): never {
   const path = sessionPath(current!.runDir);
-  const message = `de inlogsessie is verlopen: ${address} viel terug op het inlogscherm (${reasonNl}). Wat al gemeten is, blijft staan. Laat een mens opnieuw inloggen met loep audit login --run ${current!.runDir} en geef dit commando daarna opnieuw`;
-  current!.expired = { mtimeMs: existsSync(path) ? statSync(path).mtimeMs : -1, message };
+  const message = loginExpiredMessageNl(address, reasonNl, current!.runDir);
+  current!.expired = { at: Date.now(), mtimeMs: existsSync(path) ? statSync(path).mtimeMs : -1, message };
   throw new LoginExpired(message);
 }
 
-/** Stop when the session of the run ran out earlier in this process and nobody logged in since. */
+/**
+ * Stop when the session of the run ran out earlier in this process and nobody logged in since. Not when
+ * `pending` opened the page the person pointed at since and the session held: the site sent the browser
+ * to its login screen by mistake, and this process asks the site again.
+ */
 export function throwIfLoginExpired(): void {
   if (!current?.expired) return;
   const path = sessionPath(current.runDir);
-  if (existsSync(path) && statSync(path).mtimeMs !== current.expired.mtimeMs) {
+  const { at, mtimeMs } = current.expired;
+  const held = readBlockades(current.runDir).some((entry) => entry.reason === "login" && entry.back !== undefined && Date.parse(entry.back) >= at);
+  if (held || (existsSync(path) && statSync(path).mtimeMs !== mtimeMs)) {
     current.expired = null;
     return;
   }

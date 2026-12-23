@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext, ElementHandle, Frame, Page, Response } from "playwright";
 import { frameAsPage, frameRecord } from "../browser/frame.ts";
 import { INPAGE_PATH, loadPage, newContext, PAUSE_IN_PAGE_SECONDS, settlePage, type LoadResult } from "../browser/session.ts";
-import { LoginExpired, LOGOUT_REFUSED_NL, logsOut } from "../lib/login.ts";
+import { LoginExpired, loginExpiredMessageNl, loginForRun, LOGOUT_REFUSED_NL, logsOut } from "../lib/login.ts";
+import { loginHolds } from "./probe.ts";
 import { setRunReads, type ReadRequest } from "../lib/reads.ts";
 import { approvedReads } from "../lib/sitemodel.ts";
 import { canonicalJson, sha256 } from "../lib/canonical.ts";
@@ -211,13 +212,27 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
       if (!stillRefused) env.blockade?.failed(start.url);
     }
     await context.close().catch(() => undefined);
-    const message = (error as Error).message.split("\n")[0]!;
+    const party = error instanceof LoginExpired ? false : await sentToLoginParty(env, guard, error as Error);
+    const message = party ? loginExpiredMessageNl(start.url, "de site leidde om naar de inlogpagina", env.runDir) : (error as Error).message.split("\n")[0]!;
     // The session of the run ran out, now or earlier: noted for the whole run, so `pending` holds back the next agents.
-    const expired = error instanceof LoginExpired ? env.blockade?.loginExpired() : null;
+    const expired = party || error instanceof LoginExpired ? env.blockade?.loginExpired() : null;
     if (expired) throw new Refused(message, [...guard.blocked, { at: new Date().toISOString(), kind: "login", method: "GET", url: expired.url, resourceType: "document", reasonNl: refusalNl(expired) }]);
     const refused = guard.blocked.at(-1);
     throw new Refused(refused ? `${message} (geweigerd: ${refused.method} ${refused.url})` : message, guard.blocked);
   }
+}
+
+/**
+ * Whether the page did not open because the session of the run ran out at a site where another party logs in: that party
+ * is outside the scope, so the guard stops the browser on its way there and the login screen is never seen. The page the
+ * person pointed at decides, opened without the guard, as it does for every page that looks like the login screen.
+ */
+async function sentToLoginParty(env: Env, guard: Guard, error: Error): Promise<boolean> {
+  const mark = loginForRun(env.runDir);
+  if (!mark || new URL(mark.loginUrl).origin === mark.origin) return false;
+  // A redirect that would carry the session off the site is stopped without a note of its own, so the error counts as well.
+  if (!guard.blocked.some((entry) => entry.resourceType === "document") && !error.message.includes("ERR_BLOCKED_BY_CLIENT")) return false;
+  return (await loginHolds(env.runDir).catch(() => null)) === false;
 }
 
 /** A page that ended up on a host outside the scope is left at once; nothing more is done there. */

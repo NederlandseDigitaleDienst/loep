@@ -158,7 +158,8 @@ async function visitOn(browser: Browser, context: BrowserContext, runDir: string
 
 /**
  * Whether the login session a run has now still holds: one visit to the page the person pointed at when logging in,
- * by the same rule as after every page a session opens. It sends nothing and never logs in. Null when the page could not be opened.
+ * by the same rule as after every page a session opens. It sends nothing and never logs in. Null when the page could not be opened,
+ * and when the site answered with an error page: that is no login screen, and no page behind the login either.
  */
 export async function loginHolds(runDir: string): Promise<boolean | null> {
   const path = join(runDir, LOGIN_SESSION_FILE);
@@ -167,7 +168,13 @@ export async function loginHolds(runDir: string): Promise<boolean | null> {
   const browser = await launchBrowser();
   try {
     const context = await newContext(browser, { storageState: session.storageState, writes: null, runDir, withoutBlockade: true });
-    return (await landingFellBack(await context.newPage(), markOf(session))) === null;
+    const page = await context.newPage();
+    let status = 0;
+    page.on("response", (response) => {
+      if (response.request().isNavigationRequest() && response.frame() === page.mainFrame()) status = response.status();
+    });
+    if (await landingFellBack(page, markOf(session))) return false;
+    return status >= 400 ? null : true;
   } catch {
     return null;
   } finally {
