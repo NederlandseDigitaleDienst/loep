@@ -16,7 +16,7 @@ import { sweepIncompleteNl } from "../src/lib/sweep-coverage.ts";
 import { writeBudgetsNl } from "../src/lib/writes.ts";
 import { IMAGES_NOT_SEEN_PREFIX_NL } from "../src/lib/images-not-seen.ts";
 import { SESSION_MANAGEMENT } from "../src/session/client.ts";
-import { Blockade, loginExpiredNl } from "../src/session/blockade.ts";
+import { Blockade, loginExpiredNl, readBlockades, refusalNl } from "../src/session/blockade.ts";
 import { DEFAULT_DAEMON_LIMITS, TEST_VALUES } from "../src/session/safety.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { tempDir } from "./temp-dir.ts";
@@ -435,7 +435,7 @@ interface WorkflowResult {
  * `seen` is what `pending --site-said` answers for such an agent: whether its session ran into a blockade, or
  * else a field of pending that says the site is down or refuses; by default its session saw it (#912).
  */
-async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], seconds: (task: string) => number = () => 0.002, models?: unknown, extra: { toolbox?: FakeToolbox; standError?: string; trouble?: (what: string, call: number) => "throw" | "null" | "site" | "refused" | "login" | "fine" | "blind" | undefined; seen?: (key: string) => boolean | Partial<WorkflowState> } = {}) {
+async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], seconds: (task: string) => number = () => 0.002, models?: unknown, extra: { toolbox?: FakeToolbox; standError?: string; loginAnswer?: string; trouble?: (what: string, call: number) => "throw" | "null" | "site" | "refused" | "login" | "fine" | "blind" | undefined; seen?: (key: string) => boolean | Partial<WorkflowState> } = {}) {
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<WorkflowResult>;
   const script = new AsyncFunction("args", "agent", "parallel", "log", read("skills/nldd-a11y-audit/onderzoek.workflow.js").replace(/^export const meta/m, "const meta"));
   const toolbox = extra.toolbox ?? { attempts: {}, skips: [] };
@@ -493,7 +493,7 @@ async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], 
     if (trouble === "null") return null;
     if (trouble === "site") return "Storing van de site.";
     if (trouble === "refused") return "De site weigert deze run.";
-    if (trouble === "login") return "De inlogsessie van de site is verlopen: elke `open` leidt om naar het inlogscherm. Ik heb geen oordeel geschreven.";
+    if (trouble === "login") return extra.loginAnswer ?? "De inlogsessie van de site is verlopen: elke `open` leidt om naar het inlogscherm. Ik heb geen oordeel geschreven.";
     if (trouble === "blind") return "Kan geen afbeeldingen zien.";
     if (trouble === "fine") return "Oordeel opgeschreven, de controle is geslaagd.\nEr werd geen commando geweigerd en er was geen storing van de site.";
     return "klaar";
@@ -855,6 +855,8 @@ test("a login that ran out pauses the workflow: no agent starts, an agent that s
   writeFileSync(join(dir, "manifest.json"), JSON.stringify({ steps: [], login: { origin: "https://www.example.nl", loginUrl: "https://www.example.nl/inloggen", landingUrl: "https://www.example.nl/mijn/", role: "aanvrager", loggedInAt: "2026-01-01T00:00:00.000Z" } }));
   new Blockade(dir).loginExpired();
   const said = (await loginExpiredNl(dir, async () => false))!;
+  // What the session of an agent prints, which an agent may repeat in place of the answer it was asked for.
+  const heard = refusalNl(readBlockades(dir)[0]!).split(". ")[0]!;
   rmSync(dir, { recursive: true, force: true });
   const paused = await runWorkflow(3, [{ phase: "judges", judges: ["1.1.1", "1.4.3"], loginExpired: said }]);
   assert.equal(paused.events.length, 0, "no agent starts");
@@ -897,7 +899,12 @@ test("a login that ran out pauses the workflow: no agent starts, an agent that s
   // The words agents used in a real run, where the prompt did not name the answer yet.
   const words = new RegExp(/^const LOGIN_EXPIRED = \/(.+)\/i$/m.exec(workflow)![1]!, "i");
   for (const answer of ["de inlogsessie is verlopen", "De inlogsessie bleek verlopen: `open P03` viel terug op het inlogscherm.", "De inlogsessie van het testaccount is verlopen", "De sessie stopte bij de eerste meting: loep meldde dat de inlogsessie is verlopen"]) assert.ok(words.test(answer), answer);
-  assert.ok(!words.test("Oordeel opgeschreven; de link in de e-mail was verlopen."));
+  for (const answer of [heard, said, `Gestopt: ${heard}.`, "Een verlopen inlogsessie", "Gestopt door een verlopen inlogsessie."]) assert.ok(words.test(answer), answer);
+  // A finding about the time a session of a visitor lasts, 2.2.1, is no report about the session of the run.
+  for (const answer of ["Oordeel opgeschreven; de link in de e-mail was verlopen.", "2.2.1: failed. Als de inlogsessie is verlopen, is het ingevulde formulier leeg.", "2.2.1: failed. Bij een verlopen inlogsessie toont de site geen melding.", "4.1.3: de melding 'Uw inlogsessie is verlopen' wordt niet voorgelezen.", "2.2.1: de inlogsessie verloopt na 15 minuten zonder waarschuwing."]) assert.ok(!words.test(answer), answer);
+  const repeated = await runWorkflow(1, [{ phase: "judges", judges }], undefined, undefined, { trouble: (what) => (what === taskOf("judges", "1.1.1") ? "login" : undefined), loginAnswer: heard });
+  assert.equal(repeated.result.last, "inlog");
+  assert.deepEqual(repeated.toolbox.attempts, { "judges:1.1.0": 1 });
 });
 
 test("a site loep gave up on ends the workflow instead of pausing for a site that will not allow again", async () => {
