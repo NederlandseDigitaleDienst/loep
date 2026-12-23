@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { connect, type AddressInfo, type Socket } from "node:net";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { createServer as createTlsServer } from "node:https";
 import { join } from "node:path";
+import tls from "node:tls";
 import { test } from "node:test";
 import { behindGate, choiceProblemNl, regieEnvOf, secretValues, toChoice, type Choice } from "../../src/harness/backend.ts";
 import { createGate, ensureGate, gateBaseUrl, gateHealth, GATE_PROTOCOL, gateToken, heldLimit, LIMIT_HELD_MS, machineProxy, parseGatePath, stopGate, tokenPrint, type GateLogLine } from "../../src/harness/model-gate.ts";
@@ -319,6 +321,54 @@ test("via een proxy loopt het verzoek door een CONNECT-tunnel", { timeout: 30_00
   }
 });
 
+test("https naar een IP-adres door een tunnel werkt, en een certificaat van een ander wordt geweigerd", { timeout: 30_000 }, async (t) => {
+  // Node 22.19 and later; the types do not have it yet.
+  const trust = (tls as unknown as { setDefaultCACertificates?: (certificates: string[]) => void }).setDefaultCACertificates;
+  if (trust === undefined || spawnSync("openssl", ["version"]).status !== 0) {
+    t.skip("deze node of machine kan geen eigen certificaat vertrouwen of maken");
+    return;
+  }
+  const dir = tempDir("poort-tls-");
+  const certificate = (name: string, san: string): { key: string; cert: string } => {
+    const [key, cert] = [join(dir, `${name}.key`), join(dir, `${name}.crt`)];
+    const made = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", `/CN=${name}`, "-addext", `subjectAltName=${san}`, "-keyout", key, "-out", cert]);
+    assert.equal(made.status, 0, String(made.stderr));
+    return { key: readFileSync(key, "utf8"), cert: readFileSync(cert, "utf8") };
+  };
+  const own = certificate("adres", "IP:127.0.0.1,IP:::1");
+  const other = certificate("ander", "DNS:localhost");
+  const before = tls.getCACertificates("default");
+  trust([...before, own.cert, other.cert]);
+  const servers = [own, other].map((pair) => createTlsServer(pair, (_req, res) => res.end("veilig")));
+  const proxy = createServer();
+  proxy.on("connect", (req: IncomingMessage, client: Socket) => {
+    const server = connect(Number(/:(\d+)$/.exec(String(req.url))![1]), "127.0.0.1", () => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      server.pipe(client);
+      client.pipe(server);
+    });
+    // Without its other side a tunnel stops reading and would stay open.
+    server.on("error", () => client.destroy()).on("close", () => client.destroy());
+    client.on("error", () => server.destroy()).on("close", () => server.destroy());
+  });
+  const gate = createGate({ token: TOKEN, env: {} });
+  try {
+    const [ownPort, otherPort] = [await listen(servers[0]!), await listen(servers[1]!)];
+    const [proxyPort, gatePort] = [await listen(proxy), await listen(gate)];
+    const status = async (host: string, port: number): Promise<number> => {
+      const base = new URL(gateBaseUrl({ upstream: `https://${host}:${String(port)}/v1`, limit: 1, proxy: `http://127.0.0.1:${String(proxyPort)}` }, gatePort, TOKEN));
+      return (await post(gatePort, `${base.pathname}/models`, "")).status;
+    };
+    for (const host of ["127.0.0.1", "[::1]"]) {
+      assert.equal(await status(host, ownPort), 200, host);
+      assert.equal(await status(host, otherPort), 502, host);
+    }
+  } finally {
+    trust(before);
+    await Promise.all([gate, proxy, ...servers].map(close));
+  }
+});
+
 test("het pad van de poort draagt het token, adres, grens en proxy, en verder niets", () => {
   const route = { upstream: "https://vlam.example/v1/", limit: 9, proxy: "http://localhost:1056" };
   const url = new URL(`${gateBaseUrl(route, 47821, TOKEN)}/chat/completions?x=1`);
@@ -589,6 +639,35 @@ test("zonder eigen proxy gebruikt de poort de proxy van de machine, behalve voor
   assert.equal(machineProxy(new URL("https://api.example/v1"), { HTTPS_PROXY: "http://p:1", NO_PROXY: "", no_proxy: "api.example" }), null);
   assert.equal(machineProxy(new URL("https://api.example/v1"), { HTTPS_PROXY: "", https_proxy: "http://p:1" }), "http://p:1");
   assert.equal(machineProxy(new URL("http://[fd00::5]/v1"), { HTTP_PROXY: "http://p:1", NO_PROXY: "::1,[fd00::5]:80" }), null);
+});
+
+test("een provider op een IPv6-adres krijgt het verzoek, met haken in Host", { timeout: 30_000 }, async (t) => {
+  const hosts: Array<string | undefined> = [];
+  const provider = createServer((req, res) => {
+    hosts.push(req.headers.host);
+    req.resume();
+    res.end("ok");
+  });
+  const port = await new Promise<number | null>((done) => {
+    provider.once("error", () => done(null));
+    provider.listen(0, "::1", () => done((provider.address() as AddressInfo).port));
+  });
+  if (port === null) {
+    t.skip("deze machine heeft geen IPv6");
+    return;
+  }
+  const gate = createGate({ token: TOKEN });
+  try {
+    const gatePort = await listen(gate);
+    const base = gateBaseUrl({ upstream: `http://[::1]:${String(port)}/v1`, limit: 1, proxy: null }, gatePort, TOKEN);
+    const answer = await fetch(`${base}/chat/completions`, { method: "POST", body: "{}" });
+    assert.equal(answer.status, 200);
+    assert.equal(await answer.text(), "ok");
+    assert.deepEqual(hosts, [`[::1]:${String(port)}`]);
+  } finally {
+    await close(gate);
+    await close(provider);
+  }
 });
 
 test("een poort die loep start, gaat via de proxy van de machine, met de naam en het wachtwoord in haar adres", { timeout: 60_000 }, async () => {

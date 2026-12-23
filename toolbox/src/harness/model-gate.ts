@@ -5,7 +5,7 @@ import { createServer, request as httpRequest, type IncomingHttpHeaders, type In
 import { request as httpsRequest } from "node:https";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Socket } from "node:net";
+import { isIP, type Socket } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { fileURLToPath } from "node:url";
 
@@ -228,7 +228,9 @@ function forwardHeaders(headers: IncomingHttpHeaders): Record<string, string | s
 function openUpstream(target: URL, method: string, headers: Record<string, string | string[]>, proxy: string | null, onResponse: (response: IncomingMessage) => void, onError: (error: Error) => void): { abort: () => void; send: (body: Buffer) => void } {
   const secure = target.protocol === "https:";
   const port = Number(target.port || (secure ? 443 : 80));
-  const options = { method, hostname: target.hostname, port, path: `${target.pathname}${target.search}`, headers: { ...headers, host: target.host } };
+  // Node looks a host with brackets up in DNS: an IPv6 address connects without them, while Host and CONNECT keep them.
+  const host = bareHost(target.hostname);
+  const options = { method, hostname: host, port, path: `${target.pathname}${target.search}`, headers: { ...headers, host: target.host } };
   let current: ReturnType<typeof httpRequest> | null = null;
   let aborted = false;
   let pending: Buffer | null = null;
@@ -254,7 +256,7 @@ function openUpstream(target: URL, method: string, headers: Record<string, strin
     const via = new URL(proxy);
     // A proxy of a company often asks who is there: the name and password in its address.
     const login = via.username ? { "proxy-authorization": `Basic ${Buffer.from(`${decodeURIComponent(via.username)}:${decodeURIComponent(via.password)}`).toString("base64")}` } : {};
-    const connect = httpRequest({ method: "CONNECT", hostname: via.hostname, port: Number(via.port || 80), path: `${target.hostname}:${String(port)}`, headers: { host: `${target.hostname}:${String(port)}`, ...login }, agent: false });
+    const connect = httpRequest({ method: "CONNECT", hostname: bareHost(via.hostname), port: Number(via.port || 80), path: `${target.hostname}:${String(port)}`, headers: { host: `${target.hostname}:${String(port)}`, ...login }, agent: false });
     connect.on("connect", (response, socket) => {
       if (response.statusCode !== 200) {
         socket.destroy();
@@ -269,7 +271,8 @@ function openUpstream(target: URL, method: string, headers: Record<string, strin
         start(socket);
         return;
       }
-      const secured = tlsConnect({ socket, servername: target.hostname }, () => start(secured));
+      // TLS takes no address as server name and throws on one; `host` is then what the certificate is checked against.
+      const secured = tlsConnect({ socket, host, servername: isIP(host) === 0 ? host : "" }, () => start(secured));
       secured.on("error", onError);
       // An abort during the handshake must close this socket too: the CONNECT request no longer owns it.
       handshake = secured;
