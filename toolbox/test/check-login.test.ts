@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -7,7 +6,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
 import { confirmLogin, launchBrowser } from "../src/browser/session.ts";
-import { checkLogin, checkLoginNl, declareNl, errorWithoutAddressNl, inventoryStartOf, maskedPath, NoLoginError, problemsOf, sentNl, shellQuoted, type CheckLoginResult } from "../src/commands/check-login.ts";
+import { checkLogin, checkLoginNl, declareNl, errorWithoutAddressNl, inventoryStartOf, maskedPath, NoLoginError, problemsOf, sentNl, type CheckLoginResult } from "../src/commands/check-login.ts";
 import { inventory } from "../src/commands/inventory.ts";
 import type { Terminal } from "../src/lib/recorded.ts";
 import { announceSiteOrigins, LOGIN_SESSION_FILE, setRunLogin, siteOriginsOfRun, type LoginSession } from "../src/lib/login.ts";
@@ -191,7 +190,7 @@ test("a session that is replaced at each renewal holds in one window and falls b
     assert.match(checkLoginNl(result), /✗ fout: Een tweede venster met dezelfde inlog valt terug op het inlogscherm/);
     // The renewal really went out, and the result says so; the first thing to do is log in again, since every window starts from the stored login.
     assert.match(checkLoginNl(result), /Wel verstuurd onder een leesregel van loep: de inlog \dx vernieuwd/);
-    assert.match(result.problems[0]!.doNl, /^log opnieuw in \(loep audit login --run .* --url http:\/\/app\.example\.localhost:\d+\/login --role 'beheerder'\)/);
+    assert.match(result.problems[0]!.doNl, /^log opnieuw in \(loep audit login --run \S+\)/);
     assert.doesNotMatch(result.problems[0]!.doNl, /--at-once/);
   } finally {
     rotate = false;
@@ -217,7 +216,7 @@ test("a stored session that no longer holds falls back in the first window and s
     const run = runWith([at("app"), at("api")]);
     const result = await check(run);
     assert.ok(kinds(result).includes("fell-back"), checkLoginNl(result, true));
-    assert.match(result.problems.find((entry) => entry.kind === "fell-back")!.doNl, new RegExp(`loep audit login --run ${run} --url ${at("app", "/login")} --role 'beheerder'`));
+    assert.match(result.problems.find((entry) => entry.kind === "fell-back")!.doNl, new RegExp(`loep audit login --run ${run}(?! --)`));
   } finally {
     validCookies = new Set([REAL_COOKIE]);
   }
@@ -525,13 +524,6 @@ test("a run without a login is a problem that blocks, not a dry run that failed"
   mkdirSync(run, { recursive: true });
   writeFileSync(join(run, "manifest.json"), JSON.stringify({ steps: [] }));
   await assert.rejects(check(run), NoLoginError);
-});
-
-test("a role is one word for the shell: nothing in it expands", () => {
-  for (const role of ["beheerder", "it's $HOME `id` $(id) \"x\"", "'"]) {
-    const echoed = execFileSync("sh", ["-c", `printf %s ${shellQuoted(role)}`], { encoding: "utf8" });
-    assert.equal(echoed, role);
-  }
 });
 
 test("the list says what was checked of the hosts, and a held request with a cookie may be needed", () => {
