@@ -444,7 +444,7 @@ function wavesIn(dir: string): { start: (run: string, loepHome?: string) => Retu
     agents,
     start: (run, loepHome = "loep") => {
       const script = `import { runWaves } from ${JSON.stringify(new URL("../../src/harness/waves.ts", import.meta.url).href)};
-await runWaves({ run: ${JSON.stringify(run)}, choice: ${JSON.stringify(CLAUDE)}, probe: async () => ({ problemNl: null, blind: false }), log: () => {} }).catch((error) => { console.error(error.message); process.exit(1); });`;
+await runWaves({ run: ${JSON.stringify(run)}, choice: ${JSON.stringify(CLAUDE)}, probe: async () => ({ problemNl: null, blind: false }), log: () => {} }).then((result) => console.error(JSON.stringify(result).slice(0, 1000))).catch((error) => { console.error(error.message); process.exit(1); });`;
       const env = { ...process.env, HOME: join(dir, "thuis"), LOEP_HOME: join(dir, loepHome), PATH: `${dir}:${process.env["PATH"]}` };
       const child = spawn(process.execPath, ["--input-type=module", "-e", script], { env, stdio: ["ignore", "ignore", "pipe"], detached: true });
       children.push(child);
