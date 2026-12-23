@@ -10,7 +10,7 @@ import { setRunReads, type ReadRequest } from "../lib/reads.ts";
 import { approvedReads } from "../lib/sitemodel.ts";
 import { canonicalJson, sha256 } from "../lib/canonical.ts";
 import type { FrameTarget, Locators, PageRecord, StartState, StateRecord, Step, TargetRecord } from "./observations.ts";
-import { guardContext, guardRedirects, guardRedirectsByRoute, urlInScope, type Blocked, type DaemonLimits, type Guard, type Politeness, type Scope } from "./safety.ts";
+import { guardContext, guardRedirects, guardRedirectsByRoute, urlInScope, watchSentAway, type Blocked, type DaemonLimits, type Guard, type Politeness, type Scope } from "./safety.ts";
 import { refusalNl, type Blockade } from "./blockade.ts";
 
 /** The part of the in-page library that only a session uses: reference numbers that last. */
@@ -158,6 +158,7 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
   setRunReads(reads);
   const context = await newContext(env.browser, { viewport: { width: start.width, height: start.height }, colorScheme: start.scheme, reads, runDir: env.runDir });
   onContext?.(context);
+  let sentAway = (): boolean => false;
   try {
     await guardContext(context, env.scope, guard, reads, env.blockade, env.waitOutPause);
     await context.addInitScript({ content: INPAGE_SOURCE });
@@ -196,11 +197,14 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
         // A response without a frame, such as one for a worker: not the document.
       }
     });
+    if (loginForRun(env.runDir)) sentAway = watchSentAway(page, env.scope, guard, start.url);
     await env.politeness.before(start.url);
     const load = await loadPage(page, start.url, embeddingPage(env.runDir, start.url));
     // A navigation that a firewall refused is no page of the site: the response listener noted the blockade as the answer came in.
     const refusal = env.blockade?.refuses(start.url);
     if (refusal?.reason === "refused") throw new Refused(`${start.url} is niet opgevraagd: ${refusalNl(refusal)}`, [{ at: new Date().toISOString(), kind: "blockade", method: "GET", url: start.url.slice(0, 300), resourceType: "document", reasonNl: refusalNl(refusal) }]);
+    // A page whose own script sends the browser to the login opens, but it is the shell a visitor without a session gets.
+    if (sentAway() && (await loginRanOut(env))) throw new LoginExpired(loginExpiredMessageNl(start.url, "de site stuurde de browser naar een ander adres om in te loggen", env.runDir));
     await leftScope(env, surface);
     return { surface, load };
   } catch (error) {
@@ -212,8 +216,8 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
       if (!stillRefused) env.blockade?.failed(start.url);
     }
     await context.close().catch(() => undefined);
-    const party = error instanceof LoginExpired ? false : await sentToLoginParty(env, guard, error as Error);
-    const message = party ? loginExpiredMessageNl(start.url, "de site leidde om naar de inlogpagina", env.runDir) : (error as Error).message.split("\n")[0]!;
+    const party = !(error instanceof LoginExpired) && sentAway() && (await loginRanOut(env));
+    const message = party ? loginExpiredMessageNl(start.url, "de site leidde om naar een ander adres om in te loggen", env.runDir) : (error as Error).message.split("\n")[0]!;
     // The session of the run ran out, now or earlier: noted for the whole run, so `pending` holds back the next agents.
     const expired = party || error instanceof LoginExpired ? env.blockade?.loginExpired() : null;
     if (expired) throw new Refused(message, [...guard.blocked, { at: new Date().toISOString(), kind: "login", method: "GET", url: expired.url, resourceType: "document", reasonNl: refusalNl(expired) }]);
@@ -223,17 +227,10 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
 }
 
 /**
- * Whether the page did not open because the session of the run ran out at a site where another party logs in: that party
- * is outside the scope, so the guard stops the browser on its way there and the login screen is never seen. The page the
- * person pointed at decides, opened without the guard, as it does for every page that looks like the login screen.
+ * Whether the session of the run ran out, asked when a page was sent off the site: where another party logs in, the guard stops
+ * the browser on its way there and the login screen is never seen. The page the person pointed at decides; no answer is no proof.
  */
-async function sentToLoginParty(env: Env, guard: Guard, error: Error): Promise<boolean> {
-  const mark = loginForRun(env.runDir);
-  if (!mark || new URL(mark.loginUrl).origin === mark.origin) return false;
-  // A redirect that would carry the session off the site is stopped without a note of its own, so the error counts as well.
-  if (!guard.blocked.some((entry) => entry.resourceType === "document") && !error.message.includes("ERR_BLOCKED_BY_CLIENT")) return false;
-  return (await loginHolds(env.runDir).catch(() => null)) === false;
-}
+const loginRanOut = async (env: Env): Promise<boolean> => (await loginHolds(env.runDir).catch(() => null)) === false;
 
 /** A page that ended up on a host outside the scope is left at once; nothing more is done there. */
 export async function leftScope(env: Env, surface: Surface): Promise<void> {

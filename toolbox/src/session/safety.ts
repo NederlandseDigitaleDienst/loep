@@ -969,6 +969,35 @@ export async function guardRedirects(page: Page, scope: Scope, guard: Guard): Pr
 }
 
 /**
+ * Whether the page itself, not a frame or a file in it, was sent to an address off the site: by a redirect or by its own
+ * script, followed or held back. In a run with a login that is how a site looks where another party logs in and the session
+ * ran out. `asked` is the address that was asked for: a page of another party that is opened on purpose was not sent there.
+ * Call it before the first navigation; the function it returns says it for everything since.
+ */
+export function watchSentAway(page: Page, scope: Pick<Scope, "hosts" | "siteHosts">, guard: Guard, asked: string): () => boolean {
+  const site = { siteHosts: scope.siteHosts ?? scope.hosts };
+  const askedOrigin = new URL(asked).origin;
+  let away = false;
+  const ofPage = (request: Request): boolean => {
+    try {
+      return request.isNavigationRequest() && request.frame() === page.mainFrame();
+    } catch {
+      return false;
+    }
+  };
+  page.on("request", (request) => {
+    if (ofPage(request) && /^https?:/i.test(request.url()) && !onSite(site, request.url()) && new URL(request.url()).origin !== askedOrigin) away = true;
+  });
+  // Chromium never shows where a redirect goes that is held back: the request before it fails.
+  page.on("requestfailed", (request) => {
+    if (ofPage(request) && request.failure()?.errorText.includes("ERR_BLOCKED_BY_CLIENT")) away = true;
+  });
+  // The other browsers get "no content" for it, and only the guard knows; it does not say whether it was the page or a frame.
+  const byRoute = page.context().browser()?.browserType().name() !== "chromium";
+  return () => away || (byRoute && guard.blocked.some((entry) => entry.redirect && entry.resourceType === "document"));
+}
+
+/**
  * The same watch on redirects for a browser that has no protocol session to pause a response
  * in: WebKit and Firefox. A document request is fetched without following redirects; a
  * redirect that leads out of the scope is refused, any other answer is handed to the browser

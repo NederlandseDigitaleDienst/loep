@@ -1,11 +1,12 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page, Response } from "playwright";
-import { launchBrowser, newContext } from "../browser/session.ts";
-import { landingFellBack, LOGIN_SESSION_FILE, loginCookieHeader, markOf, readLoginFile, siteOriginOfRun } from "../lib/login.ts";
+import { launchBrowser, newContext, setTestEnvironment } from "../browser/session.ts";
+import { cookieFits, landingFellBack, LOGIN_SESSION_FILE, loginCookieHeader, markOf, readLoginFile, siteOriginOfRun } from "../lib/login.ts";
+import { approvedReads } from "../lib/sitemodel.ts";
 import { trialFetch } from "../lib/writes.ts";
 import { PROBE_SECONDS, REFUSAL_STATUSES, type ProbeAnswer } from "./blockade.ts";
-import { guardContext, guardRedirects, guardRedirectsByRoute, scopeForRun, type Guard, type Scope } from "./safety.ts";
+import { guardContext, guardRedirects, guardRedirectsByRoute, onSite, scopeForRun, watchSentAway, type Guard, type Scope } from "./safety.ts";
 
 /**
  * How long the visit waits for a check against robots to let the browser through. Such a check answers first with a
@@ -157,24 +158,43 @@ async function visitOn(browser: Browser, context: BrowserContext, runDir: string
 }
 
 /**
- * Whether the login session a run has now still holds: one visit to the page the person pointed at when logging in,
- * by the same rule as after every page a session opens. It sends nothing and never logs in. Null when the page could not be opened,
- * and when the site answered with an error page: that is no login screen, and no page behind the login either.
+ * Whether the login session a run has now still holds: one visit to the page the person pointed at when logging in, with the
+ * guard of a session and by the same rule as after every page a session opens. It never logs in: a login party that still knows
+ * the browser would do that by itself, so only what belongs to the site goes along, and a page that is sent off the site is
+ * stopped before that request leaves and counts as a session that ran out. Null when the page could not be opened, and when
+ * the site answered with an error page: that is no login screen, and no page behind the login either.
  */
 export async function loginHolds(runDir: string): Promise<boolean | null> {
   const path = join(runDir, LOGIN_SESSION_FILE);
   if (!existsSync(path)) return false;
   const session = readLoginFile(path, siteOriginOfRun(runDir));
+  const mark = markOf(session);
+  // The hosts of the site itself: a window of another party is in the scope of a run too, and that party may be the one that logs in.
+  const full = await scopeForRun(runDir, { scopeUrl: mark.landingUrl });
+  const { writes, ...readOnly } = full;
+  const hosts = full.siteHosts ?? full.hosts;
+  const scope: Scope = { ...readOnly, hosts, siteHosts: hosts };
+  // A test environment a person declared may have its API on a host of its own, with a cookie of its own.
+  const names = [...hosts.map((host) => `http://${host}`), ...(writes?.origins ?? [])].map((origin) => new URL(origin).hostname);
+  const storageState = {
+    cookies: session.storageState.cookies.filter((cookie) => names.some((name) => cookieFits(cookie.domain, name))),
+    origins: session.storageState.origins.filter((entry) => onSite(scope, entry.origin)),
+  };
   const browser = await launchBrowser();
   try {
-    const context = await newContext(browser, { storageState: session.storageState, writes: null, runDir, withoutBlockade: true });
+    const context = await newContext(browser, { storageState, writes: null, runDir, withoutBlockade: true });
+    // Nothing may be sent, but an app that renews its login with a request has to be able to, as in a session.
+    if (writes) setTestEnvironment(context, { origins: writes.origins, loggedIn: true });
+    const guard: Guard = { blocked: [], outsideScopeLoaded: {} };
+    await guardContext(context, scope, guard, approvedReads(runDir));
     const page = await context.newPage();
-    let status = 0;
-    page.on("response", (response) => {
-      if (response.request().isNavigationRequest() && response.frame() === page.mainFrame()) status = response.status();
-    });
-    if (await landingFellBack(page, markOf(session))) return false;
-    return status >= 400 ? null : true;
+    if (browser.browserType().name() === "chromium") await guardRedirects(page, scope, guard);
+    else await guardRedirectsByRoute(context, scope, guard);
+    const sentAway = watchSentAway(page, scope, guard, mark.landingUrl);
+    const document = watchDocument(page);
+    const fellBack = await landingFellBack(page, mark).catch((error: Error) => error);
+    if (sentAway() || typeof fellBack === "string") return false;
+    return fellBack !== null || (document()?.status() ?? 0) >= 400 ? null : true;
   } catch {
     return null;
   } finally {

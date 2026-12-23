@@ -9,6 +9,7 @@ import { login, type LoginOptions } from "../src/commands/login.ts";
 import { loginForRun, setRunLogin } from "../src/lib/login.ts";
 import { loginExpiredNl, readBlockades } from "../src/session/blockade.ts";
 import { Daemon, type Response } from "../src/session/daemon.ts";
+import { readAllObservations } from "../src/session/observations.ts";
 import { loginHolds } from "../src/session/probe.ts";
 import { scopeForRun } from "../src/session/safety.ts";
 import { tempDir } from "./temp-dir.ts";
@@ -24,43 +25,66 @@ const sessions = new Set<string>();
 const requests = new Set<string>();
 let count = 0;
 /**
- * What the site does to a page behind the login: `mistake` sends a visitor with a session to the login as well, `elsewhere` sends it to an address nobody
- * agreed on, a number is an error page. */
-let trouble: "mistake" | "elsewhere" | number | null = null;
+ * What the site does to a page behind the login: `mistake` sends a visitor with a session to the login as well, a number is an error page. */
+let trouble: "mistake" | number | null = null;
+/** The pages behind the login are an app: they open for anybody, and a script sends a visitor without a session on. */
+let byScript = false;
+/** The party keeps a session of its own, and then logs the browser in again without asking anything. */
+let partyRemembers = false;
+/** How often the party did that, and how often the page the person points at was asked for. */
+let silentLogins = 0;
+let landings = 0;
 /** The site has a login page of its own. */
 let ownLogin = false;
 /** The party asks for a key of the device, so no password field shows. */
 let withKey = false;
 
 const send = (response: ServerResponse, status: number, body: string): void => void response.writeHead(status, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="nl"><head><title>Site</title></head><body>${body}</body></html>`);
+const SITE = "zaken.voorbeeld.localhost";
+/** A party with a domain of its own, and one that shares the domain of the site, where a cookie of that domain goes to both. */
+const PARTY = "inloggen.anders.localhost";
+const PARTY_SAME_DOMAIN = "inloggen.voorbeeld.localhost";
+let partyPort: string;
 const listen = async (handler: (url: URL, request: IncomingMessage, response: ServerResponse) => void): Promise<[Server, string]> => {
   const server = createServer((request, response) => handler(new URL(request.url ?? "/", "http://x"), request, response));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return [server, `http://127.0.0.1:${(server.address() as AddressInfo).port}`];
+  return [server, String((server.address() as AddressInfo).port)];
 };
 
 before(async () => {
   scratch = tempDir("loep-login-party-");
-  [site, siteOrigin] = await listen((url, request, response) => {
+  let sitePort: string;
+  [site, sitePort] = await listen((url, request, response) => {
     if (url.pathname === "/terug") {
       const session = `sessie-abcdefghijk-${++count}-0123456789`;
       sessions.add(session);
-      return void response.writeHead(302, { "set-cookie": `sid=${session}; Path=/`, location: "/mijn/" }).end();
+      return void response.writeHead(302, { "set-cookie": `sid=${session}; Path=/; Domain=voorbeeld.localhost`, location: "/mijn/" }).end();
     }
     if (url.pathname === "/inloggen") return send(response, 200, `<form action="/terug"><label>Wachtwoord <input type="password" id="wachtwoord"></label><button>Inloggen</button></form>`);
+    if (url.pathname === "/venster") return void response.writeHead(302, { location: `${partyOrigin}/venster` }).end();
+    // An ordinary page: a window of another party, one that is sent there, a message to a counter and a picture.
+    if (url.pathname === "/gewoon") return send(response, 200, `<h1>Nieuws</h1><iframe src="${partyOrigin}/venster"></iframe><iframe src="/venster"></iframe><img src="${partyOrigin}/p.gif" alt=""><script>fetch("${partyOrigin}/teller", { method: "POST", body: "x" }).catch(() => undefined)</script>`);
+    if (url.pathname === "/mijn/") landings++;
     if (!url.pathname.startsWith("/mijn/")) return send(response, 200, `<a href="/mijn/">Inloggen</a>`);
     if (typeof trouble === "number") return send(response, trouble, "<h1>Fout</h1>");
     const session = /sid=([^;]+)/.exec(request.headers.cookie ?? "")?.[1];
     if (trouble === null && session && sessions.has(session)) return send(response, 200, "<h1>Mijn zaken</h1>");
-    if (trouble === "elsewhere") return void response.writeHead(302, { location: "http://127.0.0.1:9/ergens" }).end();
     if (ownLogin) return void response.writeHead(302, { location: "/inloggen" }).end();
     const id = `r${++count}`;
     requests.add(id);
+    if (byScript) return send(response, 200, `<h1>Mijn zaken</h1><p>Laden</p><script>setTimeout(() => { location.href = "${partyOrigin}/login?verzoek=${id}"; }, 200)</script>`);
     response.writeHead(302, { location: `${partyOrigin}/login?verzoek=${id}` }).end();
   });
-  [party, partyOrigin] = await listen((url, _, response) => {
-    if (url.pathname === "/klaar") return void response.writeHead(302, { location: `${siteOrigin}/terug` }).end();
+  siteOrigin = `http://${SITE}:${sitePort}`;
+  [party, partyPort] = await listen((url, request, response) => {
+    // The session of the party, on the widest domain it can name.
+    const domain = new URL(partyOrigin).hostname.split(".").slice(1).join(".");
+    if (url.pathname === "/klaar") return void response.writeHead(302, { ...(partyRemembers ? { "set-cookie": `partij=partij-abcdefghijk-0123456789; Path=/; Domain=${domain}` } : {}), location: `${siteOrigin}/terug` }).end();
     if (!requests.has(url.searchParams.get("verzoek") ?? "")) return send(response, 400, "<h1>Ongeldig verzoek</h1>");
+    if (/partij=/.test(request.headers.cookie ?? "")) {
+      silentLogins++;
+      return void response.writeHead(302, { location: `${siteOrigin}/terug` }).end();
+    }
     if (withKey) return send(response, 200, `<form action="/klaar"><button>Inloggen met een sleutel</button></form>`);
     send(response, 200, `<form action="/klaar"><label>Wachtwoord <input type="password" id="wachtwoord"></label><button>Inloggen</button></form>`);
   });
@@ -70,6 +94,10 @@ beforeEach(() => {
   trouble = null;
   withKey = false;
   ownLogin = false;
+  byScript = false;
+  partyRemembers = false;
+  silentLogins = 0;
+  partyOrigin = `http://${PARTY}:${partyPort}`;
 });
 
 after(async () => {
@@ -82,7 +110,7 @@ after(async () => {
 });
 
 const typePassword = async (page: Page): Promise<void> => {
-  assert.equal(await page.locator("#wachtwoord").count(), 1, `a form to log in on ${page.url()}`);
+  await page.waitForSelector("#wachtwoord", { timeout: 10_000 }).catch(() => assert.fail(`no form to log in on ${page.url()}`));
   await page.fill("#wachtwoord", "geheim");
   await Promise.all([page.waitForURL("**/mijn/"), page.click("button")]);
 };
@@ -130,7 +158,7 @@ const sessionOf = async (run: string) => {
   setRunLogin(run);
   const daemon = await Daemon.create(run, await scopeForRun(run, {}), { navigationDelayMs: 20, secondBrowsers: false });
   await daemon.handle({ op: "start", session: "a" });
-  const open = (): Promise<Response> => daemon.handle({ op: "command", session: "a", command: "open", args: [`${siteOrigin}/mijn/`], options: {} });
+  const open = (path = "/mijn/"): Promise<Response> => daemon.handle({ op: "command", session: "a", command: "open", args: [`${siteOrigin}${path}`], options: {} });
   return { daemon, open, notes: () => readBlockades(run).filter((entry) => entry.reason === "login") };
 };
 const errorOf = (response: Response): string => String((response.print as { error?: string }).error ?? "");
@@ -140,11 +168,9 @@ test("a session that ran out is noticed where the login is at another party, out
   const { daemon, open, notes } = await sessionOf(run);
   try {
     assert.equal((await open()).ok, true);
-    // A page that does not load for another reason is no login that ran out.
-    trouble = "elsewhere";
-    assert.doesNotMatch(errorOf(await open()), /inlogsessie/);
+    // A page that is sent to another party while the session holds is no login that ran out: the page pointed at decides.
+    assert.match(errorOf(await open("/venster")), /ERR_BLOCKED_BY_CLIENT/);
     assert.deepEqual(notes(), []);
-    trouble = null;
     sessions.clear();
     assert.match(errorOf(await open()), /^de inlogsessie is verlopen: /);
     assert.equal(notes().length, 1);
@@ -154,6 +180,64 @@ test("a session that ran out is noticed where the login is at another party, out
     assert.equal((await open()).ok, true);
   } finally {
     await daemon.close();
+  }
+});
+
+for (const [where, host] of [["on a domain of its own", PARTY], ["on the domain of the site", PARTY_SAME_DOMAIN]] as const) {
+  for (const how of ["by a redirect", "by a script"] as const) {
+    test(`a party ${where} that still knows the browser does not log it in again: sent there ${how}, the session ran out`, { timeout: 180_000 }, async () => {
+      partyOrigin = `http://${host}:${partyPort}`;
+      partyRemembers = true;
+      byScript = how === "by a script";
+      const run = await runWithLogin(`remembers-${host}-${byScript}`);
+      silentLogins = 0;
+      const { daemon, open, notes } = await sessionOf(run);
+      try {
+        assert.equal(await loginHolds(run), true);
+        assert.equal((await open()).ok, true);
+        assert.deepEqual(notes(), []);
+        sessions.clear();
+        assert.equal(await loginHolds(run), false);
+        assert.match(errorOf(await open()), /^de inlogsessie is verlopen: /);
+        assert.equal(notes().length, 1);
+        assert.ok(await loginExpiredNl(run));
+        assert.equal(silentLogins, 0, "the party was never asked");
+        assert.equal(sessions.size, 0, "and no session came of it");
+        partyRemembers = false;
+        await logIn(run);
+        assert.equal(await loginExpiredNl(run), null);
+        assert.equal((await open()).ok, true);
+      } finally {
+        await daemon.close();
+      }
+    });
+  }
+}
+
+test("an ordinary page with held back parts of another party asks nothing about the session, nor does a run without a login", { timeout: 120_000 }, async () => {
+  const run = await runWithLogin("ordinary");
+  const { daemon, open, notes } = await sessionOf(run);
+  try {
+    landings = 0;
+    const opened = await open("/gewoon");
+    assert.equal(opened.ok, true, JSON.stringify(opened.print));
+    const [last] = (await readAllObservations(run)).slice(-1);
+    assert.ok(last!.blocked.some((entry) => entry.resourceType === "document"), "the window of the party was held back");
+    assert.equal(landings, 0, "the page the person pointed at is not opened for it");
+    assert.deepEqual(notes(), []);
+  } finally {
+    await daemon.close();
+  }
+  const without = join(scratch, "without");
+  mkdirSync(without, { recursive: true });
+  const plain = await sessionOf(without);
+  try {
+    landings = 0;
+    assert.doesNotMatch(errorOf(await plain.open()), /inlogsessie/);
+    assert.equal(landings, 1);
+    assert.deepEqual(readBlockades(without), []);
+  } finally {
+    await plain.daemon.close();
   }
 });
 
