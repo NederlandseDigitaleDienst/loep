@@ -449,7 +449,6 @@ test("met requests-at-once praat OpenCode met de poort, zonder alles zoals het w
   } finally {
     if (before === undefined) delete process.env["LOEP_HOME"];
     else process.env["LOEP_HOME"] = before;
-    rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -484,6 +483,7 @@ const gatePid = async (port: number): Promise<number | null> => {
   return health.kind === "gate" ? health.pid : null;
 };
 
+// These tests leave their folder to `tempDir`: a gate that was just told to stop can still write in it.
 test("een poort van een oudere loep of met een oud token wordt gestopt en opnieuw gestart, ook door twee runs tegelijk", { timeout: 60_000 }, async () => {
   const port = await freePort();
   const root = realpathSync(tempDir("model-gate-oud-"));
@@ -519,7 +519,6 @@ test("een poort van een oudere loep of met een oud token wordt gestopt en opnieu
   } finally {
     old.kill();
     stopAll(pids);
-    rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -567,7 +566,6 @@ test("een oude poort die nog vragen beantwoordt, of die de map van de machine ni
     assert.equal(strange.exitCode, null, "the gate it does not know still runs");
   } finally {
     for (const child of started) child.kill();
-    rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -595,7 +593,6 @@ test("een poort die SIGTERM krijgt, beantwoordt eerst wat onderweg is en stopt d
   } finally {
     gate.kill("SIGKILL");
     await close(provider);
-    rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -698,6 +695,5 @@ test("een poort die loep start, gaat via de proxy van de machine, met de naam en
   } finally {
     stopAll([await gatePid(port)]);
     await Promise.all([close(up), close(proxy)]);
-    rmSync(root, { recursive: true, force: true });
   }
 });
