@@ -1110,11 +1110,11 @@
   }
 
   const RADIO = "input[type=radio],[role=radio]";
-  const CHOICE_GROUP = "fieldset:not([role]),[role=group],[role=radiogroup]";
+  const CHOICE_GROUP = "fieldset:not([role]),[role~=group],[role~=radiogroup]";
 
   /**
    * Which radio buttons belong together, and the groups around each: per radio button the number of its set and every
-   * group element above it, nearest first, also across shadow boundaries. Whether a group has a name is asked of the
+   * group element above it, nearest first, also across shadow boundaries. The role and name of a group are asked of the
    * accessibility tree afterwards (`ref`). A set is what the browser takes as one: the same name in the same form. Radio
    * buttons that each stand in a shadow root of their own have no form; there the form around them counts. Without a name
    * (role=radio, or a script that keeps the choice) it is the radiogroup, or else the smallest part of the page that
@@ -1143,7 +1143,7 @@
     const holderOf = (radio) => {
       const name = nameOf(radio);
       const chain = chains.get(radio);
-      if (name === null) return chain.find((ancestor) => ancestor.matches("[role=radiogroup]")) ?? chain.find((ancestor) => unnamedWithin.get(ancestor) > 1) ?? radio;
+      if (name === null) return chain.find((ancestor) => ancestor.matches("[role~=radiogroup]")) ?? chain.find((ancestor) => unnamedWithin.get(ancestor) > 1) ?? radio;
       const root = radio.getRootNode();
       const form = member(radio, "form");
       if (form instanceof Element) return form;

@@ -53,7 +53,7 @@ export async function frameListeners(page: Page): Promise<{ frames: FrameListene
 
 /**
  * The groups around each radio button, with the role and name the browser gives them: a legend, aria-labelledby,
- * aria-label or title, whatever the browser takes. One group stands around several radio buttons and is asked once.
+ * aria-label or title, whatever the browser takes. An element the browser gives another role is no group. One group stands around several radio buttons and is asked once.
  */
 async function nameChoiceGroups(cdp: CDPSession, controls: Described[]): Promise<void> {
   const asked = new Map<number, AxInfo | null>();
@@ -64,7 +64,8 @@ async function nameChoiceGroups(cdp: CDPSession, controls: Described[]): Promise
     for (const { ref, path } of choice.groups) {
       if (!asked.has(ref)) asked.set(ref, await axInfo(cdp, ref));
       const ax = asked.get(ref);
-      groups.push({ path, role: ax?.role ?? null, name: ax?.name ?? null, ignored: ax?.ignored ?? false });
+      if (!ax || ax.ignored) groups.push({ path, role: null, name: null, unknown: true });
+      else if (ax.role === "group" || ax.role === "radiogroup") groups.push({ path, role: ax.role, name: ax.name, unknown: false });
     }
     control.choice = { set: choice.set, groups };
   }

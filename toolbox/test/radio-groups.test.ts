@@ -78,18 +78,20 @@ test("a legend, aria-labelledby or aria-label names the group; a group without a
     ["<fieldset><legend>Akkoord?</legend>", "</fieldset>"],
     ['<p id="v">Akkoord?</p><div role="radiogroup" aria-labelledby="v">', "</div>"],
     ['<div role="group" aria-label="Akkoord?">', "</div>"],
+    ['<div role="radiogroup group" aria-label="Akkoord?">', "</div>"],
   ]) assert.deepEqual(await candidatesOf(`<form>${open}${options("a")}${close}</form>`), [], open);
   for (const [open, close] of [["<fieldset>", "</fieldset>"], ['<div role="radiogroup">', "</div>"], ['<fieldset role="presentation"><legend>Akkoord?</legend>', "</fieldset>"]]) assert.equal((await candidatesOf(`<form>${open}${options("a")}${close}</form>`)).length, 1, open);
 });
 
 test("the same name in two forms is two choices, a single radio button and checkboxes are none", async () => {
-  assert.equal((await candidatesOf(`<form id="een">${options("a")}</form><form id="twee">${options("a")}</form>`)).length, 2);
+  assert.match((await candidatesOf(`<form id="een">${options("a")}</form><form id="twee">${options("a")}</form>`))[0]!, /en op 1 andere plek /);
+  assert.equal((await candidatesOf(`<form><fieldset><legend>Uw gegevens</legend>${options("a")}${options("b", ["Man", "Vrouw"])}</fieldset></form>`)).length, 2);
   assert.deepEqual(await candidatesOf(`<form>${options("a", ["Ja"])}${options("b", ["Nee"])}<label><input type="checkbox" name="c"> Een</label><label><input type="checkbox" name="c"> Twee</label></form>`), []);
 });
 
 test("radio buttons without a name attribute and with role=radio go by the part of the page that holds them", async () => {
   const own = (label: string): string => `<div role="radio" tabindex="0" aria-checked="false">${label}</div>`;
-  assert.equal((await candidatesOf(`<div id="een"><p>Akkoord?</p>${options(null)}</div><div id="twee"><p>Tevreden?</p>${own("Ja")}${own("Nee")}</div>`)).length, 2);
+  assert.match((await candidatesOf(`<div id="een"><p>Akkoord?</p>${options(null)}</div><div id="twee"><p>Tevreden?</p>${own("Ja")}${own("Nee")}</div>`))[0]!, /en op 1 andere plek /);
   assert.deepEqual(await candidatesOf(`<div role="radiogroup" aria-label="Tevreden?"><div>${own("Ja")}</div><div>${own("Nee")}</div></div>`), []);
 });
 
@@ -110,9 +112,24 @@ test("a group is found across shadow roots, and an input inside role=radio is no
   }
 });
 
-test("behind an open dialog the name of a group is not known, and that is no candidate", async () => {
-  const found = await candidatesOf(`<form><fieldset><legend>Akkoord?</legend>${options("a")}</fieldset></form><dialog><button>Sluiten</button></dialog>`, () => document.querySelector("dialog")!.showModal());
-  assert.deepEqual(found, []);
+test("behind an open dialog the name of a group is unknown, and the candidate says so", async () => {
+  const page = await open(`${fixture.origins.clean}/contact.html`);
+  await page.evaluate((markup) => {
+    document.body.innerHTML = markup;
+    document.querySelector("dialog")!.showModal();
+  }, `<form><fieldset><legend>Akkoord?</legend>${options("a")}</fieldset></form><dialog><button>Sluiten</button></dialog>`);
+  assert.deepEqual(sweepCandidates(await runOn(page)).map((candidate) => candidate.support), ["afgeleid"]);
+});
+
+test("the same choice on two pages is one row of the dossier, also when its group stands elsewhere", async () => {
+  const factsOf = async (before: string): Promise<Facts> => {
+    const page = await open(`${fixture.origins.clean}/contact.html`);
+    await page.evaluate((markup) => void (document.body.innerHTML = markup), `${before}<form><fieldset><legend>Akkoord?</legend>${options("a")}</fieldset></form>`);
+    return (await runOn(page)).pages[0]!.facts;
+  };
+  const run = runOf(await factsOf(""));
+  run.pages.push({ ...run.pages[0]!, label: "P02", facts: await factsOf("<form></form>") });
+  assert.equal((forms(run, "1.3.1") as { fields: unknown[] }).fields.length, 2);
 });
 
 test("the narrow window records no groups: they are the same at every width", async () => {

@@ -176,12 +176,12 @@ export interface DrawnBox {
   background: [number, number, number, number];
 }
 
-/** A fieldset, group or radiogroup around a radio button, with what the browser gives assistive technology. `ignored`: the tree leaves it out now, as behind an open dialog, so an empty name says nothing. */
+/** A fieldset, group or radiogroup around a radio button, with what the browser gives assistive technology. `unknown`: the tree did not give it, as behind an open dialog or when it could not be read, so a missing name says nothing. */
 export interface ChoiceGroup {
   path: string[];
   role: string | null;
   name: string | null;
-  ignored: boolean;
+  unknown: boolean;
 }
 
 export interface Facts {

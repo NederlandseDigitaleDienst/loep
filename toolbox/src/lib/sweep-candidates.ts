@@ -128,55 +128,59 @@ export function colourOnlyCandidates(run: RunData): SweepCandidate[] {
   });
 }
 
-/** Pages and states a candidate names after the first; the rest is a count. */
-const MAX_OTHER_PLACES = 5;
-
 const optionName = (option: RadioSet["options"][number]): string => (option.labelText || option.ariaLabel || option.text || option.ax?.name || "").replace(/\s+/g, " ").trim();
 
+/** What is wrong with the group around a choice, as the candidate says it. */
+function groupProblemNl({ group, choicesInGroup, named }: RadioSet): string {
+  if (named === null) return "of de groep eromheen een naam heeft, was bij de meting niet vast te stellen";
+  if (!group) return "er staat geen groep omheen";
+  return choicesInGroup > 1 ? "de dichtstbijzijnde groep staat om meer dan één keuze" : "de dichtstbijzijnde groep heeft geen naam";
+}
+
 /**
- * Radio buttons on screen that are one choice and have no group with a name around them (1.3.1), on every page and in
- * every reached state. The judge decides: the question can stand in every label. The same choice on more pages or in
- * more states is one candidate that names the places; two alike on one page stay two. The key holds only what the DOM
- * says, as the accessibility tree is empty behind an open dialog.
+ * Radio buttons on screen that are one choice without a group that names it (1.3.1), on every page and in every reached
+ * state. The judge decides: the question can stand in every label. Choices with the same answers and the same problem
+ * are one candidate, whatever their name attribute, and `places` names every one: they can be different questions. A
+ * group that was unknown counts only for a choice that was not seen with a known group, as a page behind an open dialog.
  */
 export function radioGroupCandidates(run: RunData): SweepCandidate[] {
-  type Place = { page: string; state: string | null; where: string; screenshot: string | null };
   const states = (run.siteStates?.states ?? []).filter((state) => state.reached);
   const sources: { page: string | undefined; state: string | null; facts: Facts | undefined; screenshot: string | null }[] = [
     ...run.pages.map((page) => ({ page: page.label, state: null, facts: page.facts, screenshot: `${page.dir}/screenshot-light.png` })),
     ...states.map((state) => ({ page: pageOfState(run, state)?.label, state: state.id, facts: run.stateEvidence?.[state.id]?.facts, screenshot: state.files.screenshotFullPage ?? state.files.screenshot ?? null })),
   ];
-  const found = new Map<string, { set: RadioSet; places: Place[] }>();
-  for (const { page, state, facts, screenshot } of sources) {
-    if (!page || !facts?.controls) continue;
-    const seenHere = new Map<string, number>();
-    for (const set of radioSets(facts, (control) => control.visible)) {
-      if (set.options.length < 2 || set.named || set.unknown) continue;
-      const first = set.options[0]!;
-      const place: Place = { page, state, where: first.path.join(" >>> "), screenshot };
-      // Without a name attribute only the place tells two questions with the same answers apart.
-      const alike = JSON.stringify([first.name || place.where, first.region, set.options.map(optionName)]);
-      const nth = (seenHere.get(alike) ?? 0) + 1;
-      seenHere.set(alike, nth);
-      const key = `${alike}|${nth}`;
-      const known = found.get(key);
-      if (!known) found.set(key, { set, places: [place] });
-      else if (!known.places.some((other) => other.page === page && other.where === place.where)) known.places.push(place);
-    }
+  const choices = sources.flatMap(({ page, state, facts, screenshot }) =>
+    page === undefined || !facts?.controls
+      ? []
+      : radioSets(facts, (control) => control.visible)
+          .filter((set) => set.options.length > 1)
+          .map((set) => {
+            const answers = set.options.map(optionName);
+            const where = set.options[0]!.path.join(" >>> ");
+            return { set, answers, page, state, screenshot, where, same: JSON.stringify([page, where, set.options[0]!.name, answers]) };
+          }),
+  );
+  const known = new Set(choices.filter((choice) => choice.set.named !== null).map((choice) => choice.same));
+  const found = new Map<string, typeof choices>();
+  for (const choice of choices) {
+    if (choice.set.named || (choice.set.named === null && known.has(choice.same))) continue;
+    const key = JSON.stringify([groupProblemNl(choice.set), choice.answers]);
+    const alike = found.get(key) ?? [];
+    // A state shows what its page has; a step with another question in the same place has another name attribute.
+    if (!alike.some((other) => other.same === choice.same)) found.set(key, [...alike, choice]);
   }
-  return [...found.values()].map(({ set, places: [first, ...others] }) => {
-    const names = set.options.map(optionName).filter(Boolean);
-    const shown = names.slice(0, 4).map((name) => `"${name.slice(0, 40)}"`).join(", ");
-    const inPlace = (place: Place): string => `${place.page}${place.state ? ` in toestand ${place.state}` : ""}`;
-    const also = others.slice(0, MAX_OTHER_PLACES).map((place) => `${inPlace(place)}${place.where === first!.where ? "" : ` (${place.where})`}`);
-    const more = others.length - also.length;
+  return [...found.values()].map((alike) => {
+    const first = alike[0]!;
+    const places = alike.map(({ page, state, where }) => `${page}${state ? ` in toestand ${state}` : ""}: ${where}`);
+    const shown = first.answers.filter(Boolean).slice(0, 4).map((name) => `"${name.slice(0, 40)}"`).join(", ");
     return {
       criterion: "1.3.1",
-      page: first!.page,
-      where: `${set.options.length} keuzerondjes${shown ? ` (${shown}${names.length > 4 ? ", ..." : ""})` : ""} vanaf ${first!.where}, op ${inPlace(first!)}${also.length > 0 ? `; ook op ${also.join(", ")}${more > 0 ? ` en ${more} andere plekken` : ""}` : ""}`,
-      evidence: first!.screenshot ? [first!.screenshot] : [],
-      noteNl: `Deze keuzerondjes zijn samen één keuze, maar ${set.group ? `de groep eromheen (${set.group.path.join(" >>> ")}) heeft geen naam` : "er staat geen groep omheen"} in de toegankelijkheidsboom. Ga na welke vraag erbij staat en of elk label die vraag zelf al noemt.`,
-      support: "gemeten",
+      page: first.page,
+      where: `${first.answers.length} keuzerondjes${shown ? ` (${shown}${first.answers.length > 4 ? ", ..." : ""})` : ""}, ${places[0]}${places.length > 1 ? `, en op ${places.length - 1} andere ${places.length > 2 ? "plekken" : "plek"} (zie places)` : ""}`,
+      ...(places.length > 1 ? { places } : {}),
+      evidence: first.screenshot ? [first.screenshot] : [],
+      noteNl: `Deze keuzerondjes zijn samen één keuze, maar ${groupProblemNl(first.set)}. Ga ${places.length > 1 ? "op elke plek " : ""}na welke vraag erbij staat en of elk label die vraag zelf al noemt.`,
+      support: first.set.named === null ? "afgeleid" : "gemeten",
     };
   });
 }

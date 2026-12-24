@@ -2640,11 +2640,13 @@ export const forms: Extractor = (run, criterion) => {
   const fields = (page: PageData) => formFields(page.facts);
   const choices = choiceRows(run);
   const choice = (control: FieldFact) => (choices.has(control) ? { choice: choices.get(control) } : {});
+  // Not where the group stands: the same choice on more pages is one row.
+  const choiceKey = (control: FieldFact) => JSON.stringify(choices.get(control) ?? null, (key, value) => (key === "where" ? undefined : value));
   return {
     pagesExamined: run.pages.length,
     formsInInventory: run.inventory.totals.forms ?? 0,
-    note: "Velden in gesloten dialogen en zijpanelen zijn hier meegeteld als ze in de DOM staan, ook als ze niet zichtbaar zijn. Bij een keuzerondje staat `choice`: hoeveel keuzerondjes samen één keuze zijn (`options`) en de groep eromheen (`group`) met de rol en naam die hulpsoftware krijgt. Is `group` leeg, dan staat er geen `fieldset`, `group` of `radiogroup` om de hele keuze. Met `notInTree` stond de groep bij de meting niet in de toegankelijkheidsboom, zoals in een dichte dialoog, en zegt een lege naam niets.",
-    fields: group(run, fields, (control) => [control.tag, control.type, axName(control), control.labelText, control.region, canonicalJson(choices.get(control) ?? null)].join("|")).map((entry) => ({ tag: entry.example.tag, type: entry.example.type, role: entry.example.ax?.role, accessibleName: axName(entry.example) || null, label: entry.example.labelText || null, placeholder: entry.example.placeholder, required: entry.example.required, autocomplete: entry.example.autocomplete, visible: entry.example.visible, region: entry.example.region, ...choice(entry.example), pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })),
+    note: "Velden in gesloten dialogen en zijpanelen zijn hier meegeteld als ze in de DOM staan, ook als ze niet zichtbaar zijn. Bij een keuzerondje staat `choice`: hoeveel keuzerondjes samen één keuze zijn (`options`) en de dichtstbijzijnde groep eromheen (`group`) met de rol en naam die hulpsoftware krijgt. Is `group` leeg, dan staat er geen `fieldset`, `group` of `radiogroup` om de hele keuze. Staat er `choices`, dan staan er zoveel keuzes in dezelfde groep en hoort de naam bij het geheel. Met `unknown` gaf de toegankelijkheidsboom de groep niet, zoals in een dichte dialoog, en is de naam onbekend.",
+    fields: group(run, fields, (control) => [control.tag, control.type, axName(control), control.labelText, control.region, choiceKey(control)].join("|")).map((entry) => ({ tag: entry.example.tag, type: entry.example.type, role: entry.example.ax?.role, accessibleName: axName(entry.example) || null, label: entry.example.labelText || null, placeholder: entry.example.placeholder, required: entry.example.required, autocomplete: entry.example.autocomplete, visible: entry.example.visible, region: entry.example.region, ...choice(entry.example), pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })),
     inStates: fieldsInStates(run, criterion, choice),
   };
 };
@@ -4041,27 +4043,26 @@ function pointerInStates(run: RunData, criterion: string | undefined): Record<st
 type FieldFact = Facts["controls"][number];
 const formFields = (facts: Facts): FieldFact[] => facts.controls.filter((control) => control.inForm || ["input", "select", "textarea"].includes(control.tag));
 
-const isNamedGroup = (group: ChoiceGroup): boolean => !group.ignored && (group.role === "group" || group.role === "radiogroup") && norm(group.name) !== "";
-
-/** Radio buttons that belong together, and the group they share. */
+/** Radio buttons that belong together, and the nearest group around all of them. */
 export interface RadioSet {
   options: FieldFact[];
-  /** The nearest group with a name around all options, or else the nearest one around them; null without any. */
   group: ChoiceGroup | null;
-  named: boolean;
-  /** A group around them is left out of the accessibility tree now, so whether it has a name is not known. */
-  unknown: boolean;
+  /** How many choices stand in that group: a group around more than one names a part of the form, not the question. */
+  choicesInGroup: number;
+  /** Whether that group names this choice; null when the accessibility tree did not say. */
+  named: boolean | null;
 }
 
 /** The sets of radio buttons on a page or in a state, in the order of the page. Empty in a run from before the groups were recorded. */
 export function radioSets(facts: Facts, counts: (control: FieldFact) => boolean = () => true): RadioSet[] {
   const sets = new Map<number, FieldFact[]>();
   for (const control of facts.controls) if (control.choice && counts(control)) sets.set(control.choice.set, [...(sets.get(control.choice.set) ?? []), control]);
+  const holds = (option: FieldFact, group: ChoiceGroup): boolean => option.choice!.groups.some((other) => where(other) === where(group));
   return [...sets.values()].map((options) => {
     // A group around one option names that option, not the question.
-    const shared = options[0]!.choice!.groups.filter((group) => options.every((option) => option.choice!.groups.some((other) => where(other) === where(group))));
-    const withName = shared.find(isNamedGroup);
-    return { options, group: withName ?? shared[0] ?? null, named: withName !== undefined, unknown: withName === undefined && shared.some((group) => group.ignored) };
+    const group = options[0]!.choice!.groups.find((candidate) => options.every((option) => holds(option, candidate))) ?? null;
+    const choicesInGroup = group ? [...sets.values()].filter((others) => others.some((option) => holds(option, group))).length : 0;
+    return { options, group, choicesInGroup, named: choicesInGroup !== 1 ? false : group!.unknown ? null : norm(group!.name) !== "" };
   });
 }
 
@@ -4069,8 +4070,8 @@ export function radioSets(facts: Facts, counts: (control: FieldFact) => boolean 
 function choiceRows(run: RunData): Map<FieldFact, Record<string, unknown>> {
   const rows = new Map<FieldFact, Record<string, unknown>>();
   for (const facts of [...run.pages.map((page) => page.facts), ...statesWithFacts(run).map((state) => run.stateEvidence![state.id]!.facts!)]) {
-    for (const { options, group } of radioSets(facts)) {
-      const row = { options: options.length, group: group ? { role: group.role, name: group.name || null, ...(group.ignored ? { notInTree: true } : {}), where: where(group) } : null };
+    for (const { options, group, choicesInGroup } of radioSets(facts)) {
+      const row = { options: options.length, group: group ? { role: group.role, name: group.name || null, ...(group.unknown ? { unknown: true } : {}), ...(choicesInGroup > 1 ? { choices: choicesInGroup } : {}), where: where(group) } : null };
       for (const option of options) rows.set(option, row);
     }
   }
