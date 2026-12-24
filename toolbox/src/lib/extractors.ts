@@ -2171,7 +2171,7 @@ function overflowInStates(run: RunData, name: "reflow" | "zoom200", lostOf: (pag
       comparedWith: page ? page.label : "alle pagina's: de toestand ging open op een pagina buiten de steekproef",
       viewport: measured.viewport ? `${measured.viewport.width}x${measured.viewport.height}` : null,
       horizontalScroll: measured.horizontalScroll,
-      ...(measured.horizontalScroll ? { scrollWidth: measured.scrollWidth, pageAlsoScrolls: pageScrolls } : {}),
+      ...(measured.horizontalScroll ? { scrollWidth: measured.scrollWidth, pageAlsoScrolls: pageScrolls, ...(measured.pastEdge ? { pastEdge: measured.pastEdge.map((element) => ({ tag: element.tag, text: element.text.slice(0, 60), where: where(element) })) } : {}) } : {}),
       ...(offenders.length > 0 ? { elementsWiderThanViewport: capped(offenders, shown.offenders, contentKey, (element) => ({ tag: element.tag, text: element.text.slice(0, 60), right: element.right, ...scrollContainer(element.overflowContainer), where: where(element) })) } : {}),
       ...(clipped.length > 0 ? { clippedText: capped(clipped, shown.clipped, contentKey, (element) => ({ tag: element.tag, text: element.text.slice(0, 80), textOverflow: element.textOverflow, region: element.region, where: where(element) })) } : {}),
       ...(lost === null ? { controlsCompared: false, controlsNotComparedNl: "van deze toestand zijn de bedieningselementen in haar eigen venster niet vastgelegd, dus niet vast te stellen welke op deze afmeting wegvallen" } : lost.length > 0 ? { controlsNotVisibleAtThisSize: capped(lost, shown.controls, (control) => control, (control) => ({ control })) } : {}),

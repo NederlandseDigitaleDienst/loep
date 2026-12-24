@@ -269,7 +269,7 @@ export interface OverflowProbe {
   scrollWidth: number;
   viewportWidth: number;
   /** What there is to read, see or operate past the right edge, at most five. Absent when the page does not scroll sideways, and in older runs. */
-  pastEdge?: Element[];
+  pastEdge?: Pick<Element, "tag" | "text" | "path">[];
   /** The page is wider than the window, with nothing to read, see or operate past its edge: `horizontalScroll` is false. */
   scrollsToNothing?: true;
   /** `overflowContainer` is the nearest ancestor that clips or scrolls sideways; null when none does, absent in older runs. */

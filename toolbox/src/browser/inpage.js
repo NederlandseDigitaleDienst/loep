@@ -1626,7 +1626,10 @@
       const layer = pinnedBox(element);
       // A closed menu that is fixed beside the window does not come nearer when the page scrolls.
       if (layer && getComputedStyle(layer).position === "fixed") continue;
-      if (cutOffAt(element, x, (out.top + out.bottom) / 2) === null) found.push(describe(element));
+      if (cutOffAt(element, x, (out.top + out.bottom) / 2) === null) {
+        const { tag, text, path: place } = describe(element);
+        found.push({ tag, text, path: place });
+      }
     }
     return found;
   }
