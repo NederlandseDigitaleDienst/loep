@@ -29,6 +29,7 @@ import { secretLimitationsNl } from "../lib/secrets.ts";
 import { challengesOfSweep, fixedReadsOfSweep, fixedReadsUsed, heldBackSearches, heldBackSearchNl, readsAllowedNl, refusedCoveredReads } from "../lib/reads.ts";
 import { LOCAL_TEST_ENVIRONMENT_NL, WRITES_BLOCKED_NL, writesAllowedNl } from "../lib/writes.ts";
 import { blockadesNl } from "../session/blockade.ts";
+import { leftOutNl } from "../lib/left-out.ts";
 import { slowedAfter429Nl } from "../lib/pace.ts";
 import { METHODS } from "../instruments/methods/registry.ts";
 import type { Gate } from "./gate.ts";
@@ -322,6 +323,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     ...(slowedNl ? [slowedNl] : []),
     "De beoordeling per criterium is gedaan door een taalmodel, op basis van bewijs dat scripts hebben verzameld en van eigen waarnemingen met meetinstrumenten. Elke handeling en meting van het model is vastgelegd als waarneming en kan worden nagespeeld.",
     "Metingen zijn gedaan op de pagina's van de steekproef, met meldingen open en gesloten, en met de onderdelen geopend die een verkenner vooraf heeft vastgelegd. Een onderdeel dat de verkenner niet vond of niet open kreeg, is door de scripts niet gemeten. Het model heeft zelf in een steekproef van pagina's en toestanden gekeken en gemeten, niet op elke pagina in elke toestand.",
+    ...leftOutNl(run.inventory.skipped ?? []),
     run.login ? `${loginNl(run.login)}.` : NOT_LOGGED_IN_NL,
     ...mailboxLimitationsNl(options.run),
     ...secretLimitationsNl(options.run),

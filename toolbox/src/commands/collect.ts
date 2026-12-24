@@ -8,6 +8,7 @@ import { call } from "../browser/call.ts";
 import { wholePageScreenshot, type ScreenshotClip } from "../browser/screenshot.ts";
 import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadSampled, measureLoaded, newContext, PageContexts, RENDERING, retryOnce, withinPageTime, type ColorScheme, type ContextOptions } from "../browser/session.ts";
 import { LoginExpired } from "../lib/login.ts";
+import { SiteUnavailable } from "../session/blockade.ts";
 import { readJson, sha256, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { evidencePath, PAGE_FILES, PAGE_PROBES, writeEvidence } from "../lib/evidence-files.ts";
 import { enginesToRetry, runEngines, type EngineRun } from "../lib/engines.ts";
@@ -18,7 +19,7 @@ import { arrowReach, findWayOut, skipLinkProbe, tabWalk } from "../instruments/k
 import { mediaReport, PLAYING_LIMIT_MS } from "../instruments/media.ts";
 import { pageOperables } from "../instruments/operables.ts";
 import { controlsOnlyWithSpacing, overflowProbe, textSpacing, textUnderFixedLayers, visibleControlKeys, VIEWPORT_PROBES } from "../instruments/overflow.ts";
-import { CONTENT_VERSION, missedNl, missedResources, missedToRetry, pageContentPath, pageKey, pageStampPath, readStamp, remeasureReason, SWEEP_STAMP_VERSION, type ContentNow, type PageStamp } from "../lib/sweepstamp.ts";
+import { CONTENT_VERSION, missedNl, missedResources, missedToRetry, pageContentPath, pageKey, pageStampPath, readStamp, remeasureReason, standsUnder, SWEEP_STAMP_VERSION, type ContentNow, type Fresh, type PageStamp } from "../lib/sweepstamp.ts";
 import { runScope, watchNotLoaded, type NotLoaded } from "../session/safety.ts";
 import { languagesOf } from "../instruments/languages.ts";
 import { textScaling, textSizes, type TextSize } from "../instruments/textsize.ts";
@@ -46,7 +47,7 @@ export interface CollectOptions {
   /** Substring filter on the URL, for working on one page. */
   only?: string | undefined;
   /** Measure everything again, also what an earlier sweep measured and is still valid. */
-  fresh?: boolean | undefined;
+  fresh?: Fresh;
   /** Pages measured at the same time, at most what the session process of the run allows sessions. Default 1. */
   atOnce?: number | undefined;
 }
@@ -362,8 +363,8 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
           summary.paste = { fields: probe.fields.length, arrived: probe.fields.filter((field) => field.arrived === true).length, refused: probe.fields.filter((field) => field.arrived === false).length };
         });
       } catch (error) {
-        // A session that ran out, or a browser that is gone, is no failure of the paste: it stops the page as everywhere else.
-        if (error instanceof LoginExpired || !browser.isConnected()) throw error;
+        // A session that ran out, a site that is down, or a browser that is gone, is no failure of the paste: it stops the page as everywhere else.
+        if (error instanceof LoginExpired || error instanceof SiteUnavailable || !browser.isConnected()) throw error;
         const reason = (error as Error).message.split("\n")[0]!;
         summary.paste = { failedNl: reason };
         process.stderr.write(`${entry.url}: paste niet gemeten: ${reason}\n`);
@@ -461,11 +462,12 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
           const scope = sweep.fork();
           // A page an earlier sweep measured under the same blockers, and that still has the same content, is not measured again.
           const key = pageKey(sweep.blockersKey, entry);
-          const stamp = options.fresh ? null : await readStamp<PageStamp>(pageStampPath(options.run, entry.slug));
+          const again = !standsUnder(pageStampPath(options.run, entry.slug), options.fresh);
+          const stamp = again ? null : await readStamp<PageStamp>(pageStampPath(options.run, entry.slug));
           // A rule engine that ran out of time on this page before gets one more try; the measurement taken now is that try, whatever else made it.
           const timedOut = stamp ? enginesToRetry(await Promise.all((["enginesLight", "enginesDark"] as const).map((key) => readStamp<EngineRun>(evidencePath(join(options.run, "pages", entry.slug), PAGE_FILES, key))))) : [];
           let part: string | undefined;
-          const reason = options.fresh
+          const reason = again
             ? "met --fresh wordt alles opnieuw gemeten"
             : await remeasureReason(
                 stamp,
@@ -492,8 +494,8 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
             const summary = await sayingItRuns(`collect ${index + 1}/${pages.length} ${entry.url}`, () => retryOnce(entry.url, measureOnce, crowd));
             return { summary, key, noted, reused: false, reason, started, scope };
           } catch (error) {
-            // A session that ran out, or a browser that is gone, stops the sweep: every page after it would fail the same way.
-            if (error instanceof LoginExpired || !browser.isConnected()) throw error;
+            // A session that ran out, a site that is down, or a browser that is gone, stops the sweep: every page after it would fail the same way.
+            if (error instanceof LoginExpired || error instanceof SiteUnavailable || !browser.isConnected()) throw error;
             // One page that fails twice does not stop the sweep: its facts say why, and the gate names it as a gap.
             const failed = firstLineOf(error);
             await noteFailed(options.run, entry, failed);
@@ -536,7 +538,7 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
     // Each blocker as it stands on a page, and each component and process as its recipe opens it.
     const captured = !options.only
       ? await sayingItRuns("collect toestanden uit het sitemodel", async () => {
-          const states = await withSpacing(settings, () => sweep.captureStates({ fresh: options.fresh === true, atOnce: settings.atOnce, seenPictures }));
+          const states = await withSpacing(settings, () => sweep.captureStates({ fresh: options.fresh, atOnce: settings.atOnce, seenPictures }));
           // A state that did not open because the session ran out is not written down as one that cannot be reached.
           await confirmLogin(browser);
           return sweep.write(states);

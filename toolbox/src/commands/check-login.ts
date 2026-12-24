@@ -10,7 +10,7 @@ import { scopeHost } from "../lib/origins.ts";
 import { fixedReadFor, readDecision, runReads, setRunReads } from "../lib/reads.ts";
 import { shieldForRun, type Shield } from "../lib/secrets.ts";
 import { approvedReads } from "../lib/sitemodel.ts";
-import { grantOriginsOf, grantsOf, isLocalHost, isThisMachine, runWrites, setRunWrites, writeAccess, writesForRun, type WritePermission } from "../lib/writes.ts";
+import { grantOriginsOf, grantsOf, isLocalHost, isThisMachine, runWrites, setRunWrites, writeAccess, writesForRun, type WritePermission, testEnvironmentsOf } from "../lib/writes.ts";
 import { JWT, onSite, runScope, secretLeavesRunNl, setRunScope, TOKEN_NAME, type Scope } from "../session/safety.ts";
 
 /**
@@ -510,7 +510,7 @@ export async function checkLogin(options: CheckLoginOptions): Promise<CheckLogin
   const permission = writesForRun(runDir);
   // A site elsewhere without a declared test environment: loep opens no page behind its login, and the inventory refuses the run.
   const stored = loginForRun(runDir);
-  const refusal = stored ? loginRefusalNl(stored.origin, permission) : null;
+  const refusal = stored ? loginRefusalNl(stored.origin, testEnvironmentsOf(permission)) : null;
   if (stored && refusal) {
     const hints: HintContext = { runDir, mark: stored, ...inventoryStartOf(runDir, stored), permission };
     return {

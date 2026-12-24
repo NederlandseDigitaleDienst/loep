@@ -7,7 +7,7 @@ import { looksSecret } from "./mailparse.ts";
 import { readBlockades } from "../session/blockade.ts";
 import { siteOrigins } from "./origins.ts";
 import { registerSecrets, renewSecrets, shieldForRun, type NewSecret } from "./secrets.ts";
-import { grantOriginsOf, grantsOf, isLocalHost, writesForRun, type WritePermission } from "./writes.ts";
+import { isLocalHost, testEnvironmentsForRun, testEnvironmentsOf, type WritePermission } from "./writes.ts";
 
 /**
  * A site behind a login. A person logs in, in a browser on a screen; the toolbox takes over
@@ -258,11 +258,8 @@ function sessionSecrets(state: StorageState, siteOrigins: readonly string[]): Ne
  * only holds it when inventory is done.
  */
 export function declaredOriginsOfRun(runDir: string, loginOrigin: string): string[] {
-  const writes = current?.runDir === runDir && current.writes !== undefined ? current.writes : writesForRun(runDir);
-  if (!writes) return [];
-  return grantsOf(writes)
-    .filter((grant) => grant.declaredBy && !grant.local && grantOriginsOf(grant).includes(loginOrigin))
-    .flatMap(grantOriginsOf);
+  const environments = current?.runDir === runDir && current.writes !== undefined ? testEnvironmentsOf(current.writes) : testEnvironmentsForRun(runDir);
+  return environments.filter((origins) => origins.includes(loginOrigin)).flat();
 }
 
 /** The origins declared with the site of the login of a run, kept while its manifest and the permission of this process stay the same: asked for every request off the site. */
@@ -354,11 +351,11 @@ export async function storeLoginSession(runDir: string, session: LoginSession): 
  * Why a run with a login may not go on, in Dutch; null when it may. Behind a login nearly
  * every click changes something and every screenshot shows what belongs to the account, so a
  * site that is not on this machine is only examined on a test environment that somebody who
- * is in charge of it declared to be one.
+ * is in charge of it declared to be one. `environments`: see `testEnvironmentsForRun`.
  */
-export function loginRefusalNl(origin: string, writes: WritePermission | null): string | null {
+export function loginRefusalNl(origin: string, environments: readonly string[][]): string | null {
   if (isLocalHost(new URL(origin).hostname)) return null;
-  if (writes && grantsOf(writes).some((grant) => !grant.local && grant.declaredBy && grantOriginsOf(grant).includes(origin))) return null;
+  if (environments.some((origins) => origins.includes(origin))) return null;
   return (
     `deze run heeft een inlogsessie voor ${origin}, en dat is geen lokaal adres. Achter een inlog verandert bijna elke klik iets en tonen schermafbeeldingen gegevens van het account. ` +
     `Een ingelogde site wordt daarom alleen onderzocht op een verklaarde testomgeving: begin de run met inventory <adres> --out <run> --test-environment ${origin} --declared-by "<naam>, <functie>". ` +
@@ -464,7 +461,7 @@ function runSession(): LoginSession | null {
   const mtimeMs = statSync(path).mtimeMs;
   if (current.read?.mtimeMs !== mtimeMs) {
     const session = readLoginFile(path, siteOriginOfRun(current.runDir));
-    const refusal = loginRefusalNl(session.origin, current.writes === undefined ? writesForRun(current.runDir) : current.writes);
+    const refusal = loginRefusalNl(session.origin, current.writes === undefined ? testEnvironmentsForRun(current.runDir) : testEnvironmentsOf(current.writes));
     if (refusal) throw new Error(refusal);
     current.read = { mtimeMs, session };
   }

@@ -61,7 +61,7 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          by following links from the page the person pointed at; a link that logs out is never followed.
                                          A second call with the same --out goes on where an interrupted one stopped, and asks
                                          nothing again for the pages it already has, as long as the delineation is the same
-  explore --run <run> [--explore-minutes <n>]
+  explore --run <run> [--explore-minutes <n>] [--reopen]
                                          Write the task for the agent that maps the site before it is measured. All rounds
                                          share one total of wall minutes, from explore to the verdict of the gate (default
                                          240); a new round starts only while a sweep still fits in what is left, and once
@@ -97,7 +97,7 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          the agent's look at the pictures is due, 3 when a new sweep can close the gaps (a
                                          measurement failed or is missing). --out leaves the run untouched
   check-gate --run <run>                 Validate the agent's answers for the gate; non-zero exit on problems
-  tasks --run <run> [--only <ids>] [--page-types <ids>] [--again <ids>] [--reopen] [--attempted <phase>:<id>,...]
+  tasks --run <run> [--only <ids>] [--page-types <ids>] [--again <ids>] [--reopen | --reopen-all] [--attempted <phase>:<id>,...] [--stop-sessions]
                                          Write the task files of the phase the run is in (walks, judges, verifiers, and a
                                          finishing round for what the evaluation itself left open), with a dossier per
                                          criterion; run it again after each phase. Needs the site model of explore.
@@ -107,9 +107,11 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          something on to that no round of it ruled on. Each attempt gets its own session; the earlier
                                          verdict is kept, the new one counts in evaluate. A finished run does not go back by
                                          itself: when walks, judges or verifiers would be open again, tasks refuses, changes
-                                         nothing and says what would change; --reopen lets it. --attempted walks:start,judges:1.4.3
+                                         nothing and says what would change; --reopen lets it, for the criteria whose evidence changed,
+                                         and names them; for more than 10 it asks for --reopen-all. --attempted walks:start,judges:1.4.3
                                          counts one attempt for each task whose agent came back (the workflow names them;
-                                         an agent that stopped with an error is no attempt)
+                                         an agent that stopped with an error is no attempt). --stop-sessions stops the
+                                         sessions of all tasks first: only when no agent of the run is at work
   check-walk --run <run> --page-type <id>
                                          Validate the candidates of a walk-through; non-zero exit on problems
   skip --run <run> (--page-type <id> | --criterion <id> [--round judge|final|finish]) --reason <text>
@@ -700,6 +702,7 @@ async function main(): Promise<void> {
       if (origins.length > 1) process.stdout.write(`één site op ${origins.length} origins: ${originsNl(origins)}\n`);
       process.stdout.write(`${result.pages.length} pages, ${result.skipped.length} skipped, ${result.sitemapUrls} in sitemap\n`);
       // Right below the totals: a limit that goes unnoticed changes which site is evaluated.
+      for (const line of (await import("./lib/left-out.ts")).leftOutNl(result.skipped)) process.stdout.write(`${line}\n`);
       const limited = pageLimitNl(result, Number(values["max-pages"]));
       if (limited) process.stdout.write(`${limited}\n`);
       const totals = result.documentTotals;
@@ -770,6 +773,9 @@ async function main(): Promise<void> {
       if (!values.run) throw new Error("explore needs --run <run>");
       if (existsSync(join(values.run, "quick.json"))) throw new Error((await import("./lib/quick.ts")).QUICK_EXPLORE_REFUSAL_NL);
       const { explore } = await import("./commands/explore.ts");
+      const { renewsEvidenceNl } = await import("./commands/instrument-tasks.ts");
+      const judgedNl = values.reopen ? null : await renewsEvidenceNl(values.run, "explore");
+      if (judgedNl) throw new Error(judgedNl);
       const { parseExploreMinutes } = await import("./lib/explore-budget.ts");
       const result = await explore(values.run, { totalMinutes: parseExploreMinutes(values["explore-minutes"]) });
       const timeNl = result.totalMinutes === null ? "" : `; deze ronde ${result.minutes} minuten voor de verkenner, van de ${result.totalMinutes} minuten voor alle rondes samen, van explore tot de uitspraak van de poort, zijn er ${Math.round(result.usedMinutes)} gebruikt`;
@@ -780,6 +786,9 @@ async function main(): Promise<void> {
     case "check-site": {
       if (!values.run) throw new Error("check-site needs --run <run>");
       const { checkSite } = await import("./commands/explore.ts");
+      const { renewsEvidenceNl } = await import("./commands/instrument-tasks.ts");
+      const judgedNl = await renewsEvidenceNl(values.run, "check-site");
+      if (judgedNl) throw new Error(judgedNl);
       const check = await checkSite(values.run, { progress: (line) => process.stderr.write(`${line}\n`), fresh: values.fresh === true });
       for (const replay of check.replays) process.stdout.write(`${replay.ok ? "ok  " : "FOUT"} ${replay.kind} ${replay.id} (recept ${replay.recipe})\n`);
       for (const problem of check.problems) process.stdout.write(`- ${problem}\n`);
@@ -800,10 +809,12 @@ async function main(): Promise<void> {
       const counted = (count: number): string => `${count} ${count === 1 ? "gat" : "gaten"}`;
       const tasksNl = `${result.review.tasks.map((part) => part.task).join(", ")}${result.review.tasks.length > 1 ? " (één agent per opdracht)" : ""}`;
       const forSweep = result.gaps.filter((gap) => gap.fixedBy === "sweep").length;
+      const { gaveNoAnswer } = await import("./lib/no-answer.ts");
+      const waitNl = result.gaps.some((gap) => gap.fixedBy === "sweep" && gaveNoAnswer(String(gap.measured?.collectError ?? ""))) ? "Een deel van de pagina's kreeg geen antwoord van de site: wacht eerst een kwartier, want meteen opnieuw meten vraagt meer van een site die al niet antwoordt. " : "";
       const verdict = {
         proceed: "bewijs voldoende",
         review: result.review.imagesNotSeen ? `de beelden zijn niet bekeken: ${result.review.imagesNotSeen}` : result.gaps.length === 0 ? `vaste controles voldoende; de beelden zijn nog niet bekeken: ${tasksNl}` : `${counted(result.gaps.length)} in de vaste controles voor de verkenner; eerst de beelden bekijken, zodat de verkenner alle gaten in één keer krijgt: ${tasksNl}`,
-        sweep: `bewijs onvoldoende: een nieuwe veegronde kan ${forSweep} van de ${counted(result.gaps.length)} sluiten, want daar mislukte of ontbreekt een meting. Draai sweep opnieuw (collect, contrast, states en documents) en daarna gate; dat kost geen terugkeer naar de verkenner (nog ${result.resweepsLeft} keer opnieuw meten na deze verkenning)`,
+        sweep: `bewijs onvoldoende: een nieuwe veegronde kan ${forSweep} van de ${counted(result.gaps.length)} sluiten, want daar mislukte of ontbreekt een meting. ${waitNl}Draai sweep opnieuw (collect, contrast, states en documents) en daarna gate; dat kost geen terugkeer naar de verkenner (nog ${result.resweepsLeft} keer opnieuw meten na deze verkenning)`,
         explore: `bewijs onvoldoende: ${counted(result.gaps.length)}${result.stage === "deterministic" ? " in de vaste controles" : ""}; nog ${result.returnsLeft} keer terug naar de verkenner`,
         stop: `bewijs onvoldoende: ${counted(result.gaps.length)}${result.stage === "deterministic" ? " in de vaste controles" : ""}; ${result.exploreTime?.spent ? "de tijd voor de verkenning is op" : `de run is ${MAX_RETURNS_TO_EXPLORER} keer terug geweest naar de verkenner`}, en er valt niets te beoordelen: de site weigert de run, of meer dan de helft van de steekproef laadde niet. Er komt geen beoordeling`,
       }[result.next!];
@@ -845,10 +856,12 @@ async function main(): Promise<void> {
     }
     case "tasks": {
       if (!values.run) throw new Error("tasks needs --run <run>");
-      const { instrumentTasks, recordAttempts } = await import("./commands/instrument-tasks.ts");
+      const { instrumentTasks, recordAttempts, stopTaskSessions } = await import("./commands/instrument-tasks.ts");
       const list = (text: string | undefined): string[] | undefined => text?.split(",").map((part) => part.trim()).filter(Boolean);
+      if (values["stop-sessions"]) await stopTaskSessions(values.run);
       if (values.attempted !== undefined) await recordAttempts(values.run, list(values.attempted) ?? []);
-      const written = await instrumentTasks(values.run, { only: list(values.only), pageTypes: list(values["page-types"]), again: list(values.again), reopen: values.reopen });
+      const written = await instrumentTasks(values.run, { only: list(values.only), pageTypes: list(values["page-types"]), again: list(values.again), reopen: values.reopen, reopenAll: values["reopen-all"] });
+      if (written.reopened) process.stdout.write(written.reopened.length === 0 ? "geen oordeel vervalt: het bewijs waar ze op rusten is niet veranderd\n" : `${written.reopened.length === 1 ? "1 oordeel vervalt" : `${written.reopened.length} oordelen vervallen`}, want het bewijs veranderde: ${written.reopened.join(", ")}\n`);
       process.stdout.write(`${written.walks} walks, ${written.judges} judge tasks, ${written.verifiers} verifier tasks, ${written.finishers} finishing tasks written\n`);
       return;
     }

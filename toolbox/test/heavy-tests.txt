@@ -71,6 +71,7 @@ test/session-watch.test.ts
 test/session.test.ts
 test/settings-warning.test.ts
 test/settle.test.ts
+test/site-unavailable.test.ts
 test/sitemodel.test.ts
 test/speak-sweep.test.ts
 test/speak.test.ts

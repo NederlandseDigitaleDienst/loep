@@ -12,7 +12,7 @@ import { login, LOGIN_WARNING_NL } from "../src/commands/login.ts";
 import { readJson, sha256, writeJson } from "../src/lib/canonical.ts";
 import { agentLoginNl, IDLE_SESSION_FILE, ignoreSecrets, isLogout, loggedOutReasonNl, LOGIN_SESSION_FILE, loginCookieHeader, loginForRun, loginRefusalNl, loginSessionProblems, runLoginState, setRunLogin, storeLoginSession, type LoginSession } from "../src/lib/login.ts";
 import type { Manifest } from "../src/lib/manifest.ts";
-import type { WritePermission } from "../src/lib/writes.ts";
+import { testEnvironmentsOf, type WritePermission } from "../src/lib/writes.ts";
 import { SecondBrowsers } from "../src/session/second.ts";
 import { filesHolding, logInOn, ROLE, tokenOf, typeAccount } from "./fixtures/account-login.ts";
 import { tempDir } from "./temp-dir.ts";
@@ -85,11 +85,11 @@ test("a session file is refused when it is not one, is empty or is for another s
 test("a run with a login on a site that is not local is refused without a declared test environment", async () => {
   const site = "https://acc.example.nl";
   const declared: WritePermission = { origin: site, local: false, declaredBy: { name: "Een Naam", role: "producteigenaar" }, declaredAt: "2026-01-01T00:00:00.000Z" };
-  assert.equal(loginRefusalNl("http://127.0.0.1:4711", null), null);
-  assert.equal(loginRefusalNl("http://site.test", null), null);
-  assert.equal(loginRefusalNl(site, declared), null);
-  assert.match(loginRefusalNl(site, null)!, /geen lokaal adres.*verklaarde testomgeving.*--test-environment https:\/\/acc\.example\.nl --declared-by.*vul haar nooit zelf in/s);
-  assert.match(loginRefusalNl(site, { ...declared, origin: "https://test.example.nl" })!, /verklaarde testomgeving/, "a declaration for another origin does not count");
+  assert.equal(loginRefusalNl("http://127.0.0.1:4711", []), null);
+  assert.equal(loginRefusalNl("http://site.test", []), null);
+  assert.equal(loginRefusalNl(site, testEnvironmentsOf(declared)), null);
+  assert.match(loginRefusalNl(site, [])!, /geen lokaal adres.*verklaarde testomgeving.*--test-environment https:\/\/acc\.example\.nl --declared-by.*vul haar nooit zelf in/s);
+  assert.match(loginRefusalNl(site, testEnvironmentsOf({ ...declared, origin: "https://test.example.nl" }))!, /verklaarde testomgeving/, "a declaration for another origin does not count");
 
   // The same on a run: no browser starts with the session until the run has the declaration. Nothing is asked of the site.
   const dir = join(scratch, "remote");

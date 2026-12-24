@@ -121,7 +121,7 @@ export function elementFactsIn(where: Page | Frame, path: string[]): Promise<Ele
       for (const link of anchors) if (ofPlayer(link) && /\.(srt|vtt)$/i.test(link.pathname) && !tracks.some((track) => track.src === link.href)) tracks.push({ kind: linked as string, language: link.hreflang, label: (link.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80), src: link.href, cues: null });
       const links = anchors
         .slice(0, 10)
-        .map((link) => ({ text: (link.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80), href: (link as HTMLAnchorElement).href }));
+        .map((link) => ({ text: (link.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80), href: absolute(link.getAttribute("href")) ?? "" }));
       return {
         tag: player.localName,
         src: absolute(player.currentSrc || player.getAttribute("src") || player.querySelector("source")?.getAttribute("src") || null),

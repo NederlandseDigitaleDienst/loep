@@ -515,6 +515,9 @@ export async function gateHealth(port: number = gatePort()): Promise<GateHealth>
   });
 }
 
+/** How many gates that do not fit one start stops, one after the other, before it leaves the port to a person. */
+const MAX_GATES_STOPPED = 5;
+
 const SELF = fileURLToPath(import.meta.url);
 
 /** Whether a gate takes what this toolbox sends it: the same protocol and the token of the machine as it is now. */
@@ -524,35 +527,44 @@ const fits = (health: GateHealth, token: string): boolean => health.kind === "ga
  * Start the gate when it does not run yet, and wait until it answers. Two runs that start it at the same time
  * are no problem: only one binds the port, and the other stops. A gate of an older loep, or one that took a token
  * that was made anew since, would refuse every request: it is stopped and a new one started, also by two runs at
- * once. An error when something else holds the port, or when the old gate is busy or does not stop.
+ * once. A gate that was still starting when another took the port can take it once that one is stopped, with the token
+ * of before: that one is stopped as well. An error when something else holds the port, or when the old gate is busy or
+ * does not stop.
  */
 export async function ensureGate(env: NodeJS.ProcessEnv = process.env): Promise<number> {
   const port = gatePort(env);
   const token = gateToken(env);
   const dir = gateDir(env);
-  const now = await gateHealth(port);
-  if (fits(now, token)) return port;
-  if (now.kind === "other") throw new Error(`op poort ${String(port)} van 127.0.0.1 draait iets anders dan de verzoekpoort van loep. Kies een andere poort met LOEP_GATE_PORT`);
-  if (now.kind === "gate") {
-    await stopGate(port, now, dir, token);
-    // Another run may have started the new gate in the meantime.
-    const after = await gateHealth(port);
-    if (fits(after, token)) return port;
-    if (after.kind !== "none") throw new Error(`op poort ${String(port)} draait na het stoppen van de oude verzoekpoort weer iets dat niet past. Stop het zelf en start opnieuw`);
+  for (let stopped = 0; ; ) {
+    const now = await gateHealth(port);
+    if (fits(now, token)) return port;
+    if (now.kind === "other") throw new Error(`op poort ${String(port)} van 127.0.0.1 draait iets anders dan de verzoekpoort van loep. Kies een andere poort met LOEP_GATE_PORT`);
+    if (now.kind === "gate") {
+      if (stopped === MAX_GATES_STOPPED) throw new Error(`op poort ${String(port)} draait na het stoppen van de oude verzoekpoort weer iets dat niet past. Stop het zelf en start opnieuw`);
+      await stopGate(port, now, dir, token);
+      stopped++;
+      continue;
+    }
+    startGate(port, dir, env);
+    const until = Date.now() + 10_000;
+    let answer: GateHealth = now;
+    while (answer.kind === "none") {
+      if (Date.now() >= until) throw new Error(`de verzoekpoort van loep start niet op poort ${String(port)}; zie ${join(dir, "gate.log")}`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      answer = await gateHealth(port);
+    }
   }
+}
+
+/** Start the gate as a process of its own, that goes on when this one ends. */
+function startGate(port: number, dir: string, env: NodeJS.ProcessEnv): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const out = openSync(join(dir, "gate.log"), "a", 0o600);
   // Only what node needs and what reaches the provider: the gate gets no key. Authorization comes with every request.
   // Certificates and a proxy as well: node reads NODE_EXTRA_CA_CERTS only when it starts.
   const network = Object.fromEntries(GATE_NETWORK_ENV.flatMap((name) => (env[name] === undefined ? [] : [[name, env[name]]])));
   const childEnv: NodeJS.ProcessEnv = { PATH: env["PATH"] ?? "", HOME: env["HOME"] ?? homedir(), ...network, LOEP_GATE_PORT: String(port), LOEP_GATE_DIR: dir };
-  const child = spawn(process.execPath, [SELF, "serve"], { detached: true, stdio: ["ignore", out, out], env: childEnv });
-  child.unref();
-  for (const until = Date.now() + 10_000; Date.now() < until; ) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    if (fits(await gateHealth(port), token)) return port;
-  }
-  throw new Error(`de verzoekpoort van loep start niet op poort ${String(port)}; zie ${join(dir, "gate.log")}`);
+  spawn(process.execPath, [SELF, "serve"], { detached: true, stdio: ["ignore", out, out], env: childEnv }).unref();
 }
 
 /** The process the gate of this machine wrote down when it started to listen, or null. */

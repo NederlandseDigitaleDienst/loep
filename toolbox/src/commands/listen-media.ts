@@ -19,7 +19,8 @@ import { canonicalJson, pageLabels, readJson, sha256 } from "../lib/canonical.ts
 import { evidencePath, MEDIA_FILES, PAGE_PROBES, RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { LISTEN_LIMITS } from "../lib/listen-limits.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
-import { LONGEST_FAILURE_PAUSE_SECONDS, runBlockade } from "../session/blockade.ts";
+import { runBlockade, SiteUnavailable, throwIfSiteUnavailable } from "../session/blockade.ts";
+import { standsUnder, type Fresh } from "../lib/sweepstamp.ts";
 import { guardedDownload, scopeForRun, type Guard } from "../session/safety.ts";
 import type { SiteStates } from "./modelsweep.ts";
 import type { Sample } from "./sample.ts";
@@ -286,16 +287,25 @@ const NO_FACTS_NL = "van dit element zijn het adres van de ondertitels en de tek
  * Listen to every file of the run once. A row from an earlier sweep with the same key is kept
  * unless `fresh`. Returns the rows as written.
  */
-export async function listenToRunMedia(runDir: string, options: { fresh?: boolean; limits?: Partial<typeof LISTEN_LIMITS>; say?: (line: string) => void } = {}): Promise<Listened> {
+export async function listenToRunMedia(runDir: string, options: { fresh?: Fresh; limits?: Partial<typeof LISTEN_LIMITS>; say?: (line: string) => void } = {}): Promise<Listened> {
   const limits = { ...LISTEN_LIMITS, ...options.limits };
   const found = await mediaOfRun(runDir);
   const path = join(runDir, LISTENED_FILE);
-  const before = !options.fresh && existsSync(path) ? await readJson<Listened>(path).catch(() => null) : null;
+  const before = standsUnder(path, options.fresh) && existsSync(path) ? await readJson<Listened>(path).catch(() => null) : null;
   // Only a row that was listened to in full is kept: a file that could not be fetched, a tool that gave no answer, or one that ran out of time is tried again.
   const kept = new Map((before?.version === LISTEN_VERSION ? before.files : []).filter((row) => row.status === "listened" && !row.noAnswer && !(row.cut ?? []).some((line) => TIME_CUT.test(line)) && !(row.tracks ?? []).some((track) => track.reason && track.reason !== NO_TRACK_FILE_NL && track.reason !== NO_CUES_NL)).map((row) => [row.key, row]));
   const started = Date.now();
   let bytes = 0;
   const rows: ListenedFile[] = [];
+  const write = async (files: ListenedFile[]): Promise<Listened> => {
+    const listened: Listened = { version: LISTEN_VERSION, method: METHOD_NL, limits: { ...limits, maxSeconds: MAX_MEDIA_SECONDS, maxBytes: MAX_MEDIA_BYTES, downloadMs: MEDIA_DOWNLOAD_MS }, files };
+    if (found.length > 0 || existsSync(path)) {
+      refuseUnderSeal(join(runDir, "media"));
+      await writeEvidence(runDir, RUN_FILES, "mediaListened", listened);
+      if (guard.blocked.length > 0) await writeEvidence(runDir, RUN_FILES, "mediaBlocked", guard.blocked);
+    }
+    return listened;
+  };
   const scope = found.length > 0 ? await scopeForRun(runDir, {}) : null;
   const guard: Guard = { blocked: [], outsideScopeLoaded: {} };
   const streams = new StreamRecorder(runDir);
@@ -330,8 +340,10 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: boolea
       const blockade = runBlockade()?.blockade;
       const referer = entry.seenOn[0]?.url ?? null;
       const fetch: FetchFile = async (url, to, limit) => {
-        await blockade?.pause(url, LONGEST_FAILURE_PAUSE_SECONDS);
-        return guardedDownload(scope!, guard, url, to, { ...limit, ...(referer ? { headers: async () => ({ referer }) } : {}), blockade });
+        await blockade?.pauseInSweep(url);
+        const got = await guardedDownload(scope!, guard, url, to, { ...limit, ...(referer ? { headers: async () => ({ referer }) } : {}), blockade });
+        if (!got.ok) throwIfSiteUnavailable();
+        return got;
       };
       const work = await mkdtemp(join(tmpdir(), "loep-listen-"));
       const fileStart = Date.now();
@@ -356,6 +368,10 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: boolea
         const timedOut = listening.measured.failed.filter((failure) => failure.kind === "timeout").map((failure) => `${idOf(failure)} kreeg niet meer dan ${Math.round(Math.min(limits.fileMs, left) / 60_000)} minuten voor dit bestand`);
         rows.push(timedOut.length > 0 ? { ...row, cut: [...(row.cut ?? []), ...timedOut] } : row);
         options.say?.(`media ${entry.src} ${row.status}${row.reasonNl ? ` (${row.reasonNl})` : ""}`);
+      } catch (error) {
+        // The site is down: what was listened to stands, also from the sweep before, and the command goes on with the rest when the site is back (#978).
+        if (error instanceof SiteUnavailable) await write([...rows, ...(before?.files ?? []).filter((row) => !rows.some((done) => done.key === row.key))]);
+        throw error;
       } finally {
         await rm(work, { recursive: true, force: true });
       }
@@ -363,11 +379,5 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: boolea
   } finally {
     await streams.close();
   }
-  const listened: Listened = { version: LISTEN_VERSION, method: METHOD_NL, limits: { ...limits, maxSeconds: MAX_MEDIA_SECONDS, maxBytes: MAX_MEDIA_BYTES, downloadMs: MEDIA_DOWNLOAD_MS }, files: rows };
-  if (found.length > 0 || existsSync(path)) {
-    refuseUnderSeal(join(runDir, "media"));
-    await writeEvidence(runDir, RUN_FILES, "mediaListened", listened);
-    if (guard.blocked.length > 0) await writeEvidence(runDir, RUN_FILES, "mediaBlocked", guard.blocked);
-  }
-  return listened;
+  return write(rows);
 }

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { gaveNoAnswer } from "./no-answer.ts";
 import { pageCoverage, stateCoverage } from "./extractors.ts";
 import { findNotMeasured } from "./not-measured.ts";
 import { acceptedGapFor, NOT_OPENED_ON_PAGE_TYPE, notOpenedAdviceNl } from "./sitemodel.ts";
@@ -200,7 +201,7 @@ export function sweepRunGaps(run: RunData): { sweepComplete: SweepCoverageGap[];
       page: entry.label,
       url: entry.item.url,
       state: "default",
-      missingNl: `De veegronde kon deze pagina ook bij een tweede poging niet meten (${entry.error.slice(0, 160)}). Er is geen bewijs van deze pagina; draai collect opnieuw voor deze pagina.`,
+      missingNl: `De veegronde kon deze pagina ook bij een tweede poging niet meten (${entry.error.slice(0, 160)}). Er is geen bewijs van deze pagina; ${gaveNoAnswer(entry.error) ? "de site gaf geen antwoord, dus wacht eerst een kwartier en draai collect dan" : "draai collect"} opnieuw voor deze pagina.`,
       measured: { collectError: entry.error },
       fixedBy: "sweep" as const,
     }));
@@ -282,5 +283,5 @@ export function sweepIncompleteNl(run: RunData): string | null {
   if (stages.length > 0) parts.push(stages.join("; "));
   const unmeasuredPages = open.filter((gap) => gap.check === "pages-loaded");
   if (unmeasuredPages.length > 0) parts.push(`${unmeasuredPages.length === 1 ? "1 pagina is" : `${unmeasuredPages.length} pagina's zijn`} niet gemeten (${listNl(unmeasuredPages.map((gap) => gap.page ?? gap.url ?? ""))})`);
-  return `de veegronde van deze ronde is nog niet af: ${parts.join("; ")}. Draai sweep opnieuw en daarna tasks`;
+  return `de veegronde van deze ronde is nog niet af: ${parts.join("; ")}. ${unmeasuredPages.some((gap) => gaveNoAnswer(String(gap.measured?.collectError ?? ""))) ? "De site gaf geen antwoord: wacht eerst een kwartier. " : ""}Draai sweep opnieuw en daarna tasks`;
 }

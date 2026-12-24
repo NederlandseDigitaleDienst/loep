@@ -27,11 +27,12 @@ import { enginesToRetry, runEngines, type EngineRun } from "../lib/engines.ts";
 import { findNotMeasured, isNotMeasured, orNotMeasured } from "../lib/not-measured.ts";
 import type { RecipeSteps } from "../lib/operables.ts";
 import { frameStanding, loadSiteModel, pageTypeOf, REVIEW_STATE_CHECK, SITE_MODEL_FILE, type Component, type Postcondition, type SiteModel } from "../lib/sitemodel.ts";
-import { blockersKey, engineRetryReason, missedNl, missedResources, readStamp, STATE_STAMP, stateKey, type Missed } from "../lib/sweepstamp.ts";
+import { blockersKey, engineRetryReason, missedNl, missedResources, readStamp, standsUnder, STATE_STAMP, stateKey, type Fresh, type Missed } from "../lib/sweepstamp.ts";
 import { writeOriginsOf, writesForRun } from "../lib/writes.ts";
 import { spokenByItself, type SpokenByItself } from "../instruments/methods/speech.ts";
 import type { LastStepSpeech, Recipe } from "../session/daemon.ts";
 import { adoptPage, frameAt, holds, installReplay, loadRecipes, onceMoreAfterTimeout, overlays, replayEnv, replayFromClean, replaySteps, type Overlay } from "../session/recipe.ts";
+import { throwIfSiteUnavailable } from "../session/blockade.ts";
 import { watchRedirectsOn, type Guard } from "../session/safety.ts";
 import { openSurface, type Env, type Surface } from "../session/surface.ts";
 import { EFFECT_STORE, IMAGE_WAIT_MS, type Box } from "../session/effect.ts";
@@ -1361,14 +1362,14 @@ export class ModelSweep {
    * With `atOnce` more than one state is captured at the same time; what is written is the same.
    * `seenPictures` holds the pictures the pages of this sweep read: a state counts a picture as read only when no page did.
    */
-  async captureStates(options: { fresh?: boolean; atOnce?: number; seenPictures?: Set<string> } = {}): Promise<CapturedState[]> {
+  async captureStates(options: { fresh?: Fresh; atOnce?: number; seenPictures?: Set<string> } = {}): Promise<CapturedState[]> {
     const openers = this.openers();
     const root = join(this.runDir, "site-states");
     // What an earlier sweep captured under names the model no longer has must not linger next to the new states.
-    if (options.fresh) await rm(root, { recursive: true, force: true });
+    if (options.fresh === true) await rm(root, { recursive: true, force: true });
     else for (const name of existsSync(root) ? await readdir(root) : []) if (!openers.some((opener) => opener.base.id === name)) await rm(join(root, name), { recursive: true, force: true });
     const rejected = await rejectedPictures(this.runDir);
-    const captured = await inOrder(openers.length, options.atOnce ?? 1, (index) => timelineSpan(`toestand ${openers[index]!.base.id}`, () => this.captureOne(openers[index]!, root, rejected)), (_, entry) => void (entry.reused && this.reusedStates.push(entry.state.id)));
+    const captured = await inOrder(openers.length, options.atOnce ?? 1, (index) => timelineSpan(`toestand ${openers[index]!.base.id}`, () => this.captureOne(openers[index]!, root, rejected, options.fresh)), (_, entry) => void (entry.reused && this.reusedStates.push(entry.state.id)));
     // A picture that two states read at the same time counts where it would have with one state after the other.
     const seen = options.seenPictures ?? new Set<string>();
     for (const { state, reused } of captured) {
@@ -1381,12 +1382,12 @@ export class ModelSweep {
   }
 
   /** One state: kept from an earlier sweep, or captured now. */
-  private async captureOne(opener: StateOpener, root: string, rejected: Map<string, Set<string>> = new Map()): Promise<{ state: CapturedState; reused: boolean }> {
+  private async captureOne(opener: StateOpener, root: string, rejected: Map<string, Set<string>> = new Map(), fresh?: Fresh): Promise<{ state: CapturedState; reused: boolean }> {
     if (!opener.open) {
       return { state: { ...opener.base, refused: [], url: null, viewport: null, reached: false, reasonNl: `de verkenner kon het niet openen: ${opener.notOpenedNl ?? ""}`, stillReachedAfterMeasuring: null, dir: null, files: {}, engineSummary: null, contrast: null, largestOverlayShare: null }, reused: false };
     }
     const stampPath = join(root, opener.base.id, STATE_STAMP);
-    const stamp = await readStamp<{ key: string; state: CapturedState }>(stampPath);
+    const stamp = standsUnder(stampPath, fresh) ? await readStamp<{ key: string; state: CapturedState }>(stampPath) : null;
     let state: CapturedState;
     // A rule engine that ran out of time in this state before gets one more try; the measurement taken now is that try, whatever else made it.
     const engines = stamp?.state.files.engines;
@@ -1421,8 +1422,11 @@ export class ModelSweep {
       if (unread.length > 0 && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${unread[0]!.reasonNl}\n`);
       if (resize !== null && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${resize}\n`);
       if (picture !== null && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${picture}\n`);
+      // While the site is down nothing is thrown away: the sweep waits, and comes back to this state (#978).
+      throwIfSiteUnavailable();
       await rm(join(root, opener.base.id), { recursive: true, force: true });
       state = await this.capture({ ...opener, open: opener.open }, timedOut.length > 0);
+      if (!state.reached) throwIfSiteUnavailable();
       // A state that did not open is tried again by the next sweep.
       if (state.reached) await writeJson(stampPath, { key: opener.key, state });
     }
@@ -1430,6 +1434,7 @@ export class ModelSweep {
     if (state.reached && state.kind === "component") {
       const before = JSON.stringify(state.perPageType ?? null);
       state.perPageType = await this.instances(opener, state);
+      if (state.perPageType.some((row) => !row.reached)) throwIfSiteUnavailable();
       if (JSON.stringify(state.perPageType) !== before) await writeJson(stampPath, { key: opener.key, state });
     }
     if (state.pageTypes.length === 0) {

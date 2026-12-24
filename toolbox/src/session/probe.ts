@@ -178,6 +178,7 @@ export async function loginHolds(runDir: string): Promise<boolean | null> {
   try {
     const context = await newContext(browser, { storageState: session.storageState, writes: null, runDir, withoutBlockade: true });
     // Nothing may be sent, but an app that renews its login with a request has to be able to, as in a session.
+    // Without a permission, as in a recheck, the context has the environments the evaluation declared.
     if (writes) setTestEnvironment(context, { origins: writes.origins, loggedIn: true });
     const guard: Guard = { blocked: [], outsideScopeLoaded: {} };
     await guardContext(context, scope, guard, approvedReads(runDir));

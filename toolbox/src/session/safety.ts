@@ -18,7 +18,8 @@ import { SEARCH_FALLBACK, SEARCH_NONE } from "../lib/searchterm.ts";
 import { searchTermForRun, searchTermsForRun } from "../lib/sitemodel.ts";
 import { OriginBlocked, REFUSAL_STATUSES, refusalNl, type Blockade, type BlockadeEntry } from "./blockade.ts";
 import { playRecording, replayNl, socketRecordings, type PassedReplay, type Recorder } from "../lib/recordings.ts";
-import { claimLinkInTurn, isLocalHost, isThisMachine, isWriteOrigin, runWrites, sendDeadlineOf, SocketFrames, writeAccess, writesForRun, type PassedWrite, type WriteAccess } from "../lib/writes.ts";
+import { claimLinkInTurn, isLocalHost, isThisMachine, isWriteOrigin, runWrites, sendDeadlineOf, testEnvironmentsForRun, SocketFrames, writeAccess, writesForRun, type PassedWrite, type WriteAccess } from "../lib/writes.ts";
+import { noAnswerCode } from "../lib/no-answer.ts";
 
 /** Limits of the process that holds the browser; set once, when it starts. */
 export interface DaemonLimits {
@@ -455,7 +456,9 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
   };
   watchNotLoaded(context, scope, (entry) => (guard.notLoaded ??= []).push(entry));
   // The test environment of the run, for the read rules of loep there: from the scope, which has the permission also where this process has no `runWrites`.
-  if (scope.writes) setTestEnvironment(context, { origins: scope.writes.origins, loggedIn: runDir !== undefined && hasLogin(runDir) });
+  // A recheck may send nothing, and reads by the same rules on the environments the evaluation declared (#988).
+  const environment = scope.writes?.origins ?? (runDir !== undefined ? testEnvironmentsForRun(runDir).flat() : []);
+  if (environment.length > 0) setTestEnvironment(context, { origins: environment, loggedIn: runDir !== undefined && hasLogin(runDir) });
   // What the boundary refused is no answer of the site: it stands in what the session reports, as anything the guard holds back.
   // Only with a boundary: elsewhere such a header comes from the site.
   if (runDir !== undefined && shieldForRun(runDir)) {
@@ -733,7 +736,7 @@ const MAX_REDIRECTS = 5;
  * kind, in the words of the browser. Every hop of a redirect is asked again. What is refused
  * is recorded with the refusals of the page, what comes from outside the scope is counted with
  * the rest. An origin the blockade of the run refuses is not asked, as the browser of a session
- * does not ask it, and a 429 inside the scope is told to it; every caller says which blockade
+ * does not ask it, and a 429 or no answer inside the scope is told to it; every caller says which blockade
  * holds, or that none does. Stops at `maxBytes` or when the time is up and says so.
  */
 export async function guardedDownload(scope: Scope, guard: Guard, address: string, to: string, options: { resourceType: string; maxBytes: number; timeoutMs: number; headers?: (url: string) => Promise<Record<string, string>>; blockade: Blockade | undefined; ifUnchanged?: Validators }): Promise<Download> {
@@ -743,8 +746,9 @@ export async function guardedDownload(scope: Scope, guard: Guard, address: strin
     timedOut = true;
     abort.abort();
   }, options.timeoutMs);
+  let url = address;
+  let answered = false;
   try {
-    let url = address;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       let parsed: URL;
       try {
@@ -774,7 +778,10 @@ export async function guardedDownload(scope: Scope, guard: Guard, address: strin
       // In a run with secrets the answer gets the aliases too: this file goes in the run.
       // A conditional request: a server that knows the file did not change answers 304 and sends nothing.
       const conditional = { ...(options.ifUnchanged?.etag ? { "if-none-match": options.ifUnchanged.etag } : {}), ...(options.ifUnchanged?.lastModified ? { "if-modified-since": options.ifUnchanged.lastModified } : {}) };
+      answered = false;
       const response = await shieldedFetch(shieldOf(runOf(scope), url), url, { method: "GET", redirect: "manual", signal: abort.signal, headers: { ...(cookie ? { cookie } : {}), ...conditional, ...((await options.headers?.(url)) ?? {}) } }, { maxBytes: options.maxBytes, runDir: runOf(scope) });
+      answered = true;
+      if (inScope(scope, url)) options.blockade?.reached(url);
       // A file that is fetched outside the browser is no navigation: a 429 pauses, and never ends the run.
       if (response.status === 429 && inScope(scope, url)) options.blockade?.tooMany(url, response.headers.get("retry-after") ?? undefined, false);
       const location = response.headers.get("location");
@@ -821,6 +828,9 @@ export async function guardedDownload(scope: Scope, guard: Guard, address: strin
     }
     return { ok: false, reason: "te veel doorverwijzingen" };
   } catch (error) {
+    // No answer at all counts as for a page: a few files in a row are the site that is down, not files that are gone (#978).
+    const code = noAnswerCode(error) ?? (timedOut && !answered ? "ETIMEDOUT" : null);
+    if (code !== null && inScope(scope, url)) options.blockade?.failed(url, { distinct: true, error: code });
     return { ok: false, reason: timedOut ? "geen antwoord binnen de tijd" : `ophalen mislukt: ${((error as Error).message ?? String(error)).split("\n")[0]!.slice(0, 120)}` };
   } finally {
     clearTimeout(timer);
