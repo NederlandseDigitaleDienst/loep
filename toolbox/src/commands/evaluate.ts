@@ -7,7 +7,7 @@ import { findingCutout, type CutoutContext } from "../lib/cutout.ts";
 import { join } from "node:path";
 import { approvedReads, frameStanding, type AcceptedGapDecider } from "../lib/sitemodel.ts";
 import { readJson, sha256File } from "../lib/canonical.ts";
-import { aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL, evaluationHash, idsAcrossVersionsNl, knownCommit, measuredWithProblems, OUTCOME_LABEL, markVendor, openCriteria, openPointsInFailedNl, resolveCriterion, summarise, TRIAL_NAME, versionAccuracyProblems, type BrowserUse, type CriterionInput, type CriterionResult, type Evaluation, type PointAnswer, type RoundVerdicts, type VersionAccuracy } from "../lib/evaluation.ts";
+import { aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL, evaluationHash, idsAcrossVersionsNl, knownCommit, measuredWithProblems, OUTCOME_LABEL, markVendor, openCriteria, openPointsInFailedNl, outsideScopeNl, resolveCriterion, summarise, TRIAL_NAME, versionAccuracyProblems, type BrowserUse, type CriterionInput, type CriterionResult, type Evaluation, type PointAnswer, type RoundVerdicts, type VersionAccuracy } from "../lib/evaluation.ts";
 import { matchFindings, sideOf } from "../lib/difference.ts";
 import { keyCheckDeviates, keyCheckFor, keyCheckLinesNl } from "../lib/keycheck.ts";
 import { documentScopeNl, evaluationDocuments, omittedByPageLimit, siteDocuments } from "../lib/documents.ts";
@@ -388,6 +388,8 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
         thirdPartiesOutOfScopeNl(loginServicesLinked(run.pages.flatMap((page) => [...page.facts.links, ...page.facts.controls]))),
         // The parts of the site the run left out on purpose (inventory --exclude-path): a choice of scope, not a page without findings.
         ...(run.inventory.excludedPaths ?? []).map((each) => excludedPathNl(each.path, each.found)),
+        // What a verdict named as outside the run: said here, because it holds no criterion open (#965).
+        ...outsideScopeNl(criteria),
         ...(documentScope ? documentScope.excludedNl : ["Pdf-bestanden en andere documenten die geen webpagina zijn, ook als ze op de site zelf staan"]),
       ],
       ...(scopeFrames.length > 0 ? { frames: scopeFrames } : {}),

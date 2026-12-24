@@ -254,7 +254,8 @@ const isText = (value: unknown, minimum = 1): value is string => typeof value ==
  * reachable is no fault of loep and no work for the owner: the evaluation is not finished, and
  * a new finishing round measures it once the part loads again. Content a page reads from an
  * origin outside the run is outside the scope: whoever ordered the evaluation chose the origins,
- * and a new run with that origin (inventory --also-origin) measures it.
+ * and a new run with that origin (inventory --also-origin) measures it. Such a point says what was not examined and
+ * holds no outcome open: the criterion is judged on what lies within the scope (#965).
  */
 export const OPEN_POINT_KINDS = [
   { prefix: "mens nodig", reader: "owner", labelNl: "geen instrument kan dit vaststellen" },
@@ -276,6 +277,8 @@ export const UNREACHABLE = "niet bereikbaar";
 export const NO_VALID_RESULT = "geen geldig resultaat";
 /** The kind of a point that stays open because the content comes from an origin the run does not cover: a choice of the scope, no fault of loep. */
 export const OUTSIDE_SCOPE = "buiten de afbakening";
+/** Whether a point holds the outcome of a criterion open: every kind but content outside the scope, which is named and not judged (#965). */
+export const holdsOpen = (point: string): boolean => openPoint(point).kind?.prefix !== OUTSIDE_SCOPE;
 /** The kinds a new finishing round may be asked for with `tasks --again`: what an instrument can measure once it works or the part loads again. */
 export const KINDS_FOR_AGAIN = ["proef werkte niet", UNREACHABLE] as const;
 /**
@@ -293,7 +296,7 @@ const KINDS_WITH_ATTEMPT: readonly string[] = ["proef werkte niet", UNREACHABLE,
  */
 export function unreachablePointProblems(point: string, at: string): string[] {
   const { kind, textNl } = openPoint(point);
-  if (kind?.prefix === OUTSIDE_SCOPE && !/\bhttps?:\/\/\S+/i.test(textNl)) return [`${at}: a point "${OUTSIDE_SCOPE}:" names the address outside the run that the content comes from, such as https://data.example.nl`];
+  if (kind?.prefix === OUTSIDE_SCOPE && !/\b(?:https?|wss?):\/\/\S+/i.test(textNl)) return [`${at}: a point "${OUTSIDE_SCOPE}:" names the address outside the run that the content comes from, such as https://data.example.nl`];
   if (kind?.prefix !== UNREACHABLE) return [];
   const problems: string[] = [];
   if (!(/\bhttps?:\/\/\S+/i.test(textNl) || /\bP\d+\b/.test(textNl))) problems.push(`${at}: a point "${UNREACHABLE}:" names what did not load: the address of the page or the embedded frame, or the label of the page (P03)`);
@@ -305,38 +308,45 @@ export function unreachablePointProblems(point: string, at: string): string[] {
  * A point "buiten de afbakening" is about an address the run does not cover. An address that is in the
  * scope of the run and still gave nothing is a limit of the measuring or of that part of the site. Two
  * agents wrote one chat down both ways, and only one of the two kinds gets a new finishing round (#401).
+ * Nor is it about an address loep held back a message or another write to (`writesHeldBack`, origins): the chat of a
+ * vendor on a host of its own loads and connects, and only what it would send is held back (#965).
  */
-export function outsideScopePointProblems(missingNl: unknown, inScope: (url: string) => boolean): string[] {
+export function outsideScopePointProblems(missingNl: unknown, inScope: (url: string) => boolean, writesHeldBack: ReadonlySet<string> = new Set()): string[] {
   if (!Array.isArray(missingNl)) return [];
   return missingNl.flatMap((point, position) => {
     if (typeof point !== "string" || openPoint(point).kind?.prefix !== OUTSIDE_SCOPE) return [];
-    const addresses = [...point.matchAll(/\bhttps?:\/\/[^\s)>\]"',;]+/gi)].map(([address]) => address.replace(/[.:]+$/, ""));
+    const addresses = [...point.matchAll(/\b(?:https?|wss?):\/\/[^\s)>\]"',;]+/gi)].map(([address]) => address.replace(/[.:]+$/, ""));
+    const sending = addresses.find((address) => writesHeldBack.has(webOriginOf(address) ?? ""));
+    if (sending !== undefined) return [`missingNl[${position}]: loep held back a message or another request that could change something to ${sending}, so what stays unseen there waits for sending, not for another scope. Write "${NOT_SENT}:" with the press that sent it in its attempts, or "proef werkte niet:" when the page sent it by itself while it loaded`];
     if (addresses.length === 0 || !addresses.every(inScope)) return [];
     return [`missingNl[${position}]: ${addresses[0]} is in the scope of this run (session start lists it under scope), so "${OUTSIDE_SCOPE}:" does not fit. Write "proef werkte niet:" when the toolbox held it back or could not reach it, and "${UNREACHABLE}:" when the part itself did not load, each with its attempts`];
   });
 }
 
+/** The origin of an address, a socket's as the http(s) origin it belongs to: a test environment is declared by that one. Null when it is no address. */
+export function webOriginOf(address: string): string | null {
+  try {
+    return new URL(address.replace(/^ws(s?):/i, "http$1:")).origin;
+  } catch {
+    return null;
+  }
+}
+
 /** Whether every open point is of the kind "versturen niet toegestaan": then one declaration at inventory is all the criterion waits for. */
 export const waitsOnlyOnSending = (points: string[]): boolean => points.length > 0 && points.every((point) => openPoint(point).kind?.prefix === NOT_SENT);
+
+/** The origins of the addresses a point names, in order, each once. */
+export function originsNamedIn(point: string): string[] {
+  const origins = [...point.matchAll(/\b(?:https?|wss?):\/\/[^\s)>\]"',;]+/gi)].map(([address]) => webOriginOf(address.replace(/[.:]+$/, "")));
+  return [...new Set(origins.filter((origin): origin is string => origin !== null))];
+}
 
 /**
  * The origins named in points "versturen niet toegestaan", in the order they first appear: the
  * address an agent saw a message go to, or the address of the embedded frame it was in.
  */
 export function notSentOrigins(points: string[]): string[] {
-  const origins: string[] = [];
-  for (const point of points) {
-    if (openPoint(point).kind?.prefix !== NOT_SENT) continue;
-    for (const [address] of point.matchAll(/\bhttps?:\/\/[^\s)>\]"',;]+/gi)) {
-      try {
-        const origin = new URL(address.replace(/[.:]+$/, "")).origin;
-        if (!origins.includes(origin)) origins.push(origin);
-      } catch {
-        // Not an address after all.
-      }
-    }
-  }
-  return origins;
+  return [...new Set(points.filter((point) => openPoint(point).kind?.prefix === NOT_SENT).flatMap(originsNamedIn))];
 }
 
 /** An open point split into its kind and its text. The kind is null for a point from before the kinds existed. */
@@ -464,8 +474,10 @@ function validateShape(input: unknown, context: ShapeContext): string[] {
     checkEvidence(finding.evidence, at);
   });
 
-  if (verdict.outcome === "cantTell" && !(Array.isArray(verdict.missingNl) && verdict.missingNl.some((item) => isText(item, 10)))) {
-    problems.push('a "cantTell" outcome must say in missingNl what is needed to decide');
+  if (verdict.outcome === "cantTell") {
+    const points = Array.isArray(verdict.missingNl) ? verdict.missingNl.filter((item) => isText(item, 10)) : [];
+    if (points.length === 0) problems.push('a "cantTell" outcome must say in missingNl what is needed to decide');
+    else if (!points.some(holdsOpen)) problems.push(`"${OUTSIDE_SCOPE}:" says what was not examined and holds no outcome open: judge the criterion on what lies within the scope of the run ("passed", "failed" or "inapplicable") and keep the point. "cantTell" is for something within the scope that could not be measured, with a point of its own kind`);
   }
   return problems;
 }
@@ -1197,12 +1209,12 @@ function instrumentRules(verdict: Partial<Verdict>, context: InstrumentContext, 
   });
 
   // Every observation says what follows from it. A defect that is only described reaches no work list.
-  const hasOpenPoint = Array.isArray(verdict.missingNl) && verdict.missingNl.some((item) => isText(item, 10));
+  const hasOpenPoint = Array.isArray(verdict.missingNl) && verdict.missingNl.some((item) => isText(item, 10) && holdsOpen(item));
   (Array.isArray(verdict.observations) ? verdict.observations : []).forEach((observation, position) => {
     const at = `observations[${position}]`;
     if (!CANDIDATE_RULINGS.includes(observation.ruling as (typeof CANDIDATE_RULINGS)[number])) problems.push(`${at}: ruling says what follows from what was seen: "noIssue" (nothing wrong), "finding" (with the key of the finding in "finding"), "open" (with the point in missingNl) or "otherCriterion" (with an entry in crossCandidates)`);
     else if (observation.ruling === "finding" && !(typeof observation.finding === "string" && keys.has(observation.finding))) problems.push(`${at}: ruling "finding" names the key of a finding in this verdict; something that is wrong and gets no finding is "open", with the point in missingNl`);
-    else if (observation.ruling === "open" && !hasOpenPoint) problems.push(`${at}: ruling "open" needs the point in missingNl, with the place, so it reaches the work list`);
+    else if (observation.ruling === "open" && !hasOpenPoint) problems.push(`${at}: ruling "open" needs the point in missingNl, with the place, so it reaches the work list; a point "${OUTSIDE_SCOPE}:" leaves nothing open and needs no such observation`);
     else if (observation.ruling === "otherCriterion" && !(Array.isArray(verdict.crossCandidates) && verdict.crossCandidates.length > 0)) problems.push(`${at}: ruling "otherCriterion" needs an entry in crossCandidates, so the judge of that criterion sees it`);
   });
 
@@ -1283,7 +1295,7 @@ function instrumentRules(verdict: Partial<Verdict>, context: InstrumentContext, 
 
   // "No deviation found, not fully measured" may be said only when nothing points the other way and no point asks for a person.
   if (verdict.nothingFound !== undefined) {
-    const points = (Array.isArray(verdict.missingNl) ? verdict.missingNl : []).filter((point): point is string => typeof point === "string").map(openPoint);
+    const points = (Array.isArray(verdict.missingNl) ? verdict.missingNl : []).filter((point): point is string => typeof point === "string" && holdsOpen(point)).map(openPoint);
     if (verdict.outcome !== "cantTell") problems.push(`nothingFound belongs to a "cantTell" outcome only; with "${String(verdict.outcome)}" leave it out`);
     if (!isText(verdict.nothingFound?.coverageNl, 20)) problems.push('nothingFound.coverageNl: say what was measured, with counts, such as "gemeten op 9 van 29 pagina\'s en in 4 van 12 toestanden; geen verschil gevonden"');
     if (!cited.some(shows)) problems.push("nothingFound needs at least one observation of a look or measure command among the observations: nothing was found only where somebody looked");
@@ -1577,7 +1589,6 @@ export function validateFinish(input: unknown, context: FinishContext): string[]
 
   if (!finish || typeof finish !== "object") return [...problems, "finish: the verdict of the finishing round says what happened to every point that stood open, what it covers and where every finding was seen twice"];
 
-
   // Every point that stood open is accounted for.
   const points = Array.isArray(finish.points) ? finish.points : [];
   context.openPoints.forEach((_text, position) => {
@@ -1589,8 +1600,10 @@ export function validateFinish(input: unknown, context: FinishContext): string[]
     if (entry.settled === true) {
       if (!refs(entry.evidence).some(ownShowing)) problems.push(`${at}: a settled point needs at least one look or measure observation of session "${context.session}"`);
     } else if (entry.settled === false) {
-      if (missing.length === 0) problems.push(`${at}: a point that is not settled stands in missingNl, with its kind`);
-      if (verdict.outcome === "passed" || verdict.outcome === "inapplicable") problems.push(`${at}: a "${verdict.outcome}" outcome settles every point that stood open`);
+      // What turned out to lie outside the scope is not settled and holds nothing open.
+      const outside = missing.filter((point) => !holdsOpen(point)).length;
+      if ((verdict.outcome === "passed" || verdict.outcome === "inapplicable") && points.filter((each) => each?.settled === false).length > outside) problems.push(`${at}: a "${verdict.outcome}" outcome settles every point that stood open, except what lies outside the scope`);
+      else if (missing.length === 0) problems.push(`${at}: a point that is not settled stands in missingNl, with its kind`);
     } else problems.push(`${at}: settled must be true or false`);
     checkRefs(entry.evidence, at);
   });

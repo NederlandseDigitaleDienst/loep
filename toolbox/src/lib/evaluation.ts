@@ -13,7 +13,7 @@ import type { RoleExtensions } from "./budget.ts";
 import type { KeyCheck } from "./keycheck.ts";
 import { MODEL_UNKNOWN, type RoleModels } from "./models.ts";
 import type { RecordedVia } from "./recorded.ts";
-import { openPoint, OUTSIDE_SCOPE, shadowPartOf, vendorElementsIn, WITHIN_REACH, type CrossLoop, type FindingMove, type Recommendation, type Finding, type Observation, type Outcome, type Verdict } from "./verdict.ts";
+import { holdsOpen, openPoint, originsNamedIn, OUTSIDE_SCOPE, shadowPartOf, vendorElementsIn, WITHIN_REACH, type CrossLoop, type FindingMove, type Recommendation, type Finding, type Observation, type Outcome, type Verdict } from "./verdict.ts";
 import { compareCriterionIds, CRITERIA, en301549Clause, GUIDELINES, PRINCIPLES, understandingUrl, type Criterion, type WcagVersion } from "./wcag.ts";
 
 /** "untested" means no verdict was reached at all; it is never rounded up to anything else. */
@@ -197,7 +197,7 @@ export interface CriterionResult {
   /** Recommendations under a rule of the procedure, with any outcome. Absent when there is none, and in an evaluation from before recommendations existed. */
   recommendations?: ReportRecommendation[];
   missingNl: string[];
-  /** Points about this investigation in a criterion whose outcome does not hang on them, such as a probe that did not work in a failed criterion (#318). Absent when there are none, and in older evaluations. */
+  /** Points about this investigation in a criterion whose outcome does not hang on them, such as a probe that did not work in a failed criterion (#318), and with any outcome what lies outside the scope (#965). Absent when there are none, and in older evaluations. */
   limitsNl?: string[];
   /** What the outcome rests on, derived from what the verdict cites (#318): an instrument, what an agent saw, a person, or nothing yet. Absent in older evaluations. */
   basis?: Basis;
@@ -443,11 +443,23 @@ export function aboutThisInvestigation(point: string): boolean {
 
 /**
  * The open points of a criterion, split into what stays open and what is a limit (#318): in a failed
- * criterion every point about this investigation is a limit, because the outcome stands without it.
+ * criterion every point about this investigation is a limit, because the outcome stands without it. What lies outside
+ * the scope is a limit with any outcome (#965), unless a verdict from before that rule left the criterion open on it alone.
  */
 export function splitPoints(points: string[], outcome: string): { openNl: string[]; limitsNl: string[] } {
-  if (outcome !== "failed") return { openNl: points, limitsNl: [] };
+  if (outcome !== "failed") return (outcome === "cantTell" || outcome === "untested") && !points.some(holdsOpen) ? { openNl: points, limitsNl: [] } : { openNl: points.filter(holdsOpen), limitsNl: points.filter((point) => !holdsOpen(point)) };
   return { openNl: points.filter((point) => !aboutThisInvestigation(point)), limitsNl: points.filter(aboutThisInvestigation) };
+}
+
+/** What lies outside the scope as the scope of the report names it: per origin, with the criteria a verdict named it at. */
+export function outsideScopeNl(criteria: readonly Pick<CriterionResult, "id" | "missingNl" | "limitsNl">[]): string[] {
+  const named = new Map<string, Set<string>>();
+  for (const criterion of criteria) {
+    for (const point of [...criterion.missingNl, ...(criterion.limitsNl ?? [])].filter((each) => !holdsOpen(each))) {
+      for (const origin of originsNamedIn(point)) named.set(origin, (named.get(origin) ?? new Set<string>()).add(criterion.id));
+    }
+  }
+  return [...named].sort(([a], [b]) => a.localeCompare(b)).map(([origin, ids]) => `Inhoud van ${origin}, een adres dat niet bij dit onderzoek hoort. Genoemd bij ${[...ids].sort(compareCriterionIds).join(", ")}; die criteria zijn beoordeeld op wat er wel bij hoort`);
 }
 
 export interface CriterionInput {
@@ -486,12 +498,13 @@ const samePoint = (a: string, b: string): boolean => a.replace(/\s+/g, " ").trim
  * found failing fails the criterion, like a finding does, whatever else is open. Otherwise the
  * criterion is settled only when every open point has an answer: then it passes, or is not
  * applicable when every answer says so. Until then it stays open with the points that are left.
+ * What lies outside the scope needs no answer: it holds nothing open.
  */
 export function applyAnswers(missingNl: string[], answers: PointAnswer[]): { outcome: Outcome; remainingNl: string[]; counted: PointAnswer[] } {
   const counted = answers.filter((answer) => missingNl.some((point) => samePoint(point, answer.pointNl)));
   const remainingNl = missingNl.filter((point) => !counted.some((answer) => samePoint(point, answer.pointNl)));
   if (counted.some((answer) => answer.outcome === "failed")) return { outcome: "failed", remainingNl, counted };
-  if (remainingNl.length > 0 || counted.length === 0) return { outcome: "cantTell", remainingNl, counted };
+  if (remainingNl.some(holdsOpen) || counted.length === 0) return { outcome: "cantTell", remainingNl, counted };
   return { outcome: counted.every((answer) => answer.outcome === "inapplicable") ? "inapplicable" : "passed", remainingNl, counted };
 }
 

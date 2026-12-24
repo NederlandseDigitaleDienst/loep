@@ -9,7 +9,7 @@ import { contentReadOutside, formPagesNl, landingAddress, parseSitemap, password
 import { observeStepTimes, progressLine, sayingItRuns } from "../src/instruments/limit.ts";
 import { canonicalJson, sha256, slugForUrl, stableId } from "../src/lib/canonical.ts";
 import { challengesNl, isChallenge, servedByCloudflare } from "../src/lib/challenge.ts";
-import { changedSinceCommit, complianceStatus, evaluationHash, knownCommit, resolveCriterion } from "../src/lib/evaluation.ts";
+import { applyAnswers, changedSinceCommit, complianceStatus, evaluationHash, knownCommit, outsideScopeNl, resolveCriterion, type PointAnswer } from "../src/lib/evaluation.ts";
 import { type Manifest, toolboxSource, writeManifest } from "../src/lib/manifest.ts";
 import { loadAllProcedures, loadProcedure, parseProcedure, runLimitsNl } from "../src/lib/procedures.ts";
 import { Politeness } from "../src/session/safety.ts";
@@ -466,11 +466,20 @@ test("in a failed criterion a point about this investigation is a limit, and the
   assert.equal(result.outcome, "failed");
   assert.deepEqual(result.missingNl, [person], "what the owner can do stays open");
   assert.deepEqual(result.limitsNl, [probe, outside]);
-  // Where the outcome hangs on the points, they stay open.
+  // Where the outcome hangs on the points, they stay open; what lies outside the scope never holds one open (#965).
   const open = { ...failed, outcome: "cantTell" as const, findings: [] };
   const stillOpen = resolveCriterion({ ...base, verdicts: { a: open, final: open } }, "X");
-  assert.deepEqual(stillOpen.missingNl, [probe, outside, person]);
-  assert.equal(stillOpen.limitsNl, undefined);
+  assert.deepEqual(stillOpen.missingNl, [probe, person]);
+  assert.deepEqual(stillOpen.limitsNl, [outside]);
+  const within = { ...passed, missingNl: [outside] };
+  const judged = resolveCriterion({ ...base, verdicts: { a: within, final: within } }, "X");
+  assert.deepEqual([judged.outcome, judged.missingNl, judged.limitsNl], ["passed", [], [outside]]);
+  assert.deepEqual(outsideScopeNl([stillOpen, { ...judged, id: "3.3.8" }]), ["Inhoud van https://data.example.nl, een adres dat niet bij dit onderzoek hoort. Genoemd bij 1.1.1, 3.3.8; die criteria zijn beoordeeld op wat er wel bij hoort"]);
+  // A verdict from before that rule, open on such a point alone, keeps saying why it is open.
+  const before = { ...open, missingNl: [outside] };
+  assert.deepEqual(resolveCriterion({ ...base, verdicts: { a: before, final: before } }, "X").missingNl, [outside]);
+  // An answer to the only other point settles the criterion.
+  assert.equal(applyAnswers([outside, person], [{ pointNl: person, outcome: "passed" } as PointAnswer]).outcome, "passed");
 });
 
 test("what an outcome rests on is derived from what it cites (#318)", () => {
