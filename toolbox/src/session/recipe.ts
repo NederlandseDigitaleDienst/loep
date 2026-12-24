@@ -83,6 +83,8 @@ export function adoptPage(context: BrowserContext, page: Page, scheme: StartStat
 
 export interface Held {
   holds: boolean;
+  /** Set when the page could not be asked: `holds` is then false because nobody looked. */
+  unchecked?: true;
   /** What was found, in Dutch: it is shown to the explorer when a recipe is refused. */
   detail: string;
 }
@@ -171,7 +173,7 @@ async function holdsNow(page: Page, post: Postcondition): Promise<Held> {
     );
   } catch (error) {
     const message = (error as Error).message.split("\n")[0]!;
-    return { holds: false, detail: /selector/i.test(message) ? `ongeldige selector "${post.selector}"` : `niet te controleren: ${message}` };
+    return /selector/i.test(message) ? { holds: false, detail: `ongeldige selector "${post.selector}"` } : { holds: false, detail: `niet te controleren: ${message}`, unchecked: true };
   }
 }
 

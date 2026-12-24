@@ -252,7 +252,7 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
     try {
       await measureLoaded(entry.url, sampledIn(context, `collect:${probe.name}`), async ({ page }) => {
         // Optional: a page that does not answer this keeps its zoom measurement, and only the text larger is then not laid next to zoom.
-        if (probe.name === "zoom200") zoomSizes = await textSizes(page).catch(() => []);
+        if (probe.name === "zoom200") zoomSizes = await textSizes(page).catch(() => []); // empty: textScaling then counts 0 blocks compared with zoom
         const { report, visibleControls, clickables, content } = await overflowProbe(page, join(dir, "probes", `${probe.name}.png`));
         // Text under something fixed or sticky, followed through the scroll positions, for 1.4.10 and 1.4.4: after the picture, as it scrolls.
         const underFixedLayers = probe.name === "portrait" ? undefined : await textUnderFixedLayers(page);

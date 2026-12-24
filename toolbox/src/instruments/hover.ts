@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Page } from "playwright";
 import { call } from "../browser/call.ts";
+import { isNotMeasured, measuredOr, orNotMeasured } from "../lib/not-measured.ts";
 import type { States } from "../lib/rundata.ts";
 import type { Described } from "./activate.ts";
 import { COLOURED_ON_HOVER, elementContrast, STATE_NOT_MOVED } from "./contrast.ts";
@@ -187,9 +188,15 @@ export async function probeHoverTarget(page: Page, target: Described, options: H
       // A slider the page draws is found by moving its value; not while new content is up, whose closing on Escape is tested below.
       // In an opened state it is not moved either, as in the sweep of the states; for the text alone nothing else is measured.
       const notMoved = options.inState ? STATE_NOT_MOVED : appeared.length > 0 || dialogsAfter !== dialogsBefore ? "Bij aanwijzen verscheen er nieuwe inhoud, en of die met Escape verdwijnt, test loep daarna; daarom verschuift loep de schuif hier niet" : undefined;
-      const measured = await elementContrast(page, target.path, nonText ? (notMoved ? { notMoved } : {}) : { textOnly: true }).catch(() => null);
+      const read = await orNotMeasured(trigger === "hover" ? "het contrast bij aanwijzen" : "het contrast van de tekst bij focus", elementContrast(page, target.path, nonText ? (notMoved ? { notMoved } : {}) : { textOnly: true }));
       const control = `${target.tag} "${target.text.slice(0, 40)}" [${target.region ?? "-"}]`;
       const where = target.path.join(" >>> ");
+      if (isNotMeasured(read)) {
+        if (text) options.contrast!.push({ page: options.label, control, where, trigger, texts: read });
+        if (nonText) options.nonText!.push({ page: options.label, control, where, boundary: null, graphic: null, shapes: [], failed: read });
+      }
+      // Null: the control was gone from the page while it was pointed at, so there is nothing to measure.
+      const measured = measuredOr(read, null);
       if (text && measured && measured.text.length > 0) options.contrast!.push({ page: options.label, control, where, trigger, texts: measured.text.map((entry) => ({ text: entry.text.slice(0, 60), foreground: entry.foreground, background: entry.background, ratio: entry.ratio, required: entry.required, outcome: entry.outcome, reason: entry.reason })) });
       // A link without a boundary of its own is recognised by its text: a change of its text colour belongs to 1.4.3.
       const boundary = measured?.control && measured.control.outcome !== "tekstlink" ? measured.control : null;

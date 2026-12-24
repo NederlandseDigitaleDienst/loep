@@ -25,6 +25,7 @@ import { coversContent, overlays } from "../src/session/recipe.ts";
 import { textBehindSomething } from "../src/commands/modelsweep.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
 import { tempDir } from "./temp-dir.ts";
+import { measured } from "./measured.ts";
 
 let site: FixtureServer;
 let browser: Browser;
@@ -176,7 +177,7 @@ test("the hover probe measures the text of a link while it is pointed at and whi
   const target = (await call<Described[]>(page, "hoverTargets")).find((entry) => entry.path.join() === "#pale")!;
   const contrast: NonNullable<States["hoverContrast"]> = [];
   await probeHoverTarget(page, target, { label: "P1", outDir: tempDir("loep-hover-"), screenshot: (trigger) => `${trigger}.png`, contrast });
-  const of = (trigger: string) => contrast.find((entry) => entry.trigger === trigger)!.texts[0]!;
+  const of = (trigger: string) => measured(contrast.find((entry) => entry.trigger === trigger)!.texts)[0]!;
   assert.deepEqual([of("hover").foreground, of("hover").outcome], ["#c8c8c8", "failed"], "the colour under the pointer, which the measurement at rest never sees");
   assert.deepEqual([of("focus").foreground, of("focus").outcome], ["#1a1a1a", "passed"]);
   // A field is not a link or a button: its text does not change colour under the pointer as a rule, and it is left out.

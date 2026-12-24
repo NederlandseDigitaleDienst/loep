@@ -13,6 +13,7 @@ import type { DialogState, RunData } from "../src/lib/rundata.ts";
 import { buttonCandidates } from "../src/lib/sweep-candidates.ts";
 import { startServer, type FixtureServer as SessionServer } from "./fixtures/session-site/server.ts";
 import { tempDir } from "./temp-dir.ts";
+import { measured } from "./measured.ts";
 
 /**
  * A button that only shows text, or puts a message on the page, did something: the trigger
@@ -74,16 +75,16 @@ async function probe(url: string, name: string, counters: { socketMessagesSent?:
   }
 }
 
-const texts = (dialog: DialogState): string[] => dialog.appeared?.texts.map((text) => text.text) ?? [];
+const texts = (dialog: DialogState): string[] => measured(dialog.appeared)?.texts.map((text) => text.text) ?? [];
 
 test("an answer that a question button shows without aria-expanded is an expander whose state did not change (4.1.2-uitklapper)", async () => {
   const defect = await probe(`${fixture.origins.defect}${VRAGEN}`, QUESTION);
   assert.equal(defect.activatedBy, "Enter");
   assert.equal(defect.kind, "uitklapper");
   assert.equal(defect.stateChanged, false);
-  assert.equal(defect.appeared?.closesAgain, true);
-  assert.equal(defect.appeared?.transient, false);
-  const answer = defect.appeared!.texts.find((text) => text.text.startsWith("U geeft uw verhuizing door"));
+  assert.equal(measured(defect.appeared)?.closesAgain, true);
+  assert.equal(measured(defect.appeared)?.transient, false);
+  const answer = measured(defect.appeared)!.texts.find((text) => text.text.startsWith("U geeft uw verhuizing door"));
   assert.ok(answer, JSON.stringify(defect.appeared));
   assert.match(answer.where, /antwoord-1/);
   assert.equal(answer.announced, false);
@@ -95,7 +96,7 @@ test("an answer that a question button shows without aria-expanded is an expande
   assert.equal(clean.activatedBy, "Enter");
   assert.equal(clean.kind, "uitklapper");
   assert.equal(clean.stateChanged, true);
-  assert.equal(clean.appeared?.closesAgain, null);
+  assert.equal(measured(clean.appeared)?.closesAgain, null);
   assert.ok(texts(clean).some((text) => text.startsWith("U geeft uw verhuizing door")));
 });
 
@@ -105,18 +106,18 @@ test("a thank-you that appears outside a status region is not announced (4.1.3-b
   assert.equal(defect.activatedBy, "click");
   assert.equal(defect.stateChanged, false);
   assert.equal(defect.kind, "tekst verschenen");
-  const thanks = defect.appeared!.texts.find((text) => text.text === "Bedankt voor uw reactie.");
+  const thanks = measured(defect.appeared)!.texts.find((text) => text.text === "Bedankt voor uw reactie.");
   assert.ok(thanks, JSON.stringify(defect.appeared));
   assert.equal(thanks.announced, false);
   assert.equal(thanks.statusRegion, null);
   assert.equal(thanks.region, "main");
   // A second click on a disabled button takes nothing back.
-  assert.equal(defect.appeared!.closesAgain, false);
+  assert.equal(measured(defect.appeared)!.closesAgain, false);
 
   const clean = await probe(`${fixture.origins.clean}${VRAGEN}`, "Ja");
   assert.equal(clean.activatedBy, "Enter");
   assert.match(clean.kind!, /^tekst verschenen/);
-  const told = clean.appeared!.texts.find((text) => text.text === "Bedankt voor uw reactie.");
+  const told = measured(clean.appeared)!.texts.find((text) => text.text === "Bedankt voor uw reactie.");
   assert.ok(told, JSON.stringify(clean.appeared));
   assert.equal(told.announced, true);
   assert.equal(told.statusRegion, "role=status");
@@ -128,17 +129,17 @@ test("a thank-you that appears outside a status region is not announced (4.1.3-b
 test("4.1.3-chat: the welcome message the chat adds on opening is marked added and becomes a candidate; what the panel held is not, nor a message in role=log", async () => {
   const defect = await probe(`${fixture.origins.defect}${VRAGEN}`, "Chat met ons");
   assert.equal(defect.kind, "uitklapper", JSON.stringify(defect));
-  const welcome = defect.appeared!.texts.find((text) => text.text.startsWith("Welkom bij de chat"));
+  const welcome = measured(defect.appeared)!.texts.find((text) => text.text.startsWith("Welkom bij de chat"));
   assert.ok(welcome, JSON.stringify(defect.appeared));
   assert.equal(welcome.added, true);
   assert.equal(welcome.announced, false);
   // The heading and the label stood hidden in the panel: shown, not added.
-  const heading = defect.appeared!.texts.find((text) => text.text === "Chat met de gemeente");
+  const heading = measured(defect.appeared)!.texts.find((text) => text.text === "Chat met de gemeente");
   assert.ok(heading, JSON.stringify(defect.appeared));
   assert.equal(heading.added, undefined);
   // An answer that stood hidden in the page is shown, not added.
   const answer = await probe(`${fixture.origins.defect}${VRAGEN}`, QUESTION);
-  assert.ok(answer.appeared!.texts.every((text) => text.added === undefined), JSON.stringify(answer.appeared));
+  assert.ok(measured(answer.appeared)!.texts.every((text) => text.added === undefined), JSON.stringify(measured(answer.appeared)));
 
   const asRun = (dialogs: DialogState[]): RunData => ({ pages: [], states: { dialogs } }) as unknown as RunData;
   const candidates = buttonCandidates(asRun([defect, answer]));
@@ -148,7 +149,7 @@ test("4.1.3-chat: the welcome message the chat adds on opening is marked added a
 
   // Berkenveen puts the messages in role=log with aria-live: told, no candidate.
   const clean = await probe(`${fixture.origins.clean}${VRAGEN}`, "Chat met ons");
-  const told = clean.appeared!.texts.find((text) => text.text.includes("Welkom bij de chat"));
+  const told = measured(clean.appeared)!.texts.find((text) => text.text.includes("Welkom bij de chat"));
   assert.ok(told, JSON.stringify(clean.appeared));
   assert.equal(told.statusRegion, "role=log aria-live=polite");
   assert.deepEqual(buttonCandidates(asRun([clean])), []);
@@ -156,11 +157,11 @@ test("4.1.3-chat: the welcome message the chat adds on opening is marked added a
 
 test("a menu or an answer that a script builds on opening is content, also when the button changes its own label: no 4.1.3 candidate", async () => {
   const menu = await probe(`${session.origin}/built-panels.html`, "Menu");
-  const link = menu.appeared?.texts.find((text) => text.text === "Afval en milieu in de gemeente");
+  const link = measured(menu.appeared)?.texts.find((text) => text.text === "Afval en milieu in de gemeente");
   assert.ok(link, JSON.stringify(menu.appeared));
   assert.equal(link.added, true);
   const answer = await probe(`${session.origin}/built-panels.html`, "Hoe vraag ik een vergunning aan?");
-  assert.ok(answer.appeared?.texts.some((text) => text.added === true), JSON.stringify(answer.appeared));
+  assert.ok(measured(answer.appeared)?.texts.some((text) => text.added === true), JSON.stringify(measured(answer.appeared)));
   const asRun = (dialogs: DialogState[]): RunData => ({ pages: [], states: { dialogs } }) as unknown as RunData;
   assert.deepEqual(buttonCandidates(asRun([menu, answer])), []);
 });
@@ -177,7 +178,7 @@ test("a part a timer shows next to a toggle is set aside, and the toggle still c
   const counted = await probe(`${session.origin}/click-text.html`, "Toon de route");
   assert.equal(counted.kind, "uitklapper", JSON.stringify(counted));
   assert.deepEqual(texts(counted), ["De route loopt via de markt."]);
-  assert.ok(counted.appeared!.texts.every((text) => text.via === undefined));
+  assert.ok(measured(counted.appeared)!.texts.every((text) => text.via === undefined));
 });
 
 test("a carousel that fades one slide into the next, both visible for a moment, is no reaction to a button", async () => {
@@ -202,22 +203,22 @@ test("revealed text far from the button: focus going into it and a button that g
   // The menu takes focus: Space is not pressed on its first control, and focus going in is the proof.
   const menu = await run("Menu met focus");
   assert.equal(menu.activation.by, "Enter", JSON.stringify(menu.activation));
-  assert.equal(menu.activation.appeared?.revealedCheck, "focus erin");
-  assert.ok(menu.activation.appeared!.texts.some((text) => text.text === "Menu met een eigen knop" && text.via === "revealed"));
+  assert.equal(measured(menu.activation.appeared)?.revealedCheck, "focus erin");
+  assert.ok(measured(menu.activation.appeared)!.texts.some((text) => text.text === "Menu met een eigen knop" && text.via === "revealed"));
   assert.equal(menu.pressed.inMenu, 0, "nothing in the menu was pressed");
   // A send ends the pressing: one press, the request named, the revealed text kept as not checked.
   const send = await run("Opslaan en tonen");
   assert.equal(send.activation.by, "Enter", JSON.stringify(send.activation));
   assert.equal(send.pressed.send, 1);
   assert.equal(send.activation.requestBlocked, true);
-  assert.equal(send.activation.appeared?.revealedCheck, "niet opnieuw bediend");
-  assert.equal(send.activation.appeared?.closesAgain, null);
-  assert.match(send.activation.appeared?.stoppedBy ?? "", /^POST /);
+  assert.equal(measured(send.activation.appeared)?.revealedCheck, "niet opnieuw bediend");
+  assert.equal(measured(send.activation.appeared)?.closesAgain, null);
+  assert.match(measured(send.activation.appeared)?.stoppedBy ?? "", /^POST /);
   // "Read on" goes away and shows the rest: one way, no toggle to wait for.
   const readOn = await run("Lees verder");
   assert.equal(readOn.activation.by, "Enter", JSON.stringify(readOn.activation));
-  assert.equal(readOn.activation.appeared?.revealedCheck, "knop veranderde");
-  assert.ok(readOn.activation.appeared!.texts.some((text) => text.text === "Hier staat de rest van het verhaal."));
+  assert.equal(measured(readOn.activation.appeared)?.revealedCheck, "knop veranderde");
+  assert.ok(measured(readOn.activation.appeared)!.texts.some((text) => text.text === "Hier staat de rest van het verhaal."));
   // A press that only sends: no Space and no click after it, and the request is named.
   const quiet = await run("Stil versturen");
   assert.equal(quiet.activation.by, null, JSON.stringify(quiet.activation));
@@ -244,9 +245,9 @@ test("focus that goes into a menu of the same header counts, also when the menu 
     }
   };
   const nav = await run("Menu in de kop");
-  assert.equal(nav.appeared?.revealedCheck, "focus erin", JSON.stringify(nav));
+  assert.equal(measured(nav.appeared)?.revealedCheck, "focus erin", JSON.stringify(nav));
   const sticky = await run("Menu in een vaste kop");
-  assert.equal(sticky.appeared?.revealedCheck, "focus erin", JSON.stringify(sticky));
+  assert.equal(measured(sticky.appeared)?.revealedCheck, "focus erin", JSON.stringify(sticky));
 });
 
 test("what appears by itself next to a button is no reveal of it: a banner that takes focus, a label that counts, a carousel with a button per slide", async () => {
@@ -263,16 +264,16 @@ test("what appears by itself next to a button is no reveal of it: a banner that 
   };
   // A banner that stays put and takes focus is not "focus erin": the text is kept as not checked, focus having left the button.
   const banner = await run("Doet niets", "/reveal-timers.html?banner");
-  assert.notEqual(banner.appeared?.revealedCheck, "focus erin", JSON.stringify(banner));
-  if (banner.appeared) assert.equal(banner.appeared.revealedCheck, "niet opnieuw bediend");
+  assert.notEqual(measured(banner.appeared)?.revealedCheck, "focus erin", JSON.stringify(banner));
+  if (banner.appeared) assert.equal(measured(banner.appeared).revealedCheck, "niet opnieuw bediend");
   // A part that a timer shows, next to a button whose label counts down: no reaction, and no "knop veranderde".
   const counting = await run(/^Nog \d+ tellen$/, "/reveal-timers.html");
   assert.equal(counting.by, null, JSON.stringify(counting));
   // "Read on" in wrappers without class keeps its reaction, also on a page with a counter that ticks.
   const readOn = await run("Lees verder", "/reveal-timers.html");
   assert.equal(readOn.by, "Enter", JSON.stringify(readOn));
-  assert.equal(readOn.appeared?.revealedCheck, "knop veranderde");
-  assert.ok(readOn.appeared!.texts.some((text) => text.text === "Hier staat de rest van het bericht."));
+  assert.equal(measured(readOn.appeared)?.revealedCheck, "knop veranderde");
+  assert.ok(measured(readOn.appeared)!.texts.some((text) => text.text === "Hier staat de rest van het bericht."));
   // The slide that holds the button turns away by itself: no reveal of the next slide.
   const slide = await run(/^Lees de .* dia$/, "/carousel-buttons.html");
   assert.equal(slide.by, null, JSON.stringify(slide));
@@ -325,7 +326,7 @@ test("a message after a refused request is marked, and the button is not pressed
   assert.equal(save.activatedBy, "Enter");
   assert.equal(save.requestBlocked, true);
   assert.deepEqual(texts(save), ["Bewaren is mislukt."]);
-  assert.equal(save.appeared?.closesAgain, null);
+  assert.equal(measured(save.appeared)?.closesAgain, null);
   assert.equal(save.kind, "tekst verschenen, niet opnieuw bediend");
   assert.equal(session.requests.filter((request) => request.method === "POST").length, 0);
 });
@@ -333,13 +334,13 @@ test("a message after a refused request is marked, and the button is not pressed
 test("a switcher is no expander, a short message is transient, and a slow load counts its end state", async () => {
   const next = await probe(`${session.origin}/click-text.html`, "Andere tip");
   assert.equal(next.activatedBy, "Enter", JSON.stringify(next));
-  assert.equal(next.appeared?.closesAgain, false);
+  assert.equal(measured(next.appeared)?.closesAgain, false);
   assert.equal(next.kind, "tekst verschenen");
 
   const toast = await probe(`${session.origin}/click-text.html`, "Kopieer de code");
   assert.equal(toast.activatedBy, "Enter", JSON.stringify(toast));
-  assert.equal(toast.appeared?.transient, true);
-  assert.equal(toast.appeared?.closesAgain, false);
+  assert.equal(measured(toast.appeared)?.transient, true);
+  assert.equal(measured(toast.appeared)?.closesAgain, false);
   assert.deepEqual(texts(toast), ["Gekopieerd."]);
 
   const more = await probe(`${session.origin}/click-text.html`, "Meer laden");
@@ -349,7 +350,7 @@ test("a switcher is no expander, a short message is transient, and a slow load c
 
 test("a status region that was hidden before the message is not certain to be announced", async () => {
   const check = await probe(`${session.origin}/click-text.html`, "Controleer");
-  const message = check.appeared?.texts.find((text) => text.text === "Alles is in orde.");
+  const message = measured(check.appeared)?.texts.find((text) => text.text === "Alles is in orde.");
   assert.ok(message, JSON.stringify(check.appeared));
   assert.equal(message.regionBefore, "verborgen");
   assert.equal(message.announced, null);
@@ -367,20 +368,20 @@ test("a counter of visits on another host does not stop the toggle check; a sock
   const counted = await probe(`${session.origin}/click-text.html`, "Toon de route");
   assert.equal(counted.activatedBy, "Enter", JSON.stringify(counted));
   assert.equal(counted.requestBlocked, undefined);
-  assert.equal(counted.appeared?.closesAgain, true);
+  assert.equal(measured(counted.appeared)?.closesAgain, true);
   assert.equal(counted.kind, "uitklapper");
 
   // The session counts a message on a socket that was open before the trigger was activated.
   let sent = 0;
   const chat = await probe(`${session.origin}/click-text.html`, "Toon de route", { socketMessagesSent: () => sent++ });
-  assert.equal(chat.appeared?.closesAgain, null);
-  assert.equal(chat.appeared?.stoppedBy, "SEND (een bericht over een socket)");
+  assert.equal(measured(chat.appeared)?.closesAgain, null);
+  assert.equal(measured(chat.appeared)?.stoppedBy, "SEND (een bericht over een socket)");
 
   // A refusal the guard counts without a failed request (a socket message, or a navigation answered with no content) is named neutrally (#860).
   let refused = 0;
   const held = await probe(`${session.origin}/click-text.html`, "Toon de route", { socketMessagesBlocked: () => refused++ });
   assert.equal(held.requestBlocked, true);
-  assert.equal(held.appeared?.stoppedBy, "(een tegengehouden verzending)");
+  assert.equal(measured(held.appeared)?.stoppedBy, "(een tegengehouden verzending)");
 });
 
 test("a refused write to another domain of the same owner counts as refused; a counter of visits does not", async () => {
@@ -389,8 +390,8 @@ test("a refused write to another domain of the same owner counts as refused; a c
   assert.equal(forward.requestBlocked, true);
   assert.deepEqual(texts(forward), ["Doorsturen is mislukt."]);
   // Refused, so not pressed again; the row says which request stopped it.
-  assert.equal(forward.appeared?.closesAgain, null);
-  assert.match(forward.appeared?.stoppedBy ?? "", /^POST http:\/\/localhost:\d+\/api\/doorsturen$/);
+  assert.equal(measured(forward.appeared)?.closesAgain, null);
+  assert.match(measured(forward.appeared)?.stoppedBy ?? "", /^POST http:\/\/localhost:\d+\/api\/doorsturen$/);
 
   const request = (method: string, url: string) => ({ method: () => method, url: () => url });
   assert.equal(isRefusedWrite(request("POST", "https://api.gemeente-x.nl/melding")), true);

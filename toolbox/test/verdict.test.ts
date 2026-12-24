@@ -940,3 +940,47 @@ test("the index marks an observation in which the site did not answer: a failed 
   const unanswered = [...index].filter(([, entry]) => entry.unanswered).map(([id]) => id);
   assert.deepEqual(unanswered, ["j1-0001", "j1-0002", "j1-0003", "j1-0004", "j1-0005", "j1-0013", "j1-0014"], "a page that loaded, a command on a missing element, a navigation loep refused by its own rules, a download, a recipe that did not play and a wrong label are no site that did not answer");
 });
+
+test("a finding does not rest on instruments that found nothing (#967)", () => {
+  const ocr = (hasText: boolean, words: number, text = "") => ({ agreement: "single", methods: [{ method: "ocr", implementation: "tesseract", version: "5", result: { hasText, words, text, confidence: words > 0 ? 41 : null } }] });
+  const walk = (outcome: string, stops: number) => ({ agreement: "agree", methods: [{ method: "keyboard-walk", implementation: "chromium", version: "1", result: { outcome, stops: Array.from({ length: stops }, () => ({})) } }] });
+  const media = (cues: unknown[] | null, text: string | null) => ({ agreement: "single", methods: [], tracks: cues === null ? [] : [{ cues }], stills: [{ text }, { text: null }] });
+  const seenHere = indexObservations([
+    record("j122-0001", "open"),
+    record("j122-0002", "ocr", { result: ocr(false, 1, "Titel") }),
+    record("j122-0003", "find", { result: { total: 0, items: [], hidden: 0 } }),
+    record("j122-0004", "crop"),
+    record("j122-0005", "ocr", { result: ocr(true, 6, "Welkom bij de gemeente") }),
+    record("j122-0006", "motion", { result: { agreement: "agree", seconds: 6, methods: [{ result: { moves: false } }, { result: { moves: false } }] } }),
+    record("j122-0007", "contrast", { result: { agreement: "none", methods: [], differences: [] } }),
+    record("j122-0008", "media", { result: media(null, null) }),
+    record("j122-0009", "media", { result: media(null, "Goedemiddag allemaal") }),
+    record("j122-0010", "taborder", { result: walk("limit-reached", 5) }),
+    record("j122-0011", "taborder", { result: walk("completed", 40) }),
+    record("j122-0012", "look"),
+    record("j122-0013", "find", { result: { total: 2, items: [{}, {}], hidden: 0 } }),
+  ]);
+  const problems = (criterion: string, ...evidence: string[]): string => validateJudgeVerdict({ ...failed, criterion, findings: [{ ...finding, evidence }], observations: [{ ...seen, evidence }] }, { ...context, criterion, evidenceNames: [], observations: seenHere, passCommands: [], decisiveCommands: [] }).join("\n");
+  const nothing = /rests only on instruments that found nothing/;
+
+  const refused = problems("1.2.2", "j122-0002", "j122-0003");
+  assert.match(refused, nothing);
+  assert.match(refused, /j122-0002: tesseract herkende op dit beeld 1 woord \("Titel"\), zekerheid 41 van 100; j122-0003: find vond niets/, "it says what the instrument did see");
+  assert.match(problems("2.2.2", "j122-0006"), /motion zag geen beweging in 6 s/);
+  assert.match(problems("1.4.3", "j122-0007"), /geen methode van contrast gaf een uitslag/);
+  assert.equal(problems("1.2.2", "j122-0002", "j122-0004"), "", "one's own look at the picture counts");
+  assert.equal(problems("1.4.5", "j122-0005"), "", "an instrument that did read something shows it");
+
+  // Captions in the picture itself are in no track: what media did not read says nothing about them.
+  assert.match(problems("1.2.2", "j122-0008"), /media las geen ondertitelspoor, en tesseract herkende geen tekst op 2 stilstaande beelden/);
+  assert.equal(problems("1.2.2", "j122-0009"), "");
+  assert.equal(problems("1.4.2", "j122-0008"), "", "for the sound it plays the same outcome is not empty");
+
+  // The skip link that came after six stops.
+  const skip = /nothing cited here can show whether the page has a skip link/;
+  assert.match(problems("2.4.1", "j122-0010", "j122-0012"), /j122-0010 stopped after 5 stops/);
+  assert.match(problems("2.4.1", "j122-0012"), skip, "a look does not show a link that is visible only on focus");
+  assert.equal(problems("2.4.1", "j122-0011"), "");
+  assert.equal(problems("2.4.1", "j122-0010", "j122-0013"), "");
+  assert.equal(problems("2.4.3", "j122-0010"), "", "for another criterion a walk cut short shows what it walked");
+});

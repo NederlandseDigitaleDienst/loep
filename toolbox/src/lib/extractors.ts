@@ -11,6 +11,7 @@ import { writesAsDeclared } from "./writes.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
 import { enginesWithoutResult, type EngineOutcome } from "./engines.ts";
 import { REGULAR_PATH, type ChoiceGroup, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates, type TabStop } from "./rundata.ts";
+import { isNotMeasured, measuredOr, type NotMeasured } from "./not-measured.ts";
 import { documents } from "./document-evidence.ts";
 import { listening } from "./listening-evidence.ts";
 import { judgeTimer, TIMER_RULE_NL, timerNl, watchNl, type TimeLimitProbe } from "./timelimits.ts";
@@ -640,6 +641,9 @@ const DESKTOP_VIEWPORT = "1280x800";
 /** Criteria for which `revealedContent` already lists what the engines found in an expander outside the site model. */
 const REVEALED_ENGINES = new Set(["1.1.1", "1.3.1"]);
 
+/** Something a button opened of which a part was not read, with where and why: for a table that otherwise lists only what was found. */
+const openedNotRead = (dialog: DialogState, mark: NotMeasured): Record<string, unknown> => ({ page: dialog.page, viewport: dialog.viewport, trigger: dialog.trigger, screenshot: dialog.screenshot, reasonNl: mark.reasonNl });
+
 /**
  * What the engines found for this criterion inside what the interaction probe opened (a dialog, side panel or
  * expander). The same finding in the same place, opened by another button, is one row. An expander outside the site
@@ -653,14 +657,22 @@ function engineInDialogs(run: RunData, criterion: string): Record<string, unknow
   const onPage = new Map<string, number>();
   for (const page of run.pages) for (const result of page.engines?.light?.results ?? []) onPage.set(`${page.label}|${result.engine}:${result.rule}:${result.outcome}`, result.nodeCount);
   const rows = new Map<string, Record<string, unknown> & { alsoOpenedBy: string[] }>();
+  const notRead: Record<string, unknown>[] = [];
   for (const dialog of run.states.dialogs) {
+    const revealed = measuredOr(dialog.revealed, null);
+    // Where `revealedContent` lists the findings, it says too what could not be read.
     if (dialog.revealed && !dialog.modelState && REVEALED_ENGINES.has(criterion)) continue;
+    if (isNotMeasured(dialog.engineFailures)) {
+      notRead.push(openedNotRead(dialog, dialog.engineFailures));
+      continue;
+    }
+    if (dialog.enginesNotRun) notRead.push(openedNotRead(dialog, dialog.enginesNotRun));
     for (const failure of dialog.engineFailures ?? []) {
       if (!failure.criteria.includes(criterion)) continue;
-      const older = failure.targets === undefined && !dialog.revealed;
+      const older = failure.targets === undefined && !revealed;
       const without = older ? (onPage.get(`${dialog.page}|${failure.engine}:${failure.rule}:${failure.outcome}`) ?? 0) : 0;
       if (older && failure.nodes <= without) continue;
-      const window = dialog.dialogName ?? dialog.revealed?.where ?? "(zonder naam)";
+      const window = dialog.dialogName ?? revealed?.where ?? "(zonder naam)";
       const key = canonicalJson([failure.engine, failure.rule, failure.outcome, window, dialog.viewport, failure.targets ?? failure.nodes, failure.notLocated ?? 0]);
       const opener = `${dialog.page}: ${dialog.trigger}`;
       const known = rows.get(key);
@@ -688,12 +700,13 @@ function engineInDialogs(run: RunData, criterion: string): Record<string, unknow
       });
     }
   }
-  if (rows.size === 0) return null;
+  if (rows.size === 0 && notRead.length === 0) return null;
   const all = [...rows.values()].map(({ alsoOpenedBy, ...row }) => (alsoOpenedBy.length > 0 ? { ...row, alsoOpenedBy } : row));
   return {
-    note: "Fouten en twijfels van de engines binnen wat de interactieproef opende: een dialoog, zijpaneel of uitklapper (`kind`, `window`). `nodes` telt de elementen daarbinnen, `targets` noemt er tot drie. `notLocated` telt elementen van dezelfde regel die niet in de pagina terug te vinden waren: ze kunnen binnen staan, zoek ze zelf op. Een rij met `rule` \"binnen-niet-vast-te-stellen\" zegt dat voor dat geopende deel niet is vast te stellen wat binnen staat. Het geopende deel staat op de schermafbeelding (`screenshot`); de knop die het opende staat in `trigger`, andere knoppen die hetzelfde opende met dezelfde melding in `alsoOpenedBy`. Wat alleen op een smal scherm opent, heeft `viewport`. Staat er `nodesOnPageWithoutWindow`, dan is de run ouder: de engines telden toen de hele pagina met het venster open, en de rij staat er omdat dat meer elementen gaf dan dezelfde pagina zonder venster in het brede venster, licht schema.",
+    note: "Fouten en twijfels van de engines binnen wat de interactieproef opende: een dialoog, zijpaneel of uitklapper (`kind`, `window`). `nodes` telt de elementen daarbinnen, `targets` noemt er tot drie. `notLocated` telt elementen van dezelfde regel die niet in de pagina terug te vinden waren: ze kunnen binnen staan, zoek ze zelf op. Een rij met `rule` \"binnen-niet-vast-te-stellen\" zegt dat voor dat geopende deel niet is vast te stellen wat binnen staat. Het geopende deel staat op de schermafbeelding (`screenshot`); de knop die het opende staat in `trigger`, andere knoppen die hetzelfde opende met dezelfde melding in `alsoOpenedBy`. Wat alleen op een smal scherm opent, heeft `viewport`. Staat er `nodesOnPageWithoutWindow`, dan is de run ouder: de engines telden toen de hele pagina met het venster open, en de rij staat er omdat dat meer elementen gaf dan dezelfde pagina zonder venster in het brede venster, licht schema. `notMeasured` noemt wat openging en waarin de engines niet konden kijken, met de reden: daar is niet vastgesteld dat er niets mis is.",
     rows: all.slice(0, ENGINE_DIALOG_ROWS),
     ...(all.length > ENGINE_DIALOG_ROWS ? { rowsLeftOut: all.length - ENGINE_DIALOG_ROWS } : {}),
+    ...(notRead.length > 0 ? { notMeasured: notRead } : {}),
   };
 }
 
@@ -1125,7 +1138,7 @@ export function textInPictures(run: RunData): Record<string, unknown> {
   return {
     examined: unavailable === undefined,
     ...(unavailable ? { note: unavailable } : {}),
-    method: `Op elke pagina en in elke toestand uit het sitemodel is elke afbeelding van minstens ${SMALLEST_PICTURE} bij ${SMALLEST_PICTURE} pixels uitgesneden zoals ze getekend is: img, svg, role=img, canvas, object, embed en elk element met een achtergrondafbeelding. Elke uitsnede is gelezen met tekstherkenning (Tesseract), twee keer: als regels onder elkaar en als verspreide tekst, zoals \`loep ocr\` doet. Dezelfde afbeelding (dezelfde pixels) is één keer gelezen; \`seenOn\` noemt de pagina's en toestanden waar ze stond. \`hasText\` is waar bij minstens twee woorden die met vertrouwen zijn herkend. Bij een achtergrondafbeelding leest de herkenning ook de echte tekst van het element mee; die staat onder \`ownTextOfTheElement\`. Herkende tekst is een aanwijzing: of het een afbeelding van tekst is, beslist wie de uitsnede (\`crop\`) bekijkt.`,
+    method: `Op elke pagina en in elke toestand uit het sitemodel is elke afbeelding van minstens ${SMALLEST_PICTURE} bij ${SMALLEST_PICTURE} pixels uitgesneden zoals ze getekend is: img, svg, role=img, canvas, object, embed en elk element met een achtergrondafbeelding. Elke uitsnede is gelezen met tekstherkenning (Tesseract), twee keer: als regels onder elkaar en als verspreide tekst, zoals \`loep ocr\` doet. Dezelfde afbeelding (dezelfde pixels) is één keer gelezen; \`seenOn\` noemt de pagina's en toestanden waar ze stond. \`hasText\` is waar bij minstens twee woorden die met vertrouwen zijn herkend. Bij een achtergrondafbeelding leest de herkenning ook de echte tekst van het element mee; die staat onder \`ownTextOfTheElement\`. Herkende tekst is een aanwijzing: of het een afbeelding van tekst is, beslist wie de uitsnede (\`crop\`) bekijkt. Onwaar is geen bewijs dat er geen tekst staat, zeker niet bij een lage \`confidence\` (0 tot 100) of een paar \`words\`: kijk dan ook naar de uitsnede.`,
     picturesRead: all.length,
     picturesWithText: withText.length,
     withText: withText.map(show),
@@ -3061,13 +3074,15 @@ function timeLimitsFound(run: RunData): Record<string, unknown> {
 const LOOK_ROWS = 25;
 
 /** Every attempt with a field that only changed look when its form was submitted, with where: the page, the state and the attempt. At most 25, with the count of all. */
-function fieldsOnlyChangedLook(forms: FormErrorState[]): { count: number; rows: Record<string, unknown>[] } {
+function fieldsOnlyChangedLook(forms: FormErrorState[]): { count: number; rows: Record<string, unknown>[]; notMeasured?: Record<string, unknown>[] } {
+  const at = (form: FormErrorState, input: string): Record<string, unknown> => ({ page: form.page, ...(form.state ? { state: form.state } : {}), form: form.form, input });
   const rows = forms.flatMap((form) =>
     form.attempts
-      .filter((attempt) => (attempt.styleChangedOnly ?? []).length > 0)
-      .map((attempt) => ({ page: form.page, ...(form.state ? { state: form.state } : {}), form: form.form, input: attempt.input, fields: attempt.styleChangedOnly, screenshot: attempt.screenshot })),
+      .filter((attempt) => measuredOr(attempt.styleChangedOnly ?? [], []).length > 0)
+      .map((attempt) => ({ ...at(form, attempt.input), fields: attempt.styleChangedOnly, screenshot: attempt.screenshot })),
   );
-  return { count: rows.length, rows: rows.slice(0, LOOK_ROWS) };
+  const notRead = forms.flatMap((form) => form.attempts.flatMap((attempt) => (isNotMeasured(attempt.styleChangedOnly) ? [{ ...at(form, attempt.input), reasonNl: attempt.styleChangedOnly.reasonNl }] : [])));
+  return { count: rows.length, rows: rows.slice(0, LOOK_ROWS), ...(notRead.length > 0 ? { notMeasured: notRead } : {}) };
 }
 
 /**
@@ -3245,13 +3260,13 @@ const NOT_EXAMINED = { examined: false, note: "Het gedrag na interactie is in de
 /** Dialogs, side sheets and expanders: what happens to focus when they open and close. */
 export const dialogs: Extractor = (run) =>
   run.states
-    ? { examined: true, method: "Elke unieke knop die geen formulier verstuurt is één keer geactiveerd, eerst met Enter, dan met de spatiebalk, en pas daarna met een muisklik (zie activatedBy). Een reactie is een dialoog, een andere aria-expanded of aria-selected op de knop, een details dat opengaat, een ander adres, of tekst die verschijnt bij de knop (in wat aria-controls noemt, ernaast of in hetzelfde blok; een blok met een landmark of met meer dan een derde van de tekst van de pagina telt niet als blok) of in een statusgebied. Tekst en statusgebieden die veranderen terwijl er niets wordt ingedrukt (een klok, een carrousel die elke dia meldt; eenmaal per pagina twee seconden bekeken), tekst die verschijnt nadat de spatiebalk de pagina scrolde, en wat de muis bij aanwijzen al toont voor de klik, tellen niet. Tekst verder weg op de pagina telt niet mee (elsewhere). Na een reactie is de pagina gelezen tot de tekst twee keer achter elkaar gelijk bleef, hooguit anderhalve seconde, zodat resultaten na \"Laden...\" meetellen. stateChanged is onwaar als alleen tekst veranderde; een aria-expanded die pas na een animatie wisselt, telt als toestand. In appeared staat de tekst die verscheen (hooguit vijf stukken), met where en region; bij een statusgebied de rol en aria-live (statusRegion), hoe het gebied ervoor was (regionBefore) en of het de tekst uit zichzelf voorleest (announced; leeg als het gebied verborgen was of er niet stond en geen alert is). added is waar als het element met de tekst vlak voor het bedienen nog niet in de pagina stond: de pagina voegde het toe, zoals een chat een bericht toevoegt, en liet niet alleen iets zien dat er al stond; in oudere runs ontbreekt het. focusAfter zegt waar de focus daarna staat, transient dat de tekst binnen een seconde vanzelf wegging. Verscheen alleen tekst en is er niets verstuurd of tegengehouden, dan is de knop nog twee keer op dezelfde manier bediend: closesAgain is waar als de pagina na de tweede keer weer was als ervoor en de tekst na de derde keer terug was. Alleen een verzoek aan de site zelf (hetzelfde domein) of aan een adres waar de run mag versturen telt als versturen, en elk bericht over een socket; een telling van bezoeken bij een andere partij niet. Ging er zo iets weg of werd het tegengehouden, dan is de knop niet nog een keer bediend en noemt stoppedBy het eerste verzoek. requestBlocked zegt dat de run tijdens het bedienen een verzoek of bericht tegenhield; de tekst kan dan de reactie op het tegenhouden zijn. kind is dan \"uitklapper\" (closesAgain waar), \"tekst verschenen\" (closesAgain onwaar) of \"tekst verschenen, niet opnieuw bediend\". In runs van vóór deze toevoeging ontbreken stateChanged, appeared en requestBlocked, en telde alleen tekst niet als reactie. Dat is gedaan op een breed scherm en, voor knoppen die alleen op een smal scherm bestaan, op 360 pixels breed (zie viewport). Opende er een dialoog, zijpaneel of uitklapper, dan is vastgelegd waar de focus heen ging, of Tab binnen bleef, of Escape sluit en of de focus terugkeert. Van elke geopende dialoog, uitklapper en elk geopend tabblad is een schermafbeelding gemaakt (screenshot); bij een uitklapper of tabblad staat de knop bovenaan en de geopende inhoud eronder. In runs van vóór deze toevoeging is screenshot bij uitklappers leeg. Bij een knop met kopiëren in naam of titel staat in clipboard wat de pagina tijdens het activeren naar het klembord schreef en of de browser het aannam; het klembord zelf is niet gelezen. `triggerState` geeft van de knop `aria-expanded` (bij een summary of de details open zijn), `aria-selected` en `aria-pressed` vóór en na het bedienen; null is niet gezet. Bij een uitklapper of tabblad zegt `revealed` welk deel zichtbaar werd: het element dat `aria-controls` noemt, of anders het grootste deel dat zichtbaar werd (`where`), met de bedieningselementen erin en hun rol en naam (`controls`). Bij een uitklapper staan in `engineFailures` alleen de fouten en open vragen van de regel-engines op elementen in dat deel. `focusToOpened` zegt of de focus bij openen naar binnen ging (`movedOnOpen`) en anders na hoeveel Tab-stops vanaf de knop hij daar aankwam (`stopsBefore`, de eerste stops ertussen in `between`); `reached` onwaar wil zeggen: niet binnen `stopsWalked` keer Tab. Neemt wat openging de focus, dan is daarbinnen ook getabd en Escape geprobeerd, zoals bij een dialoog. Sluit Escape een dialoog of paneel niet, dan is de eigen sluitknop (een naam met sluit, close of ×) met Enter en daarna met de spatiebalk bediend: `closedBy` is \"Escape\", \"sluitknop\" of null, en `closeControl` noemt die knop, of het toetsenbord hem bereikt (`keyboard`), of hij sloot (`closes`) en of de focus naar de knop terugging. Een sluitknop die het toetsenbord niet bereikt, is niet aangeklikt. `modelState` is de toestand uit het sitemodel die de knop opende, null als het geen enkele is. In oudere runs ontbreken deze velden.", triggersExamined: run.states.examined.triggers, stepsNotExamined: notExaminedSteps(run, ["forms"]), dialogs: run.states.dialogs.map(dialogRow) }
+    ? { examined: true, method: "Elke unieke knop die geen formulier verstuurt is één keer geactiveerd, eerst met Enter, dan met de spatiebalk, en pas daarna met een muisklik (zie activatedBy). Een reactie is een dialoog, een andere aria-expanded of aria-selected op de knop, een details dat opengaat, een ander adres, of tekst die verschijnt bij de knop (in wat aria-controls noemt, ernaast of in hetzelfde blok; een blok met een landmark of met meer dan een derde van de tekst van de pagina telt niet als blok) of in een statusgebied. Tekst en statusgebieden die veranderen terwijl er niets wordt ingedrukt (een klok, een carrousel die elke dia meldt; eenmaal per pagina twee seconden bekeken), tekst die verschijnt nadat de spatiebalk de pagina scrolde, en wat de muis bij aanwijzen al toont voor de klik, tellen niet. Tekst verder weg op de pagina telt niet mee (elsewhere). Na een reactie is de pagina gelezen tot de tekst twee keer achter elkaar gelijk bleef, hooguit anderhalve seconde, zodat resultaten na \"Laden...\" meetellen. stateChanged is onwaar als alleen tekst veranderde; een aria-expanded die pas na een animatie wisselt, telt als toestand. In appeared staat de tekst die verscheen (hooguit vijf stukken), met where en region; bij een statusgebied de rol en aria-live (statusRegion), hoe het gebied ervoor was (regionBefore) en of het de tekst uit zichzelf voorleest (announced; leeg als het gebied verborgen was of er niet stond en geen alert is). added is waar als het element met de tekst vlak voor het bedienen nog niet in de pagina stond: de pagina voegde het toe, zoals een chat een bericht toevoegt, en liet niet alleen iets zien dat er al stond; in oudere runs ontbreekt het. focusAfter zegt waar de focus daarna staat, transient dat de tekst binnen een seconde vanzelf wegging. Verscheen alleen tekst en is er niets verstuurd of tegengehouden, dan is de knop nog twee keer op dezelfde manier bediend: closesAgain is waar als de pagina na de tweede keer weer was als ervoor en de tekst na de derde keer terug was. Alleen een verzoek aan de site zelf (hetzelfde domein) of aan een adres waar de run mag versturen telt als versturen, en elk bericht over een socket; een telling van bezoeken bij een andere partij niet. Ging er zo iets weg of werd het tegengehouden, dan is de knop niet nog een keer bediend en noemt stoppedBy het eerste verzoek. requestBlocked zegt dat de run tijdens het bedienen een verzoek of bericht tegenhield; de tekst kan dan de reactie op het tegenhouden zijn. kind is dan \"uitklapper\" (closesAgain waar), \"tekst verschenen\" (closesAgain onwaar) of \"tekst verschenen, niet opnieuw bediend\". In runs van vóór deze toevoeging ontbreken stateChanged, appeared en requestBlocked, en telde alleen tekst niet als reactie. Dat is gedaan op een breed scherm en, voor knoppen die alleen op een smal scherm bestaan, op 360 pixels breed (zie viewport). Opende er een dialoog, zijpaneel of uitklapper, dan is vastgelegd waar de focus heen ging, of Tab binnen bleef, of Escape sluit en of de focus terugkeert. Van elke geopende dialoog, uitklapper en elk geopend tabblad is een schermafbeelding gemaakt (screenshot); bij een uitklapper of tabblad staat de knop bovenaan en de geopende inhoud eronder. In runs van vóór deze toevoeging is screenshot bij uitklappers leeg. Bij een knop met kopiëren in naam of titel staat in clipboard wat de pagina tijdens het activeren naar het klembord schreef en of de browser het aannam; het klembord zelf is niet gelezen. `triggerState` geeft van de knop `aria-expanded` (bij een summary of de details open zijn), `aria-selected` en `aria-pressed` vóór en na het bedienen; null is niet gezet. Bij een uitklapper of tabblad zegt `revealed` welk deel zichtbaar werd: het element dat `aria-controls` noemt, of anders het grootste deel dat zichtbaar werd (`where`), met de bedieningselementen erin en hun rol en naam (`controls`). Bij een uitklapper staan in `engineFailures` alleen de fouten en open vragen van de regel-engines op elementen in dat deel. `focusToOpened` zegt of de focus bij openen naar binnen ging (`movedOnOpen`) en anders na hoeveel Tab-stops vanaf de knop hij daar aankwam (`stopsBefore`, de eerste stops ertussen in `between`); `reached` onwaar wil zeggen: niet binnen `stopsWalked` keer Tab. Neemt wat openging de focus, dan is daarbinnen ook getabd en Escape geprobeerd, zoals bij een dialoog. Sluit Escape een dialoog of paneel niet, dan is de eigen sluitknop (een naam met sluit, close of ×) met Enter en daarna met de spatiebalk bediend: `closedBy` is \"Escape\", \"sluitknop\" of null, en `closeControl` noemt die knop, of het toetsenbord hem bereikt (`keyboard`), of hij sloot (`closes`) en of de focus naar de knop terugging. Een sluitknop die het toetsenbord niet bereikt, is niet aangeklikt. `modelState` is de toestand uit het sitemodel die de knop opende, null als het geen enkele is. Staat er in plaats van een waarde `notMeasured`, dan is dat veld niet gemeten en zegt `reasonNl` waarom: dat is geen uitkomst \"niets gevonden\" of \"nee\". Kijk daar zelf voordat je er iets op baseert. In oudere runs ontbreken deze velden.", triggersExamined: run.states.examined.triggers, stepsNotExamined: notExaminedSteps(run, ["forms"]), dialogs: run.states.dialogs.map(dialogRow) }
     : NOT_EXAMINED;
 
 /** A dialog row without what belongs to other criteria: the structure and images of what opened, and the measurements in an unknown dialog, are under `revealedContent`. */
 function dialogRow(dialog: DialogState): Record<string, unknown> {
   const { revealed, unknownDialog: _measured, ...rest } = dialog;
-  if (!revealed) return revealed === undefined ? rest : { ...rest, revealed };
+  if (!revealed || isNotMeasured(revealed)) return revealed === undefined ? rest : { ...rest, revealed };
   const { headings: _headings, boldOnly: _boldOnly, lists: _lists, tables: _tables, images: _images, ...kept } = revealed;
   return { ...rest, revealed: kept };
 }
@@ -3270,32 +3285,39 @@ const REVEALED_METHOD: Record<string, string> = {
  */
 export const revealedContent: Extractor = (run, criterion) => {
   if (!run.states) return NOT_EXAMINED;
-  const method = `${REVEALED_METHOD[criterion] ?? ""} Rijen die op meer pagina's of breedtes hetzelfde zeggen, staan één keer, met de plekken in \`seenOn\`; na ${REVEALED_ROWS} rijen telt \`moreRows\` de rest.`;
+  const method = `${REVEALED_METHOD[criterion] ?? ""} Rijen die op meer pagina's of breedtes hetzelfde zeggen, staan één keer, met de plekken in \`seenOn\`; na ${REVEALED_ROWS} rijen telt \`moreRows\` de rest. Wat openging en niet te lezen was, staat onder \`notMeasured\` met de reden; daar is niet vastgesteld dat er niets in zit.`;
   if (!REVEALED_METHOD[criterion]) return { examined: false, note: `Voor ${criterion} levert dit onderdeel niets.` };
   const opened = run.states.dialogs.filter((dialog) => dialog.opened);
   if (!opened.some((dialog) => dialog.triggerState !== undefined)) return { examined: false, note: "In deze run is niet vastgelegd wat een bediende knop liet verschijnen; dat kwam in een latere versie van loep." };
   const at = (dialog: DialogState): Record<string, unknown> => ({ page: dialog.page, viewport: dialog.viewport, trigger: dialog.trigger, kind: dialog.kind, screenshot: dialog.screenshot });
-  const failures = (dialog: DialogState): DialogState["engineFailures"] => dialog.engineFailures.filter((failure) => failure.criteria.includes(criterion));
+  const failures = (dialog: DialogState) => {
+    const found = dialog.engineFailures;
+    return isNotMeasured(found) ? found : found.filter((failure) => failure.criteria.includes(criterion));
+  };
+  const nothing = (found: ReturnType<typeof failures>): boolean => !isNotMeasured(found) && found.length === 0;
   if (criterion === "1.3.1" || criterion === "1.1.1") {
-    const revealed = opened.filter((dialog) => dialog.revealed);
-    const inModel = revealed.filter((dialog) => dialog.modelState).length;
+    const revealed = opened.flatMap((dialog) => {
+      const region = measuredOr(dialog.revealed, null);
+      return region ? [{ dialog, region }] : [];
+    });
+    const notRead = opened.flatMap((dialog) => (isNotMeasured(dialog.revealed) ? [openedNotRead(dialog, dialog.revealed)] : dialog.enginesNotRun ? [openedNotRead(dialog, dialog.enginesNotRun)] : []));
+    const inModel = revealed.filter(({ dialog }) => measuredOr(dialog.modelState, null)).length;
     // The file name of what the browser showed (currentSrc on both sides); an image without a source is never taken for another.
     const fileOf = (src: string | null | undefined): string => (src ?? "").split("/").pop()!.split("?")[0]!;
     const shownOnPages = new Set(run.pages.flatMap((page) => page.facts.images.filter((image) => image.visible && fileOf(image.src) !== "").map((image) => `${fileOf(image.src)}|${image.alt}`)));
     const rows = revealed
-      .filter((dialog) => !dialog.modelState)
-      .flatMap((dialog): Record<string, unknown>[] => {
-        const region = dialog.revealed!;
+      .filter(({ dialog }) => !measuredOr(dialog.modelState, null))
+      .flatMap(({ dialog, region }): Record<string, unknown>[] => {
         const found = failures(dialog);
         if (criterion === "1.3.1") {
-          if (region.headings.length === 0 && region.boldOnly.length === 0 && found.length === 0) return [];
+          if (region.headings.length === 0 && region.boldOnly.length === 0 && nothing(found)) return [];
           return [{ ...at(dialog), where: region.where, headings: region.headings, boldOnly: region.boldOnly, lists: region.lists, tables: region.tables, engineFailures: found }];
         }
         const images = region.images.filter((image) => !image.src || !shownOnPages.has(`${image.src}|${image.alt}`));
-        if (images.length === 0 && found.length === 0) return [];
+        if (images.length === 0 && nothing(found)) return [];
         return [{ ...at(dialog), where: region.where, images, engineFailures: found }];
       });
-    return { examined: true, method, revealedParts: revealed.length, inModel, ...groupedRows(rows) };
+    return { examined: true, method, revealedParts: revealed.length, inModel, ...groupedRows(rows), ...(notRead.length > 0 ? { notMeasured: notRead } : {}) };
   }
   const unknown = opened.filter((dialog) => dialog.unknownDialog);
   const part = criterion === "1.4.3" ? "contrast" : criterion === "2.5.8" ? "targets" : "focus";
@@ -3406,7 +3428,7 @@ export const confirmationWeight = (form: Pick<FormErrorState, "confirmationStep"
 const unsentCandidate = (form: FormErrorState): boolean => form.fields.length === 0 && form.confirmationStep === "cannotTell" && form.confirmation?.seenBy === "opmaak";
 
 export function confirmationRows(forms: FormErrorState[]): Record<string, unknown> {
-  const judged = forms.filter((form) => form.confirmationStep !== undefined && (form.confirmation?.transactionWords.length ?? 0) > 0);
+  const judged = forms.filter((form) => form.confirmationStep !== undefined && (form.markupNotRead !== undefined || (form.confirmation?.transactionWords.length ?? 0) > 0));
   // One form on several pages is one entry, with what the strongest of its results says.
   const grouped = new Map<string, { form: FormErrorState; pages: string[] }>();
   for (const form of judged) {
@@ -3430,6 +3452,7 @@ export function confirmationRows(forms: FormErrorState[]): Record<string, unknow
     writeHeldBack: form.confirmation!.writeHeldBack,
     ...(form.fields.length === 0 ? { submitted: false } : {}),
     nl: form.confirmation!.nl,
+    ...(form.markupNotRead ? { markupNotRead: true } : {}),
   });
   const entries = [...grouped.values()];
   return {
@@ -3454,7 +3477,8 @@ function afterFilledSubmit(run: RunData): Record<string, unknown> {
     states: states.map((state) => {
       const after = run.stateEvidence![state.id]!.timeLimitsAfterSubmit!;
       if (!after.submitted) return { state: state.id, page: labelOf(state.url), form: after.form, sent: false, notSentNl: after.notSubmittedNl };
-      if (!after.messages) return { state: state.id, page: labelOf(state.url), form: after.form, sent: true, messagesRecorded: false, note: "Bij dit versturen zijn de meldingen niet vastgelegd: de run is van voor deze meting of het vastleggen mislukte." };
+      if (!after.messages) return { state: state.id, page: labelOf(state.url), form: after.form, sent: true, messagesRecorded: false, note: "Bij dit versturen zijn de meldingen niet vastgelegd: de run is van voor deze meting." };
+      if (isNotMeasured(after.messages)) return { state: state.id, page: labelOf(state.url), form: after.form, sent: true, messages: after.messages };
       return {
         state: state.id,
         page: labelOf(state.url),
@@ -3524,10 +3548,15 @@ function hoverAndFocus(run: RunData): Record<string, unknown> {
   const swept = (run.contrast ?? []).filter((entry) => entry.width === undefined && entry.hoverFocus !== undefined);
   const fromSweep = swept.flatMap((entry) => entry.hoverFocus!.rows.map((row) => ({ ...row, page: label.get(entry.slug) ?? entry.slug, scheme: entry.scheme as string, state: undefined as string | undefined, viewport: undefined as string | undefined })));
   const fromProbe = (run.states?.hoverContrast ?? []).filter((entry) => swept.length === 0 || entry.state !== undefined || entry.viewport !== undefined).map((entry) => ({ ...entry, scheme: "light" }));
+  const notRead: Record<string, unknown>[] = [];
   const measured = [...fromSweep, ...fromProbe];
   if (swept.length === 0 && !run.states?.hoverContrast) return { examined: false, note: "De tekst van links en knoppen bij aanwijzen en bij focus is in deze run niet gemeten." };
   const combos = new Map<string, { scheme: string; trigger: string; foreground: string; background: string | null; ratio: number | null; required: number; outcome: string; reason: string | null; texts: number; examples: { page: string; control: string; text: string; where: string }[] }>();
   for (const entry of measured) {
+    if (isNotMeasured(entry.texts)) {
+      notRead.push({ on: entry.state ?? entry.page, ...(entry.viewport ? { viewport: entry.viewport } : {}), control: entry.control, trigger: entry.trigger, where: entry.where, reasonNl: entry.texts.reasonNl });
+      continue;
+    }
     for (const text of entry.texts) {
       const key = [entry.scheme, entry.trigger, text.outcome, text.foreground, text.background, text.required, text.reason?.replace(/\d+%/, "")].join("|");
       const combo = combos.get(key) ?? { scheme: entry.scheme, trigger: entry.trigger, foreground: text.foreground, background: text.background, ratio: text.ratio, required: text.required, outcome: text.outcome, reason: text.reason, texts: 0, examples: [] };
@@ -3553,8 +3582,9 @@ function hoverAndFocus(run: RunData): Record<string, unknown> {
           ? "Elke unieke link en knop van de site is één keer met de muis aangewezen en één keer met het toetsenbord gefocust. Terwijl de aanwijzer of de focus erop stond, is van de tekst erin de kleur gelezen en de achtergrond afgelezen van een schermafbeelding van het venster, zoals bij de meting in rust. Een link of knop die op meer pagina's staat, is op de eerste pagina gemeten. Alleen in het lichte kleurenschema en in het standaardvenster."
           : "De links en knoppen van de site zijn ingedeeld in soorten naar uiterlijk en gedrag: dezelfde rol, in hetzelfde paginagebied en hetzelfde onderdeel, met dezelfde grootte binnen een marge, dezelfde kleuren in rust en dezelfde stijlregels bij aanwijzen en focus. Van elke soort zijn er hooguit `perKind` met de muis aangewezen en met het toetsenbord gefocust (`kinds`, `kindsNotExamined`; dat laatste hoort 0 te zijn). Terwijl de aanwijzer of de focus erop stond, is van de tekst erin de kleur gelezen en de achtergrond afgelezen van een schermafbeelding van het venster, zoals bij de meting in rust. Gemeten in het standaardvenster, op één pagina per paginatype in een venster van 360 pixels breed en in elke toestand uit het sitemodel. Alleen in het lichte kleurenschema.",
     schemes: swept.length > 0 ? ["light", "dark"].filter((scheme) => swept.some((entry) => entry.scheme === scheme)) : ["light"],
+    ...(notRead.length > 0 ? { notMeasured: notRead } : {}),
     ...(swept.length > 0 ? { linksAndButtons: { light: perScheme("light"), dark: perScheme("dark") } } : {}),
-    controlsMeasured: new Set(measured.map((entry) => `${entry.scheme}|${entry.state ?? ""}|${entry.viewport ?? ""}|${entry.where}`)).size,
+    controlsMeasured: new Set(measured.filter((entry) => !isNotMeasured(entry.texts)).map((entry) => `${entry.scheme}|${entry.state ?? ""}|${entry.viewport ?? ""}|${entry.where}`)).size,
     ...(swept.length === 0 && coverage?.kinds === undefined
       ? coverage
         ? { controlsNotExamined: coverage.notExamined, limit: coverage.limit, notExaminedExamples: coverage.notExaminedExamples }
@@ -3696,6 +3726,7 @@ function pointedAtNonText(run: RunData): Record<string, unknown> {
       candidates.set(key, { control: row.control, ...candidate, on: own.length > 0 && row.state ? `${row.state} op ${row.page}` : on, where: row.where, occurrences: 1 });
     }
   };
+  const notRead = rows.flatMap((row) => (row.failed ? [{ on: row.state ?? row.page, ...(row.viewport ? { viewport: row.viewport } : {}), control: row.control, where: row.where, reasonNl: row.failed.reasonNl }] : []));
   for (const row of rows) {
     // The boundary stands out when its edge or its fill does: the better of the two is the one shown.
     const edgeWins = (row.boundary?.edgeRatio ?? 0) >= (row.boundary?.fillRatio ?? 0);
@@ -3707,7 +3738,8 @@ function pointedAtNonText(run: RunData): Record<string, unknown> {
   return {
     examined: true,
     method: "Bij de proef met aanwijzen is van elk aangewezen bedieningselement, terwijl de muis erboven stond, de rand en het vlak vergeleken met de omgeving, en het pictogram en de lijnen en vlakken van de tekening erin met wat eronder ligt. Wat 3:1 niet haalt, staat hier als kandidaat. Een link zonder eigen rand of vlak valt hierbuiten: verandert bij aanwijzen alleen de kleur van de tekst, dan hoort dat bij 1.4.3. Alleen in het lichte kleurenschema; de rust- en focustoestand staan elders in dit dossier.",
-    controlsMeasured: new Set(rows.map((row) => `${row.state ?? ""}|${row.viewport ?? ""}|${row.where}`)).size,
+    ...(notRead.length > 0 ? { notMeasured: notRead } : {}),
+    controlsMeasured: new Set(rows.filter((row) => !row.failed).map((row) => `${row.state ?? ""}|${row.viewport ?? ""}|${row.where}`)).size,
     candidates: listed.filter((row) => row.outcome === "kandidaat"),
     cantTell: listed.filter((row) => row.outcome === "cantTell"),
   };
@@ -3839,7 +3871,9 @@ export const focusChanges: Extractor = (run) => ({
         method: "Elke reeks elementen die met de pijltjestoetsen focus krijgt, is opnieuw doorlopen. Na elke toetsaanslag is gecontroleerd of het adres en het aantal open vensters gelijk bleven.",
         listsExamined: run.states.arrowFocus.length,
         elementsFocused: run.states.arrowFocus.reduce((sum, entry) => sum + entry.steps, 0),
-        contextChanges: run.states.arrowFocus.filter((entry) => entry.contextChange !== null),
+        contextChanges: run.states.arrowFocus.filter((entry) => entry.contextChange !== null && !isNotMeasured(entry.contextChange)),
+        // Walks of which it could not be told whether the context changed, with why.
+        notMeasured: run.states.arrowFocus.flatMap(({ contextChange, ...entry }) => (isNotMeasured(contextChange) ? [{ ...entry, reasonNl: contextChange.reasonNl }] : [])),
         // Lists and menus that only exist in a state of the site model, such as an opened menu; a row with `state` was walked there.
         inStates: inStatesSummary(run, run.states.arrowFocusInStates, (row) => row.walks > 0),
         ...blockedStepsField(run, ["arrows"]),

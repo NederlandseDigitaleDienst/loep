@@ -12,6 +12,7 @@ import { heldBackSearches, heldBackSearchNl, recordReads, type HeldBackSearch } 
 import { makeWorkDir } from "../lib/workdir.ts";
 import { notFoundProbes, siteLabel } from "../lib/origins.ts";
 import { mailboxForRun } from "../lib/mailbox.ts";
+import { isNotMeasured, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 import { textHasTerm } from "../lib/searchterm.ts";
 import { sendRefusalsForRun } from "../lib/sendrefusals.ts";
 import { writeOriginsOf, writesForRun, writesSentForRun } from "../lib/writes.ts";
@@ -338,11 +339,11 @@ function blockadeStopNl(runDir: string): string | null {
  * the blockers closed, in the default window and in a narrow one. `stop` is asked before each page:
  * a caller that must not go on while the site is not asked throws from it.
  */
-export async function countOperables(env: Env, model: SiteModel, recipes: Record<string, Recipe>, stop?: () => void): Promise<{ counted: CountedPage[]; problems: string[]; widths: ({ pageType: string } & WidthsForExplorer)[]; leftScope: string[] }> {
+export async function countOperables(env: Env, model: SiteModel, recipes: Record<string, Recipe>, stop?: () => void): Promise<{ counted: CountedPage[]; problems: string[]; widths: ({ pageType: string } & (WidthsForExplorer | NotMeasured))[]; leftScope: string[] }> {
   const counted: CountedPage[] = [];
   const problems: string[] = [];
   const leftScope: string[] = [];
-  const widths: ({ pageType: string } & WidthsForExplorer)[] = [];
+  const widths: ({ pageType: string } & (WidthsForExplorer | NotMeasured))[] = [];
   for (const type of model.pageTypes) {
     stop?.();
     let surface: Awaited<ReturnType<typeof openSurface>>["surface"] | null = null;
@@ -360,7 +361,7 @@ export async function countOperables(env: Env, model: SiteModel, recipes: Record
       const wide = await pageOperables(surface.page, { focusProbe: true });
       // The same scan of the widths in between as the sweep makes: a control that only shows there is tried at such a width.
       // Whatever the probe above left open shows at every width, so the scan does not report it as only between widths.
-      widths.push({ pageType: type.id, ...(await controlsBetweenWidths(surface.page).catch(() => ({ breakpoints: [], controls: [] }))) });
+      widths.push({ pageType: type.id, ...(await orNotMeasured("welke bedieningselementen alleen tussen de gemeten breedtes in beeld staan", controlsBetweenWidths(surface.page))) });
       await surface.page.setViewportSize(NARROW);
       await surface.page.waitForTimeout(300);
       const narrow = await pageOperables(surface.page, { focusProbe: true });
@@ -382,12 +383,17 @@ export async function countOperables(env: Env, model: SiteModel, recipes: Record
  * recorded at such a width for: where it shows and the width to open the page at. A hint, not a
  * problem: the explorer decides whether it is a part of its own.
  */
-export function widthHints(model: SiteModel, recipes: Record<string, Recipe>, scanned: ({ pageType: string } & WidthsForExplorer)[]): string[] {
+export function widthHints(model: SiteModel, recipes: Record<string, Recipe>, scanned: ({ pageType: string } & (WidthsForExplorer | NotMeasured))[]): string[] {
   const recorded = [...model.components.map((entry) => ({ recipe: entry.recipe, pageTypes: entry.pageTypes as string[] | null })), ...model.processes.map((entry) => ({ recipe: entry.recipe, pageTypes: null }))]
     .map((entry) => ({ width: entry.recipe ? recipes[entry.recipe]?.start?.width : undefined, pageTypes: entry.pageTypes }))
     .filter((entry): entry is { width: number; pageTypes: string[] | null } => entry.width !== undefined);
   const byControl = new Map<string, { control: string; shownAt: number[]; pageTypes: string[] }>();
+  const notScanned: string[] = [];
   for (const type of scanned) {
+    if (isNotMeasured(type)) {
+      notScanned.push(`Op paginatype ${type.pageType}: ${type.reasonNl}. Verklein daar het venster zelf en kijk of er een knop of menu verschijnt dat op ${MEASURED_WIDTHS.join(", ")} niet te zien is.`);
+      continue;
+    }
     for (const control of type.controls) {
       const [low, high] = [Math.min(...control.shownAt), Math.max(...control.shownAt)];
       if (recorded.some((entry) => entry.width >= low && entry.width <= high && (entry.pageTypes === null || entry.pageTypes.includes(type.pageType)))) continue;
@@ -396,11 +402,12 @@ export function widthHints(model: SiteModel, recipes: Record<string, Recipe>, sc
       byControl.set(control.where, entry);
     }
   }
-  return [...byControl.values()].map((entry) => {
+  const hints = [...byControl.values()].map((entry) => {
     const [low, high] = [Math.min(...entry.shownAt), Math.max(...entry.shownAt)];
     const types = entry.pageTypes.length > 3 ? `${entry.pageTypes.slice(0, 3).join(", ")} en ${entry.pageTypes.length - 3} meer` : entry.pageTypes.join(", ");
     return `${entry.control} staat alleen ${low === high ? `op ${low}` : `tussen ${low} en ${high}`} pixels breed in beeld, op geen van ${MEASURED_WIDTHS.join(", ")} (paginatype ${types}). Open de pagina met --width ${widthToTry(entry.shownAt)} en bedien het daar; lukt dat niet, leg het dan vast met "recipe": null en zeg in notOpenedNl op welke breedte je het probeerde.`;
   });
+  return [...hints, ...notScanned];
 }
 
 /**

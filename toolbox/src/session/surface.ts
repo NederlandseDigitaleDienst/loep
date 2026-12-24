@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext, ElementHandle, Frame, Page, Response } from "playwright";
 import { frameAsPage, frameRecord } from "../browser/frame.ts";
 import { INPAGE_PATH, loadPage, newContext, PAUSE_IN_PAGE_SECONDS, settlePage, type LoadResult } from "../browser/session.ts";
+import { isNotMeasured, orNotMeasured } from "../lib/not-measured.ts";
 import { LoginExpired, loginExpiredMessageNl, loginForRun, LOGOUT_REFUSED_NL, logsOut } from "../lib/login.ts";
 import { loginHolds } from "./probe.ts";
 import { setRunReads, type ReadRequest } from "../lib/reads.ts";
@@ -326,14 +327,25 @@ export async function locate(surface: Surface, path: string[]): Promise<{ surfac
 }
 
 /** The surface itself and every embedded frame in it that a visitor sees and that can be read, in the order of the document. */
-export async function documents(surface: Surface): Promise<Surface[]> {
-  const found = [surface];
-  const frames = await tgs<{ path: string[] }[]>(surface, "frames").catch(() => []);
+export const documents = async (surface: Surface): Promise<Surface[]> => (await documentsOf(surface)).read;
+
+/** The same, with the visible frames that were not read: empty, not loaded, or without scripts. What is not found there may still be there. */
+async function documentsOf(surface: Surface): Promise<{ read: Surface[]; notRead: string[] }> {
+  const read = [surface];
+  const notRead: string[] = [];
+  const frames = await orNotMeasured("welke ingesloten vensters er zijn", tgs<{ path: string[] }[]>(surface, "frames"));
+  if (isNotMeasured(frames)) return { read, notRead: [frames.reasonNl] };
   for (const element of frames) {
-    const inner = await enter(surface, element.path).catch(() => null);
-    if (inner) found.push(...(await documents(inner)));
+    const inner = await enter(surface, element.path).catch(() => null); // empty: named in `notRead` below
+    if (!inner) {
+      notRead.push(fromTab(surface, element.path).join(" >>> "));
+      continue;
+    }
+    const within = await documentsOf(inner);
+    read.push(...within.read);
+    notRead.push(...within.notRead);
   }
-  return found;
+  return { read, notRead };
 }
 
 /** A frame in the words of a visitor: its title when it has one, and where its document comes from. */
@@ -398,6 +410,8 @@ export interface Found {
   total: number;
   hidden: number;
   items: TargetInfo[];
+  /** Embedded windows a visitor sees that could not be searched, by their place: nothing found says nothing about those. Absent when every one was. */
+  notSearched?: string[];
 }
 
 /**
@@ -420,19 +434,24 @@ export async function find(surface: Surface, kind: string, wanted: string, max: 
     if (problem !== null) throw new Error(problem);
   }
   const all: Found = { total: 0, hidden: 0, items: [] };
-  for (const [index, document] of (await documents(surface.top)).entries()) {
+  const { read, notRead } = await documentsOf(surface.top);
+  for (const [index, document] of read.entries()) {
     await syncRefs(document);
-    // A query that is wrong is wrong on the page itself; a frame that cannot answer is left out.
+    // A query that is wrong is wrong on the page itself; a frame that cannot answer is named.
     const found = await tgs<Found>(document, "find", kind, wanted, max).catch((error: Error) => {
       if (index === 0) throw error;
-      return null;
+      return null; // empty: named in `notRead` below
     });
-    if (!found) continue;
+    if (!found) {
+      notRead.push(document.frame!.path.join(" >>> "));
+      continue;
+    }
     all.total += found.total;
     all.hidden += found.hidden;
     all.items.push(...found.items.map((item) => outward(document, item)));
   }
   all.items = all.items.slice(0, max);
+  if (notRead.length > 0) all.notSearched = notRead;
   return all;
 }
 

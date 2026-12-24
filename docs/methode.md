@@ -143,6 +143,12 @@ Het rapport zegt bovenaan, bij de status, hoeveel criteria open zijn en waarom: 
 
 De procedures staan in [procedures/](../procedures/README.md), één per succescriterium. Ze zijn tegelijk de methodebeschrijving en de opdracht aan het model. Elke procedure heeft gesloten beslisregels waarvan de laatste altijd "anders: kan niet bepalen" is.
 
+## Niet gemeten is geen "niets gevonden"
+
+Een meting die mislukt, en een meting die niets vindt, zijn twee uitkomsten. Kan loep een veld niet lezen, omdat de pagina intussen wegging of een aanroep in de pagina faalde, dan staat daar `notMeasured` met de reden (`reasonNl`), en geen lege lijst, `false` of `null`. Dat gaat mee naar het dossier. De bewijspoort maakt er per pagina of toestand een gat van (`not-measured`) dat de veegronde sluit: ze meet dat deel opnieuw. Lukt het dan nog niet, dan is het een beperking en kijkt de beoordelaar zelf. (#180) Dit geldt voor de dialogen en uitklappers, de tekst en de vormen bij aanwijzen en focus, de formulieren, de pijltoetsen, de meldingen na versturen en de smalle breedtes. Een aantal andere proeven geeft bij een fout nog een leeg veld; `toolbox/scripts/empty-catch.json` telt ze per bestand, en `just check` weigert elke nieuwe.
+
+Een instrument dat niets vindt, bewijst ook niet dat er niets is. Een tekstherkenning die op een beeld geen woord leest, zegt iets over de tekstherkenning. `audit check-verdict` weigert daarom een bevinding waarvan elke waarneming een lege uitkomst is: tekstherkenning zonder tekst, `find` zonder treffer, geen beweging, een meting waarvoor geen methode een uitslag gaf, en onder 1.2.2 en 1.2.4 een `media` die geen ondertitelspoor en geen tekst in het beeld las. Een eigen blik op dezelfde plek (`look`, `crop`) of een meting die wel iets vond, hoort erbij. Of de tekst van de bevinding eerlijk zegt wat het instrument zag, controleert de code niet: dat staat in de opdracht. Onder 2.4.1 is een blik niet genoeg, want een skiplink is vaak pas te zien als hij focus heeft. Daar hoort een waarneming bij die elke link ziet, en een wandeling met Tab die eerder stopte telt niet. (#967)
+
 ## Wat de veegronde meet
 
 | Bewijs | Hoe verzameld |

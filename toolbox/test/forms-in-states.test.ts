@@ -17,6 +17,7 @@ import { DEFAULT_DAEMON_LIMITS, Politeness, scopeForRun, type Scope } from "../s
 import { openSurface, type Surface } from "../src/session/surface.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
 import { tempDir } from "./temp-dir.ts";
+import { measured } from "./measured.ts";
 
 /**
  * The form, settings and arrow-key probes in a state of the site model (#832): a later step of an
@@ -108,8 +109,8 @@ test("a form that only exists in a state is tried there without sending anything
   // The name field only turned red when it was left empty: no aria-invalid, no text.
   const empty = form.attempts.find((attempt) => attempt.input === "leeg verstuurd")!;
   assert.deepEqual(empty.invalidFields, []);
-  assert.deepEqual(empty.styleChangedOnly?.map((field) => field.name), ["Naam"]);
-  assert.match(empty.styleChangedOnly![0]!.changes.join(" "), /border: 1px solid rgb\(118, 118, 118\) -> 2px solid rgb\(212, 0, 0\)/);
+  assert.deepEqual(measured(empty.styleChangedOnly)?.map((field) => field.name), ["Naam"]);
+  assert.match(measured(empty.styleChangedOnly)![0]!.changes.join(" "), /border: 1px solid rgb\(118, 118, 118\) -> 2px solid rgb\(212, 0, 0\)/);
   assert.equal(empty.outcome?.nothing, true, "a red border does not hide that no request, message or other page followed");
   // After valid values a look is not compared: a green border there is no error.
   assert.equal(form.attempts.find((attempt) => attempt.input !== "leeg verstuurd" && attempt.input !== "ongeldige invoer")?.styleChangedOnly, undefined);
@@ -156,16 +157,16 @@ test("the arrow-key probe walks a menu that only exists in a state, also one whe
   const { row, found } = await arrowFocusInState(stepTwo(counter), "P1", walked);
   assert.deepEqual([row.examined, row.walks], [true, 3]);
   assert.ok(found.every((entry) => entry.state === "proces-aanvraag-stap-2"));
-  const menu = found.find((entry) => entry.contextChange?.includes("#delen"))!;
+  const menu = found.find((entry) => measured(entry.contextChange)?.includes("#delen"))!;
   assert.equal(menu.key, "ArrowDown");
-  assert.match(menu.contextChange!, /#delen/);
+  assert.match(measured(menu.contextChange)!, /#delen/);
   // The quick bar took the page elsewhere before anything else got focus: a row all the same.
   const away = found.find((entry) => entry.steps === 0)!;
   assert.match(away.fromTabStop, /#weg/);
-  assert.match(away.contextChange!, /kinds\.html/);
+  assert.match(measured(away.contextChange)!, /kinds\.html/);
   // An arrow key that chooses the other radio button makes it save itself: held back, and said.
-  const choice = found.find((entry) => entry.contextChange?.includes("autosave-keuze"))!;
-  assert.match(choice.contextChange!, /verstuurde een verzoek dat iets kan wijzigen: POST \/autosave-keuze \(tegengehouden\)/);
+  const choice = found.find((entry) => measured(entry.contextChange)?.includes("autosave-keuze"))!;
+  assert.match(measured(choice.contextChange)!, /verstuurde een verzoek dat iets kan wijzigen: POST \/autosave-keuze \(tegengehouden\)/);
   // A menu walked once, on a page or in another state, is not walked again.
   const again = await probeArrowFocusInStates(modelWith([stepTwo(counter)]), () => "P1", walked);
   assert.deepEqual([again.rows[0]!.examined, again.rows[0]!.walks, again.found.length], [true, 0, 0]);
@@ -344,7 +345,7 @@ test("with permission a form that only exists in a state is sent once, and an ar
     assert.equal(realSends(again.forms), 1);
     site.requests.length = 0;
     const arrowed = await arrowFocusInState(stepTwoWith({ opened: 0 }, () => surfaceAt("/state-form.html")), "P1", new Set());
-    assert.ok(arrowed.found.some((entry) => entry.contextChange?.includes("autosave-keuze (tegengehouden)")));
+    assert.ok(arrowed.found.some((entry) => measured(entry.contextChange)?.includes("autosave-keuze (tegengehouden)")));
     assert.deepEqual(writesReceived(), [], "the arrow keys sent nothing");
     assert.equal(writeBudget(dir, permission).sent, 1);
   } finally {

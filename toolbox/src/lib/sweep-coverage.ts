@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pageCoverage, stateCoverage } from "./extractors.ts";
+import { findNotMeasured } from "./not-measured.ts";
 import { acceptedGapFor, NOT_OPENED_ON_PAGE_TYPE, notOpenedAdviceNl } from "./sitemodel.ts";
 import type { PageData, RunData } from "./rundata.ts";
 
@@ -50,6 +51,49 @@ export function fixedByReason(reasonNl: string | null | undefined): "sweep" | "e
 }
 
 type CapturedState = NonNullable<RunData["siteStates"]>["states"][number];
+
+/** The check of a value in the evidence that says it was not measured (#180). */
+export const NOT_MEASURED_CHECK = "not-measured";
+/** The reasons one gap names; the count says how many there were. */
+const REASONS_NAMED = 4;
+
+/**
+ * Every value that an instrument marked as not measured, as one gap per page and per state: a new sweep measures it again,
+ * and what still fails after that is a limitation, so that nobody reads it as "nothing found" (#180). The marks stand in
+ * what the interaction probe found, in the colours of links and buttons under the pointer and with focus, and in what a
+ * state kept from sending its form; a measurement of a page that fails as a
+ * whole has no file or says `failedNl`, and is a gap of `coverage`.
+ */
+function notMeasuredGaps(run: RunData): SweepCoverageGap[] {
+  const places = new Map<string, { page: string | null; url: string | null; state: string; marks: { field: string; reasonNl: string }[] }>();
+  const add = (label: string | null, stateId: string | undefined, marks: { field: string; reasonNl: string }[]): void => {
+    if (marks.length === 0) return;
+    const state = stateId === undefined ? undefined : run.siteStates?.states.find((entry) => entry.id === stateId);
+    const key = stateId ?? `page ${label}`;
+    const place = places.get(key) ?? { page: stateId === undefined ? label : null, url: state?.url ?? run.pages.find((page) => page.label === label)?.item.url ?? null, state: stateId ?? "default", marks: [] };
+    place.marks.push(...marks);
+    places.set(key, place);
+  };
+  for (const [part, rows] of Object.entries(run.states ?? {})) {
+    if (!Array.isArray(rows)) continue;
+    for (const row of rows as { page?: string; state?: string }[]) add(row.page ?? null, row.state, findNotMeasured(row, [part]));
+  }
+  for (const entry of run.contrast ?? []) add(run.pages.find((page) => page.item.slug === entry.slug)?.label ?? entry.slug, undefined, findNotMeasured(entry.hoverFocus, ["contrast", "hoverFocus"]));
+  for (const [id, evidence] of Object.entries(run.stateEvidence ?? {})) add(null, id, findNotMeasured(evidence?.timeLimitsAfterSubmit, ["timeLimitsAfterSubmit"]));
+  return [...places.values()].map(({ marks, ...place }) => {
+    const reasons = [...new Set(marks.map((mark) => mark.reasonNl))];
+    const named = `${reasons.slice(0, REASONS_NAMED).join("; ")}${reasons.length > REASONS_NAMED ? `; en ${reasons.length - REASONS_NAMED} andere redenen` : ""}`;
+    const where = place.page === null ? "In deze toestand" : "Op deze pagina";
+    return {
+      check: NOT_MEASURED_CHECK,
+      ...place,
+      measured: { missing: [...new Set(marks.map((mark) => mark.field))].sort(), times: marks.length },
+      missingNl: `${where} mislukte een deel van de metingen (${marks.length} keer): ${named}. Draai de veegronde opnieuw.`,
+      fixedBy: "sweep" as const,
+      limitationNl: `${where} mislukte een deel van de metingen, ook bij een nieuwe poging: ${named}. Wat daar te vinden was, is niet vastgesteld.`,
+    };
+  });
+}
 
 /** Everything the coverage check of the gate collects: the gaps, the warnings, and what becomes a limitation of the run. */
 export function sweepCoverageGaps(run: RunData): { coverage: SweepCoverageGap[]; warnings: SweepCoverageGap[]; limitations: SweepCoverageGap[] } {
@@ -135,6 +179,7 @@ export function sweepCoverageGaps(run: RunData): { coverage: SweepCoverageGap[];
   const hoverLeftOut = run.states?.hoverCoverage?.notExamined ?? 0;
   if (hoverLeftOut > 0) warnings.push({ check: "hover-probe-limit", page: null, url: null, state: "default", missingNl: `De proef met aanwijzen en focus heeft ${hoverLeftOut} ${run.states!.hoverCoverage!.kinds === undefined ? "bedieningselementen" : "soorten bedieningselementen"} niet onderzocht (grens van ${run.states!.hoverCoverage!.limit}); het dossier noemt voorbeelden.` });
 
+  coverage.push(...notMeasuredGaps(run));
   return { coverage, warnings, limitations };
 }
 

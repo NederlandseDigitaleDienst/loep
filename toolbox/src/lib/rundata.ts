@@ -103,6 +103,7 @@ import type { Overlay } from "../session/recipe.ts";
 import { readBlockades, type BlockadeEntry } from "../session/blockade.ts";
 import type { StateTabWalk } from "./element-identity.ts";
 import type { EngineRun } from "./engines.ts";
+import type { NotMeasured } from "./not-measured.ts";
 import { readSiteModel, type SiteModel } from "./sitemodel.ts";
 
 export interface AxInfo {
@@ -401,7 +402,22 @@ export interface Appeared {
   revealedCheck?: "wisselt" | "focus erin" | "knop veranderde" | "niet opnieuw bediend";
 }
 
-/** One dialog, sheet or expander that the states probe opened by activating a trigger. */
+/** What one rule of an engine found inside something that opened; see `DialogState.engineFailures`. */
+export interface EngineFailure {
+  engine: string;
+  rule: string;
+  outcome: string;
+  criteria: string[];
+  nodes: number;
+  message: string;
+  targets?: string[];
+  notLocated?: number;
+}
+
+/**
+ * One dialog, sheet or expander that the states probe opened by activating a trigger. A field with `NotMeasured` says that
+ * reading it did not work, with why: unlike null, false or an empty list it is no answer about the site (#180).
+ */
 export interface DialogState {
   page: string;
   /** Window size at which the trigger was visible and activated. */
@@ -421,8 +437,8 @@ export interface DialogState {
   focusStaysInside: boolean | null;
   /** Where focus went when Tab left the dialog; absent when it stayed inside. */
   focusLeftTo?: string;
-  escapeCloses: boolean | null;
-  focusReturnsToTrigger: boolean | null;
+  escapeCloses: boolean | null | NotMeasured;
+  focusReturnsToTrigger: boolean | null | NotMeasured;
   controlsInside: { role: string | null; name: string | null }[];
   /**
    * What the engines found inside what opened: `nodes` counts the elements inside it, `targets` names up to three.
@@ -430,7 +446,9 @@ export interface DialogState {
    * One row of engine "loep" says that what opened could not be asked at all, for every criterion at once.
    * In a run from before `targets`, `nodes` of a dialog counted the whole page with the dialog open.
    */
-  engineFailures: { engine: string; rule: string; outcome: string; criteria: string[]; nodes: number; message: string; targets?: string[]; notLocated?: number }[];
+  engineFailures: EngineFailure[] | NotMeasured;
+  /** One of the engines gave no answer there: `engineFailures` is then what the other found. Absent when both did. */
+  enginesNotRun?: NotMeasured;
   screenshot: string | null;
   /**
    * Only for a trigger whose name says it copies: what the page wrote to the clipboard while the
@@ -448,20 +466,20 @@ export interface DialogState {
   /** The request or socket message after which the trigger was not pressed in another way, when nothing showed before it. Absent otherwise. */
   stoppedBy?: string;
   /** The text that appeared or went on activating, with its place and whether a status region tells it. Absent when there was none, and in older runs. */
-  appeared?: Appeared;
+  appeared?: Appeared | NotMeasured;
   /**
    * The state the trigger shows assistive technology through its attributes, before and after it was activated:
    * `aria-expanded` (or the open state of the <details> around a summary), `aria-selected` and `aria-pressed`.
    * Null where the attribute is not set. Absent in older runs.
    */
-  triggerState?: { before: TriggerAttributes | null; after: TriggerAttributes | null };
+  triggerState?: { before: TriggerAttributes | null | NotMeasured; after: TriggerAttributes | null | NotMeasured };
   /** Role and name of the trigger in the accessibility tree after it was activated, also for a trigger that only exists on a narrow screen. Absent in older runs. */
-  triggerRole?: string | null;
-  triggerName?: string | null;
+  triggerRole?: string | null | NotMeasured;
+  triggerName?: string | null | NotMeasured;
   /** The state of the site model whose postcondition the activation made true; null when it matches none. Absent without a site model and in older runs. */
-  modelState?: string | null;
+  modelState?: string | null | NotMeasured;
   /** What became visible when the trigger opened something that is no dialog. Absent for a dialog and in older runs. */
-  revealed?: RevealedRegion | null;
+  revealed?: RevealedRegion | null | NotMeasured;
   /**
    * Where focus goes after opening (#824): whether it moved into what opened, and otherwise how many Tab stops from
    * the trigger come before it gets there. `reached` false means it did not within `stopsWalked` presses. Absent
@@ -484,15 +502,15 @@ export interface DialogState {
    * (null). `closeControl` is the control whose name says it closes, also when the keyboard cannot reach it.
    * Absent in older runs.
    */
-  closedBy?: "Escape" | "sluitknop" | null;
+  closedBy?: "Escape" | "sluitknop" | null | NotMeasured;
   closeControl?: {
     control: string;
     keyboard: boolean;
     closes: boolean | null;
-    focusReturnsToTrigger: boolean | null;
+    focusReturnsToTrigger: boolean | null | NotMeasured;
     /** Why `closes` is null for a control the keyboard reaches: the probe stopped rather than press a key it could not answer for. */
     reasonNl?: string;
-  } | null;
+  } | null | NotMeasured;
   /** Measured only in a dialog that matches no state of the site model, where no other probe looks (1.4.3, 2.5.8, 2.4.7). Absent otherwise. */
   unknownDialog?: UnknownDialogMeasurements;
 }
@@ -567,6 +585,8 @@ export interface FormErrorState {
     transactionWords: string[];
     nl: string;
   };
+  /** Set when the markup of the form could not be read for the step before sending: `confirmationStep` is then `cannotTell`, unless an attempt showed a step. */
+  markupNotRead?: NotMeasured;
   /** Why the form got no (more) attempts: a form without fields is never submitted, and a form that was gone or changed at a later attempt is not looked for elsewhere. Absent when every attempt was made. */
   notAttemptedNl?: string;
   attempts: {
@@ -592,7 +612,7 @@ export interface FormErrorState {
      * as "property: before -> after". Empty when the fields were compared and none changed only in look;
      * absent in older runs, after valid values and when the submission replaced the page.
      */
-    styleChangedOnly?: { name: string | null; changes: string[] }[];
+    styleChangedOnly?: { name: string | null; changes: string[] }[] | NotMeasured;
     newVisibleMessages: string[];
     liveRegionMessages: string[];
     /**
@@ -676,13 +696,13 @@ export interface States {
     states?: { state: string; viewport: string | null; examined: boolean; reasonNl: string | null; controls: number; kinds: number; pointedAt: number }[];
   };
   /** Contrast of the text of links and buttons while pointed at and while they have focus, one measurement per distinct control (WCAG 1.4.3). Light scheme only. */
-  hoverContrast?: { page: string; control: string; where: string; trigger: "hover" | "focus"; state?: string; viewport?: "smal"; texts: { text: string; foreground: string; background: string | null; ratio: number | null; required: number; outcome: string; reason: string | null }[] }[];
+  hoverContrast?: { page: string; control: string; where: string; trigger: "hover" | "focus"; state?: string; viewport?: "smal"; texts: { text: string; foreground: string; background: string | null; ratio: number | null; required: number; outcome: string; reason: string | null }[] | NotMeasured }[];
   /**
    * What is not text in a control while it is pointed at: its boundary against what is around it, its icon and the lines and
    * areas of its drawing (WCAG 1.4.11). A link without a boundary of its own has `boundary` null: a change of only its text
    * colour belongs to 1.4.3. Light scheme only; absent in older runs.
    */
-  hoverNonText?: { page: string; control: string; where: string; state?: string; viewport?: "smal"; boundary: ControlContrast | null; graphic: GraphicContrast | null; shapes: ShapeContrast[] }[];
+  hoverNonText?: { page: string; control: string; where: string; state?: string; viewport?: "smal"; boundary: ControlContrast | null; graphic: GraphicContrast | null; shapes: ShapeContrast[]; /** Set when none of the three could be read. */ failed?: NotMeasured }[];
   /** What the press probe examined and what it left out. Absent in older runs, which stopped at 40 kinds without saying so. */
   downEventCoverage?: {
     limit: number;
@@ -721,7 +741,7 @@ export interface States {
    */
   embedded?: { page: string; url: string; inPlaceOn: string | null; apartNl: string | null; failedNl: string[] }[];
   /** Whether moving focus with the arrow keys inside a list or menu changed the address or opened a window (WCAG 3.2.1). */
-  arrowFocus?: { page: string; /** The state of the site model the walk was made in; absent for a walk on a page. */ state?: string; fromTabStop: string; key: string; steps: number; contextChange: string | null }[];
+  arrowFocus?: { page: string; /** The state of the site model the walk was made in; absent for a walk on a page. */ state?: string; fromTabStop: string; key: string; steps: number; contextChange: string | null | NotMeasured }[];
   /** Only in a run with a site model: blockers that came up during the probe although they were closed before, and whether they were closed again. */
   blockers?: {
     closedOnPage: number;
