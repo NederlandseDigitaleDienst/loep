@@ -112,7 +112,7 @@ test("a player of a state that was measured inside an embedded window is looked 
 
 test("a hidden player with nothing to play keeps one row for the whole site", async () => {
   const own = join(run, "verborgen");
-  const element = (visible: boolean, src: string | null) => ({ tag: "audio", src, visible, path: ["#lees"], frame: null, attributes: {}, listen: { src, section: { text: "" } } });
+  const element = (visible: boolean, src: string | null) => ({ tag: "audio", src, visible, path: ["#lees"], frame: null, attributes: {}, listen: { src, tracks: [], section: { text: "" } } });
   const pages = ["een", "twee"];
   for (const page of pages) {
     mkdirSync(join(own, "pages", page), { recursive: true });
