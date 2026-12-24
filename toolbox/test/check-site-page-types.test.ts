@@ -8,6 +8,7 @@ import { inventory } from "../src/commands/inventory.ts";
 import { readJson } from "../src/lib/canonical.ts";
 import { ALL_PAGE_TYPES, NOT_OPENED_ON_PAGE_TYPE, notOpenedAdviceNl, searchTermForRun, type SiteModel } from "../src/lib/sitemodel.ts";
 import { Daemon } from "../src/session/daemon.ts";
+import { writeSignedObservation } from "./fixtures/signed-observation.ts";
 import { tempDir } from "./temp-dir.ts";
 
 /**
@@ -245,8 +246,7 @@ test("check-site names a blocked request the run may send as a rule that no long
     // The right to send to its own address, as --allow-writes records it for a site on this machine.
     const recorded = JSON.parse(manifest) as Record<string, unknown>;
     writeFileSync(manifestPath, JSON.stringify({ ...recorded, writes: { origin, local: true, declaredBy: null, declaredAt: "2026-11-30T10:00:00.000Z" } }));
-    mkdirSync(evidence, { recursive: true });
-    writeFileSync(join(evidence, "0001.json"), JSON.stringify({ id: "verken-724-0001", blocked: [refusal] }));
+    writeSignedObservation(run, "verken-724", 1, { blocked: [refusal] });
     zoeken.blockedRequests = [{ method: "POST", address: `${new URL(origin).host}/admin-ajax.php` }];
     write();
     const check = await checkSite(run, { navigationDelayMs: 20 });
