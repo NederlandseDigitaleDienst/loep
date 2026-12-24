@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ariaLabelReplacesText, bypass, colourOnly, contrast, controls, dialogs, engine, focusChanges, formErrors, frameNotLoaded, headingsAsBypass, HIDDEN_INPUT, hover, keyboard, knownPlayer, labelInName, links, pointer, scrollContainer, settings, singleKeys, textSpacing, uiContrast } from "../src/lib/extractors.ts";
+import { ariaLabelReplacesText, bypass, colourOnly, contrast, controls, dialogs, engine, focusChanges, formErrors, frameNotLoaded, headingsAsBypass, HIDDEN_INPUT, hover, keyboard, knownPlayer, labelInName, links, pointer, requiredInWords, scrollContainer, settings, singleKeys, textSpacing, uiContrast } from "../src/lib/extractors.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 
 const box = { x: 0, y: 0, width: 100, height: 20 };
@@ -30,6 +30,23 @@ test("an aria-label that says something else than the visible text is recognised
   assert.equal(ariaLabelReplacesText("Agenda", "Agenda", "13 november Agenda Afvalvrijdag"), false, "the name is part of the visible text");
   assert.equal(ariaLabelReplacesText("Download de app", "Download de app", ""), false, "nothing visible to replace");
   assert.equal(ariaLabelReplacesText("Minder kopen", null, "Minder kopen"), false);
+});
+
+test("a field that says in words that it is required carries that in its row, so 4.1.2 needs no required state for it (#960)", () => {
+  const says: [string, string | null, ReturnType<typeof requiredInWords>][] = [
+    ["Naam (verplicht)", null, "naam"],
+    ["E-mailadres, verplicht", null, "naam"],
+    ["Name (this field is required)", null, "naam"],
+    ["Postcode", "Verplicht veld.", "beschrijving"],
+    ["Telefoon (niet verplicht)", null, null],
+    ["Bent u verplicht verzekerd?", null, null],
+    ["Bent u verzekeringsplichtig", null, null],
+    ["Naam", null, null],
+  ];
+  for (const [name, description, expected] of says) assert.equal(requiredInWords(name, description), expected, name);
+  const field = (path: string, name: string, extra: Record<string, unknown> = {}) => element("input", path, { type: "text", labelText: name, ax: { role: "textbox", name, description: null, ignored: false, properties: {} }, ...extra });
+  const rows = (controls(runOf(page("P1", "https://example.nl/", { controls: [field("#a", "Naam (verplicht)"), field("#b", "Plaats (verplicht)", { required: true }), field("#c", "Straat")], clickables: [] })), "4.1.2") as { formFields: { accessibleName: string; requiredInWords?: string }[] }).formFields;
+  assert.deepEqual(rows.map((row) => row.requiredInWords), ["naam", undefined, undefined]);
 });
 
 test("a link stretched over a card is flagged when its label replaces the card's text", () => {

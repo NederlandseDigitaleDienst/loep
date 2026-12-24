@@ -1472,6 +1472,20 @@ const focusTargetOnly = (control: ControlFact, targets: Set<string>): boolean =>
   return id !== null && targets.has(id);
 };
 
+/**
+ * Whether a field without `required` says in words that it must be filled in, and where: in its name or
+ * its description. Only as a marking, "(verplicht)" or "verplicht" at the end, so not in a question
+ * such as "Bent u verplicht verzekerd?" and not in "niet verplicht" (#960).
+ */
+export function requiredInWords(name: string, description: string | null | undefined): "naam" | "beschrijving" | null {
+  const marked = (text: string): boolean => {
+    const plain = norm(text);
+    const word = "(?:verplicht(?: veld)?|required(?: field)?)";
+    return !new RegExp(`(?:niet|not) ${word}`).test(plain) && (new RegExp(`[([](?:[^)\\]]*[^a-z)\\]])?${word}(?![a-z])`).test(plain) || new RegExp(`(?:^|[^a-z])${word}[\\s.:*]*$`).test(plain));
+  };
+  return marked(name) ? "naam" : marked(description ?? "") ? "beschrijving" : null;
+}
+
 /** One control as a reviewer reads it, with the flags of 4.1.2, 1.3.5 and 2.5.3 on it. */
 function controlRow(control: ControlFact, targets: Set<string>) {
   const name = axName(control);
@@ -1503,7 +1517,8 @@ function controlRow(control: ControlFact, targets: Set<string>) {
         })),
       }
     : undefined;
-  return { hiddenInput, tag: control.tag, type: control.type, role: control.ax?.role ?? null, accessibleName: name || null, visibleText: visibleText.slice(0, 80) || null, label: control.labelText || null, description: control.ax?.description || null, required: control.required || undefined, autocomplete: control.autocomplete, states: control.ax?.properties, region: control.region, inForm: control.inForm || undefined, isField, flags };
+  const inWords = isField && !control.required && control.ax?.properties?.["required"] !== true ? requiredInWords(name, control.ax?.description) : null;
+  return { hiddenInput, tag: control.tag, type: control.type, role: control.ax?.role ?? null, accessibleName: name || null, visibleText: visibleText.slice(0, 80) || null, label: control.labelText || null, description: control.ax?.description || null, required: control.required || undefined, ...(inWords ? { requiredInWords: inWords } : {}), autocomplete: control.autocomplete, states: control.ax?.properties, region: control.region, inForm: control.inForm || undefined, isField, flags };
 }
 
 /**

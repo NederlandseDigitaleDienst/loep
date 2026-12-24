@@ -142,6 +142,8 @@ export function documents(run: RunData, criterion: string): unknown {
           title: facts.title,
           pages: facts.pages,
           linkTexts: [...new Set(document.item.linkedFrom.map((link) => link.text))].slice(0, 4),
+          // What a picture says can stand next to the link to it, so the judge needs the page of that link (#974).
+          ...(facts.kind === "image" ? { linkedOn: [...new Set(document.item.linkedFrom.map((link) => run.pages?.find((page) => page.item.url === link.page)?.label ?? link.page))].slice(0, 4) } : {}),
           ...(part ? part(facts) : {}),
           ...(facts.plain ? { plainText: { format: facts.plain.format, contentType: facts.plain.contentType, charset: facts.plain.charset, validUtf8: facts.plain.validUtf8, downloadNames: [...new Set(document.item.linkedFrom.flatMap((link) => (link.download ? [link.download] : [])))], ...(charsetNoteNl(facts.plain) ? { charsetNoteNl: charsetNoteNl(facts.plain) } : {}) } } : {}),
           ...pdfUa(facts, criterion),
