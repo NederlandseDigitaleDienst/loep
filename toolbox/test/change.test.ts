@@ -101,12 +101,14 @@ interface Side {
   /** Files of the page that are left out, as when a measurement was not made. */
   without?: string[];
   contrast?: { failed: number; cantTell: number };
-  state?: { reached?: boolean; failed?: Record<string, unknown>[] };
+  state?: { reached?: boolean; failed?: Record<string, unknown>[]; text?: string };
+  /** The page changes by itself, every so many milliseconds. */
+  interval?: number;
 }
 
 const ENGINES_OK = { "axe-core": { ok: true }, alfa: { ok: true } };
 
-function side(dir: string, name: string, { controls = [], text = "", failed = [], collectError, facts = {}, broken, without = [], contrast, state }: Side): string {
+function side(dir: string, name: string, { controls = [], text = "", failed = [], collectError, facts = {}, broken, without = [], contrast, state, interval }: Side): string {
   const run = join(dir, name);
   const page = join(run, "pages", "a");
   mkdirSync(join(page, "probes"), { recursive: true });
@@ -120,6 +122,7 @@ function side(dir: string, name: string, { controls = [], text = "", failed = []
   write("engines-light.json", { status: { ...ENGINES_OK, ...(broken ? { [broken]: { ok: false, error: "afgebroken" } } : {}) }, results: broken ? [] : results(failed) });
   write("engines-dark.json", { status: ENGINES_OK, results: [] });
   for (const probe of ["tabwalk", "tabwalk-narrow", "reflow", "zoom200"]) write(`probes/${probe}.json`, {});
+  write("probes/motion.json", { intervals: interval ? [interval] : [], longTimeouts: [] });
   if (contrast) {
     const measurements = (["failed", "cantTell"] as const).flatMap((outcome) => Array.from({ length: contrast[outcome] }, () => ({ outcome })));
     writeFileSync(join(run, "contrast.json"), JSON.stringify([null, 320].flatMap((width) => ["light", "dark"].map((scheme) => ({ url: PAGE, scheme, ...(width ? { width } : {}), measurements })))));
@@ -127,7 +130,8 @@ function side(dir: string, name: string, { controls = [], text = "", failed = []
   if (state) {
     mkdirSync(join(run, "site-states", "menu"), { recursive: true });
     writeFileSync(join(run, "site-states", "menu", "engines.json"), JSON.stringify({ status: ENGINES_OK, results: results(state.failed ?? []) }));
-    writeFileSync(join(run, "site-states.json"), JSON.stringify({ states: [{ id: "menu", dir: "site-states/menu", openWith: "open", reached: state.reached ?? true }] }));
+    writeFileSync(join(run, "site-states", "menu", "text.txt"), state.text ?? "");
+    writeFileSync(join(run, "site-states.json"), JSON.stringify({ states: [{ id: "menu", dir: "site-states/menu", url: PAGE, openWith: "open", reached: state.reached ?? true }] }));
   }
   return run;
 }
@@ -194,6 +198,13 @@ test("what already differs between two measurements without the change is not bl
   assert.equal(compared([first], second).outcome, "iets verdwenen");
   assert.equal(compared([first, second], second).outcome, "geen schade gezien");
   assert.equal(compared([first, second], { text: "" }).outcome, "iets verdwenen");
+});
+
+test("a block that changes its message by itself shows a line at another moment, and only then it is no loss", () => {
+  const [before, after] = [{ text: "Markt op zaterdag", state: { text: "Nieuws" } }, { text: "Nieuws", state: { text: "Markt op zaterdag\nNieuws" } }];
+  assert.equal(compared(before, after).outcome, "iets verdwenen");
+  assert.equal(compared({ ...before, interval: 4000 }, { ...after, interval: 4000 }).outcome, "geen schade gezien");
+  assert.equal(compared({ ...before, interval: 4000 }, { text: "Nieuws", state: { text: "Nieuws" }, interval: 4000 }).outcome, "iets verdwenen");
 });
 
 test("a rule for something an evaluation does not ask is named, and is no defect", () => {

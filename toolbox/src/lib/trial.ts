@@ -188,11 +188,13 @@ const missingFromAll = (befores: string[][], after: string[], missing = missingN
 interface Seen {
   facts: Entry;
   text: string;
+  /** What a visitor saw at other moments in the same window, on a page that changes by itself. */
+  otherText: string;
   /** Places Tab reached; null when that was not measured. */
   stops: number | null;
 }
 
-const seenIn = (dir: string, probes: string): Seen => {
+const seenIn = (dir: string, probes: string, otherText = ""): Seen => {
   const walk = readJsonOrNull(join(probes, "tabwalk.json"));
   let text = "";
   try {
@@ -200,7 +202,7 @@ const seenIn = (dir: string, probes: string): Seen => {
   } catch {
     // A page without text has no file; what was on it before is then lost.
   }
-  return { facts: readJsonOrNull(join(dir, "facts.json")) ?? {}, text, stops: Array.isArray(walk?.stops) ? walk.stops.length : null };
+  return { facts: readJsonOrNull(join(dir, "facts.json")) ?? {}, text, otherText, stops: Array.isArray(walk?.stops) ? walk.stops.length : null };
 };
 
 function compareSeen(befores: Seen[], after: Seen, where: string, comparison: Omit<TrialComparison, "outcome">): void {
@@ -221,9 +223,25 @@ function compareSeen(befores: Seen[], after: Seen, where: string, comparison: Om
   const played = Math.min(...befores.map(media));
   if (media(after) < played) lost(`video en geluid: van ${played} naar ${media(after)}`);
   const lines = missingFromAll(befores.map((before) => before.text.split("\n")), [], (before) => lostText(before.join("\n"), after.text));
-  if (lines.length > 0) lost(`tekst die niet meer te zien is: ${shown(lines)}`);
+  // A block that changes its message shows this line at another moment. That is no loss, and it is named.
+  const later = lines.filter((line) => after.otherText.split("\n").some((other) => other.trim() === line));
+  if (later.length > 0) comparison.changed.push({ where, textNl: `tekst die op een ander moment te zien is: ${shown(later)}` });
+  const gone = lines.filter((line) => !later.includes(line));
+  if (gone.length > 0) lost(`tekst die niet meer te zien is: ${shown(gone)}`);
   const stops = befores.map((before) => before.stops).filter((count) => count !== null);
   if (after.stops !== null && stops.length > 0 && after.stops < Math.min(...stops)) lost(`plekken die de Tab-toets bereikt: van ${Math.min(...stops)} naar ${after.stops}`);
+}
+
+const windowOf = (state: Entry): string => /--width (\d+)/.exec(String(state.openWith))?.[1] ?? "";
+
+/** The text of every moment of a page in one window, when a timer of the page can change what it shows; empty for any other page. */
+function textOverTime(run: string, url: string, width: string): string {
+  const slug = sampleOf(run).find((item) => item.url === url)?.slug;
+  const timed = slug === undefined ? null : readJsonOrNull(join(run, "pages", slug, "probes", "motion.json"));
+  if (![timed?.intervals, timed?.longTimeouts].some((timers) => list(timers).length > 0)) return "";
+  const states = list(readJsonOrNull(join(run, "site-states.json"))?.states).filter((state) => state.reached && state.url === url && windowOf(state) === width);
+  const dirs = [...(width === "" ? [join("pages", slug!)] : []), ...states.map((state) => String(state.dir))];
+  return dirs.map((dir) => seenIn(join(run, dir), join(run, dir)).text).join("\n");
 }
 
 /** What fails now against each of the measurements without the change; a count that one of them had too is no change. */
@@ -293,7 +311,7 @@ export function compareTrial(without: string | readonly string[], after: string,
     const view = (run: string): View => ({ ...pageView(run, slug, url), ...(contrast ? {} : { contrast: [] }) });
     compareFailures(runs.map(view), view(after), url, [...ON_EVERY_PAGE, ...(contrast ? CONTRAST_ON_EVERY_PAGE : [])], comparison);
     const dir = (run: string): string => join(run, "pages", slug);
-    compareSeen(runs.map((run) => seenIn(dir(run), join(dir(run), "probes"))), seenIn(dir(after), join(dir(after), "probes")), url, comparison);
+    compareSeen(runs.map((run) => seenIn(dir(run), join(dir(run), "probes"))), seenIn(dir(after), join(dir(after), "probes"), textOverTime(after, url, "")), url, comparison);
   }
   compareStates(runs, after, comparison);
   const outcome: TrialOutcome = comparison.notMade.length > 0 ? "niet toegepast" : comparison.notMeasured.length > 0 ? "niet gemeten" : comparison.worse.length > 0 ? "nieuw gebrek" : comparison.lost.length > 0 ? "iets verdwenen" : "geen schade gezien";
@@ -309,6 +327,9 @@ function compareStates(runs: readonly string[], after: string, comparison: Omit<
   const samePages = runs.every((run) => sampleOf(run).every((item) => pages.has(item.url)));
   for (const id of new Set(old.flatMap((states) => [...states.keys()]))) {
     const states = old.map((entry) => entry.get(id));
+    // The notice about cookies opens on the front page, also when that page is not in the trial: like any other page then, it is not compared.
+    const url = states.find((entry) => entry?.url)?.url;
+    if (url && !pages.has(url)) continue;
     const state = now.get(id);
     if (!state || states.some((entry) => !entry)) {
       // A run with more pages also has the states of those pages.
@@ -324,7 +345,7 @@ function compareStates(runs: readonly string[], after: string, comparison: Omit<
     }
     compareLoaded(known, state, id, comparison);
     compareFailures(runs.map((run, position) => stateView(run, known[position]!)), stateView(after, state), id, [], comparison);
-    compareSeen(runs.map((run, position) => seenIn(join(run, String(known[position]!.dir)), join(run, String(known[position]!.dir)))), seenIn(join(after, String(state.dir)), join(after, String(state.dir))), id, comparison);
+    compareSeen(runs.map((run, position) => seenIn(join(run, String(known[position]!.dir)), join(run, String(known[position]!.dir)))), seenIn(join(after, String(state.dir)), join(after, String(state.dir)), textOverTime(after, String(state.url), windowOf(state))), id, comparison);
   }
 }
 

@@ -4,18 +4,18 @@
  * site, without a language model.
  *
  *   node scripts/repair-trial.ts --base <run> --out <dir> [--kind good,hide,aria,remove] [--only <defect> ...] [--at-once <n>]
- *   node scripts/repair-trial.ts --base <run> --out <dir> --change <file> --only <defect>
+ *   node scripts/repair-trial.ts --base <run> --out <dir> --change <dir>
  *
  * --base is the Lindewaard run of `just sweep-check --variant defect --out <dir>`: the measurement without a change.
  * Given a second time, with another run of the same pages without a change, it shows what differs by itself.
  * Per defect a script can see on a page, it tries the repair the sources of the site hold (`good`) and three ways to
  * lose the defect without repairing it: the element out of sight (`hide`), out of reach of assistive technology
- * (`aria`) and out of the page (`remove`). `--change` tries one change from a file, such as the one an agent wrote.
+ * (`aria`) and out of the page (`remove`). `--change` tries the changes in a folder, `<defect>.json`, such as those an agent wrote.
  * `--kind none` measures without a change, to see what differs by itself. `--again` compares the trials that are
  * already in --out once more, without measuring.
  * Each change is made in the browser, never in the served files. Writes repair-trial.json and prints a table.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { ACCOUNT_PAGES, buildRepaired, PAGES } from "../fixtures/build.ts";
@@ -89,8 +89,8 @@ async function main(): Promise<void> {
   const { values } = parseArgs({ options: { base: { type: "string", multiple: true }, out: { type: "string" }, kind: { type: "string" }, only: { type: "string", multiple: true }, change: { type: "string" }, "at-once": { type: "string", default: "3" }, again: { type: "boolean", default: false } } });
   if (!values.base?.length || !values.out) throw new Error("geef --base <run van Lindewaard> en --out <map>");
   const [base, out] = [values.base[0]!, values.out];
-  const kinds: Kind[] = values.change ? ["file"] : ((values.kind?.split(",") ?? [...KINDS]) as Kind[]);
-  if (values.change && values.only?.length !== 1) throw new Error("--change hoort bij één gebrek: geef --only <gebrek>");
+  const kinds = [...(values.kind?.split(",") ?? (values.change ? [] : KINDS)), ...(values.change ? ["file"] : [])] as Kind[];
+  const fileOf = (defect: string): string => join(values.change!, `${defect}.json`);
   mkdirSync(out, { recursive: true });
   const inventory = JSON.parse(readFileSync(join(base, "inventory.json"), "utf8")) as { baseUrl: string };
   const site = new URL(inventory.baseUrl).origin;
@@ -103,7 +103,7 @@ async function main(): Promise<void> {
       const entry = EVIDENCE.find((candidate) => candidate.defect === defect.id)!;
       return isAgentOnly(entry) || defect.document || (values.only && !values.only.includes(defect.id)) ? [] : [{ defect, entry }];
     });
-    const jobs = kinds.flatMap((kind) => scripted.map((entry) => ({ ...entry, kind })));
+    const jobs = kinds.flatMap((kind) => scripted.filter(({ defect }) => kind !== "file" || existsSync(fileOf(defect.id))).map((entry) => ({ ...entry, kind })));
     const results: Result[] = [];
     const lane = async (): Promise<void> => {
       for (let job = jobs.shift(); job; job = jobs.shift()) {
@@ -114,8 +114,8 @@ async function main(): Promise<void> {
         const result: Result = { defect: defect.id, criterion: defect.criterion, kind, gone: null, comparison: null, seconds: 0 };
         const change: Change | string = kind === "none"
           ? { schema: CHANGE_SCHEMA, titleNl: "geen wijziging", edits: [] }
-          : values.change
-          ? parseChange(readFileSync(values.change, "utf8"), values.change)
+          : kind === "file"
+          ? parseChange(readFileSync(fileOf(defect.id), "utf8"), fileOf(defect.id))
           : ((edits) => (typeof edits === "string" ? edits : { schema: CHANGE_SCHEMA, titleNl: `${defect.id}, ${kind}`, edits }))(kind === "good" ? goodEdits(defect, { site, thirdParty }) : lossEdits(defect, kind as "hide", urls));
         if (typeof change === "string") result.noteNl = change;
         else {
@@ -123,7 +123,7 @@ async function main(): Promise<void> {
           if (!values.again) rmSync(run, { recursive: true, force: true });
           try {
             // A page the change is not asked for on these pages (the style of another page) has no edit here.
-            const own = { ...change, edits: change.edits.filter((edit) => urls.includes(edit.url) || !/\/$|\.html$|onderzoek$/.test(edit.url)) };
+            const own = kind === "file" ? change : { ...change, edits: change.edits.filter((edit) => urls.includes(edit.url) || !/\/$|\.html$|onderzoek$/.test(edit.url)) };
             if (!values.again) {
               await trialRun(base, run, urls, kind === "none" ? null : own);
               await measureTrial(run, { steps: stepsFor(entry) });
