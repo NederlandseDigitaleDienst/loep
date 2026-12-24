@@ -11,6 +11,7 @@ test/budget.test.ts
 test/busy-page.test.ts
 test/calibration.test.ts
 test/challenge.test.ts
+test/change-browser.test.ts
 test/check-login.test.ts
 test/check-site-page-types.test.ts
 test/colouronly.test.ts

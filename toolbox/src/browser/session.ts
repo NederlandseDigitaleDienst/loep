@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { timelineBound } from "../lib/timeline.ts";
 import { chromium, type APIResponse, type Browser, type BrowserContext, type Page, type Request, type Response, type Route } from "playwright";
 import type { Crowd } from "../lib/atonce.ts";
+import { applyChange, changeCovers, changeOfRun, recordAttempts, type Change } from "../lib/change.ts";
 import { CHALLENGE_RULE, isChallenge, servedByCloudflare } from "../lib/challenge.ts";
 import { confirmLoginOn, LoginExpired, loginForRun, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
 import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestEnvironment } from "../lib/environment-reads.ts";
@@ -118,9 +119,36 @@ async function inTurn(context: BrowserContext, origin: string, work: () => Promi
   }
 }
 
+/** Contexts of a trial, with the change that is made in what the site sends them. */
+const trials = new WeakMap<BrowserContext, { change: Change; runDir: string }>();
+
+/** Fetch an answer the change of a trial is about, and give the browser the changed text. The request is the one the page made; only what comes back differs. */
+async function changedAnswer(route: Route, context: BrowserContext, trial: { change: Change; runDir: string }, mayFollow: MayGo): Promise<void> {
+  const url = route.request().url();
+  try {
+    const response = await route.fetch({ maxRedirects: 0, timeout: RENDERING.navigationTimeoutMs });
+    if (!response.ok()) return await fulfillAnswer(route, response, context, mayFollow);
+    const bytes = await response.body();
+    const read = bytes.toString("utf8");
+    // Text in another encoding would come back damaged, so no edit is made in it: its attempt says the text was not found.
+    const { text, attempts } = applyChange(trial.change, url, Buffer.from(read, "utf8").equals(bytes) ? read : "");
+    recordAttempts(trial.runDir, attempts);
+    // An answer no edit was made in goes on as it came, byte for byte.
+    if (!attempts.some((attempt) => attempt.matches === 1)) return await route.fulfill({ response });
+    // The text here is unpacked and has another length; an answer kept under its old tag would come back unchanged.
+    const { "content-encoding": _encoding, "content-length": _length, etag: _etag, "last-modified": _modified, ...headers } = response.headers();
+    await route.fulfill({ status: response.status(), headers, body: Buffer.from(text, "utf8") });
+  } catch {
+    // The page went away while the answer was on its way; there is nobody left to answer.
+    await route.abort("failed").catch(() => undefined);
+  }
+}
+
 /** Let a request go on: to the network, or in a context that opens no connection, through the proxy from here. The one way a request of a browser leaves, other than what a page holds already. */
 export async function proceed(route: Route, context: BrowserContext, mayFollow: MayGo = () => true): Promise<void> {
   const url = route.request().url();
+  const trial = trials.get(context);
+  if (trial && route.request().method() === "GET" && changeCovers(trial.change, url)) return changedAnswer(route, context, trial, mayFollow);
   if (!withoutConnections.has(context) || !/^https?:/i.test(url)) return route.continue();
   await inTurn(context, new URL(url).origin, async () => {
     try {
@@ -611,6 +639,9 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     serviceWorkers: "block",
   });
   if (boundary.proxy && browser.browserType().name() === "webkit") withoutConnections.add(context);
+  const trialRun = runDir ?? runScope()?.runDir;
+  const change = changeOfRun(trialRun);
+  if (change) trials.set(context, { change, runDir: trialRun! });
   if (boundary.proxy) await markInsideBoundary(context, runDir!, boundary.proxy);
   context.setDefaultNavigationTimeout(RENDERING.navigationTimeoutMs);
   // Settling counts the requests of a page, also those from before it was asked to settle.

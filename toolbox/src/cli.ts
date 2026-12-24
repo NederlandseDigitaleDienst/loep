@@ -350,6 +350,10 @@ const DEV_USAGE = `loep dev <verb> [options]
   calibrate                              Outside an evaluation: measure the instruments against the ACT test cases
   variant, compare-variants              Outside an evaluation: measure a variant of the code on a frozen sweep;
                                          loep dev variant --help
+  try --run <run> --change <file> --out <dir> [--page <url> ...] [--at-once <n>]
+                                         Try a change in what the site sends, in the browser of loep only: measure pages of
+                                         the sample without and with it, and write what got worse or went missing. The site
+                                         and the run stay as they are, and a trial never becomes an evaluation
   usage                                  Outside an evaluation: tokens per agent from the transcripts of a workflow,
                                          for compare-variants --usage; loep dev usage --help
   meting [--sites <n>] [--only <site>] [--new]
@@ -538,6 +542,9 @@ async function main(): Promise<void> {
     const { frozenSweepNl, otherToolboxNl } = await import("./lib/manifest.ts");
     const refusal = otherToolboxNl(values.run, command, values["other-toolbox"]);
     if (refusal) throw new Error(refusal);
+    const { trialRefusalNl } = await import("./lib/change.ts");
+    const trial = trialRefusalNl(values.run, command);
+    if (trial) throw new Error(trial);
     const frozen = frozenSweepNl(values.run, command);
     if (frozen) process.stderr.write(`loep: ${frozen}\n`);
     // Extra fixed read rules the run carries for a test server on this machine (sweep-check writes them). A session has returned above: its process loads them in `serve`.
@@ -1276,6 +1283,13 @@ async function main(): Promise<void> {
       const { diff } = await import("./commands/diff.ts");
       const { difference, markdown } = await diff(values.previous, values.current, values.out);
       process.stdout.write(`opgelost ${difference.resolved.length}, gebleven ${difference.remained.length}, nieuw ${difference.fresh.length}; ${difference.outcomes.length} criteria met een andere uitkomst\n${markdown}\n`);
+      return;
+    }
+    case "try": {
+      if (!values.run || !values.change || !values.out) throw new Error("try needs --run <run>, --change <file> and --out <dir>");
+      const { tryChange } = await import("./commands/try.ts");
+      const { comparison, proposal } = await tryChange({ run: values.run, change: values.change, out: values.out, pages: values.page, atOnce: parseAtOnce(values["at-once"], "pagina's"), say: (line) => void process.stderr.write(`try: ${line}\n`) });
+      process.stdout.write(`${proposal}\nuitkomst: ${comparison.outcome} (slechter ${comparison.worse.length}, verdwenen ${comparison.lost.length}, beter ${comparison.better.length})\n`);
       return;
     }
     case "purpose": {

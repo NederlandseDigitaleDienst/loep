@@ -54,6 +54,7 @@ import { checkSite } from "../src/commands/explore.ts";
 import { inventory } from "../src/commands/inventory.ts";
 import { sample } from "../src/commands/sample.ts";
 import { states } from "../src/commands/states.ts";
+import { modelForPages } from "../src/commands/try.ts";
 import { canonicalJson, pageLabels, sha256 } from "../src/lib/canonical.ts";
 import { evidenceUse, evidenceUseNl, readEverywhere, unreadFails, type EvidenceUse } from "../src/lib/evidence-use.ts";
 import { stateWalkValidity } from "../src/lib/element-identity.ts";
@@ -125,20 +126,7 @@ export function installModel(run: string, variant: Variant, origins: { site: str
   // With disruptions the model has the page types of their pages as well.
   if (disruptions) (model.pageTypes as unknown[]).push(...(JSON.parse(fill(readFileSync(join(MODEL_DIR, "disruptions.json"), "utf8"))) as { pageTypes: unknown[] }).pageTypes);
   // With fewer pages the model keeps only those, and the parts on the page types that are left: check-site wants every page of the model in the inventory.
-  if (only) {
-    const keep = new Set(only.map((path) => `${origins.site}${path}`));
-    const types = (model.pageTypes as { id: string; representative: string; pages: string[] }[])
-      .map((type) => ({ ...type, pages: type.pages.filter((page) => keep.has(page)) }))
-      .filter((type) => type.pages.length > 0)
-      .map((type) => (type.pages.includes(type.representative) ? type : { ...type, representative: type.pages[0]! }));
-    const ids = new Set(types.map((type) => type.id));
-    model.pageTypes = types;
-    for (const key of ["components", "content"]) {
-      model[key] = (model[key] as { pageTypes: string[] | string }[])
-        .filter((entry) => !Array.isArray(entry.pageTypes) || entry.pageTypes.some((id) => ids.has(id)))
-        .map((entry) => (Array.isArray(entry.pageTypes) ? { ...entry, pageTypes: entry.pageTypes.filter((id) => ids.has(id)) } : entry));
-    }
-  }
+  if (only) Object.assign(model, modelForPages(model, only.map((path) => `${origins.site}${path}`)));
   for (const [key, entries] of Object.entries(model)) {
     if (!Array.isArray(entries)) continue;
     model[key] = entries

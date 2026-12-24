@@ -83,10 +83,13 @@ const MARKER = /(?:<!--|\/\*)@bad ([\w.-]+)(?:-->|\*\/)([\s\S]*?)(?:<!--|\/\*)@g
 /** Every switch that was used while building, so the key can be checked against the sources. */
 const usedSwitches = new Set<string>();
 
+/** The switches the defect site is built without, for `buildRepaired`; empty for the committed sites. */
+let repaired: ReadonlySet<string> = new Set();
+
 function resolveMarkers(text: string, variant: Variant, origin: string): string {
   const resolved = text.replace(MARKER, (_match, id: string, bad: string, good: string) => {
     usedSwitches.add(id);
-    return variant === "defect" ? bad : good;
+    return variant === "defect" && !repaired.has(id) ? bad : good;
   });
   if (/@(bad|good|end)\b/.test(resolved)) throw new Error(`unbalanced marker left in ${origin}`);
   return resolved;
@@ -98,7 +101,7 @@ function layout(page: PageSource, body: string, variant: Variant): string {
   const third = `http://${SITES.thirdParty.host}:${SITES.thirdParty.port}`;
   const pick = <T,>(id: string, defect: T, clean: T): T => {
     usedSwitches.add(id);
-    return bad ? defect : clean;
+    return bad && !repaired.has(id) ? defect : clean;
   };
   const municipality = `Gemeente ${site.name}`;
 
@@ -285,6 +288,16 @@ function buildSite(variant: Variant): Map<string, string | Buffer> {
   files.set("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${listed.join("\n")}\n</urlset>\n`);
   files.set("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
   return files;
+}
+
+/** The files of the defect site with some of its switches set right and all others as they are: what a good repair of those defects serves. */
+export function buildRepaired(switches: readonly string[]): Map<string, string | Buffer> {
+  repaired = new Set(switches);
+  try {
+    return buildSite("defect");
+  } finally {
+    repaired = new Set();
+  }
 }
 
 function buildThirdParty(): Map<string, string | Buffer> {

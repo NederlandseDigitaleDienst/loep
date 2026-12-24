@@ -125,6 +125,7 @@ De overige commando's:
 | `doctor` | Controleert wat een run nodig heeft: node, de toolbox, de werkstroom, de pluginversie, je standaard voor nieuwe sites, de agents uit de backlog, de vrije schijfruimte, de backlog en of de stand nog leest. Met een site erbij, gewoon of als `--run <site>`, zegt het de vrije schijfruimte, of de checkout, de agent en het model nog dezelfde zijn als die van de run, en of de regie nog leeft |
 | `dev diff` | Legt twee evaluaties van dezelfde site naast elkaar: opgelost, gebleven en nieuw, als werkdocument `verschil.md` |
 | `dev compare` | Legt een onderzoek naast een bestaand onderzoek van dezelfde site; zie [validatie/README.md](validatie/README.md) |
+| `dev try` | Probeert een oplossing uit op een site waarvan je de broncode niet hebt: loep verandert in zijn eigen browser wat de site stuurt, meet de pagina's zonder en met die wijziging, en schrijft een voorstel met wat er slechter werd of verdween. De site zelf verandert niet; zie [docs/methode.md](docs/methode.md#een-oplossing-uitproberen) |
 | `dev meting` | Meet de twee testwebsites van loep door, met agents, en zet de rapporten in `~/onderzoeken/meting/`; zie [docs/harnas.md](docs/harnas.md) |
 | `dev procedures` | Controleert de procedures |
 | `session` | De browsersessie van een agent: `session start`, `session stop`, `session list`, `session extend` (de agent verlengt zijn eigen budget, hooguit twee keer), en elk commando daarin als `session <commando>` (`session open P01`, `session look`, `session contrast 3`) |

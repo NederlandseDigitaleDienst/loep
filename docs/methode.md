@@ -531,6 +531,34 @@ Alles van een nameting staat in `rechecks/<bevinding of criterium>/<moment>/`: e
 
 Een nameting valt niet onder de controle op de versie van loep (`--other-toolbox`). Ze meet de site zoals die nu is, niet de veegronde of de oordelen van de run, en schrijft niets in de run zelf. Wie een bevinding natoetst, hoeft dus niet de oude versie te bewaren. Is de versie anders dan die van het onderzoek, dan noemt de bijlage beide: een andere uitkomst kan dan ook uit de instrumenten komen.
 
+### Een oplossing uitproberen
+
+Meestal heeft wie een site onderzoekt geen toegang tot de broncode. `loep dev try --run <run> --change <bestand> --out <map>` probeert een oplossing daarom uit in de browser van loep. Dit is een proef om aan loep te werken, geen stap van een onderzoek.
+
+Een wijziging is een bestand met per bewerking een adres, de tekst die er nu staat (`find`) en de tekst die ervoor in de plaats komt (`replace`). Die tekst moet precies één keer staan in wat de site stuurt:
+
+```json
+{
+  "schema": "loep/change/1",
+  "titleNl": "Geef de zoekknop een naam",
+  "edits": [
+    { "url": "https://voorbeeld.nl/", "find": "<button class=\"zoek\">", "replace": "<button class=\"zoek\" aria-label=\"Zoeken\">" }
+  ]
+}
+```
+
+loep past het antwoord van de server aan voordat de browser het krijgt. De scripts en de vormgeving van de site werken dus op de gewijzigde pagina. De site krijgt geen andere verzoeken dan bij een gewone meting. loep meet de pagina's twee keer, zonder en met de wijziging, met de stappen `collect`, `contrast` en `states`, en legt die naast elkaar. Er zijn vijf uitkomsten:
+
+- **niet toegepast**: de tekst stond er niet, of meer dan één keer, of het adres is niet opgevraagd;
+- **niet gemeten**: een pagina is niet gemeten;
+- **nieuw gebrek**: een regelset of een meting van loep keurt vaker iets af dan zonder de wijziging;
+- **iets verdwenen**: er is minder tekst, media of bediening, of hulpsoftware krijgt minder koppen, afbeeldingen met een naam of andere onderdelen. Wie een element verbergt, is het gebrek ook kwijt; daarom staat dit er altijd bij. Het kan de bedoeling zijn, en dan zegt een mens dat;
+- **geen schade gezien**.
+
+Geen van de vijf zegt dat het gebrek is opgelost. Dat vraagt een nameting van de bevinding, en na het doorvoeren een nieuwe meting op de site zelf. Een proef kan nooit een onderzoek worden: elk commando dat naar een oordeel, een rapport of een zegel leidt, weigert de map.
+
+Niet zo uit te proberen: een document, een video of ondertitels, wat de server zelf doet, tekst in een andere codering dan UTF-8, een bestand met een `integrity`-controle, en een adres waar de browser via een doorverwijzing komt.
+
 ## Wat dit voor de verklaring betekent
 
 De verklaring noemt het onderzoek "automatisch onderzoek" en "in eigen beheer". DigiToegankelijk schrijft dat meer dan tachtig procent van de eisen door een mens gecontroleerd moet zijn en dat je met alleen een automatische testtool niet aan de wet voldoet. Die tekst is geschreven met regel-engines in gedachten. Of een onderzoek zoals dit eronder valt, heeft de toezichthouder niet bevestigd. Reken erop dat het register bij status A of B "onderbouwing ontoereikend" kan tonen zolang dat zo is.

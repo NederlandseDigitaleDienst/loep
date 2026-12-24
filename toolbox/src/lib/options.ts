@@ -87,6 +87,8 @@ export const CLI_OPTIONS = {
   json: { type: "boolean", default: false },
   details: { type: "boolean", default: false },
   finding: { type: "string" },
+  change: { type: "string" },
+  page: { type: "string", multiple: true },
   at: { type: "string" },
   rechecks: { type: "boolean", default: false },
   embedded: { type: "boolean" },
