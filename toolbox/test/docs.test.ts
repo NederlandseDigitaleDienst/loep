@@ -1038,8 +1038,17 @@ test("procedure 3.3.4 leaves a held-back request open only after the decision ru
 test("procedure 3.3.4 does not fail on a sentence that only says an action cannot be undone", () => {
   const text = read("procedures/3.3.4.md");
   const rules = text.slice(text.indexOf("## Beslisregels"), text.indexOf("## Bewijs bij goedkeuring"));
-  assert.match(rules, /Een zin dat de handeling niet terug te draaien of definitief is, of dat u geld niet terugkrijgt, is daarvoor niet genoeg/);
+  assert.match(rules, /Een zin die alleen zegt dat de handeling definitief is, dat u haar niet kunt terugdraaien of dat u uw geld niet terugkrijgt, is daarvoor niet genoeg/);
   assert.match(rules.split("\n").find((line) => line.startsWith("- R6."))!, /ook als de pagina zegt dat de handeling niet terug te draaien is/);
+});
+
+test("procedure 3.3.4 does not fail saving data the user can change again, and keeps what does harm in scope", () => {
+  const text = read("procedures/3.3.4.md");
+  const saving = text.slice(text.indexOf("   - **Gewoon opslaan**"), text.indexOf("   - **Buiten scope**"));
+  assert.match(saving, /zoals een naam, telefoonnummer, e-mailadres, voorkeur of wachtwoord\. Dat is geen gebrek onder dit criterium, ook niet zonder controle of bevestiging/);
+  assert.match(saving, /R1, R2 en R3 gelden er niet voor/);
+  for (const harm of ["die iets verwijdert", "niet zelf opnieuw kan invullen", "met een rechtsgevolg", "bepaalt waar geld heen gaat", "definitief is of niet terug te draaien"]) assert.ok(saving.includes(harm), harm);
+  assert.match(text.split("\n").find((line) => line.startsWith("- R3."))!, /Hield loep het verzoek van die knop tegen, dan is dat niet gezien en keurt deze regel niet af/);
 });
 
 /** The words of a person in general and the pronouns that gender them come from `src/lib/gender.ts`: the same recognition as `render` uses (#735). */
