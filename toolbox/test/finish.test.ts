@@ -493,6 +493,8 @@ test("what a verifier passes on reaches the finishing round of that criterion, a
   const done = await instrumentPending(cross.dir);
   assert.equal(done.phase, "done");
   assert.deepEqual(done.again, [CRITERIA.person]);
+  assert.match(done.noteNl, /`evaluate`: dat meldt welke punten niet zijn vastgesteld, ook binnen een afgekeurd criterium\./);
+  assert.doesNotMatch(done.noteNl, /niets bleef open/, "a criterion that fails can still hold an open point");
   assert.match(done.noteNl, /Een afmaakronde gaf iets door aan 1\.4\.5 waarover nog niemand besliste\. Zet een nieuwe afmaakronde klaar met tasks --again 1\.4\.5 en draai daarna pending\./);
   const passedOn = "veegronde mist: de afmaakronde van 1.4.11 zag op P2 (knop Verzenden) iets dat bij dit criterium hoort, en geen verifieerder of afmaakronde heeft dat beoordeeld (XA1411-01): De tekst op de knop Verzenden is een afbeelding van tekst.";
   assert.deepEqual((await resolved(CRITERIA.person)).missingNl, [PERSON, passedOn]);

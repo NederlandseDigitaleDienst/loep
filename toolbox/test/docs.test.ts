@@ -1021,6 +1021,15 @@ test("the example verdict in the tasks of judge, verifier and finisher is valid 
   }
 });
 
+test("every task that lets an agent press a send button says that a GET is not held back", () => {
+  for (const name of ["beoordeel", "verifieer", "afmaak", "bevinding"]) {
+    const text = readFileSync(fileURLToPath(new URL(`../../templates/${name}.md`, import.meta.url)), "utf8");
+    assert.ok(text.includes("behalve een verzoek met GET: dat gaat door."), name);
+    assert.ok(text.includes("Druk in zo'n run niet op een knop of link die via GET iets wijzigt, bestelt, intrekt of betaalt. Een zoekformulier of filter met GET mag gewoon."), name);
+    assert.doesNotMatch(text, /gaat er (dus )?niets weg:|niet mag versturen gaat er niets weg/, name);
+  }
+});
+
 /** The words of a person in general and the pronouns that gender them come from `src/lib/gender.ts`: the same recognition as `render` uses (#735). */
 /** Sentences where the pronoun is about a thing, not a person: they may stay. */
 const ABOUT_A_THING = [
