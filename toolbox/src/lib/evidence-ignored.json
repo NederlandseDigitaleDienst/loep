@@ -1298,6 +1298,9 @@
   "pages/*/probes/tabwalk-narrow.json:stops[].boxShadow": {
     "why": "SOMETIMES"
   },
+  "pages/*/probes/tabwalk-narrow.json:stops[].focusScreenshot": {
+    "why": "SOMETIMES"
+  },
   "pages/*/probes/tabwalk-narrow.json:stops[].focusVisible": {
     "why": "SOMETIMES"
   },
