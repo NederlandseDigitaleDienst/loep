@@ -11,6 +11,7 @@ import { PNG } from "pngjs";
 import { elementContrast, pageContrast } from "../src/instruments/contrast.ts";
 import { boundaryOf, fateOf, forcedColoursProbe, type ForcedProbe } from "../src/instruments/forced.ts";
 import { uiContrast } from "../src/lib/extractors.ts";
+import { contentKey, type IdentifiableElement } from "../src/lib/element-identity.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import { collectFacts, frameListeners } from "../src/instruments/facts.ts";
 import { arrowReach, MOVED, skipLinkProbe, tabWalk, triesArrows } from "../src/instruments/keyboard.ts";
@@ -737,6 +738,19 @@ test("an element without text gets a name from the DOM: aria-labelledby, title, 
   const facts = await call<{ controls: { path: string[]; text: string; domLabel?: string }[] }>(page, "collectFacts");
   const label = (id: string) => facts.controls.find((control) => control.path.join(" ").endsWith(`#${id}`))?.domLabel;
   assert.deepEqual(["a", "b", "c", "d", "e"].map(label), ["Nieuwsbrief", "Zoeken", "Menu", "Sluiten", undefined], "an element with text of its own needs none");
+  await page.context().close();
+});
+
+test("a link in an SVG keeps its full address, as text, like a link in HTML (#990)", async () => {
+  const page = await open("/search-focus.html");
+  await page.evaluate(() => {
+    document.body.innerHTML = `
+      <a href="/uitleg#kop">Uitleg</a>
+      <svg width="200" height="40"><a href="/uitleg#kop"><text y="20">Uitleg in het schema</text></a></svg>`;
+  });
+  const facts = await call<{ links: { text: string; href: unknown }[] }>(page, "collectFacts");
+  assert.deepEqual(facts.links.map((link) => link.href), [`${site.origin}/uitleg#kop`, `${site.origin}/uitleg#kop`]);
+  for (const link of facts.links) assert.match(contentKey(link as unknown as IdentifiableElement), /\/uitleg#kop/);
   await page.context().close();
 });
 

@@ -305,6 +305,22 @@
     return call ? (typeof value === "function" ? Boolean(value.call(element)) : undefined) : value;
   }
 
+  /**
+   * Where a link goes, as a full address. On a link in an SVG `href` is an object of its own and not a text:
+   * the address as written is resolved here, as the browser does for a link in HTML (#990).
+   */
+  function linkAddress(element) {
+    const value = member(element, "href");
+    if (typeof value === "string") return value;
+    const written = element.getAttribute("href");
+    if (written === null || element.namespaceURI !== "http://www.w3.org/2000/svg") return written;
+    try {
+      return new URL(written, document.baseURI).href;
+    } catch {
+      return written;
+    }
+  }
+
   /** Whether the page set a handler such as onfocus on an element, by an attribute or a property: those are the page's own. */
   function handler(element, name) {
     return ownWorld && watched && element.isConnected ? ask("handler", element, { name }) : typeof element[name] === "function";
@@ -1208,7 +1224,7 @@
       const sentence = closestComposed(composedParent(element), SENTENCE);
       return {
         ...describe(element),
-        href: member(element, "href") ?? element.getAttribute("href"),
+        href: linkAddress(element),
         target: element.getAttribute("target"),
         context: context.text,
         contextFrom: context.from,

@@ -108,7 +108,7 @@ export function elementFactsIn(where: Page | Frame, path: string[]): Promise<Ele
       const links = around
         .flatMap((part) => [...(part.matches("a[href]") ? [part] : []), ...part.querySelectorAll("a[href]")])
         .slice(0, 10)
-        .map((link) => ({ text: (link.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80), href: (link as HTMLAnchorElement).href }));
+        .map((link) => ({ text: (link.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80), href: absolute(link.getAttribute("href")) ?? "" }));
       return {
         tag: player.localName,
         src: absolute(player.currentSrc || player.getAttribute("src") || player.querySelector("source")?.getAttribute("src") || null),
