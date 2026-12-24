@@ -97,39 +97,37 @@ async function loginScreen(page: Page, mark: LoginMark): Promise<boolean> {
   const here = new URL(page.url()).origin;
   const party = new URL(mark.loginUrl).origin;
   if (here !== mark.origin && here !== party) return false;
-  return page
-    .evaluate(
-      ({ words, party, own }) => {
-        const pattern = new RegExp(words, "i");
-        const seen = (element: Element): boolean => (element as HTMLElement).getClientRects().length > 0;
-        // A design system draws its button inside a shadow root: the link that logs in is only found there.
-        const controls: Element[] = [];
-        const collect = (root: Document | ShadowRoot): void => {
-          for (const element of root.querySelectorAll("*")) {
-            if (element.matches("a, button, [role=button], input[type=submit], form")) controls.push(element);
-            if (element.shadowRoot) collect(element.shadowRoot);
+  return page.evaluate(
+    ({ words, party, own }) => {
+      const pattern = new RegExp(words, "i");
+      const seen = (element: Element): boolean => (element as HTMLElement).getClientRects().length > 0;
+      // A design system draws its button inside a shadow root: the link that logs in is only found there.
+      const controls: Element[] = [];
+      const collect = (root: Document | ShadowRoot): void => {
+        for (const element of root.querySelectorAll("*")) {
+          if (element.matches("a, button, [role=button], input[type=submit], form")) controls.push(element);
+          if (element.shadowRoot) collect(element.shadowRoot);
+        }
+      };
+      collect(document);
+      return controls.filter(seen).some((element) => {
+        const target = element.getAttribute("href") ?? element.getAttribute("action");
+        if (target && party !== own) {
+          try {
+            if (new URL(target, location.href).origin === party) return true;
+          } catch {
+            /* no address */
           }
-        };
-        collect(document);
-        return controls.filter(seen).some((element) => {
-          const target = element.getAttribute("href") ?? element.getAttribute("action");
-          if (target && party !== own) {
-            try {
-              if (new URL(target, location.href).origin === party) return true;
-            } catch {
-              /* no address */
-            }
-          }
-          // A label passed in through a slot is text of the host, not of the control in its shadow root.
-          const root = element.getRootNode();
-          const host = root instanceof ShadowRoot ? ((root.host as HTMLElement).innerText ?? "") : "";
-          const text = `${(element as HTMLElement).innerText ?? ""} ${host} ${element.getAttribute("value") ?? ""} ${element.getAttribute("aria-label") ?? ""}`;
-          return pattern.test(text);
-        });
-      },
-      { words: LOGIN_WORDS.source, party, own: mark.origin },
-    )
-    .catch(() => false);
+        }
+        // A label passed in through a slot is text of the host, not of the control in its shadow root.
+        const root = element.getRootNode();
+        const host = root instanceof ShadowRoot ? ((root.host as HTMLElement).innerText ?? "") : "";
+        const text = `${(element as HTMLElement).innerText ?? ""} ${host} ${element.getAttribute("value") ?? ""} ${element.getAttribute("aria-label") ?? ""}`;
+        return pattern.test(text);
+      });
+    },
+    { words: LOGIN_WORDS.source, party, own: mark.origin },
+  );
 }
 
 /** The window of a person who logs in, with no limits of an evaluation: logging in sends a form. With a session, a window that starts with it. */

@@ -26,6 +26,7 @@ const leftOnwardPage = (page: Page, timeout: number): Promise<unknown> => page.w
 
 /** Whether the page stands on such a page now, and then wait until it left. */
 export async function passOnwardPage(page: Page, timeout: number): Promise<void> {
+  // empty: a document that went away meanwhile left the page this waits for
   if (await page.evaluate((mark) => document.documentElement.hasAttribute(mark), ONWARD_MARK).catch(() => false)) await leftOnwardPage(page, timeout);
 }
 

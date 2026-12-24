@@ -236,7 +236,10 @@ export async function fetchSitemapUrls(origin: string): Promise<string[]> {
     const sitemap = queue.shift()!;
     if (seen.has(sitemap)) continue;
     seen.add(sitemap);
-    const response = await trialFetch(sitemap).catch(() => null);
+    const response = await trialFetch(sitemap).catch((error: Error) => {
+      process.stderr.write(`inventory: sitemap ${sitemap} niet gelezen (${error.message.split("\n")[0]}); de pagina's komen dan alleen uit de links\n`);
+      return null; // empty: said above, and the pages come from the links
+    });
     if (!response?.ok) continue;
     const found = sitemapEntries(await response.text(), sitemap, origin);
     queue.push(...found.sitemaps);

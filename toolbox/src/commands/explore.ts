@@ -134,6 +134,7 @@ export async function explore(runDir: string, options: ExploreOptions = {}): Pro
   // And the search questions any session held back because no rule of the checked model covers their address.
   const searches = existsSync(join(runDir, SITE_MODEL_FILE)) ? await searchesHeldBack(runDir) : [];
   // How long the last check took, so the explorer gives the command a time limit that fits, or runs it in the background (#460).
+  // empty: without a check that can be read the task gives no time for it
   const lastCheck = existsSync(join(runDir, SITE_CHECK_FILE)) ? await readJson<SiteCheck>(join(runDir, SITE_CHECK_FILE)).catch(() => null) : null;
   const lastCheckNl = lastCheck?.seconds !== undefined ? lastCheckDurationNl(lastCheck.seconds, lastCheck.replays.length) : null;
   const previous = !existsSync(join(runDir, SITE_MODEL_FILE))
@@ -242,6 +243,7 @@ export async function requestsSeen(runDir: string): Promise<Record<string, { met
   for (const rule of Array.isArray(rules) ? (rules as unknown[]) : []) {
     const id = (rule as { observation?: unknown } | null)?.observation;
     if (typeof id !== "string" || id in seen) continue;
+    // empty: an observation that is not there is no ground, and the validator refuses what names it
     const observation = await readObservation(runDir, id).catch(() => null);
     if (!observation) continue;
     seen[id] = [
@@ -268,6 +270,7 @@ export async function looksSeen(runDir: string): Promise<Record<string, string |
   for (const gap of Array.isArray(gaps) ? (gaps as unknown[]) : []) {
     const { check, observation: id } = (gap ?? {}) as { check?: unknown; observation?: unknown };
     if (check !== REVIEW_MISSING || typeof id !== "string" || id in seen) continue;
+    // empty: an observation that is not there is no ground, and the validator refuses what names it
     const observation = await readObservation(runDir, id).catch(() => null);
     if (!observation) continue;
     seen[id] = (LOOK_COMMANDS as readonly string[]).includes(observation.command) && observation.error === null ? (observation.page?.url ?? null) : null;
@@ -279,6 +282,7 @@ export async function looksSeen(runDir: string): Promise<Record<string, string |
 export async function searchesHeldBack(runDir: string): Promise<HeldBackSearch[]> {
   const observations = [];
   for (const id of [...(await observationIds(runDir))].sort()) {
+    // empty: an observation that is still being written or was damaged held back no search that can be read
     const observation = await readObservation(runDir, id).catch(() => null);
     if (observation) observations.push(observation);
   }
@@ -290,6 +294,7 @@ async function observationIds(runDir: string): Promise<Set<string>> {
   const dir = join(runDir, "observations");
   if (!existsSync(dir)) return ids;
   for (const session of await readdir(dir)) {
+    // empty: a file between the maps of the sessions holds no observations
     for (const file of await readdir(join(dir, session)).catch(() => [] as string[])) {
       const nr = /^(\d+)\.json$/.exec(file)?.[1];
       if (nr) ids.add(`${session}-${nr}`);
@@ -567,6 +572,7 @@ export async function checkInputs(runDir: string, toolbox: { commit: string | nu
 export async function checkStands(runDir: string, now = Date.now(), toolbox: { commit: string | null; dirty: boolean } = toolboxSource()): Promise<SiteCheck | null> {
   const checkPath = join(runDir, SITE_CHECK_FILE);
   if (!existsSync(checkPath) || !existsSync(join(runDir, SITE_MODEL_FILE))) return null;
+  // empty: a check that cannot be read does not stand, and is done again
   const check = await readJson<SiteCheck>(checkPath).catch(() => null);
   if (!check?.ok || !check.inputsSha256) return null;
   const age = now - Date.parse(check.checkedAt);

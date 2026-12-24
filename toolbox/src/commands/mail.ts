@@ -343,10 +343,11 @@ const aboutButton = (element: Element): { text: string; target: string; carried:
  * header or the navigation of a site is how a person logs out, so that one is left alone.
  */
 async function removeButton(page: Page, shield: Shield): Promise<Locator | null> {
-  const buttons = await page.getByRole("button", { name: REMOVE_NAME }).all().catch(() => [] as Locator[]);
+  const buttons = await page.getByRole("button", { name: REMOVE_NAME }).all();
   const ranked: { button: Locator; rank: number }[] = [];
   for (const button of buttons) {
-    if (!(await button.isVisible().catch(() => false))) continue;
+    if (!(await button.isVisible())) continue;
+    // empty: a button that is gone by now is none to press
     const about = await button.evaluate(aboutButton).catch(() => null);
     if (!about || onlyLogsOut({ text: about.text, href: about.target }) || NOT_THE_REGISTRATION.test(about.text)) continue;
     const bare = ONLY_AFMELDEN.test(about.text.trim());
@@ -362,18 +363,15 @@ const pathIn = (url: string): string => pathOf(url) ?? "";
 
 /** The addresses on a page with an alias in them that may be opened: the site keeps the personal code in its own links, also in those that do something by being opened. */
 async function personalLinksOn(page: Page, shield: Shield, mayOpen: (url: string) => boolean): Promise<string[]> {
-  const hrefs = await page
-    .locator("[href]")
-    .evaluateAll((elements) =>
-      elements
-        .filter((element) => element.localName !== "link")
-        .map((element) => {
-          // The href of a link in an SVG is an object, not an address.
-          const { href } = element as HTMLAnchorElement;
-          return (typeof href === "string" && href) || element.getAttribute("href") || "";
-        }),
-    )
-    .catch(() => [] as string[]);
+  const hrefs = await page.locator("[href]").evaluateAll((elements) =>
+    elements
+      .filter((element) => element.localName !== "link")
+      .map((element) => {
+        // The href of a link in an SVG is an object, not an address.
+        const { href } = element as HTMLAnchorElement;
+        return (typeof href === "string" && href) || element.getAttribute("href") || "";
+      }),
+  );
   return [...new Set(hrefs)].flatMap((href) => {
     try {
       const url = new URL(href, page.url()).href;
@@ -489,6 +487,7 @@ async function removeAtSite(browser: Browser, runDir: string, state: MailboxStat
       steps.push({ whatNl: `persoonlijke link geopend${stable ? ", en bij een tweede keer hetzelfde" : ", maar een tweede keer gaf iets anders, dus deze link bewijst achteraf niets"}`, path: before.path });
       const button = await removeButton(page, shield);
       if (button) {
+        // empty: the step then names the button in our words
         const name = (await button.textContent().catch(() => null))?.trim() || "de knop om te verwijderen";
         const pressed = await asking(async () => {
           await button.click({ timeout: 5000 });

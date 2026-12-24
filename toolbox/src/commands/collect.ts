@@ -97,6 +97,7 @@ async function contentNow(browser: Browser, entry: SampleItem, sweep: ModelSweep
  */
 async function noteFailed(runDir: string, entry: SampleItem, error: string): Promise<void> {
   const path = evidencePath(join(runDir, "pages", entry.slug), PAGE_FILES, "facts");
+  // empty: facts that cannot be read are replaced; collectError says the page was not measured
   const facts = existsSync(path) ? await readJson<Record<string, unknown>>(path).catch(() => ({})) : {};
   await writeEvidence(join(runDir, "pages", entry.slug), PAGE_FILES, "facts", { ...facts, url: entry.url, collectError: error });
   await rm(pageStampPath(runDir, entry.slug), { force: true });
@@ -295,6 +296,7 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
   // Pasting into every password field and field for a one-time code (3.3.8), on a page that is then thrown away.
   // A page whose facts show no such field is not loaded again for it; the file says so.
   {
+    // empty: without facts the page is loaded and every field is looked at
     const facts = await readJson<{ controls?: Parameters<typeof mayHoldPasteField>[0] }>(join(dir, "facts.json")).catch(() => null);
     if (facts && !mayHoldPasteField(facts.controls ?? [])) {
       await writeEvidence(dir, PAGE_PROBES, "paste", { note: PASTE_NOTE, pasted: PASTE_KIND, fields: [], skippedNl: "De feiten van de pagina tonen geen wachtwoordveld en geen veld voor een eenmalige code." } satisfies PasteProbe);
@@ -377,7 +379,7 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
     let earlierContent: Promise<Map<string, string>> | null = null;
     const othersThan = async (entry: SampleItem): Promise<string[]> => {
       earlierContent ??= Promise.all(
-        sample.items.filter((item) => item.kind !== "embedded").map(async (item) => [item.slug, await readFile(pageContentPath(options.run, item.slug), "utf8").then((text) => text.replace(/\n$/, ""), () => null)] as const),
+        sample.items.filter((item) => item.kind !== "embedded").map(async (item) => [item.slug, await readFile(pageContentPath(options.run, item.slug), "utf8").then((text) => text.replace(/\n$/, ""), () => null)] as const), // empty: a page without an earlier measurement is left out of the comparison
       ).then((read) => new Map(read.filter((pair): pair is readonly [string, string] => pair[1] !== null)));
       return [...(await earlierContent)].filter(([slug]) => slug !== entry.slug).map(([, text]) => text);
     };
@@ -405,7 +407,7 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
                 key,
                 sweep.blockersKey,
                 () => crowd.together(() => contentNow(browser, entry, scope)),
-                () => readFile(pageContentPath(options.run, entry.slug), "utf8").then((text) => text.replace(/\n$/, ""), () => null),
+                () => readFile(pageContentPath(options.run, entry.slug), "utf8").then((text) => text.replace(/\n$/, ""), () => null), // empty: without the earlier text the page is measured again
                 timedOut,
                 entry.kind === "embedded" ? undefined : { others: () => othersThan(entry), noted: (found) => (part = found) },
               );

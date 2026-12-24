@@ -67,6 +67,8 @@ export interface SessionWatch {
   expired: { at: string; quietMinutes: number; minutesAfterLogin: number | null; reasonNl: string } | null;
   /** What the tab that was left alone showed that looks like a warning: a window, or text with words about a session running out. */
   warning: { at: string; minutesAfterStart: number; textNl: string; screenshot: string | null } | null;
+  /** How often the tab did not answer when it was looked at: a warning shown then was not seen. Absent when it always did. */
+  looksFailed?: number;
   /** The last look at the tab before the session was found to have run out. */
   beforeExpiry: string | null;
   /** Set when the session of the measurement itself ran out while the watch looked: the cause of a failing step. */
@@ -179,10 +181,10 @@ const sessionHolds = (browser: Browser, runDir: string, state: LoginSession["sto
 
 /** What the tab that is left alone shows now that looks like a warning, or null. */
 async function warningIn(page: Page): Promise<string | null> {
-  const windows = await call<{ text: string }[]>(page, "visibleDialogs").catch(() => []);
+  const windows = await call<{ text: string }[]>(page, "visibleDialogs");
   const shown = windows.map((entry) => entry.text).filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
   if (shown) return shown.slice(0, 300);
-  const text = await call<string>(page, "bodyText").catch(() => "");
+  const text = await call<string>(page, "bodyText");
   const line = text.split("\n").find((entry) => WARNING_WORDS.test(entry) && entry.length < 300);
   return line ? line.trim() : null;
 }
@@ -228,7 +230,7 @@ async function watching(runDir: string, options: WatchOptions): Promise<SessionW
     let shot = 0;
     const screenshot = async (name: string): Promise<string | null> => {
       const relative = join(SESSION_WATCH_DIR, name);
-      return page.screenshot({ path: join(runDir, relative) }).then(() => relative, () => null);
+      return page.screenshot({ path: join(runDir, relative) }).then(() => relative, () => null); // empty: the look before it stays the last one
     };
     let lastLook: string | null = await screenshot(`look-${String(shot++).padStart(3, "0")}.png`);
     let previousCheck = startedAt;
@@ -248,8 +250,9 @@ async function watching(runDir: string, options: WatchOptions): Promise<SessionW
           return { warning, fellBack, look: await screenshot(`look-${String(shot++ % 1000).padStart(3, "0")}.png`) };
         });
         if (!looked.ok) {
-          // The tab does not answer now: the session is still checked, in a context of its own.
-          if (looked.error) throw looked.error;
+          // The tab does not answer now: that no warning was seen says less then. The session is still checked, in a context of its own.
+          watch = { ...watch, looksFailed: (watch.looksFailed ?? 0) + 1 };
+          writeWatch(runDir, watch);
           process.stderr.write(`${new Date().toISOString()} het tabblad gaf geen beeld: ${looked.reason}\n`);
           continue;
         }

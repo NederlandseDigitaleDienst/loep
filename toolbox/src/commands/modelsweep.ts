@@ -537,7 +537,7 @@ export async function frameState(page: Page, post: Postcondition | null): Promis
       },
       [EFFECT_STORE, post?.selector ?? null, post?.kind ?? null, !inFrame, REGION_MARGIN, REGION_MAX_RATIO] as const,
     )
-    .catch(() => null);
+    .catch(() => null); // empty: what the picture shows is then noted as not known
   if (!framed || "nothing" in framed) return { ...unknown, changeKnown: framed?.changeKnown ?? false };
   // A state inside an embedded window is pictured in that window: whether the picture shows it is not known from here.
   return { ...framed, window: viewport, ...(inFrame ? { inPicture: null } : {}) };

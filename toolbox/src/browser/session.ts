@@ -343,6 +343,7 @@ function watchLanding(context: BrowserContext, sent: Request): LandingWatch {
       at = at.redirectedFrom();
     }
     if (at !== sent || hops.length === 0 || (response.status() >= 300 && response.status() < 400)) return;
+    // empty: landingRefusalNl then says that the page was not to be read
     finish({ hops, response, body: response.body().catch(() => null) });
   };
   const onClose = (): void => finish(null);
@@ -375,6 +376,7 @@ async function recordAnswer(recordings: HttpRecordings, sent: { method: string; 
   if (response.status() >= 300 && response.status() < 400 && !refusedNl) {
     const landed = await landing.landed;
     if (!landed) return;
+    // empty: a hop without an answer gets status 0, which is no page to play back
     chain = await Promise.all(landed.hops.map(async (hop) => ({ url: hop.url(), status: hop === landed.response.request() ? landed.response.status() : ((await hop.response().catch(() => null))?.status() ?? 0) })));
     refusedNl = await landingRefusalNl(landed, chain, sent.origin, sent.shield);
   } else landing.cancel();
@@ -916,13 +918,14 @@ export async function revealOnScroll(page: Page): Promise<boolean> {
       stops.push(height);
       return { stops, left: window.scrollX, top: window.scrollY };
     }, REVEAL)
-    .catch(() => null);
+    .catch(() => null); // empty: a document that went away meanwhile is not walked: measureLoaded sees that it went, and loads the page again
   if (!plan) return false;
   await page.evaluate(markHiddenText, REVEAL.maxHidden).catch(() => undefined);
   let shown = 0;
   for (const y of plan.stops) {
     await page.evaluate((top) => window.scrollTo({ top, behavior: "instant" as ScrollBehavior }), y).catch(() => undefined);
     await page.waitForTimeout(REVEAL.pauseMs);
+    // empty: the number of the stop before stands
     shown = (await page.evaluate(takeShownState, SHOWN_PROPERTIES).catch(() => null)) ?? shown;
   }
   await page.evaluate(({ left, top }) => window.scrollTo({ left, top, behavior: "instant" as ScrollBehavior }), plan).catch(() => undefined);
@@ -1046,6 +1049,7 @@ export async function loadSampled(tab: Page, item: { url: string; embeddedOn?: s
   await loadPage(tab, on);
   await settle(tab);
   const frame = tab.frames().find((entry) => entry !== tab.mainFrame() && entry.url() === item.url) ?? tab.frames().find((entry) => entry !== tab.mainFrame() && sameDocument(entry.url(), item.url));
+  // empty: the window is then opened on its own, and the placement says why
   const readable = frame ? await frame.evaluate(readableFrame).catch(() => false) : false;
   if (frame && readable) return { page: await frameAsPage(tab, frame), placement: { inPlaceOn: on, apartNl: null } };
   await loadPage(tab, item.url, on);
@@ -1060,6 +1064,7 @@ const NAVIGATED_AWAY = /Execution context was destroyed|Cannot find context with
 export const SELF_NAVIGATION_TRIES = 2;
 
 /** When the document of a page began: a page that reloaded itself has a new one. Null when the page does not answer. */
+// empty: without an answer nobody can tell that the page loaded itself again, and the error of the measurement stands
 const documentBeganAt = async (page: Page): Promise<number | null> => answerWithin(2000, page.evaluate(() => performance.timeOrigin), "").catch(() => null);
 
 /**
@@ -1144,11 +1149,12 @@ export async function settlePage(page: Page): Promise<SettleNote | null> {
         visit(document);
         return [...names];
       })
-      .catch(() => [] as string[]);
+      .catch(() => [] as string[]); // empty: a page that went away has nothing to wait for; the freeze below notices a page that no longer answers
     let quietSince = performance.now();
     while (waiting.length > 0 && left() > 0 && (performance.now() - quietSince < DEFINITION_STALL_MS || scriptsInFlight(page) > 0)) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       if (scriptsInFlight(page) > 0) quietSince = performance.now();
+      // empty: a page that went away has nothing left to wait for; the freeze below notices a page that no longer answers
       const still = await page.evaluate((names) => names.filter((name) => !customElements.get(name)), waiting).catch(() => [] as string[]);
       if (still.length < waiting.length) quietSince = performance.now();
       waiting = still;

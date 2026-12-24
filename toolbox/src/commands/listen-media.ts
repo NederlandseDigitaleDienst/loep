@@ -315,6 +315,7 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: Fresh;
   const limits = { ...LISTEN_LIMITS, ...options.limits };
   const found = await mediaOfRun(runDir);
   const path = join(runDir, LISTENED_FILE);
+  // empty: what an earlier call heard and cannot be read is listened to again
   const before = standsUnder(path, options.fresh) && existsSync(path) ? await readJson<Listened>(path).catch(() => null) : null;
   // Only a row that was listened to in full is kept: a file that could not be fetched, a tool that gave no answer, or one that ran out of time is tried again.
   const kept = new Map((before?.version === LISTEN_VERSION ? before.files : []).filter((row) => row.status === "listened" && !row.noAnswer && !row.missedNl && !(row.cut ?? []).some((line) => TIME_CUT.test(line)) && !(row.tracks ?? []).some((track) => track.reason && track.reason !== NO_TRACK_FILE_NL && track.reason !== NO_CUES_NL)).map((row) => [row.key, row]));

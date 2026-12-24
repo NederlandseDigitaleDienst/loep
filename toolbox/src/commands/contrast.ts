@@ -116,6 +116,7 @@ async function contrastRecorded(runDir: string, options: { fresh?: Fresh; atOnce
             const tab = await openTab(context, scope);
             const settle = (loaded: Page): Promise<void> => scope.dismiss(context, loaded, `contrast:${scheme}${viewport ? `:${viewport.width}` : ""}`, scheme);
             let { page } = await loadSampled(tab, item, settle);
+            // empty: a document that does not answer fails in the measurement that follows
             const began = (): Promise<number | null> => page.evaluate(() => performance.timeOrigin).catch(() => null);
             const loadedDocument = await began();
             const measured = await pageContrast(page);

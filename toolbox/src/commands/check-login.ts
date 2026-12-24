@@ -193,6 +193,7 @@ async function watchContext(context: BrowserContext, window: 1 | 2, scope: Pick<
     }
     if (!/^https?:$/.test(url.protocol)) return;
     const method = request.method();
+    // empty: without an answer the request is listed without a status
     const response = failure === null ? await request.response().catch(() => null) : null;
     const here = watch.heldHere.get(request);
     const held = here !== undefined || wasRefused(request) || (failure !== null && BLOCKED.test(failure));
@@ -204,6 +205,7 @@ async function watchContext(context: BrowserContext, window: 1 | 2, scope: Pick<
       else if (SAFE.has(method) || method === "OPTIONS") entry.fate = "held";
       else entry.fate = declared.includes(url.origin) ? "budget-write" : "undeclared";
       if (entry.fate === "undeclared" && (here === "undeclared" || (await secretLeavesRunNl(context, scope, request)) !== null || (shield !== null && (await carriesAlias(shield, request))))) entry.carriesLogin = true;
+      // empty: a browser that is closing has no cookies to ask for; the request itself is listed all the same
       if (entry.fate === "undeclared" && (Object.keys(request.headers()).some((name) => name.toLowerCase() === "authorization" || TOKEN_NAME.test(name)) || (await context.cookies(url.href).catch(() => [])).length > 0)) entry.credentials = true;
     } else if (failure !== null) entry.fate = "failed";
     else {
