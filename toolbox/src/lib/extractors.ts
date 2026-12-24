@@ -1641,6 +1641,16 @@ export function expectedFocusable(page: PageData): (PageData["facts"]["links"][n
   return [...page.facts.links, ...page.facts.controls].filter((element) => element.visible && !element.ax?.ignored && element.ax?.properties.focusable === true && !(element as { disabled?: boolean }).disabled && (element as { tabindex?: string | null }).tabindex !== "-1");
 }
 
+/** Roles of which one item is a Tab stop and the arrow keys reach the others. An option is left out: a list box can point at it without moving focus. */
+const ARROW_ROLES = new Set(["tab", "menuitem", "menuitemradio", "menuitemcheckbox", "radio", "treeitem"]);
+
+/** Items taken out of the Tab order (tabindex -1) that the arrow keys did not reach either: a tab nobody can choose with the keyboard, or a widget that uses another key. */
+function widgetItemsNotReached(page: PageData): PageData["facts"]["controls"] {
+  if (page.tabwalk.arrowReach === undefined) return [];
+  const reached = reachedByKeyboard(page);
+  return page.facts.controls.filter((element) => element.visible && !element.ax?.ignored && !element.disabled && element.tabindex === "-1" && ARROW_ROLES.has(element.ax?.role ?? element.roleAttr ?? "") && !reached.has(where(element)));
+}
+
 /** Share of pixels that must change before focus counts as visibly indicated. */
 export const FOCUS_VISIBLE_THRESHOLD = 0.005;
 
@@ -1972,6 +1982,9 @@ export const keyboard: Extractor = (run, criterion) => {
     pages: perPage.map(({ page, expected, unreached, backwardJumps }) => ({ page: page.label, walk: page.tabwalk.outcome, stops: page.tabwalk.stopCount, focusableElements: expected, notReachedByTab: unreached.length, backwardJumps, orderScreenshot: `${page.dir}/probes/tabwalk.png` })),
     reachedWithArrowKeys: group(run, (page) => (page.tabwalk.arrowReach ?? []).map((entry) => ({ ...entry, count: entry.reached.length })), (entry) => `${entry.from}|${entry.key}|${entry.count}`).map((entry) => ({ fromTabStop: entry.example.from, key: entry.example.key, elementsReached: entry.example.count, examples: entry.example.reached.slice(0, 3).map((item) => `${item.tag} "${item.text}"`), pages: pagesText(entry.pages, run.pages.length) })),
     arrowKeysExamined: run.pages.every((page) => page.tabwalk.arrowReach !== undefined),
+    ...(criterion === "2.1.1"
+      ? { widgetItemsNotReached: group(run, widgetItemsNotReached, (element) => `${element.ax?.role}|${axName(element)}|${element.region}`).map((entry) => ({ role: entry.example.ax?.role ?? entry.example.roleAttr, name: axName(entry.example), region: entry.example.region, occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })) }
+      : {}),
     trapped: perPage.filter(({ page }) => page.tabwalk.outcome === "trapped").map(({ page }) => ({ page: page.label, at: where(page.tabwalk.stops.at(-1)!) })),
     ...tabLoopsOf(run.pages.map((page) => ({ page: page.label, walk: page.tabwalk }))),
     notReachedByTab: group(run, (page) => perPage.find((entry) => entry.page === page)!.unreached, (element) => `${element.tag}|${axName(element)}|${element.region}`).map((entry) => ({ tag: entry.example.tag, role: entry.example.ax?.role, name: axName(entry.example), region: entry.example.region, occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })),
