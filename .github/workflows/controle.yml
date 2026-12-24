@@ -111,6 +111,13 @@ jobs:
         run: just check
       - name: Procedures
         run: just procedures
+      # The tests of the fence around an agent try to get out of it, so here it has to stand. AppArmor on
+      # this runner forbids bubblewrap its own namespaces.
+      - name: De grens om een agent
+        run: |
+          command -v bwrap > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap; }
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          echo "LOEP_FENCE_REQUIRED=1" >> "$GITHUB_ENV"
       - name: Tests zonder browser
         run: just test-quick
 
@@ -238,6 +245,13 @@ jobs:
       - name: veraPDF
         run: sudo sh toolbox/scripts/install-verapdf.sh /opt/verapdf "$RUNNER_TEMP/verapdf-downloads"
 
+      # The tests of the fence around an agent try to get out of it, so here it has to stand. AppArmor on
+      # this runner forbids bubblewrap its own namespaces.
+      - name: De grens om een agent
+        run: |
+          command -v bwrap > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap; }
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          echo "LOEP_FENCE_REQUIRED=1" >> "$GITHUB_ENV"
       - name: Tests
         run: just test-shard ${{ matrix.shard }} ${{ matrix.total }}
 
@@ -262,6 +276,13 @@ jobs:
         run: cd toolbox && npm ci
       - name: Types
         run: just check
+      # The tests of the fence around an agent try to get out of it, so here it has to stand. AppArmor on
+      # this runner forbids bubblewrap its own namespaces.
+      - name: De grens om een agent
+        run: |
+          command -v bwrap > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap; }
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          echo "LOEP_FENCE_REQUIRED=1" >> "$GITHUB_ENV"
       - name: Tests zonder browser
         run: just test-quick
 

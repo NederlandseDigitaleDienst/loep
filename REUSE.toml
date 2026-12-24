@@ -29,6 +29,7 @@ path = [
   "**.gitignore",
   "**.npmrc",
   "justfile",
+  "toolbox/src/harness/fence/bin/*",
 ]
 SPDX-FileCopyrightText = "Staat der Nederlanden (Ministerie van Economische Zaken en Klimaat)"
 SPDX-License-Identifier = "EUPL-1.2"

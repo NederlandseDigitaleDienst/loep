@@ -34,6 +34,7 @@ test/focus-elsewhere.test.ts
 test/forms-in-states.test.ts
 test/frames.test.ts
 test/gestures.test.ts
+test/harness/fence-hostile.test.ts
 test/harness/started.test.ts
 test/hover-pointer.test.ts
 test/inventory-resume.test.ts
