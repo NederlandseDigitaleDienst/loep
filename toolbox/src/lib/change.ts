@@ -4,8 +4,8 @@
  * The page then starts with the changed text: its scripts, styles and saved states work on it as they would after
  * a real repair. The site itself is never asked for anything it was not asked for already, and nothing is sent to it.
  *
- * A run with `change.json` in its folder is a trial. Every browser context of that run gets the change (see
- * `newContext`), and such a run is no evaluation: `trialRefusalNl` keeps it out of a verdict, a report and a seal.
+ * Every browser context of a run with `change.json` in its folder gets the change (see `newContext`). Such a run, and
+ * the one it is compared with, has `trial.json` as well and is no evaluation: `trialRefusalNl` keeps it out of a verdict, a report and a seal.
  */
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,6 +13,8 @@ import { join } from "node:path";
 export const CHANGE_FILE = "change.json";
 /** One line per answer an edit was tried on: what the comparison needs to know whether the change was there at all. */
 export const CHANGE_LOG = "change-log.jsonl";
+/** In both folders of a trial, also the one without the change: those hold a part of a run, measured to compare with. */
+export const TRIAL_FILE = "trial.json";
 export const CHANGE_SCHEMA = "loep/change/1";
 
 export interface Edit {
@@ -129,6 +131,6 @@ const TRIAL_COMMANDS = new Set(["collect", "contrast", "states", "documents", "s
 
 /** Why a command refuses a run with a change; null when it may go on. */
 export function trialRefusalNl(runDir: string, command: string): string | null {
-  if (TRIAL_COMMANDS.has(command) || !existsSync(join(runDir, CHANGE_FILE))) return null;
-  return `geweigerd: ${runDir} is een proef met een wijziging (${CHANGE_FILE}) die niet op de site staat. Een proef is geen onderzoek; ${command} werkt alleen op metingen van de site zoals ze is`;
+  if (TRIAL_COMMANDS.has(command) || ![CHANGE_FILE, TRIAL_FILE].some((name) => existsSync(join(runDir, name)))) return null;
+  return `geweigerd: ${runDir} hoort bij een proef met een wijziging die niet op de site staat (loep dev try). Een proef is geen onderzoek; ${command} werkt alleen op een onderzoek van de site zoals ze is`;
 }

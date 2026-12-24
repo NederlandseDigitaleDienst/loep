@@ -11,6 +11,7 @@ import { CHANGE_FILE, CHANGE_SCHEMA, editsNotMade, type Change } from "../src/li
 import { tempDir } from "./temp-dir.ts";
 
 let server: Server;
+let other: Server;
 let origin: string;
 let browser: Browser;
 const asked: string[] = [];
@@ -19,18 +20,24 @@ before(async () => {
   server = createServer((request, response) => {
     asked.push(`${request.method} ${request.url}`);
     if (request.url === "/oud") return void response.writeHead(302, { location: "/" }).end();
+    if (request.url === "/weg.html") return void response.writeHead(404, { "content-type": "text/html; charset=utf-8" }).end("<h2>Niet gevonden</h2>");
+    if (request.url === "/kader.html") return void response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<h2>Kader</h2><iframe src="http://localhost:${(other.address() as AddressInfo).port}/"></iframe>`);
     if (request.url === "/app.js") return void response.writeHead(200, { "content-type": "text/javascript", "content-encoding": "gzip" }).end(gzipSync('document.querySelector("button").dataset.label = document.querySelector("button").textContent;'));
     if (request.url === "/latin.html") return void response.writeHead(200, { "content-type": "text/html; charset=iso-8859-1" }).end(Buffer.from("<p>caf\xe9 x</p>", "latin1"));
     response.writeHead(200, { "content-type": "text/html; charset=utf-8", etag: '"1"' }).end('<!doctype html><title>Één</title><button></button><script src="/app.js"></script>');
   });
+  other = createServer((_request, response) => void response.writeHead(200, { "content-type": "text/html" }).end("<p>van een ander</p>"));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  await new Promise<void>((done) => other.listen(0, "localhost", done));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   browser = await launchBrowser();
 });
 after(async () => {
   await browser?.close();
-  server.closeAllConnections();
-  server.close();
+  for (const each of [server, other]) {
+    each.closeAllConnections();
+    each.close();
+  }
 });
 
 async function open(change: Change | null, path: string) {
@@ -72,4 +79,19 @@ test("a page in another encoding is left as it is, and the edit counts as not ma
   const { runDir, page } = await open(tried, "/latin.html");
   assert.equal(await page.locator("p").textContent(), "café x");
   assert.equal(editsNotMade(runDir, tried).length, 1);
+});
+
+test("a change is made in an error page too, with the status it had", async () => {
+  const tried = change({ url: `${origin}/weg.html`, find: "h2", replace: "h1" });
+  // The tag is there twice, so nothing is changed; with its text it is there once.
+  assert.match(editsNotMade((await open(tried, "/weg.html")).runDir, tried).join(), /2 keer/);
+  const once = change({ url: `${origin}/weg.html`, find: "<h2>Niet gevonden</h2>", replace: "<h1>Niet gevonden</h1>" });
+  const { runDir, page } = await open(once, "/weg.html");
+  assert.equal(await page.locator("h1").textContent(), "Niet gevonden");
+  assert.deepEqual(editsNotMade(runDir, once), []);
+});
+
+test("a changed page on a local address still gets the parts another local address serves", async () => {
+  const { page } = await open(change({ url: `${origin}/kader.html`, find: "<h2>Kader</h2>", replace: "<h1>Kader</h1>" }), "/kader.html");
+  assert.equal(await page.frameLocator("iframe").locator("p").textContent({ timeout: 5000 }), "van een ander");
 });

@@ -3,6 +3,7 @@ import { timelineBound } from "../lib/timeline.ts";
 import { chromium, type APIResponse, type Browser, type BrowserContext, type Page, type Request, type Response, type Route } from "playwright";
 import type { Crowd } from "../lib/atonce.ts";
 import { applyChange, changeCovers, changeOfRun, recordAttempts, type Change } from "../lib/change.ts";
+import { isPrivateHost } from "../lib/origins.ts";
 import { CHALLENGE_RULE, isChallenge, servedByCloudflare } from "../lib/challenge.ts";
 import { confirmLoginOn, LoginExpired, loginForRun, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
 import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestEnvironment } from "../lib/environment-reads.ts";
@@ -127,7 +128,8 @@ async function changedAnswer(route: Route, context: BrowserContext, trial: { cha
   const url = route.request().url();
   try {
     const response = await route.fetch({ maxRedirects: 0, timeout: RENDERING.navigationTimeoutMs });
-    if (!response.ok()) return await fulfillAnswer(route, response, context, mayFollow);
+    // A redirect or "not changed" has no text to change; an error page has, and a visitor sees it.
+    if (response.status() >= 300 && response.status() < 400) return await fulfillAnswer(route, response, context, mayFollow);
     const bytes = await response.body();
     const read = bytes.toString("utf8");
     // Text in another encoding would come back damaged, so no edit is made in it: its attempt says the text was not found.
@@ -641,7 +643,11 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   if (boundary.proxy && browser.browserType().name() === "webkit") withoutConnections.add(context);
   const trialRun = runDir ?? runScope()?.runDir;
   const change = changeOfRun(trialRun);
-  if (change) trials.set(context, { change, runDir: trialRun! });
+  if (change) {
+    trials.set(context, { change, runDir: trialRun! });
+    // Chromium does not count an answer given here as one from the local network, and then keeps the page from the parts another local address serves.
+    if (browser.browserType().name() === "chromium" && change.edits.some((edit) => isPrivateHost(new URL(edit.url).hostname))) await context.grantPermissions(["local-network-access"]);
+  }
   if (boundary.proxy) await markInsideBoundary(context, runDir!, boundary.proxy);
   context.setDefaultNavigationTimeout(RENDERING.navigationTimeoutMs);
   // Settling counts the requests of a page, also those from before it was asked to settle.

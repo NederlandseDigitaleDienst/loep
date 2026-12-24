@@ -547,17 +547,19 @@ Een wijziging is een bestand met per bewerking een adres, de tekst die er nu sta
 }
 ```
 
-loep past het antwoord van de server aan voordat de browser het krijgt. De scripts en de vormgeving van de site werken dus op de gewijzigde pagina. De site krijgt geen andere verzoeken dan bij een gewone meting. loep meet de pagina's twee keer, zonder en met de wijziging, met de stappen `collect`, `contrast` en `states`, en legt die naast elkaar. Er zijn vijf uitkomsten:
+loep past het antwoord van de server aan voordat de browser het krijgt. De scripts en de vormgeving van de site werken dus op de gewijzigde pagina. De site krijgt geen andere verzoeken dan bij een gewone meting, in het tempo van het onderzoek. loep meet de pagina's drie keer: zonder de wijziging, met de wijziging, en nog eens zonder. Wat tussen de twee metingen zonder wijziging al verschilt, zoals een blok dat vanzelf van bericht wisselt, telt niet mee. Elke meting bestaat uit de stappen `collect`, `contrast` en `states`. Er zijn vijf uitkomsten:
 
 - **niet toegepast**: de tekst stond er niet, of meer dan één keer, of het adres is niet opgevraagd;
-- **niet gemeten**: een pagina is niet gemeten;
-- **nieuw gebrek**: een regelset of een meting van loep keurt vaker iets af dan zonder de wijziging;
-- **iets verdwenen**: er is minder tekst, media of bediening, of hulpsoftware krijgt minder koppen, afbeeldingen met een naam of andere onderdelen. Wie een element verbergt, is het gebrek ook kwijt; daarom staat dit er altijd bij. Het kan de bedoeling zijn, en dan zegt een mens dat;
+- **niet gemeten**: een pagina, een regelset of een meting gaf geen uitkomst, of een stylesheet of script kwam niet binnen;
+- **nieuw gebrek**: een regelset of een meting van loep keurt vaker iets af dan zonder de wijziging, op de pagina of in een toestand die loep opent, zoals een menu. Alleen regels bij een eis van niveau A of AA tellen;
+- **iets verdwenen**: er is minder tekst, beeld, media of bediening, hulpsoftware krijgt minder koppen, afbeeldingen of andere onderdelen, of contrast is niet meer te bepalen. Wie een element verbergt, is het gebrek ook kwijt; daarom staat dit er altijd bij. Het kan de bedoeling zijn, en dan zegt een mens dat;
 - **geen schade gezien**.
 
-Geen van de vijf zegt dat het gebrek is opgelost. Dat vraagt een nameting van de bevinding, en na het doorvoeren een nieuwe meting op de site zelf. Een proef kan nooit een onderzoek worden: elk commando dat naar een oordeel, een rapport of een zegel leidt, weigert de map.
+Geen van de vijf zegt dat het gebrek is opgelost. Dat vraagt een nameting van de bevinding, en na het doorvoeren een nieuwe meting op de site zelf. Wat er gebeurt bij aanwijzen, invullen en versturen legt de stap `states` wel vast, maar vergelijkt loep niet.
 
-Niet zo uit te proberen: een document, een video of ondertitels, wat de server zelf doet, tekst in een andere codering dan UTF-8, een bestand met een `integrity`-controle, en een adres waar de browser via een doorverwijzing komt.
+Een proef kan nooit een onderzoek worden: elk commando dat naar een oordeel, een rapport of een zegel leidt, weigert de mappen. Een browsersessie (`session start`) kan wel, om de gewijzigde pagina te bekijken. Het voorstel is om te delen, de metingen ernaast niet: die horen bij het onderzoek.
+
+Niet zo uit te proberen: een document, een video of ondertitels, wat de server zelf doet, tekst in een andere codering dan UTF-8, een bestand met een `integrity`-controle, een adres waar de browser via een doorverwijzing komt, en een site achter een inlog die niet op een lokaal adres staat.
 
 ## Wat dit voor de verklaring betekent
 

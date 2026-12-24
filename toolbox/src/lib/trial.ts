@@ -4,9 +4,11 @@
  * what a visitor or assistive technology no longer gets. A defect also leaves the measurements when someone hides the
  * element that has it, so a loss always asks for a look, also when the finding itself is gone.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { editsNotMade, type Change } from "./change.ts";
+import { enginesWithoutResult } from "./engines.ts";
+import { CRITERIA } from "./wcag.ts";
 
 type Entry = Record<string, any>;
 const list = (value: unknown): Entry[] => (Array.isArray(value) ? (value as Entry[]) : []);
@@ -37,50 +39,43 @@ export interface TrialComparison {
   lost: TrialLine[];
   /** A rule or measurement that fails less often with the change. */
   better: TrialLine[];
+  /** As many as before, but not the same ones: another element fails a rule, or a part has another name. Says nothing by itself. */
+  changed: TrialLine[];
 }
 
 /** A failure that was counted, by what makes it the same failure on both sides. An element moves when something is put before it, so its place is not part of that. */
-type Failures = Map<string, { count: number; textNl: string }>;
+type Failures = Map<string, { count: number; textNl: string; places: string[]; asked: boolean }>;
 
-function add(failures: Failures, key: string, textNl: string, count = 1): void {
+function add(failures: Failures, key: string, textNl: string, count = 1, places: string[] = [], asked = true): void {
   const known = failures.get(key);
-  if (known) known.count += count;
-  else failures.set(key, { count, textNl });
+  if (known) {
+    known.count += count;
+    known.places.push(...places);
+  } else failures.set(key, { count, textNl, places, asked });
 }
 
-/** What fails on a page, per measurement that was made there: a measurement that is not there says nothing about what it would have found. */
-function failuresOf(run: string, slug: string, url: string): Map<string, Failures> {
-  const dir = join(run, "pages", slug);
-  const measured = new Map<string, Failures>();
-  const measurement = (nameNl: string): Failures => {
-    const known = measured.get(nameNl) ?? new Map();
-    measured.set(nameNl, known);
-    return known;
-  };
-  for (const [scheme, nameNl] of [["light", "licht"], ["dark", "donker"]] as const) {
-    const engines = readJsonOrNull(join(dir, `engines-${scheme}.json`));
-    if (!engines) continue;
-    const failures = measurement(`regels, ${nameNl}`);
-    for (const result of list(engines.results)) {
-      if (result.outcome !== "failed") continue;
-      const criteria = (result.criteria ?? []).join(", ");
-      add(failures, `${result.engine}:${result.rule}`, `${result.engine}, regel ${result.rule}${criteria ? ` (${criteria})` : ""}, ${nameNl}`, result.nodeCount ?? list(result.nodes).length);
-    }
-  }
-  for (const page of list(readJsonOrNull(join(run, "contrast.json"))).filter((entry) => entry.url === url)) {
-    const window = `${page.viewport?.width ?? page.width ?? ""} ${page.scheme ?? ""}`.trim();
-    const failures = measurement(`contrast (${window})`);
-    const failed = list(page.measurements).filter((entry) => entry.outcome === "failed").length;
-    if (failed > 0) add(failures, "contrast", `te weinig contrast (${window})`, failed);
-  }
-  for (const [file, textNl, fails] of PROBES) {
-    const probe = readJsonOrNull(join(dir, "probes", `${file}.json`));
-    if (!probe) continue;
-    const failures = measurement(file);
-    if (fails(probe)) add(failures, file, textNl);
-  }
-  return measured;
+/** One picture of the site that was measured: a page, or a state that was opened on one. */
+interface View {
+  engines: [file: string, nameNl: string][];
+  probes: string;
+  /** Contrast as it was counted, per window. */
+  contrast: { nameNl: string; failed: number; cantTell: number }[];
 }
+
+const pageView = (run: string, slug: string, url: string): View => ({
+  engines: [["light", "licht"], ["dark", "donker"]].map(([scheme, nameNl]) => [join(run, "pages", slug, `engines-${scheme}.json`), nameNl!]),
+  probes: join(run, "pages", slug, "probes"),
+  contrast: list(readJsonOrNull(join(run, "contrast.json"))).filter((entry) => entry.url === url).map((entry) => {
+    const count = (outcome: string): number => list(entry.measurements).filter((measurement) => measurement.outcome === outcome).length;
+    return { nameNl: `${entry.width ?? ""} ${entry.scheme ?? ""}`.trim(), failed: count("failed"), cantTell: count("cantTell") };
+  }),
+});
+
+const stateView = (run: string, state: Entry): View => ({
+  engines: [[join(run, String(state.dir), "engines.json"), "in deze toestand"]],
+  probes: join(run, String(state.dir)),
+  contrast: ([["", state.contrast], ["dark", state.contrastDark]] as const).flatMap(([nameNl, counted]) => (counted ? [{ nameNl, failed: counted.failed ?? 0, cantTell: counted.cantTell ?? 0 }] : [])),
+});
 
 const PROBES: [file: string, textNl: string, fails: (probe: Entry) => boolean][] = [
   ["tabwalk", "de Tab-toets komt niet meer weg (standaardvenster)", (probe) => probe.outcome === "trapped"],
@@ -88,6 +83,46 @@ const PROBES: [file: string, textNl: string, fails: (probe: Entry) => boolean][]
   ["reflow", "horizontaal schuiven op 320 pixels breed", (probe) => probe.horizontalScroll === true],
   ["zoom200", "horizontaal schuiven bij 200% vergroten", (probe) => probe.horizontalScroll === true],
 ];
+
+/**
+ * What fails, per measurement that gave a result. A measurement that is not in the answer was not made, or its engine
+ * broke off: that is no measurement without failures.
+ */
+function failuresOf(view: View): Map<string, Failures> {
+  const measured = new Map<string, Failures>();
+  for (const [file, nameNl] of view.engines) {
+    const run = readJsonOrNull(file);
+    if (!run) continue;
+    const broken = new Set(enginesWithoutResult(run).map((entry) => entry.engine));
+    for (const engine of ENGINES) if (!broken.has(engine)) measured.set(`${engine}, ${nameNl}`, new Map());
+    for (const result of list(run.results)) {
+      const failures = measured.get(`${result.engine}, ${nameNl}`);
+      if (!failures || result.outcome !== "failed") continue;
+      const criteria = (result.criteria ?? []).join(", ");
+      add(failures, result.rule, `${result.engine}, regel ${result.rule}${criteria ? ` (${criteria})` : ""}, ${nameNl}`, result.nodeCount ?? list(result.nodes).length, list(result.nodes).map((node) => String(node.target)), (result.criteria ?? []).some((id: string) => ASKED.has(id)));
+    }
+  }
+  for (const { nameNl, failed } of view.contrast) {
+    const failures: Failures = new Map();
+    if (failed > 0) add(failures, "contrast", `te weinig contrast${nameNl ? ` (${nameNl})` : ""}`, failed);
+    measured.set(`contrast${nameNl ? ` (${nameNl})` : ""}`, failures);
+  }
+  for (const [file, textNl, fails] of PROBES) {
+    const probe = readJsonOrNull(join(view.probes, `${file}.json`));
+    if (!probe) continue;
+    const failures: Failures = new Map();
+    if (fails(probe)) add(failures, file, textNl);
+    measured.set(file, failures);
+  }
+  return measured;
+}
+
+/** The criteria an evaluation is about, level A and AA. A rule for something else, such as the larger targets of AAA or an advice, is no defect here. */
+const ASKED = new Set(CRITERIA.map((criterion) => criterion.id));
+const ENGINES = ["axe-core", "alfa"];
+/** What `collect` measures on every page. A page without one of these is not measured, also when it was missing on both sides. */
+const ON_EVERY_PAGE = [...ENGINES.flatMap((engine) => [`${engine}, licht`, `${engine}, donker`]), ...PROBES.map(([file]) => file)];
+const CONTRAST_ON_EVERY_PAGE = ["light", "dark", "320 light", "320 dark"].map((nameNl) => `contrast (${nameNl})`);
 
 const OPERABLE = new Set(["button", "checkbox", "combobox", "link", "listbox", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "radio", "searchbox", "slider", "spinbutton", "switch", "tab", "textbox"]);
 const KINDS_NL: Record<string, string> = { operable: "bedieningselementen", image: "afbeeldingen", heading: "koppen", landmark: "gebieden", iframe: "ingesloten vensters", table: "tabellen" };
@@ -144,64 +179,153 @@ export function lostText(before: string, after: string): string[] {
 
 const shown = (entries: string[]): string => `${entries.slice(0, 3).map((entry) => `"${entry.length > 60 ? `${entry.slice(0, 57)}...` : entry}"`).join(", ")}${entries.length > 3 ? ` en nog ${entries.length - 3}` : ""}`;
 
-function lossesOf(before: string, after: string, slug: string, facts: { before: Entry; after: Entry }): string[] {
-  const losses: string[] = [];
-  for (const [by, whomNl] of [["assistive", "voor hulpsoftware"], ["visitor", "die een bezoeker ziet"]] as const) {
-    const [old, now] = [partsOf(facts.before, by), partsOf(facts.after, by)];
-    for (const [kind, names] of old) {
-      const left = now.get(kind) ?? [];
-      if (left.length >= names.length) continue;
-      const gone = missingNames(names, left).filter(Boolean);
-      losses.push(`${KINDS_NL[kind]} ${whomNl}: van ${names.length} naar ${left.length}${gone.length > 0 ? `, weg of hernoemd: ${shown(gone)}` : ""}`);
-    }
-  }
-  const media = (entry: Entry): number => list(entry.media?.elements).length;
-  if (media(facts.after) < media(facts.before)) losses.push(`video en geluid: van ${media(facts.before)} naar ${media(facts.after)}`);
-  const text = (run: string): string => {
-    const path = join(run, "pages", slug, "text.txt");
-    return existsSync(path) ? readFileSync(path, "utf8") : "";
-  };
-  const lines = lostText(text(before), text(after));
-  if (lines.length > 0) losses.push(`tekst die niet meer te zien is: ${shown(lines)}`);
-  const stops = (run: string): number | null => {
-    const walk = readJsonOrNull(join(run, "pages", slug, "probes", "tabwalk.json"));
-    return Array.isArray(walk?.stops) ? walk.stops.length : null;
-  };
-  const [was, is] = [stops(before), stops(after)];
-  if (was !== null && is !== null && is < was) losses.push(`plekken die de Tab-toets bereikt: van ${was} naar ${is}`);
-  return losses;
+/** What is missing against every one of the earlier lists. What one of them did not have either comes and goes by itself. */
+const missingFromAll = (befores: string[][], after: string[], missing = missingNames): string[] => {
+  const [first = [], ...others] = befores.map((before) => missing(before, after));
+  return first.filter((entry) => others.every((other) => other.includes(entry)));
+};
+
+interface Seen {
+  facts: Entry;
+  text: string;
+  /** Places Tab reached; null when that was not measured. */
+  stops: number | null;
 }
 
-/** Hold two runs with the same sample against each other: `before` without the change, `after` with it. */
-export function compareTrial(before: string, after: string, change: Change): TrialComparison {
-  const comparison: Omit<TrialComparison, "outcome"> = { notMade: editsNotMade(after, change), notMeasured: [], worse: [], lost: [], better: [] };
-  for (const { slug, url } of list(readJsonOrNull(join(after, "sample.json"))?.items) as { slug: string; url: string }[]) {
-    const facts = { before: readJsonOrNull(join(before, "pages", slug, "facts.json")), after: readJsonOrNull(join(after, "pages", slug, "facts.json")) } as { before: Entry | null; after: Entry | null };
-    const failed = [facts.before ? facts.before.collectError : "geen meting zonder de wijziging", facts.after ? facts.after.collectError : "geen meting met de wijziging"].filter(Boolean);
+const seenIn = (dir: string, probes: string): Seen => {
+  const walk = readJsonOrNull(join(probes, "tabwalk.json"));
+  let text = "";
+  try {
+    text = readFileSync(join(dir, "text.txt"), "utf8");
+  } catch {
+    // A page without text has no file; what was on it before is then lost.
+  }
+  return { facts: readJsonOrNull(join(dir, "facts.json")) ?? {}, text, stops: Array.isArray(walk?.stops) ? walk.stops.length : null };
+};
+
+function compareSeen(befores: Seen[], after: Seen, where: string, comparison: Omit<TrialComparison, "outcome">): void {
+  const lost = (textNl: string): void => void comparison.lost.push({ where, textNl });
+  for (const [by, whomNl] of [["assistive", "voor hulpsoftware"], ["visitor", "die een bezoeker ziet"]] as const) {
+    const now = partsOf(after.facts, by);
+    const old = befores.map((before) => partsOf(before.facts, by));
+    for (const [kind, nameNl] of Object.entries(KINDS_NL)) {
+      const names = old.map((parts) => parts.get(kind) ?? []);
+      const left = now.get(kind) ?? [];
+      const was = Math.min(...names.map((entries) => entries.length));
+      const gone = missingFromAll(names, left).filter(Boolean);
+      if (left.length < was) lost(`${nameNl} ${whomNl}: van ${was} naar ${left.length}${gone.length > 0 ? `, weg of hernoemd: ${shown(gone)}` : ""}`);
+      else if (gone.length > 0) comparison.changed.push({ where, textNl: `${nameNl} ${whomNl} met een andere naam; de oude: ${shown(gone)}` });
+    }
+  }
+  const media = (seen: Seen): number => list(seen.facts.media?.elements).length;
+  const played = Math.min(...befores.map(media));
+  if (media(after) < played) lost(`video en geluid: van ${played} naar ${media(after)}`);
+  const lines = missingFromAll(befores.map((before) => before.text.split("\n")), [], (before) => lostText(before.join("\n"), after.text));
+  if (lines.length > 0) lost(`tekst die niet meer te zien is: ${shown(lines)}`);
+  const stops = befores.map((before) => before.stops).filter((count) => count !== null);
+  if (after.stops !== null && stops.length > 0 && after.stops < Math.min(...stops)) lost(`plekken die de Tab-toets bereikt: van ${Math.min(...stops)} naar ${after.stops}`);
+}
+
+/** What fails now against each of the measurements without the change; a count that one of them had too is no change. */
+function compareFailures(befores: View[], after: View, where: string, expected: string[], comparison: Omit<TrialComparison, "outcome">): void {
+  const old = befores.map(failuresOf);
+  const now = failuresOf(after);
+  for (const nameNl of new Set([...expected, ...old.flatMap((measured) => [...measured.keys()]), ...now.keys()])) {
+    const [was, is] = [old.map((measured) => measured.get(nameNl)), now.get(nameNl)];
+    if (!is || was.some((failures) => !failures)) {
+      comparison.notMeasured.push({ where, textNl: `${nameNl}: geen uitkomst ${is ? "zonder" : "met"} de wijziging` });
+      continue;
+    }
+    for (const key of new Set([...was.flatMap((failures) => [...failures!.keys()]), ...is.keys()])) {
+      const counts = was.map((failures) => failures!.get(key)?.count ?? 0);
+      const failure = is.get(key) ?? was.find((failures) => failures!.has(key))!.get(key)!;
+      const count = is.get(key)?.count ?? 0;
+      if (!failure.asked) {
+        if (count > Math.max(...counts) || count < Math.min(...counts)) comparison.changed.push({ where, textNl: `${failure.textNl}, geen eis van niveau A of AA: van ${counts[0]} naar ${count}` });
+      } else if (count > Math.max(...counts)) comparison.worse.push({ where, textNl: `${failure.textNl}: van ${Math.max(...counts)} naar ${count}` });
+      else if (count < Math.min(...counts)) comparison.better.push({ where, textNl: `${failure.textNl}: van ${Math.min(...counts)} naar ${count}` });
+      else if (count > 0) {
+        const fresh = missingFromAll([failure.places], was.flatMap((failures) => failures!.get(key)?.places ?? []));
+        if (fresh.length > 0) comparison.changed.push({ where, textNl: `${failure.textNl}: even vaak, op een andere plek: ${shown(fresh)}` });
+      }
+    }
+  }
+  // Text whose contrast can no longer be measured leaves the failures without a better contrast.
+  for (const { nameNl, cantTell } of after.contrast) {
+    const counts = befores.map((before) => before.contrast.find((entry) => entry.nameNl === nameNl)?.cantTell).filter((count) => count !== undefined);
+    if (counts.length > 0 && cantTell > Math.max(...counts)) comparison.lost.push({ where, textNl: `contrast dat te bepalen was${nameNl ? ` (${nameNl})` : ""}: niet te bepalen van ${Math.max(...counts)} naar ${cantTell}` });
+  }
+}
+
+/** Styles and scripts that did not arrive with the change, and did without it: the page was then another page. */
+function compareLoaded(befores: Entry[], after: Entry, where: string, comparison: Omit<TrialComparison, "outcome">): void {
+  const missed = (entry: Entry): string[] => list(entry.notLoaded).map((file) => String(file.url));
+  const own = missed(after).filter((url) => !befores.every((before) => missed(before).includes(url)));
+  if (own.length > 0) comparison.notMeasured.push({ where, textNl: `niet geladen met de wijziging: ${shown(own)}` });
+  const others = befores.flatMap(missed).filter((url) => !missed(after).includes(url));
+  if (others.length > 0) comparison.notMeasured.push({ where, textNl: `niet geladen zonder de wijziging: ${shown([...new Set(others)])}` });
+}
+
+type SampleItem = { slug: string; url: string };
+const sampleOf = (run: string): SampleItem[] => list(readJsonOrNull(join(run, "sample.json"))?.items) as SampleItem[];
+
+/**
+ * Hold runs with the same pages against each other: `without` the change, one or more times, and `after` with it.
+ * More than one run without it shows what differs by itself, such as a block that changes its message: only what
+ * differs from all of them is called a change.
+ */
+export function compareTrial(without: string | readonly string[], after: string, change: Change): TrialComparison {
+  const runs = typeof without === "string" ? [without] : without;
+  const comparison: Omit<TrialComparison, "outcome"> = { notMade: editsNotMade(after, change), notMeasured: [], worse: [], lost: [], better: [], changed: [] };
+  const items = sampleOf(after);
+  if (items.length === 0) comparison.notMeasured.push({ where: after, textNl: "geen steekproef" });
+  const contrast = [...runs, after].some((run) => readJsonOrNull(join(run, "contrast.json")) !== null) && readJsonOrNull(join(after, "contrast.json")) !== null;
+  for (const { slug, url } of items) {
+    const facts = (run: string): Entry | null => readJsonOrNull(join(run, "pages", slug, "facts.json"));
+    const [old, now] = [runs.map(facts), facts(after)];
+    const failed = [...old.map((entry) => (entry ? entry.collectError : "geen meting zonder de wijziging")), now ? now.collectError : "geen meting met de wijziging"].filter(Boolean);
     if (failed.length > 0) {
       comparison.notMeasured.push({ where: url, textNl: failed.join("; ") });
       continue;
     }
-    const [without, withChange] = [failuresOf(before, slug, url), failuresOf(after, slug, url)];
-    for (const [nameNl, old] of without) {
-      const now = withChange.get(nameNl);
-      if (!now) {
-        // Contrast is a step of its own, that a trial can leave out.
-        if (!nameNl.startsWith("contrast") || existsSync(join(after, "contrast.json"))) comparison.notMeasured.push({ where: url, textNl: `${nameNl} is met de wijziging niet gemeten` });
-        continue;
-      }
-      for (const key of new Set([...old.keys(), ...now.keys()])) {
-        const [was, is] = [old.get(key)?.count ?? 0, now.get(key)?.count ?? 0];
-        if (was !== is) (is > was ? comparison.worse : comparison.better).push({ where: url, textNl: `${(now.get(key) ?? old.get(key))!.textNl}: van ${was} naar ${is}` });
-      }
-    }
-    comparison.lost.push(...lossesOf(before, after, slug, { before: facts.before!, after: facts.after! }).map((textNl) => ({ where: url, textNl })));
+    compareLoaded(old as Entry[], now!, url, comparison);
+    // Contrast is a step of its own; a trial that left it out for every page says nothing about it.
+    const view = (run: string): View => ({ ...pageView(run, slug, url), ...(contrast ? {} : { contrast: [] }) });
+    compareFailures(runs.map(view), view(after), url, [...ON_EVERY_PAGE, ...(contrast ? CONTRAST_ON_EVERY_PAGE : [])], comparison);
+    const dir = (run: string): string => join(run, "pages", slug);
+    compareSeen(runs.map((run) => seenIn(dir(run), join(dir(run), "probes"))), seenIn(dir(after), join(dir(after), "probes")), url, comparison);
   }
-  const reached = (run: string): Map<string, Entry> => new Map(list(readJsonOrNull(join(run, "site-states.json"))?.states).map((state) => [String(state.id), state]));
-  const now = reached(after);
-  for (const [id, state] of reached(before)) if (state.reached && now.get(id)?.reached === false) comparison.lost.push({ where: id, textNl: `deze toestand gaat niet meer open: ${now.get(id)!.reasonNl ?? "zonder reden"}` });
+  compareStates(runs, after, comparison);
   const outcome: TrialOutcome = comparison.notMade.length > 0 ? "niet toegepast" : comparison.notMeasured.length > 0 ? "niet gemeten" : comparison.worse.length > 0 ? "nieuw gebrek" : comparison.lost.length > 0 ? "iets verdwenen" : "geen schade gezien";
   return { outcome, ...comparison };
+}
+
+/** The states of the site model that `collect` opens: a menu, a window, the notice about cookies. */
+function compareStates(runs: readonly string[], after: string, comparison: Omit<TrialComparison, "outcome">): void {
+  const statesOf = (run: string): Map<string, Entry> => new Map(list(readJsonOrNull(join(run, "site-states.json"))?.states).map((state) => [String(state.id), state]));
+  const old = runs.map(statesOf);
+  const now = statesOf(after);
+  const pages = new Set(sampleOf(after).map((item) => item.url));
+  const samePages = runs.every((run) => sampleOf(run).every((item) => pages.has(item.url)));
+  for (const id of new Set(old.flatMap((states) => [...states.keys()]))) {
+    const states = old.map((entry) => entry.get(id));
+    const state = now.get(id);
+    if (!state || states.some((entry) => !entry)) {
+      // A run with more pages also has the states of those pages.
+      if (samePages) comparison.notMeasured.push({ where: id, textNl: "deze toestand is niet in elke meting vastgelegd" });
+      continue;
+    }
+    const known = states as Entry[];
+    if (known.some((entry) => entry.openWith !== state.openWith)) continue;
+    if (!known.every((entry) => entry.reached)) continue;
+    if (!state.reached) {
+      comparison.lost.push({ where: id, textNl: `deze toestand gaat niet meer open: ${state.reasonNl ?? "zonder reden"}` });
+      continue;
+    }
+    compareLoaded(known, state, id, comparison);
+    compareFailures(runs.map((run, position) => stateView(run, known[position]!)), stateView(after, state), id, [], comparison);
+    compareSeen(runs.map((run, position) => seenIn(join(run, String(known[position]!.dir)), join(run, String(known[position]!.dir)))), seenIn(join(after, String(state.dir)), join(after, String(state.dir))), id, comparison);
+  }
 }
 
 const MEANING_NL: Record<TrialOutcome, string> = {
@@ -228,13 +352,14 @@ export function trialMarkdown(change: Change, comparison: TrialComparison): stri
     "",
     `**Uitkomst: ${comparison.outcome}.** ${MEANING_NL[comparison.outcome]}`,
     "",
-    "Of het gebrek zelf weg is, zegt deze vergelijking niet. Dat vraagt een nameting van de bevinding, en na het doorvoeren een nieuwe meting op de site.",
+    "Of het gebrek zelf weg is, zegt deze vergelijking niet. Dat vraagt een nameting van de bevinding, en na het doorvoeren een nieuwe meting op de site. Ook wat er gebeurt bij aanwijzen, invullen en versturen is wel vastgelegd, maar hier niet vergeleken.",
     "",
     ...part("Niet toegepast", comparison.notMade),
     ...part("Niet gemeten", at(comparison.notMeasured)),
     ...part("Slechter met de wijziging", at(comparison.worse)),
     ...part("Verdwenen met de wijziging", at(comparison.lost)),
     ...part("Beter met de wijziging", at(comparison.better)),
+    ...part("Anders met de wijziging", at(comparison.changed)),
     "## De wijziging",
     "",
     ...change.edits.flatMap((edit) => [`In ${edit.url}`, "", "Nu:", "", code(edit.find), "", "Wordt:", "", code(edit.replace === "" ? "(niets)" : edit.replace), ""]),

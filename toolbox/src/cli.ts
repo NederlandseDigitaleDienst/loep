@@ -1289,7 +1289,7 @@ async function main(): Promise<void> {
       if (!values.run || !values.change || !values.out) throw new Error("try needs --run <run>, --change <file> and --out <dir>");
       const { tryChange } = await import("./commands/try.ts");
       const { comparison, proposal } = await tryChange({ run: values.run, change: values.change, out: values.out, pages: values.page, atOnce: parseAtOnce(values["at-once"], "pagina's"), say: (line) => void process.stderr.write(`try: ${line}\n`) });
-      process.stdout.write(`${proposal}\nuitkomst: ${comparison.outcome} (slechter ${comparison.worse.length}, verdwenen ${comparison.lost.length}, beter ${comparison.better.length})\n`);
+      process.stdout.write(`${proposal}\nuitkomst: ${comparison.outcome} (slechter ${comparison.worse.length}, verdwenen ${comparison.lost.length}, beter ${comparison.better.length}, anders ${comparison.changed.length})\nalleen het voorstel is om te delen: de metingen ernaast horen bij het onderzoek\n`);
       return;
     }
     case "purpose": {

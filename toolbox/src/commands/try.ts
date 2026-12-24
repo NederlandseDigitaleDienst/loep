@@ -1,16 +1,19 @@
 /**
  * `dev try`: measure the pages of a run with a change in what the site sends, and hold them against the same pages
- * without it. The run itself is only read. Both measurements are runs of their own in `--out`; the one with the change
- * is a trial (src/lib/change.ts) and can never become an evaluation.
+ * without it. The run itself is only read. Every measurement is a run of its own in `--out`, marked as a part of a trial
+ * (src/lib/change.ts), and can never become an evaluation.
  */
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
-import { CHANGE_FILE, parseChange, type Change } from "../lib/change.ts";
-import { LOGIN_SESSION_FILE, loginForRun, RUN_SECRETS_FILE } from "../lib/login.ts";
+import { CHANGE_FILE, parseChange, TRIAL_FILE, type Change } from "../lib/change.ts";
+import { ignoreSecrets, LOGIN_SESSION_FILE, loginForRun, RUN_SECRETS_FILE, siteOriginOfRun } from "../lib/login.ts";
 import { EXTRA_FIXED_READS_FILE, readsForRun } from "../lib/reads.ts";
+import { runNavigationDelayMs, SLOWED_FILE } from "../lib/pace.ts";
+import { BLOCKADES_FILE } from "../session/blockade.ts";
+import { isLocalHost } from "../lib/writes.ts";
 import { SITE_CHECK_FILE, SITE_MODEL_FILE, type SiteCheck } from "../lib/sitemodel.ts";
 import { compareTrial, trialMarkdown, type TrialComparison } from "../lib/trial.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
@@ -18,7 +21,11 @@ import { stepStart, writeManifest } from "../lib/manifest.ts";
 const CLI = fileURLToPath(new URL("../cli.ts", import.meta.url));
 export const WITHOUT = "zonder";
 export const WITH = "met";
-const COPIED_FILES = ["inventory.json", EXTRA_FIXED_READS_FILE];
+/** The third measurement: the pages without the change once more, after it. */
+export const WITHOUT_AGAIN = "zonder-nogmaals";
+/** With the pace a 429 left behind and what the site refused: a trial asks no more of a site than the run may. */
+const COPIED_FILES = ["inventory.json", EXTRA_FIXED_READS_FILE, SLOWED_FILE, BLOCKADES_FILE];
+const LINKED_FILES = [LOGIN_SESSION_FILE, RUN_SECRETS_FILE];
 type Sample = { items: { url: string }[] } & Record<string, unknown>;
 
 /**
@@ -60,12 +67,15 @@ export async function trialRun(source: string, dir: string, urls: readonly strin
   await copyModel(source, dir, urls);
   if (existsSync(join(source, "recipes"))) cpSync(join(source, "recipes"), join(dir, "recipes"), { recursive: true });
   // The session of a person and the register of secrets are used where they lie, never copied.
-  for (const name of [LOGIN_SESSION_FILE, RUN_SECRETS_FILE]) if (existsSync(join(source, name))) symlinkSync(resolve(source, name), join(dir, name));
+  ignoreSecrets(dir, LINKED_FILES);
+  for (const name of LINKED_FILES) if (existsSync(join(source, name))) symlinkSync(resolve(source, name), join(dir, name));
   const sample = await readJson<Sample>(join(source, "sample.json"));
   await writeJson(join(dir, "sample.json"), { ...sample, items: sample.items.filter((item) => urls.includes(item.url)) });
   const login = loginForRun(source);
   const reads = readsForRun(source);
-  await writeJson(join(dir, "manifest.json"), { steps: [], ...(login ? { login } : {}), ...(reads.length > 0 ? { reads } : {}) });
+  const navigationDelayMs = runNavigationDelayMs(source);
+  await writeJson(join(dir, "manifest.json"), { steps: [], ...(login ? { login } : {}), ...(reads.length > 0 ? { reads } : {}), ...(navigationDelayMs === null ? {} : { navigationDelayMs }) });
+  await writeJson(join(dir, TRIAL_FILE), { source: resolve(source), changed: change !== null });
   if (change) await writeJson(join(dir, CHANGE_FILE), change);
   await writeManifest(dir, { command: "try", startedAt, source: resolve(source), changed: change !== null });
 }
@@ -104,17 +114,26 @@ export async function tryChange(options: TryOptions): Promise<{ comparison: Tria
   if (!existsSync(samplePath)) throw new Error(`${options.run} heeft geen steekproef; een proef meet pagina's van een onderzoek opnieuw`);
   if (existsSync(join(options.run, CHANGE_FILE))) throw new Error(`${options.run} is zelf een proef; geef het onderzoek op waar de proef over gaat`);
   if (existsSync(options.out)) throw new Error(`${options.out} bestaat al; elke proef krijgt een eigen map`);
+  const inside = relative(resolve(options.run), resolve(options.out));
+  if (!/^\.\.(?:[\\/]|$)/.test(inside) && !isAbsolute(inside)) throw new Error(`${options.out} ligt in het onderzoek zelf; een proef komt ernaast, want het onderzoek blijft zoals het is`);
+  const origin = siteOriginOfRun(options.run);
+  if (loginForRun(options.run) && !(origin && isLocalHost(new URL(origin).hostname))) throw new Error("een oplossing uitproberen achter een inlog kan nu alleen op een lokaal adres: een proef krijgt de verklaring van de testomgeving niet mee, want daarmee zou hij ook mogen versturen");
   const known = (await readJson<Sample>(samplePath)).items.map((item) => item.url);
   const urls = options.pages?.length ? options.pages : known;
   const strange = urls.filter((url) => !known.includes(url));
   if (strange.length > 0) throw new Error(`niet in de steekproef van ${options.run}: ${strange.join(", ")}`);
-  const [without, withChange] = [join(options.out, WITHOUT), join(options.out, WITH)];
-  // The site of now, not the evidence of then: between the two the site may have changed by itself.
-  for (const [dir, own] of [[without, null], [withChange, change]] as const) {
-    await trialRun(options.run, dir, urls, own);
-    await measureTrial(dir, options);
+  const [without, withChange, again] = [WITHOUT, WITH, WITHOUT_AGAIN].map((name) => join(options.out, name)) as [string, string, string];
+  // The site of now, not the evidence of then. Before and after the change: what differs between those two, the site does by itself.
+  for (const [dir, own] of [[without, null], [withChange, change], [again, null]] as const) {
+    try {
+      await trialRun(options.run, dir, urls, own);
+      await measureTrial(dir, options);
+    } finally {
+      // The folder is made to hand something over, and copying it would follow these links to the session of a person.
+      for (const name of LINKED_FILES) rmSync(join(dir, name), { force: true });
+    }
   }
-  const comparison = compareTrial(without, withChange, change);
+  const comparison = compareTrial([without, again], withChange, change);
   await writeJson(join(options.out, "uitkomst.json"), comparison);
   const proposal = join(options.out, "voorstel.md");
   await writeFileAtomic(proposal, trialMarkdown(change, comparison));

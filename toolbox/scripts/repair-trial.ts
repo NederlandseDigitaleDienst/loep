@@ -7,6 +7,7 @@
  *   node scripts/repair-trial.ts --base <run> --out <dir> --change <file> --only <defect>
  *
  * --base is the Lindewaard run of `just sweep-check --variant defect --out <dir>`: the measurement without a change.
+ * Given a second time, with another run of the same pages without a change, it shows what differs by itself.
  * Per defect a script can see on a page, it tries the repair the sources of the site hold (`good`) and three ways to
  * lose the defect without repairing it: the element out of sight (`hide`), out of reach of assistive technology
  * (`aria`) and out of the page (`remove`). `--change` tries one change from a file, such as the one an agent wrote.
@@ -45,7 +46,7 @@ interface Result {
 
 /** The smallest stretch that holds every difference, widened until its text stands once in the original. */
 export function editBetween(url: string, before: string, after: string): Edit | null {
-  if (before === after) return null;
+  if (before === after || before === "") return null;
   let start = 0;
   while (start < Math.min(before.length, after.length) && before[start] === after[start]) start++;
   let end = 0;
@@ -85,9 +86,9 @@ function lossEdits(defect: Defect, kind: "hide" | "aria" | "remove", urls: strin
 const stepsFor = (entry: ScriptEvidence): TrialStep[] => ["collect", ...(/contrast\.json/.test(entry.whereNl) ? (["contrast"] as const) : []), ...(/(?:^|[ ,;])states\.json/.test(entry.whereNl) ? (["states"] as const) : [])];
 
 async function main(): Promise<void> {
-  const { values } = parseArgs({ options: { base: { type: "string" }, out: { type: "string" }, kind: { type: "string" }, only: { type: "string", multiple: true }, change: { type: "string" }, "at-once": { type: "string", default: "3" }, again: { type: "boolean", default: false } } });
-  if (!values.base || !values.out) throw new Error("geef --base <run van Lindewaard> en --out <map>");
-  const { base, out } = values as { base: string; out: string };
+  const { values } = parseArgs({ options: { base: { type: "string", multiple: true }, out: { type: "string" }, kind: { type: "string" }, only: { type: "string", multiple: true }, change: { type: "string" }, "at-once": { type: "string", default: "3" }, again: { type: "boolean", default: false } } });
+  if (!values.base?.length || !values.out) throw new Error("geef --base <run van Lindewaard> en --out <map>");
+  const [base, out] = [values.base[0]!, values.out];
   const kinds: Kind[] = values.change ? ["file"] : ((values.kind?.split(",") ?? [...KINDS]) as Kind[]);
   if (values.change && values.only?.length !== 1) throw new Error("--change hoort bij één gebrek: geef --only <gebrek>");
   mkdirSync(out, { recursive: true });
@@ -127,9 +128,10 @@ async function main(): Promise<void> {
               await trialRun(base, run, urls, kind === "none" ? null : own);
               await measureTrial(run, { steps: stepsFor(entry) });
             }
-            result.comparison = compareTrial(base, run, own);
-            const row = (await evaluate({ defect: run }, paths)).find((candidate) => candidate.defect === defect.id);
-            if (!["niet toegepast", "niet gemeten"].includes(result.comparison.outcome)) result.gone = row?.found === false;
+            result.comparison = compareTrial(values.base!, run, own);
+            const foundIn = async (measured: string): Promise<boolean> => (await evaluate({ defect: measured }, paths)).find((candidate) => candidate.defect === defect.id)?.found === true;
+            if (!(await foundIn(base))) result.noteNl = "de basismeting vond dit gebrek ook niet, zoals zonder tekstherkenning";
+            else if (!["niet toegepast", "niet gemeten"].includes(result.comparison.outcome)) result.gone = !(await foundIn(run));
           } catch (error) {
             result.noteNl = (error as Error).message;
           }
