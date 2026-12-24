@@ -1,6 +1,6 @@
 import type { Candidate } from "./verdict.ts";
-import type { AppearedText, DialogState, RunData } from "./rundata.ts";
-import { colourOnly, pageOfState } from "./extractors.ts";
+import type { AppearedText, DialogState, Facts, RunData } from "./rundata.ts";
+import { colourOnly, pageOfState, radioSets, type RadioSet } from "./extractors.ts";
 import { whyCandidateNl } from "./statusmessages.ts";
 
 /**
@@ -128,6 +128,63 @@ export function colourOnlyCandidates(run: RunData): SweepCandidate[] {
   });
 }
 
+const optionName = (option: RadioSet["options"][number]): string => (option.labelText || option.ariaLabel || option.text || option.ax?.name || "").replace(/\s+/g, " ").trim();
+
+/** What is wrong with the group around a choice, as the candidate says it. */
+function groupProblemNl({ group, choicesInGroup, named, names }: RadioSet): string {
+  if (!group) return "er staat geen groep omheen";
+  const problem = named === null ? "of de groep eromheen een naam heeft, was bij de meting niet vast te stellen" : choicesInGroup > 1 ? "de dichtstbijzijnde groep staat om meer dan één keuze" : "de dichtstbijzijnde groep heeft geen naam";
+  return names.length > 0 ? `${problem}. Namen van groepen eromheen, van binnen naar buiten: ${names.map((name) => `"${name.slice(0, 120)}"`).join(", ")}` : problem;
+}
+
+/**
+ * Radio buttons on screen that are one choice without a group that names it (1.3.1), on every page and in every reached
+ * state. The judge decides: the question can stand in every label. Choices with the same answers and the same problem
+ * are one candidate, whatever their name attribute, and `places` names every one: they can be different questions. A
+ * state leaves out only what its own page has: two states can ask different questions in the same place.
+ */
+export function radioGroupCandidates(run: RunData): SweepCandidate[] {
+  const states = (run.siteStates?.states ?? []).filter((state) => state.reached);
+  const sources: { page: string | undefined; state: string | null; facts: Facts | undefined; screenshot: string | null }[] = [
+    ...run.pages.map((page) => ({ page: page.label, state: null, facts: page.facts, screenshot: `${page.dir}/screenshot-light.png` })),
+    ...states.map((state) => ({ page: pageOfState(run, state)?.label, state: state.id, facts: run.stateEvidence?.[state.id]?.facts, screenshot: state.files.screenshotFullPage ?? state.files.screenshot ?? null })),
+  ];
+  const choices = sources.flatMap(({ page, state, facts, screenshot }) =>
+    page === undefined || !facts?.controls
+      ? []
+      : radioSets(facts, (control) => control.visible)
+          .filter((set) => set.options.length > 1)
+          .map((set) => {
+            const answers = set.options.map(optionName);
+            const where = set.options[0]!.path.join(" >>> ");
+            return { set, answers, page, state, screenshot, where, same: JSON.stringify([page, where, set.options[0]!.name, answers]) };
+          }),
+  );
+  const onPage = new Map(choices.filter((choice) => choice.state === null).map((choice) => [choice.same, choice.set.named]));
+  const found = new Map<string, typeof choices>();
+  for (const choice of choices) {
+    if (choice.set.named) continue;
+    // Behind an open dialog the group is unknown; what the page itself said about it counts.
+    if (choice.state !== null && onPage.has(choice.same) && (choice.set.named === null || onPage.get(choice.same) === false)) continue;
+    const key = JSON.stringify([groupProblemNl(choice.set), choice.answers]);
+    found.set(key, [...(found.get(key) ?? []), choice]);
+  }
+  return [...found.values()].map((alike) => {
+    const first = alike[0]!;
+    const places = alike.map(({ page, state, where }) => `${page}${state ? ` in toestand ${state}` : ""}: ${where}`);
+    const shown = first.answers.filter(Boolean).slice(0, 4).map((name) => `"${name.slice(0, 40)}"`).join(", ");
+    return {
+      criterion: "1.3.1",
+      page: first.page,
+      where: `${first.answers.length} keuzerondjes${shown ? ` (${shown}${first.answers.length > 4 ? ", ..." : ""})` : ""}, ${places[0]}${places.length > 1 ? `, en op ${places.length - 1} andere ${places.length > 2 ? "plekken" : "plek"} (zie places)` : ""}`,
+      ...(places.length > 1 ? { places } : {}),
+      evidence: first.screenshot ? [first.screenshot] : [],
+      noteNl: `Deze keuzerondjes zijn samen één keuze, maar ${groupProblemNl(first.set)}. Ga na welke vraag erbij staat en of een groep eromheen of elk label die vraag noemt.${places.length > 1 ? " De vraag kan per plek verschillen." : ""}`,
+      support: first.set.named === null ? "afgeleid" : "gemeten",
+    };
+  });
+}
+
 /**
  * The sources, each with its own prefix: a change in one source leaves the numbers of the others, and so the stamps
  * of their verdicts, as they were. `S-K` is the oldest and keeps its numbers.
@@ -136,9 +193,10 @@ const SOURCES: [prefix: string, find: (run: RunData) => SweepCandidate[]][] = [
   ["S-K", submitCandidates],
   ["S-M", buttonCandidates],
   ["S-C", colourOnlyCandidates],
+  ["S-G", radioGroupCandidates],
 ];
 
-/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01` and on. */
+/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01` and on. */
 export function sweepCandidates(run: RunData): Candidate[] {
   return SOURCES.flatMap(([prefix, find]) => find(run).map((candidate, index) => ({ id: `${prefix}${String(index + 1).padStart(2, "0")}`, ...candidate })));
 }

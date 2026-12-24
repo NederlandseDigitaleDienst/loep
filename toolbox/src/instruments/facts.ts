@@ -1,5 +1,5 @@
-import type { Page } from "playwright";
-import { axInfo, call } from "../browser/call.ts";
+import type { CDPSession, Page } from "playwright";
+import { axInfo, call, type AxInfo } from "../browser/call.ts";
 import { mediaReport } from "./media.ts";
 
 export interface Described {
@@ -51,6 +51,26 @@ export async function frameListeners(page: Page): Promise<{ frames: FrameListene
   return { frames, notInspected };
 }
 
+/**
+ * The groups around each radio button, with the role and name the browser gives them: a legend, aria-labelledby,
+ * aria-label or title, whatever the browser takes. An element the browser gives another role is no group. One group stands around several radio buttons and is asked once.
+ */
+async function nameChoiceGroups(cdp: CDPSession, controls: Described[]): Promise<void> {
+  const asked = new Map<number, AxInfo | null>();
+  for (const control of controls) {
+    const choice = control.choice as { set: number; groups: { ref: number; path: string[] }[] } | undefined;
+    if (!choice) continue;
+    const groups = [];
+    for (const { ref, path } of choice.groups) {
+      if (!asked.has(ref)) asked.set(ref, await axInfo(cdp, ref));
+      const ax = asked.get(ref);
+      if (!ax || ax.ignored) groups.push({ path, role: null, name: null, unknown: true });
+      else if (ax.role === "group" || ax.role === "radiogroup") groups.push({ path, role: ax.role, name: ax.name, unknown: false });
+    }
+    control.choice = { set: choice.set, groups };
+  }
+}
+
 /** Everything the in-page library can read from the page as it is now, with what assistive technology gets for each element. */
 export async function collectFacts(page: Page): Promise<Record<string, unknown>> {
   const facts = await call<Record<string, unknown>>(page, "collectFacts");
@@ -60,6 +80,7 @@ export async function collectFacts(page: Page): Promise<Record<string, unknown>>
       (item as Record<string, unknown>).ax = await axInfo(cdp, item.ref);
     }
   }
+  await nameChoiceGroups(cdp, facts.controls as Described[]);
   await cdp.detach();
   const inFrames = await frameListeners(page);
   facts.frameListeners = inFrames.frames;
@@ -78,6 +99,8 @@ export async function collectNamed(page: Page): Promise<{ links: Described[]; co
   const cdp = await page.context().newCDPSession(page);
   for (const item of [...facts.links, ...facts.controls]) item.ax = await axInfo(cdp, item.ref);
   await cdp.detach();
+  // The groups of radio buttons are the same at every width: `collectFacts` recorded them.
+  for (const control of facts.controls) delete control.choice;
   return { links: facts.links, controls: facts.controls };
 }
 

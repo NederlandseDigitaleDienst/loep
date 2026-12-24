@@ -99,7 +99,7 @@ export const EVIDENCE: Evidence[] = [
   { defect: "1.3.1-tussenkop-uitklapper", agentNl: "Of een vette alinea een kop is, is een oordeel over de tekst; hier ook nog in een dichte uitklapper." },
   { defect: "1.3.1-tabelkoppen", whereNl: "facts.json, tables: de tabel heeft geen kopcellen", found: (look) => list(look.page("facts.json")?.tables).some((table) => look.at(table.path) && table.headerCells === 0) },
   { defect: "1.3.1-voetkop", agentNl: "Of een tekst in de voet een kop is, is een oordeel over de tekst." },
-  { defect: "1.3.1-keuzegroep", whereNl: "facts.json, controls: de keuzerondjes staan niet in een fieldset", found: (look) => list(look.page("facts.json")?.controls).some((entry) => entry.type === "radio" && !String(entry.path?.[0] ?? "").includes("fieldset")) },
+  { defect: "1.3.1-keuzegroep", whereNl: "facts.json, controls: om de keuzerondjes staat geen groep met een naam (choice)", found: (look) => list(look.page("facts.json")?.controls).some((entry) => entry.type === "radio" && entry.choice !== undefined && !list(entry.choice.groups).some((group) => group.name)) },
   { defect: "1.3.2-zoekvolgorde", whereNl: "probes/order.json, cssOrder: CSS order verplaatst het element", found: (look) => list(look.page("probes/order.json")?.cssOrder).some((entry) => look.at(entry.path)) },
   { defect: "1.3.2-kaart-omgekeerd", whereNl: "probes/order.json, reversed: CSS draait de volgorde om", found: (look) => list(look.page("probes/order.json")?.reversed).length > 0 },
   { defect: "1.3.3-ronde-knop", agentNl: "Of een instructie alleen op vorm en plek steunt, is een oordeel over de tekst." },

@@ -1636,6 +1636,8 @@ export interface Candidate {
   criterion: string;
   page: string;
   where: string;
+  /** Every place, when code found the same on more than one; `where` names the first. */
+  places?: string[];
   evidence: string[];
   noteNl: string;
   /** How strong the support is, so the judge knows what to measure again. */
