@@ -174,6 +174,8 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
   // The whole command.
   const lines = t.mock.method(process.stderr, "write", () => true);
   const evaluation = await evaluate({ run, name: "Berkenveen", organisation: "Gemeente Berkenveen", model: "voorbeeld-model-1" });
+  // No session process wrote these observations: the evaluation says that nobody can tell who did (#178).
+  assert.ok(evaluation.limitationsNl.some((limit) => /^Van \d+ waarnemingen is niet na te gaan of het sessieproces van loep ze schreef/.test(limit)));
   const said = lines.mock.calls.map((call) => String(call.arguments[0])).join("");
   lines.mock.restore();
   assert.match(said, /^open binnen een afgekeurd criterium: 1 punt bij 1\.4\.4 \(1 keer "mens nodig"\)\./m, "a point left open in a failed criterion is said, not only the open criteria");
