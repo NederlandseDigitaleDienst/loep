@@ -516,7 +516,8 @@ export async function skipLinkProbe(page: Page): Promise<Record<string, unknown>
   await page.evaluate(() => window.scrollTo({ left: 0, top: 0, behavior: "instant" }));
   await page.keyboard.press("Tab");
   const first = await call<(Record<string, unknown> & { text: string }) | null>(page, "focusState");
-  if (!first || !SKIP_LINK.test(first.text)) return { firstTabStop: first, isSkipLink: false };
+  const anchors = first ? await call<{ text: string; aim: Record<string, unknown> | null }[]>(page, "leadingAnchors") : [];
+  if (!first || !SKIP_LINK.test(first.text)) return { firstTabStop: first, isSkipLink: false, leadingAnchors: anchors };
   const before = await page.evaluate(() => ({ scrollY: window.scrollY, hash: location.hash }));
   // Read where the link points while it still has focus: after Enter the focus is somewhere else, or nowhere.
   const aim = await call<Record<string, unknown> | null>(page, "skipLinkTarget");
@@ -526,7 +527,7 @@ export async function skipLinkProbe(page: Page): Promise<Record<string, unknown>
   const after = await page.evaluate(() => ({ scrollY: window.scrollY, hash: location.hash }));
   await page.keyboard.press("Tab");
   const nextStop = await call<Record<string, unknown> | null>(page, "focusState");
-  return { firstTabStop: first, isSkipLink: true, before, after, aim, focusAfterActivation: afterActivation, nextTabStop: nextStop };
+  return { firstTabStop: first, isSkipLink: true, before, after, aim, leadingAnchors: anchors, focusAfterActivation: afterActivation, nextTabStop: nextStop };
 }
 
 /** One place focus went to in a walk with one key, and what lay over its middle. */

@@ -313,7 +313,7 @@ export interface PageData {
   content?: ContentInventory;
   /** `pinned`, `inside` and `scroll` as in instruments/target.ts; absent in older runs. */
   targets: (Element & { width: number; height: number; inlineInText: boolean } & Pick<Target, "pinned" | "inside" | "scroll">)[];
-  skiplink: { isSkipLink: boolean; firstTabStop: TabStop | null; before?: { scrollY: number; hash: string }; after?: { scrollY: number; hash: string }; focusAfterActivation?: TabStop | null; nextTabStop?: TabStop | null; /** Absent in a run from before this was kept. */ aim?: SkipLinkAim | null };
+  skiplink: { isSkipLink: boolean; firstTabStop: TabStop | null; before?: { scrollY: number; hash: string }; after?: { scrollY: number; hash: string }; focusAfterActivation?: TabStop | null; nextTabStop?: TabStop | null; /** Absent in a run from before this was kept. */ aim?: SkipLinkAim | null; /** The links to a place on the page with which the page starts, the first Tab stop included, and where each points. Absent in older runs. */ leadingAnchors?: { text: string; aim: SkipLinkAim | null }[] };
   motion: { runningAnimations: number; longOrInfinite: { name: string; iterations: string; durationMs: number; target: Element | null }[]; gifImages: number; autoplayMedia: number; marqueeBlink: number; intervals: number[]; longTimeouts: number[] };
   scrollRegions: (Element & { selfFocusable: boolean; focusableInside: boolean; scrollsX: boolean; scrollsY: boolean })[];
   /** Only in a run with a site model: what stays in place while the page scrolls, and how much of the window it covers. */

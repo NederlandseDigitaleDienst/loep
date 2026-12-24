@@ -3003,9 +3003,11 @@ function skipElement(element: SkipLinkAim["target"], href: string | null): strin
 /** Does the skip link exist, and does activating it move focus past the repeated blocks? */
 export const bypass: Extractor = (run) => ({
   pagesExamined: run.pages.length,
-  method: "Eerste Tab-stop bepaald, het doel van de skiplink gelezen (het element dat de href noemt en het element dat in de code op de skiplink volgt, elk met of het wordt weergegeven), met Enter geactiveerd, daarna opnieuw op Tab gedrukt en vastgelegd waar de focus landt. repeatedBeforeContent: welke Tab-stops vóór de laatste eigen link of knop van de pagina ook op een andere pagina van de steekproef staan (zelfde element, naam en adres zonder zoekdeel), en welke oriëntatiepunten banner en navigation de pagina met een andere deelt.",
+  method: "Eerste Tab-stop bepaald, het doel van de skiplink gelezen (het element dat de href noemt en het element dat in de code op de skiplink volgt, elk met of het wordt weergegeven), met Enter geactiveerd, daarna opnieuw op Tab gedrukt en vastgelegd waar de focus landt. otherLeadingAnchors: de andere links naar een plek op de pagina waarmee de pagina begint, met het element dat de href noemt; die zijn niet geactiveerd. repeatedBeforeContent: welke Tab-stops vóór de laatste eigen link of knop van de pagina ook op een andere pagina van de steekproef staan (zelfde element, naam en adres zonder zoekdeel), en welke oriëntatiepunten banner en navigation de pagina met een andere deelt.",
   pages: run.pages.map((page) => {
     const probe = page.skiplink;
+    // The first Tab stop has its own fields once it was activated.
+    const others = (probe.leadingAnchors ?? []).slice(probe.isSkipLink ? 1 : 0);
     return {
       page: page.label,
       firstTabStop: probe.firstTabStop ? `${probe.firstTabStop.tag} "${probe.firstTabStop.text.slice(0, 40)}"` : null,
@@ -3013,6 +3015,7 @@ export const bypass: Extractor = (run) => ({
       scrolledBy: probe.after && probe.before ? probe.after.scrollY - probe.before.scrollY : null,
       hashAfter: probe.after?.hash ?? null,
       ...(probe.aim ? { target: skipElement(probe.aim.target, probe.aim.href), followingElement: skipElement(probe.aim.following, null) } : {}),
+      ...(others.length > 0 ? { otherLeadingAnchors: others.map((link) => ({ link: link.text, target: link.aim ? skipElement(link.aim.target, link.aim.href) : null })) } : {}),
       focusAfterActivation: probe.focusAfterActivation ? `${probe.focusAfterActivation.tag} [${probe.focusAfterActivation.region ?? "-"}]` : null,
       nextTabStopRegion: probe.nextTabStop?.region ?? null,
       nextTabStop: probe.nextTabStop ? `${probe.nextTabStop.tag} "${probe.nextTabStop.text.slice(0, 40)}"` : null,

@@ -2614,8 +2614,7 @@
    * For each whether it is rendered at all: a target that is not, such as a <noscript> block,
    * cannot take focus, and the link then does nothing.
    */
-  function skipLinkTarget() {
-    const link = deepActiveElement();
+  function skipLinkTarget(link = deepActiveElement()) {
     if (!link) return null;
     const brief = (element) => ({ tag: element.localName, id: element.id || null, path: path(element), rendered: element.getClientRects().length > 0, tabindex: element.getAttribute("tabindex") });
     const href = link.getAttribute("href");
@@ -2626,6 +2625,18 @@
     for (let root = outer.getRootNode(); root instanceof ShadowRoot; root = outer.getRootNode()) outer = root.host;
     const following = outer.nextElementSibling;
     return { href, target: id === null ? null : named ? brief(named) : { missing: id }, following: following ? brief(following) : null };
+  }
+
+  /**
+   * The links to a place on the page with which the page starts, from the focused first Tab stop up to the first other link
+   * or control: a page can start with more than one, and the first need not lead to the content. Read from the code, before
+   * any of them is activated. For each its text and where it points.
+   */
+  function leadingAnchors() {
+    const all = deepQueryAll(INTERACTIVE);
+    const from = all.slice(Math.max(0, all.indexOf(deepActiveElement())));
+    const until = from.findIndex((element) => !/^#[^!/]/.test(element.getAttribute("href") ?? ""));
+    return (until < 0 ? from : from.slice(0, until)).slice(0, 6).map((link) => ({ text: text(link, 80), aim: skipLinkTarget(link) }));
   }
 
   function isComposedAncestor(ancestor, element) {
@@ -4917,7 +4928,8 @@
     describe,
     headingContextOf,
     sentenceOf,
-    skipLinkTarget,
+    skipLinkTarget: () => skipLinkTarget(),
+    leadingAnchors,
   };
   // What only the copy in the page knows or does is not there in loep's own world: a call there would find nothing.
   if (ownWorld) for (const name of ["freezeListeners", "listenerCounts", "ownListeners", "timerReport", "clipboardWrites", "fullscreenState", "applyTextSpacing", "removeTextSpacing"]) delete library[name];

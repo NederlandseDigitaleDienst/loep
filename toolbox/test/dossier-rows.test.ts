@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { documents } from "../src/lib/document-evidence.ts";
-import { headings, keyboard, links, siteStates, tables } from "../src/lib/extractors.ts";
+import { bypass, headings, keyboard, links, siteStates, tables } from "../src/lib/extractors.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 
 // What the dossier says with the facts of dossier-facts.test.ts: the rows a judge reads. An older run, without the fact, gives no claim.
@@ -65,6 +65,17 @@ test("what lay over a link on the way back is a row of 2.4.11, and a page withou
   assert.deepEqual(of(walk({ back })).covered.map((row) => [row.name, row.screenshot]), [["Link 3", "pages/P1/probes/focus/terug-1.png"]]);
   assert.equal(of(walk({ back })).examined, true);
   assert.deepEqual([of(walk()).examined, of(walk()).pagesNotWalkedBack], [false, ["P1"]]);
+});
+
+test("a second skip link comes with what it points to, and so does the first when it was not activated", () => {
+  const anchor = (text: string, target: unknown) => ({ text, aim: { href: "#x", target, following: null } });
+  const anchors = [anchor("Naar de inhoud", { tag: "main", id: "inhoud", path: ["#inhoud"], rendered: true, tabindex: null }), anchor("Naar zoeken", { missing: "zoeken" })];
+  const others = (isSkipLink: boolean, leadingAnchors?: unknown[]) => (bypass(runOf({}, { skiplink: { firstTabStop: { tag: "a", text: "Naar de inhoud", region: null }, isSkipLink, ...(leadingAnchors ? { leadingAnchors } : {}) } }), "2.4.1") as { pages: { otherLeadingAnchors?: { link: string; target: string }[] }[] }).pages[0]!.otherLeadingAnchors;
+  assert.deepEqual(others(true, anchors)!.map((row) => row.link), ["Naar zoeken"]);
+  assert.match(others(true, anchors)![0]!.target, /geen element/);
+  assert.deepEqual(others(false, anchors)!.map((row) => row.link), ["Naar de inhoud", "Naar zoeken"]);
+  assert.equal(others(true, anchors.slice(0, 1)), undefined);
+  assert.equal(others(true), undefined);
 });
 
 test("a closed notice tells 2.4.3 where the next Tab goes", () => {

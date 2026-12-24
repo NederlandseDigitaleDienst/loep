@@ -8,7 +8,7 @@ import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser
 import { ModelSweep } from "../src/commands/modelsweep.ts";
 import { SITE_CHECK_FILE, SITE_MODEL_FILE } from "../src/lib/sitemodel.ts";
 import { collectFacts } from "../src/instruments/facts.ts";
-import { tabWalk, walkBack } from "../src/instruments/keyboard.ts";
+import { skipLinkProbe, tabWalk, walkBack } from "../src/instruments/keyboard.ts";
 import { mediaReport } from "../src/instruments/media.ts";
 import { lightWalk } from "../src/instruments/methods/taborder.ts";
 import type { Facts } from "../src/lib/rundata.ts";
@@ -86,6 +86,21 @@ test("the facts of a page hold the columns of a table and a block styled as a he
   const facts = (await collectFacts(page)) as unknown as Facts;
   assert.deepEqual(facts.tables.map((table) => table.columns), [2, 4]);
   assert.deepEqual(facts.structure!.boldLeads.map((lead) => [lead.text, lead.kind]), [["Extra wensen", "styled-block"]], "a block in the style of the text is no candidate");
+  await page.context().close();
+});
+
+test("the skip link probe reads where every link points with which the page starts, also when the first is no skip link to the content", async () => {
+  const page = await open("/skip-links.html");
+  const anchorsNow = async () => ((await skipLinkProbe(page)) as unknown as { isSkipLink: boolean; leadingAnchors: { text: string; aim: { target: { id?: string; missing?: string } } }[] });
+  const targets = (probe: Awaited<ReturnType<typeof anchorsNow>>) => probe.leadingAnchors.map((entry) => [entry.text, entry.aim.target.id ?? null, entry.aim.target.missing ?? null]);
+  const probe = await anchorsNow();
+  assert.equal(probe.isSkipLink, true);
+  assert.deepEqual(targets(probe), [["Naar de inhoud", "inhoud", null], ["Naar zoeken", null, "zoeken"]], "up to the first other link");
+  await loadPage(page, `${site.origin}/skip-links.html`);
+  await page.evaluate(() => document.querySelector("a")!.replaceChildren("Naar het menu"));
+  const other = await anchorsNow();
+  assert.equal(other.isSkipLink, false);
+  assert.deepEqual(targets(other), [["Naar het menu", "inhoud", null], ["Naar zoeken", null, "zoeken"]]);
   await page.context().close();
 });
 
