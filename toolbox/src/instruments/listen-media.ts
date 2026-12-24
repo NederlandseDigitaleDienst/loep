@@ -242,7 +242,7 @@ export async function fetchMediaFile(facts: ElementFacts, fetch: FetchFile, reco
   const streams = await probeMedia(file).catch((error: Error) => {
     // Without ffmpeg the methods below say so themselves, each with how to install it.
     if (!(error instanceof Unavailable)) notRead = "het opgehaalde bestand is niet te lezen als audio of video";
-    return null;
+    return null; // empty: `notRead`, or the methods below, say that the file was not read
   });
   return { facts: known, notRead, streams, fileRecord: { ...fileRecord, sha256: await sha256File(file) } };
 }

@@ -8,6 +8,7 @@ import { wholePageScreenshot } from "../browser/screenshot.ts";
 import { contrastRatio, floorRatio, ringColour, type Region, type Rgb } from "../lib/contrast.ts";
 import { FLAT_BACKGROUND_SHARE, measureGraphic, NON_TEXT_RATIO, type Graphic, type Positioned } from "./contrast.ts";
 import { focusIndicatorOf } from "./focus.ts";
+import { isNotMeasured, notMeasuredBecause, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 
 /**
  * The two ways a user can ask the browser for other colours that Playwright can imitate:
@@ -80,6 +81,8 @@ export interface ModeAnswer {
   graphics: ModeGraphic[];
   /** Controls that were not asked to take focus because the limit was reached. */
   focusNotMeasured: number;
+  /** Controls that were asked and whose indicator could not be measured, before or in the mode, each with why. */
+  focusFailed?: (NotMeasured & { where: string })[];
   /** A picture of the whole page in the mode; null when none was kept. */
   image: string | null;
   ms: number;
@@ -129,6 +132,8 @@ interface Seen {
   graphics: Map<string, { item: Graphic; drawing: Drawing }>;
   picture: Buffer;
   focusNotMeasured: number;
+  /** Per control, by its place, why its focus indicator could not be measured. */
+  focusFailed: Map<string, NotMeasured>;
 }
 
 const within = (inner: Region, outer: Region): boolean => inner.x >= outer.x - 1 && inner.y >= outer.y - 1 && inner.x + inner.width <= outer.x + outer.width + 1 && inner.y + inner.height <= outer.y + outer.height + 1;
@@ -147,18 +152,22 @@ async function see(page: Page, options: { only: string[] | null; maxFocus: numbe
   // Read a few pixels in, past the border of the control: the border is its boundary, not its drawing.
   const inner = (box: Region): Region => (Math.min(box.width, box.height) >= 4 * BORDER ? { x: box.x + BORDER, y: box.y + BORDER, width: box.width - 2 * BORDER, height: box.height - 2 * BORDER } : box);
   const drawn: Graphic[] = controls.filter((control) => control.text === "" && !allGraphics.some((graphic) => within(graphic.box, control.box))).map((control) => ({ ...control, box: inner(control.box), inControl: `${control.tag}: ""`, controlHasText: false }));
-  const seen: Seen = { controls: new Map(), graphics: new Map(), picture, focusNotMeasured: Math.max(0, controls.length - options.maxFocus) };
+  const seen: Seen = { controls: new Map(), graphics: new Map(), picture, focusNotMeasured: Math.max(0, controls.length - options.maxFocus), focusFailed: new Map() };
   for (const item of controls) seen.controls.set(item.path.join(" >>> "), { item, boundary: boundaryOf(image, item.box) });
   for (const item of [...graphics, ...drawn]) {
     const measured = measureGraphic(item, image);
     seen.graphics.set(item.path.join(" >>> "), { item, drawing: { background: measured.background, foreground: measured.foreground, ratio: measured.ratio } });
   }
   for (const item of controls.slice(0, options.maxFocus)) {
-    const focused = await focusIndicatorOf(page, item.path, { focused: join(options.scratch, "focused.png"), unfocused: join(options.scratch, "unfocused.png") }).catch(() => null);
-    if (!focused) continue;
+    const place = item.path.join(" >>> ");
+    const focused = await orNotMeasured(`de focusindicator van ${item.tag} "${item.text.slice(0, 40)}"`, focusIndicatorOf(page, item.path, { focused: join(options.scratch, "focused.png"), unfocused: join(options.scratch, "unfocused.png") }));
+    if (!focused || isNotMeasured(focused)) {
+      seen.focusFailed.set(place, focused ?? notMeasuredBecause(`de focusindicator van ${item.tag} "${item.text.slice(0, 40)}", is niet gemeten: het element is van de pagina verdwenen`));
+      continue;
+    }
     // A picture that could not be compared says nothing about the indicator.
     const measured = focused.focusable && focused.clipVerified;
-    seen.controls.get(item.path.join(" >>> "))!.focus = { focusable: focused.focusable, pixelShare: measured ? focused.focusPixelShare : null, ratio: measured ? focused.indicatorRatio : null, outline: focused.outline, boxShadow: focused.boxShadow };
+    seen.controls.get(place)!.focus = { focusable: focused.focusable, pixelShare: measured ? focused.focusPixelShare : null, ratio: measured ? focused.indicatorRatio : null, outline: focused.outline, boxShadow: focused.boxShadow };
   }
   return seen;
 }
@@ -221,7 +230,8 @@ export async function colourModeView(page: Page, mode: ColourMode, options: { on
     const later = after.graphics.get(where);
     return { tag: item.tag, where, box: item.box, inControl: item.inControl, controlHasText: item.controlHasText, drawing: { before: drawing, after: later?.drawing ?? null, fate: fateOf(drawing.ratio, later?.drawing.ratio, later !== undefined && later.drawing.background !== null) } };
   });
-  return { mode, applied, controls, graphics, focusNotMeasured: before.focusNotMeasured, image: options.image, ms: Date.now() - started };
+  const focusFailed = new Map([...before.focusFailed, ...after.focusFailed]);
+  return { mode, applied, controls, graphics, focusNotMeasured: before.focusNotMeasured, ...(focusFailed.size > 0 ? { focusFailed: [...focusFailed].map(([where, mark]) => ({ where, ...mark })) } : {}), image: options.image, ms: Date.now() - started };
 }
 
 /** What the sweep keeps of a page seen with forced colours: only what disappeared, and how much was looked at. */

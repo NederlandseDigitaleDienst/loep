@@ -352,7 +352,7 @@ async function attemptSubmit(page: Page, input: Input, state: FormErrorState, re
     if (pending && navigations === 0) {
       // A server that never answers must not hold the probe: the wait is limited. A page with a navigation
       // still under way cannot be read, so that navigation is then called off.
-      const response = await Promise.race([pending.response().catch(() => null), new Promise<"late">((resolve) => setTimeout(() => resolve("late"), NAVIGATION_WAIT_MS))]);
+      const response = await Promise.race([pending.response().catch(() => null) /* empty: the request failed, so no page is on its way */, new Promise<"late">((resolve) => setTimeout(() => resolve("late"), NAVIGATION_WAIT_MS))]);
       if (response === "late") {
         unanswered = true;
         const cdp = await page.context().newCDPSession(page);
@@ -448,7 +448,7 @@ async function attemptSubmit(page: Page, input: Input, state: FormErrorState, re
     newVisibleMessages,
     liveRegionMessages,
     ...(confirmation ? { confirmation: { ...confirmation, control } } : {}),
-    ...(heard ? { spokenByItself: spokenByItself([heard]) } : {}),
+    ...(isNotMeasured(heard) ? { spokenByItself: heard } : heard ? { spokenByItself: spokenByItself([heard]) } : {}),
     focusAfterSubmit: focus ? `${focus.tag} "${focus.text.slice(0, 40)}" [${focus.region ?? "-"}]` : null,
     screenshot: shot,
     outcome: outcomeOf({

@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { sha256File } from "../../lib/canonical.ts";
 import { ocr } from "./ocr.ts";
 import { binary, binaryCommand, Unavailable, whisperModel } from "./registry.ts";
+import { isNotMeasured, measuredOr, orNotMeasured, type NotMeasured } from "../../lib/not-measured.ts";
 
 const run = promisify(execFile);
 
@@ -164,6 +165,8 @@ export interface Transcript {
   languageFrom: "page" | "detected";
   /** The language whisper hears when it is not told one: the same as `language` when the page gave none. Null when it could not tell. Absent in an older measurement. */
   detected?: string | null;
+  /** Why `detected` is null when whisper was not able to say it; without this it listened and named none. */
+  detectedNotRead?: NotMeasured;
   /** What is said, piece by piece. */
   segments: Timed[];
   /** What whisper wrote down for sound that is not speech, such as "[muziek]". */
@@ -186,7 +189,7 @@ export async function transcribe(path: string, workDir: string, language: string
   const wav = join(workDir, "speech.wav");
   await run(binaryCommand("ffmpeg"), ["-v", "error", "-y", ...LOCAL_ONLY, "-t", String(MAX_MEDIA_SECONDS), "-i", path, "-vn", "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], { timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
   // With the language of the page whisper writes in that language whatever is said; what it hears by itself is asked apart, on the first 30 seconds only.
-  const detected = language ? await detectLanguage(wav) : null;
+  const own = language ? await orNotMeasured("welke taal whisper zelf hoort", detectLanguage(wav)) : null;
   const out = join(workDir, "speech");
   await run(binaryCommand("whisper"), ["-m", whisperModel(), "-l", language ?? "auto", "-np", "-oj", "-of", out, "-f", wav], { timeout: 9 * 60_000, maxBuffer: 64 * 1024 * 1024 });
   const written = JSON.parse(await readFile(`${out}.json`, "utf8")) as { result?: { language?: string }; transcription?: { offsets: { from: number; to: number }; text: string }[] };
@@ -198,13 +201,13 @@ export async function transcribe(path: string, workDir: string, language: string
     if (words(said).length > 0) segments.push({ ...timed, text: said });
     else if (timed.text !== "") sounds.push(timed);
   }
-  return { language: written.result?.language ?? language ?? "unknown", languageFrom: language ? "page" : "detected", detected: language ? detected : (written.result?.language ?? null), segments, sounds, words: segments.reduce((sum, segment) => sum + words(segment.text).length, 0), text: segments.map((segment) => segment.text).join(" ") };
+  return { language: written.result?.language ?? language ?? "unknown", languageFrom: language ? "page" : "detected", ...(isNotMeasured(own) ? { detectedNotRead: own } : {}), detected: language ? measuredOr(own, null) : (written.result?.language ?? null), segments, sounds, words: segments.reduce((sum, segment) => sum + words(segment.text).length, 0), text: segments.map((segment) => segment.text).join(" ") };
 }
 
 /** The language whisper hears in a sound file (16 kHz WAV) when it is not told one; null when it does not say. */
 async function detectLanguage(wav: string): Promise<string | null> {
-  const ran = await run(binaryCommand("whisper"), ["-m", whisperModel(), "-l", "auto", "-dl", "-f", wav], { timeout: 2 * 60_000, maxBuffer: 16 * 1024 * 1024 }).catch(() => null);
-  return ran ? (/auto-detected language: ([a-z]{2,3})\b/.exec(`${ran.stdout}\n${ran.stderr}`)?.[1] ?? null) : null;
+  const ran = await run(binaryCommand("whisper"), ["-m", whisperModel(), "-l", "auto", "-dl", "-f", wav], { timeout: 2 * 60_000, maxBuffer: 16 * 1024 * 1024 });
+  return /auto-detected language: ([a-z]{2,3})\b/.exec(`${ran.stdout}\n${ran.stderr}`)?.[1] ?? null;
 }
 
 /** Sound that is neither silence nor speech: the stretches that are not silent with the pieces of speech taken out. */
@@ -543,7 +546,7 @@ export async function stills(path: string, dir: string, times: number[]): Promis
         await run(binaryCommand("ffmpeg"), ["-v", "error", "-y", ...LOCAL_ONLY, "-ss", String(time), "-i", path, "-frames:v", "1", "-vf", `scale='min(${STILL_WIDTH},iw)':-2`, picture], { timeout: 30_000 });
         const read = await ocr(picture).catch((error: Error) => {
           note.text = error instanceof Unavailable ? `tekst in beeld niet gelezen: ${error.message}` : "tekst in beeld niet gelezen: tekstherkenning gaf geen antwoord";
-          return null;
+          return null; // empty: `textNote` says that the text was not read
         });
         const lowerText = read ? await lowerTextAt(path, time, scratch).catch(() => null) : null; // empty: null says that the lowest quarter was not read
         return { atSeconds: time, path: picture, sha256: await sha256File(picture), text: read ? read.text : null, textConfidence: read?.confidence ?? null, lowerText };
