@@ -106,7 +106,7 @@ export interface Noted {
 }
 
 /** The visible controls of the page, by key, as the sweep has always counted them: also in a shadow root, every interactive element. */
-const visibleControls = (page: Page): Promise<Control[]> => call<Control[]>(page, "hoverTargets", { kinds: false }).catch(() => []);
+const visibleControls = (page: Page): Promise<Control[]> => call<Control[]>(page, "hoverTargets", { kinds: false });
 
 /** Note on the page what is shown now, before the recipe's own steps. Null when the page does not answer: then what the recipe changed is not known. */
 export async function effectBefore(page: Page): Promise<Noted | null> {
@@ -139,9 +139,10 @@ export async function effectBefore(page: Page): Promise<Noted | null> {
       },
       [EFFECT_STORE, MAX_ELEMENTS] as const,
     )
-    .catch(() => false);
+    .catch(() => false); // empty: null below, which says that the page did not answer
   if (!noted) return null;
-  return { url, controls: new Set((await visibleControls(page)).map(controlKey)) };
+  const controls = await visibleControls(page).catch(() => null); // empty: as above
+  return controls && { url, controls: new Set(controls.map(controlKey)) };
 }
 
 /** Origin and path of an address: a different anchor or query is the same page. */
@@ -443,10 +444,12 @@ export async function effectAfter(page: Page, steps: Step[], post: Postcondition
       },
       [EFFECT_STORE, MAX_ELEMENTS, MAX_LISTED, chain, post] as const,
     )
-    .catch(() => null);
+    .catch(() => null); // empty: null says that the page did not answer
   if (!measured) return null;
   // The controls that became visible, by the same key and from the same list as before the steps.
-  const controls = (await visibleControls(page)).filter((entry) => !noted.controls.has(controlKey(entry))).map((entry) => (entry.text || entry.ariaLabel || entry.tag).slice(0, 60));
+  const visible = await visibleControls(page).catch(() => null); // empty: as above
+  if (!visible) return null;
+  const controls = visible.filter((entry) => !noted.controls.has(controlKey(entry))).map((entry) => (entry.text || entry.ariaLabel || entry.tag).slice(0, 60));
   const effect: Effect = { ...measured, controls, url };
   // Only where it can decide a refusal: a postcondition that promises something opens.
   if (!onlyRestyled(effect) || !post || ["gone", "not-covering", "url-contains"].includes(post.kind)) return effect;
@@ -462,7 +465,8 @@ export async function effectAfter(page: Page, steps: Step[], post: Postcondition
       for (const [element, value] of store.after.texts) if ([...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.nodeValue ?? "").join("") !== value) texts++;
       return { looks, texts };
     }, EFFECT_STORE)
-    .catch(() => ({ looks: 0, texts: 0 }));
+    .catch(() => null); // empty: as above; without it a clock would count as an effect of the recipe
+  if (!restless) return null;
   return { ...effect, restyled: effect.restyled - restless.looks, textChanged: effect.textChanged - restless.texts };
 }
 

@@ -25,6 +25,7 @@ import { guardedDownload, scopeForRun, type Guard } from "../session/safety.ts";
 import type { SiteStates } from "./modelsweep.ts";
 import type { Sample } from "./sample.ts";
 import { StreamRecorder } from "./stream-recorder.ts";
+import { type NotMeasured } from "../lib/not-measured.ts";
 
 /** Raise when what a row holds or how it is measured changes: a row of another version is listened to again. */
 export const LISTEN_VERSION = 5;
@@ -81,7 +82,7 @@ export interface ListenedFile {
   picture?: boolean | null;
   soundTrack?: boolean | null;
   /** What whisper heard, in the language of the element or page as in `media --listen` (else in the one it chose). `detected` is the language it hears by itself; `languageDiffers` says when that is not the language of the element or page. */
-  speech?: { words: number; language: string; detected: string | null; start: string } | null;
+  speech?: { words: number; language: string; detected: string | null; detectedNotRead?: NotMeasured; start: string } | null;
   /** The language the page gives the element (two letters), or null. */
   elementLanguage?: string | null;
   languageDiffers?: boolean;
@@ -260,7 +261,7 @@ export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | 
     durationSeconds: round(known?.durationSeconds),
     picture: known ? known.video.length > 0 : null,
     soundTrack: known ? known.audio.length > 0 : null,
-    speech: heard ? { words: heard.words, language: heard.language, detected: heard.detected ?? null, start: short(heard.text, 160) } : null,
+    speech: heard ? { words: heard.words, language: heard.language, detected: heard.detected ?? null, ...(heard.detectedNotRead ? { detectedNotRead: heard.detectedNotRead } : {}), start: short(heard.text, 160) } : null,
     elementLanguage,
     languageDiffers,
     speechPresent: heard ? heard.words >= MIN_SPEECH_WORDS : known && known.audio.length === 0 ? false : null,

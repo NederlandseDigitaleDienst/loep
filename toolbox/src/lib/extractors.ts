@@ -2781,7 +2781,8 @@ const pasteRow = (field: PasteField): Record<string, unknown> => ({
   ...(field.reasonNl ? { reasonNl: field.reasonNl } : {}),
   ...(field.notTriedNl ? { notTriedNl: field.notTriedNl } : {}),
   ...(field.eventOnField === false ? { eventOnField: false } : {}),
-  ...(field.restored === false ? { restored: false } : {}),
+  ...(field.restored === false || isNotMeasured(field.restored) ? { restored: field.restored } : {}),
+  ...(field.notRead ? { notMeasured: field.notRead.reasonNl } : {}),
 });
 
 /**
@@ -3259,6 +3260,15 @@ function listenerTable(run: RunData, events: string[]): { event: string; target:
   return rows.map((entry) => ({ event: entry.example.split("|")[0]!, target: entry.example.split("|")[1]!, pages: pagesText(entry.pages, run.pages.length) }));
 }
 
+/** The presses of which it is not known what they did, or what releasing elsewhere did: no reaction and no action. */
+function notMeasuredPresses(presses: NonNullable<NonNullable<RunData["states"]>["downEvents"]>): { notMeasured?: Record<string, unknown>[] } {
+  const rows = presses.flatMap((entry) => {
+    const mark = isNotMeasured(entry.changeOnDown) ? entry.changeOnDown : entry.changeAfterReleaseElsewhere;
+    return isNotMeasured(mark) ? [{ page: entry.page, ...(entry.state ? { state: entry.state } : {}), ...(entry.viewport ? { viewport: entry.viewport } : {}), control: entry.control, reasonNl: mark.reasonNl }] : [];
+  });
+  return rows.length > 0 ? { notMeasured: rows } : {};
+}
+
 /** Which pointer, drag and motion events the page listens for: where gesture criteria can apply at all. */
 export const pointer: Extractor = (run, criterion) => ({
   pagesExamined: run.pages.length,
@@ -3276,9 +3286,10 @@ export const pointer: Extractor = (run, criterion) => ({
         method: "Op elk soort bedieningselement dat een listener voor het indrukken van de aanwijzer kan bereiken, is de muis ingedrukt, weggeschoven en elders losgelaten. Een element telt mee als het zelf, een element eromheen of zijn label luistert (`via: own`); welke elementen luisteren, is per element bijgehouden vanaf het laden van de pagina, dus één link met een listener maakt niet elke link een kandidaat. Luistert alleen het document of het venster, dan telt elk bedieningselement mee (`via: delegated`). De proef is gedaan op elke pagina in het standaardvenster, op één pagina per paginatype in een venster van 360 pixels breed (`coverage.narrowPages`) en in elke toestand uit het sitemodel (`coverage.states`), daar telkens voor de soorten die nieuw waren; `state` en `viewport` bij een uitkomst zeggen waar. Eén proef per soort. Elementen zijn één soort als ze er gelijk uitzien en zich vooraf gezien gelijk gedragen: dezelfde rol, of ze een toestand hebben, hetzelfde paginagebied en onderdeel, dezelfde grootte binnen een marge, hetzelfde uiterlijk in rust en bij aanwijzen en focus, en dezelfde code van de listeners voor het indrukken op het element, eromheen en op zijn label. Tekst, klassen en attributen tellen niet mee: zeventig aankruisvakjes van één lijst zijn één soort, wat het bijschrift ook is, en zo ook de links van één lijst met dezelfde code. `effectOnDown` zegt wat voor effect het indrukken had; `toestand` is een aangevinkte, ingedrukte of uitgeklapte toestand die wisselde. `coverage` zegt hoeveel soorten er zijn gevonden, hoeveel zijn onderzocht en welke niet. Na het indrukken (voor het loslaten) en na het loslaten elders is vergeleken wat er veranderde: tekst die verscheen of verdween, statusmeldingen, toestanden (aangevinkt, uitgeklapt, ingedrukt, waarde), dialogen, scrollpositie en adres. De eigen stijl en focus van het element tellen niet als reactie. undoneByReleasingElsewhere zegt of wat bij het indrukken gebeurde na het loslaten elders weer weg was.",
         targetsExamined: run.states.examined.downEventTargets ?? 0,
         coverage: run.states.downEventCoverage ?? { note: "Oudere run: de proef stopte na 40 soorten zonder te melden wat was overgeslagen, en sloeg pagina's over waar alleen het document luistert." },
-        actedOnDown: run.states.downEvents.filter((entry) => entry.changeOnDown !== null),
-        actedAfterReleaseElsewhere: run.states.downEvents.filter((entry) => entry.changeAfterReleaseElsewhere !== null),
+        actedOnDown: run.states.downEvents.filter((entry) => entry.changeOnDown !== null && !isNotMeasured(entry.changeOnDown)),
+        actedAfterReleaseElsewhere: run.states.downEvents.filter((entry) => entry.changeAfterReleaseElsewhere !== null && !isNotMeasured(entry.changeAfterReleaseElsewhere)),
         noReaction: run.states.downEvents.filter((entry) => entry.changeOnDown === null && entry.changeAfterReleaseElsewhere === null).length,
+        ...notMeasuredPresses(run.states.downEvents),
         ...blockedStepsField(run, ["pointer"]),
       }
     : { examined: false },

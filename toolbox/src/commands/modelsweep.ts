@@ -25,7 +25,7 @@ import { RUN_FILES, STATE_FILES, writeEvidence, type StateFile } from "../lib/ev
 import { RESIZE_IN_FULLSCREEN_NL } from "../browser/fullscreen.ts";
 import { inOrder } from "../lib/atonce.ts";
 import { enginesToRetry, runEngines, type EngineRun } from "../lib/engines.ts";
-import { findNotMeasured, isNotMeasured, orNotMeasured } from "../lib/not-measured.ts";
+import { findNotMeasured, isNotMeasured, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 import type { RecipeSteps } from "../lib/operables.ts";
 import { frameStanding, loadSiteModel, pageTypeOf, REVIEW_STATE_CHECK, SITE_MODEL_FILE, type Component, type Postcondition, type SiteModel } from "../lib/sitemodel.ts";
 import { blockersKey, engineRetryReason, missedNl, missedResources, readStamp, standsUnder, STATE_STAMP, stateKey, type Fresh, type Missed } from "../lib/sweepstamp.ts";
@@ -129,7 +129,7 @@ export interface CapturedState {
    */
   frame?: { address: string; measuredInFrame: boolean; reasonNl: string | null };
   /** What a simulated screen reader said by itself during the step that opened the state. Absent for a blocker in place, when that step replaced the page, and in older runs. */
-  spokenByItself?: SpokenByItself;
+  spokenByItself?: SpokenByItself | NotMeasured;
   /**
    * For a component: its recipe played on one page of every page type it stands on, in a portrait window. The state
    * itself is measured once, on the page the recipe was recorded on; this says whether the component opens on the
@@ -297,7 +297,7 @@ export interface Opened {
   reasonNl: string | null;
   post: Postcondition | null;
   /** What was said by itself during the last step of the recipe, on the first opening of a state. */
-  spoken?: SpokenByItself;
+  spoken?: SpokenByItself | NotMeasured;
   /** Why the first attempt stopped, when a step timed out and the recipe was played once more. */
   firstTimeoutNl?: string;
 }
@@ -1286,10 +1286,13 @@ export class ModelSweep {
             const speech: LastStepSpeech | undefined = how.scheme || how.spaced || how.keys || how.submit ? undefined : { heard: [] };
             const replay = await onceMoreAfterTimeout(() => {
               // What the reader heard on an attempt that stopped does not belong to the opening that counts.
-              if (speech) speech.heard.length = 0;
+              if (speech) {
+                speech.heard.length = 0;
+                delete speech.notHeard;
+              }
               return replayFromClean(this.env, recipe, entry.postcondition, how.scheme ? { scheme: how.scheme } : {}, how.spaced ? spaced : undefined, speech);
             });
-            return { surface: replay.surface, reached: replay.ok, reasonNl: replay.reasonNl, post: entry.postcondition, ...(speech && speech.heard.length > 0 ? { spoken: spokenByItself(speech.heard) } : {}), ...(replay.firstTimeoutNl !== undefined ? { firstTimeoutNl: replay.firstTimeoutNl } : {}) };
+            return { surface: replay.surface, reached: replay.ok, reasonNl: replay.reasonNl, post: entry.postcondition, ...(speech?.notHeard ? { spoken: speech.notHeard } : speech && speech.heard.length > 0 ? { spoken: spokenByItself(speech.heard) } : {}), ...(replay.firstTimeoutNl !== undefined ? { firstTimeoutNl: replay.firstTimeoutNl } : {}) };
           },
         });
       }
@@ -1382,7 +1385,13 @@ export class ModelSweep {
     const missed = stamp?.state.notLoaded ?? [];
     // A state in which reading what sending showed did not work is captured again: the mark says nobody saw it (#180).
     const afterSubmit = stamp?.state.files.timeLimitsAfterSubmit;
-    const unread = afterSubmit ? findNotMeasured(await readStamp<object>(join(this.runDir, afterSubmit))) : [];
+    const { facts: factsFile, paste: pasteFile } = stamp?.state.files ?? {};
+    const unread = [
+      ...(afterSubmit ? findNotMeasured(await readStamp<object>(join(this.runDir, afterSubmit))) : []),
+      ...(pasteFile ? findNotMeasured(await readStamp<object>(join(this.runDir, pasteFile))) : []),
+      ...(factsFile ? findNotMeasured((await readStamp<{ media?: object }>(join(this.runDir, factsFile)))?.media) : []),
+      ...findNotMeasured(stamp?.state.spokenByItself),
+    ];
     // A state whose picture the review of the gate rejected is captured again, also when the explorer left its recipe as it was.
     const shot = stamp?.state.files.screenshot;
     const refused = shot !== undefined && rejected.has(opener.base.id) && existsSync(join(this.runDir, shot)) && rejected.get(opener.base.id)!.has(await sha256File(join(this.runDir, shot)));

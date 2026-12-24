@@ -246,7 +246,7 @@ async function watching(runDir: string, options: WatchOptions): Promise<SessionW
         await new Promise((resolve) => setTimeout(resolve, Math.min(lookMs, Math.max(0, due - Date.now()))));
         const looked = await tryPages(PAGE_LIMITS_MS.look, async () => {
           const warning = watch.warning ? null : await warningIn(page);
-          const fellBack = loggedOutReasonNl(mark, { asked: mark.landingUrl, final: page.url(), passwordField: await passwordFieldShows(page) });
+          const fellBack = loggedOutReasonNl(mark, { asked: mark.landingUrl, final: page.url(), passwordField: await passwordFieldShows(page).catch(() => false) }); // empty: a look in between; the check itself opens the page again
           return { warning, fellBack, look: await screenshot(`look-${String(shot++ % 1000).padStart(3, "0")}.png`) };
         });
         if (!looked.ok) {

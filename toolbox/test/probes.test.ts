@@ -192,7 +192,7 @@ test("the press probe finds a box through its label and a switch through the doc
     return result!;
   };
   const box = await press("cb1");
-  assert.match(box.changeOnDown!, /toestand gewijzigd: .*checked/);
+  assert.match(String(box.changeOnDown), /toestand gewijzigd: .*checked/);
   assert.deepEqual(box.effectOnDown, ["toestand"]);
   assert.equal(box.undoneByReleasingElsewhere, false, "the box stays ticked after releasing elsewhere");
   assert.deepEqual([box.kind, box.via], ["input[checkbox]", "own"]);

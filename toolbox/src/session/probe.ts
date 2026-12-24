@@ -36,17 +36,17 @@ const REQUEST_HEADERS: Record<string, string> = {
   "accept-language": "nl-NL,nl;q=0.9,en;q=0.8",
 };
 
-/** What a visit got: the status of the document and its headers, and the title of the page; a status of null when nothing came. */
+/** What a visit got: the status of the document and its headers, and the title of the page, null when it could not be read; a status of null when nothing came. */
 export interface Visit {
   status: number | null;
   headers: Record<string, string>;
-  title: string;
+  title: string | null;
 }
 
 /** Whether a page is a check against robots: the header Cloudflare sets on one, or a title such a check uses. */
 export function isChallengePage(visit: Visit): boolean {
   if ((visit.headers["cf-mitigated"] ?? "").toLowerCase() === "challenge") return true;
-  const title = visit.title.trim();
+  const title = visit.title?.trim() ?? "";
   return CHALLENGE_TITLES.some((pattern) => pattern.test(title));
 }
 
@@ -63,7 +63,8 @@ export function visitAllows(visit: Visit): boolean {
   if (REFUSAL_STATUSES.has(visit.status) && visit.headers["www-authenticate"] === undefined) return false;
   // What the guard answers for a navigation it held back: nothing came from the site.
   if (visit.status === 204) return false;
-  return !isChallengePage(visit);
+  // A page whose title cannot be read, also after the wait, can be such a check, and gives a session nothing to measure.
+  return visit.title !== null && !isChallengePage(visit);
 }
 
 /** Whether a plain request gets any answer at all: a connection that fails or no answer in time says the site is really down. */
@@ -103,7 +104,7 @@ function watchDocument(page: Page): () => Response | null {
 }
 
 async function visitOf(page: Page, response: Response | null): Promise<Visit> {
-  return { status: response?.status() ?? null, headers: response?.headers() ?? {}, title: await page.title().catch(() => "") };
+  return { status: response?.status() ?? null, headers: response?.headers() ?? {}, title: await page.title().catch(() => null) }; // empty: null is a title that was not read
 }
 
 /**
@@ -127,12 +128,12 @@ async function visitOn(browser: Browser, runDir: string, url: string, scope?: Sc
   // Committed is enough to know the answer; the document is then given a moment to be parsed, for its title. A page
   // that sends a form by itself as it loads starts a navigation the guard holds back, and that should not cost the
   // whole time of the probe.
-  const response = await page.goto(url, { waitUntil: "commit", timeout: PROBE_SECONDS * 1000 }).catch(() => null);
+  const response = await page.goto(url, { waitUntil: "commit", timeout: PROBE_SECONDS * 1000 }).catch(() => null); // empty: a visit without an answer has status null
   await page.waitForLoadState("domcontentloaded", { timeout: PARSE_SECONDS * 1000 }).catch(() => undefined);
   let visit = await visitOf(page, document() ?? response);
   // A check against robots lets a browser through after a few seconds, as it would a session: wait for that, a while.
   const until = Date.now() + CHALLENGE_WAIT_SECONDS * 1000;
-  while (visit.status !== null && isChallengePage(visit) && Date.now() < until) {
+  while (visit.status !== null && (visit.title === null || isChallengePage(visit)) && Date.now() < until) {
     await page.waitForTimeout(500).catch(() => undefined);
     visit = await visitOf(page, document() ?? response);
   }

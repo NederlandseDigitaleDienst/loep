@@ -36,6 +36,7 @@ import { colourOnlyOrReason } from "../instruments/colouronly.ts";
 import { ModelSweep } from "./modelsweep.ts";
 import { SESSION_WATCH_FILE, startSessionWatch } from "./watch-session.ts";
 import type { Sample, SampleItem } from "./sample.ts";
+import { findNotMeasured } from "../lib/not-measured.ts";
 
 /** The narrow window of the sweep: the width of a small phone. */
 /** Trying the controls of a player can hang on a player whose requests are held back; the rest of the page must still be measured. */
@@ -372,6 +373,14 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
   return summary;
 }
 
+/** What the evidence of a page says was not measured, for its stamp: the next sweep measures such a page again. */
+async function notMeasuredOn(dir: string): Promise<Pick<PageStamp, "notMeasured">> {
+  const facts = await readStamp<{ media?: unknown }>(evidencePath(dir, PAGE_FILES, "facts"));
+  const probes = await Promise.all((["media", "paste", "operables", "operables-narrow"] as const).map((name) => readStamp<object>(evidencePath(dir, PAGE_PROBES, name))));
+  const reasons = [...new Set(findNotMeasured([facts?.media, ...probes]).map((mark) => mark.reasonNl))];
+  return reasons.length > 0 ? { notMeasured: reasons } : {};
+}
+
 export async function collect(options: CollectOptions): Promise<void> {
   return recordTimeline(options.run, "collect", () => collectRecorded(options));
 }
@@ -478,7 +487,7 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
           const content = measured.noted.content;
           if (content) {
             await writeFileAtomic(pageContentPath(options.run, entry.slug), `${content.snapshot}\n`);
-            await writeJson(pageStampPath(options.run, entry.slug), { key: measured.key, version: SWEEP_STAMP_VERSION, contentVersion: CONTENT_VERSION, blockers: sweep.blockersKey, contentSha256: content.sha256, summary: measured.summary, ...measured.scope.since({ dismissals: 0, refused: new Map() }) } satisfies PageStamp);
+            await writeJson(pageStampPath(options.run, entry.slug), { key: measured.key, version: SWEEP_STAMP_VERSION, contentVersion: CONTENT_VERSION, blockers: sweep.blockersKey, contentSha256: content.sha256, ...(await notMeasuredOn(join(options.run, "pages", entry.slug))), summary: measured.summary, ...measured.scope.since({ dismissals: 0, refused: new Map() }) } satisfies PageStamp);
           }
           process.stderr.write(`collect ${index + 1}/${pages.length} ${entry.url} ${Date.now() - measured.started}ms\n`);
         },

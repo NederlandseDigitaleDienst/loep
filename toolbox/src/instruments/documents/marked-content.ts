@@ -1,6 +1,8 @@
-import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tool } from "../../lib/typst.ts";
+import { notMeasuredBecause, type NotMeasured } from "../../lib/not-measured.ts";
 
 /**
  * Poppler reads the text of a tag by its marked-content id (MCID), and ends that text at the
@@ -126,20 +128,23 @@ export function flattenNestedMarkedContent(content: string, stack: MarkedStack =
   return { content: out + content.slice(from), removed };
 }
 
+const NO_COPY = notMeasuredBecause("of poppler tekst van tags verliest bij geneste gemarkeerde inhoud, is niet gemeten: qpdf schreef geen kopie van het bestand. Koppen, links en tabellen kunnen er met minder tekst staan dan het document heeft");
+
 /**
  * A copy of the PDF in which the text of every tag can be read whole, or null when nothing in
- * it needs that or qpdf is not there. Made with qpdf in its form for editing (QDF), the content
+ * it needs that or qpdf is not there. A qpdf that wrote no copy leaves the text of the tags in doubt, which is said. Made with qpdf in its form for editing (QDF), the content
  * streams of the pages rewritten, and written again by qpdf, which finds the new length of each
  * stream and the place of each object itself. (fix-qdf would do that too, but before qpdf 12 it
  * takes no file to write to.)
  */
-export async function readableTagCopy(pdf: string, scratch: string, timeoutMs: number): Promise<{ path: string; removed: number } | null> {
+export async function readableTagCopy(pdf: string, scratch: string, timeoutMs: number): Promise<{ path: string; removed: number } | null | NotMeasured> {
   const qdf = join(scratch, "marked.qdf");
   const edited = join(scratch, "marked-edited.qdf");
   const copy = join(scratch, "marked.pdf");
   try {
     const made = await tool("qpdf", ["--qdf", "--object-streams=disable", pdf, qdf], timeoutMs);
-    if (!made.found || !(await stat(qdf).catch(() => null))) return null;
+    if (!made.found) return null;
+    if (!existsSync(qdf)) return NO_COPY;
     const text = await readFile(qdf, "latin1");
     const stacks = new Map<string, MarkedStack>();
     let out = "";
@@ -163,7 +168,7 @@ export async function readableTagCopy(pdf: string, scratch: string, timeoutMs: n
     await writeFile(edited, out + text.slice(from), "latin1");
     // qpdf ends with 3 when it had to find lengths and places itself, and still writes the file.
     const fixed = await tool("qpdf", [edited, copy], timeoutMs);
-    if (!fixed.found || !(await stat(copy).catch(() => null))) return null;
+    if (!fixed.found || !existsSync(copy)) return NO_COPY;
     return { path: copy, removed };
   } finally {
     await rm(qdf, { force: true });
