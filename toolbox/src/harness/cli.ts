@@ -10,7 +10,7 @@ import { bytesUnder, runDataDir } from "./opencode-data.ts";
 import { BACKENDS, choiceNl, choiceProblemNl, DEFAULT_AGENT, notReadyNl, sameChoice, toChoice, unusableNl, type Backend, type Choice, type RawChoice } from "./backend.ts";
 import { addSite, readBacklog, siteChoice, type Site } from "./backlog.ts";
 import { choiceCheck, doctor, doctorTextNl, freeFloorGb, freeGb, runChecks } from "./doctor.ts";
-import { FIXTURES, keyVerdictNl, metingHome, prepareBacklog, silent } from "./meting.ts";
+import { keyVerdictNl, metingHome, metingSet, prepareBacklog, silent } from "./meting.ts";
 import { backlogPath, cliArgs, homeDir, reportsDir, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
 import { commandNl, commandStatusNl, quotedNl, vetCommand } from "./question.ts";
 import { lastWords, readTranscript } from "./run.ts";
@@ -78,12 +78,15 @@ De backlog staat in ${backlogPath()} en de stand van de backlog in ${stateDir()}
 `;
 
 /** The help of `loep dev meting`: the one verb of the harness that lives under `dev`. */
-const METING_USAGE = `loep dev meting [--sites <n>] [--only <site>] [--new]
+const METING_USAGE = `loep dev meting [--set gebreken|lastig] [--sites <n>] [--only <site>] [--new]
                 [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]... [--images]
 
 Meet loep op zijn eigen testwebsites, met de regie en de skill, in een backlog apart van die van echte
-eigenaren. Vereist een draaiende testsite: just testsite.
+eigenaren. Vereist een draaiende testsite: just testsite, of voor --set lastig: just testsite-lastig.
 
+  --set <set>   gebreken (standaard): de testsite met ingebouwde gebreken en de schone tweeling. lastig:
+                pagina's die fout lijken en goed zijn, en dezelfde pagina's echt fout; de uitslag
+                zegt welk deel van de bevindingen onterecht is
   --sites <n>   Hoeveel testwebsites, één voor één
   --only <site> Alleen deze site
   --new         Begin naast de run die er al staat
@@ -93,6 +96,7 @@ eigenaren. Vereist een draaiende testsite: just testsite.
 `;
 
 const OPTIONS = {
+  set: { type: "string" },
   slug: { type: "string" },
   name: { type: "string" },
   organisation: { type: "string" },
@@ -1090,19 +1094,20 @@ async function main(argv: string[]): Promise<void> {
         if (problem !== null) throw new Error(`${problem}. Er is niets gestart`);
         return choice;
       };
+      const { fixtures, recipe } = metingSet(values.set, values.only);
       process.env["LOEP_HOME"] = metingHome();
-      const silence = await silent();
+      const silence = await silent(fixtures);
       if (silence.length > 0) {
-        throw new Error(`de testsite antwoordt niet op ${silence.map((fixture) => fixture.url).join(" en ")}. Start hem in een ander venster met: just testsite, en probeer het daarna opnieuw`);
+        throw new Error(`de testsite antwoordt niet op ${silence.map((fixture) => fixture.url).join(" en ")}. Start hem in een ander venster met: just ${recipe}, en probeer het daarna opnieuw`);
       }
-      const prepared = prepareBacklog(backlogPath(), choose);
+      const prepared = prepareBacklog(backlogPath(), choose, fixtures);
       for (const fixture of prepared.added) process.stdout.write(`${fixture.slug} staat vanaf nu in de backlog van de meting.\n`);
-      process.stdout.write(`De meting van ${FIXTURES.map((fixture) => fixture.name).join(" en ")} staat in ${metingHome()}.\n`);
-      const wanted = values.sites === undefined ? FIXTURES.length : Number(values.sites);
+      process.stdout.write(`De meting van ${fixtures.map((fixture) => fixture.name).join(" en ")} staat in ${metingHome()}.\n`);
+      const wanted = values.sites === undefined ? fixtures.length : Number(values.sites);
       if (!Number.isInteger(wanted) || wanted < 1) throw new Error("--sites moet een heel getal van 1 of meer zijn");
       // The meting measures loep itself, so it runs one site at a time: two fixtures beside each other
       // would change what it measures (#760).
-      const slugs = values.only !== undefined ? [values.only] : FIXTURES.slice(0, wanted).map((fixture) => fixture.slug);
+      const slugs = values.only !== undefined ? [values.only] : fixtures.slice(0, wanted).map((fixture) => fixture.slug);
       for (const slug of slugs) {
         const notStarted = await runBacklog({ only: slug, sites: "1", newRun: values.new === true });
         // A paused run means loep was stopped: the next testwebsite would cost hours and tokens for nothing.

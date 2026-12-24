@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>http://127.0.0.1:4720/</loc></url>
+  <url><loc>http://127.0.0.1:4720/routes.html</loc></url>
+  <url><loc>http://127.0.0.1:4720/kaart.html</loc></url>
+  <url><loc>http://127.0.0.1:4720/reserveren.html</loc></url>
+  <url><loc>http://127.0.0.1:4720/openingstijden.html</loc></url>
+  <url><loc>http://127.0.0.1:4720/ontwerp.html</loc></url>
+  <url><loc>http://127.0.0.1:4720/veelgesteld.html</loc></url>
+  <url><loc>http://127.0.0.1:4720/visitors.html</loc></url>
+  <url><loc>http://127.0.0.1:4720/nieuws/fietsenstalling.html</loc></url>
+  <url><loc>http://127.0.0.1:4720/nieuws/bosloop.html</loc></url>
+  <url><loc>http://127.0.0.1:4720/zoeken.html</loc></url>
+  <url><loc>http://127.0.0.1:4720/overzicht.html</loc></url>
+  <url><loc>http://127.0.0.1:4720/cms/</loc></url>
+</urlset>

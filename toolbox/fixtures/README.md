@@ -2,6 +2,8 @@
 
 Twee keer dezelfde kleine gemeentesite, lokaal en statisch. Lindewaard bevat de gebreken, Berkenveen is de tweeling waarin dezelfde plekken goed zijn gedaan. Een derde adres (Kijkpunt) speelt een externe videodienst en formulierdienst, en levert een blok met berichten en een vragenlijst. Hiermee tellen we wat een vergelijking met een bestaand rapport niet kan tellen: gemiste gebreken, valse meldingen en onterechte goedkeuringen.
 
+Pagina's die fout lijken en goed zijn, staan op een eigen paar sites met een eigen sleutel: zie [lastig/README.md](lastig/README.md).
+
 ## Gebruiken
 
 ```

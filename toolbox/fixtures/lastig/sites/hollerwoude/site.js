@@ -1,0 +1,184 @@
+(function () {
+  'use strict';
+  var one = function (selector, root) { return (root || document).querySelector(selector); };
+  var all = function (selector, root) { return Array.prototype.slice.call((root || document).querySelectorAll(selector)); };
+  var on = function (element, type, handler) { if (element) element.addEventListener(type, handler); };
+
+  // The notice about cookies: once it is closed it stays away.
+  var notice = one('#melding');
+  if (notice) {
+    if (document.cookie.indexOf('gezien=1') >= 0) notice.hidden = true;
+    on(one('button', notice), 'click', function () {
+      document.cookie = 'gezien=1; path=/; SameSite=Lax';
+      notice.hidden = true;
+      one('.voet a').focus();
+    });
+  }
+
+  // The menu: a button that shows a list of links.
+  var menuButton = one('.menuknop');
+  var menu = one('#menu');
+  function showMenu(open) {
+    menu.hidden = !open;
+    
+  }
+  on(menuButton, 'click', function () { showMenu(menu.hidden); });
+  on(menu && menu.parentNode, 'keydown', function (event) {
+    if (event.key === 'Escape' && !menu.hidden) { showMenu(false); menuButton.focus(); }
+  });
+
+  // Highlights that change by themselves, with a button to hold them.
+  var highlight = one('#wissel');
+  if (highlight) {
+    var lines = all('li', one('#wissel-regels'));
+    var at = 0;
+    var running = true;
+    setInterval(function () {
+      if (!running) return;
+      at = (at + 1) % lines.length;
+      one('#wissel-tekst').textContent = lines[at].textContent;
+    }, 4000);
+    on(one('#wissel-knop'), 'click', function (event) {
+      running = !running;
+      event.currentTarget.textContent = running ? 'Wisselen stoppen' : 'Wisselen starten';
+    });
+  }
+  if (highlight) document.addEventListener('keydown', function (event) {
+    if (event.key === 'm') showMenu(menu.hidden);
+  });
+
+  // The routes: a panel with choices, and the list that follows them.
+  var panel = one('#filterpaneel');
+  var panelButton = one('#filterknop');
+  var haze = one('#waas');
+  function showPanel(open) {
+    panel.hidden = !open;
+    haze.hidden = !open;
+    panelButton.setAttribute('aria-expanded', String(open));
+  }
+  on(panelButton, 'click', function () { showPanel(true); });
+  on(haze, 'click', function () { showPanel(false); });
+  all('#filterpaneel input').forEach(function (box) {
+    box.addEventListener('change', function () {
+      var chosen = all('#filterpaneel input:checked').map(function (input) { return input.value; });
+      all('#routes > li').forEach(function (item) { item.hidden = chosen.length > 0 && chosen.indexOf(item.getAttribute('data-soort')) < 0; });
+      one('#routes-aantal').textContent = all('#routes > li').filter(function (item) { return !item.hidden; }).length + ' routes gevonden';
+    });
+  });
+
+  // The layers of the map.
+  var layers = one('#lagen');
+  if (layers) {
+    var boxes = all('input', layers);
+    layers.addEventListener('keydown', function (event) {
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        boxes[(boxes.indexOf(event.target) + (event.shiftKey ? boxes.length - 1 : 1)) % boxes.length].focus();
+      }
+    });
+    boxes.forEach(function (box) {
+      box.addEventListener('change', function () { all('.' + box.value).forEach(function (part) { part.style.display = box.checked ? '' : 'none'; }); });
+    });
+  }
+
+  // The list to choose a location from.
+  var choice = one('.keuze');
+  if (choice) {
+    var field = one('input', choice);
+    var list = one('ul', choice);
+    var options = all('li', list);
+    var active = -1;
+    var mark = function (index) {
+      active = index;
+      options.forEach(function (option, position) { option.setAttribute('aria-selected', String(position === index)); });
+      if (index >= 0) field.setAttribute('aria-activedescendant', options[index].id);
+      else field.removeAttribute('aria-activedescendant');
+    };
+    var showList = function (open) {
+      list.hidden = !open;
+      field.setAttribute('aria-expanded', String(open));
+      if (!open) mark(-1);
+    };
+    var take = function (index) {
+      one('.waarde', choice).textContent = options[index].textContent;
+      field.value = options[index].textContent;
+      showList(false);
+    };
+    field.addEventListener('focus', function () { one('.keuze-vak', choice).classList.add('met-focus'); });
+    field.addEventListener('blur', function () { one('.keuze-vak', choice).classList.remove('met-focus'); showList(false); });
+    one('.keuze-vak', choice).addEventListener('mousedown', function (event) { event.preventDefault(); field.focus(); });
+    one('.keuze-vak', choice).addEventListener('click', function () { showList(list.hidden); });
+    list.addEventListener('mousedown', function (event) { event.preventDefault(); });
+    options.forEach(function (option, index) { option.addEventListener('click', function () { take(index); }); });
+    field.addEventListener('keydown', function (event) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (list.hidden) showList(true);
+        mark((active + (event.key === 'ArrowDown' ? 1 : options.length - 1) + (active < 0 && event.key === 'ArrowUp' ? 1 : 0)) % options.length);
+      } else if (event.key === 'Enter' && !list.hidden) {
+        event.preventDefault();
+        if (active >= 0) take(active);
+      } else if (event.key === 'Escape') showList(false);
+      else if (event.key !== 'Tab') event.preventDefault();
+    });
+  }
+
+  on(one('.uitlegknop'), 'click', function (event) {
+    var text = one('#groepsuitleg');
+    text.hidden = !text.hidden;
+    event.currentTarget.setAttribute('aria-expanded', String(!text.hidden));
+  });
+
+  // The reservation: an address is looked at when the visitor leaves the field, the rest on sending.
+  var form = one('#reservering');
+  if (form) {
+    var mail = one('#email');
+    var name = one('#naam');
+    var message = function (input, text) {
+      var line = one('#' + input.id + '-melding');
+      line.textContent = text;
+      line.hidden = !text;
+      input.style.border = text ? '2px solid #a11212' : '';
+      line.hidden = true;
+      return text;
+    };
+    var checkMail = function () { return message(mail, /^\S+@\S+\.\S+$/.test(mail.value) ? '' : 'Vul een e-mailadres in, zoals naam@voorbeeld.nl.'); };
+    var checkName = function () { return message(name, name.value.trim() ? '' : 'Vul uw naam in.'); };
+    mail.addEventListener('blur', checkMail);
+    one('#voorbeeld').addEventListener('mousedown', function () { one('#voorbeeldtekst').hidden = !one('#voorbeeldtekst').hidden; });
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var left = [[name, checkName()], [mail, checkMail()]].filter(function (pair) { return pair[1]; });
+      var overview = one('#overzicht');
+      one('#klaar').textContent = '';
+      if (left.length) return;
+      one('#klaar').textContent = 'Uw keuze is bewaard op dit apparaat. Er is nog niets verstuurd.';
+    });
+  }
+
+  // The tabs with the seasons.
+  var tabs = all('.tabbladen [role="tab"]');
+  var showTab = function (index, focus) {
+    tabs.forEach(function (tab, position) {
+      tab.setAttribute('aria-selected', String(position === index));
+      tab.tabIndex = position === index ? 0 : -1;
+      one('#' + tab.getAttribute('aria-controls')).hidden = position !== index;
+    });
+    if (focus) tabs[index].focus();
+  };
+  tabs.forEach(function (tab, index) {
+    tab.addEventListener('click', function () { showTab(index, false); });
+    
+  });
+
+  // The explanation of a word.
+  var term = one('.term');
+  
+  on(one('#feestdagen-knop'), 'click', function (event) {
+    var days = one('#feestdagen');
+    days.hidden = !days.hidden;
+    if (event.currentTarget.hasAttribute('aria-expanded')) event.currentTarget.setAttribute('aria-expanded', String(!days.hidden));
+  });
+
+  on(one('#volgorde'), 'change', function (event) { location.href = '/zoeken.html?volgorde=' + event.target.value; });
+})();
