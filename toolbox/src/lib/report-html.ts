@@ -1069,6 +1069,7 @@ function outcomeNote(criterion: CriterionResult, { derived }: Context): Cell {
   const items = [
     ...cards.map((card) => cellLink(`#${card.id}`, card.titleNl)),
     ...(criterion.established?.by === "person" ? [textInline(attr(REPORT_TEXT.personFound))] : []),
+    ...(brief.exemptCountNl ? [cellLink(`#${ID.appendix(criterion.id)}`, brief.exemptCountNl)] : []),
     ...(brief.openWhyNl ? [brief.openListedNl ? cellLink(`#${ID.open(criterion.id)}`, brief.openWhyNl) : textInline(attr(brief.openWhyNl))] : []),
   ];
   return items.length === 0 ? "" : { html: stack(items.join(""), { gap: 4 }) };
@@ -1209,7 +1210,7 @@ function byPage(context: Context): string {
       spacer(48),
     );
   });
-  const documentRows = (derived.documents?.rows ?? []).map((row) => ({ cells: [`${row.label} ${row.title}`, row.here.length > 0 ? { html: stack(row.here.map((entry) => cellLink(`#${entry.id}`, entry.titleNl)).join(""), { gap: 4 }) } : row.statusNl.startsWith("Ingelezen") ? (grouped ? "Geen gebrek met een plek in dit document." : "Geen bevinding met een plek in dit document.") : row.statusNl] as Cell[] }));
+  const documentRows = (derived.documents?.rows ?? []).map((row) => ({ cells: [`${row.label} ${row.title}`, row.here.length > 0 ? { html: stack(row.here.map((entry) => cellLink(`#${entry.id}`, entry.titleNl)).join(""), { gap: 4 }) } : row.exemptNl ? row.exemptNl : row.statusNl.startsWith("Ingelezen") ? (grouped ? "Geen gebrek met een plek in dit document." : "Geen bevinding met een plek in dit document.") : row.statusNl] as Cell[] }));
   if (quietPages.length > 0) parts.push(rich(`<p>${grouped ? "Geen gebrek met een plek op deze pagina's:" : "Geen bevinding met een plek op deze pagina's:"}</p>${list(quietPages.map(attr))}`), spacer(24));
   if (documentRows.length > 0) parts.push(table("Documenten", [{ label: "Document", track: "minmax(9rem, 1fr)" }, { label: grouped ? "Gebreken" : "Bevindingen", track: "minmax(12rem, 2fr)" }], documentRows));
   return parts.join("");
@@ -1291,6 +1292,7 @@ function appendixEntry(criterion: CriterionResult, context: Context): string {
     spacer(12),
     rich(`<p>${inline(criterion.summaryNl)}</p><p>Zekerheid: ${inline(brief.certaintyNl)}</p>${brief.coverageNl ? `<p>${attr(REPORT_TEXT.measured)}: ${inline(brief.coverageNl)}</p>` : ""}`, { spacing: "tight" }),
     ...criterion.findings.flatMap((finding) => [spacer(12), findingDetail(finding, derived, pictures)]),
+    ...(brief.exemptNl.length > 0 ? [spacer(12), rich(block(REPORT_TEXT.exempt, brief.exemptNl), { spacing: "tight" })] : []),
     spacer(12),
     rich(html, { spacing: "tight" }),
     spacer(40),

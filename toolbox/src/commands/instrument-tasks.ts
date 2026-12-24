@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { EXTENSION, extensionsOf, finishBudget, judgeBudget, verifyBudget, walkBudget, type Coverage } from "../lib/budget.ts";
 import { canonicalJson, pageLabels, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { exemptDocumentsOf, failsOnlyOnExempt, pointsWithoutExempt, type ExemptDocuments } from "../lib/exemption.ts";
 import { buildDossier, statesWith } from "../lib/dossier.ts";
 import { sideFilesOf } from "../lib/extractors.ts";
 import { dossierReads, nameOf, readsOfSession, requiredParts, unreadPartsProblems } from "../lib/dossier-view.ts";
@@ -644,14 +645,16 @@ export const NO_VERDICT_OUTAGE_NL = "De beoordeling is door een storing van het 
  * point is listed, also one for the owner of the site: the agent may settle it or leave it.
  * `budgetLeft`: the run may send and its budget is not used up. A point that the budget for sending
  * held back is then for this round too, which may use what was kept for criteria that sent nothing (#899).
+ * `exempt`: a verdict that fails only on documents under the exemption for old office files leaves the rest unjudged (#964).
  */
-export function pointsToFinish(standing: Standing, missedBy: SkipKind | null = null, budgetLeft = false): string[] | null {
+export function pointsToFinish(standing: Standing, missedBy: SkipKind | null = null, budgetLeft = false, exempt?: ExemptDocuments): string[] | null {
   if (standing.round !== "final") {
     const outage = missedBy === "storing";
     const missed = standing.round === "judge" ? (outage ? NO_FINAL_OUTAGE_NL : NO_FINAL_NL) : outage ? NO_VERDICT_OUTAGE_NL : NO_VERDICT_NL;
     return [...(standing.verdict?.outcome === "cantTell" ? (standing.verdict.missingNl ?? []) : []), missed];
   }
   const verdict = standing.verdict!;
+  if (failsOnlyOnExempt(verdict, exempt)) return pointsWithoutExempt(verdict);
   const points = verdict.missingNl ?? [];
   // A point without a kind is from before the kinds existed: nobody can say it is the owner's, so it is the evaluation's.
   // Only a point about the share of the criterion: one about a budget used up by everyone waits for a raise and `tasks --again` (#400).
@@ -706,8 +709,10 @@ async function pointsForAgain(runDir: string, previous: InstrumentIndex | null, 
   const added = (permission?.extended ?? []).flatMap((extension) => extension.origins.map((origin) => new URL(origin).host));
   const namesAdded = (point: string): boolean => openPoint(point).kind?.prefix === NOT_SENT && added.some((host) => new RegExp(`(?<![\\w.-])${host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(point));
   const nowSendable = (counting?.verdict.missingNl ?? []).filter(namesAdded);
-  const open = counting?.verdict.outcome === "cantTell" ? (counting.verdict.missingNl ?? []) : [...new Set([...spent, ...nowSendable])];
-  if (!counting || (unruled.length === 0 && spent.length === 0 && nowSendable.length === 0 && !open.some((point) => (KINDS_FOR_AGAIN as readonly string[]).includes(openPoint(point).kind?.prefix ?? "")))) {
+  // A round that failed only on documents under the exemption left the rest unjudged (#964).
+  const spared = counting !== null && failsOnlyOnExempt(counting.verdict, exemptDocumentsOf(runDir));
+  const open = spared ? pointsWithoutExempt(counting.verdict) : counting?.verdict.outcome === "cantTell" ? (counting.verdict.missingNl ?? []) : [...new Set([...spent, ...nowSendable])];
+  if (!counting || (!spared && unruled.length === 0 && spent.length === 0 && nowSendable.length === 0 && !open.some((point) => (KINDS_FOR_AGAIN as readonly string[]).includes(openPoint(point).kind?.prefix ?? "")))) {
     // The verdict that counts can differ from final.json: a finishing round may have settled what the verifier left open, and only what still stands decides.
     const readNl = counting ? `. Gelezen is ${partOf(task, counting.round)!.output}, het oordeel dat telt; wat een eerdere ronde open liet en een latere afhandelde, telt niet meer` : "";
     return `--again: het eindoordeel van ${id} staat niet open met een punt ${kinds}, en niets wat een ander criterium eraan doorgaf, is nog onbeoordeeld; een nieuwe afmaakronde is alleen voor wat een instrument kan meten zodra het deel van de site weer laadt of de proef werkt, voor een punt "${NOT_SENT}" naar een origin die later bij de verklaring kwam (writes --add-origin), of voor wat een ander criterium doorgaf${readNl}`;
@@ -1278,6 +1283,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
   let finishers = 0;
   if (finishDecided) {
     const budgetLeft = sendingBudgetLeft(runDir);
+    const exempt = exemptDocumentsOf(runDir);
     // What every round passed on to another criterion. The finishing round comes after every verifier, so it gets what they passed on;
     // what another finishing round passed on reaches only a round that runs again (`--again`), since they run side by side.
     const passing = await passingOf(runDir, tasks.map((task) => ({ ...task, ...(again.has(task.criterion) ? {} : { finish: earlierVerify.get(task.criterion)?.finish }) })), observations);
@@ -1289,7 +1295,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
       let ranAgain = Boolean(was?.finish && (was.finish.again || earlierRounds.length > 0));
       const missed = missedBy(runDir, task, standing);
       // A finisher written before, while there was budget, keeps its round when the budget ran out since.
-      let points = ranAgain ? was!.finish!.points : pointsToFinish(standing, missed, budgetLeft || Boolean(was?.finish));
+      let points = ranAgain ? was!.finish!.points : pointsToFinish(standing, missed, budgetLeft || Boolean(was?.finish), exempt);
       const unruled = passedOnPoints(passing, task.criterion, standing, observations.records);
       if (!ranAgain && unruled.length > 0) points = [...(points ?? standing.verdict?.missingNl ?? []), ...unruled];
       if (again.has(task.criterion)) {
@@ -1614,10 +1620,11 @@ export async function instrumentPending(runDir: string, options: { run?: RunData
     const passing = await passingOf(runDir, index.tasks.map((task) => ({ ...task, finish: null })), observations);
     // A finisher written while there was budget stays open once the budget runs out: it then writes that down itself.
     const budgetLeft = sendingBudgetLeft(runDir);
+    const exempt = exemptDocumentsOf(runDir);
     for (const task of index.tasks) {
       // A round that was asked for again is open until its verdict comes, whatever the verdicts before it say.
       const standing = await standingVerdict(runDir, task, observations);
-      if (!task.finish?.earlier?.length && !task.finish?.again && !pointsToFinish(standing, null, budgetLeft || Boolean(task.finish)) && passedOnPoints(passing, task.criterion, standing, observations.records).length === 0) continue;
+      if (!task.finish?.earlier?.length && !task.finish?.again && !pointsToFinish(standing, null, budgetLeft || Boolean(task.finish), exempt) && passedOnPoints(passing, task.criterion, standing, observations.records).length === 0) continue;
       if (!task.finish) finisherTasksMissing = true;
       else if (!(await instrumentVerdictIsCurrent(runDir, task, "finish", observations))) {
         if (skipped(runDir, task.finish.output)) given.push(`afmaakronde ${task.criterion}`);
@@ -1769,7 +1776,7 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
     // The task says to read the dossier in full: a pass rests on it, so the parts the criterion counts on must have been read.
     if (verdict.outcome === "passed") problems.push(...unreadPartsProblems(dossier as unknown as Record<string, unknown>, dossierReads(readsOfSession(runDir, part.session), task.dossier, sha256(dossierText)), part.session));
   }
-  else if (round === "finish") problems = validateFinish(verdict, { ...context, session: part.session, openPoints: task.finish!.points });
+  else if (round === "finish") problems = validateFinish(verdict, { ...context, session: part.session, openPoints: task.finish!.points, exempt: exemptDocumentsOf(runDir) });
   else if (!(await instrumentVerdictIsCurrent(runDir, task, "judge", observations))) problems = ["the verdict of the judge must be validated, and unchanged since, before the verification"];
   else {
     const receiving = receivingCriteria(index, verdict);

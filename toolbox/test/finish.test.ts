@@ -622,3 +622,41 @@ test("a loop is the same candidate: the same property measured on the same eleme
   const evaluation = { ...exampleEvaluation(), criteria: [result] } as Evaluation;
   assert.match(deriveReport(evaluation).briefs["2.4.6"]!.loopsNl[0]!, /De ronde van 4\.1\.2 kon niet beslissen of het er toch bij hoort; dat beslist een mens\.$/);
 });
+
+test("a criterion that failed only on an old document gets a finishing round for the rest, which leaves that document out (#964)", async () => {
+  const small = makeRun([CRITERIA.passed]);
+  small.options.buildDossier = () => ({ legend: { P1: {}, P2: {}, D01: {} }, evidence: { contrast: {} } });
+  small.write("sample.json", { items: [{ url: HOME }, { url: CONTACT }], documents: [{ label: "D01", url: "https://site.test/oud.pdf", kind: "pdf", slug: "oud", reason: "", linkedFrom: [], bytes: null, lastModified: "2004-05-13T10:00:00.000Z" }] });
+  await instrumentTasks(small.dir, small.options);
+  await skip(small.dir, { pageType: "start" }, "Voor deze test is geen rondgang nodig.");
+  await instrumentTasks(small.dir, small.options);
+  const id = CRITERIA.passed;
+  const onOld = (evidence: string[]): Verdict["findings"][number] => ({ ...finding(evidence), locations: [{ page: "D01", where: "pagina 1", wholePage: true }], pagesAffected: "gemeten op D01" });
+  const failing = (evidence: string[]): Verdict => ({ criterion: id, outcome: "failed", rule: "R1", summaryNl: "Een grafiek in het oude jaarverslag steekt te weinig af.", observations: [small.seen(evidence, "finding", "F1")], findings: [onOld(evidence)] });
+  readDossierInFull(small.dir, "b-1411", id);
+  small.write(join("verdicts", id, "oordeel.json"), failing([small.observe("b-1411", "look"), small.observe("b-1411", "contrast")]));
+  assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "judge"), []);
+  await instrumentTasks(small.dir, small.options);
+  readDossierInFull(small.dir, "v-1411", id);
+  const seenAgain = [small.observe("v-1411", "look"), small.observe("v-1411", "contrast")];
+  small.write(join("verdicts", id, "final.json"), { ...failing(seenAgain), verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: true, evidence: seenAgain }] } } satisfies Verdict);
+  assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "final"), []);
+
+  assert.equal((await instrumentPending(small.dir)).phase, "finishers");
+  assert.equal((await instrumentTasks(small.dir, small.options)).finishers, 1);
+  const task = (await loadInstrumentIndex(small.dir)).tasks[0]!;
+  assert.match(task.finish!.points[0]!, /het oordeel rust alleen op D01, .* Beoordeel het criterium zonder D01/);
+  // The same finding again is no answer to that question.
+  const session = task.finish!.session;
+  const first = small.observe(session, "contrast");
+  small.observe(session, "open");
+  const again = small.observe(session, "contrast");
+  const points = [{ point: 1, settled: true, howNl: "Beide pagina's zijn breed en smal bekeken en gemeten.", evidence: [first] }];
+  const coverageNl = "Gemeten op 2 van de 2 pagina's, breed en op 320 pixels.";
+  small.write(join("verdicts", id, "afmaak.json"), { ...failing([first, again]), finish: { points, coverageNl, findings: [{ key: "F1", first: [first], repeated: [again] }] } } satisfies Verdict);
+  assert.match((await checkInstrumentVerdict(small.dir, id, "finish")).join("\n"), /findings\[0\]: it lies only on a document under the exemption/);
+  const evidence = await small.passEvidence(id, session);
+  small.write(join("verdicts", id, "afmaak.json"), { criterion: id, outcome: "passed", rule: "R6", summaryNl: "Randen en pictogrammen steken genoeg af op de pagina's.", observations: [small.seen(evidence)], findings: [], finish: { points: [{ ...points[0]!, evidence }], coverageNl, findings: [] } } satisfies Verdict);
+  assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "finish"), []);
+  assert.equal((await instrumentPending(small.dir)).phase, "done");
+});

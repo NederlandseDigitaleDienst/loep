@@ -155,11 +155,20 @@ function describe(evaluation: Evaluation): DifferenceSide {
 
 const JUDGED: CriterionOutcome[] = ["passed", "failed", "inapplicable"];
 
+/** Whether the other evaluation has a finding of this criterion on the same document that does not count, by the address: a judge words the place another way each time. */
+function exemptThere(finding: ReportFinding, ownSide: Side, other: Evaluation): boolean {
+  const here = new Set(finding.locations.map((location) => ownSide.urlOf(location.page)));
+  const addresses = new Map((other.documents?.items ?? []).map((item) => [item.label, address(item.url)]));
+  const kept = other.criteria.find((criterion) => criterion.id === finding.criterion)?.exemptFindings ?? [];
+  return kept.some((entry) => entry.locations.some((location) => here.has(addresses.get(location.page) ?? "")));
+}
+
 /** Whether the other evaluation looked at the place of this finding. */
 function examinedIn(finding: ReportFinding, own: Evaluation, ownSide: Side, other: Evaluation, when: "toen" | "nu"): { examined: Examined; examinedNl: string } {
   const otherLabels = pageIndex(other).labels;
   const otherPages = new Map<string, string>(other.sample.items.flatMap((item, index) => [item.url, ...item.aliases].map((url): [string, string] => [address(url), otherLabels[index]!])));
   for (const item of other.documents?.items ?? []) otherPages.set(address(item.url), item.label);
+  if (exemptThere(finding, ownSide, other)) return { examined: "examined", examinedNl: `de bevinding telde ${when} niet mee: het document viel ${when} onder de uitzondering voor oude kantoorbestanden` };
   const shared = [...new Set(finding.locations.map((location) => ownSide.urlOf(location.page)))].filter((url) => otherPages.has(url));
   if (shared.length === 0) return { examined: "notExamined", examinedNl: `de pagina zat ${when} niet in de steekproef` };
   const outcome = other.criteria.find((criterion) => criterion.id === finding.criterion)?.outcome ?? "untested";

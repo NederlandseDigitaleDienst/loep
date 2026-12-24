@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { sha256File } from "../../lib/canonical.ts";
@@ -144,7 +145,8 @@ export async function soundOf(path: string, durationSeconds: number | null): Pro
       open = null;
     }
   }
-  const seconds = round(Math.min(MAX_MEDIA_SECONDS, Math.max(heard, durationSeconds ?? 0, ...silences.map((silence) => silence.to))));
+  // How far the sound went is what counts: a file that was cut off still names its whole duration (#979).
+  const seconds = round(Math.min(MAX_MEDIA_SECONDS, heard > 0 ? Math.max(heard, ...silences.map((silence) => silence.to)) : (durationSeconds ?? 0)));
   if (open !== null) silences.push({ from: round(open), to: seconds });
   const silentSeconds = round(silences.reduce((sum, silence) => sum + silence.to - silence.from, 0));
   const level = (name: string): number | null => {
@@ -459,11 +461,25 @@ export async function pictureOf(path: string, workDir: string): Promise<{ sceneC
   return { sceneChanges, flashes: countFlashes(new Uint8Array(await readFile(raw)), FLASH_GRID.columns * FLASH_GRID.rows, FLASH_FRAMES_PER_SECOND) };
 }
 
+/** How far into the sound a picture is taken when its moment fell in a silence: a subtitle comes a little after the first word and goes with the last. */
+const INTO_SOUND_SECONDS = 0.5;
+
+/** A moment that falls in a silence, moved to the nearest sound in the same scene; between two sentences there is no subtitle to see (#966). Unchanged when the scene has no sound. */
+function intoSound(time: number, last: number, sceneChanges: number[], silences: { from: number; to: number }[]): number {
+  const silence = silences.find((entry) => time >= entry.from && time <= entry.to);
+  if (!silence) return time;
+  const sceneStart = Math.max(0, ...sceneChanges.filter((change) => change <= time));
+  const sceneEnd = Math.min(last, ...sceneChanges.filter((change) => change > time));
+  const near = [silence.from - INTO_SOUND_SECONDS, silence.to + INTO_SOUND_SECONDS].filter((moment) => moment >= sceneStart && moment <= sceneEnd && !silences.some((entry) => moment >= entry.from && moment <= entry.to));
+  return round(near.sort((a, b) => Math.abs(a - time) - Math.abs(b - time))[0] ?? time, 1);
+}
+
 /**
  * The moments to take a still picture at: just after each change of scene, and at even steps
- * when there are too few of those to show the film. Never more than `max`.
+ * when there are too few of those to show the film. Never more than `max`. A moment in a
+ * silence moves to the sound next to it.
  */
-export function stillTimes(durationSeconds: number, sceneChanges: number[], max: number): number[] {
+export function stillTimes(durationSeconds: number, sceneChanges: number[], max: number, silences: { from: number; to: number }[] = []): number[] {
   const last = Math.max(0, durationSeconds - 0.2);
   const clamp = (time: number): number => round(Math.min(last, Math.max(0, time)), 1);
   // A little after the change the new scene has been drawn in full.
@@ -479,7 +495,7 @@ export function stillTimes(durationSeconds: number, sceneChanges: number[], max:
     if (times.includes(middle)) break;
     times = [...times, middle].sort((a, b) => a - b);
   }
-  return times;
+  return [...new Set(times.map((time) => intoSound(time, last, sceneChanges, silences)))].sort((a, b) => a - b);
 }
 
 export interface Still {
@@ -490,14 +506,36 @@ export interface Still {
   /** The text that recognition finds in the picture; null when it could not be read. */
   text: string | null;
   textConfidence: number | null;
+  /** The text in the lowest quarter of the picture, read apart and enlarged: where subtitles stand. Null when it could not be read. */
+  lowerText: string | null;
 }
 
 const STILL_WIDTH = 960;
+/**
+ * The lowest quarter of the picture, enlarged. On the whole picture recognition misses a line of
+ * subtitles: it is small next to the picture around it (#966). Read as it is, and with only what is
+ * nearly white made black on white, for letters that stand on a moving picture without a box.
+ */
+const LOWEST_QUARTER = "crop=iw:floor(ih/4):0:ih-floor(ih/4),scale=1920:-2:flags=lanczos";
+const LOWER_READINGS = [LOWEST_QUARTER, `${LOWEST_QUARTER},format=gray,lut=y='if(gt(val,215),0,255)'`];
+
+/** The text in the lowest quarter of the picture at a moment: the reading that found the most words. */
+async function lowerTextAt(path: string, time: number, scratch: string): Promise<string> {
+  let best = { words: -1, text: "" };
+  for (const [index, filter] of LOWER_READINGS.entries()) {
+    const picture = join(scratch, `${time.toFixed(1)}-${index}.png`);
+    await run(binaryCommand("ffmpeg"), ["-v", "error", "-y", ...LOCAL_ONLY, "-ss", String(time), "-i", path, "-frames:v", "1", "-vf", filter, picture], { timeout: 30_000 });
+    const read = await ocr(picture);
+    if (read.words > best.words) best = read;
+  }
+  return best.text;
+}
 
 /** Take still pictures of a video at the given moments and read the text in each. */
 export async function stills(path: string, dir: string, times: number[]): Promise<{ stills: Still[]; textNote: string | null }> {
   await mkdir(dir, { recursive: true });
   const note: { text: string | null } = { text: null };
+  const scratch = await mkdtemp(join(tmpdir(), "loep-lower-"));
   const taken = await Promise.all(
     times.map(async (time, index): Promise<Still | null> => {
       const picture = join(dir, `${String(index + 1).padStart(2, "0")}-${time.toFixed(1)}s.png`);
@@ -507,20 +545,24 @@ export async function stills(path: string, dir: string, times: number[]): Promis
           note.text = error instanceof Unavailable ? `tekst in beeld niet gelezen: ${error.message}` : "tekst in beeld niet gelezen: tekstherkenning gaf geen antwoord";
           return null;
         });
-        return { atSeconds: time, path: picture, sha256: await sha256File(picture), text: read ? read.text : null, textConfidence: read?.confidence ?? null };
+        const lowerText = read ? await lowerTextAt(path, time, scratch).catch(() => null) : null; // empty: null says that the lowest quarter was not read
+        return { atSeconds: time, path: picture, sha256: await sha256File(picture), text: read ? read.text : null, textConfidence: read?.confidence ?? null, lowerText };
       } catch {
         return null;
       }
     }),
-  );
+  ).finally(() => rm(scratch, { recursive: true, force: true }));
   return { stills: taken.filter((still): still is Still => still !== null), textNote: note.text };
 }
 
+const distanceTo = (piece: Timed, atSeconds: number): number => (atSeconds < piece.from ? piece.from - atSeconds : atSeconds > piece.to ? atSeconds - piece.to : 0);
+/** Speech this close to a moment counts as said at that moment. */
+const NEAR_SECONDS = 2;
+
 /** What is said around a moment: the piece of speech it falls in, or the nearest within two seconds. */
 export function saidAt(speech: Timed[], atSeconds: number): string | null {
-  const distance = (piece: Timed): number => (atSeconds < piece.from ? piece.from - atSeconds : atSeconds > piece.to ? atSeconds - piece.to : 0);
-  const nearest = [...speech].sort((a, b) => distance(a) - distance(b))[0];
-  return nearest && distance(nearest) <= 2 ? nearest.text : null;
+  const nearest = [...speech].sort((a, b) => distanceTo(a, atSeconds) - distanceTo(b, atSeconds))[0];
+  return nearest && distanceTo(nearest, atSeconds) <= NEAR_SECONDS ? nearest.text : null;
 }
 
 /** The words read in a picture that are said nowhere in the film: what a viewer who cannot see the picture misses. */
@@ -529,4 +571,30 @@ export function notSpoken(inPicture: string, speech: Timed[]): string[] {
   // Recognition may write one word as two.
   const said = [...single, ...single.slice(1).map((word, index) => `${single[index]}${word}`)];
   return [...new Set(words(inPicture).filter((word) => word.length >= 3 && !said.some((other) => nearly(word, other))))];
+}
+
+/** At least this share of the words of one text must be in the other for a picture to show what is said. */
+const FOLLOWS_SHARE = 0.6;
+/** Fewer words than this are no line of subtitles. */
+const MIN_LINE_WORDS = 2;
+
+const longWords = (text: string | null): string[] => [...new Set(words(text ?? "").filter((word) => word.length >= 3))];
+
+/** Whether something that can be a line of subtitles is read in the lowest quarter of a picture. */
+export const hasLine = (still: Pick<Still, "lowerText">): boolean => longWords(still.lowerText).length >= MIN_LINE_WORDS;
+
+/**
+ * Whether a picture shows the words that are said around its moment. The line in its lowest
+ * quarter does when most of its words are said there: speech is often recognised in pieces longer
+ * than one line. The whole picture does when it holds most of what is said, for subtitles that
+ * stand elsewhere. Null when nothing is said there, or when the picture was not read.
+ */
+export function followsSpeech(still: Pick<Still, "atSeconds" | "text" | "lowerText">, speech: Timed[]): boolean | null {
+  const near = speech.filter((piece) => distanceTo(piece, still.atSeconds) <= NEAR_SECONDS);
+  const said = saidAt(speech, still.atSeconds);
+  if (said === null || still.text === null) return null;
+  const line = longWords(still.lowerText);
+  if (line.length >= MIN_LINE_WORDS && 1 - notSpoken(still.lowerText!, near).length / line.length >= FOLLOWS_SHARE) return true;
+  const spoken = longWords(said);
+  return spoken.length > 0 && 1 - notSpoken(said, [{ from: 0, to: 0, text: still.text }]).length / spoken.length >= FOLLOWS_SHARE;
 }

@@ -217,7 +217,8 @@ export function buildInput(runDir: string, evaluation: Evaluation, reference: Re
     legend[labels[index]!] = { url: item.url, title: item.title, status: item.status, files, evidence: filesUnder(runDir, files) };
   }
   const ours: InputOwnFinding[] = evaluation.criteria.flatMap((criterion) =>
-    criterion.findings.map((finding) => ({ id: finding.id, criterion: criterion.id, titleNl: finding.titleNl, observedNl: finding.observedNl, locations: finding.locations, pagesAffected: finding.pagesAffected, evidence: finding.evidence })),
+    // One on a document under the exemption was found as well: that it does not count is no miss.
+    [...criterion.findings, ...(criterion.exemptFindings ?? [])].map((finding) => ({ id: finding.id, criterion: criterion.id, titleNl: finding.titleNl, observedNl: finding.observedNl, locations: finding.locations, pagesAffected: finding.pagesAffected, evidence: finding.evidence })),
   );
   const criteriaForDocuments = documentCriteria(evaluation);
   const documents: CompareInput["documents"] = { criteria: criteriaForDocuments, readKinds: [...READ_KINDS], notChosen: evaluation.documents?.notChosen ?? 0, items: {} };

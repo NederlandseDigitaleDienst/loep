@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { readJson, sha256File, writeJson } from "../lib/canonical.ts";
 import { processTerminal, recordStatement, type RecordingFlags, type Terminal } from "../lib/recorded.ts";
 import { ANSWER_OUTCOMES, type AnswerOutcome, OUTCOME_LABEL, type PointAnswer } from "../lib/evaluation.ts";
+import { exemptByDate, EXEMPTION_DATE_NL, type SampleDocument } from "../lib/documents.ts";
+import { DOCUMENT_CHOICES, exemptDocumentsOf, NEEDED_DOCUMENTS_FILE, storedDocuments, type DocumentChoice, type StoredDocumentAnswer } from "../lib/exemption.ts";
 import { openPoint, type Verdict } from "../lib/verdict.ts";
 import { instrumentVerdictIsCurrent, isInstrumentRun, loadInstrumentIndex, loadObservations, NO_TASKS_NL, pointsToFinish, skipped, standingVerdict, type InstrumentTask } from "./instrument-tasks.ts";
 
@@ -22,7 +24,7 @@ export const ANSWERS_DIR = "antwoorden";
 const answersFile = (criterion: string): string => join(ANSWERS_DIR, `${criterion}.json`);
 
 /** Said before a name is asked for and after it is stored, so nobody finds their name somewhere they did not expect. */
-export const ANSWER_PRIVACY_NL = `de naam staat alleen in ${ANSWERS_DIR}/<criterium>.json in de map van de run; evaluation.json, het rapport en de verklaring noemen alleen de functie. Het bestand valt onder het zegel. Wie de map van de run deelt of publiceert, deelt ook de naam`;
+export const ANSWER_PRIVACY_NL = `de naam staat alleen in ${ANSWERS_DIR}/ in de map van de run; evaluation.json, het rapport en de verklaring noemen alleen de functie. Het bestand valt onder het zegel. Wie de map van de run deelt of publiceert, deelt ook de naam`;
 
 const MIN_DID = 20;
 
@@ -105,7 +107,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
   const missing = counting.verdict.missingNl ?? [];
   if (counting.verdict.outcome !== "cantTell" || missing.length === 0) throw new Error(`criterium ${options.criterion} heeft de uitkomst "${OUTCOME_LABEL[counting.verdict.outcome]}" en geen open punt om te beantwoorden`);
   // What the evaluation itself left open is first for the finishing round: a person answers what no instrument could.
-  const finishing = counting.round === "final" && pointsToFinish(await standingVerdict(options.run, task, observations)) !== null;
+  const finishing = counting.round === "final" && pointsToFinish(await standingVerdict(options.run, task, observations), null, false, exemptDocumentsOf(options.run)) !== null;
   const givenUp = task.finish ? skipped(options.run, task.finish.output) : false;
   if (finishing && !givenUp) throw new Error(`criterium ${options.criterion} bleef open door het onderzoek zelf en heeft nog geen afmaakronde gehad: draai tasks en pending, en laat de afmaakronde eerst meten wat een instrument kan meten`);
 
@@ -146,4 +148,37 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
   await writeJson(path, { criterion: options.criterion, answers } satisfies AnswerFile);
   const points = listing(answers);
   return { points, written: answersFile(options.criterion), left: points.filter((entry) => entry.answered === null).length };
+}
+
+/*
+ * An office file from before 23 September 2018 is exempt, unless it is needed for a running
+ * process (#964). loep sees the date and not the need: only the owner knows that. What the owner
+ * says about it is kept next to the answers, and holds for the document under every criterion.
+ */
+
+export interface AnswerDocumentOptions extends Pick<AnswerOptions, "did" | "outcome" | "name" | "role" | "terminal">, RecordingFlags {
+  run: string;
+  /** The label of the document ("D03"). */
+  document: string;
+}
+
+/** Record that an old document is needed for a running process, so it counts after all, or that it is not and stays exempt. Counts at the next `evaluate`. */
+export async function answerDocument(options: AnswerDocumentOptions): Promise<{ written: string; label: string; outcome: DocumentChoice }> {
+  if (!isInstrumentRun(options.run)) throw new Error(NO_TASKS_NL);
+  const sample = (await readJson<{ documents?: SampleDocument[] }>(join(options.run, "sample.json"))).documents ?? [];
+  const old = sample.filter(exemptByDate);
+  const document = old.find((entry) => entry.label === options.document);
+  if (!document) throw new Error(`${options.document} is geen document van voor ${EXEMPTION_DATE_NL} in de steekproef van deze run. ${old.length > 0 ? `Wel: ${old.map((entry) => `${entry.label} (${entry.url})`).join(", ")}` : "Er is er geen: elk document telt al mee"}`);
+  if (!(DOCUMENT_CHOICES as readonly string[]).includes(options.outcome ?? "")) throw new Error(`--outcome zegt of document ${document.label} nodig is voor een lopend proces: needed (het telt mee) of exempt (het valt onder de uitzondering, zoals zonder antwoord)`);
+  if ((options.did ?? "").trim().length < MIN_DID) throw new Error("--did zegt in een hele zin voor welk lopend proces het document nodig is, of waarom het dat niet is");
+  if (!options.name?.trim() || !options.role?.trim()) throw new Error(`--name en --role zeggen wie dit heeft vastgesteld en in welke functie: ${ANSWER_PRIVACY_NL}`);
+  const outcome = options.outcome as DocumentChoice;
+  const didNl = options.did!.replace(/\s+/g, " ").trim();
+  const shownNl = `Document ${document.label} (${document.url}) is van voor ${EXEMPTION_DATE_NL}\nNodig voor een lopend proces: ${outcome === "needed" ? "ja, het telt mee voor de uitkomst" : "nee, het valt onder de uitzondering"}\nToelichting: ${didNl}\nDoor: ${options.name.trim()}, ${options.role.trim()}`;
+  const recording = await recordStatement("answer", options, shownNl, options.terminal ?? processTerminal());
+  const entry: StoredDocumentAnswer = { label: document.label, url: document.url, outcome, didNl, role: options.role.trim(), name: options.name.trim(), answeredAt: new Date().toISOString(), ...recording };
+  // A second answer about the same document takes the place of the first.
+  const answers = [...storedDocuments(options.run).filter((earlier) => earlier.url !== document.url), entry].sort((a, b) => a.label.localeCompare(b.label));
+  await writeJson(join(options.run, NEEDED_DOCUMENTS_FILE), { answers });
+  return { written: NEEDED_DOCUMENTS_FILE, label: document.label, outcome };
 }

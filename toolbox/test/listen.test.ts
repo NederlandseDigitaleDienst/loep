@@ -5,8 +5,10 @@ import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
-import { compareSpeech, countFlashes, nearly, notSpoken, parseWebVtt, pictureOf, probeMedia, saidAt, soundOf, soundWithoutSpeech, stillTimes, words } from "../src/instruments/methods/listen.ts";
-import { binary, binaryCommand, modelOf, modelSha256, whisperModel } from "../src/instruments/methods/registry.ts";
+import { compareSpeech, countFlashes, nearly, notSpoken, parseWebVtt, pictureOf, probeMedia, saidAt, soundOf, soundWithoutSpeech, stills, stillTimes, followsSpeech, words } from "../src/instruments/methods/listen.ts";
+import { INPAGE_PATH, launchBrowser } from "../src/browser/session.ts";
+import { decodeMedia, elementFactsIn, readTracks, weighListening } from "../src/instruments/listen-media.ts";
+import { binary, binaryCommand, methodById, modelOf, modelSha256, whisperModel } from "../src/instruments/methods/registry.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { SPEECH_MARGIN } from "../src/session/media-command.ts";
 import type { Observation } from "../src/session/observations.ts";
@@ -133,6 +135,10 @@ test("flashes are counted per part of the picture in the busiest second", () => 
 test("still pictures follow the changes of scene and fill what is left", () => {
   assert.deepEqual(stillTimes(12, [], 8), [0.5, 3.4, 6.3, 9.2]);
   assert.deepEqual(stillTimes(12, [4, 8], 8), [0.5, 4.3, 6.3, 8.3]);
+  // A moment between two sentences moves to the sound next to it, and stays in its scene.
+  assert.deepEqual(stillTimes(12, [], 8, [{ from: 3, to: 3.8 }]), [0.5, 2.5, 6.3, 9.2]);
+  assert.deepEqual(stillTimes(12, [4, 8], 8, [{ from: 7.9, to: 8.7 }]), [0.5, 4.3, 6.3, 9.2]);
+  assert.deepEqual(stillTimes(12, [], 8, [{ from: 0, to: 12 }]), stillTimes(12, [], 8));
   const many = stillTimes(600, Array.from({ length: 40 }, (_, index) => 10 + index * 14), 8);
   assert.equal(many.length, 8);
   assert.deepEqual(many, [...many].sort((a, b) => a - b));
@@ -192,6 +198,88 @@ test("ffmpeg reads the tracks, the silence and the flashes of a file it made its
     await assert.rejects(probeMedia(join(dir, "bestaat-niet.mp4")));
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a small line of subtitles low in the picture is read, with and without a box behind it (#966)", async (context) => {
+  if (!(await binary("ffmpeg")).available) return context.skip("geen ffmpeg op deze machine");
+  if (!(await binary("tesseract")).available) return context.skip("geen tesseract op deze machine");
+  if (!/\bdrawtext\b/.test(execFileSync(binaryCommand("ffmpeg"), ["-hide_banner", "-filters"], { encoding: "utf8" }))) return context.skip("deze ffmpeg kan geen tekst in beeld zetten");
+  const dir = tempDir("loep-listen-subtitles-");
+  try {
+    const path = join(dir, "film.mp4");
+    const lines = ["Vanaf vandaag kunt u de aanvraag ook digitaal indienen", "Binnen acht weken krijgt u van ons bericht"];
+    const line = (index: number, look: string): string => `drawtext=text='${lines[index]}':fontsize=24:fontcolor=white:x=(w-tw)/2:y=h-60:enable='between(t,${index * 2},${index * 2 + 2})':${look}`;
+    execFileSync(binaryCommand("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "mandelbrot=s=1280x720:r=5", "-t", "4", "-vf", `${line(0, "box=1:boxcolor=gray@0.9:boxborderw=6")},${line(1, "borderw=2:bordercolor=black")}`, "-c:v", "mpeg4", "-q:v", "2", path]);
+    const taken = (await stills(path, join(dir, "frames"), [1, 3])).stills;
+    const speech = [{ from: 0, to: 2, text: lines[0]! }, { from: 2, to: 4, text: lines[1]! }];
+    assert.deepEqual(taken.map((still) => followsSpeech(still, speech)), [true, true], JSON.stringify(taken.map((still) => [still.text, still.lowerText])));
+    assert.deepEqual(taken.map((still) => followsSpeech({ ...still, text: "" }, speech)), [true, true], "the lowest quarter alone is enough");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a file that was cut off is listened to and looked at as far as it goes, and what comes later does not count as missing (#979)", async (context) => {
+  if (!(await binary("ffmpeg")).available) return context.skip("geen ffmpeg op deze machine");
+  const dir = tempDir("loep-listen-cut-");
+  try {
+    const [whole, cut] = [join(dir, "heel.mp4"), join(dir, "deel.mp4")];
+    execFileSync(binaryCommand("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=10", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "40", "-c:v", "mpeg4", "-c:a", "aac", "-movflags", "+faststart", whole]);
+    const bytes = readFileSync(whole);
+    writeFileSync(cut, bytes.subarray(0, Math.floor(bytes.length / 2)));
+    const places = { trackFile: () => "", playerPicture: () => "", framesDir: join(dir, "frames"), transcriptPath: "", relative: (path: string) => path };
+    const ran = await decodeMedia(cut, dir, places, {});
+    assert.ok(ran.ok);
+    const decoded = ran.value.result;
+    assert.equal(Math.round(decoded.streams.durationSeconds!), 40, "the file still names its whole duration");
+    assert.ok(decoded.sound!.seconds > 10 && decoded.sound!.seconds < 30, `${decoded.sound!.seconds}`);
+    assert.ok(decoded.sound!.soundSeconds < 30, "what was not fetched is not counted as sound");
+    assert.ok(decoded.stills.length >= 4 && decoded.stills.every((still) => still.atSeconds < 30), JSON.stringify(decoded.stills.map((still) => still.atSeconds)));
+
+    // The subtitles name after the cut what a picture shows before it.
+    const shown = { ...decoded, stills: [{ ...decoded.stills[0]!, text: "Subsidie vragen vóór oktober", lowerText: "" }] };
+    const answer = (id: string, result: unknown) => ({ ok: true as const, value: { method: methodById(id).method, implementation: methodById(id).implementation, version: "test", result } });
+    const said = [{ from: 1, to: 9, text: "Welkom bij deze uitleg over geld voor uw woning" }];
+    const transcript = { language: "nl", languageFrom: "page", detected: "nl", segments: said, sounds: [], words: 9, text: said[0]!.text };
+    const facts = { tag: "video", src: "https://voorbeeld.example/uitleg.mp4", sources: [], tracks: [], lang: "nl", section: { text: "", links: [] } };
+    const fileRecord = { url: facts.src, bytes: 1, sha256: "", contentType: "video/mp4", truncated: "size" as const };
+    const weigh = (tracks: unknown[]) => weighListening({ facts, tracks: answer("text-tracks", tracks) as never, answers: [answer("whisper", transcript), answer("ffmpeg", shown)] as never, pending: [], notRead: null, streams: decoded.streams, fileRecord });
+    const without = weigh([]);
+    assert.deepEqual(without.partial, { heardUntilSeconds: decoded.sound!.seconds, durationSeconds: decoded.streams.durationSeconds, wordsKnown: false });
+    assert.ok(without.cut.some((line) => /^gedeeltelijk beluisterd, tot 0:\d\d van 0:40; wat daarna wordt gezegd/.test(line)), JSON.stringify(without.cut));
+    assert.deepEqual(without.pictures[0]!.notSpoken, ["subsidie", "vragen", "oktober"]);
+    const cues = [{ from: 1, to: 9, text: said[0]!.text }, { from: 36, to: 39, text: "Vraag de subsidie aan en stel uw vragen vóór oktober" }];
+    const captions = weigh([{ kind: "captions", language: "nl", label: "", src: "https://voorbeeld.example/uitleg.srt", source: "track", cues }]);
+    assert.deepEqual([captions.partial?.wordsKnown, captions.pictures[0]!.notSpoken], [true, []]);
+    assert.equal(captions.best?.heard, 1, "the cues after the cut are not compared with speech that was not fetched");
+    assert.deepEqual(captions.differences, []);
+    // The same words behind a link: known, and still no subtitles of the player.
+    const linked = weigh([{ kind: "linked", language: "nl", label: "Ondertitels (srt)", src: "https://voorbeeld.example/uitleg.srt", source: "track", cues }]);
+    assert.deepEqual(linked.pictures[0]!.notSpoken, []);
+    assert.match(linked.differences[0]!, /het element heeft geen ondertitels$/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a subtitle file behind a link next to the player is read as the words of the film (#979)", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.addInitScript({ path: INPAGE_PATH });
+    await page.goto(`${fixture.origins.defect}/raadsvergadering.html`);
+    await page.locator("video").first().evaluate((video) => ((video.id = "film"), video.insertAdjacentHTML("afterend", '<p><a href="/media/raad.srt" hreflang="nl">Ondertitels</a> <a href="/contact.html">Contact</a></p><video id="leeg"><track kind="captions" srclang="nl"></video>')));
+    const facts = await elementFactsIn(page, ["#film"]);
+    assert.deepEqual(facts!.tracks, [{ kind: "linked", language: "nl", label: "Ondertitels", src: `${fixture.origins.defect}/media/raad.srt`, cues: null }]);
+    // A track element without a file says so, instead of "no reason known".
+    const empty = await elementFactsIn(page, ["#leeg"]);
+    assert.deepEqual(empty!.tracks.map((track) => track.kind), ["captions"], "the link belongs to the player before it");
+    const read = await readTracks(empty!, async () => ({ ok: false, reason: "niet gevraagd" }), { trackFile: () => "", playerPicture: () => "", framesDir: "", transcriptPath: "", relative: (path) => path }, {});
+    assert.ok(read.ok);
+    assert.match(read.value.result.find((track) => track.kind === "captions")!.reason!, /^het track-element noemt geen bestand/);
+  } finally {
+    await browser.close();
   }
 });
 

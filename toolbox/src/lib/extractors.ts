@@ -2981,6 +2981,7 @@ function mediaRow(element: MediaElement): Record<string, unknown> {
     ownControlsShown: element.ownControls,
     pageControls: element.pageControls.map((control) => ({ control: `${control.tag} "${control.text}"`, why: control.relation, effect: control.effect ?? "niet geprobeerd", where: where(control) })),
     canBePausedOrMuted: element.canBePausedOrMuted,
+    ...(element.whilePlaying ? { whilePlaying: { played: element.whilePlaying.played, captionControls: element.whilePlaying.captionControls.map((control) => ({ control: control.text, shownBefore: control.shownBefore, used: control.used, where: where(control) })), captions: element.whilePlaying.tracks.map((track) => ({ kind: track.kind, language: track.language, src: track.src, cues: track.cues?.length ?? null })), src: element.whilePlaying.src, ...(element.whilePlaying.reasonNl ? { reasonNl: element.whilePlaying.reasonNl } : {}) } } : {}),
     ...(element.error ? { error: element.error } : {}),
   };
 }
