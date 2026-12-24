@@ -1,3 +1,4 @@
+import type { PartsNotLoaded } from "../instruments/notloaded.ts";
 import type { FrameListeners, FrameNotInspected } from "../instruments/facts.ts";
 import type { ScreenshotClip } from "../browser/screenshot.ts";
 import type { MediaReport } from "../instruments/media.ts";
@@ -325,6 +326,8 @@ export interface PageData {
   narrow?: { links: Facts["links"]; controls: Facts["controls"] };
   /** The forms and loose controls of the page, in the default window and what the narrow one adds. Absent in older runs. */
   operables?: OperableGroup[];
+  /** Text of another party that stands on the page only because a request of that party did not get through in this run. Absent when every request did, and in older runs. */
+  partsNotLoaded?: PartsNotLoaded | NotMeasured;
   /** Every host the page asked something of on a plain load in the default window, its own included. Absent in older runs. */
   requestedHosts?: string[];
   /** The order of the code against the order on screen, in the default window and at 320 pixels wide. Absent in older runs. */

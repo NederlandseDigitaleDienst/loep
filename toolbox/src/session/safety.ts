@@ -289,9 +289,9 @@ const STOPPED = /ERR_ABORTED|ERR_BLOCKED_BY_CLIENT|NS_BINDING_ABORTED|NS_ERROR_A
  * next. Anything else that fails a request (a content security policy, a refused type, a certificate, a host that does not
  * exist) fails it the same way for every visitor, and is the site as it is.
  */
-const CONNECTION_LOST = /ERR_(CONNECTION_(RESET|CLOSED|ABORTED|TIMED_OUT)|EMPTY_RESPONSE|TIMED_OUT|NETWORK_CHANGED|INTERNET_DISCONNECTED|SOCKET_NOT_CONNECTED|HTTP2_\w+|QUIC_\w+|INCOMPLETE_CHUNKED_ENCODING|CONTENT_LENGTH_MISMATCH)/;
+export const CONNECTION_LOST = /ERR_(CONNECTION_(RESET|CLOSED|ABORTED|TIMED_OUT)|EMPTY_RESPONSE|TIMED_OUT|NETWORK_CHANGED|INTERNET_DISCONNECTED|SOCKET_NOT_CONNECTED|HTTP2_\w+|QUIC_\w+|INCOMPLETE_CHUNKED_ENCODING|CONTENT_LENGTH_MISMATCH)/;
 /** What a server, or the gateway in front of it, answers while it has too much to do. Any other error status is taken as what the site answers every visitor. */
-const BUSY_STATUS = new Set([429, 502, 503, 504]);
+export const BUSY_STATUS = new Set([429, 502, 503, 504]);
 
 export interface Guard {
   blocked: Blocked[];
