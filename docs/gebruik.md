@@ -138,6 +138,23 @@ Wat je ervan mag verwachten:
 - Een melding van één regelset houdt een release niet tegen, ook niet als ze nieuw is. Zulke meldingen kloppen vaak niet.
 - Er wordt niets verstuurd. Een klik met `--dismiss` die een verzoek zou versturen, wordt tegengehouden zoals elk ander.
 
+### Bewaken wat een onderzoek vaststelde
+
+Is er een afgerond onderzoek van de site, dan kan de pipeline ook daarop letten:
+
+```
+node toolbox/src/cli.ts quick https://preview.voorbeeld.nl --from runs/onderzoek --out runs/poort
+```
+
+Loep speelt de metingen onder de goedgekeurde en afgekeurde criteria opnieuw af, ook die na een klik of met een ingevuld veld. Laat het adres weg om op de site van het onderzoek zelf te meten. In `runs/poort/quick/onderzoek.md` staat per meting of ze gelijk is, anders, of niet meer te meten. Exitcode 1 betekent dat een meting slechter uitviel, of dat een plek waar een goedkeuring op rust weg is. Exitcode 2 betekent dat het meten mislukte.
+
+- Beperk de meting met `--only 2.4.7,4.1.2` tot de criteria die je wilt bewaken. Een heel onderzoek telt al gauw honderden metingen. Tussen twee pagina's wacht loep even lang als in het onderzoek, standaard een seconde, dus reken op ruim een minuut per vijftig metingen en op meer als er veel is veranderd.
+- Heb je een verschil bekeken en is het goed, geef dan de volgende keer `--baseline runs/poort/quick/summary.json` mee. Het houdt dan niets meer tegen.
+- Is een bevinding weg, dan zegt de poort niet dat ze is opgelost. Laat haar natoetsen: "Toets bevinding B-03 opnieuw."
+- De map van het onderzoek blijft zoals ze is, met zegel en handtekening. Ze moet wel uitgepakt klaarstaan op de machine van de pipeline. Er staan schermafbeeldingen in, en bij een site met inlog ook de sessie van wie inlogde. Zet haar dus niet in een openbare repository.
+
+De poort ziet niet wat er sinds het onderzoek bij kwam. Gebruik haar naast de gewone meting met een basislijn, niet in plaats daarvan.
+
 Een run van `quick` is geen begin van een onderzoek. De inventaris is klein gehouden, en `explore` weigert de map. Een onderzoek begint in een eigen map.
 
 ## Een meetblad insturen

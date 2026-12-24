@@ -68,7 +68,7 @@ Na het tekenen en de besluiten per gebrek: "Maak de toegankelijkheidsverklaring 
 
 ### Bewaken dat het niet slechter wordt
 
-"Zet in onze pipeline een check die zegt of de site slechter is geworden." De skill `nldd-a11y-quick` zet een snelle meting op zonder taalmodel: een lijst met pagina's, een basislijn, en een stap die faalt als een release meer fouten heeft dan de vorige. Ze vindt ongeveer een kwart van wat een onderzoek afkeurt, en vervangt het dus niet.
+"Zet in onze pipeline een check die zegt of de site slechter is geworden." De skill `nldd-a11y-quick` zet een snelle meting op zonder taalmodel: een lijst met pagina's, een basislijn, en een stap die faalt als een release meer fouten heeft dan de vorige. Ze vindt ongeveer een kwart van wat een onderzoek afkeurt, en vervangt het dus niet. Is er een afgerond onderzoek, dan kan de pipeline ook de metingen daaruit opnieuw afspelen.
 
 ### Bijdragen aan loep
 

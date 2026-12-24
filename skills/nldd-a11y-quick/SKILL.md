@@ -50,7 +50,15 @@ Dit is geen onderzoek. Vraagt de gebruiker of de site aan WCAG voldoet, of wil h
    node loep/toolbox/src/cli.ts quick "$PREVIEW_URL" --out snel --urls paginas-preview.txt --baseline toegankelijkheid/snel/basislijn.json
    ```
 
-5. **Zeg wanneer de basislijn opschuift.** Na een release die goed is, wordt haar `summary.json` de nieuwe basislijn. Wat is opgelost, kan dan niet ongemerkt terugkomen. Dat is een commit van de gebruiker, niet van jou.
+5. **Is er een afgerond onderzoek van deze site, stel dan voor dat ook te bewaken.**
+
+   ```
+   LOEP quick "$PREVIEW_URL" --from <map van het onderzoek> --out <nieuwe map>
+   ```
+
+   Dit speelt de metingen onder de oordelen van dat onderzoek opnieuw af, ook na een klik of met een ingevuld veld. Het is een tweede stap naast de gewone meting: wat er nieuw bij kwam, ziet het niet. Beperk het met `--only <criteria>` als het te lang duurt. Bewaar uit de nieuwe map alleen `quick/onderzoek.md` en `quick/summary.json`. De map van het onderzoek bevat schermafbeeldingen en soms een inlogsessie: zet haar nooit in een openbare repository of een openbaar artefact, en vraag de gebruiker waar ze mag staan.
+
+6. **Zeg wanneer de basislijn opschuift.** Na een release die goed is, wordt haar `summary.json` de nieuwe basislijn. Wat is opgelost, kan dan niet ongemerkt terugkomen. Dat is een commit van de gebruiker, niet van jou.
 
 ## Het meetblad insturen
 
@@ -63,6 +71,7 @@ Ook een snelle meting heeft een meetblad: per regel en proef het aantal plekken,
 - **Niet meer gemeten.** Een pagina uit de basislijn gaf een fout of bestaat niet meer. Is ze bewust weg, haal haar dan uit de lijst en maak een nieuwe basislijn.
 - **Zwakke aanwijzingen.** Wat één meetprogramma alleen meldt, of de proef voor tekstafstand. Dat houdt niets tegen. Noem het, en zeg dat het een zwakke aanwijzing is.
 - **Een melding die niet klopt.** Is ze slechter gemeld en klopt ze niet, dan beslist de gebruiker: de basislijn opschuiven en zeggen waarom.
+- **Niet meer te meten** (alleen met `--from`). De plek van een meting is weg of anders gebouwd. Zeg nooit dat een bevinding daarmee is opgelost: dat volgt uit een natoetsing met `nldd-a11y-audit`. Klopt de nieuwe plek volgens de gebruiker, geef dan de volgende keer de `summary.json` van deze afspeling mee met `--baseline`.
 - **Niets veranderd.** Zeg erbij wat de meting niet ziet: wat pas na een handeling verschijnt (een menu, een foutmelding), formulieren, documenten, en of een tekstalternatief of kop klopt. Daarvoor is een onderzoek.
 
 Hoe de meting werkt en wat ze waard is, staat in `docs/methode.md` onder "De snelle meting" en in `validatie/snelle-meting/README.md`.
