@@ -213,13 +213,17 @@ test("3.3.8 fails a field that asks for part of a memorised secret even when pas
   const partOfSecret = r1.split("\n").find((line) => line.includes("een deel of bewerking van een geheim"));
   assert.ok(partOfSecret, "R1 has no case for part of a secret");
   assert.match(partOfSecret, /faalt ook met `arrived: true`/);
-  assert.match(partOfSecret, /eigen bevinding, ook naast een wachtwoordveld dat plakken weigert/);
-  // What the user can read off, and a code or secret asked for as a whole, stay out of this case.
-  assert.match(partOfSecret, /Niet hieronder vallen[^.]*aflezen[^.]*klantnummer[^.]*laatste vier cijfers van een pas[^.]*in zijn geheel[^.]*plakproef/);
-  // Another way to log in without a cognitive test still clears every case of R1.
-  assert.match(r1.split("\n").find((line) => line.startsWith("- R1."))!, /geen andere manier zonder denktaak/);
-  // No other rule turns a paste that works into an open point or an observation for such a field.
-  assert.match(rules.split("\n- R4.")[1]!, /dat om het hele geheim vraagt en waar plakken werkt/);
-  assert.match(body, /`arrived: true`: een waarneming met het nummer, behalve bij een veld dat om een deel of bewerking van een geheim vraagt/);
-  assert.match(body, /een deel of bewerking van een geheim, dan beslist R1 zonder plakproef/);
+  assert.match(partOfSecret, /eigen bevinding/);
+  // The whole secret and what the user can read off or knows without memorising it are left to the paste, which has an outcome for them.
+  assert.match(partOfSecret, /het hele geheim of om een eigen gegeven, dan beslist de plakproef/);
+  const refusedPaste = r1.split("\n").find((line) => line.includes("weigert plakken"))!;
+  assert.match(refusedPaste, /eigen gegeven[^.]*klantnummer, geboortedatum, de laatste vier cijfers van een pas[^.]*alleen met `prevented`/);
+  // Another way to log in without a cognitive test clears every case of R1, and N2 keeps to that condition.
+  assert.match(r1.split("\n").find((line) => line.startsWith("- R1."))!, /geen andere manier zonder denktaak[^:]*bevestigen in een app/);
+  const n2 = body.split("\n").find((line) => line.startsWith("- **N2."))!;
+  assert.match(n2, /een deel van een geheim vraagt, zonder andere manier op de pagina: R1/);
+  assert.match(n2, /`arrived: true`, en geen ander geval van R1: een waarneming/);
+  // A paste that works does not turn such a field into an open point, and the pitfall on split boxes is about a whole code.
+  assert.match(rules.split("\n- R4.")[1]!, /dat niet onder R1 valt en waar plakken werkt/);
+  assert.match(body, /Een code die in haar geheel wordt gevraagd en over losse vakjes/);
 });
