@@ -39,6 +39,7 @@ export const CLI_OPTIONS = {
   "page-types": { type: "string" },
   again: { type: "string" },
   reopen: { type: "boolean", default: false },
+  "reopen-all": { type: "boolean", default: false },
   point: { type: "string" },
   did: { type: "string" },
   outcome: { type: "string" },

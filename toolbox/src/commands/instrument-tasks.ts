@@ -20,7 +20,7 @@ function dossierPartsNl(dossier: Record<string, unknown>): string {
 }
 
 const dossierPartsOfFile = (runDir: string, path: string): string => dossierPartsNl(JSON.parse(readFileSync(join(runDir, path), "utf8")) as Record<string, unknown>);
-import { stepStart, writeManifest } from "../lib/manifest.ts";
+import { type Manifest, stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadAllProcedures, type Procedure } from "../lib/procedures.ts";
 import { fill, readTemplate } from "../lib/templates.ts";
 import { imagesNotSeen, imagesNotSeenIn, imagesNotSeenNl, IMAGES_NOT_SEEN_PROBLEM_NL } from "../lib/images-not-seen.ts";
@@ -111,6 +111,8 @@ export interface WalkTask {
   session: string;
   maxCommands: number;
   maxMinutes: number;
+  /** What the task rests on (see `TaskPart.basisSha256`): here also the states it goes through. */
+  basisSha256?: string;
 }
 
 /** One round of a criterion in the index. */
@@ -125,6 +127,12 @@ export interface TaskPart {
   raises?: number;
   /** How many extensions of the declaration for sending its task names (`WritePermission.extended`). Absent: none. */
   extensions?: number;
+  /**
+   * Hash of what the task rests on: the evidence for its criterion, the procedure, the candidates and the text around
+   * them. Not what the explorer wrote about the site in his own words, the budget that follows from the size of the site
+   * model, or the read requests: with the same basis a verdict that holds keeps its task as it was (#983).
+   */
+  basisSha256?: string;
 }
 
 export interface InstrumentTask {
@@ -196,6 +204,8 @@ export interface TaskOptions {
   again?: string[] | undefined;
   /** Let a finished run go back to the rounds before the finishing round; without it `tasks` refuses that and changes nothing. */
   reopen?: boolean | undefined;
+  /** As `reopen`, also when more than MAX_REOPENED verdicts lapse. */
+  reopenAll?: boolean | undefined;
   /** For tests: the run data and the dossier builder, instead of what is read from the run directory. */
   run?: RunData;
   buildDossier?: typeof buildDossier;
@@ -504,6 +514,16 @@ function stateLinesFor(run: RunData, typeId: string, recipes: Record<string, Wal
     if (last !== undefined && type.pages.includes(last)) lines.push(`- \`${process.recipe}\` (proces): ${process.descriptionNl.replace(/\.$/, "")}.`);
   }
   return lines;
+}
+
+/** What a walk goes through, without the words the explorer has for it: which blockers, components and processes, at which width and by which recipe. */
+function walkedStates(run: RunData, typeId: string, recipes: Record<string, WalkRecipe>): unknown {
+  const model = run.siteModel!;
+  return {
+    blockers: model.blockers.map((entry) => entry.id),
+    components: model.components.filter((entry) => entry.pageTypes.includes(typeId)).map((entry) => ({ id: entry.id, viewport: entry.viewport ?? null, recipe: entry.recipe ? (recipes[entry.recipe] ?? null) : null })),
+    processes: model.processes.map((entry) => ({ id: entry.id, recipe: recipes[entry.recipe] ?? null })),
+  };
 }
 
 const NO_STATES_NL = "- Het sitemodel noemt voor dit paginatype geen meldingen, onderdelen of processen. Loop de pagina door zoals ze laadt, breed en smal.";
@@ -990,6 +1010,51 @@ function keepTaskFiles(runDir: string): { restore: () => void; drop: () => void 
   };
 }
 
+/**
+ * How many criteria `--reopen` may open again by itself. A finished run costs hours of agents; a run that goes back
+ * for most of its criteria is more often a step that was done again by mistake than a site that changed (#983).
+ */
+export const MAX_REOPENED = 10;
+
+/**
+ * What an explorer says about the site in his own words, and what a measurement counts by the way: none of it is
+ * evidence for a criterion, and it stands in the dossier of every criterion. One other word in the site model opened
+ * all 56 verdicts of a finished run again (#983).
+ */
+const NOT_EVIDENCE = new Set(["descriptionNl", "notOpenedOrNotExaminedNl", "cameUpAnywayAndClosedOnThePage"]);
+
+const withoutProse = (value: unknown): unknown =>
+  Array.isArray(value) ? value.map(withoutProse) : value !== null && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([key]) => !NOT_EVIDENCE.has(key)).map(([key, part]) => [key, withoutProse(part)])) : value;
+
+/** Hash of what a dossier holds as evidence: everything but the words of the explorer and the read requests the run lets through. */
+export function evidenceOf(dossier: Record<string, unknown>): string {
+  const { reads: _reads, siteStates, ...rest } = dossier;
+  return sha256(canonicalJson({ ...rest, ...(siteStates === undefined ? {} : { siteStates: withoutProse(siteStates) }) }));
+}
+
+/** The criteria that had a verdict of the judge that counted, by the index before this call. */
+async function judgedBefore(runDir: string, previous: InstrumentIndex): Promise<string[]> {
+  const observations = loadObservations(runDir);
+  const judged: string[] = [];
+  for (const task of previous.tasks) if (await instrumentVerdictIsCurrent(runDir, task, "judge", observations).catch(() => false)) judged.push(task.criterion);
+  return judged;
+}
+
+/**
+ * Why `explore` or `check-site` should not run now, or null. Both renew what the verdicts of the run rest on, and a
+ * run that lost its place starts them by mistake. After `explore --reopen` the exploration is on again until the next
+ * tasks, so its agent can check the model as often as it needs (#983).
+ */
+export async function renewsEvidenceNl(runDir: string, step: "explore" | "check-site"): Promise<string | null> {
+  if (!isInstrumentRun(runDir)) return null;
+  const manifest = join(runDir, "manifest.json");
+  const steps = existsSync(manifest) ? (await readJson<Manifest>(manifest)).steps : [];
+  if (steps.findLastIndex((entry) => entry.command === "explore") > steps.findLastIndex((entry) => entry.command === "tasks")) return null;
+  const judged = await judgedBefore(runDir, await loadInstrumentIndex(runDir));
+  if (judged.length === 0) return null;
+  return `deze run heeft al ${judged.length === 1 ? "een oordeel over 1 criterium" : `oordelen over ${judged.length} criteria`}. ${step} hoort bij een eerdere stap en vernieuwt het bewijs waar ze op rusten; daarna kunnen ze vervallen. Weet je niet waar de run staat, draai dan audit pending --run ${runDir} --brief en ga daar verder. Moet het onderzoek echt terug naar de verkenning, draai dan audit explore --run ${runDir} --reopen`;
+}
+
 /** Why rounds of a finished run are open again: the dossiers that changed, or else that it was not the dossier. */
 function changedNl(previous: InstrumentIndex | null, tasks: InstrumentTask[]): string {
   const changed = tasks.filter((task) => previous?.tasks.find((entry) => entry.criterion === task.criterion)?.dossierSha256 !== task.dossierSha256).map((task) => task.criterion);
@@ -1022,7 +1087,7 @@ function reopensNl(previous: InstrumentIndex, pending: InstrumentPending, tasks:
  * A finished run does not go back by itself: a call that would open a round before the finishing
  * round again, or an `--again` that cannot go on, leaves everything as it was and says why.
  */
-export async function instrumentTasks(runDir: string, options: TaskOptions = {}): Promise<{ walks: number; judges: number; verifiers: number; finishers: number }> {
+export async function instrumentTasks(runDir: string, options: TaskOptions = {}): Promise<{ walks: number; judges: number; verifiers: number; finishers: number; reopened?: string[] }> {
   // The tasks are written into the run, and their agents measure there: on a sealed run that breaks the seal.
   refuseUnderSeal(join(runDir, "tasks"));
   const previous = isInstrumentRun(runDir) ? await loadInstrumentIndex(runDir) : null;
@@ -1039,9 +1104,18 @@ export async function instrumentTasks(runDir: string, options: TaskOptions = {})
   const withRun = run ? { ...options, run } : options;
   const finished = Boolean(previous?.finishDecided) && FINISHED_PHASES.includes((await instrumentPending(runDir, run ? { run } : {})).phase);
   if (!finished && (options.again ?? []).length === 0) return writeTasks(runDir, withRun, previous, false);
+  const reopen = options.reopen === true || options.reopenAll === true;
+  const judged = finished && reopen ? await judgedBefore(runDir, previous!) : [];
   const kept = keepTaskFiles(runDir);
   try {
-    return await writeTasks(runDir, withRun, previous, finished && !options.reopen);
+    const written = await writeTasks(runDir, withRun, previous, finished && !reopen);
+    if (!finished || !reopen) return written;
+    const still = await judgedBefore(runDir, await loadInstrumentIndex(runDir));
+    const reopened = judged.filter((criterion) => !still.includes(criterion));
+    if (reopened.length > MAX_REOPENED && !options.reopenAll) {
+      throw new Error(`tasks --reopen: dit gooit de oordelen over ${reopened.length} van de ${judged.length} beoordeelde criteria weg (${reopened.join(", ")}), want ${changedNl(previous, (await loadInstrumentIndex(runDir)).tasks)}. Dat kost uren aan agents. Er is niets gewijzigd. Is een eerdere stap per ongeluk opnieuw gedraaid, ga dan verder met evaluate: de oordelen gelden nog. Moeten ze echt allemaal opnieuw, draai dan tasks --reopen-all`);
+    }
+    return { ...written, reopened };
   } catch (error) {
     kept.restore();
     throw error;
@@ -1130,7 +1204,12 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     const session = earlier?.session ?? SESSION_BASE.walks(type.id);
     const stateLines = stateLinesFor(run, type.id, recipes);
     const walkLimits = walkBudget(BUDGETS.walk, stateLines.length);
-    const walk: WalkTask = { pageType: type.id, page: page.label, prompt: TASK_FILES.walks(type.id), output: join("rondgang", `${type.id}.json`), session, maxCommands: walkLimits.commands, maxMinutes: walkLimits.minutes };
+    const basisSha256 = sha256(canonicalJson({ base, template: templates.rondgang, criteriaList, page: page.item.url, label: page.label, states: walkedStates(run, type.id, recipes) }));
+    if (earlier && earlier.basisSha256 === basisSha256 && (await walkIsCurrent(runDir, earlier, observations).catch(() => false))) {
+      walks.push(earlier);
+      continue;
+    }
+    const walk: WalkTask = { pageType: type.id, page: page.label, prompt: TASK_FILES.walks(type.id), output: join("rondgang", `${type.id}.json`), session, maxCommands: walkLimits.commands, maxMinutes: walkLimits.minutes, basisSha256 };
     const writeWalk = async (): Promise<void> => writeFileAtomic(
       join(runDir, walk.prompt),
       fill(templates.rondgang, {
@@ -1188,15 +1267,23 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     const dir = join("tasks", procedure.id);
     const dossierPath = join(dir, "dossier.json");
     const dossier = (options.buildDossier ?? buildDossier)(run, procedure);
+    const earlier = previous?.tasks.find((entry) => entry.criterion === procedure.id);
+    const judgeCandidates = [...(fromWalks.get(procedure.id) ?? []), ...fromSweep.filter((candidate) => candidate.criterion === procedure.id)];
+    coverage.set(procedure.id, coverageOf(run, procedure));
+    const basisSha256 = sha256(canonicalJson({ base, template: templates.beoordeel, procedure: procedure.sha256, evidence: evidenceOf(dossier), candidates: judgeCandidates }));
+    // The verdict rests on the same evidence: it keeps its task and its dossier as they were, whatever else the run says differently now (#983).
+    if (earlier && earlier.judge.basisSha256 === basisSha256 && existsSync(join(runDir, earlier.dossier)) && (await instrumentVerdictIsCurrent(runDir, earlier, "judge", observations).catch(() => false))) {
+      const { finish: _finish, ...rest } = earlier;
+      tasks.push({ ...rest, verify: null });
+      earlierVerify.set(criterion.id, earlier);
+      continue;
+    }
     const dossierSha256 = await writeJson(join(runDir, dossierPath), dossier);
     // What a part of the dossier holds too much of to show in it, such as every row of the language of the blocks.
     for (const file of sideFilesOf(dossier)) await writeJson(join(runDir, file.path), file.content);
-    const earlier = previous?.tasks.find((entry) => entry.criterion === procedure.id);
     const judgeSession = earlier?.judge.session ?? SESSION_BASE.judges(procedure.id);
-    const judgeCandidates = [...(fromWalks.get(procedure.id) ?? []), ...fromSweep.filter((candidate) => candidate.criterion === procedure.id)];
-    coverage.set(procedure.id, coverageOf(run, procedure));
     const judgeLimits = judgeBudget(BUDGETS.judge, procedure.id, coverage.get(procedure.id)!, judgeCandidates.length);
-    const judge: InstrumentTask["judge"] = { prompt: TASK_FILES.judges(procedure.id), output: join("verdicts", procedure.id, "oordeel.json"), candidates: join(dir, "kandidaten.json"), session: judgeSession, maxCommands: judgeLimits.commands, maxMinutes: judgeLimits.minutes, ...raisesOf(earlier?.judge) };
+    const judge: InstrumentTask["judge"] = { prompt: TASK_FILES.judges(procedure.id), output: join("verdicts", procedure.id, "oordeel.json"), candidates: join(dir, "kandidaten.json"), session: judgeSession, maxCommands: judgeLimits.commands, maxMinutes: judgeLimits.minutes, basisSha256, ...raisesOf(earlier?.judge) };
     await writeJson(join(runDir, judge.candidates), judgeCandidates);
     const shared = { ...base, id: criterion.id, title: criterion.titleNl, level: criterion.level, dossier: join(absoluteRun, dossierPath), dossierParts: dossierPartsNl(dossier), gate: join(absoluteRun, "gate.json"), procedure: procedure.body };
     const writeJudge = async (): Promise<void> => writeFileAtomic(
@@ -1229,10 +1316,16 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
       const dismissed = (verdict.candidates ?? []).filter((ruling) => ruling.ruling === "noIssue").length + candidates.length - (verdict.candidates ?? []).length;
       const budget = BUDGETS.verify;
       const was = earlierVerify.get(task.criterion) ?? null;
+      const basisSha256 = sha256(canonicalJson({ base, template: templates.verifieer, procedure: procedure.sha256, judge: task.judge.basisSha256 ?? null, verdict: await sha256File(join(runDir, task.judge.output)), candidates }));
+      if (was?.verify && was.verify.basisSha256 === basisSha256 && (await instrumentVerdictIsCurrent(runDir, { ...task, verify: was.verify }, "final", observations).catch(() => false))) {
+        task.verify = was.verify;
+        verifiers++;
+        continue;
+      }
       const maxCommands = budget.base + budget.perFinding * verdict.findings.length + budget.perDismissedCandidate * Math.max(0, dismissed) + (verdict.outcome === "failed" ? 0 : budget.afterPass);
       // What there is to reproduce is the floor; what the criterion used before and the size of the site come on top.
       const verifyLimits = verifyBudget({ commands: maxCommands, minutes: budget.minutes }, task.criterion, coverage.get(task.criterion)!);
-      const verify: NonNullable<InstrumentTask["verify"]> = { prompt: TASK_FILES.verifiers(task.criterion), output: join("verdicts", task.criterion, "final.json"), candidates: join(dir, "kandidaten-verificatie.json"), session: was?.verify?.session ?? SESSION_BASE.verifiers(task.criterion), maxCommands: verifyLimits.commands, maxMinutes: verifyLimits.minutes, ...raisesOf(was?.verify) };
+      const verify: NonNullable<InstrumentTask["verify"]> = { prompt: TASK_FILES.verifiers(task.criterion), output: join("verdicts", task.criterion, "final.json"), candidates: join(dir, "kandidaten-verificatie.json"), session: was?.verify?.session ?? SESSION_BASE.verifiers(task.criterion), maxCommands: verifyLimits.commands, maxMinutes: verifyLimits.minutes, basisSha256, ...raisesOf(was?.verify) };
       await writeJson(join(runDir, verify.candidates), candidates);
       const writeVerify = async (): Promise<void> => writeFileAtomic(
         join(runDir, verify.prompt),
@@ -1308,10 +1401,17 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
       const { closed } = crossLoops(beforeOwnFinish(passing, task.criterion), task.criterion, observations.records, from);
       const given = crossCandidates(passing, task.criterion, from).filter((candidate) => !closed.has(candidate.id));
       const all = [...listed, ...given.filter((candidate) => !listed.some((entry) => entry.id === candidate.id))];
-      const finishLimits = finishBudget(BUDGETS.finish, { commands: task.judge.maxCommands, minutes: task.judge.maxMinutes }, BUDGETS.judge);
       const ruled = new Set(standing.round === "final" ? (standing.verdict!.candidates ?? []).filter((ruling) => ruling.ruling !== "open").map((ruling) => ruling.id) : []);
-      const finish: NonNullable<InstrumentTask["finish"]> = { prompt: TASK_FILES.finishers(task.criterion), output: join("verdicts", task.criterion, "afmaak.json"), candidates: join(dir, "kandidaten-afmaak.json"), session: was?.finish?.session ?? SESSION_BASE.finishers(task.criterion), maxCommands: finishLimits.commands, maxMinutes: finishLimits.minutes, points, ...(earlierRounds.length > 0 ? { earlier: earlierRounds } : {}), ...(ranAgain ? { again: true as const } : {}), ...raisesOf(was?.finish) };
-      await writeJson(join(runDir, finish.candidates), all.filter((candidate) => !ruled.has(candidate.id)));
+      const finishCandidates = all.filter((candidate) => !ruled.has(candidate.id));
+      const basisSha256 = sha256(canonicalJson({ base, template: templates.afmaak, procedure: procedure.sha256, judge: task.judge.basisSha256 ?? null, points, earlierRounds, candidates: finishCandidates }));
+      if (was?.finish && !again.has(task.criterion) && was.finish.basisSha256 === basisSha256 && (await instrumentVerdictIsCurrent(runDir, { ...task, finish: was.finish }, "finish", observations).catch(() => false))) {
+        task.finish = was.finish;
+        finishers++;
+        continue;
+      }
+      const finishLimits = finishBudget(BUDGETS.finish, { commands: task.judge.maxCommands, minutes: task.judge.maxMinutes }, BUDGETS.judge);
+      const finish: NonNullable<InstrumentTask["finish"]> = { prompt: TASK_FILES.finishers(task.criterion), output: join("verdicts", task.criterion, "afmaak.json"), candidates: join(dir, "kandidaten-afmaak.json"), session: was?.finish?.session ?? SESSION_BASE.finishers(task.criterion), maxCommands: finishLimits.commands, maxMinutes: finishLimits.minutes, basisSha256, points, ...(earlierRounds.length > 0 ? { earlier: earlierRounds } : {}), ...(ranAgain ? { again: true as const } : {}), ...raisesOf(was?.finish) };
+      await writeJson(join(runDir, finish.candidates), finishCandidates);
       const standingNl =
         standing.round === "final"
           ? `Het eindoordeel van de verifieerder: \`${join(absoluteRun, task.verify!.output)}\`. Het oordeel van de beoordelaar daarvoor: \`${join(absoluteRun, task.judge.output)}\`.`
