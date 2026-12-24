@@ -226,6 +226,9 @@ test("a film that skips, speeds up or starts further on is not called whole", as
   // Each does by itself what a player does that skips an intro, or a gap in what it loaded.
   const ways: [string, RegExp, number][] = [
     ["let klaar = false; film.addEventListener('timeupdate', () => { if (!klaar && film.currentTime > 2) { klaar = true; film.currentTime = 6; } })", /4 seconden vanaf 0:00: de speler sprong vooruit/, 5],
+    // Slow to arrive: the player stands still during the jump, as when it has to load what comes after.
+    ["let klaar = false; film.addEventListener('timeupdate', () => { if (!klaar && film.currentTime > 2) { klaar = true; film.pause(); film.currentTime = 6; } })", /4 seconden vanaf 0:00: de speler sprong vooruit/, 5],
+    ["let klaar = false; film.addEventListener('timeupdate', () => { if (!klaar && film.currentTime > 2) { klaar = true; film.currentTime = film.duration; } })", /[67] seconden vanaf 0:00: de speler sprong vooruit/, 2],
     ["film.addEventListener('ratechange', () => { if (film.playbackRate !== 2) film.playbackRate = 2; }); film.playbackRate = 2", /speelde versneld/, 9],
     ["film.addEventListener('seeking', () => { if (film.currentTime < 3) film.currentTime = 3; })", /de eerste 3 seconden: de speler begon verderop/, 6],
   ];
