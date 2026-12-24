@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { decodeMedia, fetchMediaFile, FFMPEG_LIMIT_MS, hearMedia, isStream, languageOf, likelyBurnedIn, MAX_MEDIA_BYTES, MEDIA_DOWNLOAD_MS, MIN_SPEECH_WORDS, NO_CUES_NL, NO_TRACK_FILE_NL, readTracks, SPEECH_MARGIN, weighListening, WHISPER_LIMIT_MS, workFile, type ElementFacts, type FetchFile, type Listening, type ListenPlaces, type BurnedIn, type PageTrack, type PartlyHeard } from "../instruments/listen-media.ts";
+import { decodeMedia, fetchMediaFile, FFMPEG_LIMIT_MS, hearMedia, isStream, languageOf, likelyBurnedIn, MAX_MEDIA_BYTES, MEDIA_DOWNLOAD_MS, MIN_SPEECH_WORDS, NO_CUES_NL, NO_TRACK_FILE_NL, readTracks, SPEECH_MARGIN, weighListening, WHISPER_LIMIT_MS, workFile, type ElementFacts, type FetchFile, type Listening, type ListenPlaces, type BurnedIn, type PageTrack, type PartlyHeard, type RecordingRecord } from "../instruments/listen-media.ts";
 import type { MediaElement, MediaReport, WhilePlaying } from "../instruments/media.ts";
 import { agreementLine } from "../instruments/methods.ts";
 import { MAX_MEDIA_SECONDS, notSpoken, words } from "../instruments/methods/listen.ts";
@@ -27,7 +27,7 @@ import type { Sample } from "./sample.ts";
 import { StreamRecorder } from "./stream-recorder.ts";
 
 /** Raise when what a row holds or how it is measured changes: a row of another version is listened to again. */
-export const LISTEN_VERSION = 3;
+export const LISTEN_VERSION = 4;
 export const LISTENED_FILE = RUN_FILES.mediaListened.file;
 
 export { LISTEN_LIMITS };
@@ -43,6 +43,8 @@ export interface MediaPlace {
   frame: string | null;
   /** The pages an embedded window that is in the sample itself was found on: there it is opened again. */
   embeddedOn?: string[];
+  /** The embedded window a state was measured in: `where` is a place in that window. */
+  measuredIn?: string;
   autoplay: boolean;
   loop: boolean;
   muted: boolean;
@@ -69,6 +71,10 @@ export interface ListenedFile {
   key: string;
   /** For a stream: that it was recorded while it played, and which part of it. */
   streamNl?: string;
+  /** Set when the recording holds only some moments of the stream. */
+  sampled?: true;
+  /** What of the stream should have been recorded and was not: the row is no full measurement, and the next sweep tries again. */
+  missedNl?: string[];
   /** For a stream: pictures of the player on the page while it played, with what it draws over the picture. */
   playerPictures?: { atSeconds: number; image: string }[];
   durationSeconds?: number | null;
@@ -128,17 +134,22 @@ export interface FoundMedia {
   tag: string;
   /** Whether it plays a stream: there is no file to fetch, so the player is recorded. */
   stream: boolean;
+  /** Set for a player that is hidden and has nothing to play: there is nothing to record until something on the page shows it. */
+  waiting: boolean;
   seenOn: MediaPlace[];
   /** Controls for subtitles that the player showed. */
   captionControls: CaptionControl[];
 }
 
+/** An element with, next to what its player gave, the facts from before it played: a stream is known by those, also where the sweep did not play it. */
+type FoundElement = MediaElement & { ownFacts?: ElementFacts | undefined };
+
 /** The facts of an element with the file and the subtitles that its player only gave while it played. */
-function withPlaying(element: MediaElement, playing: WhilePlaying | undefined): MediaElement {
+function withPlaying(element: MediaElement, playing: WhilePlaying | undefined): FoundElement {
   if (!playing || !element.listen) return element;
   const known = new Set(element.listen.tracks.map((track) => track.src).filter((src) => src !== null));
   const added = playing.tracks.filter((track) => track.src === null || !known.has(track.src));
-  return { ...element, whilePlaying: playing, listen: { ...element.listen, src: element.listen.src ?? playing.src, tracks: [...added, ...element.listen.tracks] } };
+  return { ...element, ownFacts: element.listen, whilePlaying: playing, listen: { ...element.listen, src: element.listen.src ?? playing.src, tracks: [...added, ...element.listen.tracks] } };
 }
 
 /** The facts of a player as they were while it was recorded, with the subtitles that only showed when the sweep used its button. */
@@ -148,19 +159,29 @@ function withTracksOf(before: ElementFacts, recorded: ElementFacts): ElementFact
   return { ...recorded, tracks: [...recorded.tracks, ...before.tracks.filter((track) => !recorded.tracks.some((other) => same(track, other)))] };
 }
 
-/** Every audio and video element of the run, grouped by the address of its file or the place of its player, in the order of the sample and then of the states. */
+/** An empty hidden player waits for a visitor: a dialog that gets its film when it opens, a sound that a button plays. */
+export const isWaiting = (element: { src: string | null; visible: boolean }): boolean => element.src === null && !element.visible;
+
+/**
+ * Every audio and video element of the run, in the order of the sample and then of the states. A file is known by its address.
+ * A stream has none that lasts, so it is known by where its player stands and by what the page says about it: the same
+ * player on the page and in a state of that page is one stream, and two dialogs that each show their own film are two.
+ */
 export async function mediaOfRun(runDir: string): Promise<FoundMedia[]> {
   const files = new Map<string, FoundMedia>();
-  const add = (report: MediaReport | undefined, at: Pick<MediaPlace, "page" | "state" | "url" | "viewport" | "embeddedOn">): void => {
+  const add = (report: { elements: FoundElement[] } | undefined, at: Pick<MediaPlace, "page" | "state" | "url" | "viewport" | "embeddedOn" | "measuredIn">): void => {
     for (const element of report?.elements ?? []) {
       const source = sourceOf(element, at.url);
-      // The address of a stream is made up again on every load, and a player may have none before it plays: it is known by where it stands.
       const stream = isStream({ src: source });
-      if (stream && !element.visible) continue;
+      const waiting = isWaiting({ src: source, visible: element.visible });
       const src = stream ? (element.frame ?? at.url) : source;
       if (src === null) continue;
-      const id = stream ? `${src} ${element.path.join(" >>> ")}` : src;
-      const place: MediaPlace = { ...at, where: element.path.join(" >>> "), frame: element.frame, autoplay: element.attributes.autoplay, loop: element.loop, muted: element.muted, controls: element.attributes.controls, captionTracks: (element.textTracks ?? []).filter((track) => track.kind === "captions" || track.kind === "subtitles").length };
+      const where = element.path.join(" >>> ");
+      const own = element.ownFacts ?? element.listen;
+      const facts = own ? { ...own, src: null, seconds: Math.round(element.durationSeconds ?? 0) } : null;
+      // The same empty player on every page of a site is one row.
+      const id = waiting ? `${new URL(src).origin} ${where}` : stream ? `${src} ${where} ${facts ? canonicalJson(facts) : `${at.page} ${at.state}`}` : src;
+      const place: MediaPlace = { ...at, where, frame: element.frame, autoplay: element.attributes.autoplay, loop: element.loop, muted: element.muted, controls: element.attributes.controls, captionTracks: (element.textTracks ?? []).filter((track) => track.kind === "captions" || track.kind === "subtitles").length };
       const controls = (element.whilePlaying?.captionControls ?? []).map((control) => ({ text: control.text, onlyWhilePlaying: element.whilePlaying!.played && !control.shownBefore }));
       const known = files.get(id);
       if (known) {
@@ -169,7 +190,7 @@ export async function mediaOfRun(runDir: string): Promise<FoundMedia[]> {
         if (!known.facts) known.facts = element.listen ?? null;
         else if (element.listen) known.facts = { ...known.facts, tracks: [...known.facts.tracks, ...element.listen.tracks.filter((track) => !known.facts!.tracks.some((other) => canonicalJson(other) === canonicalJson(track) || (track.src !== null && other.src === track.src)))] };
         for (const control of controls) if (!known.captionControls.some((other) => other.text === control.text)) known.captionControls.push(control);
-      } else files.set(id, { src, facts: element.listen ?? null, tag: element.tag, stream, seenOn: [place], captionControls: controls });
+      } else files.set(id, { src, facts: element.listen ?? null, tag: element.tag, stream, waiting, seenOn: [place], captionControls: controls });
     }
   };
   const sample = await readJson<Sample>(join(runDir, "sample.json"));
@@ -193,7 +214,7 @@ export async function mediaOfRun(runDir: string): Promise<FoundMedia[]> {
     const factsFile = state.files?.facts;
     if (!state.reached || !factsFile || !existsSync(join(runDir, factsFile))) continue;
     const viewport = state.viewport && state.viewport.width < 1000 ? `${state.viewport.width} breed` : null;
-    add((await readJson<{ media?: MediaReport }>(join(runDir, factsFile))).media, { page: null, state: state.id, url: state.url, viewport });
+    add((await readJson<{ media?: MediaReport }>(join(runDir, factsFile))).media, { page: null, state: state.id, url: state.url, viewport, ...(state.frame?.measuredInFrame ? { measuredIn: state.frame.address } : {}) });
   }
   return [...files.values()];
 }
@@ -210,7 +231,7 @@ function sourceOf(element: MediaElement, pageUrl: string | null): string | null 
 }
 
 /** The row of one file that was listened to: what the dossiers need, short. */
-export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | "key">, facts: ElementFacts, listening: Listening, files: { transcript: string | null; result: string; playerPictures?: { atSeconds: number; image: string }[] | undefined }): ListenedFile {
+export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | "key">, facts: ElementFacts, listening: Listening, files: { transcript: string | null; result: string; recording?: RecordingRecord | undefined }): ListenedFile {
   const { heard, decoded, known, pageTracks, best, onPage, otherSound, pictures, burnedIn, partial, cut, sampledNl, nearby, measured, differences, result } = listening;
   const notRead = typeof result.notRead === "string" ? result.notRead : null;
   if (notRead) return { ...base, status: "notRead", reasonNl: notRead, result: files.result };
@@ -233,7 +254,9 @@ export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | 
     ...base,
     status: "listened",
     ...(sampledNl ? { streamNl: sampledNl } : {}),
-    ...(files.playerPictures && files.playerPictures.length > 0 ? { playerPictures: files.playerPictures } : {}),
+    ...(files.recording && !files.recording.whole ? { sampled: true as const } : {}),
+    ...(files.recording && files.recording.missedNl.length > 0 ? { missedNl: files.recording.missedNl } : {}),
+    ...(files.recording && files.recording.onPage.length > 0 ? { playerPictures: files.recording.onPage } : {}),
     durationSeconds: round(known?.durationSeconds),
     picture: known ? known.video.length > 0 : null,
     soundTrack: known ? known.audio.length > 0 : null,
@@ -281,6 +304,7 @@ export function overlayWords(texts: (string | null)[]): Set<string> {
 /** A cut that came from time, not from the file: fetching or a tool ran out of it, so another sweep may get further. */
 const TIME_CUT = /seconden gestopt|kreeg niet meer dan/;
 
+const WAITING_NL = "de speler is verborgen en heeft nog niets om af te spelen: iets op de pagina geeft hem pas een video of geluid. Zoek die knop, open hem in een sessie en meet het element dan met loep media <ref> --listen";
 const NO_FACTS_NL = "van dit element zijn het adres van de ondertitels en de tekst eromheen niet vastgelegd: een meting van een eerdere versie van loep, of het element was niet uit te lezen. Draai collect opnieuw, of meet het element met loep media <ref> --listen";
 
 /**
@@ -293,7 +317,7 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: Fresh;
   const path = join(runDir, LISTENED_FILE);
   const before = standsUnder(path, options.fresh) && existsSync(path) ? await readJson<Listened>(path).catch(() => null) : null;
   // Only a row that was listened to in full is kept: a file that could not be fetched, a tool that gave no answer, or one that ran out of time is tried again.
-  const kept = new Map((before?.version === LISTEN_VERSION ? before.files : []).filter((row) => row.status === "listened" && !row.noAnswer && !(row.cut ?? []).some((line) => TIME_CUT.test(line)) && !(row.tracks ?? []).some((track) => track.reason && track.reason !== NO_TRACK_FILE_NL && track.reason !== NO_CUES_NL)).map((row) => [row.key, row]));
+  const kept = new Map((before?.version === LISTEN_VERSION ? before.files : []).filter((row) => row.status === "listened" && !row.noAnswer && !row.missedNl && !(row.cut ?? []).some((line) => TIME_CUT.test(line)) && !(row.tracks ?? []).some((track) => track.reason && track.reason !== NO_TRACK_FILE_NL && track.reason !== NO_CUES_NL)).map((row) => [row.key, row]));
   const started = Date.now();
   let bytes = 0;
   const rows: ListenedFile[] = [];
@@ -311,7 +335,7 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: Fresh;
   const streams = new StreamRecorder(runDir);
   try {
     for (const [index, entry] of found.entries()) {
-      const key = sha256(canonicalJson({ version: LISTEN_VERSION, src: entry.src, facts: entry.stream && entry.facts ? { ...entry.facts, src: null, where: entry.seenOn[0]!.where } : entry.facts }));
+      const key = sha256(canonicalJson({ version: LISTEN_VERSION, src: entry.src, facts: entry.stream && entry.facts ? { ...entry.facts, src: null, where: entry.seenOn[0]!.where, state: entry.seenOn[0]!.state } : entry.facts }));
       const base = { src: entry.src, tag: entry.tag, seenOn: entry.seenOn, key, ...(entry.captionControls.length > 0 ? { captionControls: entry.captionControls } : {}) };
       const old = kept.get(key);
       if (old) {
@@ -319,7 +343,9 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: Fresh;
         continue;
       }
       const left = limits.runMs - (Date.now() - started);
-      const reasonNl = !entry.facts
+      const reasonNl = entry.waiting
+        ? WAITING_NL
+        : !entry.facts
         ? NO_FACTS_NL
         : index >= limits.maxFiles
           ? `de veegronde beluistert hooguit ${limits.maxFiles} verschillende bestanden; dit is nummer ${index + 1}`
@@ -363,7 +389,7 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: Fresh;
         const listening = weighListening({ facts, tracks, answers, pending: [], notRead: fetched.notRead, streams: fetched.streams, fileRecord: fetched.fileRecord });
         const resultFile = evidencePath(dir, MEDIA_FILES, "listen");
         await writeEvidence(dir, MEDIA_FILES, "listen", listening.result);
-        const row = listenedRow(base, facts, listening, { transcript: existsSync(places.transcriptPath) ? relative(runDir, places.transcriptPath) : null, result: relative(runDir, resultFile), playerPictures: fetched.fileRecord?.recording?.onPage });
+        const row = listenedRow(base, facts, listening, { transcript: existsSync(places.transcriptPath) ? relative(runDir, places.transcriptPath) : null, result: relative(runDir, resultFile), recording: fetched.fileRecord?.recording });
         // A file that was cut off by the time of this sweep says so, as a cut.
         const timedOut = listening.measured.failed.filter((failure) => failure.kind === "timeout").map((failure) => `${idOf(failure)} kreeg niet meer dan ${Math.round(Math.min(limits.fileMs, left) / 60_000)} minuten voor dit bestand`);
         rows.push(timedOut.length > 0 ? { ...row, cut: [...(row.cut ?? []), ...timedOut] } : row);

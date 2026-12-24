@@ -343,7 +343,7 @@ export interface SiteStates {
 }
 
 export const SITE_STATES_FILE = RUN_FILES.siteStates.file;
-const STATE_TIMEOUT_MS = 180_000;
+export const STATE_TIMEOUT_MS = 180_000;
 const STATE_TAB_STOPS = 60;
 /** Why a Tab walk in a state did not start where the opening left focus. */
 const START_AT_TOP_NL = "het element dat na het openen de focus had, nam de focus voor de Tab-loop niet meer terug; de loop begon bovenaan het document";

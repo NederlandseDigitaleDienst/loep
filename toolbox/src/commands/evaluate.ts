@@ -86,6 +86,8 @@ export interface GatheredVerdicts {
   hashes: Record<string, string | null>;
   /** What a person recorded about open points of the verdict that counts. */
   answers: PointAnswer[];
+  /** See `CriterionInput.outsideHeldOpen`. */
+  outsideHeldOpen?: boolean;
   /** Verdicts and answers that are there but do not count, each with the reason. */
   rejected: string[];
 }
@@ -115,6 +117,9 @@ export function otherCodeNl(runDir: string, runCommit: string | null): string[] 
   return [...byCommit].map(([used, sessions]) => `${sessions.length === 1 ? "De sessie" : "De sessies"} ${sessions.join(", ")} ${sessions.length === 1 ? "is" : "zijn"} gedaan met loep commit ${used.slice(0, 12)}, de rest van het onderzoek met commit ${commit.slice(0, 12)}.`);
 }
 
+/** How the task of an agent says that a point outside the scope leaves nothing open (templates/bevinding.md, #965). */
+const OUTSIDE_HOLDS_NOTHING_NL = /`buiten de afbakening:` en houdt niets open/;
+
 export async function gatherVerdicts(runDir: string, task: InstrumentTask, observations = loadObservations(runDir)): Promise<GatheredVerdicts> {
   const verdicts: RoundVerdicts = { a: null, final: null };
   const hashes: Record<string, string | null> = { a: null, b: null, final: null };
@@ -133,7 +138,10 @@ export async function gatherVerdicts(runDir: string, task: InstrumentTask, obser
   if (verdicts.finish && earlierFinish && existsSync(join(runDir, earlierFinish))) verdicts.finishBefore = await readJson<Verdict>(join(runDir, earlierFinish));
   const { answers, stale } = await loadAnswers(runDir, task.criterion, await countingVerdict(runDir, task, observations));
   if (stale > 0) rejected.push(`${task.criterion}/answer: ${stale} given to an earlier verdict`);
-  return { verdicts, hashes, answers, rejected };
+  // What the agent of the verdict that counts was told about a point outside the scope stands in its task. Without it nobody knows, and the point keeps the criterion open.
+  const counting = verdicts.finish ? task.finish : task.verify;
+  const told = counting && existsSync(join(runDir, counting.prompt)) ? readFileSync(join(runDir, counting.prompt), "utf8") : null;
+  return { verdicts, hashes, answers, rejected, ...(counting && (told === null || !OUTSIDE_HOLDS_NOTHING_NL.test(told)) ? { outsideHeldOpen: true } : {}) };
 }
 
 /** The name of the trial on the evaluation that is in the run, or undefined. */
@@ -209,6 +217,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
       verdicts,
       // The open point about the duration of the session is closed by the watch, when it finished without the session running out.
       answers: criterion.id === "2.2.1" ? [...gathered.answers, ...sessionWatchAnswers(watch, (verdicts.finish ?? verdicts.final)?.missingNl ?? [])] : gathered.answers,
+      ...(gathered.outsideHeldOpen ? { outsideHeldOpen: true } : {}),
       // A limit that says no screen reader was used, or nobody logged in, holds only when that is so for this criterion in this run.
       procedure: procedure ? { version: procedure.version, sha256: procedure.sha256, class: procedure.class, limitsNl: procedure.limitsNl === null ? null : runLimitsNl(procedure.limitsNl, { screenReader: [instrumentTask?.judge.session, instrumentTask?.verify?.session, instrumentTask?.finish?.session].some((session) => session !== undefined && readAloud.has(session)), loggedIn: Boolean(run.login) }) } : null,
       provenance: { dossierSha256: instrumentTask?.dossierSha256 ?? null, verdictSha256: hashes },

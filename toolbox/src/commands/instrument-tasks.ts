@@ -1922,9 +1922,22 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
   problems.push(...notSentPointProblems(verdict.missingNl, permission, budgetOf));
   // A run without an inventory has no scope to hold a point against.
   const scope = await scopeForRun(runDir, {}).catch(() => null);
-  if (scope) problems.push(...outsideScopePointProblems(verdict.missingNl, (url) => inScope(scope, url), originsHeldBack(observations.records.values(), part.session)));
+  if (scope) problems.push(...outsideScopePointProblems(verdict.missingNl, (url) => inScope(scope, url), originsHeldBack(observations.records.values(), part.session), hostsLoaded(runDir), originsRefused(observations.records.values())));
   if (problems.length === 0) await stampNow(runDir, part.output, (await verdictStamp(runDir, task, round, observations))!);
   return problems;
+}
+
+/** The hosts outside the scope that the pages of the sessions of a run loaded something from. */
+function hostsLoaded(runDir: string): Set<string> {
+  const dir = join(runDir, "sessions");
+  const files = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".json")) : [];
+  return new Set(files.flatMap((name) => Object.keys((JSON.parse(readFileSync(join(dir, name), "utf8")) as { outsideScopeLoaded?: Record<string, number> }).outsideScopeLoaded ?? {})));
+}
+
+/** The origins loep refused something of a page because they are outside the scope. A link that was not followed is none of it: that says nothing about what stands on the page. */
+function originsRefused(records: Iterable<unknown>): Set<string> {
+  const entries = [...records].flatMap((record) => (record as { blocked?: { kind: string; url: string; resourceType?: string }[] }).blocked ?? []);
+  return new Set(entries.filter((entry) => entry.kind === "scope" && entry.resourceType !== "document").flatMap((entry) => webOriginOf(entry.url.split(" ")[0]!) ?? []));
 }
 
 /** The origins a session held a message or another request that could change something back from. A search that no rule covers waits for a read request, and is left out. */

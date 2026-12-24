@@ -311,17 +311,25 @@ export function unreachablePointProblems(point: string, at: string): string[] {
  * scope of the run and still gave nothing is a limit of the measuring or of that part of the site. Two
  * agents wrote one chat down both ways, and only one of the two kinds gets a new finishing round (#401).
  * Nor is it about an address loep held back a message or another write to (`writesHeldBack`, origins): the chat of a
- * vendor on a host of its own loads and connects, and only what it would send is held back (#965).
+ * vendor on a host of its own loads and connects, and only what it would send is held back (#965). And it is not about a
+ * host the pages loaded something from (`loaded`, host names) without loep refusing it anything there (`refused`, origins):
+ * what a page shows from there is part of the page.
  */
-export function outsideScopePointProblems(missingNl: unknown, inScope: (url: string) => boolean, writesHeldBack: ReadonlySet<string> = new Set()): string[] {
+export function outsideScopePointProblems(missingNl: unknown, inScope: (url: string) => boolean, writesHeldBack: ReadonlySet<string> = new Set(), loaded: ReadonlySet<string> = new Set(), refused: ReadonlySet<string> = new Set()): string[] {
   if (!Array.isArray(missingNl)) return [];
   return missingNl.flatMap((point, position) => {
     if (typeof point !== "string" || openPoint(point).kind?.prefix !== OUTSIDE_SCOPE) return [];
     const addresses = [...point.matchAll(/\b(?:https?|wss?):\/\/[^\s)>\]"',;]+/gi)].map(([address]) => address.replace(/[.:]+$/, ""));
     const sending = addresses.find((address) => writesHeldBack.has(webOriginOf(address) ?? ""));
     if (sending !== undefined) return [`missingNl[${position}]: loep held back a message or another request that could change something to ${sending}, so what stays unseen there waits for sending, not for another scope. Write "${NOT_SENT}:" with the press that sent it in its attempts, or "proef werkte niet:" when the page sent it by itself while it loaded`];
-    if (addresses.length === 0 || !addresses.every(inScope)) return [];
-    return [`missingNl[${position}]: ${addresses[0]} is in the scope of this run (session start lists it under scope), so "${OUTSIDE_SCOPE}:" does not fit. Write "proef werkte niet:" when the toolbox held it back or could not reach it, and "${UNREACHABLE}:" when the part itself did not load, each with its attempts`];
+    const outside = addresses.filter((address) => !inScope(address));
+    // One such address next to a real one would take what it says off the list with it.
+    const part = outside.find((address) => loaded.has(new URL(webOriginOf(address) ?? "http://-").hostname) && !refused.has(webOriginOf(address) ?? ""));
+    if (part !== undefined) return [`missingNl[${position}]: the pages loaded what they show from ${part}, and loep refused nothing there: that is part of the page, so "${OUTSIDE_SCOPE}:" does not fit. Measure it, or give the point the kind of why that did not work, with its attempts`];
+    const within = addresses.find((address) => inScope(address));
+    if (within !== undefined && outside.length > 0) return [`missingNl[${position}]: ${within} is in the scope of this run and ${outside[0]} is not. A point "${OUTSIDE_SCOPE}:" keeps nothing open, so it is about what lies outside alone: name the page by its label (P03), and give what is missing inside the scope a point of its own, of the kind that fits`];
+    if (within === undefined) return [];
+    return [`missingNl[${position}]: ${within} is in the scope of this run (session start lists it under scope), so "${OUTSIDE_SCOPE}:" does not fit. Write "proef werkte niet:" when the toolbox held it back or could not reach it, and "${UNREACHABLE}:" when the part itself did not load, each with its attempts`];
   });
 }
 
@@ -1656,9 +1664,10 @@ export function validateFinish(input: unknown, context: FinishContext): string[]
     if (entry.settled === true) {
       if (!refs(entry.evidence).some(ownShowing)) problems.push(`${at}: a settled point needs at least one look or measure observation of session "${context.session}"`);
     } else if (entry.settled === false) {
-      // What turned out to lie outside the scope is not settled and holds nothing open.
-      const outside = missing.filter((point) => !holdsOpen(point)).length;
-      if ((verdict.outcome === "passed" || verdict.outcome === "inapplicable") && points.filter((each) => each?.settled === false).length > outside) problems.push(`${at}: a "${verdict.outcome}" outcome settles every point that stood open, except what lies outside the scope`);
+      // What turned out to lie outside the scope is not settled and holds nothing open. Which point that is, its entry says with the address: another point does not go along.
+      const outside = missing.filter((point) => !holdsOpen(point)).flatMap(originsNamedIn);
+      const isOutside = originsNamedIn(String(entry.howNl)).some((origin) => outside.includes(origin));
+      if ((verdict.outcome === "passed" || verdict.outcome === "inapplicable") && !isOutside) problems.push(`${at}: a "${verdict.outcome}" outcome settles every point that stood open, except what lies outside the scope: such an entry names in howNl the address that its point "${OUTSIDE_SCOPE}:" in missingNl names`);
       else if (missing.length === 0) problems.push(`${at}: a point that is not settled stands in missingNl, with its kind`);
     } else problems.push(`${at}: settled must be true or false`);
     checkRefs(entry.evidence, at);

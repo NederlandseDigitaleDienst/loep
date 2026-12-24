@@ -178,7 +178,10 @@ test("a finishing verdict that still names missing coverage or a spent budget is
   flow.write(out, { ...passed, finish: { ...passed.finish!, points: [{ point: 1, settled: true, howNl: "Het menu is op beide pagina's geopend op 320 pixels en bekeken.", evidence: [flow.observe("v-134", "look")] }] } });
   assert.match((await checkInstrumentVerdict(dir, CRITERIA.sweep, "finish")).join("\n"), /a settled point needs at least one look or measure observation of session "a-134"/);
   // What turned out to lie outside the scope is not settled, and holds nothing open (#965).
-  flow.write(out, { ...passed, missingNl: ["buiten de afbakening: het menu op https://inloggen.example.net hoort niet bij dit onderzoek."] });
+  const outsideNl = ["buiten de afbakening: het menu op https://inloggen.example.net hoort niet bij dit onderzoek."];
+  flow.write(out, { ...passed, missingNl: outsideNl });
+  assert.match((await checkInstrumentVerdict(dir, CRITERIA.sweep, "finish")).join("\n"), /names in howNl the address/, "a gap within the scope does not go along with a point about another place");
+  flow.write(out, { ...passed, missingNl: outsideNl, finish: { ...passed.finish!, points: [{ point: 1, settled: false, howNl: "Dit menu staat op https://inloggen.example.net, een ander domein.", evidence }] } });
   assert.deepEqual(await checkInstrumentVerdict(dir, CRITERIA.sweep, "finish"), []);
   flow.write(out, { ...passed, finish: { ...passed.finish!, points: [{ point: 1, settled: true, howNl: "Het menu is op beide pagina's geopend op 320 pixels en bekeken.", evidence }] } });
   assert.deepEqual(await checkInstrumentVerdict(dir, CRITERIA.sweep, "finish"), []);

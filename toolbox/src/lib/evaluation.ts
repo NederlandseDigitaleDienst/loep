@@ -476,6 +476,8 @@ export interface CriterionInput {
   verdicts: RoundVerdicts;
   /** What a person recorded about open points of the verdict that counts. */
   answers?: PointAnswer[];
+  /** The verdict that counts was given under the rule before #965, when what lay outside the scope left a criterion open, and could be a part of the page itself. */
+  outsideHeldOpen?: boolean;
   procedure: CriterionResult["procedure"];
   provenance: CriterionResult["provenance"];
   /** Open points about candidates other rounds passed on to this criterion that no verdict of it ruled on (`unruledCrossPoints`), also when it failed or is not in the run. */
@@ -511,13 +513,14 @@ const samePoint = (a: string, b: string): boolean => a.replace(/\s+/g, " ").trim
  * found failing fails the criterion, like a finding does, whatever else is open. Otherwise the
  * criterion is settled only when every open point has an answer: then it passes, or is not
  * applicable when every answer says so. Until then it stays open with the points that are left.
- * What lies outside the scope needs no answer: it holds nothing open.
+ * What lies outside the scope needs no answer: it holds nothing open. In a verdict from before that rule
+ * (`outsideHeldOpen`) it does: there it could be a window of the page itself that loep kept out.
  */
-export function applyAnswers(missingNl: string[], answers: PointAnswer[]): { outcome: Outcome; remainingNl: string[]; counted: PointAnswer[] } {
+export function applyAnswers(missingNl: string[], answers: PointAnswer[], outsideHeldOpen = false): { outcome: Outcome; remainingNl: string[]; counted: PointAnswer[] } {
   const counted = answers.filter((answer) => missingNl.some((point) => samePoint(point, answer.pointNl)));
   const remainingNl = missingNl.filter((point) => !counted.some((answer) => samePoint(point, answer.pointNl)));
   if (counted.some((answer) => answer.outcome === "failed")) return { outcome: "failed", remainingNl, counted };
-  if (remainingNl.some(holdsOpen) || counted.length === 0) return { outcome: "cantTell", remainingNl, counted };
+  if (remainingNl.some((point) => outsideHeldOpen || holdsOpen(point)) || counted.length === 0) return { outcome: "cantTell", remainingNl, counted };
   return { outcome: counted.every((answer) => answer.outcome === "inapplicable") ? "inapplicable" : "passed", remainingNl, counted };
 }
 
@@ -536,7 +539,7 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
   const finish = verdicts.finish ?? null;
   // The verdict of an agent that counts: the finishing round's when there is one.
   const final = finish ?? verified;
-  const answered = final?.outcome === "cantTell" ? applyAnswers(final.missingNl ?? [], input.answers ?? []) : null;
+  const answered = final?.outcome === "cantTell" ? applyAnswers(final.missingNl ?? [], input.answers ?? [], input.outsideHeldOpen) : null;
   const byPerson = answered !== null && answered.outcome !== "cantTell";
   const exempt = (finding: Pick<Finding, "locations" | "pagesAffected">): boolean => onlyOnExempt(finding, input.exemptDocuments);
   // A verdict that fails on nothing but documents under the exemption gives no outcome: nobody looked whether the rest passes (#964).

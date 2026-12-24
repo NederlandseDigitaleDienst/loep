@@ -306,10 +306,8 @@ export function sampledInNl(recording: RecordingRecord): string {
   const measured = Math.round(recording.moments.reduce((sum, moment) => sum + moment.to - moment.from, 0));
   const how = recording.whole
     ? "de hele stream is opgenomen terwijl hij speelde"
-    : recording.filmSeconds === null
-      ? `een live-uitzending: ${measured} seconden opgenomen terwijl ze speelde`
-      : `steekproef: van ${clock(recording.filmSeconds)} is ${measured} seconden opgenomen terwijl de stream speelde, op ${stretches}`;
-  return [how, ...recording.missedNl].join("; ");
+    : `steekproef: van ${clock(recording.filmSeconds)} is ${measured} seconden opgenomen terwijl de stream speelde, op ${stretches}`;
+  return [how, ...(recording.missedNl.length > 0 ? [`niet opgenomen: ${recording.missedNl.join("; ")}`] : []), ...recording.notesNl].join("; ");
 }
 
 const stamp = (value: number): string => `${String(Math.floor(value / 3600)).padStart(2, "0")}:${String(Math.floor(value / 60) % 60).padStart(2, "0")}:${(value % 60).toFixed(3).padStart(6, "0")}`;

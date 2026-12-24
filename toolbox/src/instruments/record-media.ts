@@ -9,7 +9,8 @@
  * those of the film (`filmTime`).
  */
 import { open, writeFile } from "node:fs/promises";
-import type { Page } from "playwright";
+import type { Page, Route } from "playwright";
+import { withWritesHeld } from "../browser/session.ts";
 import { elementFactsIn, type ElementFacts } from "./listen-media.ts";
 import { withinTime } from "./limit.ts";
 
@@ -18,6 +19,8 @@ export const WHOLE_SECONDS = 45;
 /** Of a longer film, this many moments of this length. */
 export const MOMENTS = 5;
 export const MOMENT_SECONDS = 9;
+/** What is recorded of a film: whole up to a length, and moments of a longer one. */
+export const SAMPLING = { wholeSeconds: WHOLE_SECONDS, moments: MOMENTS, momentSeconds: MOMENT_SECONDS };
 /** How long a player gets to start, and to go on after a jump. */
 const START_MS = 12_000;
 const SEEK_MS = 8000;
@@ -38,27 +41,27 @@ export interface Moment {
 }
 
 export interface Recording {
-  /** The length of the film; null for a live broadcast. */
-  filmSeconds: number | null;
+  /** The length of the film. */
+  filmSeconds: number;
   /** Whether the whole film was recorded. */
   whole: boolean;
   moments: Moment[];
   /** Pictures of the player as it stood on the page meanwhile: with what the player draws over the picture, such as subtitles. */
   onPage: { atSeconds: number; path: string }[];
-  /** Moments that were asked for and did not come, with the reason. */
+  /** What was asked for and did not come, with the reason. As long as this names something the film was not measured the way it should be. */
   missedNl: string[];
+  /** What else went wrong and leaves the measurement whole, such as a picture of the player that did not come. */
+  notesNl: string[];
 }
 
 export type Recorded = { ok: true; recording: Recording; facts: ElementFacts; bytes: number; contentType: string } | { ok: false; reason: string };
 
 /** The moments to record of a film: all of it when it is short, else evenly spread from the first second to just before the end. */
-export function momentsOf(filmSeconds: number | null): { from: number | null; seconds: number }[] {
-  // A live broadcast has no beginning to go to: what is on now.
-  if (filmSeconds === null) return [{ from: null, seconds: WHOLE_SECONDS }];
-  if (filmSeconds <= WHOLE_SECONDS) return [{ from: 0, seconds: filmSeconds }];
+export function momentsOf(filmSeconds: number, sampling = SAMPLING): { from: number; seconds: number }[] {
+  if (filmSeconds <= sampling.wholeSeconds) return [{ from: 0, seconds: filmSeconds }];
   // A stream that reaches its end stops the recorder: the last moment ends a second before it.
-  const last = filmSeconds - MOMENT_SECONDS - 1;
-  return Array.from({ length: MOMENTS }, (_, index) => ({ from: Math.round((last * index) / (MOMENTS - 1)), seconds: MOMENT_SECONDS }));
+  const last = filmSeconds - sampling.momentSeconds - 1;
+  return Array.from({ length: sampling.moments }, (_, index) => ({ from: Math.round((last * index) / (sampling.moments - 1)), seconds: sampling.momentSeconds }));
 }
 
 /** The time in the film of a time in the recording. */
@@ -84,17 +87,25 @@ export function inOneMoment<T extends { from: number; to: number }>(moments: Mom
 
 interface InPage {
   player: HTMLMediaElement & { captureStream(): MediaStream };
-  before: { muted: boolean; paused: boolean; loop: boolean; currentTime: number; hiddenTracks: TextTrack[] };
+  before: { muted: boolean; paused: boolean; loop: boolean; playbackRate: number; currentTime: number; hiddenTracks: TextTrack[] };
+  /** What the player plays. A player that goes on with something else (an advertisement and then the film) changes one of these. */
+  source: { address: string; object: MediaProvider | null; duration: number };
   recorder: MediaRecorder;
   parts: Blob[];
   recorded: number;
+  /** Set by `finish`: a moment still running then stops. */
+  over: boolean;
   file?: Blob;
 }
 
+/** The whole name of a button that plays this film. "Speel de quiz" and "Start aanvraag" start something else, and a bare "Start" says too little. */
+const FILM = "(?:(?:de|deze|het|dit|the|this) )?(?:video|film|filmpje|movie|audio|podcast|fragment|geluidsfragment)";
+export const PLAY_NAME = new RegExp(`^\\W*(?:${FILM} (?:afspelen|starten|beluisteren|play)|(?:afspelen|play)(?: ${FILM})?|(?:speel|start|beluister|luister naar) ${FILM}(?: af)?|speel af)\\W*(?:\\(\\w\\)\\W*)?$`, "i");
+
 /** Start the player and make the recorder ready. Runs in the page. Nothing is heard: the sound is recorded all the same. */
-function prepare(page: Page, path: string[]): Promise<{ ok: true; filmSeconds: number | null } | { ok: false; reason: string }> {
+function prepare(page: Page, path: string[]): Promise<{ ok: true; filmSeconds: number } | { ok: false; reason: string }> {
   return page.evaluate(
-    async ([chain, startMs, bits]) => {
+    async ([chain, startMs, bits, playName]) => {
       type Library = { resolve: (chain: string[]) => HTMLElement | null };
       const shared = window as unknown as { __loep: Library; __loepRecording?: InPage };
       const player = shared.__loep.resolve(chain as string[]) as InPage["player"] | null;
@@ -107,37 +118,54 @@ function prepare(page: Page, path: string[]): Promise<{ ok: true; filmSeconds: n
         }
         return true;
       };
-      const before: InPage["before"] = { muted: player.muted, paused: player.paused, loop: player.loop, currentTime: player.currentTime, hiddenTracks: [] };
+      const before: InPage["before"] = { muted: player.muted, paused: player.paused, loop: player.loop, playbackRate: player.playbackRate, currentTime: player.currentTime, hiddenTracks: [] };
       let encrypted = false;
       const giveUp = (reason: string): { ok: false; reason: string } => {
         if (before.paused) player.pause();
         player.loop = before.loop;
         player.muted = before.muted;
+        player.playbackRate = before.playbackRate;
+        if (player.currentTime !== before.currentTime && Number.isFinite(player.duration)) player.currentTime = before.currentTime;
         return { ok: false, reason };
       };
-      player.addEventListener("encrypted", () => (encrypted = true));
+      player.addEventListener("encrypted", () => (encrypted = true), { once: true });
       player.muted = true;
       const fed = (): boolean => player.srcObject !== null || player.currentSrc !== "" || player.hasAttribute("src");
       // A player often gives its element a source only once somebody presses play. Asking an element without a source to
       // play would make a click on it pause again, so it is clicked: on the picture, and then on the buttons to play near it.
       if (!fed()) {
+        // A shadow root is a step of its own on the way up: a button that stands straight in it is seen from there only.
+        const above = (node: Node): Element | ShadowRoot | null => (node instanceof ShadowRoot ? node.host : node.parentNode instanceof Element || node.parentNode instanceof ShadowRoot ? node.parentNode : null);
+        const inside = (element: Element, selector: string): boolean => {
+          for (let around: Element | ShadowRoot | null = element; around; around = above(around)) if (around instanceof Element && around.matches(selector)) return true;
+          return false;
+        };
+        const isPlay = new RegExp(playName as string, "i");
+        // A click in a link goes somewhere, and one in a form may send it: neither is a way to start a film.
+        const pressable = (button: HTMLElement): boolean => {
+          const box = button.getBoundingClientRect();
+          return !inside(button, "a[href],area,form,summary,[role=link],[inert]") && box.width > 0 && box.height > 0 && getComputedStyle(button).visibility === "visible" && !button.matches(":disabled,[aria-disabled=true]") && !(button as HTMLButtonElement).form;
+        };
+        const nameOf = (button: HTMLElement): string => (button.getAttribute("aria-label") || button.textContent?.trim() || button.title || "").replace(/\s+/g, " ").trim();
         const buttons: HTMLElement[] = [];
-        for (let around: Element | null = player.parentElement; around && buttons.length === 0; around = around.parentElement) {
-          for (const button of around.querySelectorAll<HTMLElement>("button,[role=button]")) {
-            if (/^\W*(speel|afspelen|video afspelen|play|start)\b/i.test(button.getAttribute("aria-label") ?? button.title ?? "") || /^\W*(speel|afspelen|video afspelen|play|start)\b/i.test(button.textContent ?? "")) buttons.push(button);
-          }
-          // Outside an embedded window the page holds other players: only what stands around this one is its own.
-          if (window === window.top && around.matches("main,[role=main],article,section,body")) break;
+        for (let around = above(player); around && buttons.length === 0; around = above(around)) {
+          // Where another player stands as well, a button may be of that one.
+          if ([...around.querySelectorAll("video,audio")].some((other) => other !== player)) break;
+          buttons.push(...[...around.querySelectorAll<HTMLElement>("button,[role=button]")].filter((button) => isPlay.test(nameOf(button)) && pressable(button)));
+          if (around instanceof Element && around.matches("main,[role=main],article,section,form,body")) break;
         }
-        for (const target of [player as HTMLElement, ...buttons.slice(0, 2)]) {
+        const address = location.href;
+        for (const target of [...(pressable(player) ? [player as HTMLElement] : []), ...buttons.slice(0, 2)]) {
           target.click();
-          if (await until(fed, 2500)) break;
+          if (await until(() => fed() || location.href !== address, 2500)) break;
         }
+        if (location.href !== address) return giveUp("de druk op afspelen bracht de pagina op een ander adres");
         if (!fed()) return giveUp("de speler gaf het element geen beeld of geluid, ook niet na een druk op afspelen");
       }
       // Loading may have set the sound again.
       player.muted = true;
       player.loop = false;
+      player.playbackRate = 1;
       let refused = "";
       const play = async (): Promise<void> => {
         if (player.paused && !player.ended) await Promise.race([player.play().catch((error: Error) => void (refused = error.name)), new Promise((resolve) => setTimeout(resolve, 1000))]);
@@ -150,6 +178,7 @@ function prepare(page: Page, path: string[]): Promise<{ ok: true; filmSeconds: n
       if (player.mediaKeys !== null || encrypted) return giveUp(protectedNl);
       if (player.error) return giveUp(`de browser kan deze stream niet afspelen: ${player.error.code === 4 ? "het formaat wordt niet ondersteund of de bron is weg" : player.error.code === 2 ? "het ophalen brak af" : "het beeld of geluid is niet te lezen"}`);
       if (!ready) return giveUp(`de speler begon niet binnen ${Math.round((startMs as number) / 1000)} seconden met afspelen${refused === "NotAllowedError" ? ": de browser of de pagina weigert het" : refused === "NotSupportedError" ? ": het formaat wordt niet ondersteund" : ""}`);
+      if (!(await until(() => Number.isFinite(player.duration), 2000))) return giveUp("de stream noemt geen lengte, zoals een live-uitzending: een opname van nu zegt niets over het geheel");
       let stream: MediaStream;
       try {
         stream = player.captureStream();
@@ -166,56 +195,108 @@ function prepare(page: Page, path: string[]): Promise<{ ok: true; filmSeconds: n
         track.mode = "hidden";
         before.hiddenTracks.push(track);
       }
-      const state: InPage = { player, before, recorder, parts: [], recorded: 0 };
+      const state: InPage = { player, before, source: { address: player.currentSrc, object: player.srcObject, duration: player.duration }, recorder, parts: [], recorded: 0, over: false };
       recorder.addEventListener("dataavailable", (event) => void state.parts.push(event.data));
       shared.__loepRecording = state;
-      return { ok: true as const, filmSeconds: Number.isFinite(player.duration) ? player.duration : null };
+      return { ok: true as const, filmSeconds: player.duration };
     },
-    [path, START_MS, VIDEO_BITS_PER_SECOND] as const,
+    [path, START_MS, VIDEO_BITS_PER_SECOND, PLAY_NAME.source] as const,
   );
 }
 
-/** Record one moment. Runs in the page. While the player waits for more of the stream the recorder waits too, so a stretch may come in parts. */
-function record(page: Page, moment: { from: number | null; seconds: number }): Promise<{ parts: Moment[]; reason: string | null }> {
+/**
+ * Record one moment. Runs in the page. While the player waits for more of the stream the recorder waits too, so a stretch may
+ * come in parts. `ended` says that nothing can be recorded after this: the player went on with something else, or the browser
+ * stopped the recording by itself, as it does when the picture or sound comes from another source.
+ */
+function record(page: Page, moment: { from: number; seconds: number }): Promise<{ parts: Moment[]; reason: string | null; ended: boolean }> {
   return page.evaluate(
     async ([wanted, seekMs]) => {
-      const { from, seconds } = wanted as { from: number | null; seconds: number };
+      const { from, seconds } = wanted as { from: number; seconds: number };
       const state = (window as unknown as { __loepRecording: InPage }).__loepRecording;
-      const { player, recorder } = state;
+      const { player, recorder, source } = state;
+      const clock = (value: number): string => `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
       const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 40));
       const resume = async (): Promise<void> => {
         if (player.paused && !player.ended) await Promise.race([player.play().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 1000))]);
       };
-      if (from !== null) player.currentTime = from;
+      // The length of a stream shifts a little while it loads; another film differs more.
+      const same = (): boolean => player.isConnected && player.currentSrc === source.address && player.srcObject === source.object && !(Math.abs(player.duration - source.duration) > Math.max(1, source.duration * 0.05));
+      const elseNl = "de speler ging verder met iets anders, bijvoorbeeld van reclame naar de video of andersom: wat daarna kwam is niet gemeten";
+      if (!same()) return { parts: [], reason: elseNl, ended: true };
+      player.currentTime = from;
       const arrived = performance.now() + (seekMs as number);
-      while (player.seeking || player.readyState < 3 || (from !== null && Math.abs(player.currentTime - from) > 5)) {
-        if (performance.now() > arrived) return { parts: [], reason: `op ${Math.round(from ?? player.currentTime)}s kwam er binnen ${Math.round((seekMs as number) / 1000)} seconden geen beeld of geluid` };
+      while (player.seeking || player.readyState < 3 || Math.abs(player.currentTime - from) > 5) {
+        if (!same()) return { parts: [], reason: elseNl, ended: true };
+        if (state.over || performance.now() > arrived) return { parts: [], reason: `op ${clock(from)} kwam er binnen ${Math.round((seekMs as number) / 1000)} seconden geen beeld of geluid`, ended: false };
         await resume();
         await tick();
       }
       const parts: { from: number; to: number; inFile: number }[] = [];
       let opened: { at: number; from: number } | null = null;
+      let last = { at: performance.now(), time: player.currentTime };
+      let skipped = 0;
       const close = (): void => {
         if (!opened) return;
-        if (recorder.state === "recording") recorder.pause();
-        parts.push({ from: opened.from, to: player.currentTime, inFile: state.recorded });
-        state.recorded += (performance.now() - opened.at) / 1000;
+        if (recorder.state === "recording") {
+          recorder.pause();
+          if (same()) last = { at: performance.now(), time: player.currentTime };
+        }
+        if (last.time > opened.from) parts.push({ from: opened.from, to: last.time, inFile: state.recorded });
+        state.recorded += Math.max(0, last.at - opened.at) / 1000;
         opened = null;
       };
       const start = player.currentTime;
       const latest = performance.now() + seconds * 1000 + (seekMs as number);
-      while (!player.ended && player.currentTime < start + seconds && performance.now() < latest) {
+      let ended = false;
+      while (!state.over && !player.ended && player.currentTime < start + seconds && performance.now() < latest) {
+        if (!same() || (opened && recorder.state !== "recording")) {
+          ended = true;
+          break;
+        }
+        if (player.playbackRate !== 1) player.playbackRate = 1;
         const plays = !player.paused && !player.seeking && player.readyState >= 3;
         if (plays && !opened) {
+          // Once stopped it cannot go on: starting it again would write a second file after the first.
+          if (recorder.state === "inactive" && state.recorded > 0) {
+            ended = true;
+            break;
+          }
           if (recorder.state === "inactive") recorder.start(1000);
           else recorder.resume();
           opened = { at: performance.now(), from: player.currentTime };
         } else if (!plays && opened) close();
+        if (opened) {
+          // The film and the clock go equally fast. A player that jumps by itself, or plays faster, leaves out what it passes.
+          const now = { at: performance.now(), time: player.currentTime };
+          const ahead = now.time - opened.from - (now.at - opened.at) / 1000;
+          if (Math.abs(ahead) > 0.5) {
+            if (last.time > opened.from) parts.push({ from: opened.from, to: last.time, inFile: state.recorded });
+            state.recorded += (now.at - opened.at) / 1000;
+            skipped += Math.max(0, ahead);
+            opened = { at: now.at, from: now.time };
+          }
+          last = now;
+        }
         if (player.paused) await resume();
         await tick();
       }
+      const atEnd = player.ended && same();
+      if (atEnd) last = { at: performance.now(), time: player.currentTime };
       close();
-      return { parts, reason: parts.length === 0 ? `op ${Math.round(start)}s stond de speler stil` : null };
+      // What ended may have been an advertisement: then the player goes on by itself.
+      if (atEnd) for (const until = performance.now() + 3000; same() && player.ended && performance.now() < until; ) await tick();
+      if (!same()) return { parts, reason: elseNl, ended: true };
+      if (ended) return { parts, reason: `op ${clock(last.time)} brak de browser het opnemen af`, ended };
+      if (parts.length === 0) return { parts, reason: `op ${clock(start)} stond de speler stil`, ended };
+      const missing = Math.min(start + seconds, source.duration) - last.time;
+      const reasons = [
+        // A jump to somewhere in a long film may land a little further on; a film that is recorded from its beginning misses that beginning.
+        ...(from === 0 && start > 1 ? [`de eerste ${Math.round(start)} seconden: de speler begon verderop`] : []),
+        ...(skipped > 0 ? [`${Math.max(1, Math.round(skipped))} seconden vanaf ${clock(start)}: de speler sprong vooruit of speelde versneld`] : []),
+        ...(missing > 1 ? [`${Math.round(missing)} seconden vanaf ${clock(last.time)}: de speler bleef steken`] : []),
+      ];
+      return { parts, reason: reasons.join("; ") || null, ended };
     },
     [moment, SEEK_MS] as const,
   );
@@ -225,17 +306,21 @@ function record(page: Page, moment: { from: number | null; seconds: number }): P
 function finish(page: Page): Promise<{ bytes: number; contentType: string }> {
   return page.evaluate(async () => {
     const state = (window as unknown as { __loepRecording: InPage }).__loepRecording;
-    const { player, recorder, before } = state;
+    const { player, recorder, before, source } = state;
+    state.over = true;
     if (recorder.state !== "inactive") {
       const stopped = new Promise((resolve) => recorder.addEventListener("stop", resolve, { once: true }));
       recorder.stop();
-      await stopped;
+      await Promise.race([stopped, new Promise((resolve) => setTimeout(resolve, 2000))]);
     }
     for (const track of before.hiddenTracks) track.mode = "disabled";
     player.loop = before.loop;
     player.muted = before.muted;
+    player.playbackRate = before.playbackRate;
     if (before.paused) player.pause();
-    if (Number.isFinite(player.duration)) player.currentTime = before.currentTime;
+    if (player.currentSrc === source.address && Number.isFinite(player.duration)) player.currentTime = before.currentTime;
+    // What played by itself goes on: recorded to its end it would stand still, and a check of 2.2.2 after this would find nothing moving.
+    if (!before.paused) void player.play().catch(() => undefined);
     state.file = new Blob(state.parts, { type: recorder.mimeType });
     return { bytes: state.file.size, contentType: recorder.mimeType.split(";")[0]! };
   });
@@ -278,31 +363,64 @@ async function pictureOnPage(page: Page, path: string[], to: string): Promise<{ 
 /**
  * Play the audio or video element at `path` and record it to `to`. `page` is the page, or an embedded frame as a page.
  * `pictureAt` names the file for a picture of the player. The player is started when it stands still, without
- * sound, and is put back as it was. When the browser or the player refuses, the reason says so.
+ * sound, and is put back as it was. When the browser or the player refuses, the reason says so. Meanwhile the page sends
+ * nothing and goes nowhere: a press on play is there to start a film.
  */
-export async function recordMedia(page: Page, path: string[], to: string, pictureAt: (index: number) => string): Promise<Recorded> {
+export async function recordMedia(page: Page, path: string[], to: string, pictureAt: (index: number) => string, sampling = SAMPLING): Promise<Recorded> {
+  const context = page.context();
+  const stay = (route: Route): Promise<void> => {
+    const request = route.request();
+    if (!request.isNavigationRequest()) return route.fallback();
+    let within = false;
+    try {
+      within = request.frame().parentFrame() !== null && request.frame() !== page.mainFrame();
+    } catch {
+      // A window that is only just opening has no frame yet.
+    }
+    return within ? route.fallback() : route.fulfill({ status: 204, body: "" });
+  };
+  return withWritesHeld(context, async () => {
+    await context.route("**/*", stay);
+    try {
+      return await recordHeld(page, path, to, pictureAt, sampling);
+    } finally {
+      await context.unroute("**/*", stay).catch(() => undefined);
+    }
+  });
+}
+
+async function recordHeld(page: Page, path: string[], to: string, pictureAt: (index: number) => string, sampling: typeof SAMPLING): Promise<Recorded> {
   const recorded = await withinTime(RECORDING_LIMIT_MS, async (): Promise<Recorded> => {
     const started = Date.now();
     const ready = await prepare(page, path);
     if (!ready.ok) return ready;
-    const recording: Recording = { filmSeconds: ready.filmSeconds === null ? null : round(ready.filmSeconds), whole: false, moments: [], onPage: [], missedNl: [] };
-    const wanted = momentsOf(ready.filmSeconds);
+    const recording: Recording = { filmSeconds: round(ready.filmSeconds), whole: false, moments: [], onPage: [], missedNl: [], notesNl: [] };
+    const wanted = momentsOf(ready.filmSeconds, sampling);
+    const missed = (from: number, reason: string): void => void (from < wanted.length && recording.missedNl.push(`${wanted.length - from} van de ${wanted.length} momenten: ${reason}`));
     for (const [index, moment] of wanted.entries()) {
       if (Date.now() - started > LAST_BEGIN_MS) {
-        recording.missedNl.push(`${wanted.length - index} van de ${wanted.length} momenten niet opgenomen: de speler was te traag`);
+        missed(index, "de speler was te traag");
         break;
       }
-      const picture = new Promise((resolve) => setTimeout(resolve, (moment.seconds * 1000) / 2)).then(() => pictureOnPage(page, path, pictureAt(index + 1))).catch((error: Error) => error);
-      const { parts, reason } = await record(page, moment);
+      let timer: NodeJS.Timeout | undefined;
+      const picture = new Promise((resolve) => void (timer = setTimeout(resolve, (moment.seconds * 1000) / 2))).then(() => pictureOnPage(page, path, pictureAt(index + 1))).catch((error: Error) => error);
+      const { parts, reason, ended } = await record(page, moment);
       recording.moments.push(...parts.map((part) => ({ from: round(part.from), to: round(part.to), inFile: round(part.inFile) })));
-      if (reason) recording.missedNl.push(reason);
-      else {
+      if (reason) {
+        clearTimeout(timer);
+        recording.missedNl.push(reason);
+      } else {
         const taken = await picture;
-        if (taken instanceof Error) recording.missedNl.push(`geen afbeelding van de speler op ${Math.round(parts[0]!.from)}s: ${taken.message.split("\n")[0]}`);
+        if (taken instanceof Error) recording.notesNl.push(`geen afbeelding van de speler op ${Math.round(parts[0]!.from)}s: ${taken.message.split("\n")[0]}`);
         else if (taken) recording.onPage.push(taken);
       }
+      if (ended) {
+        missed(index + 1, "na het vorige moment was er niets meer op te nemen");
+        break;
+      }
     }
-    recording.whole = wanted.length === 1 && wanted[0]!.from !== null && recording.moments.length > 0 && (recording.moments.at(-1)?.to ?? 0) >= (recording.filmSeconds ?? 0) - 1;
+    recording.whole = wanted.length === 1 && recording.missedNl.length === 0 && recording.moments.reduce((sum, moment) => sum + moment.to - moment.from, 0) >= recording.filmSeconds - 1;
+    if (wanted.length === 1 && !recording.whole && recording.missedNl.length === 0) recording.missedNl.push("een deel van de stream");
     // Read while the text tracks are still on: their lines are then there.
     const facts = await elementFactsIn(page, path);
     const { bytes, contentType } = await finish(page);
@@ -313,6 +431,6 @@ export async function recordMedia(page: Page, path: string[], to: string, pictur
   });
   // Out of time: the player may still be playing.
   if (!recorded.ok) await withinTime(3000, () => finish(page));
-  await page.evaluate(() => delete (window as unknown as { __loepRecording?: unknown }).__loepRecording).catch(() => undefined);
+  await withinTime(3000, () => page.evaluate(() => delete (window as unknown as { __loepRecording?: unknown }).__loepRecording));
   return recorded.ok ? recorded.value : { ok: false, reason: `de speler was niet op te nemen: ${recorded.reason}` };
 }

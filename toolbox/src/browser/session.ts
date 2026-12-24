@@ -18,6 +18,8 @@ import { frameAsPage } from "./frame.ts";
 import { holdsConnection, holdsFrame } from "./hold.ts";
 import { gotoEnd, ONWARD_HEADER, onwardPage, passOnwardPage, REFUSED_ANSWER } from "./onward.ts";
 import { boundaryForContext, markInsideBoundary, shieldedFetch, shieldOf } from "./boundary.ts";
+import { privateFromPublicSite } from "../lib/origins.ts";
+import { answerWorkerScript, asksWorkerScript, socketWantedBy, watchWorkers } from "./workers.ts";
 import { scriptsInFlight, trackRequests, waitForQuietNetwork, type SettleNote } from "./settle.ts";
 
 /** The read-only helper library that is injected into every page under test. */
@@ -122,6 +124,10 @@ async function inTurn(context: BrowserContext, origin: string, work: () => Promi
 /** Let a request go on: to the network, or in a context that opens no connection, through the proxy from here. The one way a request of a browser leaves, other than what a page holds already. */
 export async function proceed(route: Route, context: BrowserContext, mayFollow: MayGo = () => true): Promise<void> {
   const url = route.request().url();
+  if (/^https?:/i.test(url) && asksWorkerScript(route.request())) {
+    // The page went away while the script was on its way; there is nobody left to answer.
+    return answerWorkerScript(route, mayFollow, RENDERING.navigationTimeoutMs).catch(() => route.abort("failed").catch(() => undefined));
+  }
   if (!withoutConnections.has(context) || !/^https?:/i.test(url)) return route.continue();
   await inTurn(context, new URL(url).origin, async () => {
     try {
@@ -614,6 +620,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   if (boundary.proxy && browser.browserType().name() === "webkit") withoutConnections.add(context);
   if (boundary.proxy) await markInsideBoundary(context, runDir!, boundary.proxy);
   context.setDefaultNavigationTimeout(RENDERING.navigationTimeoutMs);
+  await watchWorkers(context);
   // Settling counts the requests of a page, also those from before it was asked to settle.
   context.on("page", trackRequests);
   const viaCloudflare = new Set<string>();
@@ -681,6 +688,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
       countRefusal(guard, route.request());
       return route.request().isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient");
     };
+    if (socketWantedBy(route.request().url()) !== null) return refuse();
     // Logging out ends the session for everything that comes after: such a request never leaves, whatever its method.
     const personal = writes?.runDir !== undefined && shieldForRun(writes.runDir)?.touchesGuarded(route.request().url());
     if (logsOut(route.request().url()) && !personal) return refuse();
@@ -694,6 +702,8 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     if (method === "GET" || method === "HEAD") {
       // A part of the site the run leaves out (inventory --exclude-path): the sweep opens no page there, as a session does not.
       if (scope && route.request().isNavigationRequest() && excludedPageNl(scope, route.request().url()) !== null) return refuse();
+      // An address in a local network is no part of a site on the internet, and does not open here either (see `readsOutside`).
+      if (scope && privateFromPublicSite(route.request().url(), (scope.siteHosts ?? scope.hosts).map((host) => `https://${host}`))) return refuse();
       // A window of another party is in the scope, but is that other party: only a read of the site itself goes without asking whether it carries a secret of the run.
       if (scope && !onSite(scope, route.request().url())) return refuseLeaving(route, context, scope).then((refused) => (refused ? undefined : openRead(route)));
       return openRead(route);

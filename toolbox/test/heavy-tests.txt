@@ -80,6 +80,7 @@ test/state-not-loaded.test.ts
 test/state-picture.test.ts
 test/state-walk-start.test.ts
 test/states-units.test.ts
+test/stream-state.test.ts
 test/stream.test.ts
 test/status-after-submit.test.ts
 test/sweep-check-writes.test.ts
@@ -93,3 +94,4 @@ test/trigger-probe.test.ts
 test/upload.test.ts
 test/voiceover-session.test.ts
 test/writes.test.ts
+test/workers.test.ts
