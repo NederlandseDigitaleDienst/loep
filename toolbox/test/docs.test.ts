@@ -1035,6 +1035,13 @@ test("procedure 3.3.4 leaves a held-back request open only after the decision ru
   assert.match(step, /Pas eerst de beslisregels toe; keurt geen daarvan af, dan blijft het een open punt `versturen niet toegestaan:`/);
 });
 
+test("procedure 3.3.4 does not fail on a sentence that only says an action cannot be undone", () => {
+  const text = read("procedures/3.3.4.md");
+  const rules = text.slice(text.indexOf("## Beslisregels"), text.indexOf("## Bewijs bij goedkeuring"));
+  assert.match(rules, /Een zin dat de handeling niet terug te draaien of definitief is, of dat u geld niet terugkrijgt, is daarvoor niet genoeg/);
+  assert.match(rules.split("\n").find((line) => line.startsWith("- R6."))!, /ook als de pagina zegt dat de handeling niet terug te draaien is/);
+});
+
 /** The words of a person in general and the pronouns that gender them come from `src/lib/gender.ts`: the same recognition as `render` uses (#735). */
 /** Sentences where the pronoun is about a thing, not a person: they may stay. */
 const ABOUT_A_THING = [
