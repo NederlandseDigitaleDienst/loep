@@ -3,12 +3,13 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { after, before, mock, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { encode as encodeJpeg } from "jpeg-js";
 import { PNG } from "pngjs";
-import { crc32 } from "node:zlib";
+import { crc32, deflateRawSync } from "node:zlib";
 import { documents as measureDocuments, MAX_DOCUMENT_BYTES } from "../src/commands/documents.ts";
+import { sweepStep } from "../src/commands/sweep.ts";
 import { inventory, probeDocument, type Inventory } from "../src/commands/inventory.ts";
 import { buildSample, chooseDocuments, DOCUMENT_CENSUS_LIMIT, withDocuments } from "../src/commands/sample.ts";
 import { measureOffice } from "../src/instruments/documents/office.ts";
@@ -21,7 +22,8 @@ import { documents as documentsExtractor } from "../src/lib/document-evidence.ts
 import { render } from "../src/commands/render.ts";
 import { canonicalJson } from "../src/lib/canonical.ts";
 import { mergeFindings } from "../src/lib/defects.ts";
-import { documentKind, documentScopeNl, kindOfContent, kindOfContentType, loadDocuments, REDIRECTS_ELSEWHERE_NL, type DocumentFacts, type EvaluationDocuments, type InventoryDocument } from "../src/lib/documents.ts";
+import { documentKind, documentScopeNl, evaluationDocuments, kindOfContent, kindOfContentType, loadDocuments, REDIRECTS_ELSEWHERE_NL, type DocumentFacts, type EvaluationDocuments, type InventoryDocument } from "../src/lib/documents.ts";
+import { renderHtml } from "../src/lib/report-html.ts";
 import { deriveReport, renderMarkdown } from "../src/lib/report-markdown.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { buildDossier } from "../src/lib/dossier.ts";
@@ -852,7 +854,7 @@ test("a png too large to decode is not decoded: the size in its header is checke
   const dir = join(scratch, "huge-png");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "huge.png"), header);
-  await assert.rejects(measureImage(join(dir, "huge.png"), join(dir, "page-1.png"), dir), /400 miljoen pixels; de grens is 50 miljoen/);
+  await assert.rejects(measureImage(join(dir, "huge.png"), join(dir, "page-1.png"), dir), /met 400 miljoen pixels groter dan de 50 miljoen die loep inleest/);
 });
 
 test("a file nobody could place is read as text in another character set, and a zip that is no office file is not read", async () => {
@@ -904,9 +906,113 @@ test("a report of 72 MB is within the limit, and a document above it is not fetc
   // The size the server gave in the inventory is enough: nothing is asked of the site.
   const chosen = [{ label: "D01", url: "https://site.example/groot.pdf", kind: "pdf", slug: "groot", reason: "test", linkedFrom: [], bytes: MAX_DOCUMENT_BYTES + 1, lastModified: null }];
   await writeJson(join(run, "sample.json"), { documents: chosen });
-  assert.deepEqual(await measureDocuments(run), { documents: 1, read: 0, notRead: 0, failed: 1 });
-  const facts = loadDocuments(run, chosen as never)[0]!.facts!;
+  assert.deepEqual(await measureDocuments(run), { documents: 1, read: 0, notRead: 0, failed: 1, limited: 1 });
+  const loaded = loadDocuments(run, chosen as never);
+  const facts = loaded[0]!.facts!;
   assert.deepEqual([facts.status, facts.limit], ["failed", "size"]);
+  assert.equal(facts.reasonNl, "het bestand is met 251 MB groter dan de 250 MB die loep inleest");
+  // The limit travels to the evaluation, where the report reads it.
+  const item = evaluationDocuments(loaded, { onSite: 1, byKind: { pdf: 1 }, elsewhere: 0, notChosen: 0, notChosenByKind: {} }, ["1.1.1"]).items[0]!;
+  assert.deepEqual([item.status, item.limit, item.reasonNl], ["failed", "size", facts.reasonNl]);
+  const [line] = await sweepStep("documents", { run });
+  assert.equal(line, "1 documenten: 0 ingelezen, 0 van een soort die niet wordt ingelezen, 0 niet op te halen of te openen, 1 niet ingelezen door een grens van loep");
+});
+
+/** A run whose sample is these files, served by a site of its own. */
+async function runOfFiles(name: string, files: { path: string; kind: string; body: Buffer }[], respond?: Parameters<typeof createServer>[1]): Promise<{ run: string; facts: () => DocumentFacts[]; close: () => Promise<void> }> {
+  const site = createServer(respond ?? ((request, response) => void response.writeHead(200).end(files.find((file) => file.path === request.url)!.body)));
+  await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+  const address = `http://127.0.0.1:${(site.address() as { port: number }).port}`;
+  const run = join(scratch, name);
+  mkdirSync(run, { recursive: true });
+  await writeJson(join(run, "inventory.json"), { baseUrl: `${address}/`, origin: address, pages: [] });
+  const chosen = files.map((file, index) => ({ label: `D0${index + 1}`, url: `${address}${file.path}`, kind: file.kind, slug: `file-${index + 1}`, reason: "test", linkedFrom: [], bytes: null, lastModified: null }));
+  await writeJson(join(run, "sample.json"), { documents: chosen });
+  const close = () => new Promise<void>((resolve) => {
+    site.close(() => resolve());
+    site.closeAllConnections();
+  });
+  return { run, facts: () => loadDocuments(run, chosen as never).map((document) => document.facts!), close };
+}
+
+test("a picture with too many pixels and an office file with a part that is too large name their own limit, and a broken file has none", async () => {
+  const png = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);
+  png.writeUInt32BE(20_000, 16);
+  png.writeUInt32BE(20_000, 20);
+  // A small jpg whose header claims another size: the decoder checks that before it reads the picture.
+  const jpg = (width: number, height: number): Buffer => {
+    const bytes = Buffer.from(encodeJpeg({ width: 8, height: 8, data: Buffer.alloc(8 * 8 * 4, 255) }, 80).data);
+    const frame = bytes.indexOf(Buffer.from([0xff, 0xc0]));
+    bytes.writeUInt16BE(height, frame + 5);
+    bytes.writeUInt16BE(width, frame + 7);
+    return bytes;
+  };
+  // The part says it is 65 MB: refused before anything is unpacked.
+  const said = zip({ "word/document.xml": "<w:document/>" });
+  said.writeUInt32LE(65 * 1024 * 1024, said.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02])) + 24);
+  // The part says it is small and unpacks to more than 64 MB.
+  const packed = deflateRawSync(Buffer.alloc(65 * 1024 * 1024));
+  const body = Buffer.concat([zip({ "word/document.xml": "" }).subarray(0, 30 + "word/document.xml".length), packed]);
+  const central = Buffer.alloc(46 + "word/document.xml".length);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(8, 10);
+  central.writeUInt32LE(packed.length, 20);
+  central.writeUInt32LE(100, 24);
+  central.writeUInt16LE("word/document.xml".length, 28);
+  central.write("word/document.xml", 46, "latin1");
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length, 12);
+  end.writeUInt32LE(body.length, 16);
+  const site = await runOfFiles("run-own-limits", [
+    { path: "/kaart.png", kind: "image", body: png },
+    { path: "/kaart.jpg", kind: "image", body: jpg(10_000, 10_000) },
+    { path: "/foto.jpg", kind: "image", body: jpg(7_000, 7_000) },
+    { path: "/groot.docx", kind: "docx", body: said },
+    { path: "/verborgen.docx", kind: "docx", body: Buffer.concat([body, central, end]) },
+    { path: "/kapot.docx", kind: "docx", body: Buffer.from("geen zip") },
+  ]);
+  try {
+    assert.deepEqual(await measureDocuments(site.run), { documents: 6, read: 0, notRead: 0, failed: 6, limited: 5 });
+    assert.deepEqual(site.facts().map((facts) => [facts.limit, facts.reasonNl]), [
+      ["size", "de afbeelding is met 400 miljoen pixels groter dan de 50 miljoen die loep inleest"],
+      ["size", "de afbeelding is groter dan de 50 miljoen pixels die loep inleest"],
+      ["size", "de afbeelding vraagt meer dan de 512 MB geheugen die loep ervoor gebruikt"],
+      ["size", "het onderdeel word/document.xml in het bestand is groter dan de 64 MB die loep per onderdeel inleest"],
+      ["size", "het onderdeel word/document.xml in het bestand is groter dan de 64 MB die loep per onderdeel inleest"],
+      [undefined, "het bestand is geen zip-archief; een kantoorbestand van deze soort hoort dat te zijn"],
+    ]);
+  } finally {
+    await site.close();
+  }
+});
+
+test("a download that is still going when the time is up names the limit of loep on time", async () => {
+  // The site sends the start of the file and then nothing more.
+  const site = await runOfFiles("run-slow", [{ path: "/traag.pdf", kind: "pdf", body: Buffer.alloc(0) }], (_request, response) => {
+    response.writeHead(200, { "content-type": "application/pdf" });
+    response.write("%PDF-1.7\n");
+  });
+  const started = join(site.run, "documents", "file-1", "original.pdf");
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const measured = measureDocuments(site.run);
+    const giveUp = performance.now() + 30_000;
+    while (!(existsSync(started) && readFileSync(started).length > 0)) {
+      assert.ok(performance.now() < giveUp, "the start of the file never arrived");
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    mock.timers.tick(300_000);
+    assert.deepEqual(await measured, { documents: 1, read: 0, notRead: 0, failed: 1, limited: 1 });
+  } finally {
+    mock.timers.reset();
+    await site.close();
+  }
+  const facts = site.facts()[0]!;
+  assert.deepEqual([facts.status, facts.limit, facts.reasonNl], ["failed", "time", "het ophalen duurde langer dan de 5 minuten die loep wacht"]);
+  assert.ok(!existsSync(started), "the part that arrived is not kept");
 });
 
 test("an observation of a document counts as one that can be made again, without a page being open", () => {
@@ -1010,6 +1116,43 @@ test("the scope and the limitations say which documents were read, which were no
   assert.match(limited, /heeft 114800 gevonden pagina's niet bezocht\. Daar kunnen documenten staan\./);
   assert.match(limited, /een uitkomst "voldoet" zegt niets over documenten op de site/);
   assert.ok(!documentScopeNl(REPORTED, "https://voorbeeld.overheid.example", 4, 10).limitationsNl.join("\n").includes("grens"), "with documents in the sample the limit is not about documents");
+});
+
+test("a document that ran into a limit of loep is not blamed on the site, and a real 404 keeps its own words", () => {
+  const base = REPORTED.items[2]!;
+  const items: EvaluationDocuments["items"] = [
+    REPORTED.items[0]!,
+    { ...base, label: "D02", limit: "size", reasonNl: "het bestand is met 300 MB groter dan de 250 MB die loep inleest" },
+    { ...base, label: "D03", limit: "time", reasonNl: "het ophalen duurde langer dan de 5 minuten die loep wacht" },
+    { ...base, label: "D04" },
+  ];
+  const documents = { ...REPORTED, items };
+  const limitations = documentScopeNl(documents, "https://voorbeeld.overheid.example", 4).limitationsNl;
+  assert.ok(limitations.includes('Document D02 is niet ingelezen door een grens van loep, want het bestand is met 300 MB groter dan de 250 MB die loep inleest. Document D03 is niet ingelezen door een grens van loep, want het ophalen duurde langer dan de 5 minuten die loep wacht. Deze documenten zijn niet onderzocht. Een uitkomst "voldoet" geldt er niet voor.'), limitations.join("\n"));
+  assert.ok(limitations.includes("1 document was niet op te halen of niet te openen en is niet onderzocht: D04 (niet op te halen: de server antwoordt met 404)."), limitations.join("\n"));
+  const evaluation = exampleEvaluation();
+  evaluation.documents = documents;
+  assert.deepEqual(deriveReport(evaluation).documents!.rows.slice(1).map((row) => row.statusNl), [
+    "Niet ingelezen door een grens van loep, want het bestand is met 300 MB groter dan de 250 MB die loep inleest",
+    "Niet ingelezen door een grens van loep, want het ophalen duurde langer dan de 5 minuten die loep wacht",
+    "Niet op te halen of te openen: niet op te halen: de server antwoordt met 404",
+  ]);
+  const html = renderHtml(evaluation);
+  assert.match(html, /Niet ingelezen door een grens van loep, want het bestand is met 300 MB/);
+});
+
+test("without open criteria the status line says that this does not hold for documents that were not read", () => {
+  const evaluation = exampleEvaluation();
+  for (const criterion of evaluation.criteria) if (criterion.outcome === "cantTell") criterion.outcome = "passed";
+  const said = (items: EvaluationDocuments["items"] | null): string => {
+    if (items) evaluation.documents = { ...REPORTED, items };
+    return deriveReport(evaluation).statusLine.openNl;
+  };
+  const none = "Open criteria: geen. Elk criterium heeft een oordeel.";
+  assert.equal(said(null), none);
+  assert.equal(said(REPORTED.items.slice(0, 1)), none);
+  assert.equal(said(REPORTED.items.slice(0, 2)), `${none} Dat oordeel geldt niet voor het document uit de steekproef dat niet is ingelezen.`);
+  assert.equal(said(REPORTED.items), `${none} Dat oordeel geldt niet voor de 2 documenten uit de steekproef die niet zijn ingelezen.`);
 });
 
 test("the limitations name the pdf documents whose tag text was not read, with the criteria that are less certain", () => {
