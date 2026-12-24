@@ -191,6 +191,13 @@ test("the dossier of 1.2.2 turns missing subtitles into burned-in ones when the 
   const partly = { duringSpeech: 6, withLine: 3, followSpeech: 2, lines: [] };
   assert.match(signals(file({ burnedIn: partly, disagree: ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"] }))[0]!, /^mogelijk ingebrande ondertitels op een deel van de beelden.*op 3 van de 6 beelden.*2 van de 6 beelden tonen wat er dan gezegd wordt/);
   assert.match(signals(file({ burnedInLikely: true, disagree: ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"] }))[0]!, /^mogelijk ingebrande ondertitels: .* Open de beelden/);
+  // Only the beginning was heard: what is said later may name it, so the signal says that this is no ground (#979).
+  const shown = [{ atSeconds: 9, image: "media/01/frames/01.png", text: "Subsidie vragen oktober", words: ["subsidie", "vragen", "oktober"], alsoNotInPageText: ["subsidie", "vragen", "oktober"] }];
+  const partial = { heardUntilSeconds: 104, durationSeconds: 253, wordsKnown: false };
+  for (const criterion of ["1.2.3", "1.2.5"]) {
+    assert.match(signals(file({ shownNotSpoken: shown, partial }), criterion)[0]!, /in het deel dat is beluisterd \(tot 1:44\); .*geen grond om af te keuren/);
+    assert.doesNotMatch(signals(file({ shownNotSpoken: shown, partial: { ...partial, wordsKnown: true } }), criterion)[0]!, /geen grond/);
+  }
   const unread = file({ captionTracks: 1, disagree: ["ondertitelspoor niet gelezen: captions nl, de server antwoordt met 404"] });
   assert.deepEqual(signals(unread), []);
   assert.deepEqual(rowsOf({ version: 1, method: "", limits: {} as Listened["limits"], files: [unread] }, "1.2.2")[0]!.tracksNotReadNl, ["ondertitelspoor niet gelezen: captions nl, de server antwoordt met 404"]);

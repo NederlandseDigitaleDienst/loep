@@ -4,7 +4,7 @@
  * them as `signalsNl`. A signal is a fact that points at a possible defect; the judge decides.
  */
 import type { ListenedFile } from "../commands/listen-media.ts";
-import { burnedInNl, SPEECH_MARGIN } from "../instruments/listen-media.ts";
+import { burnedInNl, minutes, SPEECH_MARGIN } from "../instruments/listen-media.ts";
 import type { RunData } from "./rundata.ts";
 
 /** A still picture tells something only it tells when at least this many of its words are said nowhere: fewer is what text recognition makes of a logo or a frame. */
@@ -26,6 +26,7 @@ function base(file: ListenedFile): Record<string, unknown> {
     ...(file.reasonNl ? { reasonNl: file.reasonNl } : {}),
     ...(file.status === "listened" ? { durationSeconds: file.durationSeconds ?? null } : {}),
     ...(file.cut ? { cut: file.cut } : {}),
+    ...(file.partial ? { partial: file.partial } : {}),
     ...(file.noAnswer ? { noAnswer: file.noAnswer } : {}),
   };
 }
@@ -40,7 +41,9 @@ const speaks = (file: ListenedFile): boolean => file.speechPresent === true;
 
 function shownSignals(file: ListenedFile, key: "words" | "alsoNotInPageText", what: string): string[] {
   if ((file.descriptionTracks ?? 0) > 0 || file.languageDiffers) return [];
-  return (file.shownNotSpoken ?? []).filter((still) => still[key].length >= SHOWN_WORDS_MARGIN).map((still) => `kandidaat: op ${still.atSeconds}s staat tekst in beeld die ${what}: ${still[key].join(" ")}. Open het beeld (${still.image}) en kijk of het informatie is`);
+  // Of the rest of the file the words are not known: they may name it there (#979).
+  const unheard = file.partial && !file.partial.wordsKnown ? ` in het deel dat is beluisterd (tot ${minutes(file.partial.heardUntilSeconds)}); wat daarna wordt gezegd is niet bekend, dus dit is geen grond om af te keuren` : "";
+  return (file.shownNotSpoken ?? []).filter((still) => still[key].length >= SHOWN_WORDS_MARGIN).map((still) => `kandidaat: op ${still.atSeconds}s staat tekst in beeld die ${what}${unheard}: ${still[key].join(" ")}. Open het beeld (${still.image}) en kijk of het informatie is`);
 }
 
 /** When whisper heard another language than the page gives the element, its words are no ground for comparing: said instead of a signal. */

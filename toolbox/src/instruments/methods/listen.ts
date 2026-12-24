@@ -145,7 +145,8 @@ export async function soundOf(path: string, durationSeconds: number | null): Pro
       open = null;
     }
   }
-  const seconds = round(Math.min(MAX_MEDIA_SECONDS, Math.max(heard, durationSeconds ?? 0, ...silences.map((silence) => silence.to))));
+  // How far the sound went is what counts: a file that was cut off still names its whole duration (#979).
+  const seconds = round(Math.min(MAX_MEDIA_SECONDS, heard > 0 ? Math.max(heard, ...silences.map((silence) => silence.to)) : (durationSeconds ?? 0)));
   if (open !== null) silences.push({ from: round(open), to: seconds });
   const silentSeconds = round(silences.reduce((sum, silence) => sum + silence.to - silence.from, 0));
   const level = (name: string): number | null => {

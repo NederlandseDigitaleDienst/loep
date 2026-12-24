@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { compareSpeech, countFlashes, nearly, notSpoken, parseWebVtt, pictureOf, probeMedia, saidAt, soundOf, soundWithoutSpeech, stills, stillTimes, followsSpeech, words } from "../src/instruments/methods/listen.ts";
-import { binary, binaryCommand, modelOf, modelSha256, whisperModel } from "../src/instruments/methods/registry.ts";
+import { INPAGE_PATH, launchBrowser } from "../src/browser/session.ts";
+import { decodeMedia, elementFactsIn, readTracks, weighListening } from "../src/instruments/listen-media.ts";
+import { binary, binaryCommand, methodById, modelOf, modelSha256, whisperModel } from "../src/instruments/methods/registry.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { SPEECH_MARGIN } from "../src/session/media-command.ts";
 import type { Observation } from "../src/session/observations.ts";
@@ -213,6 +215,68 @@ test("a small line of subtitles low in the picture is read, with and without a b
     assert.deepEqual(taken.map((still) => followsSpeech({ ...still, text: "" }, speech)), [true, true], "the lowest quarter alone is enough");
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a file that was cut off is listened to and looked at as far as it goes, and what comes later does not count as missing (#979)", async (context) => {
+  if (!(await binary("ffmpeg")).available) return context.skip("geen ffmpeg op deze machine");
+  const dir = tempDir("loep-listen-cut-");
+  try {
+    const [whole, cut] = [join(dir, "heel.mp4"), join(dir, "deel.mp4")];
+    execFileSync(binaryCommand("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=10", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "40", "-c:v", "mpeg4", "-c:a", "aac", "-movflags", "+faststart", whole]);
+    const bytes = readFileSync(whole);
+    writeFileSync(cut, bytes.subarray(0, Math.floor(bytes.length / 2)));
+    const places = { trackFile: () => "", framesDir: join(dir, "frames"), transcriptPath: "", relative: (path: string) => path };
+    const ran = await decodeMedia(cut, dir, places, {});
+    assert.ok(ran.ok);
+    const decoded = ran.value.result;
+    assert.equal(Math.round(decoded.streams.durationSeconds!), 40, "the file still names its whole duration");
+    assert.ok(decoded.sound!.seconds > 10 && decoded.sound!.seconds < 30, `${decoded.sound!.seconds}`);
+    assert.ok(decoded.sound!.soundSeconds < 30, "what was not fetched is not counted as sound");
+    assert.ok(decoded.stills.length >= 4 && decoded.stills.every((still) => still.atSeconds < 30), JSON.stringify(decoded.stills.map((still) => still.atSeconds)));
+
+    // The subtitles name after the cut what a picture shows before it.
+    const shown = { ...decoded, stills: [{ ...decoded.stills[0]!, text: "Subsidie vragen vóór oktober", lowerText: "" }] };
+    const answer = (id: string, result: unknown) => ({ ok: true as const, value: { method: methodById(id).method, implementation: methodById(id).implementation, version: "test", result } });
+    const said = [{ from: 1, to: 9, text: "Welkom bij deze uitleg over geld voor uw woning" }];
+    const transcript = { language: "nl", languageFrom: "page", detected: "nl", segments: said, sounds: [], words: 9, text: said[0]!.text };
+    const facts = { tag: "video", src: "https://voorbeeld.example/uitleg.mp4", sources: [], tracks: [], lang: "nl", section: { text: "", links: [] } };
+    const fileRecord = { url: facts.src, bytes: 1, sha256: "", contentType: "video/mp4", truncated: "size" as const };
+    const weigh = (tracks: unknown[]) => weighListening({ facts, tracks: answer("text-tracks", tracks) as never, answers: [answer("whisper", transcript), answer("ffmpeg", shown)] as never, pending: [], notRead: null, streams: decoded.streams, fileRecord });
+    const without = weigh([]);
+    assert.deepEqual(without.partial, { heardUntilSeconds: decoded.sound!.seconds, durationSeconds: decoded.streams.durationSeconds, wordsKnown: false });
+    assert.ok(without.cut.some((line) => /^gedeeltelijk beluisterd, tot 0:\d\d van 0:40; wat daarna wordt gezegd/.test(line)), JSON.stringify(without.cut));
+    assert.deepEqual(without.pictures[0]!.notSpoken, ["subsidie", "vragen", "oktober"]);
+    const cues = [{ from: 1, to: 9, text: said[0]!.text }, { from: 36, to: 39, text: "Vraag de subsidie aan en stel uw vragen vóór oktober" }];
+    const captions = weigh([{ kind: "captions", language: "nl", label: "", src: "https://voorbeeld.example/uitleg.srt", source: "track", cues }]);
+    assert.deepEqual([captions.partial?.wordsKnown, captions.pictures[0]!.notSpoken], [true, []]);
+    assert.equal(captions.best?.heard, 1, "the cues after the cut are not compared with speech that was not fetched");
+    assert.deepEqual(captions.differences, []);
+    // The same words behind a link: known, and still no subtitles of the player.
+    const linked = weigh([{ kind: "linked", language: "nl", label: "Ondertitels (srt)", src: "https://voorbeeld.example/uitleg.srt", source: "track", cues }]);
+    assert.deepEqual(linked.pictures[0]!.notSpoken, []);
+    assert.match(linked.differences[0]!, /het element heeft geen ondertitels$/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a subtitle file behind a link next to the player is read as the words of the film (#979)", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.addInitScript({ path: INPAGE_PATH });
+    await page.goto(`${fixture.origins.defect}/raadsvergadering.html`);
+    await page.locator("video").first().evaluate((video) => ((video.id = "film"), video.insertAdjacentHTML("afterend", '<p><a href="/media/raad.srt" hreflang="nl">Ondertitels</a> <a href="/contact.html">Contact</a></p><video id="leeg"><track kind="captions" srclang="nl"></video>')));
+    const facts = await elementFactsIn(page, ["#film"]);
+    assert.deepEqual(facts!.tracks, [{ kind: "linked", language: "nl", label: "Ondertitels", src: `${fixture.origins.defect}/media/raad.srt`, cues: null }]);
+    // A track element without a file says so, instead of "no reason known".
+    const empty = await elementFactsIn(page, ["#leeg"]);
+    const read = await readTracks(empty!, async () => ({ ok: false, reason: "niet gevraagd" }), { trackFile: () => "", framesDir: "", transcriptPath: "", relative: (path) => path }, {});
+    assert.ok(read.ok);
+    assert.match(read.value.result.find((track) => track.kind === "captions")!.reason!, /^het track-element noemt geen bestand/);
+  } finally {
+    await browser.close();
   }
 });
 

@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { decodeMedia, fetchMediaFile, FFMPEG_LIMIT_MS, hearMedia, languageOf, likelyBurnedIn, MAX_MEDIA_BYTES, MEDIA_DOWNLOAD_MS, MIN_SPEECH_WORDS, readTracks, SPEECH_MARGIN, weighListening, WHISPER_LIMIT_MS, workFile, type ElementFacts, type FetchFile, type Listening, type ListenPlaces, type BurnedIn } from "../instruments/listen-media.ts";
+import { decodeMedia, fetchMediaFile, FFMPEG_LIMIT_MS, hearMedia, languageOf, likelyBurnedIn, MAX_MEDIA_BYTES, MEDIA_DOWNLOAD_MS, MIN_SPEECH_WORDS, readTracks, SPEECH_MARGIN, weighListening, WHISPER_LIMIT_MS, workFile, type ElementFacts, type FetchFile, type Listening, type ListenPlaces, type BurnedIn, type PartlyHeard } from "../instruments/listen-media.ts";
 import type { MediaElement, MediaReport } from "../instruments/media.ts";
 import { agreementLine } from "../instruments/methods.ts";
 import { MAX_MEDIA_SECONDS, notSpoken, words } from "../instruments/methods/listen.ts";
@@ -80,6 +80,8 @@ export interface ListenedFile {
   burnedIn?: BurnedIn | null;
   flashesPerSecond?: number | null;
   cut?: string[];
+  /** Set when only the beginning was listened to. */
+  partial?: PartlyHeard;
   disagree?: string[];
   methods?: string;
   noAnswer?: string[];
@@ -147,9 +149,10 @@ function sourceOf(element: MediaElement, pageUrl: string | null): string | null 
 
 /** The row of one file that was listened to: what the dossiers need, short. */
 export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | "key">, facts: ElementFacts, listening: Listening, files: { transcript: string | null; result: string }): ListenedFile {
-  const { heard, decoded, known, pageTracks, best, onPage, otherSound, pictures, burnedIn, cut, nearby, measured, differences, result } = listening;
+  const { heard, decoded, known, pageTracks, best, onPage, otherSound, pictures, burnedIn, partial, cut, nearby, measured, differences, result } = listening;
   const notRead = typeof result.notRead === "string" ? result.notRead : null;
   if (notRead) return { ...base, status: "notRead", reasonNl: notRead, result: files.result };
+  // notSpoken already left out what the subtitles say: here only the text of the page is added.
   const sectionAsSpeech = [...(heard?.segments ?? []), { from: 0, to: 0, text: facts.section.text }];
   const overlay = overlayWords(pictures.map((still) => still.text));
   const shown = pictures
@@ -188,6 +191,7 @@ export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | 
     burnedIn,
     flashesPerSecond: decoded?.flashes?.quarterOfPicture.perSecond ?? null,
     ...(cut.length > 0 ? { cut } : {}),
+    ...(partial ? { partial } : {}),
     ...(differences.length > 0 ? { disagree: differences } : {}),
     methods: agreementLine(measured),
     ...(measured.failed.length > 0 ? { noAnswer: measured.failed.map((failure) => `${idOf(failure)}: ${failure.kind === "unavailable" ? "niet beschikbaar, " : ""}${short(failure.reason, 140)}`) } : {}),

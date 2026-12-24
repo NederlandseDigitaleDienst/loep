@@ -8,6 +8,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Frame, Page } from "playwright";
 import { sha256File, writeFileAtomic } from "../lib/canonical.ts";
+import { charsetOf, decodeText } from "../lib/documents.ts";
 import { measuredBy, type Measured, type MethodFailure, type MethodResult } from "./methods.ts";
 import { compareSpeech, embeddedCues, followsSpeech, hasLine, MAX_MEDIA_SECONDS, notSpoken, parseWebVtt, pictureOf, probeMedia, saidAt, soundOf, soundWithoutSpeech, stills, stillTimes, transcribe, words, type Flashes, type MediaStreams, type Sound, type SpeechComparison, type Still, type Timed, type Transcript } from "./methods/listen.ts";
 import { idOf, knownError, runMethod, sortRan, Unavailable, type BrowserVersions, type Ran } from "./methods/registry.ts";
@@ -35,9 +36,12 @@ export const OFFSET_MARGIN_SECONDS = 2;
 export const MIN_SPEECH_WORDS = 3;
 /** A link near the element that may lead to its words as text or to a described version. */
 export const ALTERNATIVE_LINK = /transcri|uitgeschr|tekst|ondertitel|beschrijving|audiodescri|caption|description/i;
+/** The kind given to a subtitle file (srt, vtt) that is offered as a link: its words are known, but no player shows them. */
+export const LINKED_SUBTITLES = "linked";
 const FLASH_NOTE = "benadering van de drempel van 2.3.1 (aandeel van het beeld, niet van het gezichtsveld; rood niet apart), geen gecertificeerde analyse";
 
 export interface PageTrack {
+  /** The kind of the track, or LINKED_SUBTITLES for a subtitle file behind a link next to the element. */
   kind: string;
   language: string;
   label: string;
@@ -59,7 +63,7 @@ export interface ElementFacts {
 /** Read `ElementFacts` of the element at `path` in a page or frame. Runs in the page; only reads. Null when the element is gone. */
 export function elementFactsIn(where: Page | Frame, path: string[]): Promise<ElementFacts | null> {
   return where.evaluate(
-    ([chain, maxChars]) => {
+    ([chain, maxChars, linked]) => {
       const element = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain as string[]);
       if (!element) return null;
       const absolute = (value: string | null): string | null => {
@@ -73,11 +77,12 @@ export function elementFactsIn(where: Page | Frame, path: string[]): Promise<Ele
       const empty = { src: null, sources: [], tracks: [], lang: "", section: { text: "", links: [] } };
       if (element.localName !== "audio" && element.localName !== "video") return { tag: element.localName, ...empty };
       const player = element as HTMLMediaElement;
+      const cuesOf = (track: TextTrack): { from: number; to: number; text: string }[] | null => (track.cues && track.cues.length > 0 ? [...track.cues].map((cue) => ({ from: cue.startTime, to: cue.endTime, text: (cue as VTTCue).text ?? "" })) : null);
       const fromFile = [...player.querySelectorAll("track")];
-      const tracks = fromFile.map((track) => ({ kind: track.kind, language: track.srclang, label: track.label, src: absolute(track.getAttribute("src")), cues: null as { from: number; to: number; text: string }[] | null }));
+      const tracks = fromFile.map((track) => ({ kind: track.kind, language: track.srclang, label: track.label, src: absolute(track.getAttribute("src")), cues: track.getAttribute("src") ? null : cuesOf(track.track) }));
       for (const track of player.textTracks) {
         if (fromFile.some((entry) => entry.track === track)) continue;
-        tracks.push({ kind: track.kind, language: track.language, label: track.label, src: null, cues: [...(track.cues ?? [])].map((cue) => ({ from: cue.startTime, to: cue.endTime, text: (cue as VTTCue).text ?? "" })) });
+        tracks.push({ kind: track.kind, language: track.language, label: track.label, src: null, cues: cuesOf(track) ?? [] });
       }
       // The text around the element: from the heading it stands under to the next heading of that level.
       const level = (node: Element): number | null => (/^h[1-6]$/.test(node.localName) ? Number(node.localName[1]) : node.getAttribute("role") === "heading" ? Number(node.getAttribute("aria-level") ?? 2) : null);
@@ -105,8 +110,10 @@ export function elementFactsIn(where: Page | Frame, path: string[]): Promise<Ele
         const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
         for (let text = walker.nextNode(); text; text = walker.nextNode()) if (!text.parentElement?.closest("script,style,template")) texts.push(text.nodeValue ?? "");
       }
-      const links = around
-        .flatMap((part) => [...(part.matches("a[href]") ? [part] : []), ...part.querySelectorAll("a[href]")])
+      const anchors = around.flatMap((part) => [...(part.matches("a[href]") ? [part] : []), ...part.querySelectorAll("a[href]")]) as HTMLAnchorElement[];
+      // A subtitle file offered as a link next to the player holds the words of the whole film.
+      for (const link of anchors) if (/\.(srt|vtt)$/i.test(link.pathname) && !tracks.some((track) => track.src === link.href)) tracks.push({ kind: linked as string, language: link.hreflang, label: (link.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80), src: link.href, cues: null });
+      const links = anchors
         .slice(0, 10)
         .map((link) => ({ text: (link.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80), href: (link as HTMLAnchorElement).href }));
       return {
@@ -118,7 +125,7 @@ export function elementFactsIn(where: Page | Frame, path: string[]): Promise<Ele
         section: { text: texts.join(" ").replace(/\s+/g, " ").trim().slice(0, maxChars as number), links },
       };
     },
-    [path, MAX_SECTION_CHARS] as const,
+    [path, MAX_SECTION_CHARS, LINKED_SUBTITLES] as const,
   );
 }
 
@@ -162,11 +169,11 @@ export function readTracks(facts: ElementFacts, fetch: FetchFile, places: Listen
   return runMethod("text-tracks", browsers, () =>
     Promise.all(
       facts.tracks.slice(0, MAX_TRACKS).map(async (track, index): Promise<TrackRead> => {
-        if (track.src === null) return { ...track, source: "script" };
+        if (track.src === null) return { ...track, source: "script", ...(track.cues === null ? { reason: "het track-element noemt geen bestand (src) en de browser had er geen regels van" } : {}) };
         const to = places.trackFile(index + 1);
         const fetched = await fetch(track.src, to, { resourceType: "texttrack", maxBytes: MAX_TRACK_BYTES, timeoutMs: TRACK_DOWNLOAD_MS });
         if (!fetched.ok) return { ...track, source: "track", cues: null, reason: fetched.reason };
-        return { ...track, source: "track", cues: parseWebVtt(await readFile(to, "utf8")), file: places.relative(to) };
+        return { ...track, source: "track", cues: parseWebVtt(decodeText(await readFile(to), charsetOf(fetched.contentType)).text), file: places.relative(to) };
       }),
     ),
   );
@@ -220,7 +227,8 @@ export function decodeMedia(file: string, work: string, places: ListenPlaces, br
         read.video.length > 0 ? pictureOf(file, work) : null,
         Promise.all(read.subtitles.slice(0, 3).map(async (track, index) => ({ ...track, cues: await embeddedCues(file, index) }))),
       ]);
-      const duration = Math.min(MAX_MEDIA_SECONDS, read.durationSeconds ?? sound?.seconds ?? picture?.flashes.secondsMeasured ?? 0);
+      // As far as the file really goes: one that was cut off names a longer duration, and has no picture there.
+      const duration = Math.min(MAX_MEDIA_SECONDS, Math.max(sound?.seconds ?? 0, picture?.flashes.secondsMeasured ?? 0) || (read.durationSeconds ?? 0));
       const taken = picture ? await stills(file, places.framesDir, stillTimes(duration, picture.sceneChanges, MAX_STILLS, sound?.silences ?? [])) : null;
       return { streams: read, sound, embedded, sceneChanges: picture?.sceneChanges ?? [], flashes: picture?.flashes ?? null, stills: (taken?.stills ?? []).map(({ path, ...still }) => ({ ...still, image: places.relative(path) })), stillsNote: taken?.textNote ?? null };
     },
@@ -247,7 +255,9 @@ export function hearMedia(file: string, work: string, language: string | null, p
 const seconds = (value: number): string => `${Math.round(value * 10) / 10}s`;
 const percent = (share: number | null): string => (share === null ? "?" : `${Math.round(share * 100)}%`);
 const size = (bytes: number): string => (bytes >= 1024 * 1024 ? `${Math.round((bytes / 1024 / 1024) * 10) / 10} MB` : `${Math.max(1, Math.round(bytes / 1024))} kB`);
-export const trackName = (track: { kind: string; language: string | null }): string => `${track.kind} ${track.language || "?"}`;
+export const trackName = (track: { kind: string; language: string | null }): string => `${track.kind === LINKED_SUBTITLES ? "ondertitelbestand achter een link" : track.kind} ${track.language || "?"}`;
+/** "1:44" */
+export const minutes = (value: number): string => `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
 
 export interface StillRead extends Omit<Still, "path"> {
   image: string;
@@ -256,6 +266,20 @@ export interface StillRead extends Omit<Still, "path"> {
   /** Whether the picture shows the words said at that moment, as burned-in subtitles do; null when nothing is said there or the picture was not read. */
   followsSpeech: boolean | null;
 }
+
+/** A file of which only the beginning was listened to: what is said later may still name what a picture shows. */
+export interface PartlyHeard {
+  heardUntilSeconds: number;
+  /** As the file says; null when it does not. */
+  durationSeconds: number | null;
+  /** Whether subtitles give the words of the rest of the file. */
+  wordsKnown: boolean;
+}
+export const partialNl = (partial: PartlyHeard): string => `gedeeltelijk beluisterd, tot ${minutes(partial.heardUntilSeconds)}${partial.durationSeconds !== null ? ` van ${minutes(partial.durationSeconds)}` : ""}${partial.wordsKnown ? "; de woorden daarna zijn bekend uit de ondertitels" : "; wat daarna wordt gezegd of getoond, is niet bekend en telt niet als ontbrekend"}`;
+/** Tracks whose words are those that are spoken; a track with descriptions or chapters is not. */
+const WORDS_OF_SPEECH = new Set(["captions", "subtitles", LINKED_SUBTITLES]);
+/** Subtitles that reach this far into a file give the words of all of it: a film ends with music or a logo. */
+const WORDS_KNOWN_SHARE = 0.9;
 
 export interface BurnedIn {
   /** Pictures taken while somebody speaks, of which the text was read. */
@@ -307,6 +331,7 @@ export interface Listening {
   unreliable: string | null;
   pictures: StillRead[];
   burnedIn: BurnedIn | null;
+  partial: PartlyHeard | null;
   cut: string[];
   nearby: { text: string; href: string }[];
   /** The result as an observation or the run keeps it. */
@@ -333,10 +358,16 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
   const failed: MethodFailure[] = [...ran.failed, ...(tracks.ok ? [] : [tracks.failure])];
   const known = decoded?.streams ?? streams;
 
+  // A file that was cut off, or that is longer than is listened to: nothing is known of the sound after this moment (#979).
+  const partly = (fileRecord?.truncated ?? null) !== null || (known?.durationSeconds ?? 0) > MAX_MEDIA_SECONDS;
+  const reached = decoded?.sound?.seconds ?? decoded?.flashes?.secondsMeasured ?? null;
+  const heardUntil = partly && reached !== null ? reached : null;
+  const heardPart = (cues: Timed[]): Timed[] => (heardUntil === null ? cues : cues.filter((cue) => cue.from < heardUntil));
+
   // Subtitles: the tracks of the page and those inside the file, each next to the speech.
   const subtitles = [
-    ...pageTracks.filter((track) => (track.kind === "captions" || track.kind === "subtitles") && track.cues !== null).map((track) => ({ track: trackName(track), cues: track.cues! })),
-    ...(decoded?.embedded ?? []).filter((track) => track.cues !== null).map((track) => ({ track: `in het bestand ${track.language ?? "?"}`, cues: track.cues! })),
+    ...pageTracks.filter((track) => (track.kind === "captions" || track.kind === "subtitles") && track.cues !== null).map((track) => ({ track: trackName(track), cues: heardPart(track.cues!) })),
+    ...(decoded?.embedded ?? []).filter((track) => track.cues !== null).map((track) => ({ track: `in het bestand ${track.language ?? "?"}`, cues: heardPart(track.cues!) })),
   ];
   const speaks = heard !== null && heard.words >= MIN_SPEECH_WORDS;
   const comparisons: ({ track: string } & SpeechComparison)[] = heard ? subtitles.map((entry) => ({ track: entry.track, ...compareSpeech(heard.segments, entry.cues) })) : [];
@@ -361,11 +392,16 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
   const measured = measuredBy(methods, differences, { failed, pending: input.pending, noOpinion: decoded ? ["ffmpeg: leest het bestand, niet wat er gezegd wordt"] : [] });
 
   const otherSound = decoded?.sound && heard ? soundWithoutSpeech(decoded.sound, heard.segments) : null;
-  const pictures: StillRead[] = (decoded?.stills ?? []).map((still) => ({ ...still, said: heard ? saidAt(heard.segments, still.atSeconds) : null, notSpoken: heard && still.text ? notSpoken(still.text, heard.segments) : null, followsSpeech: heard ? followsSpeech(still, heard.segments) : null }));
+  // The words that are said: what was heard, and the subtitles for the whole length of the film.
+  const written = [...pageTracks.filter((track) => WORDS_OF_SPEECH.has(track.kind)).flatMap((track) => track.cues ?? []), ...(decoded?.embedded ?? []).flatMap((track) => track.cues ?? [])];
+  const wordsKnownUntil = heardUntil === null ? null : Math.max(heardUntil, ...written.map((cue) => cue.to));
+  const partial: PartlyHeard | null = heardUntil === null ? null : { heardUntilSeconds: heardUntil, durationSeconds: known?.durationSeconds ?? null, wordsKnown: known?.durationSeconds != null && wordsKnownUntil! >= WORDS_KNOWN_SHARE * known.durationSeconds };
+  const pictures: StillRead[] = (decoded?.stills ?? []).map((still) => ({ ...still, said: heard ? saidAt(heard.segments, still.atSeconds) : null, notSpoken: heard && still.text ? notSpoken(still.text, [...heard.segments, ...written]) : null, followsSpeech: heard ? followsSpeech(still, heard.segments) : null }));
   const burnedIn = burnedInOf(pictures);
   const cut = [
     ...(fileRecord?.truncated === "size" ? [`alleen de eerste ${size(MAX_MEDIA_BYTES)} van het bestand opgehaald`] : fileRecord?.truncated === "time" ? [`het ophalen is na ${MEDIA_DOWNLOAD_MS / 1000} seconden gestopt: alleen het begin van het bestand (${size(fileRecord.bytes)})`] : []),
     ...((known?.durationSeconds ?? 0) > MAX_MEDIA_SECONDS ? [`alleen de eerste ${MAX_MEDIA_SECONDS / 60} minuten van ${Math.round(known!.durationSeconds! / 60)} beluisterd en bekeken`] : []),
+    ...(partial ? [partialNl(partial)] : []),
   ];
   const result = {
     ...measured,
@@ -380,12 +416,13 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
     speechInSilence: inSilence,
     stills: pictures,
     burnedIn,
+    partial,
     flashes: decoded?.flashes ? { ...decoded.flashes, note: FLASH_NOTE } : null,
     limits: { maxSeconds: MAX_MEDIA_SECONDS, maxBytes: MAX_MEDIA_BYTES, cut },
     margins: { speech: SPEECH_MARGIN, offsetSeconds: OFFSET_MARGIN_SECONDS },
   };
   const nearby = facts.section.links.filter((link) => ALTERNATIVE_LINK.test(link.text));
-  return { measured, differences, heard, decoded, known, pageTracks, comparisons, best, onPage, otherSound, inSilence, unreliable, pictures, burnedIn, cut, nearby, result };
+  return { measured, differences, heard, decoded, known, pageTracks, comparisons, best, onPage, otherSound, inSilence, unreliable, pictures, burnedIn, partial, cut, nearby, result };
 }
 
 /** A temporary directory for the copy of one file, and where its files go. */
