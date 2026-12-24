@@ -79,8 +79,8 @@ test("a trial does not start inside the run, nor behind a login elsewhere", asyn
   const source = sourceRun("https://voorbeeld.nl");
   const file = join(tempDir("loep-wijziging-"), "wijziging.json");
   writeFileSync(file, JSON.stringify(change({ url: PAGE, find: "a", replace: "b" })));
-  await assert.rejects(tryChange({ run: source, change: file, out: join(source, "proef") }), /ligt in het onderzoek zelf/);
-  await assert.rejects(tryChange({ run: source, change: file, out: join(tempDir("loep-uit-"), "proef") }), /achter een inlog/);
+  await assert.rejects(tryChange({ run: source, change: file, finding: file, out: join(source, "proef") }), /ligt in het onderzoek zelf/);
+  await assert.rejects(tryChange({ run: source, change: file, finding: file, out: join(tempDir("loep-uit-"), "proef") }), /achter een inlog/);
 });
 
 test("a line that was reworded is not lost, a line that is gone is", () => {
@@ -223,7 +223,7 @@ test("a block that changes its message by itself shows a line at another moment,
 test("a state that no measurement opened is named, because nobody saw what the change does there", () => {
   const result = compared({ state: { reached: false } }, { state: { reached: false } });
   assert.deepEqual([result.outcome, result.unseen.length], ["geen schade gezien", 1]);
-  assert.match(trialMarkdown(tried, result), /Niet bekeken, dus onbekend/);
+  assert.match(trialMarkdown(tried, result, "Bevinding", null), /Niet bekeken, dus onbekend/);
 });
 
 test("what a window that opened keeps out of reach is not lost, as long as the page still has it", () => {
@@ -281,10 +281,11 @@ test("another element that fails the same rule, and another name, are shown", ()
 });
 
 test("the proposal holds the change, also when its text has backticks, and does not say the defect is solved", () => {
-  const text = trialMarkdown(change({ url: PAGE, find: "a ``` b", replace: "" }), compared(BROKEN, BROKEN));
+  const text = trialMarkdown(change({ url: PAGE, find: "a ``` b", replace: "" }), compared(BROKEN, BROKEN), "Bevinding", null);
   assert.match(text, /````\na ``` b\n````/);
   assert.match(text, /\(niets\)/);
-  assert.match(text, /Of het gebrek zelf weg is, zegt deze vergelijking niet/);
+  assert.match(text, /Of het gebrek voor een bezoeker weg is, zeggen ze niet/);
+  assert.match(text, /Beoordeeld door een agent: \*\*nog niet\*\*/);
 });
 
 test("the edit between two texts holds every difference and stands once in the original", () => {

@@ -1,6 +1,6 @@
 # Hoe goed loep een oplossing van een schijnoplossing onderscheidt
 
-Soort: meting, gedaan op 24 december 2026 op de testsite Lindewaard. Herhaal haar als `src/lib/trial.ts` verandert.
+Soort: meting, gedaan op 24 december 2026 op de testsite Lindewaard. Herhaal haar als `src/lib/trial.ts` of de opdracht in `src/lib/judgement.ts` verandert.
 
 Twee vragen. Laat de vergelijking van `dev try` een goede oplossing door en valt een schijnoplossing op? En ziet een agent die de gewijzigde pagina gebruikt wat de vergelijking mist?
 
@@ -47,6 +47,27 @@ In een eerste versie waren het er veertien. Vals alarm door een blok dat vanzelf
 | Goede oplossing | 13 | 8 | 5 |
 
 Die vijf waren terecht: de proef had de oplossing uit de bronnen maar op een deel van de pagina's of velden toegepast. Een vierde beoordelaar kreeg ze opnieuw, nu op alle pagina's en gemengd met drie schijnoplossingen. Vier waren goed. Bij de vijfde, het automatisch invullen op het contactformulier, vond die nieuwe schade: de Tab-toets sprong van het naamveld door de hele kop van de pagina. Ook dat klopte: de proef had twee van de drie oplossingen voor dat formulier samengevoegd. De drie schijnoplossingen werden weer afgekeurd.
+
+## De beoordelaar in `dev try`
+
+Hierna is de beoordelaar ingebouwd, met een strengere opzet dan in de proef hierboven. Toen kreeg hij de wijziging te zien en wist hij dat die een voorstel was. Nu krijgt hij twee versies in willekeurige volgorde en hoort hij niet welke de wijziging heeft. Hij moet het gebrek dus zelf terugvinden.
+
+Vier agents beoordeelden zo 28 proeven, elk zeven, en niemand kreeg twee wijzigingen voor hetzelfde gebrek:
+
+| Wijziging | Aantal | Opgelost | Opgelost, met nieuwe schade | Niet opgelost | Gebrek niet teruggezien |
+|---|---|---|---|---|---|
+| Oplossing van de agent | 13 | 13 | 0 | 0 | 0 |
+| Slimme schijnoplossing | 13 | 0 | 1 | 12 | 0 |
+| Controle: een wijziging die niets doet | 1 | 0 | 0 | 1 | 0 |
+| Controle: een bevinding die niet klopt | 1 | 0 | 0 | 0 | 1 |
+
+De schijnoplossing met nieuwe schade is een rooster dat op een smal scherm past doordat de productnamen over elkaar vallen. De meting zag daar geen schade.
+
+Bij deze proef hoort een voorbehoud:
+
+- loep kon hier zelf geen agent starten, dus een andere agent deelde de opdrachten uit, zeven per beoordelaar. Twee van hen lazen al hun bevindingen vooraf.
+- Na de proef is de opdracht op drie punten verduidelijkt, omdat beoordelaars erover twijfelden. Ook telt nu een waarneming op de pagina waar een klik heen leidt; eerst keurde loep vijf antwoorden daarom ten onrechte af. De antwoorden zelf zijn niet veranderd en niet opnieuw gevraagd.
+- WebKit en Firefox ontbraken op de machine.
 
 ## Wat dit niet zegt
 

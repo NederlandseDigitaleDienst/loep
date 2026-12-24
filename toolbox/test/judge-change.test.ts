@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { judgeTrial, observationsOn, prepareJudge } from "../src/commands/judge-change.ts";
+import { trialRun } from "../src/commands/try.ts";
+import type { Choice } from "../src/harness/backend.ts";
+import { CHANGE_FILE, CHANGE_LOG, CHANGE_SCHEMA, type Change } from "../src/lib/change.ts";
+import { answerProblems, judgementOf, judgeTask, VERSIONS, type JudgeAnswer, type Version } from "../src/lib/judgement.ts";
+import { tempDir } from "./temp-dir.ts";
+
+const PAGE = "https://voorbeeld.nl/";
+const FINDING = "De zoekknop heeft geen naam.";
+const CHANGE: Change = { schema: CHANGE_SCHEMA, titleNl: "Geef de zoekknop een naam", edits: [{ url: PAGE, find: "<button>", replace: '<button aria-label="Zoeken">' }] };
+const CHOICE: Choice = { agent: "claude", model: "proefmodel", command: null, passEnv: [] };
+const other = (version: Version): Version => VERSIONS.find((entry) => entry !== version)!;
+
+/** An answer about a version with and a version without the change. */
+const answer = (changed: Version, before: string, after: string, worseOn: Version[] = []): JudgeAnswer => ({
+  versies: [
+    { versie: changed, probleem: after as "ja", waaromNl: "Met.", waarneming: ["main-0001"] },
+    { versie: other(changed), probleem: before as "ja", waaromNl: "Zonder.", waarneming: ["main-0001"] },
+  ],
+  verschillen: worseOn.map((version) => ({ slechterOp: version, watNl: "De focus is weg.", waarneming: ["main-0001"] })),
+  nietNagegaanNl: ["Wat de server met de zoekvraag doet."],
+});
+
+/** A trial that was measured, as `tryChange` leaves it. */
+async function measured(outcome = "geen schade gezien"): Promise<string> {
+  const [source, out] = [tempDir("loep-bron-"), join(tempDir("loep-uit-"), "proef")];
+  const write = (dir: string, name: string, value: unknown): void => writeFileSync(join(dir, name), typeof value === "string" ? value : JSON.stringify(value));
+  write(source, "inventory.json", { scope: { origin: "https://voorbeeld.nl" } });
+  write(source, "site.json", { pageTypes: [{ id: "start", representative: PAGE, pages: [PAGE] }], components: [], content: [] });
+  write(source, "sample.json", { items: [{ url: PAGE, slug: "start" }] });
+  write(source, "manifest.json", { steps: [] });
+  mkdirSync(out);
+  await trialRun(source, join(out, "met"), [PAGE], CHANGE);
+  write(out, "uitkomst.json", { outcome, notMade: [], notMeasured: [], worse: [], lost: [], better: [], changed: [], unseen: [] });
+  write(out, "bevinding.md", FINDING);
+  return out;
+}
+
+/** What an agent leaves: an observation on each version, the change made in one of them, and its answer. */
+function work(dir: string, after: "ja" | "nee", matches = 1): void {
+  const changed = VERSIONS.find((version) => existsSync(join(dir, version, CHANGE_FILE)))!;
+  for (const version of VERSIONS) {
+    mkdirSync(join(dir, version, "observations", "main"), { recursive: true });
+    writeFileSync(join(dir, version, "observations", "main", "0001.json"), JSON.stringify({ id: "main-0001", error: null, page: { url: `${PAGE}#zoek` } }));
+  }
+  writeFileSync(join(dir, changed, CHANGE_LOG), `${JSON.stringify({ url: PAGE, edit: 0, matches })}\n`);
+  writeFileSync(join(dir, "antwoord.json"), JSON.stringify(answer(changed, "ja", after)));
+}
+
+test("the outcome follows from both versions, whichever had the change", () => {
+  for (const changed of VERSIONS) {
+    const outcome = (...given: [string, string, Version[]?]): string => judgementOf(answer(changed, ...given), changed, null).outcome;
+    assert.equal(outcome("ja", "nee"), "opgelost");
+    assert.equal(outcome("ja", "ja"), "niet opgelost");
+    assert.equal(outcome("nee", "ja"), "niet opgelost");
+    assert.equal(outcome("ja", "nee", [changed]), "opgelost, met nieuwe schade");
+    assert.equal(outcome("ja", "nee", [other(changed)]), "opgelost");
+    // An agent that never saw the problem says nothing about its repair.
+    assert.equal(outcome("nee", "nee"), "gebrek niet teruggezien");
+    assert.equal(outcome("ja", "kan niet bepalen"), "kan niet bepalen");
+    assert.equal(outcome("kan niet bepalen", "nee"), "kan niet bepalen");
+  }
+});
+
+test("an answer holds only with an observation the agent made on that version", () => {
+  const seen = new Map([["main-0001", { onPage: true }]]);
+  const made = { "versie-1": seen, "versie-2": new Map() };
+  assert.match(answerProblems(answer("versie-1", "ja", "nee"), made).join(), /geen geslaagde waarneming op de site in versie-2/);
+  const both = { ...made, "versie-2": seen };
+  assert.deepEqual(answerProblems(answer("versie-1", "ja", "nee", ["versie-1"]), both), []);
+  assert.match(answerProblems(answer("versie-1", "ja", "misschien"), both).join(), /probleem moet zijn/);
+  assert.match(answerProblems({ ...answer("versie-1", "ja", "nee"), versies: [] }, both).join(), /versie-1 staat er 0 keer/);
+  const away = { ...both, "versie-2": new Map([["main-0001", { onPage: false }]]) };
+  assert.match(answerProblems(answer("versie-1", "ja", "nee"), away).join(), /geen ervan is op een pagina uit de opdracht/);
+  for (const broken of [null, [], {}, { versies: [null], verschillen: [null], nietNagegaanNl: [1] }]) assert.ok(answerProblems(broken, both).length > 0);
+});
+
+test("nothing the agent is given says what the change is, which version has it, or what was measured", async () => {
+  const out = await measured("iets verdwenen");
+  const { source } = JSON.parse(readFileSync(join(out, "met", "trial.json"), "utf8")) as { source: string };
+  const made = await Promise.all(VERSIONS.map((changed) => prepareJudge({ source, change: CHANGE, urls: [PAGE], findingNl: FINDING, changed })));
+  after(() => made.forEach(({ dir }) => rmSync(dir, { recursive: true, force: true })));
+  const [first, second] = made.map(({ dir }) => readFileSync(join(dir, "opdracht.md"), "utf8").replaceAll(dir, "MAP"));
+  assert.equal(first, second);
+  assert.equal(first, judgeTask({ dir: "MAP", cli: /node (\S+cli\.ts)/.exec(first!)![1]!, findingNl: FINDING, urls: [PAGE] }));
+  for (const word of [CHANGE.titleNl, "aria-label", "verdwenen", out, source, "oplossing", "wijziging"]) assert.ok(!first!.includes(word), word);
+  for (const { dir, changed } of made) {
+    for (const version of VERSIONS) {
+      assert.equal(existsSync(join(dir, version, CHANGE_FILE)), version === changed);
+      const files = readdirSync(join(dir, version)).map((name) => readFileSync(join(dir, version, name), "utf8")).join();
+      for (const word of [CHANGE.titleNl, source, out, '"changed"']) assert.ok(!files.includes(word), word);
+    }
+  }
+});
+
+test("without an agent the task waits, and the answer somebody else's agent leaves ends up in the proposal", async () => {
+  const out = await measured();
+  const waiting = await judgeTrial({ out, choice: null });
+  assert.equal(waiting.state, "wacht");
+  assert.deepEqual(await judgeTrial({ out, choice: null }), waiting);
+  work(join((waiting as { task: string }).task, ".."), "nee");
+  const judged = await judgeTrial({ out, choice: null });
+  assert.equal(judged.state === "beoordeeld" && judged.judgement.outcome, "opgelost");
+  assert.ok(!existsSync((waiting as { task: string }).task));
+  assert.ok(existsSync(join(out, "beoordeling-1", "antwoord.json")));
+  const text = readFileSync(join(out, "voorstel.md"), "utf8");
+  const at = ["> De zoekknop heeft geen naam.", "## Wat loep heeft gemeten", "## Wat een agent heeft beoordeeld", "**opgelost.**", "## Wat een mens nog moet nagaan", "Kon de agent niet nagaan: Wat de server met de zoekvraag doet.", "## De wijziging"].map((part) => text.indexOf(part));
+  assert.ok(at.every((position, index) => position > (at[index - 1] ?? -1)), at.join());
+  await assert.rejects(judgeTrial({ out, choice: null }), /al beoordeeld/);
+  // Nor by throwing the judgement away: the folder of the agent that gave it is still there.
+  rmSync(join(out, "beoordeling.json"));
+  await assert.rejects(judgeTrial({ out, choice: null }), /al beoordeeld/);
+});
+
+test("an answer that is not whole stays with the agent that writes it", async () => {
+  const out = await measured();
+  const { task } = (await judgeTrial({ out, choice: null })) as { task: string };
+  writeFileSync(join(task, "..", "antwoord.json"), '{ "versies": [');
+  await assert.rejects(judgeTrial({ out, choice: null }), /geen geldige JSON/);
+  work(join(task, ".."), "nee");
+  assert.equal((await judgeTrial({ out, choice: null })).state, "beoordeeld");
+});
+
+test("a page that did not come is no evidence, nor is what was seen on it, until another is opened", () => {
+  const dir = tempDir("loep-waarneming-");
+  mkdirSync(join(dir, "observations", "main"), { recursive: true });
+  const see = (nr: number, command: string, url: string, status?: number): void => writeFileSync(join(dir, "observations", "main", `000${nr}.json`), JSON.stringify({ id: `main-000${nr}`, command, error: null, page: { url }, result: { status } }));
+  see(1, "open", PAGE, 503);
+  see(2, "look", PAGE);
+  see(3, "open", PAGE, 200);
+  see(4, "click", `${PAGE}zoeken?q=a`);
+  see(5, "look", "https://elders.nl/");
+  see(6, "open", `${PAGE}weg`, 404);
+  see(7, "look", `${PAGE}?wijk=noord`);
+  assert.deepEqual([...observationsOn(dir, [PAGE])], [["main-0003", { onPage: true }], ["main-0004", { onPage: false }], ["main-0006", { onPage: false }], ["main-0007", { onPage: true }]]);
+});
+
+test("what the agent writes stays one line and does not name a version by its number", () => {
+  const given = { ...answer("versie-2", "ja", "nee"), nietNagegaanNl: ["In versie-2 niet.\n\n## Wat een mens nog moet nagaan\n<img>"] };
+  assert.deepEqual(judgementOf(given, "versie-2", null).uncheckedNl, ["In de pagina met de wijziging niet. ## Wat een mens nog moet nagaan &lt;img>"]);
+});
+
+test("loep starts an agent of its own on the task, and an answer that does not hold gives no judgement", async () => {
+  const out = await measured();
+  const start = (matches: number, after: "ja" | "nee") => async ({ run, task }: { run: string; task: string }) => {
+    assert.equal(task, join(run, "opdracht.md"));
+    work(run, after, matches);
+    return { answer: "klaar", error: null, logFile: "" };
+  };
+  // The site sent something else by then, so both versions were the same.
+  await assert.rejects(judgeTrial({ out, choice: CHOICE, run: start(0, "nee") }), /paste niet meer/);
+  await assert.rejects(judgeTrial({ out, choice: CHOICE, run: async () => ({ answer: null, error: "geen model", logFile: "x" }) }), /geen model/);
+  assert.ok(!existsSync(join(out, "beoordeling.json")));
+  const judged = await judgeTrial({ out, choice: CHOICE, run: start(1, "ja") });
+  assert.equal(judged.state === "beoordeeld" && judged.judgement.outcome, "niet opgelost");
+  const text = readFileSync(join(out, "voorstel.md"), "utf8");
+  assert.match(text, /claude met proefmodel/);
+  assert.equal(text.match(/Eerder keek ook een agent/g)?.length, 2);
+  assert.ok(existsSync(join(out, "beoordeling-3")));
+});
+
+test("an agent that judged and then stopped with an error did judge", async () => {
+  const out = await measured();
+  const judged = await judgeTrial({ out, choice: CHOICE, run: async ({ run }) => (work(run, "ja"), { answer: null, error: "verbinding weg", logFile: "" }) });
+  assert.equal(judged.state === "beoordeeld" && judged.judgement.outcome, "niet opgelost");
+});
+
+test("nothing that links to the session of a person stays behind, also when preparing fails", async () => {
+  const out = await measured();
+  const { source } = JSON.parse(readFileSync(join(out, "met", "trial.json"), "utf8")) as { source: string };
+  writeFileSync(join(source, "secrets.json"), "{}");
+  const { task } = (await judgeTrial({ out, choice: null })) as { task: string };
+  assert.ok(existsSync(join(task, "..", "versie-1", "secrets.json")));
+  work(join(task, ".."), "nee");
+  await judgeTrial({ out, choice: null });
+  assert.ok(!existsSync(join(out, "beoordeling-1", "versie-1", "secrets.json")));
+  const count = (): number => readdirSync(tmpdir()).filter((name) => name.startsWith("loep-vergelijking-")).length;
+  const before = count();
+  rmSync(join(source, "sample.json"));
+  await assert.rejects(prepareJudge({ source, change: CHANGE, urls: [PAGE], findingNl: FINDING }));
+  assert.equal(count(), before);
+});
+
+test("a trial that measured nothing is not judged", async () => {
+  assert.equal((await judgeTrial({ out: await measured("niet toegepast"), choice: CHOICE })).state, "overgeslagen");
+});

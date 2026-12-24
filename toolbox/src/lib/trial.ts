@@ -4,6 +4,7 @@
  * what a visitor or assistive technology no longer gets. A defect also leaves the measurements when someone hides the
  * element that has it, so a loss always asks for a look, also when the finding itself is gone.
  */
+import type { JudgedOutcome, Judgement } from "./judgement.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { editsNotMade, type Change } from "./change.ts";
@@ -439,18 +440,59 @@ const code = (text: string): string => {
   return `${fence}\n${text}\n${fence}`;
 };
 
-/** The trial as text for the owner of the site or its supplier: the change itself, and what was measured with it. */
-export function trialMarkdown(change: Change, comparison: TrialComparison): string {
-  const part = (titleNl: string, lines: string[]): string[] => (lines.length === 0 ? [] : [`## ${titleNl}`, "", ...lines.map((line) => `- ${line}`), ""]);
+const JUDGED_NL: Record<JudgedOutcome, string> = {
+  opgelost: "De agent zag het gebrek zonder de wijziging wel en met de wijziging niet meer, en zag niets nieuws dat stuk was.",
+  "niet opgelost": "De agent zag het gebrek met de wijziging nog steeds, helemaal of voor een deel.",
+  "opgelost, met nieuwe schade": "De agent zag het gebrek niet meer, maar met de wijziging werkt iets anders slechter.",
+  "gebrek niet teruggezien": "De agent zag het gebrek ook zonder de wijziging niet. Zoek eerst uit of de bevinding klopt; over de wijziging zegt dit niets.",
+  "kan niet bepalen": "De agent kon niet nagaan of het gebrek weg is.",
+};
+
+/** What neither the measurements nor the agent settled, so a person has to. */
+function forPersonNl(comparison: TrialComparison, judgement: Judgement | null): string[] {
+  if (comparison.notMade.length > 0) return ["Pas de wijziging aan aan wat de site nu stuurt, en probeer haar opnieuw uit. Deze proef zegt nog niets."];
+  const lines: string[] = [];
+  if (judgement === null) lines.push("Gebruik de gewijzigde pagina en ga na of het gebrek weg is. Geen agent heeft dat beoordeeld.");
+  if (judgement !== null && judgement.outcome !== "opgelost") lines.push("Voer deze oplossing nog niet door: lees eerst waarom de agent haar niet goed vond.");
+  if (comparison.worse.length > 0) lines.push(`Ga na of het nieuwe gebrek er echt is; zo ja, pas de oplossing aan.${judgement?.outcome === "opgelost" ? " De meting vond het wel en de agent niet." : ""}`);
+  if (comparison.lost.length > 0) lines.push("Bepaal of wat onder Verdwenen staat ook weg mag.");
+  if (comparison.changed.length > 0) lines.push("Lees wat anders werd. loep telt het niet als schade, maar kan zich vergissen.");
+  if (comparison.unseen.length > 0) lines.push("Open zelf wat onder Niet bekeken staat, en kijk of het daar ook goed gaat.");
+  lines.push(...(judgement?.uncheckedNl ?? []).map((line) => `Kon de agent niet nagaan: ${line}`));
+  lines.push(
+    "Laat iemand die dagelijks hulpsoftware gebruikt het proberen. Een agent is geen bezoeker.",
+    "Verstuur de formulieren op de pagina een keer. loep houdt versturen tegen, dus wat de server ermee doet is niet geprobeerd.",
+    "Meet na het doorvoeren opnieuw op de site zelf.",
+  );
+  return lines;
+}
+
+/**
+ * The trial as text for the owner of the site or its supplier. It keeps apart what was measured, what an agent said and
+ * what is left for a person, because those are worth different things.
+ */
+export function trialMarkdown(change: Change, comparison: TrialComparison, findingNl: string, judgement: Judgement | null): string {
+  const part = (titleNl: string, lines: string[]): string[] => (lines.length === 0 ? [] : [`### ${titleNl}`, "", ...lines.map((line) => `- ${line}`), ""]);
   const at = (lines: TrialLine[]): string[] => lines.map((line) => `${line.where}: ${line.textNl}`);
+  const person = forPersonNl(comparison, judgement);
   return `${[
     `# Voorstel: ${change.titleNl}`,
     "",
     "loep heeft deze wijziging uitgeprobeerd in zijn eigen browser. De site zelf is niet veranderd.",
     "",
-    `**Uitkomst: ${comparison.outcome}.** ${MEANING_NL[comparison.outcome]}`,
+    `- Gemeten: **${comparison.outcome}**`,
+    `- Beoordeeld door een agent: **${judgement?.outcome ?? "nog niet"}**`,
+    `- Nog na te gaan door een mens: **${person.length} punten**`,
     "",
-    "Of het gebrek zelf weg is, zegt deze vergelijking niet. Laat iemand die deze oplossing niet schreef de gewijzigde pagina gebruiken, en meet na het doorvoeren opnieuw op de site. Ook wat er gebeurt bij aanwijzen, invullen en versturen is wel vastgelegd, maar hier niet vergeleken.",
+    "## Het gebrek",
+    "",
+    ...findingNl.trim().split("\n").map((line) => `> ${line}`.trimEnd()),
+    "",
+    "## Wat loep heeft gemeten",
+    "",
+    `**${comparison.outcome}.** ${MEANING_NL[comparison.outcome]}`,
+    "",
+    "Dit komt uit metingen, zonder oordeel. Of het gebrek voor een bezoeker weg is, zeggen ze niet.",
     "",
     ...part("Niet toegepast", comparison.notMade),
     ...part("Niet gemeten", at(comparison.notMeasured)),
@@ -459,6 +501,25 @@ export function trialMarkdown(change: Change, comparison: TrialComparison): stri
     ...part("Beter met de wijziging", at(comparison.better)),
     ...part("Anders met de wijziging", at(comparison.changed)),
     ...part("Niet bekeken, dus onbekend", at(comparison.unseen)),
+    "## Wat een agent heeft beoordeeld",
+    "",
+    ...(judgement === null
+      ? ["Nog niets.", ""]
+      : [
+          `**${judgement.outcome}.** ${JUDGED_NL[judgement.outcome]}`,
+          "",
+          `- Zonder de wijziging: ${judgement.withoutNl}`,
+          `- Met de wijziging: ${judgement.withNl}`,
+          ...judgement.worseNl.map((line) => `- Slechter met de wijziging: ${line}`),
+          "",
+          ...judgement.earlierNl.map((line) => `Eerder keek ook een agent, zonder geldig oordeel: ${line}\n`),
+          `Een agent${judgement.by ? ` (${judgement.by.agent} met ${judgement.by.model})` : ", niet door loep gestart,"} gebruikte de pagina met en zonder de wijziging. In de opdracht stond niet welke van de twee de wijziging had, en ook niet wat loep had gemeten. Dit is het oordeel van een taalmodel, geen meting, en het kan fout zijn.`,
+          "",
+        ]),
+    "## Wat een mens nog moet nagaan",
+    "",
+    ...person.map((line) => `- ${line}`),
+    "",
     "## De wijziging",
     "",
     ...change.edits.flatMap((edit) => [`In ${edit.url}`, "", "Nu:", "", code(edit.find), "", "Wordt:", "", code(edit.replace === "" ? "(niets)" : edit.replace), ""]),

@@ -8,6 +8,7 @@ import { gzipSync } from "node:zlib";
 import type { Browser } from "playwright";
 import { launchBrowser, newContext } from "../src/browser/session.ts";
 import { CHANGE_FILE, CHANGE_SCHEMA, editsNotMade, type Change } from "../src/lib/change.ts";
+import { guardContext, guardRedirectsByRoute, scopeForRun } from "../src/session/safety.ts";
 import { tempDir } from "./temp-dir.ts";
 
 let server: Server;
@@ -94,4 +95,19 @@ test("a change is made in an error page too, with the status it had", async () =
 test("a changed page on a local address still gets the parts another local address serves", async () => {
   const { page } = await open(change({ url: `${origin}/kader.html`, find: "<h2>Kader</h2>", replace: "<h1>Kader</h1>" }), "/kader.html");
   assert.equal(await page.frameLocator("iframe").locator("p").textContent({ timeout: 5000 }), "van een ander");
+});
+
+test("the watch on redirects of WebKit and Firefox fetches the page itself, and gives it the change as well", async () => {
+  const tried = change({ url: `${origin}/`, find: "<button>", replace: "<button>Sluiten" });
+  const runDir = tempDir("loep-change-run-");
+  writeFileSync(join(runDir, CHANGE_FILE), JSON.stringify(tried));
+  const context = await newContext(browser, { writes: null, runDir });
+  const scope = await scopeForRun(runDir, { scopeUrl: `${origin}/` });
+  const guard = { blocked: [], outsideScopeLoaded: {} };
+  await guardContext(context, scope, guard);
+  await guardRedirectsByRoute(context, scope, guard);
+  const page = await context.newPage();
+  await page.goto(`${origin}/`);
+  assert.equal(await page.locator("button").textContent(), "Sluiten");
+  assert.deepEqual(editsNotMade(runDir, tried), []);
 });

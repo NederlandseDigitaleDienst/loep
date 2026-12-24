@@ -126,6 +126,18 @@ export function editsNotMade(runDir: string, change: Change): string[] {
   });
 }
 
+/** The edits by what became of them in a session: made at least once, met an answer without its text, or never asked for. */
+export function editsSeen(runDir: string, change: Change): { made: number; missed: number; notAsked: number } {
+  const path = join(runDir, CHANGE_LOG);
+  const attempts = existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as EditAttempt) : [];
+  const seen = { made: 0, missed: 0, notAsked: 0 };
+  change.edits.forEach((_edit, position) => {
+    const own = attempts.filter((attempt) => attempt.edit === position);
+    seen[own.length === 0 ? "notAsked" : own.some((attempt) => attempt.matches === 1) ? "made" : "missed"]++;
+  });
+  return seen;
+}
+
 /** What a trial may do besides measuring: nothing that leads to a verdict, a report, a statement or a seal. */
 const TRIAL_COMMANDS = new Set(["collect", "contrast", "states", "documents", "sweep"]);
 

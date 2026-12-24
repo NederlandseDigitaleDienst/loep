@@ -16,6 +16,7 @@ import { BLOCKADES_FILE } from "../session/blockade.ts";
 import { isLocalHost } from "../lib/writes.ts";
 import { SITE_CHECK_FILE, SITE_MODEL_FILE, type SiteCheck } from "../lib/sitemodel.ts";
 import { compareTrial, trialMarkdown, type TrialComparison } from "../lib/trial.ts";
+import type { Judgement } from "../lib/judgement.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 
 const CLI = fileURLToPath(new URL("../cli.ts", import.meta.url));
@@ -23,6 +24,11 @@ export const WITHOUT = "zonder";
 export const WITH = "met";
 /** The third measurement: the pages without the change once more, after it. */
 export const WITHOUT_AGAIN = "zonder-nogmaals";
+/** In `--out`: what was compared, the finding the change is for, and what the agent said that used the page. */
+export const COMPARISON_FILE = "uitkomst.json";
+export const FINDING_FILE = "bevinding.md";
+export const JUDGEMENT_FILE = "beoordeling.json";
+export const PROPOSAL_FILE = "voorstel.md";
 /** With the pace a 429 left behind and what the site refused: a trial asks no more of a site than the run may. */
 const COPIED_FILES = ["inventory.json", EXTRA_FIXED_READS_FILE, SLOWED_FILE, BLOCKADES_FILE];
 const LINKED_FILES = [LOGIN_SESSION_FILE, RUN_SECRETS_FILE];
@@ -59,8 +65,16 @@ async function copyModel(source: string, dir: string, urls: readonly string[]): 
   if (check.ok && check.siteSha256 === (await sha256File(path))) await writeJson(join(dir, SITE_CHECK_FILE), { ...check, siteSha256: await sha256File(join(dir, SITE_MODEL_FILE)) });
 }
 
-/** A run of its own on some pages of another: the same inventory, site model, login and reads, and no permission to send. */
-export async function trialRun(source: string, dir: string, urls: readonly string[], change: Change | null): Promise<void> {
+/** The folder is made to hand something over or to keep, and copying it would follow these links to the session of a person. */
+export function dropLinks(dir: string): void {
+  for (const name of LINKED_FILES) rmSync(join(dir, name), { force: true });
+}
+
+/**
+ * A run of its own on some pages of another: the same inventory, site model, login and reads, and no permission to send.
+ * With `blind` its own files do not name the run it came from or say whether it has a change.
+ */
+export async function trialRun(source: string, dir: string, urls: readonly string[], change: Change | null, blind = false): Promise<void> {
   const startedAt = stepStart();
   mkdirSync(dir, { recursive: true });
   for (const name of COPIED_FILES) if (existsSync(join(source, name))) copyFileSync(join(source, name), join(dir, name));
@@ -75,9 +89,10 @@ export async function trialRun(source: string, dir: string, urls: readonly strin
   const reads = readsForRun(source);
   const navigationDelayMs = runNavigationDelayMs(source);
   await writeJson(join(dir, "manifest.json"), { steps: [], ...(login ? { login } : {}), ...(reads.length > 0 ? { reads } : {}), ...(navigationDelayMs === null ? {} : { navigationDelayMs }) });
-  await writeJson(join(dir, TRIAL_FILE), { source: resolve(source), changed: change !== null });
+  const about = blind ? {} : { source: resolve(source), changed: change !== null };
+  await writeJson(join(dir, TRIAL_FILE), about);
   if (change) await writeJson(join(dir, CHANGE_FILE), change);
-  await writeManifest(dir, { command: "try", startedAt, source: resolve(source), changed: change !== null });
+  await writeManifest(dir, { command: "try", startedAt, ...about });
 }
 
 export type TrialStep = "collect" | "contrast" | "states";
@@ -101,6 +116,8 @@ export async function measureTrial(dir: string, options: { atOnce?: number | und
 export interface TryOptions {
   run: string;
   change: string;
+  /** A file with the finding the change is for, as the evaluation has it: what is wrong, where, and for whom. */
+  finding: string;
   out: string;
   /** Addresses of the sample to measure; every page of the sample when left out. */
   pages?: readonly string[] | undefined;
@@ -110,6 +127,8 @@ export interface TryOptions {
 
 export async function tryChange(options: TryOptions): Promise<{ comparison: TrialComparison; proposal: string }> {
   const change = parseChange(readFileSync(options.change, "utf8"), options.change);
+  const findingNl = existsSync(options.finding) ? readFileSync(options.finding, "utf8").trim() : "";
+  if (findingNl === "") throw new Error(`${options.finding} is er niet of is leeg; zet er de bevinding in waar de oplossing voor is: wat er mis is, waar, en wie er last van heeft`);
   const samplePath = join(options.run, "sample.json");
   if (!existsSync(samplePath)) throw new Error(`${options.run} heeft geen steekproef; een proef meet pagina's van een onderzoek opnieuw`);
   if (existsSync(join(options.run, CHANGE_FILE))) throw new Error(`${options.run} is zelf een proef; geef het onderzoek op waar de proef over gaat`);
@@ -130,13 +149,30 @@ export async function tryChange(options: TryOptions): Promise<{ comparison: Tria
       // What `states` records is for whoever judges the finding; the second measurement without the change only shows what differs by itself, and states is not compared.
       await measureTrial(dir, { ...options, ...(dir === again ? { steps: ["collect", "contrast"] } : {}) });
     } finally {
-      // The folder is made to hand something over, and copying it would follow these links to the session of a person.
-      for (const name of LINKED_FILES) rmSync(join(dir, name), { force: true });
+      dropLinks(dir);
     }
   }
   const comparison = compareTrial([without, again], withChange, change);
-  await writeJson(join(options.out, "uitkomst.json"), comparison);
-  const proposal = join(options.out, "voorstel.md");
-  await writeFileAtomic(proposal, trialMarkdown(change, comparison));
-  return { comparison, proposal };
+  await writeJson(join(options.out, COMPARISON_FILE), comparison);
+  await writeFileAtomic(join(options.out, FINDING_FILE), `${findingNl}\n`);
+  return { comparison, proposal: await writeProposal(options.out) };
+}
+
+/** The run a trial is about. */
+export async function sourceOfTrial(out: string): Promise<string> {
+  const path = join(out, WITH, TRIAL_FILE);
+  if (!existsSync(path)) throw new Error(`${out} is geen proef; die maak je met loep dev try --run <run> --change <bestand> --finding <bestand> --out <map>`);
+  return (await readJson<{ source: string }>(path)).source;
+}
+
+/** Write the proposal from what lies in the folder of the trial: again after the agent that used the page gave its answer. */
+export async function writeProposal(out: string): Promise<string> {
+  const path = join(out, WITH, CHANGE_FILE);
+  const judgement = join(out, JUDGEMENT_FILE);
+  const proposal = join(out, PROPOSAL_FILE);
+  await writeFileAtomic(
+    proposal,
+    trialMarkdown(parseChange(readFileSync(path, "utf8"), path), await readJson<TrialComparison>(join(out, COMPARISON_FILE)), readFileSync(join(out, FINDING_FILE), "utf8"), existsSync(judgement) ? await readJson<Judgement>(judgement) : null),
+  );
+  return proposal;
 }

@@ -533,7 +533,7 @@ Een nameting valt niet onder de controle op de versie van loep (`--other-toolbox
 
 ### Een oplossing uitproberen
 
-Meestal heeft wie een site onderzoekt geen toegang tot de broncode. `loep dev try --run <run> --change <bestand> --out <map>` probeert een oplossing daarom uit in de browser van loep. Dit is een proef om aan loep te werken, geen stap van een onderzoek.
+Meestal heeft wie een site onderzoekt geen toegang tot de broncode. `loep dev try --run <run> --change <bestand> --finding <bestand> --out <map>` probeert een oplossing daarom uit in de browser van loep. Dit is een proef om aan loep te werken, geen stap van een onderzoek.
 
 Een wijziging is een bestand met per bewerking een adres, de tekst die er nu staat (`find`) en de tekst die ervoor in de plaats komt (`replace`). Die tekst moet precies één keer staan in wat de site stuurt. Een adres geldt letterlijk; met een `*` aan het eind geldt het ook voor adressen die zo beginnen, zoals dezelfde pagina met een zoekvraag erachter:
 
@@ -546,6 +546,8 @@ Een wijziging is een bestand met per bewerking een adres, de tekst die er nu sta
   ]
 }
 ```
+
+Het bestand bij `--finding` zegt wat er mis is, waar, en wie er last van heeft. Schrijf er niet in hoe het op te lossen is: een agent die later oordeelt krijgt die tekst te lezen.
 
 loep past het antwoord van de server aan voordat de browser het krijgt. De scripts en de vormgeving van de site werken dus op de gewijzigde pagina. De site krijgt geen andere verzoeken dan bij een gewone meting, in het tempo van het onderzoek. loep meet de pagina's drie keer: zonder de wijziging, met de wijziging, en nog eens zonder. Wat tussen de twee metingen zonder wijziging al verschilt, zoals een blok dat vanzelf van bericht wisselt, telt niet mee. Elke meting bestaat uit de stappen `collect` en `contrast`; de eerste twee ook uit `states`. Reken op een minuut of tien voor een pagina. Er zijn vijf uitkomsten:
 
@@ -564,7 +566,21 @@ Vier verschillen telt loep niet als schade. Ze staan in het voorstel onder "Ande
 
 Een toestand die loep niet kon openen of niet kon vergelijken, zoals de tweede stap van een formulier, staat onder "Niet bekeken, dus onbekend".
 
-Geen van de vijf zegt dat het gebrek is opgelost voor een bezoeker. Dat is geen formaliteit: op de testsite kregen tien van dertien slimme schijnoplossingen, zoals een nietszeggend tekstalternatief, "geen schade gezien". Laat daarom iemand die de oplossing niet schreef de gewijzigde pagina gebruiken, in een browsersessie op de map `met`. Na het doorvoeren hoort er een nieuwe meting op de site zelf bij. Zie [validatie/herstelproef](../validatie/herstelproef/README.md). Wat er gebeurt bij aanwijzen, invullen en versturen legt de stap `states` wel vast, maar vergelijkt loep niet.
+Geen van de vijf zegt dat het gebrek is opgelost voor een bezoeker. Op de testsite kregen tien van dertien slimme schijnoplossingen, zoals een nietszeggend tekstalternatief, "geen schade gezien". Daarom komt er een agent achteraan die de oplossing niet schreef.
+
+Die agent krijgt de bevinding en twee versies van de pagina's, een met en een zonder de wijziging, in willekeurige volgorde. In de opdracht staat niet welke welke is, dat het om een oplossing gaat, of wat loep heeft gemeten. Hij zegt per versie of het probleem er is, met de waarnemingen waarop dat rust, en wat er in de ene versie slechter werkt dan in de andere. Daaruit volgt een van deze oordelen:
+
+- **opgelost**: het probleem was er zonder de wijziging wel en ermee niet;
+- **opgelost, met nieuwe schade**;
+- **niet opgelost**, ook als het voor een deel weg is;
+- **gebrek niet teruggezien**: de agent zag het zonder de wijziging ook niet. Dan klopt de bevinding misschien niet, en zegt het oordeel niets over de oplossing;
+- **kan niet bepalen**.
+
+Met `--agent` en `--model`, of bij een onderzoek van het harnas met de agent daarvan, start loep zelf een nieuwe agent. Anders drukt loep af waar de opdracht staat. Geef die aan een agent die de oplossing niet schreef, zonder er iets bij te zeggen, en draai daarna `loep dev try --judge <map>`. Een proef krijgt één oordeel. Een antwoord dat niet klopt, bijvoorbeeld zonder waarneming op de pagina, mag opnieuw, en het voorstel noemt die eerdere poging.
+
+De versies staan tijdens het oordelen in een map buiten de proef. Dat houdt het antwoord uit de buurt van de agent, maar sluit het niet af: wie in de bestanden zoekt, vindt welke versie de wijziging heeft. De opdracht verbiedt dat. VoiceOver werkt in een proef niet, omdat die de pagina zelf ophaalt.
+
+Het voorstel houdt drie dingen uit elkaar: wat loep heeft gemeten, wat een agent heeft beoordeeld, en wat een mens nog moet nagaan. Dat laatste is nooit leeg. Na het doorvoeren hoort er een nieuwe meting op de site zelf bij. Wat er gebeurt bij aanwijzen, invullen en versturen legt de stap `states` wel vast, maar vergelijkt loep niet. Hoe goed meting en oordeel werken staat in [validatie/herstelproef](../validatie/herstelproef/README.md).
 
 Een proef kan nooit een onderzoek worden: elk commando dat naar een oordeel, een rapport of een zegel leidt, weigert de mappen. Het voorstel is om te delen, de metingen ernaast niet: die horen bij het onderzoek.
 

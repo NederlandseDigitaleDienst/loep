@@ -120,6 +120,15 @@ export async function sessionProcessRunning(runDir: string): Promise<boolean> {
   return socket !== null && (await alive(socket));
 }
 
+/** Stop every session of this run and wait until its process is gone, with the browser it holds; nothing when none runs. */
+export async function stopSessions(runDir: string): Promise<void> {
+  const socket = runningSocket(runDir);
+  if (socket === null || !(await alive(socket))) return;
+  await send(socket, { op: "stop" });
+  // The process takes its pointer away last, after the browser.
+  for (let attempt = 0; attempt < 150 && existsSync(pointerPath(runDir)); attempt++) await new Promise((resolve) => setTimeout(resolve, 100));
+}
+
 /** A session process of a run on this machine that holds sessions now. */
 export interface SessionProcess {
   /** The run directory, as the process says it; null for a process that did not answer in time or runs on older code. */

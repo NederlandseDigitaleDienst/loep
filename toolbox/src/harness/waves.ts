@@ -86,7 +86,7 @@ export function choiceOfRun(run: string, given: Partial<RawChoice>, command = "w
 }
 
 /** What the harness started this run on, or null when it did not start it. */
-function keptChoice(run: string): Choice | null {
+export function keptChoice(run: string): Choice | null {
   // An unreadable state may well hold this run, so nothing else can stand in for what it says.
   const state = readStateOrThrow(statePath());
   const wanted = realPath(run);

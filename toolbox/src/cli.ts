@@ -350,10 +350,17 @@ const DEV_USAGE = `loep dev <verb> [options]
   calibrate                              Outside an evaluation: measure the instruments against the ACT test cases
   variant, compare-variants              Outside an evaluation: measure a variant of the code on a frozen sweep;
                                          loep dev variant --help
-  try --run <run> --change <file> --out <dir> [--page <url> ...] [--at-once <n>]
+  try --run <run> --change <file> --finding <file> --out <dir> [--page <url> ...] [--at-once <n>]
+      [--agent opencode|claude --model <model> [--command <program>] [--pass-env <name>]... [--images]] [--never-open <host>]...
                                          Try a change in what the site sends, in the browser of loep only: measure pages of
-                                         the sample without and with it, and write what got worse or went missing. The site
-                                         and the run stay as they are, and a trial never becomes an evaluation
+                                         the sample without and with it, and write what got worse or went missing. Then an
+                                         agent that did not write the change uses the site with and without it, not told
+                                         which is which, and says whether the problem in --finding is gone; that file says what is
+                                         wrong and for whom, not how to repair it. Without an agent
+                                         (from the run or the flags) it prints the task for one. The site and the run stay
+                                         as they are, and a trial never becomes an evaluation
+  try --judge <dir> [the same flags for the agent]
+                                         Go on with a trial that was measured: take the answer of the agent, or start one
   usage                                  Outside an evaluation: tokens per agent from the transcripts of a workflow,
                                          for compare-variants --usage; loep dev usage --help
   meting [--sites <n>] [--only <site>] [--new]
@@ -1286,10 +1293,37 @@ async function main(): Promise<void> {
       return;
     }
     case "try": {
-      if (!values.run || !values.change || !values.out) throw new Error("try needs --run <run>, --change <file> and --out <dir>");
-      const { tryChange } = await import("./commands/try.ts");
-      const { comparison, proposal } = await tryChange({ run: values.run, change: values.change, out: values.out, pages: values.page, atOnce: parseAtOnce(values["at-once"], "pagina's"), say: (line) => void process.stderr.write(`try: ${line}\n`) });
-      process.stdout.write(`${proposal}\nuitkomst: ${comparison.outcome} (slechter ${comparison.worse.length}, verdwenen ${comparison.lost.length}, beter ${comparison.better.length}, anders ${comparison.changed.length})\nalleen het voorstel is om te delen: de metingen ernaast horen bij het onderzoek\n`);
+      const say = (line: string): void => void process.stderr.write(`try: ${line}\n`);
+      if (values.judge === undefined && (!values.run || !values.change || !values.finding || !values.out)) throw new Error("try needs --run <run>, --change <file>, --finding <file> and --out <dir>, or --judge <dir> for a trial that was measured already");
+      if (values.judge !== undefined && (values.run || values.change || values.finding || values.out)) throw new Error("--judge gaat over een proef die al gemeten is; laat --run, --change, --finding en --out weg");
+      if (values.judge !== undefined && (values.page !== undefined || values["at-once"] !== undefined)) throw new Error("--page en --at-once horen bij het meten; bij --judge is dat al gebeurd");
+      const { sourceOfTrial, tryChange } = await import("./commands/try.ts");
+      const { judgeTrial } = await import("./commands/judge-change.ts");
+      const { choiceOfRun, keptChoice } = await import("./harness/waves.ts");
+      const { notReadyNl } = await import("./harness/backend.ts");
+      const source = resolve(values.run ?? (await sourceOfTrial(values.judge!)));
+      const given = {
+        ...(values.agent === undefined ? {} : { agent: values.agent }),
+        ...(values.model === undefined ? {} : { model: values.model }),
+        ...(values.command === undefined ? {} : { command: values.command }),
+        ...(values["pass-env"] === undefined ? {} : { passEnv: values["pass-env"] }),
+        ...(values.images === undefined ? {} : { images: values.images }),
+      };
+      const choice = Object.keys(given).length > 0 || keptChoice(source) !== null ? choiceOfRun(source, given, "try") : null;
+      // Said before half an hour of measuring, not after it.
+      const missing = choice === null ? null : notReadyNl(choice);
+      if (missing !== null) throw new Error(`de beoordelaar kan niet starten: ${missing}. loep kiest geen andere agent`);
+      const out = values.judge ?? values.out!;
+      if (values.judge === undefined) {
+        const { comparison, proposal } = await tryChange({ run: values.run!, change: values.change!, finding: values.finding!, out, pages: values.page, atOnce: parseAtOnce(values["at-once"], "pagina's"), say });
+        process.stdout.write(`${proposal}\ngemeten: ${comparison.outcome} (slechter ${comparison.worse.length}, verdwenen ${comparison.lost.length}, beter ${comparison.better.length}, anders ${comparison.changed.length})\n`);
+      }
+      const judged = await judgeTrial({ out, choice, neverOpen: values["never-open"], say });
+      if (judged.state === "beoordeeld") process.stdout.write(`beoordeeld door een agent: ${judged.judgement.outcome}\n`);
+      else if (judged.state === "overgeslagen") process.stdout.write(`niet beoordeeld: ${judged.reasonNl}\n`);
+      else if (judged.busy) process.stdout.write(`nog niet beoordeeld: een agent werkt nog aan ${judged.task}; er loopt een sessie. Probeer het daarna opnieuw: loep dev try --judge ${out}\n`);
+      else process.stdout.write(`nog niet beoordeeld. Geef deze opdracht aan een agent die de oplossing niet schreef, en zeg er niets bij: ${judged.task}\ndaarna: loep dev try --judge ${out}\n`);
+      process.stdout.write("alleen het voorstel is om te delen: de metingen en sessies ernaast horen bij het onderzoek\n");
       return;
     }
     case "purpose": {
