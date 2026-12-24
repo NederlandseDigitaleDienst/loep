@@ -94,7 +94,7 @@ export async function measureTrial(dir: string, options: { atOnce?: number | und
       child.on("error", (error) => done({ code: 1, stderr: error.message }));
       child.on("close", (exit) => done({ code: exit ?? 1, stderr: text }));
     });
-    if (code !== 0) throw new Error(`${step} is mislukt in ${dir}: ${stderr.trim().split("\n").at(-1) ?? "zonder melding"}`);
+    if (code !== 0) throw new Error(`${step} is mislukt in ${dir}: ${/^loep: .*/m.exec(stderr)?.[0].slice(6) ?? stderr.trim().split("\n").at(-1)}`);
   }
 }
 
@@ -127,7 +127,8 @@ export async function tryChange(options: TryOptions): Promise<{ comparison: Tria
   for (const [dir, own] of [[without, null], [withChange, change], [again, null]] as const) {
     try {
       await trialRun(options.run, dir, urls, own);
-      await measureTrial(dir, options);
+      // What `states` records is for whoever judges the finding; the second measurement without the change only shows what differs by itself, and states is not compared.
+      await measureTrial(dir, { ...options, ...(dir === again ? { steps: ["collect", "contrast"] } : {}) });
     } finally {
       // The folder is made to hand something over, and copying it would follow these links to the session of a person.
       for (const name of LINKED_FILES) rmSync(join(dir, name), { force: true });

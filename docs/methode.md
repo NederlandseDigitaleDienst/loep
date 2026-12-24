@@ -547,7 +547,7 @@ Een wijziging is een bestand met per bewerking een adres, de tekst die er nu sta
 }
 ```
 
-loep past het antwoord van de server aan voordat de browser het krijgt. De scripts en de vormgeving van de site werken dus op de gewijzigde pagina. De site krijgt geen andere verzoeken dan bij een gewone meting, in het tempo van het onderzoek. loep meet de pagina's drie keer: zonder de wijziging, met de wijziging, en nog eens zonder. Wat tussen de twee metingen zonder wijziging al verschilt, zoals een blok dat vanzelf van bericht wisselt, telt niet mee. Elke meting bestaat uit de stappen `collect`, `contrast` en `states`. Er zijn vijf uitkomsten:
+loep past het antwoord van de server aan voordat de browser het krijgt. De scripts en de vormgeving van de site werken dus op de gewijzigde pagina. De site krijgt geen andere verzoeken dan bij een gewone meting, in het tempo van het onderzoek. loep meet de pagina's drie keer: zonder de wijziging, met de wijziging, en nog eens zonder. Wat tussen de twee metingen zonder wijziging al verschilt, zoals een blok dat vanzelf van bericht wisselt, telt niet mee. Elke meting bestaat uit de stappen `collect` en `contrast`; de eerste twee ook uit `states`. Reken op een minuut of tien voor een pagina. Er zijn vijf uitkomsten:
 
 - **niet toegepast**: de tekst stond er niet, of meer dan één keer, of het adres is niet opgevraagd;
 - **niet gemeten**: een pagina, een regelset of een meting gaf geen uitkomst, of een stylesheet of script kwam niet binnen;
