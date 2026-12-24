@@ -1,0 +1,200 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
+import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, RUN_SECRETS_FILE } from "../../lib/login.ts";
+import { MAIL_PRIVATE } from "../../lib/mailbox.ts";
+import { ownConfigHome } from "../opencode-config.ts";
+import { userAuthFile } from "../opencode-data.ts";
+import { homeDir, stateDir } from "../paths.ts";
+import { AGENT_DIRS, realPathOf, within, type Policy, type Role } from "./policy.ts";
+
+/*
+ * The fence around every agent that loep starts (#177, #779). An agent reads text that a site decides and has a
+ * shell. What kept it to its task was a sentence in its prompt; behind the fence it is the process that cannot:
+ *
+ *   network   only the provider of the model, through a proxy of loep. The site is reached through loep alone
+ *   writing   only the folders of the run its task writes in, its own data and temporary files
+ *   loep      a command of loep runs outside the fence, when policy.ts lets it
+ *
+ * `fence()` describes the walls and puts a program of loep in front of the agent; `enter.ts` raises them. A fence
+ * that cannot be raised stops the start. Only a person can leave it off, with LOEP_AGENT_FENCE=off, and then the
+ * log of the run and `loep doctor` say so.
+ */
+
+/** Set to `off` by a person: the agents run without a fence. */
+export const FENCE_ENV = "LOEP_AGENT_FENCE";
+/** The policy of one start, for enter.ts. */
+export const POLICY_ENV = "LOEP_FENCE_POLICY";
+/** The folder with the `claude` and the `opencode` of loep. */
+export const SHIMS = join(import.meta.dirname, "bin");
+/** The file that says the agent started behind the fence. */
+export const MARK = "aan";
+
+/**
+ * Variables that a command of loep needs and an agent does not: the login of the mailbox, the agent for ssh keys,
+ * and the folder in which commands put themselves down, which they do outside.
+ */
+export const OFF_THE_AGENT = ["LOEP_IMAP_USER", "LOEP_IMAP_PASSWORD", "LOEP_IMAP_ADDRESS", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "LOEP_STARTED"];
+
+/**
+ * What in a home most often holds a key, a login or a history. No complete list and no wall: an agent reads the
+ * rest of the disk. It takes away what a manipulated agent would look for first.
+ */
+const SECRETS = [
+  ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".vault-token",
+  ".config/gh", ".config/gcloud", ".config/git/credentials", ".config/op", ".config/google-chrome", ".config/chromium", ".mozilla",
+  ".bash_history", ".zsh_history", ".local/share/fish/fish_history", ".local/share/keyrings",
+  "Library/Keychains", "Library/Cookies", "Library/Messages", "Library/Mail", "Library/Safari", "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
+];
+
+export const fenceIsOff = (env: NodeJS.ProcessEnv = process.env): boolean => env[FENCE_ENV] === "off";
+
+/** How the agents of a start run, in one line for a log. */
+export const fenceNl = (env: NodeJS.ProcessEnv = process.env): string =>
+  fenceIsOff(env) ? `de grens staat UIT (${FENCE_ENV}=off): de agent kan alles wat de gebruiker kan` : "de agent draait achter de grens: netwerk alleen naar het model, schrijven alleen in de mappen van de taak";
+
+/** Why no agent can start behind the fence on this machine, or null. */
+export function fenceProblemNl(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (fenceIsOff(env)) return null;
+  const off = `Zonder grens draaien kan alleen als je daar zelf voor kiest, met ${FENCE_ENV}=off`;
+  if (process.platform === "darwin") return existsSync("/usr/bin/sandbox-exec") ? null : `sandbox-exec ontbreekt, en zonder dat start loep geen agent. ${off}`;
+  if (process.platform !== "linux") return `loep kent geen grens voor ${process.platform}. ${off}`;
+  try {
+    // The namespaces themselves, because a system can have the program and forbid what it does.
+    execFileSync("bwrap", ["--ro-bind", "/", "/", "--unshare-user", "--unshare-net", "--unshare-pid", "true"], { env, stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
+    return null;
+  } catch (error) {
+    const { code, stderr } = error as { code?: string; stderr?: string };
+    if (code === "ENOENT") return `bubblewrap (bwrap) ontbreekt, en zonder dat start loep geen agent. Installeer het, op Debian en Ubuntu met: sudo apt install bubblewrap. ${off}`;
+    return `bubblewrap mag op deze machine geen eigen omgeving maken (${(stderr ?? "").trim().split("\n").at(-1) ?? ""}). Op Ubuntu 24.04 en later houdt AppArmor dat tegen; docs/harnas.md zegt wat je dan doet. ${off}`;
+  }
+}
+
+export interface FenceOptions {
+  agent: Policy["agent"];
+  model: string;
+  role: Role;
+  run: string | null;
+  cwd: string;
+  /** The only folder of the run the agent writes in, for a recheck or a comparison of two rounds. */
+  writesIn?: string | undefined;
+  /** The site of the run, for the regie: the only origins an inventory may be of. */
+  origins?: string[] | undefined;
+}
+
+export interface Fence {
+  env: NodeJS.ProcessEnv;
+  /** Whether the agent started behind the fence. False when a start script went past the program of loep. */
+  entered: () => boolean;
+  /** Remove what the start left on the disk. */
+  close: () => void;
+}
+
+/** The program of the agent on the PATH, past the one of loep. */
+function programOnPath(name: string, env: NodeJS.ProcessEnv): string {
+  for (const dir of (env["PATH"] ?? "").split(delimiter)) {
+    if (dir !== "" && resolve(dir) !== SHIMS && existsSync(join(dir, name))) return resolve(dir, name);
+  }
+  throw new Error(`${name} is niet gevonden`);
+}
+
+/** What only loep writes inside the folders an agent may write. */
+function keptOf(options: FenceOptions, run: string | null, work: string | null): string[] {
+  const kept: string[] = [];
+  // The transcript and the log of the site are in the work folder of the regie, and are what a person reads back.
+  if (work !== null) kept.push(...["transcript.jsonl", "loep.log", "commands"].map((name) => join(work, name)));
+  if (run !== null && (options.role === "regie" || options.role === "explorer")) {
+    // What an agent saw and what it is asked: made here, so both are closed from the first turn on. The other folders of loep are when they are there at the start.
+    for (const name of ["observations", "tasks"]) mkdirSync(join(run, name), { recursive: true });
+    kept.push(...readdirSync(run, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !AGENT_DIRS.includes(entry.name) && entry.name !== "rechecks").map(({ name }) => join(run, name)));
+  }
+  if (options.writesIn !== undefined) kept.push(join(options.writesIn, "observations"));
+  return kept;
+}
+
+const present = (paths: string[]): string[] => paths.filter((path) => existsSync(path)).map(realPathOf);
+
+/** Where Claude Code keeps the settings and instructions that a next session loads: made empty when absent, so an agent cannot leave some for the next site. */
+function claudeHome(dir: string): string[] {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const folders = ["agents", "commands", "hooks", "output-styles", "plugins", "rules", "skills"].map((name) => join(dir, name));
+  for (const folder of folders) mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const files: [string, string][] = [["settings.json", "{}\n"], ["CLAUDE.md", ""]];
+  for (const [name, empty] of files) if (!existsSync(join(dir, name))) writeFileSync(join(dir, name), empty, { mode: 0o600 });
+  return [...folders, ...files.map(([name]) => join(dir, name))];
+}
+
+/** Put the fence in front of the agent that starts with `env`. The caller closes it once that process is gone. */
+export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
+  if (fenceIsOff(process.env)) return { env: { ...env, [FENCE_ENV]: "off" }, entered: () => true, close: () => {} };
+  const program = programOnPath(options.agent, env);
+  const home = env["HOME"] || homedir();
+  const run = options.run === null ? null : realPathOf(options.run);
+  const cwd = realPathOf(options.cwd);
+  const state = realPathOf(stateDir());
+  // The regie leaves her question and her long output in the work folder of the site. Another agent has no business there.
+  const work = options.role === "regie" && within(cwd, state) && cwd !== state ? cwd : null;
+
+  const loginInKeychain = process.platform === "darwin" && options.agent === "claude" && !env["ANTHROPIC_API_KEY"] && !env["ANTHROPIC_AUTH_TOKEN"];
+
+  const write: string[] = [];
+  const keep = keptOf(options, run, work);
+  if (work !== null) write.push(work);
+  if (run !== null) {
+    if (options.role === "regie" || options.role === "explorer") write.push(run);
+    else if (options.writesIn !== undefined) write.push(options.writesIn);
+    else if (options.role === "agent") {
+      const own = AGENT_DIRS.map((name) => join(run, name));
+      for (const dir of own) mkdirSync(dir, { recursive: true });
+      write.push(...own);
+    }
+  }
+  if (options.agent === "claude") {
+    const own = env["CLAUDE_CONFIG_DIR"] ?? join(stateDir(), "claude-home");
+    keep.push(...claudeHome(own));
+    write.push(own);
+    // On macOS Claude Code keeps its login in the keychain. A login that it renews and cannot put back is lost.
+    if (loginInKeychain) write.push(join(home, "Library/Keychains"));
+  } else {
+    // The login of the person is a link in the data folder, and OpenCode renews it through that link.
+    write.push(...[env["XDG_DATA_HOME"], userAuthFile(env)].filter((path) => path !== undefined));
+    // What OpenCode installs is code that the OpenCode of the person runs as well: only while there is no site.
+    if (options.role === "probe") {
+      const cache = join(env["XDG_CACHE_HOME"] || join(home, ".cache"), "opencode");
+      mkdirSync(cache, { recursive: true });
+      write.push(cache, ownConfigHome());
+    }
+  }
+  const hide = [
+    ...SECRETS.filter((name) => !(loginInKeychain && name === "Library/Keychains")).map((name) => join(home, name)),
+    ...(existsSync(home) ? readdirSync(home) : []).filter((name) => /^\.env(\b|$)/.test(name)).map((name) => join(home, name)),
+    join(homeDir(), "secrets"),
+    ...(run === null ? [] : [LOGIN_SESSION_FILE, IDLE_SESSION_FILE, RUN_SECRETS_FILE, MAIL_PRIVATE].map((name) => join(run, name))),
+  ];
+
+  const box = realPathOf(mkdtempSync(join(tmpdir(), "loep-grens-")));
+  mkdirSync(join(box, "io"), { mode: 0o700 });
+  mkdirSync(join(box, "tmp"), { mode: 0o700 });
+  const policy: Policy = {
+    agent: options.agent,
+    program,
+    model: options.model,
+    role: options.role,
+    run,
+    cwd,
+    box,
+    write: present(write),
+    keep: present(keep),
+    hide: present(hide),
+    origins: (options.origins ?? []).map((address) => new URL(address).origin),
+  };
+  return {
+    env: { ...env, PATH: `${SHIMS}${delimiter}${env["PATH"] ?? ""}`, [POLICY_ENV]: JSON.stringify(policy) },
+    entered: () => existsSync(join(box, MARK)),
+    close: () => rmSync(box, { recursive: true, force: true }),
+  };
+}
+
+/** What `probe.ts` says of a start script that went past the fence. */
+export const PAST_FENCE_NL = "het startscript start de agent met een volledig pad of met een eigen PATH, en dan staat de grens niet om de agent. Laat het script de agent bij naam starten, zoals exec opencode \"$@\", en geef geen command op dat de agent zelf is";

@@ -162,10 +162,10 @@ export interface GateOptions {
 export const GATE_NETWORK_ENV = ["NODE_EXTRA_CA_CERTS", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"];
 
 /** Whether a host is this machine itself: a proxy elsewhere cannot reach it. */
-const isLoopback = (host: string): boolean => host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+export const isLoopback = (host: string): boolean => host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
 
 /** A host of NO_PROXY or of an address, without brackets, port or leading dot: `[::1]:8080` and `::1` are one host. */
-function bareHost(entry: string): string {
+export function bareHost(entry: string): string {
   const host = entry.trim().toLowerCase();
   const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(host);
   if (bracketed) return bracketed[1]!;

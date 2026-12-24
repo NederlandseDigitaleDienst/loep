@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import { writeAtomic } from "./atomic.ts";
 import { repoRoot, stateDir } from "./paths.ts";
 import { ensureGate, gateBaseUrl, gatePort, gateToken } from "./model-gate.ts";
+import { FENCE_ENV, fenceProblemNl } from "./fence/fence.ts";
 import { isolationEnv, readUserProvider } from "./opencode-config.ts";
 import { openDataHome } from "./opencode-data.ts";
 import { looksLikeKey } from "./redact.ts";
@@ -145,7 +146,7 @@ export function unusableNl({ command, passEnv }: Pick<RawChoice, "command" | "pa
 /** What a choice needs and this machine does not have, in one line, or null. A command still needs the agent behind it. */
 export function notReadyNl({ agent, command, passEnv }: Choice, env: NodeJS.ProcessEnv = process.env): string | null {
   if (which(agent, env) === null) return `${agent} is niet gevonden${command === null ? "" : "; ook met een eigen command moet de agent zelf er zijn"}`;
-  return unusableNl({ command, passEnv }, env);
+  return unusableNl({ command, passEnv }, env) ?? fenceProblemNl(env);
 }
 
 /** The variables of a process whose value is a secret: what the person named, and what looks like one. */
@@ -240,8 +241,8 @@ export function opencodeConfig(choice: Pick<Choice, "model" | "images" | "openco
       todowrite: "allow",
       webfetch: "deny",
       websearch: "deny",
-      // Bash is open, as in the claude path, and stops the common forms only. It is no boundary: an own
-      // script with fetch gets past it, and that rests on the rule in the prompt and on the seal.
+      // Bash is open, as in the claude path, and this only answers the common forms with a clear no. What keeps
+      // any other program from the site is the fence around the agent (fence/fence.ts).
       bash: { "*": "allow", "curl*": "deny", "wget*": "deny", "nc*": "deny", "ssh*": "deny" },
     },
   };
@@ -270,6 +271,8 @@ const KEPT_ENV = new Set([
   "LOEP_HOME",
   // Where every command under a regie puts itself down, so a stop finds it (STARTED_ENV in started.ts).
   "LOEP_STARTED",
+  // That a person left the fence around the agents off: the waves under a regie then do the same.
+  FENCE_ENV,
   // The request gate of this machine, when the person moved it: `audit waves` under a regie puts its agents behind the
   // same gate, with the token from the same folder; without them it asks another port and its agents get no answer.
   "LOEP_GATE_PORT", "LOEP_GATE_DIR",
@@ -386,12 +389,14 @@ function claudeFlags(run: string): string[] {
     ALLOWED_TOOLS.join(","),
     // Bash is open: the skill writes commands like `cd … && just doctor | tail -60`, and a permission
     // per command refuses those compound forms. The list below stops the common forms and is inherited
-    // by every agent, but it is no boundary: `node -e`, `python3` or `/usr/bin/curl` get past it, and
-    // Bash writes wherever the user may write.
+    // by every agent, but it is no boundary: `node -e`, `python3` or `/usr/bin/curl` get past it. The
+    // boundary is the fence around the process (fence/fence.ts).
     "--allowedTools",
     ...ALLOWED_TOOLS,
     "--disallowedTools",
     ...DISALLOWED_TOOLS,
+    // An agent can write the file in which Claude Code keeps its servers, so none of them starts for the next site.
+    "--strict-mcp-config",
     "--add-dir",
     run,
   ];

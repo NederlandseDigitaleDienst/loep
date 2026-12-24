@@ -16,6 +16,11 @@ import { listenForStop, runAgent, workDirFor } from "./waves.ts";
  * one agent too. In Claude Code a subagent does that. Elsewhere this command does, and keeps a log in the run.
  */
 
+/** The task of the explorer, who writes site.json in the run itself. */
+const EXPLORE_TASK = join("explore", "verken.md");
+/** The folder of a comparison of two rounds, with its two tasks and their answers. */
+const COMPARE_DIR = "compare";
+
 export { AGENT_LOGS_DIR } from "./agent-log.ts";
 
 /**
@@ -113,7 +118,7 @@ export async function runOneAgent(options: OneAgentOptions): Promise<OneAgentRes
     const answer = await runAgent(
       choice,
       workPrompt(task, options.neverOpen ?? []),
-      { label: basename(task), transcript: agentLog.transcript, ...(isRecheckTask(run, task) ? { sessionsIn: dirname(task) } : {}) },
+      { label: basename(task), transcript: agentLog.transcript, role: relative(run, task) === EXPLORE_TASK ? "explorer" : "agent", ...(isRecheckTask(run, task) ? { sessionsIn: dirname(task) } : {}), ...(relative(run, dirname(task)) === COMPARE_DIR ? { writesIn: dirname(task) } : {}) },
       cwd,
       run,
     );
