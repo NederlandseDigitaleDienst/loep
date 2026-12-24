@@ -114,6 +114,10 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
+  "media/listened.json:files[].seenOn[].embeddedOn": {
+    "note": "where the sweep has to stand to open the window again; the dossier names the place by its page",
+    "why": "IDENTITY"
+  },
   "pages/*/engines-dark.json:results": {
     "children": [
       "[].description",
@@ -183,6 +187,14 @@
   "pages/*/facts.json:clickables[].ax.description": {
     "issue": 854,
     "why": "DETAIL"
+  },
+  "pages/*/facts.json:clickables[].ax.properties": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/facts.json:clickables[].signals": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
   },
   "pages/*/facts.json:collectError": {
     "issue": 854,
@@ -360,6 +372,10 @@
     "issue": 854,
     "why": "DETAIL"
   },
+  "pages/*/facts.json:langParts[].domLabel": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
   "pages/*/facts.json:links": {
     "children": [
       "[].ariaHidden",
@@ -393,7 +409,11 @@
       "change",
       "click",
       "input",
-      "submit"
+      "pause",
+      "play",
+      "submit",
+      "timeupdate",
+      "volumechange"
     ],
     "issue": 854,
     "why": "NOT_JUDGED"
@@ -725,6 +745,10 @@
     "issue": 854,
     "why": "DETAIL"
   },
+  "pages/*/probes/portrait.json:clickables[].domLabel": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
   "pages/*/probes/portrait.json:clickables[].focusable": {
     "issue": 854,
     "why": "NOT_JUDGED"
@@ -797,6 +821,10 @@
     ],
     "issue": 854,
     "why": "DETAIL"
+  },
+  "pages/*/probes/reflow.json:clickables[].domLabel": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
   },
   "pages/*/probes/reflow.json:clickables[].focusable": {
     "issue": 854,
@@ -1443,6 +1471,10 @@
     ],
     "issue": 854,
     "why": "DETAIL"
+  },
+  "pages/*/probes/zoom200.json:clickables[].domLabel": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
   },
   "pages/*/probes/zoom200.json:clickables[].focusable": {
     "issue": 854,
