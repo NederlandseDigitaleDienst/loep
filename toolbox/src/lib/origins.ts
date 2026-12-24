@@ -249,21 +249,21 @@ function ipv4(host: string): number[] | null {
 /**
  * Whether a host name, as `URL.hostname` gives it, is an address on this machine or on a local
  * network: loopback (and 0.0.0.0, which reaches this machine too), the private ranges (10/8,
- * 172.16/12, 192.168/16, fc00::/7), link-local (169.254/16, fe80::/10), and names under
- * .localhost and .local. A site on the internet that embeds such an address points into the
+ * 172.16/12, 192.168/16, 100.64/10, fc00::/7), link-local (169.254/16, fe80::/10), a name without a dot, and names under
+ * the endings a local network uses. A public name that points to such an address is not recognised: nothing is looked up. A site on the internet that embeds such an address points into the
  * network of whoever runs loep, never at itself.
  */
 export function isPrivateHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  if (host === "localhost" || host.endsWith(".localhost") || host === "local" || host.endsWith(".local")) return true;
-  // An IPv4 address written as IPv6 (::ffff:7f00:1) is that IPv4 address.
-  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+  if (/(^|\.)(localhost|local|lan|internal|intranet|home\.arpa|fritz\.box)$/.test(host) || !/[.:]/.test(host)) return true;
+  // An IPv4 address written as IPv6 (::ffff:7f00:1, or through a translator 64:ff9b::7f00:1) is that IPv4 address.
+  const mapped = /^(?:::ffff:|64:ff9b::|::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
   const high = mapped ? parseInt(mapped[1]!, 16) : 0;
   const low = mapped ? parseInt(mapped[2]!, 16) : 0;
   const four = mapped ? [high >> 8, high & 255, low >> 8, low & 255] : ipv4(host);
   if (four) {
     const [a, b] = four as [number, number];
-    return a === 0 || a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+    return a === 0 || a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
   }
   if (!host.includes(":")) return false;
   if (host === "::" || host === "::1") return true;

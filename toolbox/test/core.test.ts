@@ -480,6 +480,7 @@ test("in a failed criterion a point about this investigation is a limit, and the
   assert.deepEqual(resolveCriterion({ ...base, verdicts: { a: before, final: before } }, "X").missingNl, [outside]);
   // An answer to the only other point settles the criterion.
   assert.equal(applyAnswers([outside, person], [{ pointNl: person, outcome: "passed" } as PointAnswer]).outcome, "passed");
+  assert.equal(applyAnswers([outside, person], [{ pointNl: person, outcome: "passed" } as PointAnswer], true).outcome, "cantTell", "a verdict from before the rule stays open");
 });
 
 test("what an outcome rests on is derived from what it cites (#318)", () => {

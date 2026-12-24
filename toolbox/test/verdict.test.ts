@@ -926,6 +926,10 @@ test("an address in the scope of the run is never outside the scope, and an addr
   const held = new Set(["https://webchat-api.example.nl"]);
   for (const address of ["https://webchat-api.example.nl/v1/start", "wss://webchat-api.example.nl/socket"]) assert.match(outsideScopePointProblems([point(address)], inScope, held).join(), /waits for sending, not for another scope.*"versturen niet toegestaan:".*"proef werkte niet:"/);
   assert.deepEqual(outsideScopePointProblems([point("https://data.example.nl/x")], inScope, held), []);
+  // What a page loaded from a host is part of that page, unless loep refused something there.
+  const loaded = new Set(["cdn.example.org"]);
+  assert.match(outsideScopePointProblems([point("https://cdn.example.org/menu.js")], inScope, held, loaded).join(), /that is part of the page/);
+  assert.deepEqual(outsideScopePointProblems([point("https://cdn.example.org/menu.js")], inScope, held, loaded, new Set(["https://cdn.example.org"])), []);
   assert.deepEqual(notSentOrigins(["versturen niet toegestaan: het bericht gaat naar wss://webchat-api.example.nl/socket."]), ["https://webchat-api.example.nl"], "a test environment is declared by the origin of the socket");
 });
 

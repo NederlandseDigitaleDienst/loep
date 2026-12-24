@@ -89,3 +89,4 @@ test/trigger-probe.test.ts
 test/upload.test.ts
 test/voiceover-session.test.ts
 test/writes.test.ts
+test/workers.test.ts

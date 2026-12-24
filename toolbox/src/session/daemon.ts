@@ -99,6 +99,8 @@ interface Session {
   /** Commands of one session run one after another. */
   queue: Promise<unknown>;
   blockedTotal: number;
+  /** What the pages of this session loaded from hosts outside the scope, per host, also of a page that has made way for another. */
+  outsideLoaded: Record<string, number>;
   /** The slow methods of this session that run in the background. */
   jobs: Jobs;
   /** When the agent of this session last asked anything of it, also a command that was refused. */
@@ -357,7 +359,7 @@ export class Daemon {
     // whoever starts a session that existed before, after a stop or after the process went away, goes on with
     // what was used, the clock of the first start and the limits of the first start. A later start can lower a limit, never raise it.
     const filePath = this.sessionFilePath(name);
-    const earlier = existsSync(filePath) ? await readJson<{ startedAt?: string; commands?: number; blocked?: number; limits?: Partial<SessionLimits>; models?: unknown; extensions?: unknown }>(filePath).catch(() => null) : null;
+    const earlier = existsSync(filePath) ? await readJson<{ startedAt?: string; commands?: number; blocked?: number; outsideScopeLoaded?: Record<string, number>; limits?: Partial<SessionLimits>; models?: unknown; extensions?: unknown }>(filePath).catch(() => null) : null;
     const resumed = earlier && earlier.startedAt ? earlier : null;
     const asked = { ...DEFAULT_SESSION_LIMITS, ...limits };
     // What the session added itself stays: a later start names the budget of the task, and that is compared with what the session started with.
@@ -372,7 +374,7 @@ export class Daemon {
     // Who starts the session says which model it runs on; a later start on another model is added, not put in its place.
     const models = (resumed && Array.isArray(resumed.models) ? resumed.models : []).map(cleanModel).filter((entry): entry is string => entry !== null);
     if (model && !models.includes(model)) models.push(model);
-    const session: Session = { name, log, limits: kept, extensions, startedAt: resumed ? Date.parse(resumed.startedAt!) : Date.now(), models, key: randomBytes(4).toString("hex"), commands: resumed?.commands ?? 0, surface: null, queue: Promise.resolve(), blockedTotal: resumed?.blocked ?? 0, jobs: new Jobs(), lastActiveAt: Date.now() };
+    const session: Session = { name, log, limits: kept, extensions, startedAt: resumed ? Date.parse(resumed.startedAt!) : Date.now(), models, key: randomBytes(4).toString("hex"), commands: resumed?.commands ?? 0, surface: null, queue: Promise.resolve(), blockedTotal: resumed?.blocked ?? 0, outsideLoaded: { ...resumed?.outsideScopeLoaded }, jobs: new Jobs(), lastActiveAt: Date.now() };
     this.sessions.set(name, session);
     await this.writeSessionFile(session);
     if (!this.toolsRecorded) {
@@ -439,7 +441,7 @@ export class Daemon {
       limits: { ...session.limits, ...this.limits },
       ...(session.extensions.length > 0 ? { extensions: session.extensions } : {}),
       scope: this.env.scope,
-      outsideScopeLoaded: session.surface?.guard.outsideScopeLoaded ?? {},
+      outsideScopeLoaded: session.outsideLoaded,
       toolbox: SESSION_TOOLBOX,
     });
   }
@@ -496,6 +498,7 @@ export class Daemon {
     // Everything refused since the previous command, also what the page tried by itself in between.
     const blocked: Blocked[] = [...turn.blocked, ...(surface ? surface.guard.blocked.splice(0) : []), ...this.second.takeRefused(session.name)];
     session.blockedTotal += blocked.length;
+    for (const [host, count] of Object.entries(session.surface?.guard.outsideScopeLoaded ?? {})) session.outsideLoaded[host] = Math.max(session.outsideLoaded[host] ?? 0, count);
     // What went through to a test environment where the run may write; nothing on any other site.
     const written = surface?.guard.passed?.splice(0) ?? [];
     // Messages played from a recording instead of sent.
