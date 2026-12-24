@@ -197,7 +197,8 @@ function lookFacts(result: Json): Fact[] {
 function languageFacts(result: Json): Fact[] {
   const subject = object(result.subject);
   const wrong = list(result.blocks).filter((block) => block.verdict === "mismatch");
-  return [fact("opgegeven taal klopt niet", subject.verdict === "cantTell" ? null : subject.verdict === "mismatch", text(subject.declared)), fact("stukken tekst in een andere taal dan opgegeven", wrong.length, wrong.map((block) => `${text(block.declared)} ${text(block.text).slice(0, 40)}`).join("; "))];
+  const declared = text(subject.declared);
+  return [fact("pagina zegt in welke taal ze is", declared === "", declared || "nee"), fact("opgegeven taal klopt niet", subject.verdict === "cantTell" ? null : subject.verdict === "mismatch", declared), fact("stukken tekst in een andere taal dan opgegeven", wrong.length, wrong.map((block) => `${text(block.declared)} ${text(block.text).slice(0, 40)}`).join("; "))];
 }
 
 function mediaFacts(result: Json): Fact[] {

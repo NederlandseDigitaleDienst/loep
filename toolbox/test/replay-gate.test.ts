@@ -154,3 +154,9 @@ test("what stands at the place of another element can be wrong, and never makes 
   assert.equal(measuredAtPlace(measuredOf([change("worse")]), replaced).status, "different");
   assert.equal(measuredAtPlace(measuredOf([change("better")]), { at: "moved", path: ["b"] }).status, "different");
 });
+
+test("a page that no longer says which language it is in is worse, also when that says nothing about its text", () => {
+  const lang = (declared: string | null) => factsOf("lang", { subject: { declared, verdict: declared ? "match" : "none" }, blocks: [] }, ["3.1.1"])!;
+  assert.deepEqual(compareFacts(lang("nl"), lang(null))!.map((change) => [change.key, change.kind]), [["pagina zegt in welke taal ze is", "worse"], ["opgegeven taal klopt niet", "changed"]]);
+  assert.deepEqual(compareFacts(lang("nl"), lang("nl")), []);
+});
