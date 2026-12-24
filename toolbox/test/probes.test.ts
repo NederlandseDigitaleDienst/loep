@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -22,6 +23,7 @@ import type { SkipLinkAim } from "../src/lib/rundata.ts";
 import { mediaReport } from "../src/instruments/media.ts";
 import { downEventTargets, downKind, probeDownEvent } from "../src/instruments/pointer.ts";
 import { coversContent, overlays } from "../src/session/recipe.ts";
+import { mediaOfRun } from "../src/commands/listen-media.ts";
 import { textBehindSomething } from "../src/commands/modelsweep.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
 import { tempDir } from "./temp-dir.ts";
@@ -335,6 +337,35 @@ test("the wider text spacing can be in force from the moment a document loads, b
   assert.equal(effect.clippedBefore, 0);
   assert.deepEqual(effect.newlyClipped, []);
   await context.close();
+});
+
+test("subtitles that a player only offers while it plays are found by playing the video (#976)", async () => {
+  const page = await open("/late-captions.html");
+  const report = await mediaReport(page, { tryControls: true, waitMs: 200, listenFacts: true });
+  const [late, menu, without] = ["#laat", "#menu", "#zonder"].map((id) => report.elements.find((element) => element.path.join() === id)!);
+  assert.deepEqual(late!.textTracks, [], "nothing is there when the page loads");
+  assert.deepEqual(late!.whilePlaying!.captionControls.map((control) => [control.text, control.shownBefore, control.used]), [["Zet ondertitels aan", false, true]], JSON.stringify(late!.whilePlaying));
+  for (const element of [late!, menu!]) {
+    assert.equal(element.whilePlaying!.played, true);
+    assert.deepEqual(element.whilePlaying!.tracks.map((track) => [track.kind, track.src]), [["captions", `${site.origin}/captions.vtt`]], JSON.stringify(element.whilePlaying));
+    assert.ok(element.whilePlaying!.tracks[0]!.cues!.length > 0);
+  }
+  // A video without subtitles: it played, no button of another part of the page is taken for one, and its file is known now.
+  assert.deepEqual(without!.whilePlaying, { played: true, captionControls: [], tracks: [], src: `${site.origin}/tone.wav` });
+  // Without using the controls nothing is played.
+  assert.ok((await mediaReport(await open("/late-captions.html"), { waitMs: 100 })).elements.every((element) => element.whilePlaying === undefined));
+  await page.context().close();
+
+  // The sweep takes what was found into the facts it listens with.
+  const run = tempDir("loep-late-captions-");
+  mkdirSync(join(run, "pages", "video", "probes"), { recursive: true });
+  writeFileSync(join(run, "sample.json"), JSON.stringify({ items: [{ url: `${site.origin}/late-captions.html`, slug: "video" }] }));
+  const loaded = await mediaReport(await open("/late-captions.html"), { waitMs: 100, listenFacts: true });
+  writeFileSync(join(run, "pages", "video", "facts.json"), JSON.stringify({ media: loaded }));
+  writeFileSync(join(run, "pages", "video", "probes", "media.json"), JSON.stringify({ ...report, elements: [late, without] }));
+  const [found] = await mediaOfRun(run);
+  assert.deepEqual(found!.captionControls, ["Zet ondertitels aan"]);
+  assert.deepEqual(found!.facts!.tracks.map((track) => [track.kind, track.cues!.length > 0]), [["captions", true]]);
 });
 
 test("media are reported per element, in frames too, with what can stop them", async () => {

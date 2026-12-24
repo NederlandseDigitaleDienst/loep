@@ -169,7 +169,8 @@ export function readTracks(facts: ElementFacts, fetch: FetchFile, places: Listen
   return runMethod("text-tracks", browsers, () =>
     Promise.all(
       facts.tracks.slice(0, MAX_TRACKS).map(async (track, index): Promise<TrackRead> => {
-        if (track.src === null) return { ...track, source: "script", ...(track.cues === null ? { reason: "het track-element noemt geen bestand (src) en de browser had er geen regels van" } : {}) };
+        // Cues that are already there came from the player itself.
+        if (track.src === null || track.cues !== null) return { ...track, source: "script", ...(track.cues === null ? { reason: "het track-element noemt geen bestand (src) en de browser had er geen regels van" } : {}) };
         const to = places.trackFile(index + 1);
         const fetched = await fetch(track.src, to, { resourceType: "texttrack", maxBytes: MAX_TRACK_BYTES, timeoutMs: TRACK_DOWNLOAD_MS });
         if (!fetched.ok) return { ...track, source: "track", cues: null, reason: fetched.reason };

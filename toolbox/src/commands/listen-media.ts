@@ -10,12 +10,12 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { decodeMedia, fetchMediaFile, FFMPEG_LIMIT_MS, hearMedia, languageOf, likelyBurnedIn, MAX_MEDIA_BYTES, MEDIA_DOWNLOAD_MS, MIN_SPEECH_WORDS, readTracks, SPEECH_MARGIN, weighListening, WHISPER_LIMIT_MS, workFile, type ElementFacts, type FetchFile, type Listening, type ListenPlaces, type BurnedIn, type PartlyHeard } from "../instruments/listen-media.ts";
-import type { MediaElement, MediaReport } from "../instruments/media.ts";
+import type { MediaElement, MediaReport, WhilePlaying } from "../instruments/media.ts";
 import { agreementLine } from "../instruments/methods.ts";
 import { MAX_MEDIA_SECONDS, notSpoken, words } from "../instruments/methods/listen.ts";
 import { idOf, type Ran } from "../instruments/methods/registry.ts";
 import { canonicalJson, pageLabels, readJson, sha256 } from "../lib/canonical.ts";
-import { evidencePath, MEDIA_FILES, RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
+import { evidencePath, MEDIA_FILES, PAGE_PROBES, RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { LISTEN_LIMITS } from "../lib/listen-limits.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
 import { LONGEST_FAILURE_PAUSE_SECONDS, runBlockade } from "../session/blockade.ts";
@@ -64,6 +64,8 @@ export interface ListenedFile {
   speechPresent?: boolean | null;
   sound?: { soundSeconds: number; silentSeconds: number; withoutSpeechSeconds: number | null; loudestDb: number | null } | null;
   tracks?: { kind: string; language: string; label: string; cues: number | null; reason?: string }[];
+  /** Controls for subtitles that the player showed while the video played on a page: it offers subtitles, also when their file was not found. */
+  captionControls?: string[];
   captionTracks?: number;
   descriptionTracks?: number;
   subtitlesInFile?: number;
@@ -102,19 +104,38 @@ const METHOD_NL = `Elk audio- en videobestand dat op een pagina van de steekproe
 const short = (text: string, length: number): string => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
 const round = (value: number | null | undefined): number | null => (typeof value === "number" ? Math.round(value * 100) / 100 : null);
 
+export interface FoundMedia {
+  src: string;
+  facts: ElementFacts | null;
+  tag: string;
+  seenOn: MediaPlace[];
+  /** Controls for subtitles that the player showed while the video played. */
+  captionControls: string[];
+}
+
+/** The facts of an element with the file and the subtitles that its player only gave while it played. */
+function withPlaying(element: MediaElement, playing: WhilePlaying | undefined): MediaElement {
+  if (!playing || !element.listen) return element;
+  const known = new Set(element.listen.tracks.map((track) => track.src).filter((src) => src !== null));
+  const added = playing.tracks.filter((track) => track.src === null || !known.has(track.src));
+  return { ...element, whilePlaying: playing, listen: { ...element.listen, src: element.listen.src ?? playing.src, tracks: [...added, ...element.listen.tracks] } };
+}
+
 /** Every audio and video element of the run, grouped by the address of its file, in the order of the sample and then of the states. */
-export async function mediaOfRun(runDir: string): Promise<{ src: string; facts: ElementFacts | null; tag: string; seenOn: MediaPlace[] }[]> {
-  const files = new Map<string, { src: string; facts: ElementFacts | null; tag: string; seenOn: MediaPlace[] }>();
+export async function mediaOfRun(runDir: string): Promise<FoundMedia[]> {
+  const files = new Map<string, FoundMedia>();
   const add = (report: MediaReport | undefined, at: { page: string | null; state: string | null; url: string | null; viewport: string | null }): void => {
     for (const element of report?.elements ?? []) {
       const src = sourceOf(element, at.url);
       if (src === null) continue;
       const place: MediaPlace = { ...at, where: element.path.join(" >>> "), frame: element.frame, autoplay: element.attributes.autoplay, loop: element.loop, muted: element.muted, controls: element.attributes.controls };
+      const controls = (element.whilePlaying?.captionControls ?? []).map((control) => control.text);
       const known = files.get(src);
       if (known) {
         known.seenOn.push(place);
         known.facts ??= element.listen ?? null;
-      } else files.set(src, { src, facts: element.listen ?? null, tag: element.tag, seenOn: [place] });
+        for (const control of controls) if (!known.captionControls.includes(control)) known.captionControls.push(control);
+      } else files.set(src, { src, facts: element.listen ?? null, tag: element.tag, seenOn: [place], captionControls: controls });
     }
   };
   const sample = await readJson<Sample>(join(runDir, "sample.json"));
@@ -123,7 +144,11 @@ export async function mediaOfRun(runDir: string): Promise<{ src: string; facts: 
   for (const [index, item] of items.entries()) {
     const path = join(runDir, "pages", item.slug, "facts.json");
     if (!existsSync(path)) continue;
-    add((await readJson<{ media?: MediaReport }>(path)).media, { page: labels[index]!, state: null, url: item.url, viewport: null });
+    const facts = (await readJson<{ media?: MediaReport }>(path)).media;
+    // The probe that uses the controls of a player plays each video as well (`whilePlaying`).
+    const probed = await readJson<MediaReport>(evidencePath(join(runDir, "pages", item.slug), PAGE_PROBES, "media")).catch(() => null);
+    const same = (a: MediaElement, b: MediaElement): boolean => a.frame === b.frame && a.path.join(" >>> ") === b.path.join(" >>> ");
+    add(facts && { ...facts, elements: facts.elements.map((element) => withPlaying(element, probed?.elements.find((other) => same(element, other))?.whilePlaying)) }, { page: labels[index]!, state: null, url: item.url, viewport: null });
   }
   const statesPath = join(runDir, "site-states.json");
   const states = existsSync(statesPath) ? await readJson<SiteStates>(statesPath) : null;
@@ -237,10 +262,10 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: boolea
   const guard: Guard = { blocked: [], outsideScopeLoaded: {} };
   for (const [index, entry] of found.entries()) {
     const key = sha256(canonicalJson({ version: LISTEN_VERSION, src: entry.src, facts: entry.facts }));
-    const base = { src: entry.src, tag: entry.tag, seenOn: entry.seenOn, key };
+    const base = { src: entry.src, tag: entry.tag, seenOn: entry.seenOn, key, ...(entry.captionControls.length > 0 ? { captionControls: entry.captionControls } : {}) };
     const old = kept.get(key);
     if (old) {
-      rows.push({ ...old, seenOn: entry.seenOn });
+      rows.push({ ...old, ...base });
       continue;
     }
     const left = limits.runMs - (Date.now() - started);

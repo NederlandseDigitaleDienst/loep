@@ -59,6 +59,7 @@ const NO_CAPTIONS = /het element heeft geen ondertitels$/;
  * picture, and recognition misses them there: only the judge who looked at the pictures can say there are none (#966).
  */
 function noCaptionsNl(line: string, file: ListenedFile): string {
+  if (file.captionControls?.length) return `mogelijk ondertitels in de speler: tijdens het afspelen toont hij ${file.captionControls.map((text) => `"${text}"`).join(", ")}, maar de ondertitels zelf zijn niet gevonden. Speel de video af, bedien die knop en kijk of er ondertitels verschijnen`;
   const seen = file.burnedIn ?? null;
   const count = seen ? ` (${burnedInNl(seen)})` : "";
   if (file.burnedInLikely) return `mogelijk ingebrande ondertitels: de tekst in de meeste stilstaande beelden volgt de spraak, en er is geen ondertitelspoor${count}. Open de beelden uit burnedIn.lines en kijk of het ondertitels zijn`;
@@ -101,7 +102,7 @@ function rowsFor(criterion: string, all: ListenedFile[]): Record<string, unknown
             .filter((line) => !UNREAD_TRACK.test(line) && !(file.languageDiffers && COVERAGE.test(line)))
             .map((line) => (NO_CAPTIONS.test(line) ? noCaptionsNl(line, file) : line));
           const unread = disagree.filter((line) => UNREAD_TRACK.test(line));
-          return { ...base(file), ...languageNote(file), ...(unread.length > 0 ? { tracksNotReadNl: unread } : {}), burnedInLikely: file.burnedInLikely ?? false, burnedIn: file.burnedIn ?? null, speech: file.speech ?? null, tracks: file.tracks ?? [], captionTracks: file.captionTracks ?? 0, subtitlesInFile: file.subtitlesInFile ?? 0, captions: file.captions ?? null, signalsNl, ...files(file) };
+          return { ...base(file), ...languageNote(file), ...(unread.length > 0 ? { tracksNotReadNl: unread } : {}), burnedInLikely: file.burnedInLikely ?? false, burnedIn: file.burnedIn ?? null, speech: file.speech ?? null, tracks: file.tracks ?? [], ...(file.captionControls ? { captionControls: file.captionControls } : {}), captionTracks: file.captionTracks ?? 0, subtitlesInFile: file.subtitlesInFile ?? 0, captions: file.captions ?? null, signalsNl, ...files(file) };
         });
     case "1.2.3":
     case "1.2.5":

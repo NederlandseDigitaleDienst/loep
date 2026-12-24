@@ -188,6 +188,7 @@ test("the dossier of 1.2.2 turns missing subtitles into burned-in ones when the 
   const signals = (row: ListenedFile, criterion = "1.2.2"): string[] => rowsOf({ version: 1, method: "", limits: {} as Listened["limits"], files: [row] }, criterion)[0]!.signalsNl!;
   // Nothing read in the pictures is no proof that they hold no subtitles (#966).
   assert.match(signals(file({ disagree: ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"] }))[0]!, /^whisper hoort spraak \(20 woorden\); het element heeft geen ondertitels\. Dat tekstherkenning geen ondertitelregel las, bewijst niet dat er geen is: open de beelden/);
+  assert.match(signals(file({ captionControls: ["Zet ondertitels aan"], disagree: ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"] }))[0]!, /^mogelijk ondertitels in de speler: tijdens het afspelen toont hij "Zet ondertitels aan"/);
   const partly = { duringSpeech: 6, withLine: 3, followSpeech: 2, lines: [] };
   assert.match(signals(file({ burnedIn: partly, disagree: ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"] }))[0]!, /^mogelijk ingebrande ondertitels op een deel van de beelden.*op 3 van de 6 beelden.*2 van de 6 beelden tonen wat er dan gezegd wordt/);
   assert.match(signals(file({ burnedInLikely: true, disagree: ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"] }))[0]!, /^mogelijk ingebrande ondertitels: .* Open de beelden/);
