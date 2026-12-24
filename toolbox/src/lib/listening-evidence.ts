@@ -44,7 +44,9 @@ const speaks = (file: ListenedFile): boolean => file.speechPresent === true;
 
 function shownSignals(file: ListenedFile, key: "words" | "alsoNotInPageText", what: string): string[] {
   if ((file.descriptionTracks ?? 0) > 0 || file.languageDiffers) return [];
-  return (file.shownNotSpoken ?? []).filter((still) => still[key].length >= SHOWN_WORDS_MARGIN).map((still) => `kandidaat: op ${still.atSeconds}s staat tekst in beeld die ${what}: ${still[key].join(" ")}. Open het beeld (${still.image}) en kijk of het informatie is`);
+  // Of the moments between the recorded ones the words are not known: they may name it there.
+  const unheard = file.sampled?.wordsKnown === false ? " in de momenten die zijn opgenomen; wat daarbuiten wordt gezegd is niet bekend, dus dit is geen grond om af te keuren" : "";
+  return (file.shownNotSpoken ?? []).filter((still) => still[key].length >= SHOWN_WORDS_MARGIN).map((still) => `kandidaat: op ${still.atSeconds}s staat tekst in beeld die ${what}${unheard}: ${still[key].join(" ")}. Open het beeld (${still.image}) en kijk of het informatie is`);
 }
 
 /** When whisper heard another language than the page gives the element, its words are no ground for comparing: said instead of a signal. */

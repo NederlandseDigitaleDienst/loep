@@ -26,7 +26,7 @@ import type { Sample } from "./sample.ts";
 import { StreamRecorder } from "./stream-recorder.ts";
 
 /** Raise when what a row holds or how it is measured changes: a row of another version is listened to again. */
-export const LISTEN_VERSION = 3;
+export const LISTEN_VERSION = 4;
 export const LISTENED_FILE = RUN_FILES.mediaListened.file;
 
 export { LISTEN_LIMITS };
@@ -62,8 +62,8 @@ export interface ListenedFile {
   key: string;
   /** For a stream: that it was recorded while it played, and which part of it. */
   streamNl?: string;
-  /** Set when the recording holds only some moments of the stream. */
-  sampled?: true;
+  /** Set when the recording holds only some moments of the stream. `wordsKnown`: whether subtitles give the words outside them, null when the stream has no sound track. */
+  sampled?: { wordsKnown: boolean | null };
   /** What of the stream should have been recorded and was not: the row is no full measurement, and the next sweep tries again. */
   missedNl?: string[];
   /** For a stream: pictures of the player on the page while it played, with what it draws over the picture. */
@@ -185,7 +185,7 @@ function sourceOf(element: MediaElement, pageUrl: string | null): string | null 
 
 /** The row of one file that was listened to: what the dossiers need, short. */
 export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | "key">, facts: ElementFacts, listening: Listening, files: { transcript: string | null; result: string; recording?: RecordingRecord | undefined }): ListenedFile {
-  const { heard, decoded, known, pageTracks, best, onPage, otherSound, pictures, cut, sampledNl, nearby, measured, differences, result } = listening;
+  const { heard, decoded, known, pageTracks, best, onPage, otherSound, pictures, cut, sampledNl, wordsKnown, nearby, measured, differences, result } = listening;
   const notRead = typeof result.notRead === "string" ? result.notRead : null;
   if (notRead) return { ...base, status: "notRead", reasonNl: notRead, result: files.result };
   const sectionAsSpeech = [...(heard?.segments ?? []), { from: 0, to: 0, text: facts.section.text }];
@@ -206,7 +206,7 @@ export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | 
     ...base,
     status: "listened",
     ...(sampledNl ? { streamNl: sampledNl } : {}),
-    ...(files.recording && !files.recording.whole ? { sampled: true as const } : {}),
+    ...(wordsKnown === undefined ? {} : { sampled: { wordsKnown } }),
     ...(files.recording && files.recording.missedNl.length > 0 ? { missedNl: files.recording.missedNl } : {}),
     ...(files.recording && files.recording.onPage.length > 0 ? { playerPictures: files.recording.onPage } : {}),
     durationSeconds: round(known?.durationSeconds),

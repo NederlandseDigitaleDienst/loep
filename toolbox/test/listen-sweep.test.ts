@@ -5,7 +5,7 @@ import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { INPAGE_PATH, launchBrowser, loadSampled } from "../src/browser/session.ts";
-import { burnedIn, listenToRunMedia, overlayWords, type Listened, type ListenedFile } from "../src/commands/listen-media.ts";
+import { burnedIn, listenedRow, listenToRunMedia, overlayWords, type Listened, type ListenedFile } from "../src/commands/listen-media.ts";
 import { weighListening } from "../src/instruments/listen-media.ts";
 import { collectFacts } from "../src/instruments/facts.ts";
 import { binary, methodById } from "../src/instruments/methods/registry.ts";
@@ -172,6 +172,44 @@ test("a subtitle track that could not be read is said as such, not as missing su
   const weigh = (tracks: unknown[]) => weighListening({ facts, tracks: ran("text-tracks", tracks) as never, answers: [ran("whisper", transcript), ran("ffmpeg", decoded)], pending: [], notRead: null, streams, fileRecord: null });
   assert.deepEqual(weigh([unreadTrack]).differences, ["ondertitelspoor niet gelezen: captions nl, elders.example ligt buiten de scope van de run"]);
   assert.deepEqual(weigh([]).differences, ["whisper hoort spraak (7 woorden); het element heeft geen ondertitels"]);
+});
+
+test("a picture in a sample of a stream is no ground to fail when nobody knows what is said outside the recorded moments (#505)", () => {
+  const ran = (id: string, result: unknown) => ({ ok: true as const, value: { method: methodById(id).method, implementation: methodById(id).implementation, version: "test", result } });
+  const said = "Welkom bij de vergadering van de raad";
+  const transcript = { language: "nl", languageFrom: "detected", segments: [{ from: 0, to: 4, text: said }], sounds: [], words: 7, text: said };
+  const video = [{ codec: "vp8", width: 640, height: 360, framesPerSecond: 25 }];
+  const facts = { tag: "video", src: "blob:https://speler.example/1", sources: [], tracks: [], lang: "nl", section: { text: "", links: [] } };
+  const weigh = (cues: { from: number; to: number; text: string }[] | null, { whole = false, audio = true } = {}) => {
+    const streams = { container: "webm", durationSeconds: 18, audio: audio ? [{ codec: "opus", channels: 1, language: null }] : [], video, subtitles: [] };
+    const moments = whole ? [{ from: 0, to: 18, inFile: 0 }] : [{ from: 0, to: 9, inFile: 0 }, { from: 591, to: 600, inFile: 9 }];
+    const recording = { filmSeconds: whole ? 18 : 600, whole, moments, onPage: [], missedNl: [], notesNl: [] };
+    const decoded = { streams, sound: null, embedded: [], sceneChanges: [], flashes: null, stills: [{ atSeconds: 2, image: "media/01/frames/01.png", text: "Stemming veertien voor vijf tegen" }], stillsNote: null };
+    const tracks = cues ? [{ kind: "captions", language: "nl", label: "Nederlands", src: null, cues, source: "track" }] : [];
+    const listening_ = weighListening({ facts, tracks: ran("text-tracks", tracks) as never, answers: [...(audio ? [ran("whisper", transcript)] : []), ran("ffmpeg", decoded)], pending: [], notRead: null, streams, fileRecord: { url: facts.src, bytes: 1, sha256: "", contentType: "video/webm", truncated: null, recording } });
+    const row = listenedRow({ src: "https://speler.example/", tag: "video", key: "k", seenOn: [] }, facts, listening_, { transcript: null, result: "media/01/listen.json", recording });
+    const of = (criterion: string) => rowsOf({ version: 1, method: "", limits: {} as Listened["limits"], files: [row] }, criterion)[0]!;
+    return { row, signals: (criterion: string): string[] => of(criterion).signalsNl! };
+  };
+  const spoken = { from: 0, to: 4, text: said };
+  const unknown = weigh(null);
+  assert.match(unknown.row.streamNl!, /^steekproef: .*wat daarbuiten wordt gezegd of getoond, is niet bekend en telt niet als ontbrekend$/);
+  for (const criterion of ["1.2.3", "1.2.5"]) assert.match(unknown.signals(criterion).join(), /in de momenten die zijn opgenomen; wat daarbuiten wordt gezegd is niet bekend, dus dit is geen grond om af te keuren/, criterion);
+
+  // Subtitles to the end give the words in between: here they name what the picture shows, there they do not.
+  const named = weigh([spoken, { from: 300, to: 304, text: "De stemming: veertien voor, vijf tegen" }, { from: 590, to: 598, text: "Tot ziens" }]);
+  assert.match(named.row.streamNl!, /de woorden buiten die momenten zijn bekend uit de ondertitels$/);
+  assert.deepEqual(named.signals("1.2.5"), []);
+  const silentOnIt = weigh([spoken, { from: 590, to: 598, text: "Tot ziens" }]);
+  assert.match(silentOnIt.signals("1.2.5").join(), /^kandidaat: op 2s staat tekst in beeld die niet wordt uitgesproken: /);
+  // Subtitles of which the words are not the speech (another language), and subtitles that stop halfway, say nothing about the rest.
+  for (const cues of [[{ from: 0, to: 4, text: "Good afternoon everybody and thanks" }, { from: 590, to: 598, text: "Goodbye" }], [spoken, { from: 300, to: 304, text: "De agenda" }]]) assert.match(weigh(cues).signals("1.2.5").join(), /geen grond om af te keuren/);
+
+  // A whole stream leaves nothing unheard, and neither does one without a sound track.
+  assert.doesNotMatch(weigh(null, { whole: true }).signals("1.2.5").join(), /geen grond/);
+  const mute = weigh(null, { audio: false });
+  assert.doesNotMatch(mute.row.streamNl!, /niet bekend/);
+  assert.deepEqual(mute.row.sampled, { wordsKnown: null });
 });
 
 test("the dossier of 1.2.2 turns missing subtitles into burned-in ones when the pictures follow the speech, keeps an unread track apart, and takes no word comparison as a signal in another language", () => {

@@ -276,15 +276,21 @@ export function decodeMedia(file: string, work: string, places: ListenPlaces, br
   );
 }
 
-/** How a stream was measured, for whoever judges: whole, or which moments. */
-export function sampledInNl(recording: RecordingRecord): string {
+/** Subtitles that reach this far into a film give the words of all of it: a film ends with music or a logo. */
+const WORDS_KNOWN_SHARE = 0.9;
+
+/**
+ * How a stream was measured, for whoever judges: whole, or which moments. `wordsKnown` says whether subtitles
+ * give the words outside those moments; null when nothing is said there, as in a stream without a sound track.
+ */
+export function sampledInNl(recording: RecordingRecord, wordsKnown: boolean | null): string {
   const clock = (value: number): string => `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
   const stretches = recording.moments.map((moment) => `${clock(moment.from)}-${clock(moment.to)}`).join(", ");
   const measured = Math.round(recording.moments.reduce((sum, moment) => sum + moment.to - moment.from, 0));
   const how = recording.whole
     ? "de hele stream is opgenomen terwijl hij speelde"
     : `steekproef: van ${clock(recording.filmSeconds)} is ${measured} seconden opgenomen terwijl de stream speelde, op ${stretches}`;
-  return [how, ...(recording.missedNl.length > 0 ? [`niet opgenomen: ${recording.missedNl.join("; ")}`] : []), ...recording.notesNl].join("; ");
+  return [how, ...(recording.missedNl.length > 0 ? [`niet opgenomen: ${recording.missedNl.join("; ")}`] : []), ...recording.notesNl, ...(recording.whole || wordsKnown === null ? [] : [wordsKnown ? "de woorden buiten die momenten zijn bekend uit de ondertitels" : "wat daarbuiten wordt gezegd of getoond, is niet bekend en telt niet als ontbrekend"])].join("; ");
 }
 
 const stamp = (value: number): string => `${String(Math.floor(value / 3600)).padStart(2, "0")}:${String(Math.floor(value / 60) % 60).padStart(2, "0")}:${(value % 60).toFixed(3).padStart(6, "0")}`;
@@ -333,6 +339,8 @@ export interface Listening {
   /** What was left out by a limit or by time. A recording of moments is no cut: `sampledNl` says which moments it holds. */
   cut: string[];
   sampledNl: string | null;
+  /** For a recording of moments: whether subtitles give the words outside them, null without a sound track. Undefined for a file or a whole stream. */
+  wordsKnown?: boolean | null;
   nearby: { text: string; href: string }[];
   /** The result as an observation or the run keeps it. */
   result: Record<string, unknown>;
@@ -395,12 +403,20 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
   if (heard && best && best.otherWords >= MIN_SPEECH_WORDS && (best.heard ?? 1) < SPEECH_MARGIN) differences.push(`${percent(best.heard)} van de woorden in de ondertitels (${best.track}) is gehoord`);
   const measured = measuredBy(methods, differences, { failed, pending: input.pending, noOpinion: decoded ? ["ffmpeg: leest het bestand, niet wat er gezegd wordt"] : [] });
 
-  const pictures: StillRead[] = (decoded?.stills ?? []).map((still) => ({ ...still, said: heard ? saidAt(heard.segments, still.atSeconds) : null, notSpoken: heard && still.text ? notSpoken(still.text, heard.segments) : null }));
+  // Between the moments of a recording something may be said that names what a picture shows. Only subtitles that give the speech of the moments and run to the end of the film tell it.
+  const written = recording && !recording.whole
+    ? pageTracks
+        .filter((track) => (track.kind === "captions" || track.kind === "subtitles") && track.cues !== null && Math.max(0, ...track.cues.map((cue) => cue.to)) >= WORDS_KNOWN_SHARE * recording.filmSeconds)
+        .filter((track) => speaks && (compareCaptions(heard.segments, track.cues!, recording).coverage ?? 0) >= SPEECH_MARGIN)
+        .flatMap((track) => track.cues!)
+    : [];
+  const wordsKnown = !recording || recording.whole ? undefined : known?.audio.length === 0 ? null : written.length > 0;
+  const pictures: StillRead[] = (decoded?.stills ?? []).map((still) => ({ ...still, said: heard ? saidAt(heard.segments, still.atSeconds) : null, notSpoken: heard && still.text ? notSpoken(still.text, [...heard.segments, ...written]) : null }));
   const cut = [
     ...(fileRecord?.truncated === "size" ? [`alleen de eerste ${size(MAX_MEDIA_BYTES)} van het bestand opgehaald`] : fileRecord?.truncated === "time" ? [`het ophalen is na ${MEDIA_DOWNLOAD_MS / 1000} seconden gestopt: alleen het begin van het bestand (${size(fileRecord.bytes)})`] : []),
     ...(!recording && (known?.durationSeconds ?? 0) > MAX_MEDIA_SECONDS ? [`alleen de eerste ${MAX_MEDIA_SECONDS / 60} minuten van ${Math.round(known!.durationSeconds! / 60)} beluisterd en bekeken`] : []),
   ];
-  const sampledNl = recording ? sampledInNl(recording) : null;
+  const sampledNl = recording ? sampledInNl(recording, wordsKnown ?? null) : null;
   const result = {
     ...measured,
     element: { tag: facts.tag, src: facts.src, sources: facts.sources, lang: facts.lang },
@@ -419,7 +435,7 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
     margins: { speech: SPEECH_MARGIN, offsetSeconds: OFFSET_MARGIN_SECONDS },
   };
   const nearby = facts.section.links.filter((link) => ALTERNATIVE_LINK.test(link.text));
-  return { measured, differences, heard, decoded, known, pageTracks, comparisons, best, onPage, otherSound, inSilence, unreliable, pictures, cut, sampledNl, nearby, result };
+  return { measured, differences, heard, decoded, known, pageTracks, comparisons, best, onPage, otherSound, inSilence, unreliable, pictures, cut, sampledNl, ...(wordsKnown === undefined ? {} : { wordsKnown }), nearby, result };
 }
 
 /** A temporary directory for the copy of one file, and where its files go. */
