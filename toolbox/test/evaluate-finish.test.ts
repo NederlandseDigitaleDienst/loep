@@ -72,7 +72,7 @@ const seen = (evidence: string[], ruling: "noIssue" | "open" | "finding" = "noIs
 const passEvidence = async (id: string, session: string): Promise<string[]> => (readDossierInFull(run, session, id), [observe(session, "look"), ...(await task(id)).passCommands.map((command) => observe(session, command))]);
 const valid = async (id: string, round: "judge" | "final" | "finish"): Promise<void> => assert.deepEqual(await checkInstrumentVerdict(run, id, round), [], `${id} ${round}`);
 
-test("evaluate on a run with a finishing round: its verdict is the outcome, what asks a person stays open, and the extensions are counted", { timeout: 600_000 }, async () => {
+test("evaluate on a run with a finishing round: its verdict is the outcome, what asks a person stays open, and the extensions are counted", { timeout: 600_000 }, async (t) => {
   // The sweep, on two pages of the local test site.
   const origin = fixture.origins.clean;
   home = `${origin}/sitemap.html`;
@@ -146,13 +146,19 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
     summaryNl: "Op de tweede pagina valt tekst weg bij 200% vergroting.",
     observations: [seen([first], "finding", "F1")],
     findings: [{ key: "F1", titleNl: "Tekst valt weg bij vergroten", observedNl: "Bij 200% vergroting valt de laatste regel van de inleiding buiten beeld.", impactNl: "Slechtzienden missen een deel van de tekst.", fixNl: "Laat de tekst meegroeien met het venster en meet opnieuw op 320 pixels en op een tussenbreedte.", severity: "hoog", owner: "techniek", component: null, locations: [{ page: second, where: "inleiding", wholePage: true }], pagesAffected: `gemeten op ${second}`, evidence: [first, again] }],
+    // The defect settles the outcome; what asks a person is still open within it.
+    missingNl: [PERSON],
     finish: { points: [{ point: 1, settled: true, howNl: "De tweede pagina is op 200% bekeken en gemeten.", evidence: [first] }], coverageNl: "Gemeten op 2 van de 2 pagina's op 200% vergroting.", findings: [{ key: "F1", first: [first], repeated: [again] }] },
   } satisfies Verdict);
   await valid(CRITERIA.finishedFail, "finish");
   assert.equal((await instrumentPending(run)).phase, "done");
 
   // The whole command.
+  const lines = t.mock.method(process.stderr, "write", () => true);
   const evaluation = await evaluate({ run, name: "Berkenveen", organisation: "Gemeente Berkenveen", model: "voorbeeld-model-1" });
+  const said = lines.mock.calls.map((call) => String(call.arguments[0])).join("");
+  lines.mock.restore();
+  assert.match(said, /^open binnen een afgekeurd criterium: 1 punt bij 1\.4\.4 \(1 keer "mens nodig"\)\./m, "a point left open in a failed criterion is said, not only the open criteria");
   const of = (id: string): Evaluation["criteria"][number] => evaluation.criteria.find((criterion) => criterion.id === id)!;
   assert.deepEqual(Object.values(CRITERIA).map((id) => [id, of(id).outcome, of(id).established?.by]), [
     [CRITERIA.finishedPass, "passed", "finishing"],
@@ -204,7 +210,7 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
 
   // The open points of the run, for whoever improves the sweep: what the rounds wrote, and what still stands.
   const list = gaps([run]);
-  assert.deepEqual(list.kinds.map((kind) => [kind.kind, kind.points, kind.distinct, kind.standing]), [["veegronde mist", 2, 1, 0], ["budget op", 2, 1, 0], ["mens nodig", 2, 1, 1]]);
+  assert.deepEqual(list.kinds.map((kind) => [kind.kind, kind.points, kind.distinct, kind.standing]), [["veegronde mist", 2, 1, 0], ["budget op", 2, 1, 0], ["mens nodig", 3, 2, 2]]);
 
   // A trial is marked on the evaluation, said in the method, and stays a trial when it is evaluated again without the option (#925).
   assert.equal(evaluation.trial, undefined);

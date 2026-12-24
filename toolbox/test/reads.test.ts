@@ -114,7 +114,7 @@ test("a request passes only when a rule covers its address and its body is a que
   assert.equal(readRuleFor(rules, "OPTIONS", at), null);
   assert.equal(readDecision([], "POST", at, {}, QUESTION), null);
   assert.equal(readsAllowedNl([]), null);
-  assert.equal(readsAllowedNl(rules), `één adres is toegelaten voor leesverzoeken: POST https://zoek.example.nl/1/indexes/*/queries, zoekvraag aan Algolia (${REASON.slice(0, -1)}). Een verzoek daarheen ging alleen door als loep de body herkende als zoekvraag aan die dienst; elk ander verzoek dat iets kan wijzigen is tegengehouden`);
+  assert.equal(readsAllowedNl(rules), `één adres is toegelaten voor leesverzoeken: POST https://zoek.example.nl/1/indexes/*/queries, zoekvraag aan Algolia (${REASON.slice(0, -1)}). Een verzoek daarheen ging alleen door als loep de body herkende als zoekvraag aan die dienst; elk ander verzoek dat iets kan wijzigen is tegengehouden, behalve als de site dat via een gewone link doet`);
 });
 
 test("a rule for an Algolia search covers both search endpoints on every host of the same application, and the body still decides", () => {

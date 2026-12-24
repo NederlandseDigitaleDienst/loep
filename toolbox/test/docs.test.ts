@@ -1021,6 +1021,20 @@ test("the example verdict in the tasks of judge, verifier and finisher is valid 
   }
 });
 
+test("every task that lets an agent press a send button says that a GET is not held back", () => {
+  for (const name of ["beoordeel", "verifieer", "afmaak", "bevinding"]) {
+    const text = readFileSync(fileURLToPath(new URL(`../../templates/${name}.md`, import.meta.url)), "utf8");
+    assert.ok(text.includes("behalve een verzoek met GET: dat gaat door."), name);
+    assert.ok(text.includes("Druk in zo'n run niet op een knop of link die via GET gegevens wijzigt, bestelt, intrekt of betaalt. Gewone links, menu's, tabbladen, stappen en een zoekformulier of filter met GET mogen gewoon."), name);
+    assert.doesNotMatch(text, /gaat er (dus )?niets weg:|niet mag versturen gaat er niets weg/, name);
+  }
+});
+
+test("procedure 3.3.4 leaves a held-back request open only after the decision rules did not fail it", () => {
+  const step = read("procedures/3.3.4.md").split("\n").find((line) => line.startsWith("7. "))!;
+  assert.match(step, /Pas eerst de beslisregels toe; keurt geen daarvan af, dan blijft het een open punt `versturen niet toegestaan:`/);
+});
+
 /** The words of a person in general and the pronouns that gender them come from `src/lib/gender.ts`: the same recognition as `render` uses (#735). */
 /** Sentences where the pronoun is about a thing, not a person: they may stay. */
 const ABOUT_A_THING = [

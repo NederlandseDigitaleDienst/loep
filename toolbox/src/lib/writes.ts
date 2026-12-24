@@ -343,7 +343,7 @@ function declaredGrant(declared: string[], flags: WriteFlags, now: Date): WriteG
   const budget = { maxWrites: maxWritesOf(flags.maxWrites, DEFAULT_MAX_WRITES), ...(flags.maxWrites === undefined ? { scaleUpTo: MAX_SCALED_WRITES } : {}), spacingSeconds: DEFAULT_WRITE_SPACING_SECONDS };
   if (flags.testEnvironment === undefined || flags.declaredBy === undefined) {
     throw new Error(
-      `versturen is niet toegestaan naar ${origin}: dat is geen lokaal adres. Op een live site blijft elk verzoek dat iets kan wijzigen tegengehouden. ` +
+      `versturen is niet toegestaan naar ${origin}: dat is geen lokaal adres. Op een live site blijft elk verzoek dat iets kan wijzigen tegengehouden, behalve als de site dat via een gewone link doet. ` +
         `Is dit een testomgeving waar versturen geen gevolgen heeft, geef dan beide op: --test-environment <origin> en --declared-by "<naam>, <functie>"`,
     );
   }

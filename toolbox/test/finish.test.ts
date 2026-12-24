@@ -9,7 +9,7 @@ import { BUDGETS, checkInstrumentVerdict, crossCandidates, crossLoops, instrumen
 import { render } from "../src/commands/render.ts";
 import { writeEvaluation } from "../src/commands/sign.ts";
 import { checkSeal, seal } from "../src/commands/verify.ts";
-import { type CriterionResult, type Evaluation, openCriteria, resolveCriterion, summarise } from "../src/lib/evaluation.ts";
+import { type CriterionResult, type Evaluation, openCriteria, openPointsInFailedNl, resolveCriterion, summarise } from "../src/lib/evaluation.ts";
 import { writeManifest } from "../src/lib/manifest.ts";
 import { deriveReport, renderMarkdown } from "../src/lib/report-markdown.ts";
 import type { RunData } from "../src/lib/rundata.ts";
@@ -274,6 +274,18 @@ test("the report counts honestly: what asks a person apart from what the evaluat
   assert.equal(deriveReport({ ...evaluation, criteria: none, summary: summarise(none) }).statusLine.openNl, "Open criteria: geen. Elk criterium heeft een oordeel.");
 });
 
+test("an open point in a criterion that already fails is reported with its kind, and leaves the outcome and the open criteria as they are", async () => {
+  const criteria = (await evaluationOfRun()).criteria;
+  const before = openCriteria(criteria);
+  assert.equal(criteria.find((criterion) => criterion.id === CRITERIA.budget)!.outcome, "failed");
+  assert.equal(openPointsInFailedNl(criteria), null, "a failed criterion without an open point, and points of criteria that are open themselves, say nothing here");
+  const withPoints = (missingNl: string[]): CriterionResult[] => criteria.map((criterion) => (criterion.id === CRITERIA.budget ? { ...criterion, missingNl } : criterion));
+  assert.equal(openPointsInFailedNl(withPoints([PERSON])), 'open binnen een afgekeurd criterium: 1 punt bij 1.4.4 (1 keer "mens nodig"). De afkeuring blijft staan, maar wat deze punten noemen is niet vastgesteld.');
+  const several = withPoints([PERSON, PROBE, PERSON]);
+  assert.match(openPointsInFailedNl(several)!, /3 punten bij 1\.4\.4 \(2 keer "mens nodig", 1 keer "proef werkte niet"\)/);
+  assert.deepEqual(openCriteria(several), before);
+});
+
 const PERSON_NAME = "Een Toetser";
 
 test("the answer of a person closes a criterion, stands in the report and under the seal, and the name is not in the report", async () => {
@@ -481,6 +493,8 @@ test("what a verifier passes on reaches the finishing round of that criterion, a
   const done = await instrumentPending(cross.dir);
   assert.equal(done.phase, "done");
   assert.deepEqual(done.again, [CRITERIA.person]);
+  assert.match(done.noteNl, /`evaluate`: dat meldt welke punten niet zijn vastgesteld, ook binnen een afgekeurd criterium\./);
+  assert.doesNotMatch(done.noteNl, /niets bleef open/, "a criterion that fails can still hold an open point");
   assert.match(done.noteNl, /Een afmaakronde gaf iets door aan 1\.4\.5 waarover nog niemand besliste\. Zet een nieuwe afmaakronde klaar met tasks --again 1\.4\.5 en draai daarna pending\./);
   const passedOn = "veegronde mist: de afmaakronde van 1.4.11 zag op P2 (knop Verzenden) iets dat bij dit criterium hoort, en geen verifieerder of afmaakronde heeft dat beoordeeld (XA1411-01): De tekst op de knop Verzenden is een afbeelding van tekst.";
   assert.deepEqual((await resolved(CRITERIA.person)).missingNl, [PERSON, passedOn]);

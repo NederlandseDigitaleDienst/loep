@@ -1641,7 +1641,7 @@ export async function instrumentPending(runDir: string, options: { run?: RunData
             ? finisherTasksMissing
               ? "Alle verificaties zijn binnen en er zijn criteria die door het onderzoek zelf open bleven. Draai `tasks` om de opdrachten voor de afmaakronde te schrijven."
               : "Start per criterium één agent met het opdrachtbestand voor de afmaakronde: die meet wat ontbrak en komt tot een oordeel."
-            : "Alles is beoordeeld en geverifieerd, en niets bleef open door het onderzoek zelf. Ga door met `evaluate`.";
+            : "Alles is beoordeeld en geverifieerd, en geen opdracht staat nog open. Ga door met `evaluate`: dat meldt welke punten niet zijn vastgesteld, ook binnen een afgekeurd criterium.";
   const bySize = <T extends { criterion: string }>(list: T[], round: string): T[] => longestFirst(list, (entry) => sizeOf(candidatesOf.get(`${round} ${entry.criterion}`) ?? ""));
   // Also at done: a pause or an outage that still runs is no moment to ask for the finishing round `again` offers
   // (#749, review). What holds the round back is exactly what `pending` reports, or a run would end in silence.
