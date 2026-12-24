@@ -1,4 +1,4 @@
-import { KIND_NAME_NL, kindsNl } from "./documents.ts";
+import { KIND_NAME_NL, kindsNl, notReadByLimitNl } from "./documents.ts";
 import { BASIS_NL } from "./basis.ts";
 import { pageIndex, type Defect } from "./defects.ts";
 import { aiGeneratedMark, changedSinceCommit, closeCutQuote, versionAccuracyNl, complianceStatus, evaluationHash, idsAcrossVersionsNl, knownCommit, madeWith, sweepMadeWith, openCriteria, OUTAGE_NL, OUTCOME_LABEL, type ComplianceStatus, type CriterionOutcome, type CriterionResult, type Evaluation, type ReportFinding, type Signature } from "./evaluation.ts";
@@ -570,7 +570,7 @@ function deriveDocuments(evaluation: Evaluation): DocumentsDerived | null {
         title: item.title || decodeURIComponent(new URL(item.url).pathname.split("/").pop() || item.url),
         url: item.url,
         kindNl: KIND_NAME_NL[item.kind],
-        statusNl: `${DOCUMENT_STATUS_NL[item.status]}${item.status !== "read" && item.reasonNl ? `: ${item.reasonNl}` : ""}`,
+        statusNl: item.limit ? notReadByLimitNl(item.reasonNl).replace(/^n/, "N") : `${DOCUMENT_STATUS_NL[item.status]}${item.status !== "read" && item.reasonNl ? `: ${item.reasonNl}` : ""}`,
         reasonNl: item.reason,
         here: evaluation.defects ? defects.map((defect) => ({ id: defect.id, titleNl: defect.titleNl })) : here.map((finding) => ({ id: finding.id, titleNl: finding.titleNl })),
       };
@@ -737,7 +737,12 @@ function statusLine(evaluation: Evaluation, stale: boolean): StatusLine {
 function openCount(evaluation: Evaluation): { openNl: string; unfinished: boolean } {
   const open = openCriteria(evaluation.criteria);
   const total = open.owner.length + open.evaluation.length;
-  if (total === 0) return { openNl: "Open criteria: geen. Elk criterium heeft een oordeel.", unfinished: false };
+  if (total === 0) {
+    // A document nobody read has no verdict, so "none open" says nothing about it.
+    const unread = (evaluation.documents?.items ?? []).filter((item) => item.status !== "read").length;
+    const unreadNl = unread === 0 ? "" : ` Dat oordeel geldt niet voor ${unread === 1 ? "het document dat niet is" : `de ${unread} documenten die niet zijn`} ingelezen.`;
+    return { openNl: `Open criteria: geen. Elk criterium heeft een oordeel.${unreadNl}`, unfinished: false };
+  }
   // The count is across WCAG 2.1 and 2.2 together, the summary sentence counts WCAG 2.2 alone: an id in one version says so, or the two numbers seem to disagree.
   const list = (ids: string[]): string => ` (${idsAcrossVersionsNl(ids, evaluation.criteria)})`;
   const ownerReason = `een mens of een keuze van de eigenaar${list(open.owner)}`;

@@ -9,6 +9,7 @@ import { encode as encodeJpeg } from "jpeg-js";
 import { PNG } from "pngjs";
 import { crc32 } from "node:zlib";
 import { documents as measureDocuments, MAX_DOCUMENT_BYTES } from "../src/commands/documents.ts";
+import { sweepStep } from "../src/commands/sweep.ts";
 import { inventory, probeDocument, type Inventory } from "../src/commands/inventory.ts";
 import { buildSample, chooseDocuments, DOCUMENT_CENSUS_LIMIT, withDocuments } from "../src/commands/sample.ts";
 import { measureOffice } from "../src/instruments/documents/office.ts";
@@ -21,7 +22,8 @@ import { documents as documentsExtractor } from "../src/lib/document-evidence.ts
 import { render } from "../src/commands/render.ts";
 import { canonicalJson } from "../src/lib/canonical.ts";
 import { mergeFindings } from "../src/lib/defects.ts";
-import { documentKind, documentScopeNl, kindOfContent, kindOfContentType, loadDocuments, REDIRECTS_ELSEWHERE_NL, type DocumentFacts, type EvaluationDocuments, type InventoryDocument } from "../src/lib/documents.ts";
+import { documentKind, documentScopeNl, evaluationDocuments, kindOfContent, kindOfContentType, loadDocuments, REDIRECTS_ELSEWHERE_NL, type DocumentFacts, type EvaluationDocuments, type InventoryDocument } from "../src/lib/documents.ts";
+import { renderHtml } from "../src/lib/report-html.ts";
 import { deriveReport, renderMarkdown } from "../src/lib/report-markdown.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { buildDossier } from "../src/lib/dossier.ts";
@@ -904,9 +906,16 @@ test("a report of 72 MB is within the limit, and a document above it is not fetc
   // The size the server gave in the inventory is enough: nothing is asked of the site.
   const chosen = [{ label: "D01", url: "https://site.example/groot.pdf", kind: "pdf", slug: "groot", reason: "test", linkedFrom: [], bytes: MAX_DOCUMENT_BYTES + 1, lastModified: null }];
   await writeJson(join(run, "sample.json"), { documents: chosen });
-  assert.deepEqual(await measureDocuments(run), { documents: 1, read: 0, notRead: 0, failed: 1 });
-  const facts = loadDocuments(run, chosen as never)[0]!.facts!;
+  assert.deepEqual(await measureDocuments(run), { documents: 1, read: 0, notRead: 0, failed: 1, limited: 1 });
+  const loaded = loadDocuments(run, chosen as never);
+  const facts = loaded[0]!.facts!;
   assert.deepEqual([facts.status, facts.limit], ["failed", "size"]);
+  assert.equal(facts.reasonNl, "het bestand is met 251 MB groter dan de 250 MB die loep inleest");
+  // The limit travels to the evaluation, where the report reads it.
+  const item = evaluationDocuments(loaded, { onSite: 1, byKind: { pdf: 1 }, elsewhere: 0, notChosen: 0, notChosenByKind: {} }, ["1.1.1"]).items[0]!;
+  assert.deepEqual([item.status, item.limit, item.reasonNl], ["failed", "size", facts.reasonNl]);
+  const [line] = await sweepStep("documents", { run });
+  assert.equal(line, "1 documenten: 0 ingelezen, 0 van een soort die niet wordt ingelezen, 0 niet op te halen of te openen, 1 niet ingelezen door een grens van loep");
 });
 
 test("an observation of a document counts as one that can be made again, without a page being open", () => {
@@ -1010,6 +1019,43 @@ test("the scope and the limitations say which documents were read, which were no
   assert.match(limited, /heeft 114800 gevonden pagina's niet bezocht\. Daar kunnen documenten staan\./);
   assert.match(limited, /een uitkomst "voldoet" zegt niets over documenten op de site/);
   assert.ok(!documentScopeNl(REPORTED, "https://voorbeeld.overheid.example", 4, 10).limitationsNl.join("\n").includes("grens"), "with documents in the sample the limit is not about documents");
+});
+
+test("a document that ran into a limit of loep is not blamed on the site, and a real 404 keeps its own words", () => {
+  const base = REPORTED.items[2]!;
+  const items: EvaluationDocuments["items"] = [
+    REPORTED.items[0]!,
+    { ...base, label: "D02", limit: "size", reasonNl: "het bestand is met 300 MB groter dan de 250 MB die loep inleest" },
+    { ...base, label: "D03", limit: "time", reasonNl: "het ophalen duurde langer dan de 5 minuten die loep wacht" },
+    { ...base, label: "D04" },
+  ];
+  const documents = { ...REPORTED, items };
+  const limitations = documentScopeNl(documents, "https://voorbeeld.overheid.example", 4).limitationsNl;
+  assert.ok(limitations.includes('Document D02 is niet ingelezen door een grens van loep, want het bestand is met 300 MB groter dan de 250 MB die loep inleest. Document D03 is niet ingelezen door een grens van loep, want het ophalen duurde langer dan de 5 minuten die loep wacht. Deze documenten zijn niet onderzocht. Een uitkomst "voldoet" geldt er niet voor.'), limitations.join("\n"));
+  assert.ok(limitations.includes("1 document was niet op te halen of niet te openen en is niet onderzocht: D04 (niet op te halen: de server antwoordt met 404)."), limitations.join("\n"));
+  const evaluation = exampleEvaluation();
+  evaluation.documents = documents;
+  assert.deepEqual(deriveReport(evaluation).documents!.rows.slice(1).map((row) => row.statusNl), [
+    "Niet ingelezen door een grens van loep, want het bestand is met 300 MB groter dan de 250 MB die loep inleest",
+    "Niet ingelezen door een grens van loep, want het ophalen duurde langer dan de 5 minuten die loep wacht",
+    "Niet op te halen of te openen: niet op te halen: de server antwoordt met 404",
+  ]);
+  const html = renderHtml(evaluation);
+  assert.match(html, /Niet ingelezen door een grens van loep, want het bestand is met 300 MB/);
+});
+
+test("without open criteria the status line says that this does not hold for documents that were not read", () => {
+  const evaluation = exampleEvaluation();
+  for (const criterion of evaluation.criteria) if (criterion.outcome === "cantTell") criterion.outcome = "passed";
+  const said = (items: EvaluationDocuments["items"] | null): string => {
+    if (items) evaluation.documents = { ...REPORTED, items };
+    return deriveReport(evaluation).statusLine.openNl;
+  };
+  const none = "Open criteria: geen. Elk criterium heeft een oordeel.";
+  assert.equal(said(null), none);
+  assert.equal(said(REPORTED.items.slice(0, 1)), none);
+  assert.equal(said(REPORTED.items.slice(0, 2)), `${none} Dat oordeel geldt niet voor het document dat niet is ingelezen.`);
+  assert.equal(said(REPORTED.items), `${none} Dat oordeel geldt niet voor de 2 documenten die niet zijn ingelezen.`);
 });
 
 test("the limitations name the pdf documents whose tag text was not read, with the criteria that are less certain", () => {
