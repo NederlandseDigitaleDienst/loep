@@ -1920,6 +1920,19 @@ const tabLoopsOf = (walks: { page: string; walk: PageData["tabwalk"] | NonNullab
   return rows.length > 0 ? { tabLoopsWithWayOut: rows } : {};
 };
 
+/** The walk back with Shift+Tab over each page: going up, a link can come to lie under a header that stays in place, where going down it never does. */
+function walkedBack(run: RunData): Record<string, unknown> {
+  const walked = run.pages.filter((page) => page.tabwalk.back);
+  return {
+    examined: walked.length === run.pages.length,
+    ...(walked.length < run.pages.length ? { pagesNotWalkedBack: run.pages.filter((page) => !page.tabwalk.back).map((page) => page.label) } : {}),
+    method: "Elke pagina is na de Tab-loop in het standaardvenster ook terug doorlopen met Shift+Tab, vanaf de laatste stop. `covered` noemt de stops waar iets anders over het midden van het element lag. Of er nog een deel te zien was, zegt de schermafbeelding.",
+    stops: walked.reduce((sum, page) => sum + page.tabwalk.back!.stops.length, 0),
+    notCompleted: walked.filter((page) => page.tabwalk.back!.outcome !== "completed").map((page) => page.label),
+    covered: group({ ...run, pages: walked }, (page) => page.tabwalk.back!.stops.filter((stop) => stop.coveredBy !== null).map((stop) => ({ ...stop, screenshot: stop.screenshot ? `${page.dir}/${stop.screenshot}` : null })), (stop) => `${stop.tag}|${stop.text}|${stop.region}|${stop.coveredBy}`).map((entry) => ({ tag: entry.example.tag, name: entry.example.text, region: entry.example.region, coveredBy: entry.example.coveredBy, screenshot: entry.example.screenshot, occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), where: entry.example.where })),
+  };
+}
+
 export const keyboard: Extractor = (run, criterion) => {
   const perPage = run.pages.map((page) => {
     const reached = reachedByKeyboard(page);
@@ -2012,6 +2025,7 @@ export const keyboard: Extractor = (run, criterion) => {
     focusOutsideViewport: capped("focusOutsideViewport", stopsWhere(light, (stop) => !stop.inViewport).map(describeStop)),
     // On the pages, in both windows: what lay over a stop in a state is under `states`, with the walks back and along.
     focusCoveredByOtherContent: stopsWhere(onPages, (stop) => stop.coveredBy !== null).map((entry) => ({ ...describeStop(entry), coveredBy: entry.example.stop.coveredBy?.join(" >>> ") })),
+    ...(criterion === "2.4.11" ? { walkedBack: walkedBack(run) } : {}),
     focusIndicatorSamples: stopsWhere(onPages.filter((item) => item.seenAt === STANDARD_SEEN), (stop) => stop.focusPixelShare !== null, (stop) => `${stop.tag}|${stop.region}|${stop.outline}`).slice(0, 24).map(describeStop),
     scrollRegionsWithoutKeyboardAccess: group(run, (page) => page.scrollRegions.filter((region) => !region.selfFocusable && !region.focusableInside), (region) => where(region)).map((entry) => ({ where: where(entry.example), text: entry.example.text.slice(0, 80), pages: pagesText(entry.pages, run.pages.length) })),
     // Only when a walk went through an embedded frame: the frame is one Tab stop of the page, these are the places inside it.

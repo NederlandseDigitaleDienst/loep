@@ -59,6 +59,14 @@ test("a tab outside the Tab order that no arrow key reaches is a candidate for 2
   assert.equal(found("2.4.7", []), undefined);
 });
 
+test("what lay over a link on the way back is a row of 2.4.11, and a page without that walk is named", () => {
+  const back = { outcome: "completed", stops: [{ tag: "a", text: "Link 3", region: "main", where: "#l3", coveredBy: "header", screenshot: "probes/focus/terug-1.png" }, { tag: "a", text: "Link 2", region: "main", where: "#l2", coveredBy: null, screenshot: null }] };
+  const of = (tabwalk: Record<string, unknown>) => (keyboard(runOf({}, { tabwalk }), "2.4.11") as { walkedBack: { examined: boolean; pagesNotWalkedBack?: string[]; covered: { name: string; screenshot: string }[] } }).walkedBack;
+  assert.deepEqual(of(walk({ back })).covered.map((row) => [row.name, row.screenshot]), [["Link 3", "pages/P1/probes/focus/terug-1.png"]]);
+  assert.equal(of(walk({ back })).examined, true);
+  assert.deepEqual([of(walk()).examined, of(walk()).pagesNotWalkedBack], [false, ["P1"]]);
+});
+
 test("a closed notice tells 2.4.3 where the next Tab goes", () => {
   const closing = (closings?: unknown[]) => (siteStates(modelled(closings), "2.4.3") as { blockers: { afterClosing: Record<string, unknown> }[] }).blockers[0]!.afterClosing;
   const row = closing([{ blocker: "cookies", page: "https://site.nl/", focus: null, nextTabStop: { tag: "a", text: "Contact", region: "footer" } }]);

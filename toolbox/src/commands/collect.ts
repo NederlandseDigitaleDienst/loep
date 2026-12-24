@@ -17,7 +17,7 @@ import { isNotMeasured } from "../lib/not-measured.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { ProgressFile } from "../lib/progress.ts";
 import { collectFacts, collectNamed } from "../instruments/facts.ts";
-import { arrowReach, findWayOut, skipLinkProbe, tabWalk } from "../instruments/keyboard.ts";
+import { arrowReach, findWayOut, skipLinkProbe, tabWalk, walkBack } from "../instruments/keyboard.ts";
 import { mediaReport, PLAYING_LIMIT_MS } from "../instruments/media.ts";
 import { pageOperables } from "../instruments/operables.ts";
 import { controlsOnlyWithSpacing, overflowProbe, textSpacing, textUnderFixedLayers, visibleControlKeys, VIEWPORT_PROBES } from "../instruments/overflow.ts";
@@ -222,6 +222,8 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
           await writeEvidence(dir, PAGE_PROBES, "hosts", { hosts: [...requested].sort() });
           // The arrow keys can change the page itself: a slide deck turns to the next slide on every
           // stop. So they come after everything that shows the page as it loaded.
+          const back = await walkBack(page, walk, join(dir, "probes", "focus"), "probes/focus");
+          if (back) walk.back = back;
           walk.arrowReach = await arrowReach(page, walk.stops as { path: string[]; tag: string; inputType?: string | null }[]);
           await findWayOut(page, walk);
           summary.tabwalk = { outcome: walk.outcome, stops: walk.stopCount };

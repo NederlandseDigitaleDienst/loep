@@ -8,7 +8,7 @@ import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser
 import { ModelSweep } from "../src/commands/modelsweep.ts";
 import { SITE_CHECK_FILE, SITE_MODEL_FILE } from "../src/lib/sitemodel.ts";
 import { collectFacts } from "../src/instruments/facts.ts";
-import { tabWalk } from "../src/instruments/keyboard.ts";
+import { tabWalk, walkBack } from "../src/instruments/keyboard.ts";
 import { mediaReport } from "../src/instruments/media.ts";
 import { lightWalk } from "../src/instruments/methods/taborder.ts";
 import type { Facts } from "../src/lib/rundata.ts";
@@ -86,6 +86,18 @@ test("the facts of a page hold the columns of a table and a block styled as a he
   const facts = (await collectFacts(page)) as unknown as Facts;
   assert.deepEqual(facts.tables.map((table) => table.columns), [2, 4]);
   assert.deepEqual(facts.structure!.boldLeads.map((lead) => [lead.text, lead.kind]), [["Extra wensen", "styled-block"]], "a block in the style of the text is no candidate");
+  await page.context().close();
+});
+
+test("the walk back finds a link under a header that stays, where the walk down finds none", async () => {
+  const page = await open("/sticky-head.html");
+  const walk = await walkDown(page);
+  assert.deepEqual(walk.stops.filter((stop) => stop.coveredBy !== null).map(last), []);
+  const back = (await walkBack(page, walk, join(tempDir("loep-walk-back-"), "focus"), "focus"))!;
+  assert.equal(back.outcome, "completed");
+  const covered = back.stops.filter((stop) => stop.coveredBy !== null);
+  assert.ok(covered.length > 0, JSON.stringify(back.stops));
+  assert.ok(covered.every((stop) => /header/.test(JSON.stringify(stop.coveredBy))));
   await page.context().close();
 });
 

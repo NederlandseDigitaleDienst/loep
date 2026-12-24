@@ -565,6 +565,14 @@ const COVER_STOPS = 60;
 const ARROW_STOPS = 30;
 const ARROW_STARTS = 3;
 
+/** After the walk with Tab over a whole page: back with Shift+Tab from its last stop. Null when the walk had no such end. */
+export async function walkBack(page: Page, walk: Record<string, unknown>, dir: string, relative: string): Promise<CoverWalk | null> {
+  const last = (walk.stops as { path: string[] }[]).at(-1);
+  if (!last || (walk.outcome !== "completed" && walk.outcome !== "focus-lost-continued")) return null;
+  if ((await focusBack(page, last.path)) !== "element") return null;
+  return coverWalk(page, "Shift+Tab", { max: MAX_TAB_STOPS, dir, relative, prefix: "terug" });
+}
+
 type FocusNow = { path: string[]; tag: string; text: string; region: string | null; roleAttr: string | null; inViewport: boolean; viewportBox: Clip; coveredBy: string[] | null };
 
 /**
