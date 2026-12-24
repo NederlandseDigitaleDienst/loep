@@ -465,6 +465,8 @@
 
 #let also-criteria(card) = [raakt ook #card.alsoCriteria.map(id => criterion-link(id, id)).join(", ")]
 
+#let history = derived.at("history", default: none)
+
 // A defect: what is wrong, who suffers, what to do and where. What else is known about it is in appendix A.
 #let defect-card(card) = keep(limit: 130mm, above: 12pt, block(width: 100%, fill: panel, radius: 4pt, inset: 12pt, {
   let part(name, body) = (text(size: 9pt, weight: 700, name), body)
@@ -495,11 +497,42 @@
       place-list(card.places)
       if card.morePlacesNl != none { par(card.morePlacesNl) }
     }),
+    ..if history != none {
+      let entry = history.ofCard.at(card.id)
+      part(t.history.onCard, { if entry.returned [*#t.history.returnedTag.* ]; prose(entry.textNl) })
+    } else { () },
   )
   if card.others.len() > 0 {
     block(above: 9pt, below: 0pt, text(size: 9pt)[#t.card.also #card.others.map(other => [#other.criterion: #finding-ref(other.id, prose(other.titleNl))]).join("; ").#if card.severityFromNl != none [ #card.severityFromNl]])
   }
 }))
+
+// The rounds of a follow-up: their counts, and what became of the defects of the round before this one.
+#if history != none [
+  = #t.chapter.history
+
+  #par(t.history.intro)
+  #table(
+    columns: (auto,) * 3 + (1fr,) * 5,
+    inset: (x: 5pt, y: 4.5pt),
+    align: (x, y) => if x < 2 { left + top } else { right + top },
+    table.header(..t.history.head.enumerate().map(((index, label)) => if index < 2 { th(label) } else { th-right(label) })),
+    ..history.rows.map(row => (row.dateNl, row.madeWithNl, row.pagesNl, str(row.failed), str(row.passed), str(row.inapplicable), str(row.open), if row.defects == none { t.history.notCounted } else { str(row.defects) })).flatten(),
+  )
+  #if history.cautionsNl.len() > 0 {
+    callout(fill: panel, bar: ink, { text(weight: 700, t.history.caution); plain-list(history.cautionsNl) })
+  }
+  #par(history.countsNl)
+  #if history.returned.len() > 0 [
+    == #t.history.returned
+    #list(..history.returned.map(entry => [#link(label(entry.cardId), entry.titleNl). #prose(entry.textNl)]))
+  ]
+  #if history.gone.len() > 0 [
+    == #t.history.gone
+    #par(t.history.goneIntro)
+    #list(..history.gone.map(entry => [#criterion-link(entry.criterion, entry.criterion) #prose(entry.titleNl). #prose(entry.textNl)]))
+  ]
+]
 
 #pagebreak(weak: true)
 #if grouping != none [= #t.chapter.defects] else [= #t.chapter.findings]

@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { publish, writeSiteIndex } from "../src/commands/publish.ts";
 import { canonicalJson } from "../src/lib/canonical.ts";
 import type { CriterionOutcome, Evaluation } from "../src/lib/evaluation.ts";
-import { compareWithPrevious, siteIndex, withRoundBar, type Publication, type PublicationV1, type Round } from "../src/lib/rounds.ts";
+import { compareWithPrevious, type Publication, type PublicationV1, type Round } from "../src/lib/rounds.ts";
+import { siteIndex, withRoundBar } from "../src/lib/rounds-html.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { tempDir } from "./temp-dir.ts";
 

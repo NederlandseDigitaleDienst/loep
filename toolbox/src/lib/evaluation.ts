@@ -1,4 +1,5 @@
 import { comparedWithMeasurementNl, measuredWithNl, type JudgedOn } from "./judged-on.ts";
+import type { History } from "./history.ts";
 import type { Sample } from "../commands/sample.ts";
 import type { Purpose } from "./purpose.ts";
 import type { Basis } from "./basis.ts";
@@ -403,10 +404,12 @@ export interface Evaluation {
   documents?: EvaluationDocuments;
   /**
    * The earlier evaluation this one follows up, kept only when that one was signed: a reader
-   * can look up a signed report, not a concept. What changed between the two is not in the
-   * evaluation; `diff` writes that as a working document of its own.
+   * can look up a signed report, not a concept. `diff` writes what changed between any two
+   * evaluations, concepts too, as a working document of its own.
    */
   followsUp?: { evaluatedAt: string; sha256: string; signedAt: string };
+  /** With `followsUp`: the rounds before this one, and what became of the defects of the last of them (#150). Absent otherwise, and in older evaluations. */
+  history?: History;
   /** Stands next to evaluation.json, outside the seal (`signed/signature.json`); attached when the evaluation is read. */
   signature: Signature | null;
 }

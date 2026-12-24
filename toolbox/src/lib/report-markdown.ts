@@ -15,6 +15,7 @@ import { EVERYONE, GROUPS, groupLabelNl, groupsFor, type AffectedGroup } from ".
 import { CONSEQUENCE_CLAUSE_NL, CONSEQUENCES, TASK_ALL, type Consequence } from "./weighing.ts";
 import { LEGAL_VERSION } from "./statement.ts";
 import { DECISION_LABEL_NL, decisionLabelNl, measureDate, NO_DATED_MEASURE_NL, NOT_REMEASURED_NL, remeasuredNl, type Decision, type DecisionKind, type DecisionLayer } from "./decisions.ts";
+import { deriveHistory, type HistoryDerived } from "./history.ts";
 import { dateTimeNl, recordedNl } from "./recorded.ts";
 import type { CheckedRecheck, RecheckPlace } from "../commands/recheck.ts";
 
@@ -78,6 +79,7 @@ export const REPORT_TEXT = {
   /** The chapters of the main part and of the appendices, in every form of the report. */
   chapter: {
     summary: "Samenvatting",
+    history: "Rondes",
     defects: "Gebreken",
     findings: "Bevindingen",
     investigate: "Nog uitzoeken",
@@ -113,6 +115,18 @@ export const REPORT_TEXT = {
   adviceNote: "Een stuk HTML in een oplossing toont wat de browser moet krijgen, niet per se wat er in de bron verandert. Meet na een wijziging aan ruimte of breedte opnieuw op 320 pixels en op een tussenbreedte, zoals 500 pixels.",
   noDefects: "Er zijn geen gebreken gevonden.",
   card: { wrong: "Wat er mis is", who: "Wie er last van heeft", fix: "Oplossing", where: "Waar", also: "Hetzelfde gebrek geeft ook een bevinding bij" },
+  /** The earlier rounds of a follow-up (#150). */
+  history: {
+    intro: "Dit is een heronderzoek. De tabel telt de criteria van WCAG 2.2, de nieuwste ronde onderaan.",
+    head: ["Ronde", "Gemaakt met", "Pagina's", "Voldoet niet", "Voldoet", "Niet van toepassing", "Open", "Gebreken"],
+    notCounted: "niet geteld",
+    caution: "Deze rondes zijn niet op dezelfde manier gemeten. Een verschil kan ook daaruit komen, en niet uit de site.",
+    returned: "Teruggekomen na het besluit opgelost",
+    returnedTag: "Teruggekomen",
+    gone: "Niet meer gevonden",
+    goneIntro: "Niet meer gevonden is niet hetzelfde als hersteld. Per gebrek staat erbij of dit onderzoek de plek heeft bekeken.",
+    onCard: "Geschiedenis",
+  },
   statusMeaning: "Wat de status betekent",
   /** What a finding has in appendix A besides what its card in the main part says. */
   detail: { finding: "Bevinding", onCard: "Beschreven bij het gebrek", places: "Alle plekken", severity: "Ernst", owner: "Eigenaar", component: "Onderdeel", vendor: "Raakt een element van de leverancier", pages: "Pagina's", check: "Controle" },
@@ -388,6 +402,8 @@ export interface ReportDerived {
   forB: { headingNl: string; basisNl: string; openNl: { criterion: string; closesNl: string }[]; doneNl: string | null; decided: boolean } | null;
   /** One line when this evaluation follows up a signed one: its date and mark. Null otherwise; a concept is never named. */
   followsUpNl: string | null;
+  /** The rounds before this one, and what became of their defects; null when the evaluation follows up nothing. */
+  history: HistoryDerived | null;
   /** When this version of loep was last measured as a whole and what came out, or that it never was: always said. */
   versionAccuracyNl: string;
   /** Only in a run on a test site with a key: the chapter that lays the judgement next to the built-in defects. Null for every other run (#781). */
@@ -1592,6 +1608,7 @@ export function deriveReport(input: Evaluation, decisions: DecisionLayer = { dec
   const defects = deriveDefects(evaluation, pageLabels(evaluation));
   const weighing = deriveWeighing(evaluation);
   const cards = deriveCards(evaluation, chain.verification, defects, weighing);
+  const history = deriveHistory(evaluation, cards.cards.map((card) => ({ id: card.id, titleNl: card.titleNl, severity: card.severity, findingIds: [card.findingId, ...card.others.map((other) => other.id)] })), dateNl);
   const procedureLimits = new Set(evaluation.criteria.filter((criterion) => criterion.procedure?.limitsNl).map((criterion) => `${criterion.id} ${criterion.titleNl}: ${criterion.procedure!.limitsNl}`));
   const sweep = sweepMadeWith(evaluation);
   return {
@@ -1616,6 +1633,7 @@ export function deriveReport(input: Evaluation, decisions: DecisionLayer = { dec
     forB: forStatusB(evaluation, decisions),
     statusLine: statusLine(evaluation, stale),
     followsUpNl: evaluation.followsUp ? `Dit is een heronderzoek. Het vorige onderzoek is van ${dateNl(evaluation.followsUp.evaluatedAt)}, afgetekend op ${dateNl(evaluation.followsUp.signedAt)}, met kenmerk ${evaluation.followsUp.sha256.slice(0, 12)}.` : null,
+    history,
     chain,
     versionAccuracyNl: versionAccuracyNl(evaluation.versionAccuracy, dateNl, evaluation.judgedOn),
     keyCheck: evaluation.keyCheck ? { titleNl: "Toets aan de sleutel van de testsite", linesNl: keyCheckLinesNl(evaluation.keyCheck, evaluation), referenceNl: evaluation.keyCheck.referenceNl } : null,
@@ -1780,6 +1798,7 @@ function cardLines(card: ReportCard, derived: ReportDerived, pictures: CutoutPic
     "",
     ...bullets([...placeLines(card.places, derived.pageNames), ...(card.morePlacesNl ? [card.morePlacesNl] : [])]),
     "",
+    ...(derived.history ? [`**${derived.history.ofCard[card.id]!.returned ? `${REPORT_TEXT.history.returnedTag}. ` : ""}${REPORT_TEXT.history.onCard}.** ${esc(derived.history.ofCard[card.id]!.textNl)}`, ""] : []),
     ...(card.others.length > 0 ? [`${text.also} ${card.others.map((other) => `${other.criterion}: [${esc(other.titleNl)}](#${other.id})`).join("; ")}.${card.severityFromNl ? ` ${card.severityFromNl}` : ""}`, ""] : []),
   ];
 }
@@ -1899,10 +1918,10 @@ export type ReportBlock = (typeof REPORT_ORDER)[number];
  * criterion came out in one line. How that was established, and every count that orders the same
  * defects another way, is in the appendices (#504).
  */
-export const REPORT_ORDER = ["title", "summary", "defects", "investigate", "recommendations", "measures", "criteria", "about", "appendixA", "appendixB", "appendixC", "rechecks"] as const;
+export const REPORT_ORDER = ["title", "summary", "history", "defects", "investigate", "recommendations", "measures", "criteria", "about", "appendixA", "appendixB", "appendixC", "rechecks"] as const;
 
-/** Not what the writer of the summary reads: the appendices, which are most of the pages, and hold what changes with every version of loep, of a package or of Node. */
-const NOT_SUMMARY_SOURCE: readonly ReportBlock[] = ["appendixA", "appendixB", "appendixC", "rechecks"];
+/** Not what the writer of the summary reads: the counts of earlier rounds, which are not those of this one, and the appendices, which are most of the pages, and hold what changes with every version of loep, of a package or of Node. */
+const NOT_SUMMARY_SOURCE: readonly ReportBlock[] = ["history", "appendixA", "appendixB", "appendixC", "rechecks"];
 
 function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions: [], sha256: null }, pictures: CutoutPictures = {}): Map<ReportBlock, string[]> {
   const derived = deriveReport(input, decisions);
@@ -1978,6 +1997,25 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
     if (weighing.notStoppedNl) lines.push(esc(weighing.notStoppedNl), "");
   }
   lines.push(derived.cardsNl, "");
+
+  begin("history");
+  if (derived.history) {
+    const text = REPORT_TEXT.history;
+    const { rows, cautionsNl, countsNl, returned, gone } = derived.history;
+    section(REPORT_TEXT.chapter.history);
+    lines.push(text.intro, "");
+    lines.push(...table([...text.head], rows.map((row) => [row.dateNl, esc(row.madeWithNl), row.pagesNl, String(row.failed), String(row.passed), String(row.inapplicable), String(row.open), row.defects === null ? text.notCounted : String(row.defects)])), "");
+    if (cautionsNl.length > 0) lines.push(`**${text.caution}**`, "", ...bullets(cautionsNl.map(esc)), "");
+    lines.push(countsNl, "");
+    if (returned.length > 0) {
+      part(text.returned);
+      lines.push(...bullets(returned.map((entry) => `[${esc(entry.titleNl)}](#${entry.cardId}). ${entry.textNl}`)), "");
+    }
+    if (gone.length > 0) {
+      part(text.gone);
+      lines.push(text.goneIntro, "", ...bullets(gone.map((entry) => `${criterionLink(entry.criterion)}: ${esc(entry.titleNl)}. ${esc(entry.textNl)}`)), "");
+    }
+  }
 
   begin("defects");
   section(grouping ? REPORT_TEXT.chapter.defects : REPORT_TEXT.chapter.findings);

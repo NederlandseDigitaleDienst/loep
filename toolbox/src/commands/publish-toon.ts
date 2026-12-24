@@ -4,7 +4,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { readJson } from "../lib/canonical.ts";
-import type { Round, SiteOf } from "../lib/rounds.ts";
+import type { Round } from "../lib/rounds.ts";
+import type { SiteOf } from "../lib/rounds-html.ts";
 import { PUBLICATION_FILE, ROUNDS_FILE, roundsOf, writeSiteIndex, type Rounds } from "./publish.ts";
 
 /** Runs the Toon CLI with these arguments and gives what it printed. */

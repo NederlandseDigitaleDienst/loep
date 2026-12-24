@@ -314,6 +314,7 @@ export function renderHtml(input: Evaluation, decisions: DecisionLayer = { decis
   // The same chapters in the same order as the other forms of the report (`REPORT_ORDER`).
   const chapter = REPORT_TEXT.chapter;
   const report: Chapter[] = [
+    ...(derived.history ? [{ id: "rondes", titleNl: chapter.history, body: rounds(context) }] : []),
     { id: "gebreken", titleNl: evaluation.defects ? chapter.defects : chapter.findings, body: defectsChapter(context) },
     { id: "nog-uitzoeken", titleNl: chapter.investigate, body: investigate(context) },
     ...(derived.recommendations.length > 0 ? [{ id: "aanbevelingen", titleNl: REPORT_TEXT.recommendations, body: recommendations(context) }] : []),
@@ -729,6 +730,7 @@ function defectCard(card: ReportCard, context: Context): string {
     ...(card.taskNl ? [`${attr(REPORT_TEXT.weighing.task)}: ${inline(card.taskNl)}`] : []),
     attr(card.id),
   ];
+  const history = derived.history?.ofCard[card.id];
   const cutout = picture(card.findingId, pictures);
   return el({
     tag: "nldd-card",
@@ -737,7 +739,7 @@ function defectCard(card: ReportCard, context: Context): string {
       [
         title(card.titleNl, 4, 4, card.findingId === card.id ? {} : { id: card.findingId }),
         spacer(12),
-        tags([severityTag(card.severity), tag(`Eigenaar: ${card.owner}`)]),
+        tags([severityTag(card.severity), tag(`Eigenaar: ${card.owner}`), ...(history?.returned ? [tag(REPORT_TEXT.history.returnedTag, "warning")] : [])]),
         spacer(12),
         text(facts.join(" · "), { size: "sm" }),
         ...(cutout ? [spacer(16), cutout] : []),
@@ -748,6 +750,7 @@ function defectCard(card: ReportCard, context: Context): string {
             `${subhead(labels.who, 5)}<p>${inline(card.whoNl)}</p>`,
             `${subhead(labels.fix, 5)}<p>${inline(card.fixNl)}</p>`,
             `${subhead(labels.where, 5)}${list([...placeItems(card.places, derived), ...(card.morePlacesNl ? [attr(card.morePlacesNl)] : [])])}`,
+            history ? `${subhead(REPORT_TEXT.history.onCard, 5)}<p>${inline(history.textNl)}</p>` : "",
             card.others.length > 0 ? `<p>${attr(labels.also)} ${card.others.map((other) => `${attr(other.criterion)}: ${link(`#${other.id}`, inline(other.titleNl))}`).join("; ")}.${card.severityFromNl ? ` ${attr(card.severityFromNl)}` : ""}</p>` : "",
           ].join(""),
           { spacing: "tight" },
@@ -756,6 +759,32 @@ function defectCard(card: ReportCard, context: Context): string {
       { padding: 24, "sm-padding": 16 },
     ),
   });
+}
+
+/** The rounds of a follow-up: their counts, and what became of the defects of the round before this one. */
+function rounds({ derived, criteria }: Context): string {
+  const labels = REPORT_TEXT.history;
+  const { rows, cautionsNl, countsNl, returned, gone } = derived.history!;
+  const [first, made, pages, ...counts] = labels.head;
+  const parts = [
+    rich(`<p>${attr(labels.intro)}</p>`),
+    spacer(16),
+    table(
+      REPORT_TEXT.chapter.history,
+      [{ label: first!, track: "minmax(8rem, 1.3fr)" }, { label: made!, track: "minmax(6rem, 1fr)" }, { label: pages!, track: "minmax(5rem, 1fr)" }, ...counts.map((label) => ({ label, track: "minmax(5rem, 1fr)" }))],
+      rows.map((row) => ({ cells: [row.dateNl, row.madeWithNl, row.pagesNl, ...[row.failed, row.passed, row.inapplicable, row.open].map(String), row.defects === null ? labels.notCounted : String(row.defects)] })),
+    ),
+    spacer(16),
+    rich(
+      [
+        cautionsNl.length > 0 ? `<p><strong>${attr(labels.caution)}</strong></p>${list(cautionsNl.map(inline))}` : "",
+        `<p>${attr(countsNl)}</p>`,
+        returned.length > 0 ? `${subhead(labels.returned, 3)}${list(returned.map((entry) => `${link(`#${entry.cardId}`, inline(entry.titleNl))}. ${inline(entry.textNl)}`))}` : "",
+        gone.length > 0 ? `${subhead(labels.gone, 3)}<p>${attr(labels.goneIntro)}</p>${list(gone.map((entry) => `${link(`#${ID.criterion(entry.criterion)}`, attr(`${entry.criterion} ${criteria.get(entry.criterion)!.titleNl}`))}: ${inline(entry.titleNl)}. ${inline(entry.textNl)}`))}` : "",
+      ].join(""),
+    ),
+  ];
+  return parts.join("");
 }
 
 /** The defects: first the whole list, then a card for each under a heading per severity, the heaviest first. */

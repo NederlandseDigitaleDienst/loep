@@ -414,6 +414,7 @@ Het rapport is voor wie besluit en voor wie herstelt. Die moet het kunnen lezen 
 | Hoofddeel | Wat erin staat |
 | --- | --- |
 | Samenvatting | De uitkomst, wie vastloopt en de voorlopige status |
+| Rondes | Alleen bij een heronderzoek: de telling per ronde en wat er van de vorige gebreken is geworden |
 | Gebreken | Eén keer elk gebrek, de zwaarste gevolgen eerst: wat er mis is, wie er last van heeft, de oplossing en waar het zit (hooguit drie plekken; de rest staat in bijlage A) |
 | Nog uitzoeken | De open punten waar de eigenaar iets mee moet |
 | Aanbevelingen | Wat helpt en niet door de norm wordt geëist |
@@ -463,7 +464,11 @@ Een regel die strenger is dan de letter van het criterium, hoort hier en niet on
 
 ## Een volgend onderzoek
 
-`audit evaluate --previous` laat een bevinding op dezelfde plek onder hetzelfde criterium haar nummer houden. `dev diff` legt twee evaluaties van dezelfde site naast elkaar en schrijft `verschil.md`: opgelost, gebleven, nieuw, en de criteria met een andere uitkomst, gekoppeld op criterium, pagina en plek. Dat is een werkdocument en geen deel van het rapport. Het rapport noemt een vorig onderzoek in één regel, en alleen als dat is afgetekend.
+`audit evaluate --previous` laat een bevinding op dezelfde plek onder hetzelfde criterium haar nummer houden. `dev diff` legt twee evaluaties van dezelfde site naast elkaar en schrijft `verschil.md`: opgelost, gebleven, nieuw, en de criteria met een andere uitkomst, gekoppeld op criterium, pagina en plek. Dat is een werkdocument en geen deel van het rapport. Voor twee concepten, of een concept en een rapport, is dit het enige overzicht.
+
+Is het vorige onderzoek afgetekend, dan laat het rapport van het heronderzoek zien wat er van de gebreken is geworden, met dezelfde vergelijking. Een concept telt niet mee, want een lezer kan dat niet opzoeken. Het rapport krijgt dan het hoofdstuk "Rondes": per ronde de datum, de versie van loep, het aantal onderzochte pagina's en de telling, met de reden erbij als een ronde anders is gemeten. Daaronder staan de gebreken die niet meer zijn gevonden, met of dit onderzoek de plek heeft bekeken. Elke kaart van een gebrek heeft een regel "Geschiedenis": in welke ronde het voor het eerst is gevonden, wat erover is besloten (`audit decide`), en of het nieuw is. Is een gebrek besloten als "opgelost" en vindt het heronderzoek het toch, dan staat het bovenaan onder "Teruggekomen na het besluit opgelost" en heeft de kaart dat label.
+
+`audit evaluate` legt dit vast in `history` in `evaluation.json` en leest de besluiten uit de map waar de vorige `evaluation.json` staat. De keten gaat terug zolang elke ronde de vorige opvolgt. Een gebrek dat een ronde wegbleef en daarna terugkomt, heet nieuw: de vergelijking kijkt alleen naar de ronde ervoor. (#150)
 
 ## Het doel van het onderzoek
 
