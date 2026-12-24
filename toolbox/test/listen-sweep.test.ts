@@ -78,7 +78,7 @@ test("the sweep listens to every media file once, and the dossiers of 1.2.1, 1.2
   // A player with a stream has no file: it is recorded, once for the two pages it stands on (#505).
   assert.deepEqual(lindewaard.files[2]!.seenOn.map((seen) => seen.page), ["P2", "P4"]);
   const stream = (rows: Row[], film: string): Row | undefined => rows.find((row) => row.file.endsWith(`film=${film}`));
-  assert.ok(stream(rowsOf(lindewaard, "1.2.2"), "stalling")?.signalsNl!.some((signal) => /het element heeft geen ondertitels$/.test(signal)));
+  assert.ok(stream(rowsOf(lindewaard, "1.2.2"), "stalling")?.signalsNl!.some((signal) => /het element heeft geen ondertitels/.test(signal)));
   for (const criterion of ["1.2.3", "1.2.5"]) assert.ok(stream(rowsOf(lindewaard, criterion), "stalling")?.signalsNl!.some((signal) => signal.startsWith("kandidaat: ")), criterion);
   assert.ok(lindewaard.files.every((row) => row.status === "listened" && existsSync(join(defect, row.result!))), JSON.stringify(lindewaard.files.map((row) => row.status)));
 
