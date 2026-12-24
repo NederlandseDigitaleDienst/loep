@@ -45,6 +45,7 @@ path = [
   "toolbox/fixtures/**.pdf",
   "toolbox/fixtures/**.docx",
   "toolbox/fixtures/**.png",
+  "toolbox/fixtures/**.zip",
   "toolbox/test/fixtures/**.svg",
   "toolbox/test/fixtures/**.png",
   "toolbox/test/fixtures/**.pdf",

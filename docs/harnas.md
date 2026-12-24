@@ -398,6 +398,19 @@ De uitslag van een meting wordt zelf tegen de sleutel gelegd. `audit evaluate` l
 
 Naast deze meting met agents is er de regressietoets zonder taalmodel die de pijplijn zelf draait: `just sweep-check`. Die telt of elk ingebouwd gebrek in het dossier staat, zonder taalmodel en zonder een agent.
 
+### Hoeveel bevindingen zijn onterecht
+
+Lindewaard en Berkenveen zeggen wat loep mist. Hoe vaak loep iets afkeurt wat aan de norm voldoet, meet je op een tweede paar testwebsites. Op Vennewaard lijkt van alles fout en is alles goed; op Hollerwoude zijn dezelfde plekken echt fout.
+
+```
+just testsite-lastig          # in een ander venster: Vennewaard op 4720 en Hollerwoude op 4721
+loep dev meting --set lastig
+```
+
+In het hoofdstuk over de sleutel staat dan het aandeel bevindingen op een plek waar de sleutel geen gebrek noemt, bijvoorbeeld "2 van de 31 (6%)". Op Vennewaard is elke bevinding onterecht. Op Hollerwoude telt loep per bevinding of de sleutel onder dat criterium op die pagina een gebrek heeft. Een onterechte bevinding naast een echt gebrek van hetzelfde criterium telt daar dus niet mee, zodat het aantal een ondergrens is. Een run op Lindewaard of Berkenveen krijgt dezelfde regel. De set hoort niet bij de meting voor een release.
+
+Zonder taalmodel zegt `just lastig-check` per geval of het dossier het feit bevat waarop goed en fout uit elkaar te houden zijn. Zie [toolbox/fixtures/lastig/README.md](../toolbox/fixtures/lastig/README.md).
+
 ## Waar alles staat
 
 | Wat | Waar |

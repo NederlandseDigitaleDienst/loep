@@ -42,6 +42,9 @@
 #   minuten, omdat een fout door de scope van een run met storingen ook op een pagina buiten de
 #   gevallen kan zitten. Met
 #   de hand kiest `storingen: snel` de korte. De tabel komt als artefact mee. Raakt het voorstel niets daarvan, dan slaagt de job meteen.
+# - lastig: onder dezelfde voorwaarde `just lastig-check` op Vennewaard en Hollerwoude, in twee
+#   jobs: per geval of het dossier het feit bevat waarop een goede en een foute plek uit elkaar te
+#   houden zijn. Zie toolbox/fixtures/lastig/README.md.
 # - ijkmeting: raakt het voorstel de contrastmeting, toolbox/src/lib/, de pakketten of deze
 #   workflow, dan draait `just calibrate` en komt de uitkomst naast de vorige uit
 #   validatie/ijkset/. Een eigen job naast de veegronde, niet erna: samen duurden ze 18 tot 23
@@ -162,7 +165,7 @@ jobs:
           fi
           # The code of the sweep, the versions of the rule engines, the fixture site with its key, and the check itself.
           # A change to this workflow or its actions runs both, so that every part of it has run once before it lands.
-          if echo "$changed" | grep -Eq '^(toolbox/src/|toolbox/package-lock\.json|toolbox/fixtures/|toolbox/scripts/sweep-check\.ts|procedures/evidence$|\.github/workflows/controle\.yml|\.github/actions/)'; then echo "src=true" >> "$GITHUB_OUTPUT"; else echo "src=false" >> "$GITHUB_OUTPUT"; fi
+          if echo "$changed" | grep -Eq '^(toolbox/src/|toolbox/package-lock\.json|toolbox/fixtures/|toolbox/scripts/(sweep|lastig)-check\.ts|procedures/evidence$|\.github/workflows/controle\.yml|\.github/actions/)'; then echo "src=true" >> "$GITHUB_OUTPUT"; else echo "src=false" >> "$GITHUB_OUTPUT"; fi
           if echo "$changed" | grep -Eq '^(toolbox/src/(lib/|instruments/contrast\.ts|commands/contrast\.ts|commands/calibrate\.ts)|toolbox/package-lock\.json|toolbox/scripts/calibrate-compare\.ts|\.github/workflows/controle\.yml|\.github/actions/)'; then echo "ijk=true" >> "$GITHUB_OUTPUT"; else echo "ijk=false" >> "$GITHUB_OUTPUT"; fi
 
   installatie:
@@ -413,6 +416,67 @@ jobs:
         if: always()
         run: if [ -f "$RUNNER_TEMP/samen/sweep-check.md" ]; then cat "$RUNNER_TEMP/samen/sweep-check.md" >> "$GITHUB_STEP_SUMMARY"; fi
 
+  # The pages that look wrong and are not, next to the same pages done wrong. Without a language model: does the
+  # dossier hold the fact that tells the two apart (toolbox/fixtures/lastig/evidence.ts)?
+  lastig:
+    needs: wijziging
+    if: needs.wijziging.outputs.ja == 'true'
+    name: lastige pagina's (${{ matrix.site }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: clean
+            site: Vennewaard
+          - variant: defect
+            site: Hollerwoude
+    env:
+      MEASURE: ${{ needs.wijziging.outputs.src }}
+    steps:
+      - name: Niets te meten
+        if: env.MEASURE != 'true'
+        run: echo "Dit voorstel raakt de code van de veegronde, de pakketten, de testsite en de toets niet; de lastige pagina's zijn niet opnieuw gemeten."
+
+      - uses: actions/checkout@v7
+        if: env.MEASURE == 'true'
+      - uses: actions/setup-node@v7
+        if: env.MEASURE == 'true'
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            toolbox/package-lock.json
+      - uses: ./.github/actions/just-and-typst
+        if: env.MEASURE == 'true'
+
+      - name: Pakketten
+        if: env.MEASURE == 'true'
+        run: cd toolbox && npm ci
+
+      - uses: ./.github/actions/browsers-and-tools
+        if: env.MEASURE == 'true'
+
+      - name: Staan de feiten in het dossier
+        if: env.MEASURE == 'true'
+        run: just lastig-check --variant ${{ matrix.variant }} --out "$RUNNER_TEMP/lastig" --at-once 3
+
+      - name: Tabel in de samenvatting
+        if: always() && env.MEASURE == 'true'
+        run: if [ -f "$RUNNER_TEMP/lastig/lastig-check.md" ]; then cat "$RUNNER_TEMP/lastig/lastig-check.md" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      # Not a name that starts with veegronde-: the job veegronde-samen reads all of those.
+      - name: Tabel als artefact
+        if: always() && env.MEASURE == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: lastig-${{ matrix.site }}
+          path: |
+            ${{ runner.temp }}/lastig/lastig-check.md
+            ${{ runner.temp }}/lastig/lastig-check.json
+          if-no-files-found: warn
+
   ijkmeting:
     needs: wijziging
     if: needs.wijziging.outputs.ja == 'true'
@@ -469,7 +533,7 @@ jobs:
           if-no-files-found: warn
 
   volledig:
-    needs: [wijziging, installatie, tests, node-22, veegronde, veegronde-samen, ijkmeting]
+    needs: [wijziging, installatie, tests, node-22, veegronde, veegronde-samen, lastig, ijkmeting]
     if: always() && github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -483,10 +547,11 @@ jobs:
           NODE22: ${{ needs.node-22.result }}
           VEEGRONDE: ${{ needs.veegronde.result }}
           SAMEN: ${{ needs.veegronde-samen.result }}
+          LASTIG: ${{ needs.lastig.result }}
           IJKMETING: ${{ needs.ijkmeting.result }}
           EVENT: ${{ github.event_name }}
         run: |
-          echo "wijziging: $WIJZIGING, installatie: $INSTALLATIE, tests: $TESTS, node 22: $NODE22, veegronde: $VEEGRONDE, samen: $SAMEN, ijkmeting: $IJKMETING"
+          echo "wijziging: $WIJZIGING, installatie: $INSTALLATIE, tests: $TESTS, node 22: $NODE22, veegronde: $VEEGRONDE, samen: $SAMEN, lastig: $LASTIG, ijkmeting: $IJKMETING"
           if [ "$WIJZIGING" = success ] && [ "$NIEUW" != true ] && [ "$EVENT" = pull_request ]; then
             echo "Op een voorstel draait alleen de snelle controle; de volledige draait in de merge queue."
             exit 0
@@ -495,7 +560,7 @@ jobs:
             echo "Vandaag is er niets veranderd; er is niets gecontroleerd."
             exit 0
           fi
-          if [ "$WIJZIGING" = success ] && [ "$INSTALLATIE" = success ] && [ "$TESTS" = success ] && [ "$NODE22" = success ] && [ "$VEEGRONDE" = success ] && { [ "$SAMEN" = success ] || [ "$SAMEN" = skipped ]; } && [ "$IJKMETING" = success ]; then
+          if [ "$WIJZIGING" = success ] && [ "$INSTALLATIE" = success ] && [ "$TESTS" = success ] && [ "$NODE22" = success ] && [ "$VEEGRONDE" = success ] && { [ "$SAMEN" = success ] || [ "$SAMEN" = skipped ]; } && [ "$LASTIG" = success ] && [ "$IJKMETING" = success ]; then
             exit 0
           fi
           echo "::error::Een deel van de volledige controle is mislukt, afgebroken of overgeslagen."

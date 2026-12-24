@@ -232,6 +232,14 @@ verify run:
 testsite *args:
     node {{toolbox}}/fixtures/serve.ts {{args}}
 
+# Serveer de testsite met lastige pagina's: een kant die fout lijkt en goed is, en dezelfde pagina's echt fout (poorten 4720, 4721 en 4722)
+testsite-lastig *args:
+    node {{toolbox}}/fixtures/lastig/serve.ts {{args}}
+
+# Toets zonder taalmodel op die pagina's: per geval of het dossier de feiten bevat waarop goed en fout uit elkaar te houden zijn (toolbox/fixtures/lastig/evidence.ts). Faalt als een feit ontbreekt dat er hoort te zijn, en als een bekend gat dicht blijkt. Met --out <map>, --variant clean of defect, --runs <map> om bestaande runs opnieuw te lezen
+lastig-check *flags:
+    node {{toolbox}}/scripts/lastig-check.ts {{flags}}
+
 # Regressietoets van de veegronde op de testsite, zonder taalmodel: inventory, het vaste sitemodel uit toolbox/fixtures/sweep, collect, contrast, states en documents op beide varianten, en per gebrek uit de sleutel of het bewijs in het dossier staat (toolbox/fixtures/evidence.ts), en of elk dossier onder de grens van toolbox/src/lib/dossier-size.ts blijft. Faalt als iets uit de basislijn ontbreekt of de tweeling bewijs krijgt. Met --out <map>, --at-once <n>, --variant defect of clean, --fixed-ports om de testsite op 4710 tot en met 4712 te serveren zodat de runs in <out>/runs een bevroren veegronde voor een meting kunnen zijn, --allow-writes [--max-writes <n>] om elke inventaris te maken met toestemming om te versturen naar de site van de variant en naar Kijkpunt, elk met een eigen budget, voor een meting die mag versturen, --disruptions om ook de storingen uit toolbox/fixtures/disruptions.ts te meten en te toetsen, --only-disruptions om hetzelfde alleen op de pagina's van de storingen en de pagina met de vragenlijst te doen en de sleutel alleen daar te toetsen (zo draait de merge queue ze), --runs <map> om bestaande runs opnieuw te lezen, --from-report <sweep-check.json> (twee keer, de artefacten van de CI) en --update-baseline om de basislijn bij te werken
 sweep-check *flags:
     node {{toolbox}}/scripts/sweep-check.ts {{flags}}
@@ -259,6 +267,7 @@ testsite-logouts log=(toolbox / "runs/fixture-server.log"):
 # Bouw de testsite opnieuw uit de bronnen in toolbox/fixtures/src
 testsite-build:
     node {{toolbox}}/fixtures/build.ts
+    node {{toolbox}}/fixtures/lastig/build.ts
 
 # Zet een nieuwe versie klaar op een branch: alle versienummers en het deel in CHANGELOG.md (met de fragmenten uit changelog.d/, via towncrier), als één commit. Daarna een voorstel naar main. Weigert zonder meting in validatie/versies/<versie>.json, tenzij met --unmeasured "<reden>"; die reden komt in CHANGELOG.md
 [positional-arguments]

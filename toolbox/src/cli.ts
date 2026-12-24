@@ -357,9 +357,10 @@ const DEV_USAGE = `loep dev <verb> [options]
                                          loep dev variant --help
   usage                                  Outside an evaluation: tokens per agent from the transcripts of a workflow,
                                          for compare-variants --usage; loep dev usage --help
-  meting [--sites <n>] [--only <site>] [--new]
+  meting [--set gebreken|lastig] [--sites <n>] [--only <site>] [--new]
                                          Outside an evaluation: measure loep on its own test sites, with a regie and the skill,
-                                         in a backlog of its own. Needs a running test site: just testsite
+                                         in a backlog of its own. Needs a running test site: just testsite (for
+                                         --set lastig: just testsite-lastig)
 `;
 
 /** The number after `--at-once`: a whole number of 1 or more, of what the command does at the same time. */
