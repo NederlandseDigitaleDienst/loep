@@ -56,6 +56,8 @@ test("the session as it is now decides: a new login or a mistake of the site end
   const dir = runDir();
   new Blockade(dir, at("14:00")).loginExpired();
   assert.match((await loginExpiredNl(dir, async () => false))!, /^de inlogsessie is verlopen: https:\/\/www\.example\.nl toont sinds 2026-12-01 /);
+  // A site that goes past its login party on every visit comes back here after each login: say so, or a person keeps logging in.
+  assert.match((await loginExpiredNl(dir, async () => false))!, /Komt deze melding direct na een nieuwe inlog terug, log dan niet nog eens in: loep kan de bewaarde sessie op deze site niet gebruiken$/);
   assert.ok(await loginExpiredNl(dir, async () => null), "no answer says nothing, so it stays as it was");
   assert.ok(await loginExpiredNl(dir, () => Promise.reject(new Error("kapot"))));
   assert.equal(readBlockades(dir)[0]!.back, undefined);

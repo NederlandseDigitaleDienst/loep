@@ -389,7 +389,7 @@ export async function loginExpiredNl(runDir: string, holds?: LoginCheck): Promis
   if (!existsSync(join(runDir, BLOCKADES_FILE))) return null;
   const expired = await new Blockade(runDir).expiredLogin(holds);
   if (!expired) return null;
-  return `de inlogsessie is verlopen: ${expired.origin} toont sinds ${expired.at.slice(0, 10)} ${timeOfDay(expired.at)} het inlogscherm in plaats van de pagina's achter de inlog. Wat al gemeten en beoordeeld is, blijft staan. Start geen agents. Laat een mens opnieuw inloggen met loep audit login --run ${runDir} en draai pending daarna opnieuw`;
+  return `de inlogsessie is verlopen: ${expired.origin} toont sinds ${expired.at.slice(0, 10)} ${timeOfDay(expired.at)} het inlogscherm in plaats van de pagina's achter de inlog. Wat al gemeten en beoordeeld is, blijft staan. Start geen agents. Laat een mens opnieuw inloggen met loep audit login --run ${runDir} en draai pending daarna opnieuw. Komt deze melding direct na een nieuwe inlog terug, log dan niet nog eens in: loep kan de bewaarde sessie op deze site niet gebruiken`;
 }
 
 /**

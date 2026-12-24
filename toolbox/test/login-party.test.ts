@@ -24,11 +24,15 @@ let scratch: string;
 const sessions = new Set<string>();
 const requests = new Set<string>();
 let count = 0;
-/**
- * What the site does to a page behind the login: `mistake` sends a visitor with a session to the login as well, a number is an error page. */
+/** What the site does to a page behind the login: `mistake` sends a visitor with a session to the login as well, a number is an error page. */
 let trouble: "mistake" | number | null = null;
 /** The pages behind the login are an app: they open for anybody, and a script sends a visitor without a session on. */
 let byScript = false;
+/** The app gets its data from an API on a host of its own, which nobody told the run about, with a cookie only that host gets. */
+let withApi = false;
+const apiSessions = new Set<string>();
+/** Every request the login party got. */
+let partyRequests = 0;
 /** The party keeps a session of its own, and then logs the browser in again without asking anything. */
 let partyRemembers = false;
 /** How often the party did that, and how often the page the person points at was asked for. */
@@ -44,6 +48,7 @@ const SITE = "zaken.voorbeeld.localhost";
 /** A party with a domain of its own, and one that shares the domain of the site, where a cookie of that domain goes to both. */
 const PARTY = "inloggen.anders.localhost";
 const PARTY_SAME_DOMAIN = "inloggen.voorbeeld.localhost";
+const API = "gegevens.voorbeeld.localhost";
 let partyPort: string;
 const listen = async (handler: (url: URL, request: IncomingMessage, response: ServerResponse) => void): Promise<[Server, string]> => {
   const server = createServer((request, response) => handler(new URL(request.url ?? "/", "http://x"), request, response));
@@ -58,7 +63,7 @@ before(async () => {
     if (url.pathname === "/terug") {
       const session = `sessie-abcdefghijk-${++count}-0123456789`;
       sessions.add(session);
-      return void response.writeHead(302, { "set-cookie": `sid=${session}; Path=/; Domain=voorbeeld.localhost`, location: "/mijn/" }).end();
+      return void response.writeHead(302, { "set-cookie": `sid=${session}; Path=/${withApi ? "" : "; Domain=voorbeeld.localhost"}`, location: withApi ? `http://${API}:${partyPort}/start` : "/mijn/" }).end();
     }
     if (url.pathname === "/inloggen") return send(response, 200, `<form action="/terug"><label>Wachtwoord <input type="password" id="wachtwoord"></label><button>Inloggen</button></form>`);
     if (url.pathname === "/venster") return void response.writeHead(302, { location: `${partyOrigin}/venster` }).end();
@@ -67,6 +72,12 @@ before(async () => {
     if (url.pathname === "/mijn/") landings++;
     if (!url.pathname.startsWith("/mijn/")) return send(response, 200, `<a href="/mijn/">Inloggen</a>`);
     if (typeof trouble === "number") return send(response, trouble, "<h1>Fout</h1>");
+    if (withApi) {
+      const id = `r${++count}`;
+      requests.add(id);
+      const target = ownLogin ? "/inloggen" : `${partyOrigin}/login?verzoek=${id}`;
+      return send(response, 200, `<h1>Mijn zaken</h1><p>Laden</p><script>fetch("http://${API}:${partyPort}/zaken", { credentials: "include" }).then((answer) => { if (answer.status === 401) location.href = "${target}"; else document.querySelector("p").textContent = "Drie zaken"; })</script>`);
+    }
     const session = /sid=([^;]+)/.exec(request.headers.cookie ?? "")?.[1];
     if (trouble === null && session && sessions.has(session)) return send(response, 200, "<h1>Mijn zaken</h1>");
     if (ownLogin) return void response.writeHead(302, { location: "/inloggen" }).end();
@@ -77,6 +88,16 @@ before(async () => {
   });
   siteOrigin = `http://${SITE}:${sitePort}`;
   [party, partyPort] = await listen((url, request, response) => {
+    if ((request.headers.host ?? "").startsWith(API)) {
+      const session = `api-abcdefghijk-${++count}-0123456789`;
+      if (url.pathname === "/start") {
+        apiSessions.add(session);
+        return void response.writeHead(302, { "set-cookie": `api=${session}; Path=/`, location: `${siteOrigin}/mijn/` }).end();
+      }
+      const known = apiSessions.has(/api=([^;]+)/.exec(request.headers.cookie ?? "")?.[1] ?? "");
+      return void response.writeHead(known ? 200 : 401, { "access-control-allow-origin": siteOrigin, "access-control-allow-credentials": "true" }).end();
+    }
+    partyRequests++;
     // The session of the party, on the widest domain it can name.
     const domain = new URL(partyOrigin).hostname.split(".").slice(1).join(".");
     if (url.pathname === "/klaar") return void response.writeHead(302, { ...(partyRemembers ? { "set-cookie": `partij=partij-abcdefghijk-0123456789; Path=/; Domain=${domain}` } : {}), location: `${siteOrigin}/terug` }).end();
@@ -95,6 +116,7 @@ beforeEach(() => {
   withKey = false;
   ownLogin = false;
   byScript = false;
+  withApi = false;
   partyRemembers = false;
   silentLogins = 0;
   partyOrigin = `http://${PARTY}:${partyPort}`;
@@ -191,6 +213,7 @@ for (const [where, host] of [["on a domain of its own", PARTY], ["on the domain 
       byScript = how === "by a script";
       const run = await runWithLogin(`remembers-${host}-${byScript}`);
       silentLogins = 0;
+      partyRequests = 0;
       const { daemon, open, notes } = await sessionOf(run);
       try {
         assert.equal(await loginHolds(run), true);
@@ -201,7 +224,7 @@ for (const [where, host] of [["on a domain of its own", PARTY], ["on the domain 
         assert.match(errorOf(await open()), /^de inlogsessie is verlopen: /);
         assert.equal(notes().length, 1);
         assert.ok(await loginExpiredNl(run));
-        assert.equal(silentLogins, 0, "the party was never asked");
+        assert.deepEqual([partyRequests, silentLogins], [0, 0], "the party was never asked");
         assert.equal(sessions.size, 0, "and no session came of it");
         partyRemembers = false;
         await logIn(run);
@@ -212,6 +235,31 @@ for (const [where, host] of [["on a domain of its own", PARTY], ["on the domain 
       }
     });
   }
+}
+
+for (const own of [true, false]) {
+  test(`an app with its data and a session on an API the run does not know leaves the pause after a new login, ${own ? "with a login page of its own" : "with a login party"}`, { timeout: 180_000 }, async () => {
+    withApi = true;
+    ownLogin = own;
+    partyRemembers = !own;
+    const run = await runWithLogin(`api-${own}`);
+    partyRequests = 0;
+    const { daemon, open, notes } = await sessionOf(run);
+    try {
+      assert.equal((await open()).ok, true);
+      assert.equal(await loginHolds(run), true, "the check sees the page an agent sees");
+      apiSessions.clear();
+      assert.match(errorOf(await open()), /^de inlogsessie is verlopen: /);
+      assert.equal(notes().length, 1);
+      assert.ok(await loginExpiredNl(run));
+      assert.equal(partyRequests, 0, "the party was never asked");
+      await logIn(run);
+      assert.equal(await loginExpiredNl(run), null);
+      assert.equal((await open()).ok, true);
+    } finally {
+      await daemon.close();
+    }
+  });
 }
 
 test("an ordinary page with held back parts of another party asks nothing about the session, nor does a run without a login", { timeout: 120_000 }, async () => {
