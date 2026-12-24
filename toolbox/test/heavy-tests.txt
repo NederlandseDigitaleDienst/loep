@@ -8,6 +8,7 @@ test/blockade.test.ts
 test/blocker-steps.test.ts
 test/boundary-loop.test.ts
 test/budget.test.ts
+test/busy-commands.test.ts
 test/busy-page.test.ts
 test/calibration.test.ts
 test/challenge.test.ts
