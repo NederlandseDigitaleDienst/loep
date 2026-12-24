@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page, Request, Route } from "playwright";
-import { environmentReadOf, launchBrowser, loginCheckContext, wasRefused, type WriteGuard } from "../browser/session.ts";
+import { loginCheckContext, openTab, PAGE_LIMITS_MS, tryPages, withPages } from "../browser/open.ts";
+import { environmentReadOf, launchBrowser, wasRefused, type WriteGuard } from "../browser/session.ts";
 import { gotoEnd } from "../browser/onward.ts";
 import { environmentReadFor } from "../lib/environment-reads.ts";
 import { addressAfterLateRedirect, announceSiteOrigins, loggedOutReasonNl, loginForRun, loginRefusalNl, logsOut, passwordFieldShows, runLoginMark, setRunLogin, siteOriginsOfRun, type LoginMark } from "../lib/login.ts";
@@ -248,12 +249,8 @@ async function carriesAlias(shield: Shield, request: Request, outsideOnly = fals
 }
 
 /** Open a page as the check of the login does, wait for the app to settle and stay a moment: why it fell back, or null. */
-async function openPage(page: Page, mark: LoginMark, url: string, dwellMs: number): Promise<{ fellBackNl: string | null; unreachableNl?: string }> {
-  try {
-    await gotoEnd(page, url, { waitUntil: "load" });
-  } catch (error) {
-    return { fellBackNl: null, unreachableNl: errorWithoutAddressNl(error) };
-  }
+async function openPage(page: Page, mark: LoginMark, url: string, dwellMs: number): Promise<{ fellBackNl: string | null }> {
+  await gotoEnd(page, url, { waitUntil: "load" });
   await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
   await addressAfterLateRedirect(page, mark, url);
   await page.waitForTimeout(dwellMs);
@@ -554,16 +551,20 @@ export async function checkLogin(options: CheckLoginOptions): Promise<CheckLogin
       if (window === 2 && opened.some((page) => page.url === mark.landingUrl && (page.fellBackNl || page.unreachableNl))) break;
       secondTested = window === 2;
       const guard: WriteGuard = { active: true, blocked: 0 };
-      const context = await loginCheckContext(browser, guard);
-      const watch = await watchContext(context, window, scope, declared, runDir);
-      try {
-        const page = await context.newPage();
-        for (const url of window === 1 ? pages : [mark.landingUrl]) opened.push({ url, window, ...(await openPage(page, mark, url, dwellMs)) });
-        await Promise.allSettled(watch.pending);
-      } finally {
-        await context.close().catch(() => undefined);
-        await Promise.allSettled(watch.pending);
-      }
+      const watch = await withPages(null, async () => {
+        const context = await loginCheckContext(browser, guard);
+        const watching = await watchContext(context, window, scope, declared, runDir);
+        let page = await openTab(context);
+        for (const url of window === 1 ? pages : [mark.landingUrl]) {
+          const visit = await tryPages(PAGE_LIMITS_MS.login + dwellMs, () => openPage(page, mark, url, dwellMs), page);
+          opened.push({ url, window, ...(visit.ok ? visit.value : { fellBackNl: null, unreachableNl: visit.error ? errorWithoutAddressNl(visit.error) : visit.reason }) });
+          if (page.isClosed()) page = await openTab(context);
+        }
+        await Promise.allSettled(watching.pending);
+        return watching;
+      });
+      // Closing the pages ends what was still under way: those notes come in now.
+      await Promise.allSettled(watch.pending);
       socketFramesHeld += guard.blocked;
       seen.push(...watch.seen);
     }

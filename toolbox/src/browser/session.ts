@@ -3,7 +3,7 @@ import { timelineBound } from "../lib/timeline.ts";
 import { chromium, type APIResponse, type Browser, type BrowserContext, type Page, type Request, type Response, type Route } from "playwright";
 import type { Crowd } from "../lib/atonce.ts";
 import { CHALLENGE_RULE, isChallenge, servedByCloudflare } from "../lib/challenge.ts";
-import { confirmLoginOn, LoginExpired, loginForRun, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
+import { LoginExpired, loginForRun, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
 import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestEnvironment } from "../lib/environment-reads.ts";
 import { addressOf, fixedReadFor, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, type ReadRequest } from "../lib/reads.ts";
 import { claimInTurn, claimLink, isThisMachine, isWriteOrigin, runWrites, testEnvironmentsForRun, SocketFrames, type PassedWrite, type SendDeadline, type WriteAccess } from "../lib/writes.ts";
@@ -1012,30 +1012,6 @@ export async function retryOnce<T>(what: string, work: () => Promise<T>, crowd?:
 /** The first line of an error: Playwright appends its call log below it. */
 export const firstLineOf = (error: unknown): string => ((error as Error)?.message ?? String(error)).split("\n")[0]!;
 
-/**
- * The context in which loep checks whether the login of the run still holds: the session, the boundary and the read rules
- * of the test environment as in every context of the run, and nothing that could change something. The dry run of the login
- * (`check-login`) opens its pages in this same context, so what it finds is what this check meets.
- */
-export const loginCheckContext = (browser: Browser, guard?: WriteGuard): Promise<BrowserContext> => newContext(browser, { writes: null }, guard);
-
-/**
- * In a run with a login: open the page that only shows with a session and stop with a
- * `LoginExpired` when it is the login screen. A command of the sweep asks this before and
- * after its work, so that a session that ran out on pages anybody may see is noticed too.
- */
-export async function confirmLogin(browser: Browser): Promise<void> {
-  const mark = runLoginMark();
-  if (!mark) return;
-  throwIfLoginExpired();
-  const context = await loginCheckContext(browser);
-  try {
-    await confirmLoginOn(await context.newPage(), mark);
-  } finally {
-    await context.close().catch(() => undefined);
-  }
-}
-
 /** How an embedded window of the sample was measured: where it stands, or on its own with the reason. */
 export interface Placement {
   /** The page it stands on, when it was measured there. */
@@ -1134,45 +1110,6 @@ async function answerWithin<T>(limitMs: number, answer: Promise<T>, reasonNl: st
     return await Promise.race([answer, limit]);
   } finally {
     clearTimeout(timer);
-  }
-}
-
-/**
- * Run the work on one page with a time limit counted by Node. When the time is up, `discard` closes
- * what the work runs on (its tab or its browser contexts), the work gets a moment to end, and a
- * `PageBusy` is thrown: the command notes the page as not measured and goes on.
- */
-export async function withinPageTime<T>(limitMs: number, work: () => Promise<T>, discard: () => Promise<unknown>): Promise<T> {
-  const running = work();
-  try {
-    return await answerWithin(limitMs, running, busyNl(limitMs, ""));
-  } catch (error) {
-    if (error instanceof PageBusy) {
-      await discard().catch(() => undefined);
-      // Closed, every call to the page fails at once; the work ends before the next try begins.
-      await answerWithin(10_000, running, "").catch(() => undefined);
-    }
-    throw error;
-  }
-}
-
-/** The browser contexts of one try of work on a page: all closed when the time is up, and no new one after that. */
-export class PageContexts {
-  private readonly open = new Set<BrowserContext>();
-  private closed = false;
-
-  add(context: BrowserContext): BrowserContext {
-    if (this.closed) {
-      void context.close().catch(() => undefined);
-      throw new PageBusy("de tijd voor deze pagina is op");
-    }
-    this.open.add(context);
-    return context;
-  }
-
-  async closeAll(): Promise<void> {
-    this.closed = true;
-    await Promise.all([...this.open].map((context) => context.close().catch(() => undefined)));
   }
 }
 
