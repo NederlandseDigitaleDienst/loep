@@ -741,7 +741,7 @@ const find: Handler = async (context, args, options) => {
   });
   return {
     result: found,
-    print: { total: found.total, ...(found.hidden > 0 ? { hidden: found.hidden } : {}), found: found.items.map((item) => `${brief(item)}${item.visible ? "" : " [verborgen]"}${inFrame(item)}`), ...(found.total > found.items.length ? { more: `${found.total - found.items.length} niet getoond (--max)` } : {}) },
+    print: { total: found.total, ...(found.hidden > 0 ? { hidden: found.hidden } : {}), found: found.items.map((item) => `${brief(item)}${item.visible ? "" : " [verborgen]"}${inFrame(item)}`), ...(found.total > found.items.length ? { more: `${found.total - found.items.length} niet getoond (--max)` } : {}), ...(found.notSearched ? { notSearched: found.notSearched } : {}) },
   };
 };
 

@@ -9,6 +9,7 @@ import { readJson, writeJson } from "../lib/canonical.ts";
 import { RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { LoginExpired } from "../lib/login.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
+import { findNotMeasured } from "../lib/not-measured.ts";
 import { hoverFocusContrast, hoverFocusKey, pageContrast, type PageContrast } from "../instruments/contrast.ts";
 import { forcedColoursProbe } from "../instruments/forced.ts";
 import { SMALLEST } from "./collect.ts";
@@ -95,7 +96,8 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
           const nr = index * sample.items.length + position;
           progress.tick(laneOf(index), "pages", position, sample.items.length);
           // A measurement from before the pointer and focus were measured on every page is not kept in the default window.
-          if (known && (viewport || known.hoverFocus)) {
+          // One in which a text was not measured is not kept either (#180).
+          if (known && (viewport || (known.hoverFocus && findNotMeasured(known.hoverFocus).length === 0))) {
             own.results.push(known);
             for (const row of known.hoverFocus?.rows ?? []) seen.add(hoverFocusKey(row));
             own.reused++;

@@ -12,6 +12,7 @@ import { runEngines } from "../src/lib/engines.ts";
 import { engine } from "../src/lib/extractors.ts";
 import type { DialogState, RunData } from "../src/lib/rundata.ts";
 import { tempDir } from "./temp-dir.ts";
+import { measured } from "./measured.ts";
 
 let fixture: FixtureServer;
 let browser: Browser;
@@ -61,7 +62,7 @@ test("on the clean site, a window the probe opens adds no failing row: what fail
   // main content and a small link in the footer: those are not in the window.
   const dialogs = [...(await probe(origin, "/afval.html", /^Chat met ons$/)), ...(await probe(origin, "/inloggen.html", /^Chat met ons$/)), ...(await probe(origin, "/producten.html", /^(Paspoort|Rijbewijs)$/))];
   assert.deepEqual(dialogs.map((dialog) => dialog.kind), ["modale dialoog", "modale dialoog", "modale dialoog", "modale dialoog"]);
-  for (const dialog of dialogs) for (const failure of dialog.engineFailures) assert.ok(failure.targets && failure.targets.length > 0, `${failure.rule} names what it found in the window`);
+  for (const dialog of dialogs) for (const failure of measured(dialog.engineFailures)) assert.ok(failure.targets && failure.targets.length > 0, `${failure.rule} names what it found in the window`);
   const run = runWith(dialogs);
   // What the engines could not settle inside the window stays: the close button of the chat, once for both pages.
   assert.deepEqual(

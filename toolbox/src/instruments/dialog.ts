@@ -4,8 +4,9 @@ import { axInfo, call } from "../browser/call.ts";
 import { clipboardLine, clipboardMark, clipboardSince, COPIES_BY_NAME, NOTHING_WRITTEN_NL, refusedByBrowser } from "../browser/clipboard.ts";
 import { slugForUrl } from "../lib/canonical.ts";
 import { holdWritesUntilClosed, withWritesHeld } from "../browser/session.ts";
-import { allNodesOf, runEngines, type EngineRun } from "../lib/engines.ts";
-import type { DialogState, FormErrorState, RevealedRegion, States, TriggerAttributes, UnknownDialogMeasurements } from "../lib/rundata.ts";
+import { allNodesOf, enginesWithoutResult, runEngines, type EngineRun } from "../lib/engines.ts";
+import { isNotMeasured, measuredOr, notMeasuredBecause, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
+import type { DialogState, EngineFailure, FormErrorState, RevealedRegion, States, TriggerAttributes, UnknownDialogMeasurements } from "../lib/rundata.ts";
 import type { Postcondition } from "../lib/sitemodel.ts";
 import { compareCriterionIds, criterionById } from "../lib/wcag.ts";
 import { holds } from "../session/recipe.ts";
@@ -81,10 +82,14 @@ export interface RevealedEngines {
 const place = (state: Described): string => `${state.tag} "${state.text.slice(0, 40)}" ${where(state)}`;
 const controlLabel = (state: Described): string => `${state.tag} "${state.text.slice(0, 40)}"`;
 
-/** The ids of the model states whose postcondition holds on the page now. */
+/** The ids of the model states whose postcondition holds on the page now. Throws when the page could not be asked. */
 async function heldParts(page: Page, parts: ModelPart[]): Promise<Set<string>> {
   const held = new Set<string>();
-  for (const part of parts) if ((await holds(page, part.postcondition).catch(() => ({ holds: false }))).holds) held.add(part.id);
+  for (const part of parts) {
+    const answer = await holds(page, part.postcondition);
+    if (answer.unchecked) throw new Error(`${part.id}: ${answer.detail}`);
+    if (answer.holds) held.add(part.id);
+  }
   return held;
 }
 
@@ -99,12 +104,12 @@ export const NOT_PLACED_RULE = "binnen-niet-vast-te-stellen";
  * asked, one row says so for every criterion the engines had something for, instead of a row per rule.
  * Never throws: a failure here does not lose the row of what opened.
  */
-export async function failuresWithin(page: Page, ref: number, engines: EngineRun): Promise<DialogState["engineFailures"]> {
+export async function failuresWithin(page: Page, ref: number, engines: EngineRun): Promise<EngineFailure[]> {
   const failing = engines.results.filter((result) => (result.outcome === "failed" || result.outcome === "cantTell") && result.criteria.some((id) => criterionById(id) && criterionById(id)?.level !== "AAA"));
-  const found: DialogState["engineFailures"] = [];
+  const found: EngineFailure[] = [];
   for (const result of failing) {
     const every = allNodesOf(result);
-    const places = await call<(boolean | null)[] | null>(page, "targetsWithin", ref, every.map((node) => ({ target: node.target, deep: node.deep ?? null }))).catch(() => null);
+    const places = await call<(boolean | null)[] | null>(page, "targetsWithin", ref, every.map((node) => ({ target: node.target, deep: node.deep ?? null }))).catch(() => null); // empty: read as "could not be asked", the row below
     if (places === null) {
       const criteria = [...new Set(failing.flatMap((entry) => entry.criteria))].sort(compareCriterionIds);
       return [{ engine: "loep", rule: NOT_PLACED_RULE, outcome: "cantTell", criteria, nodes: 0, message: "binnen het venster niet vast te stellen: wat openging, was niet meer in de pagina te vinden toen de uitkomsten van de engines werden geplaatst" }];
@@ -125,6 +130,16 @@ export async function failuresWithin(page: Page, ref: number, engines: EngineRun
     });
   }
   return found;
+}
+
+/** What the rule engines find inside a region now, or that they did not get to look there; and when only one of them gave no answer, that. */
+async function enginesWithin(page: Page, ref: number): Promise<Pick<DialogState, "engineFailures" | "enginesNotRun">> {
+  const whatNl = "wat de regel-engines in het geopende deel vinden";
+  const run = await runEngines(page);
+  const silent = enginesWithoutResult(run);
+  const mark = notMeasuredBecause(`${whatNl}, is niet gemeten: ${silent.map(({ engine, error }) => `${engine} gaf geen uitslag (${error.slice(0, 120)})`).join(", ")}`);
+  if (silent.length === Object.keys(run.status).length) return { engineFailures: mark };
+  return { engineFailures: await orNotMeasured(whatNl, failuresWithin(page, ref, run)), ...(silent.length > 0 ? { enginesNotRun: mark } : {}) };
 }
 
 /**
@@ -167,7 +182,7 @@ type ToOpened = NonNullable<DialogState["focusToOpened"]>;
  */
 async function walkToOpened(page: Page, triggerRef: number, regionRef: number, key: "Tab" | "Shift+Tab"): Promise<{ reached: boolean; stopsBefore: number | null; stopsWalked: number; between: string[] } | null> {
   // From the trigger, as a keyboard user who just pressed it goes on. Without focus on it the count would start elsewhere.
-  if (!(await call<boolean>(page, "focusRef", triggerRef).catch(() => false))) return null;
+  if (!(await call<boolean>(page, "focusRef", triggerRef).catch(() => false))) return null; // empty: the caller says that focus could not be put there
   const between: string[] = [];
   let outside = 0;
   for (let index = 0; index < MAX_TABS_TO_OPENED; index++) {
@@ -220,7 +235,7 @@ const squashName = (name: string | null | undefined): string => (name ?? "").rep
  * (aria-labelledby, aria-label, text, title), says close; otherwise a single close sign that is no control.
  */
 export async function closeControlOf(page: Page, ref: number): Promise<{ candidate: Candidate; name: string } | null> {
-  const candidates = await call<Candidate[]>(page, "closeCandidates", ref).catch(() => [] as Candidate[]);
+  const candidates = await call<Candidate[]>(page, "closeCandidates", ref);
   const cdp = await page.context().newCDPSession(page);
   try {
     for (const candidate of candidates.filter((entry) => !entry.glyph)) {
@@ -234,8 +249,10 @@ export async function closeControlOf(page: Page, ref: number): Promise<{ candida
   return glyph ? { candidate: glyph, name: glyph.text.trim() } : null;
 }
 
+const FOCUS_AFTER_CLOSING_NL = "waar de focus na het sluiten staat";
+
 /** Which document is loaded: a new one after a real navigation, the same after a change of fragment or pushState. */
-const documentOf = (page: Page): Promise<number | null> => page.evaluate(() => performance.timeOrigin).catch(() => null);
+const documentOf = (page: Page): Promise<number | null> => page.evaluate(() => performance.timeOrigin).catch(() => null); // empty: a page that does not answer is no longer the document it was
 
 /**
  * Operate the close control of what opened with Enter, then Space, and see whether it closes and where focus goes.
@@ -250,6 +267,7 @@ async function closeWithOwnControl(page: Page, ref: number, triggerRef: number, 
   const { candidate, name } = found;
   const row: NonNullable<DialogState["closeControl"]> = { control: `${candidate.tag} "${name.slice(0, 40)}"`, keyboard: candidate.keyboard, closes: null, focusReturnsToTrigger: null };
   if (!candidate.keyboard) return row;
+  // empty: the reason below says it
   if (!(await call<boolean>(page, "focusRef", candidate.ref).catch(() => false))) {
     row.reasonNl = "niet vastgesteld: de focus kwam niet op de sluitknop, en er is niets ingedrukt";
     return row;
@@ -265,8 +283,9 @@ async function closeWithOwnControl(page: Page, ref: number, triggerRef: number, 
       const loaded = await documentOf(page);
       const address = page.url().split("#")[0];
       const dialogsBefore = (await call<unknown[]>(page, "visibleDialogs")).length;
-      await call<number>(page, "markShown").catch(() => 0);
+      await call<number>(page, "markShown");
       for (const key of ["Enter", "Space"] as const) {
+        // empty: the reason below says it
         if (!(await call<boolean>(page, "focusIs", candidate.ref).catch(() => false))) {
           row.reasonNl = `niet vastgesteld: de focus stond niet meer op de sluitknop, en ${key === "Enter" ? "Enter" : "de spatiebalk"} is niet ingedrukt`;
           return row;
@@ -281,22 +300,23 @@ async function closeWithOwnControl(page: Page, ref: number, triggerRef: number, 
           row.reasonNl = "niet vastgesteld: de sluitknop ging naar een ander adres";
           return row;
         }
-        const open = await isOpen().catch(() => null);
+        const open = await isOpen().catch(() => null); // empty: the reason below says it
         if (open === null) {
           row.reasonNl = "niet vastgesteld: na de toets was niet na te gaan of het nog open was";
           return row;
         }
         if (!open) {
           row.closes = true;
-          row.focusReturnsToTrigger = await call<boolean>(page, "focusIs", triggerRef).catch(() => false);
+          row.focusReturnsToTrigger = await orNotMeasured(FOCUS_AFTER_CLOSING_NL, call<boolean>(page, "focusIs", triggerRef));
           return row;
         }
         if (key === "Space") break;
         // Enter left it open. Space only when nothing else changed: a confirmation that opened could be confirmed by it.
         const cdp = await page.context().newCDPSession(page);
         const nameNow = squashName((await axInfo(cdp, candidate.ref).finally(() => cdp.detach()))?.name);
-        const dialogsNow = (await call<unknown[]>(page, "visibleDialogs").catch(() => [])).length;
-        const shown = await call<number>(page, "shownSince").catch(() => 1);
+        const dialogsNow = (await call<unknown[]>(page, "visibleDialogs")).length;
+        const shown = await call<number>(page, "shownSince");
+        // empty: the reason below says it
         if (dialogsNow !== dialogsBefore || shown > 0 || nameNow !== name || !(await call<boolean>(page, "focusIs", candidate.ref).catch(() => false))) {
           row.reasonNl = "niet vastgesteld: Enter op de sluitknop opende iets, liet iets verschijnen of zette de focus elders, en de spatiebalk is niet ingedrukt";
           return row;
@@ -394,20 +414,22 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   const settings: NonNullable<States["settings"]> = [];
   const startUrl = browserPage.url();
   const dialogsBefore = (await call<unknown[]>(browserPage, "visibleDialogs")).length;
-  const heldBefore = options.modelParts ? await heldParts(browserPage, options.modelParts) : null;
-  const stateBefore = await call<TriggerAttributes | null>(browserPage, "triggerState", trigger.path).catch(() => null);
+  const partsHeld = (parts: ModelPart[]): Promise<Set<string> | NotMeasured> => orNotMeasured("welke toestand van het sitemodel dit is", heldParts(browserPage, parts));
+  const heldBefore = options.modelParts ? await partsHeld(options.modelParts) : null;
+  const triggerAttributes = (): Promise<TriggerAttributes | null | NotMeasured> => orNotMeasured("welke toestand de knop aan hulpsoftware geeft", call<TriggerAttributes | null>(browserPage, "triggerState", trigger.path));
+  const stateBefore = await triggerAttributes();
   // A button that says it copies is the one cheap place to see whether it does: what it writes is recorded in the page.
   const copies = COPIES_BY_NAME.test(`${trigger.text} ${String(trigger.ariaLabel ?? "")} ${String(trigger.title ?? "")}`);
   const clipboardBefore = copies ? await clipboardMark(browserPage) : null;
   // What is visible now: what is visible after the activation and not before, the trigger revealed. What shows by
   // itself while the page is left alone (a carousel, a late banner) joins the baseline.
-  await call<number>(browserPage, "markShown").catch(() => 0);
+  await call<number>(browserPage, "markShown");
   await browserPage.waitForTimeout(IDLE_BASELINE_MS);
-  await call<number>(browserPage, "markShown", true).catch(() => 0);
+  await call<number>(browserPage, "markShown", true);
   const activation = await activate(browserPage, trigger.path, { blocked: options.socketMessagesBlocked, ...(options.socketMessagesSent !== undefined ? { socketsSent: options.socketMessagesSent } : {}), ...(options.textWatch !== undefined ? { textWatch: options.textWatch } : {}) });
   if (clipboardBefore && activation.found) {
     // Enter, Space and a click may each have copied: every write counts, and none at all is the signal.
-    const writes = await clipboardSince(browserPage, clipboardBefore).catch(() => []);
+    const writes = await clipboardSince(browserPage, clipboardBefore);
     dialog.clipboard = { written: writes.some((write) => write.ok === true), refusedByBrowser: writes.some(refusedByBrowser), writes: writes.slice(0, 6), nl: writes.length === 0 ? NOTHING_WRITTEN_NL : [...new Set(writes.map(clipboardLine))].join("; ") };
   }
   dialog.activatedBy = activation.by;
@@ -420,11 +442,14 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
     dialog.kind = "navigatie";
     return { dialog, forms, settings };
   }
-  const stateAfter = await call<TriggerAttributes | null>(browserPage, "triggerState", trigger.path).catch(() => null);
-  dialog.triggerState = { before: stateBefore, after: stateAfter };
+  dialog.triggerState = { before: stateBefore, after: await triggerAttributes() };
   // The trigger as it is now, looked up again by its place: focus goes back to it and its name is read from it.
-  const triggerRef = await call<number>(browserPage, "refFor", trigger.path).catch(() => -1);
-  if (triggerRef >= 0) {
+  const found = await orNotMeasured("welke rol en naam de knop na het bedienen heeft", call<number>(browserPage, "refFor", trigger.path));
+  const triggerRef = measuredOr(found, -1);
+  if (isNotMeasured(found)) {
+    dialog.triggerRole = found;
+    dialog.triggerName = found;
+  } else if (triggerRef >= 0) {
     const cdp = await browserPage.context().newCDPSession(browserPage);
     const info = await axInfo(cdp, triggerRef);
     await cdp.detach();
@@ -435,15 +460,15 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
     dialog.triggerName = null;
   }
   if (heldBefore && options.modelParts) {
-    const heldAfter = await heldParts(browserPage, options.modelParts);
-    dialog.modelState = options.modelParts.find((part) => heldAfter.has(part.id) && !heldBefore.has(part.id))?.id ?? null;
+    const heldAfter = await partsHeld(options.modelParts);
+    dialog.modelState = isNotMeasured(heldBefore) ? heldBefore : isNotMeasured(heldAfter) ? heldAfter : (options.modelParts.find((part) => heldAfter.has(part.id) && !heldBefore.has(part.id))?.id ?? null);
   }
   const dialogsAfter = await call<(Described & { modal: boolean })[]>(browserPage, "visibleDialogs");
   dialog.opened = true;
   const slug = `${slugForUrl(url)}-${slugForUrl(`https://x/${label}`)}${viewport === DESKTOP ? "" : `-${viewport}`}`;
   if (dialogsAfter.length <= dialogsBefore) {
     // Only text appeared: an expander when activating again hid it and once more showed it, otherwise a message or other content.
-    const closes = activation.stateChanged ? true : activation.appeared?.closesAgain;
+    const closes = activation.stateChanged ? true : measuredOr(activation.appeared, null)?.closesAgain;
     dialog.kind = trigger.roleAttr === "tab" ? "tabblad" : closes === true ? "uitklapper" : closes === false ? "tekst verschenen" : "tekst verschenen, niet opnieuw bediend";
     dialog.screenshot = await revealedScreenshot(browserPage, outDir, join("states", `${slug}.png`));
     // A message or a change of content has no region to look into; what shows and hides again does.
@@ -466,7 +491,7 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   dialog.focusMovedInto = await call<boolean>(browserPage, "contains", opened.ref);
 
   // The engines look at the whole page: only what they found inside the dialog is the dialog's.
-  dialog.engineFailures = await failuresWithin(browserPage, opened.ref, await runEngines(browserPage)).catch(() => []);
+  Object.assign(dialog, await enginesWithin(browserPage, opened.ref));
 
   const walked = await walkInside(browserPage, opened.ref, dialog.focusMovedInto ? focus : null);
   if (walked.leftTo !== undefined) dialog.focusLeftTo = walked.leftTo;
@@ -489,7 +514,7 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   // A form in the dialog is tried after focus was measured: submitting it can replace the page (a search form does).
   forms.push(...(await probeForms(browserPage, { label: pageLabel, url, outDir, openedVia: label, socketMessagesBlocked: options.socketMessagesBlocked, claim: options.claimForm, ...(options.onFormDone !== undefined ? { onDone: options.onFormDone } : {}), ...(options.onFormSend !== undefined ? { onSend: options.onFormSend } : {}) })));
   // The submission replaced the page or closed the dialog: there is nothing left to change or to close with Escape.
-  const still = await call<unknown[]>(browserPage, "visibleDialogs").catch(() => []);
+  const still = await call<unknown[]>(browserPage, "visibleDialogs").catch(() => []); // empty: a page that does not answer is being replaced; closing then stays null, not tried
   if (still.length < dialogsAfter.length) return { dialog, forms, settings };
   settings.push(...(await probeSettings(browserPage, { label: pageLabel, openedVia: label, seen: options.seenSettings, ...(options.settingsFull ? { full: options.settingsFull } : {}) })));
   const isOpen = async (): Promise<boolean | null> => (await call<unknown[]>(browserPage, "visibleDialogs")).length >= dialogsAfter.length;
@@ -503,22 +528,32 @@ async function closeAndReturn(page: Page, ref: number, triggerRef: number, dialo
   // From here to the end of this page nothing is written: closing never needs to, and a timer the page starts on
   // Escape or on its close button may only fire after the last key. The page is closed after this step.
   await holdWritesUntilClosed(page);
+  // empty: focus is then put inside again, which does no harm
   if (!(await call<boolean>(page, "contains", ref).catch(() => false))) await call<boolean>(page, "focusFirstWithin", ref).catch(() => false);
   // Escape never needs a write either.
   await withWritesHeld(page.context(), async () => {
     await page.keyboard.press("Escape");
     await page.waitForTimeout(SETTLE_MS);
   });
-  const open = await isOpen().catch(() => null);
+  const open = await orNotMeasured("of Escape sluit wat openging", isOpen());
+  if (isNotMeasured(open)) {
+    dialog.escapeCloses = open;
+    dialog.closedBy = open;
+    return;
+  }
   // Gone from the document: whether Escape closed it, or the page replaced it, cannot be told.
   if (open === null) return;
   dialog.escapeCloses = !open;
   if (dialog.escapeCloses) {
-    dialog.focusReturnsToTrigger = await call<boolean>(page, "focusIs", triggerRef).catch(() => false);
+    dialog.focusReturnsToTrigger = await orNotMeasured(FOCUS_AFTER_CLOSING_NL, call<boolean>(page, "focusIs", triggerRef));
     dialog.closedBy = "Escape";
     return;
   }
-  dialog.closeControl = await closeWithOwnControl(page, ref, triggerRef, isOpen);
+  dialog.closeControl = await orNotMeasured("of wat openging een eigen sluitknop heeft en wat die doet", closeWithOwnControl(page, ref, triggerRef, isOpen));
+  if (isNotMeasured(dialog.closeControl)) {
+    dialog.closedBy = dialog.closeControl;
+    return;
+  }
   dialog.closedBy = dialog.closeControl?.closes ? "sluitknop" : null;
   if (dialog.closeControl?.closes) dialog.focusReturnsToTrigger = dialog.closeControl.focusReturnsToTrigger;
 }
@@ -530,19 +565,37 @@ async function closeAndReturn(page: Page, ref: number, triggerRef: number, dialo
  */
 async function probeRevealed(page: Page, trigger: Described, triggerRef: number, dialog: DialogState, options: TriggerProbeOptions): Promise<void> {
   type Region = Described & { focusables: number };
-  const named = await call<(Region & { wasShown: boolean; containsTrigger: boolean }) | null>(page, "controlledRegion", trigger.path).catch(() => null);
+  const seen = await orNotMeasured(
+    "welk deel van de pagina zichtbaar werd",
+    (async () => ({
+      named: await call<(Region & { wasShown: boolean; containsTrigger: boolean }) | null>(page, "controlledRegion", trigger.path),
+      roots: await call<Region[]>(page, "revealedRoots", 5, trigger.path),
+    }))(),
+  );
+  if (isNotMeasured(seen)) {
+    dialog.revealed = seen;
+    dialog.engineFailures = seen;
+    return;
+  }
+  const { named, roots } = seen;
   // What aria-controls names counts when it opened now, or when the trigger said it changed; never the part around the trigger.
   const controlled = named && !named.containsTrigger && (!named.wasShown || dialog.stateChanged === true) ? named : null;
-  const roots = await call<Region[]>(page, "revealedRoots", 5, trigger.path).catch(() => [] as Region[]);
   const region = controlled ?? roots[0] ?? null;
   if (!region) {
     dialog.revealed = null;
     return;
   }
-  const content = await call<(Omit<RevealedRegion, "foundBy" | "where" | "parts" | "controls" | "images"> & { images: (Omit<RevealedRegion["images"][number], "accessibleName" | "role" | "ignored"> & { ref: number; ariaLabel: string | null })[] }) | null>(page, "regionContent", region.ref).catch(() => null);
+  const read = await orNotMeasured("wat er in het zichtbaar geworden deel staat", call<(Omit<RevealedRegion, "foundBy" | "where" | "parts" | "controls" | "images"> & { images: (Omit<RevealedRegion["images"][number], "accessibleName" | "role" | "ignored"> & { ref: number; ariaLabel: string | null })[] }) | null>(page, "regionContent", region.ref));
+  // Null: what became visible was gone from the page again before it was read.
+  const content = read ?? notMeasuredBecause("wat er in het zichtbaar geworden deel staat, is niet gemeten: dat deel stond niet meer in de pagina");
+  if (isNotMeasured(content)) {
+    dialog.revealed = content;
+    dialog.engineFailures = content;
+    return;
+  }
   const cdp = await page.context().newCDPSession(page);
   const images: RevealedRegion["images"] = [];
-  for (const image of content?.images ?? []) {
+  for (const image of content.images) {
     const info = await axInfo(cdp, image.ref);
     images.push({ tag: image.tag, src: image.src, alt: image.alt, accessibleName: info?.name || null, role: info?.role ?? null, ignored: info?.ignored ?? null, size: image.size, inControl: image.inControl });
   }
@@ -552,10 +605,10 @@ async function probeRevealed(page: Page, trigger: Described, triggerRef: number,
     where: where(region),
     parts: roots.length,
     controls: (await namesWithin(page, region.ref)).slice(0, MAX_CONTROLS_NAMED),
-    headings: content?.headings ?? [],
-    boldOnly: content?.boldOnly ?? [],
-    lists: content?.lists ?? 0,
-    tables: content?.tables ?? 0,
+    headings: content.headings,
+    boldOnly: content.boldOnly,
+    lists: content.lists,
+    tables: content.tables,
     images,
   };
   dialog.revealed = revealed;
@@ -564,7 +617,7 @@ async function probeRevealed(page: Page, trigger: Described, triggerRef: number,
   else if (budget?.fullOn(options.label, REVEALED_ENGINES_PER_PAGE)) revealed.enginesNotRunNl = `de regel-engines zijn op deze pagina al op ${REVEALED_ENGINES_PER_PAGE} geopende onderdelen gedraaid`;
   else {
     budget?.take(options.label);
-    dialog.engineFailures = await failuresWithin(page, region.ref, await runEngines(page)).catch(() => []);
+    Object.assign(dialog, await enginesWithin(page, region.ref));
   }
 
   const toOpened = await focusToOpened(page, triggerRef, region);

@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { findNotMeasured } from "./not-measured.ts";
 
 /**
  * What a second run of a command keeps of the first, piece by piece. A command that goes over pages and
@@ -168,11 +169,11 @@ export class Units {
     return copy(unit.out);
   }
 
-  /** Note a unit measured now; `stands` says whether a later run may keep it. */
+  /** Note a unit measured now, or null when a later run may not keep it. A unit in which something was not measured is never kept: doing it again may close that gap (#180). */
   measuredNow<Out, Notes>(id: string, unit: Unit<Out, Notes> | null): void {
     this.measured++;
     this.measuredIds.push(id);
-    if (unit) this.now[id] = copy(unit) as Unit;
+    if (unit && findNotMeasured(unit.out).length === 0) this.now[id] = copy(unit) as Unit;
   }
 
   /**

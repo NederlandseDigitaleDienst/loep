@@ -5,6 +5,7 @@ import { regionScreenshot, wholePageScreenshot, type ScreenshotClip } from "../b
 import type { ColorScheme } from "../browser/session.ts";
 import type { ForcedProbe } from "./forced.ts";
 import { thumbContrast, type ThumbReport } from "./thumb.ts";
+import { isNotMeasured, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 import { backgroundBehind, backgroundRange, blend, colourShares, containsColour, contrastRatio, floorRatio, requiredRatio, ringColour, type Rgb } from "../lib/contrast.ts";
 
 export interface TextRun {
@@ -479,11 +480,14 @@ export interface HoverFocusText {
   control: string;
   where: string;
   trigger: "hover" | "focus";
-  texts: { text: string; foreground: string; background: string | null; ratio: number | null; required: number; outcome: string; reason: string | null }[];
+  texts: { text: string; foreground: string; background: string | null; ratio: number | null; required: number; outcome: string; reason: string | null }[] | NotMeasured;
 }
 
 /** One link or button wherever it stands: a control in the header is measured once for the whole site. */
 export const hoverFocusKey = (row: { control: string; where: string }): string => `${row.where}|${row.control}`;
+
+/** The subject of the sentence that says the text of a link or button was not measured. */
+const notReadNl = (trigger: "hover" | "focus"): string => `het contrast van de tekst van een link of knop bij ${trigger === "hover" ? "aanwijzen" : "focus"}`;
 
 export interface HoverFocusReport {
   /** Links and buttons on the page. */
@@ -518,19 +522,17 @@ export async function hoverFocusContrast(page: Page, seen: Set<string>): Promise
     let texts = 0;
     for (const trigger of ["hover", "focus"] as const) {
       // Into the window, nothing focused, and the point to put the pointer on.
-      const point = await page
-        .evaluate((chain) => {
-          const element = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain);
-          (document.activeElement as HTMLElement | null)?.blur();
-          if (!element) return null;
-          let rect = element.getBoundingClientRect();
-          if (rect.bottom > innerHeight || rect.top < 0 || rect.right > innerWidth || rect.left < 0) {
-            element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-            rect = element.getBoundingClientRect();
-          }
-          return rect.width > 0 && rect.height > 0 ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : null;
-        }, target.path)
-        .catch(() => null);
+      const point = await page.evaluate((chain) => {
+        const element = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain);
+        (document.activeElement as HTMLElement | null)?.blur();
+        if (!element) return null;
+        let rect = element.getBoundingClientRect();
+        if (rect.bottom > innerHeight || rect.top < 0 || rect.right > innerWidth || rect.left < 0) {
+          element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+          rect = element.getBoundingClientRect();
+        }
+        return rect.width > 0 && rect.height > 0 ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : null;
+      }, target.path);
       if (!point) break;
       if (trigger === "hover") await page.mouse.move(point.x, point.y);
       else {
@@ -538,7 +540,12 @@ export async function hoverFocusContrast(page: Page, seen: Set<string>): Promise
         await page.evaluate((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain)?.focus(), target.path);
       }
       // The colours as the browser paints them; text on anything but one plain colour is measured on a picture of the element.
-      const plain = await call<Plain[] | null>(page, "plainTextColours", target.path).catch(() => null);
+      const plain = await orNotMeasured(notReadNl(trigger), call<Plain[] | null>(page, "plainTextColours", target.path));
+      if (isNotMeasured(plain)) {
+        report.rows.push({ control, where, trigger, texts: plain });
+        texts++;
+        continue;
+      }
       if (!plain || plain.length === 0) continue;
       let measured: { text: string; foreground: string; background: string | null; ratio: number | null; required: number; outcome: string; reason: string | null }[];
       if (plain.every((run) => run.complexNl === null && run.background !== null)) {
@@ -550,7 +557,12 @@ export async function hoverFocusContrast(page: Page, seen: Set<string>): Promise
           return { text: run.text, foreground: hex(foreground), background: hex(run.background!), ratio, required, outcome: ratio >= required ? "passed" : "failed", reason: null };
         });
       } else {
-        const pictured = await textContrastNow(page, target.path).catch(() => null);
+        const pictured = await orNotMeasured(notReadNl(trigger), textContrastNow(page, target.path));
+        if (isNotMeasured(pictured)) {
+          report.rows.push({ control, where, trigger, texts: pictured });
+          texts++;
+          continue;
+        }
         if (!pictured || pictured.text.length === 0) continue;
         report.fromPicture++;
         measured = pictured.text.map((entry) => ({ text: entry.text, foreground: entry.foreground, background: entry.background, ratio: entry.ratio, required: entry.required, outcome: entry.outcome, reason: entry.reason }));

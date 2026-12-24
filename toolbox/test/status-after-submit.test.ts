@@ -8,6 +8,7 @@ import { sweepCandidates } from "../src/lib/sweep-candidates.ts";
 import type { AfterSubmit } from "../src/lib/timelimits.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { measured } from "./measured.ts";
 
 /** The messages that appear when the sweep sends a filled-in form (4.1.3), on a page of the test site. */
 
@@ -50,7 +51,7 @@ const runWith = (states: Record<string, AfterSubmit>): RunData => {
 test("4.1.3: a thank-you in a status region that was hidden until sending is recorded as such, and is a candidate", async () => {
   const sent = await send("verborgen");
   assert.equal(sent.submitted, true, sent.notSubmittedNl ?? "");
-  const messages = sent.messages!.messages;
+  const messages = measured(sent.messages)!.messages;
   assert.equal(messages.length, 1, JSON.stringify(messages));
   const message = messages[0]!;
   assert.equal(message.text, "Bedankt, uw bericht is verstuurd.");
@@ -59,7 +60,7 @@ test("4.1.3: a thank-you in a status region that was hidden until sending is rec
   assert.equal(message.hiddenBefore, "hidden op het gebied");
   assert.equal(message.textBefore, "Bedankt, uw bericht is verstuurd.", "the text was in the code all along");
   assert.equal(message.focusInside, false);
-  assert.match(sent.messages!.focusAfter ?? "", /^button "Bericht versturen"/);
+  assert.match(measured(sent.messages)!.focusAfter ?? "", /^button "Bericht versturen"/);
 
   const candidates = sweepCandidates(runWith({ "process-verborgen": sent }));
   assert.equal(candidates.length, 1);
@@ -75,7 +76,7 @@ test("4.1.3: a thank-you in a status region that was hidden until sending is rec
 
 test("4.1.3: a thank-you in a status region that stood empty in the page is recorded, and is no candidate", async () => {
   const sent = await send("leeg");
-  const messages = sent.messages!.messages;
+  const messages = measured(sent.messages)!.messages;
   assert.deepEqual(
     messages.map((message) => [message.text, message.role, message.before, message.hiddenBefore]),
     [["Bedankt, uw reactie is verstuurd.", "status", "leeg", null]],

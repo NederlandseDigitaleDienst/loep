@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Page, Request, WebSocket } from "playwright";
 import { axInfo, call, handleFor } from "../browser/call.ts";
+import { isNotMeasured, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 import type { Appeared, AppearedText } from "../lib/rundata.ts";
 import { isMeaningfulWrite, isRefusedWrite } from "../lib/meaningful-write.ts";
 import { compareChange, onlyDigitsChanged, pattern, patternsOf, readChangeState, volatileText, type Change, type ChangeState } from "./change.ts";
@@ -26,7 +27,7 @@ export interface Activation {
   /** A dialog, the aria-expanded or aria-selected of the trigger, the details around it, or the address changed. */
   stateChanged: boolean;
   /** What the activation did to the text of the page; null when no text appeared near the trigger or in a status region. */
-  appeared: Appeared | null;
+  appeared: Appeared | null | NotMeasured;
   /** The run refused a request or message while the trigger was activated. */
   requestBlocked: boolean;
   /** The request or message after which no other way of pressing was tried, when nothing showed before it. */
@@ -137,6 +138,9 @@ function watchWrites(page: Page, options: ActivateOptions): WriteWatch {
   };
 }
 
+/** The subject of the sentence that says the text after a press was not read. */
+const APPEARED_NL = "welke tekst na het bedienen verscheen";
+
 const textChanged = (change: Change): boolean => !change.navigated && (change.appeared.length > 0 || change.disappeared.length > 0 || change.live.length > 0);
 
 /** Read the page again until its text holds still, starting from a reading that differed from the one before the action. */
@@ -168,7 +172,7 @@ async function watchIdle(page: Page, watch: TextWatch): Promise<void> {
     for (const entry of volatileText(previous, next)) watch.patterns.add(entry);
     const idle = compareChange(previous, next);
     if (idle.appeared.length > 0) {
-      const places = await call<TextPlace[]>(page, "textPlaces", [...new Set(idle.appeared)].slice(0, 60), null).catch(() => [] as TextPlace[]);
+      const places = await call<TextPlace[]>(page, "textPlaces", [...new Set(idle.appeared)].slice(0, 60), null);
       for (const place of places) if (place.statusRegion) watch.regions.add(place.statusRegion.where);
     }
     previous = next;
@@ -217,7 +221,7 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
     labelAtPress = await triggerLabel(page);
     await page.waitForTimeout(SETTLE_MS);
   };
-  const result = (by: ActivatedBy, stateChanged: boolean, appeared: Appeared | null): Activation => ({ found: true, by, stateChanged, appeared, requestBlocked: writes.refused() });
+  const result = (by: ActivatedBy, stateChanged: boolean, appeared: Appeared | null | NotMeasured): Activation => ({ found: true, by, stateChanged, appeared, requestBlocked: writes.refused() });
   // Not pressed again because something was sent or refused: say what.
   const stopped = (appeared: Appeared): Appeared => {
     const first = writes.first();
@@ -239,7 +243,7 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
     return { ...appeared, texts: kept, moreTexts: 0, elsewhere: appeared.elsewhere + appeared.texts.length - kept.length + appeared.moreTexts };
   };
   /** Remember what is visible right before a press: what showed while the page was watched or the pointer moved is no reveal. */
-  const markBeforePress = (): Promise<number> => call<number>(page, "markShown", true).catch(() => 0);
+  const markBeforePress = (): Promise<number> => call<number>(page, "markShown", true);
   const hasRevealed = (appeared: Appeared): boolean => appeared.texts.some((text) => text.via === "revealed");
   try {
     let before = await readChangeState(page);
@@ -269,18 +273,25 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
       await markBeforePress();
       const labelBefore = await triggerLabel(page);
       await press(by);
+      // empty: a page that does not answer right after a press is being replaced, which is a change too
       if ((await snapshot().catch(() => null)) !== signalBefore) {
         // Text is compared only while the document stayed: a new address can be a page that is still loading.
-        const after = page.url() === startUrl ? await readAfter(page, before, volatile).catch(() => null) : null;
-        const appeared = after ? await describe(compareChange(before, after, volatile), after.focus) : null;
-        return result(by, true, appeared && appeared.texts.length > 0 ? appeared : null);
+        if (page.url() !== startUrl) return result(by, true, null);
+        const appeared = await orNotMeasured(
+          APPEARED_NL,
+          (async () => {
+            const after = await readAfter(page, before, volatile);
+            return describe(compareChange(before, after, volatile), after.focus);
+          })(),
+        );
+        return result(by, true, isNotMeasured(appeared) || appeared.texts.length > 0 ? appeared : null);
       }
       const first = await readChangeState(page);
       const firstChange = compareChange(before, first, volatile);
       // Right after the press: whether the trigger went or changed, and where focus went. A banner that takes focus later does not count.
       const labelAtFirst = await triggerLabel(page);
       revealOptions = { triggerGoneAtPress: labelBefore !== null && labelAtPress === null && labelAtFirst === null };
-      const focusIntoRevealed = await call<boolean>(page, "focusInRevealed", path, revealOptions).catch(() => false);
+      const focusIntoRevealed = await call<boolean>(page, "focusInRevealed", path, revealOptions);
       // Space scrolls a page: a button that shows on scrolling (back to the top) is no reaction to it.
       if (!textChanged(firstChange) || (by === "Space" && firstChange.scrolled !== null)) {
         before = first;
@@ -293,13 +304,15 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
         continue;
       }
       // Read where the text stands right away: a short message can be gone a moment later.
-      const early = await describe(firstChange, first.focus);
+      const early = await orNotMeasured(APPEARED_NL, describe(firstChange, first.focus));
+      if (isNotMeasured(early)) return result(by, false, early);
       // Then wait until the page holds still: "Laden..." comes before the results, and those count.
       const after = await untilStable(page, first, volatile);
       // An animated accordion sets aria-expanded when its animation ends.
-      const stateLater = (await snapshot().catch(() => null)) !== signalBefore;
+      const stateLater = (await snapshot().catch(() => null)) !== signalBefore; // empty: as above, a page being replaced
       const change = compareChange(before, after, volatile);
-      const appeared = textChanged(change) ? await describe(change, after.focus) : null;
+      const appeared = textChanged(change) ? await orNotMeasured(APPEARED_NL, describe(change, after.focus)) : null;
+      if (isNotMeasured(appeared)) return result(by, stateLater, appeared);
       if (stateLater) return result(by, true, appeared && appeared.texts.length > 0 ? appeared : null);
       // Not toggled: revealed text alone does not count. The same holds for each return below that did not toggle.
       // Nothing near the trigger or in a status region now, but there was a moment ago: a short message that went by itself.
@@ -420,7 +433,7 @@ function triggerLabel(page: Page): Promise<string | null> {
       // Digits are masked: a counter or a time in the label changes by itself.
       return [trigger.textContent ?? "", trigger.getAttribute("aria-label") ?? "", trigger.getAttribute("title") ?? ""].map((part) => part.replace(/\s+/g, " ").trim().replace(/\d+/g, "#")).join("|");
     })
-    .catch(() => null);
+    .catch(() => null); // empty: a page that does not answer has no trigger left to press
 }
 
 function triggerHasFocus(page: Page): Promise<boolean> {
@@ -466,11 +479,11 @@ const regionName = (role: string | null, ariaLive: string | null): string => [ro
  * other text only when it stands near the trigger.
  */
 async function appearedOf(page: Page, path: string[], change: Change, focusAfter: string | null, watch: TextWatch, revealOptions: { triggerGoneAtPress: boolean }): Promise<Appeared> {
-  const messages = (await call<{ messages: StatusMessage[] }>(page, "statusMessages").then((report) => report.messages, () => [] as StatusMessage[]))
+  const messages = (await call<{ messages: StatusMessage[] }>(page, "statusMessages")).messages
     // A status region that changed by itself while nothing was pressed says nothing about the trigger.
     .filter((message) => !watch.patterns.has(pattern(message.text)) && !watch.regions.has(message.where));
   const chunks = [...new Set(change.appeared)].slice(0, 60);
-  const places = await call<TextPlace[]>(page, "textPlaces", chunks, path, revealOptions).catch(() => [] as TextPlace[]);
+  const places = await call<TextPlace[]>(page, "textPlaces", chunks, path, revealOptions);
   const inRegion = (message: StatusMessage): TextPlace | undefined => places.find((place) => place.statusRegion?.where === message.where);
   const all: AppearedText[] = [
     ...messages.map((message) => ({

@@ -143,6 +143,10 @@ Het rapport zegt bovenaan, bij de status, hoeveel criteria open zijn en waarom: 
 
 De procedures staan in [procedures/](../procedures/README.md), één per succescriterium. Ze zijn tegelijk de methodebeschrijving en de opdracht aan het model. Elke procedure heeft gesloten beslisregels waarvan de laatste altijd "anders: kan niet bepalen" is.
 
+## Niet gemeten is geen "niets gevonden"
+
+Een meting die mislukt, en een meting die niets vindt, zijn twee uitkomsten. Kan loep een veld niet lezen, omdat de pagina intussen wegging of een aanroep in de pagina faalde, dan staat daar `notMeasured` met de reden (`reasonNl`), en geen lege lijst, `false` of `null`. Dat gaat mee naar het dossier. De bewijspoort maakt er per pagina of toestand een gat van (`not-measured`) dat de veegronde sluit: ze meet dat deel opnieuw. Lukt het dan nog niet, dan is het een beperking en kijkt de beoordelaar zelf. (#180) Dit geldt voor de dialogen en uitklappers, de tekst en de vormen bij aanwijzen en focus, de formulieren, de pijltoetsen, de meldingen na versturen en de smalle breedtes.
+
 ## Wat de veegronde meet
 
 | Bewijs | Hoe verzameld |

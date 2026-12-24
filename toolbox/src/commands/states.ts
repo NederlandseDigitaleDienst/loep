@@ -11,6 +11,7 @@ import { RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { measuredPages, pageKey, pageStampPath, readStamp, STATE_STAMP, STATES_UNITS, SWEEP_STAMP_VERSION, UNITS_VERSION } from "../lib/sweepstamp.ts";
 import { inOrder, Slots, sweepAtOnce, Turns, withSpacing } from "../lib/atonce.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
+import { isNotMeasured, measuredOr, orNotMeasured } from "../lib/not-measured.ts";
 import { loadRun, type FormErrorState, type PageData, type RunData, type States } from "../lib/rundata.ts";
 import { writeOriginsOf, writesForRun, type WritePermission } from "../lib/writes.ts";
 import { contextState, newTextWatch, type Described, type TextWatch } from "../instruments/activate.ts";
@@ -669,8 +670,12 @@ export class HoverRun implements HoverRows {
   }
 
   /** The controls of a place, and after them what is no control but announces more for whoever points at it: an abbreviation, an icon with a description. */
-  private static async targets(page: Page): Promise<HoverTarget[]> {
-    return [...(await call<HoverTarget[]>(page, "hoverTargets")), ...(await call<HoverTarget[]>(page, "hoverHints").catch(() => []))];
+  private static async targets(page: Page, label: string): Promise<HoverTarget[]> {
+    const controls = await call<HoverTarget[]>(page, "hoverTargets");
+    const hints = await orNotMeasured("wat geen knop is en bij aanwijzen meer laat zien", call<HoverTarget[]>(page, "hoverHints"));
+    // The controls are still pointed at. The step is noted as not finished, so a later sweep does the place again.
+    if (isNotMeasured(hints)) lane().skipped.push({ page: label, step: `aanwijzen: ${hints.reasonNl}` });
+    return [...controls, ...measuredOr(hints, [])];
   }
 
   /** Note a control of a place. Returns the kind it is of when it is to be pointed at. */
@@ -775,7 +780,7 @@ export class HoverRun implements HoverRows {
   async on(place: Place, source: PageSource, progress: (done: number, of: number) => void = () => undefined, trace?: PlaceTrace<HoverTarget>): Promise<{ controls: number; kinds: number; pointedAt: number; complete: boolean }> {
     const first = await source();
     if (!first) return { controls: 0, kinds: 0, pointedAt: 0, complete: false };
-    const targets = await HoverRun.targets(first);
+    const targets = await HoverRun.targets(first, place.label);
     if (trace) Object.assign(trace, { narrow: place.narrow, targets, chosen: [] });
     const found = { controls: 0, kinds: 0, pointedAt: 0, complete: true };
     for (const [index, target] of targets.entries()) {
@@ -817,7 +822,7 @@ export class HoverRun implements HoverRows {
     }
     const first = await source();
     if (!first) return { kept: false, page: null };
-    const targets = await HoverRun.targets(first);
+    const targets = await HoverRun.targets(first, place.label);
     if (!turned) await order.turn();
     const chosen = this.choose(place, targets);
     order.chosen();
@@ -1098,7 +1103,7 @@ async function holdWritesIn(surface: Pick<Surface, "context"> & { guard?: Surfac
 
 /** Whether the document or the window of a page as it is now listens for a press, apart from what the browser itself registers. */
 async function documentListens(page: Page, ownOfBrowser: Record<string, Record<string, number>>): Promise<boolean> {
-  const counts = await call<Record<string, Record<string, number>>>(page, "listenerCounts").catch(() => ({}) as Record<string, Record<string, number>>);
+  const counts = await call<Record<string, Record<string, number>>>(page, "listenerCounts");
   return DOWN_EVENTS.some((event) => DELEGATING.some((target) => (counts[event]?.[target] ?? 0) > (ownOfBrowser[event]?.[target] ?? 0)));
 }
 
@@ -1480,19 +1485,21 @@ export async function arrowFocusInState(opener: OpenableState, label: string, wa
         const page = at === 0 ? first : await source(true);
         if (!page) return { complete: false, rows, walks, notWalked };
         const from = start.path.join(" >>> ");
-        const before = await contextState(page).catch(() => null);
+        const before = await contextState(page);
         // A walk that took the page elsewhere cannot be read on: what it reached is then nothing, and the changed context says what happened.
         // A radio button that saves its choice sends when the arrow key selects it: held back, and said.
         const writes = watchWrites(page, true);
-        const reached = (await arrowReach(page, [start]).catch(() => [])) as Parameters<typeof probeArrowFocus>[1][];
+        const walkedFrom = await orNotMeasured("wat de pijltjestoetsen vanaf hier bereiken", arrowReach(page, [start]) as Promise<Parameters<typeof probeArrowFocus>[1][]>);
+        const reached = measuredOr(walkedFrom, []);
         await page.waitForLoadState("load", { timeout: 5000 }).catch(() => undefined);
         const sentNl = writes.stop();
         const after = await contextState(page).catch(() => `adres ${page.url()}`);
         walked.add(from);
         if (reached.length === 0) {
-          if ((before !== null && after !== before) || sentNl) {
+          const contextChange = [after !== before ? `met de pijltjestoetsen, voordat een ander element focus kreeg: ${after}` : null, sentNl].filter(Boolean).join("; ");
+          if (contextChange || isNotMeasured(walkedFrom)) {
             walks++;
-            rows.push({ page: label, state: id, fromTabStop: from, key: "ArrowDown, ArrowRight", steps: 0, contextChange: [before !== null && after !== before ? `met de pijltjestoetsen, voordat een ander element focus kreeg: ${after}` : null, sentNl].filter(Boolean).join("; ") });
+            rows.push({ page: label, state: id, fromTabStop: from, key: "ArrowDown, ArrowRight", steps: 0, contextChange: contextChange || (isNotMeasured(walkedFrom) ? walkedFrom : null) });
           }
           continue;
         }
@@ -1501,8 +1508,12 @@ export async function arrowFocusInState(opener: OpenableState, label: string, wa
           const fresh = await source(true);
           if (!fresh) return { complete: false, rows, walks, notWalked };
           const watched = watchWrites(fresh, true);
-          const result = await probeArrowFocus(fresh, walk, label).catch(() => null);
+          const result = await orNotMeasured("of de pijltjestoetsen vanaf hier de context veranderen", probeArrowFocus(fresh, walk, label));
           const sent = watched.stop();
+          if (isNotMeasured(result)) {
+            rows.push({ page: label, state: id, fromTabStop: walk.from, key: walk.key, steps: 0, contextChange: sent || result });
+            continue;
+          }
           if (result) rows.push({ ...result, state: id, contextChange: [result.contextChange, sent].filter(Boolean).join("; ") || null });
         }
       }

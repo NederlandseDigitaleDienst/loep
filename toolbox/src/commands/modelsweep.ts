@@ -24,6 +24,7 @@ import { RUN_FILES, STATE_FILES, writeEvidence, type StateFile } from "../lib/ev
 import { RESIZE_IN_FULLSCREEN_NL } from "../browser/fullscreen.ts";
 import { inOrder } from "../lib/atonce.ts";
 import { enginesToRetry, runEngines, type EngineRun } from "../lib/engines.ts";
+import { findNotMeasured, isNotMeasured, orNotMeasured } from "../lib/not-measured.ts";
 import type { RecipeSteps } from "../lib/operables.ts";
 import { frameStanding, loadSiteModel, pageTypeOf, REVIEW_STATE_CHECK, SITE_MODEL_FILE, type Component, type Postcondition, type SiteModel } from "../lib/sitemodel.ts";
 import { blockersKey, engineRetryReason, missedNl, missedResources, readStamp, STATE_STAMP, stateKey, type Missed } from "../lib/sweepstamp.ts";
@@ -389,7 +390,7 @@ export async function textBehindSomething(page: Page, places: string[]): Promise
       window.scrollTo(original[0], original[1]);
       return found;
     }, places)
-    .catch(() => places.map(() => null));
+    .catch(() => places.map(() => null)); // empty: read as in front, so nothing is left out: a judge then gets text to look at that a visitor may not see
 }
 
 /** Where the picture of a state was taken: the box of what changed, and whether the picture shows it. */
@@ -584,7 +585,7 @@ export async function waitForPictures(page: Page): Promise<void> {
         }
         return waiting;
       }, EFFECT_STORE)
-      .catch(() => 0);
+      .catch(() => 0); // empty: no waiting for the pictures of a page that does not answer; the picture that follows says so itself
     if (pending === 0 || Date.now() >= until) return;
     await page.waitForTimeout(200);
   }
@@ -877,9 +878,9 @@ export class ModelSweep {
   private async viewOf(page: Page, address: string | undefined): Promise<{ view: Page; frame?: NonNullable<CapturedState["frame"]> }> {
     if (!address) return { view: page };
     const frame = frameAt(page, address);
-    const readable = frame ? await frame.evaluate(readableFrame).catch(() => false) : false;
+    const readable = frame ? await frame.evaluate(readableFrame).catch(() => false) : false; // empty: the reason below says it
     if (frame && readable) {
-      const view = await frameAsPage(page, frame).catch(() => null);
+      const view = await frameAsPage(page, frame).catch(() => null); // empty: the reason below says it
       if (view) return { view, frame: { address, measuredInFrame: true, reasonNl: null } };
     }
     return { view: page, frame: { address, measuredInFrame: false, reasonNl: frame ? "het venster was niet te lezen; gemeten is de pagina eromheen" : "het venster stond bij het meten niet op de pagina; gemeten is de pagina eromheen" } };
@@ -980,7 +981,7 @@ export class ModelSweep {
       return atSize(measured, viewport, held);
     });
     // The drawn size of the text as the state is, and at 200% zoom: what only the text larger is laid next to.
-    const sizesBefore = await textSizes(page).catch(() => []);
+    const sizesBefore = await orNotMeasured("de tekstgrootte in de toestand", textSizes(page));
     let sizesAtZoom: TextSize[] = [];
     // A window narrower than twice 320 pixels at 200% is narrower than the reflow width: that is the measurement above, for 1.4.10.
     if (size.width >= ZOOM200_MIN_WIDTH)
@@ -995,13 +996,16 @@ export class ModelSweep {
       });
     // Only the text larger, in the window of the state (1.4.4): no new load, the font size is put back afterwards.
     // A failure is written down too: the state was tried, and the gate does not send the sweep back for it.
-    const scaled = await textScaling(page, sizesBefore, sizesAtZoom, file("textScalingScreenshot")).then(
+    const scaled = await (async () => {
+      if (isNotMeasured(sizesBefore)) throw new Error(sizesBefore.reasonNl);
+      return textScaling(page, sizesBefore, sizesAtZoom, file("textScalingScreenshot"));
+    })().then(
       (scaling) => ({ ok: true as const, scaling }),
       (error: Error) => ({ ok: false as const, reasonNl: `alleen de tekst vergroten lukte niet: ${error.message.split("\n")[0]}` }),
     );
     if (scaled.ok) {
       // Whether the state still holds is asked apart: a check that throws does not undo a measurement that worked.
-      const stillReached = await stillThere().catch(() => null);
+      const stillReached = await stillThere().catch(() => null); // empty: null says it is not known
       await write("textScaling", { viewport: size, ...scaled.scaling, stateStillReachedAfterwards: stillReached });
     } else {
       delete files.textScalingScreenshot;
@@ -1389,6 +1393,9 @@ export class ModelSweep {
     const timedOut = engines ? enginesToRetry([await readStamp<EngineRun>(join(this.runDir, engines))]) : [];
     // A state captured while a stylesheet or script of the site did not arrive is captured again, also with the same recipe.
     const missed = stamp?.state.notLoaded ?? [];
+    // A state in which reading what sending showed did not work is captured again: the mark says nobody saw it (#180).
+    const afterSubmit = stamp?.state.files.timeLimitsAfterSubmit;
+    const unread = afterSubmit ? findNotMeasured(await readStamp<object>(join(this.runDir, afterSubmit))) : [];
     // A state whose picture the review of the gate rejected is captured again, also when the explorer left its recipe as it was.
     const shot = stamp?.state.files.screenshot;
     const refused = shot !== undefined && rejected.has(opener.base.id) && existsSync(join(this.runDir, shot)) && rejected.get(opener.base.id)!.has(await sha256File(join(this.runDir, shot)));
@@ -1396,7 +1403,7 @@ export class ModelSweep {
     const resize = stamp !== null ? resizeOwedNl(stamp.state) : null;
     // A picture that missed the state, or one from before the sweep noted where the change is, is taken again.
     const picture = stamp !== null ? pictureOwedNl(stamp.state) : null;
-    const measurementStands = stamp !== null && stamp.key === opener.key && stamp.state.reached && timedOut.length === 0 && missed.length === 0 && !refused && resize === null;
+    const measurementStands = stamp !== null && stamp.key === opener.key && stamp.state.reached && timedOut.length === 0 && missed.length === 0 && unread.length === 0 && !refused && resize === null;
     // A picture that missed the state, or one from before the sweep noted where the change is, is taken again on its own: the measurements stand.
     const repictured = measurementStands && picture !== null ? await this.retakePicture({ ...opener, open: opener.open }, stamp.state) : null;
     if (repictured) process.stderr.write(`sitemodel: ${opener.base.id} alleen het beeld opnieuw gemaakt: ${picture}\n`);
@@ -1411,6 +1418,7 @@ export class ModelSweep {
       if (retry) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${retry}\n`);
       if (refused && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: de poort keurde het beeld van de vorige opname af\n`);
       if (missed.length > 0 && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: bij de vorige opname ${missedNl(missed)}\n`);
+      if (unread.length > 0 && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${unread[0]!.reasonNl}\n`);
       if (resize !== null && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${resize}\n`);
       if (picture !== null && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${picture}\n`);
       await rm(join(root, opener.base.id), { recursive: true, force: true });

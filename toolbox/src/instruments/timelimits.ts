@@ -1,6 +1,7 @@
 import type { Page, Request } from "playwright";
 import { call, handleFor } from "../browser/call.ts";
 import { runLoginState } from "../lib/login.ts";
+import { orNotMeasured } from "../lib/not-measured.ts";
 import type { MessagesAfterSubmit } from "../lib/statusmessages.ts";
 import { cookieFitsHost, looksLikeSession, type AfterSubmit, type CookieRow, type TimeLimitProbe } from "../lib/timelimits.ts";
 
@@ -100,10 +101,10 @@ export async function timeLimitsAfterSubmit(page: Page, fields: string[][], mayW
     page.off("request", onRequest);
     page.off("requestfailed", onFailed);
   }
-  const after = await page.evaluate(() => performance.timeOrigin).catch(() => null);
+  const after = await page.evaluate(() => performance.timeOrigin).catch(() => null); // empty: a page that is replaced while it is asked is another document
   const navigated = after !== before.document;
   // Before the timers are set off: what they do afterwards is not what sending showed.
-  const messages = await call<MessagesAfterSubmit>(page, "statusMessages").catch(() => null);
+  const messages = await orNotMeasured("welke meldingen na het versturen verschenen", call<MessagesAfterSubmit>(page, "statusMessages"));
   const probe = await timeLimits(page, seeded);
   return {
     form: `${target.form.tag} ${target.form.path.join(" >>> ")}`,
