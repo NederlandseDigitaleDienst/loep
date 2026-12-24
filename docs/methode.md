@@ -422,6 +422,8 @@ Het rapport is voor wie besluit en voor wie herstelt. Die moet het kunnen lezen 
 
 Bijlage A onderbouwt elk criterium: de bevindingen met alle plekken, het bewijs, de zekerheid en de beperkingen. Bijlage B verantwoordt het onderzoek: scope, steekproef, gereedschap, werkwijze en betrouwbaarheid. Bijlage C ordent de gebreken per kerntaak, groep, onderdeel en pagina. Een afgetekend rapport heeft ook het hoofdstuk "Maatregelen en beslissingen", en bijlage D als er nametingen zijn.
 
+Wat er mis is, wie er last van heeft en de oplossing zijn elk hooguit 50 woorden; een stuk code telt als één woord. `audit check-verdict` weigert een langere tekst, zodat de agent haar zelf inkort. Wat niet is gedaan, staat nooit in een bevinding maar bij de open punten.
+
 `rapport-kort.pdf` is het hoofddeel zonder de bijlagen. Op het voorbeeldrapport in `voorbeelden/` is dat 14 bladzijden; met de opbouw van daarvoor waren het er 41. (#504)
 
 ## Van bevinding naar gebrek
