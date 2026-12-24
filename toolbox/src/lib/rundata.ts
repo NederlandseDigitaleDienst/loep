@@ -176,6 +176,14 @@ export interface DrawnBox {
   background: [number, number, number, number];
 }
 
+/** A fieldset, group or radiogroup around a radio button, with what the browser gives assistive technology. `ignored`: the tree leaves it out now, as behind an open dialog, so an empty name says nothing. */
+export interface ChoiceGroup {
+  path: string[];
+  role: string | null;
+  name: string | null;
+  ignored: boolean;
+}
+
 export interface Facts {
   url: string;
   title: string;
@@ -206,6 +214,8 @@ export interface Facts {
     drawnBox?: DrawnBox[];
     /** The colour the label is painted on, for the contrast of the drawn box. */
     labelBackground?: [number, number, number, number];
+    /** For a radio button: the number of the set it belongs to on this page, and the group elements around it, nearest first. Absent for other controls and in older runs. */
+    choice?: { set: number; groups: ChoiceGroup[] };
   })[];
   /** Absent in runs collected before these were recorded. */
   clickables?: Clickable[];

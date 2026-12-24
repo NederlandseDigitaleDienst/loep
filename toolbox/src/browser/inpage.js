@@ -1109,6 +1109,64 @@
     };
   }
 
+  const RADIO = "input[type=radio],[role=radio]";
+  const CHOICE_GROUP = "fieldset:not([role]),[role=group],[role=radiogroup]";
+
+  /**
+   * Which radio buttons belong together, and the groups around each: per radio button the number of its set and every
+   * group element above it, nearest first, also across shadow boundaries. Whether a group has a name is asked of the
+   * accessibility tree afterwards (`ref`). A set is what the browser takes as one: the same name in the same form. Radio
+   * buttons that each stand in a shadow root of their own have no form; there the form around them counts. Without a name
+   * (role=radio, or a script that keeps the choice) it is the radiogroup, or else the smallest part of the page that
+   * holds more than one of them.
+   */
+  function radioChoices(all) {
+    // A radio button inside an element with role=radio is that element's own drawing, not a second choice.
+    const radios = all.filter((element) => element.matches(RADIO) && !closestComposed(composedParent(element), "[role=radio]"));
+    const nameOf = (radio) => radio.getAttribute("name") || null;
+    const ancestors = (element) => {
+      const chain = [];
+      for (let current = composedParent(element); current; current = composedParent(current)) chain.push(current);
+      return chain;
+    };
+    const chains = new Map(radios.map((radio) => [radio, ancestors(radio)]));
+    const unnamedWithin = new Map();
+    const namedInRoot = new Map();
+    for (const radio of radios) {
+      const name = nameOf(radio);
+      if (name === null) for (const ancestor of chains.get(radio)) unnamedWithin.set(ancestor, (unnamedWithin.get(ancestor) ?? 0) + 1);
+      else {
+        const names = namedInRoot.get(radio.getRootNode()) ?? new Map();
+        namedInRoot.set(radio.getRootNode(), names.set(name, (names.get(name) ?? 0) + 1));
+      }
+    }
+    const holderOf = (radio) => {
+      const name = nameOf(radio);
+      const chain = chains.get(radio);
+      if (name === null) return chain.find((ancestor) => ancestor.matches("[role=radiogroup]")) ?? chain.find((ancestor) => unnamedWithin.get(ancestor) > 1) ?? radio;
+      const root = radio.getRootNode();
+      const form = member(radio, "form");
+      if (form instanceof Element) return form;
+      if (root !== document && namedInRoot.get(root).get(name) > 1) return root;
+      return chain.find((ancestor) => ancestor.localName === "form") ?? document;
+    };
+    const sets = new Map();
+    const refs = new Map();
+    const choices = new Map();
+    let count = 0;
+    for (const radio of radios) {
+      const holder = holderOf(radio);
+      const byName = sets.get(holder) ?? new Map();
+      sets.set(holder, byName);
+      const name = nameOf(radio);
+      if (!byName.has(name)) byName.set(name, count++);
+      const groups = chains.get(radio).filter((ancestor) => ancestor.matches(CHOICE_GROUP));
+      for (const group of groups) if (!refs.has(group)) refs.set(group, { ref: register(group), path: path(group) });
+      choices.set(radio, { set: byName.get(name), groups: groups.map((group) => refs.get(group)) });
+    }
+    return choices;
+  }
+
   function collectFacts() {
     if (ownWorld) ask("clear");
     else registry.length = 0;
@@ -1161,6 +1219,7 @@
       };
     });
 
+    const choices = radioChoices(all);
     const controls = select(INTERACTIVE)
       .filter((element) => !element.matches("a[href]"))
       .map((element) => ({
@@ -1174,6 +1233,7 @@
         disabled: member(element, "disabled") === true || element.getAttribute("aria-disabled") === "true",
         labelText: member(element, "labels") ? [...member(element, "labels")].map((label) => text(label, 120)).join(" | ") : null,
         inForm: closestComposed(element, "form,[role=form],nldd-form") !== null,
+        ...(choices.has(element) ? { choice: choices.get(element) } : {}),
         ...notRendered(element),
       }));
 

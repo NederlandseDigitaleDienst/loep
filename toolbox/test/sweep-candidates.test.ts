@@ -170,3 +170,73 @@ test("4.1.3: a message after sending is a candidate on its page, also when the s
   assert.equal(candidate?.page, "P03");
   assert.match(candidate?.where ?? "", /in toestand process-contact \(Verstuur\)/);
 });
+
+type Group = { path: string[]; role: string; name: string; ignored: boolean };
+const legendGroup = (name: string, extra: Partial<Group> = {}): Group => ({ path: ["#formulier > fieldset"], role: "group", name, ignored: false, ...extra });
+
+/** Radio buttons of one set, as `collectFacts` records them. Without `groups` as in a run from before the groups were recorded. */
+const radios = (labels: string[], groups: Group[] | undefined, extra: { set?: number; name?: string | null; at?: string; visible?: boolean } = {}) =>
+  labels.map((label, index) => ({
+    tag: "input",
+    type: "radio",
+    name: extra.name === undefined ? "onderwerp" : extra.name,
+    labelText: label,
+    visible: extra.visible ?? true,
+    region: "form",
+    path: [`${extra.at ?? "#formulier"} > label:nth-of-type(${index + 1}) > input`],
+    ...(groups ? { choice: { set: extra.set ?? 0, groups } } : {}),
+  }));
+
+/** A run with these controls per page (P01, P02, ...) and per state, each state opened on the first page. */
+const radioRun = (pages: object[][], states: Record<string, object[]> = {}): RunData =>
+  runWith([], {
+    pages: pages.map((controls, index) => ({ label: `P0${index + 1}`, dir: `pages/p${index + 1}`, item: { url: `http://site.test/${index + 1}` }, facts: { controls } }) as unknown as PageData),
+    siteStates: { states: Object.keys(states).map((id) => ({ id, kind: "process", reached: true, url: "http://site.test/1", files: { screenshot: `site-states/${id}/screenshot.png` } })) } as unknown as RunData["siteStates"],
+    stateEvidence: Object.fromEntries(Object.entries(states).map(([id, controls]) => [id, { facts: { controls } }])) as unknown as RunData["stateEvidence"],
+  });
+
+const SUBJECTS = ["Vraag", "Melding", "Klacht"];
+
+test("1.3.1: radio buttons of one choice without a group with a name are one candidate", () => {
+  for (const groups of [[], [legendGroup("")]]) {
+    const [candidate, ...rest] = sweepCandidates(radioRun([radios(SUBJECTS, groups)]));
+    assert.equal(rest.length, 0);
+    assert.deepEqual([candidate?.id, candidate?.criterion, candidate?.page, candidate?.evidence], ["S-G01", "1.3.1", "P01", ["pages/p1/screenshot-light.png"]]);
+    assert.equal(candidate?.where, '3 keuzerondjes ("Vraag", "Melding", "Klacht") vanaf #formulier > label:nth-of-type(1) > input, op P01');
+    assert.match(candidate?.noteNl ?? "", groups.length > 0 ? /heeft geen naam/ : /geen groep omheen/);
+  }
+});
+
+test("1.3.1: no candidate with a named group around all options, for a single or hidden radio button, or in an older run", () => {
+  const none = (controls: object[], message: string): void => assert.deepEqual(sweepCandidates(radioRun([controls])), [], message);
+  none(radios(SUBJECTS, [legendGroup("Waar gaat uw bericht over?")]), "a legend or aria-labelledby");
+  none(radios(SUBJECTS, [legendGroup("", { role: "radiogroup", path: ["#groep"] }), legendGroup("Waar gaat uw bericht over?")]), "a named fieldset around a radiogroup without a name");
+  none(radios(["Vraag"], []), "one radio button");
+  none(radios(SUBJECTS, [], { visible: false }), "not on screen");
+  none(radios(SUBJECTS, [legendGroup("", { ignored: true })]), "behind an open dialog the tree has no name for any group");
+  none(radios(SUBJECTS, undefined), "a run from before the groups were recorded");
+});
+
+test("1.3.1: a group around each single option does not name the choice", () => {
+  const options = SUBJECTS.flatMap((label, index) => radios([label], [legendGroup(label, { path: [`#optie-${index}`] })], { at: `#optie-${index}` }));
+  assert.equal(sweepCandidates(radioRun([options])).length, 1);
+});
+
+test("1.3.1: the same choice on more pages and in states is one candidate; two alike on one page stay two", () => {
+  const many = sweepCandidates(radioRun(Array.from({ length: 9 }, () => radios(SUBJECTS, [])), { "process-stap": radios(SUBJECTS, []) }));
+  assert.equal(many.length, 1);
+  assert.match(many[0]!.where, /op P01; ook op P02, P03, P04, P05, P06 en 3 andere plekken$/);
+  const twice = radioRun([[...radios(["Ja", "Nee"], [], { set: 0, at: "#een" }), ...radios(["Ja", "Nee"], [], { set: 1, at: "#twee" })]]);
+  assert.deepEqual(sweepCandidates(twice).map((candidate) => candidate.id), ["S-G01", "S-G02"]);
+});
+
+test("1.3.1: a choice that only a state shows is a candidate on the page of the state", () => {
+  const [candidate, ...rest] = sweepCandidates(radioRun([radios(SUBJECTS, [], { visible: false })], { "process-stap": radios(SUBJECTS, []) }));
+  assert.equal(rest.length, 0);
+  assert.equal(candidate?.page, "P01");
+  assert.match(candidate?.where ?? "", /op P01 in toestand process-stap$/);
+  assert.deepEqual(candidate?.evidence, ["site-states/process-stap/screenshot.png"]);
+  // Two steps with the same answers and no name attribute are two questions.
+  const steps = radioRun([[]], { "stap-1": radios(["Ja", "Nee"], [], { name: null, at: "#stap1" }), "stap-2": radios(["Ja", "Nee"], [], { name: null, at: "#stap2" }) });
+  assert.equal(sweepCandidates(steps).length, 2);
+});

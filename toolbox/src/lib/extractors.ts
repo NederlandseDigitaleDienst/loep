@@ -10,7 +10,7 @@ import { requestVerdict } from "./sendrefusals.ts";
 import { writesAsDeclared } from "./writes.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
 import { enginesWithoutResult, type EngineOutcome } from "./engines.ts";
-import { REGULAR_PATH, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates } from "./rundata.ts";
+import { REGULAR_PATH, type ChoiceGroup, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates } from "./rundata.ts";
 import { documents } from "./document-evidence.ts";
 import { listening } from "./listening-evidence.ts";
 import { judgeTimer, TIMER_RULE_NL, timerNl, watchNl, type TimeLimitProbe } from "./timelimits.ts";
@@ -2638,12 +2638,14 @@ export const consistency: Extractor = (run) => {
 
 export const forms: Extractor = (run, criterion) => {
   const fields = (page: PageData) => formFields(page.facts);
+  const choices = choiceRows(run);
+  const choice = (control: FieldFact) => (choices.has(control) ? { choice: choices.get(control) } : {});
   return {
     pagesExamined: run.pages.length,
     formsInInventory: run.inventory.totals.forms ?? 0,
-    note: "Velden in gesloten dialogen en zijpanelen zijn hier meegeteld als ze in de DOM staan, ook als ze niet zichtbaar zijn.",
-    fields: group(run, fields, (control) => [control.tag, control.type, axName(control), control.labelText, control.region].join("|")).map((entry) => ({ tag: entry.example.tag, type: entry.example.type, role: entry.example.ax?.role, accessibleName: axName(entry.example) || null, label: entry.example.labelText || null, placeholder: entry.example.placeholder, required: entry.example.required, autocomplete: entry.example.autocomplete, visible: entry.example.visible, region: entry.example.region, pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })),
-    inStates: fieldsInStates(run, criterion),
+    note: "Velden in gesloten dialogen en zijpanelen zijn hier meegeteld als ze in de DOM staan, ook als ze niet zichtbaar zijn. Bij een keuzerondje staat `choice`: hoeveel keuzerondjes samen één keuze zijn (`options`) en de groep eromheen (`group`) met de rol en naam die hulpsoftware krijgt. Is `group` leeg, dan staat er geen `fieldset`, `group` of `radiogroup` om de hele keuze. Met `notInTree` stond de groep bij de meting niet in de toegankelijkheidsboom, zoals in een dichte dialoog, en zegt een lege naam niets.",
+    fields: group(run, fields, (control) => [control.tag, control.type, axName(control), control.labelText, control.region, canonicalJson(choices.get(control) ?? null)].join("|")).map((entry) => ({ tag: entry.example.tag, type: entry.example.type, role: entry.example.ax?.role, accessibleName: axName(entry.example) || null, label: entry.example.labelText || null, placeholder: entry.example.placeholder, required: entry.example.required, autocomplete: entry.example.autocomplete, visible: entry.example.visible, region: entry.example.region, ...choice(entry.example), pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })),
+    inStates: fieldsInStates(run, criterion, choice),
   };
 };
 
@@ -4039,11 +4041,47 @@ function pointerInStates(run: RunData, criterion: string | undefined): Record<st
 type FieldFact = Facts["controls"][number];
 const formFields = (facts: Facts): FieldFact[] => facts.controls.filter((control) => control.inForm || ["input", "select", "textarea"].includes(control.tag));
 
+const isNamedGroup = (group: ChoiceGroup): boolean => !group.ignored && (group.role === "group" || group.role === "radiogroup") && norm(group.name) !== "";
+
+/** Radio buttons that belong together, and the group they share. */
+export interface RadioSet {
+  options: FieldFact[];
+  /** The nearest group with a name around all options, or else the nearest one around them; null without any. */
+  group: ChoiceGroup | null;
+  named: boolean;
+  /** A group around them is left out of the accessibility tree now, so whether it has a name is not known. */
+  unknown: boolean;
+}
+
+/** The sets of radio buttons on a page or in a state, in the order of the page. Empty in a run from before the groups were recorded. */
+export function radioSets(facts: Facts, counts: (control: FieldFact) => boolean = () => true): RadioSet[] {
+  const sets = new Map<number, FieldFact[]>();
+  for (const control of facts.controls) if (control.choice && counts(control)) sets.set(control.choice.set, [...(sets.get(control.choice.set) ?? []), control]);
+  return [...sets.values()].map((options) => {
+    // A group around one option names that option, not the question.
+    const shared = options[0]!.choice!.groups.filter((group) => options.every((option) => option.choice!.groups.some((other) => where(other) === where(group))));
+    const withName = shared.find(isNamedGroup);
+    return { options, group: withName ?? shared[0] ?? null, named: withName !== undefined, unknown: withName === undefined && shared.some((group) => group.ignored) };
+  });
+}
+
+/** Per radio button how many options its set has and the group around them, as a row of the dossier. */
+function choiceRows(run: RunData): Map<FieldFact, Record<string, unknown>> {
+  const rows = new Map<FieldFact, Record<string, unknown>>();
+  for (const facts of [...run.pages.map((page) => page.facts), ...statesWithFacts(run).map((state) => run.stateEvidence![state.id]!.facts!)]) {
+    for (const { options, group } of radioSets(facts)) {
+      const row = { options: options.length, group: group ? { role: group.role, name: group.name || null, ...(group.ignored ? { notInTree: true } : {}), where: where(group) } : null };
+      for (const option of options) rows.set(option, row);
+    }
+  }
+  return rows;
+}
+
 /** Form fields that are on screen in an opened state and not on its page: a step of a process, a dialog with a form. */
-function fieldsInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {
+function fieldsInStates(run: RunData, criterion: string | undefined, choice: (control: FieldFact) => Record<string, unknown>): Record<string, unknown> | undefined {
   return inStatesSection(run, criterion, "forms", () => ({
     method: `${STATES_SEE_NL} Alleen zichtbare velden tellen hier, ook aan de kant van de pagina: een veld dat op de pagina verborgen in de code stond en in de toestand te zien is, staat hieronder met \`hiddenOnPage\`.`,
-    fields: newInStates(run, { pick: (facts) => formFields(facts).filter((control) => control.visible), all: formFields }).map((row) => ({ tag: row.item.tag, type: row.item.type, role: row.item.ax?.role, accessibleName: axName(row.item) || null, label: row.item.labelText || null, placeholder: row.item.placeholder, required: row.item.required, autocomplete: row.item.autocomplete, region: row.item.region, ...seenWhere(row), where: where(row.item) })),
+    fields: newInStates(run, { pick: (facts) => formFields(facts).filter((control) => control.visible), all: formFields }).map((row) => ({ tag: row.item.tag, type: row.item.type, role: row.item.ax?.role, accessibleName: axName(row.item) || null, label: row.item.labelText || null, placeholder: row.item.placeholder, required: row.item.required, autocomplete: row.item.autocomplete, region: row.item.region, ...choice(row.item), ...seenWhere(row), where: where(row.item) })),
   }));
 }
 
